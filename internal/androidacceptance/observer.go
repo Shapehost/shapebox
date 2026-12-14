@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -181,10 +182,14 @@ func PrivilegeVerdict(x Privilege) []string {
 	if len(x.HelperCgroupMembers) != 1 || x.HelperCgroupMembers[0].PID != x.VMMPID || x.HelperCgroupMembers[0].Exe != "firecracker" {
 		bad = append(bad, fmt.Sprintf("helper cgroup holds %v, not only the VMM", x.HelperCgroupMembers))
 	}
-	if len(x.HostContainerRuntimes) > 0 {
+	if x.HostContainerRuntimes == nil {
+		bad = append(bad, "missing host runtime scan")
+	} else if len(x.HostContainerRuntimes) > 0 {
 		bad = append(bad, "node host runs a container runtime: "+strings.Join(x.HostContainerRuntimes, "; "))
 	}
-	if len(x.HostAndroidProcesses) > 0 {
+	if x.HostAndroidProcesses == nil {
+		bad = append(bad, "missing host Android process scan")
+	} else if len(x.HostAndroidProcesses) > 0 {
 		bad = append(bad, "node host process names the Android container: "+strings.Join(x.HostAndroidProcesses, "; "))
 	}
 	if !containerID.MatchString(x.GuestContainerID) || !x.GuestContainerPrivileged {
@@ -216,8 +221,18 @@ type CPUSample struct {
 	HostMonotonicNS int64  `json:"host_monotonic_ns"`
 }
 
+func (l Leaks) matches(operations []string) bool {
+	return l.Version == 1 && l.Verb == "leaks" && slices.Equal(l.Operations, operations)
+}
+
 func (l Leaks) Empty() bool {
-	return len(l.LiveProcesses)+len(l.WorkPaths)+len(l.Cgroups)+len(l.Namespaces)+len(l.HostADBListens) == 0
+	// The observer sends [] for a completed scan with no findings.
+	for _, scan := range [][]string{l.LiveProcesses, l.WorkPaths, l.Cgroups, l.Namespaces, l.HostADBListens} {
+		if scan == nil || len(scan) != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // ExposureVerdict applies the product's exposure parsers to observed evidence
@@ -240,8 +255,14 @@ func ExposureVerdict(x Exposure) []string {
 		bad = append(bad, "container network mode is not bridge")
 	}
 	device, server := strconv.Itoa(androidruntime.ADBDevicePort), strconv.Itoa(androidruntime.ADBServerPort)
-	for _, rule := range []struct{ name, text, port string }{{"INPUT v4 device", x.FirewallInputV4, device}, {"INPUT v4 server", x.FirewallInputV4, server}, {"INPUT v6 device", x.FirewallInputV6, device}, {"INPUT v6 server", x.FirewallInputV6, server}, {"DOCKER-USER v4 device", x.FirewallDockerUser, device}} {
-		if !dropsPort(rule.text, rule.port) {
+	for _, rule := range []struct{ name, chain, text, port string }{
+		{"INPUT v4 device", "INPUT", x.FirewallInputV4, device},
+		{"INPUT v4 server", "INPUT", x.FirewallInputV4, server},
+		{"INPUT v6 device", "INPUT", x.FirewallInputV6, device},
+		{"INPUT v6 server", "INPUT", x.FirewallInputV6, server},
+		{"DOCKER-USER v4 device", "DOCKER-USER", x.FirewallDockerUser, device},
+	} {
+		if !dropsPort(rule.text, rule.chain, rule.port) {
 			bad = append(bad, "guest firewall lacks "+rule.name+" port drop")
 		}
 	}
@@ -264,11 +285,22 @@ func ExposureVerdict(x Exposure) []string {
 	return bad
 }
 
-var dropRule = regexp.MustCompile(`(?m)^-A \S+ .*-p tcp .*--dport (\d+) .*-j (?:DROP|REJECT)\b`)
+// Startup inserts unconditional non-loopback drops at the head of each
+// chain. A rule after a different action may never be reached. Accept the
+// optional explicit TCP matcher emitted by iptables -S.
+var dropRule = regexp.MustCompile(`^-A (INPUT|DOCKER-USER) ! -i lo -p tcp (?:-m tcp )?--dport ([0-9]+) -j DROP$`)
 
-func dropsPort(rules, port string) bool {
-	for _, m := range dropRule.FindAllStringSubmatch(rules, -1) {
-		if m[1] == port {
+func dropsPort(rules, chain, port string) bool {
+	for _, line := range strings.Split(rules, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "-P "+chain+" ") || line == "-N "+chain {
+			continue
+		}
+		m := dropRule.FindStringSubmatch(line)
+		if m == nil || m[1] != chain {
+			return false
+		}
+		if m[2] == port {
 			return true
 		}
 	}
@@ -368,10 +400,19 @@ func (o ExternalObserver) Exposure(ctx context.Context, m MachineRef) (Exposure,
 	return r, e
 }
 
+// Clock samples for a live resume must contain all three readings. Zero
+// is also the decoder default for a missing reading. Require conversion to
+// milliseconds to be exact before comparing against the host bracket.
+func (s ClockSample) validFor(machine string) bool {
+	return s.Version == 1 && s.Verb == "clock" && s.MachineID == machine &&
+		s.HostBeforeUnixM > 0 && s.HostAfterUnixM >= s.HostBeforeUnixM &&
+		s.GuestUnixS > 0 && s.GuestUnixS <= math.MaxInt64/1000
+}
+
 func (o ExternalObserver) Clock(ctx context.Context, m MachineRef) (ClockSample, error) {
 	var r ClockSample
 	e := o.run(ctx, &r, "clock", machineArgs(m)...)
-	if e == nil && (r.Version != 1 || r.Verb != "clock" || r.MachineID != m.ID || r.HostAfterUnixM < r.HostBeforeUnixM) {
+	if e == nil && !r.validFor(m.ID) {
 		e = errors.New("observer clock envelope differs")
 	}
 	return r, e
@@ -411,7 +452,7 @@ func (o ExternalObserver) Leaks(ctx context.Context, operations []string) (Leaks
 		args = append(args, "--operation", op)
 	}
 	e := o.run(ctx, &r, "leaks", args...)
-	if e == nil && (r.Version != 1 || r.Verb != "leaks" || strings.Join(r.Operations, ",") != strings.Join(operations, ",")) {
+	if e == nil && !r.matches(operations) {
 		e = errors.New("observer leaks envelope differs")
 	}
 	return r, e

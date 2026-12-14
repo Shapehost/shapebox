@@ -7,10 +7,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/guestbootstrap"
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/upgradeevents"
 )
+
+// ErrSnapshotInitramfsRequired keeps the existing capacity classification for
+// clients that do not distinguish missing boot prerequisites from placement.
+var ErrSnapshotInitramfsRequired = fmt.Errorf("%w: snapshot requires an immutable initramfs", ErrNoCapacity)
 
 // RestoreSnapshot admits a new writable machine on the snapshot's node. It
 // neither rewinds the source nor releases the snapshot's independent charge.
@@ -43,7 +49,7 @@ func (s *Store) RestoreSnapshot(ctx context.Context, actor, project, snapshot, k
 		if json.Unmarshal(encoded, &empty) != nil {
 			return empty, false, ErrConflict
 		}
-		return empty, true, tx.Commit()
+		return confirmedAdmission(empty, true, tx.Commit())
 	}
 	var quota Quota
 	if e = tx.QueryRowContext(ctx, `SELECT machines,vcpus,memory_mib,disk_mib,pool FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&quota.Machines, &quota.VCPUs, &quota.MemoryMiB, &quota.DiskMiB, &quota.Pool); e != nil {
@@ -72,6 +78,9 @@ func (s *Store) RestoreSnapshot(ctx context.Context, actor, project, snapshot, k
 	if r.State != "ready" || r.Manifest == nil {
 		return empty, false, ErrConflict
 	}
+	if e = requireSnapshotBacking(ctx, tx, r); e != nil {
+		return empty, false, e
+	}
 	template, e := scanTemplate(tx.QueryRowContext(ctx, `SELECT `+templateColumns+` FROM machine_templates WHERE id=$1 FOR SHARE`, r.TemplateID))
 	if e != nil {
 		return empty, false, e
@@ -90,8 +99,11 @@ func (s *Store) RestoreSnapshot(ctx context.Context, actor, project, snapshot, k
 		return empty, false, e
 	}
 	var a hostruntime.RuntimeArtifacts
-	if json.Unmarshal(manifest, &a) != nil || !a.Valid() || a.Initrd == "" || a.Initrd != r.Command.InitrdSHA256 || a.Kernel != r.Command.KernelSHA256 || a.RootFS != r.Command.RootFSSHA256 || a.DataDisk != r.Command.DataDiskSHA256 || spec.ArtifactPolicyID != r.Command.ArtifactPolicyID {
+	if json.Unmarshal(manifest, &a) != nil || !a.Valid() || a.Initrd != r.Command.InitrdSHA256 || a.Kernel != r.Command.KernelSHA256 || a.RootFS != r.Command.RootFSSHA256 || a.DataDisk != r.Command.DataDiskSHA256 || spec.ArtifactPolicyID != r.Command.ArtifactPolicyID {
 		return empty, false, ErrNoCapacity
+	}
+	if a.Initrd == "" {
+		return empty, false, ErrSnapshotInitramfsRequired
 	}
 	source, e := loadCommand(ctx, tx, node, r.Command.SourceStartOperationID)
 	if e != nil {
@@ -173,5 +185,10 @@ func (s *Store) RestoreSnapshot(ctx context.Context, actor, project, snapshot, k
 	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_restore_references(operation_id,snapshot_id,machine_id) VALUES($1,$2,$3)`, op, snapshot, machine); e != nil {
 		return empty, false, e
 	}
-	return m, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "snapshot.restore", audit.OutcomeAccepted).Target(project, snapshot).Operation(op).With("machine_id", machine))
+	voids, e := upgradeevents.VoidPlacement(ctx, tx, node)
+	if e != nil {
+		return empty, false, e
+	}
+	events := append([]audit.Event{audit.User(actor, "snapshot.restore", audit.OutcomeAccepted).Target(project, snapshot).Operation(op).With("machine_id", machine)}, voids...)
+	return confirmedAdmission(m, false, audit.RecordAndCommit(ctx, tx, events...))
 }

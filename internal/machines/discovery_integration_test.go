@@ -4,6 +4,7 @@ package machines
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -92,5 +93,75 @@ func TestTemplateDiscoveryBoundFailsWithoutPartialCatalog(t *testing.T) {
 	result, e := s.DiscoverTemplates(ctx, "operator", "project")
 	if !errors.Is(e, ErrConflict) || len(result.Templates) != 0 {
 		t.Fatal("oversized catalog partially exposed", len(result.Templates), e)
+	}
+}
+
+func TestTemplateDiscoveryCommitConfirmation(t *testing.T) {
+	s, db, ctx, policy := admissionFixture(t)
+	spec := TemplateSpec{Name: "supported", Pool: "lab", ArtifactPolicyID: policy, VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512}
+	register := func(store *Store) (Template, bool, error) {
+		return store.RegisterTemplate(ctx, "admin", "catalog", spec)
+	}
+	initial := auditCount(t, ctx, db)
+	var id string
+	for _, commit := range []bool{false, true, true} {
+		got, replay, err := register(unconfirmedRelease(t, ctx, s, commit))
+		if !errors.Is(err, errReleaseCommit) || replay || !reflect.ValueOf(got).IsZero() {
+			t.Errorf("commit=%v registration replay=%v err=%v", commit, replay, err)
+		}
+		var stored string
+		err = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT id FROM machine_templates WHERE issuer_user_id='admin' AND request_key='catalog'),'')`).Scan(&stored)
+		want := initial
+		if commit {
+			want++
+		}
+		if err != nil || (stored != "") != commit || (id != "" && id != stored) || auditCount(t, ctx, db) != want {
+			t.Fatal("registration", stored, err)
+		}
+		id = stored
+	}
+	registered, replay, err := register(s)
+	if err != nil || !replay || registered.ID != id || auditCount(t, ctx, db) != initial+1 {
+		t.Fatal("confirmed registration retry", err)
+	}
+	assertEmpty := func(view TemplateDiscovery, err error) {
+		t.Helper()
+		if err == nil || view.CanManage || len(view.Templates) != 0 {
+			t.Errorf("unconfirmed catalog templates=%d manage=%v err=%v", len(view.Templates), view.CanManage, err)
+		}
+	}
+	check := func(want int) {
+		t.Helper()
+		for _, commit := range []bool{false, true} {
+			got, err := unconfirmedRelease(t, ctx, s, commit).DiscoverTemplates(ctx, "operator", "project")
+			if !errors.Is(err, errReleaseCommit) {
+				t.Fatal(err)
+			}
+			assertEmpty(got, err)
+		}
+		view, err := s.DiscoverTemplates(ctx, "operator", "project")
+		if err != nil || !view.CanManage || view.Templates == nil || len(view.Templates) != want || (want == 1 && view.Templates[0].ID != id) {
+			t.Fatal("confirmed catalog", view, err)
+		}
+	}
+	check(1)
+	// Interrupt discovery after the role lookup in this fixture's schema.
+	if _, err = db.ExecContext(ctx, "ALTER TABLE machine_templates RENAME TO unavailable_templates"); err != nil {
+		t.Fatal(err)
+	}
+	assertEmpty(s.DiscoverTemplates(ctx, "operator", "project"))
+	if _, err = db.ExecContext(ctx, "ALTER TABLE unavailable_templates RENAME TO machine_templates"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, `DELETE FROM project_quotas WHERE project_id='project'`); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+	if _, err = db.ExecContext(ctx, `UPDATE project_memberships SET role='viewer' WHERE project_id='project' AND user_id='operator'`); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.DiscoverTemplates(ctx, "operator", "project")
+	if err != nil || view.CanManage || view.Templates == nil || len(view.Templates) != 0 {
+		t.Fatal("stale management authority", err)
 	}
 }

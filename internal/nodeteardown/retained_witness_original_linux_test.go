@@ -1,0 +1,270 @@
+package nodeteardown
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"io"
+	"maps"
+	"os"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"golang.org/x/sys/unix"
+)
+
+// Recreate installation fixture paths only under the test root. This is not
+// permission to install over a retained archive. Build must still block the
+// second teardown. Host facts, systemd and the two signing keys are fixtures.
+func TestRetainedWitnessOriginalVerify(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	f := &applyFixture{fixture: newFixture(t, fixtureOptions{enable: true})}
+	root, err := openFS(f.root, 0)
+	must(err)
+	defer root.close()
+	id, err := statxMountID(unix.AT_FDCWD, f.host(fxData))
+	must(err)
+	f.ip.Snapshot.MountID = strconv.FormatUint(id, 10)
+	f.live(func(h *liveHost) { h.MountID = f.ip.Snapshot.MountID })
+	f.env.Systemctl = f.systemctl
+	f.env.Lock = func(name string) (io.Closer, error) { return serviceinstall.LockInstallData(f.host(name)) }
+	install := func(node string) Input {
+		t.Helper()
+		f.ip = serviceinstall.SealPlan(f.ip)
+		raw, err := json.MarshalIndent(f.ip, "", "  ")
+		must(err)
+		raw = append(raw, '\n')
+		ip, err := serviceinstall.ParsePlan(raw)
+		must(err)
+		f.complete()
+		f.enroll(node)
+		d := Decision{Version: DecisionVersion, Kind: DecisionKind, Use: UseLabDrill, Hostname: "td-host", MachineIDHash: fxMachine,
+			InstallPlanDigest: ip.Digest, Enrollment: EnrollmentEnrolled, NodeID: node, WorkloadTeardown: WorkloadTeardownCompleted,
+			Reason: "disposable fixture", DecidedBy: "reviewer", Reference: "test-" + node}
+		return Input{InstallPlan: ip, InstallPlanFileSHA256: FileSHA256(raw), Decision: &d, DecisionSHA256: FileSHA256(dvJSON(t, d))}
+	}
+	initial := install(fxNodeID)
+	plan, err := Build(ctx, f.env, initial)
+	must(err)
+	planned, err := Encode(plan)
+	must(err)
+	applied, err := Apply(ctx, f.env, ApplyInput{Input: initial, PlanBytes: planned, PlanSHA256: FileSHA256(planned), Confirm: plan.Host.Hostname})
+	must(err)
+	if applied.Status != StatusApplied || applied.Receipt == nil {
+		t.Fatal(applied.Status)
+	}
+
+	// The bytes verified and attested must be the ones committed in the
+	// original DATA journal, without reconstructing a successful report.
+	journal := fxData + "/" + JournalDirName + "/" + FileSHA256(planned)
+	rawPlan, err := os.ReadFile(f.host(journal + "/plan.json"))
+	must(err)
+	rawReceipt, err := os.ReadFile(f.host(journal + "/receipt.json"))
+	must(err)
+	r, err := DecodeReceipt(rawReceipt)
+	must(err)
+	if applied.ReceiptPath != journal+"/receipt.json" || !bytes.Equal(rawPlan, planned) ||
+		r.PlanSHA256 != FileSHA256(rawPlan) || r.PlanDigest != plan.Digest || r.Host != plan.Host ||
+		r.Install.PlanDigest != initial.InstallPlan.Digest || r.Install.InstallPlanFileSHA256 != initial.InstallPlanFileSHA256 ||
+		r.CP.NodeID != fxNodeID || r.CP.Verification != VerificationCPUnverified || r.CP.DecisionSHA256 != initial.DecisionSHA256 {
+		t.Fatal("original receipt provenance mismatch")
+	}
+	// A receipt and a full check count cannot stand in for a successful
+	// original verification. Simulate one unit still present before reuse.
+	incomplete := f.env
+	incomplete.Units = func(c context.Context, name string) (serviceinstall.ServiceState, error) {
+		if name == serviceinstall.HelperUnitName {
+			return serviceinstall.ServiceState{LoadState: "loaded", ActiveState: "inactive"}, nil
+		}
+		return f.env.Units(c, name)
+	}
+	failed, err := Verify(ctx, incomplete, rawReceipt)
+	if err == nil || failed.Status != "failed" || !slices.Equal(failed.Problems, []string{"unit_present:" + serviceinstall.HelperUnitName}) {
+		t.Fatalf("unexpected incomplete verification: %+v, %v", failed, err)
+	}
+	report, err := Verify(ctx, f.env, rawReceipt)
+	must(err)
+	if report.Status != StatusVerified || report.Problems == nil || len(report.Problems) != 0 || len(r.Anchors) != 4 ||
+		failed.Checked != report.Checked || report.Checked != len(r.Anchors)+len(r.Archived)+len(r.Units)+1 {
+		t.Fatalf("unexpected original verification: %+v", report)
+	}
+	t.Logf("original Verify checked %d objects (%d anchors, %d destinations, %d units, 1 runtime directory)", report.Checked, len(r.Anchors), len(r.Archived), len(r.Units))
+	pins := []retainedPin{{PlanSHA256: FileSHA256(rawPlan), ReceiptSHA256: FileSHA256(rawReceipt)}}
+	local := retainedObservation{Journals: []retainedJournal{{pins[0].PlanSHA256, rawPlan, rawReceipt}}, Anchors: r.Anchors, Targets: map[string]Identity{}}
+	for _, a := range r.Archived {
+		local.Targets[a.To] = a.Identity
+	}
+	verifierPub, verifierKey, err := ed25519.GenerateKey(nil)
+	must(err)
+	witnessPub, witnessKey, err := ed25519.GenerateKey(nil)
+	must(err)
+	if bad, ok := originalObservation(ctx, incomplete, root, plan.Host, pins, local); ok || bad.Report.Status != "" {
+		t.Fatal("attested failed verification")
+	}
+	t.Run("journal changed during original verification", func(t *testing.T) {
+		changed := false
+		probe := f.env
+		probe.Units = func(ctx context.Context, name string) (serviceinstall.ServiceState, error) {
+			if !changed {
+				fd, err := os.Open(f.host(fxData))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer fd.Close()
+				if err := unix.Flock(int(fd.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+					t.Fatal("missing lock", err)
+				}
+				path := f.host(journal + "/receipt.json")
+				if err := os.WriteFile(path+".replacement", rawReceipt, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(path+".replacement", path); err != nil {
+					t.Fatal(err)
+				}
+				changed = true
+			}
+			return f.env.Units(ctx, name)
+		}
+		bad, ok := originalObservation(ctx, probe, root, plan.Host, pins, local)
+		if !changed || ok || bad.Report.Status != "" {
+			t.Fatal("missed receipt replacement")
+		}
+	})
+	original, ok := originalObservation(ctx, f.env, root, plan.Host, pins, local)
+	if !ok || original.Host != plan.Host || original.NodeID != fxNodeID || original.InstallPlanSHA256 != initial.InstallPlan.Digest || !slices.Equal(original.Prefix, pins) || original.Report.Checked != report.Checked {
+		t.Fatal("original observation does not match applied teardown")
+	}
+	proof := retainedOriginalFixture(t, original, verifierKey)
+	saved := retainedWitnessSnapshot{Committed: true, Pins: slices.Clone(pins), Originals: []retainedOriginalProof{proof}, History: retainedObservation{
+		Journals: []retainedJournal{{pins[0].PlanSHA256, bytes.Clone(rawPlan), bytes.Clone(rawReceipt)}},
+		Anchors:  slices.Clone(r.Anchors), Targets: maps.Clone(local.Targets),
+	}}
+
+	check := func(t *testing.T, s retainedWitnessSnapshot, want bool) {
+		t.Helper()
+		reads, signatures := 0, 0
+		assertLocked := func() {
+			fd, err := os.Open(f.host(fxData))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fd.Close()
+			if err := unix.Flock(int(fd.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+				t.Fatal("missing exclusive DATA lock", err)
+			}
+		}
+		w := retainedWitnessResponder{
+			host: plan.Host, prior: slices.Clone(pins), key: [32]byte(witnessPub), verifier: [32]byte(verifierPub),
+			publisher: retainedPublisherFixture(func(_ context.Context, host Host) ([]retainedPin, error) {
+				assertLocked()
+				if host != plan.Host {
+					t.Fatal("wrong head scope")
+				}
+				return pins, nil
+			}),
+			observe: func(context.Context) (retainedWitnessSnapshot, error) {
+				assertLocked()
+				reads++
+				return s, nil
+			},
+			sign: func(_ context.Context, msg []byte) ([]byte, error) {
+				assertLocked()
+				signatures++
+				return ed25519.Sign(witnessKey, msg), nil
+			},
+		}
+		client := retainedWitness{key: witnessPub, fetch: w.reply}
+		got := client.reviewLocked(t.Context(), f.env, root, plan.Host, pins, local)
+		if got != want || want && (reads != 4 || signatures != 2) || !want && (reads != 1 || signatures != 0) {
+			t.Fatalf("accepted=%v reads=%d signatures=%d", got, reads, signatures)
+		}
+		lock, err := serviceinstall.LockInstallData(f.host(fxData))
+		if err != nil {
+			t.Fatal("leaked DATA lock", err)
+		}
+		lock.Close()
+	}
+	t.Run("failed original", func(t *testing.T) {
+		bad := original
+		bad.Report = failed
+		candidate := saved
+		candidate.Originals = []retainedOriginalProof{retainedOriginalFixture(t, bad, verifierKey)}
+		check(t, candidate, false)
+	})
+	check(t, saved, true)
+
+	// A second fixture installation uses the same service paths but has
+	// a different plan and enrollment. Verify correctly sees live paths.
+	f.ip.CreatedAt = f.ip.CreatedAt.Add(time.Minute)
+	f.ip.Snapshot.ObservedAt = f.ip.CreatedAt
+	next := install("node-second")
+	if next.InstallPlan.Digest == initial.InstallPlan.Digest {
+		t.Fatal("fixture reused install plan")
+	}
+	repeated, err := Verify(ctx, f.env, rawReceipt)
+	if err == nil || repeated.Status != "failed" || repeated.Checked != report.Checked ||
+		!slices.Contains(repeated.Problems, "still_present:"+fxData+"/service-install") ||
+		!slices.Contains(repeated.Problems, "still_present:"+fxData+"/service-agent") ||
+		!slices.Contains(repeated.Problems, "unit_present:"+serviceinstall.HelperUnitName) {
+		t.Fatalf("old receipt did not detect reused paths: %+v, %v", repeated, err)
+	}
+	if bad, ok := originalObservation(ctx, f.env, root, plan.Host, pins, local); ok || bad.Report.Status != "" {
+		t.Fatal("reconstructed original verification after reuse")
+	}
+	blocked, err := Build(ctx, f.env, next)
+	must(err)
+	if blocked.Applicable || blocked.CP.NodeID != next.Decision.NodeID || !hasUnattributed(blocked, fxData+"/"+JournalDirName, ReasonTeardownJournalPresent) {
+		t.Fatalf("second installation escaped retention fence: %+v", blocked.Unattributed)
+	}
+	for _, a := range r.Anchors {
+		if !hasUnattributed(blocked, a.Path, ReasonForeignAnchor) {
+			t.Fatal("missing prior archive blocker", a.Path)
+		}
+	}
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	must(err)
+	defer unix.Close(fd)
+	for _, name := range []string{fxData + "/service-agent/identity.json", fxData + "/service-install/complete.json", serviceinstall.TeardownConfigRoot + "/ticket"} {
+		_, err = unix.InotifyAddWatch(fd, f.host(name), unix.IN_OPEN|unix.IN_ACCESS|unix.IN_MODIFY|unix.IN_MOVE_SELF|unix.IN_DELETE_SELF)
+		must(err)
+	}
+	check(t, saved, true)
+	for _, name := range []string{"missing proof", "unsigned original", "failed recheck", "second installation"} {
+		t.Run(name, func(t *testing.T) {
+			candidate := saved
+			candidate.Originals = slices.Clone(saved.Originals)
+			bad := original
+			switch name {
+			case "missing proof":
+				candidate.Originals = nil
+			case "unsigned original":
+				candidate.Originals[0].Signature = nil
+			case "failed recheck":
+				bad.Report = repeated
+				candidate.Originals[0] = retainedOriginalFixture(t, bad, verifierKey)
+			case "second installation":
+				bad.NodeID, bad.InstallPlanSHA256 = next.Decision.NodeID, next.InstallPlan.Digest
+				candidate.Originals[0] = retainedOriginalFixture(t, bad, verifierKey)
+			}
+			check(t, candidate, false)
+		})
+	}
+	if n, err := unix.Read(fd, make([]byte, 8192)); err != unix.EAGAIN || n > 0 {
+		t.Fatal("review touched reused files", n, err)
+	}
+	after, err := Build(ctx, f.env, next)
+	must(err)
+	if after.Applicable || after.Digest != blocked.Digest {
+		t.Fatal("history review changed the second teardown plan")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,12 @@ func TestNodeDiagnosticsRedactsSecretsAndReadsNoRecords(t *testing.T) {
 			t.Fatalf("node diagnostics leaked %q: %s", leaked, s)
 		}
 	}
-	for _, want := range []string{`"component":"node-agent"`, `"metrics_listen":"127.0.0.1:9465"`, `"lifecycle_reconciliation":true`, `"state_directory_present":true`, `"helper_socket_present":false`, `"command_inbox":{"status":"ok","commands":1,"receipts":0}`} {
+	inboxJSON := `"command_inbox":{"status":"ok","commands":1,"receipts":0}`
+	if runtime.GOOS != "linux" {
+		// Directory enumeration requires the same pinned journal as startup.
+		inboxJSON = `"command_inbox":{"status":"unreadable","commands":0,"receipts":0}`
+	}
+	for _, want := range []string{`"component":"node-agent"`, `"metrics_listen":"127.0.0.1:9465"`, `"lifecycle_reconciliation":true`, `"state_directory_present":true`, `"helper_socket_present":false`, inboxJSON} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %s in %s", want, s)
 		}

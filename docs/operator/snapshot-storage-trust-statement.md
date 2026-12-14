@@ -12,6 +12,23 @@ This page describes the code on `codex/network-retention-integration`. It is
 not a security review, and no independent object-store provider has been
 qualified yet (P0-11, [known gaps](known-gaps.md#snapshot-publications)).
 
+## Beta snapshot scope
+
+Under the [14 December decision](../decisions-brief.md#storage-and-retention),
+stop the machine normally and wait for a clean guest shutdown. A forced
+stop or missing shutdown evidence prevents a new snapshot. Shapebox
+captures the root and data disks together on the source host. It cannot
+capture a running machine or preserve RAM or active sessions in a disk
+snapshot. Applications that need a consistent recovery point must prepare
+their data before shutdown. Shapebox makes no application consistency
+guarantee.
+
+In the [recovery view](../snapshot-recovery-view.md), `offline` describes
+the stopped capture and `local_ready` records its original durability.
+Check `local_available` before relying on the pair. Losing the source
+host can lose that copy. Publishing a disk pair and suspending a machine
+are separate operations. Capture alone does neither.
+
 ## What is stored, and where
 
 | Data | Where | Content | Encrypted at rest by the product |
@@ -103,4 +120,9 @@ checkpoint removes the files on the node; it does not scrub the disk.
   node. This changes the stored format, so it is a design of its own; the key
   ownership and format are not written yet.
 - Node-local snapshots and RAM checkpoints are not covered by that plan. They
-  stay under this statement until a separate decision.
+  remain local and unencrypted. The [14 December 2026 decision](../decisions-brief.md#storage-and-retention)
+  requires encryption before any real guest memory upload. Each deployment
+  uses its own external key manager, separate from object storage. Bucket
+  access must never grant access to decryption keys. Remote suspend stays
+  off until [encryption and key management](../design/m5-06-durable-suspend-fenced-recovery.md#25-encryption-and-key-custody)
+  are implemented and verified. This statement gives no exception.

@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/shapehost/shapebox/internal/m3teardown"
+	"github.com/shapehost/shapebox/internal/purgeholders"
 )
 
 func digest(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
@@ -367,64 +368,12 @@ func unescapeMount(s string) string {
 	return b.String()
 }
 
-// openHolders returns the processes that hold the inode open through a file
-// descriptor or a memory mapping. A file whose last name is unlinked while
-// it is open keeps its blocks until the last holder closes it.
 func openHolders(dev, ino uint64) ([]int, error) {
-	ents, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil, err
-	}
-	var out []int
-	for _, d := range ents {
-		pid, err := strconv.Atoi(d.Name())
-		if err != nil || pid <= 0 {
-			continue
-		}
-		base := "/proc/" + d.Name()
-		held := false
-		fds, err := os.ReadDir(base + "/fd")
-		if err == nil {
-			for _, fd := range fds {
-				var st unix.Stat_t
-				if unix.Stat(base+"/fd/"+fd.Name(), &st) == nil && uint64(st.Dev) == dev && st.Ino == ino {
-					held = true
-					break
-				}
-			}
-		}
-		if !held {
-			held, _ = mapsHold(base+"/maps", dev, ino)
-		}
-		if held {
-			out = append(out, pid)
-		}
-	}
-	return out, nil
+	return purgeholders.Scan(dev, ino)
 }
 
 func mapsHold(path string, dev, ino uint64) (bool, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return false, err
-	}
-	want := strconv.FormatUint(ino, 10)
-	for _, line := range strings.Split(string(b), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 5 || f[4] != want {
-			continue
-		}
-		mm := strings.SplitN(f[3], ":", 2)
-		if len(mm) != 2 {
-			continue
-		}
-		maj, e1 := strconv.ParseUint(mm[0], 16, 32)
-		min, e2 := strconv.ParseUint(mm[1], 16, 32)
-		if e1 == nil && e2 == nil && unix.Mkdev(uint32(maj), uint32(min)) == dev {
-			return true, nil
-		}
-	}
-	return false, nil
+	return purgeholders.MapsHold(path, dev, ino)
 }
 
 func hostIdentity() (Identity, error) {

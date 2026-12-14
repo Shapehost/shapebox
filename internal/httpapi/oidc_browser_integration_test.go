@@ -33,6 +33,40 @@ import (
 	"github.com/shapehost/shapebox/migrations"
 )
 
+// Match the combined runner's literal loopback requirement for every
+// connection attempt, including pgx fallbacks.
+func oidcBrowserDatabaseAllowed(c *pgx.ConnConfig) bool {
+	literal := func(host string) bool { return host == "127.0.0.1" || host == "::1" }
+	if c == nil || c.Database != "shapebox_test" || !literal(c.Host) {
+		return false
+	}
+	for _, fallback := range c.Fallbacks {
+		if !literal(fallback.Host) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestOIDCBrowserDatabaseGuard(t *testing.T) {
+	for _, tc := range []struct {
+		dsn     string
+		allowed bool
+	}{
+		{"postgres://127.0.0.1/shapebox_test", true},
+		{"postgresql://test@[::1]:5432/shapebox_test?sslmode=disable", true},
+		{"postgres://[::1]/shapebox_test", true},
+		{"postgres://localhost/shapebox_test", false},
+		{"postgres://[::1]/other", false},
+		{"postgres://127.0.0.1,other.example/shapebox_test", false},
+	} {
+		cfg, err := pgx.ParseConfig(tc.dsn)
+		if err != nil || oidcBrowserDatabaseAllowed(cfg) != tc.allowed {
+			t.Errorf("unexpected database decision for %s", tc.dsn)
+		}
+	}
+}
+
 // Opt-in actual TLS issuer/code exchange. No injected token verifier or real IdP credentials.
 func TestOIDCBrowserFixture(t *testing.T) {
 	work := os.Getenv("SHAPEBOX_OIDC_BROWSER_DIR")
@@ -49,10 +83,10 @@ func TestOIDCBrowserFixture(t *testing.T) {
 		}
 	}
 	cfg, e := pgx.ParseConfig(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
-	if e != nil || cfg.Host != "127.0.0.1" || cfg.Database != "shapebox_test" {
+	if e != nil || !oidcBrowserDatabaseAllowed(cfg) {
 		t.Fatal("isolated loopback database required")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := browserFixtureContext(15 * time.Minute)
 	defer cancel()
 	admin := stdlib.OpenDB(*cfg)
 	defer admin.Close()

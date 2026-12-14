@@ -120,7 +120,7 @@ func (s *Store) AdmitFile(ctx context.Context, actor, project, machine, key stri
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -164,7 +164,7 @@ func (s *Store) AdmitFile(ctx context.Context, actor, project, machine, key stri
 	if e != nil {
 		return empty, false, e
 	}
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }
 func (s *Store) GetFile(ctx context.Context, actor, project, machine, identifier string) (FileRecord, error) {
 	var empty FileRecord
@@ -186,7 +186,7 @@ func (s *Store) GetFile(ctx context.Context, actor, project, machine, identifier
 	if e != nil {
 		return empty, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 func readFileCommand(raw []byte) (guestfile.Command, error) {
 	var c guestfile.Command
@@ -347,7 +347,7 @@ func (s *Store) AuthorizeFile(ctx context.Context, leaf *x509.Certificate, ident
 	if e != nil {
 		return empty, e
 	}
-	return grant, tx.Commit()
+	return confirmedResult(grant, tx.Commit())
 }
 func (s *Store) CompleteFile(ctx context.Context, leaf *x509.Certificate, c guestfile.Command, r guestfile.Result) (FileCompletion, error) {
 	var empty FileCompletion
@@ -389,10 +389,11 @@ func (s *Store) CompleteFile(ctx context.Context, leaf *x509.Certificate, c gues
 		if oldHash != resultHash {
 			return empty, ErrConflict
 		}
-		if e = json.Unmarshal(old, &empty); e != nil {
+		var receipt FileCompletion
+		if e = json.Unmarshal(old, &receipt); e != nil {
 			return empty, e
 		}
-		return empty, tx.Commit()
+		return confirmedResult(receipt, tx.Commit())
 	}
 	receipt := FileCompletion{c.FileID, hash, resultHash, time.Now().UTC().Truncate(time.Microsecond)}
 	receiptJSON, _ := json.Marshal(receipt)
@@ -400,7 +401,7 @@ func (s *Store) CompleteFile(ctx context.Context, leaf *x509.Certificate, c gues
 	if e != nil {
 		return empty, e
 	}
-	return receipt, tx.Commit()
+	return confirmedResult(receipt, tx.Commit())
 }
 func (s *Store) PurgeFilePrivate(ctx context.Context, limit int) (int64, error) {
 	if limit < 1 || limit > 1024 {

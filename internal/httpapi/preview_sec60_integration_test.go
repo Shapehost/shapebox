@@ -262,6 +262,44 @@ func TestPreviewPendingOpensDoNotStarveOtherTenant(t *testing.T) {
 		t.Fatal(e)
 	}
 
+	// Reuse the healthy B relay before installing the reboot fence. The
+	// removed member's cookie must fail before any new node open.
+	t.Run("membership-removal", func(t *testing.T) {
+		token, remove := gatewayMember(t, f, projectB.ProjectID, "operator")
+		principal, err := f.service.Authenticate(ctx, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cookie, host, route := sec60Route(t, ctx, s, cert, policy, principal, projectB.ProjectID, mB.ID, "membership")
+		if w := serve(cookie, host); w.Code != 200 || w.Body.String() != "guest-b" {
+			t.Fatal("member preview before removal", w.Code)
+		}
+		mu.Lock()
+		opened := opensB
+		mu.Unlock()
+		rows, _ := sec60Count(t, f, route)
+		start := time.Now()
+		remove()
+		w := serve(cookie, host)
+		elapsed := time.Since(start)
+		if w.Code != 409 || w.Body.String() != "preview unavailable\n" {
+			t.Fatalf("expected generic preview denial after removal, got %d", w.Code)
+		}
+		if _, err = f.service.Authenticate(ctx, token); err != nil {
+			t.Fatal("login revoked alongside membership", err)
+		}
+		mu.Lock()
+		delta := opensB - opened
+		mu.Unlock()
+		if after, _ := sec60Count(t, f, route); after != rows || delta != 0 {
+			t.Fatal("removed member allocated an attachment or reached node", after-rows, delta)
+		}
+		if w = serve(tokenB, hostB); w.Code != 200 || w.Body.String() != "guest-b" {
+			t.Fatal("owner preview unavailable", w.Code)
+		}
+		t.Logf("membership removal to preview HTTP 409 in %s, no new node open", elapsed)
+	})
+
 	// The reboot-fence authorization refusal: a fence committed right after
 	// the attach (modelled by a trigger on the attachment insert, so it is
 	// deterministic). Before the fix the separate open authorization then

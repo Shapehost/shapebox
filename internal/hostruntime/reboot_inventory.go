@@ -373,3 +373,11 @@ const (
 	// exclusive write left empty or torn.
 	RecoveryRefusalUnfinishedRestore = "unfinished_restore"
 )
+
+// A retained export hold, relinquished source or sealed import cannot be
+// attributed to an ordinary old-boot owner. These identify unsupported
+// history, without asserting that the record is valid or safe to remove.
+const (
+	RecoveryRefusalCheckpointExportHistory = "checkpoint_export_history"
+	RecoveryRefusalCheckpointImportHistory = "checkpoint_import_history"
+)

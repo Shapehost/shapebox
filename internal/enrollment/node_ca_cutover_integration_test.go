@@ -302,3 +302,51 @@ func TestNodeCACutoverEmptyFleet(t *testing.T) {
 		t.Fatalf("empty fleet cut-over %+v %v", st, err)
 	}
 }
+
+// PostgreSQL jsonb may reorder object fields. A case-insensitive decoder
+// can see a recovery-only CA at heartbeat time and an active CA at cut-over.
+func TestNodeCACutoverRefusesAmbiguousStoredRole(t *testing.T) {
+	_, db, ctx := fixture(t)
+	c1, c2 := newRotationCA(t), newRotationCA(t)
+	s := restart(t, db, c1, c2.pem)
+	a := enrollNode(t, s, ctx, "cut-role")
+	if _, err := s.StageNodeCA(ctx, "admin", hexID(c2.id.CertSHA256)); err != nil {
+		t.Fatal(err)
+	}
+	stale := trustCaps(t, "active", c1, "recovery_only", c2)
+	ambiguous := bytes.Replace(stale, []byte(`"role":"recovery_only"`), []byte(`"role":"active","ROLE":"recovery_only"`), 1)
+	if err := heartbeat(t, s, ctx, a, 1, ambiguous); !errors.Is(err, ErrInvalid) {
+		t.Errorf("ambiguous heartbeat: %v", err)
+	}
+
+	// Simulate data persisted by an earlier release.
+	if _, err := db.ExecContext(ctx, `UPDATE nodes SET capabilities=$2 WHERE id=$1`, a.NodeID, string(ambiguous)); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.NodeCARotationStatus(ctx, "admin")
+	if err != nil || st.Readiness == nil || st.Readiness.Ready != 0 || laggardsOf(st)[a.NodeID] != "unknown_report" {
+		t.Errorf("ambiguous stored role: %+v %v", st.Readiness, err)
+	}
+	from, to := hexID(c1.id.CertSHA256), hexID(c2.id.CertSHA256)
+	if _, err := s.CutOverNodeCA(ctx, "admin", from, to, nil); !errors.Is(err, ErrNodeCANodesNotReady) {
+		t.Fatalf("ambiguous report allowed cut-over: %v", err)
+	}
+	if err := heartbeat(t, s, ctx, a, 2, stale); err != nil {
+		t.Fatal(err)
+	}
+	st, err = s.NodeCARotationStatus(ctx, "admin")
+	if err != nil || laggardsOf(st)[a.NodeID] != "not_trusted" {
+		t.Fatalf("recovery-only successor: %+v %v", st.Readiness, err)
+	}
+	if err := heartbeat(t, s, ctx, a, 3, trustCaps(t, "active", c1, "active", c2)); err != nil {
+		t.Fatal(err)
+	}
+	st, err = s.NodeCARotationStatus(ctx, "admin")
+	if err != nil || st.Readiness == nil || st.Readiness.Ready != 1 {
+		t.Fatalf("fresh successor: %+v %v", st.Readiness, err)
+	}
+	st, err = s.CutOverNodeCA(ctx, "admin", from, to, nil)
+	if err != nil || st.Phase != NodeCAPhaseCutOver {
+		t.Fatalf("fresh successor cut-over: %s %v", st.Phase, err)
+	}
+}

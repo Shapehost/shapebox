@@ -108,6 +108,10 @@ func TestScheduledBackupCycle(t *testing.T) {
 		return ScheduleRun{Config: c, Log: &log, Now: func() time.Time { return clock }}.Run(context.Background())
 	}
 
+	// The maximum is one above the largest consecutive float64 integer.
+	if _, err := admin.Exec("CREATE SEQUENCE " + schema + ".backup_probe MAXVALUE 9007199254740993"); err != nil {
+		t.Fatal(err)
+	}
 	// 1. Plaintext run.
 	st1, err := run(sc)
 	if err != nil || !st1.Success || st1.RestoreCheck == nil || !st1.RestoreCheck.Dropped || st1.RestoreCheck.Tables < 70 || st1.RestoreCheck.Rows < 4 {
@@ -117,41 +121,57 @@ func TestScheduledBackupCycle(t *testing.T) {
 	if scratchDatabases(t, admin) != before {
 		t.Fatal("scratch database left behind")
 	}
-	if _, err = VerifyBackup(filepath.Join(root, st1.Backup)); err != nil {
+	v, err := VerifyBackup(filepath.Join(root, st1.Backup))
+	if err != nil {
 		t.Fatal("plaintext entry does not verify", err)
 	}
 
-	// 2. A tampered inventory that still matches a re-written manifest seals
-	// fine but must fail the restore comparison, and its scratch database
-	// must still be removed.
-	tampered := filepath.Join(privateDir(t), "tampered")
-	if err = createPrivateDir(tampered); err != nil {
-		t.Fatal(err)
+	// 2. File digests match each altered inventory. Only restoring the
+	// original dump can reveal the mismatch. Check scratch cleanup for both.
+	checkMismatch := func(t *testing.T, inv Inventory, reason string) {
+		t.Helper()
+		tampered := filepath.Join(privateDir(t), "tampered")
+		if err := createPrivateDir(tampered); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{dumpFile, artifactsFile} {
+			raw, err := os.ReadFile(filepath.Join(root, st1.Backup, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeSecret(t, filepath.Join(tampered, name), raw)
+		}
+		if err := createPrivateJSON(filepath.Join(tampered, inventoryFile), inv); err != nil {
+			t.Fatal(err)
+		}
+		m := v.Manifest
+		sum, n, err := hashProtected(filepath.Join(tampered, inventoryFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Files = map[string]FileDigest{dumpFile: v.Manifest.Files[dumpFile], artifactsFile: v.Manifest.Files[artifactsFile], inventoryFile: {sum, n}}
+		if err := createPrivateJSON(filepath.Join(tampered, manifestFile), m); err != nil {
+			t.Fatal(err)
+		}
+		rc, err := VerifyRestore(context.Background(), RestoreCheckOptions{Backup: tampered, DatabaseURLFile: verifyURL, PostgresBin: pgBin})
+		if err == nil || !strings.Contains(err.Error(), reason) || !rc.Dropped {
+			t.Fatal("expected inventory refusal and scratch cleanup", err, rc)
+		}
+		if scratchDatabases(t, admin) != before {
+			t.Fatal("scratch database left behind after a failed check")
+		}
 	}
-	v, _ := VerifyBackup(filepath.Join(root, st1.Backup))
-	for _, name := range []string{dumpFile, artifactsFile} {
-		raw, _ := os.ReadFile(filepath.Join(root, st1.Backup, name))
-		writeSecret(t, filepath.Join(tampered, name), raw)
-	}
-	inv := v.Inventory
-	inv.Tables = append([]TableDigest(nil), inv.Tables...)
-	inv.Tables[0].Rows++
-	if err = createPrivateJSON(filepath.Join(tampered, inventoryFile), inv); err != nil {
-		t.Fatal(err)
-	}
-	m := v.Manifest
-	sum, n, _ := hashProtected(filepath.Join(tampered, inventoryFile))
-	m.Files = map[string]FileDigest{dumpFile: v.Manifest.Files[dumpFile], artifactsFile: v.Manifest.Files[artifactsFile], inventoryFile: {sum, n}}
-	if err = createPrivateJSON(filepath.Join(tampered, manifestFile), m); err != nil {
-		t.Fatal(err)
-	}
-	rc, err := VerifyRestore(context.Background(), RestoreCheckOptions{Backup: tampered, DatabaseURLFile: verifyURL, PostgresBin: pgBin})
-	if err == nil || !strings.Contains(err.Error(), "differs from the backup") || !rc.Dropped {
-		t.Fatal("tampered inventory passed the restore check", err, rc)
-	}
-	if scratchDatabases(t, admin) != before {
-		t.Fatal("scratch database left behind after a failed check")
-	}
+	t.Run("changed table count", func(t *testing.T) {
+		inv := v.Inventory
+		inv.Tables = append([]TableDigest(nil), inv.Tables...)
+		inv.Tables[0].Rows++
+		checkMismatch(t, inv, "differs from the backup")
+	})
+	t.Run("sequence maximum off by one", func(t *testing.T) {
+		inv := v.Inventory
+		inv.Catalog = bytes.Replace(inv.Catalog, []byte("9007199254740993"), []byte("9007199254740992"), 1)
+		checkMismatch(t, inv, "catalog definitions differ")
+	})
 
 	// 3. Sealed run a day later: retention (daily 1) removes the first entry.
 	sealed := sc
@@ -183,7 +203,7 @@ func TestScheduledBackupCycle(t *testing.T) {
 	if err != nil || manifestSHA != st2.ManifestSHA256 {
 		t.Fatal("unseal", err)
 	}
-	if rc, err = VerifyRestore(context.Background(), RestoreCheckOptions{Backup: unsealed, DatabaseURLFile: verifyURL, PostgresBin: pgBin}); err != nil || !rc.Dropped {
+	if rc, err := VerifyRestore(context.Background(), RestoreCheckOptions{Backup: unsealed, DatabaseURLFile: verifyURL, PostgresBin: pgBin}); err != nil || !rc.Dropped {
 		t.Fatal("unsealed backup does not restore", err)
 	}
 
@@ -292,7 +312,32 @@ func TestDropScratchRequiresNameAndOID(t *testing.T) {
 	if dropScratch(ctx, admin, currentName, oid) || !exists(currentName) {
 		t.Fatal("maintenance database dropped with the scratch OID")
 	}
+	// The original name can disappear while the database and restored
+	// contents still exist. Never certify cleanup or follow a rename.
+	renamed := name + "_renamed"
+	if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+name+" RENAME TO "+renamed); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+renamed) })
+	if dropScratch(ctx, admin, name, oid) || !exists(renamed) {
+		t.Fatal("renamed scratch database was dropped or reported gone")
+	}
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	if dropScratch(ctx, admin, name, oid) || !exists(name) || !exists(renamed) {
+		t.Fatal("cleanup accepted a reused scratch name")
+	}
+	if _, err := admin.ExecContext(ctx, "DROP DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+renamed+" RENAME TO "+name); err != nil {
+		t.Fatal(err)
+	}
 	if !dropScratch(ctx, admin, name, oid) || exists(name) {
 		t.Fatal("scratch database not dropped by its own name and OID")
+	}
+	if !dropScratch(ctx, admin, name, oid) {
+		t.Fatal("absence of both name and OID should be idempotent")
 	}
 }

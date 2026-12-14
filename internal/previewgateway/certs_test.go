@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/previeworigin"
 )
 
 // fakeFiles stands in for the preview certificate and key files; the check
@@ -173,4 +176,79 @@ func TestSEC74StaticCertificate(t *testing.T) {
 	if changed, err := c.Reload(); changed || err != nil || !sameCert(c.Current(), a) || c.Status().NotAfter.IsZero() {
 		t.Fatal("static source", changed, err, c.Status())
 	}
+}
+
+// The on-disk checks can straddle the expiry boundary. The decision to
+// publish must use the clock after validation, including at exact expiry.
+func TestReloadExpiresDuringValidation(t *testing.T) {
+	files, a, b := newFake(t)
+	leaf, err := leafOf(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := leaf.NotAfter.Add(-time.Second)
+	var log bytes.Buffer
+	certs, err := NewCertificates(files.read, func(cert, key []byte) (tls.Certificate, error) {
+		pair, err := files.check(cert, key)
+		if string(cert) == "b" {
+			now = leaf.NotAfter
+		}
+		return pair, err
+	}, func() time.Time { return now }, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := certs.Status()
+	files.set("b")
+	if changed, err := certs.Reload(); changed || err == nil || !sameCert(certs.Current(), a) {
+		t.Fatal("published renewal that expired during validation", changed, err)
+	}
+	status := certs.Status()
+	if !status.Failing || !status.LastFailure.Equal(now) || status.LastSuccess != initial.LastSuccess || status.NotAfter != initial.NotAfter {
+		t.Fatal("unexpected refusal status", status)
+	}
+}
+
+// Trust only the synthetic wildcard served at each step. A fresh client
+// verifies both the route hostname and the exact replacement certificate.
+func TestReloadVerifiedRouteHandshake(t *testing.T) {
+	policy, err := previeworigin.New("https://control.test", "https://preview.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := policy.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, a, b := newFake(t)
+	var log bytes.Buffer
+	certs, err := NewCertificates(files.read, files.check, time.Now, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := TLSConfig(policy, certs)
+	verify := func(expected tls.Certificate) {
+		t.Helper()
+		leaf, err := leafOf(&expected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roots := x509.NewCertPool()
+		roots.AddCert(leaf)
+		state, err := resume(t, server, &tls.Config{ServerName: host, RootCAs: roots, MinVersion: tls.VersionTLS13})
+		if err != nil || state.DidResume || len(state.VerifiedChains) == 0 || !state.PeerCertificates[0].Equal(leaf) {
+			t.Fatal("fresh verified handshake failed", err)
+		}
+	}
+	verify(a)
+	files.set("invalid")
+	if changed, err := certs.Reload(); changed || err == nil {
+		t.Fatal("bad pair accepted")
+	}
+	verify(a)
+	files.set("b")
+	if changed, err := certs.Reload(); !changed || err != nil {
+		t.Fatal("renewal refused", err)
+	}
+	verify(b)
 }

@@ -62,6 +62,9 @@ func (s *Reader) PublicationTrace(ctx context.Context, id string) (PublicationTr
 	if e := privateDirectory(s.fd); e != nil {
 		return t, e
 	}
+	if err := requireNoExportHold(s.fd, id); err != nil {
+		return t, err
+	}
 	names, e := inventory(s.fd, 4096)
 	if e != nil {
 		return t, e

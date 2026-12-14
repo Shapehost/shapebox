@@ -16,7 +16,12 @@ import (
 // only (the ordinary path has no history for it).
 func checkpointStoppedReplayFixture(t *testing.T) (*PersistentManager, PersistentStatus, string) {
 	t.Helper()
-	p, s, c, put := checkpointProjectionFixture(t)
+	return checkpointStoppedFixture(t, checkpointFixtureOptions{}, nil)
+}
+
+func checkpointStoppedFixture(t *testing.T, opts checkpointFixtureOptions, shutdown func(PersistentStatus, string) *ShutdownEvidence) (*PersistentManager, PersistentStatus, string) {
+	t.Helper()
+	p, s, c, put := checkpointProjectionFixtureWith(t, opts)
 	status := observationFixture()
 	status.RuntimeProfile = &c.Manifest.Resources
 	status.RuntimeProfileSHA256 = c.Manifest.Resources.SHA256()
@@ -38,6 +43,9 @@ func checkpointStoppedReplayFixture(t *testing.T) (*PersistentManager, Persisten
 	status.StoppedAt = &exited
 	status.Evidence.CleanupVerified = true
 	status.Shutdown = &ShutdownEvidence{Version: 1, StopOperationID: stopID, StartOperationID: status.OperationID, StartCommandSHA256: status.CommandSHA256, GuestBootID: status.GuestBootID, ProcessExited: true, Outcome: "unconfirmed_exit"}
+	if shutdown != nil {
+		status.Shutdown = shutdown(status, stopID)
+	}
 	dir := filepath.Join(p.Workspace, "persistent-checkpoints")
 	for name, value := range map[string]any{c.Identity.OperationID + ".resume-intent.json": c, c.Identity.OperationID + ".resumed.json": resumed, c.Identity.OperationID + ".resume-exited.json": proof, c.Identity.OperationID + ".checkpoint-stop-intent.json": checkpointStopIntent{Version: 1, StopOperationID: stopID, Runtime: runtime}, c.Identity.OperationID + ".checkpoint-stopped.json": status} {
 		if e := writeExclusive(dir, name, value); e != nil {

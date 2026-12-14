@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 import service_split_smoke
 
 from checkpoint_network_config import NAMES, load, public_provenance
@@ -32,6 +32,21 @@ class NetworkConfigurationTests(unittest.TestCase):
             self.assertNotIn('credential_file', public_provenance(config))
             binary = Path(d) / 'lab-network-io'; binary.write_bytes(b'changed')
             with self.assertRaisesRegex(RuntimeError, 'pin mismatch'): load(path, d)
+
+    def test_network_pins_cover_the_installed_cli_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, config = self.fixture(d)
+            pins = config['binary_sha256']
+            self.assertEqual(set(pins), {'control-plane', 'shapebox', 'node-agent', 'guest-agent', 'lab-network-io'})
+            (Path(d) / 'vmctl').write_bytes((Path(d) / 'shapebox').read_bytes())
+            (Path(d) / 'vmctl').chmod(0o700)
+            pins['vmctl'] = pins['shapebox']
+            for case in ('both', 'legacy-only'):
+                if case == 'legacy-only':
+                    del pins['shapebox']
+                path.write_text(json.dumps(config))
+                with self.subTest(case=case), self.assertRaisesRegex(RuntimeError, 'Exact five-binary'):
+                    load(path, d)
 
     def test_rejects_unpinned_duplicate_public_and_oversized_inputs(self):
         for kind in ('missing-pin', 'duplicate', 'public', 'oversized', 'symlink'):
@@ -117,17 +132,28 @@ class ClosedGateConfigurationTests(unittest.TestCase):
     def test_helper_identity_requires_installed_and_proc_pins_and_stable_main_pid(self):
         from checkpoint_network_config import helper_identity
         digest = 'd'*64
-        installed = '/opt/agents-cloud-services/releases/'+digest+'/node-agent'
+        installed = '/opt/shapebox-services/releases/'+digest+'/node-agent'
         def read(path, *args, **kwargs):
             return 'Uid:\t0\t0\t0\t0\n' if str(path).endswith('/status') else '42 (node-agent) S '+'0 '*18+'123\n'
-        with patch('checkpoint_network_config.subprocess.check_output',side_effect=['42\n','42\n']), patch.object(Path,'read_text',read), patch('checkpoint_network_config.os.readlink',return_value=installed), patch('checkpoint_network_config.verify_root_executable') as verify:
+        with patch('checkpoint_network_config.subprocess.check_output',side_effect=['42\n','42\n']) as show, patch.object(Path,'read_text',read), patch('checkpoint_network_config.os.readlink',return_value=installed), patch('checkpoint_network_config.verify_root_executable') as verify:
             result = helper_identity(digest)
+            self.assertEqual(show.call_args_list, [
+                call(['systemctl', 'show', 'shapebox-helper.service', '--property=MainPID', '--value'],
+                     text=True, timeout=5)
+            ] * 2)
             self.assertEqual(result['helper_pid'],42)
             self.assertEqual(result['helper_start_ticks'],123)
             self.assertEqual(verify.call_count,2)
             self.assertEqual(verify.call_args_list[0].args,(Path(installed),digest))
             self.assertEqual(verify.call_args_list[1].args,(Path('/proc/42/exe'),digest))
             self.assertEqual(verify.call_args_list[1].kwargs,dict(proc_exe=True))
+        legacy = '/opt/agents-cloud-services/releases/' + digest + '/node-agent'
+        with patch('checkpoint_network_config.subprocess.check_output', return_value='42\n'), \
+                patch.object(Path, 'read_text', read), patch('checkpoint_network_config.os.readlink', return_value=legacy), \
+                patch('checkpoint_network_config.verify_root_executable') as verify:
+            with self.assertRaisesRegex(RuntimeError, 'release identity differs'):
+                helper_identity(digest)
+            verify.assert_not_called()
         with patch('checkpoint_network_config.subprocess.check_output',side_effect=['42\n','43\n']), patch.object(Path,'read_text',read), patch('checkpoint_network_config.os.readlink',return_value=installed), patch('checkpoint_network_config.verify_root_executable'):
             with self.assertRaisesRegex(RuntimeError,'changed during'): helper_identity(digest)
 

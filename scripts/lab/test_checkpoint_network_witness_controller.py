@@ -12,31 +12,121 @@ from unittest.mock import patch
 
 from checkpoint_network_gate_artifacts import archive_released_marker
 from checkpoint_network_witness_controller import orchestrate, validate_acceptance, final_summary, MAX_REPORT
+from checkpoint_network_fixture import payload
+import checkpoint_network_witness_replay as replay
 import test_checkpoint_network_witness_observer as witness_tests
 
 
-def fixture():
-    gate, rows = witness_tests.WitnessGateTests().fixture()
+RUN = 'a' * 32
+BOOT = '01234567-89ab-cdef-0123-456789abcdef'
+
+
+def client(seq):
+    receipt = dict(version=1, mac='1'*64, committed_at='2026-11-15T00:00:01.123Z', run_id=RUN, sequence=seq, payload_bytes=8,
+                   payload_sha256=replay.digest(payload(RUN, seq, 'request', 8)),
+                   response_sha256=replay.digest(payload(RUN, seq, 'response', 8)))
+    return dict(pid=77, start_ticks=88, boot_id=BOOT, process_started_at='started',
+                sequence=seq, receipt=receipt, pinned_ipv4='8.8.8.8', ledger_bytes=100*seq,
+                ledger_sha256=replay.digest(str(seq).encode()), verified_request_payload_bytes=8*seq,
+                verified_response_payload_bytes=8*seq)
+
+
+def restore(runtime, i):
+    def config(slot):
+        return dict(slot=slot, guest_cidr=f'10.252.0.{slot*4+2}/30', gateway=f'10.252.0.{slot*4+1}',
+                    mac=f'06:00:fc:00:{slot:02x}:02', gateway_mac=f'02:00:00:00:00:{slot:02x}')
+
+    op, target = runtime['operation_id'], config(2-i%2)
+    request = dict(version=1, resume_operation_id=op, resume_command_sha256=runtime['command_sha256'],
+                   runtime_id=op, guest_boot_id=BOOT, agent_epoch='f'*32, generation=i+1,
+                   claim_sha256='e'*64, source_config=config(1+i%2), target_config=target)
+    stage = dict(version=1, operation_id=op, claim_sha256=request['claim_sha256'], gateway_mac=target['gateway_mac'],
+                 config=dict(guest_cidr=target['guest_cidr'], guest_ip=target['guest_cidr'].split('/')[0],
+                             gateway=target['gateway'], mac=target['mac'], dns_server='1.1.1.1', tap_name='tap0'))
+    ack = dict(version=1, request_sha256=replay.digest(replay.wire(request)[:-1]), guest_boot_id=BOOT,
+               agent_epoch=request['agent_epoch'], generation=i+1,
+               observed=dict(config=target.copy(), ifindex=2, up=True, ipv6_disabled=True, dns='1.1.1.1'))
+    return dict(version=1, stage=stage, request=request, acknowledgement=ack,
+                activation=dict(version=1, stage=copy.deepcopy(stage)))
+
+
+def joint_disk_fixture(product, count):
+    from checkpoint_io_reliability_fixture import RECORD_BYTES, WRITER_SCRIPT_SHA256, record
+    from checkpoint_joint_capacity import joint_limit, RESERVE, MAX_NETWORK_LEDGER_BYTES
+
+    net = product['checkpoint_network']
+    before = dict(root=dict(device=10, available_bytes=1 << 30, block_bytes=4096),
+                  data=dict(device=11, available_bytes=512 << 20, block_bytes=4096))
+    after = copy.deepcopy(before)
+    after['data']['available_bytes'] -= 8 << 20
+    client_bytes = 8 << 20
+    cap = joint_limit(before, after, client_bytes)
+    net['joint_capacity'] = dict(before=before, after=after, client_bytes=client_bytes, max_records=cap)
+    net['ledger_disk_preflight'] = dict(root_available_bytes=before['root']['available_bytes'],
+                                        data_available_bytes=before['data']['available_bytes'],
+                                        max_bytes_per_ledger=MAX_NETWORK_LEDGER_BYTES,
+                                        reserve_bytes_per_filesystem=RESERVE)
+    disk = dict(completed=True, requested_cycles=count, verified_cycles=count,
+                same_writer_all_cycles=True, acknowledged_prefixes_verified=True,
+                filesystem_devices=dict(root=10, data=11), disk_activity=True, network_activity=False,
+                max_records=cap, max_bytes_per_disk=cap * RECORD_BYTES, cycles=[])
+    digest = hashlib.sha256(record(1))
+    for i, cycle in enumerate(net['cycles']):
+        writer = dict(cycle=i+1, machine_generation=cycle['machine_generation'])
+        for j, phase in enumerate(('before', 'after')):
+            ack = 2*i+j+2
+            digest.update(record(ack))
+            now = 1794700800 + i*10 + j*5
+            writer[phase] = dict(pid=79, start_ticks=90, boot_id=BOOT, ack=ack,
+                                 unix_time=now, host_before=now - 0.1, host_after=now + 0.1,
+                                 root_sha256=digest.hexdigest(), data_sha256=digest.hexdigest(),
+                                 max_records=cap, acknowledged_bytes_per_disk=ack * RECORD_BYTES,
+                                 writer_script_sha256=WRITER_SCRIPT_SHA256)
+        disk['cycles'].append(writer)
+    disk.update(stage='cycle_verified', before=writer['before'])
+    product['checkpoint_io_reliability'] = net['disk_workload'] = disk
+
+
+def fixture(count=2):
+    from test_network_endpoint_rotation import completed_fixture
+    gate, samples = witness_tests.WitnessGateTests().fixture()
     gate.update(version=1, command_sha256='c'*64)
     raw = json.dumps(gate).encode()
-    report_id='service-split-'+'d'*12
-    operation=dict(operation_id='b'*32,command_sha256='c'*64)
-    request=dict(resume_operation_id='b'*32,resume_command_sha256='c'*64)
-    report=dict(id=report_id,passed=True,cleanup_verified=True,
-                checkpoint_gate_released_artifact=dict(file='checkpoint-gate-released.json',bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest()),
-                linux_product_candidate=dict(managed_checkpoint=dict(completed=True,cycles=[dict(resume_runtime=operation),{}]),
-                  checkpoint_network=dict(completed=True,run_id='a'*32,cycles=[dict(network_restore=dict(request=request)),{}])))
-    from test_network_endpoint_rotation import completed_fixture
-    terminal_fixture = completed_fixture()['linux_product_candidate']
-    managed = report['linux_product_candidate']['managed_checkpoint']
-    network = report['linux_product_candidate']['checkpoint_network']
-    managed.update({k:v for k,v in terminal_fixture['managed_checkpoint'].items() if k != 'cycles'})
-    managed['cycles'][-1] = terminal_fixture['managed_checkpoint']['cycles'][-1]
-    network['same_ram_network_process'] = True
-    network['cycles'][-1] = terminal_fixture['checkpoint_network']['cycles'][-1]
-    return dict(report_raw=json.dumps(report).encode(),gate_raw=raw,samples_raw=b''.join(json.dumps(row).encode()+b'\n' for row in rows),
-                summary=dict(id=report_id,passed=True,cleanup_verified=True,checkpoint_network_cycles=2),run_id='a'*32,
-                clocks=dict(before=dict(witness=(0,0),lab=(0,0)),after=dict(witness=(0,0),lab=(0,0))))
+    report_id = 'service-split-' + 'd'*12
+    terminal = completed_fixture()['linux_product_candidate']['managed_checkpoint']
+    base = terminal['cycles'][-1]
+    managed = dict(completed=True, cycles=[], same_ram_process_all_resumes=True, peer_preserved=True)
+    managed.update({k:v for k,v in terminal.items() if k != 'cycles'})
+    network = dict(completed=True, run_id=RUN, cycles=[], same_ram_network_process=True,
+                   authenticated_receipt_progress=True, durable_ledger_prefixes_verified=True, verified_cycles=count)
+    report = dict(id=report_id, passed=True, cleanup_verified=True,
+                  checkpoint_gate_released_artifact=dict(file='checkpoint-gate-released.json', bytes=len(raw),
+                                                         sha256=hashlib.sha256(raw).hexdigest()),
+                  linux_product_candidate=dict(first_generation=1, managed_checkpoint=managed, checkpoint_network=network))
+    def counter(index):
+        now = 1794700800 + index * 10
+        return dict(pid=78, start_ticks=89, boot_id=BOOT, value=100001 + index,
+                    unix_time=now, host_before=now - 0.1, host_after=now + 0.1)
+
+    for i in range(count):
+        cycle = copy.deepcopy(base)
+        cycle.update(before=counter(i), after=counter(i+1))
+        runtime = cycle['resume_runtime']
+        if i:
+            runtime.update(operation_id=f'{i:032x}', command_sha256=f'{i:064x}')
+            cycle['source_exit'] = dict(runtime=copy.deepcopy(managed['cycles'][-1]['resume_runtime']))
+        cycle['checkpoint_id'] = f'{1000+i:032x}'
+        cycle['machine'].update(generation=i+2, assignment_id=f'{500+i:032x}', current_operation_id=runtime['operation_id'])
+        managed['cycles'].append(cycle)
+        network['cycles'].append(dict(cycle=i+1, machine_generation=i+2, network_restore=restore(runtime, i),
+                                      before=client(6+i*2), after=client(7+i*2)))
+    managed['cleanup_receipt']['command']['checkpoints'] = [dict(checkpoint_id=cycle['checkpoint_id'])]
+    joint_disk_fixture(report['linux_product_candidate'], count)
+    samples[0]['sequence'] = 0
+    samples[-1]['sequence'] = 7+count*2
+    return dict(report_raw=replay.wire(report), gate_raw=raw, samples_raw=b''.join(map(replay.wire, samples)),
+                summary=dict(id=report_id, passed=True, cleanup_verified=True, checkpoint_network_cycles=count),
+                run_id=RUN, clocks=dict(before=dict(witness=(0,0),lab=(0,0)),after=dict(witness=(0,0),lab=(0,0))))
 
 
 class Process:
@@ -78,7 +168,7 @@ class ControllerTests(unittest.TestCase):
             values['report_raw']=json.dumps(report).encode()
             with self.subTest(fault=fault),self.assertRaises(ValueError):validate_acceptance(**values)
 
-    def run_controller(self,directory,fault=None):
+    def run_controller(self,directory,fault=None,expected_cycles=2):
         values=fixture();events=[];processes=[]
         if fault=='missing-marker':values['missing_marker']=True
         def factory(argv,**kwargs):
@@ -114,7 +204,7 @@ class ControllerTests(unittest.TestCase):
             if fault=='clock-drift' and len(captures)==2:row['lab']=(.08,.1)
             return row
         with patch('checkpoint_network_witness_controller.capture_clock_window',side_effect=capture),patch('checkpoint_network_witness_controller.measure_clock',side_effect=probe),patch('checkpoint_network_witness_controller.os.killpg',side_effect=OSError('cleanup failed') if fault=='cleanup' else None):
-            proof=orchestrate(witness=Reader(values),lab=Reader(values),run_id=values['run_id'],directory=directory,command=['operator-command'],timeout=30,process_factory=factory)
+            proof=orchestrate(witness=Reader(values),lab=Reader(values),run_id=values['run_id'],directory=directory,command=['operator-command'],timeout=30,process_factory=factory,expected_cycles=expected_cycles)
         self.assertEqual(events[:4],['clock','clock','sampler','run'])
         self.assertEqual(events[4:],['clock','clock'])
         return proof

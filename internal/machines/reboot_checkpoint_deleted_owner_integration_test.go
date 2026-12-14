@@ -144,8 +144,8 @@ func newRebootCheckpointDeletedCP(t *testing.T, variant string, beforeComplete f
 		f.anchor, manifests = anchor, []checkpoint.Manifest{manifest}
 	case "resuspended", "collected":
 		manifests = checkpointDeletedResuspend(t, f, variant == "collected")
-	case "stopped":
-		manifests = checkpointDeletedStopped(t, f)
+	case "stopped", "stop-completed", "two-resumes", "no-shutdown", "changed-runtime":
+		manifests = checkpointDeletedStopped(t, f, variant)
 	default:
 		current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "c102-"+variant)
 		f.resume = &current
@@ -286,15 +286,24 @@ func checkpointDeletedResuspend(t *testing.T, f *rebootCheckpointDeletedCP, coll
 // resumed runtime (no second suspend), through the real paths. Its delete
 // starts from a runtime no pinned suspend ended: outside version 1 on both
 // sides.
-func checkpointDeletedStopped(t *testing.T, f *rebootCheckpointDeletedCP) []checkpoint.Manifest {
+func checkpointDeletedStopped(t *testing.T, f *rebootCheckpointDeletedCP, variant string) []checkpoint.Manifest {
 	t.Helper()
 	s, ctx, cert := f.s, f.ctx, f.cert
 	current, receipt := collectionResumeAttempt(t, s, ctx, cert, f.start, "c102-first", nil)
 	if _, _, e := s.CompleteResume(ctx, cert, receipt); e != nil {
 		t.Fatal("resume completion", e)
 	}
+	var manifests []checkpoint.Manifest
+	if variant == "two-resumes" {
+		manifests = append(manifests, receipt.Command.Manifest)
+		current, receipt = collectionResumeAttempt(t, s, ctx, cert, current, "c102-second", &receipt)
+		if _, _, e := s.CompleteResume(ctx, cert, receipt); e != nil {
+			t.Fatal(e)
+		}
+	}
 	f.resume = &current
-	if _, _, e := s.Stop(ctx, "operator", execProject, current.MachineID, "c102-stop"); e != nil {
+	request, _, e := s.Stop(ctx, "operator", execProject, current.MachineID, "c102-stop")
+	if e != nil {
 		t.Fatal(e)
 	}
 	now := time.Now().UTC()
@@ -302,10 +311,24 @@ func checkpointDeletedStopped(t *testing.T, f *rebootCheckpointDeletedCP) []chec
 	stopped.State = "stopped"
 	stopped.StoppedAt = &now
 	stopped.Evidence.CleanupVerified = true
+	if variant != "stopped" && variant != "no-shutdown" {
+		code := 0
+		stopped.Shutdown = &hostruntime.ShutdownEvidence{Version: 1, StopOperationID: request.OperationID,
+			StartOperationID: current.OperationID, StartCommandSHA256: current.SHA256(),
+			GuestBootID: stopped.GuestBootID, ProcessExited: true, ExitCode: &code, Outcome: "unconfirmed_exit"}
+	}
+	if variant == "changed-runtime" {
+		stopped.Evidence.RuntimeUID++
+	}
 	if _, _, e := s.ObserveRuntime(ctx, cert, RuntimeObservation{ReportKey: strings.Repeat("8", 32), OperationID: current.OperationID, CommandSHA256: current.SHA256(), ObservedAt: now, Status: stopped}); e != nil {
 		t.Fatal("stop observation", e)
 	}
-	return []checkpoint.Manifest{receipt.Command.Manifest}
+	if variant != "stopped" {
+		if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: request.OperationID, CommandSHA256: current.SHA256(), Status: stopped}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	return append(manifests, receipt.Command.Manifest)
 }
 
 // TestRebootRegistrationRefusesStoppedAfterResumeCheckpointDeletedOwner: a
@@ -465,6 +488,7 @@ func TestRebootRegistrationAcceptsCheckpointDeletedOwner(t *testing.T) {
 					}
 				}
 			}
+			addStorageOnlyViewer(t, f.rebootCollectionCP)
 			// CD2: storage-only collection, nothing released.
 			before := holdState(t, f.rebootCollectionCP)
 			next := f.fresh(t, strings.Repeat("3", 32), f.graph, 10*time.Minute)
@@ -472,6 +496,8 @@ func TestRebootRegistrationAcceptsCheckpointDeletedOwner(t *testing.T) {
 			if e != nil || command.CheckpointDeletedOwner == nil || *command.CheckpointDeletedOwner != f.binding() || command.Version != 2 || command.DeletedOwner != nil || command.CleanedOwner != nil {
 				t.Fatal("checkpoint-deleted collection admission", e)
 			}
+			checkStatus := storageOnlyStatusCheck(t, f.rebootCollectionCP, f.machine, f.peer.MachineID, f.command.OperationID, command.OperationID)
+			checkStatus("running")
 			// The admission's operations row carries exactly one
 			// reboot.collect event, written in its transaction.
 			wantOperatorAdmissions(t, f.ctx, f.db, "machine.reboot.collect", "operator", false)
@@ -497,12 +523,15 @@ func TestRebootRegistrationAcceptsCheckpointDeletedOwner(t *testing.T) {
 				t.Fatal("checkpoint-deleted collection grant", e)
 			}
 			receipt := collectionReceipt(command, f.graph, next.Registration.CurrentGeneration)
+			checkStatus("running")
 			if e = f.s.CompleteRebootCollection(f.ctx, f.cert, command.OperationID, receipt); e != nil {
 				t.Fatal("checkpoint-deleted collection completion", e)
 			}
+			checkStatus("succeeded")
 			if e = f.s.CompleteRebootCollection(f.ctx, f.cert, command.OperationID, receipt); e != nil {
 				t.Fatal("checkpoint-deleted collection replay", e)
 			}
+			checkStatus("succeeded")
 			var status, kind string
 			if e = f.db.QueryRowContext(f.ctx, `SELECT status,observed_state->>'kind' FROM operations WHERE id=$1`, command.OperationID).Scan(&status, &kind); e != nil || status != "succeeded" || kind != "reboot_checkpoint_deleted_owner_collection" {
 				t.Fatal("collection operation", status, kind, e)

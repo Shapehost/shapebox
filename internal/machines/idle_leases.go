@@ -13,6 +13,21 @@ func scanLease(row scanner) (KeepaliveLease, error) {
 	e := row.Scan(&l.ID, &l.MachineID, &l.Generation, &l.ExpiresAt, &l.ReleasedAt)
 	return l, e
 }
+
+// A lease returned by INSERT or UPDATE is provisional until commit. On a
+// lost acknowledgement the caller can read the current lease state.
+func commitLease(ctx context.Context, tx *sql.Tx, p auth.Principal, lease KeepaliveLease) (KeepaliveLease, error) {
+	// An individual lease row can remain locked past session expiry even
+	// after admission through the machine lock.
+	if err := checkIdleExpiry(ctx, tx, p); err != nil {
+		return KeepaliveLease{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return KeepaliveLease{}, err
+	}
+	return lease, nil
+}
+
 func (s *Store) AcquireKeepalive(ctx context.Context, p auth.Principal, project, machine, key string, ttl int) (KeepaliveLease, error) {
 	var z KeepaliveLease
 	if ttl < 30 || ttl > 300 || !text(key, 256) {
@@ -23,23 +38,21 @@ func (s *Store) AcquireKeepalive(ctx context.Context, p auth.Principal, project,
 		return z, e
 	}
 	defer tx.Rollback()
-	if e = idlePrincipal(ctx, tx, p, project); e != nil {
-		return z, e
-	}
-	if e = idleLock(ctx, tx, machine); e != nil {
+	if e = lockIdleAction(ctx, tx, p, project, machine); e != nil {
 		return z, e
 	}
 	m, e := idleMachine(ctx, tx, project, machine)
 	if e != nil {
 		return z, e
 	}
+	var result KeepaliveLease
 	var oldTTL int
-	e = tx.QueryRowContext(ctx, `SELECT `+leaseColumns+`,ttl_seconds FROM machine_keepalive_leases WHERE machine_id=$1 AND auth_session_id=$2 AND request_key=$3`, machine, p.SessionID, key).Scan(&z.ID, &z.MachineID, &z.Generation, &z.ExpiresAt, &z.ReleasedAt, &oldTTL)
+	e = tx.QueryRowContext(ctx, `SELECT `+leaseColumns+`,ttl_seconds FROM machine_keepalive_leases WHERE machine_id=$1 AND auth_session_id=$2 AND request_key=$3`, machine, p.SessionID, key).Scan(&result.ID, &result.MachineID, &result.Generation, &result.ExpiresAt, &result.ReleasedAt, &oldTTL)
 	if e == nil {
 		if oldTTL != ttl {
 			return z, ErrConflict
 		}
-		return z, tx.Commit()
+		return commitLease(ctx, tx, p, result)
 	}
 	if e != sql.ErrNoRows {
 		return z, e
@@ -63,11 +76,11 @@ func (s *Store) AcquireKeepalive(ctx context.Context, p auth.Principal, project,
 	if e != nil {
 		return z, e
 	}
-	z, e = scanLease(tx.QueryRowContext(ctx, `INSERT INTO machine_keepalive_leases(id,machine_id,user_id,auth_session_id,generation,request_key,ttl_seconds,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,LEAST(clock_timestamp()+make_interval(secs=>$7::integer),(SELECT expires_at FROM auth_sessions WHERE id=$4))) RETURNING `+leaseColumns, lid, machine, p.User.ID, p.SessionID, m.Generation, key, ttl))
+	result, e = scanLease(tx.QueryRowContext(ctx, `INSERT INTO machine_keepalive_leases(id,machine_id,user_id,auth_session_id,generation,request_key,ttl_seconds,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,LEAST(clock_timestamp()+make_interval(secs=>$7::integer),(SELECT expires_at FROM auth_sessions WHERE id=$4))) RETURNING `+leaseColumns, lid, machine, p.User.ID, p.SessionID, m.Generation, key, ttl))
 	if e != nil {
 		return z, e
 	}
-	return z, tx.Commit()
+	return commitLease(ctx, tx, p, result)
 }
 func (s *Store) RenewKeepalive(ctx context.Context, p auth.Principal, project, machine, lease string, ttl int) (KeepaliveLease, error) {
 	return s.changeKeepalive(ctx, p, project, machine, lease, ttl, false)
@@ -85,23 +98,21 @@ func (s *Store) changeKeepalive(ctx context.Context, p auth.Principal, project, 
 		return z, e
 	}
 	defer tx.Rollback()
-	if e = idlePrincipal(ctx, tx, p, project); e != nil {
-		return z, e
-	}
-	if e = idleLock(ctx, tx, machine); e != nil {
+	if e = lockIdleAction(ctx, tx, p, project, machine); e != nil {
 		return z, e
 	}
 	m, e := idleMachine(ctx, tx, project, machine)
 	if e != nil {
 		return z, e
 	}
+	var result KeepaliveLease
 	if release {
-		z, e = scanLease(tx.QueryRowContext(ctx, `UPDATE machine_keepalive_leases SET released_at=COALESCE(released_at,clock_timestamp()) WHERE id=$1 AND machine_id=$2 AND auth_session_id=$3 AND user_id=$4 RETURNING `+leaseColumns, lease, machine, p.SessionID, p.User.ID))
+		result, e = scanLease(tx.QueryRowContext(ctx, `UPDATE machine_keepalive_leases SET released_at=COALESCE(released_at,clock_timestamp()) WHERE id=$1 AND machine_id=$2 AND auth_session_id=$3 AND user_id=$4 RETURNING `+leaseColumns, lease, machine, p.SessionID, p.User.ID))
 	} else {
 		if m.DesiredState != "running" || m.ObservedState != "running" {
 			return z, ErrConflict
 		}
-		z, e = scanLease(tx.QueryRowContext(ctx, `UPDATE machine_keepalive_leases SET expires_at=LEAST(clock_timestamp()+make_interval(secs=>$5::integer),(SELECT expires_at FROM auth_sessions WHERE id=$3)) WHERE id=$1 AND machine_id=$2 AND auth_session_id=$3 AND user_id=$4 AND generation=$6 AND released_at IS NULL AND expires_at>clock_timestamp() RETURNING `+leaseColumns, lease, machine, p.SessionID, p.User.ID, ttl, m.Generation))
+		result, e = scanLease(tx.QueryRowContext(ctx, `UPDATE machine_keepalive_leases SET expires_at=LEAST(clock_timestamp()+make_interval(secs=>$5::integer),(SELECT expires_at FROM auth_sessions WHERE id=$3)) WHERE id=$1 AND machine_id=$2 AND auth_session_id=$3 AND user_id=$4 AND generation=$6 AND released_at IS NULL AND expires_at>clock_timestamp() RETURNING `+leaseColumns, lease, machine, p.SessionID, p.User.ID, ttl, m.Generation))
 	}
 	if e == sql.ErrNoRows {
 		return z, ErrConflict
@@ -109,5 +120,5 @@ func (s *Store) changeKeepalive(ctx context.Context, p auth.Principal, project, 
 	if e != nil {
 		return z, e
 	}
-	return z, tx.Commit()
+	return commitLease(ctx, tx, p, result)
 }

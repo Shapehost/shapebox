@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,7 +13,7 @@ import (
 )
 
 // SNP-06/SNP-13 S1: the holder routes are administrator only, answer typed
-// refusals as 409 with the reason, accept only the node filter as a query,
+// refusals as 409 with the reason, accept filters only on the listing,
 // and the node's collection-next accepts an optional credential_role that is
 // recorded as evidence only.
 func TestPublicationCredentialHolderRoutes(t *testing.T) {
@@ -216,5 +217,63 @@ func TestPublicationCredentialRotationRoutes(t *testing.T) {
 	}
 	if got = call("GET", "/v1/publication-credential-holders?rotation_due=true", "", admin); strings.TrimSpace(got.body) != `{"holders":[],"truncated":false}` {
 		t.Fatal("rotated row still due", got)
+	}
+}
+
+func TestPublicationHolderPageRoutes(t *testing.T) {
+	f := newAuthzFixture(t)
+	const limit = machines.PublicationHolderListLimit
+	// Equal grant timestamps force a page boundary inside the ID tie-breaker.
+	_, err := f.db.ExecContext(f.ctx, `INSERT INTO snapshot_publication_credential_holders
+        (id,node_id,backend_id,backend_config_sha256,backend_scope,role,granted_by,granted_at)
+        SELECT lpad(to_hex(i),32,'0'),'node-a','backend-'||i,repeat('a',64),'local','publisher',$1,now()
+        FROM generate_series(1,$2::integer) AS i`, f.admin.id, limit+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE nodes SET state='Revoked',revoked_at=clock_timestamp() WHERE id='node-a'`); err != nil {
+		t.Fatal(err)
+	}
+	const filters = "?node=node-a&rotation_due=true"
+	page := func(query string) machines.PublicationHolderList {
+		t.Helper()
+		got := f.do(t, authzRequest{method: "GET", path: publicationHoldersPath + query, session: f.admin.token})
+		var out machines.PublicationHolderList
+		if got.status != 200 || json.Unmarshal([]byte(got.body), &out) != nil {
+			t.Fatalf("page status %d", got.status)
+		}
+		if !out.Truncated && strings.Contains(got.body, `"next":`) {
+			t.Fatal("terminal page included next")
+		}
+		return out
+	}
+	first := page(filters)
+	if len(first.Holders) != limit || !first.Truncated || !publicationHolderCursor.MatchString(first.Next) {
+		t.Fatalf("first page size=%d truncated=%v next=%q", len(first.Holders), first.Truncated, first.Next)
+	}
+	continuation := filters + "&after=" + first.Next
+	second := page(continuation)
+	if len(second.Holders) != 1 || second.Truncated || second.Next != "" {
+		t.Fatalf("second page size=%d truncated=%v next=%q", len(second.Holders), second.Truncated, second.Next)
+	}
+	for i, h := range append(first.Holders, second.Holders...) {
+		if h.ID != fmt.Sprintf("%032x", i+1) || !h.RotationDue || h.NodeID != "node-a" {
+			t.Fatalf("unexpected row %d: %+v", i, h)
+		}
+	}
+	for _, tc := range []struct {
+		query, session string
+		want           int
+	}{
+		{continuation, f.owner.token, 403},
+		{"?node=node-a&after=" + first.Next, f.admin.token, 400},
+		{"?rotation_due=true&after=" + first.Next, f.admin.token, 400},
+		{continuation + "&after=" + first.Next, f.admin.token, 400},
+		{filters + "&after=bad", f.admin.token, 400},
+	} {
+		got := f.do(t, authzRequest{method: "GET", path: publicationHoldersPath + tc.query, session: tc.session})
+		if got.status != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.query, got.status, tc.want)
+		}
 	}
 }

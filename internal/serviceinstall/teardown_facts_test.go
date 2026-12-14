@@ -107,19 +107,49 @@ func TestTeardownFactSecretsRecordedWithoutHash(t *testing.T) {
 			secret = append(secret, f.path)
 		}
 	}
+	// Check the constructor at its actual use site. Inline inputs must
+	// explicitly opt into hashing, including after any literal refactor.
 	fs, fn, src := applyFuncBody(t, "apply.go", "inputs")
+	if len(callOffsets(fs, fn, src, "publicationInputFiles(p.Publication)")) != 1 {
+		t.Fatal("publication input path changed")
+	}
+	if runtimeTrustFile([]byte("x")).ticket {
+		t.Fatal("runtime trust must be hashed")
+	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "enrollmentTicketInput" {
+				if string(src[fs.Position(call.Pos()).Offset:fs.Position(call.End()).Offset]) != "enrollmentTicketInput(ticket)" {
+					t.Fatal("enrollment ticket input changed")
+				}
+				if f := enrollmentTicketInput([]byte("x")); f.ticket {
+					secret = append(secret, f.path)
+				}
+			}
+		}
 		lit, ok := n.(*ast.CompositeLit)
-		if !ok || len(lit.Elts) != 4 {
+		if !ok {
 			return true
 		}
-		if id, ok := lit.Elts[3].(*ast.Ident); ok && id.Name == "true" {
-			secret = append(secret, string(src[fs.Position(lit.Elts[0].Pos()).Offset:fs.Position(lit.Elts[0].End()).Offset]))
+		id, ok := lit.Type.(*ast.Ident)
+		if !ok || id.Name != "inputFile" {
+			return true
+		}
+		if len(lit.Elts) != 4 {
+			t.Fatal("unexpected inline inputFile shape")
+		}
+		flag, ok := lit.Elts[3].(*ast.Ident)
+		if !ok || flag.Name != "false" {
+			t.Fatal("unreviewed inline secret input")
 		}
 		return true
 	})
+	fs, fn, src = applyFuncBody(t, "apply.go", "writeInstalledFiles")
+	if len(callOffsets(fs, fn, src, "recordPath(")) != 1 || len(callOffsets(fs, fn, src, "recordPath(f.path, f.mode, f.ticket)")) != 1 {
+		t.Fatal("installer receipt must honor the input secret flag")
+	}
 	sort.Strings(secret)
-	if strings.Join(secret, ",") != configRoot+"/publication-credentials.json,"+`configRoot + "/ticket"` {
+	if strings.Join(secret, ",") != configRoot+"/publication-credentials.json,"+configRoot+"/ticket" {
 		t.Fatalf("noHash files changed: %q", secret)
 	}
 	var layoutSecrets []string

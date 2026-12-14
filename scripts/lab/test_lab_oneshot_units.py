@@ -33,7 +33,7 @@ def go_template(path, variable):
     match = re.search(r'\b%s := `(\[Unit\]\n.*?)`' % variable, source, re.S)
     assert match, (path, variable)
     unit = match.group(1)
-    for name, value in (('REVOKED_EXIT', '77'), ('BINARY', '/opt/agents-cloud-services/releases/' + 'a' * 64 + '/node-agent'),
+    for name, value in (('REVOKED_EXIT', '77'), ('BINARY', '/opt/shapebox-services/releases/' + 'a' * 64 + '/node-agent'),
                         ('STATE', '/var/lib/agents-cloud/service-agent'), ('AGENT_SHA', 'b' * 64), ('DATA_PATH', '/var/lib/agents-cloud')):
         unit = unit.replace(name, value)
     return unit
@@ -106,7 +106,7 @@ class EveryConversionUsesTheGuard(unittest.TestCase):
             if path.name.startswith('test_'):
                 continue
             text = path.read_text()
-            if 'Type=oneshot' not in text or not ('run --ensure-enrolled' in text or 'agents-cloud-node.service' in text):
+            if 'Type=oneshot' not in text or not ('run --ensure-enrolled' in text or 'shapebox-node.service' in text or 'agents-cloud-node.service' in text):
                 continue
             found.append(path.name)
             if path.name in OTHER_ONESHOT:

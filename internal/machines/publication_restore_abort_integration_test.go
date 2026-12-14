@@ -98,10 +98,19 @@ func TestPublicationRestoreAbortDrainReceiptReleasesExactHolds(t *testing.T) {
 		t.Fatal("premature quota release", e)
 	}
 	receipt := publicationAbortTestReceipt(t, drained)
+	checkUnconfirmed := func(commit bool) {
+		t.Helper()
+		v, err := unconfirmedRelease(t, ctx, s, commit).CompletePublicationRestoreAbort(ctx, cert, receipt)
+		if !errors.Is(err, errReleaseCommit) || v.State != "" || v.ReleasedAt != nil {
+			t.Errorf("unconfirmed release: commit=%v state=%q err=%v", commit, v.State, err)
+		}
+	}
+	checkUnconfirmed(false)
 	released, e := s.CompletePublicationRestoreAbort(ctx, cert, receipt)
 	if e != nil || released.State != "released" || !released.ValidFor(*c) {
 		t.Fatal("complete", released, e)
 	}
+	checkUnconfirmed(true) // The replay commit acknowledgement was lost.
 	if _, e = s.CompletePublicationRestoreAbort(ctx, cert, receipt); e != nil {
 		t.Fatal("completion replay", e)
 	}

@@ -464,6 +464,7 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("file-transfers/{id}/release"), Class: authzProject, Body: authzEmpty, Resource: "transfer"},
 	{Method: "GET", Path: authzMachine("file-transfers/{id}/stream"), Class: authzProject, Socket: filestreamrelay.BrowserProtocol, Resource: "transfer"},
 	{Method: "POST", Path: authzMachine("reboot-retire"), Class: authzProject, Body: `{"registration_id":"` + hex32a + `","key":"authz-matrix","process_state_loss_acknowledged":true}`, ProbeMayRefuse: "the fixture holds no recovery root registration; absence is 403"},
+	{Method: "GET", Path: authzMachine("reboot-collect/{id}"), Class: authzProject, Machine: "reboot-machine", Resource: "reboot-collection"},
 	{Method: "POST", Path: authzMachine("reboot-collect"), Class: authzProject, Body: `{"registration_id":"` + hex32a + `","key":"authz-matrix","storage_loss_acknowledged":true}`, ProbeMayRefuse: "the fixture holds no recovery root registration; absence is 403"},
 	// Desktop relay (desktop.go).
 	{Method: "POST", Path: authzMachine("desktops"), Class: authzProject, Body: `{"key":"authz-matrix","mode":"control"}`},

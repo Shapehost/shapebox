@@ -1,11 +1,21 @@
 # M3-05 installed offline snapshot and fork readback
 
-Status: **NOT DRILLED.** This page and its driver fill the M3-05 gap named in
-the M3 exit-gate audit (PR #832, item (a)3). The audit found that no lab window
-covers an installed offline snapshot, and that "visible
-consistency/durability" has no concrete acceptance test. The driver has run
-only against a fake `vmctl`. Nothing here has run on lab02. The definition
-below is **Proposed** and waits for the owner.
+**13 December 2026** · [Installed readback passed](../reports/r8-fresh-install-drill-2026-12-13.md#restore-profile)
+on a disposable nested KVM host for both an ordinary source and a source
+that had completed one direct warm resume. In each run all eight comparisons
+matched, the fork had a different boot ID and the source remained stopped. The driver
+used the released `shapebox` executable via its historical `--vmctl` option.
+The result covers one Linux image and local storage. The separate lab02
+procedure and the broader guarantee for every completed write remain
+pending. The [beta scope](../design/snapshot-portability.md#capture-and-restore-boundaries)
+allows paired local disks from a cleanly stopped machine. It excludes
+memory, live capture and application consistency.
+
+Before creating the source, include the same immutable initramfs in both
+the smoke profile and the registered artifact policy. Without this pin
+an offline snapshot can become ready but restore admission returns
+`no_capacity`. Allow at least two machines in the project and reserve disk
+for the source, the snapshot pair, the fork and qualification.
 
 ## Proposed definition: visible consistency/durability (M3-05)
 
@@ -33,7 +43,7 @@ below is **Proposed** and waits for the owner.
 > - durability beyond the local node (remote publication is M4);
 > - survival of a host power loss or a forced stop.
 
-The check that proves it on an installed host is the readback below. It
+The readback below samples this behavior on an installed host. It
 writes known content on both disks: a file that is fsynced, and a file
 written last with no fsync. It then stops the machine cleanly, snapshots it
 and forks it. Every hash and the marker must read back equal from the fork,
@@ -42,10 +52,10 @@ the fork must boot as a new guest, and the source must stay stopped.
 ## Why the clean stop is proven without host access
 
 The control plane admits a snapshot only for a machine whose desired and
-observed state are both `stopped` (`internal/machines/snapshot.go:207`). Its
+observed state are both `stopped` (`internal/machines/snapshot.go:231`). Its
 stop receipt must also carry an unforced `guest_shutdown_observed` proof that
-covers the root and data filesystems (`internal/machines/snapshot.go:147`,
-via `snapshotStopped` at `:217`). A snapshot that reaches `ready` is
+covers the root and data filesystems (`internal/machines/snapshot.go:171`,
+via `snapshotStopped` at `:241`). A snapshot that reaches `ready` is
 therefore the clean-shutdown proof, and the driver records it as such. A
 forced or unproven stop makes `snapshot-create` fail. The driver then stops
 with `step_FAILED` at stage `snapshot`.
@@ -64,13 +74,15 @@ steps are:
    directory exists. The guest's SHA-256 of each file is the expected value.
    The marker holds a random nonce that only the driver knows.
 2. **Stop.** `vmctl user stop`, then the driver waits for observed
-   `stopped`.
+   `stopped` on the same node, in the same project and generation.
 3. **Snapshot.** `vmctl user snapshot-create`, then the driver waits for
    `ready`. The manifest must be `offline` / `local_ready` and must name the
-   source machine.
+   same project, snapshot, source machine, node, generation and stop
+   operation. The driver records these manifest fields in `manifest_source`
+   before requesting a restore.
 4. **Fork.** `vmctl user snapshot-restore` admits a new machine
    (`internal/machines/snapshot_restore.go:17`). The driver waits until it
-   runs.
+   runs and checks placement in the original project on the source node.
 5. **Read back.** One exec on the fork prints every hash, both markers and
    the fork's boot ID.
 6. **Record.** `receipt.json` holds every expected and fork hash with
@@ -112,7 +124,7 @@ mkdir -m 700 "$E/m305"
 - exit 0 with `readback_equal`;
 - every one of the eight comparisons is `equal`;
 - `fork_boot_differs` is true;
-- `source_after.observed_state` is `stopped`;
+- `source_after.observed_state` is `stopped` and `source_after.same_identity` is true;
 - the manifest reads `offline` / `local_ready`.
 
 `readback_DIFFERS` is an M3-05 finding: stop and report, and do not rerun.
@@ -122,6 +134,11 @@ the snapshot with `vmctl user snapshot-delete`, each with a new request name.
 Wait for `deleted`, then run `observe-settled.sh`.
 
 ## Pins
+
+**Pending merge.** Do not run this revision in the lab until the merged
+files are pinned and this runbook leaves the pending set. The earlier
+[December receipts](../reports/s22-snapshot-browser-2026-12-14.md#historical-durability-and-local-availability)
+used the previous driver.
 
 Checked by `scripts/lab/test_m3_fault_psvn_pins.py`, with the same `AWAITING`
 rule as the [P1/S1/V1/N1 pins](m3-fault-drivers-p1-s1-v1-n1.md#pins).

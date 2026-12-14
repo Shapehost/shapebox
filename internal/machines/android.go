@@ -93,7 +93,7 @@ func (s *Store) GetAndroid(ctx context.Context, p auth.Principal, project, machi
 		return empty, err
 	}
 	r.AndroidRefusal = androidRefusal(c, r)
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 
 // androidRefusal presents a completed install that the guest refused before

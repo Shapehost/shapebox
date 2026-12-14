@@ -152,7 +152,9 @@ B1_SNAP = r'''for d in /proc/[0-9]*; do
 p=${d#/proc/}
 e=$(readlink "$d/exe" 2>/dev/null) || continue
 case "${e##*/}" in chrome|chromium|headless_shell) ;; *) continue;; esac
-if tr '\0' '\n' < "$d/cmdline" 2>/dev/null | grep -q -- '^--type='; then continue; fi
+# Chromium can rewrite argv as one space-separated process title.
+args=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null) || exit 2
+case " $args" in ' ') exit 2;; *' --type='*) continue;; esac
 s=$(cat "$d/stat" 2>/dev/null) || continue
 s=${s##*) }
 set -- $s
@@ -167,6 +169,8 @@ case "${e##*/}" in chrome|chromium|headless_shell) ;; *) echo 'refused: not a br
 s=$(cat "/proc/$p/stat") ; s=${s##*) }
 set -- $s
 [ "${20}" = "$t" ] || { echo 'refused: start time differs'; exit 2; }
+args=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null) || exit 2
+case " $args" in ' '|*' --type='*) echo 'refused: not a browser main process'; exit 2;; esac
 kill -9 "$p" && echo 'killed'
 '''
 
@@ -499,7 +503,7 @@ class Driver:
         pid, start = before[0]
         self.injected = True
         self.r['killed_at'] = now()
-        code, out = process([docker, 'exec', c['CONTAINER'], 'sh', '-c', B1_KILL, 'sh', pid, start], timeout=30)
+        code, out = process([docker, 'exec', self.r['container_id'], 'sh', '-c', B1_KILL, 'sh', pid, start], timeout=30)
         self.r['kill'] = {'exit_code': code, 'killed': out.decode('utf-8', 'replace').split() == ['killed']}
         code, probe = self.client('b1-probe', '--run', c['RUN'], '--deadline', B1_PROBE_DEADLINE, '--interval', B1_PROBE_INTERVAL, timeout=260)
         self.r['probe_exit'] = code
@@ -516,7 +520,7 @@ class Driver:
         return b1_verdict(self.r['kill'], code, probe, self.r['browser_gone'])
 
     def snapshot(self):
-        code, out = process([self.c['DOCKER'], 'exec', self.c['CONTAINER'], 'sh', '-c', B1_SNAP], timeout=30)
+        code, out = process([self.c['DOCKER'], 'exec', self.r['container_id'], 'sh', '-c', B1_SNAP], timeout=30)
         lines = out.decode('utf-8', 'replace').splitlines()
         if code != 0 or not lines or lines[-1] != 'snapshot=complete':
             raise NotRun('browser snapshot incomplete')

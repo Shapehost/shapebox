@@ -1,0 +1,125 @@
+# Checking a witnessed audit tip on the stopped node
+
+**Offline experiment for S04 and INS-46.** A stale authority can return the
+same assignment head on every read in the [paired comparison](teardown-inventory-issuer.md#offline-paired-comparison).
+The [node witness adapter](../../internal/nodeteardown/inventory_freshness.go)
+requires a separate challenge at each walk boundary when ordinary owners
+need independent assignments. No production path calls the adapter.
+
+## Inputs and sequence
+
+1. Independently provision a dedicated Ed25519 witness public key and the
+   complete [assignment head](../../internal/teardownproof/assignments.go)
+   from the [chain review](../../internal/machines/teardown_assignment_authority.go).
+   Authenticate that delivery outside the database and inventory export.
+   The witness signs only the audit tip. The reviewed assignment digest
+   must travel with the tip over the authenticated channel.
+2. Set one review context with a deadline no later than inventory expiry.
+   Both callbacks must honor cancellation and enforce transport timeouts.
+   The adapter checks the deadline directly before reading authority and
+   after each callback, including when cancellation delivery is delayed.
+   It rejects a missing deadline or one beyond the pinned export expiry.
+   It checks again after signature verification and the final local recheck.
+   It cannot interrupt a callback that ignores cancellation.
+3. Supply the authority reader and witness to the private
+   [locked comparison](../../internal/nodeteardown/inventory_paired_linux.go).
+   It constructs the challenged source internally. Without a witness it
+   rejects any assignment head and requires the journal and warm manifests
+   to identify every owner on both walks.
+   Each witnessed read requires the pinned assignment head
+   and checks that the witness key differs from the inventory and selected
+   execution keys. It then sends only the pinned node ID and a new 32-byte
+   nonce to the witness. The verifier checks the [v1 signature](teardown-inventory-issuer.md#challenged-assignment-head)
+   and exact node, plan, generation, sequence and row hash.
+4. The [paired verifier](../../internal/nodeteardown/inventory_issuer.go)
+   reads authority before, between and after the two local walks. A change
+   to the audit tip requires a new chain review even when the ordinary
+   owners are unchanged. The final local checks compare the installation,
+   stopped services, root and terminal records again, then recheck the
+   checkpoint file through the pinned descriptors. A witnessed success
+   requires three fresh challenges and four checkpoint reads under the
+   original deadline. The [locked rehearsal](../reports/teardown-final-refresh-2026-12-14.md)
+   covers changes during the second walk and final callbacks.
+
+The [read-only control-plane comparison](../../internal/machines/teardown_assignment_read.go)
+uses two repeatable-read snapshots around independent challenges. The
+[chain reader](../../internal/audit/assignment_read.go) refuses an audit
+writer and requires a complete history of at most 16,384 events. Both
+reads require the expected durable schema, full row visibility, an active
+administrator and a fully cordoned node. At most 1,024 delete operations
+are reviewed. Command and deletion inputs are bounded to 64 KiB each
+and 16 MiB combined. Missing data or a changed projection refuses.
+The dedicated reader in the [PostgreSQL test](../../internal/machines/teardown_assignment_read_integration_test.go)
+uses separate SELECT privileges. No grants were added to installed roles.
+
+At `c88eb0ba0` the [combined review](../../internal/machines/teardown_inventory_assignment_review.go)
+runs the restricted assignment reader before each inventory snapshot.
+The audit reader and inventory store use separate connection pools. Each
+assignment review issues two challenges outside SQL. The external reviewer
+must return identical scope and revision before and after each review.
+The inventory key must differ from the witness key. A change to the tip,
+assignment digest, original command, cordon or revision withholds both
+results. The signed inventory does not include the assignment head.
+Independent authenticated transport and retention of that head are still
+required. Neither database read prevents changes after its transaction.
+
+The [Linux checkpoint reader](../../internal/nodeteardown/inventory_checkpoint_linux.go)
+checks root ownership, protected ancestors, the containing mount and file
+identity around bounded reads. The [locked fixture](../../internal/nodeteardown/inventory_checkpoint_review_linux_test.go)
+uses a real DATA lock and terminal records. Its authority and host graph
+remain synthetic.
+
+The [private responder](../../internal/machines/teardown_assignment_witness.go)
+requires a retained checkpoint and an independently selected current tip.
+It verifies the complete supplied chain and the retained prefix before
+signing. A second observation must verify against the same tip. The
+[responder tests](../../internal/machines/teardown_assignment_witness_test.go)
+use disposable keys. Audit verification rejects trailing content,
+duplicate names, malformed Unicode and oversized details before hashing.
+
+The [tests](../../internal/nodeteardown/inventory_freshness_test.go) use
+disposable keys and the shared mixed-history fixture. The
+[portable comparison tests](../../internal/nodeteardown/inventory_issuer_test.go)
+cover three fresh replies, replay on either refresh, missing witness, journal-only
+history, an excessive deadline and a late local recheck. They substitute
+a fixture for the Linux filesystem walk. A signed response
+establishes that the key holder answered this challenge. The key holder
+can still serve stale storage or disagree with another reader. The tip
+can also advance after the final response. Independent append-only storage,
+continuity checks, authenticated transfer, persistent replay protection,
+key custody and live locked comparison remain open. No inventory request,
+apply authorization or installed evidence follows from this experiment.
+
+## Scope refresh and complete history limits
+
+Revision `0f99a0689` puts the external scope refresh between the witness
+responses and the final read-only assignment snapshot. The previous order
+could return the old head if the scope callback committed an unrelated
+audit event while leaving all ordinary machine assignments unchanged.
+The [database test](../../internal/machines/teardown_assignment_read_integration_test.go)
+reproduced that stale result. With the new order it refuses the result.
+Changing the original outbox payload at that same boundary also refuses.
+No transaction spans a witness or scope call.
+
+Revision `e6d3a53cc` shares the 16,384-event limit across the restricted
+SQL reader, assignment digest, authority and witness. Previously a valid
+16,385-event chain reached the signer despite being too large for the
+reader. The [boundary test](../../internal/machines/teardown_assignment_witness_test.go)
+confirms one signature at the limit and none one row later. Three race
+runs of the five portable assignment tests passed in 5.803 seconds.
+An installation over this limit needs a separate complete streaming
+review. Never discard an earlier part of the chain to fit.
+
+A change after the final snapshot can still invalidate the result.
+The experiment grants no live authority or permission to clear markers.
+
+The stopped-node checkpoint decoder, witness challenge and inventory
+comparison also check the bound at `a4fb3be20`. Both sides test the same
+boundary without adding a database dependency to the checkpoint decoder.
+The combined PostgreSQL assignment and audit tests at `e6d3a53cc` passed
+three times each with no skips. On Linux ARM64 the six locked and portable
+inventory tests passed three times each using the tracked
+`reboot-v3-contract.json` fixture. The first container invocation omitted
+that file and failed three fixture setups. The corrected invocation
+preserved the expected package-relative layout. These tests use disposable
+data, a real local lock and synthetic host facts.

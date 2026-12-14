@@ -68,13 +68,13 @@ func PreflightPolicyDigest(c Config, s Snapshot, runningHelperSHA256 string) (st
 	if !validDigest(runningHelperSHA256) {
 		return "", errPreflightHelperDigest
 	}
-	if s.Status != "PreflightPassed" || s.RebootRequired || !s.ClockSynchronized || !s.Systemd || !s.KVMAccessible || !s.CPUVirtualization || s.Filesystem != "xfs" || s.MachineIDHash == "" || s.MountID == "" || s.DataInode == 0 || s.DataDir != c.DataDir || s.MemoryAvailableBytes < c.MinMemoryBytes || s.DiskAvailableBytes < c.MinDiskBytes {
+	if s.Status != "PreflightPassed" || s.RebootRequired || !s.ClockSynchronized || !s.Systemd || !s.KVMAccessible || !s.CPUVirtualization ||
+		s.Filesystem != "xfs" || s.MachineIDHash == "" || s.MountID == "" || s.DataInode == 0 || s.DataDir != c.DataDir ||
+		s.MemoryAvailableBytes < c.MinMemoryBytes || s.DiskAvailableBytes < c.MinDiskBytes {
 		return "", errors.New("mandatory preflight not passed")
 	}
-	for _, f := range s.Findings {
-		if f.Status == "Blocked" || f.Status == "NeedsReboot" {
-			return "", errors.New("preflight finding blocks qualification")
-		}
+	if s.hasBlockingFinding() {
+		return "", errors.New("preflight finding blocks qualification")
 	}
 	controllers := append([]string(nil), s.CgroupControllers...)
 	sort.Strings(controllers)

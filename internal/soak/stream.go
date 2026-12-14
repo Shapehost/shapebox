@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -134,13 +135,13 @@ func (r *Recorder) Stream(s StreamRecord) error {
 		r.streams = f
 	}
 	r.mu.Unlock()
-	return r.write(r.streams, s)
+	return r.write(r.streams, s, &r.streamDigest)
 }
 
 // ReadStreams loads streams.jsonl; a run without stream sessions has none.
-func ReadStreams(dir string) ([]StreamRecord, error) {
+func ReadStreams(dir string, manifests ...RecordManifest) ([]StreamRecord, error) {
 	var out []StreamRecord
-	err := readLines(filepath.Join(dir, StreamsFile), func(b []byte) error {
+	err := readLines(filepath.Join(dir, StreamsFile), manifests, func(b []byte) error {
 		var s StreamRecord
 		if err := json.Unmarshal(b, &s); err != nil {
 			return err
@@ -184,7 +185,7 @@ func (r *Runner) stream(ctx context.Context, w int, m *fleetMachine, kind stream
 		res = api.Stream(ctx, r.Cfg.Stream.spec(r.Cfg.Project, m.id, kind))
 	}
 	rec := StreamRecord{Time: time.Now().UTC(), Phase: r.currentPhase(), Worker: w, Machine: m.label, Result: res}
-	r.Rec.Stream(rec)
+	r.recorded(r.Rec.Stream(rec))
 	var err error
 	if res.Error != "" {
 		err = streamFailure(res.Error)
@@ -383,11 +384,28 @@ func streamStats(records []StreamRecord) []StreamStats {
 	return out
 }
 
+// Keep every attempt in streamStats and in the pooled action failure ratio.
+// Only a completed session with verified traffic proves the requested workload.
+func verifiedSessions(info RunInfo, records []StreamRecord) int {
+	n := 0
+	for _, s := range records {
+		if info.duringSteady(s.Phase, s.Time) && slices.Contains(streamdriver.Kinds, s.Kind) && s.Streams > 0 && s.Steps > 0 && s.Error == "" && s.IntegrityFailures == 0 {
+			n++
+		}
+	}
+	return n
+}
+
 // addStreams adds the stream section and its checks, then re-derives Pass.
 // Stream failures already count in action_failure_ratio through their
 // events; stream_integrity fails on any verification failure, and
-// stream_sessions fails when the mix asked for streams but none ran.
+// stream_sessions requires verified traffic when the mix asked for streams.
 func addStreams(rep *Report, info RunInfo, records []StreamRecord) {
+	addStreamChecks(rep, info, records, verifiedSessions(info, records))
+}
+
+// In a combined report each run supplies its own steady interval.
+func addStreamChecks(rep *Report, info RunInfo, records []StreamRecord, verified int) {
 	rep.Streams = streamStats(records)
 	if len(records) == 0 && info.Mix.Stream == 0 {
 		return
@@ -397,7 +415,7 @@ func addStreams(rep *Report, info RunInfo, records []StreamRecord) {
 		integrity += s.IntegrityFailures
 	}
 	rep.Checks = append(rep.Checks,
-		Check{Name: "stream_sessions", Status: statusOf(len(records) > 0), Final: float64(len(records)), Limit: "> 0 when mix.stream > 0"},
+		Check{Name: "stream_sessions", Status: statusOf(info.Mix.Stream == 0 || verified > 0), Final: float64(verified), Limit: "> 0 verified sessions when mix.stream > 0"},
 		Check{Name: "stream_integrity", Status: statusOf(integrity == 0), Final: float64(integrity), Limit: "0 echo, framebuffer or content mismatches"})
 	rep.Pass = passOf(rep.Checks)
 }

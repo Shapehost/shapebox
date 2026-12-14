@@ -1,0 +1,43 @@
+# S35 local resilience drill rehearsal, 14 December 2026
+
+All eight [drill templates](../runbooks/resilience-drills.md) passed a
+[synthetic CLI replay](../../cmd/lab-resilience-drill/main_test.go).
+Each filled template validated. Removing each required observation in
+turn, omitting cleanup confirmation or reporting a deviation invalidated
+a pass. A failure with a deviation and an abort without observations kept
+their original verdicts. CLI status `valid` means the record is acceptable
+for its stated verdict.
+
+Before the fix, the [validator](../../internal/resiliencedrill/record.go)
+accepted PostgreSQL outage passes at zero and at 119.999999999 seconds.
+The [boundary tests](../../internal/resiliencedrill/record_test.go) now
+reject both, accept 120 and 121 seconds and retain shorter failed or
+aborted attempts. They also cover the five-minute power loss minimum.
+Timestamps alone cannot confirm the fault or its effects.
+
+## Rehearsal coverage
+
+| Drill | Local checks exercised | Examples still requiring installed evidence |
+| --- | --- | --- |
+| Network partition | Runtime preservation and command retry | Guest continuity during the selected partition variant |
+| Host power loss | Checkpoint authority and single use | Independent power log, fencing and journal survival |
+| Database outage | Readiness failure and probe cache bounds | In-flight mutation responses and recovery under load |
+| Object store outage | Three interruption points and acknowledgement loss | Three worker passes during outage and cross-node restore |
+| Node certificate rotation | Lost replies, restart and journal preservation | Installed rotation and resume across the change |
+| Execution key rotation | Retired key limits and live trust changes | Execution during the installed transition |
+| Node drain | Maintenance safety, provenance and transitions | Placement and bound resume while draining |
+| Upgrade with suspended checkpoints | Dependency refusal and compatibility checks | Installed upgrade and checkpoint disposition |
+
+All 26 distinct non-integration tests referenced by the
+[catalog](../../internal/resiliencedrill/catalog.go) passed across macOS
+and Linux ARM64. The native run passed 19. Six node client tests needed
+Linux journal support and one installer test was Linux-only. Both packages'
+catalog tests passed in a local Linux container with networking disabled,
+all capabilities dropped and private temporary directories. Database
+integration references were outside this rehearsal.
+
+`go test -race -count=1 ./internal/resiliencedrill ./cmd/lab-resilience-drill ./internal/soak ./cmd/soak-harness`
+passed on macOS, as did vet for both drill packages. The
+[short soak checks](s35-soak-evidence-2026-12-14.md) and this replay
+provide no installed drill verdict or elapsed soak time. The 72-hour
+run remains on hold.

@@ -98,19 +98,61 @@ func addCollectedPredecessors(ctx context.Context, workspace string, g checkpoin
 	if err = checkColdOrigin(ctx, workspace, h.ProfileSHA256, anchor); err != nil {
 		return err
 	}
+	// Every collected history has exactly one source before the first
+	// resume. With no restart journals it must be the disk owner itself.
+	// Counting only journal tails would accept a missing entire lineage.
+	var source string
+	for id := range h.Operations {
+		if h.CheckpointResumed[id] {
+			continue
+		}
+		if source != "" {
+			return ErrRecoveryRequired
+		}
+		source = id
+	}
+	if source == "" || (len(lineage.Records) == 0 && source != h.DiskOwnerOperationID) {
+		return ErrRecoveryRequired
+	}
+	sourceGeneration := int64(1)
 	expected := map[string]string{}
 	if anchor != nil {
+		if anchor.ColdOperationID != h.DiskOwnerOperationID {
+			return ErrRecoveryRequired
+		}
+		sourceGeneration = anchor.ColdGeneration
 		expected[anchor.ColdOperationID] = anchor.ColdCommandSHA256
 	}
 	for id, p := range lineage.Records {
 		if !p.Prepared || !p.Committed || !p.Retired || !p.Launch || p.Record.ProfileSHA256 != h.ProfileSHA256 {
 			return ErrRecoveryRequired
 		}
-		for op, hash := range map[string]string{id: p.Record.Spec.CommandSHA256, p.Record.Spec.PreviousOperationID: p.Record.Spec.PreviousCommandSHA256} {
+		// Before adding ordinary stop receipts, the operations map contains
+		// only checkpoint intervals. Only the last ordinary start can be
+		// their source. A checkpoint exit cannot replace a predecessor stop.
+		spec := p.Record.Spec
+		if spec.DiskOwnerOperationID != h.DiskOwnerOperationID || (spec.ColdOrigin == nil) != (anchor == nil) {
+			return ErrRecoveryRequired
+		}
+		if _, checkpointExit := h.Operations[spec.PreviousOperationID]; checkpointExit {
+			return ErrRecoveryRequired
+		}
+		if _, successor := lineage.Successors[id]; !successor {
+			sourceGeneration = spec.Generation
+			if id != source {
+				return ErrRecoveryRequired
+			}
+		}
+		for op, hash := range map[string]string{id: spec.CommandSHA256, spec.PreviousOperationID: spec.PreviousCommandSHA256} {
 			if old, ok := expected[op]; ok && old != hash {
 				return ErrRecoveryRequired
 			}
 			expected[op] = hash
+		}
+	}
+	for _, s := range g.suspends {
+		if s.Source.StartOperationID == source && s.Source.Generation != sourceGeneration {
+			return ErrRecoveryRequired
 		}
 	}
 	for id, hash := range expected {
@@ -128,6 +170,13 @@ func addCollectedPredecessors(ctx context.Context, workspace string, g checkpoin
 			return ErrRecoveryRequired
 		}
 		h.Operations[id] = CheckpointDrainedOperation{hash, h.ProfileSHA256, stopped.StartedAt, *stopped.StoppedAt}
+	}
+	// A retained pair can only be prepared after the predecessor stopped,
+	// and must be prepared before the successor starts.
+	for id, p := range lineage.Records {
+		if p.Record.PreparedAt.Before(h.Operations[p.Record.Spec.PreviousOperationID].ExitedAt) || h.Operations[id].StartedAt.Before(p.Record.PreparedAt) {
+			return ErrRecoveryRequired
+		}
 	}
 	return ctx.Err()
 }

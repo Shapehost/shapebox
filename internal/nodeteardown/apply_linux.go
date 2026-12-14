@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -144,6 +145,7 @@ func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, er
 		rederive.ownJournal = in.PlanSHA256
 		quiet := env
 		quiet.Lock = nil // already held
+		quiet.heldData, _ = lock.(*os.File)
 		again, err := Build(ctx, quiet, rederive)
 		if err != nil {
 			return res, err
@@ -169,11 +171,11 @@ func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, er
 		if r, ok, err := a.readReceipt(); err != nil {
 			return res, err
 		} else if ok {
-			res.Status, res.Receipt, res.ReceiptPath = StatusAlreadyApplied, &r, filepath.Join(a.journal, "receipt.json")
 			report := verifyReceipt(ctx, env, fs, r)
 			if report.Status != StatusVerified {
 				return res, refused(RefusalRecoveryRequired, strings.Join(report.Problems, ","))
 			}
+			res.Status, res.Receipt, res.ReceiptPath = StatusAlreadyApplied, &r, filepath.Join(a.journal, "receipt.json")
 			return res, nil
 		}
 		if err = a.loadResults(); err != nil {
@@ -1323,8 +1325,41 @@ func Verify(ctx context.Context, env Environment, receipt []byte) (VerifyReport,
 func verifyReceipt(ctx context.Context, env Environment, fs *fsys, r Receipt) VerifyReport {
 	report := VerifyReport{Status: StatusVerified, Problems: []string{}}
 	problem := func(s string) { report.Problems = append(report.Problems, s) }
-	for _, anc := range r.Anchors {
+	if ctx == nil || ctx.Err() != nil {
+		return VerifyReport{Status: "failed", Problems: []string{"verification_interrupted"}}
+	}
+	// Preserve the initial observations. A unit probe can block while an
+	// archive changes, so repeat the filesystem checks after the last probe.
+	report.Checked += len(r.Anchors) + len(r.Archived)
+	verifyReceiptArchive(env, fs, r, problem)
+	for _, name := range r.Units {
 		report.Checked++
+		s, err := env.Units(ctx, name)
+		if err != nil || s.LoadState != "not-found" || s.ActiveState != "inactive" || s.FragmentPath != "" || s.MainPID != 0 {
+			problem("unit_present:" + name)
+		}
+	}
+	if len(report.Problems) == 0 && ctx.Err() == nil {
+		verifyReceiptArchive(env, fs, r, problem)
+	}
+	report.Checked++
+	if o, err := fs.lookup(serviceinstall.TeardownRuntimeDir); !errors.Is(err, errAbsent) {
+		if err == nil {
+			o.close()
+		}
+		problem("runtime_directory_present")
+	}
+	if ctx.Err() != nil {
+		problem("verification_interrupted")
+	}
+	if len(report.Problems) > 0 {
+		report.Status = "failed"
+	}
+	return report
+}
+
+func verifyReceiptArchive(env Environment, fs *fsys, r Receipt, problem func(string)) {
+	for _, anc := range r.Anchors {
 		o, err := fs.lookup(anc.Path)
 		if err != nil {
 			problem("anchor_missing:" + anc.Path)
@@ -1347,7 +1382,6 @@ func verifyReceipt(ctx context.Context, env Environment, fs *fsys, r Receipt) Ve
 		}
 	}
 	for _, x := range r.Archived {
-		report.Checked++
 		// Identity only (fstatat): no archived object is opened.
 		if _, err := fs.stat(x.From); !errors.Is(err, errAbsent) {
 			problem("still_present:" + x.From)
@@ -1362,24 +1396,6 @@ func verifyReceipt(ctx context.Context, env Environment, fs *fsys, r Receipt) Ve
 			problem("archive_changed:" + x.To)
 		}
 	}
-	for _, name := range r.Units {
-		report.Checked++
-		s, err := env.Units(ctx, name)
-		if err != nil || s.LoadState != "not-found" || s.ActiveState != "inactive" || s.FragmentPath != "" || s.MainPID != 0 {
-			problem("unit_present:" + name)
-		}
-	}
-	report.Checked++
-	if o, err := fs.lookup(serviceinstall.TeardownRuntimeDir); !errors.Is(err, errAbsent) {
-		if err == nil {
-			o.close()
-		}
-		problem("runtime_directory_present")
-	}
-	if len(report.Problems) > 0 {
-		report.Status = "failed"
-	}
-	return report
 }
 
 // mkdirOwned creates a root-only 0700 directory relative to dirfd.

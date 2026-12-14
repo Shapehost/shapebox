@@ -60,6 +60,8 @@ func purgeTerminalTickets(ctx context.Context, tx *sql.Tx, project string) (int6
 
 // PurgeTerminalTickets removes at most 256 expired capabilities. Missing tickets
 // cannot be consumed; terminal identities are retained separately and never reused.
+// The count covers only a confirmed batch. After a commit error, a retry
+// may find fewer rows because PostgreSQL already removed the first batch.
 func (s *Store) PurgeTerminalTickets(ctx context.Context, p auth.Principal, project string) (int64, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
@@ -76,7 +78,10 @@ func (s *Store) PurgeTerminalTickets(ctx context.Context, p auth.Principal, proj
 	if e != nil {
 		return 0, e
 	}
-	return n, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return 0, e
+	}
+	return n, nil
 }
 func (s *Store) IssueTerminalTicket(ctx context.Context, p auth.Principal, project, machine, terminalID, mode string) (TerminalTicket, error) {
 	var out TerminalTicket
@@ -213,6 +218,11 @@ func (s *Store) consumeTerminalTicket(ctx context.Context, p auth.Principal, exp
 	// SEC-07: the attachment column is overwritten by the next attach; the
 	// event keeps every attach. Never the ticket or its hash.
 	if e = audit.RecordAndCommit(ctx, tx, audit.User(p.User.ID, "terminal.attach", audit.OutcomeSucceeded).Authn(audit.AuthnTicket, p.SessionID).Target(project, machine).With("terminal_session_id", r.ID, "attachment_id", attachment)); e != nil {
+		// A lost reply can leave an unsent lease. Release only this attachment
+		// so a later connection is untouched. Keep the ticket and audit event.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		_ = s.ReleaseTerminalAttachment(cleanup, p, project, machine, r.ID, attachment)
 		return out, e
 	}
 	return TerminalAttachment{ID: attachment, TerminalID: r.ID, Mode: "control", ExpiresAt: expires}, nil

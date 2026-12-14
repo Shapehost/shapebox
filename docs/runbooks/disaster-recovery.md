@@ -11,11 +11,11 @@ consistency and verification approach of the
 canonical row JSON) and comparison of that inventory after restore instead of
 dump bytes.
 
-Status: source implementation with a [local measured drill](../reports/m7-disaster-recovery-local-drill-2026-11-17.md)
-on isolated containers. No installed lab or production restore is credited.
-Key custody (D-04) and the supported object-store/recovery-objective decision
-(D-05) remain open; this runbook states how to measure objectives, not which
-targets the product commits to.
+The [original container drill](../reports/m7-disaster-recovery-local-drill-2026-11-17.md)
+and [repeated managed-role runs](../reports/local-storage-recovery-2026-12-13.md#checked-database-role-and-repeated-measurements)
+provide local evidence. Installed recovery remains open. See the
+[owner decisions](../decisions-brief.md#storage-and-retention) for provider
+selection and D-06. Measured local times do not set recovery targets.
 
 ## What a complete backup consists of
 
@@ -266,8 +266,8 @@ any check fails:
 
 Then it runs `pg_restore --single-transaction --exit-on-error --no-owner
 --no-privileges`, and in one `REPEATABLE READ` transaction re-checks the
-selected schema, the exact migration rows/checksums, compares the restored
-inventory with the backup's and applies fencing. Keys are installed `0600`
+selected schema, migration rows and checksums, inventory and [publication references
+and excluded counts](../reports/s32-restored-publications-2026-12-14.md) before fencing. Keys are installed `0600`
 only after that commit, and the receipt is written last. If anything fails
 after `pg_restore` started, the tool applies **full node fencing** where the
 schema exists and writes an incomplete receipt; the control plane refuses to
@@ -419,6 +419,13 @@ with impersonating origin, wrong execution key, the source's keys, tampered
 receipt and missing receipt. The key bundle is checked with
 `verify-key-bundle` on the custody side and is not given to the restore. `... test WORKDIR` runs the integration test with negative cases.
 Set `SHAPEBOX_DR_GO` to the pinned Go 1.27.3 binary.
+
+Use `scripts/lab/control_plane_dr_drill.sh drill-managed WORKDIR` for the
+managed-role variation. The disposable target role may create its database.
+The harness checks login privileges, database ownership and preservation
+of the pre-backup project. Record `managed_restore_role_verified` and
+`pre_backup_project_rows` with the restore receipt. A default drill cannot
+establish the managed-role check.
 
 ## Remaining gates
 

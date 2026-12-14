@@ -50,7 +50,7 @@ func (s *Store) DisposeCheckpointCold(ctx context.Context, actor, project, machi
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -108,7 +108,7 @@ func (s *Store) DisposeCheckpointCold(ctx context.Context, actor, project, machi
 		return empty, false, e
 	}
 	r.DisposalCommand = &command
-	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.dispose", "machine.checkpoint.cold-dispose", project, machine, operation))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.dispose", "machine.checkpoint.cold-dispose", project, machine, operation)))
 }
 func (s *Store) AuthorizeCheckpointColdDisposal(ctx context.Context, leaf *x509.Certificate, operation, hash string) (executiongrant.Grant, error) {
 	var empty executiongrant.Grant
@@ -143,7 +143,7 @@ func (s *Store) AuthorizeCheckpointColdDisposal(ctx context.Context, leaf *x509.
 	if e != nil {
 		return empty, e
 	}
-	return g, tx.Commit()
+	return confirmedResult(g, tx.Commit())
 }
 func (s *Store) CompleteCheckpointColdDisposal(ctx context.Context, leaf *x509.Certificate, input hostruntime.CheckpointColdDisposalResult) (CheckpointColdOperation, bool, error) {
 	var empty CheckpointColdOperation
@@ -166,7 +166,7 @@ func (s *Store) CompleteCheckpointColdDisposal(ctx context.Context, leaf *x509.C
 		if !sameCheckpointJSON(r.DisposalReceipt, input) {
 			return empty, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	var current, desired, observed string
 	if e = tx.QueryRowContext(ctx, `SELECT current_operation_id,desired_state,observed_state FROM machines WHERE id=$1`, r.MachineID).Scan(&current, &desired, &observed); e != nil {
@@ -226,5 +226,5 @@ func (s *Store) CompleteCheckpointColdDisposal(ctx context.Context, leaf *x509.C
 		}
 	}
 	r.DisposalReceipt = &input
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }

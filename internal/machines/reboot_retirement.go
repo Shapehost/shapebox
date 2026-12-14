@@ -213,7 +213,10 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 		if json.Unmarshal(raw, &c) != nil || !c.ValidFor(g) || c.MachineID != machine || c.Registration.RegistrationID != registrationID {
 			return empty, ErrConflict
 		}
-		return c, tx.Commit()
+		if e = tx.Commit(); e != nil {
+			return empty, e
+		}
+		return c, nil
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, e
@@ -377,19 +380,19 @@ func (s *Store) authorizeReboot(ctx context.Context, leaf *x509.Certificate, ope
 	}
 	out.Graph = in.Graph
 	if json.Unmarshal(raw, &out.Command) != nil || !out.Command.ValidFor(out.Graph) {
-		return out, ErrConflict
+		return hostruntime.RebootRetirementExecution{}, ErrConflict
 	}
 	if e = authenticate(ctx, tx, leaf, in.Registration.NodeID); e != nil {
-		return out, e
+		return hostruntime.RebootRetirementExecution{}, e
 	}
 	if s.signer == nil {
-		return out, ErrNoCapacity
+		return hostruntime.RebootRetirementExecution{}, ErrNoCapacity
 	}
 	now := time.Now().UTC()
 	// Expired registration may only replay an already completed CP receipt;
 	// it never mints new helper execution authority.
 	if !now.Before(in.Registration.ExpiresAt) {
-		return out, ErrConflict
+		return hostruntime.RebootRetirementExecution{}, ErrConflict
 	}
 	expires := now.Add(30 * time.Second)
 	if in.Registration.ExpiresAt.Before(expires) {
@@ -398,10 +401,10 @@ func (s *Store) authorizeReboot(ctx context.Context, leaf *x509.Certificate, ope
 	if preparing || prepared != nil {
 		var completed bool
 		if e = tx.QueryRowContext(ctx, `SELECT completed_at IS NOT NULL FROM machine_reboot_retirements WHERE operation_id=$1`, operation).Scan(&completed); e != nil {
-			return out, e
+			return hostruntime.RebootRetirementExecution{}, e
 		}
 		if completed {
-			return out, ErrConflict
+			return hostruntime.RebootRetirementExecution{}, ErrConflict
 		}
 	}
 	if preparing {
@@ -412,7 +415,7 @@ func (s *Store) authorizeReboot(ctx context.Context, leaf *x509.Certificate, ope
 		out.Grant, e = s.signer.SignRebootPreparation(out.Command.SHA256For(out.Graph), in.Registration.NodeID, in.Registration.CurrentGenerationSHA256, operation, now, expires)
 	} else if prepared != nil {
 		if !prepared.ValidFor(out.Command, out.Graph) || prepared.ReadyAt.After(now.Add(5*time.Second)) || !now.Before(prepared.ExpiresAt) {
-			return out, ErrConflict
+			return hostruntime.RebootRetirementExecution{}, ErrConflict
 		}
 		if prepared.ExpiresAt.Before(expires) {
 			expires = prepared.ExpiresAt
@@ -422,9 +425,12 @@ func (s *Store) authorizeReboot(ctx context.Context, leaf *x509.Certificate, ope
 		out.Grant, e = s.signer.SignCheckpoint(executiongrant.RebootRetirementScope, out.Command.SHA256For(out.Graph), in.Registration.NodeID, in.Registration.CurrentGenerationSHA256, operation, now, expires)
 	}
 	if e != nil {
-		return out, e
+		return hostruntime.RebootRetirementExecution{}, e
 	}
-	return out, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return hostruntime.RebootRetirementExecution{}, e
+	}
+	return out, nil
 }
 
 // CompleteRebootRetirement releases only the selected machine's compute. The

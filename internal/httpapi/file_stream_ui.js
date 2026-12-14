@@ -3,6 +3,7 @@ import { FileStreamController, PUBLISH_REFUSED, REFUSED_BEFORE_OPEN, TRANSFER_CL
 const LIMIT = 64 * 1024 * 1024;
 const activePhases = new Set([
   "preparing",
+  "checking",
   "sending",
   "receiving",
   "canceling",
@@ -18,6 +19,8 @@ const terminalPhases = new Set([
 const names = {
   idle: "Choose a file to upload, or enter a workspace filename to download.",
   preparing: "Preparing transfer…",
+  checking: "Checking transfer status…",
+  canceling: "Canceling and releasing transfer…",
   sending: "Uploading…",
   receiving: "Downloading and verifying…",
   reconnecting: "Host connection is renewing. Retrying the same request…",
@@ -26,6 +29,8 @@ const names = {
   released: "Transfer released.",
   canceled: "Transfer canceled before dispatch.",
   target_exists: PUBLISH_REFUSED,
+  pending_discovery: "Waiting for the guest. Retry the same transfer.",
+  ready: "Guest ready. Retry the same transfer to prepare the file.",
   allocated: "Upload reserved; bytes are not verified yet.",
   prepared: "Bytes prepared. Use Retry same transfer to finish.",
   releasing: "Cancellation is pending. Check status again.",
@@ -69,7 +74,7 @@ export class FileStreamUI {
   }
   bind(id, fn) {
     const f = () => {
-      if (!this.dead) fn();
+      if (!this.dead && !this.el(id).disabled) fn();
     };
     this.el(id).addEventListener("click", f);
     this.handlers.push([id, f]);
@@ -114,7 +119,8 @@ export class FileStreamUI {
       this.el(id).disabled = busy || unresolved;
     this.el("file-transfer-cancel").disabled =
       !unresolved || s.phase === "canceling";
-    this.el("file-transfer-status-check").disabled = busy || !this.transferId;
+    this.el("file-transfer-status-check").disabled =
+      busy || !unresolved || !this.transferId;
     this.el("file-transfer-retry").disabled = busy || !unresolved;
     this.el("file-transfer-save").disabled = !this.saved;
   }

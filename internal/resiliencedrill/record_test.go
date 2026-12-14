@@ -33,6 +33,8 @@ func TestRecordValidation(t *testing.T) {
 		"version":          func(r *Record) { r.Version = 2 },
 		"missing evidence": func(r *Record) { delete(r.Observations, "plan_during") },
 		"unexpected key":   func(r *Record) { r.Observations["free_text"] = "x" },
+		"blank evidence":   func(r *Record) { r.Observations["plan_during"] = " \t\n" },
+		"blank deviation":  func(r *Record) { r.Verdict = VerdictFailed; r.Deviations = []string{" "} },
 		"empty value":      func(r *Record) { r.Observations["plan_during"] = "" },
 		"out of order":     func(r *Record) { r.FaultClearedAt = r.FaultInjectedAt.Add(-time.Second) },
 		"missing time":     func(r *Record) { r.FinishedAt = time.Time{} },
@@ -82,5 +84,63 @@ func TestDecodeRecordIsStrictAndBounded(t *testing.T) {
 	r, e := DecodeRecord(strings.NewReader(`{"version":1,"drill_id":"m7-node-drain"}`))
 	if e != nil || r.DrillID != "m7-node-drain" {
 		t.Fatal(e)
+	}
+}
+
+func TestAmbiguousDrillRecordsRejected(t *testing.T) {
+	for _, raw := range []string{
+		`{"verdict":"failed","verdict":"passed"}`,
+		`{"cleanup_verified":false,"Cleanup_Verified":true}`,
+		`{"observations":{"plan_during":"token=private","plan_\u0064uring":"safe"}}`,
+		`{"version":1}]`, `{"version":1}}`,
+	} {
+		if _, err := DecodeRecord(strings.NewReader(raw)); !errors.Is(err, ErrInvalidRecord) {
+			t.Errorf("accepted ambiguous record %q", raw)
+		}
+	}
+}
+
+func TestInvalidRecordNamesAreNotEchoed(t *testing.T) {
+	const secret = "token=private"
+	for _, field := range []string{"drill", "evidence"} {
+		r := passedRecord(t, "m7-network-partition")
+		if field == "drill" {
+			r.DrillID = secret
+		} else {
+			r.Observations[secret] = "unexpected"
+		}
+		if err := ValidateRecord(r); !errors.Is(err, ErrInvalidRecord) || strings.Contains(err.Error(), secret) {
+			t.Fatalf("unsafe validation error for %s", field)
+		}
+	}
+}
+
+func TestHostPowerLossPassRequiresFiveMinutesOff(t *testing.T) {
+	testPassRequiresDuration(t, "m7-host-power-loss", 5*time.Minute)
+}
+
+func TestDatabaseOutagePassRequiresTwoMinutes(t *testing.T) {
+	testPassRequiresDuration(t, "m7-database-outage", 2*time.Minute)
+}
+
+func testPassRequiresDuration(t *testing.T, id string, minimum time.Duration) {
+	t.Helper()
+	for _, duration := range []time.Duration{0, minimum - time.Nanosecond, minimum, minimum + time.Second} {
+		rec := passedRecord(t, id)
+		rec.FaultClearedAt = rec.FaultInjectedAt.Add(duration)
+		err := ValidateRecord(rec)
+		if duration < minimum && !errors.Is(err, ErrInvalidRecord) || duration >= minimum && err != nil {
+			t.Errorf("fault duration %s: %v", duration, err)
+		}
+		rec.Verdict = VerdictAborted
+		rec.CleanupVerified = false
+		if err := ValidateRecord(rec); err != nil {
+			t.Errorf("aborted duration %s: %v", duration, err)
+		}
+		rec.Verdict = VerdictFailed
+		rec.Deviations = []string{"fault interrupted"}
+		if err := ValidateRecord(rec); err != nil {
+			t.Errorf("failed duration %s: %v", duration, err)
+		}
 	}
 }

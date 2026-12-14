@@ -2,6 +2,7 @@
 package nodepki
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -48,6 +49,11 @@ type Issuer struct {
 func onePEM(data []byte, kind string) ([]byte, error) {
 	if len(data) == 0 || len(data) > MaxPEMBytes {
 		return nil, errors.New("PEM size outside bounds")
+	}
+	// pem.Decode skips non-PEM text and malformed blocks. A damaged
+	// predecessor must not let a later block become the selected identity.
+	if !bytes.HasPrefix(data, []byte("-----BEGIN ")) || bytes.Count(data, []byte("-----BEGIN ")) != 1 {
+		return nil, errors.New("invalid PEM envelope")
 	}
 	block, rest := pem.Decode(data)
 	if block == nil || block.Type != kind || len(block.Headers) != 0 || len(rest) != 0 {

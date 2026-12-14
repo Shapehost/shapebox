@@ -249,7 +249,10 @@ func (s *Store) AdmitRebootCollection(ctx context.Context, actor, project, machi
 		if json.Unmarshal(raw, &c) != nil || c.MachineID != machine || c.Registration.RegistrationID != registrationID || !c.ValidFor(g) {
 			return empty, ErrConflict
 		}
-		return c, tx.Commit()
+		if e = tx.Commit(); e != nil {
+			return empty, e
+		}
+		return c, nil
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, e
@@ -389,7 +392,10 @@ func (s *Store) AdmitRebootCollectionRepair(ctx context.Context, actor, operatio
 		if json.Unmarshal(raw, &prior) != nil || !prior.ValidFor(row.command, row.graph) {
 			return empty, ErrConflict
 		}
-		return prior, tx.Commit()
+		if e = tx.Commit(); e != nil {
+			return empty, e
+		}
+		return prior, nil
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, e
@@ -720,5 +726,8 @@ func (s *Store) RebootCollectionReceipt(ctx context.Context, leaf *x509.Certific
 	if len(row.result) == 0 || json.Unmarshal(row.result, &out) != nil || !out.ValidFor(row.command, row.graph) {
 		return hostruntime.RebootCollectionResult{}, ErrConflict
 	}
-	return out, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return hostruntime.RebootCollectionResult{}, e
+	}
+	return out, nil
 }

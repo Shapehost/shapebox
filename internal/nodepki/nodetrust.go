@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -84,11 +85,7 @@ func ParseNodeTrust(raw []byte) (*NodeTrust, error) {
 	if first := bytes.TrimLeft(raw, " \t\r\n"); len(first) > 0 && first[0] == '{' {
 		return parseNodeTrustDocument(raw)
 	}
-	block, rest := pem.Decode(raw)
-	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
-		return nil, errors.New("node trust set format 1 must be one CERTIFICATE block")
-	}
-	cert, err := x509.ParseCertificate(block.Bytes)
+	cert, err := ParseCA(bytes.TrimSpace(raw))
 	if err != nil {
 		return nil, errors.New("invalid node CA certificate")
 	}
@@ -179,16 +176,15 @@ func (t *NodeTrust) Member(spki [32]byte) (NodeTrustMember, bool) {
 	return NodeTrustMember{}, false
 }
 
-// ActiveFor returns the active member whose certificate DER equals the first
-// PEM block of caPEM: the CA a control plane names as the issuer of a new
-// node certificate.
+// ActiveFor matches the single certificate returned by the control plane
+// against the DER of an active member.
 func (t *NodeTrust) ActiveFor(caPEM []byte) (NodeTrustMember, bool) {
-	block, _ := pem.Decode(caPEM)
-	if block == nil || block.Type != "CERTIFICATE" {
+	der, err := onePEM(caPEM, "CERTIFICATE")
+	if err != nil {
 		return NodeTrustMember{}, false
 	}
 	for _, m := range t.Members {
-		if m.Role == NodeTrustActive && bytes.Equal(m.Certificate.Raw, block.Bytes) {
+		if m.Role == NodeTrustActive && bytes.Equal(m.Certificate.Raw, der) {
 			return m, true
 		}
 	}
@@ -415,32 +411,35 @@ var ErrUnknownNodeCATrustReport = errors.New("unknown node CA trust report versi
 // version is checked strictly (an error refuses the heartbeat); a report of
 // another version returns ErrUnknownNodeCATrustReport.
 func ParseNodeCATrustReport(raw []byte) (NodeCATrustReport, error) {
+	// jsonb can reorder fields between heartbeat and cut-over. Require
+	// exact names and reject duplicates so both reads agree on each role.
 	var probe struct {
-		Version json.RawMessage `json:"version"`
+		Version *int `json:"version"`
 	}
-	if json.Unmarshal(raw, &probe) != nil {
-		return NodeCATrustReport{}, errors.New("invalid node CA trust report")
-	}
-	var version int
-	if json.Unmarshal(probe.Version, &version) != nil {
+	if jsonv2.Unmarshal(raw, &probe) != nil || probe.Version == nil {
 		return NodeCATrustReport{}, errors.New("invalid node CA trust report version")
 	}
-	if version != NodeCATrustReportVersion {
+	if *probe.Version != NodeCATrustReportVersion {
 		return NodeCATrustReport{}, ErrUnknownNodeCATrustReport
 	}
 	var r NodeCATrustReport
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&r) != nil || d.Decode(&struct{}{}) != io.EOF || r.Members == nil {
+	if jsonv2.Unmarshal(raw, &r, jsonv2.RejectUnknownMembers(true)) != nil || r.Members == nil {
 		return NodeCATrustReport{}, errors.New("invalid node CA trust report")
 	}
 	if !hex64(r.SetSHA256) || len(r.Members) == 0 || len(r.Members) > MaxNodeTrustMembers || (r.InstalledIssuerSPKISHA256 != "" && !hex64(r.InstalledIssuerSPKISHA256)) {
 		return NodeCATrustReport{}, errors.New("invalid node CA trust report")
 	}
+	hasActive := false
+	issuerKnown := r.InstalledIssuerSPKISHA256 == ""
 	for i, m := range r.Members {
+		hasActive = hasActive || m.Role == NodeTrustActive
+		issuerKnown = issuerKnown || m.SPKISHA256 == r.InstalledIssuerSPKISHA256
 		if !hex64(m.SPKISHA256) || !hex64(m.CertSHA256) || (m.Role != NodeTrustActive && m.Role != NodeTrustRecoveryOnly) || (i > 0 && r.Members[i-1].SPKISHA256 >= m.SPKISHA256) {
 			return NodeCATrustReport{}, errors.New("invalid node CA trust report")
 		}
+	}
+	if !hasActive || !issuerKnown {
+		return NodeCATrustReport{}, errors.New("invalid node CA trust report")
 	}
 	return r, nil
 }

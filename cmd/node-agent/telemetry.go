@@ -158,6 +158,18 @@ func (m *nodeMetrics) observeResume(callStart time.Time, d time.Duration, r host
 	m.observeReadiness("resume", callStart, d, r.Status.StartedAt, r.CompletedAt)
 }
 
+var classifiedExitLabels = []string{
+	hostruntime.VMMExitOOMOwnLimit, hostruntime.VMMExitOOMAncestor,
+	hostruntime.VMMExitRequested, hostruntime.VMMExitSignaled,
+	hostruntime.VMMExitExited, hostruntime.VMMExitUnknown,
+}
+
+func (m *nodeMetrics) observeClassifiedExit(class string) {
+	if m != nil && hostruntime.ValidVMMExitClass(class) {
+		m.classifiedExits.With(class).Inc()
+	}
+}
+
 // observeExit counts one VMM exit per distinct stop receipt.
 func (m *nodeMetrics) observeExit(s hostruntime.PersistentStatus) {
 	if m == nil || s.Shutdown == nil || !s.Shutdown.ProcessExited {
@@ -204,6 +216,12 @@ func registerNodeTelemetry(r *metrics.Registry, m *nodeMetrics) error {
 	for _, o := range vmmExitOutcomes {
 		m.vmmExits.With(o).Add(0)
 	}
+	if m.classifiedExits, err = r.NewCounter(metrics.Opts{Name: "shapebox_node_vmm_exit_observations_total", Help: "Classified VMM exits observed on helper lookup, excluding report retries.", Labels: []string{"class"}, MaxSeries: len(classifiedExitLabels)}); err != nil {
+		return err
+	}
+	for _, class := range classifiedExitLabels {
+		m.classifiedExits.With(class).Add(0)
+	}
 	if m.artifactBytes, err = r.NewCounter(metrics.Opts{Name: "shapebox_node_artifact_bytes_total", Help: "Logical bytes of snapshots and checkpoints produced on this node.", Labels: []string{"kind"}, MaxSeries: len(artifactKinds)}); err != nil {
 		return err
 	}
@@ -222,6 +240,9 @@ func registerNodeTelemetry(r *metrics.Registry, m *nodeMetrics) error {
 	}
 	fs := func(name, help string) (*metrics.GaugeVec, error) {
 		return r.NewGauge(metrics.Opts{Name: name, Help: help, Labels: []string{"volume"}, MaxSeries: len(filesystemVolumes) + 1})
+	}
+	if m.fsReadable, err = fs("shapebox_node_filesystem_readable", "Whether the last filesystem capacity read succeeded (1) or failed (0)."); err != nil {
+		return err
 	}
 	if m.fsFree, err = fs("shapebox_node_filesystem_free_bytes", "Bytes available to unprivileged writers on a monitored node filesystem."); err != nil {
 		return err

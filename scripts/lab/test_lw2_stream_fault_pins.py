@@ -27,7 +27,7 @@ ROOT = LAB.parents[1]
 RUNBOOK = 'docs/runbooks/m3-installed-fault-matrix.md'
 HEADING = '## Pins of the B1, L3, U1 and J2 drivers'
 AWAITING = True
-MERGE = None  # the merge the rows were filled from, once AWAITING is false
+MERGE = None
 PLACEHOLDER = '<pinned at merge>'
 CLIENT = 'scripts/lab/lw2-stream-fault-client/'
 FILES = (
@@ -81,7 +81,11 @@ def check(text, root, awaiting):
 
 class Pins(unittest.TestCase):
     def test_rows(self):
-        check((ROOT / RUNBOOK).read_text(encoding='utf-8'), ROOT, AWAITING)
+        text = (ROOT / RUNBOOK).read_text(encoding='utf-8')
+        check(text, ROOT, AWAITING)
+        if not AWAITING:
+            self.assertRegex(MERGE, r'^[0-9a-f]{40}$')
+            self.assertIn('Source merge: `%s`' % MERGE, section(text))
         self.assertEqual(MERGE is None, AWAITING)
 
     def test_the_client_directory_holds_exactly_the_pinned_files(self):

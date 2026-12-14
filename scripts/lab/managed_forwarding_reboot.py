@@ -22,9 +22,9 @@ import urllib.parse
 import urllib.request
 
 DATA = Path('/var/lib/agents-cloud')
-CONFIG = Path('/etc/agents-cloud-services')
+CONFIG = Path('/etc/shapebox-services')
 UNIT_ROOT = Path('/etc/systemd/system')
-UNITS = ['agents-cloud-node.service', 'agents-cloud-helper.service', 'agents-cloud-network.service']
+UNITS = ['shapebox-node.service', 'shapebox-helper.service', 'shapebox-network.service']
 STATE = DATA / 'service-agent/identity.json'
 
 
@@ -58,8 +58,40 @@ def boot():
     return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 
+class ForwardingRecoveryFailure(RuntimeError):
+    """Only fixed categories and the process status may enter lab reports."""
+
+    def __init__(self, reason, returncode=None):
+        self.reason = reason
+        self.returncode = returncode
+        status = '' if returncode is None else f' (exit {returncode})'
+        super().__init__('Forwarding cleanup failed at node network-recover: ' + reason + status)
+
+
 def run(*args, check=True):
-    result = subprocess.run([str(a) for a in args], capture_output=True, timeout=150)
+    command = [str(a) for a in args]
+    recovery = check and Path(command[0]).name == 'shapebox' and command[1:3] == ['node', 'network-recover']
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=150)
+    except subprocess.TimeoutExpired:
+        if recovery:
+            raise ForwardingRecoveryFailure('timeout') from None
+        raise
+    except OSError:
+        if recovery:
+            raise ForwardingRecoveryFailure('launch_failed') from None
+        raise
+    if recovery and result.returncode:
+        # Never pass through stderr, config paths, addresses or command arguments.
+        reasons = {
+            b'stop managed services before forwarding recovery': 'services_active',
+            b'split service installation requires explicit recovery': 'explicit_recovery_required',
+            b'fixed installed network config required': 'configuration_refused',
+            b'root required': 'root_required',
+            b'context deadline exceeded': 'deadline_exceeded',
+        }
+        reason = 'signal' if result.returncode < 0 else reasons.get(result.stderr.strip(), 'unclassified')
+        raise ForwardingRecoveryFailure(reason, result.returncode)
     require(not check or result.returncode == 0, 'Scoped reboot fixture command failed: ' + Path(args[0]).name)
     return result
 
@@ -129,7 +161,7 @@ def establish_zero(ctx):
     require(not (DATA / 'service-network').exists() and not (DATA / 'service-network').is_symlink() and
             not (UNIT_ROOT / UNITS[2]).exists() and not (UNIT_ROOT / UNITS[2]).is_symlink(),
             'Existing forwarding ownership must not be adopted')
-    work, binary = ctx['work'], ctx['BIN'] / 'vmctl'
+    work, binary = ctx['work'], ctx['BIN'] / 'shapebox'
     baseline_plan = work / 'forwarding-baseline-plan.json'
     run(binary, 'node', 'service-plan', '--config', work / 'installer.json', '--output', baseline_plan)
     before = json.loads(baseline_plan.read_text())['forwarding']['before']
@@ -141,18 +173,94 @@ def establish_zero(ctx):
     return before
 
 
+def require_account():
+    import pwd, grp
+    user = pwd.getpwnam('shapebox')
+    group = grp.getgrnam('shapebox')
+    require((user.pw_uid, user.pw_gid, user.pw_dir, user.pw_shell) ==
+            (61002, 61002, '/nonexistent', '/usr/sbin/nologin') and
+            pwd.getpwuid(61002) == user and grp.getgrgid(61002) == group and group.gr_gid == 61002 and
+            not group.gr_mem and set(os.getgrouplist('shapebox', 61002)) == {61002},
+            'Service account or group changed')
+
+
+def protected(path, mode, *, directory=False, owner=0):
+    info = path.lstat()
+    kind = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+    require(kind and info.st_uid == info.st_gid == owner and stat.S_IMODE(info.st_mode) == mode
+            and path.resolve(strict=True) == path, 'Unsafe forwarding fixture path: '+str(path))
+    return info
+
+
 def installed_files():
-    files = [UNIT_ROOT / name for name in UNITS]
-    require(CONFIG.is_dir() and not CONFIG.is_symlink(), 'Missing owned helper configuration')
-    for path in CONFIG.rglob('*'):
-        require(not path.is_symlink(), 'Unexpected configuration symlink')
-        if path.is_file():
-            files.append(path)
-    return {str(path): digest(path) for path in files}
+    files = {}
+    for unit in UNITS:
+        path = UNIT_ROOT / unit
+        protected(path, 0o644)
+        files[str(path)] = digest(path)
+    protected(CONFIG, 0o700, directory=True)
+    for path in CONFIG.iterdir():
+        protected(path, 0o600)
+        files[str(path)] = digest(path)
+    return files
+
+
+def require_loaded_units(plan):
+    for name, content in zip(UNITS, (plan['node_unit'], plan['helper_unit'], plan['forwarding']['unit'])):
+        path = UNIT_ROOT / name
+        require(path.read_text() == content, 'Unit differs from the original installer plan')
+        state = run('systemctl','show',name,'--all','--property=FragmentPath,DropInPaths,NeedDaemonReload')
+        require(set(state.stdout.decode().splitlines()) ==
+                {'FragmentPath='+str(path), 'DropInPaths=', 'NeedDaemonReload=no'},
+                'Loaded service differs from the owned unit')
+
+
+def installed_roots(ident, runtime):
+    """Pin each removal target's inode. Device numbers can change across reboot."""
+    require(runtime == DATA/'runs'/('managed-'+ident), 'Unexpected runtime cleanup path')
+    roots = [Path('/opt/shapebox-services'), CONFIG, DATA/'service-agent', DATA/'service-install',
+             DATA/'service-network', Path('/var/lib/shapebox-node'), runtime]
+    return {str(path): protected(path, 0o755 if path == roots[0] else 0o700, directory=True,
+                                  owner=61002 if path == DATA/'service-agent' else 0).st_ino
+            for path in roots}
+
+
+def verify_installation(cp):
+    require_account()
+    roots = installed_roots(cp['id'], Path(cp['runtime_root']))
+    require(roots == cp['installed_roots'] and installed_files() == cp['installed_files'],
+            'Installed ownership/configuration changed')
+    require(cp['runtime_profile']['workspace'] == str(Path(cp['runtime_root'])/'runtime') and
+            cp['runtime_profile']['cgroup_root'] == '/sys/fs/cgroup/system.slice/shapebox-helper.service',
+            'Unexpected runtime profile')
+    require_loaded_units(cp['plan'])
+    return [Path(path) for path in roots]
+
+
+def resume_database(work, schema):
+    cfg = json.loads((work/'server.json').read_text())
+    require(cfg['database_url_file'] == str(work/'database.url'), 'Unexpected private DSN path')
+    dsn = urllib.parse.urlsplit((work/'database.url').read_text().strip())
+    query = urllib.parse.parse_qs(dsn.query, keep_blank_values=True, strict_parsing=True)
+    require(dsn.scheme in ('postgres', 'postgresql') and dsn.hostname in ('127.0.0.1', 'localhost')
+            and dsn.port in (None, 5432) and dsn.path == '/agents_cloud_test' and not dsn.fragment
+            and query in ({'search_path':[schema]}, {'search_path':[schema], 'sslmode':['disable']}),
+            'Unowned database configuration')
+    from service_split_smoke import TEST_DATABASE_ENV
+    env = {k:v for k,v in os.environ.items() if not k.startswith('PG') and k != TEST_DATABASE_ENV}
+    pg = dict(env, PGHOST=dsn.hostname, PGPORT='5432', PGUSER=urllib.parse.unquote(dsn.username or ''),
+              PGPASSWORD=urllib.parse.unquote(dsn.password or ''), PGDATABASE='agents_cloud_test', PGCONNECT_TIMEOUT='5')
+    if 'sslmode' in query:
+        pg['PGSSLMODE'] = 'disable'
+    return env, pg
 
 
 def prepare_checkpoint(ctx):
     work, report = ctx['work'], ctx['report']
+    require_account()
+    roots = installed_roots(ctx['ident'], ctx['runtime_fixture'].root)
+    installed_files()
+    require_loaded_units(ctx['plan'])
     run('systemctl', 'stop', UNITS[0])
     ctx['stop']()
     identity = json.loads(STATE.read_text())
@@ -172,7 +280,7 @@ def prepare_checkpoint(ctx):
     checkpoint = {
         'version': 1, 'phase': 'awaiting_reboot', 'id': ctx['ident'], 'work': str(work), 'report': str(report),
         'schema': ctx['schema'], 'origin': ctx['origin'], 'boot_id': boot(), 'plan': ctx['plan'],
-        'browser_password': ctx['browser_password'], 'identity': identity, 'installed_files': installed_files(),
+        'installed_roots': roots, 'browser_password': ctx['browser_password'], 'identity': identity, 'installed_files': installed_files(),
         'runtime_profile': ctx['runtime_fixture'].profile, 'runtime_root': str(ctx['runtime_fixture'].root),
         'network_before': ctx['runtime_fixture'].network_before,
         'source_hashes': {name: digest(Path(__file__).parent / name) for name in
@@ -225,7 +333,7 @@ def before_cleanup(ctx):
     original = json.loads((work / 'forwarding-fixture-original.json').read_text())
     stop_owned_services(ctx)
     if (CONFIG / 'network.json').exists():
-        run(ctx['BIN'] / 'vmctl', 'node', 'network-recover', '--config', CONFIG / 'network.json')
+        run(ctx['BIN'] / 'shapebox', 'node', 'network-recover', '--config', CONFIG / 'network.json')
     now = observe(original)
     restored = transition(now, original['values']['ip_forward'])
     require(restored == original, 'Initial forwarding baseline not restored')
@@ -245,8 +353,8 @@ def resume(path, binary_directory):
     path = Path(path).absolute()
     require(path.name == 'forwarding-checkpoint.json' and path.parent.parent == Path('/opt/agents-cloud-lab') and
             re.fullmatch(r'service-split-[a-f0-9]{12}', path.parent.name), 'Unexpected checkpoint path')
-    require(path.resolve() == path and path.stat().st_uid == 0 and stat.S_IMODE(path.stat().st_mode) == 0o600 and
-            path.parent.stat().st_uid == 0 and stat.S_IMODE(path.parent.stat().st_mode) == 0o700, 'Unsafe checkpoint ownership')
+    protected(path.parent, 0o700, directory=True)
+    protected(path, 0o600)
     require(path.stat().st_size <= 4 * 1024 * 1024, 'Checkpoint exceeds bound')
     cp = json.loads(path.read_text())
     require(cp['version'] == 1 and cp['phase'] == 'awaiting_reboot' and cp['boot_id'] != boot() and
@@ -254,13 +362,20 @@ def resume(path, binary_directory):
     work, report, binaries = path.parent, Path(cp['report']), Path(binary_directory)
     require(report == DATA / 'reports' / cp['id'] and report.is_dir() and not report.is_symlink(), 'Unexpected report path')
     require(re.fullmatch(r'node_smoke_[a-f0-9]{12}', cp['schema']), 'Invalid owned schema')
+    protected(report, 0o700, directory=True)
+    require(set(cp['binary_hashes']) == {'control-plane','node-agent','shapebox'}, 'Wrong service binaries')
+    require(set(cp['source_hashes']) == {'managed_forwarding_reboot.py','managed_smoke.py','service_split_smoke.py'},
+            'Incomplete harness source pins')
     for name, sha in cp['source_hashes'].items():
         require(digest(Path(__file__).parent / name) == sha, 'Harness changed across reboot')
     for name, sha in cp['binary_hashes'].items():
         require(digest(binaries / name) == sha, 'Binary changed across reboot')
-    require(installed_files() == cp['installed_files'], 'Installed ownership/configuration changed')
+    verify_installation(cp)
     for filename, sha in cp['private_file_hashes'].items():
-        require(Path(filename).is_relative_to(work) and digest(filename) == sha, 'Retained private input changed')
+        item = Path(filename)
+        require(item.is_relative_to(work) and item.resolve(strict=True) == item and item.is_file()
+                and item.stat().st_uid == 0 and digest(item) == sha, 'Retained private input changed')
+    env, pg = resume_database(work, cp['schema'])
     private(work / 'resume-intent.json', {'version': 1, 'boot_id': boot(), 'checkpoint_sha256': digest(path)})
     result = {'id': cp['id'], 'passed': False, 'cleanup_verified': False, 'phase': 'resuming',
               'checkpoint_sha256': digest(path), 'previous_boot_id': cp['boot_id'], 'boot_id': boot()}
@@ -287,7 +402,7 @@ def resume(path, binary_directory):
         result['automatic_forwarding'] = {'before': intent['before']['values']['ip_forward'], 'after': 1,
                                           'new_boot_journal': True, 'network_unit_static': True}
         journal_before = {p.name: digest(p) for p in journal.iterdir()}
-        rejected = run(binaries / 'vmctl', 'node', 'network-recover', '--config', CONFIG / 'network.json', check=False)
+        rejected = run(binaries / 'shapebox', 'node', 'network-recover', '--config', CONFIG / 'network.json', check=False)
         require(rejected.returncode != 0 and observe(fresh) == fresh and
                 {p.name: digest(p) for p in journal.iterdir()} == journal_before,
                 'Recovery while helper active was not refused without mutations')
@@ -298,11 +413,6 @@ def resume(path, binary_directory):
         for key in ['node_id', 'key_pem', 'certificate_pem']:
             require(current_identity[key] == cp['identity'][key], 'Enrollment identity changed across boot')
         run('systemctl', 'stop', UNITS[0])
-        cfg = json.loads((work / 'server.json').read_text())
-        require(cfg['database_url_file']==str(work/'database.url'),'Unexpected private DSN path')
-        dsn = urllib.parse.urlsplit((work/'database.url').read_text().strip())
-        require(dsn.hostname in ('127.0.0.1', 'localhost') and dsn.path == '/agents_cloud_test' and
-                urllib.parse.parse_qs(dsn.query).get('search_path') == [cp['schema']], 'Unowned database configuration')
         context = ssl.create_default_context(cafile=str(work / 'tls.pem'))
         browser = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context),
                     urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -322,7 +432,7 @@ def resume(path, binary_directory):
                 return response.status, json.loads(raw) if raw else {}
         log = open(report / 'resume-control-plane.log', 'ab')
         process = subprocess.Popen([str(binaries / 'control-plane'), '--config', str(work / 'server.json')],
-                                   stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+                                   stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             require(process.poll() is None, 'Retained control plane failed')
@@ -418,8 +528,9 @@ def resume(path, binary_directory):
         await_state('stopped')
         require(request(endpoint + '/' + guest['id'] + '/delete', {'key': secrets.token_hex(16)})[0] == 202, 'Guest delete request failed')
         await_state('deleted')
-        run('systemctl', 'stop', UNITS[0], UNITS[1])
-        run(binaries / 'vmctl', 'node', 'network-recover', '--config', CONFIG / 'network.json')
+        verify_installation(cp)
+        stop_owned_services(cp)
+        run(binaries / 'shapebox', 'node', 'network-recover', '--config', CONFIG / 'network.json')
         require((journal / 'rolled-back.json').is_file(), 'Forwarding recovery tombstone missing')
         require(observe(intent['before']) == intent['before'], 'Same-boot forwarding recovery mismatch')
         restored = transition(observe(intent['before']), cp['original_forwarding']['values']['ip_forward'])
@@ -435,8 +546,13 @@ def resume(path, binary_directory):
     finally:
         if not cleanup_safe:
             # Stop only the owned services; retain disks/journals for explicit recovery.
-            stopped = run('systemctl', 'stop', UNITS[0], UNITS[1], check=False)
-            result['failure_services_stopped'] = stopped.returncode == 0
+            result['failure_services_stopped'] = False
+            try:
+                verify_installation(cp)
+                stop_owned_services(cp)
+                result['failure_services_stopped'] = True
+            except Exception as error:
+                result['stop_refused'] = str(error)
         if process is not None:
             process.terminate()
             try:
@@ -449,19 +565,12 @@ def resume(path, binary_directory):
             log.close()
         if cleanup_safe:
             try:
-                require(installed_files() == cp['installed_files'], 'Owned installed files changed before removal')
+                roots = verify_installation(cp)
                 for unit in UNITS:
                     logs = run('journalctl', '-u', unit, '-n', '100', '--no-pager', '-o', 'cat', check=False)
                     (report / (unit + '.resume.log')).write_bytes(logs.stdout)
                 shutil.copytree(DATA / 'service-network', report / 'forwarding-journals')
                 shutil.copytree(DATA / 'service-install', report / 'install-journal')
-                for unit in UNITS[:2]:
-                    run('systemctl', 'disable', unit)
-                run('systemctl', 'stop', UNITS[2])
-                for unit in UNITS:
-                    (UNIT_ROOT / unit).unlink()
-                run('systemctl', 'daemon-reload')
-                run('systemctl', 'reset-failed', *UNITS, check=False)
                 runtime = Path(cp['runtime_root'])
                 require(runtime == DATA / 'runs' / ('managed-' + cp['id']) and not runtime.is_symlink(), 'Unexpected runtime cleanup path')
                 diagnostic_files = list((runtime / 'runtime').glob('**/*.json'))
@@ -474,28 +583,35 @@ def resume(path, binary_directory):
                         destination = report / 'runtime-diagnostics' / source.relative_to(runtime)
                         destination.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copyfile(source, destination)
-                for owned in [Path('/opt/agents-cloud-services'), CONFIG, DATA / 'service-agent', DATA / 'service-install',
-                              DATA / 'service-network', Path('/var/lib/agents-cloud-node'), runtime]:
-                    require(owned.is_dir() and not owned.is_symlink(), 'Unexpected owned cleanup path')
+                verify_installation(cp)
+                for unit in UNITS[:2]:
+                    run('systemctl', 'disable', unit)
+                run('systemctl', 'stop', UNITS[2])
+                for unit in UNITS:
+                    (UNIT_ROOT / unit).unlink()
+                run('systemctl', 'daemon-reload')
+                run('systemctl', 'reset-failed', *UNITS, check=False)
+                for owned in roots:
+                    require(owned.is_dir() and not owned.is_symlink() and owned.stat().st_ino == cp['installed_roots'][str(owned)],
+                            'Unexpected owned cleanup path')
                     shutil.rmtree(owned)
-                run('userdel', 'agents-cloud')
+                require_account()
+                run('userdel', 'shapebox')
                 import grp
                 try:
-                    grp.getgrnam('agents-cloud')
+                    group = grp.getgrnam('shapebox')
                 except KeyError:
                     pass
                 else:
-                    run('groupdel', 'agents-cloud')
-                pg = os.environ.copy()
-                pg.update(PGHOST=dsn.hostname, PGPORT=str(dsn.port or 5432), PGUSER=urllib.parse.unquote(dsn.username or ''),
-                          PGPASSWORD=urllib.parse.unquote(dsn.password or ''), PGDATABASE='agents_cloud_test', PGCONNECT_TIMEOUT='5')
+                    require(group.gr_gid == 61002 and not group.gr_mem, 'Refuse foreign service group')
+                    run('groupdel', 'shapebox')
                 completed = subprocess.run(['psql', '-X', '-v', 'ON_ERROR_STOP=1', '-c', 'DROP SCHEMA ' + cp['schema'] + ' CASCADE'],
                                            env=pg, capture_output=True, timeout=15)
                 require(completed.returncode == 0, 'Owned schema cleanup failed')
                 shutil.rmtree(work)
                 result['cleanup_verified'] = True
             except BaseException as error:
-                result.update(passed=False, cleanup_error=str(error))
+                result.update(passed=False, retained_for_recovery=True, cleanup_error=str(error))
                 raise
             finally:
                 (report / 'result.json').write_text(json.dumps(result, indent=2) + '\n')

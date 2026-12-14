@@ -106,8 +106,8 @@ Migration `0063_reboot_storage_collection.sql` adds the collection, repair, gran
 - **Quarantine, then delete.** Under the root `LOCK_EX`:
   1. `renameat2(RENAME_NOREPLACE)` moves each owner directory and route into `<root>/.reboot-collect-<op>/`.
   2. The fleet, quarantine and root directories are fsynced.
-  3. The executor proves that the whole quarantine tree equals the plan, then publishes the quarantined marker.
-  4. Deletion runs children-first through held directory descriptors. Every unlink rechecks the planned identity, and files also recheck their link count. Each emptied directory is fsynced before it is removed.
+  3. The executor walks the entire quarantine, rehashes each regular file against the plan, then publishes the quarantined marker. A replay with a marker rehashes every survivor before beginning deletion.
+  4. Deletion runs children-first through held directory descriptors. Every unlink rechecks the planned identity, and regular files also recheck their link count and the metadata observed while hashing, including change time. Each emptied directory is fsynced before it is removed.
   5. The quarantine directory is removed and the root fsynced. The receipt is written last.
 
   A foreign, replaced, symlinked or hard-linked object stops the run and stays in place. Before the marker, an unexplained absence refuses. After the marker, absence is the collection's own progress.
@@ -132,13 +132,39 @@ Migration `0063_reboot_storage_collection.sql` adds the collection, repair, gran
   - Busy, changed-storage and hold-drift refusal.
   - Sequential collection of two owners on one root.
 
+### Project collection status
+
+A current project member, including a viewer, can check a collection
+without creating a request or acknowledging storage loss again.
+
+```sh
+shapebox user reboot-collect-status --origin "$ORIGIN" --state-dir "$STATE" \
+  --ca-file "$CA" --project "$PROJECT" --machine "$MACHINE" --operation "$OPERATION"
+```
+
+Use the operation ID from collection admission. The command makes a fresh
+`GET /v1/projects/{project}/machines/{machine}/reboot-collect/{operation}`.
+It returns only `project_id`, `machine_id`, `operation_id` and `status`.
+
+- `running` means the control plane has no committed completion. A helper
+  may have finished locally or stopped. Do not infer liveness or retry
+  permission.
+- `succeeded` means the operation and collection record agree on completion
+  and the operation receipt references this command and result. The machine
+  remains fenced. Only the original node can recover its full receipt with
+  `node-agent reboot-collect-receipt`.
+- Treat an error as unconfirmed. Verify the identifiers and project
+  membership before repeating the read. The query never issues a repair.
+
+See the [local verification](reports/reboot-collection-status-2026-12-14.md)
+for coverage and remaining installed checks.
+
 ### Remaining gaps
 
 - No installed acceptance (design step 4): a fresh isolated VM reboot, then register, retire, collect, and check zero owned debt.
 - Owners with `persistent-network` records (`restricted_ipv4_egress`), or with cross-owner references, are refused. Releasing pool records needs its own typed step.
 - After any collection, retiring another owner on the same root needs a new graph. The existing retirement executor requires every prior retirement intent to match the current graph, so retire every owner on a root before collecting any of them.
-- Lost delivery after CP completion is read through `node-agent reboot-collect-receipt`. There is no project-facing status read yet.
-- The quarantine re-proof checks identity, ownership, link count, size and mtime, not a second full content hash. Content is hashed once, under the inventory pin, and that pin's metadata revalidation runs before the intent.
+- Measure the [hashing budget](reports/reboot-collection-hashing-budget-2026-12-14.md) on installed hardware. A large root can exceed the grant before any deletion. The [Linux fixture](reports/reboot-collection-status-2026-12-14.md#quarantine-content-checks) uses small files.
 - Power-loss (unsynced page cache) and fsync-error injection are not covered. Only abrupt process death on a live kernel is.
 
 ## Version 2 collections bound to typed disposal receipts (source level)

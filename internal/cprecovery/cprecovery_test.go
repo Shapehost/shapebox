@@ -229,6 +229,32 @@ func TestKeyBundleRoundTripAndRefusals(t *testing.T) {
 	})
 }
 
+// Exercise both real command construction paths without invoking PostgreSQL.
+// The static helper guard sees cmd.Env = env but cannot establish its origin.
+func TestRecoveryToolEnvironment(t *testing.T) {
+	t.Setenv("NOTIFY_SOCKET", "/test/notify")
+	t.Setenv("CREDENTIALS_DIRECTORY", "/test/credentials")
+	t.Setenv("PGPASSWORD", "parent-only")
+	t.Setenv("PGSERVICE", "parent-only")
+	c := connection{host: "fixture", port: "5432", user: "test", database: "test", password: "connection-only"}
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"version", nil, ""},
+		{"connection", c.environment(), "connection-only"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const probe = `[ -z "${NOTIFY_SOCKET+x}${CREDENTIALS_DIRECTORY+x}${PGSERVICE+x}" ] &&
+ [ "$PGPASSWORD" = "$1" ] && [ "$LANG" = C ] && [ "$LC_ALL" = C ]`
+			if _, _, err := runTool(t.Context(), "/bin/sh", []string{"-c", probe, "probe", tc.want}, tc.env, 5*time.Second); err != nil {
+				t.Fatal("child did not receive the isolated environment", err)
+			}
+		})
+	}
+}
+
 func TestConnectionParsing(t *testing.T) {
 	c, err := parseConnection("postgres://app:p%40ss@db.internal:5433/cp?sslmode=verify-full&search_path=cp_schema")
 	if err != nil || c.host != "db.internal" || c.port != "5433" || c.password != "p@ss" || c.database != "cp" || c.searchPath != "cp_schema" {
@@ -427,6 +453,32 @@ func TestVerifyBackupRefusesTamperedOrIncompleteBackups(t *testing.T) {
 	}
 }
 
+func TestVerifyBackupRequiresRecoveryPoint(t *testing.T) {
+	dir := sealedBackup(t, "https://original.example", KeyIdentity{}, nil)
+	v, err := VerifyBackup(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, damage := range map[string]func(*BackupManifest){
+		"missing origin":   func(m *BackupManifest) { m.Source.ExternalOrigin = "" },
+		"missing snapshot": func(m *BackupManifest) { m.SnapshotAt = time.Time{} },
+		"future snapshot":  func(m *BackupManifest) { m.SnapshotAt = time.Now().Add(maxSnapshotSkew + time.Hour) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := v.Manifest
+			damage(&m)
+			raw, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeSecret(t, filepath.Join(dir, manifestFile), raw)
+			if _, err := VerifyBackup(dir); !errors.Is(err, ErrRefused) {
+				t.Fatal("invalid recovery point accepted", err)
+			}
+		})
+	}
+}
+
 func TestTakeoverRequiresMatchingAttestation(t *testing.T) {
 	dir := sealedBackup(t, "https://original.example", KeyIdentity{}, nil)
 	v, err := VerifyBackup(dir)
@@ -438,6 +490,10 @@ func TestTakeoverRequiresMatchingAttestation(t *testing.T) {
 		p := filepath.Join(privateDir(t), "attest.json")
 		raw, _ := json.Marshal(a)
 		if err := os.WriteFile(p, raw, mode); err != nil {
+			t.Fatal(err)
+		}
+		// A restrictive umask can turn the intended 0644 refusal into 0600.
+		if err := os.Chmod(p, mode); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -518,6 +574,7 @@ func TestReceiptGatesStartup(t *testing.T) {
 	}
 	signer, _ := executiongrant.NewSigner([]byte(m.ExecutionSigningKeyPEM))
 	good := Receipt{Format: receiptFormat, Completed: true, Mode: ModeFenced, Schema: "cp", SourceOrigin: "https://original.example", TargetOrigin: "https://restored.example",
+		BackupManifestSHA256: strings.Repeat("c", 64), SourceSnapshotAt: time.Unix(100, 0).UTC(), RestoredAt: time.Unix(200, 0).UTC(),
 		Migrations: MigrationSummary{57, strings.Repeat("a", 64)}, Keys: keys, Artifacts: &ArtifactVerification{References: 1, Verified: 1}, Fencing: &FencingResult{}}
 	write := func(r Receipt) string {
 		p := filepath.Join(privateDir(t), "receipt.json")
@@ -530,6 +587,16 @@ func TestReceiptGatesStartup(t *testing.T) {
 		t.Fatal("valid receipt refused", err)
 	}
 	for name, edit := range map[string]func(*Receipt){
+		"missing backup digest":  func(r *Receipt) { r.BackupManifestSHA256 = "" },
+		"invalid backup digest":  func(r *Receipt) { r.BackupManifestSHA256 = strings.Repeat("z", 64) },
+		"no source origin":       func(r *Receipt) { r.SourceOrigin = "" },
+		"no snapshot time":       func(r *Receipt) { r.SourceSnapshotAt = time.Time{} },
+		"no restore time":        func(r *Receipt) { r.RestoredAt = time.Time{} },
+		"snapshot after restore": func(r *Receipt) { r.SourceSnapshotAt = r.RestoredAt.Add(maxSnapshotSkew + time.Second) },
+		"negative counts":        func(r *Receipt) { r.Artifacts.References, r.Artifacts.Verified = -1, -1 },
+		"too many references": func(r *Receipt) {
+			r.Artifacts.References, r.Artifacts.Verified = maxArtifactReferences+1, maxArtifactReferences+1
+		},
 		"incomplete":        func(r *Receipt) { r.Completed = false },
 		"failed stage":      func(r *Receipt) { r.FailedStage = "pg_restore" },
 		"artifact failures": func(r *Receipt) { r.Artifacts.Verified = 0 },
@@ -544,6 +611,20 @@ func TestReceiptGatesStartup(t *testing.T) {
 		if _, err := LoadReceipt(write(bad)); err == nil {
 			t.Fatal(name, "accepted")
 		}
+	}
+	for _, extra := range []string{"}", "]", "null", `{"completed":false}`} {
+		p := write(good)
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeSecret(t, p, append(raw, extra...))
+		if _, err := LoadReceipt(p); !errors.Is(err, errStartup) {
+			t.Errorf("trailing %q accepted: %v", extra, err)
+		}
+	}
+	if _, err := LoadReceipt(filepath.Join(privateDir(t), "missing")); !errors.Is(err, errStartup) {
+		t.Fatal("absent receipt accepted", err)
 	}
 	other := installation(t, privateDir(t), "https://restored.example")
 	om, _, _ := loadInstallationKeys(other)

@@ -266,3 +266,59 @@ tests:
       - eval_time: 35m
         alertname: ShapeboxBackupKeyIdentityUnexported
         exp_alerts: []
+
+  # A future date in any freshness signal can mask a stale backup.
+  # A disabled hook and a transient clock difference must stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'shapebox_backup_last_run_timestamp_seconds{job="node",instance="run"}'
+        values: '1200x25'
+      - series: 'shapebox_backup_last_verified_snapshot_timestamp_seconds{job="node",instance="snapshot"}'
+        values: '1200x25'
+      - series: 'shapebox_backup_offsite_configured{job="node",instance="hook"}'
+        values: '1x25'
+      - series: 'shapebox_backup_offsite_last_success_timestamp_seconds{job="node",instance="hook"}'
+        values: '1200x25'
+      - series: 'shapebox_backup_offsite_configured{job="node",instance="disabled"}'
+        values: '0x25'
+      - series: 'shapebox_backup_offsite_last_success_timestamp_seconds{job="node",instance="disabled"}'
+        values: '1200x25'
+      - series: 'shapebox_backup_last_run_timestamp_seconds{job="node",instance="brief"}'
+        values: '300x25'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: ShapeboxBackupClockSkew
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: ShapeboxBackupClockSkew
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: node
+              instance: run
+            exp_annotations:
+              summary: "A backup timestamp is in the future"
+              description: "Check clock synchronization on run, PostgreSQL and Prometheus before relying on backup freshness."
+              runbook_url: "docs/runbooks/alerts.md#shapeboxbackupclockskew"
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: node
+              instance: snapshot
+            exp_annotations:
+              summary: "A backup timestamp is in the future"
+              description: "Check clock synchronization on snapshot, PostgreSQL and Prometheus before relying on backup freshness."
+              runbook_url: "docs/runbooks/alerts.md#shapeboxbackupclockskew"
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: node
+              instance: hook
+            exp_annotations:
+              summary: "A backup timestamp is in the future"
+              description: "Check clock synchronization on hook, PostgreSQL and Prometheus before relying on backup freshness."
+              runbook_url: "docs/runbooks/alerts.md#shapeboxbackupclockskew"
+      - eval_time: 20m
+        alertname: ShapeboxBackupClockSkew
+        exp_alerts: []

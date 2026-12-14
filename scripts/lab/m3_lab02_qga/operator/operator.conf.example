@@ -1,6 +1,6 @@
 # M3 lab02 operator config: one new file per rerun, copied to the rerun's private
 # directory with mode 0600. Parsed by operator_config.py, never sourced: KEY=VALUE,
-# no spaces or quotes, every key exactly once. Paths are absolute and canonical.
+# no spaces or quotes, each required key exactly once. Paths are absolute and canonical.
 #
 # lab02 loopback origin (the owned tunnel's local end).
 ORIGIN=https://127.0.0.1:18443
@@ -20,6 +20,11 @@ STAGE_DIR=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-step3-rerunN-YYYYMM
 LOG_DIR=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-step3-rerunN-YYYYMMDD
 # Runner work directory: must NOT exist yet; its parent must be 0700.
 WORK_DIR=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-step3-rerunN-YYYYMMDD/run-1
+#
+# Optional dedicated profile. Omit to keep the current Docker selection and
+# default Colima SSH target. For a dedicated VM use strict mode and an empty
+# container allowlist. The profile and matching Docker context must exist.
+# COLIMA_PROFILE=sbbrw1214
 #
 # Memory-headroom gate (gate-watch.sh). headroom: other projects' containers are
 # logged but do not block; strict: any running container outside

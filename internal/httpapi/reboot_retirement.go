@@ -94,12 +94,26 @@ func (h *Handler) rebootRequest(w http.ResponseWriter, r *http.Request, actor st
 	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/")
 	retire := strings.HasPrefix(r.URL.Path, "/v1/projects/") && len(p) == 4 && p[1] == "machines" && p[3] == "reboot-retire"
 	collect := strings.HasPrefix(r.URL.Path, "/v1/projects/") && len(p) == 4 && p[1] == "machines" && p[3] == "reboot-collect"
-	if !admin && !retire && !repair && !collect {
+	status := strings.HasPrefix(r.URL.Path, "/v1/projects/") && len(p) == 5 && p[1] == "machines" && p[3] == "reboot-collect"
+	if !admin && !retire && !repair && !collect && !status {
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if h.machines == nil {
 		failure(w, 404, "not_found")
+		return true
+	}
+	if status {
+		if r.Method != http.MethodGet {
+			failure(w, 405, "method_not_allowed")
+			return true
+		}
+		out, err := h.machines.RebootCollectionStatus(r.Context(), actor, p[0], p[2], p[4])
+		if err != nil {
+			machineError(w, err)
+		} else {
+			writeJSON(w, 200, out)
+		}
 		return true
 	}
 	if r.Method != http.MethodPost {

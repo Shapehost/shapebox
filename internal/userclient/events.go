@@ -23,7 +23,11 @@ func (c *Client) Watch(ctx context.Context, project, operation string, interval 
 	if _, ok := ctx.Deadline(); !ok {
 		return errors.New("watch requires a bounded context")
 	}
-	refresh := func() (bool, error) {
+	// Track operation snapshots independently of the replay cursor. The
+	// initial GET may already be several transitions ahead of the stream.
+	var lastRevision *int64
+	var lastStatus string
+	refresh := func(minRevision int64) (bool, error) {
 		if e := ctx.Err(); e != nil {
 			return false, e
 		}
@@ -45,7 +49,10 @@ func (c *Client) Watch(ctx context.Context, project, operation string, interval 
 				return false, e
 			}
 		}
-		var op struct{ Status string }
+		var op struct {
+			Status   string
+			Revision *int64
+		}
 		if json.Unmarshal(data, &op) != nil {
 			return false, errors.New("invalid operation")
 		}
@@ -54,6 +61,16 @@ func (c *Client) Watch(ctx context.Context, project, operation string, interval 
 		default:
 			return false, errors.New("unknown operation status")
 		}
+		// Older responses may omit Revision. Once a revision has been
+		// observed, a missing or contradictory revision cannot prove success.
+		// A delivered notification proves that at least that revision
+		// committed. Older numbered replies cannot consume the event.
+		if op.Revision != nil && (*op.Revision < 0 || *op.Revision < minRevision) ||
+			lastRevision != nil && (op.Revision == nil || *op.Revision < *lastRevision ||
+				*op.Revision == *lastRevision && op.Status != lastStatus) {
+			return false, errors.New("operation revision could not be verified")
+		}
+		lastRevision, lastStatus = op.Revision, op.Status
 		if e = emit(data); e != nil {
 			return false, e
 		}
@@ -68,7 +85,7 @@ func (c *Client) Watch(ctx context.Context, project, operation string, interval 
 		}
 		return false, nil
 	}
-	done, e := refresh()
+	done, e := refresh(-1)
 	if done || e != nil {
 		return e
 	}
@@ -86,7 +103,7 @@ func (c *Client) Watch(ctx context.Context, project, operation string, interval 
 		if e != nil && (!errors.Is(e, errEventTransport) && !(errors.As(e, &api) && (api.Status == 429 || api.Status >= 500))) {
 			return e
 		}
-		done, e = refresh()
+		done, e = refresh(revision)
 		if done || e != nil {
 			return e
 		}
@@ -111,7 +128,7 @@ func eventBackoff(ctx context.Context, interval time.Duration) error {
 
 var errEventTransport = errors.New("operation event connection interrupted")
 
-func (c *Client) consumeEvents(ctx context.Context, project, operation string, cursor *string, revision *int64, refresh func() (bool, error)) (bool, error) {
+func (c *Client) consumeEvents(ctx context.Context, project, operation string, cursor *string, revision *int64, refresh func(int64) (bool, error)) (bool, error) {
 	if e := c.authenticated(); e != nil {
 		return false, e
 	}
@@ -159,10 +176,10 @@ func (c *Client) consumeEvents(ctx context.Context, project, operation string, c
 	return readOperationEvents(response.Body, project, operation, cursor, revision, refresh)
 }
 
-func readOperationEvents(body io.Reader, project, operation string, cursor *string, revision *int64, refresh func() (bool, error)) (bool, error) {
+func readOperationEvents(body io.Reader, project, operation string, cursor *string, revision *int64, refresh func(int64) (bool, error)) (bool, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 2049), 2049)
-	id, event, data := "", "", ""
+	fields := make(map[string]string, 3)
 	size, frames := 0, 0
 	prefix := "v1:" + base64.RawURLEncoding.EncodeToString([]byte(project)) + ":" + base64.RawURLEncoding.EncodeToString([]byte(operation)) + ":"
 	for scanner.Scan() {
@@ -172,7 +189,8 @@ func readOperationEvents(body io.Reader, project, operation string, cursor *stri
 			return false, errors.New("operation event frame exceeds bound")
 		}
 		if line == "" {
-			if id != "" || event != "" || data != "" {
+			if len(fields) != 0 {
+				id, event, data := fields["id"], fields["event"], fields["data"]
 				frames++
 				if frames > 64 {
 					return false, errors.New("operation event batch exceeds bound")
@@ -185,20 +203,14 @@ func readOperationEvents(body io.Reader, project, operation string, cursor *stri
 				if e != nil || rev < 0 || strconv.FormatInt(rev, 10) != suffix {
 					return false, errors.New("invalid operation event cursor")
 				}
-				var notification struct {
-					OperationID string    `json:"operation_id"`
-					Type        string    `json:"type"`
-					Revision    int64     `json:"revision"`
-					CreatedAt   time.Time `json:"created_at"`
-				}
-				if json.Unmarshal([]byte(data), &notification) != nil || notification.OperationID != operation || notification.Revision != rev || notification.CreatedAt.IsZero() || (rev == 0 && notification.Type != "operation.requested") || (rev > 0 && notification.Type != "operation.transitioned") {
+				if !validNotification([]byte(data), operation, rev) {
 					return false, errors.New("invalid operation notification")
 				}
 				if id != *cursor {
 					if rev != *revision+1 {
 						return false, errors.New("operation event history gap; watch stopped without resetting cursor")
 					}
-					done, e := refresh()
+					done, e := refresh(rev)
 					if e != nil || done {
 						return done, e
 					}
@@ -206,7 +218,7 @@ func readOperationEvents(body io.Reader, project, operation string, cursor *stri
 					*revision = rev
 				}
 			}
-			id, event, data = "", "", ""
+			clear(fields)
 			size = 0
 			continue
 		}
@@ -217,26 +229,13 @@ func readOperationEvents(body io.Reader, project, operation string, cursor *stri
 		if !found {
 			return false, errors.New("invalid operation event field")
 		}
-		value = strings.TrimPrefix(value, " ")
-		switch field {
-		case "id":
-			if id != "" {
-				return false, errors.New("duplicate event id")
-			}
-			id = value
-		case "event":
-			if event != "" {
-				return false, errors.New("duplicate event type")
-			}
-			event = value
-		case "data":
-			if data != "" {
-				return false, errors.New("duplicate event data")
-			}
-			data = value
-		default:
+		if field != "id" && field != "event" && field != "data" {
 			return false, errors.New("unsupported operation event field")
 		}
+		if _, seen := fields[field]; seen {
+			return false, errors.New("duplicate operation event field")
+		}
+		fields[field] = strings.TrimPrefix(value, " ")
 	}
 	if scanner.Err() != nil {
 		if errors.Is(scanner.Err(), bufio.ErrTooLong) {
@@ -246,4 +245,23 @@ func readOperationEvents(body io.Reader, project, operation string, cursor *stri
 	}
 	// An unfinished frame has not been consumed; reconnect from the last complete one.
 	return false, nil
+}
+
+// The cursor and payload must name the same committed notification. In
+// particular, an absent or null revision must never default to revision zero.
+func validNotification(raw []byte, operation string, revision int64) bool {
+	var values map[string]json.RawMessage
+	if !uniqueKeys(raw) || json.Unmarshal(raw, &values) != nil || len(values) != 4 {
+		return false
+	}
+	var id, kind string
+	var at time.Time
+	want := "operation.transitioned"
+	if revision == 0 {
+		want = "operation.requested"
+	}
+	return json.Unmarshal(values["operation_id"], &id) == nil && id == operation &&
+		json.Unmarshal(values["type"], &kind) == nil && kind == want &&
+		string(values["revision"]) == strconv.FormatInt(revision, 10) &&
+		json.Unmarshal(values["created_at"], &at) == nil && !at.IsZero()
 }

@@ -5,7 +5,6 @@ package guestfilestreambridge
 import (
 	"bytes"
 	"context"
-	"github.com/shapehost/shapebox/internal/guestfile"
 	"github.com/shapehost/shapebox/internal/guestfilestream"
 	"net"
 	"os"
@@ -14,10 +13,6 @@ import (
 	"time"
 )
 
-func command(data []byte) guestfilestream.Command {
-	now := time.Now().UTC()
-	return guestfilestream.Command{Version: 2, Runtime: guestfilestream.Runtime{GuestBootID: "11111111-1111-1111-1111-111111111111", AgentEpoch: strings.Repeat("1", 32), ProjectID: strings.Repeat("2", 32), MachineID: strings.Repeat("3", 32), AssignmentID: strings.Repeat("4", 32), StartOperationID: strings.Repeat("5", 32), StartCommandSHA256: strings.Repeat("6", 64), NodeID: "node-1", NodeGenerationSHA256: strings.Repeat("7", 64), MachineGeneration: 1, AssignmentEpoch: 1}, TransferID: strings.Repeat("8", 32), Action: "put", Name: "file.bin", Size: int64(len(data)), ContentSHA256: guestfile.ContentHash(data), IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
-}
 func testBridge(t *testing.T) (*Bridge, guestfilestream.Command) {
 	t.Helper()
 	c := command(nil)

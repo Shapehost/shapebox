@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdtemp,realpath,chmod,writeFile,readFile,readdir,symlink,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {BrowserAdapter,memorySnapshot,memoryAdmission,failureClassification,upgradeStatus,requiredChecks,executorCapMiB,hostReserveMiB} from './persistent_workflow_browser.mjs';
+import {BrowserAdapter,memorySnapshot,memoryAdmission,failureClassification,requireDeniedUpgrade,requiredChecks,executorCapMiB,hostReserveMiB} from './persistent_workflow_browser.mjs';
 
 const hex=c=>c.repeat(32),MiB=1048576;
 const files=values=>async path=>{if(!(path in values))throw Object.assign(Error('missing'),{code:'ENOENT'});return values[path];};
@@ -120,35 +120,106 @@ test('progress diagnostics never follow a planted symlink and never fail a phase
  }finally{await rm(dir,{recursive:true});}
 });
 
-async function tlsServer(dir,status,san='IP:127.0.0.1'){
+async function tlsServer(dir,status,san='IP:127.0.0.1',error='desktop_denied'){
+ const body=JSON.stringify({error})+'\n';
  const key=join(dir,'key.pem'),cert=join(dir,'ca.pem');
  assert.equal(spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName='+san],{stdio:'ignore'}).status,0);await chmod(cert,0o600);
- const seen=[];const server=https.createServer({key:await readFile(key),cert:await readFile(cert)},(req,res)=>{res.statusCode=404;res.end();});
- server.on('upgrade',(req,socket)=>{seen.push({url:req.url,cookie:req.headers.cookie,origin:req.headers.origin,protocol:req.headers['sec-websocket-protocol']});socket.end(status===101?'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n':'HTTP/1.1 '+status+' Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');});
+ const seen=[];const server=https.createServer({key:await readFile(key),cert:await readFile(cert)},(req,res)=>{
+  if(req.url==='/v1/session'&&req.headers.cookie==='__Host-shapebox=foreign-cookie'){
+   res.end(JSON.stringify({user:{id:hex('4'),platform_admin:false}}));return;
+  }
+  res.statusCode=404;res.end();
+ });
+ server.on('upgrade',(req,socket)=>{seen.push({url:req.url,cookie:req.headers.cookie,origin:req.headers.origin,protocol:req.headers['sec-websocket-protocol']});socket.end(status===101?'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n':'HTTP/1.1 '+status+' Forbidden\r\nContent-Length: '+body.length+'\r\nConnection: close\r\n\r\n'+body);});
  await new Promise(done=>server.listen(0,'127.0.0.1',done));
  return {seen,cert,origin:'https://127.0.0.1:'+server.address().port,close:()=>new Promise(done=>server.close(done))};
 }
 
-test('cross-project upgrade probe trusts only the supplied CA and reports the real status',async()=>{
+test('cross-project upgrade probe trusts only the supplied CA and requires an authorization denial',async()=>{
  const dir=await run();const s=await tlsServer(dir,403),other=await run();
  try{
   const q={origin:s.origin,ca_file:s.cert};
-  assert.equal(await upgradeStatus(q,'foreign-cookie','/v1/projects/p/machines/m/desktops/d/attach'),403);
+  await requireDeniedUpgrade(q,'foreign-cookie','/v1/projects/p/machines/m/desktops/d/attach','desktop');
   assert.deepEqual(s.seen,[{url:'/v1/projects/p/machines/m/desktops/d/attach',cookie:'__Host-shapebox=foreign-cookie',origin:s.origin,protocol:'shapebox-desktop-v1'}]);
   // A different CA is not trusted; there is no fallback to skipping verification.
   const wrong=join(other,'ca.pem');assert.equal(spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(other,'k'),'-out',wrong,'-days','1','-subj','/CN=other'],{stdio:'ignore'}).status,0);await chmod(wrong,0o600);
-  await assert.rejects(upgradeStatus({origin:s.origin,ca_file:wrong},'c','/attach'),e=>/certificate|self-signed|verify/i.test(String(e)));
+  await assert.rejects(requireDeniedUpgrade({origin:s.origin,ca_file:wrong},'c','/attach','desktop'),e=>/certificate|self-signed|verify/i.test(String(e)));
   // The process-wide NODE_TLS_REJECT_UNAUTHORIZED=0 escape hatch is not honoured.
   const saved=process.env.NODE_TLS_REJECT_UNAUTHORIZED;process.env.NODE_TLS_REJECT_UNAUTHORIZED='0';
-  try{await assert.rejects(upgradeStatus({origin:s.origin,ca_file:wrong},'c','/attach'),e=>/certificate|self-signed|verify/i.test(String(e)));}
+  try{await assert.rejects(requireDeniedUpgrade({origin:s.origin,ca_file:wrong},'c','/attach','desktop'),e=>/certificate|self-signed|verify/i.test(String(e)));}
   finally{if(saved===undefined)delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;else process.env.NODE_TLS_REJECT_UNAUTHORIZED=saved;}
  }finally{await s.close();await rm(dir,{recursive:true});await rm(other,{recursive:true});}
  const dir2=await run();const open=await tlsServer(dir2,101);
- try{assert.equal(await upgradeStatus({origin:open.origin,ca_file:open.cert},'c','/attach'),101);}finally{await open.close();await rm(dir2,{recursive:true});}
+ try{await assert.rejects(requireDeniedUpgrade({origin:open.origin,ca_file:open.cert},'c','/attach','desktop'),/unexpected WebSocket upgrade/);}finally{await open.close();await rm(dir2,{recursive:true});}
 });
 
 test('cross-project upgrade probe verifies the origin IP against the certificate',async()=>{
  const dir=await run();const s=await tlsServer(dir,403,'IP:127.0.0.2');
- try{await assert.rejects(upgradeStatus({origin:s.origin,ca_file:s.cert},'c','/attach'),e=>e.code==='ERR_TLS_CERT_ALTNAME_INVALID');assert.deepEqual(s.seen,[]);}
+ try{await assert.rejects(requireDeniedUpgrade({origin:s.origin,ca_file:s.cert},'c','/attach','desktop'),e=>e.code==='ERR_TLS_CERT_ALTNAME_INVALID');assert.deepEqual(s.seen,[]);}
  finally{await s.close();await rm(dir,{recursive:true});}
+});
+
+test('terminal upgrade requires its own denial and rejects generic 403s',async()=>{
+ for(const error of ['terminal_denied','desktop_denied','invalid_origin','unauthorized']){
+  const dir=await run();const server=await tlsServer(dir,403,'IP:127.0.0.1',error);
+  try{
+   const q={origin:server.origin,ca_file:server.cert};
+   const probe=requireDeniedUpgrade(q,'foreign-cookie','/attach','terminal');
+   if(error==='terminal_denied')await probe;
+   else await assert.rejects(probe,/missing terminal authorization denial/);
+   assert.equal(server.seen[0].protocol,'shapebox-terminal-v1');
+  }finally{await server.close();await rm(dir,{recursive:true});}
+ }
+});
+
+async function foreignFixture(dir,server){
+ const {q}=await request(dir);
+ q.origin=server.origin;
+ q.profiles.foreign.state_dir=dir;
+ const session={version:1,origin:q.origin,user_id:hex('4'),cookie:'foreign-cookie',expires_at:new Date(Date.now()+60000)};
+ await writeFile(join(dir,'session.json'),JSON.stringify(session),{mode:0o600});
+ return q;
+}
+
+test('synthetic terminal boundary binds both denials to the same live operator terminal',async()=>{
+ const dir=await run(),server=await tlsServer(dir,403,'IP:127.0.0.1','terminal_denied');
+ try{
+  const q=await foreignFixture(dir,server),adapter=new BrowserAdapter();
+  const path='/v1/projects/'+q.project_id+'/machines/'+q.machine_id+'/terminals/'+hex('7');
+  const socket={url:q.origin.replace('https:','wss:')+path+'/attach',protocol:'shapebox-terminal-v1',opened:true,closed:false,messages:1};
+  adapter.pages.operator={evaluate:async()=>[socket]};
+  adapter.pages.foreign={};
+  let error='unauthorized';
+  adapter.api=async(page,route,method,body)=>{
+   assert.equal(page,adapter.pages.foreign);assert.equal(route,path+'/tickets');
+   assert.equal(method,'POST');assert.deepEqual(body,{mode:'control'});
+   return {status:403,data:{error}};
+  };
+  const checks={};await adapter.terminalBoundary(q,checks);
+  assert.deepEqual(checks,{cross_project_terminal_ticket_denied:true,cross_project_terminal_attach_denied:true});
+  assert.deepEqual(server.seen,[{url:path+'/attach',cookie:'__Host-shapebox=foreign-cookie',origin:q.origin,protocol:'shapebox-terminal-v1'}]);
+  error='invalid_csrf';
+  await assert.rejects(adapter.terminalBoundary(q,{}),/missing terminal ticket denial/);
+  assert.equal(adapter.negative,false);assert.equal(server.seen.length,1);
+ }finally{await server.close();await rm(dir,{recursive:true});}
+});
+
+test('synthetic foreign desktop open followed by close fails and still revokes the probe',async()=>{
+ const dir=await run(),server=await tlsServer(dir,403);
+ try{
+  const q=await foreignFixture(dir,server),adapter=new BrowserAdapter();
+  adapter.pages.operator={};
+  adapter.pages.foreign={evaluate:async()=>({opened:true,closed:true})};
+  let cleaned=false;
+  adapter.api=async(page,path,method)=>{
+   if(page===adapter.pages.foreign)return {status:403,data:{error:'unauthorized'}};
+   if(method==='DELETE'){cleaned=true;return {status:200};}
+   if(path.endsWith('/tickets'))return {status:201,data:{ticket:'synthetic'}};
+   return {status:202,data:{desktop:{id:hex('7')}}};
+  };
+  const checks={};
+  await assert.rejects(adapter.crossProject(q,checks),/foreign desktop socket opened/);
+  assert.deepEqual(checks,{cross_project_attach_denied:true});
+  assert(cleaned);assert.equal(adapter.negative,false);
+ }finally{await server.close();await rm(dir,{recursive:true});}
 });

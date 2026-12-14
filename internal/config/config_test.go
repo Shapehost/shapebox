@@ -343,3 +343,21 @@ func TestRoleSplitValidation(t *testing.T) {
 		t.Fatal("63-byte role", err)
 	}
 }
+
+func TestOutboxRuntimeObservationRetention(t *testing.T) {
+	const base = `{"listen":"127.0.0.1:8443","external_origin":"https://control.example","database_url_file":"/private/db","tls_cert_file":"/private/cert","tls_key_file":"/private/key"`
+	path := filepath.Join(t.TempDir(), "server.json")
+	for value, want := range map[string]int64{"": 0, "0": 0, "3600": 3600, "31536000": 31536000, "-1": -1, "3599": -1, "31536001": -1, "9223372036854775807": -1, "3600.5": -1, `"3600"`: -1} {
+		body := base
+		if value != "" {
+			body += `,"outbox_runtime_observation_retention_seconds":` + value
+		}
+		if err := os.WriteFile(path, []byte(body+"}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(path)
+		if (err != nil) != (want < 0) || err == nil && c.OutboxRuntimeObservationRetentionSeconds != want {
+			t.Errorf("%q: got %d, %v", value, c.OutboxRuntimeObservationRetentionSeconds, err)
+		}
+	}
+}

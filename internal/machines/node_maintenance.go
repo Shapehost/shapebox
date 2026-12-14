@@ -279,11 +279,27 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 	if e = admin(ctx, tx, actor); e != nil {
 		return plan, e
 	}
+	plan, e = readNodeMaintenancePlan(ctx, tx, node)
+	if e != nil {
+		return plan, e
+	}
+	if e = tx.Commit(); e != nil {
+		return NodeMaintenancePlan{}, e
+	}
+	return plan, nil
+}
+
+// readNodeMaintenancePlan assesses the caller's transaction without ending it.
+// Callers must authorize the administrator first. A mutation must also lock
+// the relevant state before reading it. The advisory plan alone cannot grant
+// an upgrade or prove that a capacity row exists.
+func readNodeMaintenancePlan(ctx context.Context, tx *sql.Tx, node string) (NodeMaintenancePlan, error) {
+	var plan NodeMaintenancePlan
 	var heartbeat sql.NullTime
 	var generation sql.NullString
 	var cordoned, drain sql.NullBool
 	var hostStack []byte
-	e = tx.QueryRowContext(ctx, `SELECT n.id,n.pool,v.state,n.last_heartbeat_at,n.reported_generation,COALESCE(n.last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND n.revoked_at IS NULL,false),c.maintenance,c.drain_only,n.capabilities->'host_stack',clock_timestamp() FROM nodes n JOIN node_inventory v ON v.id=n.id LEFT JOIN node_capacities c ON c.node_id=n.id WHERE n.id=$1`, node).Scan(&plan.NodeID, &plan.Pool, &plan.InventoryState, &heartbeat, &generation, &plan.HeartbeatCurrent, &cordoned, &drain, &hostStack, &plan.GeneratedAt)
+	e := tx.QueryRowContext(ctx, `SELECT n.id,n.pool,v.state,n.last_heartbeat_at,n.reported_generation,COALESCE(n.last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND n.revoked_at IS NULL,false),c.maintenance,c.drain_only,n.capabilities->'host_stack',clock_timestamp() FROM nodes n JOIN node_inventory v ON v.id=n.id LEFT JOIN node_capacities c ON c.node_id=n.id WHERE n.id=$1`, node).Scan(&plan.NodeID, &plan.Pool, &plan.InventoryState, &heartbeat, &generation, &plan.HeartbeatCurrent, &cordoned, &drain, &hostStack, &plan.GeneratedAt)
 	if errors.Is(e, sql.ErrNoRows) {
 		return plan, ErrInvalid
 	} else if e != nil {
@@ -343,9 +359,6 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 		if errors.Is(e, errMaintenancePlanTooLarge) {
 			return NodeMaintenancePlan{}, ErrConflict
 		}
-		return plan, e
-	}
-	if e = tx.Commit(); e != nil {
 		return plan, e
 	}
 	assessNodeMaintenance(&plan)

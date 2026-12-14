@@ -13,7 +13,7 @@ class DelegatedCleanupOrderTests(unittest.TestCase):
             def stop(*args):events.append(args)
             def cleanup(context):
                 self.assertTrue(result['delegated_cgroups']['runtime_children_empty_before_helper_stop'])
-                self.assertEqual(events,[('systemctl','stop','agents-cloud-node.service')])
+                self.assertEqual(events,[('systemctl','stop','shapebox-node.service')])
                 for name in ('smoke','persistent'):(root/name).rmdir()
                 events.append('helper-stopped')
             verified=forwarding_cleanup_with_runtime_proof(result,fixture,stop,cleanup,{})

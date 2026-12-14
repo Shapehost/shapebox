@@ -14,6 +14,14 @@ import (
 )
 
 func TestManagedCheckpointSuspendResumeAuthorityAndHolds(t *testing.T) {
+	testManagedCheckpointSuspend(t, false)
+}
+
+func TestManagedCheckpointSuspendCommitFailure(t *testing.T) {
+	testManagedCheckpointSuspend(t, true)
+}
+
+func testManagedCheckpointSuspend(t *testing.T, inject bool) {
 	s, db, ctx, cert, c, _ := execStoreFixture(t)
 	r, replay, e := s.Suspend(ctx, "operator", execProject, c.MachineID, "checkpoint")
 	if e != nil || replay {
@@ -54,9 +62,11 @@ func TestManagedCheckpointSuspendResumeAuthorityAndHolds(t *testing.T) {
 	if !result.ValidFor(sc) {
 		t.Fatal("fixture")
 	}
-	r, _, e = s.CompleteSuspend(ctx, cert, result)
-	if e != nil {
-		t.Fatal(e)
+	r = checkpointReleaseCommit(t, ctx, s, inject, sc.Source.SuspendOperationID, func(store *Store) (CheckpointOperation, bool, error) {
+		return store.CompleteSuspend(ctx, cert, result)
+	})
+	if !sameCheckpointJSON(r.SuspendReceipt, result) {
+		t.Fatal("confirmed suspension receipt changed")
 	}
 	if e = db.QueryRowContext(ctx, `SELECT compute_released_at IS NOT NULL FROM machine_reservations WHERE machine_id=$1`, c.MachineID).Scan(&freed); e != nil || !freed {
 		t.Fatal("source exit did not release compute", e)
@@ -218,6 +228,14 @@ func TestManagedCheckpointRefreshRequiresCurrentAuthority(t *testing.T) {
 }
 
 func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T) {
+	testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t, false)
+}
+
+func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHoldCommitFailure(t *testing.T) {
+	testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t, true)
+}
+
+func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, injectCommitFailure bool) {
 	s, db, ctx, cert, c, template := execStoreFixture(t)
 	peer, _, e := s.Create(ctx, "operator", execProject, "unrelated", template.ID)
 	if e != nil {
@@ -270,8 +288,11 @@ func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT released_at IS NULL FROM machine_checkpoint_reservations WHERE checkpoint_id=$1`, r.ID).Scan(&held); e != nil || !held {
 		t.Fatal("bad receipt freed hold", e)
 	}
-	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, receipt); e != nil {
-		t.Fatal(e)
+	confirmed := checkpointReleaseCommit(t, ctx, s, injectCommitFailure, cc.OperationID, func(store *Store) (CheckpointOperation, bool, error) {
+		return store.CompleteCheckpointCleanup(ctx, cert, receipt)
+	})
+	if !sameCheckpointJSON(confirmed.CleanupReceipt, receipt) {
+		t.Fatal("confirmed retry changed the receipt")
 	}
 	checkpointDeletedMachine(t, ctx, db, c.MachineID, c.OperationID, cc.OperationID)
 	desired, e := s.Desired(ctx, cert, c.OperationID, c.SHA256())

@@ -173,11 +173,18 @@ func TestVerifiedRevocationStopsAndPersists(t *testing.T) {
 	}
 	// Every later identity-bearing request, relays included, stops locally.
 	before := cp.requests.Load()
+	sequence := c.state.Sequence
 	if e = c.Heartbeat(ctx); !errors.Is(e, ErrNodeRevoked) {
 		t.Fatal("heartbeat after revocation", e)
 	}
+	if c.state.Sequence != sequence {
+		t.Fatal("heartbeat after revocation advanced the sequence")
+	}
 	if e = c.Rotate(ctx); !errors.Is(e, ErrNodeRevoked) {
 		t.Fatal("rotation after revocation", e)
+	}
+	if c.state.Pending != nil {
+		t.Fatal("rotation after revocation staged a new identity")
 	}
 	c.mu.Lock()
 	_, _, relayErr := c.httpClient(true)
@@ -221,6 +228,42 @@ func TestRotationRevocationStopsAndPersists(t *testing.T) {
 	}
 }
 
+func TestHeartbeatLostReplyThenStaleAcknowledgementAfterRestart(t *testing.T) {
+	cp := newRevocationCP(t)
+	c := cp.enrolled(t)
+	ctx := context.Background()
+	var lost atomic.Int64
+	cp.set(func(_ http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Sequence int64 `json:"sequence"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Error(err)
+		}
+		lost.Store(in.Sequence)
+		panic(http.ErrAbortHandler) // The request arrived but the reply was lost.
+	})
+	if err := c.Heartbeat(ctx); !Retryable(err) || HeartbeatAccepted(err) || lost.Load() <= 0 {
+		t.Fatal("lost reply", err, lost.Load())
+	}
+	c.Close()
+	again, err := Open(cp.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	cp.set(func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"id": revokedTestNode, "state": "Ready", "sequence": lost.Load()})
+	})
+	if err := again.Heartbeat(ctx); err == nil || HeartbeatAccepted(err) || again.state.Sequence != lost.Load()+1 {
+		t.Fatal("stale acknowledgement after restart", err, again.state.Sequence)
+	}
+	cp.set(heartbeatAccepted)
+	if err := again.Heartbeat(ctx); err != nil || again.state.Sequence != lost.Load()+2 {
+		t.Fatal("fresh acknowledgement", err, again.state.Sequence)
+	}
+}
+
 // Nothing but the exact typed answer to this node's certificate is a
 // revocation: transient and ambiguous refusals keep the RequestError path and
 // never write the marker.
@@ -240,6 +283,7 @@ func TestUnverifiedRefusalsNeverRevoke(t *testing.T) {
 		{"another node", 403, `{"error":"node_revoked","node_id":"` + other + `"}`, false},
 		{"no node", 403, `{"error":"node_revoked"}`, false},
 		{"extra field", 403, `{"error":"node_revoked","node_id":"` + revokedTestNode + `","retry":true}`, false},
+		{"duplicate error", 403, strings.Replace(revokedBody, "{", `{"error":"unauthorized",`, 1), false},
 		{"trailing value", 403, revokedBody + `{}`, false},
 		{"conflict", 409, revokedBody, false},
 	} {
@@ -254,6 +298,16 @@ func TestUnverifiedRefusalsNeverRevoke(t *testing.T) {
 			}
 			if c.Revoked() || markerPresent(t, cp.cfg) {
 				t.Fatal("unverified refusal recorded a revocation")
+			}
+			c.Close()
+			cp.set(heartbeatAccepted)
+			again, err := Open(cp.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer again.Close()
+			if err := again.Heartbeat(context.Background()); err != nil {
+				t.Fatal("heartbeat after restart", err)
 			}
 		})
 	}
@@ -300,6 +354,23 @@ func TestVerifiedRevocationRequiresEveryCondition(t *testing.T) {
 	}
 	if !verifiedRevocation(response(403, verified), body, true, revokedTestNode) {
 		t.Fatal("exact verified answer refused")
+	}
+	reordered := []byte(` { "node_id": "` + revokedTestNode + `", "error": "node_revoked" } `)
+	if !verifiedRevocation(response(403, verified), reordered, true, revokedTestNode) {
+		t.Fatal("reordered verified answer refused")
+	}
+	for name, invalid := range map[string]string{
+		"case alias":        strings.Replace(revokedBody, "node_id", "Node_ID", 1),
+		"error alias":       strings.Replace(revokedBody, "error", "Error", 1),
+		"duplicate error":   strings.Replace(revokedBody, "{", `{"error":"unauthorized",`, 1),
+		"duplicate node":    strings.Replace(revokedBody, "{", `{"node_id":"other",`, 1),
+		"escaped duplicate": strings.Replace(revokedBody, "}", `,"\u0065rror":"node_revoked"}`, 1),
+		"trailing value":    revokedBody + `{}`,
+		"extra member":      strings.Replace(revokedBody, "}", `,"retry":true}`, 1),
+	} {
+		if verifiedRevocation(response(403, verified), []byte(invalid), true, revokedTestNode) {
+			t.Error("revocation accepted with", name)
+		}
 	}
 	for name, ok := range map[string]bool{
 		"anonymous request": verifiedRevocation(response(403, verified), body, false, revokedTestNode),

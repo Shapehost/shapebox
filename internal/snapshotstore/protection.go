@@ -1,9 +1,13 @@
 package snapshotstore
 
 import (
+	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
+	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -82,7 +86,7 @@ func (s *Store) BucketProtection(ctx context.Context) (BucketProtection, error) 
 	case e != nil:
 		// S3 answers 404 ObjectLockConfigurationNotFoundError for a bucket
 		// created without object lock: a definite answer, not an outage.
-		if errors.Is(cleanError(ctx, e), snapshotpublication.ErrNotFound) {
+		if errors.Is(cleanErrorFor(ctx, e, "ObjectLockConfigurationNotFoundError"), snapshotpublication.ErrNotFound) {
 			out.ObjectLock = ProtectionNotEnabled
 		}
 	case lock == nil:
@@ -109,4 +113,116 @@ func bucketConfigRequest(request *http.Request) bool {
 	}
 	query := request.URL.Query()
 	return query.Has("versioning") || query.Has("object-lock")
+}
+
+// The SDK discards extensions and can keep just the last occurrence of a
+// field. Check the bounded response before decoding loses evidence of
+// exclusions, conflicting policies or multiple retention periods.
+func standardBucketResponse(raw []byte, root string) bool {
+	d := xml.NewDecoder(bytes.NewReader(raw))
+	seen := make(map[string]bool)
+	var namespace, field string
+	var stack []string
+	var declaration bool
+	for {
+		token, err := d.Token()
+		if err != nil {
+			return err == io.EOF && seen[root] && len(stack) == 0
+		}
+		switch v := token.(type) {
+		case xml.StartElement:
+			for _, a := range v.Attr {
+				if a.Name.Space != "xmlns" && a.Name != (xml.Name{Local: "xmlns"}) {
+					return false
+				}
+			}
+			name := v.Name.Local
+			if seen[name] {
+				return false
+			}
+			if len(stack) == 0 {
+				if name != root || v.Name.Space != "" && v.Name.Space != "http://s3.amazonaws.com/doc/2006-03-01/" {
+					return false
+				}
+				namespace = v.Name.Space
+			} else {
+				if v.Name.Space != namespace {
+					return false
+				}
+				switch stack[len(stack)-1] {
+				case "VersioningConfiguration":
+					if name != "Status" && ((name != "MfaDelete" && name != "MFADelete") || seen["MfaDelete"] || seen["MFADelete"]) {
+						return false
+					}
+				case "ObjectLockConfiguration":
+					if name != "ObjectLockEnabled" && name != "Rule" {
+						return false
+					}
+				case "Rule":
+					if name != "DefaultRetention" {
+						return false
+					}
+				case "DefaultRetention":
+					if name != "Mode" && ((name != "Days" && name != "Years") || seen["Days"] || seen["Years"]) {
+						return false
+					}
+				default:
+					return false
+				}
+			}
+			seen[name] = true
+			stack = append(stack, name)
+			field = ""
+		case xml.EndElement:
+			switch v.Name.Local {
+			case "Status":
+				if field != "Enabled" && field != "Suspended" {
+					return false
+				}
+			case "MfaDelete", "MFADelete", "ObjectLockEnabled":
+				if field != "Enabled" && field != "Disabled" {
+					return false
+				}
+			case "Mode":
+				if field != "GOVERNANCE" && field != "COMPLIANCE" {
+					return false
+				}
+			case "Days", "Years":
+				n, e := strconv.ParseUint(field, 10, 31)
+				if e != nil || strconv.FormatUint(n, 10) != field {
+					return false
+				}
+			}
+			stack = stack[:len(stack)-1]
+			field = ""
+		case xml.CharData:
+			if len(stack) > 0 && bucketScalar(stack[len(stack)-1]) {
+				if field != "" {
+					return false
+				}
+				field = string(v)
+			} else if len(bytes.TrimSpace(v)) != 0 {
+				return false
+			}
+		case xml.ProcInst:
+			if declaration || seen[root] || v.Target != "xml" {
+				return false
+			}
+			declaration = true
+		case xml.Comment:
+			if len(stack) > 0 && bucketScalar(stack[len(stack)-1]) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+}
+
+func bucketScalar(name string) bool {
+	switch name {
+	case "Status", "MfaDelete", "MFADelete", "ObjectLockEnabled", "Mode", "Days", "Years":
+		return true
+	}
+	return false
 }

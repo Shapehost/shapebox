@@ -26,15 +26,33 @@ func userRebootCommand(args []string, out io.Writer) error {
 	home, _ := os.UserHomeDir()
 	state := f.String("state-dir", filepath.Join(home, ".shapebox"), "private user state")
 	ca := f.String("ca-file", "", "pinned CA")
+	project := f.String("project", "", "project ID")
+	machine := f.String("machine", "", "machine ID")
+	operation := f.String("operation", "", "reboot collection operation ID")
+	// Parse this read before registering any mutation or repair flags.
+	if args[0] == "reboot-collect-status" {
+		if f.Parse(args[1:]) != nil || f.NArg() != 0 || *project == "" || *machine == "" || *operation == "" {
+			return errors.New("reboot-collect-status requires --project, --machine and --operation with connection flags only")
+		}
+		c, err := userclient.Open(userclient.Config{Origin: *origin, StateDirectory: *state, CAFile: *ca})
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		status, err := c.RebootCollectionStatus(ctx, *project, *machine, *operation)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(status)
+	}
 	name := f.String("request", "", "durable request identity")
 	input := f.String("input", "", "protected registration envelope and graph JSON")
 	pin := f.String("input-sha256", "", "exact input SHA256")
-	project := f.String("project", "", "project ID")
-	machine := f.String("machine", "", "machine ID")
 	registration := f.String("registration", "", "confirmed registration ID")
 	ack := f.Bool("acknowledge-process-loss", false, "explicitly acknowledge lost RAM/process state")
 	storage := f.Bool("acknowledge-storage-loss", false, "explicitly acknowledge permanent deletion of the retired machine's disks and checkpoints")
-	operation := f.String("operation", "", "reboot collection operation ID (repair)")
 	generation := f.Int("generation", 0, "explicit next repair generation")
 	if f.Parse(args[1:]) != nil || f.NArg() != 0 || *name == "" {
 		return errors.New("invalid recovery arguments")

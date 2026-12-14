@@ -20,6 +20,7 @@ import subprocess
 import sys
 import time
 
+from checkpoint_network_cycle_evidence import check_cycles
 from checkpoint_network_witness_observer import REMOTE, measure_clock, stable_clock_bounds, validate_gate
 from checkpoint_network_clock_window import capture_clock_window, bounds_near_gate, MAX_WINDOWS
 
@@ -89,7 +90,8 @@ def validate_acceptance(*, report_raw, gate_raw, samples_raw, summary, run_id, c
     require(archived.get('file') == 'checkpoint-gate-released.json' and archived.get('bytes') == len(gate_raw) and
             archived.get('sha256') == hashlib.sha256(gate_raw).hexdigest(), 'Released marker archive binding differs')
     operation = bind_operation(report, gate, run_id=run_id, report_id=summary['id'],expected_cycles=expected_cycles)
-    require(summary.get('checkpoint_network_cycles')==expected_cycles,'Launcher cycle count differs')
+    require(type(summary.get('checkpoint_network_cycles')) is int
+            and summary['checkpoint_network_cycles'] == expected_cycles, 'Launcher cycle count differs')
     require(0 < len(samples_raw) <= MAX_SAMPLES and samples_raw.endswith(b'\n'), 'Witness samples missing, oversized or partial')
     rows = [document(line, 4096) for line in samples_raw.splitlines()]
     require(len(rows) <= MAX_WITNESS_SAMPLE_ROWS, 'Witness sample count exceeds bound')
@@ -106,6 +108,12 @@ def validate_acceptance(*, report_raw, gate_raw, samples_raw, summary, run_id, c
         lab = stable_clock_bounds(clocks['before']['lab'], clocks['after']['lab'])
         retained_clocks = clocks
     proof = validate_gate(rows, gate, run_id=run_id, operation_id=operation, witness_offset=witness, lab_offset=lab)
+    require(rows[0]['sequence'] == 0, 'Nonempty initial witness')
+    try:
+        final = check_cycles(report['linux_product_candidate'], dict(requested_cycles=expected_cycles, **proof))
+    except (KeyError, TypeError, IndexError, AttributeError) as err:
+        raise ValueError('Incomplete cycle evidence') from err
+    require(rows[-1]['sequence'] >= final, 'Final receipt beyond samples')
     return dict(version=1, completed=True, requested_cycles=expected_cycles, observed_cycles=expected_cycles, report_id=summary['id'], operation_id=operation,
                 command_sha256=gate['command_sha256'], **proof,
                 report_sha256=hashlib.sha256(report_raw).hexdigest(), released_marker_sha256=hashlib.sha256(gate_raw).hexdigest(),
@@ -173,6 +181,7 @@ def first_sample(path, sampler, run_id, timeout=20):
         if b'\n' in raw:
             item = document(raw.split(b'\n', 1)[0], 4096)
             require(item.get('version') == 1 and item.get('run_id') == run_id and type(item.get('max_sequence')) is int and item['max_sequence']==MAX_NETWORK_REQUESTS, 'Foreign first witness sample or endpoint sequence cap')
+            require(type(item.get('sequence')) is int and item['sequence'] == 0, 'Nonempty initial witness')
             return
         time.sleep(.1)
     raise ValueError('Witness sampler readiness timed out')

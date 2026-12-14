@@ -128,3 +128,34 @@ func TestNodeMetricsListenerServesLoopback(t *testing.T) {
 		t.Fatal("listener survived shutdown")
 	}
 }
+
+func TestPublicationFailureReportsCapacityWithoutChangingWorkerCount(t *testing.T) {
+	m, err := newNodeMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const capacity = "shapebox_node_publication_storage_full_total "
+	if !strings.Contains(nodeScrape(t, m), "\n"+capacity+"0\n") {
+		t.Fatal("missing initial zero for publication capacity refusals")
+	}
+	for _, metrics := range []*nodeMetrics{nil, m} {
+		var out bytes.Buffer
+		metrics.reportPublicationFailure(&out, true)
+		if metrics != nil && !strings.Contains(nodeScrape(t, m), "\n"+capacity+"1\n") {
+			t.Fatal("storage refusal did not increment capacity counter")
+		}
+		metrics.reportPublicationFailure(&out, false)
+		want := "Publication storage full; retaining identity and reservations for retry\n" +
+			"Publication incomplete; retaining identity and reservations for retry\n"
+		if out.String() != want {
+			t.Fatalf("publication log = %q, want %q", out.String(), want)
+		}
+	}
+	scrape := nodeScrape(t, m)
+	if !strings.Contains(scrape, "\n"+capacity+"1\n") || m.registry.Refused() != 0 {
+		t.Fatal("expected exactly one unlabeled capacity refusal")
+	}
+	if !strings.Contains(scrape, `shapebox_node_worker_errors_total{worker="publication"} 2`+"\n") {
+		t.Fatal("expected one publication worker error per failed pass")
+	}
+}

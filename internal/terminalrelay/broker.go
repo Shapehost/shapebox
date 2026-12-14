@@ -576,20 +576,19 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 	if q.Discovery != nil {
 		notSent = noderelay.ErrReconnecting
 	}
+	item := &pending{request: q, done: make(chan result, 1)}
+	project := requestProject(q)
 	b.mu.Lock()
 	p := b.peers[node]
-	reconnecting := p == nil && (b.lost.Recent(node) || len(b.draining[node]) > 0)
-	b.mu.Unlock()
 	if p == nil {
+		reconnecting := b.lost.Recent(node) || len(b.draining[node]) > 0
+		b.mu.Unlock()
 		if reconnecting {
 			return empty, notSent
 		}
 		return empty, ErrUnavailable
 	}
-	item := &pending{request: q, done: make(chan result, 1)}
-	project := requestProject(q)
-	b.mu.Lock()
-	if b.closed || !b.liveLocked(node, p) || p.ctx.Err() != nil {
+	if b.closed || p.ctx.Err() != nil {
 		b.mu.Unlock()
 		return empty, notSent
 	}
@@ -625,7 +624,7 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 			}
 			p.queue = append(p.queue, w)
 		}
-		if e == nil && (b.closed || !b.liveLocked(node, p) || p.ctx.Err() != nil) {
+		if e == nil && (b.closed || b.peers[node] != p || p.ctx.Err() != nil) {
 			e = notSent
 		}
 		if e != nil {
@@ -675,7 +674,9 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 		return empty, ErrUnavailable
 	}
 	b.mu.Lock()
-	if !b.liveLocked(node, p) || p.pending[q.ID] != item {
+	// Assigning a sequence commits the call to this connection. A draining
+	// peer can finish earlier calls, but cannot take another one.
+	if b.peers[node] != p || p.pending[q.ID] != item {
 		b.mu.Unlock()
 		<-p.writeGate
 		return empty, notSent

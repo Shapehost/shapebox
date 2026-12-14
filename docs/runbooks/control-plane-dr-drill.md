@@ -259,6 +259,14 @@ or row.
 | Data volume | `volume` (tables, rows, dump bytes, sealed bytes, artifact references) and the receipt's `logical_mib` |
 | Environment | release hashes, `source.server_version`, `pg_dump_version`, the scratch cluster's `server_version` |
 
+The [offline timing check](../reports/s32-recovery-timing-2026-12-14.md)
+matches the selected backup's snapshot to the restore receipt and checks
+both elapsed times against the recorded instants. It allows one millisecond
+for independent rounding. All seven duration fields must be present. With
+off-host custody, `key_bundle_check` must be null. A failed timing check
+disqualifies the run, excludes it from measured ranges and leaves objectives
+unjudged. Preserve the original records when a discrepancy needs review.
+
 ### Gaps before LW12a can run
 
 - **G-DR1** (P-2): no pinned payload configures the scheduled job on install A.
@@ -285,7 +293,33 @@ it is sent or run.
 | --- | --- |
 | `scripts/lab/lw12_dr/lw12-dr-observe.sh` (read-only) | `0e9f5540b28f925286680912d26daa83b6d15cf77bf5468516af5d78aa505b8c` |
 | `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
-| `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `b896fad36940a6b4a984eda42271714b36ccbeee8637cc47bfef5730003ebd29` |
+| `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `3981e42bb95018a786e9509aa74ece527ac58f257a138fa38dcbddeb24e235ff` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
-| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `bb955a4d15a8784c6fea2f3f0d90a0b26bf63207a2707b4062bc2276616aeec7` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `9ab1136125372dcfc2fd9829cae08ecd5230040c7aff47036503b6861bdf2ab2` |
+| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `cfc8a66e1ac6cb5b71b6b4b469b1946e57072e2759abdf0851f1b64acda03a11` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `3eef7c09ad782b375d3c62e8933dda0257e894f2e54280e43503d4718bffb6e6` |
+
+## Disposable local comparison
+
+The [local runner](../../scripts/lab/control_plane_dr_drill.sh) can measure
+a synthetic restore with a separate non-superuser target login. Use a new
+absolute work path under a private directory on a machine reserved for the
+local Docker drill.
+
+```bash
+bash scripts/lab/control_plane_dr_drill.sh drill-managed "$PRIVATE_DIR/new-drill"
+```
+
+The existing `test` and `drill` modes retain the administrator fixture.
+In `drill-managed` the target administrator creates one disposable login
+with `CREATEDB`. The [restore script](../../scripts/lab/control_plane_dr_drill_inner.sh)
+checks that login before creating the database, then checks the role and
+database ownership after restore. The database creation and restore timings
+include their respective checks. The same owner runs the restored control
+plane in this fixture. It does not exercise a separate runtime role.
+
+Require a successful exit, `managed_restore_role_verified: true` and
+`pre_backup_project_rows: 1` in the private results, the restored state and
+startup refusals above, and successful cleanup in `cleanup.json`. This
+exercise uses a synthetic on-demand backup and a local PostgreSQL container.
+Scheduled recovery, provider-specific permissions and installed LW12a
+still require separate evidence.

@@ -1,6 +1,7 @@
 package cprecovery
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -157,7 +158,14 @@ func tableDigest(ctx context.Context, tx *sql.Tx, schema, table string) (TableDi
 
 func (inv Inventory) canonical() ([]byte, error) {
 	var catalog any
-	if err := json.Unmarshal(inv.Catalog, &catalog); err != nil {
+	// Preserve PostgreSQL bigint sequence parameters exactly. Decoding
+	// through float64 can make adjacent limits above 2^53 look identical.
+	if !json.Valid(inv.Catalog) {
+		return nil, errors.New("invalid inventory catalog")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(inv.Catalog))
+	decoder.UseNumber()
+	if err := decoder.Decode(&catalog); err != nil {
 		return nil, err
 	}
 	copy := inv

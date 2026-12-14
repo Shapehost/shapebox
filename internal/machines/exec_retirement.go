@@ -83,7 +83,7 @@ func (s *Store) NextExecRetirement(ctx context.Context, leaf *x509.Certificate) 
 	}
 	prior, e := readExecRetirement(tx.QueryRowContext(ctx, `SELECT command,receipt,acknowledged,completions FROM exec_helper_retirements WHERE node_id=$1 AND NOT acknowledged ORDER BY owner_operation_id LIMIT 1 FOR UPDATE`, node))
 	if e == nil {
-		return &prior, tx.Commit()
+		return confirmedResult(&prior, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return nil, e
@@ -202,7 +202,7 @@ func (s *Store) NextExecRetirement(ctx context.Context, leaf *x509.Certificate) 
 	if e != nil {
 		return nil, e
 	}
-	return &out, tx.Commit()
+	return confirmedResult(&out, tx.Commit())
 }
 func (s *Store) execRetirementTx(ctx context.Context, leaf *x509.Certificate, c guestexec.RetirementCommand) (*sql.Tx, ExecRetirement, error) {
 	var r ExecRetirement
@@ -282,7 +282,7 @@ func (s *Store) AuthorizeExecRetirement(ctx context.Context, leaf *x509.Certific
 	if e != nil {
 		return zero, e
 	}
-	return grant, tx.Commit()
+	return confirmedResult(grant, tx.Commit())
 }
 func (s *Store) CompleteExecRetirement(ctx context.Context, leaf *x509.Certificate, c guestexec.RetirementCommand, receipt guestexec.RetirementReceipt) (ExecRetirement, error) {
 	var zero ExecRetirement
@@ -300,7 +300,7 @@ func (s *Store) CompleteExecRetirement(ctx context.Context, leaf *x509.Certifica
 		if string(a) != string(b) {
 			return zero, ErrConflict
 		}
-		return r, tx.Commit()
+		return confirmedResult(r, tx.Commit())
 	}
 	// Persist project replay rejection before forgetting any request identity.
 	var project string
@@ -326,21 +326,21 @@ func (s *Store) CompleteExecRetirement(ctx context.Context, leaf *x509.Certifica
 		return zero, e
 	}
 	r.Receipt = &receipt
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 func (s *Store) AckExecRetirement(ctx context.Context, leaf *x509.Certificate, c guestexec.RetirementCommand) (ExecRetirement, error) {
 	tx, r, e := s.execRetirementTx(ctx, leaf, c)
 	if e != nil {
-		return r, e
+		return ExecRetirement{}, e
 	}
 	defer tx.Rollback()
 	if r.Receipt == nil {
-		return r, ErrConflict
+		return ExecRetirement{}, ErrConflict
 	}
 	_, e = tx.ExecContext(ctx, `UPDATE exec_helper_retirements SET acknowledged=true WHERE owner_operation_id=$1`, c.OwnerOperationID)
 	if e != nil {
-		return r, e
+		return ExecRetirement{}, e
 	}
 	r.Acknowledged = true
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }

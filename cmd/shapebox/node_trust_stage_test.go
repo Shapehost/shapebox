@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,13 @@ func TestNodeTrustStageFlags(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(dir, "node-ca.pem"), caPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err = run(append([]string{"node", "trust-stage", "--step", "stage", "--ca-cert", caFile}, base...), io.Discard); err == nil || !strings.Contains(err.Error(), "installed node identity required") {
-		t.Fatalf("node without identity: %v", err)
+	want := "installed node identity required"
+	if runtime.GOOS != "linux" {
+		// Without Linux openat2 the journal refuses the pinned state
+		// directory before trust-stage can check for identity.json.
+		want = "agent state directory must be a private directory"
+	}
+	if err = run(append([]string{"node", "trust-stage", "--step", "stage", "--ca-cert", caFile}, base...), io.Discard); err == nil || err.Error() != want {
+		t.Fatalf("node without identity: %v, want %q", err, want)
 	}
 }

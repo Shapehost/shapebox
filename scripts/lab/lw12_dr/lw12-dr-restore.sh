@@ -125,7 +125,8 @@ def on_signal(signum, _frame):
 
 
 def utc(t):
-    return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(t)) + ('%.3fZ' % (t % 1))[1:]
+    seconds, millis = divmod(round(t * 1000), 1000)
+    return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(seconds)) + '.%03dZ' % millis
 
 
 def parse_utc(s):

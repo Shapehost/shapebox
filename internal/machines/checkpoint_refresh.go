@@ -49,7 +49,7 @@ func (s *Store) RefreshCheckpointDiscovery(ctx context.Context, actor, project, 
 	}
 	now = now.UTC()
 	if now.Before(r.Discovery.ExpiresAt) {
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	challenge, e := id()
 	if e != nil {
@@ -65,7 +65,7 @@ func (s *Store) RefreshCheckpointDiscovery(ctx context.Context, actor, project, 
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET discovery=$2,discovery_expires_at=$3 WHERE id=$1`, r.ID, string(raw), r.Discovery.ExpiresAt); e != nil {
 		return empty, false, e
 	}
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }
 
 // GetCheckpoint lets an authorized caller reconcile an ambiguous refresh reply
@@ -88,5 +88,8 @@ func (s *Store) GetCheckpoint(ctx context.Context, actor, project, checkpointID 
 	if e != nil {
 		return empty, e
 	}
-	return r.TenantView(), tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return empty, e
+	}
+	return r.TenantView(), nil
 }

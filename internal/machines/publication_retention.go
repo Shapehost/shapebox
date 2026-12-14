@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
@@ -105,16 +106,50 @@ func (c PublicationCollection) Valid() bool {
 // manifest it found, if any, because a sweep target is never pinned.
 func (r PublicationCollectionResult) ValidFor(c PublicationCollection) bool {
 	report := r.Report
-	if !c.Valid() || r.PublicationID != c.PublicationID || r.TombstoneOperationID != c.TombstoneOperationID || r.PlanSHA256 != c.PlanSHA256 || report.PublicationID != c.PublicationID || report.Sweep != c.Plan.Sweep || !report.ManifestAbsenceChecked || report.ManifestDeleted == report.ManifestAbsentBefore || report.DeletedChunks < 0 || report.RetainedSharedChunks < 0 || report.DeletedChunks+report.RetainedSharedChunks != report.TargetChunks || report.ProtectorsRead < 0 || report.ProtectorsAbsent < 0 || report.ProtectorsRead+report.ProtectorsAbsent > len(c.Plan.Protectors) || report.ForeignManifests < 0 {
+	if !c.Valid() || r.PublicationID != c.PublicationID || r.TombstoneOperationID != c.TombstoneOperationID || r.PlanSHA256 != c.PlanSHA256 || report.PublicationID != c.PublicationID || report.Sweep != c.Plan.Sweep || !report.ManifestAbsenceChecked || report.ManifestDeleted == report.ManifestAbsentBefore {
+		return false
+	}
+	// Bound the total first. Adding two node-supplied counts could wrap
+	// and release the charge on a report with impossible accounting.
+	if report.TargetChunks < 0 || report.TargetChunks > snapshotpublication.MaxCollectionCount ||
+		report.DeletedChunks < 0 || report.DeletedChunks > report.TargetChunks ||
+		report.RetainedSharedChunks != report.TargetChunks-report.DeletedChunks {
 		return false
 	}
 	if !c.Plan.Sweep {
-		return report.ManifestSHA256 == c.Plan.Target.ManifestSHA256 && report.TargetChunks <= 131072 && report.ForeignManifests == 0
-	}
-	if report.ManifestAbsentBefore != (report.ManifestSHA256 == "") || (report.ManifestSHA256 != "" && !commandHash.MatchString(report.ManifestSHA256)) {
+		if report.ManifestSHA256 != c.Plan.Target.ManifestSHA256 || report.TargetChunks > snapshotexport.MaxChunks || report.ForeignManifests != 0 {
+			return false
+		}
+		// After a lost completion the ordinary collector can return at
+		// the initial lookup. A sweep must still account for orphan chunks.
+		if report.ManifestAbsentBefore {
+			return report.TargetChunks == 0 && report.ProtectorsRead == 0 && report.ProtectorsAbsent == 0
+		}
+	} else if report.ManifestAbsentBefore != (report.ManifestSHA256 == "") || (report.ManifestSHA256 != "" && !commandHash.MatchString(report.ManifestSHA256)) {
 		return false
 	}
-	return report.TargetChunks <= snapshotpublication.MaxCollectionCount && report.ForeignManifests <= snapshotpublication.MaxSweepManifests
+	// Every planned protector is either read or absent. Only unpinned
+	// publications can be absent, even on a resumed sweep.
+	unpinned := 0
+	for _, ref := range c.Plan.Protectors {
+		if ref.ManifestSHA256 == "" {
+			unpinned++
+		}
+	}
+	if report.ProtectorsAbsent < 0 || report.ProtectorsAbsent > unpinned ||
+		report.ProtectorsRead != len(c.Plan.Protectors)-report.ProtectorsAbsent {
+		return false
+	}
+	if report.Sweep {
+		remaining := snapshotpublication.MaxSweepManifests - report.ProtectorsRead
+		if report.ManifestDeleted {
+			remaining-- // The target was also in the listing.
+		}
+		if report.ForeignManifests < 0 || report.ForeignManifests > remaining {
+			return false
+		}
+	}
+	return report.RetainedSharedChunks == 0 || report.ProtectorsRead > 0 || report.ForeignManifests > 0
 }
 
 const tombstoneColumns = `publication_id,operation_id,project_id,node_id,collector_node_id,requested_by,tombstoned_at,grace_until,COALESCE(deferred_reason,''),revoked_at,COALESCE(revoke_operation_id,''),collection_started_at,collection_attempts,collection_lease_until,collected_at,collection`
@@ -250,7 +285,7 @@ func (s *Store) TombstonePublication(ctx context.Context, actor, project, public
 		if e != nil {
 			return empty, false, e
 		}
-		return t, true, tx.Commit()
+		return confirmedRelease(t, true, tx.Commit())
 	}
 	if e = lockPublicationProject(ctx, tx, project); e != nil {
 		return empty, false, e
@@ -309,7 +344,7 @@ func (s *Store) TombstonePublication(ctx context.Context, actor, project, public
 			return empty, false, e
 		}
 	}
-	return t, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.tombstone", audit.OutcomeSucceeded).Target(project, p.ID).Operation(op).With("grace_seconds", int64(grace/time.Second), "publication_state", p.State))
+	return confirmedRelease(t, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.tombstone", audit.OutcomeSucceeded).Target(project, p.ID).Operation(op).With("grace_seconds", int64(grace/time.Second), "publication_state", p.State)))
 }
 
 // RevokePublicationTombstone cancels a deletion request during its grace
@@ -346,7 +381,7 @@ func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, 
 		if e != nil {
 			return empty, false, e
 		}
-		return t, true, tx.Commit()
+		return confirmedRelease(t, true, tx.Commit())
 	}
 	if e = lockPublicationProject(ctx, tx, project); e != nil {
 		return empty, false, e
@@ -382,7 +417,7 @@ func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, 
 	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET revoked_at=$2,revoke_operation_id=$3,deferred_reason=NULL WHERE operation_id=$1`, t.OperationID, now, op); e != nil {
 		return empty, false, e
 	}
-	return t, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.tombstone_revoke", audit.OutcomeSucceeded).Target(project, publication).Operation(op).With("tombstone_operation_id", t.OperationID))
+	return confirmedRelease(t, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.tombstone_revoke", audit.OutcomeSucceeded).Target(project, publication).Operation(op).With("tombstone_operation_id", t.OperationID)))
 }
 
 // publicationInProject answers ErrUnauthorized unless publication is a
@@ -403,7 +438,9 @@ func (s *Store) GetPublicationTombstone(ctx context.Context, actor, project, pub
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) {
 		return empty, ErrInvalid
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	// Reassignment can change the collector while reading its stranded
+	// reason and holder evidence. Return all three from the same snapshot.
+	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		return empty, e
 	}
@@ -429,7 +466,10 @@ func (s *Store) GetPublicationTombstone(ctx context.Context, actor, project, pub
 	if e = tombstoneHolders(ctx, tx, &t); e != nil {
 		return empty, e
 	}
-	return &t, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return nil, e
+	}
+	return &t, nil
 }
 
 func publicationVersion(p SnapshotPublication) int {
@@ -644,7 +684,7 @@ func (s *Store) CompletePublicationCollection(ctx context.Context, leaf *x509.Ce
 		if !bytes.Equal(old, hash[:]) {
 			return empty, false, ErrConflict
 		}
-		return t, true, tx.Commit()
+		return confirmedRelease(t, true, tx.Commit())
 	}
 	if t.CollectionStartedAt == nil {
 		return empty, false, ErrConflict
@@ -684,5 +724,5 @@ func (s *Store) CompletePublicationCollection(ctx context.Context, leaf *x509.Ce
 		return empty, false, errors.Join(e, ErrConflict)
 	}
 	t.CollectedAt, t.Collection = &now, &result
-	return t, false, tx.Commit()
+	return confirmedRelease(t, false, tx.Commit())
 }

@@ -85,7 +85,14 @@ func (s *Store) CancelTicket(ctx context.Context, actor, ticketID, reason string
 		out.Replayed = true
 		return out, tx.Commit()
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE enrollment_tickets SET cancelled_at=clock_timestamp() WHERE id=$1 AND consumed_at IS NULL AND cancelled_at IS NULL RETURNING cancelled_at`, ticketID).Scan(&out.CancelledAt)
+	return commitTicketCancellation(ctx, tx, actor, reason, out)
+}
+
+// commitTicketCancellation is shared by ordinary cancellation and the
+// issuer's bound reconciliation. The caller holds the unconsumed ticket row.
+func commitTicketCancellation(ctx context.Context, tx *sql.Tx, actor, reason string, out TicketCancellation) (TicketCancellation, error) {
+	ticketID := out.TicketID
+	err := tx.QueryRowContext(ctx, `UPDATE enrollment_tickets SET cancelled_at=clock_timestamp() WHERE id=$1 AND consumed_at IS NULL AND cancelled_at IS NULL RETURNING cancelled_at`, ticketID).Scan(&out.CancelledAt)
 	if err != nil {
 		return TicketCancellation{}, err
 	}

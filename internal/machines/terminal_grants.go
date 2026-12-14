@@ -127,7 +127,7 @@ func (s *Store) AuthorizeTerminalRequest(ctx context.Context, p auth.Principal, 
 	if e != nil {
 		return empty, e
 	}
-	return grant, tx.Commit()
+	return confirmedResult(grant, tx.Commit())
 }
 
 // ValidateTerminalNode is called before stream admission, dispatch and periodic
@@ -142,7 +142,7 @@ func (s *Store) ValidateTerminalNode(ctx context.Context, leaf *x509.Certificate
 	if e != nil {
 		return "", e
 	}
-	return node, tx.Commit()
+	return confirmedResult(node, tx.Commit())
 }
 
 // RefusedNodeCertificates returns fingerprints of unexpired node certificates

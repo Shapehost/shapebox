@@ -27,6 +27,11 @@ func rebootTestHash(v any) string {
 }
 func rebootCPFixture(t *testing.T, secondOwner ...bool) (*Store, *sql.DB, context.Context, *x509.Certificate, Command, RebootRegistration) {
 	t.Helper()
+	return rebootCPFixtureWithNetwork(t, false, secondOwner...)
+}
+
+func rebootCPFixtureWithNetwork(t *testing.T, restricted bool, secondOwner ...bool) (*Store, *sql.DB, context.Context, *x509.Certificate, Command, RebootRegistration) {
+	t.Helper()
 	s, db, ctx, policy := admissionFixture(t)
 	artifacts := hostruntime.RuntimeArtifacts{Architecture: "amd64", Helper: strings.Repeat("1", 64), Firecracker: strings.Repeat("2", 64), Jailer: strings.Repeat("3", 64), Kernel: strings.Repeat("4", 64), RootFS: strings.Repeat("5", 64), DataDisk: strings.Repeat("6", 64)}
 	art := func(hash string) hostruntime.Artifact {
@@ -61,15 +66,20 @@ func rebootCPFixture(t *testing.T, secondOwner ...bool) (*Store, *sql.DB, contex
 		t.Fatal(e)
 	}
 	s = NewStoreWithSigner(db, signer)
-	c := execStoreMachine(t, s, ctx, cert, template, "initial")
+	var c Command
+	if restricted {
+		c = restrictedWarmStart(t, s, db, ctx, cert, template)
+	} else {
+		c = execStoreMachine(t, s, ctx, cert, template, "initial")
+	}
 	root := hostruntime.RecoveryRootDescriptor{Version: 1, AllowedParent: hostruntime.RecoveryRootComponent{Path: "/retained", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 1}, Mode: 0700}, Components: []hostruntime.RecoveryRootComponent{{Path: profile.Workspace, Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 2}, Mode: 0700}}, FilesystemType: 3}
 	derived := profile
 	derived.Workspace = profile.Workspace + "/fleet/" + c.OperationID
 	derived.UID = 65536
 	derived.GID = 65536
-	derived.PersistentNetworkMode = "isolated_no_nic"
-	owner := hostruntime.RecoveryOwnerProfile{Directory: hostruntime.RecoveryRootComponent{Path: derived.Workspace, Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 4}, Mode: 0700}, OwnerOperationID: c.OperationID, ProjectID: execProject, MachineID: c.MachineID, RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic", ProfileSHA256: rebootTestHash(derived), RouteSHA256: strings.Repeat("a", 64)}
-	route := hostruntime.RecoveryFleetRoute{Version: 1, Owner: c.OperationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), ProfileSHA256: rebootTestHash(profile), RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: "isolated_no_nic"}
+	derived.PersistentNetworkMode = c.Template.EffectiveNetworkMode()
+	owner := hostruntime.RecoveryOwnerProfile{Directory: hostruntime.RecoveryRootComponent{Path: derived.Workspace, Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 4}, Mode: 0700}, OwnerOperationID: c.OperationID, ProjectID: execProject, MachineID: c.MachineID, RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: c.Template.EffectiveNetworkMode(), ProfileSHA256: rebootTestHash(derived), RouteSHA256: strings.Repeat("a", 64)}
+	route := hostruntime.RecoveryFleetRoute{Version: 1, Owner: c.OperationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), ProfileSHA256: rebootTestHash(profile), RuntimeUID: 65536, RuntimeGID: 65536, NetworkMode: c.Template.EffectiveNetworkMode()}
 	graph := hostruntime.RecoveryGraph{Version: 1, RootDescriptorSHA256: root.SHA256(), OldProfileSHA256: rebootTestHash(profile), FleetProfile: profile, FleetLimits: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 8192}, FleetDirectory: hostruntime.RecoveryRootComponent{Path: profile.Workspace + "/fleet", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 3}, Mode: 0700}, Owners: []hostruntime.RecoveryOwnerProfile{owner}, Nodes: []hostruntime.RecoveryGraphNode{{Kind: "fleet", OwnerOperationID: c.OperationID, Route: &route, Path: "fleet/" + c.OperationID + ".json", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 5}, Mode: 0600, Links: 1, Size: 300, ContentSHA256: owner.RouteSHA256}}, Edges: []hostruntime.RecoveryGraphEdge{}}
 
 	if len(secondOwner) > 0 && secondOwner[0] {

@@ -13,11 +13,20 @@ The response contains `project_id`, `observed_at`,
 - `snapshots`: `{snapshot, consistency, durability, local_available,
   local_reserved_mib, restore_references, transfer_references, actions}`.
   `snapshot` is the unchanged snapshot object. Actions are `restore`, `delete`
-  and `publish`.
+  and `publish`. A damaged manifest sets `manifest_invalid` and disables
+  all three actions while keeping reservations and references visible.
 - `publications`: `{publication, storage_label, off_host_durable,
   remote_reserved_mib, staging_reserved_mib, source_reference_held,
-  restore_references, actions}`. `publication` is the unchanged publication
-  object. Actions are `restore` and `cancel`.
+  restore_references, retention, actions}`. `publication` is the unchanged
+  publication object. Actions are `restore`, `cancel`, `delete` and
+  `delete-revoke`. The dashboard and `shapebox user snapshot-recovery`
+  display `Retained` when the optional `retention` field is absent. A
+  deletion progresses through `tombstoned`, `collecting` and `collected`.
+  Only a tombstone awaiting collection can be undone. Before offering
+  restore, the view validates the stored export command and its original
+  verification receipt. A missing or inconsistent record disables restore
+  while preserving the charge and existing import references in the view.
+  The release receipt alone cannot establish verification.
 - `restores`: `{machine_id, operation_id, publication_id, state,
   staging_reserved_mib, reference_held, failure, actions}`. The action is
   `abort`. `failure` is present once a node reported a failed import
@@ -34,7 +43,21 @@ include machine observed state, `reference_released`, `abort_requested`,
 failed terminally (five `integrity_mismatch` or `store_missing` imports)
 `failed_releasing` until its automatic abort is released, then `failed`.
 
-All arrays are read in one repeatable-read transaction, with a maximum of1024
+After an accepted or definitively rejected recovery action, the dashboard
+keeps the previous rows disabled until the next status read finishes.
+If that read fails, the dashboard clears the stale rows and shows the
+request outcome alongside the refresh error. Use **Refresh recovery** to
+load current state. If the action reply itself is missing, use **Retry same
+recovery request** to resend the original request with the same key.
+
+After an import failure, both the dashboard and the human-readable CLI
+show the last failure class and the count toward automatic abort. Only
+`integrity_mismatch` and `store_missing` increment the count. A subsequent
+`timeout` can appear as the latest failure while the count stays at two.
+At five counted failures, the terminal class appears alongside the import
+state. Check staging and reference holds until cleanup completes.
+
+All arrays are read in one repeatable-read transaction, with a maximum of 1024
 objects per category. A larger catalog fails rather than silently hiding records.
 Amounts represent current reservations in MiB, not measured compressed object
 sizes or bills. Local reservation uses `snapshot_reservations.released_at`;
@@ -53,8 +76,9 @@ requests retain holds until their respective durable cleanup completion.
 All supported scopes report `off_host_durable: false`: `local` is labeled local
 storage, and `independent_unqualified` remains explicitly unqualified. A snapshot's
 historical manifest durability does not imply current local availability; use
-`local_available` separately. No automatic expiry, retention scheduler, remote
-object deletion, live capture or off-host durability qualification is introduced.
+`local_available` separately. Remote collection follows the
+[manual deletion and grace period](operator/publications.md). Automatic
+expiry, live capture and off-host durability remain unavailable in this view.
 
 Validation requires project-isolation tests, current-charge/release tests, local
 snapshot deletion with retained publication visibility, import-abort hold tests,

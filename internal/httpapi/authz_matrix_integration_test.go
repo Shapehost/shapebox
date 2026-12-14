@@ -309,6 +309,30 @@ func newAuthzFixture(t *testing.T) *authzFixture {
 	return f
 }
 
+// Match the completed capture and its still-held charge for both the
+// publication source and the separate snapshot awaiting deletion.
+func (f *authzFixture) seedSnapshotBacking(t *testing.T, m hostruntime.SnapshotManifest) {
+	t.Helper()
+	c := m.Command
+	result := hostruntime.SnapshotResult{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), SnapshotID: c.SnapshotID, State: "ready", Manifest: &m, ManifestSHA256: m.SHA256()}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256(raw)
+	completion := machines.SnapshotCompletion{OperationID: c.OperationID, SnapshotID: c.SnapshotID, CommandSHA256: c.SHA256(), ManifestSHA256: m.SHA256(), State: "ready", DiskReservationHeld: true, CompletedAt: m.CreatedAt}
+	_, err = f.db.ExecContext(f.ctx, `INSERT INTO snapshot_operations(operation_id,snapshot_id,node_id,action,command,command_sha256,requested_at,completed_at,result,result_sha256,completion)
+ SELECT create_operation_id,id,node_id,'create',command,$2,$3,ready_at,$4,$5,$6 FROM disk_snapshots WHERE id=$1`, c.SnapshotID, c.SHA256(), c.IssuedAt, string(raw), hash[:], completion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mib := (m.Root.Bytes + m.Data.Bytes + (1 << 20) - 1) >> 20
+	_, err = f.db.ExecContext(f.ctx, `INSERT INTO snapshot_reservations(snapshot_id,project_id,node_id,disk_mib) VALUES($1,$2,$3,$4)`, c.SnapshotID, c.ProjectID, c.SourceNodeID, mib)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // seedRecords gives the checkpoint, snapshot, publication and Android routes
 // real project-A rows (finding SEC-09). With placeholder ids a cross-project
 // probe is refused by the missing row alone, so deleting a membership check
@@ -367,14 +391,14 @@ func (f *authzFixture) seedRecords(t *testing.T, store *machines.Store, owner au
 	// A ready snapshot of that machine and a pending publication of it on the
 	// handler's configured backend.
 	snapshot, create := authzHex(t), op("snapshot.create")
-	now := time.Now().UTC().Add(-time.Minute)
+	now := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
 	c := hostruntime.SnapshotCommand{Version: 1, Action: "create", OperationID: create, SnapshotID: snapshot, ProjectID: f.projectA, SourceMachineID: m.ID, SourceGeneration: 1, SourceAssignmentID: authzHex(t), SourceAssignmentEpoch: 1, SourceStartOperationID: command.OperationID, SourceStartCommandSHA256: command.SHA256(), DiskOwnerOperationID: command.OperationID, SourceNodeID: "node-a", SourceNodeGenerationSHA256: strings.Repeat("a", 64), StopOperationID: authzHex(t), ShutdownEvidenceSHA256: strings.Repeat("a", 64), QualifiedProfileSHA256: strings.Repeat("a", 64), ArtifactPolicyID: f.policy, KernelSHA256: strings.Repeat("4", 64), RootFSSHA256: strings.Repeat("5", 64), DataDiskSHA256: strings.Repeat("6", 64), IssuedAt: now}
 	manifest := hostruntime.SnapshotManifest{Version: 1, Command: c, Consistency: "offline", Durability: "local_ready", Root: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("a", 64)}, Data: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("b", 64)}, CreatedAt: now}
 	if !manifest.Valid() {
 		t.Fatal("invalid snapshot fixture manifest")
 	}
-	exec(`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,ready_at) VALUES($1,$2,$3,'node-a',$4,$5,'ready',$6,$7,$8,clock_timestamp())`, snapshot, f.projectA, m.ID, f.template, create, marshal(c), marshal(manifest), manifest.SHA256())
-	exec(`INSERT INTO snapshot_reservations(snapshot_id,project_id,node_id,disk_mib) VALUES($1,$2,'node-a',256)`, snapshot, f.projectA)
+	exec(`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,created_at,ready_at) VALUES($1,$2,$3,'node-a',$4,$5,'ready',$6,$7,$8,$9,$9)`, snapshot, f.projectA, m.ID, f.template, create, marshal(c), marshal(manifest), manifest.SHA256(), now)
+	f.seedSnapshotBacking(t, manifest)
 	f.resources["snapshot"] = snapshot
 	// Project B and the admin's home project are configured like A (machine
 	// and publication quotas), so a foreign owner's or the platform admin's
@@ -650,6 +674,8 @@ func (f *authzFixture) digest(t *testing.T) map[string]string {
 // separation. All refusal phases must leave the database unchanged.
 func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 	f := newAuthzFixture(t)
+	// Use a real running collection on a separately fenced machine.
+	(&authzNodeMatrix{f: f, victim: map[string]authzNodeValues{}}).seedReboot(t)
 	before := f.digest(t)
 	ghostProject, ghostMachine, ghostID, ghostOp := authzHex(t), authzHex(t), authzHex(t), authzHex(t)
 	ghost := authzValues{ghostProject, ghostMachine, ghostID, ghostOp}

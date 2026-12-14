@@ -284,23 +284,14 @@ func (c *Client) StreamFileTransfer(ctx context.Context, project, machine string
 	if e = guestfilestream.ReadMetadata(stream, &status); e != nil {
 		return status, errors.New("transfer final status missing; inspect transfer status")
 	}
-	h, _ := t.Command.SHA256()
-	got, _ := status.Command.SHA256()
-	if h != got || status.Descriptor == nil || *status.Descriptor != *t.Descriptor {
-		return status, errors.New("stream status binding differs")
+	if !status.ValidFor(*t.Command) || status.Descriptor == nil || *status.Descriptor != *t.Descriptor {
+		return guestfilestream.Status{}, errors.New("stream status binding differs; inspect transfer status")
 	}
-	if t.Input.Action == "put" {
-		if status.State != "prepared" {
-			return status, errors.New("upload not prepared")
-		}
-	} else {
-		if status.State != "streamed" || status.Receipt == nil || !status.Receipt.ValidFor(*t.Command) || status.Receipt.State != "streamed" {
-			return status, errors.New("download receipt missing")
-		}
-		dh, _ := t.Descriptor.SHA256()
-		if status.Receipt.DescriptorSHA256 != dh {
-			return status, errors.New("download receipt descriptor differs")
-		}
+	if t.Input.Action == "put" && status.State != "prepared" {
+		return guestfilestream.Status{}, errors.New("upload not prepared; inspect transfer status")
+	}
+	if t.Input.Action == "get" && status.State != "streamed" {
+		return guestfilestream.Status{}, errors.New("download receipt missing; inspect transfer status")
 	}
 	return status, nil
 }

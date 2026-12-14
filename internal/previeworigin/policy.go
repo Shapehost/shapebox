@@ -6,17 +6,29 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"golang.org/x/net/publicsuffix"
+	"fmt"
 	"net"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 var ErrInvalid = errors.New("invalid preview origin policy")
+
+// These diagnostic reasons never include the supplied origins.
+var ErrSameSite = fmt.Errorf("%w: shared browser site", ErrInvalid)
+var ErrPublicSuffix = fmt.Errorf("%w: unsupported public suffix", ErrInvalid)
+var ErrNested = fmt.Errorf("%w: nested hosts", ErrInvalid)
+
 var label = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 var routeLabel = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// A numeric final label triggers the browser URL parser's IPv4 rules,
+// including shortened, octal and hexadecimal address forms.
+var numericEnd = regexp.MustCompile(`[.](?:[0-9]+|0x[0-9a-f]*)$`)
 
 type Policy struct{ dashboard, base, hostname, port string }
 
@@ -26,7 +38,7 @@ func canonical(raw string) (*url.URL, error) {
 		return nil, ErrInvalid
 	}
 	h := u.Hostname()
-	if len(h) > 220 || net.ParseIP(h) != nil || !strings.Contains(h, ".") {
+	if len(h) > 220 || numericEnd.MatchString(h) || !strings.Contains(h, ".") {
 		return nil, ErrInvalid
 	}
 	for _, part := range strings.Split(h, ".") {
@@ -40,7 +52,7 @@ func canonical(raw string) (*url.URL, error) {
 			return nil, ErrInvalid
 		}
 	}
-	if u.Host != h && u.Host != net.JoinHostPort(h, u.Port()) {
+	if u.Host != h && (u.Port() == "" || u.Host != net.JoinHostPort(h, u.Port())) {
 		return nil, ErrInvalid
 	}
 	return u, nil
@@ -56,11 +68,17 @@ func New(dashboardOrigin, baseOrigin string) (Policy, error) {
 	}
 	de, e := publicsuffix.EffectiveTLDPlusOne(d.Hostname())
 	if e != nil {
-		return Policy{}, ErrInvalid
+		return Policy{}, ErrPublicSuffix
 	}
 	be, e := previewSite(b.Hostname())
-	if e != nil || de == be || within(d.Hostname(), b.Hostname()) || within(b.Hostname(), d.Hostname()) {
-		return Policy{}, ErrInvalid
+	if e != nil {
+		return Policy{}, ErrPublicSuffix
+	}
+	if de == be {
+		return Policy{}, ErrSameSite
+	}
+	if within(d.Hostname(), b.Hostname()) || within(b.Hostname(), d.Hostname()) {
+		return Policy{}, ErrNested
 	}
 	return Policy{dashboardOrigin, baseOrigin, b.Hostname(), b.Port()}, nil
 }

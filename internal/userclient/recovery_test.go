@@ -36,3 +36,33 @@ func TestSnapshotRecoveryReadUsesProjectAuthenticatedRoute(t *testing.T) {
 		t.Fatal(reads)
 	}
 }
+
+func TestSnapshotReadWithholdsMismatchedResults(t *testing.T) {
+	for _, tc := range []struct{ resource, id, good, bad string }{
+		{"snapshot", "s", `{"project_id":"p","id":"s"}`, `{"project_id":"p","id":"other"}`},
+		{"snapshots", "", `{"snapshots":[{"project_id":"p","id":"s"}]}`, `{"snapshots":[{"project_id":"p","id":"s"},{"project_id":"foreign","id":"other"}]}`},
+		{"snapshot-recovery", "", `{"project_id":"p","snapshots":[{"snapshot":{"project_id":"p","id":"s"}}],"publications":[{"publication":{"project_id":"p","id":"pub"}}],"restores":[{"operation_id":"op","publication_id":"pub","machine_id":"fork"}]}`, `{"project_id":"p","snapshots":[],"publications":[{"publication":{"project_id":"foreign","id":"pub"}}],"restores":[]}`},
+	} {
+		t.Run(tc.resource, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/login" {
+					loginResponse(w)
+					return
+				}
+				w.Write([]byte(tc.bad))
+			}))
+			defer server.Close()
+			c := openTest(t, server.URL, privateDir(t))
+			ctx := context.Background()
+			if err := c.Login(ctx, "user@example.test", "password"); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := c.Get(ctx, "p", tc.resource, tc.id); err == nil || got != nil {
+				t.Fatal("mismatched data exposed")
+			}
+			if !validSnapshotRead([]byte(tc.good), tc.resource, "p", tc.id) {
+				t.Fatal("valid response rejected")
+			}
+		})
+	}
+}

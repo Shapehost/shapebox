@@ -390,6 +390,33 @@ func TestRebootRegistrationAcceptsCleanedOrdinaryOwner(t *testing.T) {
 	f.register(t, f.reg(t, strings.Repeat("5", 32), f.graph))
 }
 
+func addStorageOnlyViewer(t *testing.T, f *rebootCollectionCP) {
+	t.Helper()
+	if _, err := f.db.ExecContext(f.ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'viewer','viewer')`, execProject); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A storage-only collection has a distinct operation from its completed
+// cleanup or deletion. A live peer shares the root and project, but cannot
+// stand in for the collected machine in a status read.
+func storageOnlyStatusCheck(t *testing.T, f *rebootCollectionCP, machine, peer, prior, operation string) func(string) {
+	t.Helper()
+	return func(want string) {
+		t.Helper()
+		got, err := f.s.RebootCollectionStatus(f.ctx, "viewer", execProject, machine, operation)
+		if err != nil || got != (RebootCollectionStatus{ProjectID: execProject, MachineID: machine, OperationID: operation, Status: want}) {
+			t.Fatalf("collection status = %+v, %v, want %s", got, err, want)
+		}
+		for _, scope := range [][2]string{{machine, prior}, {peer, operation}} {
+			out, err := f.s.RebootCollectionStatus(f.ctx, "viewer", execProject, scope[0], scope[1])
+			if !errors.Is(err, ErrUnauthorized) || out != (RebootCollectionStatus{}) {
+				t.Fatalf("mismatched machine or operation %v returned %+v, %v", scope, out, err)
+			}
+		}
+	}
+}
+
 // TestRebootCleanedOwnerCollectionReleasesNothing drives version 2 typed
 // collection of a cleaned owner through the real CP paths: admission binds
 // the accepted cleanup and no hold, every grant and the completion recheck
@@ -398,6 +425,7 @@ func TestRebootRegistrationAcceptsCleanedOrdinaryOwner(t *testing.T) {
 // is refused, and the live peer is then retired from a fresh registration.
 func TestRebootCleanedOwnerCollectionReleasesNothing(t *testing.T) {
 	f := newRebootCleanedCP(t, nil)
+	addStorageOnlyViewer(t, f.rebootCollectionCP)
 	s, ctx, cert := f.s, f.ctx, f.cert
 	next := f.fresh(t, strings.Repeat("c", 32), f.graph, 10*time.Minute)
 	id := next.Registration.RegistrationID
@@ -459,6 +487,8 @@ func TestRebootCleanedOwnerCollectionReleasesNothing(t *testing.T) {
 	if e != nil {
 		t.Fatal("cleaned collection admission", e)
 	}
+	checkStatus := storageOnlyStatusCheck(t, f.rebootCollectionCP, f.machine, f.peer.MachineID, f.result.Command.OperationID, command.OperationID)
+	checkStatus("running")
 	binding := hostruntime.RebootCleanedOwnerBinding{OwnerOperationID: f.owner.OwnerOperationID, CleanupOperationID: f.result.Command.OperationID, ResultSHA256: f.result.SHA256(), RecordSHA256: rebootRecordSHA256(f.result)}
 	if command.Version != 2 || command.CleanedOwner == nil || *command.CleanedOwner != binding || command.RetirementOperationID != "" || command.Reservations.MachineDiskMiB != 0 || len(command.Reservations.Checkpoints) != 0 || len(command.Reservations.ResumeCopies) != 0 || len(command.SelectedOwnerIDs) != 1 || command.SelectedOwnerIDs[0] != f.owner.OwnerOperationID {
 		t.Fatal("cleaned collection does not bind the accepted cleanup alone", command)
@@ -530,9 +560,11 @@ func TestRebootCleanedOwnerCollectionReleasesNothing(t *testing.T) {
 		t.Fatal("completion accepted for a machine no longer cleaned", e)
 	}
 	f.tamper(t, `UPDATE machines SET desired_state='deleted' WHERE id='`+machine+`'`)
+	checkStatus("running")
 	if e = s.CompleteRebootCollection(ctx, cert, command.OperationID, receipt); e != nil {
 		t.Fatal("cleaned collection completion", e)
 	}
+	checkStatus("succeeded")
 	if e = s.CompleteRebootCollection(ctx, cert, command.OperationID, receipt); e != nil {
 		t.Fatal("exact replay", e)
 	}
@@ -541,6 +573,7 @@ func TestRebootCleanedOwnerCollectionReleasesNothing(t *testing.T) {
 	if e = s.CompleteRebootCollection(ctx, cert, command.OperationID, later); !errors.Is(e, ErrConflict) {
 		t.Fatal("second receipt accepted", e)
 	}
+	checkStatus("succeeded")
 	if after := projectUsage(t, f.rebootCollectionCP); after != before {
 		t.Fatal("cleaned collection changed accounting", before, after)
 	}

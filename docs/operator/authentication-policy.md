@@ -6,11 +6,11 @@ choice and the organizational provider deployment remain open
 ([INS-05](../security/findings-register.md#ins-05), decision D-04). Nothing in
 this document selects an IdP or acr/amr values for you.
 
-Everything here is **optional**. Without an `authentication_policy` block the
-control plane behaves exactly as before: OIDC tokens without strength claims sign
-in, local password login works for every account, and sessions are not checked
-for age on any route. Account disable is a new administrator command and changes
-nothing until it is used.
+For an installation without a shared login provider, start with
+[first administrator setup](#first-administrator-with-local-sign-in).
+The `authentication_policy` block is optional. By default, enabled users
+can sign in locally without a provider, MFA claims or step-up checks.
+Normal session expiration still applies.
 
 ## What the control plane checks today
 
@@ -227,3 +227,50 @@ The browser still sees only `/login#oidc-error` for a refused OIDC login.
   qualification, provider back-channel logout, reactivation, invitations and
   account recovery for arbitrary users, and the organizational provider
   deployment of INS-05.
+
+## First administrator with local sign-in
+
+Each installation can manage its own administrators and users. No hosted
+account or shared login service is required. This local setup uses a
+password and provides no MFA. If your deployment requires MFA, choose
+and qualify a provider before relying on its claims.
+
+1. Choose the HTTPS dashboard address for this installation. Set
+   `external_origin` to that origin without a trailing slash. Follow
+   [control-plane installation](install.md#2-control-plane) for TLS,
+   protected files and PostgreSQL. Omit `oidc` and `authentication_policy`
+   for the default local login. An empty object is invalid for either.
+   App previews are independent. If unused, omit `preview` and the
+   `--preview` flag. No second domain is needed for local login.
+2. Run `shapebox diagnostics --offline --config FILE` to check the
+   configuration. This skips database access and does not check the
+   contents of any referenced secret or certificate. With the recommended
+   [database role split](audit.md#database-role-split), run
+   `shapebox db migrate --config FILE` as the migration account before
+   issuing a token or starting the control plane.
+3. As the account that owns the runtime database URL file, run
+   `shapebox bootstrap --config FILE --token-file ABSOLUTE_NEW_FILE --ttl 15m`.
+   Use an absolute path in a private directory. The command writes a
+   single-use setup token to that file. Keep the token out of URLs,
+   logs and chat. If issuance is uncertain, preserve the file and follow
+   [bootstrap and renewal](../control-plane-local-setup.md#bootstrap-and-browser-use).
+4. Start the configured service and open `/setup` on the dashboard origin.
+   Enter the setup token, administrator email, a new password and the first
+   project name. Choose **Create workspace**. The resulting local account
+   is a platform administrator and the owner of the first project.
+5. For later sign-ins, use `/login` with that email and password. For CLI
+   access, follow the [user workflow](../runbooks/linux-user-workflow.md)
+   to use `shapebox user login` with redirected `--password-stdin` and
+   confirm the project with `shapebox user projects`. Keep that user's
+   local state directory private.
+
+Changing your password signs you out. Use **Sign in** with your email and
+new password. If you still see **Create workspace**, open `/login` directly.
+For a forgotten password, follow [local account recovery](../local-account-recovery.md).
+The first-administrator token is single-use.
+
+A local deployment can optionally use `max_auth_age_seconds` by itself for
+[step-up](#step-up-for-sensitive-actions-max_auth_age_seconds). This asks
+for a fresh sign-in. Claim checks and password refusal require `oidc`.
+See [standalone test evidence](../reports/s11-local-administrator-2026-12-14.md)
+for the scope of local verification.

@@ -1,0 +1,65 @@
+Source f6ca55a9ea6a3776516f4e49e3366f75bb0d4a92
+Go 1.27.3 Linux ARM64
+
+Sequence deaths replays_refused
+chain2-cleanup 110 3
+chain2-cleanup-direct 150 7
+chain2-collect-1 79 4
+chain2-collect-2 88 4
+create-isolated 49 2
+create-restricted 53 2
+fleet-route-retire 19 0
+ordinary-cleanup 118 0
+ordinary-disposal 124 0
+publication-abort 17 2
+publication-allocation 19 0
+publication-seal 14 0
+qualification-history-prune 152 0
+qualification-prune 38 0
+reboot-collection-v2 87 0
+reboot-retirement 14 0
+resume-disposal 23 0
+resume-retirement 31 0
+snapshot-restore 33 0
+tenant-network-prune 170 0
+transition-ambiguous 39 0
+transition-cleanup 96 5
+transition-collect 65 4
+transition-disposal 37 0
+transition-never 31 0
+transition-repair 211 1
+Total 1867 34
+
+Sequence injections states failures retries_refused tolerated missed
+chain2-cleanup 374 94941 0 21 0 0
+chain2-cleanup-direct 486 158081 0 49 0 0
+chain2-collect-1 268 40859 0 28 0 0
+chain2-collect-2 299 49184 0 28 0 0
+create-isolated 158 48081 0 14 0 0
+create-restricted 166 50475 0 14 0 0
+exec-retirement 76 6914 0 34 0 0
+fleet-route-retire 94 5678 0 0 0 0
+ordinary-cleanup 659 257691 0 0 0 0
+ordinary-disposal 618 224733 0 0 0 0
+ordinary-recovery 259 44141 0 0 0 0
+qualification-history-prune 577 352288 0 0 0 0
+qualification-prune 141 31938 0 0 0 0
+reboot-collection-deleted 179 73931 0 0 0 0
+reboot-collection-deleted-families 233 256559 0 0 0 0
+reboot-collection-v2 270 331523 0 0 0 0
+reboot-retirement 46 1109 0 0 0 0
+resume-disposal 145 14908 0 0 0 0
+resume-retirement 139 14633 0 0 0 0
+resume-retirement-retained 153 16169 0 7 0 0
+tenant-network-prune 647 326304 0 0 0 0
+transition-ambiguous 253 38930 0 0 0 0
+transition-cleanup 309 63492 0 35 0 0
+transition-collect 214 27049 0 28 0 0
+transition-disposal 222 31540 0 0 0 0
+transition-launch 372 27987 0 366 0 0
+transition-launch-retained 379 28863 0 373 0 0
+transition-never 197 25786 0 0 0 0
+transition-never-retained 211 28337 0 0 0 0
+transition-repair 1000 453505 0 7 0 0
+transition-repair-retained 1014 463279 0 7 0 0
+Total 10158 3588908 0 1011 0 0

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/executiongrant"
@@ -382,6 +383,70 @@ func TestRebootCollectionRefusesTamperAfterIntent(t *testing.T) {
 		return filepath.Join(f.root(), rebootCollectionQuarantineName(f.Execution.Command.OperationID))
 	}
 	jail := "persistent-disks/" + collectionOwner + "/jails/firecracker/" + collectionOwner + "/root"
+	for _, boundary := range []string{"renames_synced", "quarantined:directory_synced"} {
+		t.Run("content-change-"+boundary, func(t *testing.T) {
+			f := newRebootCollectionFixture(t)
+			f.stopAt(t, boundary)
+			disk := filepath.Join(quarantine(f), "owner-"+collectionOwner, jail, "root.ext4")
+			st, err := os.Stat(disk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := []byte("altered--disk")
+			if int64(len(changed)) != st.Size() {
+				t.Fatal("fixture size", st.Size())
+			}
+			if err = os.WriteFile(disk, changed, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Chtimes(disk, st.ModTime(), st.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			deleted := false
+			_, err = f.run(func(stage string) {
+				if strings.HasPrefix(stage, "deleted:") {
+					deleted = true
+				}
+			})
+			if err == nil || deleted {
+				t.Fatalf("collection advanced after content change: deleted=%v err=%v", deleted, err)
+			}
+			if raw, err := os.ReadFile(disk); err != nil || string(raw) != string(changed) {
+				t.Fatal("changed disk not preserved", err)
+			}
+			f.assertPeerFilesUnchanged(t)
+		})
+	}
+	t.Run("change-after-proof-before-unlink", func(t *testing.T) {
+		f := newRebootCollectionFixture(t)
+		disk := filepath.Join(quarantine(f), "owner-"+collectionOwner, jail, "root.ext4")
+		changed := false
+		_, err := f.run(func(stage string) {
+			if stage != "quarantined:directory_synced" {
+				return
+			}
+			st, err := os.Stat(disk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Advance the clock beyond this filesystem's timestamp resolution.
+			time.Sleep(10 * time.Millisecond)
+			if err = os.WriteFile(disk, []byte("altered--disk"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Chtimes(disk, st.ModTime(), st.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			changed = true
+		})
+		if !changed || err == nil {
+			t.Fatal("missed post-proof change", err)
+		}
+		if raw, err := os.ReadFile(disk); err != nil || string(raw) != "altered--disk" {
+			t.Fatal("changed disk not preserved", err)
+		}
+		f.assertPeerFilesUnchanged(t)
+	})
 	t.Run("foreign-file-in-quarantine", func(t *testing.T) {
 		f := newRebootCollectionFixture(t)
 		f.stopAt(t, "renamed:owner-"+collectionOwner)
@@ -488,6 +553,183 @@ func TestRebootCollectionRefusesTamperAfterIntent(t *testing.T) {
 			t.Fatal("reappeared original accepted")
 		}
 	})
+}
+
+func TestRebootCollectionCancellationStopsNextMutation(t *testing.T) {
+	jail := "fleet/" + collectionOwner + "/persistent-disks/" + collectionOwner + "/jails/firecracker/" + collectionOwner + "/root"
+	for _, stage := range []string{
+		"quarantine_created",
+		"renamed:owner-" + collectionOwner,
+		"renames_synced",
+		"quarantined:directory_synced",
+		"deleted:" + jail + "/data.ext4",
+		"deleted:fleet/" + collectionOwner + ".json",
+	} {
+		t.Run(strings.ReplaceAll(stage, "/", "_"), func(t *testing.T) {
+			f := newRebootCollectionFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			_, err := collectRegisteredRoot(ctx, f.Policy, f.Execution, f.observe, f.Proc, func(s string) {
+				if ctx.Err() != nil && s != "renames_synced" {
+					t.Fatalf("advanced to %s after cancellation at %s", s, stage)
+				}
+				if s == stage {
+					cancel()
+				}
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected cancellation at %s, got %v", stage, err)
+			}
+			f.assertPeerFilesUnchanged(t)
+			result, err := f.run(nil)
+			if err != nil {
+				t.Fatal("retry after cancellation", err)
+			}
+			f.assertCollected(t, result)
+		})
+	}
+}
+
+func (f *rebootCollectionFixture) renewCollectionGrant(t *testing.T) {
+	t.Helper()
+	signer, err := executiongrant.NewSigner(f.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	f.Execution.Grant, err = signer.SignCheckpoint(executiongrant.RebootCollectionScope, f.Execution.Authority.SHA256(), f.Policy.NodeID, f.Observation.SHA256, f.Execution.Command.OperationID, now, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRebootCollectionGrantExpiresDuringProgress(t *testing.T) {
+	for _, stage := range []string{
+		"renamed:owner-" + collectionOwner,
+		"renames_synced",
+		"deleted:fleet/" + collectionOwner + ".json",
+	} {
+		t.Run(strings.ReplaceAll(stage, "/", "_"), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newRebootCollectionFixture(t)
+				expired := false
+				_, err := f.run(func(s string) {
+					if expired {
+						t.Fatalf("advanced to %s after grant expiry at %s", s, stage)
+					}
+					if s == stage {
+						time.Sleep(time.Until(f.Execution.Grant.Payload.ExpiresAt))
+						expired = true
+					}
+				})
+				if !expired || (!errors.Is(err, ErrRecoveryRequired) && !errors.Is(err, context.DeadlineExceeded)) {
+					t.Fatalf("expected grant expiry at %s, got %v", stage, err)
+				}
+				f.assertPeerFilesUnchanged(t)
+				f.renewCollectionGrant(t)
+				result, err := f.run(nil)
+				if err != nil {
+					t.Fatal("retry under fresh grant", err)
+				}
+				f.assertCollected(t, result)
+			})
+		})
+	}
+}
+
+func multiReadRebootCollectionFixture(t *testing.T, jail string, size int64) rebootCollectionFixture {
+	t.Helper()
+	q, add := inventoryFixture(t)
+	prepared := add(collectionOwner, collectionOwner, 65536)
+	add(collectionPeer, collectionPeer, 65537)
+	q.Owners = []RecoveryOwnerClaim{{collectionOwner, strings.Repeat("d", 32), strings.Repeat("e", 32)}, {collectionPeer, strings.Repeat("1", 32), strings.Repeat("2", 32)}}
+	// Pin a multi-read disk in both ownership records before retirement.
+	root := q.FleetProfile.Workspace
+
+	if err := os.Truncate(filepath.Join(root, "fleet", collectionOwner, jail, "root.ext4"), size); err != nil {
+		t.Fatal(err)
+	}
+	prepared.RootSize = size
+	digest, err := prepared.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "fleet/" + collectionOwner + "/persistent-ownership/" + collectionOwner
+	var launched LaunchedOwnership
+	raw, err := os.ReadFile(filepath.Join(root, base+".launched.json"))
+	if err != nil {
+		t.Fatal("read launch fixture", err)
+	}
+	if err := json.Unmarshal(raw, &launched); err != nil {
+		t.Fatal(err)
+	}
+	launched.PreparedSHA256 = digest
+	inventoryJSON(t, root, base+".prepared.json", prepared)
+	inventoryJSON(t, root, base+".launched.json", launched)
+	return rebootCollectionFixtureFor(t, q, RebootCollectionReservations{MachineDiskMiB: 8192, Checkpoints: []RebootCollectionCheckpointHold{}, ResumeCopies: []RebootCollectionCopyHold{}})
+}
+
+func TestRebootCollectionGrantExpiresDuringQuarantineRead(t *testing.T) {
+	const size = 256 << 10
+	const jail = "persistent-disks/" + collectionOwner + "/jails/firecracker/" + collectionOwner + "/root"
+	for _, start := range []string{"renames_synced", "quarantined:directory_synced", "deleted:fleet/" + collectionOwner + "/" + jail + "/data.ext4"} {
+		t.Run(strings.ReplaceAll(start, "/", "_"), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := multiReadRebootCollectionFixture(t, jail, size)
+				f.stopAt(t, start)
+				readBytes := func(stage string) int {
+					s, ok := strings.CutPrefix(stage, "read:root.ext4:")
+					if !ok {
+						return 0
+					}
+					n, err := strconv.Atoi(s)
+					if err != nil || n <= 0 {
+						t.Fatalf("invalid read stage %q", stage)
+					}
+					return n
+				}
+				partial := 0
+				_, err := f.run(func(stage string) {
+					if partial != 0 {
+						t.Fatalf("advanced to %s after partial read", stage)
+					}
+					if partial = readBytes(stage); partial != 0 {
+						time.Sleep(time.Until(f.Execution.Grant.Payload.ExpiresAt))
+						synctest.Wait()
+					}
+				})
+				if !errors.Is(err, context.DeadlineExceeded) || partial <= 0 || partial >= size {
+					t.Fatalf("read %d of %d before expiry, got %v", partial, size, err)
+				}
+				f.assertPeerFilesUnchanged(t)
+				base := filepath.Join(f.Policy.StateDirectory, rebootRootKey(f.root()), f.Execution.Command.OperationID)
+				if _, err := os.Stat(base + ".collect-result.json"); !os.IsNotExist(err) {
+					t.Fatalf("unexpected receipt after expiry: %v", err)
+				}
+				_, err = os.Stat(base + ".collect-quarantined.json")
+				if start == "renames_synced" && !os.IsNotExist(err) || start != "renames_synced" && err != nil {
+					t.Fatalf("marker changed after expiry at %s: %v", start, err)
+				}
+				t.Logf("expired after %d of %d disk bytes", partial, size)
+				f.renewCollectionGrant(t)
+				reread := 0
+				result, err := f.run(func(stage string) {
+					reread += readBytes(stage)
+					if strings.HasPrefix(stage, "deleted:") && reread != size {
+						t.Fatalf("deleted before full reread: %d bytes", reread)
+					}
+				})
+				if err != nil || reread != size {
+					t.Fatalf("retry read %d of %d: %v", reread, size, err)
+				}
+				f.assertCollected(t, result)
+				again, err := f.run(func(stage string) { t.Fatalf("receipt replay advanced to %s", stage) })
+				if err != nil || rebootHash("receipt", again) != rebootHash("receipt", result) {
+					t.Fatal("unstable receipt", err)
+				}
+			})
+		})
+	}
 }
 
 func TestRebootCollectionExpiredGrantLeavesRepairableJournal(t *testing.T) {

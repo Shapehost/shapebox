@@ -45,10 +45,13 @@ func (s *Store) FileTransferCleanup(ctx context.Context) (FileTransfer, executio
 			// Keep the hold and rotate this unavailable historical target so it
 			// cannot monopolize cleanup of other transfers.
 			if commitErr := tx.Commit(); commitErr != nil {
-				return empty, g, commitErr
+				return empty, executiongrant.Grant{}, commitErr
 			}
-			return empty, g, e
+			return empty, executiongrant.Grant{}, e
 		}
 	}
-	return r, g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return empty, executiongrant.Grant{}, e
+	}
+	return r, g, nil
 }

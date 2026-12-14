@@ -326,6 +326,20 @@ func TestRebootFullFleetInventorySelectedMachineAndRoutes(t *testing.T) {
 	if !c.ValidFor(g) {
 		t.Fatal("complete fleet with peer and multiple routes refused")
 	}
+	// A genuine peer operation cannot supply a selected owner's pool record.
+	mixed := g
+	mixed.Owners = append([]RecoveryOwnerProfile(nil), g.Owners...)
+	mixed.Nodes = append([]RecoveryGraphNode(nil), g.Nodes...)
+	restrictedGraphOwner(t, &mixed, c.SelectedOwnerIDs[0])
+	mixed.NetworkDirectory = &RecoveryRootComponent{Path: g.FleetProfile.Workspace + "/persistent-network", Identity: ObjectIdentity{1, 80}, Mode: 0700}
+	mixed.Nodes = append(mixed.Nodes, RecoveryGraphNode{
+		Kind: "network", OwnerOperationID: c.SelectedOwnerIDs[0], Path: "persistent-network/" + peer.OwnerOperationID + ".staged.json",
+		Identity: ObjectIdentity{1, 81}, Mode: 0600, Links: 1, Size: 10, ContentSHA256: strings.Repeat("c", 64),
+	})
+	sortRecoveryGraph(&mixed)
+	if mixed.Valid() {
+		t.Fatal("foreign network allocation accepted")
+	}
 	before := g.SHA256()
 	omitted := c
 	omitted.SelectedOperationIDs = append([]string{}, c.SelectedOperationIDs[1:]...)
@@ -406,5 +420,139 @@ func TestRebootRetirementReceiptBindsJournalIntent(t *testing.T) {
 	r.RetirementJournalSHA256 = strings.Repeat("c", 64)
 	if r.ValidFor(c, g) {
 		t.Fatal("unbound journal accepted")
+	}
+}
+
+func TestRebootGraphRejectsMixedDeviceRecords(t *testing.T) {
+	base, _, _ := rebootFixture()
+	lane, _ := capturedLaneGraph(t)
+	for _, g := range []RecoveryGraph{base, lane} {
+		before := g.SHA256()
+		if before == "" {
+			t.Fatal("invalid inventory fixture")
+		}
+		for i := range g.Nodes {
+			bad := g
+			bad.Nodes = append([]RecoveryGraphNode(nil), g.Nodes...)
+			bad.Nodes[i].Identity.Device++
+			raw, err := json.Marshal(bad)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := DecodeRecoveryGraph(bytes.NewReader(raw)); err == nil || bad.SHA256() != "" {
+				t.Errorf("v%d accepted a foreign device for %s", g.Version, bad.Nodes[i].Path)
+			}
+		}
+		if g.SHA256() != before {
+			t.Fatal("validation changed retained evidence")
+		}
+	}
+}
+
+func restrictedGraphOwner(t *testing.T, g *RecoveryGraph, id string) {
+	t.Helper()
+	for i, owner := range g.Owners {
+		if owner.OwnerOperationID != id {
+			continue
+		}
+		profile, ok := owner.derived(g.FleetProfile, g.FleetLimits)
+		if !ok {
+			t.Fatal("invalid original profile")
+		}
+		profile.PersistentNetworkMode = "restricted_ipv4_egress"
+		g.Owners[i].NetworkMode = profile.PersistentNetworkMode
+		g.Owners[i].ProfileSHA256 = profileHash(profile)
+		for j, n := range g.Nodes {
+			if n.Route != nil && n.Route.Owner == id {
+				route := *n.Route
+				route.NetworkMode = profile.PersistentNetworkMode
+				g.Nodes[j].Route = &route
+			}
+		}
+		if !g.Valid() {
+			t.Fatal("invalid restricted fixture")
+		}
+		return
+	}
+	t.Fatal("missing owner")
+}
+
+func TestRebootNetworkRecordRequiresOwnerRoute(t *testing.T) {
+	for _, state := range []string{"T0", "T1", "T2"} {
+		t.Run(state, func(t *testing.T) {
+			g, _, op := retiredRouteGraph(t, state)
+			owner := g.Owners[0].OwnerOperationID
+			g.NetworkDirectory = &RecoveryRootComponent{Path: g.FleetProfile.Workspace + "/persistent-network", Identity: ObjectIdentity{1, 80}, Mode: 0700}
+			record := RecoveryGraphNode{Kind: "network", OwnerOperationID: owner, Identity: ObjectIdentity{1, 81}, Mode: 0600, Links: 1, Size: 10, ContentSHA256: strings.Repeat("c", 64)}
+			tombstones := "fleet/" + owner + "/persistent-network-released/"
+			record.Path = tombstones + op + ".json"
+			noNIC := g
+			noNIC.Nodes = append(append([]RecoveryGraphNode(nil), g.Nodes...), record)
+			sortRecoveryGraph(&noNIC)
+			if noNIC.Valid() {
+				t.Error("network record accepted for isolated owner")
+			}
+			restrictedGraphOwner(t, &g, owner)
+			paths := map[string]bool{
+				"persistent-network/" + op + ".staged.json":                                         state == "T0",
+				"persistent-network/" + op + ".activation-intent.json":                              state == "T0",
+				tombstones + op + ".json":                                                           true,
+				"persistent-network/" + op + ".unknown.json":                                        false,
+				"persistent-network/" + strings.Repeat("6", 32) + ".active.json":                    false,
+				tombstones + strings.Repeat("6", 32) + ".json":                                      false,
+				"fleet/" + strings.Repeat("6", 32) + "/persistent-network-released/" + op + ".json": false,
+			}
+			for name, want := range paths {
+				record.Path = name
+				test := g
+				test.Nodes = append(append([]RecoveryGraphNode(nil), g.Nodes...), record)
+				sortRecoveryGraph(&test)
+				if test.Valid() != want {
+					t.Errorf("record %s: want valid=%v", name, want)
+				}
+			}
+		})
+	}
+}
+
+func TestRebootRetirementBindsLossToOneBoot(t *testing.T) {
+	base, first, _ := rebootFixture()
+	lane, second := capturedLaneGraph(t)
+	for _, tc := range []struct {
+		name    string
+		graph   RecoveryGraph
+		command RebootRetirementCommand
+	}{{"fleet", base, first}, {"lane", lane, second}} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, prior := tc.graph, tc.command
+			receipt := RebootRetirementResult{
+				Version: prior.Version, CommandSHA256: prior.SHA256For(g), RetirementJournalSHA256: prior.RetirementJournalSHA256For(g),
+				CurrentGeneration: prior.Registration.CurrentGeneration, CompletedAt: prior.IssuedAt.Add(time.Second),
+				TerminationBasis: "authenticated_same_node_boot_transition", ProcessStateLost: true,
+			}
+			if !receipt.ValidFor(prior, g) {
+				t.Fatal("original loss evidence refused")
+			}
+			for _, step := range []struct {
+				boot string
+				want bool
+			}{
+				{prior.Registration.OldGeneration.BootID, false},
+				{prior.Registration.CurrentGeneration.BootID, false},
+				{"31234567-89ab-cdef-0123-456789abcdef", true},
+			} {
+				next := prior
+				next.OperationID = strings.Repeat("9", 32)
+				next.FenceEpoch++
+				next.Predecessor = &RebootRetirementPredecessor{OperationID: prior.OperationID, CommandSHA256: receipt.CommandSHA256}
+				next.Registration.RegistrationID = strings.Repeat("8", 32)
+				next.Registration.CurrentGeneration.BootID = step.boot
+				next.Registration.CurrentGenerationSHA256 = next.Registration.CurrentGeneration.hash()
+				next.RegistrationSHA256 = next.Registration.SHA256()
+				if next.Supersedes(prior, g) != step.want || receipt.ValidFor(next, g) || !receipt.ValidFor(prior, g) {
+					t.Fatalf("incorrect supersession or loss attribution on boot %s", step.boot)
+				}
+			}
+		})
 	}
 }

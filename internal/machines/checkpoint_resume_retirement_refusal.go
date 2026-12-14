@@ -58,7 +58,7 @@ func (s *Store) RefuseCheckpointResumeRetirement(ctx context.Context, leaf *x509
 		if !sameCheckpointJSON(historical.ResumeRetirementRefusal, input) {
 			return zero, false, ErrConflict
 		}
-		return historical, true, tx.Commit()
+		return confirmedRelease(historical, true, tx.Commit())
 	}
 	if historical.ResumeRetirementReceipt != nil {
 		return zero, false, ErrConflict
@@ -117,5 +117,5 @@ func (s *Store) RefuseCheckpointResumeRetirement(ctx context.Context, leaf *x509
 	if e != nil {
 		return zero, false, e
 	}
-	return out, false, tx.Commit()
+	return confirmedRelease(out, false, tx.Commit())
 }

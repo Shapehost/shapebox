@@ -4,6 +4,8 @@ package hostruntime
 
 import (
 	"context"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -35,13 +37,40 @@ func TestCPUGenerationIgnoresFrequencyButBindsFeatures(t *testing.T) {
 }
 func TestObserveHostGenerationStable(t *testing.T) {
 	p, _ := fixture(t)
+	if runtime.GOARCH != "amd64" {
+		g, err := observeHostGenerationWithCgroups(context.Background(), p, func(context.Context, Profile) (uint64, uint64, error) {
+			t.Fatal("cgroup observation on unsupported host")
+			return 0, 0, nil
+		})
+		if err == nil || err.Error() != "only qualified amd64 generation supported" || !reflect.DeepEqual(g, HostGeneration{}) {
+			t.Fatal("expected unsupported host refusal", err)
+		}
+		t.Log("unsupported architecture refused, checking synthetic generation stability")
+	}
 	verify := func(context.Context, Profile) (uint64, uint64, error) { return 10, 20, nil }
-	a, e := observeHostGenerationWithCgroups(context.Background(), p, verify)
+	a, e := generationForBindingTest(t, p, verify)
 	if e != nil {
 		t.Fatal(e)
 	}
-	b, e := observeHostGenerationWithCgroups(context.Background(), p, verify)
+	b, e := generationForBindingTest(t, p, verify)
 	if e != nil || a.hash() != b.hash() || !a.valid() {
-		t.Fatal("unstable live host generation", a, b, e)
+		t.Fatal("unstable host generation", a, b, e)
 	}
+}
+
+// Keep the full live path on amd64. Other architectures can test the
+// binding logic with synthetic host facts, never as host qualification.
+func generationForBindingTest(t *testing.T, p Profile, verify func(context.Context, Profile) (uint64, uint64, error)) (HostGeneration, error) {
+	t.Helper()
+	ctx := context.Background()
+	if runtime.GOARCH == "amd64" {
+		return observeHostGenerationWithCgroups(ctx, p, verify)
+	}
+	t.Log("synthetic host facts for profile and cgroup binding on", runtime.GOARCH)
+	g, err := fixedGeneration(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureGenerationProfile(&g, p)
+	return bindGenerationRuntime(ctx, p, g, verify)
 }

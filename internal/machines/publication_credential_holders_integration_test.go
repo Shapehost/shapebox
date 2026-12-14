@@ -5,6 +5,7 @@ package machines
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -373,4 +374,78 @@ func TestPublicationCredentialRotationReport(t *testing.T) {
 	if strings.Contains(string(raw), "rotat") || strings.Contains(string(raw), "node-b") {
 		t.Fatal("tenant view shows the rotation report", string(raw))
 	}
+}
+
+// Ties straddle both page boundaries. Newer withdrawn grants must follow
+// every live grant, including the oldest live grant.
+func TestPublicationCredentialHolderPages(t *testing.T) {
+	s, db, ctx, _, _, _, _ := publicationRestoreFixture(t)
+	_, err := db.ExecContext(ctx, `INSERT INTO snapshot_publication_credential_holders
+ (id,node_id,backend_id,backend_config_sha256,backend_scope,role,granted_by,granted_at,revoked_by,revoked_at)
+ SELECT lpad(to_hex(i),32,'0'),'node-a','backend-'||i,repeat('b',64),'local','collector','admin',
+ now()-CASE WHEN i=1 THEN interval '2 hours' ELSE interval '1 hour' END,
+ CASE WHEN i>502 THEN 'admin' END,CASE WHEN i>502 THEN now() END FROM generate_series(1,1001) i`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokeNode(t, db, ctx, "node-a")
+	const node = "node-a"
+	var after, first string
+	total := 0
+	for page := 0; page < 3; page++ {
+		out, err := s.PublicationCredentialHolderPage(ctx, "admin", node, true, after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		more := page < 2
+		if out.Truncated != more || (out.Next != "") != more || (more && len(out.Holders) != 500) {
+			t.Fatalf("page %d: %d holders, truncated %t", page, len(out.Holders), out.Truncated)
+		}
+		for _, h := range out.Holders {
+			total++
+			// The oldest live grant sorts last in that group despite
+			// having a lower ID than the cursor from page one.
+			want := total
+			if total < 502 {
+				want++
+			} else if total == 502 {
+				want = 1
+			}
+			if !h.RotationDue || h.ID != fmt.Sprintf("%032x", want) || (h.RevokedAt != nil) != (total > 502) {
+				t.Fatalf("holder %d out of order: %s", total, h.ID)
+			}
+		}
+		after = out.Next
+		if page == 0 {
+			first = after
+		}
+	}
+	if total != 1001 {
+		t.Fatalf("got %d holders", total)
+	}
+	refuse := func(actor, filter string, due bool, cursor string, want error) {
+		t.Helper()
+		out, err := s.PublicationCredentialHolderPage(ctx, actor, filter, due, cursor)
+		if !errors.Is(err, want) || out.Holders != nil || out.Next != "" || out.Truncated {
+			t.Fatalf("expected empty refusal %v, got %v", want, err)
+		}
+	}
+	refuse("operator", node, true, first, ErrUnauthorized)
+	refuse("admin", "", true, first, ErrInvalid)
+	refuse("admin", node, false, first, ErrInvalid)
+	refuse("admin", node, true, "short", ErrInvalid)
+	refuse("admin", node, true, strings.Repeat("f", 96), ErrInvalid)
+	if _, _, err = s.RevokePublicationCredentialHolder(ctx, "admin", first[:32]); err != nil {
+		t.Fatal(err)
+	}
+	refuse("admin", node, true, first, ErrInvalid)
+	// Filter down to exactly one full page and check for a false next cursor.
+	if _, err := db.ExecContext(ctx, `UPDATE snapshot_publication_credential_holders SET rotated_at=now(),rotated_by='admin' WHERE node_id='node-a' AND id<=$1`, fmt.Sprintf("%032x", 501)); err != nil {
+		t.Fatal(err)
+	}
+	exact, err := s.PublicationCredentialHolderPage(ctx, "admin", node, true, "")
+	if err != nil || exact.Truncated || exact.Next != "" || len(exact.Holders) != 500 {
+		t.Fatalf("exact page: %d holders, truncated %t, %v", len(exact.Holders), exact.Truncated, err)
+	}
+
 }

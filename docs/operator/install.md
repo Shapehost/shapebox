@@ -3,7 +3,7 @@
 Status: DRAFT. Every installation path below is **fresh-install only**. The full
 persistent workflow is still pending qualification
 ([linux-user-workflow](../runbooks/linux-user-workflow.md)). Production deployment
-needs its own authorization.
+needs its own authorization. The [beta policy](../supported-versions.md#beta-release-policy) ships the control plane and node agent together in one signed Linux amd64 archive.
 
 ## 1. Verify the signed release
 
@@ -12,8 +12,8 @@ Source: [signed release archives](../signed-release-archives.md),
 
 1. Get the publisher's Ed25519 public key (PEM) through a separate authenticated
    channel. A key downloaded next to the archive cannot establish its own trust.
-   **The only signing key used so far is a disposable test key.** Production key
-   custody and distribution are open (D-03/D-04).
+   **Only disposable test keys have signed builds so far.** Offline custody is
+   agreed. Production key provisioning and public-key distribution remain open.
 2. Authenticate the standalone companion `shapebox-<version>-linux-amd64.shapebox`
    **before you run it**. Use `verify-bootstrap-v4.py` from an independently trusted
    checkout and a trusted OpenSSL that supports Ed25519 `pkeyutl -rawin`. The helper
@@ -68,13 +68,13 @@ Source: [control-plane setup](../control-plane-local-setup.md),
   installations also need `execution_signing_key_file`: a distinct Ed25519 PKCS8
   PEM private key ([M3 preparation](../runbooks/m3-persistent-workflow-preparation.md)).
   Create it with `shapebox execution-key-init` ([below](#execution-signing-key)).
-- Issue the single-use administrator bootstrap token with
-  `shapebox bootstrap --config FILE --token-file NEW_FILE [--ttl 15m]`. This command
-  applies the embedded migrations. Start `control-plane --config FILE`. The
-  persistent workflow also passes `--terminal-relay --desktop-relay --file-stream-relay`.
-- The control plane applies the embedded, checksum-verified migrations at startup
-  (`migrations.Apply`). See [upgrade](upgrade.md#control-plane) for what that
-  means for later releases.
+- With the database role split below, migrate before bootstrap or startup.
+  Issue the [first administrator token](authentication-policy.md#first-administrator-with-local-sign-in) with
+  `shapebox bootstrap --config FILE --token-file ABSOLUTE_NEW_FILE --ttl 15m`.
+  Start `control-plane --config FILE` and open `/setup` on your dashboard origin.
+- Without the split, both bootstrap and startup apply embedded migrations.
+  See [upgrade](upgrade.md#control-plane) for later releases. The persistent
+  workflow also passes `--terminal-relay --desktop-relay --file-stream-relay`.
 - Recommended: the **database role split** (SEC-07,
   [audit log](audit.md#database-role-split)). An owner role owns the database
   and applies the migrations with `shapebox db migrate --config FILE`, run as
@@ -217,7 +217,8 @@ install with the split services ([removed inventory-agent workflow](../node-inst
   data directory not on an existing writable XFS filesystem or not root-owned
   with mode exactly 0700 (`storage.data_boundary`), memory or disk below
   the configured floor, systemd missing, clock not synchronized, or an artifact
-  digest mismatch.
+  digest mismatch. A reboot marker lookup error other than a missing file
+  also blocks installation (`kernel.reboot_unverified`).
 - `NeedsReboot`: `/var/run/reboot-required` exists. The tool **never reboots**.
   Reboot the host through your own change process, then plan again.
 

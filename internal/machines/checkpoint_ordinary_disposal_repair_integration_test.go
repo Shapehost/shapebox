@@ -5,10 +5,12 @@ package machines
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
@@ -114,9 +116,26 @@ func testOrdinaryDisposalRepair(t *testing.T, priorWins bool) {
 	if _, _, err = s.RepairOrdinaryResumeDisposal(ctx, "operator", execProject, current.MachineID, "non-admin", repairInput); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("non-admin repair", err)
 	}
-	first, _, err := s.RepairOrdinaryResumeDisposal(ctx, "admin", execProject, current.MachineID, "repair-one", repairInput)
-	if err != nil {
-		t.Fatal("repair admission", err)
+	admit := func(store *Store) (OrdinaryDisposalRepairOperation, bool, error) {
+		return store.RepairOrdinaryResumeDisposal(ctx, "admin", execProject, current.MachineID, "repair-one", repairInput)
+	}
+	if !priorWins {
+		initial := auditCount(t, ctx, db)
+		for _, commit := range []bool{false, true, true} {
+			got, replay, err := admit(unconfirmedRelease(t, ctx, s, commit))
+			if !errors.Is(err, errReleaseCommit) || replay || !reflect.ValueOf(got).IsZero() {
+				t.Errorf("commit=%v repair replay=%v err=%v", commit, replay, err)
+			}
+			var n int
+			err = db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_ordinary_disposal_repairs WHERE disposal_operation_id=$1`, d.Command.OperationID).Scan(&n)
+			if err != nil || n > 1 || (n == 1) != commit || auditCount(t, ctx, db) != initial+n {
+				t.Fatal("repair count", n, err)
+			}
+		}
+	}
+	first, wasReplay, err := admit(s)
+	if err != nil || wasReplay == priorWins {
+		t.Fatal("repair admission", wasReplay, err)
 	}
 	firstReplay, replayed, err := s.RepairOrdinaryResumeDisposal(ctx, "admin", execProject, current.MachineID, "repair-one", repairInput)
 	if err != nil || !replayed || firstReplay.Repair != first.Repair {
@@ -124,6 +143,23 @@ func testOrdinaryDisposalRepair(t *testing.T, priorWins bool) {
 	}
 	if _, _, err = s.PrepareOrdinaryResumeDisposal(ctx, cert, d.Command.OperationID, d.Command.SHA256()); !errors.Is(err, ErrConflict) {
 		t.Fatal("ordinary preparation crossed repair fence", err)
+	}
+	if !priorWins {
+		for _, commit := range []bool{false, true, true} {
+			fault := unconfirmedRelease(t, ctx, s, commit)
+			got, err := fault.NextOrdinaryDisposalRepair(ctx, cert, first.Repair.OperationID, d.Command.SHA256())
+			if !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(got).IsZero() {
+				t.Errorf("commit=%v selection: %v", commit, err)
+			}
+			req, g, err := fault.PrepareOrdinaryDisposalRepair(ctx, cert, first.Repair.OperationID, d.Command.SHA256())
+			if !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(req).IsZero() || !reflect.ValueOf(g).IsZero() {
+				t.Errorf("commit=%v preparation: %v", commit, err)
+			}
+			var stored bool
+			if err = db.QueryRowContext(ctx, `SELECT preparation_request IS NOT NULL FROM checkpoint_ordinary_disposal_repairs WHERE repair_id=$1`, first.Repair.OperationID).Scan(&stored); err != nil || stored != commit {
+				t.Fatal("preparation", stored, err)
+			}
+		}
 	}
 	firstQ, _, err := s.PrepareOrdinaryDisposalRepair(ctx, cert, first.Repair.OperationID, d.Command.SHA256())
 	if err != nil {
@@ -136,7 +172,29 @@ func testOrdinaryDisposalRepair(t *testing.T, priorWins bool) {
 	firstP.Executor.ObservedAt = firstP.PreparedAt
 	firstP.ExpiresAt = firstQ.ExpiresAt
 	firstE := hostruntime.OrdinaryResumeDisposalExecution{Command: d.Command, Preparation: firstP}
-	if _, err = s.AuthorizeOrdinaryDisposalRepair(ctx, cert, firstE); err != nil {
+	var issued executiongrant.Grant
+	if !priorWins {
+		for _, commit := range []bool{false, true, true} {
+			g, err := unconfirmedRelease(t, ctx, s, commit).AuthorizeOrdinaryDisposalRepair(ctx, cert, firstE)
+			if !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(g).IsZero() {
+				t.Errorf("commit=%v authorization: %v", commit, err)
+			}
+			var count int
+			var raw []byte
+			err = db.QueryRowContext(ctx, `SELECT count(*),(SELECT grant_body FROM checkpoint_ordinary_disposal_grants WHERE operation_id=$1 AND sequence=2) FROM checkpoint_ordinary_disposal_grants WHERE operation_id=$1 AND execution_sha256=$2`, d.Command.OperationID, firstE.SHA256()).Scan(&count, &raw)
+			if err != nil || count > 1 || (count == 1) != commit {
+				t.Errorf("commit=%v grant count=%d err=%v", commit, count, err)
+			}
+			if commit && json.Unmarshal(raw, &issued) != nil {
+				t.Fatal("missing recorded grant")
+			}
+		}
+	}
+	firstGrant, err := s.AuthorizeOrdinaryDisposalRepair(ctx, cert, firstE)
+	if !priorWins && firstGrant.Signature != issued.Signature {
+		t.Errorf("confirmed retry replaced grant")
+	}
+	if err != nil || firstGrant.Payload.OperationID != first.Repair.OperationID {
 		t.Fatal("first repair grant", err)
 	}
 	// Generation one was issued but never delivered. Generation two explicitly
@@ -188,6 +246,10 @@ func testOrdinaryDisposalRepair(t *testing.T, priorWins bool) {
 	grant, err = s.AuthorizeOrdinaryDisposalRepair(ctx, cert, de)
 	if err != nil || grant.Payload.OperationID != third.Repair.OperationID {
 		t.Fatal("third repair grant", err)
+	}
+	var total int
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_ordinary_disposal_grants WHERE operation_id=$1`, d.Command.OperationID).Scan(&total); err != nil || total != 4 {
+		t.Fatal("grant history", total, err)
 	}
 	// Repair intentionally permits overlapping issued authority. The protected
 	// helper serializes sessions; CP admission is not an old-grant drain.

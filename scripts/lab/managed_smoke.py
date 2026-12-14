@@ -1,5 +1,5 @@
 """Owned runtime fixture for the installed-helper lab test; never a host installer."""
-import hashlib,json,os,secrets,shutil,subprocess,time
+import hashlib,json,os,secrets,shutil,stat,subprocess,time
 from pathlib import Path
 from boot_smoke import BUSYBOX_SHA,PINS,RUNTIME
 from local_helper_smoke import require
@@ -25,15 +25,24 @@ class ManagedSmoke:
         self.evidence={}
         self.network_before=network_state() if restricted_network else None
         self.root=Path('/var/lib/agents-cloud/runs')/('managed-'+ident)
-        self.cgroup_root=Path('/sys/fs/cgroup/system.slice/agents-cloud-helper.service')
+        self.cgroup_root=Path('/sys/fs/cgroup/system.slice/shapebox-helper.service')
         self.cgroup=self.cgroup_root/'smoke'
         self.owned=False;self.cg_owned=False
         self.guest=guest
+    def root_identity(self):
+        info = self.root.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == info.st_gid == 0 and
+                stat.S_IMODE(info.st_mode) == 0o700 and self.root.resolve(strict=True) == self.root,
+                'Unsafe managed runtime root')
+        return info.st_dev, info.st_ino
+
     def prepare(self):
         require(not self.root.exists(),'Runtime fixture already exists')
         require(shutil.disk_usage(self.root.parent).free>4*1024**3,'Insufficient runtime space')
         require(digest('/usr/bin/busybox')==BUSYBOX_SHA,'BusyBox pin mismatch')
-        self.root.mkdir(mode=0o700);self.owned=True
+        self.root.mkdir(mode=0o700)
+        self.created_identity = self.root_identity()
+        self.owned=True
         tree=self.root/'tree'
         for name in ['bin','dev','proc','sys','data','etc']:(tree/name).mkdir(parents=True)
         shutil.copyfile('/usr/bin/busybox',tree/'bin/busybox');(tree/'bin/busybox').chmod(0o755)
@@ -59,7 +68,7 @@ class ManagedSmoke:
         path=self.root/'profile.json';path.write_text(json.dumps(self.profile));path.chmod(0o600)
         return str(path)
     def verify(self,binary,as_agent,command,inspect=False):
-        endpoint='/run/agents-cloud-helper/helper.sock'
+        endpoint='/run/shapebox-helper/helper.sock'
         operation=secrets.token_hex(16)
         first=as_agent(str(binary),'smoke','--helper-socket',endpoint,'--operation-id',operation)
         if first.stdout:self.evidence['first']=json.loads(first.stdout)
@@ -86,13 +95,13 @@ class ManagedSmoke:
             deadline=time.monotonic()+15
             while not (self.cgroup/canceled/'cgroup.procs').exists():
                 require(client.poll() is None and time.monotonic()<deadline,'No active runtime for service-stop test');time.sleep(.01)
-            command('systemctl','stop','agents-cloud-helper.service')
+            command('systemctl','stop','shapebox-helper.service')
             client.communicate(timeout=10)
         finally:
             if client.poll() is None:client.terminate();client.communicate(timeout=5)
         canceled_receipt=json.loads((self.root/'runtime/operations'/(canceled+'.receipt.json')).read_text())
         require(not canceled_receipt['success'] and canceled_receipt['evidence']['cleanup_verified'],'Service stop lost runtime cleanup')
-        command('systemctl','start','agents-cloud-helper.service')
+        command('systemctl','start','shapebox-helper.service')
         deadline=time.monotonic()+10
         while not Path(endpoint).exists():require(time.monotonic()<deadline,'Helper restart socket missing');time.sleep(.05)
         # A restarted systemd service has a new delegated cgroup identity. Run
@@ -127,7 +136,7 @@ class ManagedSmoke:
             with root.open('r+b') as stream:
                 original=stream.read(1);stream.seek(0);stream.write(bytes([original[0]^255]));stream.flush();os.fsync(stream.fileno())
             try:
-                command('systemctl','restart','agents-cloud-helper.service')
+                command('systemctl','restart','shapebox-helper.service')
                 observed=lookup(operation)
                 require(observed.returncode==0 and json.loads(observed.stdout)['receipt']==bound,'Artifact drift blocked historical inspection')
                 attempted=as_agent(str(binary),'smoke','--helper-socket',endpoint,'--operation-id',missing)
@@ -144,13 +153,18 @@ class ManagedSmoke:
         return {'inspection':inspection,'success':receipt,'canceled':canceled_receipt,'service_stop_cleanup_verified':True,'restart_replay_verified':True,'restart_replay_scope':'historical_inspection_only','stale_generation_run_denied':True,'restart_journal_unchanged':True,'profile':self.profile,'guest_agent_sha256':digest(self.guest),'fixture_sha256':digest(__file__)}
     def cleanup(self,report):
         if not self.owned:return
+        require(self.root_identity() == self.created_identity, 'Managed runtime root replaced')
         operations=self.root/'runtime/operations'
-        if operations.exists():shutil.copytree(operations,report/'runtime-operations')
+        if operations.exists():
+            require(operations.is_dir() and operations.resolve(strict=True) == operations,
+                    'Unsafe runtime operation directory')
+            shutil.copytree(operations,report/'runtime-operations',symlinks=True)
         for runs in (self.root/'runtime/runs',self.root/'runtime/qualification/runs'):
-            require(not runs.exists() or not list(runs.iterdir()),'Runtime ownership unresolved; retaining fixture')
+            require(not runs.is_symlink() and (not runs.exists() or not list(runs.iterdir())),'Runtime ownership unresolved; retaining fixture')
         if self.cgroup.exists():require(not any(p.is_dir() for p in self.cgroup.iterdir()),'Delegated smoke child remains; retaining fixture')
         if self.network_before is not None:
             require(network_state()==self.network_before,"Lab networking changed after runtime cleanup; retaining fixture")
+        require(self.root_identity() == self.created_identity, 'Managed runtime root replaced')
         shutil.rmtree(self.root)
         if self.network_before is not None:
             return {"network_preserved":True,"baseline_sha256":hashlib.sha256(json.dumps(self.network_before,sort_keys=True).encode()).hexdigest()}

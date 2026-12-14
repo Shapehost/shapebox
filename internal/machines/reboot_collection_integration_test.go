@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"path"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -226,9 +227,28 @@ func holdState(t *testing.T, f *rebootCollectionCP) string {
 	return raw
 }
 
+// A transaction that loses its final acknowledgement cannot report an
+// execution, command, repair or receipt, even on an otherwise exact replay.
+func checkRebootCommit[T any](t *testing.T, f *rebootCollectionCP, label string, read func(*Store) (T, error)) {
+	t.Helper()
+	var zero T
+	for _, committed := range []bool{false, true} {
+		got, err := read(unconfirmedRelease(t, f.ctx, f.s, committed))
+		if !errors.Is(err, errReleaseCommit) {
+			t.Fatalf("%s missed commit: %v", label, err)
+		}
+		if !reflect.DeepEqual(got, zero) {
+			t.Errorf("%s returned a value with commit error (committed=%t)", label, committed)
+		}
+	}
+}
+
 func TestRebootCollectionReleasesExactHoldsOnce(t *testing.T) {
 	f := newRebootCollectionCP(t, true, false)
 	machine := f.start.MachineID
+	if _, err := f.db.ExecContext(f.ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'viewer','viewer')`, execProject); err != nil {
+		t.Fatal(err)
+	}
 	// Collection requires a completed retirement, not merely a fence.
 	f.retire(t, machine, false)
 	next := f.fresh(t, strings.Repeat("c", 32), f.input.Graph, 10*time.Minute)
@@ -249,6 +269,15 @@ func TestRebootCollectionReleasesExactHoldsOnce(t *testing.T) {
 		}
 		_ = row
 	}
+	checkRebootCommit(t, f, "retirement replay", func(s *Store) (hostruntime.RebootRetirementCommand, error) {
+		return s.AdmitRebootRetirement(f.ctx, "operator", execProject, machine, f.input.Registration.RegistrationID, "retire-"+machine, true)
+	})
+	checkRebootCommit(t, f, "retirement", func(s *Store) (hostruntime.RebootRetirementExecution, error) {
+		return s.AuthorizeRebootRetirement(f.ctx, f.cert, retirement)
+	})
+	checkRebootCommit(t, f, "preparation", func(s *Store) (hostruntime.RebootRetirementExecution, error) {
+		return s.AuthorizeRebootPreparation(f.ctx, f.cert, retirement)
+	})
 	authority, e := f.s.AuthorizeRebootRetirement(f.ctx, f.cert, retirement)
 	if e != nil {
 		t.Fatal(e)
@@ -274,6 +303,29 @@ func TestRebootCollectionReleasesExactHoldsOnce(t *testing.T) {
 	if e != nil {
 		t.Fatal("admit", e)
 	}
+	checkStatus := func(want string) {
+		t.Helper()
+		read := func(s *Store) (RebootCollectionStatus, error) {
+			return s.RebootCollectionStatus(f.ctx, "viewer", execProject, machine, command.OperationID)
+		}
+		checkRebootCommit(t, f, "status", read)
+		got, err := read(f.s)
+		if err != nil || got != (RebootCollectionStatus{ProjectID: execProject, MachineID: machine, OperationID: command.OperationID, Status: want}) {
+			t.Fatalf("status: %+v %v", got, err)
+		}
+		for _, scope := range [][4]string{
+			{"foreign", execProject, machine, command.OperationID},
+			{"viewer", "project", machine, command.OperationID},
+			{"viewer", execProject, strings.Repeat("4", 32), command.OperationID},
+			{"viewer", execProject, machine, retirement},
+		} {
+			out, err := f.s.RebootCollectionStatus(f.ctx, scope[0], scope[1], scope[2], scope[3])
+			if !errors.Is(err, ErrUnauthorized) || out != (RebootCollectionStatus{}) {
+				t.Fatal("mismatched scope", out, err)
+			}
+		}
+	}
+	checkStatus("running")
 	if len(command.Reservations.Checkpoints) != 1 || command.Reservations.Checkpoints[0].CheckpointID != f.cpID || len(command.Reservations.ResumeCopies) != 1 || command.Reservations.ResumeCopies[0].ResumeOperationID != f.copyOp {
 		t.Fatal("admission did not bind every storage hold", command.Reservations)
 	}
@@ -340,6 +392,7 @@ func TestRebootCollectionReleasesExactHoldsOnce(t *testing.T) {
 	if storage != checkpointReceipt || storage != copyReceipt || status != "succeeded" || !strings.Contains(storage, command.OperationID) {
 		t.Fatal("release receipts differ", storage, checkpointReceipt, copyReceipt, status)
 	}
+	checkStatus("succeeded")
 	released := holdState(t, f)
 	if e = f.s.CompleteRebootCollection(f.ctx, f.cert, command.OperationID, receipt); e != nil {
 		t.Fatal("exact replay", e)
@@ -358,6 +411,9 @@ func TestRebootCollectionReleasesExactHoldsOnce(t *testing.T) {
 	if _, e = f.s.AdmitRebootCollectionRepair(f.ctx, "admin", command.OperationID, 1); !errors.Is(e, ErrConflict) {
 		t.Fatal("repair after completion", e)
 	}
+	checkRebootCommit(t, f, "receipt", func(s *Store) (hostruntime.RebootCollectionResult, error) {
+		return s.RebootCollectionReceipt(f.ctx, f.cert, command.OperationID)
+	})
 	stored, e := f.s.RebootCollectionReceipt(f.ctx, f.cert, command.OperationID)
 	if e != nil || rebootTestHash(stored) != rebootTestHash(receipt) {
 		t.Fatal("receipt lookup", e)
@@ -392,6 +448,9 @@ func TestRebootCollectionRepairGenerationsAndSecondBoot(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	checkRebootCommit(t, f, "collection replay", func(s *Store) (hostruntime.RebootCollectionCommand, error) {
+		return s.AdmitRebootCollection(f.ctx, "operator", execProject, machine, next.Registration.RegistrationID, "collect", true)
+	})
 	time.Sleep(time.Until(next.Registration.ExpiresAt) + 10*time.Millisecond)
 	current := rebootObservation(f.input.Registration.CurrentGeneration)
 	if _, e = f.s.AuthorizeRebootCollection(f.ctx, f.cert, command.OperationID, current); !errors.Is(e, ErrConflict) {
@@ -407,6 +466,9 @@ func TestRebootCollectionRepairGenerationsAndSecondBoot(t *testing.T) {
 	if e != nil {
 		t.Fatal("repair", e)
 	}
+	checkRebootCommit(t, f, "repair replay", func(s *Store) (hostruntime.RebootCollectionRepair, error) {
+		return s.AdmitRebootCollectionRepair(f.ctx, "admin", command.OperationID, 1)
+	})
 	again, e := f.s.AdmitRebootCollectionRepair(f.ctx, "admin", command.OperationID, 1)
 	if e != nil || again.SHA256() != repair.SHA256() {
 		t.Fatal("unstable repair replay", e)

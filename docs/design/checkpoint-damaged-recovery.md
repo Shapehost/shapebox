@@ -59,11 +59,11 @@ This design proposes:
 
 The store has two verifiers:
 
-- `verifyLocked` (`internal/checkpoint/store.go:390-480`) is the ordinary, strict one.
-  Its callers are `Verify` (`checkpoint/store.go:502`), `ClaimResume`
-  (`internal/checkpoint/ownership.go:276`), `Retire` (`ownership.go:403`) and `Collect`
-  without integrity evidence (`internal/checkpoint/collection.go:266-267`). It reports
-  every problem as `ErrStore` or an I/O error, without a class. Since
+- `verifyLocked` (`internal/checkpoint/store.go:390-488`) is the ordinary, strict one.
+  Its callers are `Verify` (`checkpoint/store.go:510`), `ClaimResume`
+  (`internal/checkpoint/ownership.go:278`), `Retire` (`ownership.go:406`) and `Collect`
+  without integrity evidence (`internal/checkpoint/collection.go:269-270`). It refuses an export hold with
+  `ErrBusy` and reports storage errors without assigning a damage class. Since
   [CKP-110](../security/findings-register.md#ckp-110) it also refuses a checkpoint whose
   `.provenance.json` is missing, invalid or does not name the directory and object identities
   it reads. A missing record is refused too (owner decision 2026-12-04, §6 Q9): a deleted

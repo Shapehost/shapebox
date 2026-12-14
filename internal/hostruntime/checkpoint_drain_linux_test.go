@@ -21,7 +21,13 @@ import (
 func checkpointDrainFixture(t *testing.T, requested ...string) (Profile, SuspendResult) {
 	t.Helper()
 	requireRootOwnedNamespace(t)
-	p, s, resume, put := checkpointProjectionFixture(t, requested...)
+	return checkpointDrainFixtureWith(t, checkpointFixtureOptions{}, requested...)
+}
+
+func checkpointDrainFixtureWith(t *testing.T, opts checkpointFixtureOptions, requested ...string) (Profile, SuspendResult) {
+	t.Helper()
+	p, s, resume, put := checkpointProjectionFixtureWith(t, opts, requested...)
+	resume.Identity.MachineGeneration = s.Manifest.Source.Generation + 1
 	owner := checkpoint.Ownership{Version: 1, CheckpointID: s.Manifest.CheckpointID, ManifestSHA256: s.Manifest.SHA256(), Revision: 2, Phase: "retired", SourceExit: &s.SourceExit}
 	resumedStatus := observationFixture()
 	resumedStatus.OperationID = resume.Identity.OperationID

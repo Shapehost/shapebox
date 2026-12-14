@@ -233,9 +233,18 @@ func (s *recoveryInventorySnapshot) inspectDeletion(owner RecoveryOwnerProfile, 
 	// aborts alone is an ordinary owner, which the delete may remove; its
 	// journal is bound by inspectSuspendAborts.
 	settled := s.deletedOwnerSettledSuspends(base)
+	// Only the teardown reader may compose a local fork with its
+	// completed delete. Admit just the two regular files for inspectRestore
+	// and inspectDeletedFork, never a marker-shaped directory or an import.
+	fork := s.teardown && routes[owner.OwnerOperationID].RestoreManifestSHA256 != "" &&
+		((head == owner.OwnerOperationID && len(restarts) == 0) ||
+			(s.previewForkRestarts && len(members) == len(restarts)+1 && members[len(members)-1] == owner.OwnerOperationID))
 	for _, names := range []map[string]bool{s.dirNames(base), s.fileNames(base)} {
 		for name := range names {
 			family := strings.Split(strings.TrimPrefix(name, base), "/")[0]
+			if fork && (name == base+restoreMarkerName || name == base+restorePreparedMarkerName) && s.files[name] != nil {
+				continue
+			}
 			if settled && SettledSuspendFamily(family) {
 				continue
 			}

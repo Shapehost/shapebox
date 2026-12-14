@@ -535,7 +535,8 @@ func stateLossOf(events []Event) StateLossSummary {
 				s.RotateFailures++
 			}
 		case ActionCanaryVerify:
-			if e.Outcome == "success" {
+			// A contradictory success must not erase a typed loss.
+			if e.Outcome == "success" && e.Error == "" {
 				s.Verified++
 				continue
 			}

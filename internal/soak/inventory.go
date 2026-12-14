@@ -3,8 +3,10 @@ package soak
 import (
 	"bufio"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -49,6 +51,7 @@ type Inventory struct {
 
 // inventoryLimit bounds each kind so a runaway leak cannot exhaust memory.
 const inventoryLimit = 200000
+const maxInventoryBytes = 64 << 20
 
 // nodeName is a safe node label (also a file name component).
 var nodeName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
@@ -301,13 +304,22 @@ func validInventory(inv Inventory) error {
 		return errors.New("inventory lacks node or time")
 	}
 	for _, k := range ObjectKinds {
-		if _, ok := inv.Objects[k]; !ok {
+		objects := inv.Objects[k]
+		if objects == nil {
 			return fmt.Errorf("inventory lacks %s", k)
+		}
+		if len(objects) > inventoryLimit {
+			return fmt.Errorf("inventory exceeds %s limit", k)
+		}
+		for i, name := range objects {
+			if name == "" || (i > 0 && objects[i-1] >= name) {
+				return fmt.Errorf("inventory needs sorted unique nonempty %s identities", k)
+			}
 		}
 	}
 	for k := range inv.Objects {
 		if !knownKind(k) {
-			return fmt.Errorf("unknown object kind %q", k)
+			return errors.New("unknown inventory object kind")
 		}
 	}
 	return nil
@@ -415,17 +427,34 @@ func readInventories(dir string) ([]nodeInventories, error) {
 	return out, nil
 }
 
+// readEvidence reads one bounded regular JSON file. Do not copy private
+// path names, invalid object names or decoder snippets into shared reports.
+func readEvidence(path string, limit int64, dst any) ([]byte, bool) {
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > limit {
+		return nil, false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	actual, err := f.Stat()
+	if err != nil || !os.SameFile(st, actual) {
+		return nil, false
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || int64(len(raw)) != st.Size() || jsonv2.Unmarshal(raw, dst, jsonv2.RejectUnknownMembers(true)) != nil {
+		return nil, false
+	}
+	return raw, true
+}
+
 // ReadInventoryFile reads one inventory file strictly and validates it.
 func ReadInventoryFile(path string) (Inventory, error) {
 	var inv Inventory
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return inv, err
-	}
-	d := json.NewDecoder(strings.NewReader(string(b)))
-	d.DisallowUnknownFields()
-	if err = d.Decode(&inv); err != nil {
-		return inv, fmt.Errorf("invalid inventory: %w", err)
+	if _, ok := readEvidence(path, maxInventoryBytes, &inv); !ok {
+		return Inventory{}, errors.New("invalid inventory file")
 	}
 	return inv, validInventory(inv)
 }
@@ -452,6 +481,9 @@ func addKernel(rep *Report, inv []nodeInventories) {
 	}
 	for _, n := range inv {
 		d := diffOf(n)
+		if d.Status != InventoryIncomplete && (n.base.Taken.After(rep.Started) || n.final.Taken.Before(rep.Finished)) {
+			d = InventoryDiff{Node: n.node, Status: InventoryIncomplete, Detail: "inventories do not span the full run"}
+		}
 		rep.Kernel = append(rep.Kernel, d)
 		c := Check{Name: "kernel_objects", Target: d.Node, Status: statusOf(d.Status == InventoryPass), Limit: "no object only in the final inventory", Detail: d.Status}
 		if d.Detail != "" {
@@ -468,9 +500,15 @@ func addKernel(rep *Report, inv []nodeInventories) {
 
 // WriteInventory writes an inventory as indented JSON.
 func WriteInventory(path string, inv Inventory) error {
+	if err := validInventory(inv); err != nil {
+		return err
+	}
 	b, err := json.MarshalIndent(inv, "", "  ")
 	if err != nil {
 		return err
+	}
+	if len(b) >= maxInventoryBytes {
+		return errors.New("inventory exceeds file size limit")
 	}
 	return os.WriteFile(path, append(b, '\n'), 0o600)
 }

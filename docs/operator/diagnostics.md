@@ -21,6 +21,13 @@ helper lines ([log correlation](../observability.md#log-correlation)).
 
 There is no log retention, shipping or rotation configuration in the product.
 Retention is whatever the journal or container runtime keeps.
+For systemd hosts, use the [offline configuration inventory](../runbooks/journal-configuration.md)
+to summarize an ordered export of explicit retention and forwarding
+settings without publishing host paths or receiver addresses.
+For a previously exported checkpoint incident, the optional
+[offline journal summary](../reports/s34-checkpoint-journal-summary-2026-12-14.md)
+counts matching helper and node causes within an explicit boot and time
+window. Preserve the originals separately.
 
 ## Metrics
 
@@ -52,6 +59,12 @@ Source: `internal/httpapi/readiness.go`, `internal/auth/readiness.go`.
   probes, and each check has a two-second timeout. It says nothing about nodes,
   object storage or relays.
 
+## Preview origins
+
+Use [the offline origin check](../runbooks/preview-domain.md#check-two-proposed-origins-offline)
+to compare a dashboard and preview base before configuring them. It works
+without an installation or database. It cannot verify public DNS or TLS.
+
 ## Redacted diagnostics bundles
 
 ```sh
@@ -70,6 +83,17 @@ Database errors are reported as fixed categories, never raw text or DSNs.
 The control-plane bundle's `release` object shows both REL-05 epochs:
 `security_epoch`, compiled into this `shapebox`, and `security_floor`, the
 control plane's floor (null offline or when the schema is not current).
+
+A successful diagnostics command means the bundle was built. With
+`--offline`, expect `database.status=skipped` and `database.schema=unknown`.
+After [migration](install.md#2-control-plane), run
+`shapebox diagnostics --config /etc/shapebox/control-plane.json --operations 0`
+with the runtime configuration. Check for `database.status=reachable` and
+`database.schema=current` before bootstrap. A reachable database can still
+have missing migrations (`incomplete`), a mismatched migration name or
+checksum (`drift`), or a history this build cannot verify (`unknown`,
+including a newer database). Stop and check the target database and release
+if verification fails. Do not edit migration history.
 
 The bundles are designed to be shareable. **Still review a bundle before you
 send it outside the operator team.** The redaction tests cover known fields, not

@@ -175,6 +175,7 @@ func TestFencedTargetRetiredKeysFollowDisposition(t *testing.T) {
 
 func v2Receipt(target, source KeyIdentity, disposition string) Receipt {
 	return Receipt{Format: receiptFormatV2, Completed: true, Mode: ModeFenced, Schema: "cp", SourceOrigin: "https://original.example", TargetOrigin: "https://restored.example",
+		BackupManifestSHA256: strings.Repeat("c", 64), SourceSnapshotAt: time.Unix(100, 0).UTC(), RestoredAt: time.Unix(200, 0).UTC(),
 		Migrations: MigrationSummary{57, strings.Repeat("a", 64)}, Keys: target, SourceKeys: &source, SourceExecutionKey: disposition, Artifacts: &ArtifactVerification{References: 1, Verified: 1}, Fencing: &FencingResult{}}
 }
 

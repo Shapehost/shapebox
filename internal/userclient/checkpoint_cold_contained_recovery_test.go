@@ -30,7 +30,7 @@ func TestCheckpointColdContainedRecoveryExplicitAcknowledgmentAndStableRetry(t *
 			http.Error(w, "lost", 503)
 			return
 		}
-		w.Write([]byte(`{"cold_recovery":{"operation_id":"accepted"}}`))
+		w.Write(coldAdmissionFixture("contained_recovery_command"))
 	}))
 	defer server.Close()
 	dir := privateDir(t)

@@ -89,12 +89,21 @@ func inventoryFixtureNetworkMode() string {
 	return "isolated_no_nic"
 }
 
+// Follow the protected checkpoint fixtures' scratch parent. In particular,
+// a selected test can confine its writers to a private Linux workspace.
+func rebootFixtureParent() string {
+	if parent := os.Getenv("SHAPEBOX_CHECKPOINT_TEST_PARENT"); parent != "" {
+		return parent
+	}
+	return "/root"
+}
+
 func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryRequest, func(string, string, uint32) PersistentOwnership) {
 	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("requires Linux root protected filesystem")
 	}
-	parent, e := os.MkdirTemp("/root", ".reboot-inventory-")
+	parent, e := os.MkdirTemp(rebootFixtureParent(), ".reboot-inventory-")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -149,8 +158,13 @@ func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryReques
 				t.Fatal(e)
 			}
 		}
-		for _, name := range []string{"firecracker", "jailer"} {
-			if e := os.WriteFile(filepath.Join(work, name), bytes, 0555); e != nil {
+		// The inventory pins the runtime artifacts at 0555. Creation modes
+		// alone lose the group and other bits under a private runner's umask.
+		for _, name := range []string{filepath.Join(work, "firecracker"), filepath.Join(work, "jailer"), filepath.Join(jail, "firecracker")} {
+			if e := os.WriteFile(name, bytes, 0600); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.Chmod(name, 0555); e != nil {
 				t.Fatal(e)
 			}
 		}
@@ -164,9 +178,6 @@ func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryReques
 			t.Fatal(e)
 		}
 		if e := os.Chown(filepath.Join(jail, "vmlinux"), int(uid), int(uid)); e != nil {
-			t.Fatal(e)
-		}
-		if e := os.WriteFile(filepath.Join(jail, "firecracker"), bytes, 0555); e != nil {
 			t.Fatal(e)
 		}
 		at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
@@ -314,6 +325,10 @@ func inventoryCheckpointFixture(t *testing.T, configure func(*RecoveryInventoryR
 // Unclaimed, only the warm alias route Resume writes before verification
 // exists: the exact precondition of the refusal probe and the abort.
 func inventoryCheckpointFixtureClaim(t *testing.T, configure func(*RecoveryInventoryRequest), launched, claim bool) (RecoveryInventoryRequest, SuspendResult, ResumeResult, func(string, int64, os.FileMode) checkpoint.Artifact, func(string, string, uint32) PersistentOwnership) {
+	return inventoryCheckpointFixtureWithDiskSize(t, configure, launched, claim, 4096)
+}
+
+func inventoryCheckpointFixtureWithDiskSize(t *testing.T, configure func(*RecoveryInventoryRequest), launched, claim bool, diskSize int64) (RecoveryInventoryRequest, SuspendResult, ResumeResult, func(string, int64, os.FileMode) checkpoint.Artifact, func(string, string, uint32) PersistentOwnership) {
 	q, add := inventoryFixture(t)
 	if configure != nil {
 		configure(&q)
@@ -324,6 +339,12 @@ func inventoryCheckpointFixtureClaim(t *testing.T, configure func(*RecoveryInven
 	var targetPrepared PersistentOwnership
 	if launched {
 		targetPrepared = add(owner, resumeID, 65536)
+	}
+	if diskSize != 4096 {
+		sourcePrepared = resizeInventoryDisks(t, q, owner, owner, diskSize)
+		if launched {
+			targetPrepared = resizeInventoryDisks(t, q, owner, resumeID, diskSize)
+		}
 	}
 	q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
 	root := q.FleetProfile.Workspace
@@ -380,8 +401,8 @@ func inventoryCheckpointFixtureClaim(t *testing.T, configure func(*RecoveryInven
 		return checkpoint.Artifact{Bytes: size, SHA256: hex.EncodeToString(hasher.Sum(nil))}
 	}
 	store := base + "checkpoint-artifacts/" + manifest.CheckpointID + "/"
-	manifest.Artifacts.Root = payload(store+checkpoint.RootFileName, 4096, 0600)
-	manifest.Artifacts.Data = payload(store+checkpoint.DataFileName, 4096, 0600)
+	manifest.Artifacts.Root = payload(store+checkpoint.RootFileName, diskSize, 0600)
+	manifest.Artifacts.Data = payload(store+checkpoint.DataFileName, diskSize, 0600)
 	manifest.Artifacts.Memory = payload(store+checkpoint.MemoryFileName, manifest.Resources.MemoryMiB<<20, 0600)
 	manifest.Artifacts.State = payload(store+checkpoint.StateFileName, 4096, 0600)
 	artifactRoot := filepath.Join(root, base, "checkpoint-artifacts")

@@ -1,0 +1,244 @@
+032ed1285259ed268a7bb78941f990a8e714f107
+go version go1.27.3 linux/arm64
+Linux 6.8.0-100-generic aarch64 GNU/Linux
+CapEff:	00000000a80425fb
+CapBnd:	00000000a80425fb
+NoNewPrivs:	1
+
+Top-level results and conditional skips
+pass TestOrdinaryTerminalPublicationProcessDeath
+pass TestOrdinaryTerminalPublicationRefusesForeignScratch
+pass TestOrdinaryReceiptStageRefusesSurvivingPayload
+pass TestOrdinaryTerminalCollectionReplay
+pass TestOrdinaryTerminalCollectionRefusesFutureAuthority
+pass TestOrdinaryTerminalCollectionRejectsChangedSurvivor
+pass TestValidateOrdinaryTerminalCollectionSnapshot
+pass TestCollectionSnapshotPureExactHistory
+pass TestCollectionSnapshotHistoricalServiceGroup
+pass TestCollectionSnapshotVersionTwoBindsIntentReferences
+pass TestCollectionAllBoundariesReplay
+pass TestCollectionRejectsChangedEvidence
+pass TestCollectionRejectsLiveClaim
+pass TestDamageCorpusExpectedObservationsDeriveTheirClass
+pass TestDamageCorpusHeldByEveryStrictPath
+pass TestDamageHashResumesAcrossBoundedCalls
+pass TestDamageHashProgressBoundToIdentity
+pass TestDamageHashIdentityIncludesCtime
+pass TestDamageHashEntriesExpire
+pass TestDamageHashYoungFilesAreNeverSaved
+pass TestDamageHashTableBounded
+pass TestDamageDiagnosisIncrementalEqualsUnbounded
+pass TestDamagePolicyDefaultsAreTheDecidedPeriods
+pass TestDamageTenantNoticePerClass
+pass TestDamageD5Persistence
+pass TestDamageFenceableAndOperatorClasses
+pass TestDamageReaderDiagnosesEveryCorpusKind
+pass TestDamageReaderNonRegularNames
+pass TestDamageReaderForeignNamesBounded
+pass TestDamageReaderRefusesInvalidRequests
+pass TestDamageReaderCancelled
+pass TestDamageReaderLeavesOrphanTemporaries
+pass TestDamageReaderProvenancePinAndLegacyLinks
+pass TestDeriveDamageClassPriority
+pass TestDeriveDamageClassSignals
+pass TestDamageDiagnosisValid
+pass TestDecodeDamageDiagnosisStrict
+pass TestDamagedCollectionSnapshotAcceptsOnlyExactD1Receipt
+pass TestDiskRecoverySnapshotBindsProvenance
+pass TestCheckpointRetryOwnerProcessDeath
+pass TestCheckpointPowerLossAtEveryDurableBoundary
+pass TestCheckpointIOErrorInjectionAtEveryDurableBoundary
+pass TestDFRecorderPinsMaterialisedInodes
+pass TestDFRecorderRefusesUnpinnedIdentity
+pass TestUnroutedCollectReplayMakesIntentDurableFirst
+pass TestUnroutedRetireReplayReportsSuccessOnlyAfterADirectoryBarrier
+pass TestDurableSeamIsOnlyInstalledByTests
+pass TestDurableSeamDefaultPathIsPassThrough
+pass TestDurableSeamObservingHookPreservesBehaviour
+pass TestReplayReportsSuccessOnlyAfterADirectoryBarrier
+pass TestCollectReplayMakesIntentAndReceiptDurableFirst
+pass TestLocalCheckpointCannotDeclareDurable
+pass TestLocalResumeOwnershipFence
+skip TestCheckpointFaultChild
+pass TestCheckpointProcessDeathAtEveryDurableBoundary
+pass TestOrphanTemporarySweepIsBoundedToStoreTemporaries
+pass TestOrphanTemporarySweepRefusesForeignHardLinks
+pass TestDiskRecoverySameInodeAndStrictWarmVerification
+pass TestDiskRecoveryRefusesUnknownDamageAndLegacyAdoption
+pass TestDamagedCollectionAllBoundariesReplay
+pass TestDamagedCollectionChangedSurvivorRetainsHold
+pass TestPublicationProvenanceNoOrphanAdoption
+pass TestDiskRecoveryInterruptedReadIsNotCorruption
+pass TestPublicationLegacyReplayDoesNotCreateProvenance
+pass TestDiskRecoveryForeignOwnershipRefused
+pass TestManifestCanonicalBinding
+pass TestManifestRejectsInvalidComponents
+pass TestDecodeManifestStrict
+pass TestMetadataKeepsConsumedClaimWithoutArtifactReadiness
+pass TestMetadataRejectsUnknownOrChangedJournal
+pass TestManifestNetworkSnapshotBindingAndLegacyEncoding
+pass TestProveOwnerLockRequiresHeldExclusiveFlock
+pass TestOpenBindsOwnerLockToStoreParent
+pass TestStoreMutationReprovesOwnerLock
+pass TestPreparedRetirementCommitReprovesOwnerLock
+pass TestOwnerLockTestModeDoesNotHonourOtherTokens
+pass TestUnownedMutationDoesNotSweepOrphans
+pass TestStoreMutationsAreOwnedInSource
+pass TestStoreMutationOwnerSourceGuardRejectsBypasses
+pass TestReaderHasNoMutations
+pass TestOwnerlessMutationDoesNotCompile
+pass TestPreparedClaimRetirementCommitAndSingleUse
+pass TestPreparedClaimRetirementReplacementRefused
+pass TestPreparedClaimRetirementCancellationUnlocks
+pass TestPreparedRetirementOwnershipMismatchIsTyped
+pass TestOwnershipRetiredAttemptCannotReplayAfterRetry
+pass TestOwnershipRetryGenerationBoundAndHistory
+pass TestOwnershipSingleUseAndMemoryPin
+pass TestOwnershipConcurrentStoresOneSuccessor
+skip TestOwnershipProcessChild
+pass TestOwnershipSurvivesClaimProcessKill
+pass TestTransitionAmbiguousRetirementRequiresDistinctPhysicalDisposal
+pass TestTransitionLifecycleTerminalPathsAndImmutableHistory
+pass TestTransitionLifecycleMonotonicIdentityRefusals
+pass TestTransitionCollectionProcessCrashReplay
+pass TestTransitionCollectionSubstitutionAndCancellation
+pass TestTransitionMetadataDoesNotTreatMissingPayloadAsReadiness
+pass TestTransitionClaimDurableFenceReplayAndLegacyRefusal
+pass TestTransitionClaimInvalidBindingsPreserveV2
+pass TestTransitionClaimAtomicBoundariesAndConcurrentClaims
+pass TestTransitionClaimCompetingIdentityAndStrictRead
+pass TestPublicationTraceAtEveryPublishBoundary
+pass TestPublicationTraceProvenanceOnlyAndSourceExit
+pass TestPublicationTraceRefusesForeignObjectsAndChangesNothing
+pass TestReadOnlyContextNeitherSweepsNorMutates
+pass TestResumeDisposalExplicitCollectionWithoutInventedExit
+pass TestResumeDisposalCollectionPartialReplayRequiresSameProof
+pass TestStoreKilledWriterRetainsUncertainStage
+pass TestStorePublishVerifyExactReplayAndMutation
+pass TestStoreFailureCleanupAndUncertainStaging
+pass TestStorePartialCollisionAndUnsafePaths
+pass TestStoreCrossHandleLockCancellation
+pass TestStoreRejectsExtraAndHardlinkedArtifacts
+pass TestStoreCancellationDuringCopyRemovesOwnedStaging
+pass TestStoreFixtureExplicitParentWithoutHome
+pass TestStrictVerifyRefusesProvenanceMismatchAsRecoveryRequired
+pass TestStrictVerifyRefusesDirectoryGroupChange
+pass TestPreparedRetirementRefusesProvenanceMismatch
+pass TestPublishReplayRefusesProvenanceMismatch
+pass TestPreparedRetirementRefusesGroupChange
+pass TestStrictPathsRefuseMissingProvenance
+pass TestCollectRefusesMissingProvenance
+pass TestResumeLifecycleRefusesMissingProvenance
+pass TestDisposedRetirementRefusesMissingProvenance
+pass TestOrdinaryTerminalCollectionRefusesMissingProvenance
+pass TestTransitionPathsRefuseMissingProvenance
+pass TestTransitionPublicationMetadataAfterTransitionCollection
+pass TestTransitionPublicationMetadataRefusesOrdinaryCollection
+pass FuzzDecodeManifest
+pass internal/checkpoint
+
+Durability matrix observations
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/publish publish: 165 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/publish 14 boundaries, 5.159s
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/source-exit source-exit: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/source-exit 4 boundaries, 2.211s
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/claim claim: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/claim 4 boundaries, 3.454s
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/running running: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/running 4 boundaries, 3.231s
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/resume-exit resume-exit: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/resume-exit 4 boundaries, 2.266s
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/retire retire: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/retire 4 boundaries, 2.423s
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/collect collect: 152 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/ordinary/collect 21 boundaries, 5.628s
+TestCheckpointPowerLossAtEveryDurableBoundary/retry/unlaunched-retire unlaunched-retire: 29 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/retry/unlaunched-retire 4 boundaries, 5.309s
+TestCheckpointPowerLossAtEveryDurableBoundary/retry/retry-claim retry-claim: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/retry/retry-claim 4 boundaries, 4.228s
+TestCheckpointPowerLossAtEveryDurableBoundary/retry/retry-running retry-running: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/retry/retry-running 4 boundaries, 3.919s
+TestCheckpointPowerLossAtEveryDurableBoundary/retry/retry-exit retry-exit: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/retry/retry-exit 4 boundaries, 2.976s
+TestCheckpointPowerLossAtEveryDurableBoundary/retry/retry-retire retry-retire: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/retry/retry-retire 4 boundaries, 2.994s
+TestCheckpointPowerLossAtEveryDurableBoundary/retry/retry-collect retry-collect: 152 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/retry/retry-collect 21 boundaries, 5.8s
+TestCheckpointPowerLossAtEveryDurableBoundary/transition/transition-claim transition-claim: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/transition/transition-claim 4 boundaries, 3.203s
+TestCheckpointPowerLossAtEveryDurableBoundary/transition/transition-running transition-running: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/transition/transition-running 4 boundaries, 2.975s
+TestCheckpointPowerLossAtEveryDurableBoundary/transition/transition-exit transition-exit: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/transition/transition-exit 4 boundaries, 2.768s
+TestCheckpointPowerLossAtEveryDurableBoundary/transition/transition-retire transition-retire: 16 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/transition/transition-retire 4 boundaries, 2.716s
+TestCheckpointPowerLossAtEveryDurableBoundary/transition/transition-collect transition-collect: 152 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/transition/transition-collect 21 boundaries, 5.668s
+TestCheckpointPowerLossAtEveryDurableBoundary/terminal/terminal-collect terminal-collect: 95 distinct crash states checked, 0 violations
+TestCheckpointPowerLossAtEveryDurableBoundary/terminal/terminal-collect 19 boundaries, 3.525s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/publish publish: 3260 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/publish 44 injections (10 retries fail closed), 1m50.234s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/source-exit source-exit: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/source-exit 9 injections (0 retries fail closed), 6.794s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/claim claim: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/claim 9 injections (0 retries fail closed), 10.71s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/running running: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/running 9 injections (0 retries fail closed), 9.208s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/resume-exit resume-exit: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/resume-exit 9 injections (0 retries fail closed), 8.083s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/retire retire: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/retire 9 injections (0 retries fail closed), 7.539s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/collect collect: 953 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/ordinary/collect 54 injections (0 retries fail closed), 42.7s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/retry/unlaunched-retire unlaunched-retire: 79 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/retry/unlaunched-retire 9 injections (0 retries fail closed), 13.73s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/retry/retry-claim retry-claim: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/retry/retry-claim 9 injections (0 retries fail closed), 13.841s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/retry/retry-running retry-running: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/retry/retry-running 9 injections (0 retries fail closed), 13.797s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/retry/retry-exit retry-exit: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/retry/retry-exit 9 injections (0 retries fail closed), 10.952s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/retry/retry-retire retry-retire: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/retry/retry-retire 9 injections (0 retries fail closed), 10.891s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/retry/retry-collect retry-collect: 953 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/retry/retry-collect 54 injections (0 retries fail closed), 57.102s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/transition/transition-claim transition-claim: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/transition/transition-claim 9 injections (0 retries fail closed), 12.078s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/transition/transition-running transition-running: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/transition/transition-running 9 injections (0 retries fail closed), 10.9s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/transition/transition-exit transition-exit: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/transition/transition-exit 9 injections (0 retries fail closed), 9.389s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/transition/transition-retire transition-retire: 58 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/transition/transition-retire 9 injections (0 retries fail closed), 8.998s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/transition/transition-collect transition-collect: 953 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/transition/transition-collect 54 injections (0 retries fail closed), 40.134s
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/terminal/terminal-collect terminal-collect: 799 distinct crash states checked, 0 violations
+TestCheckpointIOErrorInjectionAtEveryDurableBoundary/terminal/terminal-collect 52 injections (0 retries fail closed), 38.455s
+
+Disk controls, storage and cgroup events
+end of full checkpoint default test selection, status 0
+=== RUN   TestDFRecorderPinsMaterialisedInodes
+--- PASS: TestDFRecorderPinsMaterialisedInodes (0.00s)
+=== RUN   TestDFRecorderRefusesUnpinnedIdentity
+=== RUN   TestDFRecorderRefusesUnpinnedIdentity/close_releases_every_pin
+=== RUN   TestDFRecorderRefusesUnpinnedIdentity/materialised_inode_not_reached
+=== RUN   TestDFRecorderRefusesUnpinnedIdentity/pin_cannot_be_opened
+=== RUN   TestDFRecorderRefusesUnpinnedIdentity/pin_holds_another_inode
+--- PASS: TestDFRecorderRefusesUnpinnedIdentity (0.00s)
+    --- PASS: TestDFRecorderRefusesUnpinnedIdentity/close_releases_every_pin (0.00s)
+    --- PASS: TestDFRecorderRefusesUnpinnedIdentity/materialised_inode_not_reached (0.00s)
+    --- PASS: TestDFRecorderRefusesUnpinnedIdentity/pin_cannot_be_opened (0.00s)
+    --- PASS: TestDFRecorderRefusesUnpinnedIdentity/pin_holds_another_inode (0.00s)
+PASS
+ok  	github.com/shapehost/shapebox/internal/checkpoint	0.005s
+Filesystem      Size  Used Avail Use% Mounted on
+tmpfs           1.6G     0  1.6G   0% /tmp
+/dev/vdb1        79G   34G   45G  43% /root
+/dev/vdb1        79G   34G   45G  43% /gocache
+tmpfs           2.0G     0  2.0G   0% /checkpoint-ci
+low 0
+high 0
+max 0
+oom 0
+oom_kill 0
+oom_group_kill 0

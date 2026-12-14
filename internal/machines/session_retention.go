@@ -174,7 +174,8 @@ func (s *Store) retireDeletedMachineSessions(ctx context.Context, limit int) (in
 	done := 0
 	var first error
 	for _, machine := range machines {
-		if e = s.retireMachineSessions(ctx, machine); e != nil {
+		changed, e := s.retireMachineSessions(ctx, machine)
+		if e != nil {
 			if first == nil {
 				first = e
 			}
@@ -183,24 +184,35 @@ func (s *Store) retireDeletedMachineSessions(ctx context.Context, limit int) (in
 			}
 			continue
 		}
-		done++
+		if changed {
+			done++
+		}
 	}
 	return done, first
 }
 
-func (s *Store) retireMachineSessions(ctx context.Context, machine string) error {
+func (s *Store) retireMachineSessions(ctx context.Context, machine string) (bool, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
-		return e
+		return false, e
 	}
 	defer tx.Rollback()
 	var deleted bool
-	if e = tx.QueryRowContext(ctx, `SELECT observed_state='deleted' AND NOT EXISTS(SELECT 1 FROM machine_reboot_retirements r WHERE r.machine_id=machines.id) FROM machines WHERE id=$1 FOR SHARE`, machine).Scan(&deleted); e != nil {
-		return e
+	if e = tx.QueryRowContext(ctx, `SELECT observed_state='deleted' FROM machines WHERE id=$1 FOR SHARE`, machine).Scan(&deleted); e != nil {
+		return false, e
 	}
-	if !deleted {
-		return tx.Commit()
+	// A reboot retirement can commit while the machine lock is pending.
+	// Use a fresh statement snapshot after the wait to observe its hold.
+	var fenced bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reboot_retirements WHERE machine_id=$1)`, machine).Scan(&fenced); e != nil {
+		return false, e
 	}
+	if !deleted || fenced {
+		return false, tx.Commit()
+	}
+	// Another worker can finish a candidate between selection and the
+	// updates. Count the machine only if this transaction changed a row.
+	changed := false
 	for _, q := range []string{
 		`UPDATE terminal_sessions SET phase='closed',revision=revision+1,attachment_id=NULL,attachment_expires_at=NULL WHERE machine_id=$1 AND phase<>'closed'`,
 		`UPDATE desktop_sessions SET phase='revoked',revoked_at=clock_timestamp() WHERE machine_id=$1 AND revoked_at IS NULL`,
@@ -209,11 +221,20 @@ func (s *Store) retireMachineSessions(ctx context.Context, machine string) error
 		`UPDATE preview_attachments SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL AND preview_id IN(SELECT id FROM preview_routes WHERE machine_id=$1)`,
 		`UPDATE file_transfers SET body=CASE WHEN body->'command' IS NULL OR body->'command'='null'::jsonb THEN jsonb_set(body,'{phase}','"canceled"') ELSE body END,ended_at=clock_timestamp(),ticket_hash=NULL,attachment_expires_at=NULL WHERE machine_id=$1 AND ` + transferLive,
 	} {
-		if _, e = tx.ExecContext(ctx, q, machine); e != nil {
-			return e
+		result, err := tx.ExecContext(ctx, q, machine)
+		if err != nil {
+			return false, err
 		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		changed = changed || n > 0
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return changed, nil
 }
 
 func (s *Store) pruneSessionSurface(ctx context.Context, v sessionSurface, limit int) (int, error) {

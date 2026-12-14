@@ -1280,25 +1280,28 @@ step applied to the old one with the installed certificate's issuer still
 The tool does not yet check that the node runs a K3 agent (INS-01's
 `trust_format_unsupported` preflight is not built). A pre-K3 agent refuses a
 format 2 file and does not start, and the tool then refuses every other step
-with `rebind_pending`. To go back, restore the old file byte for byte from the
-record, keeping its owner and mode, and start the agent again:
-`jq -r .from_set STATE_DIR/node-ca-rebind.json | base64 -d` gives the old
-bytes, whose SHA-256 is the record's `from_sha256`. The agent and the tool
-then see the bound set again.
+with `rebind_pending`. For agent recovery, restore the original file from
+a trusted operator backup, checking its hash against the reviewed pin and
+preserving owner and mode, then restart the agent. The agent can write
+`node-ca-rebind.json`, so its `from_set` and `from_sha256` alone cannot
+authenticate the original trust roots. Agent recovery does not repair the
+installer receipt.
 
 A node offline across the cut-over (its
 certificate expired under the old CA): stop the node unit, `stage` the new CA,
 then run expired-certificate recovery; `certificate-recovery-prepare` binds
 the set.
 
-**Installed nodes, not built yet (INS-01 U3a):** the installer's plan pins
-the original `node-ca.pem` bytes, and the tool does not record its change in
-the installer's chain. `teardown-plan` therefore refuses a node whose set was
-changed (the file no longer matches the plan) until the original bytes are
-back: `unstage`, or `demote`/`drop` back to the original single CA, or copy
-the original file back while the node is revoked. The same holds for a
-`service-apply` replay. The INS-01 class (i-T) journal
-([node service upgrade](../design/node-service-upgrade.md) §7.3) removes this.
+**Installed nodes (INS-01 U3a).** Before using `trust-stage`, account for
+the loss of installer replay and automated teardown. A completed installation
+records the original `node-ca.pem` file identity and hash in
+`service-install/complete.json`. Each trust step atomically replaces the
+file. Even when `unstage` restores the exact bytes, the inode can differ.
+Both `teardown-plan` and `service-apply` replay refuse a mismatched identity.
+Preserve the receipt and stop for operator review if that happens. Do not edit
+the receipt or restore a retired CA to make the check pass. The planned
+[class (i-T) journal](../design/node-service-upgrade.md) (§7.3)
+must account for the change before the installer can recognize it.
 
 ## Control-plane trust inputs
 

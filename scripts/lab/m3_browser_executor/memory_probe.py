@@ -42,7 +42,7 @@ RECORD_SECONDS = 10
 PINNED = ['entry.mjs', 'guardian.py', 'persistent_workflow_browser.mjs', 'snapshot_recovery_browser.mjs']
 COMMON = ['desktop_rendered', 'control_input', 'viewer_rendered', 'viewer_input_refused', 'renewed_over_40_seconds', 'firefox_launched', 'console_clean',
           'disconnect_closed', 'revocation_closed', 'terminal_authenticated', 'file_upload_download_hash', 'cross_project_attach_denied',
-          'cross_project_ticket_denied', 'package_version_visible', 'data_marker_visible']
+          'cross_project_ticket_denied', 'cross_project_terminal_ticket_denied', 'cross_project_terminal_attach_denied', 'package_version_visible', 'data_marker_visible']
 SAMPLE = 'cd /sys/fs/cgroup && cat memory.current memory.peak && grep -E "^(anon|file|shmem|kernel) " memory.stat && grep -E "^(max|oom|oom_kill) " memory.events'
 KILL = 'for p in $(ps -eo pid=); do if tr "\\0" " " < /proc/$p/cmdline 2>/dev/null | grep -q -- --type=renderer; then echo $p; fi; done | head -1 | xargs -r kill -9'
 

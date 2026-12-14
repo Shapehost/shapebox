@@ -5,6 +5,7 @@ package migrations
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -187,6 +188,14 @@ func TestRuntimeRoleCannotChangeAuditRecords(t *testing.T) {
 func TestApplyForRuntimeReconcilesPrivileges(t *testing.T) {
 	f, ctx := splitDatabase(t)
 	want := runtimeGrants(t, ctx, f)
+	for _, table := range []string{"node_service_upgrades", "node_upgrade_heads", "node_upgrade_outcomes"} {
+		for _, verb := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
+			allowed := verb != "DELETE" && (verb != "UPDATE" || table != "node_service_upgrades")
+			if strings.Contains(","+want+",", ","+table+":"+verb+",") != allowed {
+				t.Fatalf("unexpected %s privilege on %s", verb, table)
+			}
+		}
+	}
 	for _, p := range []string{"audit_events:INSERT", "audit_events:SELECT", "audit_chain_head:SELECT", "audit_chain_head:UPDATE", "schema_migrations:SELECT", "release_security_floor:SELECT", "projects:DELETE", "projects:INSERT", "projects:SELECT", "projects:UPDATE", "node_inventory:SELECT", "schema:USAGE"} {
 		if !strings.Contains(","+want+",", ","+p+",") {
 			t.Fatalf("runtime grants lack %s: %s", p, want)
@@ -205,6 +214,9 @@ func TestApplyForRuntimeReconcilesPrivileges(t *testing.T) {
 	}
 	rt := quoteIdent(f.RuntimeRole)
 	cases := []struct{ grant, reason string }{
+		{"GRANT UPDATE (envelope) ON node_service_upgrades TO " + rt, "holds UPDATE on node_service_upgrades"},
+		{"GRANT DELETE ON node_upgrade_outcomes TO PUBLIC", "holds DELETE on node_upgrade_outcomes"},
+		{"GRANT DELETE ON node_upgrade_heads TO " + rt, "holds DELETE on node_upgrade_heads"},
 		{"GRANT UPDATE ON audit_events TO " + rt, "holds UPDATE on audit_events"},
 		{"GRANT UPDATE (details) ON audit_events TO " + rt, "holds UPDATE on audit_events"},
 		{"GRANT DELETE ON audit_events TO " + rt, "holds DELETE on audit_events"},
@@ -489,5 +501,50 @@ func TestAuditTriggersIgnoreTemporaryTables(t *testing.T) {
 	var config string
 	if err = f.Admin.QueryRowContext(ctx, `SELECT array_to_string(proconfig,';') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname='check_audit_chain_head'`, f.Schema).Scan(&config); err != nil || config != "search_path="+f.Schema+", pg_temp" {
 		t.Fatalf("check_audit_chain_head config %q: %v", config, err)
+	}
+}
+
+// A v98 role split still passes the privilege check. Verify reports that
+// the migration is pending. Once applied, a missing table or a view in its
+// place must refuse both startup and grant reconciliation.
+func TestRuntimeRoleUpgradeHistoryDrift(t *testing.T) {
+	f := rolesplittest.New(t)
+	ctx := context.Background()
+	if err := applyWith(ctx, f.Owner, migrationPlan()[:98], func(ctx context.Context, tx *sql.Tx) error {
+		return grantRuntime(ctx, tx, f.RuntimeRole)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRuntimeRole(ctx, f.Runtime, f.RuntimeRole); err != nil {
+		t.Fatal("schema 98", err)
+	}
+	if err := Verify(ctx, f.Runtime); !errors.Is(err, ErrMissingVersion) {
+		t.Fatal("expected pending migration", err)
+	}
+	if _, err := ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"node_upgrade_heads", "node_service_upgrades", "node_upgrade_outcomes"} {
+		run := func(stmt string) {
+			t.Helper()
+			if _, err := f.Owner.ExecContext(ctx, stmt); err != nil {
+				t.Fatal(stmt, err)
+			}
+		}
+		check := func(reason string) {
+			t.Helper()
+			refused(t, CheckRuntimeRole(ctx, f.Runtime, f.RuntimeRole), reason)
+			_, err := ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0)
+			refused(t, err, reason)
+		}
+		run("ALTER TABLE " + name + " RENAME TO displaced")
+		check("upgrade table " + name + " is missing")
+		run("CREATE VIEW " + name + " AS SELECT * FROM displaced")
+		check("upgrade relation " + name + " is not an ordinary table")
+		run("DROP VIEW " + name)
+		run("ALTER TABLE displaced RENAME TO " + name)
+		if err := CheckRuntimeRole(ctx, f.Runtime, f.RuntimeRole); err != nil {
+			t.Fatal("restored", name, err)
+		}
 	}
 }

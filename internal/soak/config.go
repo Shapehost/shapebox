@@ -59,7 +59,8 @@ type Mix struct {
 	// SnapshotRestore stops a machine if needed, snapshots it, restores the
 	// snapshot into a new machine and deletes the snapshot. Omitted (0) by
 	// default, so earlier configurations run unchanged.
-	SnapshotRestore int `json:"snapshot_restore,omitempty"`
+	SnapshotRestore    int `json:"snapshot_restore,omitempty"`
+	PublicationRestore int `json:"publication_restore,omitempty"`
 }
 
 // StateCanary configures the state-loss canaries (see canary.go). Present,
@@ -134,14 +135,15 @@ type Config struct {
 	Project        string `json:"project"`
 	Template       string `json:"template"`
 
-	OutputDirectory string   `json:"output_directory"`
-	Duration        Duration `json:"duration"`
-	Workers         int      `json:"workers"`
-	MaxMachines     int      `json:"max_machines"`
-	ThinkTime       Duration `json:"think_time"`
-	ActionTimeout   Duration `json:"action_timeout"`
-	PollInterval    Duration `json:"poll_interval"`
-	Mix             Mix      `json:"mix"`
+	OutputDirectory string           `json:"output_directory"`
+	Duration        Duration         `json:"duration"`
+	Workers         int              `json:"workers"`
+	MaxMachines     int              `json:"max_machines"`
+	ThinkTime       Duration         `json:"think_time"`
+	ActionTimeout   Duration         `json:"action_timeout"`
+	PollInterval    Duration         `json:"poll_interval"`
+	Mix             Mix              `json:"mix"`
+	PublicationSeed *PublicationSeed `json:"publication_seed,omitempty"`
 
 	// SessionWorkers run short guest exec sessions concurrently with the
 	// lifecycle workload against running machines.
@@ -241,10 +243,13 @@ func (c *Config) Validate() error {
 		return errors.New("workers 1..64, max_machines 1..1024 and session_workers 0..256 required")
 	}
 	m := c.Mix
-	for _, w := range []int{m.Create, m.StopStart, m.Delete, m.Snapshot, m.CheckpointCycle, m.StoragePressure, m.SnapshotRestore, m.Stream} {
+	for _, w := range []int{m.Create, m.StopStart, m.Delete, m.Snapshot, m.CheckpointCycle, m.StoragePressure, m.SnapshotRestore, m.PublicationRestore, m.Stream} {
 		if w < 0 {
 			return errors.New("mix weights must be non-negative")
 		}
+	}
+	if (m.PublicationRestore > 0) != (c.PublicationSeed != nil) || c.PublicationSeed != nil && !c.PublicationSeed.valid() {
+		return errors.New("mix.publication_restore requires a matching publication_seed with ID, source manifest and marker digests")
 	}
 	if m.Create <= 0 {
 		return errors.New("mix.create must be positive")

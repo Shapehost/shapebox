@@ -1,0 +1,180 @@
+package nodeteardown
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"slices"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"golang.org/x/sys/unix"
+)
+
+func (p *planner) pairedServicesStopped() bool {
+	if p.env.Units == nil {
+		return false
+	}
+	for _, name := range []string{serviceinstall.HelperUnitName, serviceinstall.NodeUnitName} {
+		s, err := p.env.Units(p.ctx, name)
+		if err != nil || !pairedUnitStopped(s, name) {
+			return false
+		}
+	}
+	return true
+}
+
+// Rebuilding the blocked plan cannot detect every terminal change. Compare
+// all owner and receipt fields again through the pinned workspace after
+// the last authority challenge and local service probes.
+func (pin *pairedRootPin) terminalsUnchanged(ctx context.Context, expected []hostruntime.TeardownTerminal) bool {
+	if pin == nil || len(pin.children) == 0 || len(pin.descriptor.Components) == 0 || len(expected) == 0 || len(expected) > 1024 || !checkpointLive(ctx) {
+		return false
+	}
+	fd, err := unix.FcntlInt(uintptr(pin.children[len(pin.children)-1]), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	workspace := os.NewFile(uintptr(fd), pin.descriptor.Components[len(pin.descriptor.Components)-1].Path)
+	defer workspace.Close()
+	ids := make([]string, len(expected))
+	for i, r := range expected {
+		ids[i] = r.OwnerOperationID
+	}
+	current, err := hostruntime.ObserveTeardownTerminalsAt(ctx, workspace, ids)
+	return err == nil && slices.Equal(current, expected) && checkpointLive(ctx)
+}
+
+// Offline experiment only. Requires a verified installation, bound decision,
+// and independently observed owner receipts. The planner keeps its DATA lock
+// for the entire comparison. Never emit the request.
+func (p *planner) comparePairedInventoryLocked(signed inventoryExport, review inventoryReview, local inventoryObservation, host Host, revalidate func() bool) (inventoryPreview, error) {
+	var pin *pairedRootPin
+	var graphDigest string
+	var original []hostruntime.TeardownTerminal
+	defer func() {
+		if pin != nil {
+			pin.close()
+		}
+	}()
+	preview, err := review.verify(p.ctx, signed, local, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, qualification inventoryQualification, assignments string) (inventoryPairedIndex, bool) {
+		var empty inventoryPairedIndex
+		if p.env.Root != "/" || p.env.RootUID != 0 || p.env.heldData == nil || p.env.Drain == nil || p.shape != ShapeComplete || host.MachineIDHash != local.MachineIDHash || host.Hostname != local.Hostname ||
+			p.ip.Digest != v.InstallPlanSHA256 || !pairedDecisionMatches(p.cp, local) || p.workload != WorkloadTeardownCompleted ||
+			p.ip.SmokeProfile == nil || p.ip.Config.Runtime == nil {
+			return empty, false
+		}
+		raw := p.profileBytes(serviceinstall.TeardownConfigRoot+"/smoke-profile.json", *p.ip.SmokeProfile)
+		var profile hostruntime.Profile
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		if d.Decode(&profile) != nil || d.Decode(&struct{}{}) != io.EOF {
+			return empty, false
+		}
+		current, err := p.pinPairedRoot(host, profile.Workspace)
+		if err != nil {
+			return empty, false
+		}
+		if pin == nil {
+			pin = current
+		} else {
+			defer current.close()
+			if current.mount != pin.mount || current.descriptor.SHA256() != pin.descriptor.SHA256() {
+				return empty, false
+			}
+		}
+		if !p.pairedServicesStopped() || p.env.Drain(p.ctx, profile) != nil {
+			return empty, false
+		}
+		root := pin.descriptor
+		ws := root.Components[len(root.Components)-1]
+		// The graph copies owner identities from its request. First compare
+		// the signed source and fork subset against the actual local journal,
+		// using a duplicate of the pinned descriptor rather than a path.
+		fd, err := unix.FcntlInt(uintptr(pin.children[len(pin.children)-1]), unix.F_DUPFD_CLOEXEC, 0)
+		if err != nil {
+			return empty, false
+		}
+		workspace := os.NewFile(uintptr(fd), ws.Path)
+		defer workspace.Close()
+		if p.ip.RuntimeTrust == nil {
+			return empty, false
+		}
+		trust, ok := p.rootRecord(serviceinstall.TeardownConfigRoot+"/runtime-trust.json", maxConfigFile, 0600)
+		if !ok || sum(trust) != p.ip.RuntimeTrust.SHA256 || !qualification.trustedBy(trust, v.NodeID) {
+			return empty, false
+		}
+		generation, err := hostruntime.VerifyAcceptedQualificationGenerationAt(p.ctx, workspace, profile, v.NodeID, qualification.ExecutionPublicKey, qualification.QualificationChallengeID, v.QualificationReceiptSHA256)
+		if err != nil || generation != v.OldGeneration.SHA256() {
+			return empty, false
+		}
+		observed, err := hostruntime.VerifyDeletedSnapshotOwnersAt(p.ctx, workspace)
+		if err != nil || len(journal) == 0 || !slices.Equal(observed, journal) {
+			return empty, false
+		}
+		ids := make([]string, len(v.Owners))
+		for n, o := range v.Owners {
+			ids[n] = o.OwnerOperationID
+		}
+		terminals, err := hostruntime.ObserveTeardownTerminalsAt(p.ctx, workspace, ids)
+		if err != nil || !pairedTerminalsMatch(v.NodeID, generation, local.Owners, terminals) ||
+			!pairedAssignmentsMatch(v, observed, terminals, assignments) {
+			return empty, false
+		}
+		if original == nil {
+			original = slices.Clone(terminals)
+		} else if !slices.Equal(original, terminals) {
+			return empty, false
+		}
+		q := hostruntime.RecoveryInventoryRequest{
+			Version: v.Version, GenerationWorkspaceRole: v.GenerationWorkspaceRole, NodeID: v.NodeID, Root: root,
+			FleetProfile: profile, FleetLimits: p.ip.Config.Runtime.Capacity, OldGeneration: v.OldGeneration, Owners: v.Owners,
+		}
+		graph, err := hostruntime.InspectTeardownPreviewLocked(p.ctx, q, p.env.heldData)
+		if err != nil || !pairedOwnerResultsMatch(local.Owners, graph) {
+			return empty, false
+		}
+		// Identical snapshot and fork sets alone do not rule out a change
+		// elsewhere in the graph while the authority source was refreshed.
+		digest := graph.SHA256()
+		if digest == "" || (graphDigest != "" && graphDigest != digest) {
+			return empty, false
+		}
+		graphDigest = digest
+		proofs, ok := p.pairedOwnerReceipts(ws.Path, ids)
+		if !ok || !checkpointDeletesMatch(proofs, graph) {
+			return empty, false
+		}
+		bindings, exports, aborts := hostruntime.RebootNodeHeldBindings(graph)
+		if len(exports) != 0 || len(aborts) != 0 {
+			return empty, false
+		}
+		id := &Identity{Device: ws.Identity.Device, Inode: ws.Identity.Inode}
+		history := p.deletedSnapshotHistory(ws.Path, id, q, graph, bindings)
+		if history == nil {
+			return empty, false
+		}
+		actual := inventoryPairedIndex{map[string]inventorySnapshotProof{}, hostruntime.RebootRestoreBindings(graph)}
+		for _, item := range history {
+			actual.snapshots[item.Binding.SnapshotID] = inventorySnapshotProof{Binding: item.Binding, CaptureSHA256: item.Capture.SHA256(), DeleteSHA256: item.Delete.SHA256()}
+		}
+		return actual, len(actual.snapshots) == len(history) && p.ctx.Err() == nil
+	}, func() bool {
+		if revalidate == nil || !revalidate() || !p.pairedServicesStopped() {
+			return false
+		}
+		root := pin.descriptor
+		after, err := p.pinPairedRoot(host, root.Components[len(root.Components)-1].Path)
+		if err != nil {
+			return false
+		}
+		defer after.close()
+		return after.mount == pin.mount && after.descriptor.SHA256() == root.SHA256() && pin.terminalsUnchanged(p.ctx, original)
+	})
+	if err != nil || p.ctx.Err() != nil {
+		return inventoryPreview{}, errInventoryPreview
+	}
+	return preview, nil
+}

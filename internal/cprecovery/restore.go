@@ -68,7 +68,9 @@ func strictJSON(raw []byte, v any) error {
 	if err := d.Decode(v); err != nil {
 		return err
 	}
-	if d.More() {
+	// Do not decode a second, potentially large document. Only JSON
+	// whitespace may follow the first value.
+	if len(bytes.Trim(raw[d.InputOffset():], " \t\n\r")) != 0 {
 		return errors.New("trailing data")
 	}
 	return nil
@@ -89,6 +91,11 @@ func VerifyBackup(dir string) (VerifiedBackup, error) {
 	// restore cannot complete into a receipt the control plane refuses.
 	if err = strictJSON(raw, &v.Manifest); err != nil || v.Manifest.Format != backupFormat || !schemaPattern.MatchString(v.Manifest.Source.Schema) || !v.Manifest.Keys.spkiWellFormed() {
 		return v, refuse("verify_backup", "manifest is malformed")
+	}
+	// A restore must not write a receipt with an unknown recovery point
+	// or source origin. Allow the same database clock skew as retention.
+	if v.Manifest.Source.ExternalOrigin == "" || !validRecoveryPoint(v.Manifest.SnapshotAt, time.Now()) {
+		return v, refuse("verify_backup", "backup source origin or snapshot time is invalid")
 	}
 	v.ManifestSHA256 = sha256Hex(raw)
 	if len(v.Manifest.Files) != 3 {
@@ -541,6 +548,10 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	if err = compareInventory(v.Inventory, inv); err != nil {
 		tx.Rollback()
 		return failed("verify_and_fence", "restored metadata differs from the backup: "+err.Error())
+	}
+	if err = checkRestoredArtifacts(ctx, tx, v); err != nil {
+		tx.Rollback()
+		return failed("verify_and_fence", err.Error())
 	}
 	f, err := fence(ctx, tx, v.Manifest.Source.Schema, o.Mode == ModeFenced)
 	if err == nil {

@@ -531,6 +531,21 @@ func TestPlanWorkspaceAttribution(t *testing.T) {
 		// The node-held class (CKP-06 S1) is admitted by name to the
 		// inventory's content checks, as qualification-provenance is: a
 		// root without owners still needs the inventory.
+		"deleted snapshot needs inventory": {func(f *fixture) { f.mkdir(ws+"/paired-snapshots", 0700, 0, 0) }, ws + "/paired-snapshots", ReasonInventoryRequired, true},
+		"snapshot without machine deletion": {func(f *fixture) {
+			f.mkdir(ws+"/paired-snapshots", 0700, 0, 0)
+			f.mkdir(ws+"/fleet", 0700, 0, 0)
+			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
+			f.env.InventoryRequest = &hostruntime.RecoveryInventoryRequest{NodeID: "other", FleetProfile: hostruntime.Profile{Workspace: ws}}
+		}, ws + "/fleet/" + owner, ReasonOwnerNotDeleted, true},
+		"snapshot with unbound identity": {func(f *fixture) {
+			f.mkdir(ws+"/paired-snapshots", 0700, 0, 0)
+			f.env.InventoryRequest = &hostruntime.RecoveryInventoryRequest{NodeID: "other", FleetProfile: hostruntime.Profile{Workspace: ws}}
+			f.env.Inventory = func(context.Context, hostruntime.RecoveryInventoryRequest) (hostruntime.RecoveryGraph, error) {
+				t.Fatal("unbound inventory called")
+				return hostruntime.RecoveryGraph{}, nil
+			}
+		}, ws, ReasonInventoryRequestMismatch, true},
 		"node-held root context": {func(f *fixture) { f.mkdir(ws+"/snapshot-exports", 0700, 0, 0) }, ws + "/snapshot-exports", ReasonInventoryRequired, true},
 		"typed owner family": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)

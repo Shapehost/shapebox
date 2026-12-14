@@ -181,7 +181,8 @@ func TestM604PassingRunInstallsAppSetProvesDurableDataAndProfiles(t *testing.T) 
 		}
 	}
 	for _, id := range []string{"M6-04.app.kotlin-durable.durable_write", "M6-04.app.jni-durable.fresh_record", "M6-04.app.arm-only.abi_refused", "M6-04.app.arm-only.not_installed",
-		"M6-04.fork.kotlin-durable.durable_retained", "M6-04.fork.jni-durable.durable_retained", "M6-04.cold.kotlin-durable.durable_retained", "M6-04.cold.jni-durable.durable_retained",
+		"M6-04.fork.kotlin-durable.durable_retained", "M6-04.fork.jni-durable.durable_retained",
+		"M6-04.fork.kotlin-durable.durable_write", "M6-04.fork.jni-durable.durable_write", "M6-04.cold.kotlin-durable.durable_retained", "M6-04.cold.jni-durable.durable_retained",
 		"M6-04.graphics_script", "M6-04.graphics_cpu", "M6-04.concurrent_limit_refused", "M0-10.cold.swipe_right"} {
 		if passed[id] != 1 {
 			t.Errorf("assertion %s passed %d times", id, passed[id])
@@ -208,7 +209,7 @@ func TestM604PassingRunInstallsAppSetProvesDurableDataAndProfiles(t *testing.T) 
 	if swipe.Samples != m604Swipes || swipe.Max != frameRead.Seconds() || interval.Samples != 2*m604Swipes || interval.Max != frameRead.Seconds() || metrics["graphics_node_cpu_cores"].Samples != 1 || metrics["graphics_node_cpu_cores"].Max != 0.25 {
 		t.Fatalf("graphics metrics %+v", metrics)
 	}
-	for _, shot := range []string{"app-kotlin-durable-fresh", "app-kotlin-durable-written", "app-jni-durable-fork", "app-jni-durable-cold"} {
+	for _, shot := range []string{"app-kotlin-durable-fresh", "app-kotlin-durable-written", "app-jni-durable-fork", "app-jni-durable-cold", "app-jni-durable-advanced", "app-kotlin-durable-advanced"} {
 		if r.Screenshots[shot] == "" || w.evidence["screenshots/"+shot+".png"] == nil {
 			t.Errorf("screenshot %s missing", shot)
 		}
@@ -218,6 +219,12 @@ func TestM604PassingRunInstallsAppSetProvesDurableDataAndProfiles(t *testing.T) 
 	for _, f := range w.machines {
 		if f.packages["com.agentscloud.armonly"] {
 			t.Fatal("ARM-only package installed")
+		}
+	}
+	for _, app := range m604APKs[:2] {
+		label := "app-" + app.name
+		if r.Screenshots[label+"-written"] != r.Screenshots[label+"-cold"] || r.Screenshots[label+"-written"] != r.Screenshots[label+"-fork"] || r.Screenshots[label+"-written"] == r.Screenshots[label+"-advanced"] {
+			t.Errorf("%s: expected a distinct fork write and unchanged source record", app.name)
 		}
 	}
 	if w.openViewers != 0 {
@@ -255,12 +262,16 @@ func m604FailureCases() []struct {
 	cases := []c{
 		{"M6-04.app.arm-only.apk_upload", map[string]int{"upload:agents-cloud-acceptance-arm-only.apk": -1}},
 		{"M6-04.app.arm-only.abi_refused", map[string]int{"abi_untyped": -1}},
+		{"M6-04.app.arm-only.abi_refused", map[string]int{"abi_stderr": -1}},
+		{"M6-04.app.arm-only.abi_refused", map[string]int{"abi_foreign": -1}},
 		{"M6-04.app.arm-only.abi_refused", map[string]int{"abi_installed": -1}},
 		{"M6-04.app.arm-only.not_installed", map[string]int{"abi_installed": -1}},
 		{"M6-04.graphics_viewer", map[string]int{"viewer_at:" + ProbePackage + ":restart": 2}},
 		{"M6-04.graphics_probe_visible", map[string]int{"blank_viewer_at:" + ProbePackage + ":restart": 2}},
 		{"M6-04.graphics_probe_visible", map[string]int{"stale_viewer_at:" + ProbePackage + ":restart": 2}},
 		{"M6-04.graphics_script", map[string]int{"swipe_at:restart": 3}},
+		{"M6-04.graphics_script", map[string]int{"swipe_taps_at:restart": 3}},
+		{"M6-04.concurrent_input_visible", map[string]int{"swipe_taps_at:restart": 3 + m604Swipes}},
 		{"M6-04.graphics_cpu", map[string]int{"cpu": 1}},
 		{"M6-04.graphics_cpu", map[string]int{"cpu": 2}},
 		{"M6-04.graphics_cpu", map[string]int{"cpu_cgroup": 2}},
@@ -288,6 +299,9 @@ func m604FailureCases() []struct {
 			c{p + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-fresh.png": -1}},
 			c{p + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-written.png": -1}},
 			c{p + ".durable_write", map[string]int{"durable_write_lost:" + a.pkg: -1}},
+			c{"M6-04.fork." + a.name + ".durable_write", map[string]int{"fork_write_lost:" + a.pkg: -1}},
+			c{"M6-04.fork." + a.name + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-advanced.png": -1}},
+			c{"M6-04.cold." + a.name + ".durable_retained", map[string]int{"fork_data_shared": -1}},
 		)
 		for _, phase := range []struct{ name, machine, lost string }{{"fork", "fork", "fork_data_lost"}, {"cold", "restart", "cold_data_lost"}} {
 			q := "M6-04." + phase.name + "." + a.name
@@ -384,6 +398,8 @@ func TestM604ConfigRefusedBeforeAnyMutation(t *testing.T) {
 		"repeated name":      func(m *M604) { m.Apps[1].Name = m.Apps[0].Name },
 		"repeated package":   func(m *M604) { m.Apps[2].Package = m.Apps[0].Package },
 		"probe package":      func(m *M604) { m.Apps[2].Package = ProbePackage },
+		"reserved package":   func(m *M604) { m.Apps[2].Package = "com.agentscloud.textime" },
+		"malformed package":  func(m *M604) { m.Apps[2].Package = "com..bad" },
 		"empty package":      func(m *M604) { m.Apps[2].Package = "" },
 		"bad name":           func(m *M604) { m.Apps[0].Name = "Kotlin" },
 		"unknown kind":       func(m *M604) { m.Apps[0].Kind = "launch" },

@@ -11,10 +11,10 @@ record.
 
 | Gap | Evidence |
 | --- | --- |
-| Production release signing key custody, distribution, rotation and revocation (owner decision, D-03/D-04). Only a disposable test key has signed anything. | [signed release archives](../signed-release-archives.md), [SECURITY.md](../../SECURITY.md) |
-| No source publication process. `release-build` produces no source archive. The owner decided on 2026-12-05 (G4) that the source is published on public GitHub, which meets the MPL-2.0 obligation on the locally patched noVNC `core/rfb.js` ([NOTICE](../../NOTICE)), and the repository is public since 2026-12-10, so the obligation is met for every release whose source commit is pushed there. | [SBOM known limits](../signed-release-archives.md#sboms-and-third-party-notices) |
+| The owner chose offline release key custody. Production provisioning, public-key distribution and revocation procedures remain outstanding. Rotation is deferred past beta. Only disposable test keys have signed builds so far. | [signed release archives](../signed-release-archives.md), [SECURITY.md](../../SECURITY.md) |
+| The builder produces no source archive. The owner chose public GitHub publication for the modified MPL-2.0 noVNC source. Each release needs a check of the exact signed source commit and its patched file. | [Source publication checklist](../signed-release-archives.md#source-publication-checklist) |
 | The project licence is Apache-2.0 ([LICENSE](../../LICENSE), owner decision G4, 2026-12-05). Release archives built from current source ship `LICENSE` and `NOTICE` at the archive root, each SBOM declares `Apache-2.0` for its binary and `THIRD_PARTY_NOTICES` points at both files ([#959](https://github.com/Shapehost/shapebox/pull/959)). Releases built earlier, including every M5 lab release, carry neither file and still say the project has no licence file; they stay valid. A release without the files is refused: manifest format 4, the only format `release-build` signs since the rename (slice R5), requires them, as format 3 did from 2026-12-06, and the bootstrap helper for it is `scripts/release/verify-bootstrap-v4.py`. Pre-rename releases signed as format 1 or 2 were not required to carry them. | [signed release archives](../signed-release-archives.md#sboms-and-third-party-notices) |
-| No container image publication or signing. Compose is development-only, with native ARM64 evidence only. | [Compose](../control-plane-compose.md) |
+| The beta ships the control plane and node agent together in one signed archive. Compose remains development-only, with native ARM64 evidence only. No container images have been published or signed. | [Archive](../signed-release-archives.md), [Compose](../control-plane-compose.md) |
 | Release verification has no freshness or anti-rollback check. | [signed release archives](../signed-release-archives.md) |
 | SBOMs do not cover guest images, Firecracker, kernels or PostgreSQL. There is no detached SBOM signature or attestation. | [SBOM known limits](../signed-release-archives.md#sboms-and-third-party-notices) |
 
@@ -23,7 +23,7 @@ record.
 | Gap | Evidence |
 | --- | --- |
 | The vulnerability-reporting policy is set (GitHub private vulnerability reporting, 5 business-day acknowledgement, 90-day disclosure; owner decision G5), and the channel is live: the repository is public and private reporting is enabled for it (since 2026-12-10). | [SECURITY.md](../../SECURITY.md) |
-| Support window, backport policy and end-of-life notice period are undecided (owner decision). | [supported versions](../supported-versions.md#open-decisions-for-the-owner) |
+| Only the latest beta receives fixes. Earlier betas receive no backports. Give 30 days’ notice for planned Linux host or Firecracker support withdrawals and immediate notice for urgent security changes. The single tested distribution and kernel pair still needs selection and qualification. | [Beta policy](../supported-versions.md#beta-release-policy) |
 | Request-limit defaults are untuned: only local in-process measurements exist, no lab-host, real-proxy or browser-population load test. The in-process limits and global ceilings are per process; the abuse budgets (login and password attempts per address and per account, node redeem per address, ticket issuance and expensive project mutations per user) are shared across processes and restarts in PostgreSQL, tested only with several limiter instances on one containerized database, and `project_mutation` fails open to the per-process limit when the limiter table is unavailable. During a flood of the login page itself a browser at an unknown address cannot load the login form, and during a forged preview flood new previews cannot open (known addresses and recognized preview sessions keep service). | [request limits](request-limits.md#not-covered) |
 | Stream and relay fair shares (one user or project per pool) are per control-plane process and per node relay connection only: several processes each apply their pools in full, and there is no shared fairness across processes. The node agent's default `relay_project_percent` of 50 lets one project use 1 of 2 desktop, 1 of 2 file and 2 of 4 preview streams per node; single-project nodes that need more must set 100 (each proxied preview HTTP request is one stream, so a page issuing more than two concurrent requests gets `409` for the excess). A desktop or file-stream close is answered after the node released the slot, so a same-machine reattach the control plane admits is not refused by the one-slot share; only a degraded teardown can still refuse one attach (`capacity` or `node_unavailable`). The terminal relay's two-call window per node is shared per project by the control plane (one slot per project at the default `stream_shares.project_percent`; a call waits for a slot instead of closing its stream, BRW-81). Local tests only. | [request limits](request-limits.md#stream-and-relay-fair-shares) |
 
@@ -31,7 +31,7 @@ record.
 
 | Gap | Evidence |
 | --- | --- |
-| The shipped control-plane unit (`share/systemd/shapebox-control-plane.service`) is installed by hand: no command copies the binary, configuration or unit, and no installer journal or replay covers them. The unit has only static checks: source tests, plus `systemd-analyze verify` (no warnings) and `systemd-analyze security` (exposure 1.4) with Debian 13's systemd, not Ubuntu 24.04's. It has not been started on an installed host. | `packaging/systemd/`, [install](install.md#control-plane-service-unit) |
+| The shipped control-plane unit (`share/systemd/shapebox-control-plane.service`) is installed by hand: no command copies the binary, configuration or unit, and no installer journal or replay covers them. The December Ubuntu 24.04 drill verified startup and restart after reboot. The latest candidate still needs installed verification. | [Install](install.md#control-plane-service-unit), [December drill](../reports/r8-fresh-install-drill-2026-12-13.md) |
 | The node `shapebox` account (UID/GID 61002) must be provisioned by hand. The installer only verifies it. The control-plane `shapebox-cp` account has a shipped `sysusers.d` file, but nothing applies it. | `internal/serviceinstall/account.go`, `packaging/sysusers.d/` |
 | Fresh persistent-install workflow qualification is pending, and native amd64 runtime is unqualified. | [linux-user-workflow](../runbooks/linux-user-workflow.md), tracker M1-03 |
 
@@ -53,7 +53,7 @@ record.
 | --- | --- |
 | Execution-key rotation is unqualified. Since [PR #368](https://github.com/Shapehost/shapebox/pull/368) (`15f485d3`), the helper runtime trust accepts `retired_public_keys` (at most four, verification only) and picks the key named by each grant's `key_id`, so the cut-over itself needs no helper restart. Staging the retired key still needs one helper restart before the rotation, side-effecting helper operations re-verify retained records only under the current request's key (mixed-key history fails closed), no product command performs the rotation, and the rotation drill has not run on an installed node. | `internal/serviceinstall/runtime_config.go`, `internal/machines/execution_key_rotation.go`, [resilience drills](../runbooks/resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation) |
 | Authority-key rotation is incomplete ([OPS-05](../security/findings-register.md#ops-05)). A rolling node CA rotation exists for nodes that run a K3 agent (`shapebox node trust-stage`, then `shapebox user node-ca-rotation stage`, `cutover` and `retire`; [node CA rotation](nodes.md#node-ca-rotation)), but it has not been drilled on installed nodes, the installer does not record a staged trust set (INS-01 U3a), and pre-K3 nodes block the cut-over until they are upgraded, excluded or revoked. For those, and for a CA that expires before its nodes run a K3 agent, the path is the interim [node CA replacement](../runbooks/node-ca-replacement.md) (OPS-36): re-enroll every node under a new CA. No command rotates the execution signing key (row above). A fenced restore gives the target fresh keys (K1); after a takeover the restored installation still holds the source's keys. | [disaster recovery](../runbooks/disaster-recovery.md#identity-fencing-and-nodes), [nodes](nodes.md#node-ca-rotation) |
-| Development TLS certificates (30 days) are not rotated, and the initializer cannot renew them. | [Compose](../control-plane-compose.md) |
+| Development TLS certificates expire after 30 days. Manual renewal requires refreshing client trust and restarting the control plane. The [ARM64 restart drill](../reports/s10-dashboard-renewal-2026-12-14.md) passed. Automatic rotation and native AMD64 evidence remain outstanding. | [Compose renewal](../control-plane-compose.md#renew-the-localhost-development-certificate) |
 
 ## Uninstall
 
@@ -73,7 +73,7 @@ record.
 | `source_declared_lost` is an unverified administrator declaration. There is no product "node lost" state. | [publications](publications.md#collection-when-the-collector-node-is-lost) |
 | Restore onto a second host with the source unavailable (M4-02) has no installed or second-host acceptance. | tracker M4-02 |
 | A canceled-upload sweep keeps the debt charged above 65,536 manifests in one project, and a collection plan names at most 1,024 other publications. Chunk keys have no total bound. | `internal/snapshotpublication/sweep.go`, [publications](publications.md#large-collections) |
-| No automatic retention policy. Every deletion is an explicit request. | [publications](publications.md) |
+| Beta policy requires an explicit deletion request for each snapshot and publication. Neither expires automatically. | [Beta retention policy](publications.md#beta-retention-policy) |
 
 ## Observability and operations
 
@@ -95,7 +95,7 @@ what the beta can claim.
 | Limitation | Evidence |
 | --- | --- |
 | **Security review is a self-review.** The owner reviews the threat model, the reboot contract questions and the register, and signs each milestone exit (decisions brief G3, "I review it myself"). No independent or second reviewer has looked at the system, so no document here is an independent security review, and the beta must not be described as independently reviewed. | [decisions brief G3](../decisions-brief.md#process-and-governance), [SEC-01](../security/findings-register.md#sec-01) |
-| Snapshot data (local snapshots, RAM checkpoints, publications) is not encrypted at rest; the beta relies on a trust statement instead. Accepted for the beta only: client-side encryption of publications is required before GA (register blocker 5). | [snapshot storage trust statement](snapshot-storage-trust-statement.md), [SEC-03](../security/findings-register.md#sec-03) |
+| Local snapshots, local RAM checkpoints and published disks are unencrypted at rest. The beta trust statement covers this exposure. Disk publications require client-side encryption before GA (register blocker 5). **Remote suspend is off.** Before any real guest memory upload, verify source encryption and the deployment's own external key manager, separate from storage ([M5-06 §2.5](../design/m5-06-durable-suspend-fenced-recovery.md#25-encryption-and-key-custody)). | [snapshot storage trust statement](snapshot-storage-trust-statement.md), [SEC-03](../security/findings-register.md#sec-03) |
 | Guest egress is open to `1.1.1.1:53` and TCP 80/443 under per-guest limits for a capped beta. Abuse handling is manual: no per-guest drop metric or alert, no flow log and no network quarantine. Accepted for a capped beta only: an allowlist proxy is required before an open beta (register blocker 3). | [guest egress abuse procedure](guest-egress-abuse-procedure.md), [SEC-06](../security/findings-register.md#sec-06) |
 | Tenant-visible residuals accepted for the beta (payload purge is not erasure, forks copy credentials, file-transfer and terminal limits). | [limitations for tenants](../tenant-limitations.md) |
 
@@ -119,3 +119,53 @@ with unit and PostgreSQL tests, not installed-host evidence.
 | Removed | What to do |
 | --- | --- |
 | `shapebox node install --plan-for-apply` and `--apply-plan`, the root inventory-agent installer, with no deprecation period (owner decision 2026-12-11, [INS-44](../security/findings-register.md#ins-44)). | Install with `shapebox node service-plan`/`service-apply`. An existing inventory-agent installation is not migrated and no teardown covers it: remove it by hand, then reinstall ([removed workflow](../node-installer-apply.md), [install](install.md#3-node-preflight-plan-apply)). |
+
+## Linux guest container layers
+
+**Neither Linux template configures a container layer store.** The
+[minimal](../reports/rel12-minimal-2026-12-14.md#retained-package-records)
+and [desktop](../reports/rel12-desktop-2026-12-14.md#rebuild-at-5c2bfd537)
+inventories for `5c2bfd537` list 126 and 332 Debian packages respectively.
+Neither lists Docker Engine, containerd or Podman. These records describe
+the [rebuilt images](../reports/desktop-rebuild-2026-12-14.md), before any
+tenant changes. A host running Docker for Compose or lab tooling says
+nothing about where a guest writes its layers.
+
+The [Linux runtime](../../internal/hostruntime/persistent_linux.go)
+attaches separate writable root and data disks. The
+[minimal](../../scripts/lab/build-linux-rootfs.sh) and
+[desktop](../../scripts/lab/build-desktop-rootfs.sh) builders both mount
+the guest's `/dev/vdb` at `/data` as ext4. Both require that mount before
+starting the guest agent and file service.
+
+| Guest path | Placement in these templates |
+| --- | --- |
+| `/data/workspace` and `/data/.agents-cloud-file-stream` | Data disk. The [file service](../../internal/guestfilestreambridge/service_linux.go) opens `/data` and the [engine](../../internal/guestfilestream/engine_linux.go) creates the workspace and private journal there. |
+| `/data/home/desktop` | Data disk on the desktop template. |
+| `/var/lib/docker` or `/var/lib/containerd` | Root disk if software later creates ordinary directories there without changing mounts or redirecting paths. A full root disk can stop writes even when `/data` has free space. |
+
+For a modified guest, check the engine's actual storage paths inside
+the guest. Include image content, writable layers, containerd snapshots,
+volumes and bind mounts. Resolve each path to its backing filesystem.
+Keep tenant filesystems off the host mount table. A path on an external
+volume has no coverage from a snapshot of the two guest disks.
+
+### Proposed development image only
+
+The [Linux product image plan](../linux-product-image-plan.md) excludes
+Docker from the initial base. Keep the minimal and desktop templates
+unchanged. For a future [development template](../../firecracker-orchestrator-implementation-plan.md#8-linux-templates-and-guest-agent),
+the proposed guest paths are `/data/containers/docker` for Docker's
+`data-root` and `/data/containers/containerd` for containerd's persistent
+`root` when it manages image content and snapshots. Changing Docker's
+setting alone does not relocate a separate containerd store.
+
+Before qualifying that image, verify both services wait for the data
+mount and refuse to start if it is absent. Record each active store's
+backing device, usage and quota limit separately from workspace usage.
+Free space on `/data` alone cannot establish those limits. Measure the
+change after pulling an image and writing a distinct file into a
+container's writable layer. After a cold restart, check the device,
+the same container's file digest and quota readings again. Neither
+current builder provides these stores or separate layer quotas.
+[BRW-04](../security/findings-register.md#brw-04) remains open.

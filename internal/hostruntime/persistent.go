@@ -198,7 +198,7 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	if e != nil {
 		return PersistentStatus{}, e
 	}
-	if e = persistentAdmission(m.p, retained); e != nil {
+	if e = persistentAdmission(m.p, retained, persistentBootInodes(m.p, restored)); e != nil {
 		return PersistentStatus{}, e
 	}
 	// LNX-01: a retry after an interrupted first start finds the directory

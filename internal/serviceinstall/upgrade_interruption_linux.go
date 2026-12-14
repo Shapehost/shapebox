@@ -1,0 +1,123 @@
+package serviceinstall
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"reflect"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+type interruptedJournal struct {
+	*upgradeJournalSnapshot
+	pending string
+}
+
+func scanInterruptedJournal(data *os.File) (*interruptedJournal, error) {
+	s, err := scanUpgradeRecords(data)
+	if err != nil || len(s.attempts) == 0 {
+		return nil, ErrRecoveryRequired
+	}
+	state, err := s.open(data, "service-agent", true)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	defer state.Close()
+	var st unix.Stat_t
+	err = unix.Fstatat(int(state.Fd()), upgradeReportMarkerName, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if err == unix.ENOENT {
+		return &interruptedJournal{s, ""}, nil
+	}
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	m, err := openUpgradeReportMarker(data)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	defer m.close()
+	if m.stateStamp != s.stamps[state.Name()] || m.fileStamp.Ino != st.Ino || m.fileStamp.Dev != uint64(st.Dev) ||
+		m.fileStamp.Changed != st.Ctim || m.fileStamp.Size > s.remaining {
+		return nil, ErrRecoveryRequired
+	}
+	s.stamps[m.file.Name()] = m.fileStamp
+	return &interruptedJournal{s, string(m.raw)}, nil
+}
+
+// The caller protects DATA and retains the exclusive installer lock across
+// this diagnostic. The independently supplied proof describes intent time.
+// Reuse both witnesses to check issuance and the preceding settled history,
+// never to offer this already consumed grant for another attempt.
+func (w upgradeIssuerWitness) reviewInterruptedLocked(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string) (upgradeDisposition, error) {
+	refuse := func() (upgradeDisposition, error) { return upgradeRetainUnknown, ErrRecoveryRequired }
+	if data == nil || upgradeReviewExpired(ctx) || len(historical) > 128<<10 {
+		return refuse()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var proof upgradeHistoricalProof
+	if decode([]byte(historical), &proof) != nil || proof.Host.DataDir != data.Name() {
+		return refuse()
+	}
+	canonical, err := json.Marshal(proof)
+	if err != nil || string(canonical) != historical {
+		return refuse()
+	}
+	root, err := lockedUpgradeDataStamp(data)
+	if err != nil || root.Dev != proof.Host.DataDevice || root.Ino != proof.Host.DataInode {
+		return refuse()
+	}
+	before, err := scanInterruptedJournal(data)
+	if err != nil || upgradeReviewExpired(ctx) {
+		return refuse()
+	}
+	last := len(before.attempts) - 1
+	dir := before.attempts[last]
+	records := before.records[dir]
+	tail := upgradeInterruptedTail{NodeID: s.NodeID, Reviewed: reviewed, Directory: dir, Proof: proof, Records: records,
+		Exhaustive: true, Reopen: upgradeMarkerAbsent, Pending: upgradeMarkerAbsent}
+	if _, ok := records["admission_reopen_intent.json"]; ok {
+		tail.Reopen = upgradeMarkerPresent
+	}
+	if before.pending != "" {
+		var plan upgradeJournalPlan
+		r, err := parseUpgradeReport([]byte(before.pending))
+		if err != nil || !canonicalUpgradeRecord(records["plan.json"], &plan) ||
+			r != (upgradeReport{Authorization: plan.Binding.AuthorizationSHA256, Plan: reviewed}) {
+			return refuse()
+		}
+		tail.Pending = upgradeMarkerPresent
+	}
+	var result upgradeDisposition
+	scan := func(snapshot upgradeSnapshot, verify verifyUpgradeRecords) (upgradeConsumption, error) {
+		if hash([]byte(before.install["intent.json"])) != snapshot.InstallIntentSHA256 ||
+			hash([]byte(before.install["complete.json"])) != snapshot.InstallReceiptSHA256 || proof.HeadReceiptSHA256 != snapshot.HeadSHA256 {
+			return nil, ErrRecoveryRequired
+		}
+		h, err := before.settledHistory(snapshot.InstallReceiptSHA256, before.attempts[:last], verify)
+		if err != nil {
+			return nil, ErrRecoveryRequired
+		}
+		result, err = classifyUpgradeInterruption(h, tail)
+		if err != nil {
+			return nil, ErrRecoveryRequired
+		}
+		return consumedUpgradeAuthorizations(h, snapshot.HeadSHA256)
+	}
+	observation, err := json.Marshal(proof.upgradePlanEvidence)
+	if err != nil {
+		return refuse()
+	}
+	next := upgradeProposal{Plan: records["plan.json"], Observation: string(observation), Clock: func() time.Time { return proof.IntentTime }}
+	if _, err := w.verifyNext(ctx, s, scan, prior, rows, next, reviewed); err != nil || result == upgradeRetainUnknown {
+		return refuse()
+	}
+	after, err := scanInterruptedJournal(data)
+	final, statErr := lockedUpgradeDataStamp(data)
+	if err != nil || statErr != nil || root != final || !reflect.DeepEqual(before, after) || upgradeReviewExpired(ctx) {
+		return refuse()
+	}
+	return result, nil
+}

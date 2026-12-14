@@ -17,6 +17,19 @@ The notification is immutable evidence that a lifecycle change committed. Fetch
 the machine list separately for current runtime evidence. No outbox payload,
 artifact manifest, command, token, or inferred per-event status is returned.
 
+The CLI watch and dashboard compare successive operation GET revisions
+for the selected operation, including after a disconnect. A lower revision,
+a changed status at the same revision or a missing revision after a numbered
+reply leaves completion unconfirmed. Repeating the same status and revision
+is valid. Older responses without revision numbers remain usable until the
+first numbered reply. A numbered snapshot may be ahead of replayed events,
+but it must cover the highest verified notification for this operation.
+The CLI stops before emitting a stale reply or advancing its cursor.
+If a newer notification arrives during a dashboard read, a queued refresh
+can supersede the outdated reply. A stale numbered reply without a queued
+refresh closes the source and leaves status unverified. Restarting live
+notifications for the same selection preserves the highest event revision.
+
 ## Resume protocol
 
 The SSE `id` is `v1:<base64url-project>:<base64url-operation>:<decimal-revision>`.
@@ -26,6 +39,26 @@ scoped to both project and operation. Without a cursor, replay begins with the
 requested event at revision zero. With a cursor, only strictly later revisions
 are returned; reconnecting with the same cursor may redeliver events the client
 received but did not persist. Clients should deduplicate by cursor.
+
+The CLI and dashboard ignore a repetition of the latest verified cursor.
+An earlier cursor or a forward gap breaks continuity. The CLI stops the
+watch. The dashboard closes the source and falls back to fresh operation
+and machine reads until the user reconnects. A notification never supplies
+the operation status.
+
+The CLI expects one each of `id`, `event` and `data` in a notification
+frame. The JSON payload requires exactly the four fields shown above,
+with an explicit revision even for the first event. A malformed complete
+frame leaves the last verified cursor unchanged. An incomplete frame at
+EOF remains eligible for redelivery.
+
+The dashboard checks the original EventSource data before deduplicating
+by cursor. For this flat four-field payload, it checks the decoded field
+names and counts the four JSON member separators outside quoted strings.
+This catches repeated names even when escaped. A change to nested payloads
+or extra fields requires updating both clients. Native EventSource exposes
+the parsed event, so the dashboard cannot inspect repeated SSE header
+lines that the browser has already combined or discarded.
 
 Malformed, noncanonical, multiple, or wrong-scope cursors return HTTP400
 `invalid_event_cursor`. An authenticated cursor beyond the durable head returns
@@ -81,3 +114,23 @@ This guarantee depends on future writers preserving these invariants. Extending
 operation transitions or outbox retention requires revisiting the explicit bound
 and gap contract; adding independently versioned event types requires a different
 cursor design.
+
+## Verify native browser resume
+
+With Node, Playwright and its Chromium installed, set
+`SHAPEBOX_TEST_DATABASE_URL` to an isolated `shapebox_test` database on
+literal `127.0.0.1` or `::1`. Set `SHAPEBOX_PLAYWRIGHT_MODULE` to an
+absolute module entry point if Playwright is installed outside the project.
+Run from the repository root.
+
+```sh
+SHAPEBOX_OPERATION_BROWSER=1 go test -race -count=1 -tags integration \
+  -run '^TestOperationSSENativeBrowserReplay$' -v ./internal/httpapi
+```
+
+The test ends the first stream after Chromium receives revision zero.
+It commits two transitions in PostgreSQL before a fresh HTTP handler serves
+the reconnect. One native EventSource must send the original cursor, receive
+revisions one and two in order, and release both stream slots. A separate GET
+must confirm success at revision two. Both handlers run in one test process.
+Dashboard selection and installed process restart checks remain separate.

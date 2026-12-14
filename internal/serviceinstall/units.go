@@ -89,6 +89,10 @@ WantedBy=multi-user.target
 	}
 	if p.Publication != nil {
 		node = strings.Replace(node, "LoadCredential=node-ca.pem:/etc/shapebox-services/node-ca.pem", "LoadCredential=node-ca.pem:/etc/shapebox-services/node-ca.pem\nLoadCredential=publication-backend.json:/etc/shapebox-services/publication-backend.json\nLoadCredential=publication-credentials.json:/etc/shapebox-services/publication-credentials.json", 1)
+		if p.Publication.CA != nil {
+			const cred = "LoadCredential=publication-credentials.json:/etc/shapebox-services/publication-credentials.json"
+			node = strings.Replace(node, cred, cred+"\nLoadCredential=publication-ca.pem:"+publicationCAPath, 1)
+		}
 	}
 	if limit, ok := helperMemoryLimit(p); ok {
 		// Same bytes as before OOMPolicy=continue became the default, so

@@ -314,9 +314,18 @@ func sec90Slice5fWriters() []hostpathtest.Reader {
 		{Name: "owner-workspace", NeedsRoot: true, Build: func(t *testing.T) hostpathtest.Record {
 			x := newSEC90Fleet(t, sec90FleetRouted, false)
 			target := x.plantOtherRoute(t)
-			return hostpathtest.Record{Root: x.net, Target: target, Refused: sec65Recovery, Writes: true, Read: func() error {
+			return hostpathtest.Record{Root: x.net, Target: target, Refused: sec90RestoreRefused, Writes: true, Read: func() error {
+				defer x.forget()
 				err := x.lookup()
-				x.forget()
+				// For this restore route without a workspace, managerWithNetworkAt
+				// checks for a restore reference before mkdir. A root exchange
+				// can prevent that check and must leave the owner uncreated.
+				if errors.Is(err, ErrProfileConflict) {
+					_, statErr := lstatJournalAt(x.genuineFleet, x.id())
+					if !os.IsNotExist(statErr) || x.f.managers[x.id()] != nil {
+						return errors.New("restore conflict left an owner workspace or manager")
+					}
+				}
 				return err
 			}}
 		}},

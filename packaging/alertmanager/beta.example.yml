@@ -1,0 +1,24 @@
+# Isolated beta instance. Replace all .invalid addresses in a private copy.
+# The push adapter must accept the Alertmanager webhook payload.
+route:
+  receiver: no-page
+  group_by: [alertname, job, instance]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - 'severity="critical"'
+      receiver: beta-owner
+receivers:
+  - name: no-page
+  - name: beta-owner
+    email_configs:
+      - to: owner@example.invalid
+        from: alerts@example.invalid
+        smarthost: smtp.example.invalid:587
+        require_tls: true
+        send_resolved: true
+    webhook_configs:
+      - url: https://push.example.invalid/alertmanager
+        send_resolved: true

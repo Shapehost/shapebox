@@ -1,10 +1,8 @@
 package cprecovery
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -88,6 +86,12 @@ const maxRetiredExecutionKeys = 4
 
 var errStartup = errors.New("restored installation verification failed")
 
+// A receipt is retained for the installation's lifetime. Compare the
+// source snapshot with its restore time, without expiring an old restore.
+func validRecoveryPoint(snapshot, restored time.Time) bool {
+	return !snapshot.IsZero() && !restored.IsZero() && !snapshot.After(restored.Add(maxSnapshotSkew))
+}
+
 // LoadReceipt reads a protected receipt for control-plane startup.
 func LoadReceipt(path string) (Receipt, error) {
 	var r Receipt
@@ -95,15 +99,16 @@ func LoadReceipt(path string) (Receipt, error) {
 	if err != nil {
 		return r, errStartup
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&r) != nil || (r.Format != receiptFormat && r.Format != receiptFormatV2) || !r.Completed || r.FailedStage != "" || (r.Mode != ModeFenced && r.Mode != ModeTakeover) || !schemaPattern.MatchString(r.Schema) || !hex64.MatchString(r.Migrations.PlanSHA256) || r.Migrations.Version < 1 {
+	if strictJSON(raw, &r) != nil || (r.Format != receiptFormat && r.Format != receiptFormatV2) || !r.Completed || r.FailedStage != "" || (r.Mode != ModeFenced && r.Mode != ModeTakeover) || !schemaPattern.MatchString(r.Schema) || !hex64.MatchString(r.Migrations.PlanSHA256) || r.Migrations.Version < 1 {
+		return Receipt{}, errStartup
+	}
+	if !hex64.MatchString(r.BackupManifestSHA256) || r.SourceOrigin == "" || r.TargetOrigin == "" || !validRecoveryPoint(r.SourceSnapshotAt, r.RestoredAt) {
 		return Receipt{}, errStartup
 	}
 	if r.Mode == ModeTakeover && !hex64.MatchString(r.AttestationSHA256) {
 		return Receipt{}, errStartup
 	}
-	if r.Fencing == nil || r.Artifacts == nil || len(r.Artifacts.Failures) != 0 || r.Artifacts.Verified != r.Artifacts.References {
+	if r.Fencing == nil || r.Artifacts == nil || len(r.Artifacts.Failures) != 0 || r.Artifacts.References < 0 || r.Artifacts.References > maxArtifactReferences || r.Artifacts.Verified != r.Artifacts.References {
 		return Receipt{}, errStartup
 	}
 	if !r.Keys.spkiWellFormed() || (r.SourceKeys != nil && !r.SourceKeys.spkiWellFormed()) {
@@ -177,8 +182,30 @@ func (r Receipt) CheckConfig(cfg config.Config) error {
 // CheckDatabase runs before migrations: the selected schema must be the
 // restored one and its applied migrations must begin with the restored plan.
 func (r Receipt) CheckDatabase(ctx context.Context, db *sql.DB) error {
+	if db == nil {
+		return errStartup
+	}
+	return r.checkDatabase(ctx, db)
+}
+
+// CheckDatabaseTx checks the same restored prefix in the caller's snapshot.
+// The caller retains ownership of the transaction.
+func (r Receipt) CheckDatabaseTx(ctx context.Context, tx *sql.Tx) error {
+	if tx == nil {
+		return errStartup
+	}
+	return r.checkDatabase(ctx, tx)
+}
+
+func (r Receipt) checkDatabase(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) error {
+	if ctx == nil || r.Migrations.Version < 1 {
+		return errStartup
+	}
 	var schema sql.NullString
-	if err := db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil || !schema.Valid || schema.String != r.Schema {
+	if err := db.QueryRowContext(ctx, `SELECT pg_catalog.current_schema()`).Scan(&schema); err != nil || !schema.Valid || schema.String != r.Schema {
 		return errStartup
 	}
 	rows, err := readMigrations(ctx, db, r.Schema)

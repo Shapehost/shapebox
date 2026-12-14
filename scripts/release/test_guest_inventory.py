@@ -1,0 +1,207 @@
+"""Run with python3 -I -B scripts/release/test_guest_inventory.py."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import guest_inventory as inv
+import guest_spdx
+
+ROOT = HERE.parents[1]
+EVIDENCE = ROOT / 'docs/reports/evidence'
+M3 = EVIDENCE / 'm3-owned-guest-pty'
+CANDIDATE = M3 / 'images/candidate-HyMlpykt'
+RUN = M3 / 'service-split-939e8ab6f236.json'
+KERNEL = ROOT / 'scripts/lab/artifacts.json'
+VMM = EVIDENCE / 'fresh-m0-lab-02/firecracker.json'
+
+
+class Inventory(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def cli(self, candidate=CANDIDATE, run=RUN, kernel=KERNEL, vmm=VMM):
+        return subprocess.run([sys.executable, '-I', '-B', HERE / 'guest_inventory.py',
+                               candidate, run, kernel, vmm], capture_output=True, timeout=10)
+
+    def test_companion_keeps_disk_pairs_and_historical_runtime_separate(self):
+        raw = subprocess.check_output([sys.executable, '-I', '-B', HERE / 'guest_spdx.py',
+                                       '--companion', EVIDENCE], timeout=10)
+        doc = json.loads(raw)
+        self.assertEqual(doc, guest_spdx.companion(EVIDENCE))
+        self.assertEqual(doc['spdxVersion'], 'SPDX-2.3')
+        self.assertNotIn('relationships', doc)
+        self.assertIn('Unsigned', doc['comment'])
+        self.assertCountEqual(doc['documentDescribes'], [p['SPDXID'] for p in doc['packages']])
+        parts = {p['name']: p for p in doc['packages']}
+        self.assertEqual(len(parts), 7)
+        for template, data in [('minimal', '93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17'),
+                               ('desktop', '543a7a2d4a43a49f40257e9f8c425b07447d27be1f0e7222777dfddb7e69f828')]:
+            prior = inv.decode((EVIDENCE / ('rel12-' + template + '-5c2bfd537-2026-12-14.spdx.json')).read_bytes())
+            root = prior['packages'][0]
+            self.assertEqual(parts[root['name']]['checksums'], root['checksums'])
+            disk = parts['linux-' + template + '-data.ext4']
+            self.assertEqual(disk['checksums'], [dict(algorithm='SHA256', checksumValue=data)])
+            self.assertEqual(disk['sourceInfo'], parts[root['name']]['sourceInfo'])
+        runtime = inv.inventory(CANDIDATE, RUN, KERNEL, VMM)['runtime']
+        for name, row in runtime.items():
+            self.assertIn('November', parts[name]['sourceInfo'])
+            self.assertEqual(parts[name]['checksums'], [dict(algorithm='SHA256', checksumValue=row['sha256'])])
+            self.assertEqual(parts[name]['versionInfo'], row['version'])
+
+    def test_companion_rejects_replaced_records_without_partial_output(self):
+        builds = Path('desktop-rebuild-2026-12-14')
+        (self.root / builds).mkdir()
+        paths = [builds / ('check-' + x + '.txt') for x in 'abmn']
+        paths.append(Path('rel12-guest-inventory-2026-12-14.json'))
+        for path in paths:
+            shutil.copyfile(EVIDENCE / path, self.root / path)
+        self.assertEqual(guest_spdx.companion(self.root), guest_spdx.companion(EVIDENCE))
+        for path in paths:
+            with self.subTest(path=path):
+                (self.root / path).write_bytes((EVIDENCE / path).read_bytes() + b' ')
+                result = subprocess.run([sys.executable, '-I', '-B', HERE / 'guest_spdx.py',
+                                         '--companion', self.root], capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, b'')
+                shutil.copyfile(EVIDENCE / path, self.root / path)
+
+    def test_retained_fixture_and_deterministic_output(self):
+        result = self.cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, self.cli().stdout)
+        self.assertEqual(result.stdout, (EVIDENCE / 'rel12-guest-inventory-2026-12-14.json').read_bytes())
+        data = json.loads(result.stdout)
+        self.assertFalse(data['signed'])
+        self.assertFalse(data['artifact_bytes_verified'])
+        self.assertEqual(data['scope'], 'historical_linux_smoke_only')
+        self.assertEqual({k: v['version'] for k, v in data['runtime'].items()},
+                         {'kernel': '6.1.155', 'firecracker': '1.16.0', 'jailer': '1.16.0'})
+        packages = {r['name']: r for r in data['packages']}
+        self.assertEqual(len(packages), 126)
+        self.assertEqual(list(packages), sorted(packages))
+        self.assertEqual(sum(r['requested'] for r in packages.values()), 9)
+        self.assertEqual(sum('archive_sha256' in r for r in packages.values()), 40)
+        self.assertEqual(packages['libbpf1']['version'], '1:1.3.0-2build2')
+        self.assertEqual(packages['libbpf1']['archive_sha256'],
+                         '5654cbb145c2b299472cd208dd06c7dc09bf06cad4c4663fc42a865a51a0d96f')
+        self.assertNotIn(b'boot_id', result.stdout)
+        self.assertNotIn(b'/var/lib', result.stdout)
+
+    def test_changed_evidence_produces_no_report(self):
+        clone = shutil.copytree(CANDIDATE, self.root / 'build')
+        for name in ('packages.tsv', 'requested-package-pins.txt', 'root.ext4.normalization.json',
+                     'data.ext4.normalization.json', 'apt-inputs.sha256', 'build-manifest.json', 'SHA256SUMS'):
+            with self.subTest(name=name):
+                path = clone / name
+                raw = path.read_bytes()
+                path.write_bytes(raw + (raw.splitlines(keepends=True)[0] if name == 'SHA256SUMS' else b' '))
+                result = self.cli(candidate=clone)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b'')
+                path.write_bytes(raw)
+
+    def test_cross_build_and_runtime_substitution(self):
+        other = self.root / 'other.json'
+        for path, old, new in (
+                (KERNEL, 'e20e46d0', 'f20e46d0'), (VMM, '9b15fcdc', '0b15fcdc'),
+                (VMM, 'Jailer v1.16.0', 'Jailer v1.16.1'), (RUN, 'b4ea0498', 'c4ea0498'),
+                (RUN, 'b7cd5c63', '07cd5c63')):
+            with self.subTest(old=old):
+                raw = path.read_text()
+                self.assertIn(old, raw)
+                other.write_text(raw.replace(old, new))
+                with self.assertRaises(ValueError):
+                    inv.inventory(CANDIDATE, *(other if p == path else p for p in (RUN, KERNEL, VMM)))
+
+    def test_challenge_and_receipt_must_describe_the_same_run(self):
+        path = self.root / 'run.json'
+        for change in (
+                {'receipt': {'operation_id': 'f' * 32}},
+                {'receipt': {'profile_sha256': 'e' * 64}},
+                {'receipt': {'version': 1}},
+                {'receipt': {'error_code': 'smoke_failed'}},
+                {'challenge': {'id': 'b' * 32}, 'accepted': {'challenge_id': 'b' * 32}},
+                {'challenge': {'id': 'x'}, 'accepted': {'challenge_id': 'x'}, 'receipt': {'operation_id': 'x'}},
+                {'accepted': {'epoch': True}}, {'challenge': {'epoch': 1.0}},
+                {'challenge': {'epoch': 2}}, {'accepted': {'epoch': 0}, 'challenge': {'epoch': 0}},
+                {'accepted': {'epoch': 2**63}, 'challenge': {'epoch': 2**63}},
+                {'challenge': {'issued_at': '2026-11-13T11:55:42.704308251Z'}},
+                {'challenge': {'expires_at': '2026-11-13T11:55:57.136024Z'}},
+                {'accepted': {'valid_until': '2026-11-13T11:55:57.136024Z'}},
+                {'receipt': {'completed_at': '2026-11-13T11:55:42.70430825Z'}},
+                {'receipt': {'completed_at': '2026-11-13T11:56:02.136024001Z'}},
+                {'receipt': {'completed_at': '2026-11-13T11:57:42.704308251Z'},
+                 'accepted': {'accepted_at': '2026-11-13T11:57:43Z'}}):
+            with self.subTest(change=change):
+                data = json.loads(RUN.read_bytes())
+                q = data['linux_product_candidate']['qualification']
+                for section, fields in change.items():
+                    q[section].update(fields)
+                # Recompute the digest so the relationship itself must be checked.
+                q['accepted']['receipt_sha256'] = inv.record_hash(q['receipt'])
+                path.write_text(json.dumps(data))
+                with self.assertRaises(ValueError):
+                    inv.inventory(CANDIDATE, path, KERNEL, VMM)
+
+    def test_challenge_time_boundaries(self):
+        q = json.loads(RUN.read_bytes())['linux_product_candidate']['qualification']
+        receipt, challenge, accepted = q['receipt'], q['challenge'], q['accepted']
+        receipt['started_at'] = challenge['issued_at'] = '2026-11-13T11:55:42.000000001Z'
+        receipt['completed_at'] = challenge['expires_at'] = '2026-11-13T11:57:42.000000001Z'
+        accepted['accepted_at'] = '2026-11-13T11:57:37.000000001Z'
+        inv.check_challenge(receipt, accepted, challenge)
+        accepted['accepted_at'] = '2026-11-13T11:57:37Z'
+        with self.assertRaises(ValueError):
+            inv.check_challenge(receipt, accepted, challenge)
+
+    def test_snapshot_metadata_is_bound_even_after_rehash(self):
+        clone = shutil.copytree(CANDIDATE, self.root / 'build')
+        apt = clone / 'apt-inputs.sha256'
+        sums = clone / 'SHA256SUMS'
+        raw, original = apt.read_bytes(), sums.read_bytes()
+        rows = [line for line in raw.splitlines(True) if line.rstrip().endswith(
+            (b'_InRelease', b'_main_binary-amd64_Packages', b'_universe_binary-amd64_Packages'))]
+        self.assertEqual(len(rows), 9)
+        for i, changed in enumerate([raw.replace(row, b'0' * 64 + row[64:]) for row in rows] +
+                                    [raw.replace(rows[0], b''), raw + b'0' * 64 + b'  apt-metadata/extra_InRelease\n']):
+            with self.subTest(case=i):
+                apt.write_bytes(changed)
+                sums.write_bytes(original.replace(inv.sha(raw).encode(), inv.sha(changed).encode()))
+                with self.assertRaises(ValueError):
+                    inv.inventory(clone, RUN, KERNEL, VMM)
+
+    def test_package_consistency_independent_of_checksums(self):
+        tsv, pins, archives = [(CANDIDATE / name).read_bytes() for name in
+                               ('packages.tsv', 'requested-package-pins.txt', 'apt-inputs.sha256')]
+        for records, requested, apt in (
+                (tsv + tsv.splitlines(keepends=True)[0], pins, archives),
+                (tsv.replace(b'ii ', b'rc ', 1), pins, archives),
+                (tsv.replace(b'amd64', b'arm64', 1), pins, archives),
+                (tsv, pins.replace(b'curl=', b'curl=0'), archives),
+                (tsv, pins.replace(b'curl=', b'apt='), archives),
+                (tsv, pins, archives.replace(b'libbpf1_1%3a', b'libbpf1_2%3a')),
+                (tsv, pins, archives + archives)):
+            with self.assertRaises(ValueError):
+                inv.packages(records, requested, apt)
+
+    def test_ambiguous_or_unbounded_input(self):
+        with self.assertRaises(ValueError):
+            inv.decode(b'{"inputs":{"packages.tsv":"x","packages.tsv":"y"}}')
+        with self.assertRaises(ValueError):
+            inv.read(RUN, 64)
+        link = self.root / 'manifest'
+        link.symlink_to(RUN)
+        with self.assertRaises(OSError):
+            inv.read(link)
+
+
+if __name__ == '__main__':
+    unittest.main()

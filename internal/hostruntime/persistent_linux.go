@@ -31,7 +31,7 @@ func persistentLock(path string) (*os.File, error) {
 	}
 	return f, nil
 }
-func persistentAdmission(p Profile, retained int) error {
+func persistentAdmission(p Profile, retained int, inodes uint64) error {
 	if e := checkFenceResidue(p); e != nil {
 		return e
 	}
@@ -42,7 +42,7 @@ func persistentAdmission(p Profile, retained int) error {
 	if e := unix.Statfs(p.Workspace, &fs); e != nil {
 		return e
 	}
-	if fs.Type != 0x58465342 || fs.Flags&unix.ST_RDONLY != 0 || fs.Bavail*uint64(fs.Bsize) < (uint64(p.RuntimeShape().DiskMiB+p.RuntimeShape().SnapshotMiB)+uint64(retained)*uint64(p.RuntimeShape().SnapshotMiB))<<20 {
+	if !writableRuntimeXFS(fs, inodes) || fs.Bavail*uint64(fs.Bsize) < (uint64(p.RuntimeShape().DiskMiB+p.RuntimeShape().SnapshotMiB)+uint64(retained)*uint64(p.RuntimeShape().SnapshotMiB))<<20 {
 		return errors.New("persistent runtime requires writable XFS with profile disk headroom")
 	}
 	b, e := os.ReadFile("/proc/meminfo")

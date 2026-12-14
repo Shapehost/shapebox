@@ -48,7 +48,7 @@ func (s *Store) Start(ctx context.Context, actor, project, machine, key string) 
 		if json.Unmarshal(result, &empty) != nil {
 			return empty, false, ErrConflict
 		}
-		return empty, true, tx.Commit()
+		return confirmedAdmission(empty, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -193,5 +193,5 @@ func (s *Store) Start(ctx context.Context, actor, project, machine, key string) 
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_incarnations SET admission_result=$2 WHERE operation_id=$1 AND admission_result IS NULL`, operation, result); e != nil {
 		return empty, false, e
 	}
-	return m, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "machine.start", audit.OutcomeAccepted).Target(project, m.ID).Operation(operation))
+	return confirmedAdmission(m, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "machine.start", audit.OutcomeAccepted).Target(project, m.ID).Operation(operation)))
 }

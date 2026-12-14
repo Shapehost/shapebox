@@ -175,7 +175,7 @@ func (s *Store) DisposeCheckpointSuspendResidue(ctx context.Context, actor, proj
 		if e != nil {
 			return zero, false, e
 		}
-		return out, true, tx.Commit()
+		return confirmedRelease(out, true, tx.Commit())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, false, err
@@ -259,7 +259,8 @@ func (s *Store) DisposeCheckpointSuspendResidue(ctx context.Context, actor, proj
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, body); err != nil {
 		return zero, false, err
 	}
-	return out, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.dispose", suspendResidueDisposalAction, project, machine, operation))
+	event := operatorEvent(actor, true, "checkpoint.dispose", suspendResidueDisposalAction, project, machine, operation)
+	return confirmedRelease(out, false, audit.RecordAndCommit(ctx, tx, event))
 }
 
 // operatorRefusal is the answer to an actor that is not a platform operator:
@@ -305,7 +306,10 @@ func (s *Store) NextCheckpointSuspendResidueDisposal(ctx context.Context, leaf *
 	if e != nil {
 		return nil, e
 	}
-	return &out, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return nil, e
+	}
+	return &out, nil
 }
 
 // suspendDisposalNode reads one disposal for the presenting node under
@@ -371,9 +375,12 @@ func (s *Store) AuthorizeCheckpointSuspendResidueDisposal(ctx context.Context, l
 	src := o.Command.Suspend().Source
 	g, e = s.signer.SignCheckpoint(executiongrant.CheckpointSuspendResidueDisposalScope, hash, r.NodeID, src.NodeGenerationSHA256, o.OperationID, now, now.Add(30*time.Second))
 	if e != nil {
-		return g, e
+		return executiongrant.Grant{}, e
 	}
-	return g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return executiongrant.Grant{}, e
+	}
+	return g, nil
 }
 
 // CompleteCheckpointSuspendResidueDisposal records the helper's receipt
@@ -403,7 +410,7 @@ func (s *Store) CompleteCheckpointSuspendResidueDisposal(ctx context.Context, le
 		if !sameCheckpointJSON(*o.Receipt, input) {
 			return zero, false, ErrConflict
 		}
-		return o, true, tx.Commit()
+		return confirmedRelease(o, true, tx.Commit())
 	}
 	m, _, e := suspendDisposalHeld(ctx, tx, r, "suspend_recovery_required")
 	if e != nil {
@@ -442,7 +449,7 @@ func (s *Store) CompleteCheckpointSuspendResidueDisposal(ctx context.Context, le
 	o.Receipt, o.CompletedAt = &input, &at
 	// The operator families record their admission only; their completion
 	// events wait for the written rule of audit design §8 (SEC-07).
-	return o, false, tx.Commit()
+	return confirmedRelease(o, false, tx.Commit())
 }
 
 // suspendDisposedHold reports, for the delete of machine m, the disposed R4
@@ -534,5 +541,8 @@ func (s *Store) GetCheckpointSuspendResidueDisposal(ctx context.Context, actor, 
 	if err != nil {
 		return zero, err
 	}
-	return out, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return zero, err
+	}
+	return out, nil
 }

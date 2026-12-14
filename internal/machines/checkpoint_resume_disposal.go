@@ -103,7 +103,7 @@ func (s *Store) DisposeCheckpointResume(ctx context.Context, actor, project, mac
 		if e != nil {
 			return zero, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return zero, false, e
@@ -174,7 +174,7 @@ func (s *Store) DisposeCheckpointResume(ctx context.Context, actor, project, mac
 	if e = observationEvent(ctx, tx, operation, "operation.requested", 0, body); e != nil {
 		return zero, false, e
 	}
-	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.dispose", "machine.checkpoint.resume-dispose", project, machine, operation))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.dispose", "machine.checkpoint.resume-dispose", project, machine, operation)))
 }
 
 func disposalNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, operation string) (CheckpointOperation, ResumeDisposalOperation, error) {
@@ -212,7 +212,7 @@ func (s *Store) CompleteCheckpointResumeDisposal(ctx context.Context, leaf *x509
 		if !sameCheckpointJSON(r.Result, input) {
 			return zero, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	var rawExecution []byte
 	execution := hostruntime.CheckpointResumeDisposalExecution{Command: input.Command, Preparation: input.Preparation}
@@ -263,7 +263,7 @@ func (s *Store) CompleteCheckpointResumeDisposal(ctx context.Context, leaf *x509
 		return zero, false, e
 	}
 	r.Result = &input
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }
 func (s *Store) GetCheckpointResumeDisposal(ctx context.Context, actor, project, machine, operation string) (_ ResumeDisposalOperation, err error) {
 	defer unknownIsUnauthorized(&err)
@@ -286,7 +286,7 @@ func (s *Store) GetCheckpointResumeDisposal(ctx context.Context, actor, project,
 	if e != nil {
 		return zero, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 func (s *Store) NextCheckpointResumeDisposal(ctx context.Context, leaf *x509.Certificate) (*ResumeDisposalOperation, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -313,5 +313,5 @@ func (s *Store) NextCheckpointResumeDisposal(ctx context.Context, leaf *x509.Cer
 	if e != nil {
 		return nil, e
 	}
-	return &r, tx.Commit()
+	return confirmedResult(&r, tx.Commit())
 }

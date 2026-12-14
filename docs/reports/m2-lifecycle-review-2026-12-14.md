@@ -1,0 +1,75 @@
+# M2-03 lifecycle evidence, 14 December 2026
+
+**Keep M2-03 in progress.** The current database and worker tests cover
+lifecycle replay and accounting. Two installed checks from the [November
+audit](m0-m2-m4-exit-gate-audit-2026-11-30.md) remain open. A reviewer
+needs a measured cancellation during a live launch and serial diagnostics
+attributable to the tested runtime.
+
+## Evidence by requirement
+
+| Requirement | Evidence | Limit |
+| --- | --- | --- |
+| Create, stop and delete | The [R8 drill](r8-fresh-install-drill-2026-12-13.md) at `eb20ab604` recorded running generation 1, deleted generation 2 and no remaining VMM, namespace or matching link alias. | One nested installation. The separate post-resume snapshot stall remains recorded. |
+| Cold start and replay | [Cold restart](m2-cold-restart-2026-11-11.md) and [running delete](m2-running-delete-2026-11-11.md) exercised retained images, stop before delete and replay after service restart. | Historical builds. Repeat with the selected release. |
+| Idempotency, generation, assignment, commands and durable operations | [Create retries](../../internal/machines/create_retry_integration_test.go), [delivery](../../internal/machines/delivery_integration_test.go) and [restart](../../internal/machines/restart_integration_test.go) covered failed commit, lost reply, stale generation, mixed assignment, immutable receipt, historical replay and conservative reservation release. | Current PostgreSQL and synthetic node observations. Installed interruption and power-loss tests remain separate. |
+| Bounded cancellation | The [persistent runtime](m2-persistent-linux-runtime-2026-11-07.md) survived disconnection after durable intent, replayed the same child and stopped a second guest during graceful shutdown. | Neither case demonstrates cancellation while a launch is in flight. |
+| Serial diagnostics | Six Linux tests below covered retention across helper death, rotation, escaping, pruning and refusal of unsafe paths. The [December archive](m5-lab02-purge-l-w6-2026-12-06.md) recorded four console files. | The test producer was a shell child. The archive establishes file presence and modes only. |
+
+## Current verification
+
+All checks below used clean archives of
+`44d9bbe80a6612312639a908773958247ee64fb5` and Go 1.27.3.
+
+- The coordinator ran 14 PostgreSQL tests twice under the race detector
+  on macOS ARM64. All 28 passed in 20.358 seconds without skips. The
+  disposable loopback PostgreSQL 16.16 cluster was stopped and removed.
+- The native race selection passed six hostruntime and two localhelper
+  tests. Three historical console layout checks passed under each of
+  two teardown profiles. One nodeclient test passed and seven failed
+  because journal directories require Linux `openat2`. This combined
+  macOS command exited nonzero.
+- All eight nodeclient tests and all six [console tests](../../internal/hostruntime/console_tail_linux_test.go)
+  passed without skips on Linux `6.8.0-100-generic` ARM64. The static
+  binaries ran without race detection in a disposable Alpine container
+  with networking disabled, read-only root, private tmpfs and an 850 MiB
+  memory limit. No OOM occurred and the container was removed. The local
+  image ID was `sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc`.
+
+Use an isolated database for the first command. The second reproduces
+the native selection including the platform restriction.
+
+```sh
+go test -p 1 -race -v -count=2 -tags integration -timeout=20m \
+  -run '^Test(CreateCrashBeforeCommitLeavesNothingAndRetries|CreateRetryAfterCommitBeforeAck|CreateRetryAfterAckBeforeObservationAndStaleCommands|ReservationReleaseRequiresProvenTerminalState|DeliveryAckIsImmutableReceivedOnly|DeliveryRejectsChangedAuthorityAndCrossNode|CommandReceiptTupleCannotMixAssignments|CommandReceiptCommitConfirmation|StopDesiredAuthorityCompletionAndConservativeReservations|StopRejectsUnstartedAssignment|StopAndDeleteCommitConfirmation|ColdRestartIncarnationsComputeAndHistoricalIsolation|N3InterruptedCreateDeleteReplay|N3InterruptedCreateDeleteSettlementRetry)$' ./internal/machines
+go test -v -p 1 -race -count=1 -run '^Test(GenerationChangeRejectsReplayWithoutRelaunch|LaunchStageMetricsFakeRun|LaunchStagesAreDiagnosticStages|PersistentBootEntersEveryLaunchStage|PersistentObservation.*|RuntimeRestartDispatchBindsRetainedPredecessor|RuntimeInspectStopPreserveOperationScope|ReceiveCommandPersistsBeforeAckAndRetriesAcrossRestart|DeletedObservationReceiptRequiresReleasedReservations|LifecycleReceivesStartsAndNeverResurrectsTerminal|LifecycleAssignmentFailureDoesNotStarveStop|AuthorizedStopRecoversLostCompletionReply|AuthorizedStopResumesLostHelperReplyWithFreshGrant|LifecycleRecoversStopAckBeforeHelperOrChangedDesired|LifecycleCommandsSerializeWithoutClientLock|M5ConsoleTail.*|CheckConsoleTailShape)$' \
+  ./internal/hostruntime ./internal/localhelper ./internal/nodeclient ./internal/m3teardown
+```
+
+Build each Linux binary with `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -p 1 -c`
+and an explicit output filename. Run with a [private temporary directory](../testing/nodeclient-test-environment.md)
+on Linux.
+
+```sh
+./nodeclient -test.v -test.count=1 -test.timeout=3m -test.run '^Test(ReceiveCommandPersistsBeforeAckAndRetriesAcrossRestart|DeletedObservationReceiptRequiresReleasedReservations|LifecycleReceivesStartsAndNeverResurrectsTerminal|LifecycleAssignmentFailureDoesNotStarveStop|AuthorizedStopRecoversLostCompletionReply|AuthorizedStopResumesLostHelperReplyWithFreshGrant|LifecycleRecoversStopAckBeforeHelperOrChangedDesired|LifecycleCommandsSerializeWithoutClientLock)$'
+./hostruntime -test.v -test.count=1 -test.timeout=3m -test.run '^TestConsole(TailSurvivesHelperDeath|TailRotationCapsAndEscaping|TailPrunesRuntimesAndOwners|TailRefusesUnsafeLocations|TailCreateRefusesPlantedSymlink|EscapeEveryByte)$'
+```
+
+## Remaining installed evidence
+
+1. [Start](../../internal/hostruntime/persistent.go) and
+   [restart](../../internal/hostruntime/persistent_restart.go) derive their
+   launch contexts from the manager lifetime and use the earlier of the
+   request deadline and 90 seconds. That deadline alone does not bound
+   every wait or prove cleanup. During an authorized lifecycle run, record
+   the operation, stage reached after spawn, cancellation source, deadline,
+   observed return and cleanup times, durable state and replay outcome.
+   Require verified exit before releasing compute. Preserve holds on
+   ambiguity and verify that replay cannot launch a duplicate.
+2. On the same build, match a known harmless guest marker to the correct
+   runtime's [local console tail](../../internal/hostruntime/console_tail_linux.go).
+   Verify escaping, restricted modes and rotation at 32 KiB per file,
+   with at most two files per runtime. Report counts and a digest only.
+   The tail is best effort. Host power loss can discard buffered writes.
+   Keep the [LW4 interruption cases](../runbooks/lw4-create-family-kills.md)
+   and the separately authorized power drill distinct from this evidence.

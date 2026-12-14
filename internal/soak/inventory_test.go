@@ -249,9 +249,9 @@ func recordRun(t *testing.T, dir string) {
 	for i, phase := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
 		rec.Sample(Sample{Time: now.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: map[string]float64{"shapebox_capacity_reserved_machines": 0}})
 	}
-	rec.Event(Event{Time: now, Phase: PhaseSteady, Action: "create", Outcome: "success", Seconds: 1})
+	rec.Event(Event{Time: now.Add(time.Minute), Phase: PhaseSteady, Action: "create", Outcome: "success", Seconds: 1})
 	rec.Close()
-	info, _ := json.Marshal(RunInfo{RunID: "r1", Started: now, Tolerances: Tolerances{OpenFDs: 1, ActionFailure: 0.01, ScrapeFailure: 0.01}})
+	info, _ := json.Marshal(RunInfo{RunID: "r1", Started: now, SteadyStart: now.Add(time.Minute), DrainStart: now.Add(2 * time.Minute), Finished: now.Add(2 * time.Minute), Duration: Duration{Duration: time.Minute}, Targets: []string{"cp"}, Tolerances: Tolerances{OpenFDs: 1, ActionFailure: 0.01, ScrapeFailure: 0.01}})
 	os.WriteFile(filepath.Join(dir, RunFile), info, 0o600)
 }
 
@@ -264,21 +264,26 @@ func TestReportJudgesNodeInventories(t *testing.T) {
 	}
 	f := newNodeFixture(t)
 	base := f.collect("lab02")
-	time.Sleep(2 * time.Millisecond)
+	base.Taken = base.Taken.Add(-time.Minute)
+	finalCapture := func() Inventory {
+		inv := f.collect("lab02")
+		inv.Taken = inv.Taken.Add(3 * time.Minute)
+		return inv
+	}
 	writeInv(t, dir, "lab02"+InventoryBaseline, base)
 	// Baseline only: incomplete, fail.
 	rep, _ = BuildReport(dir)
 	if c := check(rep, "kernel_objects"); rep.Pass || c.Status != "fail" || c.Target != "lab02" || !strings.Contains(c.Detail, "final inventory missing") {
 		t.Fatalf("baseline only: %+v", c)
 	}
-	writeInv(t, dir, "lab02"+InventoryFinal, f.collect("lab02"))
+	writeInv(t, dir, "lab02"+InventoryFinal, finalCapture())
 	rep, err = BuildReport(dir)
 	if c := check(rep, "kernel_objects"); err != nil || !rep.Pass || c.Status != "pass" || c.Detail != "pass" || c.Baseline != 5 || c.Final != 5 || len(rep.Kernel) != 1 {
 		t.Fatalf("clean inventories: %+v %v\n%s", c, err, Markdown(rep))
 	}
 	f.addVM(7)
 	time.Sleep(2 * time.Millisecond)
-	writeInv(t, dir, "lab02"+InventoryFinal, f.collect("lab02"))
+	writeInv(t, dir, "lab02"+InventoryFinal, finalCapture())
 	// A second node whose final inventory is missing.
 	writeInv(t, dir, "lab03"+InventoryBaseline, newNodeFixture(t).collect("lab03"))
 	rep, _ = BuildReport(dir)

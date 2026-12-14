@@ -17,7 +17,7 @@ placement). With `"off"` selection, reassignment and the initial collector are u
 The installer is not implemented. Decisions that belong to the human owner are in §7, and every section that
 depends on one is marked **HUMAN**.
 
-Implementation notes (#747): the admin commands are under `shapebox user` (like
+Historical implementation notes at #747, before S4 and S5: the admin commands are under `shapebox user` (like
 `node-revoke`), not `shapebox node`. Withdrawal is `revoke --holder ID`. The `rotated_by` and
 `rotated_at` columns exist but S5's `rotated` command does not yet. `source_not_collector` is
 allowed by the CHECK, but nothing writes it before S4. A fenced restore's bulk revocation
@@ -61,7 +61,7 @@ Findings:
   assertion.
 - The last step of [SEC-04](../security/findings-register.md#sec-04): "the narrowed
   credentials need the control plane to record which nodes may collect"
-  (`docs/operator/bucket-protection.md:100-118`).
+  (`docs/operator/bucket-protection.md:107-125`).
 - Residuals of [SEC-11](../security/findings-register.md#sec-11): the credential is per
   installation, and the multipart sweep is per installation
   (`docs/security/cross-project-objects.md:100-115`).
@@ -94,8 +94,8 @@ Findings:
 
 | # | Fact | Where |
 | --- | --- | --- |
-| F1 | Destination identity is SHA-256 over the `Destination` only (version, ID, scope, endpoint, bucket, prefix, region, loopback flag, contract). Credentials and CA are outside it: "trust material rather than destination identity". So two nodes with different credentials for one bucket report **the same** identity. | `internal/publicationconfig/config.go:25-35`, `:37-53`, `:68-74` |
-| F2 | The node reads that identity at start and opens the full credential only when it needs the store. | `cmd/node-agent/main.go:280-286`, `internal/publicationconfig/config.go:140` |
+| F1 | Destination identity is SHA-256 over the `Destination` only (version, ID, scope, endpoint, bucket, prefix, region, loopback flag, contract). Credentials and CA are outside it: "trust material rather than destination identity". So two nodes with different credentials for one bucket report **the same** identity. | `internal/publicationconfig/config.go:25-35`, `:37-55`, `:70-76` |
+| F2 | The node reads that identity at start and opens the full credential only when it needs the store. | `cmd/node-agent/main.go:280-286`, `internal/publicationconfig/config.go:154` |
 | F3 | The CP's own identity comes from its config. A publication row records it at admission. | `internal/httpapi/server.go:128`, `internal/machines/publication_admission.go:181` |
 | F4 | A tombstone's first collector is the source node (`collector_node_id = node_id`). | `internal/machines/publication_retention.go:286` at `b1fe4124` |
 | F5 | Hand-out: a node that reports no identity gets only tombstones where it is still the source. A node that reports one gets only tombstones with the same identity. | `internal/machines/publication_collection_scale.go:290-292`, `:322` |
@@ -105,7 +105,7 @@ Findings:
 | F9 | Revocation is the only verified, irreversible node fence: a revoked node cannot authenticate. It is audited (`node.revoke`). The CP never contacts the bucket, so revocation does not touch the node's bucket credential. | `internal/enrollment/store.go:422`, `docs/operator/bucket-protection.md:24` |
 | F10 | When it has no collection, a node runs the stale-multipart sweep **at most every 6 h, for uploads older than 24 h**. The operator docs said "hourly" and "older than an hour" (the store's own floor, `internal/snapshotstore/maintenance.go:122`); they were corrected with this note. | `internal/nodeclient/publication_collection.go:21-24`, `:69`, `:232`, `:252`; `docs/security/cross-project-objects.md:100-104` |
 | F11 | The CP decodes node requests strictly. An unknown field answers 400. | `internal/httpapi/guest_file.go:15-23`, `internal/httpapi/publications.go:360-374` |
-| F12 | Object keys are already `projects/<project>/...`, and the credential file already accepts a session token. | `internal/snapshotpublication/engine.go:62-63`, `internal/publicationconfig/config.go:54-58` |
+| F12 | Object keys are already `projects/<project>/...`, and the credential file already accepts a session token. | `internal/snapshotpublication/engine.go:62-63`, `internal/publicationconfig/config.go:56-60` |
 
 ## 2. Constraints
 
@@ -232,7 +232,7 @@ narrows credentials.
   project member. So, deviating from the placement above, `credential_rotation_due` is **not**
   in `publication-retention`. It is a `rotation_due` flag on every row of
   `shapebox user publication-holder list` (route `GET /v1/publication-credential-holders`, with a
-  strict `rotation_due=true` filter), and the gauge
+  strict `rotation_due=true` filter and [bounded continuation](../operator/publications.md#reading-all-holder-records)), and the gauge
   `shapebox_publication_credential_rotation_due`. The command is
   `shapebox user publication-holder rotated --holder ID --confirm ID`
   (`POST /v1/publication-credential-holders/rotated`, administrators only, step-up sensitive,
@@ -248,7 +248,7 @@ slices (§7 Q5).
 | Option | What it takes | Cost | Code support later |
 | --- | --- | --- | --- |
 | A. One credential per installation and role (this note) | 2 credentials (+ verifier) | none beyond 3.1 | the slices in §5 |
-| B. Prefix-conditioned policy per **pool** (`Resource: <prefix>/projects/<p>/*` for each project in the pool) | one policy edit per project create or pool move | `ListBucket` and `ListBucketMultipartUploads` stay unconditioned: names only, and the second has no `s3:prefix` key (`docs/operator/bucket-protection.md:123-140`). A node already hosts every project in its pool, so B adds little over A. | no key change (F12). The holder row would gain `pool`. |
+| B. Prefix-conditioned policy per **pool** (`Resource: <prefix>/projects/<p>/*` for each project in the pool) | one policy edit per project create or pool move | `ListBucket` and `ListBucketMultipartUploads` stay unconditioned: names only, and the second has no `s3:prefix` key (`docs/operator/bucket-protection.md:130-147`). A node already hosts every project in its pool, so B adds little over A. | no key change (F12). The holder row would gain `pool`. |
 | C. One credential per project | provider automation for every project, and a node holds one key per project in its pool | credential count = projects × roles. Rotation and revocation per project. The sweep still lists across projects (abort can be scoped). | backend file `credentials_files: {project: path}` outside `Destination`, so the identity is unchanged; `Load` opens a store per project; holder rows gain `project_id` |
 | D. Short-lived scoped tokens (STS session policy per operation) | a broker holding provider admin rights | the biggest change, and provider-specific (D-05) | the session token is already read (F12). Something must refresh the file. |
 
@@ -310,7 +310,7 @@ PostgreSQL integration test (shapebox PG tests run with `--network container:<PG
 - **New CP and old node**: S1 and S2 add only optional fields. A node that ignores them is
   unaffected.
 - **Old backend files**: `role` is optional, and `ParseFile` keeps strict decoding
-  (`internal/publicationconfig/config.go:60-66`, `:107`), so a file
+  (`internal/publicationconfig/config.go:62-68`, `:121`), so a file
   with `role` is refused by an old node. That is the point: an old binary cannot misread a
   narrowed credential as full. `control-plane-recovery` reads the same backend files today
   (`docs/operator/bucket-protection.md:23`), so it is upgraded before any file gets `role`.
@@ -323,7 +323,7 @@ PostgreSQL integration test (shapebox PG tests run with `--network container:<PG
 
 1. **Q1 (D-05), provider.** This decides the policy grammar, whether an `s3:ListBucket`
    limited by prefix still gives 404s, whether versioning and object lock are required, and so
-   whether a compromised collector can destroy data (`docs/operator/bucket-protection.md:111-118`).
+   whether a compromised collector can destroy data (`docs/operator/bucket-protection.md:118-125`).
 2. **Q2, per-project credentials.** Option A, B, C or D in 3.4. A is the default.
 3. **Q3, rotation.** Who rotates a revoked node's credential, how quickly, and whether
    `credential_rotation_due` should block anything (for example new grants for that identity)

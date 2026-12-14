@@ -13,6 +13,7 @@ import (
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/snapshotstore"
 )
 
 // These adapters keep source authority in the root helper, and credentials in
@@ -300,6 +301,11 @@ func (c *Client) publishBytes(ctx context.Context, s *publicationState, settings
 			e = err
 			published.ManifestSHA256 = value.ManifestSHA256
 		}
+		// The engine joins a failed put with its readback error. Keep only the
+		// explicit write refusal, never provider details or the joined cause.
+		if errors.Is(e, snapshotstore.ErrStorageFull) {
+			return snapshotstore.ErrStorageFull
+		}
 	}
 	if e != nil {
 		return errors.New("publication bytes not verified; intent and charges retained")
@@ -399,13 +405,15 @@ func (c *Client) admitPublication(ctx context.Context, records map[string]public
 }
 
 // The caller cancels and joins this worker before closing the client or backend.
-func (c *Client) RunPublicationWorker(ctx context.Context, onError func()) {
+// Report only an explicit storage refusal on this pass. A deferred retry
+// makes no write and carries no fresh evidence of the provider's capacity.
+func (c *Client) RunPublicationWorker(ctx context.Context, onError func(storageFull bool)) {
 	for ctx.Err() == nil {
 		run, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		e := c.ReconcilePublications(run)
 		cancel()
 		if e != nil && ctx.Err() == nil && onError != nil {
-			onError()
+			onError(errors.Is(e, snapshotstore.ErrStorageFull))
 		}
 		timer := time.NewTimer(2 * time.Second)
 		select {

@@ -82,7 +82,7 @@ def prepare_publication_backend(destination, state_directory, work):
     if state_directory is not None:
         check(state_directory.is_dir() and not state_directory.is_symlink() and state_directory.stat().st_uid==61002,'Unexpected node private state directory')
     records={'publication-credentials.json':{'access_key_id':values['AWS_ACCESS_KEY_ID'],'secret_access_key':values['AWS_SECRET_ACCESS_KEY']},
-             'publication-backend.json':{'destination':destination,'credentials_file':'/var/lib/agents-cloud-node/publication-credentials.json'}}
+             'publication-backend.json':{'destination':destination,'credentials_file':'/var/lib/shapebox-node/publication-credentials.json'}}
     if state_directory is not None:
         for name,value in records.items():
             fd=os.open(state_directory/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
@@ -97,7 +97,7 @@ def prepare_publication_backend(destination, state_directory, work):
         fd=os.open(work/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
         with os.fdopen(fd,'w') as stream:
             json.dump(value,stream,separators=(',',':'));stream.flush();os.fsync(stream.fileno())
-    return '/var/lib/agents-cloud-node/publication-backend.json' if state_directory is not None else str(work/'publication-backend.json')
+    return '/var/lib/shapebox-node/publication-backend.json' if state_directory is not None else str(work/'publication-backend.json')
 
 
 def preview_callback_method(callback, name):
@@ -105,6 +105,18 @@ def preview_callback_method(callback, name):
     method = getattr(callback, name, None)
     if method is not None:
         method()
+
+
+def checkpoint_lifecycle_admission(request, *, deadline, progress):
+    # Only an explicit rollback permits retry. Guest exec uses its own
+    # single invocation and never passes through the lifecycle CLI adapter.
+    from checkpoint_retirement_admission import request_adapter, retry_cli
+    evidence = progress.setdefault('retirement_admission', {})
+
+    def admission_retry(invoke, action):
+        return retry_cli(invoke, action=action, deadline=deadline-65, progress=evidence)
+
+    return request_adapter(request, deadline=deadline-15, progress=evidence), admission_retry
 
 
 def run(*, android_config=None, checkpoint_network_config=None, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, preview_gateway=False,preview_base_origin=None,preview_helper=False,file_stream=False,file_stream_faults=False,file_stream_retention=False,file_stream_replay=False,file_stream_integrity=False,retention_node_pid=None,retention_node_sha256=None,browser_file_stream=False, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False,qualification_provenance_config=None,resource_envelope_config=None,resource_envelope_gateway_pid=None,managed_checkpoint=False,checkpoint_ack_loss=None,idle_wake=False,preview_idle=False,checkpoint_file_io=False,checkpoint_dead_resume=False,checkpoint_prelaunch_refusal=False,checkpoint_cold_recovery=False,checkpoint_cold_disposal=False,checkpoint_cold_contained_recovery=False,checkpoint_cold_launch_recovery=False,checkpoint_cold_lifecycle=False,checkpoint_integrity_recovery=None,checkpoint_io_reliability=False,checkpoint_io_cycles=None):
@@ -138,8 +150,9 @@ def run(*, android_config=None, checkpoint_network_config=None, work, fixture, p
     if checkpoint_network_config is not None or android_config is not None:
         from checkpoint_network_cycle_count import run_budgets
         deadline=time.monotonic()+run_budgets(reliability_cycles)['fixture']
-        from checkpoint_retirement_admission import request_adapter
-        request=request_adapter(request,deadline=deadline-15,progress=progress.setdefault('retirement_admission',{}))
+    admission_retry = None
+    if checkpoint_io_reliability:
+        request, admission_retry = checkpoint_lifecycle_admission(request, deadline=deadline, progress=progress)
     def wait(fn,message,seconds=150):
         end=min(deadline,time.monotonic()+seconds)
         while time.monotonic()<end:
@@ -157,23 +170,23 @@ def run(*, android_config=None, checkpoint_network_config=None, work, fixture, p
         progress['preinstalled_runtime_verified']=True
     else:
         check(not identity.get('qualification'),'Candidate adopted prior qualification')
-        command('systemctl','stop','agents-cloud-node.service')
+        command('systemctl','stop','shapebox-node.service')
         pub=subprocess.check_output(['openssl','pkey','-in',str(work/'execution-key.pem'),'-pubout','-outform','DER'],timeout=10)
         check(len(pub)==44,'Unexpected execution key')
         trust=work/'candidate-trust.json';trust.write_text(json.dumps({'node_id':node_id,'public_key':base64.urlsafe_b64encode(pub[-32:]).decode().rstrip('=')}));trust.chmod(0o600)
-        cfgpath=Path('/etc/agents-cloud-services/helper.json');cfg=json.loads(cfgpath.read_text())
+        cfgpath=Path('/etc/shapebox-services/helper.json');cfg=json.loads(cfgpath.read_text())
         cfg.update(runtime_trust_file=str(trust),runtime_capacity={'uid_base':200000,'gid_base':200000,'vcpus':2,'memory_mib':3072,'disk_mib':21504 if paired_snapshots else 12288},qualification_reserve={'vcpus':1,'memory_mib':1536,'disk_mib':6144})
         cfgpath.write_text(json.dumps(cfg));cfgpath.chmod(0o600)
-        command('systemctl','restart','agents-cloud-helper.service')
+        command('systemctl','restart','shapebox-helper.service')
         # Baseline belongs to the replacement helper, before node qualification starts.
         if after_initial_helper_restart is not None:after_initial_helper_restart()
-        npath=Path('/etc/agents-cloud-services/node.json');ncfg=json.loads(npath.read_text());ncfg.update(auto_qualification=True,helper_socket='/run/agents-cloud-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
+        npath=Path('/etc/shapebox-services/node.json');ncfg=json.loads(npath.read_text());ncfg.update(auto_qualification=True,helper_socket='/run/shapebox-helper/helper.sock',lifecycle_reconciliation=True,runtime_reconciliation=True,exec_reconciliation=True)
         if publication_destination is not None:
             ncfg.update(publication_reconciliation=True,publication_backend_file=prepare_publication_backend(publication_destination,identity_path.parent,work))
         if guest_files_api:ncfg['file_reconciliation']=True
         if terminal_relay or browser_terminal or terminal_gateway_crash or terminal_node_crash or terminal_guest_crash:ncfg['terminal_relay']=True
         npath.write_text(json.dumps(ncfg));npath.chmod(0o600)
-        command('systemctl','start','agents-cloud-node.service')
+        command('systemctl','start','shapebox-node.service')
     def qualified():
         value=json.loads(identity_path.read_text()).get('qualification',{})
         return value if value.get('accepted') else None
@@ -194,7 +207,7 @@ def run(*, android_config=None, checkpoint_network_config=None, work, fixture, p
     if resource_envelope_config is not None:
         from resource_envelope_fixture import LabRuntime,verify_capacity_and_restart,verify_drift_cleanup
         node_sha=digest(vmctl.parent/'node-agent')
-        resource_probe=LabRuntime(work,Path('/opt/agents-cloud-services/releases')/node_sha/'node-agent',resource_envelope_gateway_pid)
+        resource_probe=LabRuntime(work,Path('/opt/shapebox-services/releases')/node_sha/'node-agent',resource_envelope_gateway_pid)
         def assert_capacity(ceiling,pin):
             check(len(pin)==64 and all(c in '0123456789abcdef' for c in pin),'Invalid policy pin')
             check(len(node_id)==32 and all(c in '0123456789abcdef' for c in node_id),'Invalid envelope node')
@@ -256,7 +269,7 @@ def run(*, android_config=None, checkpoint_network_config=None, work, fixture, p
             check(len(operation)==32 and all(c in '0123456789abcdef' for c in operation),'Invalid PTY start identity')
             return json.loads((inbox/(operation+'.command.json')).read_text())
         def agent_pty_request(socket,path,body,timeout):
-            check(socket=='/run/agents-cloud-helper/helper.sock' and path in ('/v1/linux-runtime/pty','/v1/linux-runtime/pty-discovery') and isinstance(body,bytes) and len(body)<=65536,'Invalid PTY fixture transport')
+            check(socket=='/run/shapebox-helper/helper.sock' and path in ('/v1/linux-runtime/pty','/v1/linux-runtime/pty-discovery') and isinstance(body,bytes) and len(body)<=65536,'Invalid PTY fixture transport')
             check(isinstance(timeout,(int,float)) and 0<timeout<=30,'Invalid PTY transport timeout')
             remaining=deadline-time.monotonic()
             check(remaining>2,'Candidate deadline exceeded before PTY request')
@@ -344,8 +357,9 @@ def run(*, android_config=None, checkpoint_network_config=None, work, fixture, p
             cycle_strategy=IdleCycles(request=request,wait=wait,state=state,sql=sql,endpoint=endpoint,machine=mid,template_id=template['template']['id'],progress=progress.setdefault('idle_wake',{}),terminal_wake=terminal_wake,activity_proof=lambda stale:prove_application_activity(stale=stale,execute=execute,request=request,vmctl=vmctl,common=common,project=project,machine=first),terminal_proof=lambda machine:prove_terminal(binary=Path(vmctl).parent/'idle-terminal-client',origin=origin,ca_file=ca_file,password=password,project=project,machine=machine))
         if checkpoint_io_reliability:
             if checkpoint_network_config is None and android_config is None:
-                from checkpoint_exec_budget import HelperExecBudget
-                helper_exec_budget=HelperExecBudget(roots,first,peer_first,reliability_cycles,progress.setdefault('helper_exec_budget',{}))
+                from checkpoint_exec_retirement_budget import DiskHelperExecBudget
+                helper_exec_budget=DiskHelperExecBudget(roots,first,peer_first,reliability_cycles,
+                    progress.setdefault('helper_exec_budget',{}),deadline=deadline-125)
             else:
                 from checkpoint_exec_retirement_budget import RetiringHelperExecBudget
                 from checkpoint_exec_capacity import make_capacity_probe
@@ -413,10 +427,6 @@ def run(*, android_config=None, checkpoint_network_config=None, work, fixture, p
                 from prelaunch_refusal_fixture import run as run_prelaunch
                 run_prelaunch(work=work,execute=execute,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress.setdefault('prelaunch_refusal',{}),cold_recovery=cold,fault_factory=getattr(cold, 'fault_factory', None))
             else:
-                admission_retry=None
-                if checkpoint_network_config is not None or android_config is not None:
-                    from checkpoint_retirement_admission import retry_cli
-                    admission_retry=lambda invoke,action: retry_cli(invoke,action=action,deadline=deadline-65,progress=progress.setdefault('retirement_admission',{}))
                 run_managed_checkpoint(admission_retry=admission_retry,execute=execute,cycle_strategy=cycle_strategy,request=request,wait=wait,state=state,roots=roots,endpoint=endpoint,project=project,first=first,peer=peer_first,vmctl=vmctl,common=common,sql=sql,progress=progress['managed_checkpoint'],ack_loss=checkpoint_ack_loss,dead_resume={'work':work,'progress':progress.setdefault('dead_resume_recovery',{})} if checkpoint_dead_resume else None)
         finally:
             if (preview_idle or checkpoint_file_io) and cycle_strategy is not None:
@@ -567,7 +577,7 @@ def run(*, android_config=None, checkpoint_network_config=None, work, fixture, p
             recovery['original_candidate_generation']=progress['qualification']['generation']
             recovery['original_machine_generations']=[machine['node_generation_sha256'] for machine in (first,peer_first)]
             check(all(value==recovery['original_candidate_generation'] for value in recovery['original_machine_generations']),'Initial candidate generation binding differs')
-            command('systemctl','stop','agents-cloud-node.service')
+            command('systemctl','stop','shapebox-node.service')
             for machine_id in (mid,peer_id):
                 check(request(endpoint+'/'+machine_id+'/stop',{'key':secrets.token_hex(16)})[0]==202,'Pre-crash stop intent rejected')
             recovery['stop_intents_submitted']=True
@@ -575,7 +585,7 @@ def run(*, android_config=None, checkpoint_network_config=None, work, fixture, p
             # Root recovery changes only host ownership. Existing CP Stop intents
             # must still reconcile normally; no database-state edits substitute.
             sql("DO $$ BEGIN IF (SELECT count(*) FROM machine_reservations WHERE released_at IS NULL) <> 2 THEN RAISE EXCEPTION 'recovery released machine reservation'; END IF; END $$")
-            command('systemctl','start','agents-cloud-node.service')
+            command('systemctl','start','shapebox-node.service')
             stopped_first=wait(lambda:state('stopped'),'Recovered first stop did not reconcile')
             stopped_peer=wait(lambda:state('stopped',peer_id),'Recovered peer stop did not reconcile')
             check(stopped_first['generation']==first['generation'] and stopped_peer['generation']==peer_first['generation'],'Recovery changed machine generation before explicit start')

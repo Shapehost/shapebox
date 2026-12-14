@@ -98,6 +98,10 @@ print(out if isinstance(out, str) else json.dumps(out))
 # FAKE_ENGINE_SEQ (comma-separated names, one per call, last one repeats) names both
 # the engine and the VM hostname, as if the context and the profile switched together.
 FAKE_DOCKER = '''#!/bin/sh
+if [ -n "$FAKE_PROFILE" ]; then
+  [ "$DOCKER_CONTEXT" = "colima-$FAKE_PROFILE" ] && [ -z "$DOCKER_HOST" ] || exit 9
+  echo "$1 $DOCKER_CONTEXT" >> "$FAKE_COLIMA_COUNT.docker"
+fi
 case "$1" in
   ps) [ -n "$FAKE_DOCKER_FAIL" ] && exit 1
       [ -n "$FAKE_DOCKER_PS" ] && printf '%s\\n' $FAKE_DOCKER_PS; exit 0 ;;
@@ -116,6 +120,9 @@ exit 3
 # Fake `colima ssh -- cat /proc/sys/kernel/hostname /proc/meminfo /proc/pressure/memory`. FAKE_MEM_SEQ
 # (comma-separated kB values, one per call, last one repeats) overrides FAKE_MEM_KB.
 FAKE_COLIMA = '''#!/bin/sh
+if [ -n "$FAKE_PROFILE" ]; then
+  [ "$1 $2 $3 $4" = "ssh -p $FAKE_PROFILE --" ] || exit 9
+fi
 [ -n "$FAKE_COLIMA_FAIL" ] && exit 255
 mem=${FAKE_MEM_KB:-3000000}
 if [ -n "$FAKE_MEM_SEQ" ]; then
@@ -135,6 +142,9 @@ echo "full avg10=${FAKE_PSI_FULL10:-0.00} avg60=0.00 avg300=0.00 total=0"
 '''
 FAKE_RUNNER = '''import argparse, json, os, sys, time
 p = argparse.ArgumentParser(); p.add_argument('--config'); p.add_argument('--work-dir'); a = p.parse_args()
+if os.environ.get('FAKE_PROFILE'):
+    assert os.environ.get('DOCKER_CONTEXT') == 'colima-' + os.environ['FAKE_PROFILE']
+    assert 'DOCKER_HOST' not in os.environ
 os.mkdir(a.work_dir, 0o700)
 if os.environ.get('FAKE_RUNNER_SLEEP'):
     time.sleep(float(os.environ['FAKE_RUNNER_SLEEP']))
@@ -292,6 +302,13 @@ class ConfigValidation(Base):
             self.assertEqual(result.returncode, 0, helper + result.stderr)
             self.assertIn('WORK_DIR=%s\n' % self.f.work, result.stdout)
         self.assertEqual(self.f.validate('vm', '--role', 'operator').returncode, 0)
+
+    def test_explicit_dedicated_profile_validation(self):
+        for value in ('', 'default', '../other', '-p', 'Mixed_Case', 'trial-', 'a' * 57):
+            self.f.write_config(dict(self.f.values, COLIMA_PROFILE=value))
+            self.assertRefused(self.f.validate('gate'), 'COLIMA_PROFILE')
+        self.f.write_config(extra='COLIMA_PROFILE=a\nCOLIMA_PROFILE=b\n')
+        self.assertRefused(self.f.validate('gate'), 'duplicate key')
 
     def test_missing_unknown_and_duplicate_keys_refused(self):
         values = dict(self.f.values)
@@ -739,6 +756,38 @@ class RunAndWatchers(Base):
             for name in ('run.started', 'run.pins', 'docker-events.txt'):
                 self.assertFalse((self.f.logs / name).exists(), name)
             self.assertFalse(self.f.work.exists())
+
+    def test_dedicated_profile_gate_sampler_and_run(self):
+        self.f.write_config(dict(self.f.values, COLIMA_PROFILE='trial-1', GATE_MODE='strict',
+                                 GATE_ALLOW_CONTAINERS=''))
+        env = dict(FAKE_PROFILE='trial-1', DOCKER_CONTEXT='wrong', DOCKER_HOST='unix:///wrong',
+                   FAKE_DOCKER_NAME='colima-trial-1', FAKE_VM_HOSTNAME='colima-trial-1', FAKE_DOCKER_PS='')
+        # Skip the interval between successful mock readings only.
+        sleeper = write(self.f.bin / 'sleep', '#!/bin/sh\nexit 0\n', 0o755)
+        result = self.f.sh('gate-watch.sh', self.f.config, '5', **env)
+        sleeper.unlink()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        passed = (self.f.logs / 'gate.passed').read_text()
+        self.assertIn('docker_name=colima-trial-1', passed)
+        self.f.arm_start()
+        write(self.f.logs / 'gate.passed', passed, 0o600)
+        # A missing target must refuse before claiming the runner directory.
+        self.assertRefused(self.f.sh('run.sh', self.f.config, FAKE_DOCKER_INFO_FAIL='1', **env), 'docker info')
+        self.assertFalse((self.f.logs / 'run.started').exists())
+        result = self.f.sh('run.sh', self.f.config, FAKE_RUNNER_SLEEP='1', **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('vm=colima-trial-1', (self.f.logs / 'sampler.log').read_text())
+        self.assertIn('events colima-trial-1', (self.f.root / 'colima-count.docker').read_text())
+
+    def test_dedicated_profile_rejects_matching_but_wrong_vm_and_engine(self):
+        self.f.values.update(COLIMA_PROFILE='trial-1', GATE_MODE='strict', GATE_ALLOW_CONTAINERS='')
+        self.f.write_config()
+        result = self.f.sh('gate-watch.sh', self.f.config, '1', FAKE_PROFILE='trial-1', FAKE_DOCKER_PS='')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('wrong_colima_profile', self.gate_log())
+        self.assertFalse((self.f.logs / 'gate.passed').exists())
+        self.f.arm_start()
+        self.assertRefused(self.f.validate('start'), 'another profile')
 
     def test_run_usage(self):
         self.assertRefused(self.f.sh('run.sh'), 'usage')

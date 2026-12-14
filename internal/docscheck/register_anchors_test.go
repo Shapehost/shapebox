@@ -108,7 +108,7 @@ func checkRegisterAnchors(register string, docs []doc) (problems []string, n int
 func anchorLinkingDocs(t *testing.T) []doc {
 	t.Helper()
 	var docs []doc
-	err := filepath.WalkDir(repoRoot, func(p string, e fs.DirEntry, err error) error {
+	err := walkRepo(repoRoot, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

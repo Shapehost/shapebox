@@ -95,23 +95,26 @@ func (s *Store) PrepareOrdinaryResumeRecovery(ctx context.Context, leaf *x509.Ce
 		return q, g, err
 	}
 	if len(raw) > 0 && (json.Unmarshal(raw, &q) != nil || !q.Valid() || q.Command.SHA256() != o.Command.SHA256()) {
-		return q, g, ErrConflict
+		return hostruntime.OrdinaryResumeRecoveryPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 	}
 	if !q.ValidAt(now) {
 		q = hostruntime.OrdinaryResumeRecoveryPreparationRequest{Version: 1, Command: o.Command, IssuedAt: now, ExpiresAt: now.Add(5 * time.Minute)}
 		if !q.Valid() {
-			return q, g, ErrConflict
+			return hostruntime.OrdinaryResumeRecoveryPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 		}
 		body, _ := json.Marshal(q)
 		if _, err = tx.ExecContext(ctx, `UPDATE checkpoint_ordinary_resume_recoveries SET preparation_request=$2 WHERE operation_id=$1`, operation, string(body)); err != nil {
-			return q, g, err
+			return hostruntime.OrdinaryResumeRecoveryPreparationRequest{}, executiongrant.Grant{}, err
 		}
 	}
 	g, err = s.signer.SignCheckpoint(executiongrant.OrdinaryResumeRecoveryPrepareScope, q.SHA256(), r.NodeID, o.Command.Resume.Identity.NodeGenerationSHA256, operation, now, q.ExpiresAt)
 	if err != nil {
-		return q, g, err
+		return hostruntime.OrdinaryResumeRecoveryPreparationRequest{}, executiongrant.Grant{}, err
 	}
-	return q, g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return hostruntime.OrdinaryResumeRecoveryPreparationRequest{}, executiongrant.Grant{}, err
+	}
+	return q, g, nil
 }
 
 func (s *Store) AuthorizeOrdinaryResumeRecovery(ctx context.Context, leaf *x509.Certificate, input hostruntime.OrdinaryResumeRecoveryExecution) (executiongrant.Grant, error) {
@@ -167,14 +170,17 @@ func (s *Store) AuthorizeOrdinaryResumeRecovery(ctx context.Context, leaf *x509.
 	}
 	g, err = s.signer.SignCheckpoint(executiongrant.OrdinaryResumeRecoveryScope, input.SHA256(), r.NodeID, r.ResumeCommand.NodeGeneration, o.Command.OperationID, now, until)
 	if err != nil {
-		return g, err
+		return executiongrant.Grant{}, err
 	}
 	body, _ := json.Marshal(input)
 	grantBody, _ := json.Marshal(g)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO checkpoint_ordinary_recovery_grants(operation_id,sequence,execution_sha256,request,execution,grant_body) VALUES($1,$2,$3,$4,$5,$6)`, o.Command.OperationID, count+1, input.SHA256(), string(raw), string(body), string(grantBody)); err != nil {
-		return g, err
+		return executiongrant.Grant{}, err
 	}
-	return g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return executiongrant.Grant{}, err
+	}
+	return g, nil
 }
 
 // CompleteOrdinaryResumeRecovery acknowledges only the distinct terminal drain.
@@ -206,7 +212,7 @@ func (s *Store) CompleteOrdinaryResumeRecovery(ctx context.Context, leaf *x509.C
 		if json.Unmarshal(raw, &prior) != nil || prior.SHA256() != input.SHA256() {
 			return zero, false, ErrConflict
 		}
-		return prior, true, tx.Commit()
+		return confirmedRelease(prior, true, tx.Commit())
 	}
 	if err = ordinaryRecoveryCurrent(ctx, tx, o, r); err != nil {
 		return zero, false, err
@@ -260,7 +266,7 @@ func (s *Store) CompleteOrdinaryResumeRecovery(ctx context.Context, leaf *x509.C
 	if err = s.settleOrdinaryRecoveryRepairs(ctx, tx, input); err != nil {
 		return zero, false, err
 	}
-	return input, false, tx.Commit()
+	return confirmedRelease(input, false, tx.Commit())
 }
 
 // NextOrdinaryResumeRecovery returns only the exact selected authority. A
@@ -287,7 +293,10 @@ func (s *Store) NextOrdinaryResumeRecovery(ctx context.Context, leaf *x509.Certi
 			return zero, err
 		}
 	}
-	return o, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return zero, err
+	}
+	return o, nil
 }
 
 func ordinaryRecoveryIssuedResult(public string, c hostruntime.OrdinaryResumeRecoveryCommand, qRaw, eRaw, gRaw []byte, result hostruntime.OrdinaryResumeRecoveryResult) bool {

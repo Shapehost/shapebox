@@ -187,7 +187,13 @@ func terminalBrowser(t *testing.T, f *eventFixture, path, token, ticket string) 
 	}
 	return c
 }
-func TestTerminalGatewayTicketAttachReconnectAndRevocation(t *testing.T) {
+func terminalGatewayFixture(t *testing.T) (*eventFixture, string, context.Context, *atomic.Int64, *atomic.Bool) {
+	t.Helper()
+	return terminalGatewayWithReadGate(t, nil)
+}
+
+func terminalGatewayWithReadGate(t *testing.T, gate func(context.Context)) (*eventFixture, string, context.Context, *atomic.Int64, *atomic.Bool) {
+	t.Helper()
 	f, machine, b := terminalRunningFixture(t)
 	var exchanges atomic.Int64
 	var unknownNext atomic.Bool
@@ -198,14 +204,14 @@ func TestTerminalGatewayTicketAttachReconnectAndRevocation(t *testing.T) {
 		}
 		b.ServeNode(r.Context(), "node-a", c, func(context.Context) error { return nil })
 	}))
-	defer nodeServer.Close()
+	t.Cleanup(nodeServer.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	node, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(nodeServer.URL, "http"), &websocket.DialOptions{Subprotocols: []string{terminalrelay.Subprotocol}})
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer node.CloseNow()
+
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone)
@@ -235,6 +241,9 @@ func TestTerminalGatewayTicketAttachReconnectAndRevocation(t *testing.T) {
 					r.PTY.NextSequence = 1
 				}
 				if q.PTY.Op == "read" {
+					if gate != nil {
+						gate(ctx)
+					}
 					r.PTY.Data = []byte("private-terminal-output")
 					r.PTY.NextOffset = q.PTY.Cursor + uint64(len(r.PTY.Data))
 				}
@@ -244,7 +253,12 @@ func TestTerminalGatewayTicketAttachReconnectAndRevocation(t *testing.T) {
 			}
 		}
 	}()
-	defer func() { node.CloseNow(); cancel(); <-workerDone }()
+	t.Cleanup(func() { node.CloseNow(); cancel(); <-workerDone })
+	return f, machine, ctx, &exchanges, &unknownNext
+}
+
+func TestTerminalGatewayTicketAttachReconnectAndRevocation(t *testing.T) {
+	f, machine, ctx, exchanges, unknownNext := terminalGatewayFixture(t)
 	base := "/v1/projects/" + f.project + "/machines/" + machine + "/terminals"
 	var created struct {
 		Terminal machines.TerminalSession `json:"terminal"`
@@ -492,6 +506,12 @@ func TestTerminalGatewayInitialEndedProofAndUnconfirmedBoundaries(t *testing.T) 
 }
 
 func TestTerminalGatewayNaturalEndDrainsOutputBeforeClosingMetadata(t *testing.T) {
+	t.Run("complete", func(t *testing.T) { terminalNaturalEndDrain(t, 0) })
+	t.Run("expired prefix", func(t *testing.T) { terminalNaturalEndDrain(t, 20) })
+}
+
+func terminalNaturalEndDrain(t *testing.T, first uint64) {
+	t.Helper()
 	f, machine, b := terminalRunningFixture(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{terminalrelay.Subprotocol}})
@@ -529,8 +549,14 @@ func TestTerminalGatewayNaturalEndDrainsOutputBeforeClosingMetadata(t *testing.T
 					r.PTY.Status = "exited"
 					r.PTY.ExitCode = &exit
 					r.PTY.Closed = true
-					r.PTY.NextOffset = 3
-					if q.PTY.Cursor == 0 {
+					r.PTY.FirstOffset = first
+					r.PTY.NextOffset = first + 3
+					if q.PTY.Cursor < first {
+						r.PTY.Status = "gap"
+						r.PTY.ErrorCode = "output_gap"
+						r.PTY.ExitCode = nil
+						r.PTY.NextOffset = first
+					} else if q.PTY.Cursor == first {
 						r.PTY.Data = []byte("end")
 					}
 				}
@@ -560,6 +586,15 @@ func TestTerminalGatewayNaturalEndDrainsOutputBeforeClosingMetadata(t *testing.T
 	if e = terminalWrite(ctx, browser, terminalFrame{Op: "read", MaxBytes: 128}); e != nil {
 		t.Fatal(e)
 	}
+	if first > 0 {
+		result = guestpty.Result{}
+		if err := terminalRead(ctx, browser, &result); err != nil || result.Status != "gap" || result.ErrorCode != "output_gap" || !result.Closed || result.ExitCode != nil || result.FirstOffset != first || result.NextOffset != first || len(result.Data) != 0 {
+			t.Fatal("closed output gap missing", err)
+		}
+		if err := terminalWrite(ctx, browser, terminalFrame{Op: "read", Cursor: first, MaxBytes: 128}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	result = guestpty.Result{}
 	if e = terminalRead(ctx, browser, &result); e != nil || result.Status != "exited" || string(result.Data) != "end" {
 		t.Fatal("retained output missing", e)
@@ -572,7 +607,7 @@ func TestTerminalGatewayNaturalEndDrainsOutputBeforeClosingMetadata(t *testing.T
 	if e != nil || rec.Phase != "open" || rec.AttachmentID == "" {
 		t.Fatal("closed before output drain", e)
 	}
-	if e = terminalWrite(ctx, browser, terminalFrame{Op: "read", Cursor: 3, MaxBytes: 128}); e != nil {
+	if e = terminalWrite(ctx, browser, terminalFrame{Op: "read", Cursor: first + 3, MaxBytes: 128}); e != nil {
 		t.Fatal(e)
 	}
 	result = guestpty.Result{}
@@ -592,5 +627,97 @@ func TestTerminalGatewayNaturalEndDrainsOutputBeforeClosingMetadata(t *testing.T
 			t.Fatal("natural end retained live quota")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// An abrupt browser disconnect cannot release the old attachment while the
+// gateway is still waiting for its in-flight read. Two busy responses keep
+// both tickets live, even when the previous attachment then goes away.
+func TestTerminalGatewayEarlyReconnectDuringRead(t *testing.T) {
+	reading, release := make(chan struct{}), make(chan struct{})
+	f, machine, ctx, exchanges, _ := terminalGatewayWithReadGate(t, func(ctx context.Context) {
+		close(reading)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	})
+	base := "/v1/projects/" + f.project + "/machines/" + machine + "/terminals"
+	var created struct {
+		Terminal machines.TerminalSession `json:"terminal"`
+	}
+	terminalPOST(t, f, base, f.token, `{"key":"reconnect","open_spec":{"rows":24,"cols":80,"idle_timeout_ms":60000,"max_lifetime_ms":120000}}`, 202, &created)
+	id := created.Terminal.ID
+	path := base + "/" + id
+	attach := func() *websocket.Conn {
+		t.Helper()
+		var issue struct {
+			Ticket string `json:"ticket"`
+		}
+		terminalPOST(t, f, path+"/tickets", f.token, `{"mode":"control"}`, 201, &issue)
+		return terminalBrowser(t, f, path, f.token, issue.Ticket)
+	}
+	first := attach()
+	defer first.CloseNow()
+	var opened guestpty.Result
+	if err := terminalRead(ctx, first, &opened); err != nil || opened.Status != "running" {
+		t.Fatal("first open", err)
+	}
+	if err := terminalWrite(ctx, first, terminalFrame{Op: "read", MaxBytes: 128}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-reading:
+	case <-ctx.Done():
+		t.Fatal("read not dispatched")
+	}
+	before := exchanges.Load()
+	first.CloseNow()
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt == 1 {
+			time.Sleep(3 * time.Second)
+		} // dashboard's one automatic retry
+		early := attach()
+		wantClose(t, readClose(t, early), closeAttachmentBusy)
+		early.CloseNow()
+	}
+	close(release)
+	if exchanges.Load() != before {
+		t.Fatal("busy reconnect dispatched guest work")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var detached bool
+		if err := f.db.QueryRowContext(ctx, `SELECT attachment_id IS NULL FROM terminal_sessions WHERE id=$1`, id).Scan(&detached); err != nil {
+			t.Fatal(err)
+		}
+		if detached {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("late read retained attachment")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var refusal struct {
+		Error string `json:"error"`
+	}
+	terminalPOST(t, f, path+"/tickets", f.token, `{"mode":"control"}`, 409, &refusal)
+	if refusal.Error != "quota_exceeded" {
+		t.Fatal("ticket limit", refusal.Error)
+	}
+	// Age the two outstanding tickets without advancing the guest clock.
+	result, err := f.db.ExecContext(ctx, `UPDATE terminal_tickets SET issued_at=issued_at-interval '2 minutes',expires_at=expires_at-interval '2 minutes' WHERE terminal_id=$1 AND consumed_at IS NULL`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 2 {
+		t.Fatal("unused tickets", n, err)
+	}
+	retry := attach()
+	defer retry.CloseNow()
+	var resumed guestpty.Result
+	if err = terminalRead(ctx, retry, &resumed); err != nil || resumed.Status != "running" || resumed.RequestSHA256 != opened.RequestSHA256 || resumed.SessionID != id || resumed.AgentEpoch != opened.AgentEpoch || resumed.NextSequence != opened.NextSequence || exchanges.Load() != before+1 {
+		t.Fatal("original open retry", err)
 	}
 }

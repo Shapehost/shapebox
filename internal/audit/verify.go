@@ -113,8 +113,14 @@ func (v *Verifier) Add(r Row) {
 		v.fail(r.Seq, KindSchemaUnknown)
 		return
 	}
+	// Migration 0078 bounds the rendered details::text bytes, including
+	// JSONB whitespace. Apply the same limit to offline rows before parsing.
+	if len(r.Details) > 2048 || len(r.PrevHash) != sha256.Size {
+		v.fail(r.Seq, KindRowInvalid)
+		return
+	}
 	details, err := CanonicalJSON(r.Details)
-	if err != nil || len(r.PrevHash) != sha256.Size {
+	if err != nil || len(details) == 0 || details[0] != '{' {
 		v.fail(r.Seq, KindRowInvalid)
 		return
 	}
@@ -123,18 +129,20 @@ func (v *Verifier) Add(r Row) {
 		return
 	}
 	r.Details = details
-	if !bytes.Equal(Hash(r, r.PrevHash), r.RowHash) {
+	calculated := Hash(r, r.PrevHash)
+	if !bytes.Equal(calculated, r.RowHash) {
 		v.fail(r.Seq, KindHashMismatch)
 		return
 	}
-	v.prev = r.RowHash
+	// Keep our own digest. The caller may reuse its row buffer after Add.
+	v.prev = calculated
 }
 
 // Finish checks the chain head and returns the receipt.
 func (v *Verifier) Finish(headSeq int64, headHash []byte) Receipt {
 	v.receipt.HeadSeq = headSeq
 	v.receipt.MAC, v.receipt.Signatures, v.receipt.Anchor = "unchecked", "none", "none"
-	v.receipt.Limits = Limits
+	v.receipt.Limits = append([]string(nil), Limits...)
 	if !v.Failed() {
 		last := v.next - 1
 		switch {
@@ -180,12 +188,24 @@ func (e *FromSeqBeyondHeadError) Error() string {
 // Is makes errors.Is(err, ErrFromSeqBeyondHead) hold.
 func (e *FromSeqBeyondHeadError) Is(target error) bool { return target == ErrFromSeqBeyondHead }
 
+// A reviewer may have column grants invisible to has_table_privilege, or
+// regain write access through SET ROLE or RESET ROLE. Test the effective role
+// and every role available to the login, including the login itself. Keep
+// refusing membership of a table owner even without inherited privileges.
+const verifierWriterQuery = `
+SELECT EXISTS (
+ SELECT 1 FROM pg_catalog.pg_roles r
+ CROSS JOIN pg_catalog.pg_class c
+ WHERE c.oid IN (pg_catalog.to_regclass($1::pg_catalog.text),pg_catalog.to_regclass($2::pg_catalog.text))
+ AND (r.rolname OPERATOR(pg_catalog.=) current_user OR pg_catalog.pg_has_role(session_user,r.oid,'SET'))
+ AND (r.rolsuper OR pg_catalog.pg_has_role(r.oid,c.relowner,'MEMBER')
+      OR pg_catalog.has_table_privilege(r.oid,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
+      OR pg_catalog.has_any_column_privilege(r.oid,c.oid,'INSERT,UPDATE'))
+)`
+
 // VerifyDatabase verifies the chain in db from fromSeq, in one read-only
 // REPEATABLE READ snapshot, so concurrent appends do not move the head under
-// it. It refuses a role that can change the audit tables (a superuser, or
-// INSERT, UPDATE, DELETE or TRUNCATE on either table, or membership of a
-// table owner, even without INHERIT, because SET ROLE to the owner can
-// disable the triggers) unless allowWriter.
+// it. It refuses a role that can write the audit tables unless allowWriter.
 func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter bool) (Receipt, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -205,7 +225,7 @@ func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 	}
 	t := tablesIn(schema)
 	var writer bool
-	if err = tx.QueryRowContext(ctx, `SELECT (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname=current_user) OR has_table_privilege($1::pg_catalog.text,'INSERT,UPDATE,DELETE,TRUNCATE') OR has_table_privilege($2::pg_catalog.text,'INSERT,UPDATE,DELETE,TRUNCATE') OR EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE oid IN (pg_catalog.to_regclass($1::pg_catalog.text),pg_catalog.to_regclass($2::pg_catalog.text)) AND pg_has_role(current_user,relowner,'MEMBER'))`, t.events, t.head).Scan(&writer); err != nil {
+	if err = tx.QueryRowContext(ctx, verifierWriterQuery, t.events, t.head).Scan(&writer); err != nil {
 		return Receipt{}, err
 	}
 	if writer && !allowWriter {
@@ -219,19 +239,17 @@ func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 	v := NewVerifier(fromSeq)
 	after := max(fromSeq, 1) - 1
 	for !v.Failed() {
-		rows, err := tx.QueryContext(ctx, `SELECT seq,event_id,schema,occurred_at,actor_kind,actor_id,authn_method,auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,project_id,target_kind,target_id,operation_id,request_id,details::pg_catalog.text,prev_hash,row_hash FROM `+t.events+` WHERE seq>$1 ORDER BY seq LIMIT $2`, after, PageSize)
+		rows, err := tx.QueryContext(ctx, `SELECT `+rowColumns+` FROM `+t.events+` WHERE seq>$1 ORDER BY seq LIMIT $2`, after, PageSize)
 		if err != nil {
 			return Receipt{}, err
 		}
 		n := 0
 		for rows.Next() {
-			var r Row
-			var details string
-			if err = rows.Scan(&r.Seq, &r.EventID, &r.Schema, &r.OccurredAt, &r.ActorKind, &r.ActorID, &r.AuthnMethod, &r.AuthSessionID, &r.NodeCertFingerprint, &r.PlatformAdmin, &r.Action, &r.Outcome, &r.ReasonCode, &r.ProjectID, &r.TargetKind, &r.TargetID, &r.OperationID, &r.RequestID, &details, &r.PrevHash, &r.RowHash); err != nil {
+			r, err := scanRow(rows)
+			if err != nil {
 				rows.Close()
 				return Receipt{}, err
 			}
-			r.Details = []byte(details)
 			v.Add(r)
 			after = r.Seq
 			n++
@@ -263,4 +281,14 @@ func Digest(r Receipt) (string, error) {
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+const rowColumns = `seq,event_id,schema,occurred_at,actor_kind,actor_id,authn_method,auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,project_id,target_kind,target_id,operation_id,request_id,details::pg_catalog.text,prev_hash,row_hash`
+
+func scanRow(rows *sql.Rows) (Row, error) {
+	var r Row
+	var details string
+	err := rows.Scan(&r.Seq, &r.EventID, &r.Schema, &r.OccurredAt, &r.ActorKind, &r.ActorID, &r.AuthnMethod, &r.AuthSessionID, &r.NodeCertFingerprint, &r.PlatformAdmin, &r.Action, &r.Outcome, &r.ReasonCode, &r.ProjectID, &r.TargetKind, &r.TargetID, &r.OperationID, &r.RequestID, &details, &r.PrevHash, &r.RowHash)
+	r.Details = []byte(details)
+	return r, err
 }

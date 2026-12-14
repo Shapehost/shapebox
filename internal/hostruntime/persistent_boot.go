@@ -2,6 +2,33 @@ package hostruntime
 
 import "github.com/shapehost/shapebox/internal/vmm/firecracker"
 
+// A new work directory contains jails/firecracker/<id>/root and both disks.
+// The shared persistent-disks parent may already exist.
+const freshJailInodes = 5 + 2
+
+// Even a prepared jail needs fresh Firecracker, jailer and kernel copies.
+func persistentBootInodes(p Profile, prepared bool) uint64 {
+	inodes := uint64(3)
+	if p.Initrd != nil {
+		inodes++
+	}
+	if !prepared {
+		inodes += freshJailInodes
+	}
+	return inodes
+}
+
+// A fresh handoff duplicates the jail before retiring the old tree. The
+// boot copies follow retirement, so the two demands need not coexist.
+// An intent alone can survive before the first allocation. Only a durable
+// prepared phase lets prepareRestartHandoff skip rebuilding the entire pair.
+func restartInodes(p Profile, phase restartPhase) uint64 {
+	if !phase.Prepared {
+		return freshJailInodes
+	}
+	return persistentBootInodes(p, true)
+}
+
 func profileArtifacts(p Profile) []Artifact {
 	out := []Artifact{p.Firecracker, p.Jailer, p.Kernel, p.RootFS, p.DataDisk}
 	if p.Initrd != nil {

@@ -22,7 +22,7 @@ From `docs/lab-evidence-plan.md:97` (LW3), `:101` (LW7) and `:176` (LW11).
 
 | Tool | Facts that bound its use |
 | --- | --- |
-| `cmd/soak-harness` (`run`, `report`, `combine`, `inventory`, `inventory-compare`, `check-config`; [soak runbook](soak.md)) | One harness process drives **one** user, project and template. Weighted actions are `create`, `stop_start`, `delete`, `snapshot`, `checkpoint_cycle`, `storage_pressure` and the optional `snapshot_restore` and `stream` (`internal/soak/config.go:50-63`, picked at `internal/soak/runner.go:473`). Limits: `workers` 1–64, `max_machines` 1–1024, `session_workers` 0–256 (`internal/soak/config.go:240-241`); `mix.create` must be positive (`internal/soak/config.go:249-250`). Each action is one event, `success` or `failure` with a category (`internal/soak/runner.go:359`, `:361`). It reads only the user API and the metrics listeners |
+| `cmd/soak-harness` (`run`, `report`, `combine`, `inventory`, `inventory-compare`, `check-config`; [soak runbook](soak.md)) | One harness process drives **one** user, project and template. Weighted actions are `create`, `stop_start`, `delete`, `snapshot`, `checkpoint_cycle`, `storage_pressure` and the optional `snapshot_restore` and `stream` (`internal/soak/config.go:50-63`, picked at `internal/soak/runner.go:502`). Limits: `workers` 1–64, `max_machines` 1–1024, `session_workers` 0–256 (`internal/soak/config.go:240-241`); `mix.create` must be positive (`internal/soak/config.go:249-250`). Each action is one event, `success` or `failure` with a category (`internal/soak/runner.go:388`, `:361`). It reads only the user API and the metrics listeners |
 | `shapebox user user-create`, `project-create`, `member-set`, `project-quota-set`, `template-register` (`cmd/shapebox/user.go:68`) | create the tenants, as in [M3 fresh cycle D.4](m3-lab02-fresh-cycle.md#d4-users-projects-and-sessions) |
 | Metrics listeners | CP `"metrics": {"listen": "127.0.0.1:9464"}`, node `"metrics_listen": "127.0.0.1:9465"` and `"metrics_filesystems"` ([soak runbook, what it needs](soak.md#what-it-needs)) |
 | Alert rules and dashboards (#676, #695, #734) | `packaging/prometheus/*-alerts.yml` and `packaging/grafana/{control-plane,node-agent,backup}.json`; their drift tests prove every panel names an exported family ([observability, dashboards](../observability.md#dashboards)). No installed Grafana has rendered them. They are **not** evidence here; the harness samples are |
@@ -147,7 +147,7 @@ From each `report.json`. The families are the CP and node exports listed in
 
 | Measurement | Source |
 | --- | --- |
-| Client latency p50/p90/p99/max per action | report "client-observed action latency" |
+| Client latency p50/p90/p99/max per action | report "client-observed action latency" and the [private latency check](#private-latency-check) for lifecycle p95 and p99 |
 | CP route-class latency | `shapebox_http_request_duration_seconds` by `route_class` (`docs/observability.md:76`) |
 | Operation step latency (`queue`, `execute`, `total`) per `op_class` | `shapebox_operation_step_duration_seconds` (`docs/observability.md:94`) |
 | Helper call latency per call | `shapebox_node_helper_call_duration_seconds` (`docs/observability.md:247`) |
@@ -166,7 +166,7 @@ From each `report.json`. The families are the CP and node exports listed in
   not a load result).
 - A machine reaches `recovery_required` or `resume_refused`. Do not run the
   next step. The harness's drain will still try to resume and delete it
-  (`internal/soak/runner.go:779-802`); record the drain's answer, and
+  (`internal/soak/runner.go:808-831`); record the drain's answer, and
   diagnose whatever remains with
   [checkpoint resume diagnostics](checkpoint-resume-diagnostics.md). The
   load ladder does not set `preserve_on_failure`, so it does not preserve
@@ -210,6 +210,55 @@ configs without passwords, and the unit status outputs. In Git:
 `report.md`, the harness SHA-256, release N's commit, host facts (vCPU,
 memory, filesystem, nested VM) and the proposal below.
 
+### Private latency check
+
+The [soak report](../../internal/soak/report.go) records p90 and p99.
+Neither establishes p95. For each tenant and step, run the
+[offline check](../../scripts/lab/capacity-latency/main.go) on a private,
+unchanging copy of its output directory using the matching source revision.
+For example, from the checkout with the Go toolchain and modules cached,
+
+```bash
+GOPROXY=off GOTOOLCHAIN=local go run ./scripts/lab/capacity-latency \
+  --run "$TOOLS/lw7-load-$DAY/L2/t1/out"
+```
+
+The check verifies the version 1 recording manifest against the event,
+sample and stream files. It compares the recomputed action and latency
+summaries, steady duration and phase counts with `report.json`. Keep
+the original numeric spellings in the report. The comparison ignores
+object field order and whitespace. Event durations must be present
+even for zero seconds. A null sample value or duplicate JSON key
+invalidates the row. Each configured target needs a successful steady
+scrape. The selected control plane needs ordered observations within
+the recorded phase windows.
+A lifecycle action must finish in the steady phase and its duration
+cannot exceed that phase. Preserve the original receipts privately.
+The output contains counts and seconds for fixed action and route names.
+Record it under the step and tenant in the report. Never publish raw
+events, operation IDs or scrape payloads. A matching manifest detects
+changed files only if the corresponding `run.json` is trusted.
+
+- Client ranks use sorted successful create, suspend and resume events,
+  at positions ⌈0.95 n⌉ and ⌈0.99 n⌉. Zero successes give null percentiles.
+- HTTP ranks use cumulative bucket deltas from the first successful
+  baseline to the last successful final scrape of `control-plane`
+  (override with `--control-plane-target`). Every successful scrape of
+  that target must use the [reviewed route classes](../../cmd/control-plane/metrics.go)
+  and bucket boundaries. An extra label, unexpected bucket, missing
+  bucket, reset or inconsistent interval blocks the appendix even if
+  the first and last scrapes agree. The sum must
+  remain unchanged with zero new requests. For each scrape interval
+  the new observations in each bucket bound the total duration, with
+  allowance for floating-point rounding. Overflow has no upper bound. A null HTTP rank
+  means it fell in `+Inf`. The [last finite bucket](../../internal/metrics/http.go)
+  is 30 s. The summary writes 30 s for both that bucket and overflow.
+- Keep tenant windows separate. They can overlap on the same CP.
+  Do not sum their request counts or average percentiles. Review the
+  worst observed tenant at each percentile with its sample count.
+  An incomplete appendix leaves evidence outstanding. The check neither
+  judges the load step nor establishes a D-06 target.
+
 ## Capacity proposal ("you generate, I confirm")
 
 The decisions brief sets the method for D-06: the coordinator measures on
@@ -223,10 +272,10 @@ limit.
 | Machines per node, fixture shape | last passing step's peak running machines | 75 % of the measured capacity point | headroom for checkpoint resume copies and staging | |
 | Concurrent tenants per node | last passing step's tenant count | that count | — | |
 | Lifecycle latency SLO (create to running, p99) | client p99 at the proposed load | measured p99 × 2, rounded up | nested-VM numbers are not reference hardware | |
-| Suspend and resume latency (p99) | client p99 of the `suspend` and `resume` events (a `checkpoint_cycle` pick records those two, `internal/soak/runner.go:559-570`) | measured × 2 | as above | |
-| CP API p99 per route class | server-side p99 | measured × 2 | bucket upper bounds are conservative | |
+| Suspend and resume latency (p99) | client p99 of the `suspend` and `resume` events (a `checkpoint_cycle` pick records those two, `internal/soak/runner.go:588-599`) | measured × 2 | as above | |
+| CP API p99 per route class | server-side p99 | measured × 2 for finite upper bounds | a 30 s summary leaves the proposal blank pending the private latency check | |
 | CP and node RSS at the proposed load | peak | alert at 1.5 × peak | — | |
-| `gc_pause_p99` | worst sample | the soak tolerance if below it | — | |
+| `gc_pause_p99` | highest final value per target across tenants | the soak tolerance if at or below it | the report does not retain a worst sample | |
 | Soak concurrency for LW11 | — | the proposed tenants and machines, `workers` 2 each | the 72 h run must stay under capacity | |
 
 Every value carries its source (step and report file) and the statement that
@@ -254,7 +303,24 @@ statement above. Exit 0 means a proposal was produced. Exit 1 means no step
 passed, so there is no proposal. Exit 2 means the receipts are missing or
 inconsistent (mismatched or duplicate run IDs, duplicate step numbers, or a
 missing start or finish time, where Go's zero time `0001-01-01T00:00:00Z`
-counts as missing). A step whose harness exited 2 before it finished therefore
+counts as missing). For version 1 recordings, it checks the manifest
+structure, report timestamps and `recorded_run` verdict against the run
+ID. A failed verdict ends the ladder. A passing one also needs a matching
+steady duration and positive integer counts for reported HTTP percentiles.
+For a passing multi-tenant step with any version 1 recording, the earliest
+drain must follow the latest steady start across all tenants. Missing or
+disjoint phase times give exit 2. Read the shared steady time beside the
+tenant count and check the workload over that interval before accepting
+the result. Older steps with no versioned receipts omit this measurement.
+The [summary checks](../reports/s34-recording-accounting-2026-12-14.md)
+also reconcile phase, action and stream session totals with the manifest,
+verify failure counts by category and check action percentile ranks.
+Read the success and attempt counts beside each client p99 and the
+observation count beside each HTTP p99. Each count covers the tenant
+whose percentile appears in that row. Below 100 successes the harness
+reports the slowest successful action as p99.
+Only the private latency check reads and verifies the underlying records.
+A step whose harness exited 2 before it finished therefore
 also gives exit 2. An OOM kill or an incomplete drain already fails the
 report. The other stop conditions are not in the reports: node `Validating`, a
 boot ID change, an unequal parent comparison, and free bytes below 10 GiB.

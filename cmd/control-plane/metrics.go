@@ -21,7 +21,7 @@ import (
 var (
 	routeClasses     = []string{"health", "static", "auth", "node", "admin", "project", "events", "websocket"}
 	streamingClasses = []string{"events", "websocket"}
-	backgroundLoops  = []string{"exec_private_purge", "exec_job_private_purge", "file_private_purge", "idle_reconcile", "session_record_retention", "metrics_snapshot"}
+	backgroundLoops  = []string{"exec_private_purge", "exec_job_private_purge", "file_private_purge", "idle_reconcile", "upgrade_expiry", "session_record_retention", "outbox_prune", "metrics_snapshot"}
 	capacityKinds    = []string{"vcpu", "memory_mib", "disk_mib"}
 )
 
@@ -52,6 +52,7 @@ type controlPlaneMetrics struct {
 	reserved          *metrics.GaugeVec
 	reservedMachines  *metrics.Gauge
 	maintenanceNodes  *metrics.Gauge
+	outboxPruned      *metrics.Counter
 	outboxPending     *metrics.Gauge
 	outboxOldest      *metrics.Gauge
 	snapshotTimestamp *metrics.Gauge
@@ -147,6 +148,11 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.maintenanceNodes, err = gauge("shapebox_nodes_maintenance", "Non-revoked nodes whose capacity is in maintenance."); err != nil {
 		return nil, err
 	}
+	pruned, err := r.NewCounter(metrics.Opts{Name: "shapebox_outbox_pruned_total", Help: "Runtime observation outbox rows deleted by this control plane."})
+	if err != nil {
+		return nil, err
+	}
+	m.outboxPruned = pruned.With()
 	if m.outboxPending, err = gauge("shapebox_outbox_pending_events", "Undelivered outbox events."); err != nil {
 		return nil, err
 	}
@@ -240,13 +246,13 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.databaseReadOnly, err = gauge("shapebox_database_read_only", "1 when the last snapshot found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails), else 0; 0 before the first snapshot."); err != nil {
 		return nil, err
 	}
-	if m.tableBytes, err = r.NewGauge(metrics.Opts{Name: "shapebox_database_table_bytes", Help: "Total size of a table that nothing prunes yet, with indexes and TOAST (pg_total_relation_size), as of the last snapshot.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
+	if m.tableBytes, err = r.NewGauge(metrics.Opts{Name: "shapebox_database_table_bytes", Help: "Total size of a monitored table, with indexes and TOAST (pg_total_relation_size), as of the last snapshot.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
 		return nil, err
 	}
-	if m.tableRows, err = r.NewGauge(metrics.Opts{Name: "shapebox_database_table_rows_estimated", Help: "Planner row estimate (pg_class.reltuples) of a table that nothing prunes yet; absent before its first ANALYZE.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
+	if m.tableRows, err = r.NewGauge(metrics.Opts{Name: "shapebox_database_table_rows_estimated", Help: "Planner row estimate (pg_class.reltuples) of a monitored table; absent before its first ANALYZE.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
 		return nil, err
 	}
-	if m.tableStatsAge, err = r.NewGauge(metrics.Opts{Name: "shapebox_database_table_stats_age_seconds", Help: "Seconds since the last ANALYZE or autoanalyze of a table that nothing prunes yet, the age of its row estimate; absent when never analyzed.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
+	if m.tableStatsAge, err = r.NewGauge(metrics.Opts{Name: "shapebox_database_table_stats_age_seconds", Help: "Seconds since the last ANALYZE or autoanalyze of a monitored table, the age of its row estimate; absent when never analyzed.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
 		return nil, err
 	}
 	// A gauge function, because Gauge.Set ignores NaN: NaN (unset) makes the

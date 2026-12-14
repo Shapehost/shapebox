@@ -1,0 +1,108 @@
+# M0-10 checkpoint identity review
+
+On 2026-12-14, local tests exercised the [managed Android acceptance driver](../../internal/androidacceptance/driver.go)
+with [simulated runtime receipts](../../internal/androidacceptance/checkpoint_evidence_test.go).
+The [installed acceptance gate](../runbooks/android-managed-acceptance.md)
+remains open. No machine, device, container or lab guest ran.
+
+The earlier fixture could pass with an empty suspend receipt, a version and
+action alone for resume, and removal flags alone for collection and cleanup.
+The driver now checks the runtime's typed receipt validators and correlates
+the admission, checkpoint, guest boot and machine observation for each cycle.
+
+| Injected evidence fault | Expected failure |
+| --- | --- |
+| Foreign project, machine or node, empty suspend receipt, missing exit proof | M0-10.suspend |
+| Missing resume receipt, different checkpoint, operation or assignment, missing runtime identity | M0-10.resume |
+| Ready observation for another Android container | M0-10.binder_display_ready |
+| Removal flags without a collection receipt chain | M0-10.collect |
+| Removal flag without a cleanup receipt chain | teardown.checkpoint_delete |
+
+At `bff94cc19` the twelve checkpoint response faults left the simulated API's source records
+intact. Each failed its intended assertion. Teardown still succeeded for the
+eleven faults outside teardown. The separate readiness case rejected a
+container mismatch. The positive 100-cycle simulation still passed.
+
+The independent clock review found the ordered positive bracket, bounded
+conversion to milliseconds, and subtraction-based tolerance checks consistent
+with the runbook. The race run included missing, inverted and overflowing
+samples. The observation remains dependent on the node's host clock readings.
+
+## Follow-up verification at `d7c595d4f`
+
+The [driver](../../internal/androidacceptance/checkpoint_evidence.go) now
+retains a checkpoint ID and manifest digest from each verified suspend.
+Collection compares both the previous and successor manifests against
+those observations. Cleanup must cover the original digest even when
+the admission and final response agree with each other.
+
+The [machine command validator](../../internal/machines/checkpoint_command.go)
+checks the v5 resume against the digest of the complete outer command.
+Both admission and the running checkpoint must supply valid v5 commands
+with matching digests. The driver also compares the assignment epoch and
+node generation with the machine inventory at suspend and resume.
+The fixture creates complete v5 envelopes using the
+[admission procedure](../../internal/machines/checkpoint_resume.go).
+
+In a disposable archive of `bff94cc19`, the new tests used the historical
+driver's string checkpoint ID in place of its new pin field. All eleven
+negative cases below produced false passes in that archive. The current
+driver refused all eleven.
+
+| Evidence changed | Cases | Check that now fails |
+| --- | ---: | --- |
+| Assignment epoch or node generation at suspend and resume | 4 | `M0-10.suspend` or `M0-10.resume` |
+| Node generation on the admitted command or template name on the returned command | 2 | `M0-10.resume` |
+| Cleanup admission and receipt both name a substituted manifest | 1 | `teardown.checkpoint_delete` |
+| Already-deleted machine with a missing receipt, wrong cleanup operation, unretired checkpoint or substituted manifest | 4 | `teardown.checkpoint_delete` |
+
+The already-deleted control passed with a valid receipt and the matching
+[lifecycle operation](../../internal/machines/admission.go). Its fixture
+exposes only the two read calls used for that check. The seven invalid
+suspend observations in the expanded suite still exercised ordinary
+cleanup. The fixture machine reached deleted, but teardown verification
+also failed because the driver had no trustworthy original digest.
+The 100-cycle simulation passed with the complete command envelopes.
+These are local acceptance-driver checks only. L15 remains open.
+
+## Local verification
+
+```sh
+go test -p 1 -count=1 ./internal/androidacceptance ./cmd/android-acceptance
+go vet -p 1 ./internal/androidacceptance ./cmd/android-acceptance
+go test -p 1 -race -count=1 -run '^Test(InvalidResumeClockEvidence|CheckpointCycleRejectsUnboundEvidence|HundredCyclesClaimsM010AndReportsP95|PassingRunRecordsEveryAssertionAndMetrics|DeletedMachineRequiresOriginalCleanupEvidence|TeardownRejectsChangedManifestDespiteMatchingCleanup)$' ./internal/androidacceptance
+go test -p 1 -race -count=1 -run '^TestEveryAssertionFailsClosed$/^M0-10.binder_display_ready' ./internal/androidacceptance
+```
+
+## Cycle completion and input continuity
+
+The [simulation](../../internal/androidacceptance/cycle_completion_test.go)
+injected a single extra tap during the post-resume swipe at cycle 1 or
+cycle 100. Both runs originally reported 100 passes and clean teardown.
+The swipe colour was correct, but the driver adopted the changed tap
+count for future cycles. It now checks the settled button-region digest
+against the pre-suspend value before changing its expected state. Both
+cases failed `M0-10.input_after_resume` at the injected cycle and still
+completed simulated teardown.
+
+A separate test mutated an otherwise passing 100-cycle report in memory
+before finalization. All eleven variants previously passed. The
+[final consistency check](../../internal/androidacceptance/cycle_completion.go)
+rejected each variant.
+
+| Mutation | Cases |
+| --- | ---: |
+| Missing last cycle, duplicate ordinal, reused older checkpoint | 3 |
+| Failed cycle, conflicting failure list, missing clock sample | 3 |
+| Last input assertion absent or collection attributed to the wrong cycle | 2 |
+| Missing resume-to-frame sample or extra collection sample | 2 |
+| Missing teardown verdict | 1 |
+
+The unchanged 100-cycle control passed. This checks evidence at creation
+time. It does not authenticate a saved report or establish L15 acceptance.
+All frames, runtime responses and timing samples came from local fixtures.
+No Android device or installed workload ran.
+
+```sh
+go test -p 1 -race -count=1 -run '^Test(ResumeSwipeMustPreserveTapState|HundredCycleReportRequiresCompleteEvidence|HundredCyclesClaimsM010AndReportsP95|PassingRunRecordsEveryAssertionAndMetrics)$' ./internal/androidacceptance
+```

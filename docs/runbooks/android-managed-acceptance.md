@@ -39,11 +39,11 @@ always runs, unless `--keep-on-failure` is given.
 | Create and cold readiness | `M6-01.create`, `M6-01.cold_readiness`: the CP reports running, then the node observer reports typed stages `agent → container → storage → android → binder → adb → display → ready`. Each stage's first-seen and completed time is recorded. |
 | Describe and first frame | `M6-01.describe`, `M6-01.binding_matches_node` (API boot/container equals the node's), `M6-02.first_frame` (complete native 720×1280 RFB frame through the gateway) |
 | APK | `M6-02.apk_upload` (file stream), `M6-02.apk_install` (installed base APK hash equals the pinned probe), `M6-02.apk_list`, `M6-02.apk_launch` |
-| Device operations | `M6-02.logcat` (≤1 KiB, bound to the incarnation), `M6-02.text_no_focus_refused` (a definite refusal: a typed admission rejection or a guest command that exited non-zero within bounds; a transport, read or deadline failure fails it), `M6-02.orientation_landscape`/`_frame` (1280×720), `M6-02.orientation_stale_epoch_refused` (same definite-refusal rule), `M6-02.orientation_portrait`/`_frame` |
+| Device operations | `M6-02.logcat` (≤1 KiB, bound to the incarnation), `M6-02.text_no_focus_refused` (a definite refusal: a typed admission rejection or a guest command that exited non-zero within bounds; a transport, read or deadline failure fails it), `M6-02.orientation_landscape`/`_frame` (1280×720), `M6-02.orientation_stale_epoch_refused` (same definite-refusal rule), `M6-02.orientation_portrait`/`_frame` (720×1280 with an epoch distinct from both the original portrait and landscape epochs) |
 | Input and screenshot | `M6-02.viewer`, `M6-02.input.probe_visible`, `.tap` (button text changes), `.swipe_left` (green), `.swipe_right` (amber), `.screenshot` (native PNG, SHA-256 recorded), `.button_retained` |
 | Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC with `lo` present as evidence, runtime network mode exactly `isolated_no_nic`, no host ADB listener), `M6-05.privilege_inside_microvm` (observer `privilege` evidence, judged by `PrivilegeVerdict`: the owned runtime process is `firecracker`, verified against the helper ownership records, alone in its operation's helper cgroup; every VMM thread runs with all four UIDs and GIDs equal to the per-VM identity (≥ 65536), seccomp mode 2 and empty effective and permitted capability sets; the runtime network mode is `isolated_no_nic`; no `dockerd`, `containerd`, shim, `runc`, `docker-proxy` or other container runtime runs on the node host, and no host process names the Android container ID, name or image; the guest's own Docker reports the container and `HostConfig.Privileged=true`), `M6-05.no_public_adb` (TCP connect to every configured external target must fail) |
 | Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id, hostname, and SSH host keys if present, all differ), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must come back in its initial state, which proves RAM state did not survive the cold boundary. The probe state is then set up again. |
-| N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume` of this cycle's checkpoint, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same boot, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed), `M0-10.display`, `M0-10.app_state` (tap count and swipe colour preserved, compared by exact pixel-region digest), `M0-10.input_after_resume` (swipe flips colour for the next cycle), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
+| N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume` of this cycle's checkpoint, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same boot, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed by ordered host readings. All three readings must be positive and guest seconds must fit in milliseconds), `M0-10.display`, `M0-10.app_state` (tap count and swipe colour preserved, compared by exact pixel-region digest), `M0-10.input_after_resume` (swipe flips colour for the next cycle without changing the tap count), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
 | Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no runtime process (in the operation's helper cgroup, or a `jailer`/`firecracker` naming the operation; the observer and its ancestors are excluded), persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed: each machine's creation operation and every runtime (current) operation seen after create, start and each resume) |
 
 With an `m6_04` block, the M6-04 steps below are added to this sequence.
@@ -89,11 +89,11 @@ set (absolute paths, SHA-256 pins). The supported set is an owner decision; see
 
 | Step | Assertions (report `id`) |
 |---|---|
-| App set (after the negative checks; source) | For each `durable` app: `M6-04.app.NAME.apk_upload`/`.apk_install` (installed hash and package equal the pin), `.list`, `.launch`, `.viewer`, `.fresh_record` (a fresh install shows state `none`), `.durable_write` (one tap on the identity band writes generation 1; the screen reads back state `ok`, generation 1 and the expected check byte), `.screenshot`. A failure stops the run before stop/fork/start. For each `abi_refused` app: `M6-04.app.NAME.apk_upload`, `.abi_refused` (a definite refusal whose detail carries `apk_native_abi_unsupported`; a transport failure, an unknown outcome or a refusal without the code fails it), `.not_installed` (package absent from the list). These two are recorded without stopping the run. |
-| Fork (inside the stop/fork/start step, on the fork) | For each durable app: `M6-04.fork.NAME.launch`, `.viewer`, `.durable_retained` (the fork shows exactly the written record: app data copied, as disclosed), `.screenshot` |
-| Cold restart (after `M0-10.cold_package_retained`) | For each durable app: `M6-04.cold.NAME.launch`, `.viewer`, `.durable_retained` (the record survives the clean stop and cold boot), `.screenshot`. Then the probe is relaunched as before. |
-| Graphics profile (after stop/fork/start) | `M6-04.graphics_viewer`, `M6-04.graphics_probe_visible`, `M6-04.graphics_script` (`graphics_swipes` alternating swipes on the probe, each visible within the UI timeout), `M6-04.graphics_cpu` (runtime helper cgroup `cpu.stat` read before and after, on the same cgroup). Measurements: `graphics_swipe_to_frame`, `graphics_frame_interval`, `graphics_node_cpu_cores`. **There is no pass line.** These values describe software rendering on this host; the reviewer reads them, and the driver judges nothing from them. |
-| Concurrent viewers (before the cycles) | `M6-04.concurrent_open` and `M6-04.concurrent_same_state`, once per viewer (`concurrent_viewers` control viewers open at once, all showing the same probe state). `M6-04.concurrent_input_visible`, once per viewer (a swipe through viewer 1 shows on every viewer). `M6-04.concurrent_limit_refused`: one more viewer is refused with a typed 429. This is recorded without stopping the run. |
+| App set (after the negative checks; source) | For each `durable` app: `M6-04.app.NAME.apk_upload`/`.apk_install` (installed hash and package equal the pin), `.list`, `.launch`, `.viewer`, `.fresh_record` (a fresh install shows state `none`), `.durable_write` (one tap on the identity band writes generation 1; the screen reads back state `ok`, generation 1 and the expected check byte), `.screenshot`. A failure stops the run before stop/fork/start. For each `abi_refused` app: `M6-04.app.NAME.apk_upload`, `.abi_refused` (a typed install result with `apk_native_abi_unsupported` and the expected package. A transport failure, diagnostic text or an unknown outcome fails it), `.not_installed` (package absent from the list). These two are recorded without stopping the run. |
+| Fork (inside the stop/fork/start step, on the fork) | For each durable app: `M6-04.fork.NAME.launch`, `.viewer`, `.durable_retained` (the fork shows generation 1), `.durable_write` (tap once on the fork and read generation 2 with its expected check byte), `.screenshot` on capture failure |
+| Cold restart (after `M0-10.cold_package_retained`) | For each durable app: `M6-04.cold.NAME.launch`, `.viewer`, `.durable_retained` (the original source still shows generation 1 after the fork wrote generation 2 and the source cold booted), `.screenshot`. Then the probe is relaunched as before. |
+| Graphics profile (after stop/fork/start) | `M6-04.graphics_viewer`, `M6-04.graphics_probe_visible`, `M6-04.graphics_script` (`graphics_swipes` alternating swipes on the probe, each visible within the UI timeout with the original tap count), `M6-04.graphics_cpu` (runtime helper cgroup `cpu.stat` read before and after, on the same cgroup). Measurements: `graphics_swipe_to_frame`, `graphics_frame_interval`, `graphics_node_cpu_cores`. **There is no pass line.** These values describe software rendering on this host; the reviewer reads them, and the driver judges nothing from them. |
+| Concurrent viewers (before the cycles) | `M6-04.concurrent_open` and `M6-04.concurrent_same_state`, once per viewer (`concurrent_viewers` control viewers open at once, all showing the same probe state). `M6-04.concurrent_input_visible`, once per viewer (a swipe through viewer 1 shows on every viewer without changing the tap count). `M6-04.concurrent_limit_refused`: one more viewer is refused with a typed 429. This is recorded without stopping the run. |
 
 Choose `concurrent_viewers` as the installed **per-user** desktop stream limit:
 the desktop pool of 8 times `stream_shares.user_percent` (default 25 %, so 2).
@@ -122,6 +122,14 @@ Config block (add it to the config below; the APK paths are private files):
   "concurrent_viewers": 2
 }
 ```
+
+The [fork and viewer regression cases](../reports/s31-android-fork-write-2026-12-14.md)
+give the per-package generation and check bytes for comparing screenshots.
+Capture the fork before its tap and again as `app-NAME-advanced.png` after
+readback. Only the disposable fork receives the second tap. Keep the source
+stopped until the normal fork and snapshot cleanup steps have completed.
+Pending deletion blocks source restart and checkpoint cycles. Review the
+teardown assertions even if the second cleanup attempt succeeds.
 
 Known limits of the M6-04 evidence:
 
@@ -282,7 +290,7 @@ and the same files. The output directory contains:
   is left as **not assessed** for the reviewer.
 - `screenshots/*.png`: native frames of the probe (cold first frame, before and
   after input). With `m6_04`, also each durable app when fresh, after the
-  write, on the fork and after cold restart. Their SHA-256s are in the report.
+  write, before and after the fork write and after cold restart. Their SHA-256s are in the report.
 
 Measurements, which fill the M0-11 Android baseline gaps when reviewed:
 `android_boot_completed` (admission → first node observation past the `android`
@@ -302,9 +310,9 @@ single host, and the report must say so.
 - Teardown uses only typed product paths. It stops the source. If a checkpoint is
   retained it uses `checkpoint-delete` (requiring a cleanup receipt with artifacts
   removed), otherwise `delete`. It waits for `deleted` and then runs the observer's
-  `leaks` check over every operation the run saw. A failed teardown assertion means
-  something is left over. Read `report.json` → `teardown` and the failed
-  `teardown.*` observation. Clean up with `shapebox user stop|delete|checkpoint-delete
+  `leaks` check over every observed operation. Failed teardown can mean missing
+  evidence or remaining resources. Check `report.json` → `teardown`, the failed
+  assertion and current state. For leftovers use `shapebox user stop|delete|checkpoint-delete
   --project PROJECT --machine MACHINE --request NEW_NAME` as the operator, and the
   snapshot with `shapebox user snapshot-delete`. Do not remove host paths, cgroups,
   namespaces or processes by hand. If the leak check still reports leftovers after
@@ -354,3 +362,90 @@ and the durable-screen locator has its own tests. Component tests cover the RFB 
 geometry and pixel-format refusal, input bounds), the exposure verdict (each
 violation), the strict observer envelope, and typed-result validation. None of
 these are runtime evidence.
+
+### Cycle completion
+
+A settled swipe frame must show the expected new colour and retain the
+button-region digest observed before suspension. If the swipe also changes
+the tap count, the driver fails `M0-10.input_after_resume` and stops the
+cycles. The changed count cannot become the next cycle's expected state.
+
+Before reporting success, the driver checks the sequence against the
+requested count. Each cycle needs a distinct checkpoint ID, clock sample,
+successful status and ordered assertions. A 100-cycle run must include
+100 suspend, resume and resume-to-frame samples and 99 collections.
+Collection starts in cycle 2. Suspend, resume and collection durations must
+match their per-cycle entries. Teardown must have completed successfully.
+Check that each cycle's `resume_operation_id` appears once, in cycle order,
+in `teardown.operations`. The observer must echo the exact operation list,
+including creation and cold-start operations. After the final cycle the
+report must show checkpoint retirement followed by a clean leak scan.
+See the [cleanup regressions](../reports/s31-android-fork-write-2026-12-14.md#resume-operations-and-final-cleanup).
+A final consistency failure appears under `checkpoint_cycles` in the
+failure list. The [offline rehearsal](../reports/m0-10-checkpoint-identity-2026-12-14.md#cycle-completion-and-input-continuity)
+covers simulated reports only.
+
+### Checkpoint receipt validation
+
+For every cycle, the driver checks the suspend receipt against the admitted
+source, including project, machine, node, current operation, assignment,
+generation and guest boot. The resume must carry that manifest digest and a
+valid runtime receipt matching the new assignment and current operation.
+Node readiness must name the same machine, guest boot and Android container.
+Collection binds the previous checkpoint to the current successor. Teardown
+requires a cleanup receipt covering the retained checkpoint and manifest.
+State labels or removal flags alone cannot pass these checks.
+
+The driver compares the assignment epoch and node generation against
+machine inventory at suspend and resume. Both v5 resume commands must be
+valid and have the same digest. The driver pins the verified suspend
+manifest for collection and final cleanup. If suspension supplied no
+trustworthy digest, cleanup can still run but remains unverified.
+
+When the machine already reports `deleted`, the driver sends no further
+stop or delete request. It reads the retained checkpoint and checks for
+a retired record, a valid receipt for the machine's lifecycle operation
+and the original manifest pin. A clean leak scan cannot replace this
+evidence. Investigate missing evidence before deciding on further action.
+
+### Snapshot identity and cleanup
+
+For M6-03 the driver checks the capture against the stopped machine's
+assignment, node generation, start and stop operations. This is the first
+stop of a fresh machine, so the disk owner and current operation must
+both be the creation operation. It pins the creation command before
+polling. A ready manifest must describe both disks, match its digest and
+carry that exact command. The deleted snapshot must retain the same
+command and ready manifest digest even after a source restart.
+
+Before using a restored machine, the driver reads its project operation.
+The action must be `machine.restore` and `DesiredState.target` must be the
+snapshot ID. Machine inventory must link that operation to a distinct
+machine with the expected template, node and first assignment. The driver
+checks that assignment again at readiness, before deletion and when it
+observes deletion. Avoid concurrent restores of this run's snapshot.
+The operation view omits the request key, so it cannot distinguish two
+otherwise valid restores of the same snapshot by that key.
+
+If the capture response is lost or does not match the source, the driver
+skips restore and snapshot deletion and reports teardown failure. An
+unverified restore also blocks fork and snapshot cleanup. Reconcile the
+run's saved request names, project operations and inventory before
+cleaning up any remaining resources. The driver still attempts normal
+teardown of its known source unless `--keep-on-failure` applies.
+
+The [client test](../../internal/androidacceptance/fork_api_test.go)
+uses a loopback HTTP fixture with the project operation wire format.
+The driver tests simulate lost replies after commit, a different disk
+owner, a changed deleted manifest, unrelated restores and reassignment
+before cleanup. These checks cover the acceptance driver only.
+
+Six simulated faults previously passed despite a wrong assignment epoch,
+missing data disk, different manifest command, incorrect digest, other
+project or deletion of another snapshot. The
+[driver tests](../../internal/androidacceptance/driver_test.go) now reject
+all six. The [store test](../../internal/machines/snapshot_integration_test.go)
+passed three race-enabled PostgreSQL runs checking stopped inventory and
+deleted capture identity. It exercises database records with a simulated
+node. Verifying the writable mounts and actual app data still requires
+the installed fork drill.

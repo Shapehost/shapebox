@@ -41,15 +41,15 @@ type dfReferenceRun struct {
 	after map[string][]byte
 }
 
-var dfSequences = map[string][]string{"ordinary": dfOrdinary, "transition": dfTransition, "terminal": dfTerminal}
+var dfSequences = map[string][]string{"ordinary": dfOrdinary, "retry": dfRetry, "transition": dfTransition, "terminal": dfTerminal}
 
 // dfCollectSteps are the collection steps; each keeps the ownership record.
-var dfCollectSteps = map[string]bool{"collect": true, "transition-collect": true, "terminal-collect": true}
+var dfCollectSteps = map[string]bool{"collect": true, "retry-collect": true, "transition-collect": true, "terminal-collect": true}
 
 var dfReferenceOnce sync.Once
 var dfReferences map[string]*dfReferenceRun
 
-// dfReference runs both sequences once to learn the exact next record bytes.
+// dfReference runs the sequences once to learn the exact next record bytes.
 func dfReference(t *testing.T) map[string]*dfReferenceRun {
 	dfReferenceOnce.Do(func() {
 		dfReferences = map[string]*dfReferenceRun{}
@@ -157,11 +157,18 @@ func (sc *dfScenario) run(dir string, rec *dfRecorder, retry bool) (err, retryEr
 	undo := rec.install()
 	defer undo()
 	ctx := context.Background()
-	_, err = dfStep(ctx, s, sc.in, sc.step)
+	fresh, err := dfStep(ctx, s, sc.in, sc.step)
+	if fresh && err != nil {
+		sc.t.Error("failed claim returned fresh launch authority", err)
+	}
 	rec.point("returned", err == nil)
 	if retry {
 		rec.fault = nil
-		_, retryErr = dfStep(ctx, s, sc.in, sc.step)
+		again, e := dfStep(ctx, s, sc.in, sc.step)
+		retryErr = e
+		if again && (retryErr != nil || fresh) {
+			sc.t.Error("invalid retry launch authority", retryErr)
+		}
 		rec.point("retried", retryErr == nil)
 	}
 	return err, retryErr
@@ -247,6 +254,10 @@ func (sc *dfScenario) check(c dfCrash) (err error) {
 		return fmt.Errorf("reopen: %w", err)
 	}
 	defer s.Close()
+	return sc.checkReopened(s, dir, c.success)
+}
+
+func (sc *dfScenario) checkReopened(s *Store, dir string, success bool) error {
 	ctx := context.Background()
 	m := sc.in.m
 	id, pin := m.CheckpointID, m.SHA256()
@@ -266,11 +277,47 @@ func (sc *dfScenario) check(c dfCrash) (err error) {
 	}
 	switch sc.step {
 	case "publish":
-		return sc.checkPublish(ctx, s, dir, c.success)
-	case "collect", "transition-collect", "terminal-collect":
-		return sc.checkCollect(ctx, s, dir, c.success)
+		return sc.checkPublish(ctx, s, dir, success)
+	case "collect", "retry-collect", "transition-collect", "terminal-collect":
+		return sc.checkCollect(ctx, s, dir, success)
 	default:
-		return sc.checkOwner(ctx, s, dir, c.success)
+		return sc.checkOwner(ctx, s, dir, success)
+	}
+}
+
+// Unlike the power-loss model this exercises actual process death, keeping
+// the kernel page cache. Before rename only the prior owner may be visible.
+// After rename the new owner must be visible even before the directory sync.
+func TestCheckpointRetryOwnerProcessDeath(t *testing.T) {
+	for _, step := range dfRetry[3 : len(dfRetry)-1] {
+		t.Run(step, func(t *testing.T) {
+			sc := newDFScenario(t, "retry", step)
+			for _, boundary := range []string{"owner-temp-synced", "owner-renamed"} {
+				t.Run(boundary, func(t *testing.T) {
+					dir, rec := sc.freshBase()
+					defer dfRelease(dir, rec)
+					runFaultChild(t, faultChildSpec{Root: dir, Manifest: sc.in.m, Step: step, Boundary: boundary})
+					want := sc.before
+					if boundary == "owner-renamed" {
+						want = sc.after
+					}
+					if !bytes.Equal(ownershipBytes(t, dir, sc.in.m), want) {
+						t.Fatal("unexpected owner after process death")
+					}
+					s, err := Open(dir, testOwner())
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer s.Close()
+					if err = sc.checkReopened(s, dir, false); err != nil {
+						t.Fatal(err)
+					}
+					if temps := faultTemps(t, dir); len(temps) > 0 {
+						t.Fatal("orphan temporary after replay", temps)
+					}
+				})
+			}
+		})
 	}
 }
 
@@ -341,13 +388,20 @@ func (sc *dfScenario) checkOwner(ctx context.Context, s *Store, dir string, succ
 			return fmt.Errorf("premature collection: %v", e)
 		}
 	}
+	// The ordinary Collect path does not accept a v2 owner. Exercise the
+	// disposal-aware collector too, even with the correct predecessor proof.
+	if (sc.step == "unlaunched-retire" || strings.HasPrefix(sc.step, "retry-")) && !(sc.step == "retry-retire" && committed) {
+		if _, e := s.CollectAfterResumeDisposals(ctx, id, pin, sc.in.refs); !errors.Is(e, ErrBusy) || !dfExists(memory) {
+			return fmt.Errorf("premature retry collection: %v", e)
+		}
+	}
 	if !(sc.step == "transition-retire" && committed) && strings.HasPrefix(sc.step, "transition-") {
 		if _, e := s.CollectTransition(ctx, id, pin, sc.in.owner); e == nil || !dfExists(memory) {
 			return fmt.Errorf("premature transition collection: %v", e)
 		}
 	}
 	switch sc.step {
-	case "claim", "transition-claim":
+	case "claim", "retry-claim", "transition-claim":
 		// A committed claim is lookup only; an uncommitted one was never
 		// returned, so exactly one fresh launch authority exists overall.
 		fresh, e := dfStep(ctx, s, sc.in, sc.step)
@@ -357,8 +411,11 @@ func (sc *dfScenario) checkOwner(ctx context.Context, s *Store, dir string, succ
 		if again, e := dfStep(ctx, s, sc.in, sc.step); e != nil || again {
 			return fmt.Errorf("second launch authority: %v", e)
 		}
-		if sc.step == "claim" {
+		if sc.step != "transition-claim" {
 			other := resumeIdentity(m)
+			if sc.step == "retry-claim" {
+				other = sc.in.retryIdentity()
+			}
 			other.OperationID = strings.Repeat("3", 32)
 			if _, _, e := s.ClaimResume(ctx, id, pin, other, m.Compatibility); e == nil {
 				return errors.New("second successor claimed")
@@ -379,10 +436,13 @@ func (sc *dfScenario) checkOwner(ctx context.Context, s *Store, dir string, succ
 		return errors.New("replay converged to a different record")
 	}
 	switch sc.step {
-	case "running":
-		other := faultRuntime(m)
+	case "running", "retry-running":
+		identity, other := resumeIdentity(m), faultRuntime(m)
+		if sc.step == "retry-running" {
+			identity, other = sc.in.retryIdentity(), sc.in.runtime
+		}
 		other.StartTicks++
-		if _, e := s.RecordResumeRunning(ctx, id, pin, resumeIdentity(m), other); e == nil {
+		if _, e := s.RecordResumeRunning(ctx, id, pin, identity, other); e == nil {
 			return errors.New("second runtime owner recorded")
 		}
 	case "transition-running":
@@ -390,6 +450,21 @@ func (sc *dfScenario) checkOwner(ctx context.Context, s *Store, dir string, succ
 		other.StartTicks++
 		if _, e := s.RecordTransitionRunning(ctx, id, pin, sc.in.r, other); e == nil {
 			return errors.New("second transition runtime recorded")
+		}
+	}
+	if sc.step == "unlaunched-retire" || strings.HasPrefix(sc.step, "retry-") {
+		if _, _, e := s.ClaimResume(ctx, id, pin, resumeIdentity(m), m.Compatibility); e == nil {
+			return errors.New("retired predecessor reclaimed the checkpoint")
+		}
+		if sc.step == "retry-running" {
+			early := sc.in.exit
+			early.ExitedAt = sc.in.unlaunched().RetiredAt.Add(-time.Nanosecond)
+			if _, e := s.RecordResumeExit(ctx, id, pin, sc.in.retryIdentity(), early); !errors.Is(e, ErrConflict) {
+				return fmt.Errorf("premature retry exit: %v", e)
+			}
+		}
+		if !bytes.Equal(dfOwnership(dir, m), sc.after) {
+			return errors.New("refused retry changed ownership")
 		}
 	}
 	if sc.step != "retire" && !dfExists(memory) {
@@ -403,6 +478,12 @@ func (sc *dfScenario) collect(ctx context.Context, s *Store) (time.Time, error) 
 	m := sc.in.m
 	id, pin := m.CheckpointID, m.SHA256()
 	switch sc.step {
+	case "retry-collect":
+		r, e := s.CollectAfterResumeDisposals(ctx, id, pin, sc.in.refs)
+		if e == nil && (!r.Valid() || !sameResumeDisposals(r.ResumeDisposals, sc.in.refs)) {
+			return time.Time{}, errors.New("invalid retry collection receipt")
+		}
+		return r.CollectedAt, e
 	case "transition-collect":
 		r, e := s.CollectTransition(ctx, id, pin, sc.in.owner)
 		if e == nil && !r.Valid() {
@@ -460,6 +541,16 @@ func (sc *dfScenario) checkCollect(ctx context.Context, s *Store, dir string, su
 	} else if _, _, e := s.ClaimResume(ctx, id, pin, resumeIdentity(m), m.Compatibility); e == nil {
 		return errors.New("collecting checkpoint claimed")
 	}
+	if sc.step == "retry-collect" {
+		if _, _, e := s.ClaimResume(ctx, id, pin, sc.in.retryIdentity(), m.Compatibility); e == nil {
+			return errors.New("collecting retry claimed")
+		}
+		wrong := sc.in.refs[0]
+		wrong.RetirementSHA256 = strings.Repeat("0", 64)
+		if _, e := s.CollectAfterResumeDisposals(ctx, id, pin, []ResumeRetirementDisposalReference{wrong}); e == nil {
+			return errors.New("collection accepted another predecessor")
+		}
+	}
 	at, e := sc.collect(ctx, s)
 	if e != nil {
 		return fmt.Errorf("collection did not converge: %v", e)
@@ -483,6 +574,11 @@ func dfCases() []dfCase {
 	var out []dfCase
 	for _, step := range dfOrdinary {
 		out = append(out, dfCase{"ordinary", step})
+	}
+	// Include the first unlaunched retirement once, before the same-host
+	// and generation-transition paths diverge.
+	for _, step := range dfRetry[3:] {
+		out = append(out, dfCase{"retry", step})
 	}
 	for _, step := range dfTransition[4:] {
 		out = append(out, dfCase{"transition", step})

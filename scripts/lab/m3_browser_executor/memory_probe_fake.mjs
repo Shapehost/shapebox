@@ -25,8 +25,9 @@
 // Like the control plane (internal/machines/desktop_ticket.go), the machine has
 // at most one live desktop attachment across every session and mode. A ticket
 // presented while another attachment is live is refused without being
-// consumed: the gateway drops the socket with no close frame and no typed
-// reason (CloseNow; the browser sees 1006). An attachment is released
+// consumed. The default models an untyped drop (1006) for the adapter
+// tests. typed_busy sends the current gateway close (4409, attachment_busy)
+// for dashboard retry tests. An attachment is released
 // release_delay_ms after its socket closes, because the gateway can close the
 // browser socket before it releases the attachment. Revoking the desktop
 // session (DELETE) revokes its attachment at once, as the product does.
@@ -55,6 +56,13 @@ const log=(...a)=>{if(process.env.MEMORY_PROBE_VERBOSE)console.error(new Date().
 const stats={requests:0,terminalReads:0,desktopFrames:0,desktopBytes:0,transfers:0};
 const attachments=new Set(),outside={},attach={refused:0,max_live:0,ticket_quota:0,session_quota:0};
 const DESKTOP_SESSION_MS=30*60*1000;
+// POST wraps the record. GET and DELETE return the record directly
+// (internal/httpapi/desktop.go). Match the fixed Linux display policy.
+function desktopRecord(d,phase){
+ return {id:d.id,phase,discovery:{version:1,session_id:d.id,project_id:P,machine_id:M,mode:d.mode,
+  policy_id:'rfb3.8-raw-v1',pixel_format:'rgb888-le32',width:1280,height:800},
+  ...(phase==='revoked'?{revoked_at:new Date().toISOString()}:{})};
+}
 const liveTickets=d=>{const now=Date.now();for(const [t,until] of d.tickets)if(until<=now)d.tickets.delete(t);return d.tickets.size;};
 const liveSessions=filter=>[...desktops.values()].filter(d=>d.expires>Date.now()&&filter(d)).length;
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -65,7 +73,7 @@ const stored=new Map([[cfg.file_name,Buffer.from(cfg.file_hex,'hex')]]);
 const transfers=new Map();let serial=0;
 const desktops=new Map();const terminals=new Map();const sockets=new Set();
 
-function machine(){return {id:M,desired_state:deleted?'deleted':running?'running':'stopped',observed_state:deleted?'deleted':running?'running':'stopped',runtime_current:running&&!deleted,generation,observed_at:new Date().toISOString(),template_id:cfg.template,node_id:cfg.node,runtime_stopped_at:running?undefined:new Date().toISOString()};}
+function machine(){return {id:M,project_id:P,desired_state:deleted?'deleted':running?'running':'stopped',observed_state:deleted?'deleted':running?'running':'stopped',runtime_current:running&&!deleted,generation,observed_at:new Date().toISOString(),template_id:cfg.template,node_id:cfg.node,runtime_stopped_at:running?undefined:new Date().toISOString()};}
 function member(role,project){return project===P?(role==='operator'||role==='viewer'):project===F&&role==='foreign';}
 
 // ---- minimal WebSocket server framing ----
@@ -75,7 +83,7 @@ function wsAccept(req,socket,protocol){
  socket.setNoDelay(true);sockets.add(socket);socket.on('close',()=>sockets.delete(socket));socket.on('error',()=>{});
  let buf=Buffer.alloc(0),fragments=[],fragOp=0;const ws={socket,onmessage:null,onclose:null,closed:false,
   send(data,binary=Buffer.isBuffer(data)){if(ws.closed)return;const payload=Buffer.isBuffer(data)?data:Buffer.from(data);let head;if(payload.length<126)head=Buffer.from([binary?0x82:0x81,payload.length]);else if(payload.length<65536){head=Buffer.alloc(4);head[0]=binary?0x82:0x81;head[1]=126;head.writeUInt16BE(payload.length,2);}else{head=Buffer.alloc(10);head[0]=binary?0x82:0x81;head[1]=127;head.writeBigUInt64BE(BigInt(payload.length),2);}socket.write(Buffer.concat([head,payload]));},
-  close(code=1000){if(ws.closed)return;ws.closed=true;const b=Buffer.alloc(2);b.writeUInt16BE(code);socket.write(Buffer.concat([Buffer.from([0x88,2]),b]));socket.end();ws.onclose?.();},
+  close(code=1000,reason=''){if(ws.closed)return;ws.closed=true;const b=Buffer.alloc(2+Buffer.byteLength(reason));b.writeUInt16BE(code);b.write(reason,2);socket.write(Buffer.concat([Buffer.from([0x88,b.length]),b]));socket.end();ws.onclose?.();},
   // Like the gateway's CloseNow: no close frame, no reason.
   drop(){if(ws.closed)return;ws.closed=true;socket.destroy();ws.onclose?.();}};
  socket.on('data',part=>{
@@ -91,7 +99,7 @@ function wsAccept(req,socket,protocol){
  socket.on('close',()=>{if(!ws.closed){ws.closed=true;ws.onclose?.();}});
  return ws;
 }
-function refuse(socket,status){socket.end('HTTP/1.1 '+status+' Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');}
+function refuse(socket,status,error){const body=error?JSON.stringify({error}):'';socket.end('HTTP/1.1 '+status+' Forbidden\r\nContent-Length: '+body.length+'\r\nConnection: close\r\n\r\n'+body);}
 
 // ---- desktop scene (machine-wide; reset by stop/start/delete) ----
 const W=cfg.fb.w,H=cfg.fb.h,fb=Buffer.alloc(W*H*4);
@@ -181,7 +189,7 @@ function desktopSocket(ws,d,role){
  function flush(){if(ws.closed||!held||!dirty)return;held=false;const r=dirty;dirty=null;ws.send(rect(r));}
  d.sockets.add(ws);ws.onclose=()=>{d.sockets.delete(ws);desktopSockets.delete(sock);if(attachments.has(ws)){log('desktop attachment closed',d.mode);setTimeout(()=>{attachments.delete(ws);log('desktop attachment released',d.mode);},D.release_delay_ms).unref();}};
  ws.onmessage=(payload)=>{
-  if(step===0){const m=JSON.parse(payload.toString());liveTickets(d);if(!m.ticket||!d.tickets.has(m.ticket))return ws.drop();if(attachments.size){attach.refused++;log('desktop attach refused',d.mode,'live',attachments.size);return ws.drop();}d.tickets.delete(m.ticket);attachments.add(ws);log('desktop attached',d.mode);attach.max_live=Math.max(attach.max_live,attachments.size);ws.send(Buffer.from('RFB 003.008\n'));step=1;return;}
+  if(step===0){const m=JSON.parse(payload.toString());liveTickets(d);if(!m.ticket||!d.tickets.has(m.ticket))return ws.drop();if(attachments.size){attach.refused++;log('desktop attach refused',d.mode,'live',attachments.size);return D.typed_busy?ws.close(4409,'attachment_busy'):ws.drop();}d.tickets.delete(m.ticket);attachments.add(ws);log('desktop attached',d.mode);attach.max_live=Math.max(attach.max_live,attachments.size);ws.send(Buffer.from('RFB 003.008\n'));step=1;return;}
   if(step===1){ws.send(Buffer.from([1,1]));step=2;return;}
   if(step===2){ws.send(Buffer.alloc(4));step=3;return;}
   if(step===3){const init=Buffer.alloc(24+7);init.writeUInt16BE(W,0);init.writeUInt16BE(H,2);init[4]=32;init[5]=24;init[6]=0;init[7]=1;init.writeUInt16BE(255,8);init.writeUInt16BE(255,10);init.writeUInt16BE(255,12);init[14]=16;init[15]=8;init[16]=0;init.writeUInt32BE(7,20);init.write('desktop',24);ws.send(init);step=4;desktopSockets.add(sock);return;}
@@ -214,7 +222,7 @@ const server=https.createServer({key:readFileSync(keyFile),cert:readFileSync(cer
   if(path==='/v1/session')return json(res,200,{user:{id:cfg.users[role],email:role+'@example.test',platform_admin:false},csrf:'csrf-'+role,terminal_relay_enabled:true,desktop_relay_enabled:true,file_stream_enabled:true,preview_enabled:false});
   if(path==='/v1/projects')return json(res,200,{projects:role==='foreign'?[{id:F,name:'Foreign',role:'operator'}]:[{id:P,name:'Workflow',role}]});
   const m=/^\/v1\/projects\/([0-9a-f]{32})(\/.*)?$/.exec(path);if(!m)return json(res,404,{error:'not_found'});
-  if(!member(role,m[1]))return json(res,403,{error:'forbidden'});
+  if(!member(role,m[1]))return json(res,403,{error:'unauthorized'});
   const rest=m[2]||'';const manage=role==='operator'||(role==='foreign'&&m[1]===F);
   if(rest==='/machine-templates')return json(res,200,{can_manage:manage,templates:[{id:cfg.template,spec:{name:'linux',vcpus:2,memory_mib:2048,overhead_mib:512,disk_mib:6144,network_mode:'restricted_ipv4_egress'}}]});
   if(rest==='/machines')return json(res,200,{machines:m[1]===P?[machine()]:[]});
@@ -223,12 +231,12 @@ const server=https.createServer({key:readFileSync(keyFile),cert:readFileSync(cer
   const sub=mm[2];
   if(sub==='/terminals'&&req.method==='POST'){if(!manage)return json(res,403,{error:'forbidden'});const t={id:randomBytes(16).toString('hex'),epoch:randomBytes(16).toString('hex'),sequence:1,out:Buffer.from('$ '),line:'',write(s){t.out=Buffer.concat([t.out,Buffer.from(s,'latin1')]);}};terminals.set(t.id,t);return json(res,201,{terminal:{id:t.id}});}
   let tm=/^\/terminals\/([0-9a-f]{32})\/tickets$/.exec(sub);if(tm){if(!terminals.has(tm[1]))return json(res,404,{});return json(res,201,{ticket:randomBytes(32).toString('base64url')});}
-  if(sub==='/desktops'&&req.method==='POST'){if(body.mode==='control'&&!manage)return json(res,403,{error:'forbidden'});if(liveSessions(()=>true)>=4||liveSessions(d=>d.role===role)>=4){attach.session_quota++;return json(res,409,{error:'quota_exceeded'});}const d={id:randomBytes(16).toString('hex'),mode:body.mode,role,generation,expires:Date.now()+DESKTOP_SESSION_MS,tickets:new Map(),sockets:new Set()};desktops.set(d.id,d);return json(res,202,{desktop:{id:d.id}});}
+  if(sub==='/desktops'&&req.method==='POST'){if(body.mode==='control'&&!manage)return json(res,403,{error:'forbidden'});if(liveSessions(()=>true)>=4||liveSessions(d=>d.role===role)>=4){attach.session_quota++;return json(res,409,{error:'quota_exceeded'});}const d={id:randomBytes(16).toString('hex'),mode:body.mode,role,generation,expires:Date.now()+DESKTOP_SESSION_MS,tickets:new Map(),sockets:new Set()};desktops.set(d.id,d);return json(res,202,{desktop:desktopRecord(d,'pending_discovery'),replayed:false});}
   let dm=/^\/desktops\/([0-9a-f]{32})(\/tickets)?$/.exec(sub);
   if(dm){const d=desktops.get(dm[1]);if(!d)return json(res,404,{});
    if(dm[2]){if(d.generation!==generation||!running)return json(res,409,{error:'conflict'});if(liveTickets(d)>=2){attach.ticket_quota++;return json(res,409,{error:'quota_exceeded'});}const t=randomBytes(32).toString('base64url');d.tickets.set(t,Date.now()+D.ticket_ttl_ms);return json(res,201,{ticket:t});}
-   if(req.method==='DELETE'){for(const ws of d.sockets){attachments.delete(ws);ws.close(1000);}desktops.delete(d.id);return json(res,200,{desktop:{id:d.id,state:'closed'}});}
-   return json(res,200,{desktop:{id:d.id,mode:d.mode}});}
+   if(req.method==='DELETE'){for(const ws of d.sockets){attachments.delete(ws);ws.close(1000);}desktops.delete(d.id);return json(res,200,desktopRecord(d,'revoked'));}
+   return json(res,200,desktopRecord(d,'ready'));}
   // file transfers (shape from persistent_workflow_browser_files_test.mjs)
   if(sub==='/file-transfers'&&req.method==='POST'){if(!manage)return json(res,403,{});const content=body.action==='get'?stored.get(body.name):null;if(body.action==='get'&&!content)return json(res,404,{error:'missing'});const id=(++serial).toString(16).padStart(32,'c');transfers.set(id,{id,input:body,content});stats.transfers++;return json(res,201,{transfer:{id}});}
   const fm=/^\/file-transfers\/([0-9a-f]{32})\/(prepare|tickets|commit|release)$/.exec(sub);
@@ -243,9 +251,9 @@ const server=https.createServer({key:readFileSync(keyFile),cert:readFileSync(cer
 server.on('upgrade',(req,socket)=>{
  socket.on('error',()=>{});const role=roleOf(req);const path=new URL(req.url,'https://x').pathname;
  let m=/^\/v1\/projects\/([0-9a-f]{32})\/machines\/([0-9a-f]{32})\/terminals\/([0-9a-f]{32})\/attach$/.exec(path);
- if(m){if(role!=='operator'||!terminals.has(m[3]))return refuse(socket,403);return terminalSocket(wsAccept(req,socket,'shapebox-terminal-v1'),terminals.get(m[3]));}
+ if(m){if(role!=='operator'||!terminals.has(m[3]))return refuse(socket,403,'terminal_denied');return terminalSocket(wsAccept(req,socket,'shapebox-terminal-v1'),terminals.get(m[3]));}
  m=/^\/v1\/projects\/([0-9a-f]{32})\/machines\/([0-9a-f]{32})\/desktops\/([0-9a-f]{32})\/attach$/.exec(path);
- if(m){if(!role||!member(role,m[1])||!desktops.has(m[3]))return refuse(socket,403);if(D.view_upgrade_status&&desktops.get(m[3]).mode==='view')return refuse(socket,D.view_upgrade_status);return desktopSocket(wsAccept(req,socket,'shapebox-desktop-v1'),desktops.get(m[3]),role);}
+ if(m){if(!role||!member(role,m[1])||!desktops.has(m[3]))return refuse(socket,403,'desktop_denied');if(D.view_upgrade_status&&desktops.get(m[3]).mode==='view')return refuse(socket,D.view_upgrade_status);return desktopSocket(wsAccept(req,socket,'shapebox-desktop-v1'),desktops.get(m[3]),role);}
  m=/^\/v1\/projects\/([0-9a-f]{32})\/machines\/([0-9a-f]{32})\/file-transfers\/([0-9a-f]{32})\/stream$/.exec(path);
  if(m){if(role!=='operator')return refuse(socket,403);const r=transfers.get(m[3]);const ws=wsAccept(req,socket,'shapebox-file-stream-v2');let first=true,parts=[],acc=Buffer.alloc(0);
   const meta=v=>{const b=Buffer.from(JSON.stringify(v));const out=Buffer.alloc(b.length+4);out.writeUInt32BE(b.length);b.copy(out,4);return out;};
@@ -263,8 +271,12 @@ process.stdin.on('data',b=>{for(const line of b.toString().split('\n').filter(Bo
  if(line==='stop'){running=false;resetScene();for(const d of desktops.values())for(const ws of d.sockets)ws.close(1001);console.log(JSON.stringify({ok:'stop'}));}
  else if(line==='start'){running=true;generation++;resetScene();console.log(JSON.stringify({ok:'start',generation}));}
  else if(line==='delete'){running=false;deleted=true;resetScene();for(const d of desktops.values())for(const ws of d.sockets)ws.close(1001);console.log(JSON.stringify({ok:'delete'}));}
+ // The input test types no line breaks. Hash the raw bytes received by the
+ // fake TTY, independent of the browser's composition view and screen reader.
+ else if(line==='terminal-input')console.log(JSON.stringify([...terminals.values()].map(t=>({length:t.line.length,sha256:sha(Buffer.from(t.line,'latin1'))}))));
  else if(line==='stats')console.log(JSON.stringify(stats));
  else if(line==='hold'){attachments.add(outside);console.log(JSON.stringify({ok:'hold'}));}
  else if(line==='unhold'){attachments.delete(outside);console.log(JSON.stringify({ok:'unhold'}));}
+ else if(line==='attachments')console.log(JSON.stringify({live:attachments.size,streams:desktopSockets.size}));
  else if(line==='desktop')console.log(JSON.stringify({...scene.stats,files:scene.files.size,firefox:scene.firefox,windows:scene.windows.length,attach_refused:attach.refused,max_live_attachments:attach.max_live,ticket_quota_refused:attach.ticket_quota,session_quota_refused:attach.session_quota}));}});
 server.listen(Number(portArg),'127.0.0.1',()=>console.log(JSON.stringify({listening:server.address().port})));

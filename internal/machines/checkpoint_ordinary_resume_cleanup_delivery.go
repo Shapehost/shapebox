@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"time"
 
@@ -53,23 +54,26 @@ func (s *Store) PrepareOrdinaryResumeCleanup(ctx context.Context, leaf *x509.Cer
 		return q, g, err
 	}
 	if len(raw) > 0 && (json.Unmarshal(raw, &q) != nil || !q.Valid() || !q.Repair.IsZero() || q.Command.SHA256() != o.Command.SHA256()) {
-		return q, g, ErrConflict
+		return hostruntime.OrdinaryResumeCleanupPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 	}
 	if !q.ValidAt(now) {
 		q = hostruntime.OrdinaryResumeCleanupPreparationRequest{Version: 1, Command: o.Command, IssuedAt: now, ExpiresAt: now.Add(5 * time.Minute)}
 		if !q.Valid() {
-			return q, g, ErrConflict
+			return hostruntime.OrdinaryResumeCleanupPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 		}
 		body, _ := json.Marshal(q)
 		if _, err = tx.ExecContext(ctx, `UPDATE checkpoint_ordinary_resume_cleanups SET preparation_request=$2 WHERE operation_id=$1`, operation, string(body)); err != nil {
-			return q, g, err
+			return hostruntime.OrdinaryResumeCleanupPreparationRequest{}, executiongrant.Grant{}, err
 		}
 	}
 	g, err = s.signer.SignCheckpoint(executiongrant.OrdinaryResumeCleanupPrepareScope, q.SHA256(), r.NodeID, o.Command.Disposal.Command.Recovery.Command.Resume.Identity.NodeGenerationSHA256, operation, now, q.ExpiresAt)
 	if err != nil {
-		return q, g, err
+		return hostruntime.OrdinaryResumeCleanupPreparationRequest{}, executiongrant.Grant{}, err
 	}
-	return q, g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return hostruntime.OrdinaryResumeCleanupPreparationRequest{}, executiongrant.Grant{}, err
+	}
+	return q, g, nil
 }
 
 func (s *Store) AuthorizeOrdinaryResumeCleanup(ctx context.Context, leaf *x509.Certificate, input hostruntime.OrdinaryResumeCleanupExecution) (executiongrant.Grant, error) {
@@ -115,9 +119,15 @@ func (s *Store) AuthorizeOrdinaryResumeCleanup(ctx context.Context, leaf *x509.C
 	if json.Unmarshal(raw, &q) != nil || !q.ValidAt(now) || !q.Repair.IsZero() || q.Command.SHA256() != o.Command.SHA256() || p.Repair != q.Repair || p.RequestSHA256 != q.SHA256() || p.PreparedAt.Before(q.IssuedAt) || p.PreparedAt.After(now.Add(5*time.Second)) || !p.ExpiresAt.After(now) || p.ExpiresAt.After(q.ExpiresAt) {
 		return g, ErrConflict
 	}
-	var count int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_ordinary_cleanup_grants WHERE operation_id=$1`, o.Command.OperationID).Scan(&count); err != nil {
+	count, live, err := s.ordinaryCleanupGrant(ctx, tx, input, r.NodeID, r.ResumeCommand.NodeGeneration, o.Command.OperationID, now)
+	if err != nil {
 		return g, err
+	}
+	if live != nil {
+		if err = tx.Commit(); err != nil {
+			return g, err
+		}
+		return *live, nil
 	}
 	if count >= 16 {
 		return g, ErrConflict
@@ -128,14 +138,17 @@ func (s *Store) AuthorizeOrdinaryResumeCleanup(ctx context.Context, leaf *x509.C
 	}
 	g, err = s.signer.SignCheckpoint(executiongrant.OrdinaryResumeCleanupScope, input.SHA256(), r.NodeID, r.ResumeCommand.NodeGeneration, o.Command.OperationID, now, until)
 	if err != nil {
-		return g, err
+		return executiongrant.Grant{}, err
 	}
 	body, _ := json.Marshal(input)
 	grantBody, _ := json.Marshal(g)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO checkpoint_ordinary_cleanup_grants(operation_id,sequence,execution_sha256,request,execution,grant_body) VALUES($1,$2,$3,$4,$5,$6)`, o.Command.OperationID, count+1, input.SHA256(), string(raw), string(body), string(grantBody)); err != nil {
-		return g, err
+		return executiongrant.Grant{}, err
 	}
-	return g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return executiongrant.Grant{}, err
+	}
+	return g, nil
 }
 
 // CompleteOrdinaryResumeCleanup releases each exact retained allocation only
@@ -167,7 +180,7 @@ func (s *Store) CompleteOrdinaryResumeCleanup(ctx context.Context, leaf *x509.Ce
 		if json.Unmarshal(raw, &prior) != nil || prior.SHA256() != input.SHA256() {
 			return zero, false, ErrConflict
 		}
-		return prior, true, tx.Commit()
+		return confirmedRelease(prior, true, tx.Commit())
 	}
 	if err = ordinaryCleanupCurrent(ctx, tx, o, r); err != nil {
 		return zero, false, err
@@ -263,10 +276,10 @@ func (s *Store) CompleteOrdinaryResumeCleanup(ctx context.Context, leaf *x509.Ce
 	if err = finishOrdinaryCleanupRepairs(ctx, tx, input); err != nil {
 		return zero, false, err
 	}
-	return input, false, tx.Commit()
+	return confirmedRelease(input, false, tx.Commit())
 }
 
-// NextOrdinaryResumeCleanup returns only the exact selected disposal authority. A
+// NextOrdinaryResumeCleanup returns only the exact selected cleanup authority. A
 // retained result permits acknowledgment recovery without issuing fresh work.
 func (s *Store) NextOrdinaryResumeCleanup(ctx context.Context, leaf *x509.Certificate, operation, hash string) (OrdinaryResumeCleanupOperation, error) {
 	var zero OrdinaryResumeCleanupOperation
@@ -290,10 +303,33 @@ func (s *Store) NextOrdinaryResumeCleanup(ctx context.Context, leaf *x509.Certif
 			return zero, err
 		}
 	}
-	return o, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return zero, err
+	}
+	return o, nil
 }
 
 func ordinaryCleanupIssuedResult(public string, c hostruntime.OrdinaryResumeCleanupCommand, qRaw, eRaw, gRaw []byte, result hostruntime.OrdinaryResumeCleanupResult) bool {
 	e, g, valid := ordinaryCleanupGrantValid(public, c, qRaw, eRaw, gRaw)
 	return valid && e.AcceptsResult(result) && !result.CompletedAt.Before(g.Payload.IssuedAt) && result.CompletedAt.Before(g.Payload.ExpiresAt)
+}
+
+// Initial and repair executions share the cleanup operation's 16 slots.
+// The grant itself must bind to the specific issuing operation. Call only
+// after rechecking the issuer, current command and preparation.
+func (s *Store) ordinaryCleanupGrant(ctx context.Context, tx *sql.Tx, input hostruntime.OrdinaryResumeCleanupExecution, node, generation, issuingOperation string, now time.Time) (int, *executiongrant.Grant, error) {
+	var count int
+	var raw []byte
+	err := tx.QueryRowContext(ctx, `SELECT count(*),
+ (SELECT grant_body FROM checkpoint_ordinary_cleanup_grants WHERE operation_id=$1 AND execution_sha256=$2 ORDER BY sequence DESC LIMIT 1)
+ FROM checkpoint_ordinary_cleanup_grants WHERE operation_id=$1`, input.Command.OperationID, input.SHA256()).Scan(&count, &raw)
+	if err != nil {
+		return 0, nil, err
+	}
+	var recorded executiongrant.Grant
+	if len(raw) > 0 && json.Unmarshal(raw, &recorded) == nil && !recorded.Payload.ExpiresAt.After(input.Preparation.ExpiresAt) &&
+		executiongrant.VerifyCheckpointFor(s.signer.PublicKey(), recorded, executiongrant.OrdinaryResumeCleanupScope, input.SHA256(), node, generation, issuingOperation, now) == nil {
+		return count, &recorded, nil
+	}
+	return count, nil, nil
 }

@@ -10,6 +10,14 @@ import (
 )
 
 func TestCheckpointPrelaunchAbortHoldsAndCleanup(t *testing.T) {
+	testCheckpointPrelaunchAbort(t, false)
+}
+
+func TestCheckpointPrelaunchAbortCommitFailure(t *testing.T) {
+	testCheckpointPrelaunchAbort(t, true)
+}
+
+func testCheckpointPrelaunchAbort(t *testing.T, inject bool) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	current, launched := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
 	q, _, e := s.CheckpointRefusalProbe(ctx, cert, current.OperationID, current.SHA256())
@@ -56,8 +64,11 @@ func TestCheckpointPrelaunchAbortHoldsAndCleanup(t *testing.T) {
 	if _, _, err := s.CompleteCheckpointAbort(ctx, cert, bad); err == nil {
 		t.Fatal("forged fence accepted")
 	}
-	if _, _, e = s.CompleteCheckpointAbort(ctx, cert, result); e != nil {
-		t.Fatal(e)
+	confirmed := checkpointReleaseCommit(t, ctx, s, inject, result.Command.OperationID, func(store *Store) (CheckpointOperation, bool, error) {
+		return store.CompleteCheckpointAbort(ctx, cert, result)
+	})
+	if !sameCheckpointJSON(confirmed.AbortReceipt, result) {
+		t.Fatal("confirmed abort receipt changed")
 	}
 	if _, replay, e = s.CompleteCheckpointAbort(ctx, cert, result); e != nil || !replay {
 		t.Fatal("fence replay", e)

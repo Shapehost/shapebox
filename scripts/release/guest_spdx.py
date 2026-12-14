@@ -1,0 +1,109 @@
+"""Render unsigned SPDX 2.3 inventories from retained records, without reading disk images."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guest_inventory import SNAPSHOT, checksums, decode, read, require, sha
+
+
+def document(template, inputs, installed, namespace):
+    root = 'SPDXRef-' + template.capitalize()
+    packages, relationships = [], []
+
+    def package(ref, name, source, digest=None, **extra):
+        if digest:
+            extra['checksums'] = [dict(algorithm='SHA256', checksumValue=digest)]
+        packages.append(dict(SPDXID=ref, name=name, sourceInfo=source, downloadLocation='NOASSERTION',
+                             filesAnalyzed=False, licenseConcluded='NOASSERTION', licenseDeclared='NOASSERTION',
+                             copyrightText='NOASSERTION', **extra))
+        if ref != root:
+            relationships.append(dict(spdxElementId=root, relationshipType='CONTAINS', relatedSpdxElement=ref))
+
+    package(root, 'linux-' + template + '-root.ext4', 'Ubuntu Base 24.04.5 amd64, snapshot ' + SNAPSHOT,
+            inputs['root.ext4'], primaryPackagePurpose='OPERATING_SYSTEM',
+            comment='Unsigned build records only. No disk or archive bytes verified. Package table SHA256 ' +
+                    inputs['packages.tsv'] + '. Requested pins SHA256 ' + inputs['requested-package-pins.txt'])
+    for name in ('guest-agent', 'busybox'):
+        package('SPDXRef-' + name, name, 'Recorded builder input', inputs[name])
+    if template == 'desktop':
+        package('SPDXRef-Firefox', 'Mozilla Firefox', 'Version output and source archive SHA256 ' +
+                inputs['firefox.tar.xz'], versionInfo='160.0')
+    for index, (name, row) in enumerate(sorted(installed.items())):
+        origin = 'dpkg-query, architecture ' + row['architecture']
+        if row['requested']:
+            origin += ', explicit builder pin'
+        if 'archive_sha256' in row:
+            origin += ', recorded source archive SHA256 ' + row['archive_sha256']
+        package('SPDXRef-deb-' + str(index), name, origin, versionInfo=row['version'])
+    return dict(spdxVersion='SPDX-2.3', dataLicense='CC0-1.0', SPDXID='SPDXRef-DOCUMENT',
+                name='shapebox-' + template + '-guest-amd64',
+                documentNamespace='https://spdx.org/spdxdocs/shapebox-' + template + '-' + namespace,
+                creationInfo=dict(created='1970-01-01T00:00:00Z',
+                                  creators=['Tool: ' + template + '_guest_inventory.py']),
+                documentDescribes=[root], packages=packages, relationships=relationships)
+
+
+# Fixed inputs for the companion to the 5c2bfd537 image documents. These
+# records identify artifacts, not a deployment of those images on that VMM.
+PAIRS = {
+    'minimal': {'m': 'cba6a0c73bb4faff950eaccf2cb2bf99e32644d65bbd0f36325d0757b8c6f4da',
+                'n': '06e5e4ef8ba345fc45d8603cc092bf459612c4c333baecc2ecb26dd2415c406f'},
+    'desktop': {'a': 'fd31420c59d2b69c003e2515ed506d29d9ed27c814a8cb1e81b92330fd4f6e95',
+                'b': '2634abcfbd6a9638e2fda5ffce85d78b84cb7dae4dc87663f6a6c88099956660'},
+}
+HISTORICAL = '5d345712338a60d8dddd45aa1b7f76393b9bcb0018643371302eda7aa22a5e56'
+
+
+def companion(evidence):
+    packages = []
+
+    def add(name, digest, source, **extra):
+        packages.append(dict(SPDXID='SPDXRef-' + name, name=name, sourceInfo=source,
+                             checksums=[dict(algorithm='SHA256', checksumValue=digest)],
+                             filesAnalyzed=False, downloadLocation='NOASSERTION', copyrightText='NOASSERTION',
+                             licenseDeclared='NOASSERTION', licenseConcluded='NOASSERTION', **extra))
+
+    builds = evidence / 'desktop-rebuild-2026-12-14'
+    require(not builds.is_symlink() and not evidence.is_symlink(), 'invalid evidence directory')
+    for template, pins in PAIRS.items():
+        pairs = set()
+        for label, digest in pins.items():
+            raw = read(builds / ('check-' + label + '.txt'), 8192)
+            require(sha(raw) == digest, 'unexpected verifier record')
+            # Each pinned verifier ends with five hashes, profile and CANDIDATE_OK.
+            hashes = checksums(b''.join(raw.splitlines(keepends=True)[-7:-2]))
+            pairs.add((hashes['root.ext4'], hashes['data.ext4']))
+        require(len(pairs) == 1, 'different disk pairs')
+        root, data = pairs.pop()
+        source = '5c2bfd537 rebuild, paired verifier SHA256: ' + ', '.join(pins.values())
+        add('linux-' + template + '-root.ext4', root, source)
+        add('linux-' + template + '-data.ext4', data, source)
+
+    raw = read(evidence / 'rel12-guest-inventory-2026-12-14.json')
+    require(sha(raw) == HISTORICAL, 'unexpected historical runtime record')
+    runtime = decode(raw)['runtime']
+    for name in ('kernel', 'firecracker', 'jailer'):
+        add(name, runtime[name]['sha256'], 'Separate November Linux smoke record SHA256: ' + HISTORICAL,
+            versionInfo=runtime[name]['version'])
+
+    namespace = sha(json.dumps(packages, sort_keys=True, separators=(',', ':')).encode())
+    return dict(spdxVersion='SPDX-2.3', dataLicense='CC0-1.0', SPDXID='SPDXRef-DOCUMENT',
+                name='shapebox-retained-linux-amd64-artifacts',
+                documentNamespace='https://spdx.org/spdxdocs/shapebox-retained-' + namespace,
+                creationInfo=dict(created='1970-01-01T00:00:00Z', creators=['Tool: guest_spdx.py']),
+                comment='Unsigned records only. No artifact bytes verified or joint installation established.',
+                documentDescribes=[p['SPDXID'] for p in packages], packages=packages)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--companion', type=Path, required=True, metavar='EVIDENCE_DIRECTORY')
+    args = parser.parse_args()
+    try:
+        result = companion(args.companion)
+    except (OSError, ValueError, KeyError, TypeError):
+        parser.error('unreadable or inconsistent artifact records')
+    print(json.dumps(result, sort_keys=True, indent=2))

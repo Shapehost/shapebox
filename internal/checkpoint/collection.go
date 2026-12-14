@@ -243,6 +243,9 @@ func (s *Store) collectWithIntegrityAndDisposals(ctx context.Context, id, pin st
 		if !storeID.MatchString(id) || !storeHash.MatchString(pin) {
 			return ErrInvalid
 		}
+		if err := requireNoExportHold(root, id); err != nil {
+			return err
+		}
 		if r, ok, e := readCollectionLocked(root, id, pin); e != nil {
 			return e
 		} else if ok {
@@ -330,99 +333,7 @@ func (s *Store) collectWithIntegrityAndDisposals(ctx context.Context, id, pin st
 		if e != nil || !ok || !sameCollectionOwnership(o, in.Ownership) {
 			return ErrRecoveryRequired
 		}
-		boundary := func(name string) error {
-			if e := ctx.Err(); e != nil {
-				return e
-			}
-			if hook != nil {
-				return hook(name)
-			}
-			return nil
-		}
-		if e = boundary("intent-durable"); e != nil {
-			return e
-		}
-		dir, e := openCheckpointDir(root, id)
-		if e != nil && !errors.Is(e, unix.ENOENT) {
-			return e
-		}
-		if e == nil {
-			defer unix.Close(dir)
-			actual, e := collectionStat(dir)
-			if e != nil || actual.Device != in.Directory.Device || actual.Inode != in.Directory.Inode {
-				return ErrRecoveryRequired
-			}
-			names, e := inventory(dir, 5)
-			if e != nil {
-				return e
-			}
-			allowed := map[string]int{}
-			for j, name := range collectionNames {
-				allowed[name] = j
-			}
-			// Prevalidate every surviving entry before making any further destructive progress.
-			for _, name := range names {
-				j, ok := allowed[name]
-				if !ok {
-					return ErrRecoveryRequired
-				}
-				f, e := openStoreFile(dir, name, in.Files[j].Bytes)
-				if e != nil {
-					return e
-				}
-				st, e := collectionStat(int(f.Fd()))
-				if e == nil {
-					e = verifyDamagedSurvivor(ctx, f, name, in)
-				}
-				f.Close()
-				if e != nil || st != in.Files[j] {
-					return ErrRecoveryRequired
-				}
-			}
-			for j, name := range collectionNames {
-				if e = boundary("before-unlink-" + name); e != nil {
-					return e
-				}
-				f, e := openStoreFile(dir, name, in.Files[j].Bytes)
-				if errors.Is(e, unix.ENOENT) {
-					continue
-				}
-				if e != nil {
-					return e
-				}
-				st, e := collectionStat(int(f.Fd()))
-				if e == nil {
-					e = verifyDamagedSurvivor(ctx, f, name, in)
-				}
-				f.Close()
-				if e != nil || st != in.Files[j] {
-					return ErrRecoveryRequired
-				}
-				if e = namespaceOp("unlink", "collect-payload:"+name, func() error { return unix.Unlinkat(dir, name, 0) }); e != nil {
-					return e
-				}
-				if e = syncDir(dir, "collect-payload:"+name); e != nil {
-					return e
-				}
-				if e = boundary("after-unlink-" + name); e != nil {
-					return e
-				}
-			}
-			var linked unix.Stat_t
-			if e = unix.Fstatat(root, id, &linked, unix.AT_SYMLINK_NOFOLLOW); e != nil || uint64(linked.Dev) != in.Directory.Device || linked.Ino != in.Directory.Inode || linked.Mode&unix.S_IFMT != unix.S_IFDIR {
-				return ErrRecoveryRequired
-			}
-			if e = boundary("before-rmdir"); e != nil {
-				return e
-			}
-			if e = namespaceOp("rmdir", "collect-directory", func() error { return unix.Unlinkat(root, id, unix.AT_REMOVEDIR) }); e != nil {
-				return e
-			}
-			if e = syncDir(root, "collect-directory"); e != nil {
-				return e
-			}
-		}
-		if e = boundary("directory-absent"); e != nil {
+		if e = removeCollectionPayload(ctx, root, in, hook); e != nil {
 			return e
 		}
 		result = CollectionReceipt{Version: in.Version, ResumeDisposals: in.ResumeDisposals, Manifest: in.Manifest, Ownership: in.Ownership, CollectedAt: time.Now().UTC(), Integrity: in.Integrity}
@@ -439,4 +350,122 @@ func sameIntegrity(a, b *DiskRecoveryEvidence) bool {
 		return a == nil && b == nil
 	}
 	return *a == *b
+}
+
+// Both collectors must authenticate their own intent and ownership before
+// entering this shared inode-checked deletion sequence under the owner lock.
+func removeCollectionPayload(ctx context.Context, root int, in collectionIntent, hook func(string) error) error {
+	id := in.Manifest.CheckpointID
+	var e error
+	boundary := func(name string) error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		if hook != nil {
+			return hook(name)
+		}
+		return nil
+	}
+	if e = boundary("intent-durable"); e != nil {
+		return e
+	}
+	dir, e := openCheckpointDir(root, id)
+	if e != nil && !errors.Is(e, unix.ENOENT) {
+		return e
+	}
+	if e == nil {
+		defer unix.Close(dir)
+		actual, e := collectionStat(dir)
+		if e != nil || !samePublicationDirectory(actual, in.Directory) {
+			return ErrRecoveryRequired
+		}
+		names, e := inventory(dir, 5)
+		if e != nil {
+			return e
+		}
+		allowed := map[string]int{}
+		for j, name := range collectionNames {
+			allowed[name] = j
+		}
+		// Prevalidate every surviving entry before making any further destructive progress.
+		for _, name := range names {
+			j, ok := allowed[name]
+			if !ok {
+				return ErrRecoveryRequired
+			}
+			f, e := openStoreFile(dir, name, in.Files[j].Bytes)
+			if e != nil {
+				return e
+			}
+			st, e := collectionStat(int(f.Fd()))
+			if e == nil {
+				e = verifyDamagedSurvivor(ctx, f, name, in)
+			}
+			f.Close()
+			if e != nil || st != in.Files[j] {
+				return ErrRecoveryRequired
+			}
+		}
+		for j, name := range collectionNames {
+			if e = boundary("before-unlink-" + name); e != nil {
+				return e
+			}
+			f, e := openStoreFile(dir, name, in.Files[j].Bytes)
+			if errors.Is(e, unix.ENOENT) {
+				continue
+			}
+			if e != nil {
+				return e
+			}
+			st, e := collectionStat(int(f.Fd()))
+			if e == nil {
+				e = verifyDamagedSurvivor(ctx, f, name, in)
+			}
+			f.Close()
+			if e != nil || st != in.Files[j] {
+				return ErrRecoveryRequired
+			}
+			if !linkedCollectionEntry(root, id, in.Directory) || !linkedCollectionEntry(dir, name, in.Files[j]) {
+				return ErrRecoveryRequired
+			}
+			if e = namespaceOp("unlink", "collect-payload:"+name, func() error { return unix.Unlinkat(dir, name, 0) }); e != nil {
+				return e
+			}
+			if e = syncDir(dir, "collect-payload:"+name); e != nil {
+				return e
+			}
+			if e = boundary("after-unlink-" + name); e != nil {
+				return e
+			}
+		}
+		if e = boundary("before-rmdir"); e != nil {
+			return e
+		}
+		if !linkedCollectionEntry(root, id, in.Directory) {
+			return ErrRecoveryRequired
+		}
+		if e = namespaceOp("rmdir", "collect-directory", func() error { return unix.Unlinkat(root, id, unix.AT_REMOVEDIR) }); e != nil {
+			return e
+		}
+		if e = syncDir(root, "collect-directory"); e != nil {
+			return e
+		}
+	}
+	if e = boundary("directory-absent"); e != nil {
+		return e
+	}
+	var st unix.Stat_t
+	if unix.Fstatat(root, id, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+// Recheck the name after reading the payload and before removing it. The
+// caller holds the exclusive owner and store locks across both operations.
+func linkedCollectionEntry(parent int, name string, want collectionInode) bool {
+	var st unix.Stat_t
+	return unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+		uint64(st.Dev) == want.Device && st.Ino == want.Inode && uint32(st.Mode) == want.Mode && st.Uid == want.UID && st.Gid == want.GID &&
+		(want.Mode&unix.S_IFMT == unix.S_IFDIR || st.Size == want.Bytes && uint64(st.Nlink) == want.Links)
 }

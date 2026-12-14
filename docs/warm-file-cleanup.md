@@ -31,3 +31,19 @@ The source fixture uses `--checkpoint-file-io --managed-checkpoint --runtime-ins
 A dedicated issuer profile avoids blocking checkpoint CLI operations on the client profile lock. The client sends one 64 KiB chunk of a declared 1 MiB PUT and leaves the stream open without a terminal frame. This is not a protocol acknowledgement: independent authenticated guest execution verifies exact payload bytes, allocated inode and original journal command. Closure must occur after signed Suspend begins and before the captured live attachment expiry, excluding ordinary lease/client timeout as evidence. A separate bounded shell writer appends sequence records, fsyncs the file, and publishes an acknowledgement; its PID/start ticks/boot and advancing RAM sequence must survive both cycles.
 
 The original partial stage remains through two warm resumes, with old data tickets denied. Explicit release must start with at least 30 seconds left on the original command, avoiding automatic expiry cleanup masking the operation. After its exact released receipt, a new partial transfer uses the same basename. Replaying the old terminal receipt must leave the new stream and payload unchanged, followed by explicit cancellation and payload/hold checks for both transfers. Because only one unresolved guest stage is allowed, this live replay is a CP terminal-response preservation test, not a concurrent helper-busy proof. Helper busy/no-cancel behavior is tested separately. No lost-response injection is claimed in this fixture.
+
+## Resume limit checked on 14 December 2026
+
+At `0825d0a64`, the [PostgreSQL fixture](../internal/machines/file_stream_warm_limit_integration_test.go)
+kept a historical transfer open across 32 ordinary synthetic warm resumes.
+The signed cleanup envelope verified at the limit and encoded to 41,936
+bytes. After a 33rd resume, lookup, release and system cleanup refused
+the longer chain. A new transfer remained blocked until the store
+received the original release receipt dated before the last resume.
+It then admitted a successor without changing the current operation.
+
+All five selected warm-cleanup tests passed three times with race
+detection, including retired attempts, network state and concurrent
+suspension. This does not establish a way to generate a missing receipt
+after exceeding the limit. Settle outstanding cleanup before another
+resume at the bound. Installed multi-hop recovery remains unverified.

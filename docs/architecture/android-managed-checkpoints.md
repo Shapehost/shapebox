@@ -57,25 +57,35 @@ qualification reserve. No probe or disk geometry is reduced to fit Linux limits.
 | Helper combined admission |6|18432MiB|172416MiB (168.375GiB)|
 
 Node runtime capacity, project quota and helper qualification reserve must each
-match their contract. The host runtime-memory policy must cover the18GiB combined
-runtime/qualification budget, in addition to2GiB system reserve and256MiB each for
-node/helper. The preflight requires at least20.5GiB available memory and6vCPUs.
-It rejects missing collection/retirement capabilities before admission.
+match their contract. The host runtime-memory policy must cover the 18 GiB combined
+runtime/qualification budget, in addition to 2 GiB system reserve and 256 MiB each for
+node/helper. The preflight requires at least 20.5 GiB available memory and 6 vCPUs.
+The managed contract rejects a missing collection or retirement capability.
+The fixture supplies both flags from its expected configuration. Verify
+installed support separately.
 
-Physical space is a separate check. Conservatively require196.375GiB free
-(201088MiB) beyond already-existing immutable assets: all helper obligations,
-one12GiB retained failed pair and16GiB headroom. Reflink sharing is not a promise
-of free future writes. Existing failed runs, stores and live readers continue to
-consume real space until their own typed cleanup proves release. No global quota,
-VM shape or data disk is resized by this module.
+Both the single-machine API fixture and the managed fixture measure the
+runs filesystem before allocation. After base setup they check the actual
+runtime workspace and record its local measurements in candidate provenance.
+The [capacity evidence guide](../reports/s30-android-capacity-2026-12-14.md)
+identifies the three measured fields and each mode's minimums. Check the
+physical parent separately before reservation, including all retained disks.
 
-Root's read-only parent observation found32logical CPUs, about42GiB available RAM,
-267087519744bytes disk free, and an isolated lab currently4vCPU/16GiB with144GiB data.
-A32GiB/6vCPU/256GiB lab is a preparation proposal only. The144GiB data file currently
-allocates about122.34GiB; fully allocating256GiB would leave about115GiB parent free
-at that observation. Any resize requires fresh parent reserves (at least100GiB free
-both before and after worst-case allocation), terminal lab cleanup, preservation
-checks and root's explicit execution. Current frozen Linux/network runs are untouched.
+Physical space is a separate check. The managed run needs 196.375 GiB
+(201088 MiB) free beyond the existing immutable assets. This covers all
+helper obligations, one 12 GiB retained failed pair and 16 GiB headroom.
+Reflink sharing cannot guarantee space for future writes. Count failed
+runs, stores and live readers until their own typed cleanup proves release.
+This module leaves quotas, VM shape and data disk sizes unchanged.
+
+A historical read-only observation recorded 32 logical CPUs, about 42 GiB
+available RAM and 267087519744 free bytes on the parent. The isolated lab
+had 4 vCPUs, 16 GiB RAM and a 144 GiB data file with about 122.34 GiB
+allocated. At that time the proposed 6 vCPU, 32 GiB lab with a fully
+allocated 256 GiB data disk would have left about 115 GiB free on the
+parent. Recheck the parent reserves before any resize. The resize requires
+at least 100 GiB free both before and after worst-case allocation, terminal
+lab cleanup, preservation checks and root's explicit execution.
 
 ## Remaining controller seam
 

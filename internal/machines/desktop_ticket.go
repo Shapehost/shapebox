@@ -84,7 +84,7 @@ func (s *Store) IssueDesktopTicket(ctx context.Context, p auth.Principal, projec
 		return out, e
 	}
 	out = DesktopTicket{token, id, r.Discovery.Mode, until}
-	return out, tx.Commit()
+	return confirmedResult(out, tx.Commit())
 }
 func (s *Store) ConsumeDesktopTicketFor(ctx context.Context, p auth.Principal, project, machine, id, token string) (DesktopAttachment, error) {
 	var out DesktopAttachment
@@ -143,8 +143,15 @@ func (s *Store) ConsumeDesktopTicketFor(ctx context.Context, p auth.Principal, p
 	if _, e = tx.ExecContext(ctx, `INSERT INTO desktop_attachments(id,desktop_id,identity,created_at,leased_at,expires_at) VALUES($1,$2,$3,$4,$4,$5)`, attachment, id, string(raw), now, until); e != nil {
 		return out, e
 	}
-	out = DesktopAttachment{identity, until}
-	return out, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		// The gateway cannot release an attachment it never received. Keep
+		// the consumed ticket and retained history, but free the live slot.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		_ = s.ReleaseDesktopAttachment(cleanup, p, project, machine, id, attachment)
+		return DesktopAttachment{}, e
+	}
+	return DesktopAttachment{identity, until}, nil
 }
 
 // CheckDesktopAttachment is the independent periodic revocation check; it never
@@ -162,15 +169,15 @@ func (s *Store) desktopAttachment(ctx context.Context, p auth.Principal, project
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
-		return out, e
+		return DesktopAttachment{}, e
 	}
 	defer tx.Rollback()
 	r, e := desktopLoad(ctx, tx, p, project, machine, id, true)
 	if e != nil {
-		return out, e
+		return DesktopAttachment{}, e
 	}
 	if r.Phase != "ready" || r.Result == nil {
-		return out, ErrConflict
+		return DesktopAttachment{}, ErrConflict
 	}
 	var raw []byte
 	e = tx.QueryRowContext(ctx, `SELECT identity,expires_at FROM desktop_attachments WHERE id=$1 AND desktop_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE`, attachment, id).Scan(&raw, &out.ExpiresAt)
@@ -178,35 +185,35 @@ func (s *Store) desktopAttachment(ctx context.Context, p auth.Principal, project
 		return out, ErrStreamRevoked
 	}
 	if e != nil {
-		return out, e
+		return DesktopAttachment{}, e
 	}
 	if desktopDecode(raw, &out.Identity) != nil || out.Identity.Validate() != nil {
-		return out, ErrConflict
+		return DesktopAttachment{}, ErrConflict
 	}
 	expected := guestdesktop.Identity{Runtime: r.Discovery.Runtime, Policy: r.Discovery.Policy, Epochs: r.Result.Epochs, SessionID: id, AttachmentID: attachment, Mode: r.Discovery.Mode}
 	if out.Identity != expected {
-		return out, ErrConflict
+		return DesktopAttachment{}, ErrConflict
 	}
 	out.ExpiresAt = out.ExpiresAt.UTC()
 	if renew {
 		now, until, e := desktopLeaseWindow(ctx, tx, r)
 		if e != nil {
-			return out, e
+			return DesktopAttachment{}, e
 		}
 		result, e := tx.ExecContext(ctx, `UPDATE desktop_attachments SET leased_at=$2,expires_at=$3 WHERE id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp() AND $3>expires_at`, attachment, now, until)
 		if e != nil {
-			return out, e
+			return DesktopAttachment{}, e
 		}
 		n, e := result.RowsAffected()
 		if e != nil {
-			return out, e
+			return DesktopAttachment{}, e
 		}
 		if n != 1 {
-			return out, ErrConflict
+			return DesktopAttachment{}, ErrConflict
 		}
 		out.ExpiresAt = until
 	}
-	return out, tx.Commit()
+	return confirmedResult(out, tx.Commit())
 }
 func (s *Store) ReleaseDesktopAttachment(ctx context.Context, p auth.Principal, project, machine, id, attachment string) error {
 	if !commandID.MatchString(attachment) {

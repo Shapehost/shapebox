@@ -5,6 +5,30 @@ from unittest import mock
 import managed_checkpoint_fixture as fixture
 
 class ManagedCheckpointFixtureTests(unittest.TestCase):
+    def test_replay_needs_both_exact_cli_pairs_in_this_cycle(self):
+        command = {'operation_id': 'op'}
+        calls = {'suspend': [('s', 'cid')] * 2, 'resume': [('r', command)] * 2}
+        self.assertTrue(fixture.exact_key_replay(calls, 'cid', dict(command)))
+        for action in calls:
+            first = calls[action][0]
+            for replies in ([], [first], [first, ('different', first[1])],
+                            [first, (first[0], 'different')], [(None, first[1])] * 2):
+                with self.subTest(action=action, replies=replies):
+                    self.assertFalse(fixture.exact_key_replay(
+                        {**calls, action: replies}, 'cid', command))
+        self.assertFalse(fixture.exact_key_replay(calls, 'other', command))
+        self.assertFalse(fixture.exact_key_replay(calls, 'cid', {'operation_id': 'other'}))
+
+    def test_replay_preserves_command_field_types_but_ignores_object_order(self):
+        command = {'version': 5, 'identity': {'generation': 1}}
+        reordered = {'identity': {'generation': 1}, 'version': 5}
+        for reply, expected in ((reordered, True), (dict(command, version=5.0), False),
+                                (dict(command, identity={'generation': True}), False)):
+            with self.subTest(reply=reply):
+                calls = {'suspend': [('s', 'cid')] * 2,
+                         'resume': [('r', command), ('r', reply)]}
+                self.assertIs(fixture.exact_key_replay(calls, 'cid', command), expected)
+
     def test_running_counter_identity_and_memory_value(self):
         before=fixture.counter_observation('101\n400\n5\n01234567-89ab-cdef-0123-456789abcdef\n1000\n')
         after=dict(before,value=8,unix_time=1005)

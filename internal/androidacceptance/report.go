@@ -30,15 +30,16 @@ type StageTiming struct {
 
 // Cycle is one checkpoint/resume cycle.
 type Cycle struct {
-	Cycle          int      `json:"cycle"`
-	CheckpointID   string   `json:"checkpoint_id,omitempty"`
-	SuspendSeconds float64  `json:"suspend_seconds,omitempty"`
-	ResumeSeconds  float64  `json:"resume_seconds,omitempty"`
-	VerifySeconds  float64  `json:"verify_seconds,omitempty"`
-	CollectSeconds float64  `json:"collect_seconds,omitempty"`
-	ClockSkewMS    *int64   `json:"clock_skew_ms,omitempty"`
-	Passed         bool     `json:"passed"`
-	Failures       []string `json:"failures,omitempty"`
+	Cycle             int      `json:"cycle"`
+	CheckpointID      string   `json:"checkpoint_id,omitempty"`
+	ResumeOperationID string   `json:"resume_operation_id,omitempty"`
+	SuspendSeconds    float64  `json:"suspend_seconds,omitempty"`
+	ResumeSeconds     float64  `json:"resume_seconds,omitempty"`
+	VerifySeconds     float64  `json:"verify_seconds,omitempty"`
+	CollectSeconds    float64  `json:"collect_seconds,omitempty"`
+	ClockSkewMS       *int64   `json:"clock_skew_ms,omitempty"`
+	Passed            bool     `json:"passed"`
+	Failures          []string `json:"failures,omitempty"`
 }
 
 // Measurement summarizes one metric. P95 is reported only with at least 20
@@ -111,6 +112,9 @@ func (r *Report) finish(now time.Time) {
 	sort.Strings(names)
 	for _, name := range names {
 		v := append([]float64(nil), r.samples[name]...)
+		if len(v) == 0 {
+			continue
+		}
 		sort.Float64s(v)
 		m := Measurement{Metric: name, Unit: metricInfo[name][0], Conditions: metricInfo[name][1], Samples: len(v), Min: v[0], Max: v[len(v)-1], Median: percentile(v, 50)}
 		if len(v) >= 20 {
@@ -126,6 +130,12 @@ func (r *Report) finish(now time.Time) {
 	for _, a := range r.Assertions {
 		if !a.Passed {
 			r.Passed = false
+		}
+	}
+	if r.Passed && r.Kind == "android-managed-acceptance" {
+		if err := r.checkCycleEvidence(); err != nil {
+			r.Passed = false
+			r.Failures = append(r.Failures, "checkpoint_cycles: "+err.Error())
 		}
 	}
 }

@@ -445,3 +445,79 @@ func TestControlResponseBoundOverActualHTTP(t *testing.T) {
 		})
 	}
 }
+
+func TestSDKOnlyNoSuchKeyConfirmsObjectAbsence(t *testing.T) {
+	for _, code := range []string{"NoSuchKey", "NoSuchBucket", "NoSuchUpload", ""} {
+		t.Run(code, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if code == "" {
+					http.NotFound(w, r)
+					return
+				}
+				errorXML(w, http.StatusNotFound, code)
+			}))
+			defer server.Close()
+			s, err := New(config(server.URL), credentials())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			ctx := context.Background()
+			raw := []byte("object")
+			k := key(raw)
+			wantOpen, wantDelete := ErrUnavailable, ErrUnavailable
+			if code == "NoSuchKey" {
+				wantOpen, wantDelete = snapshotpublication.ErrNotFound, nil
+			}
+			if _, err := s.Open(ctx, k); !errors.Is(err, wantOpen) {
+				t.Errorf("Open returned %v, want %v", err, wantOpen)
+			}
+			if err := s.Delete(ctx, k); !errors.Is(err, wantDelete) {
+				t.Errorf("Delete returned %v, want %v", err, wantDelete)
+			}
+			if err := s.PutIfAbsent(ctx, k, bytes.NewReader(raw), int64(len(raw))); !errors.Is(err, ErrUnavailable) {
+				t.Errorf("PUT returned %v, want unavailable", err)
+			}
+		})
+	}
+}
+
+func TestSDKExplicitWriteCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		code   string
+		want   error
+	}{
+		{507, "XMinioStorageFull", ErrStorageFull},
+		{507, "InsufficientStorage", ErrStorageFull},
+		{500, "InternalError", ErrUnavailable},
+		{400, "IncompleteBody", ErrUnavailable},
+		{503, "SlowDown", ErrUnavailable},
+		{400, "XMinioStorageFull", ErrUnavailable},
+	} {
+		t.Run(fmt.Sprintf("%d-%s", tc.status, tc.code), func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				errorXML(w, tc.status, tc.code)
+			}))
+			defer server.Close()
+			s, err := New(config(server.URL), credentials())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			raw := []byte("object")
+			err = s.PutIfAbsent(t.Context(), key(raw), bytes.NewReader(raw), int64(len(raw)))
+			if err != tc.want || !errors.Is(err, ErrUnavailable) || calls.Load() != 1 {
+				t.Fatalf("PUT: %v calls=%d", err, calls.Load())
+			}
+			if _, err := s.Open(t.Context(), key(raw)); err != ErrUnavailable {
+				t.Errorf("GET: %v", err)
+			}
+			if err := s.Delete(t.Context(), key(raw)); err != ErrUnavailable {
+				t.Errorf("DELETE: %v", err)
+			}
+		})
+	}
+}

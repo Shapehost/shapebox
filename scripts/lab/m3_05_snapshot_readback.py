@@ -228,7 +228,15 @@ class Driver:
         src = self.machine(o.machine)
         require(src is not None and src.get('observed_state') == 'running' and src.get('runtime_current') is True,
                 'the source machine is not running', Refused)
-        rec['source_generation'] = src.get('generation')
+        node, generation = src.get('node_id'), src.get('generation')
+        require(src.get('project_id') == o.project and isinstance(node, str) and node and
+                type(generation) is int and generation > 0, 'invalid source identity', Refused)
+        rec['source_generation'] = generation
+        rec['source_node'] = node
+
+        def same_source(row):
+            return (row is not None and row.get('project_id') == o.project and row.get('node_id') == node and
+                    type(row.get('generation')) is int and row['generation'] == generation)
 
         self.stage('write')
         marker = 'm305-%s-%s' % (o.run, secrets.token_hex(16))
@@ -242,25 +250,38 @@ class Driver:
 
         self.stage('stop')
         stop = self.cli('stop', ['--machine', o.machine, '--request', self.request('stop')]).get('stop') or {}
-        require(HEX.fullmatch(stop.get('operation_id', '')), 'stop admission malformed')
+        require(stop.get('machine_id') == o.machine and stop.get('node_id') == node and
+                HEX.fullmatch(stop.get('operation_id', '')), 'stop admission malformed')
         rec['stop_operation'] = stop['operation_id']
-        self.wait_machine(o.machine, 'stopped')
+        require(same_source(self.wait_machine(o.machine, 'stopped')), 'source changed during stop')
 
         self.stage('snapshot')
         snap = self.cli('snapshot-create', ['--machine', o.machine, '--request', self.request('snapshot')]).get('snapshot') or {}
-        require(HEX.fullmatch(snap.get('id', '')) and snap.get('source_machine_id') == o.machine, 'snapshot admission malformed')
+        require(HEX.fullmatch(snap.get('id', '')) and snap.get('source_machine_id') == o.machine and
+                snap.get('project_id') == o.project and snap.get('node_id') == node, 'snapshot admission malformed')
         rec['snapshot'] = snap['id']
         while True:
             s = self.cli('snapshot', ['--snapshot', snap['id']])
+            require(all(s.get(k) == snap[k] for k in ('id', 'source_machine_id', 'project_id', 'node_id')),
+                    'snapshot identity changed')
             if s.get('state') == 'ready':
                 break
             require(s.get('state') == 'capturing', 'snapshot state %s' % s.get('state'))
             time.sleep(min(POLL_S, self.seconds()))
         m = s.get('manifest') or {}
         require(m.get('consistency') == 'offline' and m.get('durability') == 'local_ready', 'snapshot manifest is not offline/local_ready')
-        require((m.get('command') or {}).get('source_machine_id') == o.machine, 'snapshot manifest names another machine')
+        cmd = m.get('command')
+        require(isinstance(cmd, dict), 'snapshot command malformed')
+        require(cmd.get('project_id') == o.project and cmd.get('snapshot_id') == snap['id'] and
+                cmd.get('source_machine_id') == o.machine and cmd.get('source_node_id') == node and
+                type(cmd.get('source_generation')) is int and cmd['source_generation'] == generation and
+                cmd.get('stop_operation_id') == rec['stop_operation'], 'snapshot does not match the observed stop')
+        require(isinstance(s.get('manifest_sha256'), str) and DIGEST.fullmatch(s['manifest_sha256']),
+                'snapshot manifest digest malformed')
         for role in ('root', 'data'):
             require(DIGEST.fullmatch((m.get(role) or {}).get('sha256', '')), 'snapshot %s digest malformed' % role)
+        rec['manifest_source'] = {k: cmd[k] for k in ('project_id', 'source_machine_id', 'source_generation',
+                                                       'source_node_id', 'snapshot_id', 'stop_operation_id')}
         rec['manifest'] = {'consistency': m['consistency'], 'durability': m['durability'], 'sha256': s.get('manifest_sha256'),
                            'root_sha256': m['root']['sha256'], 'data_sha256': m['data']['sha256']}
         rec['clean_shutdown_proof'] = 'snapshot admitted: unforced guest_shutdown_observed with both filesystems (snapshot.go snapshotStopped)'
@@ -269,7 +290,9 @@ class Driver:
         fork = self.cli('snapshot-restore', ['--snapshot', snap['id'], '--request', self.request('fork')]).get('machine') or {}
         require(HEX.fullmatch(fork.get('id', '')) and fork['id'] != o.machine, 'fork admission malformed')
         rec['fork_machine'] = fork['id']
-        self.wait_machine(fork['id'], 'running')
+        require(fork.get('project_id') == o.project and fork.get('node_id') == node, 'fork placement differs')
+        running = self.wait_machine(fork['id'], 'running')
+        require(running.get('project_id') == o.project and running.get('node_id') == node, 'running fork placement differs')
 
         self.stage('readback')
         out = self.execute(fork['id'], READ, 'readback')
@@ -285,7 +308,9 @@ class Driver:
         self.stage('source_after')
         after = self.machine(o.machine)
         rec['source_after'] = {'observed_state': (after or {}).get('observed_state'), 'generation': (after or {}).get('generation')}
-        equal = all(c['equal'] for c in comparison) and rec['fork_boot_differs'] and rec['source_after']['observed_state'] == 'stopped'
+        rec['source_after']['same_identity'] = same_source(after)
+        equal = (all(c['equal'] for c in comparison) and rec['fork_boot_differs'] and
+                 rec['source_after']['observed_state'] == 'stopped' and rec['source_after']['same_identity'])
         rec['verdict'] = 'readback_equal' if equal else 'readback_DIFFERS'
         rec['utc_end'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
         self.stage('complete')

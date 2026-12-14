@@ -94,7 +94,7 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 		return ErrInvalid
 	}
 	if _, e := api.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.prefix + key)}); e != nil {
-		e = cleanError(ctx, e)
+		e = cleanErrorFor(ctx, e, "NoSuchKey")
 		if errors.Is(e, snapshotpublication.ErrNotFound) {
 			return ctx.Err()
 		}
@@ -219,7 +219,7 @@ func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff ti
 			}
 			_, e := api.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String(s.bucket), Key: upload.Key, UploadId: upload.UploadId})
 			if e != nil {
-				e = cleanError(ctx, e)
+				e = cleanErrorFor(ctx, e, "NoSuchUpload")
 				if !errors.Is(e, snapshotpublication.ErrNotFound) {
 					return returned, e
 				}

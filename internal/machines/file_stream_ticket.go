@@ -35,7 +35,7 @@ func (s *Store) IssueFileTransferTicket(ctx context.Context, p auth.Principal, p
 		return out, e
 	}
 	if r.Descriptor == nil || !((r.Input.Action == "put" && r.Phase == "allocated") || (r.Input.Action == "get" && r.Phase == "prepared")) {
-		return out, ErrConflict
+		return FileTransferTicket{}, ErrConflict
 	}
 	var b [32]byte
 	if _, e = rand.Read(b[:]); e != nil {
@@ -45,9 +45,9 @@ func (s *Store) IssueFileTransferTicket(ctx context.Context, p auth.Principal, p
 	hash, _ := transferTokenHash(out.Ticket)
 	e = tx.QueryRowContext(ctx, `UPDATE file_transfers SET ticket_hash=$2,ticket_expires_at=LEAST(clock_timestamp()+interval '30 seconds',$3,(SELECT expires_at FROM auth_sessions WHERE id=$4)) WHERE id=$1 AND (attachment_expires_at IS NULL OR attachment_expires_at<=clock_timestamp()) RETURNING ticket_expires_at`, id, hash, r.ExpiresAt, p.SessionID).Scan(&out.ExpiresAt)
 	if e != nil {
-		return out, ErrConflict
+		return FileTransferTicket{}, ErrConflict
 	}
-	return out, tx.Commit()
+	return confirmedResult(out, tx.Commit())
 }
 func (s *Store) ConsumeFileTransferTicket(ctx context.Context, p auth.Principal, project, machine, identifier, token string) (FileTransfer, string, error) {
 	var empty FileTransfer
@@ -79,7 +79,16 @@ func (s *Store) ConsumeFileTransferTicket(ctx context.Context, p auth.Principal,
 	if n != 1 {
 		return empty, "", transferTicketRefusal(ctx, tx, identifier, hash)
 	}
-	return r, attachment, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		// No caller received the attachment ID. If the consume committed,
+		// free only that unsent lease and leave its ticket spent. On rollback
+		// or replacement the attachment ID no longer matches.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		_ = s.EndFileTransferAttachment(cleanup, identifier, attachment)
+		return empty, "", e
+	}
+	return r, attachment, nil
 }
 func (s *Store) EndFileTransferAttachment(ctx context.Context, id, attachment string) error {
 	_, e := s.db.ExecContext(ctx, `UPDATE file_transfers SET attachment_expires_at=NULL WHERE id=$1 AND attachment_id=$2`, id, attachment)

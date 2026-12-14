@@ -19,7 +19,7 @@ This page covers four things:
 
 | Component | Credential | Calls it makes | Where |
 | --- | --- | --- | --- |
-| Every node with `publication_reconciliation` | One access key per destination, in the protected backend file (`credentials_file`). The installer gives every node the same path. | `PutObject` with `If-None-Match: *`, `GetObject`; at most every 6 h, whenever the control plane has no collection for it, `ListMultipartUploads` and `AbortMultipartUpload` for uploads older than 24 h (stale multipart sweep, `internal/nodeclient/publication_collection.go:21-24`, `:69`); as collector also `DeleteObject` and `ListObjectsV2`. With `publication_bucket_check`: `GetBucketVersioning`, `GetObjectLockConfiguration` | `internal/publicationconfig/config.go:140` (`Load`), `internal/serviceinstall/publication_config.go:90`, `internal/serviceinstall/apply.go:344`, `cmd/node-agent/main.go:281` |
+| Every node with `publication_reconciliation` | One access key per destination, in the protected backend file (`credentials_file`). The installer gives every node the same path. | `PutObject` with `If-None-Match: *`, `GetObject`; at most every 6 h, whenever the control plane has no collection for it, `ListMultipartUploads` and `AbortMultipartUpload` for uploads older than 24 h (stale multipart sweep, `internal/nodeclient/publication_collection.go:21-24`, `:69`); as collector also `DeleteObject` and `ListObjectsV2`. With `publication_bucket_check`: `GetBucketVersioning`, `GetObjectLockConfiguration` | `internal/publicationconfig/config.go:154` (`Load`), `internal/serviceinstall/publication_config.go:104`, `internal/serviceinstall/apply.go:344`, `cmd/node-agent/main.go:281` |
 | `control-plane-recovery` (artifact verification) | The same backend files, given with `--publication-backend` | `GetObject` only | `cmd/control-plane-recovery/main.go:243`, `internal/cprecovery/artifacts.go:297` |
 | The control plane service | None. It records manifest digests and hands out collection plans, but never contacts the bucket. | — | — |
 
@@ -32,8 +32,8 @@ credential must be allowed to delete.
 
 | Call | Object | Where |
 | --- | --- | --- |
-| `PutObject` with `If-None-Match: *` (never overwrites) | chunk, then manifest last | `internal/snapshotstore/s3.go:262`; callers `internal/snapshotpublication/engine.go:97`, `:118`, `versioned.go:63`, `:82` |
-| `DeleteObject` (one exact key, absence is success) | unreferenced chunks, then the target manifest last | `internal/snapshotstore/maintenance.go:96`; callers `internal/snapshotpublication/collect.go:299`, `:320`, `sweep.go:289`, `:325` |
+| `PutObject` with `If-None-Match: *` (never overwrites) | chunk, then manifest last | `internal/snapshotstore/s3.go:280`; callers `internal/snapshotpublication/engine.go:97`, `:118`, `versioned.go:63`, `:82` |
+| `DeleteObject` (one exact key, absence is success) | unreferenced chunks, then the target manifest last | `internal/snapshotstore/maintenance.go:96`; callers `internal/snapshotpublication/collect.go:299`, `:320`, `sweep.go:306`, `:342` |
 | `AbortMultipartUpload` (owned keys, older than 24 h) | stale multipart uploads; every node, at most every 6 h, when it has no collection | `internal/snapshotstore/maintenance.go:220`; caller `internal/nodeclient/publication_collection.go:252`, cadence and age `:21-24`, `:232` |
 
 The product itself never overwrites an object. The only deletions are
@@ -51,8 +51,8 @@ are their content digests.
 | Overwrite a manifest, even with another canonical manifest bound to the same source | Yes, refused before any output write: the digest differs from the control-plane pin (`ErrConflict`) | `internal/snapshotpublication/versioned.go:217`, `internal/nodeclient/publication_restore.go:251`, `:286`, `internal/cprecovery/artifacts.go:297` |
 | Roll an object back to an older version (versioned bucket: delete the newest version) | Same as overwrite: the older bytes are refused | as above |
 | Delete a chunk or manifest | Reported missing (`ErrNotFound`) **only when read**: at restore, at control-plane recovery verification, or at collection. Without versioning, the data cannot be recovered. | as above |
-| Roll back a manifest that collection reads | Collection stops before its first deletion (`ErrRetained`), so a rollback cannot turn into deletion of chunks other publications still need. Not pinned, because the control plane has no digest for them yet: a protector still being published, and a foreign manifest. Those are checked only for canonical form and source binding, so a replacement is used as found; the publish step then verifies every byte it references before the control plane records it | `internal/snapshotpublication/collect.go:232`, `:252`, `sweep.go:340` |
-| Delete or overwrite during a first publish | A conflicting existing object fails readback verification, so the publication is not completed | `internal/nodeclient/publication.go:247-255` |
+| Roll back a manifest that collection reads | Collection stops before its first deletion (`ErrRetained`), so a rollback cannot turn into deletion of chunks other publications still need. Not pinned, because the control plane has no digest for them yet: a protector still being published, and a foreign manifest. Those are checked only for canonical form and source binding, so a replacement is used as found; the publish step then verifies every byte it references before the control plane records it | `internal/snapshotpublication/collect.go:232`, `:252`, `sweep.go:357` |
+| Delete or overwrite during a first publish | A conflicting existing object fails readback verification, so the publication is not completed | `internal/nodeclient/publication.go:248-256` |
 
 Tests: `TestBucketWriterTamperAndRollbackRefusedOnPinnedRead` and
 `TestBucketWriterRollbackRetainsCollection` (`internal/snapshotstore`), run
@@ -79,10 +79,17 @@ Two optional `node.json` settings, both off by default. Each requires
 | `"publication_bucket_check": true` | At `run` start, and then hourly, the node reads the destination bucket's versioning and object-lock configuration. It exports the result as `shapebox_node_publication_bucket_protection{control="versioning"\|"object_lock"}`: 1 enabled, 0 not enabled, -1 unknown. It never changes the bucket. |
 | `"require_bucket_versioning": true` | Turns the check on, and `run` refuses to start unless the provider confirms `Status=Enabled`. Unknown (no permission, unsupported operation, outage) also refuses. Startup is refused before any publication worker or control-plane request. If versioning is turned off while the node is running, the node reports it but keeps working, so in-flight publications are not stranded. |
 
-Object lock counts as enabled only when it is on **and** has a default
-retention rule (GOVERNANCE or COMPLIANCE, with a positive number of days or
-years). Publication PUTs carry no per-object retention, so object lock without
-a default rule protects nothing written here.
+The versioning check requires a single bucket-wide S3 configuration. A
+provider can report `Enabled` while excluding publication keys from
+versioning. MinIO prefix exclusions, purge-on-delete extensions, duplicate
+status fields and other unrecognized versioning elements return `unknown`
+even if the response also says `Enabled`. Use a bucket with standard
+bucket-wide versioning. The object-lock check runs independently.
+
+Object lock requires a positive GOVERNANCE or COMPLIANCE default in days
+or years. Publication PUTs carry no individual retention. Duplicate fields,
+both period units, filters or unknown extensions return `unknown` for
+object lock. Versioning is still evaluated independently.
 
 The default is off on purpose. Requiring versioning or object lock is a
 provider decision (D-05), and the check needs two extra read permissions.

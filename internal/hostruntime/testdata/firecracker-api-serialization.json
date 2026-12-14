@@ -28,6 +28,6 @@
       "reads": "CreateSnapshot runs create_snapshot under the VMM lock and returns only after it, logging \"'create full snapshot' VMM action took N us\" before Ok."
     }
   ],
-  "proven": "Nothing on a real Firecracker yet. TestFirecrackerAPISerializationPin proves only that every Firecracker version the helper accepts is this pin's version. TestFirecrackerInspectWaitsForCutSnapshot proves the assumption on the pinned binary when run with KVM and the artifacts it names; the lab container has no KVM, so it skips there.",
+  "proven": "TestFirecrackerAPISerializationPin checks version and binary consistency. TestFirecrackerInspectWaitsForCutSnapshot passed S0(a,b) on lab02 with this binary on 14 December 2026. See docs/reports/firecracker-cut-2026-12-14.md for the original input digest and limits. A skipped test provides no evidence.",
   "inferred": "From the v1.16.0 source above: an Inspect answered after the cut was queued behind the snapshot create's VMM action, so that action had returned. Firecracker does not document request scheduling; a source reading is not a contract."
 }

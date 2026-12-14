@@ -125,9 +125,9 @@ func (s *Store) RequestOrdinaryResumeRecoveryRepair(ctx context.Context, actor, 
 		}
 		out, err = readOrdinaryRecoveryRepair(ctx, tx, old)
 		if err != nil {
-			return
+			return OrdinaryResumeRecoveryRepairOperation{}, false, err
 		}
-		return out, true, tx.Commit()
+		return confirmedRelease(out, true, tx.Commit())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return
@@ -206,7 +206,7 @@ func (s *Store) RequestOrdinaryResumeRecoveryRepair(ctx context.Context, actor, 
 		return out, false, err
 	}
 	out = OrdinaryResumeRecoveryRepairOperation{CheckpointID: o.CheckpointID, Command: command, IssuerID: actor, Sequence: count + 1}
-	return out, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.repair", "machine.checkpoint.ordinary-resume-recovery-repair", project, machine, repairID))
+	return confirmedRelease(out, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.repair", "machine.checkpoint.ordinary-resume-recovery-repair", project, machine, repairID)))
 }
 func (s *Store) NextOrdinaryResumeRecoveryRepair(ctx context.Context, leaf *x509.Certificate, id, hash string) (out OrdinaryResumeRecoveryRepairOperation, err error) {
 	if !commandID.MatchString(id) || !commandHash.MatchString(hash) {
@@ -219,12 +219,15 @@ func (s *Store) NextOrdinaryResumeRecoveryRepair(ctx context.Context, leaf *x509
 	defer tx.Rollback()
 	out, _, _, err = ordinaryRepairNode(ctx, tx, leaf, id)
 	if err != nil {
-		return
+		return OrdinaryResumeRecoveryRepairOperation{}, err
 	}
 	if out.Command.SHA256() != hash {
-		return out, ErrConflict
+		return OrdinaryResumeRecoveryRepairOperation{}, ErrConflict
 	}
-	return out, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return OrdinaryResumeRecoveryRepairOperation{}, err
+	}
+	return out, nil
 }
 func (s *Store) PrepareOrdinaryResumeRecoveryRepair(ctx context.Context, leaf *x509.Certificate, id, hash string) (q hostruntime.OrdinaryResumeRecoveryRepairPreparationRequest, g executiongrant.Grant, err error) {
 	if !commandID.MatchString(id) || !commandHash.MatchString(hash) {
@@ -258,23 +261,26 @@ func (s *Store) PrepareOrdinaryResumeRecoveryRepair(ctx context.Context, leaf *x
 		return q, g, ErrConflict
 	}
 	if len(raw) > 0 && (json.Unmarshal(raw, &q) != nil || !q.Valid() || q.Repair.SHA256() != p.Command.SHA256()) {
-		return q, g, ErrConflict
+		return hostruntime.OrdinaryResumeRecoveryRepairPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 	}
 	if !q.ValidAt(now) {
 		q = hostruntime.OrdinaryResumeRecoveryRepairPreparationRequest{Version: 1, Repair: p.Command, Request: hostruntime.OrdinaryResumeRecoveryPreparationRequest{Version: 1, Command: o.Command, IssuedAt: now, ExpiresAt: now.Add(5 * time.Minute)}}
 		if !q.Valid() {
-			return q, g, ErrConflict
+			return hostruntime.OrdinaryResumeRecoveryRepairPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 		}
 		body, _ := json.Marshal(q)
 		if _, err = tx.ExecContext(ctx, `UPDATE checkpoint_ordinary_recovery_repairs SET preparation_request=$2 WHERE repair_id=$1`, id, string(body)); err != nil {
-			return
+			return hostruntime.OrdinaryResumeRecoveryRepairPreparationRequest{}, executiongrant.Grant{}, err
 		}
 	}
 	g, err = s.signer.SignCheckpoint(executiongrant.OrdinaryResumeRecoveryRepairPrepareScope, q.SHA256(), r.NodeID, o.Command.Resume.Identity.NodeGenerationSHA256, id, now, q.Request.ExpiresAt)
 	if err != nil {
-		return
+		return hostruntime.OrdinaryResumeRecoveryRepairPreparationRequest{}, executiongrant.Grant{}, err
 	}
-	return q, g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return hostruntime.OrdinaryResumeRecoveryRepairPreparationRequest{}, executiongrant.Grant{}, err
+	}
+	return q, g, nil
 }
 func (s *Store) AuthorizeOrdinaryResumeRecoveryRepair(ctx context.Context, leaf *x509.Certificate, e hostruntime.OrdinaryResumeRecoveryRepairExecution) (g executiongrant.Grant, err error) {
 	if !e.Valid() {
@@ -322,15 +328,18 @@ func (s *Store) AuthorizeOrdinaryResumeRecoveryRepair(ctx context.Context, leaf 
 	}
 	g, err = s.signer.SignCheckpoint(executiongrant.OrdinaryResumeRecoveryRepairScope, e.SHA256(), r.NodeID, o.Command.Resume.Identity.NodeGenerationSHA256, p.Command.RepairID, now, until)
 	if err != nil {
-		return
+		return executiongrant.Grant{}, err
 	}
 	body, _ := json.Marshal(e)
 	grant, _ := json.Marshal(g)
 	_, err = tx.ExecContext(ctx, `INSERT INTO checkpoint_ordinary_repair_grants(repair_id,sequence,execution_sha256,request,execution,grant_body) VALUES($1,$2,$3,$4,$5,$6)`, p.Command.RepairID, count+1, e.SHA256(), string(raw), string(body), string(grant))
 	if err != nil {
-		return
+		return executiongrant.Grant{}, err
 	}
-	return g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return executiongrant.Grant{}, err
+	}
+	return g, nil
 }
 
 func ordinaryRepairIssuedResult(public string, c hostruntime.OrdinaryResumeRecoveryCommand, qRaw, eRaw, gRaw []byte, r hostruntime.OrdinaryResumeRecoveryResult) (hostruntime.OrdinaryResumeRecoveryRepairResult, bool) {
@@ -394,7 +403,7 @@ func (s *Store) CompleteOrdinaryResumeRecoveryRepair(ctx context.Context, leaf *
 		if p.Result.SHA256() != input.SHA256() {
 			return out, false, ErrConflict
 		}
-		return *p.Result, true, tx.Commit()
+		return confirmedRelease(*p.Result, true, tx.Commit())
 	}
 	// Historical completion remains reportable after issuer revocation or a
 	// later repair admission. Fresh authority checks belong only to prepare/sign.
@@ -464,7 +473,7 @@ func (s *Store) CompleteOrdinaryResumeRecoveryRepair(ctx context.Context, leaf *
 	if err = s.settleOrdinaryRecoveryRepairs(ctx, tx, input.Recovery); err != nil {
 		return out, false, err
 	}
-	return input, false, tx.Commit()
+	return confirmedRelease(input, false, tx.Commit())
 }
 
 // Settle only from a verified terminal result, under the base recovery lock.

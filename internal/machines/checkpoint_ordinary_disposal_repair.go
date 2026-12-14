@@ -111,7 +111,7 @@ func (s *Store) RepairOrdinaryResumeDisposal(ctx context.Context, actor, project
 		if e != nil {
 			return zero, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, false, err
@@ -197,7 +197,7 @@ func (s *Store) RepairOrdinaryResumeDisposal(ctx context.Context, actor, project
 	if err = observationEvent(ctx, tx, repairID, "operation.requested", 0, body); err != nil {
 		return zero, false, err
 	}
-	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.repair", "machine.checkpoint.ordinary-disposal-repair", project, machine, repairID))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.repair", "machine.checkpoint.ordinary-disposal-repair", project, machine, repairID)))
 }
 
 func ordinaryDisposalRepairNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, repairID string) (OrdinaryDisposalRepairOperation, OrdinaryResumeDisposalOperation, CheckpointOperation, error) {
@@ -244,7 +244,10 @@ func (s *Store) NextOrdinaryDisposalRepair(ctx context.Context, leaf *x509.Certi
 	if r.Command.SHA256() != hash {
 		return zero, ErrConflict
 	}
-	return r, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return zero, err
+	}
+	return r, nil
 }
 func (s *Store) PrepareOrdinaryDisposalRepair(ctx context.Context, leaf *x509.Certificate, repairID, hash string) (hostruntime.OrdinaryResumeDisposalPreparationRequest, executiongrant.Grant, error) {
 	var q hostruntime.OrdinaryResumeDisposalPreparationRequest
@@ -277,23 +280,26 @@ func (s *Store) PrepareOrdinaryDisposalRepair(ctx context.Context, leaf *x509.Ce
 	}
 	now = now.UTC()
 	if len(raw) > 0 && (json.Unmarshal(raw, &q) != nil || !q.Valid() || q.Command.SHA256() != hash || q.Repair != r.Repair) {
-		return q, g, ErrConflict
+		return hostruntime.OrdinaryResumeDisposalPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 	}
 	if !q.ValidAt(now) {
 		q = hostruntime.OrdinaryResumeDisposalPreparationRequest{Version: 1, Command: d.Command, Repair: r.Repair, IssuedAt: now, ExpiresAt: now.Add(5 * time.Minute)}
 		if !q.Valid() {
-			return q, g, ErrConflict
+			return hostruntime.OrdinaryResumeDisposalPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 		}
 		body, _ := json.Marshal(q)
 		if _, err = tx.ExecContext(ctx, `UPDATE checkpoint_ordinary_disposal_repairs SET preparation_request=$2 WHERE repair_id=$1`, repairID, string(body)); err != nil {
-			return q, g, err
+			return hostruntime.OrdinaryResumeDisposalPreparationRequest{}, executiongrant.Grant{}, err
 		}
 	}
 	g, err = s.signer.SignCheckpoint(executiongrant.OrdinaryResumeDisposalPrepareScope, q.SHA256(), cp.NodeID, d.Command.Recovery.Command.Resume.Identity.NodeGenerationSHA256, r.Repair.OperationID, now, q.ExpiresAt)
 	if err != nil {
-		return q, g, err
+		return hostruntime.OrdinaryResumeDisposalPreparationRequest{}, executiongrant.Grant{}, err
 	}
-	return q, g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return hostruntime.OrdinaryResumeDisposalPreparationRequest{}, executiongrant.Grant{}, err
+	}
+	return q, g, nil
 }
 func (s *Store) AuthorizeOrdinaryDisposalRepair(ctx context.Context, leaf *x509.Certificate, input hostruntime.OrdinaryResumeDisposalExecution) (executiongrant.Grant, error) {
 	var g executiongrant.Grant
@@ -329,9 +335,22 @@ func (s *Store) AuthorizeOrdinaryDisposalRepair(ctx context.Context, leaf *x509.
 	if json.Unmarshal(raw, &q) != nil || !q.ValidAt(now) || q.Command.SHA256() != d.Command.SHA256() || q.Repair != r.Repair || p.RequestSHA256 != q.SHA256() || p.PreparedAt.Before(q.IssuedAt) || p.PreparedAt.After(now.Add(5*time.Second)) || !p.ExpiresAt.After(now) || p.ExpiresAt.After(q.ExpiresAt) {
 		return g, ErrConflict
 	}
+	// The initial command and every repair share the disposal ledger.
+	// Only the current repair may replay its own still-valid grant.
 	var count int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_ordinary_disposal_grants WHERE operation_id=$1`, d.Command.OperationID).Scan(&count); err != nil {
+	var previous []byte
+	if err = tx.QueryRowContext(ctx, `SELECT count(*),
+ (SELECT grant_body FROM checkpoint_ordinary_disposal_grants WHERE operation_id=$1 AND execution_sha256=$2 ORDER BY sequence DESC LIMIT 1)
+ FROM checkpoint_ordinary_disposal_grants WHERE operation_id=$1`, d.Command.OperationID, input.SHA256()).Scan(&count, &previous); err != nil {
 		return g, err
+	}
+	var recorded executiongrant.Grant
+	if len(previous) > 0 && json.Unmarshal(previous, &recorded) == nil && !recorded.Payload.ExpiresAt.After(p.ExpiresAt) &&
+		executiongrant.VerifyCheckpointFor(s.signer.PublicKey(), recorded, executiongrant.OrdinaryResumeDisposalScope, input.SHA256(), cp.NodeID, cp.ResumeCommand.NodeGeneration, r.Repair.OperationID, now) == nil {
+		if err = tx.Commit(); err != nil {
+			return g, err
+		}
+		return recorded, nil
 	}
 	if count >= 16 {
 		return g, ErrConflict
@@ -342,14 +361,17 @@ func (s *Store) AuthorizeOrdinaryDisposalRepair(ctx context.Context, leaf *x509.
 	}
 	g, err = s.signer.SignCheckpoint(executiongrant.OrdinaryResumeDisposalScope, input.SHA256(), cp.NodeID, cp.ResumeCommand.NodeGeneration, r.Repair.OperationID, now, until)
 	if err != nil {
-		return g, err
+		return executiongrant.Grant{}, err
 	}
 	body, _ := json.Marshal(input)
 	gbody, _ := json.Marshal(g)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO checkpoint_ordinary_disposal_grants(operation_id,sequence,execution_sha256,request,execution,grant_body) VALUES($1,$2,$3,$4,$5,$6)`, d.Command.OperationID, count+1, input.SHA256(), string(raw), string(body), string(gbody)); err != nil {
-		return g, err
+		return executiongrant.Grant{}, err
 	}
-	return g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return executiongrant.Grant{}, err
+	}
+	return g, nil
 }
 
 // Completion records repair outcomes without rewriting any issued intent. A

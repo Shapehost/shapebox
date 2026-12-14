@@ -63,14 +63,14 @@ affinity, such a user is admitted on about 1 in N attempts during a login flood
 
 ### Login page during a flood
 
-Every request a browser needs to show the login form (about 70 requests: the
+Every request a browser needs to show the login form (18 requests including the
 page, styles, scripts and their module imports, `GET /v1/oidc/config` and the
 cookieless `GET /v1/session`, which answers 401) is served from memory without
 any database access. These requests have their own ceiling,
 `login_page_global`, so a flood of database-backed anonymous requests that
 exhausts `anonymous_global` does not keep a browser from loading the login
-form. They are still charged to their client address; the default `client`
-burst of 120 covers one whole page load. The `client` bucket is the same one
+form. The default `client` burst of 120 covers two cold sign-ins. Desktop
+Connect loads 52 noVNC modules on demand. The `client` bucket is the same one
 that database-backed anonymous requests use, so raising it to 120 also raised
 the per-address burst of those requests from 60 to 120 (the rate, 20 per
 second, and `anonymous_global` are unchanged).
@@ -442,8 +442,8 @@ gateway is disabled. The `shared` limits apply to every process together and
 must be the same in every process's configuration (each process charges with
 its own configured rate). The credential shared budgets are fixed. The login page reserve, the OIDC reserve and the known
 address set are fixed, not configurable. The `client` default was 60 before the
-login page budget; one login page load is about 70 requests, so raise it, never
-lower it below that, if you tune it.
+login page budget. Allow for the full dashboard with desktop modules
+(70 requests) and concurrent users behind one address when tuning it.
 
 `client` and `authenticated_client` key an IPv4 address or an IPv6 /64.
 Each keyed set holds at most 16,384 addresses or users (4,096 nodes). A bucket is

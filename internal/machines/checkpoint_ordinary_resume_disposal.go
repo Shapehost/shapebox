@@ -128,7 +128,7 @@ func (s *Store) DisposeOrdinaryResume(ctx context.Context, actor, project, machi
 		if e != nil {
 			return zero, false, e
 		}
-		return o, true, tx.Commit()
+		return confirmedRelease(o, true, tx.Commit())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, false, err
@@ -194,5 +194,5 @@ func (s *Store) DisposeOrdinaryResume(ctx context.Context, actor, project, machi
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, body); err != nil {
 		return zero, false, err
 	}
-	return o, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.dispose", "machine.checkpoint.ordinary-resume-dispose", project, machine, operation))
+	return confirmedRelease(o, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.dispose", "machine.checkpoint.ordinary-resume-dispose", project, machine, operation)))
 }

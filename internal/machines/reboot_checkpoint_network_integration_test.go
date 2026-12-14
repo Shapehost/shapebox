@@ -3,6 +3,9 @@
 package machines
 
 import (
+	"context"
+	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"reflect"
 	"sort"
@@ -13,16 +16,46 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
+// Keep the admitted resume route and checkpoint manifest in both graphs.
+// Only the network journal and pool records should vary between them.
+func rebootCheckpointNetworkFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x509.Certificate, Command, RebootRegistration) {
+	t.Helper()
+	s, db, ctx, cert, start, input := rebootCPFixtureWithNetwork(t, true)
+	if e := s.ConfigureCapacity(ctx, "admin", start.NodeID, Capacity{VCPUs: 10, MemoryMiB: 10000, DiskMiB: 100000}); e != nil {
+		t.Fatal(e)
+	}
+	g := &input.Graph
+	if _, e := db.ExecContext(ctx, `UPDATE machine_runtime_observations SET report=jsonb_set(report,'{status,profile_sha256}',to_jsonb($2::text)) WHERE operation_id=$1`, start.OperationID, g.Owners[0].ProfileSHA256); e != nil {
+		t.Fatal(e)
+	}
+	resume := warmCleanupCycle(t, s, ctx, cert, start, "reboot-network")
+	manifest := resume.CheckpointResume.Manifest
+	node := g.Nodes[0]
+	route := *node.Route
+	route.OperationID, route.CommandSHA256 = resume.OperationID, resume.SHA256()
+	node.Route = &route
+	node.Path = "fleet/" + resume.OperationID + ".json"
+	node.Identity.Inode = 19
+	node.ContentSHA256 = rebootTestHash(route)
+	g.Nodes = append(g.Nodes, node)
+	sort.Slice(g.Nodes, func(i, j int) bool { return g.Nodes[i].Path < g.Nodes[j].Path })
+	g.Nodes = append(g.Nodes, hostruntime.RecoveryGraphNode{Kind: "manifest", OwnerOperationID: start.OperationID, Path: "fleet/" + start.OperationID + "/checkpoint-artifacts/" + manifest.CheckpointID + "/manifest.json", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 20}, Mode: 0600, Links: 1, Size: 512, ContentSHA256: rebootTestHash(manifest), Manifest: &manifest})
+	input.Registration.GraphSHA256 = g.SHA256()
+	if !input.Registration.ValidFor(*g) {
+		t.Fatal("invalid baseline resume graph")
+	}
+	return s, db, ctx, cert, resume, input
+}
+
 // rebootCheckpointNetworkGraph adds to in's graph the nodes the CKP-06 N2
 // adapter emits for a completed restricted warm resume of the graph's first
 // owner: the checkpoint-network journal (intent, result, result) and the
 // stage-shaped pool set (network), with the tenant pool directory. The
 // control plane reads no row for them (design §3.2: checkpoints register by
 // suspend receipt and manifest, and the CP reads no pool record).
-func rebootCheckpointNetworkGraph(t *testing.T, in RebootRegistration) RebootRegistration {
+func rebootCheckpointNetworkGraph(t *testing.T, in RebootRegistration, resume string) RebootRegistration {
 	t.Helper()
 	owner := in.Graph.Owners[0].OwnerOperationID
-	resume := strings.Repeat("6", 32)
 	g := in.Graph
 	g.Nodes = append([]hostruntime.RecoveryGraphNode(nil), g.Nodes...)
 	network := hostruntime.RecoveryRootComponent{Path: g.FleetProfile.Workspace + "/persistent-network", Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 60}, UID: g.FleetDirectory.UID, GID: g.FleetDirectory.GID, Mode: 0700}
@@ -58,9 +91,8 @@ func rebootCheckpointNetworkGraph(t *testing.T, in RebootRegistration) RebootReg
 // registration is confirmed. The nodes add no closure field, version or
 // row.
 func TestRebootRegistrationCheckpointNetworkNodesBindNoRow(t *testing.T) {
-	s, db, ctx, cert, start, input := rebootCPFixture(t)
-	rebootSuspendIntoGraph(t, s, db, ctx, cert, start, &input)
-	with := rebootCheckpointNetworkGraph(t, input)
+	s, db, ctx, cert, resume, input := rebootCheckpointNetworkFixture(t)
+	with := rebootCheckpointNetworkGraph(t, input, resume.OperationID)
 	closure := func(in RebootRegistration) RebootOwnershipClosure {
 		t.Helper()
 		tx, e := db.BeginTx(ctx, nil)
@@ -106,15 +138,14 @@ func TestRebootRegistrationCheckpointNetworkNodesBindNoRow(t *testing.T) {
 // evidence, whose CheckpointNetwork the journal mirrors, after locking the
 // machine), then succeeds once the writer committed its observation row.
 func TestRebootRegistrationCheckpointNetworkLockOrder(t *testing.T) {
-	s, db, ctx, cert, start, input := rebootCPFixture(t)
-	rebootSuspendIntoGraph(t, s, db, ctx, cert, start, &input)
-	with := rebootCheckpointNetworkGraph(t, input)
+	_, db, ctx, _, resume, input := rebootCheckpointNetworkFixture(t)
+	with := rebootCheckpointNetworkGraph(t, input, resume.OperationID)
 	writer, e := db.BeginTx(ctx, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer writer.Rollback()
-	if _, e = writer.ExecContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, start.MachineID); e != nil {
+	if _, e = writer.ExecContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, resume.MachineID); e != nil {
 		t.Fatal(e)
 	}
 	done := make(chan error, 1)
@@ -135,7 +166,8 @@ func TestRebootRegistrationCheckpointNetworkLockOrder(t *testing.T) {
 	}
 	// The writer's next write: a runtime observation row of the machine's
 	// operation, as ObserveRuntime records it after the machine lock.
-	if _, e = writer.ExecContext(ctx, `INSERT INTO machine_runtime_observations(operation_id,report_key,machine_id,node_id,request_sha256,report,receipt) SELECT operation_id,md5('n2-lock-order'),machine_id,node_id,request_sha256,report,receipt FROM machine_runtime_observations WHERE operation_id=$1 ORDER BY received_at DESC LIMIT 1`, start.OperationID); e != nil {
+	var observed string
+	if e = writer.QueryRowContext(ctx, `INSERT INTO machine_runtime_observations(operation_id,report_key,machine_id,node_id,request_sha256,report,receipt) SELECT operation_id,md5('n2-lock-order'),machine_id,node_id,request_sha256,report,receipt FROM machine_runtime_observations WHERE operation_id=$1 ORDER BY received_at DESC LIMIT 1 RETURNING operation_id`, resume.OperationID).Scan(&observed); e != nil || observed != resume.OperationID {
 		t.Fatal("observation writer refused", e)
 	}
 	if e = writer.Commit(); e != nil {

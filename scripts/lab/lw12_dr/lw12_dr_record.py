@@ -43,6 +43,9 @@ Exit 0: the drill passes its criteria; 1: it does not (the summary says why);
 import argparse
 import ast
 import json
+import math
+from datetime import datetime
+from decimal import Decimal
 import re
 import sys
 from pathlib import Path
@@ -149,11 +152,63 @@ def objectives_from(args):
     if not isinstance(o, dict) or set(o) != {'rpo_s', 'rto_s', 'decided_by'}:
         raise Refused('objectives must be exactly {"rpo_s", "rto_s", "decided_by"}')
     for k in ('rpo_s', 'rto_s'):
-        if isinstance(o[k], bool) or not isinstance(o[k], (int, float)) or o[k] <= 0:
+        if isinstance(o[k], bool) or not isinstance(o[k], (int, float)) or o[k] <= 0 or (isinstance(o[k], float) and not math.isfinite(o[k])):
             raise Refused('objective %s must be a positive number of seconds' % k)
     if not isinstance(o['decided_by'], str) or not o['decided_by'].strip():
         raise Refused('objectives need decided_by (the owner decision record)')
     return o
+
+
+def instant_ns(value):
+    """RFC 3339, retaining the precision of PostgreSQL and Go timestamps."""
+    match = re.fullmatch(r'([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})'
+                         r'(?:\.([0-9]{1,9}))?(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])', value)
+    if not match:
+        raise ValueError('invalid timestamp')
+    stamp, fraction, zone = match.groups()
+    parsed = datetime.fromisoformat(stamp + ('+00:00' if zone == 'Z' else zone))
+    delta = parsed - datetime.fromisoformat('1970-01-01T00:00:00+00:00')
+    return (delta.days * 86400 + delta.seconds) * 10**9 + int((fraction or '').ljust(9, '0'))
+
+
+def milliseconds(value):
+    if type(value) not in (int, float) or not 0 <= value < 10**12:
+        raise ValueError('invalid duration')
+    ms = Decimal(str(value)) * 1000
+    if ms != int(ms):
+        raise ValueError('sub-millisecond duration')
+    return int(ms)
+
+
+def consistent_timing(run, key_custody):
+    try:
+        snapshot = instant_ns(run['entry_record']['snapshot_at'])
+        if snapshot != instant_ns(run['receipt']['source_snapshot_at']):
+            return False
+        start = instant_ns(run['times_utc']['t0'])
+        serving = instant_ns(run['times_utc']['t_serving'])
+        durations = run['durations_s']
+        rpo = milliseconds(run['rpo_s'])
+        rto = milliseconds(durations['rto_total'])
+        # The producer rounds each endpoint and elapsed duration separately.
+        # At millisecond resolution the differences can be one tick apart.
+        if not (snapshot < start < serving and rpo > 0 and rto > 0
+                and abs(start - snapshot - rpo * 10**6) <= 10**6
+                and abs(serving - start - rto * 10**6) <= 10**6):
+            return False
+        parts = []
+        for name in RTO_PARTS:
+            value = durations[name]
+            if name == 'key_bundle_check' and key_custody == 'offhost':
+                if value is not None:
+                    return False
+            else:
+                parts.append(milliseconds(value))
+        # Non-overlapping steps can leave gaps. Each part and the total
+        # can contribute half a millisecond of independent rounding error.
+        return 2 * (sum(parts) - rto) <= len(parts) + 1
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def evaluate(evidence, key_custody, objectives, tool):
@@ -211,7 +266,9 @@ def evaluate(evidence, key_custody, objectives, tool):
         receipt = r.get('receipt') or {}
         ok &= need(receipt.get('mode') == 'fenced' and receipt.get('completed') is True and receipt.get('keys_differ_from_source') is True
                    and HEX64.match(str(receipt.get('sha256', ''))), '%s: receipt not a complete fenced restore with fresh keys' % tag)
-        manifest = (r.get('entry_record') or {}).get('manifest_sha256')
+        entry = r.get('entry_record') if isinstance(r.get('entry_record'), dict) else {}
+        times = r.get('times_utc') if isinstance(r.get('times_utc'), dict) else {}
+        manifest = entry.get('manifest_sha256')
         ok &= need(receipt.get('backup_manifest_sha256') == manifest, '%s: receipt names another backup' % tag)
         if key_custody == 'offhost':
             try:
@@ -236,10 +293,12 @@ def evaluate(evidence, key_custody, objectives, tool):
                        '%s: the original or its backup schedule was not healthy after the run' % tag)
         except Refused as e:
             ok &= need(False, '%s: %s' % (tag, e))
-        d = r.get('durations_s') or {}
-        rec.update({'pass': bool(ok), 'manifest_sha256': manifest, 'snapshot_at': (r.get('entry_record') or {}).get('snapshot_at'),
-                    't0': (r.get('times_utc') or {}).get('t0'), 't_serving': (r.get('times_utc') or {}).get('t_serving'),
-                    'rpo_s': r.get('rpo_s'), 'rto_s': d.get('rto_total'), 'rto_split_s': {k: d.get(k) for k in RTO_PARTS},
+        timing_ok = consistent_timing(r, key_custody)
+        ok &= need(timing_ok, '%s: missing or inconsistent recovery timing' % tag)
+        d = r.get('durations_s') if timing_ok else {}
+        rec.update({'pass': bool(ok), 'manifest_sha256': manifest, 'snapshot_at': entry.get('snapshot_at'),
+                    't0': times.get('t0'), 't_serving': times.get('t_serving'),
+                    'rpo_s': r.get('rpo_s') if timing_ok else None, 'rto_s': d.get('rto_total'), 'rto_split_s': {k: d.get(k) for k in RTO_PARTS},
                     'receipt_total_ms': receipt.get('total_ms'), 'receipt_stages': receipt.get('stages'),
                     'receipt_sha256': receipt.get('sha256'), 'volume': r.get('volume'),
                     'logical_mib': (receipt.get('artifacts') or {}).get('logical_mib')})
@@ -288,6 +347,8 @@ def evaluate(evidence, key_custody, objectives, tool):
                 'rto_s': {'min': min(rtos), 'max': max(rtos)} if rtos else None}
     if objectives is None:
         judged = {'status': 'not judged: RPO and RTO objectives are owner decisions (D-05/D-06, brief #3 and #7)'}
+    elif not per_run or any(r['rto_s'] is None for r in per_run):
+        judged = {'status': 'not judged: incomplete recovery timing'}
     else:
         judged = {'status': 'judged', 'decided_by': objectives['decided_by'], 'rpo_s': objectives['rpo_s'], 'rto_s': objectives['rto_s'],
                   'rpo_met': worst is not None and worst <= objectives['rpo_s'],

@@ -112,12 +112,12 @@ test("retry prepared upload commits exact stage without reopening byte stream", 
     },
     webSocket: () => assert.fail("must not resend"),
   });
-  c.active = { path: "/owned", input: { key: "same" }, q: { action: "put" } };
+  c.active = { path: "/owned", record: { id: "c".repeat(32) }, input: { key: "same" }, q: { action: "put" } };
   await c.retry();
   assert.deepEqual(calls, ["/owned", "/owned/prepare", "/owned/commit"]);
   assert.equal(c.active, null);
 });
-for (const corrupt of [null, "streamed", "released"]) {
+for (const corrupt of [null, "streamed", "released", "release-id"]) {
   test(`download verifies both receipts before Blob offer: ${corrupt || "valid"}`, async () => {
     const bytes = Uint8Array.of(4, 5, 6),
       id = "c".repeat(32),
@@ -146,13 +146,14 @@ for (const corrupt of [null, "streamed", "released"]) {
         if (path.endsWith("/release")) {
           released = true;
           return {
+            id: corrupt === "release-id" ? "f".repeat(32) : id,
             phase: "released",
             command,
             descriptor: d,
             receipt: receipt("released"),
           };
         }
-        if (path.endsWith("/prepare")) return { id, command, descriptor: d };
+        if (path.endsWith("/prepare")) return { id, phase: "prepared", command, descriptor: d };
         return { transfer: { id } };
       },
       webSocket: () => {
@@ -218,7 +219,7 @@ test("upload waits for bounded send queue and commits only verified prepared rep
     size: bytes.length,
     content_sha256: hash(bytes),
   };
-  const record = { id: identifier, command, descriptor };
+  const record = { id: identifier, phase: "allocated", command, descriptor };
   let ws,
     binary = 0,
     sawBlocked = false,
@@ -492,7 +493,7 @@ test("download repeats the same prepare across a relay reconnect; admission is n
       if (path.endsWith("/file-transfers")) return { transfer: { id } };
       if (path.endsWith("/prepare") && prepares++ === 0) throw reconnecting();
       if (path.endsWith("/prepare"))
-        return { id, phase: "allocated", descriptor, command: {} };
+        return { id, phase: "allocated", descriptor, command: { transfer_id: id } };
       if (path.endsWith("/tickets")) return { ticket: "t" };
       assert.fail("unexpected " + path);
     },
@@ -532,7 +533,7 @@ test("commit is not retried on node_relay_reconnecting", async () => {
     request: async (path) => {
       paths.push(path);
       if (path.endsWith("/prepare"))
-        return { id, phase: "prepared", descriptor, command: {} };
+        return { id, phase: "prepared", descriptor, command: { transfer_id: id } };
       if (path.endsWith("/commit")) throw reconnecting();
       return { id, phase: "allocated" };
     },
@@ -567,7 +568,7 @@ function streamFixture() {
       paths.push(path);
       if (path.endsWith("/file-transfers")) return { transfer: { id } };
       if (path.endsWith("/prepare"))
-        return { id, phase: "prepared", descriptor, command: {} };
+        return { id, phase: "prepared", descriptor, command: { transfer_id: id } };
       if (path.endsWith("/tickets")) return { ticket: "t" };
       assert.fail("unexpected " + path);
     },
@@ -672,7 +673,7 @@ for (const variant of ["target_exists", "other_conflict", "unreleased"]) {
       onChange: (s) => events.push(s.phase),
       webSocket: () => assert.fail("must not resend"),
     });
-    c.active = { path: "/owned", input: { key: "same" }, q: { action: "put" } };
+    c.active = { path: "/owned", record: { id: "c".repeat(32) }, input: { key: "same" }, q: { action: "put" } };
     if (variant === "target_exists") {
       await assert.rejects(c.retry(), (e) => e.publishRefused === "target_exists");
       assert.deepEqual(calls, ["/owned", "/owned/prepare", "/owned/commit", "/owned"]);
@@ -685,3 +686,76 @@ for (const variant of ["target_exists", "other_conflict", "unreleased"]) {
     }
   });
 }
+
+test("status checks cannot replace an interrupted transfer or masquerade as local completion", async () => {
+  const id = "a".repeat(32);
+  const known = { id, phase: "allocated", command: { transfer_id: id }, descriptor: { transfer_id: id } };
+  for (const change of [
+    { id: "b".repeat(32) }, { phase: "complete" }, { phase: "idle" }, { phase: "unknown" },
+    { command: { transfer_id: "b".repeat(32) } }, { descriptor: null },
+  ]) {
+    const c = new FileStreamController({ request: async () => ({ ...known, ...change }) });
+    c.active = { path: "/owned/" + id, record: known };
+    await assert.rejects(c.recover(), /Invalid file transfer response/);
+    assert.equal(c.active.record, known);
+  }
+});
+
+test("a delayed status check cannot regress a newer status or a cancellation", async () => {
+  for (const action of ["recover", "cancel", "retry"]) {
+    const id = "a".repeat(32), events = [];
+    let release, calls = 0;
+    const c = new FileStreamController({
+      request: async () => {
+        if (++calls === 1) return new Promise(resolve => { release = resolve; });
+        return { id, phase: "canceled" };
+      },
+      onChange: s => events.push(s.phase),
+    });
+    c.active = { path: "/owned/" + id, record: { id }, input: { key: "same" } };
+    const pending = c.recover();
+    await c[action]();
+    release({ id, phase: "ready" });
+    await assert.rejects(pending, /canceled/);
+    assert.deepEqual(events, ["checking", {recover:"checking",cancel:"canceling",retry:"preparing"}[action], "canceled"]);
+    assert.equal(c.active, null);
+  }
+});
+
+test("foreign retry and preparation replies stop before tickets or commit", async () => {
+  for (const stage of ["prepare", "retry-status", "retry-prepare"]) {
+    const id = "a".repeat(32), other = "b".repeat(32), calls = [];
+    const c = new FileStreamController({
+      request: async path => {
+        calls.push(path);
+        if (path.endsWith("/file-transfers")) return { transfer: { id } };
+        if (stage === "retry-prepare" && !path.endsWith("/prepare"))
+          return { id, phase: "ready" };
+        return {
+          id: other, phase: "prepared", command: { transfer_id: other },
+          descriptor: { transfer_id: other, version: 2, size: 0, content_sha256: hash(new Uint8Array()) },
+        };
+      },
+    });
+    if (stage === "prepare") {
+      await assert.rejects(c.download({ project: id, machine: other, key: "same", name: "test" }));
+    } else {
+      c.active = { path: "/owned/" + id, record: { id }, input: { key: "same" }, q: { action: "put" } };
+      await assert.rejects(c.retry());
+    }
+    assert.equal(c.active.record.id, id);
+    assert.equal(calls.length, stage === "retry-status" ? 1 : 2);
+    assert.equal(calls.some(p => /\/(tickets|commit)$/.test(p)), false);
+  }
+});
+
+test("matching interrupted transfer status remains available for retry or release", async () => {
+  const id = "c".repeat(32);
+  for (const phase of ["pending_discovery", "ready", "allocated", "prepared", "releasing"]) {
+    const record = { id, phase };
+    const c = new FileStreamController({ request: async () => record });
+    c.active = { path: "/owned/" + id, record: { id } };
+    assert.equal(await c.recover(), record);
+    assert.equal(c.active.record, record);
+  }
+});

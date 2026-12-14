@@ -139,7 +139,10 @@ func (s *Store) completeTransitionOwnershipObservation(ctx context.Context, leaf
 		if json.Unmarshal(completed, &old) != nil || !sameCheckpointJSON(old, result) {
 			return false, ErrConflict
 		}
-		return true, tx.Commit()
+		if err = tx.Commit(); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	if cp.State != "transition_running" {
 		return false, ErrConflict

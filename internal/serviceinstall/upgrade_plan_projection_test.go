@@ -1,0 +1,189 @@
+package serviceinstall
+
+import (
+	"context"
+	"crypto/ed25519"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/release"
+)
+
+func TestUpgradePlanProjection(t *testing.T) {
+	for _, name := range []string{"forward", "acknowledged stop", "acknowledged downgrade", "no stop acknowledgement", "extra stop acknowledgement", "no downgrade acknowledgement", "extra downgrade acknowledgement", "substituted grant", "noncanonical grant", "oversized grant", "ambiguous observation", "oversized observation", "missing catalog entry", "wrong publisher", "issuer publisher", "journal publisher", "overlapping keys", "wrong version", "bad archive", "untrusted execution key", "consumed", "consumed ID", "missing history", "interrupted", "security floor", "changed generation", "changed manifest", "changed compatibility", "stale certificate", "observation after start", "rollback", "expired during review", "canceled", "mutated key buffer", "no clock"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f, catalog := archivedUpgradeFixture(t)
+			newKey := func() ed25519.PublicKey {
+				k, _, err := ed25519.GenerateKey(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return k
+			}
+			s := upgradeCurrentSource{Initial: f.initial, NodeID: f.a.NodeID, Releases: catalog, Witness: newKey()}
+			w := upgradeIssuerWitness{Key: newKey()}
+			digest := f.b.ManifestSHA256
+			archive := s.Releases[digest]
+			pin := upgradeReleasePin{digest, f.e.Manifest.Version, release.KeyID(archive.Key)}
+			ack := upgradeAcknowledgements{}
+			switch name {
+			case "acknowledged stop", "no stop acknowledgement":
+				f.a.StoppedMachines = 1
+				ack.Stopped = name == "acknowledged stop"
+			case "acknowledged downgrade", "no downgrade acknowledgement":
+				f.e.InstalledRelease = "v1.5.0"
+				ack.Downgrade = name == "acknowledged downgrade"
+			case "extra stop acknowledgement":
+				ack.Stopped = true
+			case "extra downgrade acknowledgement":
+				ack.Downgrade = true
+			case "missing catalog entry":
+				delete(catalog, digest)
+			case "wrong publisher":
+				pin.PublisherID = release.KeyID(newKey())
+			case "issuer publisher":
+				w.Key = archive.Key
+			case "journal publisher":
+				s.Witness = archive.Key
+			case "overlapping keys":
+				s.Witness = w.Key
+			case "wrong version":
+				pin.Version = "v1.5.0"
+			case "bad archive":
+				archive.Archive = archive.Manifest
+				catalog[digest] = archive
+			case "untrusted execution key":
+				s.Initial.RuntimeTrust = "{}"
+			case "missing history":
+				f.e.Consumed = nil
+			case "interrupted":
+				f.e.Interrupted = true
+			case "security floor":
+				*f.e.SecurityFloor++
+			case "changed generation":
+				f.e.Generation.Kernel = "different"
+			case "changed manifest":
+				f.e.Manifest.Archive.SHA256 = hash(nil)
+			case "changed compatibility":
+				f.e.Compat.SHA256 = hash(nil)
+			case "stale certificate":
+				f.e.CertificateExpires = f.now.Add(time.Minute)
+			case "observation after start":
+				f.e.Host.ObservedAt = f.now.Add(time.Nanosecond)
+			}
+			raw := string(f.sign(t))
+			switch name {
+			case "substituted grant":
+				raw = strings.Replace(raw, f.a.ID, strings.Repeat("d", 32), 1)
+			case "noncanonical grant":
+				raw += "\n"
+			case "oversized grant":
+				raw = strings.Repeat("x", maxJSON+1)
+			case "consumed":
+				f.e.Consumed[hash([]byte(raw))] = f.a.ID
+			case "consumed ID":
+				f.e.Consumed[hash(nil)] = f.a.ID
+			}
+			observation := string(upgradeJSON(t, f.e))
+			if name == "ambiguous observation" {
+				observation += " "
+			}
+			if name == "oversized observation" {
+				observation = strings.Repeat("x", (128<<10)+1)
+			}
+			calls := 0
+			clock := func() time.Time {
+				calls++
+				if name == "mutated key buffer" {
+					clear(archive.Key)
+				}
+				if calls == 2 {
+					switch name {
+					case "rollback":
+						return f.now.Add(-time.Nanosecond)
+					case "expired during review":
+						return f.a.ExpiresAt
+					case "canceled":
+						cancel()
+					case "observation after start":
+						return f.now.Add(time.Second)
+					}
+				}
+				return f.now
+			}
+			if name == "no clock" {
+				clock = nil
+			}
+			got, err := w.projectNext(ctx, s, pin, raw, observation, ack, clock)
+			switch name {
+			case "forward", "acknowledged stop", "acknowledged downgrade", "mutated key buffer":
+				f.b.AcknowledgeDowngrade, f.b.AcknowledgeStopped = ack.Downgrade, ack.Stopped
+				want := nextUpgradeFixture(t, f)
+				if err != nil || got.Plan != want.Plan || got.Observation != want.Observation || got.Clock == nil || calls != 2 {
+					t.Fatal("incorrect projection", err, calls)
+				}
+				if name == "forward" {
+					again, err := w.projectNext(ctx, s, pin, raw, observation, ack, clock)
+					if err != nil || got.Plan != again.Plan || got.Observation != again.Observation {
+						t.Fatal("unstable projection", err)
+					}
+				}
+			default:
+				if err != ErrRecoveryRequired || got.Plan != "" || got.Observation != "" || got.Clock != nil {
+					t.Fatal("invalid projection", err)
+				}
+				if (name == "expired during review" || name == "rollback" || name == "canceled") && calls != 2 {
+					t.Fatal("final clock not reached")
+				}
+			}
+		})
+	}
+}
+
+func TestUpgradePlanProjectionNeedsSeparateReview(t *testing.T) {
+	f, catalog := archivedUpgradeFixture(t)
+	journal, jkey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, ikey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, install := f.a.NodeID, f.b.FromReceiptSHA256
+	snap := upgradeSnapshot{1, node, hash(installIntentBytes(f.e.Installed)), install, install}
+	reply := upgradeCurrentReply{Envelope: string(signUpgradeSnapshot(t, jkey, snap)), Proofs: []string{}}
+	s := fixtureUpgradeSource(journal, jkey, node, &reply)
+	s.Initial, s.Releases = f.initial, catalog
+	prior := initialUpgradeIssuerHead(node, install)
+	raw := f.sign(t)
+	row := upgradeIssuerEntry{1, prior.SHA256, strings.Repeat("c", 32), hash([]byte("request")), raw}
+	rows := []string{string(upgradeJSON(t, row))}
+	head := upgradeIssuerHead{1, hash([]byte(rows[0]))}
+	calls := 0
+	w := upgradeIssuerWitness{Key: issuer, Fetch: func(_ context.Context, n, i string, challenge [32]byte) (upgradeIssuerHead, []byte, error) {
+		calls++
+		stmt := upgradeIssuerStatement{n, i, hash(f.e.RuntimeTrust), 1, head.SHA256}
+		msg := append([]byte(upgradeIssuerWitnessDomain), challenge[:]...)
+		return head, ed25519.Sign(ikey, append(msg, upgradeJSON(t, stmt)...)), nil
+	}}
+	pin := upgradeReleasePin{f.b.ManifestSHA256, f.e.Manifest.Version, f.e.Manifest.KeyID}
+	next, err := w.projectNext(t.Context(), s, pin, string(raw), string(upgradeJSON(t, f.e)), upgradeAcknowledgements{}, func() time.Time { return f.now })
+	if err != nil || calls != 0 {
+		t.Fatal("construction challenged issuer", err, calls)
+	}
+	scan := func(upgradeSnapshot, verifyUpgradeRecords) (upgradeConsumption, error) {
+		return upgradeConsumption{}, nil
+	}
+	if got, err := w.verifyNext(t.Context(), s, scan, prior, rows, next, ""); err == nil || got != (upgradeIssuerHead{}) || calls != 0 {
+		t.Fatal("unreviewed proposal")
+	}
+	// Build the expected bytes independently of the constructor's output.
+	reviewed := hash([]byte(nextUpgradeFixture(t, f).Plan))
+	if got, err := w.verifyNext(t.Context(), s, scan, prior, rows, next, reviewed); err != nil || got != head || calls != 2 {
+		t.Fatal("reviewed projection", err, calls)
+	}
+}

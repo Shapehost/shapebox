@@ -1,0 +1,150 @@
+# Class (ii) upgrade completion evidence
+
+**S08 proposal and offline comparison, 2026-12-14.** The
+[private comparison](../../internal/serviceinstall/upgrade_report.go)
+checks report syntax, the supplied reporter, exact envelope, receipt and
+stage chain. No report signer, endpoint or permission to apply is introduced. The first proposed check covers
+a completed helper upgrade for one installation. It cannot establish
+qualification, policy approval or Ready.
+
+## What is authenticated
+
+[Node service upgrade §§3.7 and 4.3](node-service-upgrade.md) specify a
+heartbeat capability sent by the enrolled node and leave signing and
+importing host receipts to [SEC-07 Q9](audit-log.md). The
+[upgrade envelope](../../internal/upgradegrant/wire.go) authenticates
+control plane authorization. Neither that signature nor a current-head
+witness authenticates a node-authored completion message. An offline
+copy of a heartbeat loses its authenticated transport context.
+
+Use the authenticated node mTLS principal for the proposed online path.
+For an offline comparison, supply the independently established reporting
+node identity as a separate input and label the result as conditional on
+that provenance. Never infer the reporter from the grant or receipt.
+Signed report verification remains blocked until there is an approved
+signer, node and installation binding, trust distribution and revocation
+policy, signature domain, canonical signed bytes and replay policy.
+No existing key is designated for that purpose.
+
+## Proposed inputs and bounds
+
+Keep the optional `service_upgrade` heartbeat object from §3.7. Its
+fields are strings. Each SHA-256 value is exactly 64 lowercase hex
+characters. Reject duplicate, unknown, null or partially supplied fields
+in this proposed format. An absent capability makes no assertion.
+
+| Shape | Exact fields | Effect |
+|---|---|---|
+| Pending | `authorization_sha256`, `plan_sha256` | May participate in the stage 2 heartbeat acknowledgement. Never record completion. |
+| Terminal | Both pending fields plus `receipt_sha256`, `outcome` | Request comparison. Only `completed` is eligible in this first check. |
+
+The authorization digest covers the exact canonical signed envelope,
+including its signature. The other digests cover exact journal file bytes.
+Keep the existing total heartbeat capability limit of 16 KiB. Obtain
+the matching receipt bytes separately from the independently reviewed
+installation history. A digest alone cannot fill the
+[0099 outcome row](../../migrations/0099_node_service_upgrades.sql).
+No transport for that separate evidence is approved yet.
+
+Bound a review to 30 seconds or the caller's earlier deadline. Copy
+mutable inputs before callbacks, honor cancellation throughout, and return
+no evidence on error or timeout. Limit the receipt and envelope to 1–16,384
+bytes each. Retain the separate 1,024-entry and 16 MiB limits for issuer
+history and journal scan. Enforce existing per-record and proof limits
+before decoding. Refuse an oversized future receipt until storage and
+the verifier agree on a new bound.
+
+## Comparison under the installation lock
+
+1. Pin the reporting node, exact fresh `complete.json` digest, runtime
+   trust, release catalog and independent issuer and journal checkpoints.
+   Use the [challenged review](../../internal/serviceinstall/upgrade_issuer_witness.go)
+   over the pinned DATA descriptor and exhaustive journal scan. Require
+   continuity and unchanged authenticated heads on refresh. Keep the two
+   sequence numbers distinct. Unused grants advance only the issuer.
+2. Select exactly one retained issuer entry by envelope digest. Compare
+   its raw envelope byte for byte with the authorization in the reviewed
+   plan. Require the signed ID, node, source generation, manifest, policy
+   and complete target artifact set to match the verified class (ii)
+   attempt under this installation. Verify the grant at the independently
+   established intent time, including the issuance and expiry bounds.
+   Delivery time cannot prove timely use.
+3. Capture the matching attempt **during** the verified scan. The existing
+   [consumption map](../../internal/serviceinstall/upgrade_plan_replay.go)
+   alone loses receipt, plan and outcome. Require one occurrence of the
+   grant ID and envelope digest, the correct predecessor receipt and
+   directory, matching plan and receipt digests, all completed stages
+   in order and the matching outcome. Require the attempt to be the
+   authenticated journal head for first acceptance. Hold delayed reports
+   behind a newer head for historical reconciliation.
+4. Require the full §3.7 receipt, changed file identities and hashes,
+   health evidence and independently observed post-upgrade generation.
+   Match the authorized helper, complete target artifacts and source
+   installation. Check the newest records against the installed files.
+   The [private journal fixtures](../../internal/serviceinstall/upgrade_plan_records.go)
+   lack these observations. They cannot establish installed completion.
+   Keep `rolled_back`, `node_unverified` and `rollback_failed` for their
+   own reconciliation rules. Never map them to successful completion.
+5. The [planning scan](../../internal/serviceinstall/upgrade_plan_journal_linux.go)
+   refuses every pending marker. The separate [first report reader](../../internal/serviceinstall/upgrade_report_review_linux.go)
+   accepts only the matching terminal marker for comparison. It requires the
+   agent-owned 0400 single-link regular file, verifies its identity and
+   contents across the review, and binds the plan and receipt to the last
+   directory. The caller must hold the installer lock and pin DATA. The
+   reader rechecks the full journal after both refreshed witness replies.
+   A torn, missing or pending-only marker refuses. No marker is removed.
+
+## Recording and retries
+
+After independent verification, follow the [issuer storage rules](upgrade-issuer-storage.md#invalidation-and-reporting).
+Lock the node, installation head and matching outcome in the same order
+as the issuer. Recheck the authenticated actor, installation, reviewed
+head and exact issuance under the lock. Refuse drift and repeat the
+independent review outside database locks. Apply any generation change
+from the same heartbeat before classifying the outcome.
+
+Store the exact receipt and its digest, preserve any prior expiry or
+void observation, and append one [node event](../../internal/audit/actions.go)
+in the same transaction. Use `authorization_state=voided` when a void
+exists and `open` otherwise, including after an expiry observation.
+That field records void status only. It never renews authority. Bind the
+event to the mTLS node and certificate, authorization digest, outcome,
+receipt digest and verified resulting generation. Acknowledge recording
+only after commit. A stage 2 heartbeat acknowledgement cannot clear the
+terminal marker.
+
+For a lost acknowledgement, authenticate the same node again and match
+the existing issuance and every terminal field against the retained
+receipt. Return the original acknowledgement without requiring a current
+marker or recording a second event. Reject conflicts. If the eventual
+receipt cannot reconstruct all four fields, retain the missing bindings
+in a reviewed migration before enabling retry.
+
+## Acceptance coverage
+
+At `cca233244` the [fixture tests](../../internal/serviceinstall/upgrade_report_test.go)
+passed three race runs. They distinguish pending from completed reports,
+reject duplicate keys, aliases, partial pairs and oversized inputs, and
+refuse substitutions of reporter, digest, head, envelope or journal stage.
+At `22c056280` the [witness tests](../../internal/serviceinstall/upgrade_issuer_witness_test.go)
+compared the exact grant with the attempt inside the challenged scan.
+`512b5c72e` and `59986cbd3` reject scanners that discard a callback error.
+At `5829c788f` a network-isolated Linux arm64 container ran 14 selected
+tests three times. The locked journal test checked marker preservation,
+planning refusal and loss of an intent file. A subsequent same-byte
+replacement during the last issuer challenge escaped detection on all
+three attempts. After `f63a27602` the [regression](../../internal/serviceinstall/upgrade_report_review_linux_test.go)
+and five related cases passed three times. These fixtures cannot establish
+installed completion. The table gives the full criteria, including
+the outstanding transport, installation and recovery work.
+
+| Layer | Required observations |
+|---|---|
+| Wire | Golden pending and completed objects, missing capability, malformed or extra fields, duplicate names, uppercase digests, partial terminal pair, exact size boundaries and one byte over. |
+| Attribution | Reject a different authenticated node, reinstall, substituted envelope, same ID with different bytes, execution grant, changed target, stale witness, issuer fork and missing independent reporter provenance. Include an unused issuance before the matching attempt. |
+| History | Reject a valid digest from another attempt, missing stage, incorrect parent, receipt substitution, unsupported outcome, later head, altered helper, mismatched generation and a fixture lacking installed records. Exercise expiry immediately before and at intent, late delivery, cancellation and callback buffer reuse. |
+| Linux | Test the locked reader with a stable matching terminal marker, pending-only marker, missing marker, symlink, hard link, mode or owner drift, replacement between walks and changed installed files. Confirm unchanged planning behavior and zero writes. |
+| PostgreSQL | Race duplicate deliveries, conflicting receipts, expiry, generation change, placement and uncordon. Check one committed event, preserved earlier observations, rollback on audit failure, cross-node refusal and retry after ambiguous commit with the marker gone. |
+| Installed | Interrupt before and after each acknowledgement and marker replacement. Verify the recovered chain, operator-visible outcome and separate qualification gate. Require an approved disposable Linux window. |
+
+No installed or signed-report acceptance is claimed.

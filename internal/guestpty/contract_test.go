@@ -96,6 +96,16 @@ func TestResultCursorAndPrivacy(t *testing.T) {
 	if e := r.ValidateFor(q); e != nil {
 		t.Fatal(e)
 	}
+	r.Closed = true
+	if err := r.ValidateFor(q); err != nil {
+		t.Fatal("closed output gap", err)
+	}
+	code := 7
+	r.ExitCode = &code
+	if r.ValidateFor(q) == nil {
+		t.Fatal("gap reported unverified exit code")
+	}
+	r.Closed, r.ExitCode = false, nil
 	r.Data = []byte("private")
 	if r.ValidateFor(q) == nil {
 		t.Fatal("gap leaked bytes")
@@ -145,5 +155,28 @@ func TestReadCursorCannotSkipUndeliveredBytes(t *testing.T) {
 	r.Cols = 80
 	if r.ValidateFor(q) == nil {
 		t.Fatal("rejected response metadata")
+	}
+}
+
+func TestCloseResultDistinguishesNaturalExit(t *testing.T) {
+	q := fixture()
+	q.Open = nil
+	q.Op = "close"
+	h, err := q.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Result{Version: Version, SessionID: q.Identity.SessionID, AgentEpoch: q.Identity.AgentEpoch, RequestSHA256: h, Status: "closed", Closed: true}
+	if err := r.ValidateFor(q); err != nil {
+		t.Fatal(err)
+	}
+	exit := 9
+	r.ExitCode = &exit
+	if r.ValidateFor(q) == nil {
+		t.Fatal("closed result claimed a natural exit code")
+	}
+	r.Status = "exited"
+	if err := r.ValidateFor(q); err != nil {
+		t.Fatal(err)
 	}
 }

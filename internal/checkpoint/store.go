@@ -33,7 +33,7 @@ var storeHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var orphanTemp = regexp.MustCompile(`^\.checkpoint-(owner|collection)-[0-9a-f]{32}$`)
 
 // linkedRecord names every record writeCollectionJSON publishes by link.
-var linkedRecord = regexp.MustCompile(`^[0-9a-f]{32}\.(provenance|collection-intent|collected)\.json$`)
+var linkedRecord = regexp.MustCompile(`^[0-9a-f]{32}\.(provenance|collection-intent|collected|export-hold)\.json$`)
 
 // faultBoundary is test-only process-death injection at durable step
 // boundaries. It is nil in production and is never configured from the
@@ -388,6 +388,14 @@ func manifestBytes(m Manifest) ([]byte, error) {
 	return b, nil
 }
 func verifyLocked(ctx context.Context, rootFD int, id, pin string) (Manifest, error) {
+	if err := requireNoExportHold(rootFD, id); err != nil {
+		return Manifest{}, err
+	}
+	return verifyPayloadLocked(ctx, rootFD, id, pin)
+}
+
+// An exact export replay must verify the payload while its hold exists.
+func verifyPayloadLocked(ctx context.Context, rootFD int, id, pin string) (Manifest, error) {
 	var zero Manifest
 	if !storeID.MatchString(id) || !storeHash.MatchString(pin) {
 		return zero, ErrStore

@@ -1,8 +1,10 @@
 # Durable suspend, then fenced recovery on a same-class host (design, M5-06)
 
-Status: **Proposed.** This is a design only. This PR changes no code, migration, wire format or
-on-disk format. Decisions that belong to the human owner are in §10, and every section that
-depends on one is marked **HUMAN**.
+**Production design proposed.** The [offline prototype](../reports/checkpoint-publication-2026-12-14.md)
+covers parts of S1–S3 with synthetic inputs. It cannot export a guest, fence a source or launch
+a restore. **Remote suspend is off.** On 14 December 2026 the owner required encryption before
+any real guest memory upload. Each deployment must use its own external key manager,
+separate from object storage (§2.5, Q3 and Q4). Implementation and verification remain open.
 
 Base: `codex/network-retention-integration` at `b70c904d` (#831 merged), re-checked at `4e7d8ff5`
 and again at `7d61354a` for the second revision. Every `path:line` citation is against
@@ -43,10 +45,8 @@ ever changes node, and the local checkpoint format is untouched.
    immutable, read-back-verified objects under a per-checkpoint prefix, and publishes a
    **durable checkpoint manifest** (DCM) last. The CP pins the DCM digest and only then reports
    `durable`. This reuses the M4 engine's write-once, manifest-last pattern
-   (`internal/snapshotpublication/engine.go:71-130`). The DCM reserves an encryption envelope
-   for D-05, but v1 ships only `protection: none` behind an explicit operator acknowledgement
-   (**HUMAN**, Q3). The acknowledgement says plainly that every holder of the shared bucket
-   credential can read every tenant's memory. Every consumption of a checkpoint that was ever
+   (`internal/snapshotpublication/engine.go:71-130`). The source must encrypt guest memory
+   before upload (§2.5). Every consumption of a checkpoint that was ever
    uploaded, local or cross-host, first writes a **mandatory off-database consumption marker** to a versioned,
    object-locked bucket (§4.6).
 2. **A same-class definition (§3).** The class is the manifest's compatibility tuple without the
@@ -104,22 +104,22 @@ the independent-host proof.
 | Manifest version 1, `kind: execution`, `durability: local-only`, `snapshot_type: full`; decode is exact canonical JSON with unknown fields refused | `internal/checkpoint/manifest.go:127`, `:155-176` | The local manifest cannot carry durability or a target. Durable state must live beside it, not in it |
 | `Compatibility`: architecture, host ID, host boot ID, kernel, CPU fingerprint, microcode fingerprint, Firecracker and jailer versions, device layout | `internal/checkpoint/manifest.go:61-73`; produced at `internal/hostruntime/checkpoint_backend_linux.go:80` | Host ID and boot ID differ on any other host, so exact equality always refuses |
 | CPU fingerprint covers vendor, family, model, stepping, model name, **microcode** and sorted flags, per processor | `internal/hostruntime/generation_linux.go:37`, `:49` | Two hosts match only with identical CPU SKU, stepping, microcode and flags. A microcode update is a class change |
-| `Source.AssignmentEpoch == 1`; resume generation is source + 1; resume node generation must equal the source's | `internal/checkpoint/manifest.go:120`; `internal/checkpoint/ownership.go:71-72` | The ownership record cannot express a different target node. A new ownership version is needed |
-| Runtime identities bind `HostBootID == m.Compatibility.HostBootID` | `internal/checkpoint/ownership.go:65-66` | Same |
-| `ClaimResume` consumes the checkpoint durably before launch and compares compatibility exactly | `internal/checkpoint/ownership.go:270-313` | Reuse the claim discipline; replace only the comparison and the identity rule |
+| `Source.AssignmentEpoch == 1`; resume generation is source + 1; resume node generation must equal the source's | `internal/checkpoint/manifest.go:120`; `internal/checkpoint/ownership.go:72-74` | The ownership record cannot express a different target node. A new ownership version is needed |
+| Runtime identities bind `HostBootID == m.Compatibility.HostBootID` | `internal/checkpoint/ownership.go:66-67` | Same |
+| `ClaimResume` consumes the checkpoint durably before launch and compares compatibility exactly | `internal/checkpoint/ownership.go:278-318` | Reuse the claim discipline; replace only the comparison and the identity rule |
 | Collection needs ownership `retired`, which needs the resumed runtime's exit: the memory file stays pinned while it is mapped | `internal/checkpoint/collection.go:55`; `TestOwnershipSingleUseAndMemoryPin` (`internal/checkpoint/ownership_test.go:23`) | The target inherits this unchanged |
 | The suspend result carries the source exit proof the CP accepts | `internal/hostruntime/persistent_checkpoint.go:104-110` | The CP already holds proof that the **suspending** runtime exited. Only later authority on the source is open |
 | CP resume admission takes the node from `machines.node_id` and applies the CKP-22 guard first | `internal/machines/checkpoint_resume.go:17-27`, `:146` | Cross-host needs its own admission. Incarnations already record a node per incarnation (`internal/machines/checkpoint_resume.go:275`) |
 | CKP-22 guard: the node compares the observed host stack with a sanctioned baseline on every heartbeat; the CP refuses resumes while it is changed or unverified | `internal/hoststack/hoststack.go:1-10`, `:80-88`; `internal/machines/host_stack.go:58-69` | Reused on the target unchanged |
-| `machines.node_id` is written once, when the machine row is inserted, and never updated (`internal/machines/admission.go:274`, `internal/machines/publication_restore.go:283`, `internal/machines/snapshot_restore.go:152`). `machine_reservations` has primary key `machine_id` and a **non-deferrable** FK `(machine_id,node_id,project_id) → machines(id,node_id,project_id)` (`migrations/0009_machine_admission.sql:13-14`). `machines` has a deferred FK to its current incarnation (`migrations/0014_machine_incarnations.sql:11`). 27 admission paths read `node_id` before they lock the machine (§5.1) | as cited | A machine cannot move to another node in place. The cross-host restore creates a successor machine instead (§5.1) |
+| `machines.node_id` is written once, when the machine row is inserted, and never updated (`internal/machines/admission.go:274`, `internal/machines/publication_restore.go:283`, `internal/machines/snapshot_restore.go:152`). `machine_reservations` has primary key `machine_id` and a **non-deferrable** FK `(machine_id,node_id,project_id) → machines(id,node_id,project_id)` (`migrations/0009_machine_admission.sql:13-14`). `machines` has a deferred FK to its current incarnation (`migrations/0014_machine_incarnations.sql:11`). 31 admission sites read `node_id` before they lock the machine (§5.1) | as cited | A machine cannot move to another node in place. The cross-host restore creates a successor machine instead (§5.1) |
 
 ### 1.2 What the M4 path already gives
 
 - **Write-once objects and manifest last.** `Publish` uploads each chunk with `PutIfAbsent`,
   verifies it by exact read-back, publishes the canonical manifest only after both disks verify,
   and reads it back (`internal/snapshotpublication/engine.go:71-130`). The S3 adapter sends
-  `If-None-Match: *` with no overwrite fallback (`internal/snapshotstore/s3.go:192-196`). Object
-  keys are a closed set of patterns (`internal/snapshotstore/s3.go:152-160`).
+  `If-None-Match: *` with no overwrite fallback (`internal/snapshotstore/s3.go:196-200`). Object
+  keys are a closed set of patterns (`internal/snapshotstore/s3.go:156-164`).
 - **Pinned restore.** The node authenticates the manifest against the CP pin before it creates
   scratch files (`internal/nodeclient/publication_restore.go:245-253`). The engine restores from
   that single verified read (`internal/snapshotpublication/engine.go:213-216`).
@@ -137,7 +137,7 @@ the independent-host proof.
 ### 1.3 What fencing exists today
 
 - **Reboot fence.** Reboot retirement accepts `TerminationBasis:
-  authenticated_same_node_boot_transition` (`internal/hostruntime/reboot_retirement.go:649`;
+  authenticated_same_node_boot_transition` (`internal/hostruntime/reboot_retirement.go:674`;
   `docs/checkpoint-reboot-retirement.md:25`). This is a host fact authenticated by the node
   certificate, not a database row. It proves that old-boot processes are gone. It requires the
   node to come back.
@@ -217,9 +217,12 @@ The export path mirrors snapshot export. Three new grant scopes,
 
 - `begin` opens the checkpoint store reader under the owner lock;
 - `begin` verifies the manifest against the pin (`checkpoint.Reader.Verify`,
-  `internal/checkpoint/store.go:502`);
-- `begin` writes an **export reference** in the checkpoint directory. Collection, integrity
-  recovery and disposal refuse while it exists. This is a new hold kind, `checkpoint_export`,
+  `internal/checkpoint/store.go:510`);
+- `begin` writes an **export reference** beside the provenance record in the store root.
+  The [local hold tests](../reports/checkpoint-export-hold-2026-12-14.md) keep the sealed
+  directory at five entries so the reference cannot be mistaken for damage. Collection,
+  integrity recovery and disposal refuse while it exists. Control-plane accounting still
+  needs the new hold kind `checkpoint_export`,
   beside `HoldKinds` (`internal/machines/observability.go:308`);
 - `read` returns bounded byte ranges of a named role, re-hashed by the node;
 - `release` removes the reference by identity.
@@ -238,7 +241,7 @@ projects/<project>/checkpoints/<checkpoint-id>/durable-v1.json        (DCM, writ
 projects/<project>/checkpoints/<checkpoint-id>/consumed.json          (mandatory consumption marker, §4.6)
 ```
 
-Each is a new closed key pattern in `objectLimit` (`internal/snapshotstore/s3.go:152-160`). The
+Each is a new closed key pattern in `objectLimit` (`internal/snapshotstore/s3.go:156-164`). The
 choice of prefix is deliberate:
 
 - **No cross-checkpoint deduplication.** Memory chunks do not join the shared
@@ -246,13 +249,10 @@ choice of prefix is deliberate:
   reasons:
   - a consumed checkpoint must be deletable at once (§2.6), without reference counting against
     other owners;
-  - per-checkpoint encryption keys (§2.5) make ciphertext digests differ anyway, so
-    deduplication would hold only until encryption ships.
+  - per-checkpoint encryption keys (§2.5) make ciphertext digests differ. Object names use
+    ciphertext digests to avoid revealing equal plaintext chunks across checkpoints.
 
-  In v1 a bucket reader can read the plaintext chunks directly, so the equality oracle that a
-  plaintext-addressed namespace gives (to a holder of list-only access, and to anyone once
-  encryption ships) is a secondary reason. Disks follow the same rule in v1 for one collection
-  rule. Deduplication of disk chunks against disk publications is a later
+  Disks follow the same collection rule. Deduplication of disk chunks against disk publications is a later
   measurement question (plan §9, `firecracker-orchestrator-implementation-plan.md:268`).
 - **Index in the key.** The key binds the chunk's position. A substituted chunk with a valid
   digest for another index cannot be served at this key.
@@ -267,8 +267,8 @@ The **DCM** (`durable-v1.json`) is canonical JSON with unknown fields refused, i
 - `suspend_result_sha256`: the digest of the suspend result the CP accepted (its source exit);
 - `class`: the class tuple and its digest (§3);
 - `codec`: `raw-zero-v1` or the opt-in v2 profile, as in `snapshotexport`;
-- `protection`: `{"mode":"none","acknowledgement_id":…}` in v1. The `aead-v1` shape is reserved
-  (§2.5);
+- `protection`: a required encryption envelope for real memory (§2.5). Only synthetic
+  fixtures may use `none`;
 - `artifacts`: for each role, the logical length, the full SHA-256 (equal to the local manifest's)
   and the extent map (offset, length, encoding, object digest). Zero extents are explicit, as in
   `snapshotexport` (`internal/snapshotexport/manifest.go:46-52`);
@@ -292,51 +292,44 @@ extents, far under the bound.
 - The target re-verifies the local manifest bytes against `local_manifest_sha256`, decodes them
   with the strict decoder, and checks that the decoded manifest equals the CP's stored manifest.
 
-### 2.5 Encryption and key custody hooks (D-05, **HUMAN**)
+### 2.5 Encryption and key custody
 
-Plan §14 asks for snapshot authentication and encryption, or an explicit trust statement. It also
-notes that "memory snapshots can contain application secrets"
-(`firecracker-orchestrator-implementation-plan.md:446`). SEC-03 is a proposed beta blocker
-(`docs/security/findings-register.md:131`). The brief recommends a trust statement for beta and
-encryption before GA (`docs/decisions-brief.md:242-247`). This design therefore:
+**Owner decision, 14 December 2026 (D-05, Q3).** Keep remote suspend disabled until key
+management is ready. Encrypt real guest memory on the source before the first upload,
+including in a lab or canary. The [beta trust statement](../operator/snapshot-storage-trust-statement.md)
+for disk publications cannot authorize a plaintext memory upload. An operator acknowledgement,
+transport encryption, bucket encryption or a narrower storage credential cannot waive this rule.
 
-- **ships v1 with `protection.mode = "none"` only**. Durable admission refuses with
-  `durable_protection_unconfigured` unless the operator has recorded an acknowledgement of the
-  published trust statement for the backend. Its ID goes into the DCM, so every durable
-  checkpoint names the statement it was made under;
-- **reserves `aead-v1`** so that encryption is an additive DCM change, not a format break:
-  - a per-checkpoint random data key;
-  - chunk AEAD with associated data `(checkpoint_id, role, index, plaintext_length)`, so chunks
-    cannot be swapped, reordered or truncated;
-  - object digests over ciphertext, so integrity still holds before decryption;
-  - the data key wrapped by a CP-held key-encryption key (D-04 wrapping keys,
-    `docs/decisions-brief.md:149`) and handed to the target inside its import command, wrapped to
-    the target node. Custody, rotation and backup of that key (plan §13: back up "the key
-    material needed to decrypt snapshots", `firecracker-orchestrator-implementation-plan.md:435`)
-    are Q4;
-- refuses any DCM whose `protection.mode` the reader does not implement, with
-  `durable_protection_unsupported`. A v1 node therefore never misreads an encrypted checkpoint.
+Guest memory can contain tenant passwords, tokens and decrypted files. In the
+[revocation test](../reports/s27-local-resume-2026-12-14.md), a disposable MinIO credential
+still allowed a write after control-plane revocation withdrew the node's holder record.
+An existing storage credential must give its holder no access to the decryption keys.
 
-**What `none` means, stated plainly (the v1 trust statement).** In v1 every durable object is
-plaintext, and the bucket credential is not scoped by tenant: "Today one credential per node can
-put, get, list, delete and abort, on every node" (`docs/operator/bucket-protection.md:102-103`).
-So **any holder of the shared bucket credential can read every tenant's memory**, and every
-tenant's disks too. The holders are:
+**Owner decision, 14 December 2026 (Q4).** Each deployment chooses its own external
+key manager, separate from object storage. The deployment controls the wrapping keys.
+Access to a bucket cannot confer permission to release a key. No provider is prescribed.
 
-- every enrolled node;
-- every operator who can read a node's backend file;
-- the bucket provider and its administrators;
-- a revoked node, until its credential is rotated at the provider
-  (`internal/enrollment/store.go:510-511`).
+**Proposed implementation and checks.** The offline engine uses synthetic bytes. Its unencrypted
+format is ineligible for real checkpoints. Before connecting any source export to a backend:
 
-Memory holds whatever the guest held: keys, tokens, session secrets, and the plaintext of data
-the guest keeps encrypted on disk. Collection does not shorten this: on the versioned bucket
-that §4.6 requires, a collected chunk stays readable as a noncurrent version until the bucket
-default retention and the lifecycle rule expire it, and the statement names that period. The acknowledgement that durable admission requires quotes
-the bold sentence verbatim, and `shapebox user suspend --durable` and `make-durable` print it.
-This stays the owner's decision (D-05, Q3). Before durable can be a default (Q6), read
-credentials should at least be split by project prefix, so that one node's credential is not a
-read key for every tenant.
+- Define and review an authenticated format (candidate `aead-v1`) with a random data key
+  per checkpoint, a unique nonce for each encryption under that key and authenticated
+  project, checkpoint, role, chunk index and length. Pin ciphertext digests, verify each
+  chunk before using its plaintext and check the reconstructed artifact against the local pin.
+- Keep wrapping keys in the deployment's external key manager. Specify how the source
+  obtains a data key and how a separately authorized target recovers it. Store only a
+  wrapped data key and its key version with the ciphertext. Test that a storage credential
+  alone cannot unwrap it and a revoked node cannot obtain a fresh key grant. Revocation
+  cannot erase a key or plaintext already held by a node.
+- Demonstrate rotation and recovery of a retained checkpoint after restoring the control
+  plane. Document how the deployment backs up or recovers the wrapping keys. Use
+  synthetic fixtures and record outcomes without recording key material.
+- Require the source to refuse admission before uploading memory if key management is
+  missing or unavailable. Refuse missing, plaintext or unsupported protection on import.
+  Exercise failed key retrieval, retries, rotation and tampering with synthetic inputs first.
+  A failure must never fall back to plaintext.
+
+The [synthetic chunk and key experiments](../reports/checkpoint-publication-2026-12-14.md#synthetic-encryption-and-key-recovery) exercise a subset offline. No production key service, export or import is enabled.
 
 ### 2.6 Interrupted upload and retention
 
@@ -351,7 +344,7 @@ read key for every tenant.
 
 **Collection of remote objects** reuses the M4-04 retention machinery: tombstone, grace, and an
 owned-only sweep with the manifest deleted **last** and absence checked by read-back
-(`internal/machines/publication_retention.go:102-105`). The rules:
+(`internal/machines/publication_retention.go:103-106`). The rules:
 
 - `upload_failed` objects are collected after the grace period;
 - a `durable` copy is retained while it is the machine's current suspended checkpoint, or while
@@ -566,7 +559,7 @@ admits a restore by itself.
 | Kind | What it proves | Who produces it | Valid when |
 | --- | --- | --- | --- |
 | **E1 out-of-band power-off** | S's machine is off, so no VMM of any boot runs | an administrator attests evidence from the hypervisor, BMC or provider console: target identity, the hypervisor-side UUID, state `shut off`/`powered off`, timestamps. Later, an automated integration (E1-auto, §4.5) | the **fence target binding** (§4.2) exists, is confirmed and matches. Ordering uses **CP time only**: the evidence carries the fence intent's nonce, so it was captured after the intent, which the CP recorded after Part A closed. Attested hypervisor or BMC timestamps are information, never ordering, so clock skew cannot reorder them. The power-off must not preserve memory. For libvirt: the state reason is `destroyed` or `shutdown`, never `saved`; `virsh dominfo` shows no managed save; and the domain has no snapshot with memory state. A saved or memory-snapshotted domain can come back on its old boot with its VMMs, so it is refused (`fence_power_state_preserved`). No heartbeat from S's old boot is accepted after the intent (§4.3). S stays off until the restore is admitted, or returns only with a new boot (then E2 also holds) |
-| **E2 authenticated boot change** | every process of S's old boot is dead | S's node agent, authenticated by its node certificate, reports a boot ID different from K's `HostBootID` and from the last accepted generation. This is the existing reboot basis (`internal/hostruntime/reboot_retirement.go:649`) | the report is accepted **after the fence intent**, and its boot ID has never been reported by S before, so an older report cannot be replayed. S is **not** revoked at report time (its certificate must still authenticate), or the report is a re-enrolment that binds the same machine-ID digest. For C2 with E2, R1 therefore records the revocation **after** it accepts E2. After a reboot, S cannot resume K: the old boot ID refuses every claim (`internal/checkpoint/ownership.go:280`), and old-boot RAM restore is a non-goal of the reboot contract (`docs/design/multi-generation-reboot-contract.md:353`) |
+| **E2 authenticated boot change** | every process of S's old boot is dead | S's node agent, authenticated by its node certificate, reports a boot ID different from K's `HostBootID` and from the last accepted generation. This is the existing reboot basis (`internal/hostruntime/reboot_retirement.go:674`) | the report is accepted **after the fence intent**, and its boot ID has never been reported by S before, so an older report cannot be replayed. S is **not** revoked at report time (its certificate must still authenticate), or the report is a re-enrolment that binds the same machine-ID digest. For C2 with E2, R1 therefore records the revocation **after** it accepts E2. After a reboot, S cannot resume K: the old boot ID refuses every claim (`internal/checkpoint/ownership.go:280`), and old-boot RAM restore is a non-goal of the reboot contract (`docs/design/multi-generation-reboot-contract.md:353`) |
 | **E3 relinquish receipt** (planned move) | S's helper has made K's local copy unclaimable and found no runtime of K | S's helper, under the checkpoint owner lock: it writes a durable ownership phase `relinquished` (a new phase that `ClaimResume` refuses), lists the absence of any resume claim, and returns a receipt bound to K's manifest pin, the DCM pin, the **relinquish operation** that R1 created, and S's current generation. No transfer attempt exists yet, so the receipt cannot bind one. Each attempt binds the source fence, and the source fence binds the receipt | the receipt validates against K and against the fence row's relinquish operation. The ownership record before relinquish was `source_exited` with no `Resume`. S is reachable, so this is the cooperative path. Part A's revocation is replaced by this receipt. Relinquish is one-way and per checkpoint: a later transfer to another target T′ cites the same receipt, and so does a return to S (§3.2 rule 5) |
 
 E3 is the "host-level kill receipt" of the brief, made precise. There is nothing left to kill,
@@ -662,7 +655,7 @@ possible.
 ### 4.6 Off-database consumption marker (mandatory)
 
 **Why it is mandatory.** On one host, single use is enforced by that host's store
-(`resume_claimed`, `internal/checkpoint/ownership.go:270-313`), whatever the CP database says.
+(`resume_claimed`, `internal/checkpoint/ownership.go:278-318`), whatever the CP database says.
 Once a DCM exists, K can also be claimed in **another** store: a target's fresh import. A CP
 database restored from an older backup (OPS-03) can forget that K was consumed, and then admit:
 
@@ -700,30 +693,29 @@ admission, which refuses with `durable_bucket_unprotected` otherwise. So a failo
 an unprotected bucket.
 
 - Versioning is enabled, and object lock is enabled with a default retention, as the SEC-04
-  check reports them (`docs/operator/bucket-protection.md:80`, `:82-85`).
+  check reports them (`docs/operator/bucket-protection.md:80`, `:89-92`).
 - The marker PUT also sets its own retention: COMPLIANCE mode, retained at least as long as the
   CP backup retention (D-06) plus the tombstone grace. A marker must outlive every CP backup
   older than itself. The check compares the **marker's** retention with D-06, not the bucket
   default: object lock's default retention applies to every object of the bucket, chunks
-  included (`docs/operator/bucket-protection.md:82-85`), so a long default would keep every
+  included (`docs/operator/bucket-protection.md:89-92`), so a long default would keep every
   tombstoned memory chunk too (below).
 - The node credential adds `s3:ListBucketVersions`, `s3:GetObjectVersion` and
   `s3:PutObjectRetention` (needed to set a per-object retention on the marker PUT) to today's
-  set, and still lacks `s3:DeleteObjectVersion` (`docs/operator/bucket-protection.md:111-116`).
+  set, and still lacks `s3:DeleteObjectVersion` (`docs/operator/bucket-protection.md:118-123`).
 
 **Deletion is logical on this bucket.** On a versioned bucket, collection's DELETE without a
-version ID only adds a delete marker (`docs/operator/bucket-protection.md:111-116`). A
-"tombstoned" memory chunk stays readable as a noncurrent version, by any holder of a credential
-with `s3:GetObjectVersion`, until the bucket default retention has passed and the lifecycle rule
-expires it. The §2.5 trust statement therefore names that period, and Q3 and Q7 are decided
-with it. The default retention should stay as short as SEC-04 allows; only the marker needs the
-long one.
+version ID only adds a delete marker (`docs/operator/bucket-protection.md:118-123`). A
+caller with `s3:GetObjectVersion` can still retrieve a tombstoned chunk's ciphertext until
+retention ends and the lifecycle rule expires it. Account for that period in key custody
+(Q4) and retention (Q7). The default retention should stay as short as SEC-04 allows.
+Only the marker needs the long one.
 
 **How it is written and checked.** The node agent does both, not the helper: the helper never
 holds bucket credentials (§2.2). The CP signs the claim grant (cross-host) or the resume grant
 (local) first. Then, before the helper's claim, the node:
 
-1. PUTs the marker with `If-None-Match: *` (`internal/snapshotstore/s3.go:192-196`);
+1. PUTs the marker with `If-None-Match: *` (`internal/snapshotstore/s3.go:196-200`);
 2. whatever the PUT returned (created, 412 or ambiguous), lists the key's versions and reads the
    **oldest** version that is not a delete marker, by its version ID;
 3. goes on to the claim if that version names this consumer. If it names another consumer, the
@@ -731,7 +723,7 @@ holds bucket credentials (§2.2). The CP signs the claim grant (cross-host) or t
    bounded.
 
 The oldest version decides, not the current one. On a versioned bucket a DELETE without a
-version ID only adds a delete marker (`docs/operator/bucket-protection.md:112-114`), and a
+version ID only adds a delete marker (`docs/operator/bucket-protection.md:119-121`), and a
 conditional PUT can then succeed over it. A credential holder who hides the first marker that
 way and writes a second one still loses to the oldest version, and object lock keeps that
 version. The node sends the marker's version ID and digest with the claim or resume result, and
@@ -764,24 +756,24 @@ M′ is linked to M and to K, and M ends in a terminal state. The options consid
 
 | Option | What it costs against today's schema | Verdict |
 | --- | --- | --- |
-| **(a) Successor machine.** A new `machines` row M′ on T with its own reservation, incarnation and operation. M's row stays on S, is fenced at R1 and becomes terminal | No existing constraint or reader changes. `machines.node_id` stays write-once: nothing in the code base updates it (every write is an `INSERT`, §1.1), and the migration makes that a trigger-enforced fact. Each of the 27 unlocked readers (below) reads a value that can never change, so a stale read is impossible by construction. Managed publication restore already creates a fresh machine on a new node this way (`docs/publication-managed-restore.md:9`). **Cost:** the moved machine has a new machine ID, which tenants see (Q11). The CP-side resume records of the move are new tables, because `machine_checkpoints.id` is the checkpoint ID and K's row stays M's | **chosen** |
-| **(b) Node move in place.** Fence M into a state every reader refuses, then in one transaction re-key the reservation and the FKs and update `machines.node_id` | `machine_reservations` gains primary key `(machine_id,node_id)`, and its FK `(machine_id,node_id,project_id) → machines(id,node_id,project_id)` (`migrations/0009_machine_admission.sql:14`) must become deferrable or be re-pointed. The FK from `machines` to its current incarnation (`migrations/0014_machine_incarnations.sql:11`) and `machine_checkpoints.node_id` follow. All 27 unlocked readers, the four locked readers and the join readers, plus 67 `machine_reservations` references in 44 files, must re-read under the machine lock. So must the reboot registration's per-node reservation scan (`internal/machines/reboot_ownership.go:107`). The runtime-inventory view joins `nodes` on `m.node_id` (`migrations/0014_machine_incarnations.sql:28`). Every future reader would have to know that `node_id` can change | rejected: a large, permanent audit surface for a rare operation, and one missed reader is an authority leak |
+| **(a) Successor machine.** A new `machines` row M′ on T with its own reservation, incarnation and operation. M's row stays on S, is fenced at R1 and becomes terminal | Migration 0102 enforces write-once `machines.node_id` for ordinary updates. All 31 unlocked readers (below) retain the original placement across a concurrent update. Managed publication restore already creates a fresh machine on a new node this way (`docs/publication-managed-restore.md:9`). **Cost:** the moved machine has a new machine ID, which tenants see (Q11). The CP-side resume records of the move are new tables, because `machine_checkpoints.id` is the checkpoint ID and K's row stays M's | **chosen** |
+| **(b) Node move in place.** Fence M into a state every reader refuses, then in one transaction re-key the reservation and the FKs and update `machines.node_id` | `machine_reservations` gains primary key `(machine_id,node_id)`, and its FK `(machine_id,node_id,project_id) → machines(id,node_id,project_id)` (`migrations/0009_machine_admission.sql:14`) must become deferrable or be re-pointed. The FK from `machines` to its current incarnation (`migrations/0014_machine_incarnations.sql:11`) and `machine_checkpoints.node_id` follow. All 31 unlocked readers, the four locked readers and the join readers, plus 67 `machine_reservations` references in 44 files, must re-read under the machine lock. So must the reboot registration's per-node reservation scan (`internal/machines/reboot_ownership.go:107`). The runtime-inventory view joins `nodes` on `m.node_id` (`migrations/0014_machine_incarnations.sql:28`). Every future reader would have to know that `node_id` can change | rejected: a large, permanent audit surface for a rare operation, and one missed reader is an authority leak |
 | **(c) A placement row.** Readers go through a `machine_placements` row instead of `machines.node_id` | The same reader and FK audit as (b), plus a join on every hot path. `machine_incarnations` already records a node per incarnation (`migrations/0014_machine_incarnations.sql:7`), but `machines` binds its current incarnation **with** the node in the FK, so this is (b) under another name | rejected |
 
-(a) is chosen because the safety argument is local:
+The successor design relies on three properties.
 
-- M's node never changes, so no reader can act on a stale node;
-- M's lineage is fenced **in SQL** from R1, so no path can create authority for M on S, whatever
-  it checks in Go;
+- A placement read for M stays valid across ordinary machine updates.
+- R1 must fence writes in SQL and separately refuse grants on read and replay paths in Go
+  ([grant review](../reports/checkpoint-transfer-grants-2026-12-14.md)).
 - M′ is an ordinary machine on T, so every existing path acts on T for it.
 
-**Schema** (migration tentatively 0087, §7.2):
+**Schema.** [Migration 0102](../../migrations/0102_machine_node_write_once.sql)
+enforces placement on updates targeting `node_id`. The [placement test](../../migrations/machine_node_write_once_integration_test.go)
+covers a fresh database and upgrade from schema 101. The [report](../reports/checkpoint-machine-placement-2026-12-14.md)
+records the coordinated update that passed every foreign key before the migration.
+The remaining transfer schema below is proposed (§7.2).
 
 ```sql
--- machines.node_id becomes write-once by trigger (it already is by convention).
-CREATE FUNCTION reject_machine_node_change() RETURNS trigger ... -- RAISE when NEW.node_id<>OLD.node_id
-CREATE TRIGGER machines_node_write_once BEFORE UPDATE OF node_id ON machines ...;
-
 -- New values: machines.desired_state and observed_state gain 'transfer_fenced', 'transferred'
 -- and 'transfer_aborted' (an aborted attempt's successor); machine_checkpoints.state gains
 -- 'transfer_fenced' and 'transferred'.
@@ -828,18 +820,32 @@ below). M′'s reservation is a new `machine_reservations` row keyed by M′, so
 existing reservation FK holds unchanged. Both tables are append-only, with update guards in the
 style of 0063. Only the listed columns are set once, and `state` moves only forward.
 
-**The transfer fence (SQL).** A new trigger function, `reject_transfer_fenced_machine_write()`,
-is attached `BEFORE INSERT OR UPDATE OR DELETE` to every machine-scoped table that the reboot
-fence covers:
+**The transfer fence (SQL, proposed).** Schema 102 has no transfer trigger. The proposed
+`reject_transfer_fenced_machine_write()` runs `BEFORE INSERT OR UPDATE OR DELETE` on
+an initial set of 54 tables.
 
-- the tables of 0047 (`migrations/0047_reboot_retirement.sql:69-84`);
-- the tables of 0062 (`migrations/0062_reboot_fence_completeness.sql:135-158`);
-- the later additions in 0064, 0066, 0068 and 0084;
-- `machine_command_receipts` and `machine_reservations`.
+- The 16 tables of 0047 (`migrations/0047_reboot_retirement.sql:69-84`).
+- The 24 tables of 0062 (`migrations/0062_reboot_fence_completeness.sql:135-158`).
+- The 11 additions in 0064, 0066, 0068 and 0084.
+- `checkpoint_damage_fences`, added by [0096](../../migrations/0096_checkpoint_damage_fence.sql).
+- `machine_command_receipts` and `machine_reservations`, both explicitly in scope even though
+  neither has a reboot fence trigger.
 
-It resolves each row's lineage with the existing `reboot_fence_lineage_machine`
-(`migrations/0062_reboot_fence_completeness.sql:14`). If the machine has a
-`machine_transfer_fences` row, it refuses every write except an explicit allowlist:
+**Schema 101 correction, 14 December 2026.** The original list stopped at 0084 and missed 0096.
+The [catalog test](../../migrations/transfer_fence_inventory_integration_test.go) checks the
+existing reboot trigger coverage and classifies every current table. The
+[inventory report](../reports/checkpoint-transfer-fence-inventory-2026-12-14.md) identifies 25
+additional tables with a foreign-key path to a machine, including
+`machine_checkpoint_reservations`, idle and wake state, tickets, diagnostics and the reboot
+protocol itself. Review their writes and cascade behavior before enabling transfer. A retained
+text machine ID in `session_record_tombstones` needs separate review. These candidates have
+no implicit exemption. The test does not implement transfer enforcement.
+
+Each proposed trigger must resolve the old and new lineage of its row. Use
+`reboot_fence_lineage_machine` (`migrations/0062_reboot_fence_completeness.sql:14`) for
+the kinds it understands. Preserve [0084's snapshot lookup and target-only restore
+rule](../../migrations/0084_reboot_fence_snapshot_holds.sql). If the machine has a
+`machine_transfer_fences` row, the trigger permits only these writes.
 
 - the transfer's own transitions: M from `transfer_fenced` to `transferred`, and K likewise; the
   insert of each `machine_transfer_attempts` row and its forward `state` moves; and the set-once
@@ -880,48 +886,60 @@ no CP record of the claim. So:
 Like the 0047 function, it first takes `FOR SHARE` on the machine row
 (`migrations/0047_reboot_retirement.sql:55`). So a writer that raced R1 either commits first, in
 which case R1's Part A recheck sees its row and refuses, or it waits and is then refused. The
-`reboot_fence_completeness` integration test, and a new transfer-fence twin of it, fail until
-every machine-scoped table is classified.
+catalog test checks classification now. The [schema 102 writer matrix](../reports/checkpoint-transfer-writers-2026-12-14.md)
+covers the 54 initial tables and 26 additional candidates. Nine combinations of table and
+write operation in the initial set fall outside the reboot trigger masks. Include the four
+dynamic session deletes and restore-time preview session revocation in the review.
+The [disposable PostgreSQL rehearsal](../reports/checkpoint-transfer-events-2026-12-14.md)
+exercises the nine event combinations with a test-only hold. A mixed maintenance batch
+rolls back when one parent is held. A [bounded selection rehearsal](../reports/checkpoint-transfer-prune-2026-12-14.md)
+advances past held records and rechecks the hold at deletion. Decide how to preserve
+progress across restarts and review lock ordering. S7a still needs the transfer policy and tests of the
+production trigger on each classified write path.
 
-**The 27 unlocked `node_id` readers.** Each one runs `SELECT node_id FROM machines WHERE id=$1
-AND project_id=$2` before it locks the node, its capacity and the machine. Under (a) every one is
-correct as written, because the value it reads is S, and S stays M's node for ever. After R1,
-each one meets the fence in two places:
+**The 31 unlocked `node_id` readers.** Each site reads
+`SELECT node_id FROM machines WHERE id=$1 AND project_id=$2` before taking the
+machine row lock. Several are shared helpers. The [reader test](../../internal/machines/transfer_placement_readers_test.go)
+compares this list with production SQL literals. It cannot prove lock order
+or refusal. Cover the invoking routes, including idle suspend and wake,
+in the PostgreSQL matrix.
 
-- its state check under the machine lock refuses `transfer_fenced` and `transferred`, as an
-  unknown state;
-- its first write is refused by the trigger.
+After R1, require a typed refusal under lock for both `transfer_fenced` and
+`transferred`. Exercise the SQL fence independently for a racing writer.
+Each case must leave all rows unchanged and sign no grant. Include retries
+that might return from idempotency lookup before reaching the placement read.
 
-S7a's PG matrix calls each entry point for a transfer-fenced M and asserts a typed refusal, no
-row change and no grant. The 27 sites:
-
-- `internal/machines/checkpoint_cleanup.go:61`
-- `internal/machines/checkpoint_cold.go:139`
-- `internal/machines/checkpoint_cold_contained_recovery.go:62`
-- `internal/machines/checkpoint_cold_disposal.go:62`
-- `internal/machines/checkpoint_cold_launch_recovery.go:62`
-- `internal/machines/checkpoint_ordinary_cleanup_repair.go:123`
-- `internal/machines/checkpoint_ordinary_disposal_repair.go:123`
-- `internal/machines/checkpoint_ordinary_recovery.go:114`
-- `internal/machines/checkpoint_ordinary_recovery_repair.go:149`
-- `internal/machines/checkpoint_ordinary_resume_cleanup.go:135`
-- `internal/machines/checkpoint_ordinary_resume_disposal.go:140`
-- `internal/machines/checkpoint_prelaunch.go:190`
-- `internal/machines/checkpoint_resume.go:146`
-- `internal/machines/checkpoint_resume_disposal.go:115`
-- `internal/machines/checkpoint_resume_retirement.go:71`
-- `internal/machines/checkpoint_transition_admission.go:61`
-- `internal/machines/checkpoint_transition_ambiguous.go:110`
-- `internal/machines/checkpoint_transition_ambiguous_disposal.go:98`
-- `internal/machines/checkpoint_transition_cancel.go:201`
-- `internal/machines/checkpoint_transition_cleanup.go:81`
-- `internal/machines/checkpoint_transition_disposal.go:109`
-- `internal/machines/checkpoint_transition_predecessor_disposal.go:136`
-- `internal/machines/checkpoint_transition_terminal.go:182`
-- `internal/machines/guest_exec.go:92`
-- `internal/machines/publication_restore_abort.go:178`
-- `internal/machines/restart.go:63`
-- `internal/machines/snapshot.go:185`
+- `internal/machines/checkpoint.go` in `suspendTx`
+- `internal/machines/checkpoint_cleanup.go` in `DeleteCheckpointMachine`
+- `internal/machines/checkpoint_cold.go` in `ColdRecoverCheckpoint`
+- `internal/machines/checkpoint_cold_contained_recovery.go` in `RecoverCheckpointColdContained`
+- `internal/machines/checkpoint_cold_disposal.go` in `DisposeCheckpointCold`
+- `internal/machines/checkpoint_cold_launch_recovery.go` in `RecoverCheckpointColdLaunch`
+- `internal/machines/checkpoint_damage_fence.go` in `FenceCheckpointDamage`
+- `internal/machines/checkpoint_ordinary_cleanup_repair.go` in `RepairOrdinaryResumeCleanup`
+- `internal/machines/checkpoint_ordinary_disposal_repair.go` in `RepairOrdinaryResumeDisposal`
+- `internal/machines/checkpoint_ordinary_recovery.go` in `requestOrdinaryResumeRecovery`
+- `internal/machines/checkpoint_ordinary_recovery_repair.go` in `RequestOrdinaryResumeRecoveryRepair`
+- `internal/machines/checkpoint_ordinary_resume_cleanup.go` in `CleanupOrdinaryResume`
+- `internal/machines/checkpoint_ordinary_resume_disposal.go` in `DisposeOrdinaryResume`
+- `internal/machines/checkpoint_prelaunch.go` in `AbortCheckpointResume`
+- `internal/machines/checkpoint_resume.go` in `resumeTx`
+- `internal/machines/checkpoint_resume_disposal.go` in `DisposeCheckpointResume`
+- `internal/machines/checkpoint_resume_retirement.go` in `RetireCheckpointResume`
+- `internal/machines/checkpoint_suspend_abort.go` in `AbortCheckpointSuspend`
+- `internal/machines/checkpoint_suspend_residue_disposal.go` in `DisposeCheckpointSuspendResidue`
+- `internal/machines/checkpoint_transition_admission.go` in `admitCheckpointTransitionTx`
+- `internal/machines/checkpoint_transition_ambiguous.go` in `requestTransitionAmbiguous`
+- `internal/machines/checkpoint_transition_ambiguous_disposal.go` in `requestTransitionAmbiguousDisposal`
+- `internal/machines/checkpoint_transition_cancel.go` in `cancelCheckpointTransition`
+- `internal/machines/checkpoint_transition_cleanup.go` in `requestTransitionCleanup`
+- `internal/machines/checkpoint_transition_disposal.go` in `requestTransitionDisposal`
+- `internal/machines/checkpoint_transition_predecessor_disposal.go` in `requestTransitionPredecessorDisposal`
+- `internal/machines/checkpoint_transition_terminal.go` in `requestTransitionTerminalRecovery`
+- `internal/machines/guest_exec.go` in `execRuntimeDesired`
+- `internal/machines/publication_restore_abort.go` in `AbortPublicationRestore`
+- `internal/machines/restart.go` in `Start`
+- `internal/machines/snapshot.go` in `CreateSnapshot`
 
 Four more readers take the node with the machine row or its reservation, and need no change for
 the same reason:
@@ -1078,6 +1096,13 @@ durable disks remains a later extension (§11).
 
 ### 5.2 Target pull and verification
 
+The [local staging and seal tests](../reports/checkpoint-import-identity-2026-12-14.md#scratch-staging-and-seal)
+cover synthetic files under exclusive custody with in-memory and disposable
+PostgreSQL progress records. The [ordinary store test](../reports/checkpoint-import-identity-2026-12-14.md#ordinary-store-boundary)
+checks refusal of version 5 ownership. The [Linux rename experiment](../reports/s27-import-publication-2026-12-14.md)
+covers publisher process death and occupied checkpoint IDs in a test-only
+directory. The following helper scopes and live publication remain proposed.
+
 **R3 Import** on T, under the new scopes `linux_checkpoint_import_begin`, `_write` and `_seal`
 (the managed-restore pattern, `internal/executiongrant/publication_restore.go:9-11`):
 
@@ -1107,7 +1132,11 @@ durable disks remains a later extension (§11).
    generation, and the time.
    Publication uses the store's existing atomic stage, fsync, rename and directory-fsync sequence
    (`internal/checkpoint/store.go:506-654`).
-5. The initial ownership is **version 3, `imported`**. Its validity rule replaces the two
+5. The proposed initial ownership is **version 5, `imported`**. Version 3 already
+   identifies transition ownership. Version 4 records source relinquishment.
+   Version 5 is reserved here for the offline import fixture. The store must
+   refuse it until a dedicated import reader and writer exist.
+   Its validity rule replaces the two
    same-host rules of §1.1: runtime identities bind `HostBootID == import.HostBootID`, not
    `m.Compatibility.HostBootID`; the resume identity's node generation must equal
    `import.NodeGenerationSHA256`; the resume identity's assignment must be M′'s, from
@@ -1216,7 +1245,7 @@ T's inventory binds T's boot only.
 **Teardown.** The CKP-02 plan acts only on journal-attributed objects
 ([failed-installation teardown](failed-installation-teardown.md)). Its frozen shapes fail closed on
 the new families, as #791 notes for its suffixes
-(`docs/design/checkpoint-post-pause-recovery.md:650-656`). The next teardown revision must bind
+(`docs/design/checkpoint-post-pause-recovery.md:655-661`). The next teardown revision must bind
 `relinquished` and import records explicitly.
 
 **Interrupted import.** An import abort (scope `linux_checkpoint_import_abort`) removes an
@@ -1228,10 +1257,10 @@ durable, and a new attempt can be admitted.
 **Sealed-import disposal.** A sealed import that was never claimed is not removed by the import
 abort. This happens, for example, when T reboots after seal and before claim. It is handled by a
 separate typed disposal (scope `linux_checkpoint_import_dispose`) under the same rules as other
-disposals (`docs/design/checkpoint-post-pause-recovery.md:751-756`). The helper, under the
+disposals (`docs/design/checkpoint-post-pause-recovery.md:756-761`). The helper, under the
 checkpoint owner lock:
 - verifies that the record is K's import for this attempt (`import.json` digest);
-- verifies that its ownership is version 3 in phase `imported` with **no** `Resume` claim. A
+- verifies that its ownership is version 5 in phase `imported` with **no** `Resume` claim. A
   claimed import is never disposed here; it follows the ordinary dead-resume or retirement paths;
 - writes a durable disposal intent;
 - removes the artifacts and the record by identity, accepting a missing object only under the
@@ -1331,7 +1360,7 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 
 - **New routes and DTOs only.** The bytes of `SuspendCommand`, `SuspendResult` and `ResumeCommand`
   do not change. `internal/revs3frozen` tests pin them, as #791 does
-  (`docs/design/checkpoint-post-pause-recovery.md:610-612`).
+  (`docs/design/checkpoint-post-pause-recovery.md:615-617`).
 - **No new field on an existing strictly decoded response.** The node agent decodes every
   `/v1/nodes/checkpoints/*` response with unknown fields refused
   (`internal/nodeclient/checkpoint_io.go:140`, `internal/nodeclient/commands.go:118-120`), and
@@ -1364,16 +1393,12 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 | Old S after a C2 fence | revoked; it gets nothing. Its heartbeats are refused and recorded (§4.3) |
 | Old S, any CP state of M | no response that an S node decodes carries M's new states or any transfer field. M's states appear only in user routes, as a plain string (§5.1) |
 | New CP, old target | the target is not eligible (§3.2 rule 6) |
-| Old CP, new node | the new node routes answer 404, and the node logs and drops them (`docs/design/checkpoint-post-pause-recovery.md:619`) |
-| Old helper on new on-disk records (downgrade) | unknown families and ownership version 3 make the projection and the reboot inventory refuse. This fails closed |
+| Old CP, new node | the new node routes answer 404, and the node logs and drops them (`docs/design/checkpoint-post-pause-recovery.md:624`) |
+| Old helper on new on-disk records (downgrade) | unknown families and ownership versions 4 and 5 make the projection and the reboot inventory refuse. This fails closed |
 | Mixed DCM versions | a reader refuses an unknown DCM version or `protection.mode` (§2.5) |
 
-**Migrations.** Numbering is tentative. The first takes the next free number at merge time,
-which is `0092` or later: #850 took `migrations/0087_checkpoint_suspend_failure.sql`, #877
-took `migrations/0088_session_record_retention.sql`, #963 took
-`migrations/0089_publication_restore_failure.sql`, #957 took
-`migrations/0090_node_revoke_checkpoint_holds.sql`, and CKP-105 S2 (#964) takes
-`migrations/0091_checkpoint_suspend_recovery_probe.sql`. Each slice that needs schema carries its own:
+**Migrations.** Migration 0102 installs the S7a placement guard. Each remaining
+schema change takes the next available migration number at merge time.
 
 - S2: `machine_checkpoints.durability` with CHECK and default `local_only`, plus
   `durable_manifest_sha256` and `kvm_platform` (both immutable once set);
@@ -1381,9 +1406,9 @@ took `migrations/0088_session_record_retention.sql`, #963 took
   (`internal/machines/observability.go:308`);
 - S3: `checkpoint_class_qualifications`;
 - S4: `node_fence_targets`, `machine_source_fences`;
-- S7a: the `machines_node_write_once` trigger; the new `transfer_fenced`, `transferred` and
-  `transfer_aborted` state values; `machine_transfer_fences`, `machine_transfer_attempts`,
-  `checkpoint_import_reservations`; the transfer-fence trigger on every machine-scoped table
+- S7a still needs the new `transfer_fenced`, `transferred` and
+  `transfer_aborted` state values, `machine_transfer_fences`, `machine_transfer_attempts`,
+  `checkpoint_import_reservations` and the transfer-fence trigger on every machine-scoped table
   (§5.1).
 
 The new tables are append-only with update guards, in the style of 0063. Reboot fence coverage:
@@ -1401,16 +1426,16 @@ earn no credit. Container runs are source evidence only and close no row
 | Slice | Content | Tests | Lab evidence | Hosts |
 | --- | --- | --- | --- | --- |
 | **S0** facts, test only | Golden tests that pin today's refusals, which the later slices must keep: exact-compatibility refusal of a foreign host ID or boot ID (`internal/hostruntime/checkpoint_backend_linux.go:416-419`, `internal/checkpoint/ownership.go:280`), `durability != local-only` refused by `DecodeManifest`, resume admission bound to `machines.node_id`, revocation leaving the bucket credential (documented) | Each pinned refusal has a named test. Mutants: drop `HostBootID` from the comparison; accept `durable` in the local manifest; select the node from the request. Each is killed | none | none |
-| **S1** DCM format and engine | `internal/checkpointpublication`: DCM type, strict decoder, key patterns, `PublishCheckpoint` (manifest last) and `RestoreCheckpointPinned` over the `Backend` interface; `protection: none` only | Fuzz the decoder; refuse unknown fields, duplicates and versions; manifest-last ordering under an injected backend; ambiguous PUT resolution; chunk position swap refused; DCM pin mismatch refused before any write; S3 contract suite on MinIO in the lab-host container (`snapshotstore` integration) | none (container MinIO) | none |
-| **S2** source export, upload and consumption marker | helper export scopes and reference; the `checkpoint_export` hold (collection, integrity recovery and disposal refuse while it exists); the node upload worker; CP `durability` column, admission (`--durable`, `make-durable`), completion, `upload_failed`, cancel on local resume; trust-statement acknowledgement gate with the §2.5 text; the KVM platform observation and `kvm_platform_sha256` (§3.1); the mandatory consumption marker for a **local** resume of a durable checkpoint, and the bucket preconditions (§4.6) | The §2.6 crash matrix at each boundary; a collection race with an export reference; a local resume during upload writes the marker first; marker refusal on another consumer, on an unreadable version list and on an unprotected bucket; the oldest-version rule against a delete marker plus a second PUT (versioned fake, as `TestBucketWriterRollbackRetainsCollection`); KVM platform mutants (drop a module parameter; drop `tsc_khz`); quota and staging accounting exactly once; authorization matrix (node B cannot export node A's checkpoint) | **one host**: a lab02 window with H-OBJ (MinIO VM, versioning and object lock on): suspend, then `make-durable`; DCM present; every object verified by an independent `verify`; the local resume writes the marker and still works, and tombstones the remote copy | 1 |
+| **S1** DCM format and engine | `internal/checkpointpublication`: DCM type, strict decoder, key patterns, `PublishCheckpoint` (manifest last) and `RestoreCheckpointPinned` over the `Backend` interface; synthetic fixtures only until §2.5 is implemented and reviewed | Fuzz the decoder; refuse unknown fields, duplicates and versions; manifest-last ordering under an injected backend; ambiguous PUT resolution; chunk position swap refused; DCM pin mismatch refused before any write; S3 contract suite on MinIO in the lab-host container (`snapshotstore` integration) | none (container MinIO) | none |
+| **S2** source export, upload and consumption marker | helper export scopes and reference; the `checkpoint_export` hold (collection, integrity recovery and disposal refuse while it exists); the node upload worker; CP `durability` column, admission (`--durable`, `make-durable`), completion, `upload_failed`, cancel on local resume; mandatory encryption and deployment-specific external key management (§2.5, Q4) before any real memory upload; the KVM platform observation and `kvm_platform_sha256` (§3.1); the mandatory consumption marker for a **local** resume of a durable checkpoint, and the bucket preconditions (§4.6) | The §2.6 crash matrix at each boundary; a collection race with an export reference; a local resume during upload writes the marker first; marker refusal on another consumer, on an unreadable version list and on an unprotected bucket; the oldest-version rule against a delete marker plus a second PUT (versioned fake, as `TestBucketWriterRollbackRetainsCollection`); KVM platform mutants (drop a module parameter; drop `tsc_khz`); quota and staging accounting exactly once; authorization matrix (node B cannot export node A's checkpoint) | **one host**: a lab02 window with H-OBJ (MinIO VM, versioning and object lock on): suspend, then `make-durable`; DCM present; every object verified by an independent `verify`; the local resume writes the marker and still works, and tombstones the remote copy | 1 |
 | **S3** class and qualification records | class digest (§3.1), KVM platform included, in the helper and the CP; `checkpoint_class_qualifications`; eligibility (§3.2) shown in `shapebox` and the maintenance plan; the `requalify` command for a return | One test per tuple field: changing it changes the digest, and changing `HostID`/`HostBootID` does not; an excluded halt-polling parameter does not; CKP-22 `changed` refuses; a revoked qualification refuses | none | none |
 | **S4** fence evidence model | `node_fence_targets`, the `system_uuid_sha256` capability, `machine_source_fences`; Part A closure; E1/E2/E3 validation; §4.3 tripwires; typed refusals; audit | A PG matrix for every case of §4.4 and every tripwire of §4.3; an E1 timestamp before Part A closure refused; an old-boot heartbeat after the fence turns it `contradicted`; Q2 admission roles | **one host**: a lab02 window with H-PWR: bind the fence target (libvirt domain UUID equals the node's `product_uuid` digest); `virsh destroy`; capture the domain state and libvirt log digests; record E1; power on; E2 is reported; then a deliberately stale old-boot report is shown refused. **No restore is run** | 1 |
 | **S5** relinquish (E3) | the `relinquished` phase in ownership; helper route and lookup; CP R2a; typed collection of a relinquished copy | Crash between the phase write and the receipt; claim after relinquish refused; relinquish refused when a resume claim exists; the collection receipt | **one host**: on lab02, relinquish a durable fixture, then show the local resume refused | 1 |
-| **S6** import mechanism (helper only) | helper import scopes, import intent, seal, `import.json`, ownership version 3, `ClaimImported`, the import abort, the sealed-import disposal; `CrossHostResumeCommand` | The §7.1 crash matrix for R3/R4; class mismatch at seal and at claim; manifest pin mismatch; an existing checkpoint ID refused, and the two exceptions of §5.2; reboot after seal refused at claim, then the disposal, then a re-import admitted; disposal refused for a claimed import; a crash between the disposal's unlinks; ownership v3 validity mutants (accept the source boot ID; accept the source node generation; accept an assignment other than M′'s). Linux-root helper tests with a fixture store | none. The lab evidence for the import is S7a's, through the CP. No lab-only flag exists, so every lab window runs a release-candidate build | none |
-| **S7a** the transfer, on one host | The successor-machine transfer of §5.1: the write-once trigger, the new states, `machine_transfer_fences`, `machine_transfer_attempts`, the transfer-fence trigger on every machine-scoped table; R1, R2, attempt abort, claim, settlement, source cleanup; the cross-host lost-ACK, dead-resume and collection paths on the attempt row; the return (§3.2 rule 5); the marker on the cross-host claim; the `…/transfer` route | The 27-entry-point PG matrix of §5.1: each refuses for a fenced M, changes no row and signs no grant; S's delivery selector returns nothing for K and `AuthorizeResume` refuses after R1; concurrency of R1 and R2 against a local resume, a stop, a delete, a restart, a snapshot and a second R2; an attempt to update `machines.node_id` refused by the trigger; the transfer-fence completeness test; reboot retirement refused for a transfer-fenced M, and R1 refused (`machine_reboot_fenced`) for a reboot-retired one; every read-only grant authorizer that can answer S for M (for example `internal/machines/checkpoint_resume_disposal_delivery.go:25`) refuses or is destruction-only; T's ordinary create selector skips M′; quota (M′ replaces M; disk charged twice until source cleanup); abort refused once a marker names M′; a return refused before the relinquished copy is collected and before requalify; every crash row of §7.1 | **one host**: on lab02, the **return**: suspend `--durable`; C1 fence and relinquish; collect the relinquished copy; requalify lab02; admit a return. M′ is created on lab02, imported from MinIO, the marker is written, then the claim and launch; the continuity check (guest boot ID, nonce, counter, disk marker); settlement and source cleanup of M; zero owned debt. This proves every CP and helper step of the transfer except the change of host, so it gives **no** cross-host credit (same `HostID`) | 1 |
+| **S6** import mechanism (helper only) | helper import scopes, import intent, seal, `import.json`, ownership version 5, `ClaimImported`, the import abort, the sealed-import disposal; `CrossHostResumeCommand` | The §7.1 crash matrix for R3/R4; class mismatch at seal and at claim; manifest pin mismatch; an existing checkpoint ID refused, and the two exceptions of §5.2; reboot after seal refused at claim, then the disposal, then a re-import admitted; disposal refused for a claimed import; a crash between the disposal's unlinks; ownership v3 validity mutants (accept the source boot ID; accept the source node generation; accept an assignment other than M′'s). Linux-root helper tests with a fixture store | none. The lab evidence for the import is S7a's, through the CP. No lab-only flag exists, so every lab window runs a release-candidate build | none |
+| **S7a** the transfer, on one host | The successor-machine transfer of §5.1: the write-once trigger (0102), the new states, `machine_transfer_fences`, `machine_transfer_attempts`, the transfer-fence trigger on every machine-scoped table; R1, R2, attempt abort, claim, settlement, source cleanup; the cross-host lost-ACK, dead-resume and collection paths on the attempt row; the return (§3.2 rule 5); the marker on the cross-host claim; the `…/transfer` route | The PostgreSQL matrix covers all 31 placement read sites in §5.1 and their invoking routes, including retries. Each must refuse a fenced M, change no row and sign no grant; S's delivery selector returns nothing for K and `AuthorizeResume` refuses after R1; concurrency of R1 and R2 against a local resume, a stop, a delete, a restart, a snapshot and a second R2; an attempt to update `machines.node_id` refused by the trigger; the transfer-fence completeness test; reboot retirement refused for a transfer-fenced M, and R1 refused (`machine_reboot_fenced`) for a reboot-retired one; every read-only grant authorizer that can answer S for M (for example `internal/machines/checkpoint_resume_disposal_delivery.go:25`) refuses or is destruction-only; T's ordinary create selector skips M′; quota (M′ replaces M; disk charged twice until source cleanup); abort refused once a marker names M′; a return refused before the relinquished copy is collected and before requalify; every crash row of §7.1 | **one host**: on lab02, the **return**: suspend `--durable`; C1 fence and relinquish; collect the relinquished copy; requalify lab02; admit a return. M′ is created on lab02, imported from MinIO, the marker is written, then the claim and launch; the continuity check (guest boot ID, nonce, counter, disk marker); settlement and source cleanup of M; zero owned debt. This proves every CP and helper step of the transfer except the change of host, so it gives **no** cross-host credit (same `HostID`) | 1 |
 | **S7b** cross-host canary and failover | the `--class-canary` bootstrap; the class qualification from the canary receipts | `--class-canary` refused for a tenant machine, for C2 and for a non-administrator; the class stays ineligible until `qualify` cites receipts in both directions; the authorization matrix for every new route through real records | **two nodes**: LW18, or lab02 + lab03 under Q1: C1 planned move both ways (the canary), C2 failover with E1 (§9) | 2 |
 | **S8** reboot inventory and teardown | typed refusals first, then the adapters of §5.4 (relinquished copy, transfer source owner, imported checkpoint, import staging, sealed unclaimed import); the next teardown revision binds the new families | Inventory golden tests per settled and unsettled shape; downgrade refusals; a transfer-source M is never reboot-retired and its later claim and source cleanup still commit; D2 registers M after source cleanup (D1 refuses it: checkpoint history) | **one host**, on the S7a return window: reboot lab02 between relinquish and source cleanup (the relinquished copy is preserved, and M binds as a transfer source); reboot after a settled return (the imported checkpoint is an ordinary retired owner). Nothing here needs a second node | 1 |
-| **S9** restricted networking; **HUMAN** items | `restricted_ipv4_egress` through the typed rebind on T; E1-auto (Q2), encryption (`aead-v1`, Q3/Q4), the cross-host relaxation of class strictness (Q9) | per decision | per decision | 2 |
+| **S9** restricted networking; **HUMAN** items | `restricted_ipv4_egress` through the typed rebind on T; E1-auto (Q2), the cross-host relaxation of class strictness (Q9) | per decision | per decision | 2 |
 
 **Which slice carries the transfer:** S7a. It is provable on one host: the return path (§3.2
 rule 5) runs every step of the transfer, namely the fence, the successor machine, the import, the
@@ -1425,6 +1450,7 @@ the owner accepts as same-class (Q1).
 
 Preconditions:
 
+- §2.5 encryption and the deployment’s external key manager in place and verified before any real RAM case, including the class canary. This gate is currently closed.
 - H-HOST, or Q1's lab03 answer with H-VM2;
 - H-OBJ (MinIO VM, versioning and object lock with a default retention, §4.6);
 - H-PWR for the source's power control;
@@ -1521,14 +1547,12 @@ part, and with H-HOST the shared second-host rows (`docs/lab-evidence-plan.md:19
   step-up attests and admits failover; a project writer may admit a planned move (C1). Should
   failover need two administrators? When, and with which provider credentials, may automated
   power-off (E1-auto) be added?
-- **Q3. Protection of durable RAM checkpoints (D-05, SEC-03).** In v1, **any holder of the
-  shared bucket credential can read every tenant's memory** (§2.5). The holders are every node,
-  every operator with a node's backend file, the provider, and a revoked node until rotation. Is
-  a published trust statement that says exactly this, plus an acknowledgement, enough for
-  durable **memory** in beta? Or must `aead-v1` (or at least project-scoped read credentials)
-  ship before any durable suspend?
-- **Q4. Key custody.** If encryption is required: where the key-encryption key lives (D-04), how
-  the data key reaches the target, rotation, and backup together with the CP (plan §13).
+- **Q3. Protection of durable RAM checkpoints (D-05, SEC-03). Decided 14 December 2026.**
+  Encrypt before any real guest memory upload. Keep remote suspend off until key management
+  is ready ([owner decision](../decisions-brief.md#storage-and-retention), §2.5).
+- **Q4. Key custody. Decided 14 December 2026.** Each deployment uses its own external
+  key manager separate from object storage. Key delivery, revocation, rotation and recovery
+  still require implementation and evidence (§2.5, plan §13).
 - **Q5. Rollback acknowledgement for C3.** If S never returns after an ambiguous in-flight resume,
   may an administrator restore K anyway, with a recorded acknowledgement that the guest may roll
   back? Or does the machine go only to cold recovery from disks, or deletion?

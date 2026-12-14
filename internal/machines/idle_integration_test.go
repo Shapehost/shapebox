@@ -4,7 +4,9 @@ package machines
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"strings"
@@ -222,7 +224,8 @@ func TestIdleBoundedCandidatePageDoesNotStarveAfterRefusal(t *testing.T) {
 	}
 }
 
-func TestIdleWakeCoalescesAndCapacityRefusalRetainsCheckpoint(t *testing.T) {
+func idleSuspendedFixture(t *testing.T) (*Store, *sql.DB, context.Context, auth.Principal, Command, CheckpointOperation) {
+	t.Helper()
 	s, db, ctx, cert, c, _ := execStoreFixture(t)
 	p := terminalTestPrincipal(t, db, ctx, "operator")
 	if _, e := s.SetIdlePolicy(ctx, p, execProject, c.MachineID, IdlePolicy{1, 60, 0}); e != nil {
@@ -251,7 +254,12 @@ func TestIdleWakeCoalescesAndCapacityRefusalRetainsCheckpoint(t *testing.T) {
 	if _, _, e = s.CompleteSuspend(ctx, cert, result); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true WHERE node_id=$1`, c.NodeID); e != nil {
+	return s, db, ctx, p, c, r
+}
+
+func TestIdleWakeCoalescesAndCapacityRefusalRetainsCheckpoint(t *testing.T) {
+	s, db, ctx, p, c, r := idleSuspendedFixture(t)
+	if _, e := db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true WHERE node_id=$1`, c.NodeID); e != nil {
 		t.Fatal(e)
 	}
 	denied, e := s.Wake(ctx, p, execProject, c.MachineID)
@@ -372,5 +380,103 @@ func TestIdleApplicationActivityFencesReplayAndGeneration(t *testing.T) {
 	}
 	if e = s.RecordApplicationActivity(ctx, p, execProject, c.MachineID, "editor", c.Generation, 3); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("revoked session reported activity", e)
+	}
+}
+
+func TestIdleLeaseConfirmationRequiresCommit(t *testing.T) {
+	s, db, ctx, _, c, _ := execStoreFixture(t)
+	p := terminalTestPrincipal(t, db, ctx, "operator")
+	if _, err := s.SetIdlePolicy(ctx, p, execProject, c.MachineID, IdlePolicy{1, 60, 300}); err != nil {
+		t.Fatal(err)
+	}
+	rollback := unconfirmedRelease(t, ctx, s, false)
+	lost := unconfirmedRelease(t, ctx, s, true)
+	check := func(lease KeepaliveLease, err error) {
+		t.Helper()
+		if !errors.Is(err, errReleaseCommit) || lease != (KeepaliveLease{}) {
+			t.Errorf("unconfirmed lease returned: id=%v released=%v err=%v", lease.ID != "", lease.ReleasedAt != nil, err)
+		}
+	}
+	active := func(n int) KeepaliveLease {
+		t.Helper()
+		state, err := s.GetIdlePolicy(ctx, p, execProject, c.MachineID)
+		if err != nil || len(state.Leases) != n {
+			t.Fatalf("got %d active leases, want %d: %v", len(state.Leases), n, err)
+		}
+		if n == 0 {
+			return KeepaliveLease{}
+		}
+		return state.Leases[0]
+	}
+	acquire := func(store *Store) (KeepaliveLease, error) {
+		return store.AcquireKeepalive(ctx, p, execProject, c.MachineID, "lost", 60)
+	}
+	check(acquire(rollback))
+	active(0)
+	check(acquire(lost))
+	original := active(1)
+	check(acquire(rollback)) // Replay also needs a successful commit.
+	lease, err := acquire(s)
+	if err != nil || lease.ID != original.ID || !lease.ExpiresAt.Equal(original.ExpiresAt) {
+		t.Fatal("retry changed lease", err)
+	}
+	if bad, err := s.AcquireKeepalive(ctx, p, execProject, c.MachineID, "lost", 90); !errors.Is(err, ErrConflict) || bad != (KeepaliveLease{}) {
+		t.Error("conflicting retry returned the existing lease", err)
+	}
+
+	check(rollback.RenewKeepalive(ctx, p, execProject, c.MachineID, lease.ID, 180))
+	if !active(1).ExpiresAt.Equal(original.ExpiresAt) {
+		t.Fatal("rollback extended lease")
+	}
+	check(lost.RenewKeepalive(ctx, p, execProject, c.MachineID, lease.ID, 180))
+	renewed := active(1)
+	if renewed.ID != lease.ID || !renewed.ExpiresAt.After(original.ExpiresAt) {
+		t.Fatal("missing committed renewal")
+	}
+	check(rollback.ReleaseKeepalive(ctx, p, execProject, c.MachineID, lease.ID))
+	if !active(1).ExpiresAt.Equal(renewed.ExpiresAt) {
+		t.Fatal("rolled-back release changed lease")
+	}
+	check(lost.ReleaseKeepalive(ctx, p, execProject, c.MachineID, lease.ID))
+	active(0)
+	released, err := s.ReleaseKeepalive(ctx, p, execProject, c.MachineID, lease.ID)
+	if err != nil || released.ReleasedAt == nil || released.ID != lease.ID {
+		t.Fatal("release retry", err)
+	}
+	replay, err := acquire(s)
+	if err != nil || replay.ReleasedAt == nil || !replay.ReleasedAt.Equal(*released.ReleasedAt) {
+		t.Fatal("release timestamp changed", err)
+	}
+	if _, err := s.RenewKeepalive(ctx, p, execProject, c.MachineID, lease.ID, 90); !errors.Is(err, ErrConflict) {
+		t.Fatal("renewed released lease", err)
+	}
+	active(0)
+}
+
+func TestIdleLeaseVisibleBeforePolicyOptIn(t *testing.T) {
+	s, db, ctx, _, c, _ := execStoreFixture(t)
+	p := terminalTestPrincipal(t, db, ctx, "operator")
+	lost := unconfirmedRelease(t, ctx, s, true)
+	if got, err := lost.AcquireKeepalive(ctx, p, execProject, c.MachineID, "before-policy", 60); !errors.Is(err, errReleaseCommit) || got != (KeepaliveLease{}) {
+		t.Fatal("expected an unconfirmed lease", err)
+	}
+	state, err := s.GetIdlePolicy(ctx, p, execProject, c.MachineID)
+	if err != nil || len(state.Leases) != 1 || state.Policy != (IdlePolicy{Version: 1}) || state.IdleDeadline != nil || state.MaxRuntimeDeadline != nil || state.LastActivityAt != nil {
+		t.Fatalf("lease missing or policy changed: %+v %v", state, err)
+	}
+	lease, err := s.AcquireKeepalive(ctx, p, execProject, c.MachineID, "before-policy", 60)
+	if err != nil || lease.ID != state.Leases[0].ID || !lease.ExpiresAt.Equal(state.Leases[0].ExpiresAt) {
+		t.Fatal("visible lease differs from retry", err)
+	}
+	if _, err := s.ReleaseKeepalive(ctx, p, execProject, c.MachineID, lease.ID); err != nil {
+		t.Fatal(err)
+	}
+	state, err = s.GetIdlePolicy(ctx, p, execProject, c.MachineID)
+	if err != nil || len(state.Leases) != 0 {
+		t.Fatal("released lease still visible", err)
+	}
+	var configured bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM machine_idle_policies WHERE machine_id=$1)`, c.MachineID).Scan(&configured); err != nil || configured {
+		t.Fatal("lease implicitly enabled an idle policy", err)
 	}
 }

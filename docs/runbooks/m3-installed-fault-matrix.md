@@ -47,23 +47,24 @@ window report is merged and cited in the register row.
 | BRW-17 combined persistent workflow | W1 | exists |
 | LAB-21 agent+release pair | W1 (agent version check) | exists |
 | LAB-23 product relay use across restart | R1, R2 | exists for restarts; product use after restart needs a second W1 run |
-| BRW-27 cold-phase Firefox navigation | W1 (desktop `firefox_launched` check) | exists only if the cold-phase capture is part of W1's desktop checks; otherwise **MISSING** |
-| BRW-19 helper and browser crash | H1, B1 | H1 **MISSING**; B1 driver in review, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
-| BRW-21 lost response, exec/files/PTY | L1 (exec), L2 (file Commit); L3 (PTY) | L1, L2 exist; L3 driver in review, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
-| BRW-25 UNKNOWN branch, in-flight crash | U1 | driver in review, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled (scope question Q-U1 below) |
-| BRW-24 relay failure and stress | S1 | driver in review, [S1](m3-fault-drivers-p1-s1-v1-n1.md#s1-terminal-relay-stress-capacity-at-the-bound-brw-24), not drilled. A source stream driver also exists (`internal/streamdriver`, the soak harness's optional `stream` action; [soak runbook](soak.md#browser-stream-sessions-optional)) |
+| BRW-27 cold-phase Firefox navigation | Dedicated [cold navigation review](m3-cold-navigation.md) | Capture adapter in source. **MISSING** pinned executor and reviewed loaded page after cold restart. W1 checks only a content process on `about:blank`. |
+| BRW-19 helper and browser crash | H1, B1 | H1 **MISSING**; B1 awaiting post-merge pins, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
+| BRW-21 lost response, exec/files/PTY | L1 (exec), L2 (file Commit); L3 (PTY) | L1, L2 exist; L3 awaiting post-merge pins, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
+| BRW-25 UNKNOWN branch, in-flight crash | U1 | awaiting post-merge pins, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), partial only, real pending-write crash required |
+| BRW-24 relay failure and stress | S1 | source pinned, [S1](m3-fault-drivers-p1-s1-v1-n1.md#s1-terminal-relay-stress-capacity-at-the-bound-brw-24), not drilled. A source stream driver also exists (`internal/streamdriver`, the soak harness's optional `stream` action; [soak runbook](soak.md#browser-stream-sessions-optional)) |
 | BRW-26 browser absolute lifetime | T2 | exists (`scripts/lab/m3_fm_t2_browser.mjs`; pin in the T2 row) |
-| BRW-20 guest-parser adversarial rejection | P1 | driver in review, [P1](m3-fault-drivers-p1-s1-v1-n1.md#p1-guest-parser-refuses-malformed-streams-on-its-own-brw-20), not drilled |
-| BRW-18 part (crash and malformed journal; reboot cases are LW13) | J1 (node restart mid-read); J2 (malformed journal) | J1 exists; J2 driver in review, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
+| BRW-20 guest-parser adversarial rejection | P1 | source pinned, [P1](m3-fault-drivers-p1-s1-v1-n1.md#p1-guest-parser-refuses-malformed-streams-on-its-own-brw-20), not drilled |
+| BRW-18 part (crash and malformed journal; reboot cases are LW13) | J1 (node restart mid-read); J2 (malformed journal) | J1 exists; J2 awaiting post-merge pins, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
 | BRW-16 cross-project denial and live membership revocation | A1, A2 | exists |
 | BRW-22 membership removal during active file I/O | A3 | exists |
-| BRW-23 preview hostile guest and revocation | V1, V2 | V2 exists if the install enables preview; V1 driver in review, [V1](m3-fault-drivers-p1-s1-v1-n1.md#v1-hostile-preview-guest-brw-23), not drilled |
+| BRW-23 preview hostile guest and revocation | V1, V2 | V2 exists if the install enables preview; V1 source pinned, [V1](m3-fault-drivers-p1-s1-v1-n1.md#v1-hostile-preview-guest-brw-23), not drilled |
 | BRW-14 (fixed in source; optional installed re-run) | G1 | exists for the terminal (`scripts/lab/m3_fm_g1_kill.py` and the reader in `scripts/lab/stream-close-client`; pins in the G1 row); the desktop and file-stream closes under G1 are **MISSING** |
 
-So with today's tools this window closes at most BRW-16, BRW-17, BRW-22 and
-LAB-21. It can also close LAB-23 if a second W1 run follows the restarts. It
-records progress on BRW-18, BRW-21, BRW-23 and BRW-14. The plan's LW2
-claim of ten rows needs the missing drivers first.
+Only score the cases in the approved scope. LAB-23 needs a second W1
+after both restarts. BRW-19 still lacks the H1 driver, BRW-27 needs a
+cold navigation capture and G1 covers only the terminal. Check the
+[owner decisions and driver pins](#pins-of-the-b1-l3-u1-and-j2-drivers) before
+including B1 or U1. The source pins alone close no rows.
 
 ## Prerequisites
 
@@ -72,7 +73,7 @@ claim of ten rows needs the missing drivers first.
 | Window | LW1 passed: release N installed on lab02 (install A), node Ready, the release-N guest agent in the desktop candidate |
 | Lab rules | Every LW window starts after M5 W6 and the M5-H9 purge. lab02 must not reboot ([M5 runbook](m5-lab02-installed-transition.md#why-lab02-must-not-reboot)) |
 | Accounts | Three ordinary accounts as in [M3 fresh cycle D.4](m3-lab02-fresh-cycle.md#d4-users-projects-and-sessions): operator (target project), viewer (target project, viewer role), foreign (another project) |
-| Human inputs | None beyond the standing operator rule (Mac on AC, lid open). The coordinator writes the run scope. H1 below is needed only for H1/B1 |
+| Human inputs | Mac on AC, lid open. The coordinator writes the run scope. FM-H1 applies only to H1. Apply the 14 December decisions below to B1 and U1. |
 | Mac | The A.1–A.3 pre-checks of the [M3 fresh cycle](m3-lab02-fresh-cycle.md#a-pre-checks-before-each-lab-window) pass |
 
 | ID | Human decision | Needed by |
@@ -139,28 +140,34 @@ retry it.
 
 ### Guest agent, network, tickets
 
+G1, T1 and T2 source merge: `45bd688fe7af8ee404868366d3763dd8a0e189e5` (#1022).
+All four drivers also match `eb20ab6049cd81239ccfb30542890b2256d7885f` (#1067).
+Run `python3 -IB scripts/lab/test_m3_fm_pins.py` before use.
+The hashes cover source only. Record the built client's digest separately.
+The window gates still apply and installed results remain outstanding.
+
 | ID | Surface | Inject | Expected | Evidence |
 | --- | --- | --- | --- | --- |
-| **G1** | terminal (BRW-14), desktop, file stream | SIGKILL of the guest agent's main process through guest exec, by `scripts/lab/m3_fm_g1_kill.py` (SHA-256 `<pinned at merge>`). It imports `SNAPSHOT`, `KILL` and `parse_snapshot` from `scripts/lab/guest_agent_crash_fixture.py` (SHA-256 `<pinned at merge>`; `KILL` is `:29-37`), runs the snapshot through `vmctl user exec` (request `<RUN>-g1-before`), then sends the kill exactly once as `{"argv":["/bin/sh","-c",KILL,"sh",PID,STARTTIME],"env":[],"cwd":"/","timeout_ms":30000,"max_output_bytes":16384}` to `vmctl user exec … --command-stdin --request <RUN>-g1-kill --wait=true --interval 1s` (the payload shape the workflow runner uses, `scripts/lab/persistent_user_workflow.py:322`), with `PID` and `STARTTIME` from the parsed snapshot, and snapshots again (read-only, `<RUN>-g1-after-<n>`, until a new agent runs). The request names carry the run ID, so a CLI profile never replays another window's kill. The adapter drives the reader, `scripts/lab/stream-close-client` (`main.go` SHA-256 `<pinned at merge>`; built at the merge commit, the build's digest is `READER_SHA256`, recorded in the receipt): it holds this run's own terminal attached across the kill, with no frame in flight from the kill until the new agent runs. Environment, `LAB_CONFIRM=--lab-confirm=G1:<MACHINE>:<RUN>` and the guest `BOOT_ID` binding are in the adapter's docstring. No driver holds a desktop or file stream across the kill (**MISSING**) | the kill exec answers `completed` or `unknown` (`scripts/lab/guest_agent_crash_fixture.py:71`) and is **not** retried; guest `NRestarts` +1, same guest boot ID; the old shell is gone; a reattach closes 4422 `session_unavailable`; only an explicitly created new terminal works | exec answer, guest snapshots before and after (the fixture's `SNAPSHOT` script, same file), browser close code: the receipt `g1-<RUN>.json`, with the reader's read of the still-attached socket (input, read and resize, each `rejected`/`stale_epoch` for the old session and epoch, no lease, no bytes) and of the reattach close |
-| **N1** | streams being opened or renewed | `scripts/lab/m3_fault_psvn/n1-node-partition.sh` (driver committed, pins pending; [N1](m3-fault-drivers-p1-s1-v1-n1.md#n1-nodecp-partition)): one owned nftables table `agents_cloud_drill` on lab02, dropping only the node agent's own traffic to the CP listener (match the node unit's UID, the CP address and the CP port; never the SSH or browser path), removed by the payload, with a dead-man systemd timer that removes it if the payload dies. Pattern: [resilience drills, scope](resilience-drills.md#scope-and-authority) | 4503 `node_unavailable` or 4504 `node_timeout` for new opens; no machine marked stopped from heartbeat age; after removal, reconnect with no duplicate runtime | table listing before, during and after; node journal; VMM list |
+| **G1** | terminal (BRW-14), desktop, file stream | SIGKILL of the guest agent's main process through guest exec, by `scripts/lab/m3_fm_g1_kill.py` (SHA-256 `cb620903ca7d2ef16dab8f60bbed82ab288c3f57625eb8a235b8ad38b0603a2f`). It imports `SNAPSHOT`, `KILL` and `parse_snapshot` from `scripts/lab/guest_agent_crash_fixture.py` (SHA-256 `73e78f837ea150b13a28ce3ab95a6aa6637f6676c258024c50b3f10fcca6c70c`; `KILL` is `:29-37`), runs the snapshot through `vmctl user exec` (request `<RUN>-g1-before`), then sends the kill exactly once as `{"argv":["/bin/sh","-c",KILL,"sh",PID,STARTTIME],"env":[],"cwd":"/","timeout_ms":30000,"max_output_bytes":16384}` to `vmctl user exec … --command-stdin --request <RUN>-g1-kill --wait=true --interval 1s` (the payload shape the workflow runner uses, `scripts/lab/persistent_user_workflow.py:322`), with `PID` and `STARTTIME` from the parsed snapshot, and snapshots again (read-only, `<RUN>-g1-after-<n>`, until a new agent runs). The request names carry the run ID, so a CLI profile never replays another window's kill. The adapter drives the reader, `scripts/lab/stream-close-client` (`main.go` SHA-256 `114d67ebd089a76dc72e1796aafc06d1d8cb8b18fd91a0d9b4dacc2f7ad117af`; built at the merge commit, the build's digest is `READER_SHA256`, recorded in the receipt): it holds this run's own terminal attached across the kill, with no frame in flight from the kill until the new agent runs. Environment, `LAB_CONFIRM=--lab-confirm=G1:<MACHINE>:<RUN>` and the guest `BOOT_ID` binding are in the adapter's docstring. No driver holds a desktop or file stream across the kill (**MISSING**) | the kill exec answers `completed` or `unknown` (`scripts/lab/guest_agent_crash_fixture.py:71`) and is **not** retried; guest `NRestarts` +1, same guest boot ID; the old shell is gone; a reattach closes 4422 `session_unavailable`; only an explicitly created new terminal works | exec answer, guest snapshots before and after (the fixture's `SNAPSHOT` script, same file), browser close code: the receipt `g1-<RUN>.json`, with the reader's read of the still-attached socket (input, read and resize, each `rejected`/`stale_epoch` for the old session and epoch, no lease, no bytes) and of the reattach close |
+| **N1** | streams being opened or renewed | `scripts/lab/m3_fault_psvn/n1-node-partition.sh` (source pinned, [N1](m3-fault-drivers-p1-s1-v1-n1.md#n1-nodecp-partition)): one owned nftables table `agents_cloud_drill` on lab02, dropping only the node agent's own traffic to the CP listener (match the node unit's UID, the CP address and the CP port; never the SSH or browser path), removed by the payload, with a dead-man systemd timer that removes it if the payload dies. Pattern: [resilience drills, scope](resilience-drills.md#scope-and-authority) | 4503 `node_unavailable` or 4504 `node_timeout` for new opens; no machine marked stopped from heartbeat age; after removal, reconnect with no duplicate runtime | table listing before, during and after; node journal; VMM list |
 | **N2** | browser | stop the Mac's owned SSH tunnel supervisor (the M3 tunnel, a new supervisor name per window) | the page sees 1006 with no frame; after the tunnel is back, a reconnect works within the dashboard's rule | supervisor log, the page's status text |
-| **T1** | terminal, desktop | `scripts/lab/stream-close-client` (`CASE=T1-terminal` or `T1-desktop`; `main.go` SHA-256 `<pinned at merge>`) holds a ticket issued for this run's own terminal or desktop session until the server's clock (the issuing answer's `Date`) is 5 s past its `expires_at`, presents it, then presents it once more. No other ticket of the project (terminal) or of any desktop may be issued in that window: an issue purges expired tickets (`internal/machines/terminal_ticket.go:54`, `internal/machines/desktop_ticket.go:63`), and a purged ticket closes 4401 | 4410 `ticket_expired`; the ticket is not consumed by another session | the receipt `t1-terminal-<RUN>.json` or `t1-desktop-<RUN>.json`: both presentations' close (4410 again, not 4411 `ticket_used`, shows the first did not consume it) and the cleanup (a fresh ticket attaches and the shell closes 4000; the desktop session is revoked) |
-| **T2** | terminal (BRW-26) | `scripts/lab/m3_fm_t2_browser.mjs` (SHA-256 `<pinned at merge>`): headless Chromium on the dashboard, as the operator, opens New shell (the dashboard's spec: 3600 s lifetime) and holds the page until the stream ends, then watches it 60 s more. It refuses unless the machine's idle policy is 0 s idle and no maximum runtime (terminal reads are passive) and the CLI session outlives the hold. Chromium accepts only the leaf key that Node verified against `CA_FILE` | 4000 `session_ended`, no automatic retry | the receipt `t2-<RUN>.json`: the socket's close code, reason and time against `expires_at`, the status text, New shell and Reconnect, and the sockets and ticket requests after the close |
+| **T1** | terminal, desktop | `scripts/lab/stream-close-client` (`CASE=T1-terminal` or `T1-desktop`; `main.go` SHA-256 `114d67ebd089a76dc72e1796aafc06d1d8cb8b18fd91a0d9b4dacc2f7ad117af`) holds a ticket issued for this run's own terminal or desktop session until the server's clock (the issuing answer's `Date`) is 5 s past its `expires_at`, presents it, then presents it once more. No other ticket of the project (terminal) or of any desktop may be issued in that window: an issue purges expired tickets (`internal/machines/terminal_ticket.go:54`, `internal/machines/desktop_ticket.go:63`), and a purged ticket closes 4401 | 4410 `ticket_expired`; the ticket is not consumed by another session | the receipt `t1-terminal-<RUN>.json` or `t1-desktop-<RUN>.json`: both presentations' close (4410 again, not 4411 `ticket_used`, shows the first did not consume it) and the cleanup (a fresh ticket attaches and the shell closes 4000; the desktop session is revoked) |
+| **T2** | terminal (BRW-26) | `scripts/lab/m3_fm_t2_browser.mjs` (SHA-256 `2e3a82cefcbb53bebcce24e8fead9c84949ef263c4902b4f1f8e4e53c40fefc4`): headless Chromium on the dashboard, as the operator, opens New shell (the dashboard's spec: 3600 s lifetime) and holds the page until the stream ends, then watches it 60 s more. It refuses unless the machine's idle policy is 0 s idle and no maximum runtime (terminal reads are passive) and the CLI session outlives the hold. Chromium accepts only the leaf key that Node verified against `CA_FILE` | 4000 `session_ended`, no automatic retry | the receipt `t2-<RUN>.json`: the socket's close code, reason and time against `expires_at`, the status text, New shell and Reconnect, and the sockets and ticket requests after the close |
 
 ### Crash, lost response and UNKNOWN
 
 | ID | Surface | Inject | Expected | Evidence |
 | --- | --- | --- | --- | --- |
 | **H1** | terminal and desktop on a running machine (BRW-19 helper) | **MISSING** payload; needs FM-H1. Under the default unit a helper restart kills live VMMs | typed machine failure, never a silent cold boot; streams close 4503 or 4412; VMM exit class journaled; recovery only through typed commands | — |
-| **B1** | browser (BRW-19 browser) | `lw2_stream_faults.py` `CASE=B1` ([driver](../../scripts/lab/lw2-stream-fault-client/README.md#cases)), during a dedicated W1 run on a new config: one `SIGKILL` of the executor container's Chromium main process (checked by PID and start time) while the adapter is in `desktop_renewal`, the open control stream; the driver refuses unless that phase's runner request names this project and machine | the attachment lease lapses; a new attach after the lease is allowed (4409 `attachment_busy` before it lapses) | receipt `B1-<RUN>.json`: kill time, each probe attempt's time and close, `release_path`, the adapter's failure record (stage, classification) |
+| **B1** | browser (BRW-19 browser) | `lw2_stream_faults.py` `CASE=B1` ([driver](../../scripts/lab/lw2-stream-fault-client/README.md#cases)), during a dedicated W1 run on a new config: one `SIGKILL` of the executor container's Chromium main process (checked by PID and start time) while the adapter is in `desktop_renewal`, the open control stream; the driver refuses unless that phase's runner request names this project and machine | a fresh attach succeeds immediately or after a busy response. Verify expiry separately as specified below | receipt `B1-<RUN>.json`: kill time, each probe attempt's time and close, `release_path`, the adapter's failure record (stage, classification) |
 | **L1** | exec (BRW-21) | kill the `vmctl user exec … --request lw2-l1` client process after the request is sent; run the same command with the **same** `--request` once | the second run returns the original result (exact replay), with one side effect (marker count 1) | both CLI outputs, guest marker count |
 | **L2** | file stream Commit (BRW-21) | `scripts/lab/file-stream-fault-client` (uploads, sends Commit, never reads the reply; input at most 1 MiB), through the tunnel with `--origin https://127.0.0.1:18443`, `--ca-file`, `--state-dir`, `--project`, `--machine`, `--request`, `--input`, `--name`. It holds the socket until its standard input closes, so close stdin only after `commit_sent`. Then replay once with `vmctl user file-upload` and the **same** `--state-dir`, `--request`, `--input` and `--name` (an exact retry returns the committed transfer without streaming: `cmd/shapebox/user_file_stream.go:112-115`), and read it with `vmctl user file-transfer --transfer-id <ID from commit_sent>`. (`vmctl user file-result` is the older `file-put`/`file-get` path and does not apply) | one file with the exact digest, no duplicate; the replay reports phase `committed` with a committed receipt | client JSON, replay JSON, digest in the guest |
 | **L3** | PTY (BRW-21) | `lw2_stream_faults.py` `CASE=L3`: the client sends one marker input and is `SIGKILL`ed before it reads the reply; a fresh ticket reattaches and sends the **same** frame once | same terminal and epoch, the pending sequence already consumed on reattach (the input ran, its reply was lost); the replay is answered `running` with the next sequence; the marker holds exactly one byte (one side effect); the terminal closes 4000 `session_ended` | receipt `L3-<RUN>.json`: send and replay stages, sequences, marker count, guest boot ID before and after |
 | **U1** | terminal (BRW-25) | `lw2_stream_faults.py` `CASE=U1`: a raw tty with no reader (`exec sleep`) and inert 4 KiB input frames until the guest's PTY write cannot complete within its bound (`internal/guestprotocol/pty_linux.go:301-357`) | an explicit UNKNOWN answer, no automatic replacement input or shell: that frame answers `unknown`/`outcome_unknown` and closes 4422 `session_unavailable`; a reattach shows the same session and epoch with the sequence consumed; the exact retry answers UNKNOWN again | receipt `U1-<RUN>.json`: frames accepted, each answer and close, guest boot ID before and after |
 | **J1** | file-stream read spool (BRW-18) | `scripts/lab/file-stream-replay-client` (same `--origin`, `--ca-file`, `--state-dir`, `--project`, `--machine` each time): `--mode prepare --request <name> --name <guest file larger than one chunk>` prints the transfer ID; then `--mode partial --transfer-id <ID>`; then R2; then `--mode read --transfer-id <ID>` and `--mode release --transfer-id <ID>`. Every mode but `prepare` refuses `--request` and `--name` (`scripts/lab/file-stream-replay-client/main.go:81-99`) | the spool replays from its journal; `read` prints `streamed` with the descriptor's size and SHA-256; `release` prints `released` and frees the hold | client JSON per mode, node journal |
 | **J2** | file-stream journal (BRW-18, [BRW-80](../security/findings-register.md#brw-80)) | `lw2_stream_faults.py` `CASE=J2`, on a new fixture machine deleted afterwards: a 64 KiB PUT staged to `prepared`, then one guest exec writes a truncated `commit.json` into that transfer's journal, then one Commit; then one Release of that transfer and a new 4 KiB PUT (stage and Commit) on the same machine | typed refusal, no partial file adopted, then recovery: Commit refused with a typed code; the transfer is not `committed`; no file in `/data/workspace`; the truncated record has left the journal (the four prepared records remain) and `/data/.agents-cloud-file-stream-quarantine/<transfer>` holds exactly that record and its evidence (`torn_record.commit.json.<16 hex>` and `….json`); Release answers `released`; the new PUT commits (`committed` receipt) and its file is present | receipt `J2-<RUN>.json`: stage, writer, Commit, Release and recovery answers, journal and quarantine names and modes (never contents), target absence and the new file's presence |
-| **P1** | guest parser (BRW-20) | `scripts/lab/m3_fault_psvn/p1-guest-parser.sh` (driver committed, pins pending; [P1](m3-fault-drivers-p1-s1-v1-n1.md#p1-guest-parser-refuses-malformed-streams-on-its-own-brw-20)): malformed streams sent directly to the guest bridge | the guest refuses independently of the gateway | payload JSON, guest `/data` listing |
-| **S1** | terminal relay stress (BRW-24) | `scripts/lab/terminal-stress-client` (driver committed, pins pending; [S1](m3-fault-drivers-p1-s1-v1-n1.md#s1-terminal-relay-stress-capacity-at-the-bound-brw-24)). The source driver `internal/streamdriver` records close categories for a soak-style run | the stress project held to its share of the node's terminal relay: its streams wait, none closes (no 4429, BRW-81); other projects' streams continue | client receipt |
+| **P1** | guest parser (BRW-20) | `scripts/lab/m3_fault_psvn/p1-guest-parser.sh` (source pinned, [P1](m3-fault-drivers-p1-s1-v1-n1.md#p1-guest-parser-refuses-malformed-streams-on-its-own-brw-20)): malformed streams sent directly to the guest bridge | the guest refuses independently of the gateway | payload JSON, guest `/data` listing |
+| **S1** | terminal relay stress (BRW-24) | `scripts/lab/terminal-stress-client` (source pinned, [S1](m3-fault-drivers-p1-s1-v1-n1.md#s1-terminal-relay-stress-capacity-at-the-bound-brw-24)). The source driver `internal/streamdriver` records close categories for a soak-style run | the stress project held to its share of the node's terminal relay: its streams wait, none closes (no 4429, BRW-81); other projects' streams continue | client receipt |
 
 ### Authorization and revocation (LW3)
 
@@ -169,7 +176,7 @@ retry it.
 | **A1** | all routes (BRW-16) | the foreign account requests the target project's machine, terminal, desktop, file and preview routes (W1's `foreign` profile) | HTTP 403/404 from every route class, indistinguishable for foreign and unknown resources; no stream opens | status code per route class |
 | **A2** | terminal and desktop (BRW-16) | `vmctl user member-remove` of the viewer while its stream is open, as in [project membership](project-membership.md) | the open stream closes 4401 `unauthorized`; the next ticket request is refused | close code, refusal status, time from removal to close |
 | **A3** | active file transfer (BRW-22) | `vmctl user member-remove` (or a role demotion with `member-set`) during a large `vmctl user file-upload` | the transfer ends refused; no partial file is committed; the revocation latency is recorded | CLI output, guest file absence, latency |
-| **V1** | preview (BRW-23 hostile guest) | `scripts/lab/preview-hostile-fixture` in the guest and `scripts/lab/preview-hostile-client` (driver committed, pins pending; [V1](m3-fault-drivers-p1-s1-v1-n1.md#v1-hostile-preview-guest-brw-23)) | each case's gateway answer, as defined on that page | client receipt, fixture hit counters |
+| **V1** | preview (BRW-23 hostile guest) | `scripts/lab/preview-hostile-fixture` in the guest and `scripts/lab/preview-hostile-client` (source pinned, [V1](m3-fault-drivers-p1-s1-v1-n1.md#v1-hostile-preview-guest-brw-23)) | each case's gateway answer, as defined on that page | client receipt, fixture hit counters |
 | **V2** | preview (BRW-23 revocation) | member removal during an open preview, on an install with the preview listener ([loopback origin](m3-loopback-origin.md)) | the preview gateway refuses the next request with an HTTP status; no guest content after removal | status codes, times |
 
 ## Procedure
@@ -179,13 +186,18 @@ retry it.
 2. Run **W1**. If it fails, stop the window: settle, report, run nothing else.
 3. Run **A1**, then **A2** and **A3** with fresh fixture machines.
 4. Run **L1**, **L2** and **J1** on one running fixture machine.
-5. Run **G1** (`scripts/lab/m3_fm_g1_kill.py`) on a fresh machine with an
-   open terminal, desktop and file stream.
-6. Run **R1**, then (after `observe-settled.sh` shows the node Ready) **R2**,
+5. For **G1**, the pinned driver covers only the terminal on a fresh
+   machine. Record the desktop and file-stream portions as missing.
+   A terminal receipt cannot close either of those portions.
+6. If **S1** is in the approved scope, use the [pinned stress client](m3-fault-drivers-p1-s1-v1-n1.md#s1-terminal-relay-stress-capacity-at-the-bound-brw-24)
+   with a separate observer project on the same node. Require `share_held`,
+   completed calls on every stream and no closes. Preserve the receipt and
+   observer latency. A soak summary alone cannot satisfy S1.
+7. Run **R1**, then (after `observe-settled.sh` shows the node Ready) **R2**,
    each with a terminal, desktop and file stream open. Then N2.
-7. Run the LAB-23 follow-up: a second W1 on a new config (never a second
+8. Run the LAB-23 follow-up: a second W1 on a new config (never a second
    `run.sh` on the same config).
-8. Settle: `observe-settled.sh`, `observe-tunnel-closed.sh` and
+9. Settle: `observe-settled.sh`, `observe-tunnel-closed.sh` and
    `observe-window.sh` for the window; the parent comparison.
 
 Cases marked **MISSING** are skipped and reported as `not run: driver
@@ -204,7 +216,7 @@ outcome. Also stop when:
 - a second runtime of one machine appears (`ps` shows two VMMs for one
   machine);
 - a machine changes state without a typed operation;
-- `4429 capacity` appears outside S1;
+- `4429 capacity` appears in any case, including S1 after BRW-81;
 - the Mac sleeps during a case (`pmset -g log`).
 
 ## Teardown
@@ -227,11 +239,16 @@ the tracker or the register; the row updates are a separate reviewed PR.
 
 ## Pins of the B1, L3, U1 and J2 drivers
 
-Checked by `scripts/lab/test_lw2_stream_fault_pins.py`. The drivers are in
-review: every row reads `<pinned at merge>` until the pins PR after their merge
-fills it with the merged file's SHA-256 (and sets `AWAITING` to false in that
-test). No window runs B1, L3, U1 or J2 before then. The client binary is built
-from the pinned sources at LW1; its SHA-256 is the run's `CLIENT_SHA256`.
+**Awaiting post-merge pins.** Do not run these four installed cases.
+The prior table at `eb20ab6049cd81239ccfb30542890b2256d7885f` covered
+source merge `45bd688fe7af8ee404868366d3763dd8a0e189e5`. The current
+Python driver handles flattened Chromium process titles and targets
+the inspected container ID. After merge, hash all nine merged files,
+record the source merge here and set `MERGE` and `AWAITING` in the
+pin test to the merged revision and false respectively.
+Run `python3 -IB scripts/lab/test_lw2_stream_fault_pins.py` before use.
+These pins confer no installed evidence or authority to run. Build the client
+at LW1 and record its SHA-256 as `CLIENT_SHA256`. The gates above still apply.
 
 | File | SHA-256 |
 | --- | --- |
@@ -245,20 +262,21 @@ from the pinned sources at LW1; its SHA-256 is the run's `CLIENT_SHA256`.
 | `scripts/lab/lw2-stream-fault-client/main_test.go` (tests) | `<pinned at merge>` |
 | `scripts/lab/test_lw2_stream_faults.py` (tests) | `<pinned at merge>` |
 
-Open owner questions for these drivers:
+Owner decisions for these drivers, 14 December 2026
 
-- **Q-U1.** U1 reaches the UNKNOWN branch deterministically through a guest PTY
-  write that cannot complete, with no process crash. Does that satisfy BRW-25's
-  "deterministic in-flight crash", or must a crash (gateway or node) also land
-  while such a write is in flight?
-- **Q-B1.** B1 kills the browser of a W1 run, so that run fails by design and
-  leaves its machine for the teardown. Is a dedicated W1 config for B1
-  acceptable, separate from the W1 and LAB-23 runs that evidence rows?
-- **Q-B1b.** If the gateway sees the killed browser's socket close and releases
-  the attachment at once, the first probe attach is admitted and no 4409 is
-  seen (`release_path` `immediate`). Is that a pass, or must B1 show the lease
-  lapse (which would need the browser's TCP path held open, for example by
-  stopping instead of killing the container)?
+- **Q-U1.** Require a real service crash during a pending write in a
+  disposable drill. The U1 blocked write demonstrates the UNKNOWN branch.
+  It cannot close BRW-25 by itself. Retain proof the write was pending
+  when the identified service exited and verify the outcome after recovery.
+- **Q-B1.** Use a separate disposable W1 run and config for B1. Expect the
+  browser run to fail. Retain its own machine identity for scoped teardown
+  and prove cleanup. Keep the W1 and LAB-23 success runs separate.
+- **Q-B1b.** A first attach that succeeds immediately counts as recovery.
+  Record `release_path` and test lease expiry separately. Immediate
+  release supplies no evidence that the lease expired. Record the server
+  lease deadline independently. Require a 4409 refusal before that deadline
+  and success afterward with no intervening renewal or explicit release.
+  Ticket expiration in T1 is a separate condition.
 - **Q-J2.** Moot since the BRW-80 recovery: the engine quarantines J2's
   truncated record with typed evidence, Release frees the transfer and the
   machine takes new transfers, so J2 now drills the recovery instead of

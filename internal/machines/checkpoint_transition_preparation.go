@@ -248,7 +248,7 @@ func (s *Store) PrepareCheckpointTransition(ctx context.Context, actor, project,
 		if r.ProjectID != project || r.MachineID != machine || r.PolicyID != policyID || r.ArtifactPolicyID != artifactPolicyID || r.Evidence.SHA256() != evidence.SHA256() {
 			return zero, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return zero, false, e
@@ -327,5 +327,8 @@ func (s *Store) AcceptCheckpointTransitionPreparation(ctx context.Context, leaf 
 	if e != nil {
 		return zero, e
 	}
-	return r, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return zero, e
+	}
+	return r, nil
 }

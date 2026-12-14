@@ -1,0 +1,61 @@
+Historical reader and writer
+5ea53017e10dfaa8e3e0d0f1cf63688702073111
+209328d6618d8d6483592f865946e9ef4307084a
+--- PASS: TestRevS5PublishedStoreWriter (4.43s)
+m3teardown: tests for installation m3-20261118
+--- PASS: TestR4DrainsPassOnPublishedREVS5Store (5.16s)
+m3teardown: tests for installation m3-20261119
+--- PASS: TestR4DrainsPassOnPublishedREVS5Store (5.96s)
+
+Current reader with current and historical writers
+e84ecc836307582b2cb9454ee3e902babe3358d7
+209328d6618d8d6483592f865946e9ef4307084a
+--- PASS: TestRevS5PublishedStoreWriter (4.47s)
+--- PASS: TestPublishedTransitionDrainWriter (4.87s)
+m3teardown: tests for installation m3-20261118
+--- PASS: TestR4DrainsOnPublishedStores (4.87s)
+    --- PASS: TestR4DrainsOnPublishedStores/pre-rename (0.01s)
+    --- PASS: TestR4DrainsOnPublishedStores/current (4.86s)
+m3teardown: tests for installation m3-20261119
+--- PASS: TestR4DrainsOnPublishedStores (4.75s)
+    --- PASS: TestR4DrainsOnPublishedStores/pre-rename (0.01s)
+    --- PASS: TestR4DrainsOnPublishedStores/current (4.74s)
+
+Expected failure on a disposable copy with the historical profile path restored
+e84ecc836307582b2cb9454ee3e902babe3358d7
+209328d6618d8d6483592f865946e9ef4307084a
+--- PASS: TestRevS5PublishedStoreWriter (4.26s)
+--- PASS: TestPublishedTransitionDrainWriter (4.86s)
+m3teardown: tests for installation m3-20261118
+    m5_published_store_linux_test.go:172: network-recover's drain (serviceinstall.VerifyForwardingRuntimeDrained) did not refuse pre-rename checkpoint history: <nil>
+    m5_published_store_linux_test.go:172: r4 plan workspace drain (linuxHost.WorkspaceDrained) did not refuse pre-rename checkpoint history: <nil>
+    m5_published_store_linux_test.go:172: r4 step 03 runtime drain (linuxHost.RuntimeDrained) did not refuse pre-rename checkpoint history: <nil>
+    m5_published_store_linux_test.go:175: r4 plan over pre-rename history: <nil>
+--- FAIL: TestR4DrainsOnPublishedStores (0.02s)
+    --- FAIL: TestR4DrainsOnPublishedStores/pre-rename (0.01s)
+m3teardown: installation m3-20261118 failed
+m3teardown: tests for installation m3-20261119
+    m5_published_store_linux_test.go:172: r4 plan workspace drain (linuxHost.WorkspaceDrained) did not refuse pre-rename checkpoint history: <nil>
+    m5_published_store_linux_test.go:172: r4 step 03 runtime drain (linuxHost.RuntimeDrained) did not refuse pre-rename checkpoint history: <nil>
+    m5_published_store_linux_test.go:172: network-recover's drain (serviceinstall.VerifyForwardingRuntimeDrained) did not refuse pre-rename checkpoint history: <nil>
+    m5_published_store_linux_test.go:175: r4 plan over pre-rename history: <nil>
+--- FAIL: TestR4DrainsOnPublishedStores (0.01s)
+    --- FAIL: TestR4DrainsOnPublishedStores/pre-rename (0.01s)
+m3teardown: installation m3-20261119 failed
+
+Installer, lifecycle, reboot inventory and streaming comparison, 640 MiB
+e84ecc836307582b2cb9454ee3e902babe3358d7
+--- PASS: TestRetirementPolicyInstallerNoWiderThanHelper (0.78s)
+--- PASS: TestRetirementPolicyApplyReadBackOnHost (0.01s)
+--- PASS: TestRetirementPolicyReplayOnHost (0.92s)
+--- PASS: TestRetirementPolicyLegacyReplayOnHost (0.61s)
+--- PASS: TestSettledSuspendOwnerDrain (0.18s)
+--- PASS: TestPublishedTransitionDrainBesideSettledAbort (11.70s)
+--- PASS: TestPublishedTransitionLifecycleDrain (20.60s)
+--- PASS: TestDrainFleetWithOrdinaryAndTransitionCleanedOwners (1.49s)
+--- PASS: TestOrdinaryCleanupProtectedRemoval (2.77s)
+--- PASS: TestRebootInventoryRestoreNetworkRealRoot (0.04s)
+--- PASS: TestRestoreFileDigest (0.00s)
+oom 0
+oom_kill 0
+oom_group_kill 0

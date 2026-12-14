@@ -54,28 +54,32 @@ func (s *Store) PrepareCheckpointResumeRetirement(ctx context.Context, leaf *x50
 		return q, g, e
 	}
 	now = now.UTC()
+	var candidate hostruntime.CheckpointResumeRetirementPreparationRequest
 	var raw []byte
 	if e = tx.QueryRowContext(ctx, `SELECT preparation_request FROM checkpoint_resume_retirements WHERE operation_id=$1`, r.ResumeRetirementCommand.OperationID).Scan(&raw); e != nil {
 		return q, g, e
 	}
-	if len(raw) > 0 && json.Unmarshal(raw, &q) != nil {
+	if len(raw) > 0 && json.Unmarshal(raw, &candidate) != nil {
 		return q, g, ErrConflict
 	}
-	if !q.ValidAt(now) {
-		q = hostruntime.CheckpointResumeRetirementPreparationRequest{Version: 1, Command: *r.ResumeRetirementCommand, IssuedAt: now, ExpiresAt: now.Add(executiongrant.CheckpointResumeRetirementPrepareMaxLifetime)}
-		if !q.Valid() {
+	if !candidate.ValidAt(now) {
+		candidate = hostruntime.CheckpointResumeRetirementPreparationRequest{Version: 1, Command: *r.ResumeRetirementCommand, IssuedAt: now, ExpiresAt: now.Add(executiongrant.CheckpointResumeRetirementPrepareMaxLifetime)}
+		if !candidate.Valid() {
 			return q, g, ErrConflict
 		}
-		body, _ := json.Marshal(q)
-		if _, e = tx.ExecContext(ctx, `UPDATE checkpoint_resume_retirements SET preparation_request=$2 WHERE operation_id=$1`, q.Command.OperationID, string(body)); e != nil {
+		body, _ := json.Marshal(candidate)
+		if _, e = tx.ExecContext(ctx, `UPDATE checkpoint_resume_retirements SET preparation_request=$2 WHERE operation_id=$1`, candidate.Command.OperationID, string(body)); e != nil {
 			return q, g, e
 		}
 	}
-	g, e = s.signer.SignCheckpoint(executiongrant.CheckpointResumeRetirementPrepareScope, q.SHA256(), r.NodeID, r.ResumeCommand.NodeGeneration, q.Command.OperationID, now, q.ExpiresAt)
+	g, e = s.signer.SignCheckpoint(executiongrant.CheckpointResumeRetirementPrepareScope, candidate.SHA256(), r.NodeID, r.ResumeCommand.NodeGeneration, candidate.Command.OperationID, now, candidate.ExpiresAt)
 	if e != nil {
 		return q, g, e
 	}
-	return q, g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return q, executiongrant.Grant{}, e
+	}
+	return candidate, g, nil
 }
 
 func (s *Store) AuthorizeCheckpointResumeRetirement(ctx context.Context, leaf *x509.Certificate, input hostruntime.CheckpointResumeRetirementExecution) (executiongrant.Grant, error) {
@@ -140,5 +144,8 @@ func (s *Store) AuthorizeCheckpointResumeRetirement(ctx context.Context, leaf *x
 	if e != nil {
 		return g, e
 	}
-	return g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return executiongrant.Grant{}, e
+	}
+	return g, nil
 }

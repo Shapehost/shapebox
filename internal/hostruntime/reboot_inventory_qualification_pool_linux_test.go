@@ -3,10 +3,12 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +80,33 @@ func TestRebootInventoryQualificationReleasedPoolContext(t *testing.T) {
 		})
 	}
 }
+func TestRebootInventoryQualificationGraphMissingRelease(t *testing.T) {
+	q, _ := qualificationPoolFixture(t, false)
+	g, err := InspectRecoveryInventory(t.Context(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodeGraph := func(g RecoveryGraph) error {
+		raw, err := json.Marshal(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = DecodeRecoveryGraph(bytes.NewReader(raw))
+		return err
+	}
+	if err := decodeGraph(g); err != nil {
+		t.Fatal(err)
+	}
+	// Omit both the release and its edges. No dangling reference should
+	// be needed for the portable decoder to spot an unfinished pool claim.
+	release := "persistent-network/" + testID + ".released.json"
+	g.Nodes = slices.DeleteFunc(g.Nodes, func(n RecoveryGraphNode) bool { return n.Path == release })
+	g.Edges = slices.DeleteFunc(g.Edges, func(e RecoveryGraphEdge) bool { return e.From == release || e.To == release })
+	if decodeGraph(g) == nil {
+		t.Fatal("accepted graph without pool release")
+	}
+}
+
 func TestRebootInventoryQualificationPoolRefusesUnboundHistory(t *testing.T) {
 	for _, bad := range []string{"missing_all", "missing_release", "different_release", "foreign_helper", "foreign_namespace", "outside_interval", "unknown_phase", "orphan_qualification", "foreign_boot_helper", "tenant_collision", "mode", "noncanonical"} {
 		t.Run(bad, func(t *testing.T) {

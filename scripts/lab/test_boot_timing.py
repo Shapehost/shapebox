@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from contextlib import redirect_stdout
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -569,8 +570,12 @@ class RunTests(Fixture):
         self.host.fs = 'ext4'
         self.assert_refused('XFS')
         self.host.fs = 'xfs'
-        self.host.min_free = shutil.disk_usage(self.host.base).free + 1
-        self.assert_refused('less than 4 GiB free')
+        # Concurrent jobs can free disk space between two real measurements.
+        self.host.min_free = bt.Host.min_free
+        with patch.object(bt.shutil, 'disk_usage') as usage:
+            usage.return_value.free = self.host.min_free - 1
+            self.assert_refused('less than 4 GiB free')
+            usage.assert_called_once_with(self.host.base)
         self.host.min_free = 0
         self.assertEqual(bt.Host.min_free, 4 * 1024**3)
         (self.host.base / 'runs').rmdir()

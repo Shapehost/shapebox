@@ -186,7 +186,7 @@ func (s *Store) AdmitExecJob(ctx context.Context, actor, project, machine, key s
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -237,7 +237,7 @@ func (s *Store) AdmitExecJob(ctx context.Context, actor, project, machine, key s
 	if e != nil {
 		return empty, false, e
 	}
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }
 
 // GetExecJob returns a job of this project and machine. Unknown and foreign
@@ -260,7 +260,7 @@ func (s *Store) GetExecJob(ctx context.Context, actor, project, machine, identif
 	if e != nil {
 		return empty, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 
 // CancelExecJob requests cancellation. A job no grant was ever issued for is
@@ -299,7 +299,7 @@ func (s *Store) CancelExecJob(ctx context.Context, actor, project, machine, iden
 	if e != nil {
 		return empty, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 
 func readExecJobCommand(raw []byte) (guestexecjob.Command, error) {
@@ -355,7 +355,7 @@ func (s *Store) NextExecJobs(ctx context.Context, leaf *x509.Certificate) ([]Exe
 	if e = rows.Err(); e != nil {
 		return nil, e
 	}
-	return out, tx.Commit()
+	return confirmedResult(out, tx.Commit())
 }
 
 // AuthorizeExecJob signs one action grant. Start repeats the full admission
@@ -438,7 +438,7 @@ func (s *Store) AuthorizeExecJob(ctx context.Context, leaf *x509.Certificate, id
 	if e != nil {
 		return empty, e
 	}
-	return grant, tx.Commit()
+	return confirmedResult(grant, tx.Commit())
 }
 
 // ReportExecJob records one helper observation. Terminal states are final and
@@ -475,7 +475,7 @@ func (s *Store) ReportExecJob(ctx context.Context, leaf *x509.Certificate, ident
 	if guestexecjob.Terminal(state) {
 		// Final already (completed, canceled before start, or marked lost by a
 		// stop/delete): the report is acknowledged and changes nothing.
-		return result, tx.Commit()
+		return confirmedResult(result, tx.Commit())
 	}
 	c, e := readExecJobCommand(raw)
 	if e != nil {
@@ -502,7 +502,7 @@ func (s *Store) ReportExecJob(ctx context.Context, leaf *x509.Certificate, ident
 		// The helper journal proves the start was never sent: the cancel won.
 		next, code = guestexecjob.StateCanceled, ""
 	case o.State == guestexecjob.StateRunning && observedAt.Valid && o.ObservedAt.Before(observedAt.Time):
-		return result, tx.Commit()
+		return confirmedResult(result, tx.Commit())
 	}
 	encoded, _ := json.Marshal(o)
 	if next == guestexecjob.StateCanceled && code == "" && o.State == guestexecjob.StateUnknown {
@@ -516,7 +516,7 @@ func (s *Store) ReportExecJob(ctx context.Context, leaf *x509.Certificate, ident
 		return empty, e
 	}
 	result.State = next
-	return result, tx.Commit()
+	return confirmedResult(result, tx.Commit())
 }
 
 // endExecJobs finalizes a machine's active jobs when a stop is admitted.

@@ -40,11 +40,13 @@ func (f forwarding) isTrusted(a netip.Addr) bool {
 
 func parseHop(s string) (netip.Addr, bool) {
 	s = strings.TrimSpace(s)
-	if a, err := netip.ParseAddr(s); err == nil {
-		return a.Unmap().WithZone(""), true
+	// Zones are local to the sender. Never discard arbitrary zone text
+	// before deciding whether a forwarded hop belongs to a trusted prefix.
+	if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" {
+		return a.Unmap(), true
 	}
-	if ap, err := netip.ParseAddrPort(s); err == nil {
-		return ap.Addr().Unmap().WithZone(""), true
+	if ap, err := netip.ParseAddrPort(s); err == nil && ap.Addr().Zone() == "" {
+		return ap.Addr().Unmap(), true
 	}
 	return netip.Addr{}, false
 }

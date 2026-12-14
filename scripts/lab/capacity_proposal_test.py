@@ -77,6 +77,208 @@ def rows(text):
     return {line.split(" | ")[0].lstrip("| "): line for line in text.splitlines() if line.startswith("| ")}
 
 
+class RecordedRunTests(unittest.TestCase):
+    def setUp(self):
+        self.run = run_json("v1")
+        records = {name: {"rows": 10, "sha256": "a" * 64}
+                   for name in ("samples.jsonl", "events.jsonl", "streams.jsonl")}
+        records["events.jsonl"]["rows"] = 20
+        self.run.update(record_version=1, records=records, duration="20m0s",
+                        steady_start="2026-12-10T10:01:00.123456789Z",
+                        drain_start="2026-12-10T10:21:00.123456900Z")
+        self.rep = report("v1", routes={"project": 0.5})
+        self.rep.update(started=self.run["started"], finished=self.run["finished"], steady_seconds=1200.000000111)
+        self.rep.update(samples_by_phase={"baseline": 1, "steady": 8, "final": 1},
+                        streams=[{"kind": "terminal", "sessions": 10, "failures": 0}])
+        for a in self.rep["actions"]:
+            a.update(p50_seconds=1, p90_seconds=a["p99_seconds"], max_seconds=a["p99_seconds"])
+        for check in self.rep["checks"]:
+            check.setdefault("status", "pass")
+        self.rep["checks"].append({"name": "recorded_run", "status": "pass", "target": "v1"})
+        self.rep["latencies"][0]["count"] = 10
+
+    def build(self, run=None, rep=None):
+        lad = Ladder(self)
+        lad.put(0, 1, rep or self.rep, run or self.run)
+        return lad.build()[1]
+
+    def test_recorded_duration_and_checks(self):
+        self.assertTrue(self.build())
+        for change in (dict(interrupted=True), dict(drain_start=self.run["finished"]),
+                       dict(started=self.run["steady_start"]), dict(record_version=True),
+                       dict(records={}), dict(records=dict(self.run["records"], **{"samples.jsonl": {}}))):
+            with self.subTest(change=change), self.assertRaises(cp.ReceiptError):
+                self.build(run=dict(self.run, **change))
+        for change in (dict(steady_seconds=1199), dict(checks=[]), dict(checks=self.rep["checks"] * 2)):
+            with self.subTest(change=change), self.assertRaises(cp.ReceiptError):
+                self.build(rep=dict(self.rep, **change))
+
+    def test_invalid_recorded_verdicts(self):
+        for change in ({"status": "incomplete"}, {"name": []}, {"name": ""}, {"status": "fail"}):
+            rep = copy.deepcopy(self.rep)
+            rep["checks"][0].update(change)
+            with self.subTest(change=change), self.assertRaises(cp.ReceiptError):
+                self.build(rep=rep)
+        for passed in (False, 1, None):
+            with self.subTest(passed=passed), self.assertRaises(cp.ReceiptError):
+                self.build(rep={**self.rep, "pass": passed})
+        self.rep["checks"].append({"name": "storage_paths", "status": "skipped"})
+        self.assertTrue(self.build())
+
+    def test_legacy_recorded_check_predates_manifest(self):
+        del self.run["record_version"], self.run["records"]
+        self.assertTrue(self.build())
+
+    def test_go_duration_encoding(self):
+        for text, ns in (("1ns", 1), ("1.002µs", 1002), ("3.000004ms", 3000004),
+                         ("72h0m0s", 72 * 3600 * 10**9),
+                         ("2562047h47m16.854775807s", 2**63 - 1)):
+            self.assertEqual(cp._duration_ns(text, "fixture"), ns)
+        for text in (None, 1, "0s", "-1s", "1.1ns", "1h0ms", "2562047h47m16.854775808s"):
+            with self.subTest(text=text), self.assertRaises(cp.ReceiptError):
+                cp._duration_ns(text, "fixture")
+
+    def test_recorded_timing_boundaries(self):
+        for drain in ("2026-12-10T10:21:00.123456788Z", "2026-12-10T10:21:00.1234569009Z"):
+            with self.subTest(drain=drain), self.assertRaises(cp.ReceiptError):
+                self.build(run=dict(self.run, drain_start=drain))
+        with self.assertRaises(cp.ReceiptError):
+            self.build(run=dict(self.run, duration="20m0.000000112s"))
+        self.assertTrue(self.build(run=dict(self.run, duration="20m0.000000111s")))
+
+    def paired_runs(self, fraction):
+        lad = Ladder(self)
+        lad.put(0, 1, self.rep, self.run)
+        run, rep = copy.deepcopy(self.run), copy.deepcopy(self.rep)
+        run["run_id"] = rep["run_id"] = rep["checks"][-1]["target"] = "second"
+        run["steady_start"] = f"2026-12-10T11:21:00.{fraction}+01:00"
+        run["drain_start"] = f"2026-12-10T10:41:00.{fraction}Z"
+        run["finished"] = rep["finished"] = "2026-12-10T10:45:00Z"
+        rep["steady_seconds"] = 1200
+        lad.put(0, 2, rep, run)
+        return lad
+
+    def test_no_shared_steady_time_rejects_proposal(self):
+        for fraction in (123456900, 123456901):
+            lad = self.paired_runs(fraction)
+            output = lad.root / "proposal.md"
+            with self.subTest(fraction=fraction), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(cp.main(["--run-root", str(lad.root), "--output", str(output)]), 2)
+                self.assertIn("L0: no shared steady time", err.getvalue())
+                self.assertFalse(output.exists())
+
+    def test_shared_time_includes_every_tenant(self):
+        lad = self.paired_runs(123456899)
+        text, have = lad.build()
+        self.assertTrue(have)
+        self.assertIn("0.000000001 s shared steady time", rows(text)["Concurrent tenants per node"])
+        lad.put(0, 3)
+        with self.assertRaises(cp.ReceiptError):
+            lad.build()
+
+    def test_failed_recording_needs_no_shared_window(self):
+        lad = Ladder(self)
+        lad.put(0, 1)
+        lad.put(1, 1)
+        self.rep["pass"] = False
+        self.rep["checks"][-1]["status"] = "fail"
+        del self.run["steady_start"]
+        lad.put(1, 2, self.rep, self.run)
+        text, have = lad.build()
+        self.assertTrue(have)
+        self.assertIn("L0,", rows(text)["Concurrent tenants per node"])
+
+    def test_report_totals_match_all_three_files(self):
+        for name in self.run["records"]:
+            run = copy.deepcopy(self.run)
+            run["records"][name]["rows"] -= 1
+            with self.subTest(name=name), self.assertRaises(cp.ReceiptError):
+                self.build(run=run)
+        del self.rep["streams"]
+        self.run["records"]["streams.jsonl"]["rows"] = 0
+        self.assertTrue(self.build())
+
+    def test_steady_workload_required(self):
+        for phases in ({"baseline": 10}, {"steady": True, "final": 9}, {"steady": 11, "final": -1}):
+            with self.subTest(phases=phases), self.assertRaises(cp.ReceiptError):
+                self.build(rep=dict(self.rep, samples_by_phase=phases))
+        for a in self.rep["actions"]:
+            a["action"] = "drain_" + a["action"]
+        with self.assertRaises(cp.ReceiptError):
+            self.build()
+
+    def test_invalid_breakdowns(self):
+        for field, change in (
+                ("actions", dict(action="resume")), ("actions", dict(count=10.0)),
+                ("actions", dict(failures=1)), ("actions", dict(errors={cp.CAPACITY_REFUSAL: -1})),
+                ("actions", dict(failures=1, errors={"unknown": True})),
+                ("streams", dict(sessions=10.0)), ("streams", dict(failures=11, errors={"other": 11}))):
+            rep = copy.deepcopy(self.rep)
+            rep[field][0].update(change)
+            with self.subTest(field=field, change=change), self.assertRaises(cp.ReceiptError):
+                self.build(rep=rep)
+        self.rep["streams"] *= 2
+        self.run["records"]["streams.jsonl"]["rows"] = 20
+        with self.assertRaises(cp.ReceiptError):
+            self.build()
+
+    def test_quantiles_use_successful_events(self):
+        action = self.rep["actions"][0]
+        action.update(count=101, failures=1, errors={"unknown": 1}, max_seconds=40)
+        self.run["records"]["events.jsonl"]["rows"] = 111
+        self.assertTrue(self.build())
+        for change in (dict(failures=2, errors={"unknown": 2}), dict(p50_seconds=-1),
+                       dict(p90_seconds=31), dict(p50_seconds=float("nan")), dict(max_seconds=True)):
+            rep = copy.deepcopy(self.rep)
+            rep["actions"][0].update(change)
+            with self.subTest(change=change), self.assertRaises(cp.ReceiptError):
+                self.build(rep=rep)
+        action.update(failures=101, errors={"unknown": 101})
+        with self.assertRaises(cp.ReceiptError):
+            self.build()
+        action.update(p50_seconds=0, p90_seconds=0, p99_seconds=0, max_seconds=0)
+        self.assertTrue(self.build())
+
+    def test_observations_follow_worst_tenant_for_each_measurement(self):
+        lad = Ladder(self)
+        self.rep["actions"][0].update(failures=1, errors={"unknown": 1})
+        lad.put(0, 1, self.rep, self.run)
+        self.rep["run_id"] = self.run["run_id"] = self.rep["checks"][-1]["target"] = "other"
+        self.rep["actions"][0].update(failures=0, errors={}, p99_seconds=10, p90_seconds=10, max_seconds=10)
+        self.rep["latencies"][0].update(count=99, p99_seconds=cp.HTTP_LAST_BUCKET)
+        lad.put(0, 2, self.rep, self.run)
+        text, have = lad.build()
+        self.assertTrue(have)
+        self.assertIn("9 successful of 10 attempts (`L0/t1/out/report.json`)", text)
+        self.assertIn("last bucket or overflow, 99 observations (`L0/t2/out/report.json`)", text)
+
+    def test_inconsistent_later_step_writes_no_proposal(self):
+        lad = Ladder(self)
+        lad.put(0, 1)
+        self.rep["actions"].pop()
+        lad.put(1, 1, self.rep, self.run)
+        dest = lad.root / "proposal.md"
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cp.main(["--run-root", str(lad.root), "--output", str(dest)]), 2)
+        self.assertIn("events.jsonl", err.getvalue())
+        self.assertFalse(dest.exists())
+
+    def test_failed_recording_ends_ladder(self):
+        self.run["interrupted"] = True
+        self.rep["pass"] = False
+        self.rep["checks"][-1]["status"] = "fail"
+        self.assertFalse(self.build())
+
+    def test_incomplete_route(self):
+        for change in (dict(count=-1), dict(count=True), dict(count=1.5), dict(count=0), dict(labels={}),
+                       dict(labels={"route_class": "project", "unrelated": "x"})):
+            with self.subTest(change=change), self.assertRaises(cp.ReceiptError):
+                self.build(rep=dict(self.rep, latencies=[dict(self.rep["latencies"][0], **change)]))
+        del self.rep["latencies"][0]["count"]
+        with self.assertRaises(cp.ReceiptError):
+            self.build()
+
+
 class GoldenTests(unittest.TestCase):
     def test_fixture_ladder_matches_recorded_proposal(self):
         text, have = cp.build(cp.load_ladder(FIXTURE))
@@ -252,6 +454,23 @@ class RowTests(unittest.TestCase):
                       r["Lifecycle latency SLO (create to running, p99)"])
         self.assertIn("client p99 5.000 s, worst tenant (`L0/t1/out/report.json`) | 10.000 s |", r["Resume latency (p99)"])
 
+    def test_invalid_tenant_cannot_lower_worst_latency(self):
+        for change in ({"count": 1.5}, {"failures": -1}, {"failures": 11},
+                       {"p99_seconds": None}, {"p99_seconds": -1}, {"p99_seconds": float("inf")}):
+            with self.subTest(change=change), self.assertRaises(cp.ReceiptError):
+                lad = Ladder(self)
+                lad.put(0, 1, report("a"))
+                rep = report("b")
+                rep["actions"][0].update(change)
+                lad.put(0, 2, rep)
+                lad.build()
+        with self.assertRaises(cp.ReceiptError):
+            self.one(report("a", extra_actions=[{"action": "create"}]))
+        rep = report("a")
+        rep["latencies"][0].update(count=1, p99_seconds=None)
+        with self.assertRaises(cp.ReceiptError):
+            self.one(rep)
+
     def test_action_without_successes_is_not_measured(self):
         rep = report("a")
         rep["actions"][1].update({"count": 3, "failures": 3})
@@ -287,6 +506,25 @@ class RowTests(unittest.TestCase):
         lad.put(0, 3, report("c", routes={"project": 1.0}))
         r = rows(lad.build()[0])
         self.assertIn("1.000 s (`L0/t3/out/report.json`) | 2.000 s", r["CP API p99, `project`"])
+
+    def test_http_overflow_cannot_supply_a_finite_limit(self):
+        lad = Ladder(self)
+        lad.put(0, 1, report("a", routes={"project": 0.5}))
+        lad.put(0, 2, report("b", routes={"project": 30, "auth": 10}))
+        r = rows(lad.build()[0])
+        self.assertIn("last bucket or overflow (`L0/t2/out/report.json`) | — |", r["CP API p99, `project`"])
+        self.assertIn("| 20.000 s |", r["CP API p99, `auth`"])
+
+    def test_invalid_or_ambiguous_route_evidence(self):
+        for value in (0, -1, 31, float("nan"), True, "30"):
+            with self.subTest(value=value), self.assertRaises(cp.ReceiptError):
+                self.one(report("a", routes={"auth": value}))
+        rep = report("a")
+        rep["latencies"] *= 2
+        with self.assertRaises(cp.ReceiptError):
+            self.one(rep)
+        with self.assertRaises(cp.ReceiptError):
+            self.one(report("a", routes={"private-label": 0.5}))
 
     def test_control_plane_target_option(self):
         rep = report("a", routes={})
@@ -403,7 +641,7 @@ class SkewTests(unittest.TestCase):
         self.assertIn("| 1.250 |", text)
 
     def test_bad_or_missing_start_time(self):
-        for bad in ("yesterday", "", None, 1765360800):
+        for bad in ("yesterday", "", None, 1765360800, "2026-12-10T10:00:00"):
             lad = Ladder(self)
             run = run_json("r-0-1")
             run["started"] = bad
@@ -482,6 +720,12 @@ class ReceiptErrorTests(unittest.TestCase):
         lad.put(1, 2, report("z"), run_json("z"), step_dir="L01")
         self.expect(lad, "duplicate step numbers [1, 1]")
 
+    def test_duplicate_tenant_numbers(self):
+        lad = Ladder(self)
+        lad.put(0, 1)
+        lad.put(0, "01", report("other"))
+        self.expect(lad, "duplicate tenant numbers")
+
     def test_load_returns_receipts_in_order(self):
         steps = cp.load_ladder(FIXTURE)
         self.assertEqual([s.name for s in steps], ["L0", "L1", "L2", "L3"])
@@ -520,13 +764,21 @@ class SharedCheckTests(unittest.TestCase):
         self.assertIn("| L0 | 2 | 1 | 0 | 0 |", text)
         self.assertIn("- L0 failed: t2 `reserved_vcpu`.", text)
 
+    def test_finish_order_preserves_nanoseconds(self):
+        ends = {1: "2026-12-10T11:30:00.123456789+01:00", 2: "2026-12-10T10:30:00.123456790Z"}
+        self.assertTrue(self.ladder(ends, {1: ["reserved_machines"]})[1])
+        self.assertFalse(self.ladder(ends, {2: ["reserved_machines"]})[1])
+        ends[2] = "2026-12-10T10:30:00.123456789Z"
+        self.assertFalse(self.ladder(ends, {1: ["reserved_machines"]})[1])
+
     def test_tied_last_harnesses_are_both_authoritative(self):
         text, have = self.ladder({1: "2026-12-10T10:31:00Z", 2: "2026-12-10T10:31:00Z"}, {1: ["open_fds"]})
         self.assertFalse(have)
 
     def test_per_harness_checks_count_for_every_tenant(self):
         for name in ("action_failure_ratio", "drain_complete", "run_complete", "phases_recorded",
-                     "scrape_failure_ratio", "control_plane_accounting", "helper_oom_kills", "host_oom_kills"):
+                     "scrape_failure_ratio", "control_plane_accounting", "helper_oom_kills", "host_oom_kills",
+                     "filesystem_evidence_state", "filesystem_evidence_runtime", "capacity_evidence"):
             text, have = self.ladder({1: "2026-12-10T10:30:00Z", 2: "2026-12-10T10:31:00Z"}, {1: [name]})
             self.assertFalse(have, name)
 

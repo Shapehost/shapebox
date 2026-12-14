@@ -3,6 +3,9 @@
 package machines
 
 import (
+	"context"
+	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,8 +31,8 @@ func networkCleanupResumeProof(c hostruntime.ResumeCommand) *hostruntime.Checkpo
 	return &hostruntime.CheckpointNetworkEvidence{Version: 1, Stage: stage, Request: q, Acknowledgement: ack, Activation: hostruntime.PersistentNetworkActivation{Version: 1, Stage: stage}}
 }
 
-func TestFileTransferNetworkWarmCleanupDecodedHistoryAndHolds(t *testing.T) {
-	s, db, ctx, cert, _, base := execStoreFixture(t)
+func restrictedWarmStart(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, base Template) Command {
+	t.Helper()
 	proof, _ := json.Marshal(fullNetworkProof())
 	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(jsonb_set(q.receipt,'{evidence,network}',$2::jsonb),'{evidence,network_rebind}','true'::jsonb)`, Args: []any{string(proof)}})
 
@@ -59,10 +62,16 @@ func TestFileTransferNetworkWarmCleanupDecodedHistoryAndHolds(t *testing.T) {
 	if _, _, e = s.ObserveRuntime(ctx, cert, report); e != nil {
 		t.Fatal(e)
 	}
+	return start
+}
+
+func TestFileTransferNetworkWarmCleanupDecodedHistoryAndHolds(t *testing.T) {
+	s, db, ctx, cert, _, base := execStoreFixture(t)
+	start := restrictedWarmStart(t, s, db, ctx, cert, base)
 	principal, transfer, input := warmCleanupTransfer(t, s, db, ctx, cert, start)
 	current := warmCleanupCycle(t, s, ctx, cert, start, "network-one")
 	current = warmCleanupCycle(t, s, ctx, cert, current, "network-two")
-	if _, e = s.ReleaseFileTransfer(ctx, principal, execProject, start.MachineID, transfer.ID); e != nil {
+	if _, e := s.ReleaseFileTransfer(ctx, principal, execProject, start.MachineID, transfer.ID); e != nil {
 		t.Fatal(e)
 	}
 	cleanup, grant, e := s.AuthorizeFileTransfer(ctx, principal, execProject, start.MachineID, transfer.ID, executiongrant.FileStreamReleaseScope, "")

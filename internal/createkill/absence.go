@@ -2,12 +2,16 @@ package createkill
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
+	"os"
 	"strconv"
 	"strings"
 
 	"github.com/shapehost/shapebox/internal/hostpath"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // Fixed binaries of the read set. Their arguments are all read-only listings.
@@ -144,6 +148,20 @@ func has(list []string, v string) bool {
 	return false
 }
 
+// The control plane emits all three resource series, including zeroes.
+func completeCapacity(samples map[string]float64) bool {
+	if len(samples) != 3 {
+		return false
+	}
+	for _, k := range []string{"vcpu", "memory_mib", "disk_mib"} {
+		v, ok := samples[k]
+		if !ok || v < 0 || math.IsInf(v, 0) || math.Trunc(v) != v {
+			return false
+		}
+	}
+	return true
+}
+
 // ReservedCapacity parses shapebox_capacity_reserved{resource="…"}.
 func ReservedCapacity(text string) (map[string]float64, error) {
 	out := map[string]float64{}
@@ -163,10 +181,13 @@ func ReservedCapacity(text string) (map[string]float64, error) {
 		if e != nil {
 			return nil, errors.New("invalid capacity value")
 		}
+		if _, duplicate := out[rest[:i]]; duplicate {
+			return nil, errors.New("duplicate capacity sample")
+		}
 		out[rest[:i]] = v
 	}
-	if len(out) == 0 {
-		return nil, errors.New("no capacity samples")
+	if s.Err() != nil || !completeCapacity(out) {
+		return nil, errors.New("invalid or incomplete capacity samples")
 	}
 	return out, nil
 }
@@ -189,8 +210,11 @@ func vmmPIDs(o Observer, op string) ([]string, bool) {
 			continue
 		}
 		b, e := o.ReadFile(p, 1<<16)
-		if e != nil {
+		if errors.Is(e, os.ErrNotExist) {
 			continue // exited
+		}
+		if e != nil {
+			return nil, false
 		}
 		argv := strings.ReplaceAll(string(b), "\x00", " ")
 		if strings.Contains(argv, op) && (strings.Contains(argv, "firecracker") || strings.Contains(argv, "jailer")) {
@@ -198,6 +222,64 @@ func vmmPIDs(o Observer, op string) ([]string, bool) {
 		}
 	}
 	return out, true
+}
+
+// The helper writes canonical JSON. A syntactically complete object alone
+// cannot establish a relationship between the launch and the disks.
+func ownershipRecord(o Reader, r Record, dst any) bool {
+	if r.State != Complete {
+		return false
+	}
+	b, err := o.ReadFile(r.Path, recordBound)
+	if err != nil || int64(len(b)) != r.Size || json.Unmarshal(b, dst) != nil {
+		return false
+	}
+	canonical, err := json.Marshal(dst)
+	return err == nil && bytes.Equal(b, canonical)
+}
+
+func kernelMatches(o Reader, r Record, p hostruntime.PersistentOwnership) bool {
+	if r.State == Absent {
+		return true // Pre-N3 creates have no kernel intent.
+	}
+	var k hostruntime.CreateKernelIntent
+	return ownershipRecord(o, r, &k) && k.Validate() == nil && k.OperationID == p.OperationID &&
+		k.NetworkMode == p.NetworkMode && k.ProfileSHA256 == p.ProfileSHA256 && k.CommandSHA256 == p.CommandSHA256 &&
+		k.BootID == p.BootID && k.Work == p.Work && k.Helper == p.Helper && !k.IntendedAtUTC.After(p.PreparedAtUTC)
+}
+
+// A PID may have been reused after a crash. Check field 22 of proc stat
+// on the recorded boot. The comm in parentheses may itself contain ") ".
+func sameLaunch(o Reader, boot string, proc hostruntime.ProcessIdentity) bool {
+	id, err := o.ReadFile("/proc/sys/kernel/random/boot_id", 128)
+	if err != nil || strings.TrimSpace(string(id)) != boot {
+		return false
+	}
+	pid := strconv.Itoa(proc.PID)
+	path, err := hostpath.Join("/proc", pid, "stat")
+	if err != nil {
+		return false
+	}
+	raw, err := o.ReadFile(path, 4096)
+	if err != nil {
+		return false
+	}
+	stat := string(raw)
+	end := strings.LastIndex(stat, ") ")
+	if !strings.HasPrefix(stat, pid+" (") || end < len(pid)+2 {
+		return false
+	}
+	fields := strings.Fields(stat[end+2:])
+	if len(fields) < 20 || len(fields[0]) != 1 || strings.Contains("ZXx", fields[0]) {
+		return false
+	}
+	ticks, err := strconv.ParseUint(fields[19], 10, 64)
+	return err == nil && ticks == proc.StartTicks
+}
+
+func diskMatches(o Reader, path string, size int64) bool {
+	st, err := o.Stat(path)
+	return err == nil && st.Exists && st.Regular && st.Size == size
 }
 
 // Absence runs the read set of one operation and classifies every resource
@@ -220,20 +302,29 @@ func Absence(o Observer, q AbsenceRequest) (*AbsenceReport, error) {
 	fleet := readDir(o, n.Route[:strings.LastIndexByte(n.Route, '/')])
 	var extra []string
 	for _, name := range fleet.Names {
-		if strings.HasPrefix(name, q.Operation) && name != q.Operation+".json" {
+		if strings.HasPrefix(name, q.Operation) && name != q.Operation+".json" && name != q.Owner {
 			extra = append(extra, name)
 		}
 	}
-	routeMode := true
+	var prepared hostruntime.PersistentOwnership
+	var launch hostruntime.LaunchedOwnership
+	preparedOK := ownershipRecord(o, ob.Prepared, &prepared) && prepared.Validate() == nil &&
+		prepared.OperationID == q.Operation && prepared.NetworkMode == q.NetworkMode
+	launchOK := preparedOK && ownershipRecord(o, ob.Launched, &launch) && launch.Validate(prepared) == nil
+	routeOK := false
 	if ob.Route.State == Complete {
-		b, _ := o.ReadFile(n.Route, recordBound)
+		b, err := o.ReadFile(n.Route, recordBound)
 		var v struct {
-			NetworkMode string `json:"network_mode"`
+			Owner         string `json:"owner"`
+			OperationID   string `json:"operation_id"`
+			NetworkMode   string `json:"network_mode"`
+			CommandSHA256 string `json:"command_sha256"`
 		}
-		routeMode = json.Unmarshal(b, &v) == nil && v.NetworkMode == q.NetworkMode
+		routeOK = err == nil && json.Unmarshal(b, &v) == nil && v.Owner == q.Owner && v.OperationID == q.Operation &&
+			v.NetworkMode == q.NetworkMode && preparedOK && v.CommandSHA256 == prepared.CommandSHA256
 	}
 	add(class("route", ob.Route.State == Absent && len(extra) == 0 && !fleet.Hostile,
-		ob.Route.State == Complete && routeMode && len(extra) == 0, append(describe(ob.Route), extra...)...))
+		routeOK && len(extra) == 0, append(describe(ob.Route), extra...)...))
 	add(class("owner_workspace", !ob.OwnerDir.Exists, ob.OwnerDir.Exists && !ob.OwnerDir.Hostile, ob.OwnerDir.Names...))
 	// Any other record of the operation in the journal or ownership
 	// directory (a stop intent, a checkpoint record) is neither outcome.
@@ -247,13 +338,16 @@ func Absence(o Observer, q AbsenceRequest) (*AbsenceReport, error) {
 		return out
 	}
 	journalExtra := others(ob.JournalDir, ".intent.json", ".started.json", ".stopped.json")
-	ownershipExtra := others(ob.OwnershipDir, ".prepared.json", ".launched.json", ".receipt.json")
+	kernel := ReadRecord(o, n.OwnershipDir+"/"+q.Operation+".kernel-intent.json")
+	ownershipExtra := others(ob.OwnershipDir, ".kernel-intent.json", ".prepared.json", ".launched.json", ".receipt.json")
 	add(class("lifecycle_records", allState(Absent, ob.Intent, ob.Started, ob.Stopped) && len(journalExtra) == 0,
 		allState(Complete, ob.Intent, ob.Started) && ob.Stopped.State == Absent && len(journalExtra) == 0, append(describe(ob.Intent, ob.Started, ob.Stopped), journalExtra...)...))
 	jail, jailBad := exists(o, n.JailDir)
-	add(class("disks_and_jail", !ob.DisksDir.Exists && !jail, ob.DisksDir.Exists && jail && !jailBad && !ob.DisksDir.Hostile, ob.DisksDir.Names...))
-	add(class("ownership_records", allState(Absent, ob.Prepared, ob.Launched, ob.Receipt) && len(ownershipExtra) == 0,
-		allState(Complete, ob.Prepared, ob.Launched) && ob.Receipt.State == Absent && len(ownershipExtra) == 0, append(describe(ob.Prepared, ob.Launched, ob.Receipt), ownershipExtra...)...))
+	disksOK := preparedOK && diskMatches(o, n.JailDir+"/root.ext4", prepared.RootSize) && diskMatches(o, n.JailDir+"/data.ext4", prepared.DataSize)
+	add(class("disks_and_jail", !ob.DisksDir.Exists && !jail && !jailBad, disksOK && ob.DisksDir.Exists && jail && !jailBad && !ob.DisksDir.Hostile, ob.DisksDir.Names...))
+	add(class("ownership_records", allState(Absent, kernel, ob.Prepared, ob.Launched, ob.Receipt) && len(ownershipExtra) == 0,
+		launchOK && kernelMatches(o, kernel, prepared) && ob.Receipt.State == Absent && len(ownershipExtra) == 0,
+		append(describe(kernel, ob.Prepared, ob.Launched, ob.Receipt), ownershipExtra...)...))
 
 	// Network classes. Isolated mode makes only the namespace
 	// (internal/hostruntime/persistent_linux.go:237-262): every other network
@@ -320,15 +414,8 @@ func Absence(o Observer, q AbsenceRequest) (*AbsenceReport, error) {
 		procs, e = readProcs(o, n.Cgroup+"/cgroup.procs")
 		ok = ok && e == nil
 	}
-	adopted := len(vmms) > 0
-	for _, v := range vmms {
-		pid, _ := strconv.Atoi(v)
-		found := false
-		for _, p := range procs {
-			found = found || p == pid
-		}
-		adopted = adopted && found
-	}
+	adopted := launchOK && len(vmms) == 1 && len(procs) == 1 && procs[0] == launch.Process.PID && vmms[0] == strconv.Itoa(procs[0]) &&
+		sameLaunch(o, prepared.BootID, launch.Process)
 	if !ok {
 		add(Class{Name: "cgroup_and_vmm", State: Mixed, Detail: []string{"unreadable"}})
 	} else {
@@ -337,17 +424,19 @@ func Absence(o Observer, q AbsenceRequest) (*AbsenceReport, error) {
 
 	if q.C0 == nil {
 		add(Class{Name: "cp_capacity", State: NotChecked})
+	} else if !completeCapacity(q.C0) {
+		add(Class{Name: "cp_capacity", State: Mixed, Detail: []string{"invalid capacity baseline"}})
 	} else if text, e := o.Metrics(); e != nil {
 		add(Class{Name: "cp_capacity", State: Mixed, Detail: []string{"metrics unavailable"}})
 	} else if now, e := ReservedCapacity(text); e != nil {
 		add(Class{Name: "cp_capacity", State: Mixed, Detail: []string{e.Error()}})
 	} else {
-		equal, above := len(now) == len(q.C0), false
+		equal, above := true, true
 		var d []string
 		for k, v := range q.C0 {
 			w, ok := now[k]
 			equal = equal && ok && w == v
-			above = above || ok && w > v
+			above = above && ok && w > v
 			d = append(d, k+"="+strconv.FormatFloat(w, 'f', -1, 64)+" c0="+strconv.FormatFloat(v, 'f', -1, 64))
 		}
 		add(class("cp_capacity", equal, above, sortStrings(d)...))

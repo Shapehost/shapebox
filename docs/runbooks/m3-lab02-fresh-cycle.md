@@ -483,8 +483,8 @@ manifest) means a plan got further than the refusal; stop and report.
    ([fresh lab02](../reports/fresh-m0-lab-02-2026-11-16.md#prepared-dependencies-and-local-delivery-bundle))
    prepared it with the reviewed fixture script, which accepts only the
    SeaweedFS 4.53 binary pinned as `SHA` (`scripts/lab/prepare_local_object_store.py:28`,
-   checked at `:174`). The script creates `agents-cloud-store` as UID/GID 61003
-   (`:215–216`), runs the binary through a read-only bind at
+   checked at `:198`). The script creates `agents-cloud-store` as UID/GID 61003
+   (`:250–251`), runs the binary through a read-only bind at
    `/usr/local/bin/agents-cloud-local-store-weed` (`:83`), and writes the argv as
    its `ExecStart` (`:84`, with `BIND` from `:24`). The lab02 report records the
    service's limits and an authenticated bucket check but not this hash or argv,

@@ -1,10 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 // SNP-06/SNP-13 S1 and S5: shapebox user publication-holder validates its flags before
@@ -12,6 +20,7 @@ import (
 func TestUserPublicationHolderFlags(t *testing.T) {
 	hash := strings.Repeat("a", 64)
 	id := strings.Repeat("1", 32)
+	cursor := strings.Repeat("ab12", 24)
 	for _, c := range []struct {
 		args []string
 		want string
@@ -26,6 +35,13 @@ func TestUserPublicationHolderFlags(t *testing.T) {
 		{[]string{"publication-holder", "rotated", "--holder", id, "--confirm", id, "--node", "n"}, "rotated requires --holder ID and --confirm"},
 		{[]string{"publication-holder", "revoke", "--holder", id, "--confirm", id, "--rotation-due"}, "revoke requires --holder ID and --confirm"},
 		{[]string{"publication-holder", "list", "--holder", id}, "takes only --node"},
+		{[]string{"publication-holder", "list", "--after="}, "invalid publication-holder list flags"},
+		{[]string{"publication-holder", "list", "--after", id}, "invalid publication-holder list flags"},
+		{[]string{"publication-holder", "list", "--after", strings.ToUpper(cursor)}, "invalid publication-holder list flags"},
+		{[]string{"publication-holder", "list", "--after", cursor, "--after", cursor}, "invalid publication-holder list flags"},
+		{[]string{"publication-holder", "grant", "--node", "n", "--role", "publisher", "--after", cursor}, "invalid publication-holder grant flags"},
+		{[]string{"publication-holder", "revoke", "--holder", id, "--confirm", id, "--after", cursor}, "invalid publication-holder revoke flags"},
+		{[]string{"publication-holder", "rotated", "--holder", id, "--confirm", id, "--after", cursor}, "invalid publication-holder rotated flags"},
 		{[]string{"publication-holder", "list", "extra"}, "invalid publication-holder list flags"},
 		{[]string{"publication-holder", "grant", "--role", "collector"}, "requires --node ID and --role"},
 		{[]string{"publication-holder", "grant", "--node", "n"}, "requires --node ID and --role"},
@@ -52,6 +68,7 @@ func TestUserPublicationHolderFlags(t *testing.T) {
 		{"publication-holder", "list", "--node", "n"},
 		{"publication-holder", "list", "--rotation-due"},
 		{"publication-holder", "list", "--node", "n", "--rotation-due"},
+		{"publication-holder", "list", "--node", "n", "--rotation-due", "--after", cursor},
 		{"publication-holder", "rotated", "--holder", id, "--confirm", id},
 		{"publication-holder", "grant", "--node", "n", "--role", "publisher"},
 		{"publication-holder", "grant", "--node", "n", "--role", "collector", "--backend-id", "lab", "--backend-config-sha256", hash, "--backend-scope", "independent_unqualified"},
@@ -65,5 +82,59 @@ func TestUserPublicationHolderFlags(t *testing.T) {
 	// The command is dispatched from shapebox user.
 	if e := userCommandInput([]string{"publication-holder"}, strings.NewReader(""), io.Discard); e == nil || !strings.Contains(e.Error(), "usage: shapebox user publication-holder") {
 		t.Fatal("not dispatched", e)
+	}
+}
+
+func TestUserPublicationHolderNextPage(t *testing.T) {
+	cursor := strings.Repeat("013abc", 16)
+	first := `{"holders":[{}],"truncated":true,"next":"` + cursor + `"}`
+	last := `{"holders":[],"truncated":false}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "cookie", Path: "/", HttpOnly: true})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "admin"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
+			return
+		}
+		switch r.Method + " " + r.URL.RequestURI() {
+		case "GET /v1/publication-credential-holders?node=node-a&rotation_due=true":
+			io.WriteString(w, first)
+		case "GET /v1/publication-credential-holders?after=" + cursor + "&node=node-a&rotation_due=true":
+			io.WriteString(w, last)
+		default:
+			t.Error("unexpected holder request", r.Method, r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	c, err := userclient.Open(userclient.Config{Origin: server.URL, StateDirectory: dir, DevLoopback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.Login(t.Context(), "admin@example.test", "password")
+	c.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"user", "publication-holder", "list", "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--node", "node-a", "--rotation-due"}
+	var out bytes.Buffer
+	if err := run(args, &out); err != nil || strings.TrimSpace(out.String()) != first {
+		t.Fatal("first holder page", err, out.String())
+	}
+	var page struct {
+		Next string `json:"next"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := run(append(args, "--after", page.Next), &out); err != nil || strings.TrimSpace(out.String()) != last {
+		t.Fatal("last holder page", err, out.String())
 	}
 }

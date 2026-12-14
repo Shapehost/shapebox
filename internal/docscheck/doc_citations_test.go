@@ -56,7 +56,7 @@ type repoFiles map[string][]string
 func indexRepoFiles(t *testing.T) repoFiles {
 	t.Helper()
 	idx := repoFiles{}
-	err := filepath.WalkDir(repoRoot, func(p string, e fs.DirEntry, err error) error {
+	err := walkRepo(repoRoot, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

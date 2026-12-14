@@ -18,6 +18,10 @@ func Read(path string) ([]byte, error) {
 	return readFile(path)
 }
 
+// ReadPublicationCA keeps publisher trust separate from the generic node
+// secret allowlist. The caller checks the digest in the managed backend.
+func ReadPublicationCA() ([]byte, error) { return readFile(PublicationCAPath) }
+
 // The caller restricts the public entrypoint to the fixed service credential names.
 func readFile(path string) ([]byte, error) {
 	for p := path; ; p = filepath.Dir(p) {

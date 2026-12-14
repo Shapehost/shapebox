@@ -4,7 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 func TestAuditVerifyUsage(t *testing.T) {
@@ -27,5 +32,40 @@ func TestAuditVerifyUsage(t *testing.T) {
 	}
 	if err := run([]string{"audit", "verify", "--database-url-file", "relative.url"}, io.Discard); err == nil || err.Error() != "database URL file unreadable" {
 		t.Fatal(err)
+	}
+}
+
+func TestAuditReceiptOffline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "receipt.json")
+	receipt := audit.NewVerifier(1).Finish(0, make([]byte, 32))
+	digest, _ := audit.Digest(receipt)
+	var saved bytes.Buffer
+	if err := writeAuditReceipt(&saved, receipt, digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, saved.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"audit", "verify-receipt", "--receipt", path, "--sha256", digest}
+	var out bytes.Buffer
+	if err := run(args, &out); err != nil || out.String() != saved.String() {
+		t.Fatal("offline receipt", err)
+	}
+	reject := func(a []string) {
+		t.Helper()
+		out.Reset()
+		err := run(a, &out)
+		if err == nil || commandFailure(err, io.Discard) != 1 || out.Len() != 0 || strings.Contains(err.Error(), "private") {
+			t.Fatal("invalid offline verification", err)
+		}
+	}
+	reject(args[:4])
+	reject(append(args, "--allow-writer"))
+	reject(append(args[:5:5], strings.ToUpper(digest)))
+	for _, bad := range []string{"private", strings.Repeat("x", audit.MaxReceiptBytes+1)} {
+		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		reject(args)
 	}
 }

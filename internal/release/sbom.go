@@ -1,11 +1,9 @@
 package release
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"io"
+	"encoding/json/v2"
 	"strings"
 )
 
@@ -59,9 +57,10 @@ func sbomEntries(m Manifest) (map[string]Entry, bool) {
 // packages the document describes, and their names, versions and checksums. Other
 // SPDX fields are not interpreted.
 type spdxDescribed struct {
-	SPDXVersion string `json:"spdxVersion"`
-	SPDXID      string `json:"SPDXID"`
-	Packages    []struct {
+	DocumentDescribes []string `json:"documentDescribes"`
+	SPDXVersion       string   `json:"spdxVersion"`
+	SPDXID            string   `json:"SPDXID"`
+	Packages          []struct {
 		Name        string `json:"name"`
 		SPDXID      string `json:"SPDXID"`
 		VersionInfo string `json:"versionInfo"`
@@ -85,17 +84,28 @@ func checkSBOM(m Manifest, entry, bin Entry, b []byte) bool {
 		return false
 	}
 	var d spdxDescribed
-	dec := json.NewDecoder(bytes.NewReader(b))
-	if dec.Decode(&d) != nil || dec.Decode(&struct{}{}) != io.EOF || d.SPDXVersion != "SPDX-2.3" || d.SPDXID != "SPDXRef-DOCUMENT" {
+	// Accept additional SPDX metadata, but never let repeated JSON names,
+	// invalid UTF-8 or case folding change which binary is described.
+	if json.Unmarshal(b, &d) != nil || d.SPDXVersion != "SPDX-2.3" || d.SPDXID != "SPDXRef-DOCUMENT" {
 		return false
 	}
 	described := ""
 	for _, r := range d.Relationships {
 		if r.Element == "SPDXRef-DOCUMENT" && r.Type == "DESCRIBES" {
-			if described != "" {
+			if described != "" || r.Related == "" || r.Related == d.SPDXID {
 				return false
 			}
 			described = r.Related
+		}
+	}
+	// SPDX also allows a document-level list and the inverse relationship.
+	// Neither may name a different subject from the required forward edge.
+	if described == "" || d.DocumentDescribes != nil && (len(d.DocumentDescribes) != 1 || d.DocumentDescribes[0] != described) {
+		return false
+	}
+	for _, r := range d.Relationships {
+		if r.Related == d.SPDXID && r.Type == "DESCRIBED_BY" && r.Element != described {
+			return false
 		}
 	}
 	found := false
@@ -124,7 +134,7 @@ func checkSBOM(m Manifest, entry, bin Entry, b []byte) bool {
 		}
 		found = true
 	}
-	return described != "" && found
+	return found
 }
 
 // checkCaptured verifies every SBOM the manifest requires, from the bytes captured

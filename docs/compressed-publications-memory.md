@@ -83,3 +83,11 @@ in that separate memory/concurrency model. This report establishes no actual
 process-memory enforcement. Preserve logical remote charges; do not reduce quotas
 or claim production capacity from this synthetic experiment. Compression also
 leaves fresh-generation full-artifact hashing unchanged.
+
+## Engine follow-up
+
+The [December S3 measurements](reports/s23-engine-memory-2026-12-14.md)
+exercised the engine and SDK in 72 separate processes against local MinIO
+and SeaweedFS. They cover normal PUT, ambiguous replies and cancellation
+with one or two synthetic publishers. Installed baseline, supported
+concurrency and enforcement remain open. Preserve the admission gate.

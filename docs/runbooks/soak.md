@@ -140,6 +140,9 @@ The run has four phases, and every sample and event records its phase:
      machine counts against `max_machines`; with no room, the action is
      skipped for that pick.
 
+   - [`publication_restore`](#publication-restore) (default 0) forks an
+     approved test publication and checks its data marker before admitting
+     the new machine to the workload.
    - `stream` (optional, weight `0` by default): one browser stream session
      on a running machine. See
      [browser stream sessions](#browser-stream-sessions-optional).
@@ -155,6 +158,59 @@ The run has four phases, and every sample and event records its phase:
 A machine that reaches a state the workload cannot drive (for example
 `recovery_required` or `resume_refused`) is excluded from further actions, but
 the drain still tries to delete it, unless `preserve_on_failure` kept it.
+
+## Publication restore
+
+Use a dedicated Linux test publication from the configured project.
+A restore copies the source disks, including any credentials or application
+data. Use a disposable image containing only test data, compatible with
+all configured guest actions. Before snapshotting the seed, put a small
+regular file with unique test content at `/data/.shapebox-soak-seed` and
+save its SHA-256 separately. The guest needs `/bin/sh` and `sha256sum`.
+Keep the source publication available for the whole run.
+
+Set both the positive weight and the top-level `publication_seed` object.
+Replace all three example values with reviewed lowercase hexadecimal pins.
+Keep a delete weight so the fleet can free slots for further restores.
+
+```json
+{
+  "mix": {"create": 2, "delete": 2, "publication_restore": 1},
+  "publication_seed": {
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source_manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "marker_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  }
+}
+```
+
+With a slot free under `max_machines`, the harness reads the publication
+and checks its ID, project, source manifest and `verified` or `released`
+state before requesting a restore. The control plane decides admission.
+The harness tracks the admitted fork before waiting for `running`. It
+checks the marker before starting any other guest action. A successful
+fork joins the fleet with fresh canaries when configured. An unverified
+fork stays out of the workload until drain or preservation. The harness
+leaves the source publication and its retention policy untouched.
+
+Each configured run needs at least one successful steady restore with
+a marker check. Any restore failure fails `run_publication_restores`,
+including in combined reports. Review `publication_seed` errors against
+the approved source and `publication_marker` errors against the marker,
+guest tools and mount. A failed drain still requires operator review.
+
+If the restore response is lost or incomplete, the harness can replay the
+same private request once within the action deadline. The replay uses the
+original client, request file and idempotency key. A missing request file
+prevents replay. A confirmed refusal such as HTTP 409 ends the action.
+
+If admission remains uncertain, the event records `publication_unconfirmed`.
+The harness stops scheduling, keeps the capacity slot charged and drains
+the known machines under the configured preservation policy. Each
+unconfirmed admission counts toward `drain_remaining`, even if all known
+machines were deleted. Reconcile the private request history and project
+inventory before another run. Never infer ownership from a machine's
+creation time or delete an unidentified machine.
 
 ## State-loss canaries
 
@@ -310,8 +366,8 @@ The report adds a **Browser streams** table per kind (sessions, failures,
 streams, steps, bytes, integrity failures, step latency p50/p90/p99 as bucket
 upper bounds and max, ends by category, errors) and two checks:
 `stream_integrity` fails on any echo, framebuffer or content mismatch, and
-`stream_sessions` fails when `mix.stream` is positive but no session ran.
-Failed sessions also count in `action_failure_ratio`.
+`stream_sessions` requires a successful steady-phase session when `mix.stream` is positive.
+It must open a stream and verify at least one step. Failed attempts stay in the table and `action_failure_ratio`.
 
 Limits of the stream action:
 
@@ -336,11 +392,11 @@ Limits of the stream action:
 With `"preserve_on_failure": true`, the run's **first** failed action
 (any action, including a session exec, a drain resume or delete, or a drain
 snapshot delete, which counts as the failure of the snapshot's machine) changes
-the run (`internal/soak/runner.go:375-380`, `internal/soak/preserve.go:93-111`):
+the run (`internal/soak/runner.go:405-411`, `internal/soak/preserve.go:93-111`):
 
 - the machine that action ran on is **kept**: the harness sends it no further
   action of any kind. The drain neither resumes, stops nor deletes it, and
-  leaves its harness snapshots in place (`internal/soak/runner.go:734-802`);
+  leaves its harness snapshots in place (`internal/soak/runner.go:763-839`);
 - the steady phase ends at once. Actions already running on other machines
   finish. A later failure on another machine does not keep that machine;
 - every other harness machine and snapshot is drained as usual, and
@@ -366,7 +422,7 @@ earlier failure drains everything, as without the option. Before a wait cut
 short by the signal (or by `action_timeout`) counts as cancelled, the harness
 lists the machines once more without the cut; a machine already in a bad
 state such as `recovery_required` is then a failure and is kept
-(`internal/soak/runner.go:429-445`). A failure after the
+(`internal/soak/runner.go:459-475`). A failure after the
 signal (for example a drain resume that fails) is the first failure and keeps
 its machine. A second signal still aborts at once.
 
@@ -414,6 +470,46 @@ be matched with control-plane `api_request` and node `helper_call` log events
 (see [log correlation](../observability.md#log-correlation)). The report
 contains no platform identifiers. Keep the run directory private regardless.
 
+If the harness cannot record a sample, action, stream session or phase
+update, it stops scheduling work and returns an error. Work already in
+progress can finish. Normal drain and preservation rules still apply. The
+runner syncs and closes its records before publishing a finish time.
+The [`recorded_run` check](#drain-evidence) requires each run to finish and record at least one non-drain action outcome within its own steady interval.
+Preserve incomplete evidence and inspect any remaining resources before
+starting another run.
+
+Review the **Steady scrape coverage** table in each report. In JSON,
+`steady_coverage` gives one row per run and configured target. It counts
+successful nonempty scrapes and reports the longest interval between
+observations, including the leading and trailing gaps up to the steady
+phase boundaries. The timestamps are scrape starts. Failed scrapes and
+empty responses do not shorten a gap. A batch dispatched just before
+drain can start a request after drain begins. Such a request contributes
+no steady coverage.
+
+Compare `gap_start`, `gap_end` and `longest_gap_ns` with the configured
+`sample_interval` and independent host history. Check the original
+records for other gaps. A long interval alone has no automatic threshold.
+A single successful steady sample still meets the minimum sample count.
+A passing report alone cannot prove continuous observation. Invalid run
+times or inconsistent scrape records can prevent coverage calculation.
+A combined report keeps each runner's gaps separate, even when targets
+have identical names.
+
+New runs write `record_version: 1` in `run.json`. On completion the
+`records` object gives a row count and SHA-256 digest for each JSONL file,
+including its newlines. Without stream sessions, `streams.jsonl` must be
+absent and its entry has zero rows and the digest of empty input. Both
+`report` and `combine` check each run before evaluating it. Missing,
+duplicated, reordered or truncated records cause an error even if every
+remaining row is valid JSON.
+
+Preserve the original JSONL bytes and recording metadata when changing
+tolerances. Keep a trusted copy of `run.json` with the archive. These
+checks cannot detect coordinated edits to both the metadata and the
+records. Older archives without either field remain readable, but their
+original row counts and digests cannot be verified.
+
 Regenerate a report, for example with changed tolerances in `run.json`:
 
 ```sh
@@ -439,9 +535,15 @@ start** of any run with the last successful final sample taken **no earlier
 than the latest first final sample** of any run (every run takes its final
 samples only after its own drain, so by then every run has drained). The
 `combined_window` check fails when a run has no steady start or no final
-sample, and every target's `leak_checks` then fails too. Action, drain,
+sample, or when the latest steady start is at or after the earliest drain.
+Every target's `leak_checks` then fails too. For a passing window, use the
+reported shared steady time to assess concurrent load. The report header
+covers the entire span from first steady start to last drain. That span
+can include periods when only one tenant was active. Action, drain,
 interruption, preservation, state-loss and stream checks cover all runs together;
-kept machines are named `RUN_ID/label`. The runs must have distinct run IDs
+kept machines are named `RUN_ID/label`. Each run requesting canaries must
+also complete its own verification. Each run requesting browser streams
+must complete its own verified session. The runs must have distinct run IDs
 and equal tolerances. With `--out`, `report.json` and `report.md` are written
 there (never into one of the run directories). Start every harness before any
 of them leaves its baseline phase, or the earliest run's baseline is the only
@@ -480,7 +582,21 @@ only in the final inventory is a leak; one only in the baseline was released
 | --- | --- | --- |
 | `pass` | nothing only in the final inventory | pass |
 | `leaked` | objects only in the final inventory, counted by kind | fail |
-| `incomplete` | a baseline or final file is missing or invalid, names another node, or the final one is not later | fail |
+| `incomplete` | missing, invalid, conflicting or mistimed inventories | fail |
+
+For a run report the baseline must be taken at or before `started` in
+`run.json`. The final capture must be at or after `finished`. Combined
+reports require coverage from the earliest start through the latest
+finish. Synchronize clocks before collection. If two captures for the same
+node and instant disagree, review the original evidence. The report
+refuses conflicting copies even when one shows no leak.
+
+Keep each inventory as a regular JSON file up to 64 MiB with all six
+object lists present. The collector writes sorted unique names, at most
+200,000 per kind. Use an empty array for an empty class. Null, duplicate
+or unsorted entries and trailing JSON are invalid. The standalone
+`inventory-compare` command checks file contents and chronological order.
+Only `report` and `combine` can verify coverage of a recorded run.
 
 Without an `inventory/` directory the check is `skipped`. The operator's own
 login session (`user.slice` cgroups and `/run/user/` mounts) is ignored.
@@ -490,8 +606,8 @@ shows counts only, because names can carry platform identifiers.
 typed result for two files (exit 0 pass, 1 leaked or incomplete). The
 inventory runs in the host's network and mount namespaces: objects inside a
 VM's own namespaces show up through that namespace's `netns` entry, not one
-by one, and files under the runtime roots that no CP record owns are not
-covered.
+by one. Use the separate [storage path comparison](#storage-path-comparison)
+for files under the managed storage roots.
 
 The comparison is **whole-node and not scoped to the platform**. Every
 object that appears between the two inventories counts, whoever created it:
@@ -512,7 +628,7 @@ silently unreadable.
 
 Leak checks compare each target's **last baseline** sample with its **final**
 sample. The cluster is drained at both points, so anything that grew is a leak.
-A series absent from one of the two samples counts as zero there:
+For sparse counters and gauges, a missing series counts as zero.
 `shapebox_operations` exports only non-zero type/status counts, and
 `shapebox_http_streams_active` has no series before the first stream, so
 an idle baseline has no `status="pending"` or `status="running"` operation
@@ -523,10 +639,23 @@ process or node gauges are exported as NaN, which fails the check. A check
 whose metric is absent from both samples is omitted for that target, but a
 target without a successful baseline and final sample fails `leak_checks`,
 and the run fails `control_plane_accounting` unless some target exports the
-control-plane reservation aggregates at both points.
+control-plane machine count at both points.
+
+The control plane exports reserved and allocatable vCPU, memory MiB and
+disk MiB even when idle. Once a target reports any resource gauge or
+`shapebox_observability_snapshot_timestamp_seconds`, every successful
+scrape must contain all six gauges and the reserved machine count as
+nonnegative integers. If the timestamp appears, it must be a positive
+integer on every successful scrape. Zero means the control plane has
+never completed a database snapshot. Check the
+[database freshness alert](alerts.md#shapeboxdatabasesnapshotstale)
+separately. A positive timestamp alone does not establish freshness.
+Older records containing only a valid machine count can support
+machine accounting but cannot establish resource headroom.
 
 | Check | Metric | Fails when |
 | --- | --- | --- |
+| `capacity_evidence` | Machine count, resource gauges and database snapshot time when exported | Missing or invalid measurements on a successful scrape, including for a tenant that finishes early |
 | `reserved_machines`, `reserved_{vcpu,memory_mib,disk_mib}` | `shapebox_capacity_reserved*` | final > baseline (reservation leak) |
 | `holds_<kind>` | `shapebox_storage_holds{kind}` | final > baseline (hold leak: snapshot, checkpoint, staging, cold source, resume copy) |
 | `active_operations` | `shapebox_operations{status=pending\|running}` | final > baseline (stuck operations) |
@@ -538,32 +667,40 @@ control-plane reservation aggregates at both points.
 | `helper_processes` | `shapebox_node_helper_cgroup_pids` | final > baseline + tolerance (VMM/jailer process leak) |
 | `helper_oom_kills`, `host_oom_kills` | node cgroup and `/proc/vmstat` OOM-kill counters | any OOM kill during the run |
 | `disk_free_<volume>` | `shapebox_node_filesystem_free_bytes{volume}` | final < baseline − tolerance (disk leak) |
+| `filesystem_evidence_<volume>` | Free bytes and `shapebox_node_filesystem_readable{volume}` | A successful scrape lacks a nonnegative free byte count or readable=1 for an observed volume. This failure counts for every tenant, including those finishing early. |
 | `action_failure_ratio` | client events (drain actions excluded) | failures / actions > tolerance, or no actions completed |
 | `scrape_failure_ratio` | samples per target | failed / total > tolerance |
 | `drain_complete`, `phases_recorded` | run.json and samples | anything left behind, or a phase without samples |
 | `run_complete` | run.json | the steady phase was interrupted by a signal |
 | `preserved_on_failure` | run.json (only with `preserve_on_failure`) | a failure kept a machine for recovery |
 | `stream_integrity` | streams.jsonl (only with `mix.stream` or recorded sessions) | any echo, framebuffer or content mismatch |
-| `stream_sessions` | streams.jsonl (same) | `mix.stream` > 0 and no session ran |
+| `stream_sessions` | streams.jsonl (same) | `mix.stream` > 0 and no successful session with verified traffic |
 | `leak_checks` | samples per target | no successful baseline or final sample for that target |
 | `state_loss` | canary events (only with `state_canary`; otherwise `skipped`) | any typed marker mismatch, or no verification completed ([canaries](#state-loss-canaries)) |
 | `kernel_objects` | `inventory/` per node (otherwise `skipped`) | an object only in the final inventory, or an incomplete pair ([inventory](#kernel-object-inventory)) |
-| `combined_window` | `combine` only | a run without a steady start or a final sample |
+| `run_canary_verifications` | each run with canaries, alone or combined | no qualifying [steady lifecycle verification](#per-run-canary-evidence) in that run |
+| `run_stream_sessions` | `combine` per run with stream weight | no successful session with verified traffic during that run’s steady interval |
+| `combined_window` | `combine` only | a missing steady start or final sample, or no steady time shared by all runs |
 | `control_plane_accounting` | samples | no target exports `shapebox_capacity_reserved_machines` at baseline and final |
 
 The report also contains:
 
-- **Client-observed action latency**: p50, p90, p99 and max per action, plus
-  failures by category.
-- **Server-side latency**: quantiles for every recorded histogram series,
-  computed from bucket deltas between the first baseline sample and the last
-  sample. Quantiles are bucket upper bounds, which is conservative. This
-  covers operation steps (`queue`, `execute`, `total`, …), HTTP route classes,
-  helper calls and VM readiness stages.
-- **Capacity**: peak reserved machines and resources, with allocatable
-  capacity at that moment; peak running machines, holds and sessions; minimum
-  free bytes per node volume; peak helper cgroup pids and memory; and
-  snapshot/checkpoint bytes produced.
+- **Client-observed action latency** includes p50, p90, p99 and max across
+  successful events for each action, plus failures by category. Markdown
+  displays a dash for no successes, `0.000` for a recorded zero and
+  `<0.001` for a positive value below one millisecond. In JSON, check
+  that `count` exceeds `failures` before using the numeric ranks.
+- **Server-side latency** uses histogram bucket deltas between the first
+  successful baseline and the last successful scrape. This covers operation
+  steps, HTTP route classes, helper calls and VM readiness stages. A result
+  at the last finite bucket can also indicate overflow. Use the
+  [private latency check](lab-load-test.md#private-latency-check) for HTTP
+  upper bounds and explicit overflow reporting.
+- **Capacity** includes peak reserved machines and both reserved and
+  allocatable resources from that same scrape. Missing values stay absent.
+  The report also includes peak running machines, holds and sessions,
+  minimum free bytes per node volume, peak helper cgroup pids and memory,
+  and snapshot and checkpoint bytes produced.
 - **Process trends**: baseline, max, final and the least-squares slope per
   hour across steady-phase samples of RSS, heap, goroutines, open fds and
   helper cgroup pids/memory. The slope is informational. Judge sustained
@@ -617,14 +754,15 @@ The report also contains:
 - Without `mix.stream`, concurrent sessions are modelled as guest exec
   sessions. The optional `stream` action drives terminal, desktop and file
   WebSockets (see its own limits above). Preview is never driven.
-- Publication and cold-recovery flows are not part of the mix. Snapshot
-  restore is, but only with a `snapshot_restore` weight.
+- Snapshot and publication restore require their respective weights.
+  Publication creation, collection and checkpoint cold recovery remain
+  outside the mix.
 - The metric leak checks show only what the exported metrics can show. The
   [kernel-object inventory](#kernel-object-inventory) adds namespaces, TAP
   devices, cgroups, loop and device-mapper devices and mounts on each node.
-  Orphaned files outside monitored volumes, and files under the runtime,
-  checkpoint and snapshot roots that no control-plane record owns, still
-  need the existing lab cleanup inventories after a soak.
+  The [storage path comparison](#storage-path-comparison) needs independent
+  host and control-plane inventories. Paths outside the three supplied roots
+  still need the existing lab cleanup inventories after a soak.
 - The canaries check what the harness wrote, at the points it checks. They
   do not check tenant data in general, and a RAM canary only shows that one
   process and one tmpfs file survived a suspend/resume in their latest
@@ -632,3 +770,93 @@ The report also contains:
 - Step latency comes from settled `operation_transitions` rows. See
   [observability](../observability.md#operation-step-latency) for its
   approximation limits.
+
+## Per-run canary evidence
+
+A typed mismatch still counts as a loss if a
+contradictory event also claims success.
+
+The separate `run_canary_verifications` check requires at least one
+error-free success during that run's steady interval, with the steady
+phase, a harness machine label and a `stop_start`, `checkpoint_cycle` or
+`snapshot_restore` step. A recorded success can appear in the raw aggregate
+without qualifying for this check. See the [synthetic rehearsal](../reports/s35-soak-evidence-2026-12-14.md).
+
+## Storage path comparison
+
+After drain, supply two private, regular JSON files in the run directory.
+Use `soak-harness report --run DIR` to check them. For `combine`, put the
+whole installation's pair in exactly one participating directory and use
+that directory's `run_id`. Capture both baselines before the first run
+starts and both final inventories after the last run finishes. Keep the
+nodes quiet during each capture. Use the same capture identifier across
+sources for a given node and phase and a different one for the next phase.
+
+In `storage-host.json`, list every file relative to its managed root.
+In `storage-owners.json`, map each expected file to its owning control-plane
+record ID. Derive claims independently from current records and reviewed
+layout rules, including retained snapshot seals and other legitimate
+post-deletion records. A machine ID alone cannot establish ownership of
+every file below a directory. Do not copy the host listing into the claims.
+
+Here is a synthetic pair for a node that retains a snapshot seal.
+
+`storage-host.json`
+
+```json
+{
+  "version": 1, "source": "host", "run_id": "run1",
+  "nodes": {"node1": {
+    "baseline": {"capture": "before", "taken": "2026-12-10T09:00:00Z", "complete": true,
+      "roots": {"runtime": [], "checkpoint": [], "snapshot": ["pair/seals.json"]}},
+    "final": {"capture": "after", "taken": "2026-12-14T09:00:00Z", "complete": true,
+      "roots": {"runtime": [], "checkpoint": [], "snapshot": ["pair/seals.json"]}}
+  }}
+}
+```
+
+`storage-owners.json`
+
+```json
+{
+  "version": 1, "source": "control_plane", "run_id": "run1",
+  "nodes": {"node1": {
+    "baseline": {"capture": "before", "taken": "2026-12-10T09:00:00Z", "complete": true,
+      "roots": {"runtime": {}, "checkpoint": {}, "snapshot": {"pair/seals.json": "snapshot1"}}},
+    "final": {"capture": "after", "taken": "2026-12-14T09:00:00Z", "complete": true,
+      "roots": {"runtime": {}, "checkpoint": {}, "snapshot": {"pair/seals.json": "snapshot1"}}}
+  }}
+}
+```
+
+Each file is limited to 4 MiB and 64 nodes. Both must cover the same
+nodes, including every node in the kernel inventories. Each phase allows
+50,000 paths per root. Paths use at most 1,024 bytes with components of
+1–255 ASCII letters, digits or `._+@-`. Empty components, `.` and `..`
+are invalid. A file cannot also be a directory. Use 1–128 ASCII letters,
+digits, underscores or hyphens for capture and record IDs. If any capture
+is incomplete or over a bound, report it as incomplete. Never truncate a
+listing and mark it complete.
+
+Without either file, `storage_paths` is skipped. A partial pair, malformed
+evidence or missing expected baseline file fails the check. Reports count
+baseline and final unowned files per root and node. New unowned counts
+include files whose ownership disappeared. Any final unowned file fails,
+even if it predates the run. An expected file missing at the end also
+fails. Review discrepancies with the operator before any cleanup.
+
+The JSON report includes both input SHA-256 digests and counts. Keep
+the original inputs with restricted evidence. This offline comparison
+cannot attest to the collectors, detect omissions shared by both sources,
+or establish file integrity, inode identity or ownership beyond the
+supplied claims. It reads no listed path and authorizes no deletion.
+
+## Drain evidence
+
+The [drain evidence checks](../reports/s35-soak-evidence-2026-12-14.md#interruption-and-drain-accounting)
+require an explicit nonnegative `drain_remaining` in each `run.json`,
+including older archives. A missing count means cleanup is unknown.
+Each tenant's final scrapes must fall between its drain start and finish.
+Its drain actions must complete by its first final scrape. A passing
+`drain_complete` alone cannot establish that the run was uninterrupted
+or that no resources were preserved for recovery.

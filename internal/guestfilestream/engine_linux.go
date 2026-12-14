@@ -799,21 +799,18 @@ func copyHashed(ctx context.Context, dst io.Writer, src io.Reader, max int64) (i
 	}
 	return total, hex.EncodeToString(h.Sum(nil)), nil
 }
-func interrupt(ctx context.Context, c io.Closer) func() {
-	done := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { defer close(done); c.Close() })
-	return func() {
-		c.Close()
-		if !stop() {
-			<-done
-		}
-	}
-}
+
+// Write owns the source until it closes. Even a complete digest does not
+// prove that the endpoint finalized successfully. Leave an interrupted PUT
+// allocated for explicit release instead of recording a prepared descriptor.
+// A fresh upload requires a new transfer ID after release. Publication
+// still requires a separate Commit with the prepared descriptor.
 func (e *Engine) Write(ctx context.Context, c Command, src io.ReadCloser) (Descriptor, error) {
 	if src == nil {
 		return Descriptor{}, ErrInvalid
 	}
-	defer src.Close()
+	finish := sync.OnceValue(src.Close)
+	defer finish()
 	s, err := e.enter(ctx, c)
 	if err != nil {
 		return Descriptor{}, err
@@ -836,7 +833,7 @@ func (e *Engine) Write(ctx context.Context, c Command, src io.ReadCloser) (Descr
 	if err = s.fresh(); err != nil {
 		return Descriptor{}, err
 	}
-	defer interrupt(s.ctx, src)()
+	defer interrupt(s.ctx, finish)()
 	spool, _, err := s.allocate()
 	if err != nil {
 		return Descriptor{}, err
@@ -849,6 +846,9 @@ func (e *Engine) Write(ctx context.Context, c Command, src io.ReadCloser) (Descr
 	d := descriptor(c, size, sha)
 	if !d.ValidFor(c) {
 		return Descriptor{}, ErrInvalid
+	}
+	if err = finish(); err != nil {
+		return Descriptor{}, err
 	}
 	if err = spool.Sync(); err != nil {
 		return Descriptor{}, err
@@ -1030,7 +1030,8 @@ func (e *Engine) Read(ctx context.Context, c Command, d Descriptor, dst io.Write
 	if dst == nil {
 		return Receipt{}, ErrInvalid
 	}
-	defer dst.Close()
+	finish := sync.OnceValue(dst.Close)
+	defer finish()
 	s, err := e.enter(ctx, c)
 	if err != nil {
 		return Receipt{}, err
@@ -1053,7 +1054,7 @@ func (e *Engine) Read(ctx context.Context, c Command, d Descriptor, dst io.Write
 	if err = s.fresh(); err != nil {
 		return Receipt{}, err
 	}
-	defer interrupt(s.ctx, dst)()
+	defer interrupt(s.ctx, finish)()
 	f, _, err := s.payload()
 	if err != nil {
 		return Receipt{}, err
@@ -1062,6 +1063,12 @@ func (e *Engine) Read(ctx context.Context, c Command, d Descriptor, dst io.Write
 	size, sha, err := copyHashed(s.ctx, dst, f, d.Size)
 	if err != nil || size != d.Size || sha != d.ContentSHA256 {
 		return Receipt{}, ErrUncertain
+	}
+	if err = finish(); err != nil {
+		return Receipt{}, ErrUncertain
+	}
+	if err = s.checkEpoch(); err != nil {
+		return Receipt{}, err
 	}
 	return receipt(c, &d, "streamed"), nil
 }
@@ -1261,4 +1268,17 @@ func (e *Engine) expiredCommands(ctx context.Context, now time.Time) ([]sweepIte
 		}
 	}
 	return found, failures, nil
+}
+
+// interrupt joins cancellation before releasing the session. Both paths use
+// the same sync.OnceValue so Close runs once and its result is preserved.
+func interrupt(ctx context.Context, finish func() error) func() {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { defer close(done); finish() })
+	return func() {
+		finish()
+		if !stop() {
+			<-done
+		}
+	}
 }

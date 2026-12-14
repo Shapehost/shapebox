@@ -151,28 +151,26 @@ func (m *nodeMetrics) observeHelper(p localhelper.ProcessMetrics, err error) {
 	if m == nil {
 		return
 	}
-	if err != nil || !p.Valid() {
+	s := &m.helperLaunch
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sameProcess := s.baselined && p.StartedAt.Equal(s.started)
+	// A regressing snapshot is invalid. Keep the last good baseline or
+	// the next successful poll will count the recovered range twice.
+	if err != nil || !p.Valid() || (sameProcess && !launchMonotonic(s.last, p.Launch)) {
 		m.helperProcess.set(math.NaN(), math.NaN(), math.NaN())
 		m.helperProcess.up.Store(math.Float64bits(0))
 		return
 	}
 	m.helperProcess.up.Store(math.Float64bits(1))
 	m.helperProcess.set(knownCount(p.OpenFDs), knownCount(p.MaxFDs), knownCount(p.Goroutines))
-	s := &m.helperLaunch
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !s.baselined {
 		s.baselined, s.started, s.last = true, p.StartedAt, p.Launch
 		return
 	}
 	base := s.last
-	if !p.StartedAt.Equal(s.started) {
+	if !sameProcess {
 		base = hostruntime.LaunchStageSnapshot{}
-	} else if !launchMonotonic(base, p.Launch) {
-		// Same helper, counts went down: not a valid sequence. Rebase
-		// without counting rather than export a wrong delta.
-		s.last = p.Launch
-		return
 	}
 	s.started, s.last = p.StartedAt, p.Launch
 	m.addLaunchDelta(base, p.Launch)

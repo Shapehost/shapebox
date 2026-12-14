@@ -25,7 +25,7 @@ func TestExpectedNodeEnrollmentBinding(t *testing.T) {
 	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]string
-		if json.NewDecoder(r.Body).Decode(&in) != nil {
+		if json.NewDecoder(r.Body).Decode(&in) != nil || in["token"] != "test-ticket" {
 			t.Error("request")
 			return
 		}
@@ -89,6 +89,31 @@ func TestExpectedNodeEnrollmentBinding(t *testing.T) {
 				t.Fatal("in-memory retarget accepted")
 			}
 			c.Close()
+			// A persisted identity survives loss of the bootstrap input at
+			// the client layer. systemd has its own LoadCredential contract.
+			if e := os.Remove(cfg.TicketFile); e != nil {
+				t.Fatal(e)
+			}
+			restarted, e := Open(cfg)
+			if e != nil {
+				t.Fatal(e)
+			}
+			e = restarted.EnsureEnrolled(context.Background())
+			restarted.Close()
+			if e != nil || restarted.state.NodeID != issued {
+				t.Fatal("restart without bootstrap ticket lost the assigned identity", e)
+			}
+			fresh := cfg
+			fresh.StateDirectory = filepath.Join(dir, "fresh")
+			unassigned, e := Open(fresh)
+			if e != nil {
+				t.Fatal(e)
+			}
+			e = unassigned.EnsureEnrolled(context.Background())
+			unassigned.Close()
+			if !os.IsNotExist(e) || unassigned.state.NodeID != "" {
+				t.Fatal("fresh state did not require the missing ticket", e)
+			}
 			cfg.ExpectedNodeID = strings.Repeat("b", 32)
 			if other, e := Open(cfg); e == nil {
 				other.Close()
@@ -115,5 +140,44 @@ func TestExpectedNodeConfigCanonicalAndOmitted(t *testing.T) {
 	cfg.ExpectedNodeID = strings.Repeat("a", 32)
 	if e := cfg.Validate(); e != nil {
 		t.Fatal(e)
+	}
+}
+
+// Exercise the client decision separately from the Linux-only state journal.
+func TestEnrollmentTicketRequiredOnlyBeforeIdentity(t *testing.T) {
+	ca := newTrustCA(t)
+	trust, err := nodepki.ParseNodeTrust(ca.pem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, raw, err := nodepki.GenerateKeyCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := nodepki.ParseCSR(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _, err := ca.issuer.Issue(csr, trustNodeID, "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lock, err := os.Create(filepath.Join(dir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	c := &Client{lock: lock, trust: trust, cfg: Config{ExpectedNodeID: trustNodeID, TicketFile: filepath.Join(dir, "absent")}, state: state{KeyPEM: key, CSRPEM: raw}}
+	if err := c.EnsureEnrolled(t.Context()); !os.IsNotExist(err) {
+		t.Fatal("missing ticket was not required for initial identity", err)
+	}
+	c.state.NodeID, c.state.CertificatePEM = trustNodeID, cert
+	if err := c.EnsureEnrolled(t.Context()); err != nil {
+		t.Fatal("assigned identity required a ticket", err)
+	}
+	c.state.KeyPEM = nil
+	if err := c.EnsureEnrolled(t.Context()); err == nil || os.IsNotExist(err) {
+		t.Fatal("invalid key bypassed identity validation or attempted enrollment")
 	}
 }

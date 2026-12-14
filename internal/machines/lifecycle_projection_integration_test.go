@@ -47,6 +47,20 @@ func TestMachineListProjectsCurrentLifecycleOperation(t *testing.T) {
 		t.Fatal(e)
 	}
 	expect(restarted.CurrentOperationID)
+	// A delayed observation still gets its own historical receipt, but only
+	// after commit. It must not change the new incarnation.
+	late := stopped
+	late.ReportKey = strings.Repeat("b", 32)
+	for _, commit := range []bool{false, true} {
+		got, replayed, err := unconfirmedRelease(t, ctx, s, commit).ObserveRuntime(ctx, cert, late)
+		if !errors.Is(err, errReleaseCommit) || replayed || got != (ObservationReceipt{}) {
+			t.Errorf("unconfirmed historical observation commit=%t err=%v", commit, err)
+		}
+	}
+	if got, replayed, err := s.ObserveRuntime(ctx, cert, late); err != nil || !replayed || got.Applied || got.ReportKey != late.ReportKey {
+		t.Fatal("historical replay", err)
+	}
+	expect(restarted.CurrentOperationID)
 	next, e := s.NextCommand(ctx, cert)
 	if e != nil || next == nil {
 		t.Fatal(next, e)

@@ -27,6 +27,13 @@ class ResourceContracts(unittest.TestCase):
         for cycles in (1,99,101,True):
             with self.assertRaises(ValueError):resources(cycles)
 
+    def test_capacity_fields_require_integers(self):
+        for section in ('runtime_capacity', 'project_quota', 'qualification_reserve'):
+            bad = self.observed()
+            bad[section]['vcpus'] = float(bad[section]['vcpus'])
+            with self.subTest(section=section), self.assertRaises(ValueError):
+                admit(bad, 2)
+
     def test_profile_binding_preserves_base_and_refuses_foreign_inputs(self):
         import hashlib
         from android_persistent_acceptance import KERNEL_SHA, PROFILE, canonical

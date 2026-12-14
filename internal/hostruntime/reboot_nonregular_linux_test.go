@@ -135,7 +135,7 @@ func TestInventoryMetadataPinRefusesSwappedDevice(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires Linux root CAP_MKNOD")
 	}
-	dir, e := os.MkdirTemp("/root", "pin-")
+	dir, e := os.MkdirTemp(rebootFixtureParent(), "pin-")
 	if e != nil {
 		t.Fatal(e)
 	}

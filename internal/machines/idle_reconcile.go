@@ -109,11 +109,13 @@ func (s *Store) reconcileIdleMachine(ctx context.Context, project, machine strin
 	} else if e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies SET suspension_reason=$2 WHERE machine_id=$1`, machine, reason); e != nil {
-		return e
-	}
+	// A canceled discovery can replay while its source is still running.
+	// Only a new suspension changes the reason.
 	if replayed {
 		return tx.Commit()
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies SET suspension_reason=$2 WHERE machine_id=$1`, machine, reason); e != nil {
+		return e
 	}
 	// SEC-07: the controller suspends on the policy issuer's behalf, so the
 	// actor is the controller and the issuer is named in the details. A held

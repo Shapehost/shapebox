@@ -1,0 +1,21 @@
+=== RUN   TestDataIdentityOnRealFilesystems
+    host_identity_loop_linux_test.go:49: kernel 6.8.0-155-generic
+=== RUN   TestDataIdentityOnRealFilesystems/xfs
+    host_identity_loop_linux_test.go:124: xfs: first {DataIdentity:{MachineIDHash: BootID: FilesystemUUID:e86c7533-a894-49cf-9b03-aad2b2e227b0 MountID:360 DataDevice:1792 DataInode:131} FSType:xfs}, again {DataIdentity:{MachineIDHash: BootID: FilesystemUUID:e86c7533-a894-49cf-9b03-aad2b2e227b0 MountID:361 DataDevice:1792 DataInode:131} FSType:xfs}
+    host_identity_loop_linux_test.go:143: xfs: after xfs_admin -U {DataIdentity:{MachineIDHash: BootID: FilesystemUUID:cf089f13-6f7e-4b52-9aa4-7f389de5f240 MountID:361 DataDevice:1792 DataInode:131} FSType:xfs}
+    host_identity_loop_linux_test.go:156: xfs: other filesystem {DataIdentity:{MachineIDHash: BootID: FilesystemUUID:ff7c0c91-6385-4966-8989-cfe9b89e0ddd MountID:361 DataDevice:1792 DataInode:131} FSType:xfs}
+=== RUN   TestDataIdentityOnRealFilesystems/xfs-renumbered
+    host_identity_loop_linux_test.go:197: xfs: on /dev/loop0 {DataIdentity:{MachineIDHash: BootID: FilesystemUUID:348f5319-283c-4129-96a7-9f0f6f6fbba2 MountID:360 DataDevice:1792 DataInode:131} FSType:xfs}, on /dev/loop1 {DataIdentity:{MachineIDHash: BootID: FilesystemUUID:348f5319-283c-4129-96a7-9f0f6f6fbba2 MountID:360 DataDevice:1793 DataInode:131} FSType:xfs}
+=== RUN   TestDataIdentityOnRealFilesystems/ext4
+    host_identity_loop_linux_test.go:239: ext4: dev 1792 inode 2 uuid "" err inappropriate ioctl for device
+=== RUN   TestDataIdentityOnRealFilesystems/btrfs
+    host_identity_loop_linux_test.go:239: btrfs: dev 50 inode 256 uuid "" err inappropriate ioctl for device
+=== RUN   TestDataIdentityOnRealFilesystems/tmpfs
+    host_identity_loop_linux_test.go:67: tmpfs: dev 49 inode 1 uuid "" err inappropriate ioctl for device
+--- PASS: TestDataIdentityOnRealFilesystems (0.66s)
+    --- PASS: TestDataIdentityOnRealFilesystems/xfs (0.35s)
+    --- PASS: TestDataIdentityOnRealFilesystems/xfs-renumbered (0.13s)
+    --- PASS: TestDataIdentityOnRealFilesystems/ext4 (0.05s)
+    --- PASS: TestDataIdentityOnRealFilesystems/btrfs (0.13s)
+    --- PASS: TestDataIdentityOnRealFilesystems/tmpfs (0.00s)
+PASS

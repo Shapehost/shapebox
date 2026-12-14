@@ -244,13 +244,28 @@ func TestAuditActorlessAdministrationAndLifecycle(t *testing.T) {
 	if _, _, e = s.ObserveRuntime(ctx, cert, stopped); e != nil {
 		t.Fatal(e)
 	}
-	if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}); e != nil {
-		t.Fatal(e)
+	receipt := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}
+	checkUnconfirmed := func(commit bool) {
+		t.Helper()
+		got, replay, err := unconfirmedRelease(t, ctx, s, commit).CompleteStop(ctx, cert, receipt)
+		if !errors.Is(err, errReleaseCommit) || replay || got != (StopCompletion{}) {
+			t.Errorf("unconfirmed stop: commit=%v replay=%v released=%v err=%v", commit, replay, got.ComputeReleased, err)
+		}
 	}
+	before = auditCount(t, ctx, db)
+	checkUnconfirmed(false)
+	unchanged(t, ctx, db, before, "rolled-back stop")
+	var held bool
+	if err := db.QueryRowContext(ctx, `SELECT r.compute_released_at IS NULL AND r.released_at IS NULL AND s.completed_at IS NULL
+ FROM machine_reservations r JOIN machine_stops s USING(machine_id) WHERE s.operation_id=$1`, stop.OperationID).Scan(&held); err != nil || !held {
+		t.Fatal("rolled-back stop released compute", err)
+	}
+	checkUnconfirmed(true)
 	wantCompletion(t, ctx, db, "machine.stop", c.MachineID, stop.OperationID, "node-a")
 	before = auditCount(t, ctx, db)
-	if _, replay, e := s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}); e != nil || !replay {
-		t.Fatal("stop receipt replay", e)
+	checkUnconfirmed(false) // Replay commit also failed.
+	if done, replay, err := s.CompleteStop(ctx, cert, receipt); err != nil || !replay || !done.ComputeReleased || !done.ReservationsHeld {
+		t.Fatal("stop receipt replay", err)
 	}
 	if auditCount(t, ctx, db) != before {
 		t.Fatal("replayed stop receipt recorded an event")

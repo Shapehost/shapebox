@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/shapehost/shapebox/internal/telemetry"
@@ -76,6 +77,9 @@ var (
 	// ErrHeadBusy is the chain head lock timing out. It is retryable; the
 	// action's transaction is rolled back (fail closed, design §4.1 and Q11).
 	ErrHeadBusy = errors.New("audit: chain head busy")
+	// ErrCommitWindow rolls back an action whose validity window no longer
+	// covers the final database observation before commit.
+	ErrCommitWindow = errors.New("audit: outside action validity window")
 )
 
 // Event is one audited action. TargetKind is fixed by the action's registry
@@ -96,6 +100,16 @@ type Event struct {
 	OperationID         string
 	RequestID           string
 	Details             map[string]any
+	window              *commitWindow
+}
+
+type commitWindow struct{ start, end time.Time }
+
+// WithCommitWindow requires the database time at the final chain update to
+// be in [start, end). This is a transaction guard, never part of the row.
+func (e Event) WithCommitWindow(start, end time.Time) Event {
+	e.window = &commitWindow{start, end}
+	return e
 }
 
 // Request is the authenticated request context an HTTP handler attaches

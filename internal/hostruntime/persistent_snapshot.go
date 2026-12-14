@@ -4,10 +4,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"github.com/shapehost/shapebox/internal/runtimeprofile"
 	"strings"
 	"time"
 )
+
+// ErrSnapshotUnavailable permits a scheduling retry of this operation.
+// It never proves completion or authorizes retrying an invalid receipt.
+var ErrSnapshotUnavailable = errors.New("snapshot unavailable; exact operation retained")
 
 // SnapshotCommand is immutable. Fresh execution authority is supplied separately
 // by a short-lived signed grant; retrying never changes this command's identity.

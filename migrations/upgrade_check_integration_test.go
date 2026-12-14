@@ -13,7 +13,7 @@ import (
 
 // smallSlow is the 0080 registration with thresholds a test can cross.
 func smallSlow(opsThreshold, transitionsThreshold int64) []SlowMigration {
-	s := SlowMigrations()
+	s := SlowMigrations()[:1]
 	s[0].Tables = []SlowTable{{"operations", opsThreshold}, {"operation_transitions", transitionsThreshold}}
 	return s
 }
@@ -163,7 +163,7 @@ func TestUpgradeCheckSlowMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = r.SlowMigrations[0]
-	if !r.PrebuildRecommended || s.Indexes[1].State != "invalid_or_differs" || s.Indexes[0].State != "prebuilt" || !slices.Equal(s.Statements, []string{"DROP INDEX CONCURRENTLY operations_created;", want[1]}) || !strings.Contains(s.Advice, "42P07") {
+	if !r.PrebuildRecommended || s.Indexes[1].State != "invalid_or_differs" || s.Indexes[0].State != "prebuilt" || len(s.Statements) != 0 || !strings.Contains(s.Advice, "manual review") || !strings.Contains(s.Advice, "42P07") {
 		t.Fatalf("differs %+v", s)
 	}
 	if e := Apply(ctx, db); e == nil || !strings.Contains(e.Error(), "differs from migration 0080") {
@@ -180,11 +180,28 @@ func TestUpgradeCheckSlowMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s = r.SlowMigrations[0]; !r.PrebuildRecommended || s.Indexes[1].State != "invalid_or_differs" {
+	if s = r.SlowMigrations[0]; !r.PrebuildRecommended || s.Indexes[1].State != "invalid_or_differs" || !slices.Equal(s.Statements, []string{"DROP INDEX CONCURRENTLY operations_created;", want[1]}) {
 		t.Fatalf("invalid %+v", s)
 	}
 	if e := Apply(ctx, db); e == nil || !strings.Contains(e.Error(), "differs from migration 0080") {
 		t.Fatalf("migration accepted an invalid index: %v", e)
+	}
+
+	// The interrupted prebuild, an absent index and a conflicting object
+	// need one manual review. Do not mix repair commands into the refusal.
+	if _, err = db.ExecContext(ctx, `DROP INDEX operations_action_status;
+ DROP INDEX operation_transitions_created;
+ CREATE UNIQUE INDEX operation_transitions_created ON operations(id)`); err != nil {
+		t.Fatal(err)
+	}
+	r, err = upgradeCheck(ctx, db, plan, smallSlow(1, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = r.SlowMigrations[0]
+	if !r.PrebuildRecommended || !s.PrebuildRecommended || len(s.Statements) != 0 ||
+		!strings.Contains(s.Advice, "manual review") || !strings.Contains(s.Advice, "operation_transitions_created") {
+		t.Fatalf("mixed conflicts %+v", s)
 	}
 
 	// The check is read-only: the ledger and indexes are unchanged by it.
@@ -193,7 +210,7 @@ func TestUpgradeCheckSlowMigration(t *testing.T) {
 	}
 
 	// 0080 applied: nothing to say.
-	if _, err = db.ExecContext(ctx, `DROP INDEX operations_created`); err != nil {
+	if _, err = db.ExecContext(ctx, `DROP INDEX operations_created, operation_transitions_created`); err != nil {
 		t.Fatal(err)
 	}
 	if err = Apply(ctx, db); err != nil {

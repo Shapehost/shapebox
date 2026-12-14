@@ -21,6 +21,7 @@ import (
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/hoststack"
 	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/upgradeevents"
 )
 
 var ErrUnauthorized = errors.New("enrollment unauthorized")
@@ -380,7 +381,12 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 		return Node{}, ErrStaleSequence
 	}
 	// Missing generation invalidates a prior qualification, including old agents.
-	if _, err = tx.ExecContext(ctx, `UPDATE nodes SET qualification_epoch=qualification_epoch+1,qualification_id=NULL,qualification_valid_until=NULL,reported_generation=$2 WHERE id=$1 AND reported_generation IS DISTINCT FROM $2::text`, id, generation); err != nil {
+	changed, err := tx.ExecContext(ctx, `UPDATE nodes SET qualification_epoch=qualification_epoch+1,qualification_id=NULL,qualification_valid_until=NULL,reported_generation=$2 WHERE id=$1 AND reported_generation IS DISTINCT FROM $2::text`, id, generation)
+	if err != nil {
+		return Node{}, err
+	}
+	generationChanges, err := changed.RowsAffected()
+	if err != nil {
 		return Node{}, err
 	}
 	var n Node
@@ -396,7 +402,22 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 	}
 	n.Capabilities = caps
 	n.LastHeartbeat = &heartbeat
-	if err = tx.Commit(); err != nil {
+	// Issuance checks the current generation under this same node lock.
+	// An unchanged heartbeat cannot invalidate a grant. Avoid scanning
+	// history or acquiring the audit head on ordinary liveness updates.
+	var events []audit.Event
+	if generationChanges != 0 {
+		events, err = upgradeevents.VoidGeneration(ctx, tx, id, generation)
+		if err != nil {
+			return Node{}, err
+		}
+	}
+	if len(events) == 0 {
+		err = tx.Commit()
+	} else {
+		err = audit.RecordAndCommit(ctx, tx, events...)
+	}
+	if err != nil {
 		return Node{}, err
 	}
 	return n, nil

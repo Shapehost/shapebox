@@ -7,13 +7,20 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"errors"
-	"github.com/shapehost/shapebox/internal/hostruntime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func completeTransitionCleanupTest(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, r TransitionOperation) {
+	t.Helper()
+	runTransitionCleanup(t, s, db, ctx, cert, r, false)
+}
+
+func runTransitionCleanup(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, r TransitionOperation, inject bool) {
 	t.Helper()
 	c := r.Command
 	var err error
@@ -45,6 +52,11 @@ func completeTransitionCleanupTest(t *testing.T, s *Store, db *sql.DB, ctx conte
 		}
 
 	}
+	if inject {
+		transitionAdmissionConfirmation(t, ctx, db, s, func(store *Store) (TransitionCleanupOperation, bool, error) {
+			return store.requestTransitionCleanup(ctx, "admin", execProject, c.MachineID, "full-cleanup")
+		})
+	}
 	cleanup, _, err := s.requestTransitionCleanup(ctx, "admin", execProject, c.MachineID, "full-cleanup")
 	if err != nil {
 		t.Fatal("cleanup admission", err)
@@ -75,6 +87,11 @@ func completeTransitionCleanupTest(t *testing.T, s *Store, db *sql.DB, ctx conte
 	if _, err = db.ExecContext(ctx, `UPDATE auth_users SET platform_admin=true WHERE id='admin'`); err != nil {
 		t.Fatal(err)
 	}
+	if inject {
+		transitionDeliveryConfirmation(t, ctx, s, func(store *Store) (hostruntime.TransitionCleanupExecution, executiongrant.Grant, error) {
+			return store.authorizeTransitionCleanup(ctx, cert, cleanup.Command.OperationID, cleanup.Command.SHA256())
+		})
+	}
 	execution, _, err := s.authorizeTransitionCleanup(ctx, cert, cleanup.Command.OperationID, cleanup.Command.SHA256())
 	if err != nil {
 		t.Fatal("cleanup authority", err)
@@ -94,8 +111,11 @@ func completeTransitionCleanupTest(t *testing.T, s *Store, db *sql.DB, ctx conte
 	if _, _, err = s.completeTransitionCleanup(ctx, cert, missing); err == nil {
 		t.Fatal("missing physical removal accepted")
 	}
-	if _, replay, err := s.completeTransitionCleanup(ctx, cert, deletion); err != nil || replay {
-		t.Fatal("full cleanup", err)
+	confirmed := checkpointReleaseCommit(t, ctx, s, inject, deletion.Command.OperationID, func(store *Store) (TransitionCleanupOperation, bool, error) {
+		return store.CompleteCheckpointTransitionCleanup(ctx, cert, deletion)
+	})
+	if !sameCheckpointJSON(confirmed.Result, deletion) {
+		t.Fatal("full cleanup receipt changed")
 	}
 	if _, replay, err := s.completeTransitionCleanup(ctx, cert, deletion); err != nil || !replay {
 		t.Fatal("full cleanup replay", err)

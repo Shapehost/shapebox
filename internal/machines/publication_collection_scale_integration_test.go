@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,12 @@ func TestPublicationCollectionPagedHandOutAndDurableProgress(t *testing.T) {
 	}
 	// Pages are served only for the current attempt, plan and index range.
 	request := PublicationCollectionPageRequest{PublicationID: p.ID, TombstoneOperationID: first.TombstoneOperationID, PlanSHA256: first.PlanSHA256, Attempt: 1, Index: 1}
+	for _, commit := range []bool{false, true} {
+		fault := unconfirmedRelease(t, ctx, s, commit)
+		if page, err := fault.PublicationCollectionPage(ctx, cert, request); !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(page).IsZero() {
+			t.Errorf("commit=%v unconfirmed protector page: %v", commit, err)
+		}
+	}
 	for name, mutate := range map[string]func(r *PublicationCollectionPageRequest){
 		"other attempt": func(r *PublicationCollectionPageRequest) { r.Attempt = 2 },
 		"other plan":    func(r *PublicationCollectionPageRequest) { r.PlanSHA256 = strings.Repeat("0", 64) },

@@ -5,16 +5,21 @@ package machines
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func TestOrdinaryResumeCleanupReleasesExactSourceChain(t *testing.T) {
 	testOrdinarySourceCleanup(t, "")
+}
+func TestOrdinaryResumeCleanupCommitFailure(t *testing.T) {
+	testOrdinarySourceCleanup(t, "commit-failure")
 }
 func TestOrdinaryResumeCleanupExplicitRepair(t *testing.T) { testOrdinarySourceCleanup(t, "repair") }
 func TestOrdinaryResumeCleanupEarlierTerminalSupersedesRepair(t *testing.T) {
@@ -209,9 +214,80 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 	if _, err = db.ExecContext(ctx, `UPDATE machine_checkpoint_reservations SET disk_mib=disk_mib+1 WHERE checkpoint_id=$1`, o.CheckpointID); err != nil {
 		t.Fatal(err)
 	}
-	cleanup, replayed, err := s.CleanupOrdinaryResume(ctx, "admin", execProject, current.MachineID, "cleanup", d.Command.OperationID, in.RecoveryHelperSHA256)
-	if err != nil || replayed {
+	admit := func(store *Store) (OrdinaryResumeCleanupOperation, bool, error) {
+		return store.CleanupOrdinaryResume(ctx, "admin", execProject, current.MachineID, "cleanup", d.Command.OperationID, in.RecoveryHelperSHA256)
+	}
+	if mode == "commit-failure" {
+		ordinaryAdmissionConfirmation(t, ctx, s, db, "machine.checkpoint.ordinary-resume-cleanup", admit)
+	}
+	cleanup, replayed, err := admit(s)
+	if err != nil || replayed != (mode == "commit-failure") {
 		t.Fatal("cleanup admission", err)
+	}
+	// Initial and repair executions share one bounded grant history.
+	checkSelection := func(repairID string) {
+		t.Helper()
+		for _, commit := range []bool{false, true} {
+			fault := unconfirmedRelease(t, ctx, s, commit)
+			if repairID == "" {
+				got, err := fault.NextOrdinaryResumeCleanup(ctx, cert, cleanup.Command.OperationID, cleanup.Command.SHA256())
+				if !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(got).IsZero() {
+					t.Errorf("commit=%v cleanup selection: %v", commit, err)
+				}
+			} else {
+				got, err := fault.NextOrdinaryCleanupRepair(ctx, cert, repairID, cleanup.Command.SHA256())
+				if !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(got).IsZero() {
+					t.Errorf("commit=%v repair selection: %v", commit, err)
+				}
+			}
+		}
+	}
+	checkPreparation := func(repairID string) {
+		t.Helper()
+		checkSelection(repairID)
+		for _, commit := range []bool{false, true, true} {
+			fault := unconfirmedRelease(t, ctx, s, commit)
+			prepare, id, query := fault.PrepareOrdinaryResumeCleanup, cleanup.Command.OperationID, `SELECT preparation_request IS NOT NULL FROM checkpoint_ordinary_resume_cleanups WHERE operation_id=$1`
+			if repairID != "" {
+				prepare, id, query = fault.PrepareOrdinaryCleanupRepair, repairID, `SELECT preparation_request IS NOT NULL FROM checkpoint_ordinary_cleanup_repairs WHERE repair_id=$1`
+			}
+			req, g, err := prepare(ctx, cert, id, cleanup.Command.SHA256())
+			if !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(req).IsZero() || !reflect.ValueOf(g).IsZero() {
+				t.Errorf("commit=%v unconfirmed preparation: %v", commit, err)
+			}
+			var stored bool
+			if err = db.QueryRowContext(ctx, query, id).Scan(&stored); err != nil || stored != commit {
+				t.Fatal("preparation", stored, err)
+			}
+		}
+	}
+	checkAuthorization := func(input hostruntime.OrdinaryResumeCleanupExecution) executiongrant.Grant {
+		t.Helper()
+		var issued executiongrant.Grant
+		for _, commit := range []bool{false, true, true} {
+			fault := unconfirmedRelease(t, ctx, s, commit)
+			authorize := fault.AuthorizeOrdinaryResumeCleanup
+			if !input.Preparation.Repair.IsZero() {
+				authorize = fault.AuthorizeOrdinaryCleanupRepair
+			}
+			g, err := authorize(ctx, cert, input)
+			if !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(g).IsZero() {
+				t.Errorf("commit=%v unconfirmed authorization: %v", commit, err)
+			}
+			var count int
+			var raw []byte
+			err = db.QueryRowContext(ctx, `SELECT count(*),(SELECT grant_body FROM checkpoint_ordinary_cleanup_grants WHERE operation_id=$1 AND execution_sha256=$2 ORDER BY sequence LIMIT 1) FROM checkpoint_ordinary_cleanup_grants WHERE operation_id=$1 AND execution_sha256=$2`, cleanup.Command.OperationID, input.SHA256()).Scan(&count, &raw)
+			if err != nil || count > 1 || (count == 1) != commit {
+				t.Errorf("commit=%v grant count=%d err=%v", commit, count, err)
+			}
+			if commit && json.Unmarshal(raw, &issued) != nil {
+				t.Fatal("missing recorded grant")
+			}
+		}
+		return issued
+	}
+	if mode == "repair" {
+		checkPreparation("")
 	}
 	cq, _, err := s.PrepareOrdinaryResumeCleanup(ctx, cert, cleanup.Command.OperationID, cleanup.Command.SHA256())
 	if err != nil {
@@ -231,9 +307,16 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 		cp.ExpiresAt = dbNow.UTC().Add(1500 * time.Millisecond)
 	}
 	ce := hostruntime.OrdinaryResumeCleanupExecution{Command: cleanup.Command, Preparation: cp}
+	var issued executiongrant.Grant
+	if mode == "repair" {
+		issued = checkAuthorization(ce)
+	}
 	cg, err := s.AuthorizeOrdinaryResumeCleanup(ctx, cert, ce)
 	if err != nil {
 		t.Fatal("cleanup authorize", err)
+	}
+	if mode == "repair" && cg.Signature != issued.Signature {
+		t.Errorf("confirmed retry replaced initial grant")
 	}
 	cr := hostruntime.OrdinaryResumeCleanupResult{Version: 1, Command: cleanup.Command, Preparation: cp, ExecutionSHA256: ce.SHA256(), PlanSHA256: cp.PlanSHA256, ChainSHA256: cleanup.Command.ChainSHA256, CheckpointArtifactsRemoved: true, SourceCopiesRemoved: true, OriginalOwnerRemoved: true, Removed: cleanup.Amounts, CompletedAt: cg.Payload.IssuedAt}
 	if mode == "late" {
@@ -247,9 +330,29 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 	var repair OrdinaryCleanupRepairOperation
 	var repairedExecution hostruntime.OrdinaryResumeCleanupExecution
 	if repairing {
-		repair, _, err = s.RepairOrdinaryResumeCleanup(ctx, "admin", execProject, current.MachineID, "cleanup-repair", OrdinaryCleanupRepairAdmission{CleanupOperationID: cleanup.Command.OperationID, PriorExecutionSHA256: ce.SHA256()})
-		if err != nil {
-			t.Fatal("cleanup repair admission", err)
+		admit := func(store *Store) (OrdinaryCleanupRepairOperation, bool, error) {
+			return store.RepairOrdinaryResumeCleanup(ctx, "admin", execProject, current.MachineID, "cleanup-repair", OrdinaryCleanupRepairAdmission{CleanupOperationID: cleanup.Command.OperationID, PriorExecutionSHA256: ce.SHA256()})
+		}
+		if mode == "repair" {
+			initial := auditCount(t, ctx, db)
+			for _, commit := range []bool{false, true, true} {
+				got, replay, err := admit(unconfirmedRelease(t, ctx, s, commit))
+				if !errors.Is(err, errReleaseCommit) || replay || !reflect.ValueOf(got).IsZero() {
+					t.Errorf("commit=%v unconfirmed admission replay=%v err=%v", commit, replay, err)
+				}
+				var count int
+				err = db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_ordinary_cleanup_repairs WHERE cleanup_operation_id=$1`, cleanup.Command.OperationID).Scan(&count)
+				if err != nil || count > 1 || (count == 1) != commit || auditCount(t, ctx, db) != initial+count {
+					t.Fatal("repair count", count, err)
+				}
+			}
+		}
+		repair, replayed, err = admit(s)
+		if err != nil || replayed != (mode == "repair") {
+			t.Fatal("repair admission", replayed, err)
+		}
+		if mode == "repair" {
+			checkPreparation(repair.Repair.OperationID)
 		}
 		rq, _, e := s.PrepareOrdinaryCleanupRepair(ctx, cert, repair.Repair.OperationID, cleanup.Command.SHA256())
 		if e != nil {
@@ -262,12 +365,18 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 		rp.Executor.ObservedAt = rq.IssuedAt
 		rp.ExpiresAt = rq.ExpiresAt
 		repairedExecution = hostruntime.OrdinaryResumeCleanupExecution{Command: cleanup.Command, Preparation: rp}
+		if mode == "repair" {
+			issued = checkAuthorization(repairedExecution)
+		}
 		rg, e := s.AuthorizeOrdinaryCleanupRepair(ctx, cert, repairedExecution)
 		if e != nil || rg.Payload.OperationID != repair.Repair.OperationID {
 			t.Fatal("cleanup repair authority", e)
 		}
 		if _, _, e = s.PrepareOrdinaryResumeCleanup(ctx, cert, cleanup.Command.OperationID, cleanup.Command.SHA256()); !errors.Is(e, ErrConflict) {
 			t.Fatal("old initial cleanup grant crossed repair", e)
+		}
+		if mode == "repair" && rg.Signature != issued.Signature {
+			t.Errorf("confirmed retry replaced repair grant")
 		}
 		if mode == "repair" {
 			cr.Preparation = rp
@@ -314,8 +423,19 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 		}
 	}
 
-	if _, replayed, err = s.CompleteOrdinaryResumeCleanup(ctx, cert, cr); err != nil || replayed {
-		t.Fatal("cleanup receipt after revocation", err)
+	confirmed := checkpointReleaseCommit(t, ctx, s, mode == "commit-failure", cr.Command.OperationID, func(store *Store) (hostruntime.OrdinaryResumeCleanupResult, bool, error) {
+		return store.CompleteOrdinaryResumeCleanup(ctx, cert, cr)
+	})
+	if mode == "repair" {
+		checkSelection("")
+		checkSelection(repair.Repair.OperationID)
+		var total int
+		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_ordinary_cleanup_grants WHERE operation_id=$1`, cleanup.Command.OperationID).Scan(&total); err != nil || total != 2 {
+			t.Fatal("grant history", total, err)
+		}
+	}
+	if confirmed.SHA256() != cr.SHA256() {
+		t.Fatal("cleanup receipt after revocation changed")
 	}
 	if _, replayed, err = s.CompleteOrdinaryResumeCleanup(ctx, cert, cr); err != nil || !replayed {
 		t.Fatal("cleanup lost ack", err)

@@ -69,7 +69,7 @@ func recordDamage(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert 
 
 // completeDamageFence runs the node side against the CP: next, authorize,
 // and the helper's receipt (the same diagnosis re-run).
-func completeDamageFence(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate) (CheckpointDamageFenceOperation, hostruntime.CheckpointDamageFenceResult) {
+func completeDamageFence(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, inject bool) (CheckpointDamageFenceOperation, hostruntime.CheckpointDamageFenceResult) {
 	t.Helper()
 	next, e := s.NextCheckpointDamageFence(ctx, cert)
 	if e != nil || next == nil || next.Result != nil {
@@ -86,9 +86,11 @@ func completeDamageFence(t *testing.T, s *Store, ctx context.Context, cert *x509
 	if !r.ValidFor(next.Command) {
 		t.Fatal("receipt fixture")
 	}
-	done, replay, e := s.CompleteCheckpointDamageFence(ctx, cert, r)
-	if e != nil || replay || done.Result == nil {
-		t.Fatal("complete fence", e)
+	done := checkpointReleaseCommit(t, ctx, s, inject, next.OperationID, func(store *Store) (CheckpointDamageFenceOperation, bool, error) {
+		return store.CompleteCheckpointDamageFence(ctx, cert, r)
+	})
+	if !sameCheckpointJSON(done.Result, r) {
+		t.Fatal("confirmed damage receipt changed")
 	}
 	return *next, r
 }
@@ -103,6 +105,14 @@ func damageMachineState(t *testing.T, ctx context.Context, db *sql.DB, machine s
 }
 
 func TestCheckpointDamageFenceOperatorClassToPlatformAccount(t *testing.T) {
+	testCheckpointDamageFenceIncident(t, false)
+}
+
+func TestCheckpointDamageFenceIncidentCommitFailure(t *testing.T) {
+	testCheckpointDamageFenceIncident(t, true)
+}
+
+func testCheckpointDamageFenceIncident(t *testing.T, inject bool) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
 	damageFenceCapable(t, ctx, db, current.NodeID, true)
@@ -150,6 +160,22 @@ func TestCheckpointDamageFenceOperatorClassToPlatformAccount(t *testing.T) {
 	if _, _, e = s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f2"); !errors.Is(e, ErrConflict) {
 		t.Fatal("a second fence", e)
 	}
+	// ShapeboxCheckpointDamageFencePending uses the checkpoint count.
+	// The observed machine state alone cannot distinguish this wait.
+	checkFenceCounts := func(pending, fenced int64) {
+		t.Helper()
+		snapshot, err := s.ObservabilitySnapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts := stateCounts(snapshot.Checkpoints)
+		waiting, ok := counts["damage_fencing"]
+		finished, seen := counts["damage_fenced"]
+		if !ok || !seen || waiting != pending || finished != fenced {
+			t.Fatalf("damage fence counts pending=%d fenced=%d, want %d/%d", waiting, finished, pending, fenced)
+		}
+	}
+	checkFenceCounts(1, 0)
 	// Admission changes only the checkpoint row: holds and machine stay.
 	if got := damageMachineState(t, ctx, db, current.MachineID); before != "running/resuming/resuming/false/true/1" || got != "running/resuming/damage_fencing/false/true/1" {
 		t.Fatal("admission changed holds or the machine", before, got)
@@ -168,7 +194,7 @@ func TestCheckpointDamageFenceOperatorClassToPlatformAccount(t *testing.T) {
 	if v := list[0].CheckpointDamage; v == nil || v.State != "fencing" || v.FenceAvailable || list[0].LifecycleOperationID != f.OperationID {
 		t.Fatalf("fencing view %+v", v)
 	}
-	fence, result := completeDamageFence(t, s, ctx, cert)
+	fence, result := completeDamageFence(t, s, ctx, cert, inject)
 	if fence.OperationID != f.OperationID {
 		t.Fatal("delivered another fence")
 	}
@@ -183,6 +209,7 @@ func TestCheckpointDamageFenceOperatorClassToPlatformAccount(t *testing.T) {
 	if _, _, e = s.CompleteCheckpointDamageFence(ctx, other, result); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("another node completed", e)
 	}
+	checkFenceCounts(0, 1)
 	// Compute released, every disk and checkpoint hold kept.
 	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_damaged/damage_fenced/true/true/1" {
 		t.Fatal("fenced state", got)
@@ -268,6 +295,14 @@ func TestCheckpointDamageFenceOperatorClassToPlatformAccount(t *testing.T) {
 }
 
 func TestCheckpointDamageFenceTypedClassesAndD5Persistence(t *testing.T) {
+	testCheckpointDamageFenceTyped(t, false)
+}
+
+func TestCheckpointDamageFenceTypedCommitFailure(t *testing.T) {
+	testCheckpointDamageFenceTyped(t, true)
+}
+
+func testCheckpointDamageFenceTyped(t *testing.T, inject bool) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
 	damageFenceCapable(t, ctx, db, current.NodeID, true)
@@ -289,7 +324,7 @@ func TestCheckpointDamageFenceTypedClassesAndD5Persistence(t *testing.T) {
 	if e != nil || f.OperatorDisposal || f.Notice != (checkpoint.DamageTenantNotice{Reason: checkpoint.DamageReasonArtifactDamaged, DiskDataPreserved: false}) {
 		t.Fatal("lost fence", e, f.Notice)
 	}
-	completeDamageFence(t, s, ctx, cert)
+	completeDamageFence(t, s, ctx, cert, inject)
 	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_lost/damage_fenced/true/true/1" {
 		t.Fatal("lost state", got)
 	}
@@ -377,7 +412,7 @@ func TestCheckpointDamageFenceReceiptBindingAndDrainingNode(t *testing.T) {
 	if _, e = db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true,drain_only=true WHERE node_id=$1`, current.NodeID); e != nil {
 		t.Fatal(e)
 	}
-	completeDamageFence(t, s, ctx, cert)
+	completeDamageFence(t, s, ctx, cert, false)
 	// A completed fence leaves the node's queue.
 	if again, e := s.NextCheckpointDamageFence(ctx, cert); e != nil || again != nil {
 		t.Fatal("a completed fence is delivered again", again, e)

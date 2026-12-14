@@ -139,13 +139,41 @@ func TestCgroupAndFilesystemObservation(t *testing.T) {
 		"shapebox_node_helper_cgroup_oom_events_total 3",
 		"shapebox_node_helper_cgroup_pids 17",
 		`shapebox_node_filesystem_size_bytes{volume="state"} `,
+		`shapebox_node_filesystem_readable{volume="state"} 1`,
+		`shapebox_node_filesystem_readable{volume="scratch"} 0`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, `volume="scratch"`) || strings.Contains(out, root) {
-		t.Fatalf("unreadable volume exported or path leaked:\n%s", out)
+	if strings.Count(out, `volume="scratch"`) != 1 || strings.Contains(out, root) {
+		t.Fatalf("unreadable headroom exported or path leaked:\n%s", out)
+	}
+	for _, available := range []bool{true, false} {
+		var err error
+		if available {
+			err = os.Mkdir(m.volumes["scratch"], 0700)
+		} else {
+			err = os.Remove(m.volumes["scratch"])
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.observeFilesystems()
+		out = scrapeNode(t, m)
+		want := "0"
+		if available {
+			want = "1"
+		}
+		if !strings.Contains(out, `shapebox_node_filesystem_readable{volume="scratch"} `+want) ||
+			strings.Contains(out, root) || strings.Contains(out, `volume="runtime"`) {
+			t.Fatalf("wrong volume status or path leak:\n%s", out)
+		}
+		for _, field := range []string{"free_bytes", "size_bytes", "free_inodes"} {
+			if strings.Contains(out, "shapebox_node_filesystem_"+field+`{volume="scratch"}`) != available {
+				t.Fatalf("stale or absent %s after availability changed to %v", field, available)
+			}
+		}
 	}
 }
 
@@ -231,5 +259,29 @@ func TestHelperCallSpanParentsHelperRecords(t *testing.T) {
 	})
 	if inner.Trace != op || inner.Parent != "" {
 		t.Fatalf("root helper call span %+v", inner)
+	}
+}
+
+func TestClassifiedExitObservations(t *testing.T) {
+	m, err := newNodeMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, class := range classifiedExitLabels {
+		m.observeClassifiedExit(class)
+	}
+	m.observeClassifiedExit("machine-private-marker")
+	m.observeClassifiedExit("")
+	got := scrapeNode(t, m)
+	if len(classifiedExitLabels) != 6 || strings.Contains(got, "machine-private-marker") || strings.Count(got, "shapebox_node_vmm_exit_observations_total{") != 6 || m.registry.Refused() != 0 {
+		t.Fatal("unexpected series")
+	}
+	for _, class := range classifiedExitLabels {
+		if !strings.Contains(got, `shapebox_node_vmm_exit_observations_total{class="`+class+`"} 1`) {
+			t.Fatal("missing", class)
+		}
+	}
+	if !strings.Contains(got, `shapebox_node_vmm_exits_total{outcome="forced_termination"} 0`) {
+		t.Fatal("lookup counted as stop")
 	}
 }

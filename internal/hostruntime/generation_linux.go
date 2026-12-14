@@ -137,12 +137,35 @@ func observeHostGenerationWithCgroups(ctx context.Context, p Profile, verify fun
 	if e = unix.Statfs(p.Workspace, &fs); e != nil {
 		return g, e
 	}
-	g = HostGeneration{RuntimeProfile: cloneRuntimeProfile(p.RuntimeProfile), RuntimeProfileSHA256: p.RuntimeProfileSHA256, Version: 1, BootID: strings.TrimSpace(string(boot)), MachineIDHash: generationDigest([]byte(machineText)), Architecture: runtime.GOARCH, Kernel: unix.ByteSliceToString(uname.Release[:]) + " " + unix.ByteSliceToString(uname.Version[:]), CPUIdentitySHA256: cpuHash, HelperSHA256: helperSHA, ProfileSHA256: profileHash(p), WorkspaceDevice: uint64(st.Dev), WorkspaceInode: st.Ino, FilesystemType: int64(fs.Type)}
+	captureGenerationProfile(&g, p)
+	g.Version = 1
+	g.BootID = strings.TrimSpace(string(boot))
+	g.MachineIDHash = generationDigest([]byte(machineText))
+	g.Architecture = runtime.GOARCH
+	g.Kernel = unix.ByteSliceToString(uname.Release[:]) + " " + unix.ByteSliceToString(uname.Version[:])
+	g.CPUIdentitySHA256 = cpuHash
+	g.HelperSHA256 = helperSHA
+	g.ProfileSHA256 = profileHash(p)
+	g.WorkspaceDevice = uint64(st.Dev)
+	g.WorkspaceInode = st.Ino
+	g.FilesystemType = int64(fs.Type)
 	stamp, e := fsidentity.ObservePath(p.Workspace, g.WorkspaceDevice, g.WorkspaceInode)
 	if e != nil || stamp.BootID != "" && stamp.BootID != g.BootID {
 		return HostGeneration{}, ErrRecoveryRequired
 	}
 	g.WorkspaceFilesystemUUID = stamp.FilesystemUUID
+	return bindGenerationRuntime(ctx, p, g, verify)
+}
+
+func captureGenerationProfile(g *HostGeneration, p Profile) {
+	g.RuntimeProfile = cloneRuntimeProfile(p.RuntimeProfile)
+	g.RuntimeProfileSHA256 = p.RuntimeProfileSHA256
+}
+
+// Bind the delegated cgroup and runtime artifacts to the observed host facts.
+// Callers still need a successful platform observation before use.
+func bindGenerationRuntime(ctx context.Context, p Profile, g HostGeneration, verify func(context.Context, Profile) (uint64, uint64, error)) (HostGeneration, error) {
+	var e error
 	g.CgroupDevice, g.CgroupInode, e = verify(ctx, p)
 	if e != nil {
 		return HostGeneration{}, e

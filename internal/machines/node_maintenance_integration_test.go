@@ -276,6 +276,11 @@ func TestNodeDrainModePermitsBoundResumeAndRefusesPlacement(t *testing.T) {
 	if e != nil || applied.Mode != NodeModeDraining || applied.Replayed || applied.Sequence < 1 || applied.ChangedAt.IsZero() {
 		t.Fatal("drain transition", applied, e)
 	}
+	for _, commit := range []bool{false, true} {
+		fault := unconfirmedRelease(t, ctx, s, commit)
+		result, err := fault.SetNodeMaintenanceMode(ctx, "admin", "node-a", toDraining)
+		checkRecoveryError(t, "mode replay", err, result)
+	}
 	if again, e := s.SetNodeMaintenanceMode(ctx, "admin", "node-a", toDraining); e != nil || !again.Replayed || again.Sequence != applied.Sequence {
 		t.Fatal("exact retry", again, e)
 	}
@@ -374,5 +379,36 @@ func TestNodeDrainModePermitsBoundResumeAndRefusesPlacement(t *testing.T) {
 	}
 	if _, e = db.ExecContext(ctx, `UPDATE node_capacities SET drain_only=true WHERE node_id='node-a'`); e == nil {
 		t.Fatal("drain without maintenance stored")
+	}
+}
+
+func TestNodeMaintenancePlanCallerTransaction(t *testing.T) {
+	s, db, ctx, _, machine, _ := execStoreFixture(t)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := admin(ctx, tx, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	// The mutation is deliberately uncommitted. A separate read would
+	// still see active capacity and a current heartbeat.
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '10 minutes' WHERE id=$1`, machine.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true,drain_only=false WHERE node_id=$1`, machine.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	p, err := readNodeMaintenancePlan(ctx, tx, machine.NodeID)
+	if err != nil || !p.Cordoned || p.MaintenanceMode != NodeModeCordoned || p.HeartbeatCurrent || p.Upgrade.Allowed || slices.Contains(p.Upgrade.Reasons, "node_not_cordoned") || !planMachine(t, p, machine.MachineID).BlocksUpgrade {
+		t.Fatal("transaction assessment", p, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	p, err = s.NodeMaintenancePlan(ctx, "admin", machine.NodeID)
+	if err != nil || p.Cordoned || !p.HeartbeatCurrent || !slices.Contains(p.Upgrade.Reasons, "node_not_cordoned") {
+		t.Fatal("rollback", p, err)
 	}
 }

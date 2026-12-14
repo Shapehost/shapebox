@@ -23,6 +23,12 @@ func Private(t *testing.T) string {
 	if e != nil {
 		t.Fatal(e)
 	}
+	// A temporary macOS checkout can be reached through /var. Create
+	// fixtures under the physical path so Protected sees no symlinks.
+	wd, e = filepath.EvalSymlinks(wd)
+	if e != nil {
+		t.Fatal(e)
+	}
 	d, e := os.MkdirTemp(wd, ".fc-")
 	if e != nil {
 		t.Fatal(e)
@@ -107,7 +113,9 @@ func TestProtectedFilesAndSessions(t *testing.T) {
 	}
 	os.Chmod(d, 0700)
 	link := filepath.Join(d, "link.json")
-	os.Symlink(filepath.Join(d, "session.json"), link)
+	if e := os.Symlink(filepath.Join(d, "session.json"), link); e != nil {
+		t.Fatal(e)
+	}
 	if _, e := Protected(link, 1<<10); e == nil {
 		t.Fatal("symlink accepted")
 	}
@@ -119,6 +127,34 @@ func TestProtectedFilesAndSessions(t *testing.T) {
 	}
 	if _, e := Roots(filepath.Join(d, "session.json")); e == nil {
 		t.Fatal("a non-PEM CA accepted")
+	}
+}
+
+func TestProtectedRefusesUnsafeAncestors(t *testing.T) {
+	d := Private(t)
+	parent := filepath.Join(d, "parent")
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(parent, "input")
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Protected(path, 64); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(d, "alias")
+	if err := os.Symlink(parent, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Protected(filepath.Join(link, "input"), 64); err == nil {
+		t.Fatal("symlinked parent accepted")
+	}
+	if err := os.Chmod(parent, 0720); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Protected(path, 64); err == nil {
+		t.Fatal("group-writable parent accepted")
 	}
 }
 

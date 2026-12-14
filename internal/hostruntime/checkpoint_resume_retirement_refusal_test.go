@@ -26,7 +26,7 @@ func refusalFixture(t *testing.T) (CheckpointResumeRetirementCommand, Checkpoint
 
 func TestResumeRetirementRefusalBindsCommandRequestAndReason(t *testing.T) {
 	c, q, r := refusalFixture(t)
-	for _, reason := range []string{ResumeRetirementRefusedPolicy, ResumeRetirementRefusedOwnership, ResumeRetirementRefusedSession} {
+	for _, reason := range []string{ResumeRetirementRefusedPolicy, ResumeRetirementRefusedProvenance, ResumeRetirementRefusedOwnership, ResumeRetirementRefusedSession} {
 		v := r
 		v.Reason = reason
 		if !v.ValidFor(c) || !v.StampedUnder(q) {

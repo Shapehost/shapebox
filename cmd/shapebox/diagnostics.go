@@ -54,6 +54,9 @@ var bundleExclusions = []string{
 }
 
 func diagnosticsCommand(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "preview-origins" {
+		return previewOriginsCommand(args[1:], out)
+	}
 	flags := flag.NewFlagSet("diagnostics", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	path := flags.String("config", "", "control-plane configuration")
@@ -64,7 +67,7 @@ func diagnosticsCommand(args []string, out io.Writer) error {
 	}
 	c, err := config.Load(*path)
 	if err != nil {
-		return errors.New("invalid control-plane configuration")
+		return config.RedactLoadError(err, "invalid control-plane configuration")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

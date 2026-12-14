@@ -72,20 +72,20 @@ digests. #445 pinned this premise on the real admission transaction
 
 | # | Binding point | Single-generation rule today |
 |---|---|---|
-| B1 | Registration envelope | `RecoveryRootRegistration` has one `OldGeneration`/`OldGenerationSHA256` (`internal/hostruntime/reboot_retirement.go:396-416`). `valid()` (`:419-422`) requires `wellFormed`, which hashes it and ties it to the root (`:438`, `:442`). `generationGraphMatches` ties a v2 graph's `QualifiedGeneration` to it (`internal/hostruntime/reboot_generation_role.go:44-56`). |
+| B1 | Registration envelope | `RecoveryRootRegistration` has one `OldGeneration`/`OldGenerationSHA256` (`internal/hostruntime/reboot_retirement.go:417-437`). `valid()` (`:440-443`) requires `wellFormed`, which hashes it and ties it to the root (`:459`, `:462-467`). `generationGraphMatches` ties a v2 graph's `QualifiedGeneration` to it (`internal/hostruntime/reboot_generation_role.go:44-56`). |
 | B2 | Qualification of the old generation | One accepted `node_qualifications` row for `OldGenerationSHA256` (`internal/machines/reboot_ownership.go:60-67`). |
 | B3 | Held-owner scope | Held = open reservation on the node **and** some incarnation on `OldGenerationSHA256` (`internal/machines/reboot_ownership.go:105-107`). Every held machine must be a graph owner (`:120-124`). |
 | B4 | Per-incarnation generation | Every incarnation of every graph owner on the node must be on `OldGenerationSHA256` and must have a route in the graph (`internal/machines/reboot_ownership.go:188-208`). The routed operation count must equal the route count (`:215-217`). |
 | B5 | Per-command generation | Each routed command must have `c.NodeGeneration == OldGenerationSHA256` (`internal/machines/reboot_ownership.go:229`). |
-| B6 | Closure, progress, supersede, collection scope | `RebootOwnershipClosure.OldGenerationSHA256` (`internal/machines/reboot_ownership.go:23-49`, `:111`). Progress equality (`:308`). The retirement predecessor (`internal/machines/reboot_retirement.go:247`) and `RebootRetirementCommand.Supersedes` (`internal/hostruntime/reboot_retirement.go:617`). The collection's registration match on the CP (`internal/machines/reboot_collection.go:287`) and on the host (`internal/hostruntime/reboot_collection.go:405`). |
+| B6 | Closure, progress, supersede, collection scope | `RebootOwnershipClosure.OldGenerationSHA256` (`internal/machines/reboot_ownership.go:23-49`, `:111`). Progress equality (`:308`). The retirement predecessor (`internal/machines/reboot_retirement.go:247`) and `RebootRetirementCommand.Supersedes` (`internal/hostruntime/reboot_retirement.go:638`). The collection's registration match on the CP (`internal/machines/reboot_collection.go:287`) and on the host (`internal/hostruntime/reboot_collection.go:405`). |
 | B7 | Cleaned owners | `rebootCleanedOwner` requires an incarnation on `OldGenerationSHA256` (`internal/machines/reboot_cleaned_owner.go:41`). It requires the accepted *ordinary* cleanup's source and resume identity to name it (`:63`). |
-| B8 | Host inventory request | `RecoveryInventoryRequest.OldGeneration` (`internal/hostruntime/reboot_inventory.go:254-268`). The retirement executor rebuilds it from the command (`internal/hostruntime/reboot_retirement_authority.go:118`), and so does the collection executor (`internal/hostruntime/reboot_collection_linux.go:434`). |
+| B8 | Host inventory request | `RecoveryInventoryRequest.OldGeneration` (`internal/hostruntime/reboot_inventory.go:254-268`). The retirement executor rebuilds it from the command (`internal/hostruntime/reboot_retirement_authority.go:118`), and so does the collection executor (`internal/hostruntime/reboot_collection_linux.go:440`). |
 | B9 | Host record generation checks | Suspend intent `Source.NodeGenerationSHA256 != q.OldGeneration.hash()` (`internal/hostruntime/reboot_inventory_linux.go:663`). The collection family (`internal/hostruntime/reboot_inventory_collections_linux.go:72`). The resume retirement source (`internal/hostruntime/reboot_inventory_resume_retirement_linux.go:150`). The ordinary resume source (`internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:236`). Qualification receipts on the root (`internal/hostruntime/reboot_inventory_qualification_linux.go:30-37`, `:77-80`). |
-| B10 | Host boot and root checks | Prepared `BootID` (`internal/hostruntime/reboot_inventory_linux.go:597`). Ordinary prepared `BootID` (`internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:252`). Pool prepared `BootID` (`internal/hostruntime/reboot_inventory_qualification_pool_linux.go:22`). Manifest `HostBootID` (`internal/hostruntime/reboot_retirement.go:496`). Root identity (`internal/hostruntime/reboot_inventory_linux.go:214-219`). Workspace device in plans (`internal/hostruntime/reboot_inventory_collections_linux.go:111`, `:117`; `internal/hostruntime/reboot_inventory_resume_retirement_linux.go:170`; `internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:286`, `:484`). Lane binding (`internal/hostruntime/reboot_inventory_linux.go:255-265`). |
+| B10 | Host boot and root checks | Prepared `BootID` (`internal/hostruntime/reboot_inventory_linux.go:597`). Ordinary prepared `BootID` (`internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:252`). Pool prepared `BootID` (`internal/hostruntime/reboot_inventory_qualification_pool_linux.go:22`). Manifest `HostBootID` (`internal/hostruntime/reboot_retirement.go:521`). Root identity (`internal/hostruntime/reboot_inventory_linux.go:214-219`). Workspace device in plans (`internal/hostruntime/reboot_inventory_collections_linux.go:111`, `:117`; `internal/hostruntime/reboot_inventory_resume_retirement_linux.go:170`; `internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:286`, `:484`). Lane binding (`internal/hostruntime/reboot_inventory_linux.go:255-265`). |
 | B11 | Transition history | Refused before any owner record is bound. Families are refused during the walk (`internal/hostruntime/reboot_inventory_linux.go:468-471`). Phases and v3 metadata are refused right after it (`:248`, `internal/hostruntime/reboot_inventory_transition_linux.go:50-66`), with reason `transition_history_cross_generation` (`internal/hostruntime/reboot_inventory.go:15-29`). |
 | B12 | Typed disposals | `rebootTypedResumeDisposals` refuses a transition predecessor disposal (`internal/machines/reboot_collection_disposals.go:23`, `:39-41`). |
 | B13 | Busy sets | `rebootRetirementBusy` (`internal/machines/reboot_retirement.go:327-336`) and `rebootCollectionBusyExcept` (`internal/machines/reboot_collection.go:163-179`) have no `checkpoint_transition_*` clause. Today that is harmless (#445). |
-| B14 | Fence trigger on `machines` | A fenced machine row may change only if `current_operation_id` is in the command's `selected_operation_ids` (`migrations/0047_reboot_retirement.sql:60`). Those are graph routes only (`internal/hostruntime/reboot_retirement.go:565-582`). |
+| B14 | Fence trigger on `machines` | A fenced machine row may change only if `current_operation_id` is in the command's `selected_operation_ids` (`migrations/0047_reboot_retirement.sql:60`). Those are graph routes only (`internal/hostruntime/reboot_retirement.go:590-607`). |
 
 ### 1.3 Consequence
 
@@ -193,9 +193,9 @@ execution grant that the CP records first.**
   the resumed record (`:468`).
 - On the CP, `authorizeTransitionResume` locks the machine through `checkpointNode`
   (`internal/machines/checkpoint_delivery.go:43`). It inserts the
-  `checkpoint_transition_execution_grants` row (`internal/machines/checkpoint_transition_delivery.go:177-194`)
-  and the `machine_command_receipts` row (`:203-212`) before it signs (`:213`). All of it
-  happens in one transaction (`:217`).
+  `checkpoint_transition_execution_grants` row (`internal/machines/checkpoint_transition_delivery.go:180-197`)
+  and the `machine_command_receipts` row (`:206-215`) before it signs (`:216`). All of it
+  happens in one transaction (`:220`).
 - The HTTP handler returns the grant only when that call returns no error
   (`internal/httpapi/checkpoint_transition_launch.go:53-57`).
 - The repair and no-delivery paths can write `.transition-execution.json` only from a
@@ -206,13 +206,13 @@ execution grant that the CP records first.**
 *Review of F5: every place a transition-resume grant is signed.* `SignCheckpoint` with
 `CheckpointTransitionResumeScope` has exactly two production call sites:
 
-1. `authorizeTransitionResume` (`internal/machines/checkpoint_transition_delivery.go:213`):
-   inserts the row, or reuses the exact existing row for a replay (`:177-194`), then signs.
-   A replay can never extend an expiry (`:198-201`), and there is a cap of 16 rows per
-   operation (`:183`).
-2. `LookupCheckpointTransitionAuthorization` (`internal/machines/checkpoint_transition_selection.go:83`):
+1. `authorizeTransitionResume` (`internal/machines/checkpoint_transition_delivery.go:216`):
+   inserts the row, or reuses the exact existing row for a replay (`:180-197`), then signs.
+   A replay can never extend an expiry (`:201-204`), and there is a cap of 16 rows per
+   operation (`:186`).
+2. `LookupCheckpointTransitionAuthorization` (`internal/machines/checkpoint_transition_selection.go:86`):
    re-signs **only** an existing row, with that row's original `authorized_at`/`expires_at`
-   (`:71-83`). With no row it returns `found=false` and signs nothing (`:72-73`). So it
+   (`:74-86`). With no row it returns `found=false` and signs nothing (`:75-76`). So it
    never creates authority, but it is a second signer that a guard has to allow for (§6).
 
 Both reach the row through `checkpointNode`. That takes `project_quotas … FOR UPDATE`,
@@ -226,27 +226,27 @@ row, not the machine row, is the lock that serializes grant issuance against the
 
 Lifecycle scopes (terminal, ambiguous, disposals) also write rows into
 `checkpoint_transition_execution_grants`, through `signTransitionLifecycle`
-(`internal/machines/checkpoint_transition_terminal_delivery.go:84-121`). Those rows are keyed
+(`internal/machines/checkpoint_transition_terminal_delivery.go:87-124`). Those rows are keyed
 by the **lifecycle** operation id, not the resume operation id. 0062 resolves both kinds to
 the machine (`migrations/0062_reboot_fence_completeness.sql:24-30`). Any "grant rows of
 this attempt" predicate in this design therefore means: rows keyed by the resume operation
 **or** by any of its `checkpoint_transition_lifecycle` operations.
 
-*Sign before commit.* The signature is computed inside the transaction, before
-`tx.Commit()` (`internal/machines/checkpoint_transition_delivery.go:213`, `:217`). The
-function returns the commit error, and the handler writes the grant only on a nil error
-(`internal/httpapi/checkpoint_transition_launch.go:53-57`). So a signed grant whose row
-did not commit exists only in CP process memory, and is dropped. There is one ambiguous
-case: the commit succeeds but its acknowledgement is lost. Then the row exists and the
-grant was not sent. That is the safe direction, because the attempt is not `undelivered`.
-This argument rests on Go code, the handler included, not on the database. The guard in
-§6 has to cover it.
+*Sign before commit.* The store computes the signature inside the
+transaction and checks the commit before returning the grant
+(`internal/machines/checkpoint_transition_delivery.go:216-223`).
+On commit error the store returns an empty grant. The handler writes a
+grant only on success (`internal/httpapi/checkpoint_transition_launch.go:53-57`).
+If the database committed but its acknowledgement was lost, the row
+remains even though the caller did not receive the grant. That attempt
+cannot count as `undelivered`. The source guard in §6 checks the ordering
+and the empty result on commit error.
 
 *Prepare.* A prepare grant (`internal/machines/checkpoint_transition_delivery.go:126`) first
 stores `preparation_request` on `checkpoint_transition_attempts` (`:116-125`). On the host, prepare pins the payload
 read-only (`O_RDONLY`, `internal/hostruntime/checkpoint_transition_payload_linux.go:56`)
 and keeps the session in memory. An attempt can therefore be prepared, and its command
-read through `SelectCheckpointTransition` (`internal/machines/checkpoint_transition_selection.go:16-41`,
+read through `SelectCheckpointTransition` (`internal/machines/checkpoint_transition_selection.go:16-44`,
 which signs nothing), while it is still "undelivered" in the sense of this design: it was
 **never execution-authorized**.
 
@@ -305,12 +305,12 @@ None of these mentions a generation. What is generation-specific is what the fen
   old checkpoint the CP collected (`checkpoint_transition_lifecycle` kind `collection` has
   a result, the transition attempt's target-copy debt is released by a
   `checkpoint_resume_copy_releases` row, the checkpoint is `retired`, and its hold is
-  released: `internal/machines/checkpoint_transition_collect_delivery.go:164-178`), and whose later
+  released: `internal/machines/checkpoint_transition_collect_delivery.go:167-181`), and whose later
   history is ordinary history on the target generation. Its root is registrable,
   retirable and collectable.
 - **G2. Transition-cleaned owners.** A machine deleted by an accepted transition cleanup
   (`checkpoint_transition_lifecycle` kind `cleanup` has a result;
-  `internal/machines/checkpoint_transition_cleanup_delivery.go:202-218`) is a cleaned
+  `internal/machines/checkpoint_transition_cleanup_delivery.go:205-221`) is a cleaned
   owner. This is the transition analogue of 0067: storage-only collection, never retired.
 - **G3. Admitted, never-issued attempts ("undelivered").** An attempt with **no execution
   grant row** and no host record of any kind can be fenced by the reboot retirement. The
@@ -542,7 +542,7 @@ locking statement.
 
 | Class | CP conditions (all must hold) | Accepted? |
 |---|---|---|
-| `collected` | Attempt `result` accepted and `ValidFor` its command (`readTransitionOperation`, `internal/machines/checkpoint_transition_admission.go:206-220`). Exactly one `collection` lifecycle row, with a result. Exactly one `checkpoint_resume_copy_releases` row for the attempt, whose `release_operation_id` is that collection operation (`internal/machines/checkpoint_transition_collect_delivery.go:164`). The old checkpoint is `retired` and its hold is released (`:167-178`). Every `predecessor_disposal` row has a result. A retired predecessor attempt that has no typed disposal stays an ordinary collection hold (`internal/machines/reboot_collection.go:94`), and §4.7 accepts a `predecessor_disposal` result as its typed disposal. No terminal-kind row. No lifecycle row with a NULL result. No unexpired grant of the attempt. | G1 |
+| `collected` | Attempt `result` accepted and `ValidFor` its command (`readTransitionOperation`, `internal/machines/checkpoint_transition_admission.go:206-220`). Exactly one `collection` lifecycle row, with a result. Exactly one `checkpoint_resume_copy_releases` row for the attempt, whose `release_operation_id` is that collection operation (`internal/machines/checkpoint_transition_collect_delivery.go:167`). The old checkpoint is `retired` and its hold is released (`:170-181`). Every `predecessor_disposal` row has a result. A retired predecessor attempt that has no typed disposal stays an ordinary collection hold (`internal/machines/reboot_collection.go:94`), and §4.7 accepts a `predecessor_disposal` result as its typed disposal. No terminal-kind row. No lifecycle row with a NULL result. No unexpired grant of the attempt. | G1 |
 | `cleaned` | Machine `deleted`/`deleted` and released. Exactly one `cleanup` lifecycle row, with a result. Every checkpoint is `retired` with its hold released. Never reboot-fenced or reboot-collected (the 0067 conditions, `internal/machines/reboot_cleaned_owner.go:40-54`, with the cleanup kind replaced). | G2 |
 | `undelivered` (= never execution-authorized) | `checkpoint_transition_attempts.result IS NULL`. **No** `checkpoint_transition_execution_grants` row of the attempt. **No** `machine_command_receipts` row for the operation. **No** `checkpoint_transition_lifecycle` row with `resume_operation_id = op`. The checkpoint is `transitioning` with `resume_operation_id = op`. The machine's `current_operation_id = op` (`desired_state='running'`, `observed_state='resuming'`). The `operations` row of `op` is `pending`. `preparation_request` may be set, because a prepare grant leaves no durable host state (F5). Q1 decides whether to require it to be NULL. | G3 |
 | anything else | for example a grant row with no result (`transition_delivery_uncertain` or `transition_in_flight`), a terminal kind (`transition_terminal_unsettled`), or a pending lifecycle row | refused |
@@ -730,7 +730,7 @@ typed reason.
 
 | Graph record | `TypedSHA256` | CP row it must equal |
 |---|---|---|
-| `.transition-execution.json` | `Execution.SHA256()` | exactly the row `(operation_id, execution_sha256)` of `checkpoint_transition_execution_grants`. The primary key is the pair (`migrations/0051_checkpoint_transition_execution.sql:39-47`), and an operation may have up to 16 rows (`internal/machines/checkpoint_transition_delivery.go:183`), so this matches one row, not "the operation's only row" |
+| `.transition-execution.json` | `Execution.SHA256()` | exactly the row `(operation_id, execution_sha256)` of `checkpoint_transition_execution_grants`. The primary key is the pair (`migrations/0051_checkpoint_transition_execution.sql:39-47`), and an operation may have up to 16 rows (`internal/machines/checkpoint_transition_delivery.go:186`), so this matches one row, not "the operation's only row" |
 | `.transition-resumed.json` | result digest | `checkpoint_transition_attempts.result` |
 | predecessor-disposal receipt | result digest | `checkpoint_transition_lifecycle.result`, kind `predecessor_disposal` |
 | collection receipt | result digest | `checkpoint_transition_lifecycle.result`, kind `collection` |
@@ -755,14 +755,14 @@ it cannot classify.
   `checkpoint_resume_attempts.additional_disk_mib` of the machine
   (`internal/machines/reboot_collection.go:94`). For v3:
   - `collected`: the old checkpoint's hold was already released by the transition
-    collection (`internal/machines/checkpoint_transition_collect_delivery.go:167`). The
+    collection (`internal/machines/checkpoint_transition_collect_delivery.go:170`). The
     successor checkpoints and copies are ordinary holds.
 
     The transition attempt's own target-copy debt is released by the same collection
     completion. It writes `checkpoint_resume_copy_releases` with
     `resume_operation_id = <transition op>` and
     `release_operation_id = <collection lifecycle op>`
-    (`internal/machines/checkpoint_transition_collect_delivery.go:164`).
+    (`internal/machines/checkpoint_transition_collect_delivery.go:167`).
     `rebootCollectionHolds` already excludes any attempt that has such a row
     (`internal/machines/reboot_collection.go:94`). So no new hold rule is needed. The
     `collected` class requires that row (§4.4), and step 5 pins by test that reboot
@@ -846,10 +846,10 @@ it cannot classify.
 
 | Artifact | Today | Version 3 / next | Rule |
 |---|---|---|---|
-| `RecoveryRootRegistration` | v1 fleet base, v2 lane (`internal/hostruntime/reboot_retirement.go:428`) | **v3**: lane plus `OldGenerations`, `OldGenerationsSHA256` | v3 requires ≥ 2 members, and every set-validity rule holds |
+| `RecoveryRootRegistration` | v1 fleet base, v2 lane (`internal/hostruntime/reboot_retirement.go:449`) | **v3**: lane plus `OldGenerations`, `OldGenerationsSHA256` | v3 requires ≥ 2 members, and every set-validity rule holds |
 | `RecoveryGraph` | v1, v2 with `QualifiedGeneration` (type `internal/hostruntime/reboot_retirement.go:213`; role check `internal/hostruntime/reboot_generation_role.go:15-28`) | **v3**: `QualifiedGenerations` replaces `QualifiedGeneration`; nodes may carry `Transition`; `UndeliveredTransitions` | `generationGraphMatches` compares the set digest |
 | `RecoveryInventoryRequest` | `Version` 0/1/2 (`internal/hostruntime/reboot_generation_role.go:57-65`) | **v3**: `OldGenerations`, `UndeliveredTransitions` | the executors rebuild it from the command (B8) |
-| `RebootRetirementCommand` / `Result` | `Version == Registration.Version` (`internal/hostruntime/reboot_retirement.go:538`, `:649`) | v3 follows automatically; adds `UndeliveredOperationIDs` | `Supersedes` compares `OldGenerationsSHA256` |
+| `RebootRetirementCommand` / `Result` | `Version == Registration.Version` (`internal/hostruntime/reboot_retirement.go:563`, `:674`) | v3 follows automatically; adds `UndeliveredOperationIDs` | `Supersedes` compares `OldGenerationsSHA256` |
 | `RebootFence` | v1, domain `agents-cloud-reboot-fence-v1` (`internal/machines/reboot_retirement.go:24-50`) | **v2**, domain `…-v2`: adds `OldGenerationsSHA256`, the owner lineage, and undelivered bindings | v1 fences keep the v1 hash |
 | `RebootOwnershipClosure` | v1 (`internal/machines/reboot_ownership.go:23-49`) | **v2**: `OldGenerationsSHA256`, `Lineages`, `Transitions`, `CleanedTransitions` | progress equality compares v2 fields; v1 is unchanged |
 | `RebootCollectionCommand` | v1 retirement, v2 cleaned ordinary | **v3**: v3 registrations only, with retirement, cleaned-ordinary and cleaned-transition variants | v1/v2 bytes unchanged |
@@ -860,7 +860,7 @@ it cannot classify.
 - v1 and v2 code paths are untouched. Their refusals stay, including the CP
   single-generation rule and the host's `transition_history_cross_generation`.
 - An older helper or CP sees v3 and refuses it, because `valid()` refuses version 3 and
-  `versionShapeValid` switches on the version (`internal/hostruntime/reboot_retirement.go:419-434`) and the inventory checks
+  `versionShapeValid` switches on the version (`internal/hostruntime/reboot_retirement.go:447-455`) and the inventory checks
   `validGenerationRole`. Mixed deployments fail closed.
 - A root registrable today under v2 must not become registrable under v3, because a
   one-member v3 set is refused. A root that needs v3 is never registrable under v2.
@@ -885,8 +885,8 @@ it cannot classify.
 | Downgrade to v2 | Register a transition root as v2 | v2 keeps the single-generation CP rule and the host's typed refusal | existing #445 tests stay green unchanged |
 | Version 3 with one member | A second spelling of a v2 authority | Refused by set validity | unit |
 | Undelivered claim for a delivered attempt | Hide a grant by racing issuance against the fence | Both sides take `nodes … FOR UPDATE` first (`checkpointNode` through `authenticate`; `AdmitRebootRetirement` at `internal/machines/reboot_retirement.go:206`), then the machine row (`checkpointNode`; the held query `FOR UPDATE OF m,r`). The grant check is a separate statement after the node lock (§4.5 step 1). Issuance signs only with a row in its own transaction. The new trigger re-asserts this. The 0062 trigger blocks later grant inserts | PG: concurrent `authorizeTransitionResume` against `AdmitRebootRetirement` on two connections, both lock orders; a mutation that folds the grant check into the fence's `nodes … FOR UPDATE` statement must fail; the trigger refuses an insert with a grant row present |
-| Re-signing after the fence | `LookupCheckpointTransitionAuthorization` re-signs an existing (expired) row for a fenced machine | `checkpointNode` → `rebootUnfenced` refuses (`internal/machines/checkpoint_transition_selection.go:59`). The re-signed interval is the original one (`:83`) | PG: lookup on a fenced machine refuses |
-| A future signing path without a row | New code signs `CheckpointTransitionResumeScope` without a grant row | New AST guard, in the style of `reboot_fence_coverage_test.go`. Every production `SignCheckpoint(CheckpointTransitionResumeScope, …)` must be preceded, in the same function and transaction, by an `INSERT INTO checkpoint_transition_execution_grants` or by an exact `SELECT … WHERE operation_id=$1 AND execution_sha256=$2` of that row. It must also be followed only by `tx.Commit()`, whose error is returned. Today that allows exactly `authorizeTransitionResume` and `LookupCheckpointTransitionAuthorization`, and it excludes the test-support package `internal/transitiontest` (`internal/transitiontest/fixture.go:149`) | Go unit (AST); the mutation "sign before the select/insert" must fail |
+| Re-signing after the fence | `LookupCheckpointTransitionAuthorization` re-signs an existing (expired) row for a fenced machine | `checkpointNode` → `rebootUnfenced` refuses (`internal/machines/checkpoint_transition_selection.go:62`). The re-signed interval is the original one (`:86`) | PG: lookup on a fenced machine refuses |
+| A future signing path without a row | New code signs `CheckpointTransitionResumeScope` without a grant row | New AST guard, in the style of `reboot_fence_coverage_test.go`. Every production `SignCheckpoint(CheckpointTransitionResumeScope, …)` must be preceded, in the same function and transaction, by an `INSERT INTO checkpoint_transition_execution_grants` or by an exact `SELECT … WHERE operation_id=$1 AND execution_sha256=$2` of that row. The signer checks its error and calls `tx.Commit()` immediately. On commit failure it must return the error and an empty grant. Today that allows exactly `authorizeTransitionResume` and `LookupCheckpointTransitionAuthorization`, and it excludes the test-support package `internal/transitiontest` (`internal/transitiontest/fixture.go:149`) | Go unit (AST); the mutation "sign before the select/insert" must fail |
 | Live transition race, same node | A peer is transition-admitted between registration and fence | Retirement re-runs `validateRebootOwnership` and closure progress (`internal/machines/reboot_retirement.go:225-231`). A new incarnation changes the closure, so the fence refuses. After the fence, 0047 blocks new incarnations | PG: admission between `RegisterRebootRoot` and `AdmitRebootRetirement` |
 | Live transition race, other node or post-reboot | A transition of a machine on this root targets the post-reboot generation | Impossible: `BootID` is in the diff (F1, F4). Admission is same-node (`internal/machines/checkpoint_transition_admission.go:92`) | unit: `ValidateCheckpointTransitionDiff` refuses a `BootID` change (existing coverage, re-pinned) |
 | Fence bypass by an unrouted current operation | The 0047 trigger rejects the fence update for an `undelivered` machine, or a widened trigger accepts any unrouted operation | The trigger accepts only `undelivered_operation_ids`. The command's `ValidFor` requires each to be closure-bound | PG: an undelivered operation outside the list refuses; a list entry that is not undelivered refuses |

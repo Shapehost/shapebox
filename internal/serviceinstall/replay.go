@@ -277,6 +277,11 @@ func validateFileRecord(p Plan, r record) error {
 			return ErrRecoveryRequired
 		}
 		expectedHash = hash(b)
+	case publicationCAPath:
+		if p.Publication == nil || p.Publication.CA == nil {
+			return ErrRecoveryRequired
+		}
+		expectedHash = p.Publication.CA.SHA256
 	case configRoot + "/publication-backend.json":
 		if p.Publication == nil {
 			return ErrRecoveryRequired
@@ -333,6 +338,9 @@ func expectedInstalledFiles(p Plan) map[string]bool {
 	if p.Publication != nil {
 		expected[configRoot+"/publication-backend.json"] = true
 		expected[configRoot+"/publication-credentials.json"] = true
+		if p.Publication.CA != nil {
+			expected[publicationCAPath] = true
+		}
 	}
 	return expected
 }

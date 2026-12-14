@@ -13086,7 +13086,7 @@ in the F.4 command style:
    Pass: `tool_exit=0` (`receipt_stage=restored`, `daemon_restored=true`,
    `node_receipt=typed`, `delivery_pass=true`). Then `observe-holds.sh`: the
    lifecycle `never_launched` row has a result, and the machine is
-   `suspended`/`suspended` (`checkpoint_transition_terminal_delivery.go:236`).
+   `suspended`/`suspended` (`checkpoint_transition_terminal_delivery.go:242`).
    An uncertain result gets `deliver.sh MODE=recover GATE=recover WORK=terminal`
    once, after inspection. No daemon worker takes it: `checkpoints/next`
    does not offer a `transition_terminal` checkpoint

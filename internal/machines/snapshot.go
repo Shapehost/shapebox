@@ -28,24 +28,42 @@ type Snapshot struct {
 	DeletedAt         *time.Time                    `json:"deleted_at,omitempty"`
 }
 
-const snapshotColumns = `id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,COALESCE(manifest_sha256,''),created_at,ready_at,deleted_at`
+const snapshotColumns = `id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,COALESCE(manifest_sha256,'') AS manifest_sha256,created_at,ready_at,deleted_at`
 
-func scanSnapshot(row scanner) (Snapshot, error) {
+func scanSnapshotIdentity(row scanner) (Snapshot, []byte, error) {
 	var r Snapshot
 	var command, manifest []byte
 	err := row.Scan(&r.ID, &r.ProjectID, &r.SourceMachineID, &r.NodeID, &r.TemplateID, &r.CreateOperationID, &r.State, &command, &manifest, &r.ManifestSHA256, &r.CreatedAt, &r.ReadyAt, &r.DeletedAt)
 	if err != nil {
-		return r, err
+		return r, nil, err
 	}
 	if len(command) > 65536 || json.Unmarshal(command, &r.Command) != nil || !r.Command.Valid() || r.Command.Action != "create" || r.Command.SnapshotID != r.ID || r.Command.ProjectID != r.ProjectID || r.Command.SourceMachineID != r.SourceMachineID || r.Command.SourceNodeID != r.NodeID || r.Command.OperationID != r.CreateOperationID {
-		return r, ErrConflict
+		return r, nil, ErrConflict
 	}
-	if len(manifest) > 0 {
-		var m hostruntime.SnapshotManifest
-		if len(manifest) > 65536 || json.Unmarshal(manifest, &m) != nil || !m.Valid() || m.SHA256() != r.ManifestSHA256 || m.Command.SHA256() != r.Command.SHA256() {
-			return r, ErrConflict
-		}
-		r.Manifest = &m
+	return r, manifest, nil
+}
+
+// decodeManifest attaches only a complete, validated disk pair. Only the
+// recovery projection can display the identity after this validation fails.
+func (r *Snapshot) decodeManifest(raw []byte) bool {
+	if len(raw) == 0 {
+		return r.State == "capturing" && r.ManifestSHA256 == ""
+	}
+	var m hostruntime.SnapshotManifest
+	if len(raw) > 65536 || json.Unmarshal(raw, &m) != nil || !m.Valid() || m.SHA256() != r.ManifestSHA256 || m.Command.SHA256() != r.Command.SHA256() {
+		return false
+	}
+	r.Manifest = &m
+	return true
+}
+
+func scanSnapshot(row scanner) (Snapshot, error) {
+	r, manifest, err := scanSnapshotIdentity(row)
+	if err != nil {
+		return r, err
+	}
+	if !r.decodeManifest(manifest) {
+		return r, ErrConflict
 	}
 	return r, nil
 }
@@ -76,7 +94,10 @@ func (s *Store) GetSnapshot(ctx context.Context, actor, project, snapshot string
 	if e != nil {
 		return empty, e
 	}
-	return r, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return empty, e
+	}
+	return r, nil
 }
 func (s *Store) ListSnapshots(ctx context.Context, actor, project string) ([]Snapshot, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -108,7 +129,10 @@ func (s *Store) ListSnapshots(ctx context.Context, actor, project string) ([]Sna
 	if len(out) > 1024 {
 		return nil, ErrConflict
 	}
-	return out, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return nil, e
+	}
+	return out, nil
 }
 func snapshotRequest(ctx context.Context, tx *sql.Tx, project, action, key, target string) (string, []byte, []byte, error) {
 	raw, _ := json.Marshal(map[string]string{"target": target})
@@ -175,7 +199,7 @@ func (s *Store) CreateSnapshot(ctx context.Context, actor, project, machine, key
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	var quota int64
 	if e = tx.QueryRowContext(ctx, `SELECT disk_mib FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&quota); e != nil {
@@ -301,7 +325,7 @@ func (s *Store) CreateSnapshot(ctx context.Context, actor, project, machine, key
 	if e = insertSnapshotOperation(ctx, tx, cmd); e != nil {
 		return empty, false, e
 	}
-	return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "snapshot.create", audit.OutcomeAccepted).Target(project, snapshot).Operation(op).With("machine_id", machine))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "snapshot.create", audit.OutcomeAccepted).Target(project, snapshot).Operation(op).With("machine_id", machine)))
 }
 func snapshotNodeReady(ctx context.Context, tx *sql.Tx, c Command) error {
 	var ready bool

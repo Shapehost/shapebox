@@ -13,6 +13,14 @@ import (
 )
 
 func TestClaimedResumeRetirementRetryAccounting(t *testing.T) {
+	testClaimedResumeRetirementRetryAccounting(t, false)
+}
+
+func TestClaimedResumeRetirementRetryAccountingCommitFailure(t *testing.T) {
+	testClaimedResumeRetirementRetryAccounting(t, true)
+}
+
+func testClaimedResumeRetirementRetryAccounting(t *testing.T, injectCommitFailure bool) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	current, launched := warmCleanupResumeAttempt(t, s, ctx, cert, start, "claimed-attempt")
 	r, e := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE resume_operation_id=$1`, current.OperationID))
@@ -82,10 +90,13 @@ func TestClaimedResumeRetirementRetryAccounting(t *testing.T) {
 	if _, _, e = s.CompleteCheckpointResumeRetirement(ctx, cert, bad); !errors.Is(e, ErrConflict) {
 		t.Fatal("unauthorized inventory", e)
 	}
-	r, _, e = s.CompleteCheckpointResumeRetirement(ctx, cert, result)
-	if e != nil {
-		t.Fatal(e)
+	confirmed := checkpointReleaseCommit(t, ctx, s, injectCommitFailure, result.Command.OperationID, func(store *Store) (CheckpointOperation, bool, error) {
+		return store.CompleteCheckpointResumeRetirement(ctx, cert, result)
+	})
+	if !sameCheckpointJSON(confirmed.ResumeRetirementReceipt, result) {
+		t.Fatal("confirmed retry changed the receipt")
 	}
+	r = confirmed
 	if _, replayed, e = s.CompleteCheckpointResumeRetirement(ctx, cert, result); e != nil || !replayed {
 		t.Fatal("completion replay", e)
 	}

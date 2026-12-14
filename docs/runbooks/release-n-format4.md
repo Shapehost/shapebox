@@ -1,0 +1,289 @@
+# Release N format 4 lab build and offline check
+
+Use the reviewed `scripts/lab/release_n_build.py` from a trusted checkout on
+an ARM64 Mac. This covers B.1 for a fresh Linux amd64 Shapebox candidate.
+Keep historical M5 inputs and their pinned tooling separate. This procedure
+grants no installation or publication approval.
+
+Use the matching trusted verifier revision for historical format 4
+records too. At `1072f7adf` the packaged sysusers example changed to
+an absolute path. Its account declaration is unchanged. The new helper
+rejects the earlier file digest. Preserve both the original archive
+and its original pins when checking an earlier release.
+
+## Capture the build record
+
+Use Python 3.12, Git, Docker, Go 1.27.3 and OpenSSL 3 with Ed25519 support.
+Override the helper defaults with `--mac-go` and `--openssl` as needed, using
+trusted absolute paths. Set `REV` to the reviewed full lowercase commit ID,
+`DAY` to YYYYMMDD and `TOOLS` to a protected absolute directory. Set `EVIDENCE`
+to a separate private directory outside the checkout and `TOOLS`. Anyone who
+can replace the candidate must be unable to change the retained digest.
+
+From the checkout root in zsh, review the plan before running the build.
+
+```sh
+set -eu
+set -C
+umask 077
+args=(--checkout "$PWD" --rev "$REV" --day "$DAY" --tools "$TOOLS" --key-mode disposable-lab)
+record="$EVIDENCE/release-n-$REV-$DAY.json"
+python3 -I -B scripts/lab/release_n_build.py plan "${args[@]}"
+```
+
+```sh
+python3 -I -B scripts/lab/release_n_build.py build "${args[@]}" > "$record"
+shasum -a 256 "$record"
+```
+
+Only accept a zero exit. Save the SHA-256 with the approved revision and day
+in independently controlled evidence. The exact stdout bytes, including the
+final newline, match `release-n-build.json` in the plan's release directory
+(`R`). Never obtain the expected digest from a received `R`. If the independent
+copy is lost, stop and rebuild in a new directory.
+
+Dependency preparation can use the network. The offline signing container
+creates one disposable Ed25519 key in tmpfs for both builds and discards it on
+exit. Never supply a custody key. Keep `R` private and free of concurrent writers
+through verification. The helper leaves the detached worktree at `R/src`.
+
+## Recheck offline
+
+Set `RECORD_SHA256` to the independently retained 64 lowercase hex characters.
+Use the same arguments and trusted helper. No Docker or network is needed.
+
+```sh
+python3 -I -B scripts/lab/release_n_build.py check "${args[@]}" --record-sha256 "$RECORD_SHA256"
+```
+
+Require exit 0. The checker hashes the record before trusting its public key
+and Mac verifier digests. Keep both `build-a.result.json` and
+`build-b.result.json` in `R`. Each must list exactly the archive, manifest,
+signature and companion for the selected version under its own container
+directory (`/out/build-a/` or `/out/build-b/`). The checker compares these
+paths with the expected inventory before invoking either verifier.
+The pinned bootstrap script verifies the Linux
+companion without executing it. The Mac verifier checks the archive and
+rejects a wrong version. The reconstructed record must match the original.
+
+This proves consistency with a trusted build. Both builds share a toolchain,
+container image and signing key. The record cannot establish builder integrity,
+production signing authority, image or kernel provenance, or freshness.
+This lab release omits `compat.json` and counts as security epoch 0. Keep
+upgrade decisions and [release signing](../signed-release-archives.md) separate.
+
+## Bind the lab data mount
+
+The [offline installer review](../../scripts/lab/release_n_lab02_install_v4.py)
+defaults to `/var/lib/shapebox`. On the existing lab02 XFS device, set
+`data_dir` in the independently pinned approval to the exact `LAB_DATA`
+constant from the linked reviewer after checking the actual mount. This
+exception applies only to the retained lab volume.
+The observed value must match exactly. Changing the path changes the reviewed
+digest. The same approval still binds the boot, filesystem UUID, mount ID,
+device, inode and host identity. The data inputs, workspace and agent state follow
+the selected mount. The service names, CLI, account, bind target and ticket
+paths stay on the current Shapebox layout.
+
+The [fixture checks](../../scripts/lab/test_release_n_lab02_install_v4.py)
+reject a substituted observation, alternate spelling or unapproved directory.
+They do not authorize a live installation.
+
+Compare `control_plane.packaging_sha256` with the four reviewed
+`FORMAT4_UNIT_PINS` in the [build helper](../../scripts/lab/release_n_build.py).
+The keys are release archive paths for the main unit, backup service,
+backup timer and sysusers file. The hashes identify packaged bytes only.
+They establish no installed account, enabled timer or running service.
+Repeat the offline review and retain a fresh `review_sha256` if the old
+review predates this field. Keep the prior receipt for its original run.
+See the [packaging recheck](../reports/s05-offline-artifact-bounds-2026-12-14.md#control-plane-packaging).
+
+Every offline installer review checks the [artifact size limits](../reports/s05-offline-artifact-bounds-2026-12-14.md),
+including reviews without a preflight snapshot or smoke profile. The node
+agent, Firecracker, jailer, kernel and any initramfs must each fit within
+512 MiB. For a non-restore review, use a fixture without an `initrd` entry.
+Even a dangling link at that name prevents replay.
+
+## Compare a complete preflight capture
+
+For a review backed by the [node installer](../../cmd/shapebox/install.go),
+retain the exact successful `node install --preflight` JSON output as a
+private `preflight-snapshot.json` in the fixture. The [staging receiver](release-n-staging.md)
+accepts this name. Record its SHA-256 independently and include a `preflight`
+object in the approved fixture. Set `snapshot_sha256` to that digest and
+`min_memory_bytes` and `min_disk_bytes` to the approved positive integer
+floors. Keep the original `observed.json` for the separate ticket, trust,
+permission and reflink checks.
+
+Capture the direct JSON output of `/opt/shapebox/bin/shapebox node install
+--preflight --config /etc/shapebox-input/preflight.json`. The [installer](../../internal/installer/preflight.go)
+observes the source at `/opt/shapebox-input/node-agent`. Its digest and byte
+count must match the verified manifest entry `bin/node-agent`, within the
+installer limit of 1 byte through 512 MiB. The installed executable later
+uses `/opt/shapebox-services/releases/<sha256>/node-agent`. The separate
+`node service-plan` command writes `/root/service-plan.json` in the
+[fresh-install drill](r8-fresh-install-drill.md). Its enclosing plan is a
+different document.
+
+The reviewer compares host and mount identity, platform, cgroup controllers
+and available resources. Both memory counters are byte conversions of KiB
+values. A successful probe still reports two fixed observations about
+unverified reflink and pending qualification. Changed details require
+review. The output preserves the capture time and pin. Replay with a changed
+capture or policy requires a new review.
+
+The capture time must be nonzero, as required by the Go installer when
+building a plan. Earlier synthetic fixtures omit both `preflight` and
+`preflight-snapshot.json` and give no evidence of a complete capture. The
+reviewer refuses a snapshot without an approval pin, including during
+replay of an earlier fixture.
+
+Both paths remain offline. The reviewer cannot authenticate the source host,
+prove that a saved observation is current, or establish that a reflink worked.
+Recheck the live host and the independently approved runtime inputs before
+any installation.
+
+## Compare the fresh node configuration offline
+
+For the colocated Linux profile in the [fresh-install drill](r8-fresh-install-drill.md),
+the reviewer can now compare three private files with the complete preflight
+capture and approved release. Keep them in the operator's fixture directory,
+owned by the reviewer, mode 0600, single link, UTF-8 JSON, at most 16 KiB
+each. Use a protected directory without other writers. The staging
+allowlist is unchanged. This check needs no ticket, private key or CA file.
+
+Add a `service_inputs` object to the independently pinned `approval.json`.
+Supply the first five fields. The last two are optional.
+
+| Field | Reviewed source |
+| --- | --- |
+| `preflight_sha256` | Exact bytes of `preflight.json`, the installer configuration. Keep the separate `preflight.snapshot_sha256` for the output. |
+| `node_sha256` | Exact bytes of `node.json` for the reserved node. |
+| `runtime_trust_sha256` | Exact bytes of `runtime-trust.json` with that node ID and the current public key only. |
+| `execution_public_key_sha256` | SHA-256 of the 32 decoded public key bytes from the independently authenticated control-plane execution key. The trust file uses canonical unpadded URL-safe base64. |
+| `enable_service` | Explicit boolean matching the reviewed boot choice. The reboot drill requires `true`. |
+| `services_sha256` | Optional SHA-256 of the exact `services.json` bytes. The file and this pin must appear together. |
+| `smoke_profile_sha256` | Optional SHA-256 of the exact `smoke-profile.json` bytes. Requires `services_sha256`. |
+
+Use lowercase hexadecimal digests. The reviewer checks the single node agent,
+its source path, both resource floors, the chosen data mount and
+`/etc/shapebox-input/node.json`. It expects the control plane at
+`https://127.0.0.1:18443`, distinct server and node CA paths, the input
+ticket path, the helper socket and the service-agent state path. This
+profile enables automatic qualification, runtime, lifecycle, exec and file
+reconciliation, terminal, desktop and file-stream relays, with an explicit
+project percentage from 1 through 100. See the [synthetic configuration](../../scripts/lab/test_release_n_lab02_install_v4.py)
+for the exact keys. A different profile requires separate review.
+
+### Optional desktop services configuration
+
+To include `services.json`, protect it like the other three files and add
+`service_inputs.services_sha256`. Even a dangling link at that name is
+refused without the pin. This check covers a narrow subset of the
+[Linux workflow](linux-user-workflow.md) for the R8 reboot drill.
+
+* `installer` must reproduce the reviewed preflight configuration with
+  `enable_service` set to `true`. Under `/etc/shapebox-input/`,
+  `helper_preflight_file`, `smoke_profile_file` and `runtime.trust_file`
+  must name `preflight.json`, `smoke-profile.json` and `runtime-trust.json`
+  respectively.
+* `runtime.capacity` must satisfy Go fleet limits and fit at least one
+  [desktop](../../examples/linux-onboarding/desktop-template.json).
+  `runtime.qualification_reserve` must separately provide exactly 2 vCPUs,
+  2560 MiB of memory including overhead and 12288 MiB of disk including
+  snapshot space.
+* Supply a version 1 `resource_policy` with one transfer slot and zero swap.
+  The node memory limit must fit its reserve. The runtime budget must cover
+  both capacities in bytes. System, helper and node reserves plus that budget
+  must fit the captured `memory_total_bytes`.
+* Optional flags are `resource_envelope`, `helper_memory_limit` and
+  `managed_ipv4_forwarding`. Managed forwarding requires a captured 6.8.x
+  kernel. Enabling the helper memory limit or supplying a
+  [version 2 retirement policy](service-install.md) in
+  `resume_retirement_policy` requires the envelope. That policy must bind
+  the reviewed agent digest and installed path with empty historical
+  provenance. Publication and reboot recovery configurations are outside
+  this profile.
+
+### Optional restricted smoke profile
+
+To review profile contents, include a protected `smoke-profile.json` and
+its independent `service_inputs.smoke_profile_sha256` pin alongside the
+pinned services configuration. An unpinned file is refused. Omitting both
+leaves the services check limited to the profile path.
+
+The reviewer accepts the desktop template's runtime shape and Go shape
+digest, profile version 1, `restricted_network: true`, UID and GID 61001,
+`DATA/workspace` on the selected mount and the delegated cgroup root
+`/sys/fs/cgroup/system.slice/shapebox-helper.service`. The optional
+`qualification_allow_probe_retry` must be a boolean. Each artifact's path
+must be `DATA/inputs/<role>` and its digest must match the independently
+reviewed fixture bytes. Include `initrd` exactly when `restore` is true.
+The combined logical size of `rootfs` and `data_disk` must fit 6144 MiB.
+Firecracker, jailer, kernel and any initrd are each limited to 512 MiB.
+
+### Optional comparison with the generated service plan
+
+Use this step after reviewing the services configuration and smoke profile.
+Keep the exact protected `service-plan.json` written by `node service-plan`
+in the private fixture, including its final newline. The 16 KiB limit also
+applies here. The staging allowlist stays unchanged.
+
+Build the [local verifier](../../scripts/lab/release-plan-review/main.go)
+for the review machine from a trusted checkout matching the candidate's Go
+installer code. Use a new private directory outside the fixture, with no
+other writers. Never run a verifier supplied by the target.
+
+```sh
+verifier="$EVIDENCE/release-plan-review"
+go build -trimpath -o "$verifier" ./scripts/lab/release-plan-review
+chmod 0700 "$verifier"
+shasum -a 256 "$verifier"
+```
+
+Add the top-level `service_plan` object to the independently pinned
+`approval.json`. Supply all five digests as lowercase SHA-256 hex.
+
+| Field | Reviewed source |
+| --- | --- |
+| `verifier_sha256` | Exact reviewer-owned, single-link verifier executable built above. |
+| `file_sha256` | Exact bytes of the generated `service-plan.json`. |
+| `plan_sha256` | The approved Go plan digest, computed with the digest field cleared. |
+| `server_ca_sha256` | Exact `server-ca.pem` bytes from the trusted issuer. |
+| `node_ca_sha256` | Exact `node-ca.pem` bytes from the trusted issuer. |
+
+Keep both CA digests independent of the generated plan. Pass
+`--plan-verifier "$verifier"` to the offline installer reviewer. It refuses
+an unpinned plan or verifier. It passes the exact plan bytes and the
+reviewed projections through stdin. The verifier checks the encoding from
+`serviceinstall.WritePlan`, calls `serviceinstall.ValidatePlan` and compares
+the typed configuration, agent, automatic qualification and six source
+pins. The comparison covers generated units, proposed actions and the Go
+digest. It opens no paths from the plan.
+
+Service planning repeats preflight. The observation can be later and free
+memory and disk can change within the approved floors. All other snapshot
+fields must match. The plan creation time must follow or equal the new
+observation. Managed forwarding must refer to the same boot and kernel.
+Each captured IPv4 configuration group, including `all` and `default`,
+must include both `forwarding` and `accept_redirects`, as required by the
+[Linux observer](../../internal/serviceinstall/forwarding_linux.go).
+A device without IPv4 may appear only in the interface inventory. These
+comparisons cannot prove inventory completeness, establish freshness or
+authenticate either capture.
+
+Retain the new `review_sha256` independently. Any byte change requires a
+new approval and review. An older fixture without these files can still
+check the earlier layout. It cannot establish the configuration binding.
+
+The review remains `applicable: false`. Only the optional plan comparison
+checks CA file digests. The reviewer cannot authenticate certificates, verify
+execution-key custody, establish the actual ticket reservation or show that
+the observed host used these bytes. Keep the Go `plan_sha256`, exact file
+digest and `review_sha256` separate. Independently approve the service plan,
+host and release evidence and CA pins. Run the helper's profile checks against the actual
+protected workspace and installed artifacts. Verify that the smoke IDs
+are reserved. Check CPU and disk capacity, memory availability, cgroup
+enforcement and networking on the target. The offline checks only compare supplied data.
+Keep ticket transport, enrollment, installed replay, retirement and
+ticketless reboot under their separate gates.

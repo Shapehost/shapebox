@@ -1,0 +1,774 @@
+#!/usr/bin/env python3
+"""Offline S05 fixtures. Run python3 -I -B scripts/lab/test_release_n_lab02_install_v4.py."""
+import base64
+import contextlib
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import runpy
+import struct
+import sys
+import unittest
+from unittest.mock import patch
+
+LAB = Path(__file__).resolve().parent
+sys.path.insert(0, str(LAB))
+import release_n_lab02_install_v4 as tool  # noqa: E402
+import test_release_n_build as fixtures  # noqa: E402
+
+archive = runpy.run_path(str(LAB / 'build-guest-initramfs.py'))['archive']
+
+
+def elf():
+    binary = bytearray(64)
+    binary[:6] = b'\x7fELF\x02\x01'
+    struct.pack_into('<H', binary, 18, 62)
+    struct.pack_into('<H', binary, 54, 56)
+    return bytes(binary)
+
+
+def write(path, data):
+    path.write_bytes(data)
+    path.chmod(0o600)
+    return hashlib.sha256(data).hexdigest()
+
+
+class RuntimePinTests(unittest.TestCase):
+    def test_exact_pins_match_go_runtime(self):
+        source = (LAB.parents[1] / 'internal/hostruntime/profile.go').read_text()
+        self.assertIn('Firecracker/jailer v1.16.0 pins required', source)
+        self.assertEqual(set(tool.RUNTIME_PINS), {'firecracker', 'jailer'})
+        for name, pin in tool.RUNTIME_PINS.items():
+            self.assertIn(f'const {name}SHA = "{pin}"', source.splitlines())
+
+
+class ReviewTests(unittest.TestCase):
+    def setUp(self):
+        # The S02 fake supplies a non-executable synthetic ELF as guest-bootstrap.
+        cfg, host = self.enterContext(fixtures.setup(extra={'./guest-bootstrap': elf()}))
+        self.cfg, self.host = cfg, host
+        self.record = tool.build.build(cfg, host)
+        host.argvs.clear()
+        self.directory = cfg.tools / 'fixture'
+        self.directory.mkdir(mode=0o700)
+        target = {
+            'machine_id_hash': 'a' * 64, 'boot_id': '11111111-2222-3333-4444-555555555555',
+            'filesystem_uuid': 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+            'mount_id': '74', 'data_device': 2049, 'data_inode': 128,
+        }
+        pins = {name: write(self.directory / name, name.encode())
+                for name in ('firecracker', 'jailer', 'kernel', 'rootfs', 'data_disk')}
+        # Substitute only the two expected digests for these tiny fixture files.
+        # The production pins are checked against Go separately above.
+        self.enterContext(patch.object(tool, 'RUNTIME_PINS',
+                                       {name: fixtures.sha(name.encode()) for name in ('firecracker', 'jailer')}))
+        pins['initrd'] = write(self.directory / 'initrd', archive(elf()))
+        self.approval = {
+            'rev': cfg.rev, 'day': cfg.day, 'key_mode': 'disposable-lab',
+            'record_sha256': fixtures.sha(tool.build.record_text(self.record).encode()),
+            'target': target, 'reserved_node_id': 'c' * 32, 'restore': True, 'artifacts': pins,
+            'guest_agent_sha256': self.record['manifest_files']['bin/guest-agent'],
+        }
+        self.observed = {
+            'target': target.copy(), 'architecture': 'amd64', 'status': 'PreflightPassed',
+            'reboot_required': False, 'filesystem': 'xfs', 'data_dir': '/var/lib/shapebox',
+            'data_uid': 0, 'data_mode': 0o700, 'ticket_uid': 0, 'ticket_mode': 0o600,
+            'reserved_node_id': 'c' * 32, 'expected_node_id': 'c' * 32, 'trust_node_id': 'c' * 32,
+            'reflink_verified': True,
+        }
+        self.approve()
+        self.observe()
+
+    def approve(self):
+        self.pin = write(self.directory / 'approval.json', json.dumps(self.approval).encode())
+
+    def observe(self):
+        write(self.directory / 'observed.json', json.dumps(self.observed).encode())
+
+    def review(self, *args, refused=None):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = tool.main(['--fixture', str(self.directory), '--tools', str(self.cfg.tools),
+                              '--approval-sha256', self.pin, *args], runner=self.host)
+        if refused:
+            self.assertEqual((code, out.getvalue()), (2, ''))
+            self.assertIn(refused, json.loads(err.getvalue())['refused'])
+            return
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertEqual(err.getvalue(), '')
+        return json.loads(out.getvalue())
+
+    def test_control_plane_packaging_matches_shipped_bytes_and_replay(self):
+        plan = self.review()
+        cp = plan['control_plane']
+        self.assertEqual(cp['sysusers'], 'share/sysusers.d/shapebox-control-plane.conf')
+        expected = {cp['unit'], cp['sysusers'], 'share/systemd/shapebox-control-plane-backup.service',
+                    'share/systemd/shapebox-control-plane-backup.timer'}
+        pins = cp['packaging_sha256']
+        self.assertEqual(set(pins), expected)
+        self.assertEqual(pins, tool.build.FORMAT4_UNIT_PINS)
+        for path, pin in pins.items():
+            with self.subTest(path=path):
+                source = LAB.parents[1] / 'packaging' / Path(path).relative_to('share')
+                self.assertEqual(fixtures.sha(source.read_bytes()), pin)
+                self.assertEqual(self.record['manifest_files'][path], pin)
+        # A previous review without the package hashes cannot be reused.
+        del cp['packaging_sha256']
+        del plan['review_sha256']
+        old_pin = fixtures.sha(tool.build.record_text(plan).encode())
+        self.review('--replay-sha256', old_pin, refused='changed on replay')
+
+    def test_layout_refuses_incomplete_or_changed_control_plane_packaging(self):
+        for name in tool.build.FORMAT4_UNIT_PINS:
+            for value in (None, '0' * 64):
+                with self.subTest(path=name, value=value):
+                    files = self.record['manifest_files'].copy()
+                    if value is None:
+                        del files[name]
+                    else:
+                        files[name] = value
+                    with self.assertRaisesRegex(tool.Refused, 'control-plane packaging'):
+                        tool.layout(dict(self.record, manifest_files=files), self.approval, self.observed)
+        files = self.record['manifest_files'] | {'share/systemd/unreviewed.service': 'f' * 64}
+        with self.assertRaisesRegex(tool.Refused, 'control-plane packaging'):
+            tool.layout(dict(self.record, manifest_files=files), self.approval, self.observed)
+
+    def test_only_offline_verifiers_run_and_review_is_repeatable(self):
+        before = tool.build.tree_hashes(self.cfg.tools)
+        plan = self.review()
+        self.assertFalse(plan['applicable'])
+        cp, node = plan['control_plane'], plan['node']
+        self.assertEqual(cp['account'], 'shapebox-cp')
+        self.assertEqual(cp['unit'], 'share/systemd/shapebox-control-plane.service')
+        self.assertIn('/opt/shapebox/bin/control-plane-recovery', cp['binaries'])
+        cli = '/opt/shapebox/bin/shapebox'
+        self.assertEqual(cp['binaries'][cli], self.record['hashes']['companion'])
+        self.assertEqual(node['preflight'], [cli, 'node', 'install', '--preflight', '--config',
+                                             '/etc/shapebox-input/preflight.json'])
+        self.assertEqual(node['service_plan'], [cli, 'node', 'service-plan', '--config',
+                                               '/etc/shapebox-input/services.json', '--output',
+                                               '/root/service-plan.json'])
+        self.assertEqual(node['installed_agent'], '/opt/shapebox-services/releases/' +
+                         self.record['manifest_files']['bin/node-agent'] + '/node-agent')
+        self.assertEqual(node['ticket_file'], '/etc/shapebox-input/ticket')
+        self.assertEqual(node['account'], 'shapebox')
+        self.assertEqual(node['artifact']['sha256'], self.record['manifest_files']['bin/node-agent'])
+        self.assertEqual(plan['artifacts']['initrd']['sha256'], fixtures.sha(archive(elf())))
+        self.assertEqual(len(self.host.argvs), 3)
+        self.assertIn(str(tool.build.BOOTSTRAP), self.host.argvs[0])
+        for argv in self.host.argvs[1:]:
+            self.assertEqual(argv[1:3], ['release', 'verify'])
+        self.assertEqual(self.review('--replay-sha256', plan['review_sha256']), plan)
+        self.assertEqual(before, tool.build.tree_hashes(self.cfg.tools))
+
+    def snapshot(self):
+        return {
+            **self.approval['target'], 'data_dir': self.observed['data_dir'],
+            'architecture': 'amd64', 'os_id': 'ubuntu', 'os_version': '24.04',
+            'kernel': '6.8.0-155-generic', 'status': 'PreflightPassed',
+            'reboot_required': False, 'filesystem': 'xfs', 'cpu_virtualization': True,
+            'kvm_accessible': True, 'systemd': True, 'clock_synchronized': True,
+            'memory_available_bytes': 3 << 30, 'memory_total_bytes': 4 << 30,
+            'disk_available_bytes': 10 << 30, 'cgroup_controllers': ['cpu', 'memory', 'pids'],
+            'observed_at': '2026-12-13T16:50:00.123456789Z',
+            'artifacts': [{'kind': 'node-agent', 'path': '/opt/shapebox-input/node-agent',
+                           'sha256': self.record['manifest_files']['bin/node-agent'], 'size_bytes': len(b'bin/node-agent')}],
+            'findings': [
+                {'code': 'storage.reflink_unverified', 'status': 'Observed',
+                 'detail': 'Read-only inspection does not prove reflink or full-copy behavior'},
+                {'code': 'qualification.pending', 'status': 'Observed',
+                 'detail': 'No VM boot, isolation, network, installation or Ready-state qualification performed'},
+            ],
+        }
+
+    def pin_snapshot(self, snapshot):
+        pin = write(self.directory / 'preflight-snapshot.json', json.dumps(snapshot).encode())
+        self.approval['preflight'] = {
+            'snapshot_sha256': pin, 'min_memory_bytes': 1 << 30, 'min_disk_bytes': 4 << 30,
+        }
+        self.approve()
+
+    def service_inputs(self):
+        self.pin_snapshot(self.snapshot())
+        key = bytes(range(32))
+        self.approval['service_inputs'] = dict(execution_public_key_sha256=fixtures.sha(key), enable_service=True)
+        preflight = dict(enable_service=True, data_dir=self.observed['data_dir'],
+                         node_config_file='/etc/shapebox-input/node.json',
+                         artifacts=[dict(kind='node-agent', path='/opt/shapebox-input/node-agent',
+                                         sha256=self.record['manifest_files']['bin/node-agent'])],
+                         min_memory_bytes=1 << 30, min_disk_bytes=4 << 30)
+        node = dict(server_url='https://127.0.0.1:18443', server_ca_file='/etc/shapebox-input/server-ca.pem',
+                    node_ca_file='/etc/shapebox-input/node-ca.pem', ticket_file='/etc/shapebox-input/ticket',
+                    state_directory=self.observed['data_dir'] + '/service-agent', expected_node_id='c' * 32,
+                    helper_socket='/run/shapebox-helper/helper.sock', auto_qualification=True,
+                    runtime_reconciliation=True, lifecycle_reconciliation=True, exec_reconciliation=True,
+                    file_reconciliation=True, terminal_relay=True, desktop_relay=True, file_stream_relay=True,
+                    relay_project_percent=50)
+        trust = dict(node_id='c' * 32, public_key=base64.urlsafe_b64encode(key).decode().rstrip('='))
+        docs = {'node.json': node, 'runtime-trust.json': trust, 'preflight.json': preflight}
+        for name, value in docs.items():
+            self.pin_service_input(name, json.dumps(value).encode())
+        return docs
+
+    def pin_service_input(self, name, data):
+        pin = write(self.directory / name, data)
+        self.approval['service_inputs'][tool.SERVICE_INPUTS[name]] = pin
+        self.approve()
+
+    def services(self):
+        docs = self.service_inputs()
+        self.pin_snapshot(self.snapshot() | {'memory_total_bytes': 8 << 30, 'disk_available_bytes': 64 << 30})
+        examples = LAB.parents[1] / 'examples/linux-onboarding'
+        desktop = json.loads((examples / 'desktop-template.json').read_text())['runtime_profile']
+        reserve = dict(vcpus=desktop['vcpus'], memory_mib=desktop['memory_mib'] + desktop['overhead_mib'],
+                       disk_mib=desktop['disk_mib'] + desktop['snapshot_mib'])
+        self.assertEqual(dict(reserve, maintenance=False), json.loads((examples / 'node-capacity.json').read_text()))
+        runtime = dict(trust_file='/etc/shapebox-input/runtime-trust.json',
+                       capacity=dict(reserve, uid_base=200000, gid_base=200000), qualification_reserve=reserve)
+        node = dict(memory_max_bytes=256 << 20, swap_max_bytes=0, transfer_slots=1)
+        host = dict(system_reserve_bytes=2 << 30, helper_reserve_bytes=512 << 20,
+                    node_reserve_bytes=512 << 20, runtime_budget_bytes=5 << 30)
+        return dict(installer=docs['preflight.json'], helper_preflight_file='/etc/shapebox-input/preflight.json',
+                    smoke_profile_file='/etc/shapebox-input/smoke-profile.json', runtime=runtime,
+                    resource_policy=dict(version=1, node=node, host=host))
+
+    def pin_services(self, data):
+        self.approval['service_inputs']['services_sha256'] = write(self.directory / 'services.json', data)
+        self.approve()
+
+    def smoke_profile(self):
+        self.pin_services(json.dumps(self.services()).encode())
+        template = json.loads((LAB.parents[1] / 'examples/linux-onboarding/desktop-template.json').read_text())
+        data = self.observed['data_dir']
+        return dict(version=1, uid=61001, gid=61001, workspace=data + '/workspace', restricted_network=True,
+                    cgroup_root='/sys/fs/cgroup/system.slice/shapebox-helper.service',
+                    runtime_profile=template['runtime_profile'], runtime_profile_sha256=template['runtime_profile_sha256'],
+                    **{name: dict(path=data + '/inputs/' + name, sha256=sha)
+                       for name, sha in self.approval['artifacts'].items()})
+
+    def pin_smoke(self, data):
+        self.approval['service_inputs']['smoke_profile_sha256'] = write(self.directory / 'smoke-profile.json', data)
+        self.approve()
+
+    def test_smoke_profile_binds_replay_artifacts_and_restore(self):
+        self.approval['data_dir'] = self.observed['data_dir'] = tool.LAB_DATA
+        self.observe()
+        profile = self.smoke_profile()
+        self.pin_smoke(json.dumps(profile).encode())
+        plan = self.review()
+        self.assertFalse(plan['applicable'])
+        self.assertEqual(self.review('--replay-sha256', plan['review_sha256']), plan)
+        self.pin_smoke(json.dumps(profile, indent=2).encode())
+        self.review('--replay-sha256', plan['review_sha256'], refused='changed on replay')
+        self.approval['restore'] = False
+        del self.approval['artifacts']['initrd']
+        (self.directory / 'initrd').unlink()
+        self.approve()
+        self.review(refused='smoke profile differs')
+        del profile['initrd']
+        profile['qualification_allow_probe_retry'] = True
+        self.pin_smoke(json.dumps(profile).encode())
+        self.review()
+        self.approval['artifacts']['kernel'] = write(self.directory / 'kernel', b'other kernel')
+        self.approve()
+        self.review(refused='smoke profile differs')
+
+    def test_smoke_profile_refuses_reapproved_substitutions(self):
+        p = self.smoke_profile()
+        for damage in [dict(uid=61002), dict(gid=200000), dict(version=True), dict(workspace='/tmp/ws'),
+                       dict(restricted_network=False), dict(cgroup_root=''), dict(preview_ports=[443]),
+                       dict(runtime_profile=dict(p['runtime_profile'], memory_mib=2048.0)),
+                       dict(runtime_profile_sha256='0' * 64), dict(qualification_allow_probe_retry=1),
+                       dict(rootfs=p['data_disk']), dict(initrd=None),
+                       dict(jailer=dict(p['jailer'], path='/tmp/jailer'))]:
+            with self.subTest(damage=damage):
+                self.pin_smoke(json.dumps(p | damage).encode())
+                self.review(refused='smoke')
+
+    def test_smoke_profile_requires_both_pins(self):
+        path = self.directory / 'smoke-profile.json'
+        path.symlink_to('absent')
+        self.review(refused='unapproved smoke-profile.json')
+        path.unlink()
+        data = json.dumps(self.smoke_profile()).encode()
+        write(path, data)
+        self.review(refused='unapproved smoke-profile.json')
+        self.pin_smoke(b'{"uid":61001,' + data[1:])
+        self.review(refused='duplicate JSON key')
+        self.pin_smoke(data)
+        write(path, b'{}')
+        self.review(refused='independent pin')
+        path.unlink()
+        self.review(refused='smoke-profile.json')
+        del self.approval['service_inputs']['services_sha256']
+        self.approve()
+        self.review(refused='requires services pin')
+
+    def test_smoke_profile_artifact_limits(self):
+        p = self.smoke_profile()
+        plan = self.review()
+        sizes = dict.fromkeys(plan['artifacts'], 512 << 20)
+        sizes.update(rootfs=4 << 30, data_disk=2 << 30)
+        tool.check_smoke_profile(p, plan, sizes)
+        for role in sizes:
+            with self.subTest(role=role), self.assertRaisesRegex(tool.Refused, 'size outside bounds'):
+                tool.check_smoke_profile(p, plan, sizes | {role: sizes[role] + 1})
+
+    def test_service_plan_requires_independent_evidence(self):
+        path = self.directory / 'service-plan.json'
+        path.symlink_to('missing')
+        self.review(refused='unapproved service plan')
+        path.unlink()
+        self.approval['service_plan'] = {}
+        self.approve()
+        self.review(refused='requires reviewed services')
+        self.pin_smoke(json.dumps(self.smoke_profile()).encode())
+        self.review(refused='service plan pins')
+        verifier = self.cfg.tools / 'test-verifier'
+        pins = dict(file_sha256=write(path, b'plan'), plan_sha256='1' * 64, server_ca_sha256='2' * 64,
+                    node_ca_sha256='3' * 64, verifier_sha256=write(verifier, b'non-executable fixture'))
+        self.approval['service_plan'] = pins
+        self.approve()
+        args = ('--plan-verifier', str(verifier))
+        with patch.object(tool.subprocess, 'run') as run:
+            self.review(refused='absolute plan verifier')
+            self.review('--plan-verifier', str(path), refused='verifier inside fixture')
+            self.review(*args, refused='unsafe or changed')
+            verifier.chmod(0o700)
+            write(path, b'other')
+            self.review(*args, refused='file differs')
+            write(path, b'plan')
+            run.assert_not_called()
+            run.return_value.returncode = 2
+            run.return_value.stdout = (pins['plan_sha256'] + '\n').encode()
+            self.review(*args, refused='canonical Go plan')
+            run.return_value.returncode = 0
+            plan = self.review(*args)
+            self.assertEqual(plan['service_plan'], pins)
+            self.assertFalse(plan['applicable'])
+            self.assertEqual(self.review(*args, '--replay-sha256', plan['review_sha256']), plan)
+            payload = json.loads(run.call_args.kwargs['input'])
+            self.assertEqual(base64.b64decode(payload['plan']), b'plan')
+            self.assertEqual(payload['config'], json.loads((self.directory / 'services.json').read_bytes()))
+            self.assertEqual(payload['snapshot'], json.loads((self.directory / 'preflight-snapshot.json').read_bytes()))
+            self.assertEqual(payload['pins']['smoke_profile_sha256'], plan['service_inputs']['smoke_profile_sha256'])
+            self.assertNotIn('server-ca.pem', json.dumps(plan))
+            self.assertEqual(run.call_args.kwargs['env'], {})
+
+    def test_services_replay_and_optional_controls(self):
+        config = self.services()
+        self.pin_services(json.dumps(config).encode())
+        plan = self.review()
+        self.assertFalse(plan['applicable'])
+        self.assertEqual(plan['service_inputs']['services_sha256'], self.approval['service_inputs']['services_sha256'])
+        self.assertEqual(self.review('--replay-sha256', plan['review_sha256']), plan)
+        self.pin_services(json.dumps(config, indent=2).encode())
+        self.review('--replay-sha256', plan['review_sha256'], refused='changed on replay')
+        policy = dict(version=2, historical_helper_sha256=plan['node']['artifact']['sha256'],
+                      historical_helper_path=plan['node']['installed_agent'], historical_provenance_sha256='',
+                      contract='current-qualified-helper-before-start-v1')
+        config.update(resource_envelope=True, helper_memory_limit=True, managed_ipv4_forwarding=True,
+                      resume_retirement_policy=policy)
+        self.pin_services(json.dumps(config).encode())
+        self.review()
+        self.pin_snapshot(dict(self.snapshot(), memory_total_bytes=8 << 30, kernel='6.11.0'))
+        self.review(refused='forwarding kernel')
+        config['managed_ipv4_forwarding'] = False
+        policy['historical_helper_sha256'] = 'a' * 64
+        self.pin_services(json.dumps(config).encode())
+        self.review(refused='retirement policy')
+
+    def test_services_refuse_reapproved_substitutions(self):
+        cfg = self.services()
+        rt, pol = cfg['runtime'], cfg['resource_policy']
+        for damage, reason in [
+                (dict(installer=dict(cfg['installer'], enable_service=1)), 'boot-enabled'),
+                (dict(smoke_profile_file='/tmp/profile.json'), 'service input path'),
+                (dict(helper_preflight_file='/tmp/config.json'), 'service input path'),
+                (dict(publication={}), 'fields'),
+                (dict(resource_envelope=1), 'service flag'),
+                (dict(helper_memory_limit=True), 'resource envelope'),
+                (dict(resume_retirement_policy={}), 'resource envelope'),
+                (dict(runtime=dict(rt, trust_file='/tmp/trust')), 'trust path'),
+                (dict(runtime=dict(rt, qualification_reserve=None)), 'qualification reserve'),
+                (dict(runtime=dict(rt, capacity=dict(rt['capacity'], disk_mib=12287))), 'fleet capacity'),
+                (dict(runtime=dict(rt, capacity=dict(rt['capacity'], vcpus=2.0))), 'fleet capacity'),
+                (dict(resource_policy=dict(pol, node=dict(pol['node'], transfer_slots=True))), 'budget'),
+                (dict(resource_policy=dict(pol, host=dict(pol['host'], runtime_budget_bytes=(5 << 30) - 1))), 'budget'),
+                (dict(resource_policy=dict(pol, host=dict(pol['host'], system_reserve_bytes=(2 << 30) + 1))), 'budget')]:
+            with self.subTest(damage=damage):
+                self.pin_services(json.dumps(cfg | damage).encode())
+                self.review(refused=reason)
+        self.approval['service_inputs']['enable_service'] = cfg['installer']['enable_service'] = False
+        self.pin_service_input('preflight.json', json.dumps(cfg['installer']).encode())
+        self.pin_services(json.dumps(cfg).encode())
+        self.review(refused='boot-enabled')
+
+    def test_services_evidence_boundaries(self):
+        path = self.directory / 'services.json'
+        path.symlink_to('absent')
+        self.review(refused='unapproved services.json')
+        path.unlink()
+        data = json.dumps(self.services()).encode()
+        write(path, data)
+        self.review(refused='unapproved services.json')
+        self.pin_services(data)
+        write(path, b'{}')
+        self.review(refused='independent pin')
+        self.pin_services(b'{"runtime":null,' + data[1:])
+        self.review(refused='duplicate JSON key')
+        self.pin_services(data.replace(b'"swap_max_bytes": 0', b'"swap_max_bytes": -0'))
+        self.review(refused='negative zero')
+        self.pin_services(b' ' * 16385)
+        self.review(refused='oversize service input')
+        path.unlink()
+        self.review(refused='services.json')
+
+    def test_service_inputs_replay_and_lab_mount(self):
+        self.approval['data_dir'] = self.observed['data_dir'] = tool.LAB_DATA
+        self.observe()
+        docs = self.service_inputs()
+        before = tool.build.tree_hashes(self.cfg.tools)
+        plan = self.review()
+        self.assertEqual(self.review('--replay-sha256', plan['review_sha256']), plan)
+        self.assertEqual(before, tool.build.tree_hashes(self.cfg.tools))
+        self.assertFalse(plan['applicable'])
+        self.assertEqual(plan['service_inputs'], dict(self.approval['service_inputs'], relay_project_percent=50))
+        self.assertNotIn(docs['runtime-trust.json']['public_key'], json.dumps(plan))
+        self.assertFalse((self.directory / 'ticket').exists())
+        self.pin_service_input('node.json', json.dumps(docs['node.json'], indent=2).encode())
+        self.review('--replay-sha256', plan['review_sha256'], refused='changed on replay')
+
+    def test_service_inputs_refuse_reapproved_substitutions(self):
+        docs = self.service_inputs()
+        for name, damage, reason in [
+            ('preflight.json', dict(enable_service=1), 'preflight configuration'),
+            ('preflight.json', dict(min_memory_bytes=1), 'preflight configuration'),
+            ('preflight.json', dict(min_disk_bytes=float(4 << 30)), 'preflight configuration'),
+            ('preflight.json', dict(data_dir=tool.LAB_DATA), 'preflight configuration'),
+            ('preflight.json', dict(node_config_file='/other'), 'preflight configuration'),
+            ('preflight.json', dict(artifacts=[]), 'preflight configuration'),
+            ('node.json', dict(ticket='forbidden'), 'invalid fields'),
+            ('node.json', dict(ticket_file='/other'), 'node identity'),
+            ('node.json', dict(server_url='https://example.test'), 'node identity'),
+            ('node.json', dict(server_ca_file='/etc/shapebox-input/node-ca.pem'), 'node identity'),
+            ('node.json', dict(state_directory=tool.LAB_DATA + '/service-agent'), 'node identity'),
+            ('node.json', dict(expected_node_id='e'*32), 'node identity'),
+            ('node.json', dict(auto_qualification=1), 'node identity'),
+            ('node.json', dict(relay_project_percent=True), 'node identity'),
+            ('runtime-trust.json', dict(node_id='e'*32), 'runtime trust'),
+            ('runtime-trust.json', dict(retired_public_keys=[]), 'fresh runtime trust'),
+            ('runtime-trust.json', dict(public_key='A'*43), 'public key'),
+            ('runtime-trust.json', dict(public_key='a'*42+'A'), 'public key'),
+            ('runtime-trust.json', dict(public_key=docs['runtime-trust.json']['public_key'][:-1]+'9'), 'public key'),
+        ]:
+            with self.subTest(name=name, damage=damage):
+                self.pin_service_input(name, json.dumps(docs[name] | damage).encode())
+                self.review(refused=reason)
+                self.pin_service_input(name, json.dumps(docs[name]).encode())
+
+    def test_service_input_evidence_boundaries(self):
+        docs = self.service_inputs()
+        write(self.directory/'node.json', b'{}')
+        self.review(refused='independent pin')
+        self.pin_service_input('node.json', b'{"ticket_file":"other",' + json.dumps(docs['node.json']).encode()[1:])
+        self.review(refused='duplicate JSON key')
+        self.pin_service_input('node.json', json.dumps(docs['node.json']).encode('utf-16'))
+        self.review(refused='malformed fixture')
+        self.pin_service_input('node.json', b' ' * 16385)
+        self.review(refused='oversize service input')
+        del self.approval['preflight']
+        self.approve()
+        self.review(refused='complete preflight')
+        del self.approval['service_inputs']
+        self.approve()
+        self.review(refused='unapproved service inputs')
+
+    def test_snapshot_matches_installer_output(self):
+        # Detect schema drift even when the synthetic builder and reviewer agree.
+        source = (LAB.parents[1] / 'internal/installer/preflight.go').read_text()
+        snapshot = self.snapshot()
+        for name, row in [('Snapshot', snapshot), ('ArtifactObservation', snapshot['artifacts'][0]),
+                          ('Finding', snapshot['findings'][0])]:
+            body = source.split('type ' + name + ' struct {', 1)[1].split('\n}', 1)[0]
+            self.assertEqual(set(re.findall(r'json:"([a-z0-9_]+)', body)), set(row))
+        for finding in snapshot['findings']:
+            self.assertIn('s.add("{code}", "{status}", "{detail}")'.format(**finding), source)
+
+    def test_snapshot_refuses_reapproved_size_and_finding_substitutions(self):
+        for size in (1, len(b'bin/node-agent') + 1, (512 << 20) + 1):
+            with self.subTest(size=size):
+                snapshot = self.snapshot()
+                snapshot['artifacts'][0]['size_bytes'] = size
+                self.pin_snapshot(snapshot)
+                self.review(refused='wrong snapshot agent')
+        for index in range(2):
+            with self.subTest(index=index):
+                snapshot = self.snapshot()
+                snapshot['findings'][index]['detail'] = 'Qualification passed'
+                self.pin_snapshot(snapshot)
+                self.review(refused='contradictory')
+
+    def test_snapshot_agent_size_requires_exact_verified_manifest(self):
+        path = self.cfg.release / 'build-a' / (self.cfg.base + '.manifest.json')
+        manifest = json.loads(path.read_bytes())
+        agent = next(entry for entry in manifest['files'] if entry['path'] == 'bin/node-agent')
+        agent['size'] += 1
+        write(path, json.dumps(manifest).encode())
+        with self.assertRaisesRegex(tool.Refused, 'independent pin'):
+            tool.verified_agent_size(self.cfg, self.record)
+        for size in (0, True, (512 << 20) + 1):
+            agent['size'] = size
+            self.record['hashes']['manifest'] = write(path, json.dumps(manifest).encode())
+            with self.assertRaisesRegex(tool.Refused, 'artifact bounds'):
+                tool.verified_agent_size(self.cfg, self.record)
+
+    def test_agent_limit_without_preflight_snapshot(self):
+        # Exercise the installer's size check after release verification
+        # without generating a 512 MiB release.
+        path = self.cfg.release / 'build-a' / (self.cfg.base + '.manifest.json')
+        manifest = json.loads(path.read_bytes())
+        agent = next(entry for entry in manifest['files'] if entry['path'] == 'bin/node-agent')
+        with patch.object(tool.build, 'check_release', return_value=self.record):
+            for size in (512 << 20, (512 << 20) + 1):
+                agent['size'] = size
+                self.record['hashes']['manifest'] = write(path, json.dumps(manifest).encode())
+                if size == 512 << 20:
+                    self.review()
+                else:
+                    self.review(refused='agent exceeds installer artifact bounds')
+
+    def test_legacy_replay_cannot_ignore_unapproved_snapshot(self):
+        previous = self.review()['review_sha256']
+        path = self.directory / 'preflight-snapshot.json'
+        write(path, json.dumps(dict(self.snapshot(), status='Blocked')).encode())
+        self.review('--replay-sha256', previous, refused='unapproved preflight snapshot')
+        path.unlink()
+        path.symlink_to(self.directory / 'missing')
+        self.review(refused='unapproved preflight snapshot')
+
+    def test_pinned_preflight_replay(self):
+        original = self.review()
+        snapshot = self.snapshot()
+        self.pin_snapshot(snapshot)
+        plan = self.review()
+        self.assertFalse(plan['applicable'])
+        self.assertNotEqual(original['review_sha256'], plan['review_sha256'])
+        self.assertEqual(self.review('--replay-sha256', plan['review_sha256']), plan)
+        self.assertEqual(plan['preflight']['observed_at'], snapshot['observed_at'])
+        write(self.directory / 'preflight-snapshot.json', b'{}')
+        self.review(refused='independent pin')
+        self.pin_snapshot(dict(snapshot, disk_available_bytes=9 << 30))
+        self.review('--replay-sha256', plan['review_sha256'], refused='changed on replay')
+
+    def test_snapshot_rejects_contradictions_even_when_pinned(self):
+        for key, value, reason in [
+            ('boot_id', 'b' * 36, 'host'), ('data_device', True, 'host'),
+            ('reboot_required', 0, 'host'), ('clock_synchronized', 1, 'platform'),
+            ('kvm_accessible', False, 'platform'), ('os_version', '22.04', 'platform'),
+            ('memory_available_bytes', 1, 'memory'), ('disk_available_bytes', 1, 'disk'),
+            ('memory_total_bytes', 1, 'total memory'), ('observed_at', '', 'time'),
+            ('observed_at', '0001-01-01T00:00:00Z', 'time'),
+            ('observed_at', '0001-01-01T00:00:00.000000000Z', 'time'),
+            ('memory_total_bytes', (4 << 30) + 1, 'memory'),
+            ('memory_available_bytes', (3 << 30) + 1, 'memory'),
+            ('cgroup_controllers', ['cpu', 'io misc', 'memory', 'pids'], 'controller'),
+            ('cgroup_controllers', ['cpu', 'memory'], 'controller'), ('findings', [], 'finding'),
+            ('artifacts', [], 'node input'), ('unknown', 0, 'invalid fields'),
+        ]:
+            with self.subTest(key=key):
+                self.pin_snapshot({**self.snapshot(), key: value})
+                self.review(refused=reason)
+        for key, value in [('kind', 'agent'), ('path', '/tmp/node-agent'),
+                           ('size_bytes', True), ('sha256', 'f' * 64)]:
+            snapshot = self.snapshot()
+            snapshot['artifacts'][0][key] = value
+            self.pin_snapshot(snapshot)
+            self.review(refused='wrong snapshot agent')
+        snapshot = self.snapshot()
+        snapshot['findings'][1]['status'] = 'Blocked'
+        self.pin_snapshot(snapshot)
+        self.review(refused='contradictory')
+        self.pin_snapshot(self.snapshot())
+        self.approval['preflight']['min_disk_bytes'] = False
+        self.approve()
+        self.review(refused='insufficient disk')
+
+    def test_existing_lab_mount_requires_pinned_opt_in(self):
+        default = self.review()
+        self.observed['data_dir'] = tool.LAB_DATA
+        self.observe()
+        self.review(refused='wrong host')
+        self.approval['data_dir'] = tool.LAB_DATA
+        self.approve()
+        plan = self.review()
+        self.assertNotEqual(plan['review_sha256'], default['review_sha256'])
+        self.assertEqual(plan['node']['data_dir'], tool.LAB_DATA)
+        self.assertEqual(plan['node']['state_directory'], tool.LAB_DATA + '/service-agent')
+        self.assertEqual(plan['node']['bind_target'], '/var/lib/shapebox-node')
+        self.assertEqual(plan['control_plane'], default['control_plane'])
+        for key, row in plan['artifacts'].items():
+            self.assertEqual(row['path'], tool.LAB_DATA + '/inputs/' + key)
+        for path in ('/', tool.LAB_DATA + '/', tool.LAB_DATA + '/../shapebox', None):
+            self.approval['data_dir'] = self.observed['data_dir'] = path
+            self.approve()
+            self.observe()
+            self.review(refused='unsupported data directory')
+
+    def test_untrusted_or_stale_pins_stop_before_verifier(self):
+        self.approval['record_sha256'] = 'f' * 64
+        write(self.directory / 'approval.json', json.dumps(self.approval).encode())
+        self.review(refused='independent pin')
+        self.approve()
+        self.review(refused='build record differs')
+        self.assertEqual(self.host.argvs, [])
+
+    def test_substituted_release_and_candidate_refuse(self):
+        write(self.directory / 'rootfs', b'substitute')
+        self.review(refused='candidate digest mismatch for rootfs')
+        write(self.cfg.release / 'build-a' / self.record['archive_name'], b'substitute')
+        self.review(refused='release builds differ')
+
+    def test_reapproved_runtime_executables_refuse(self):
+        for name in ('firecracker', 'jailer'):
+            with self.subTest(name=name):
+                path = self.directory / name
+                pins = self.approval['artifacts']
+                previous = pins[name]
+                pins[name] = write(path, b'unreviewed ' + name.encode())
+                self.approve()
+                self.review(refused='v1.16.0 runtime pin mismatch for ' + name)
+                write(path, name.encode())
+                pins[name] = previous
+
+    def test_wrong_device_or_boot_refuses(self):
+        target = self.observed['target']
+        for field in target:
+            with self.subTest(field=field):
+                old = target[field]
+                target[field] = old + 1 if type(old) is int else '1' + old
+                self.observe()
+                self.review(refused='wrong host or data device')
+                target[field] = old
+        del self.approval['target']['data_device']
+        self.approve()
+        self.review(refused='approved device')
+
+    def test_ambiguous_evidence_refuses(self):
+        self.observed['target']['data_device'] = 2049.0
+        self.observe()
+        self.review(refused='wrong host or data device')
+        path = self.directory / 'observed.json'
+        write(path, b'{"ticket_mode": 420, ' + path.read_bytes()[1:])
+        self.review(refused='duplicate JSON key')
+
+    def test_unsafe_or_incomplete_preflight_refuses(self):
+        for name, value, reason in [('status', 'Blocked', 'preflight'), ('status', 'NeedsReboot', 'preflight'),
+                                    ('reboot_required', True, 'reboot'), ('reflink_verified', False, 'reflink'),
+                                    ('architecture', 'arm64', 'wrong host'), ('data_dir', '/', 'wrong host'),
+                                    ('data_mode', 0o750, 'permissions'), ('ticket_mode', 0o640, 'permissions'),
+                                    ('ticket_uid', 1000, 'permissions'), ('data_uid', False, 'permissions'),
+                                    ('trust_node_id', 'b' * 32, 'ticket reservation')]:
+            with self.subTest(name=name, value=value):
+                original = self.observed[name]
+                self.observed[name] = value
+                self.observe()
+                self.review(refused=reason)
+                self.observed[name] = original
+
+    def test_weak_local_permissions_links_and_secret_fields_refuse(self):
+        path = self.directory / 'observed.json'
+        path.chmod(0o644)
+        self.review(refused='unsafe owner')
+        self.observed['ticket'] = 'forbidden-secret'
+        self.observe()
+        self.review(refused='invalid fields for observation')
+        del self.observed['ticket']
+        self.observe()
+        kernel = self.directory / 'kernel'
+        kernel.unlink()
+        kernel.symlink_to(self.directory / 'rootfs')
+        self.review(refused='unsafe owner')
+
+    def test_restore_requires_exact_release_initrd(self):
+        path = self.directory / 'initrd'
+        path.unlink()
+        self.review(refused='initrd')
+        pins = self.approval['artifacts']
+        pins['initrd'] = write(path, archive(elf() + b'other release'))
+        self.approve()
+        self.review(refused='does not match the release bootstrap')
+        del pins['initrd']
+        path.unlink()
+        self.approve()
+        self.review(refused='restore initrd')
+        self.approval['restore'] = False
+        self.approve()
+        self.assertNotIn('initrd', self.review()['artifacts'])
+
+    def test_non_restore_replay_refuses_unapproved_initrd(self):
+        path = self.directory / 'initrd'
+        path.unlink()
+        self.approval['restore'] = False
+        del self.approval['artifacts']['initrd']
+        self.approve()
+        plan = self.review()
+        replay = ('--replay-sha256', plan['review_sha256'])
+        write(path, archive(elf()))
+        self.review(*replay, refused='unapproved initrd')
+        path.unlink()
+        path.symlink_to('missing')
+        self.review(*replay, refused='unapproved initrd')
+        path.unlink()
+        self.assertEqual(self.review(*replay), plan)
+
+    def test_runtime_limit_precedes_hashing_without_smoke_profile(self):
+        # A pinned file can still exceed hostruntime.artifactLimit. Mock
+        # its digest so neither boundary requires reading a large image.
+        original = tool.build.sha_file
+        for role in ('kernel', 'firecracker', 'jailer', 'initrd'):
+            path = self.directory / role
+            data = path.read_bytes()
+            reads = []
+
+            def sha_file(source):
+                if source == path:
+                    reads.append(source)
+                    return self.approval['artifacts'][role]
+                return original(source)
+
+            with self.subTest(role=role), patch.object(tool.build, 'sha_file', sha_file):
+                with path.open('wb') as stream:
+                    stream.truncate(512 << 20)
+                self.review()
+                self.assertEqual(reads, [path])
+                with path.open('wb') as stream:
+                    stream.truncate((512 << 20) + 1)
+                self.review(refused='artifact size outside bounds')
+                self.assertEqual(reads, [path])
+            write(path, data)
+
+    def test_wrong_guest_agent_refuses(self):
+        self.approval['guest_agent_sha256'] = 'b' * 64
+        self.approve()
+        self.review(refused='guest agent differs')
+
+    def test_changed_review_inputs_refuse_replay_even_when_reapproved(self):
+        previous = self.review()['review_sha256']
+        self.approval['artifacts']['kernel'] = write(self.directory / 'kernel', b'new kernel')
+        self.approve()
+        self.review('--replay-sha256', previous, refused='changed on replay')
+        previous = self.review()['review_sha256']
+        for name in ('reserved_node_id', 'expected_node_id', 'trust_node_id'):
+            self.observed[name] = 'd' * 32
+        self.observe()
+        self.review(refused='ticket reservation')
+        self.approval['reserved_node_id'] = 'd' * 32
+        self.approve()
+        self.review('--replay-sha256', previous, refused='changed on replay')
+
+
+if __name__ == '__main__':
+    unittest.main()

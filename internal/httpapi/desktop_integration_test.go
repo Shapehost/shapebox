@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/auth"
@@ -18,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -128,14 +130,23 @@ func desktopTestBrowser(t *testing.T, c net.Conn) {
 	c.SetDeadline(time.Time{})
 }
 func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
-	for _, mode := range []string{"view", "control", "control_delete"} {
+	for _, mode := range []string{"view", "control", "control_delete", "control_busy", "control_expiry", "view_membership", "control_demotion"} {
 		t.Run(mode, func(t *testing.T) {
 			deleteMode := mode == "control_delete"
-			if deleteMode {
+			busyMode := mode == "control_busy"
+			expiryMode := mode == "control_expiry"
+			timeout := 20 * time.Second
+			if expiryMode {
+				if os.Getenv("SHAPEBOX_DESKTOP_LEASE_EXPIRY") != "1" {
+					t.Skip("set SHAPEBOX_DESKTOP_LEASE_EXPIRY=1 to wait for the full desktop lease")
+				}
+				timeout = 45 * time.Second
+			}
+			if deleteMode || busyMode || expiryMode {
 				mode = "control"
 			}
 			f, machine, _ := terminalRunningFixture(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			broker := desktoprelay.New(ctx)
 			f.handler.desktopBroker = broker
@@ -195,14 +206,44 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 				}
 			}()
 			defer func() { cancel(); node.CloseNow(); <-workerDone }()
+			token := f.token
+			membership := mode == "view_membership"
+			demotion := mode == "control_demotion"
+			var revoke func()
+			if membership {
+				mode = "view"
+				token, revoke = gatewayMember(t, f, f.project, "viewer")
+			} else if demotion {
+				mode = "control"
+				token, _ = gatewayMember(t, f, f.project, "operator")
+				principal, err := f.service.Authenticate(f.ctx, token)
+				if err != nil {
+					t.Fatal(err)
+				}
+				revoke = func() {
+					if _, err := f.service.Provision(f.ctx, f.token, authzHex(t), "member.set", auth.ProvisionSpec{ProjectID: f.project, UserID: principal.User.ID, Role: "viewer"}, ""); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			base := "/v1/projects/" + f.project + "/machines/" + machine + "/desktops"
 			var created struct {
 				Desktop machines.DesktopSession `json:"desktop"`
 			}
-			terminalPOST(t, f, base, f.token, `{"key":"desktop","mode":"`+mode+`"}`, 202, &created)
+			terminalPOST(t, f, base, token, `{"key":"desktop","mode":"`+mode+`"}`, 202, &created)
+			session := created.Desktop
+			d := session.Discovery
+			if session.Phase != "pending_discovery" || session.RevokedAt != nil || d.Validate() != nil ||
+				d.SessionID != session.ID || d.ProjectID != f.project || d.MachineID != machine ||
+				string(d.Mode) != mode || d.Policy != guestdesktop.FixedPolicy() {
+				t.Fatal("unexpected desktop admission")
+			}
 			path := base + "/" + created.Desktop.ID
+			if membership {
+				checkForeignGateway(t, f, path, "{}", "/attach", desktoprelay.BrowserProtocol, "desktop_denied")
+			}
 			get, _ := http.NewRequest(http.MethodGet, f.server.URL+path, nil)
-			get.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
+			get.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: token})
 			response, err := http.DefaultClient.Do(get)
 			if err != nil {
 				t.Fatal(err)
@@ -213,11 +254,15 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 				t.Fatal("same-origin GET without Origin", response.StatusCode)
 			}
 
+			var expired machines.DesktopAttachment
+			if expiryMode {
+				expired = waitDesktopLeaseExpiry(t, ctx, f, machine, session.ID, path)
+			}
 			var ticket struct {
 				Ticket string `json:"ticket"`
 			}
-			terminalPOST(t, f, path+"/tickets", f.token, `{}`, 201, &ticket)
-			headers := http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{"shapebox-dev=" + f.token}}
+			terminalPOST(t, f, path+"/tickets", token, `{}`, 201, &ticket)
+			headers := http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{"shapebox-dev=" + token}}
 			browser, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.server.URL, "http")+path+"/attach", &websocket.DialOptions{HTTPHeader: headers, Subprotocols: []string{desktoprelay.BrowserProtocol}})
 			if e != nil {
 				t.Fatal(e)
@@ -228,6 +273,34 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 			}
 			stream := desktoprelay.Stream(ctx, browser)
 			desktopTestBrowser(t, stream)
+			if expiryMode {
+				var fresh bool
+				err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(id<>$2 AND created_at>=$3)
+					FROM desktop_attachments WHERE desktop_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()`,
+					session.ID, expired.Identity.AttachmentID, expired.ExpiresAt).Scan(&fresh)
+				if err != nil || !fresh {
+					t.Fatal("expected exactly one fresh attachment after expiry", err)
+				}
+				requireUnchangedDesktopLease(t, ctx, f, expired)
+				return
+			}
+			if busyMode {
+				checkDesktopBusyRetry(t, ctx, f, base, session.ID, browser)
+				return
+			}
+			if revoke != nil {
+				checkIdleRevocation(t, f, browser, revoke, path, token, "{}")
+				if demotion {
+					// Same session still has view permission on this machine.
+					var view struct {
+						Desktop machines.DesktopSession `json:"desktop"`
+					}
+					terminalPOST(t, f, base, token, `{"key":"after-demotion","mode":"view"}`, 202, &view)
+					terminalPOST(t, f, base+"/"+view.Desktop.ID+"/tickets", token, "{}", 201, nil)
+					terminalPOST(t, f, base, token, `{"key":"control-again","mode":"control"}`, 403, nil)
+				}
+				return
+			}
 			key := []byte{4, 1, 0, 0, 0, 0, 0, 65}
 			stream.Write(key)
 			if mode == "control" {
@@ -260,8 +333,17 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						io.Copy(io.Discard, resp.Body)
-						resp.Body.Close()
+						if tc.want == http.StatusOK {
+							var closed machines.DesktopSession
+							err := json.NewDecoder(resp.Body).Decode(&closed)
+							resp.Body.Close()
+							if err != nil || closed.ID != session.ID || closed.Discovery != d || closed.Phase != "revoked" || closed.RevokedAt == nil {
+								t.Fatalf("unexpected desktop revocation response (decode error %v)", err)
+							}
+						} else {
+							io.Copy(io.Discard, resp.Body)
+							resp.Body.Close()
+						}
 						if resp.StatusCode != tc.want {
 							t.Fatalf("DELETE %s got %d want %d", tc.path, resp.StatusCode, tc.want)
 						}
@@ -455,4 +537,119 @@ func TestDesktopControlAdmissionBoundBeforeIdentityDatabaseWait(t *testing.T) {
 	if len(f.handler.desktopControlSlots) != 0 {
 		t.Fatal("control slots leaked")
 	}
+}
+
+func desktopRetry(t *testing.T, ctx context.Context, f *eventFixture, path, token string) *websocket.Conn {
+	t.Helper()
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	terminalPOST(t, f, path+"/tickets", token, "{}", 201, &ticket)
+	headers := http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{"shapebox-dev=" + token}}
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.server.URL, "http")+path+"/attach", &websocket.DialOptions{HTTPHeader: headers, Subprotocols: []string{desktoprelay.BrowserProtocol}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.CloseNow() })
+	if err := desktoprelay.WriteJSON(ctx, c, ticket); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// A second browser sees a typed refusal while the operator still owns the
+// stream. The dashboard asks for a fresh ticket after the owner disconnects.
+func checkDesktopBusyRetry(t *testing.T, ctx context.Context, f *eventFixture, base, owner string, control *websocket.Conn) {
+	t.Helper()
+	token, _ := gatewayMember(t, f, f.project, "viewer")
+	var created struct {
+		Desktop machines.DesktopSession `json:"desktop"`
+	}
+	terminalPOST(t, f, base, token, `{"key":"busy-viewer","mode":"view"}`, 202, &created)
+	id := created.Desktop.ID
+	path := base + "/" + id
+	checkTickets := func(wantUsed int) {
+		t.Helper()
+		var used, unused int
+		if err := f.db.QueryRowContext(ctx, `SELECT count(consumed_at),count(*) FILTER(WHERE consumed_at IS NULL AND expires_at>clock_timestamp()) FROM desktop_tickets WHERE desktop_id=$1`, id).Scan(&used, &unused); err != nil || used != wantUsed || unused != 1 {
+			t.Fatal("unexpected ticket accounting", used, unused, err)
+		}
+	}
+	release := func(c *websocket.Conn, session string) {
+		t.Helper()
+		c.CloseNow()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			var released bool
+			if err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND count(revoked_at)=1 FROM desktop_attachments WHERE desktop_id=$1`, session).Scan(&released); err != nil {
+				t.Fatal(err)
+			}
+			if released {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("attachment not released after browser exit")
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+	if got := readClose(t, desktopRetry(t, ctx, f, path, token)); got.Code != 4409 || got.Reason != "attachment_busy" {
+		t.Fatal("expected attachment_busy", got.Code)
+	}
+	checkTickets(0)
+	release(control, owner)
+	viewer := desktopRetry(t, ctx, f, path, token)
+	desktopTestBrowser(t, desktoprelay.Stream(ctx, viewer))
+	checkTickets(1)
+	release(viewer, id)
+}
+
+// B1 expiry is separate from the gateway's normal disconnect/release path.
+// Consume the first ticket in the store to model an abandoned lease with no
+// gateway left to renew or release it. Both later attempts use the gateway.
+func waitDesktopLeaseExpiry(t *testing.T, ctx context.Context, f *eventFixture, machine, id, path string) machines.DesktopAttachment {
+	t.Helper()
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	terminalPOST(t, f, path+"/tickets", f.token, "{}", 201, &ticket)
+	p, err := f.service.Authenticate(ctx, f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := f.handler.machines.ConsumeDesktopTicketFor(ctx, p, f.project, machine, id, ticket.Ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := desktopRetry(t, ctx, f, path, f.token)
+	if got := readClose(t, c); got.Code != 4409 || got.Reason != "attachment_busy" {
+		t.Fatal("missing busy refusal", got.Code)
+	}
+	now := requireUnchangedDesktopLease(t, ctx, f, first)
+	if !now.Before(first.ExpiresAt) {
+		t.Fatal("refusal not observed before lease deadline")
+	}
+	t.Logf("4409 received with %v left on original lease", first.ExpiresAt.Sub(now))
+	for now.Before(first.ExpiresAt) {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(first.ExpiresAt.Sub(now)):
+		}
+		now = requireUnchangedDesktopLease(t, ctx, f, first)
+	}
+	return first
+}
+
+func requireUnchangedDesktopLease(t *testing.T, ctx context.Context, f *eventFixture, a machines.DesktopAttachment) time.Time {
+	t.Helper()
+	var now time.Time
+	err := f.db.QueryRowContext(ctx, `SELECT clock_timestamp() FROM desktop_attachments
+		WHERE id=$1 AND desktop_id=$2 AND revoked_at IS NULL AND created_at=leased_at
+		AND expires_at=created_at+interval '30 seconds' AND expires_at=$3`,
+		a.Identity.AttachmentID, a.Identity.SessionID, a.ExpiresAt).Scan(&now)
+	if err != nil {
+		t.Fatal("original lease missing, released or altered", err)
+	}
+	return now
 }

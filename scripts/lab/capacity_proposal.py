@@ -24,13 +24,17 @@ import json
 import math
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 STEP_RE = re.compile(r"^L(\d+)$")
 TENANT_RE = re.compile(r"^t(\d+)$")
 CAPACITY_REFUSAL = "api_no_capacity"
 HTTP_FAMILY = "shapebox_http_request_duration_seconds"
+# internal/soak/report.go maps +Inf to the last finite HTTP bucket in
+# internal/metrics/http.go. The summary alone cannot disambiguate those ranks.
+HTTP_LAST_BUCKET = 30.0
+HTTP_ROUTES = frozenset({"admin", "auth", "health", "node", "other", "project", "static"})
 RSS_METRIC = "shapebox_process_resident_memory_bytes"
 MACHINES_MARGIN = 0.75
 LATENCY_MARGIN = 2.0
@@ -74,24 +78,43 @@ def _load(path):
     return value
 
 
-def _ts(value, where, what="start"):
-    """Parse an RFC 3339 time (Go's encoding) to seconds since the epoch."""
+def _timestamp_ns(value, where, what="start"):
+    """Read Go RFC3339 timestamps without rounding distinct finishes into ties."""
     if not isinstance(value, str) or not value:
         raise ReceiptError(f"{where}: missing {what} time")
-    text = value.replace("Z", "+00:00")
-    m = re.match(r"^(.*T\d\d:\d\d:\d\d)(\.\d+)?(.*)$", text)
-    if m:
-        frac = (m.group(2) or "")[:7]
-        text = m.group(1) + frac + m.group(3)
+    match = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})"
+                         r"(?:\.([0-9]{1,9}))?(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", value)
+    if not match:
+        raise ReceiptError(f"{where}: bad {what} time {value!r}")
+    seconds, fraction, zone = match.groups()
     try:
-        parsed = datetime.fromisoformat(text)
+        parsed = datetime.fromisoformat(seconds + zone.replace("Z", "+00:00"))
     except ValueError:
         raise ReceiptError(f"{where}: bad {what} time {value!r}") from None
     # encoding/json's omitempty never omits a time.Time, so an unset
     # RunInfo.Finished is written as Go's zero time, year 1.
     if parsed.year == 1:
         raise ReceiptError(f"{where}: missing {what} time (Go zero time {value!r})")
-    return parsed.timestamp()
+    delta = parsed - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (delta.days * 86400 + delta.seconds) * 10**9 + int((fraction or "").ljust(9, "0"))
+
+
+def _duration_ns(value, where):
+    """Parse the positive time.Duration strings emitted by RunInfo."""
+    if not isinstance(value, str) or len(value) > 32:
+        raise ReceiptError(f"{where}: missing or invalid duration")
+    match = re.fullmatch(r"(?:([0-9]+)h)?(?:([0-9]+)m)?([0-9]+)(?:\.([0-9]+))?(s|ms|µs|ns)", value)
+    if not match:
+        raise ReceiptError(f"{where}: invalid duration")
+    hours, minutes, whole, fraction, unit = match.groups()
+    places = {"s": 9, "ms": 6, "µs": 3, "ns": 0}[unit]
+    if len(fraction or "") > places or (unit != "s" and (hours or minutes)):
+        raise ReceiptError(f"{where}: invalid duration precision or units")
+    total = (int(hours or 0) * 3600 + int(minutes or 0) * 60) * 10**9
+    total += int(whole) * 10**places + int((fraction or "0").ljust(places, "0"))
+    if not 0 < total < 2**63:
+        raise ReceiptError(f"{where}: duration out of range")
+    return total
 
 
 class Tenant:
@@ -107,10 +130,10 @@ class Tenant:
         return f"{self.rel}/report.json"
 
     def action(self, name):
-        for a in self.report.get("actions") or []:
-            if a.get("action") == name:
-                return a
-        return None
+        matches = [a for a in self.report.get("actions") or [] if a.get("action") == name]
+        if len(matches) > 1:
+            raise ReceiptError(f"{self.source}: repeated {name} action")
+        return matches[0] if matches else None
 
     def refusals(self):
         n = 0
@@ -137,7 +160,7 @@ class Step:
 
     def last(self):
         """Tenants whose run finished last; their shared-target checks count."""
-        ends = {t.number: _ts(t.run.get("finished"), t.rel + "/run.json", "finish") for t in self.tenants}
+        ends = {t.number: _timestamp_ns(t.run.get("finished"), t.rel + "/run.json", "finish") for t in self.tenants}
         latest = max(ends.values())
         return {n for n, e in ends.items() if e == latest}
 
@@ -166,8 +189,119 @@ class Step:
         return self.passed() and self.refusals() == 0
 
     def start_skew(self):
-        starts = [_ts(t.run.get("started"), t.rel + "/run.json") for t in self.tenants]
-        return max(starts) - min(starts)
+        starts = [_timestamp_ns(t.run.get("started"), t.rel + "/run.json") for t in self.tenants]
+        return (max(starts) - min(starts)) / 10**9
+
+    def shared_steady_ns(self):
+        # Historical summaries may omit phase timestamps. Once any tenant
+        # has a manifest, require a common steady window across the whole step.
+        if len(self.tenants) < 2 or not any("record_version" in t.run for t in self.tenants):
+            return None
+        windows = [_steady_window(t.rel, t.run) for t in self.tenants]
+        shared = min(end for _, end in windows) - max(start for start, _ in windows)
+        if shared <= 0:
+            raise ReceiptError(f"{self.name}: no shared steady time across tenants")
+        return shared
+
+
+def _positive_count(value):
+    return type(value) is int and 0 < value < 2**63
+
+
+def _check_action_ranks(rel, row, successes):
+    # actionStats uses nearest ranks over successes only. Equal ranks must
+    # refer to the same observation, including p99 and max below 100 samples.
+    previous_rank, previous = 0, 0
+    for key, q in (("p50_seconds", .5), ("p90_seconds", .9), ("p99_seconds", .99), ("max_seconds", 1)):
+        rank = math.ceil(q * successes)
+        value = row.get(key)
+        if (type(value) not in (int, float) or not previous <= value <= sys.float_info.max
+                or (rank == previous_rank and value != previous)):
+            raise ReceiptError(f"{rel}: inconsistent {row['action']} {key} for {successes} successes")
+        previous_rank, previous = rank, value
+
+
+def _check_totals(rel, records, report):
+    phases = report.get("samples_by_phase")
+    if (not isinstance(phases, dict) or "steady" not in phases
+            or not all(_positive_count(n) for n in phases.values())
+            or sum(phases.values()) != records["samples.jsonl"]["rows"]):
+        raise ReceiptError(f"{rel}: inconsistent samples.jsonl phase counts")
+
+    for field, key, counter, filename in (("actions", "action", "count", "events.jsonl"),
+                                          ("streams", "kind", "sessions", "streams.jsonl")):
+        rows = report.get(field, [])
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ReceiptError(f"{rel}: invalid {field} summary")
+        names = set()
+        total = 0
+        for row in rows:
+            name, count, failures = row.get(key), row.get(counter), row.get("failures")
+            errors = row.get("errors", {})
+            if (not isinstance(name, str) or not name or name in names
+                    or not _positive_count(count) or type(failures) is not int or not 0 <= failures <= count
+                    or not isinstance(errors, dict) or not all(k and _positive_count(n) for k, n in errors.items())
+                    or sum(errors.values()) != failures):
+                raise ReceiptError(f"{rel}: inconsistent {field} breakdown")
+            names.add(name)
+            total += count
+            if field == "actions":
+                _check_action_ranks(rel, row, count - failures)
+        if total != records[filename]["rows"]:
+            raise ReceiptError(f"{rel}: {field} total differs from {filename} row count")
+        if field == "actions" and not any(not name.startswith("drain_") for name in names):
+            raise ReceiptError(f"{rel}: no workload actions")
+
+
+def _steady_window(rel, run):
+    start, steady, drain, end = (_timestamp_ns(run.get(k), rel, k) for k in ("started", "steady_start", "drain_start", "finished"))
+    if run.get("interrupted") or not start <= steady < drain <= end:
+        raise ReceiptError(f"{rel}: inconsistent steady duration")
+    return steady, drain
+
+
+def _check_recording(rel, run, report):
+    # Older ladder summaries can have a recorded_run check without a manifest. For
+    # version 1, use the harness verdict on duration and target coverage.
+    # A failed check ends the ladder normally so earlier steps still count.
+    if "record_version" not in run and "records" not in run:
+        return
+    if type(run.get("record_version")) is not int or run["record_version"] != 1:
+        raise ReceiptError(f"{rel}: unsupported recording version")
+    records = run.get("records")
+    if not isinstance(records, dict) or set(records) != {"samples.jsonl", "events.jsonl", "streams.jsonl"}:
+        raise ReceiptError(f"{rel}: incomplete recording manifest")
+    for record in records.values():
+        if (not isinstance(record, dict) or type(record.get("rows")) is not int or record["rows"] < 0
+                or not isinstance(record.get("sha256"), str) or not re.fullmatch("[0-9a-f]{64}", record["sha256"])):
+            raise ReceiptError(f"{rel}: invalid recording manifest entry")
+    if any(run.get(key) != report.get(key) for key in ("started", "finished")):
+        raise ReceiptError(f"{rel}: report timestamps differ from run")
+    checks = report.get("checks")
+    if not isinstance(checks, list) or not all(isinstance(c, dict) for c in checks):
+        raise ReceiptError(f"{rel}: missing report checks")
+    if any(not isinstance(c.get("name"), str) or not c["name"]
+           or c.get("status") not in ("pass", "fail", "skipped") for c in checks):
+        raise ReceiptError(f"{rel}: invalid report check")
+    # Match passOf in the Go harness before deciding which shared-target
+    # failures are informational for an earlier tenant.
+    if report.get("pass") is not all(c["status"] != "fail" for c in checks):
+        raise ReceiptError(f"{rel}: report pass flag disagrees with checks")
+    verdicts = [c for c in checks if c.get("name") == "recorded_run"]
+    if (len(verdicts) != 1 or verdicts[0].get("target") != run["run_id"]
+            or verdicts[0].get("status") not in ("pass", "fail")):
+        raise ReceiptError(f"{rel}: missing or inconsistent recorded_run check")
+    if verdicts[0]["status"] == "fail":
+        return
+    _check_totals(rel, records, report)
+    steady, drain = _steady_window(rel, run)
+    elapsed = report.get("steady_seconds")
+    # Go renders duration.Seconds() as a float, but the configured minimum
+    # and phase boundaries are integer nanoseconds.
+    if (drain - steady < _duration_ns(run.get("duration"), rel)
+            or type(elapsed) not in (int, float) or not 0 < elapsed <= sys.float_info.max
+            or not math.isclose(elapsed, (drain - steady) / 10**9, abs_tol=0, rel_tol=1e-15)):
+        raise ReceiptError(f"{rel}: inconsistent steady duration")
 
 
 def load_ladder(root):
@@ -190,17 +324,20 @@ def load_ladder(root):
             run = _load(out / "run.json")
             report = _load(out / "report.json")
             run_id = run.get("run_id")
-            if not run_id:
+            if not isinstance(run_id, str) or not run_id:
                 raise ReceiptError(f"{rel}/run.json: no run_id")
             if report.get("run_id") != run_id:
                 raise ReceiptError(f"{rel}: report.json run_id {report.get('run_id')!r} != run.json {run_id!r}")
             if run_id in seen_runs:
                 raise ReceiptError(f"{rel}: run_id {run_id!r} also in {seen_runs[run_id]}")
+            _check_recording(rel, run, report)
             seen_runs[run_id] = rel
             tenants.append(Tenant(int(sm.group(1)), int(tm.group(1)), rel, run, report))
         if not tenants:
             raise ReceiptError(f"{sdir.name}: no tenant receipts")
         tenants.sort(key=lambda t: t.number)
+        if len({t.number for t in tenants}) != len(tenants):
+            raise ReceiptError(f"{sdir.name}: duplicate tenant numbers")
         steps.append(Step(int(sm.group(1)), tenants))
     if not steps:
         raise ReceiptError(f"{root}: no L<s> step directories")
@@ -217,6 +354,7 @@ def capacity_step(steps):
     for s in steps:
         if not s.ok():
             break
+        s.shared_steady_ns()
         point = s
     return point
 
@@ -244,9 +382,17 @@ def _max_by(tenants, get):
 def _action_p99(name):
     def get(t):
         a = t.action(name)
-        if a is None or int(a.get("count", 0)) - int(a.get("failures", 0)) <= 0:
+        if a is None:
             return None
-        return a.get("p99_seconds")
+        count, failures = a.get("count", 0), a.get("failures", 0)
+        if type(count) is not int or type(failures) is not int or not 0 <= failures <= count:
+            raise ReceiptError(f"{t.source}: invalid {name} counts")
+        if count == failures:
+            return None
+        v = a.get("p99_seconds")
+        if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
+            raise ReceiptError(f"{t.source}: invalid {name} p99")
+        return v
 
     return get
 
@@ -254,18 +400,30 @@ def _action_p99(name):
 def _route_classes(tenants, cp_target):
     out = {}
     for t in tenants:
+        seen = set()
         for lat in t.report.get("latencies") or []:
             if lat.get("family") != HTTP_FAMILY or lat.get("target") != cp_target:
                 continue
-            rc = (lat.get("labels") or {}).get("route_class")
-            if not rc:
+            labels = lat.get("labels")
+            if not labels and "record_version" not in t.run:
                 continue
+            if not isinstance(labels, dict) or set(labels) != {"route_class"}:
+                raise ReceiptError(f"{t.source}: invalid HTTP route labels")
+            rc = labels["route_class"]
+            count = lat.get("count")
+            if "count" in lat or t.run.get("record_version") == 1:
+                if type(count) is not int or not 0 < count < 2**53:
+                    raise ReceiptError(f"{t.source}: invalid HTTP observation count")
+            if not isinstance(rc, str) or rc not in HTTP_ROUTES or rc in seen:
+                raise ReceiptError(f"{t.source}: unknown or repeated HTTP route class")
+            seen.add(rc)
             v = lat.get("p99_seconds")
-            if v is None:
+            if v is None and not lat.get("count"):
                 continue
-            v = float(v)
+            if type(v) not in (int, float) or not 0 < v <= HTTP_LAST_BUCKET:
+                raise ReceiptError(f"{t.source}: invalid HTTP p99")
             if rc not in out or v > out[rc][0]:
-                out[rc] = (v, t)
+                out[rc] = (v, t, count)
     return out
 
 
@@ -370,7 +528,13 @@ def build(steps, cp_target="control-plane"):
                 "75 % of the measured capacity point, rounded down",
             )
         tenants = len(ts)
-        row("Concurrent tenants per node", f"{point.name}, {tenants} harness processes", str(tenants), "—")
+        measured = f"{point.name}, {tenants} harness processes"
+        shared = point.shared_steady_ns()
+        if shared is not None:
+            seconds, nanos = divmod(shared, 10**9)
+            duration = f"{seconds}.{nanos:09d}".rstrip("0").rstrip(".")
+            measured += f", {duration} s shared steady time"
+        row("Concurrent tenants per node", measured, str(tenants), "—")
         for item, action, rule in (
             ("Lifecycle latency SLO (create to running, p99)", "create", "× 2, rounded up to the second"),
             ("Suspend latency (p99)", "suspend", "× 2"),
@@ -382,13 +546,22 @@ def build(steps, cp_target="control-plane"):
                 continue
             proposed = math.ceil(m[0] * LATENCY_MARGIN) if action == "create" else _ceil3(m[0] * LATENCY_MARGIN)
             unit = f"{proposed} s" if action == "create" else f"{_fmt(proposed)} s"
-            row(item, f"{point.name}, client p99 {_fmt(m[0])} s, worst tenant (`{m[1].source}`)", unit, rule + "; nested-VM numbers are not reference hardware")
+            observations = ""
+            if "record_version" in m[1].run:
+                a = m[1].action(action)
+                observations = f", {a['count'] - a['failures']} successful of {a['count']} attempts"
+            row(item, f"{point.name}, client p99 {_fmt(m[0])} s, worst tenant{observations} (`{m[1].source}`)", unit, rule + "; nested-VM numbers are not reference hardware")
         routes = _route_classes(ts, cp_target)
         if not routes:
             row("CP API p99 per route class", f"{point.name}: no `{HTTP_FAMILY}` on target `{cp_target}`", "—", "× 2")
         for rc in sorted(routes):
-            v, t = routes[rc]
-            row(f"CP API p99, `{rc}`", f"{point.name}, {_fmt(v)} s (`{t.source}`)", f"{_fmt(_ceil3(v * LATENCY_MARGIN))} s", "× 2; bucket upper bounds are conservative")
+            v, t, count = routes[rc]
+            observations = f", {count} observations" if "record_version" in t.run else ""
+            if v == HTTP_LAST_BUCKET:
+                row(f"CP API p99, `{rc}`", f"{point.name}, last bucket or overflow{observations} (`{t.source}`)",
+                    "—", "check private histogram deltas before proposing a bound")
+                continue
+            row(f"CP API p99, `{rc}`", f"{point.name}, {_fmt(v)} s{observations} (`{t.source}`)", f"{_fmt(_ceil3(v * LATENCY_MARGIN))} s", "× 2; bucket upper bounds are conservative")
         rss = _rss(ts)
         if not rss:
             row("CP and node RSS at the proposed load", f"{point.name}: no `{RSS_METRIC}` trend", "—", "alert at 1.5 × peak")

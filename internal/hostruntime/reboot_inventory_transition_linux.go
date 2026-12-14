@@ -64,3 +64,30 @@ func (s *recoveryInventorySnapshot) refuseTransitionHistory() error {
 	}
 	return nil
 }
+
+// A relinquished source may have no export hold left. Even then its owner
+// cannot be reboot-retired. Check after the existing version 3 transition
+// gate and report the lexicographically first affected checkpoint.
+func (s *recoveryInventorySnapshot) refuseRelinquishedHistory() error {
+	var first string
+	for name, file := range s.files {
+		if !strings.HasSuffix(name, ".ownership.json") || first != "" && name >= first {
+			continue
+		}
+		parts := strings.Split(name, "/")
+		if len(parts) != 4 || parts[0] != "fleet" || !operationPattern.MatchString(parts[1]) ||
+			parts[2] != "checkpoint-artifacts" || !inventoryPhaseID(parts[3], ".ownership.json") {
+			continue
+		}
+		var header struct {
+			Phase string `json:"phase"`
+		}
+		if json.Unmarshal(file.raw, &header) == nil && header.Phase == "relinquished" {
+			first = name
+		}
+	}
+	if first != "" {
+		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointExportHistory, Path: first}
+	}
+	return nil
+}

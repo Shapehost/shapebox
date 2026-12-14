@@ -1,0 +1,134 @@
+{
+  "architecture": "arm64",
+  "chunk_bytes": 8388608,
+  "go": "1.27.3",
+  "gomaxprocs": 2,
+  "process_max_rss": {
+    "linux_seaweedfs": {
+      "compressible/ambiguous/1": [
+        42074112,
+        41943040,
+        42467328
+      ],
+      "compressible/ambiguous/2": [
+        67502080,
+        67895296,
+        67764224
+      ],
+      "compressible/cancel/1": [
+        33292288,
+        33423360,
+        33423360
+      ],
+      "compressible/cancel/2": [
+        51118080,
+        50987008,
+        50724864
+      ],
+      "compressible/publish/1": [
+        42074112,
+        42336256,
+        41680896
+      ],
+      "compressible/publish/2": [
+        67502080,
+        67764224,
+        67764224
+      ],
+      "incompressible/ambiguous/1": [
+        49807360,
+        50724864,
+        50069504
+      ],
+      "incompressible/ambiguous/2": [
+        84279296,
+        84279296,
+        84541440
+      ],
+      "incompressible/cancel/1": [
+        41811968,
+        42598400,
+        42074112
+      ],
+      "incompressible/cancel/2": [
+        67371008,
+        67502080,
+        67633152
+      ],
+      "incompressible/publish/1": [
+        50462720,
+        50462720,
+        50331648
+      ],
+      "incompressible/publish/2": [
+        84410368,
+        84279296,
+        84279296
+      ]
+    },
+    "macos_minio": {
+      "compressible/ambiguous/1": [
+        47349760,
+        47267840,
+        47316992
+      ],
+      "compressible/ambiguous/2": [
+        73875456,
+        73793536,
+        73728000
+      ],
+      "compressible/cancel/1": [
+        39190528,
+        38682624,
+        39288832
+      ],
+      "compressible/cancel/2": [
+        56442880,
+        56688640,
+        56606720
+      ],
+      "compressible/publish/1": [
+        47693824,
+        48168960,
+        47939584
+      ],
+      "compressible/publish/2": [
+        73302016,
+        73777152,
+        73515008
+      ],
+      "incompressible/ambiguous/1": [
+        55427072,
+        56426496,
+        55918592
+      ],
+      "incompressible/ambiguous/2": [
+        90193920,
+        90341376,
+        90144768
+      ],
+      "incompressible/cancel/1": [
+        47366144,
+        47595520,
+        47169536
+      ],
+      "incompressible/cancel/2": [
+        73138176,
+        72957952,
+        73351168
+      ],
+      "incompressible/publish/1": [
+        55672832,
+        56033280,
+        56246272
+      ],
+      "incompressible/publish/2": [
+        89882624,
+        89866240,
+        89931776
+      ]
+    }
+  },
+  "source": "b81c0bde17a02b75ecdbeeadc520b917c848be65",
+  "unit": "bytes"
+}

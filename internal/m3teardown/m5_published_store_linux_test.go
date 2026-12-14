@@ -5,6 +5,7 @@ package m3teardown
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -25,54 +26,43 @@ import (
 // <dir>/root) and <dir>/revs5-own-verifiers.txt.
 const publishedStoreEnv = "AGENTS_CLOUD_R4_S5_PUBLISHED_STORE"
 
-// TestR4DrainsPassOnPublishedREVS5Store (M5 W6 resume; CKP-114/115, #940):
-// lab02's store is the one REV_S5's helper wrote: one fleet owner whose
-// lineage ended in the typed K.3 transition cleanup, both pins published as
-// the helper publishes them, the successor's K.3 graceful-shutdown
-// intent/request pair, every store file 0:61002. W6's M.3 plan refused it.
-//
-// Over a store REV_S5's own code wrote in that shape (REV_S5's verifiers
-// refuse it, which the writer records), this revision passes:
-//   - hostruntime.VerifyTransitionCleanedCheckpointHistory;
-//   - r4's plan drain, linuxHost.WorkspaceDrained (M.3);
-//   - r4's step-03 drain, linuxHost.RuntimeDrained, which is
-//     serviceinstall.VerifyForwardingRuntimeDrained: the
-//     forwardingRuntimeDrained (-> drainedWorkspaceWalk ->
-//     VerifyTransitionCleanedCheckpointHistory) that the staged vmctl's
-//     `node network-recover` (RecoverIPv4Forwarding) runs, built from the
-//     same merge;
-//   - r4's Plan and Apply with those real drains wired in: plan binds the
-//     staged vmctl, apply's step 03 executes only it.
-//
-// A non-canonical typed-pin publication record, or a removed half of the
-// K.3 shutdown pair, refuses in each of them, so the pass is not vacuous.
-//
-// It installs the store's profile at the real ConfigRoot, so it runs only
-// in a disposable container: root, the env set, and neither ConfigRoot nor
-// LabRoot present.
-func TestR4DrainsPassOnPublishedREVS5Store(t *testing.T) {
-	out := os.Getenv(publishedStoreEnv)
-	if out == "" {
-		t.Skip(publishedStoreEnv + " unset (labci run with the REV_S5 writer only)")
+// CKP-114/115. Compare a historical store with a current store from
+// hostruntime.TestPublishedTransitionDrainWriter, both written at egid
+// 61002. Pre-rename cgroup evidence cannot authorize a current drain.
+// The current store must still pass plan, apply and the two tamper checks.
+func TestR4DrainsOnPublishedStores(t *testing.T) {
+	legacy, current := os.Getenv(publishedStoreEnv), os.Getenv("SHAPEBOX_R4_PUBLISHED_STORE")
+	if legacy == "" && current == "" {
+		t.Skip("requires the REV_S5 and current published store writers")
 	}
-	if os.Geteuid() != 0 || !filepath.IsAbs(out) {
-		t.Fatal("root and an absolute store directory required")
+	if _, err := os.Lstat("/.dockerenv"); err != nil || os.Geteuid() != 0 || !filepath.IsAbs(legacy) || !filepath.IsAbs(current) || legacy == current {
+		t.Fatal("requires a disposable root container and two separate absolute store directories")
 	}
-	for _, p := range []string{ConfigRoot, LabRoot} {
+	t.Run("pre-rename", func(t *testing.T) { checkR4PublishedStore(t, legacy, true) })
+	t.Run("current", func(t *testing.T) { checkR4PublishedStore(t, current, false) })
+}
+
+func checkR4PublishedStore(t *testing.T, out string, legacy bool) {
+	// ConfigRoot is the historical path. The current serviceinstall reader
+	// treats a missing profile as a workspace with nothing to drain.
+	// Pin the disposable fixture independently of any future product rename.
+	const installed = "/etc/shapebox-services"
+	for _, p := range []string{ConfigRoot, installed, LabRoot} {
 		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("refusing: %s exists (not a disposable container)", p)
+			t.Fatalf("refusing existing or inaccessible fixture path %s", p)
 		}
 	}
-	// The writer was REV_S5: its own verifiers refused the store it wrote
-	// (W6's M.3 line), as egid 61002.
-	own, err := os.ReadFile(filepath.Join(out, "revs5-own-verifiers.txt"))
-	if err != nil {
-		t.Fatal(err)
+	if legacy {
+		// The writer was REV_S5: its own verifiers refused the store it wrote
+		// (W6's M.3 line), as egid 61002.
+		own, err := os.ReadFile(filepath.Join(out, "revs5-own-verifiers.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(own, []byte("egid=61002\n")) || !bytes.Contains(own, []byte("VerifyTransitionCleanedCheckpointHistory: refused: checkpoint store requires exact protected artifacts\n")) {
+			t.Fatalf("the store was not written by REV_S5 at egid 61002 (its own verifier must refuse it):\n%s", own)
+		}
 	}
-	if !bytes.Contains(own, []byte("egid=61002\n")) || !bytes.Contains(own, []byte("VerifyTransitionCleanedCheckpointHistory: refused: checkpoint store requires exact protected artifacts\n")) {
-		t.Fatalf("the store was not written by REV_S5 at egid 61002 (its own verifier must refuse it):\n%s", own)
-	}
-
 	// The lab02 shape: one fleet owner, transition-cleaned, no ordinary
 	// resume cleanup, both pins published, exactly one typed, every store
 	// file 0:61002, and K.3's one graceful-shutdown intent/request pair.
@@ -133,7 +123,7 @@ func TestR4DrainsPassOnPublishedREVS5Store(t *testing.T) {
 		t.Fatalf("persistent-shutdown holds %v, want K.3's one intent/request pair", pair)
 	}
 
-	// Install the profile as service-apply does (root 0600 under ConfigRoot).
+	// Install the profile where the active drain adapters read it.
 	profile, err := os.ReadFile(filepath.Join(out, "smoke-profile.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -141,11 +131,11 @@ func TestR4DrainsPassOnPublishedREVS5Store(t *testing.T) {
 	if !bytes.Contains(profile, []byte(`"`+filepath.Join(out, "root")+`"`)) {
 		t.Fatal("the profile does not name the store's workspace")
 	}
-	if err = os.Mkdir(ConfigRoot, 0o755); err != nil {
+	if err = os.Mkdir(installed, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(ConfigRoot) })
-	if err = os.WriteFile(ConfigRoot+"/smoke-profile.json", profile, 0o600); err != nil {
+	t.Cleanup(func() { os.RemoveAll(installed) })
+	if err = os.WriteFile(installed+"/smoke-profile.json", profile, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -164,17 +154,35 @@ func TestR4DrainsPassOnPublishedREVS5Store(t *testing.T) {
 		d["network-recover's drain (serviceinstall.VerifyForwardingRuntimeDrained)"] = serviceinstall.VerifyForwardingRuntimeDrained(ctx)
 		return d
 	}
+	wire := func(mf *m5Fixture) {
+		mf.host.wsDrained = func() error { return rh.WorkspaceDrained(ctx) }
+		mf.host.lab.runtimeDrained = func() error { return rh.RuntimeDrained(ctx) }
+	}
+	refusePlan := func(what string) {
+		t.Helper()
+		bad := newM5Fixture(t)
+		wire(bad)
+		if _, _, err := bad.planM5(); err == nil || !strings.Contains(err.Error(), "runtime workspace drain verifier refused") {
+			t.Errorf("r4 plan over %s: %v", what, err)
+		}
+	}
+	if legacy {
+		checkPreRenameEnvelope(t, ws)
+		for name, err := range drains() {
+			if !errors.Is(err, hostruntime.ErrRecoveryRequired) {
+				t.Errorf("%s did not refuse pre-rename checkpoint history: %v", name, err)
+			}
+		}
+		refusePlan("pre-rename history")
+		return
+	}
 	for name, err := range drains() {
 		if err != nil {
-			t.Errorf("%s refused the published REV_S5 store at egid %d: %v", name, os.Getegid(), err)
+			t.Errorf("%s refused the current published store at egid %d: %v", name, os.Getegid(), err)
 		}
 	}
 	if t.Failed() {
 		return
-	}
-	wire := func(mf *m5Fixture) {
-		mf.host.wsDrained = func() error { return rh.WorkspaceDrained(ctx) }
-		mf.host.lab.runtimeDrained = func() error { return rh.RuntimeDrained(ctx) }
 	}
 	// r4 over it: plan passes the drain and binds the staged vmctl; apply
 	// runs step 03 with it after the same drain.
@@ -182,13 +190,13 @@ func TestR4DrainsPassOnPublishedREVS5Store(t *testing.T) {
 	wire(mf)
 	sha, m, err := mf.planM5()
 	if err != nil {
-		t.Fatalf("r4 plan over the published REV_S5 store: %v", err)
+		t.Fatalf("r4 plan over the current published store: %v", err)
 	}
 	if m.M5.RecoverVMCTL == nil || m.M5.RecoverVMCTL.Path != StagedVMCTL {
 		t.Fatal("the plan binds no staged vmctl")
 	}
 	if _, err = mf.apply(sha); err != nil {
-		t.Fatalf("r4 apply over the published REV_S5 store: %v", err)
+		t.Fatalf("r4 apply over the current published store: %v", err)
 	}
 	if !reflect.DeepEqual(mf.host.recoverBin, []string{StagedVMCTL}) {
 		t.Fatalf("step 03 executed %v", mf.host.recoverBin)
@@ -204,11 +212,7 @@ func TestR4DrainsPassOnPublishedREVS5Store(t *testing.T) {
 				t.Errorf("%s accepted %s", name, what)
 			}
 		}
-		bad := newM5Fixture(t)
-		wire(bad)
-		if _, _, err := bad.planM5(); err == nil || !strings.Contains(err.Error(), "runtime workspace drain verifier refused") {
-			t.Errorf("r4 plan over %s: %v", what, err)
-		}
+		refusePlan(what)
 		restore()
 		for name, err := range drains() {
 			if err != nil {
@@ -245,4 +249,31 @@ func TestR4DrainsPassOnPublishedREVS5Store(t *testing.T) {
 			t.Fatal(err)
 		}
 	}, rewrite(intent, intentRaw))
+}
+
+// Isolate the historical cgroup-name mismatch on a decoded copy. Leave
+// the writer's actual bytes and every authenticated digest untouched.
+func checkPreRenameEnvelope(t *testing.T, ws string) {
+	raw, err := os.ReadFile(filepath.Join(ws, "checkpoint-transition-deletions", "completed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result hostruntime.TransitionCleanupResult
+	if json.Unmarshal(raw, &result) != nil || len(result.Command.Transitions) != 1 {
+		t.Fatal("missing REV_S5 transition")
+	}
+	e := result.Command.Transitions[0].Resume.Evidence
+	for _, g := range []hostruntime.HostGeneration{e.Source.Root, e.Source.Qualification, e.Target.Root, e.Target.Qualification} {
+		env := g.ResourceEnvelope
+		if env == nil || env.Valid() {
+			t.Fatal("expected historical service cgroups")
+		}
+		for i, c := range env.Cgroups {
+			path := strings.Replace(c.Path, HelperUnit, "shapebox-helper.service", 1)
+			env.Cgroups[i].Path = strings.Replace(path, NodeUnit, "shapebox-node.service", 1)
+		}
+		if !env.Valid() {
+			t.Fatal("historical resource envelope differs beyond the service names")
+		}
+	}
 }

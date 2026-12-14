@@ -49,7 +49,7 @@ func TestPublicationTraceAtEveryPublishBoundary(t *testing.T) {
 		{"publish-renamed", PublicationTrace{Provenance: true, Directory: true, Verified: true}},
 	} {
 		t.Run(c.boundary, func(t *testing.T) {
-			_, root, m, _ := storeFixture(t)
+			s, root, m, _ := storeFixture(t)
 			if got := traceOf(t, root, m.CheckpointID); got != (PublicationTrace{}) || got.Any() {
 				t.Fatalf("trace before publish: %+v", got)
 			}
@@ -62,6 +62,20 @@ func TestPublicationTraceAtEveryPublishBoundary(t *testing.T) {
 			other := traceOf(t, root, strings.Repeat("9", 32))
 			if other != (PublicationTrace{Stage: c.want.Stage}) {
 				t.Fatalf("other ID trace %+v", other)
+			}
+			// A random stage has no reliable owner. It must block even a
+			// fresh generation, without reading that generation's inputs.
+			if c.want.Stage {
+				next := m
+				next.CheckpointID = strings.Repeat("9", 32)
+				next.Source.Generation++
+				blocked := forbiddenReader{t}
+				if _, err := s.Publish(t.Context(), next, Sources{blocked, blocked, blocked, blocked}); !errors.Is(err, ErrRecoveryRequired) {
+					t.Fatalf("new generation with uncertain stage: %v", err)
+				}
+				if got := traceOf(t, root, m.CheckpointID); got != c.want {
+					t.Fatalf("new generation changed original trace: %+v", got)
+				}
 			}
 		})
 	}
@@ -86,6 +100,28 @@ func TestPublicationTraceProvenanceOnlyAndSourceExit(t *testing.T) {
 	faultBoundary = nil
 	if got := traceOf(t, root, m.CheckpointID); got != (PublicationTrace{Provenance: true}) {
 		t.Fatalf("provenance-only trace %+v", got)
+	}
+
+	// Provenance alone fences its ID, unlike the shared stage above.
+	// An unrelated generation can publish and replay in the same store.
+	blocked := forbiddenReader{t}
+	deny := Sources{blocked, blocked, blocked, blocked}
+	if _, err := s.Publish(ctx, m, deny); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatalf("provenance-only replay: %v", err)
+	}
+	next := m
+	next.CheckpointID = strings.Repeat("9", 32)
+	next.Source.Generation++
+	for _, src := range []Sources{faultSources(), deny} {
+		if got, err := s.Publish(ctx, next, src); err != nil || got != next.Canonical() {
+			t.Fatalf("independent publication: %v", err)
+		}
+	}
+	if got := traceOf(t, root, m.CheckpointID); got != (PublicationTrace{Provenance: true}) {
+		t.Fatalf("independent publication changed original trace: %+v", got)
+	}
+	if _, _, err := s.ClaimResume(ctx, m.CheckpointID, m.SHA256(), resumeIdentity(m), m.Compatibility); err == nil {
+		t.Fatal("claimed the unpublished checkpoint")
 	}
 
 	s2, root, m, _ := storeFixture(t)

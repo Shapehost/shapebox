@@ -85,18 +85,18 @@ func (s *Store) CheckpointRefusalProbe(ctx context.Context, leaf *x509.Certifica
 		}
 		q = hostruntime.CheckpointResumeRefusalProbe{Version: 1, ChallengeID: challenge, Resume: *r.ResumeCommand.CheckpointResume, IssuedAt: now, ExpiresAt: now.Add(30 * time.Second)}
 		if !q.Valid() {
-			return q, grant, ErrConflict
+			return hostruntime.CheckpointResumeRefusalProbe{}, executiongrant.Grant{}, ErrConflict
 		}
 		raw, _ := json.Marshal(q)
 		if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET refusal_probe=$2 WHERE id=$1`, r.ID, string(raw)); e != nil {
-			return q, grant, e
+			return hostruntime.CheckpointResumeRefusalProbe{}, executiongrant.Grant{}, e
 		}
 	}
 	grant, e = s.signer.SignCheckpoint(executiongrant.CheckpointResumeRefusalProbeScope, q.SHA256(), r.NodeID, r.ResumeCommand.NodeGeneration, operation, now, q.ExpiresAt)
 	if e != nil {
-		return q, grant, e
+		return hostruntime.CheckpointResumeRefusalProbe{}, executiongrant.Grant{}, e
 	}
-	return q, grant, tx.Commit()
+	return confirmedRefusalProbe(q, grant, tx.Commit())
 }
 func (s *Store) ObserveCheckpointRefusal(ctx context.Context, leaf *x509.Certificate, input hostruntime.CheckpointResumeRefusalResult) (hostruntime.CheckpointResumeRefusalResult, bool, error) {
 	var zero hostruntime.CheckpointResumeRefusalResult
@@ -116,7 +116,7 @@ func (s *Store) ObserveCheckpointRefusal(ctx context.Context, leaf *x509.Certifi
 		if !sameCheckpointJSON(*r.RefusalObservation, input) {
 			return zero, false, ErrConflict
 		}
-		return *r.RefusalObservation, true, tx.Commit()
+		return confirmedRelease(*r.RefusalObservation, true, tx.Commit())
 	}
 	m, e := checkpointPrelaunchCurrent(ctx, tx, r)
 	if e != nil {
@@ -143,7 +143,7 @@ func (s *Store) ObserveCheckpointRefusal(ctx context.Context, leaf *x509.Certifi
 	if e = observationEvent(ctx, tx, m.CurrentOperationID, "machine.runtime_observed", m.ObservedRevision+1, raw); e != nil {
 		return zero, false, e
 	}
-	return input, false, tx.Commit()
+	return confirmedRelease(input, false, tx.Commit())
 }
 func (s *Store) AbortCheckpointResume(ctx context.Context, actor, project, machine, key string) (_ CheckpointOperation, _ bool, err error) {
 	defer unknownIsUnauthorized(&err)
@@ -178,7 +178,7 @@ func (s *Store) AbortCheckpointResume(ctx context.Context, actor, project, machi
 		if e != nil {
 			return zero, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return zero, false, e
@@ -234,7 +234,7 @@ func (s *Store) AbortCheckpointResume(ctx context.Context, actor, project, machi
 	}
 	r.State = "aborting"
 	r.AbortCommand = &command
-	return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.resume.abort", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.resume.abort", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID)))
 }
 func (s *Store) AuthorizeCheckpointAbort(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
 	var zero executiongrant.Grant
@@ -265,7 +265,10 @@ func (s *Store) AuthorizeCheckpointAbort(ctx context.Context, leaf *x509.Certifi
 	if e != nil {
 		return zero, e
 	}
-	return g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return zero, e
+	}
+	return g, nil
 }
 func (s *Store) CompleteCheckpointAbort(ctx context.Context, leaf *x509.Certificate, input hostruntime.CheckpointAbortResult) (CheckpointOperation, bool, error) {
 	var zero CheckpointOperation
@@ -288,7 +291,7 @@ func (s *Store) CompleteCheckpointAbort(ctx context.Context, leaf *x509.Certific
 		if !sameCheckpointJSON(r.AbortReceipt, input) {
 			return zero, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	m, e := checkpointPrelaunchCurrent(ctx, tx, r)
 	if e != nil {
@@ -326,5 +329,12 @@ func (s *Store) CompleteCheckpointAbort(ctx context.Context, leaf *x509.Certific
 	}
 	r.State = "aborted"
 	r.AbortReceipt = &input
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
+}
+
+func confirmedRefusalProbe(probe hostruntime.CheckpointResumeRefusalProbe, grant executiongrant.Grant, err error) (hostruntime.CheckpointResumeRefusalProbe, executiongrant.Grant, error) {
+	if err != nil {
+		return hostruntime.CheckpointResumeRefusalProbe{}, executiongrant.Grant{}, err
+	}
+	return probe, grant, nil
 }

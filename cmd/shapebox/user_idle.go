@@ -51,11 +51,5 @@ func userIdleCommand(args []string, out io.Writer) error {
 	if e != nil {
 		return e
 	}
-	var v any
-	if json.Unmarshal(raw, &v) != nil {
-		return errors.New("invalid idle response")
-	}
-	enc := json.NewEncoder(out)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	return printUserResult(out, raw)
 }

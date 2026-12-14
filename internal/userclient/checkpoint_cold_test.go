@@ -30,7 +30,7 @@ func TestCheckpointColdExplicitAcknowledgmentAndStableRetry(t *testing.T) {
 			http.Error(w, "lost", 503)
 			return
 		}
-		w.Write([]byte(`{"cold_recovery":{"operation_id":"accepted"}}`))
+		w.Write(coldAdmissionFixture(""))
 	}))
 	defer server.Close()
 	dir := privateDir(t)
@@ -59,5 +59,49 @@ func TestCheckpointColdExplicitAcknowledgmentAndStableRetry(t *testing.T) {
 	var body map[string]any
 	if json.Unmarshal(bodies[0], &body) != nil || body["acknowledge_process_loss"] != true {
 		t.Fatal("ack absent")
+	}
+}
+
+func coldAdmissionFixture(field string) []byte {
+	cold := map[string]any{"identity": map[string]string{"operation_id": "boot"}}
+	recovery := map[string]any{
+		"project_id": "project1", "machine_id": "machine1", "operation_id": "boot", "checkpoint_id": "cp",
+		"command": map[string]any{"action": "machine.checkpoint.cold-recover", "machine_id": "machine1", "operation_id": "boot", "checkpoint_cold_recovery": cold},
+	}
+	if field != "" {
+		recovery[field] = map[string]any{"operation_id": "cleanup", "cold": cold}
+	}
+	raw, _ := json.Marshal(map[string]any{"cold_recovery": recovery, "replayed": true})
+	return raw
+}
+
+func TestColdAdmissionRequiresMatchingOperation(t *testing.T) {
+	for action, field := range map[string]string{
+		"checkpoint-cold-recover":           "",
+		"checkpoint-cold-dispose":           "disposal_command",
+		"checkpoint-cold-recover-uncertain": "launch_recovery_command",
+		"checkpoint-cold-recover-contained": "contained_recovery_command",
+	} {
+		t.Run(action, func(t *testing.T) {
+			valid := func(raw []byte) bool { return validMachineAdmission("project1", action, "machine1", raw, nil) }
+			good := coldAdmissionFixture(field)
+			if !valid(good) {
+				t.Fatal("valid replay refused")
+			}
+			for _, bad := range [][]byte{
+				[]byte(`{"cold_recovery":{"operation_id":"accepted"}}`),
+				bytes.Replace(good, []byte("project1"), []byte("other"), 1),
+				bytes.Replace(good, []byte("machine1"), []byte("other"), 1),
+				bytes.Replace(good, []byte("boot"), []byte("other"), 1),
+				bytes.Replace(good, []byte("cp"), nil, 1),
+			} {
+				if valid(bad) {
+					t.Fatalf("accepted %s", bad)
+				}
+			}
+			if field != "" && (valid(coldAdmissionFixture("")) || valid(bytes.Replace(good, []byte("cleanup"), []byte("boot"), 1))) {
+				t.Fatal("original boot passed for cleanup")
+			}
+		})
 	}
 }

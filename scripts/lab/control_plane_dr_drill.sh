@@ -10,6 +10,7 @@
 #
 #   control_plane_dr_drill.sh test  WORKDIR   # integration test with negatives
 #   control_plane_dr_drill.sh drill WORKDIR   # measured CLI drill + CP startup
+#   control_plane_dr_drill.sh drill-managed WORKDIR   # same CLI drill as a NOSUPERUSER database owner
 #
 # WORKDIR must be a new path under a private directory; binaries are built for
 # the Docker host architecture from the current checkout (GOTOOLCHAIN=local,
@@ -17,8 +18,9 @@
 set -euo pipefail
 umask 077
 
-mode=${1:?usage: control_plane_dr_drill.sh test|drill WORKDIR}
-work=${2:?usage: control_plane_dr_drill.sh test|drill WORKDIR}
+mode=${1:?usage: control_plane_dr_drill.sh test|drill|drill-managed WORKDIR}
+work=${2:?usage: control_plane_dr_drill.sh test|drill|drill-managed WORKDIR}
+case "$mode" in test|drill|drill-managed) ;; *) echo "unknown mode" >&2; exit 2 ;; esac
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 case "$work" in /*) ;; *) echo "WORKDIR must be absolute" >&2; exit 2 ;; esac
 [ ! -e "$work" ] || { echo "WORKDIR must not exist" >&2; exit 2; }
@@ -72,7 +74,8 @@ docker run -d --name "$dst" --network "$net" --env-file "$work/secrets/dst.env" 
 # Copy rather than bind-mount: the Docker VM may not share this host path.
 # Work files live on bounded tmpfs in the runner so the backup's 1 GiB
 # free-space floor does not depend on a shared Docker VM disk.
-docker run -d --name "$run" --network "$net" --tmpfs /tmp:rw,size=2g,mode=1777 --tmpfs /drill:rw,size=2g,mode=700 --entrypoint sleep "$image_pg" infinity >/dev/null
+# The refusal test executes fake version probes in its private temporary directory.
+docker run -d --name "$run" --network "$net" --tmpfs /tmp:rw,size=2g,mode=1777 --tmpfs /drill:rw,exec,size=2g,mode=700 --entrypoint sleep "$image_pg" infinity >/dev/null
 docker exec "$run" mkdir -p -m 755 /opt/acdr/bin
 docker cp "$work/bin/." "$run:/opt/acdr/bin/"
 docker create --name "$s3" --network "container:$run" "$image_s3" \
@@ -87,9 +90,28 @@ done
 for _ in $(seq 60); do docker exec "$s3" sh -c 'echo "s3.bucket.create -name acdr" | weed shell -master=127.0.0.1:9333' >/dev/null 2>&1 && break; sleep 1; done
 note "fixtures ready: $(docker exec "$run" $pgbin/pg_dump --version), $(docker exec "$s3" weed version 2>/dev/null | grep -m1 -i version)"
 
+restore_user=postgres
+restore_role=default
+if [ "$mode" = drill-managed ]; then
+  # Provision on the disposable target only. The runner receives just the new
+  # login, never the administrator password. Use stdin to keep argv private.
+  restore_user=drill
+  restore_role=managed
+  dst_pw=$(rand)
+  [[ $dst_pw =~ ^[a-f0-9]{48}$ ]] || exit 1
+  if ! docker exec -i "$dst" psql -X -q -w -U postgres -d postgres -v ON_ERROR_STOP=1 2>/dev/null <<EOF
+CREATE ROLE drill LOGIN NOSUPERUSER NOCREATEROLE CREATEDB NOREPLICATION NOBYPASSRLS PASSWORD '$dst_pw';
+EOF
+  then
+    echo "managed drill login creation failed" >&2
+    exit 1
+  fi
+fi
+
 cat > "$work/secrets/test.env" <<EOF
 SHAPEBOX_TEST_DATABASE_URL=postgres://postgres:$src_pw@$src:5432/agents_cloud?sslmode=disable
-SHAPEBOX_TEST_RESTORE_DATABASE_URL=postgres://postgres:$dst_pw@$dst:5432/postgres?sslmode=disable
+SHAPEBOX_TEST_RESTORE_DATABASE_URL=postgres://$restore_user:$dst_pw@$dst:5432/postgres?sslmode=disable
+SHAPEBOX_DR_ROLE=$restore_role
 SHAPEBOX_TEST_POSTGRES_BIN=$pgbin
 SHAPEBOX_TEST_S3_ENDPOINT=http://127.0.0.1:8333
 SHAPEBOX_TEST_S3_BUCKET=acdr
@@ -98,16 +120,17 @@ SHAPEBOX_TEST_S3_SECRET_KEY=$s3_secret
 EOF
 
 if [ "$mode" = test ]; then
-  docker exec --env-file "$work/secrets/test.env" -w /tmp "$run" /opt/acdr/bin/machines.test \
+  docker exec --env-file "$work/secrets/test.env" -e TMPDIR=/drill -w /tmp "$run" /opt/acdr/bin/machines.test \
     -test.run 'TestControlPlaneDisasterRecovery$' -test.v -test.count=1 -test.timeout=15m 2>&1 | tee -a "$log"
   exit "${PIPESTATUS[0]}"
 fi
 
-[ "$mode" = drill ] || { echo "unknown mode" >&2; exit 2; }
 # The drill seeds the source through the product flows and leaves the source
 # installation files in /drill/source; the test exits before its cleanup.
 docker exec --env-file "$work/secrets/test.env" -e SHAPEBOX_DR_DRILL_DIR=/drill -w /tmp "$run" /opt/acdr/bin/machines.test \
-  -test.run 'TestControlPlaneDisasterRecoveryDrillSeed$' -test.v -test.count=1 -test.timeout=10m 2>&1 | tee -a "$log"
+  -test.run '^TestControlPlaneDisasterRecoveryDrillSeed$' -test.v -test.count=1 -test.timeout=10m 2>&1 | tee -a "$log"
+grep -q '^--- PASS: TestControlPlaneDisasterRecoveryDrillSeed ' "$log" ||
+  { echo "drill seed did not pass" >&2; exit 1; }
 # Disaster: the seed's fixture already dropped the source schema; also remove
 # the whole source server so nothing can be read from the original.
 docker rm -f -v "$src" >/dev/null
@@ -116,6 +139,10 @@ note "source server removed; restoring into the separate target server"
 docker exec -i "$run" sh -c 'cat > /drill/inner.sh' < "$repo/scripts/lab/control_plane_dr_drill_inner.sh"
 docker exec --env-file "$work/secrets/test.env" "$run" bash /drill/inner.sh 2>&1 | tee -a "$log"
 status=${PIPESTATUS[0]}
-docker exec "$run" cat /drill/results.json > "$work/results.json" 2>/dev/null || rm -f "$work/results.json"
-[ -f "$work/results.json" ] && cat "$work/results.json"
+if ! docker exec "$run" cat /drill/results.json > "$work/results.json" 2>/dev/null || [ ! -s "$work/results.json" ]; then
+  rm -f "$work/results.json"
+  echo "drill results unavailable" >&2
+  exit 1
+fi
+cat "$work/results.json"
 exit "$status"

@@ -112,6 +112,11 @@ func (c *Client) readSnapshots(ctx context.Context) (map[string]snapshotState, e
 	}
 	return out, syncJournal(dir)
 }
+
+// Operation-scoped failures may defer this source for one poll. Journal
+// errors, invalid receipts and unverified grant bindings remain hard stops.
+func snapshotCanDefer(err error) bool { return errors.Is(err, hostruntime.ErrSnapshotUnavailable) }
+
 func (c *Client) flushSnapshot(ctx context.Context, s snapshotState) error {
 	if s.Completion != nil {
 		return nil
@@ -145,6 +150,12 @@ func (c *Client) flushSnapshot(ctx context.Context, s snapshotState) error {
 	if s.Result == nil {
 		var auth machines.SnapshotAuthorization
 		if err := c.execPost(ctx, "/v1/nodes/snapshots/authorize", map[string]string{"operation_id": command.OperationID, "command_sha256": s.CommandSHA256}, &auth); err != nil {
+			var refusal *RequestError
+			// Retryable alone includes TLS and redirect errors and incomplete
+			// responses. Only a complete server refusal can defer this source.
+			if errors.As(err, &refusal) && (refusal.Status == 409 || refusal.Status == 429 || (refusal.Status >= 500 && refusal.Status < 600)) {
+				return hostruntime.ErrSnapshotUnavailable
+			}
 			return err
 		}
 		p := auth.Grant.Payload
@@ -174,7 +185,10 @@ func (c *Client) flushSnapshot(ctx context.Context, s snapshotState) error {
 		result, err := helper(run, socket, command, auth.Grant)
 		cancel()
 		if err != nil {
-			return errors.New("snapshot helper reply unavailable; exact intent retained")
+			if snapshotCanDefer(err) {
+				return hostruntime.ErrSnapshotUnavailable
+			}
+			return errors.New("snapshot helper failed; exact intent retained")
 		}
 		if result.ValidateFor(command) != nil {
 			return errors.New("invalid snapshot helper receipt")
@@ -210,21 +224,53 @@ func (c *Client) ReconcileSnapshots(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ids := make([]string, 0, len(records))
-	for id := range records {
-		ids = append(ids, id)
+	var pending []string
+	var receipt string
+	for id, s := range records {
+		if s.Command.SourceNodeID != node {
+			return errors.New("snapshot node identity changed")
+		}
+		if s.Completion != nil {
+			continue
+		}
+		if s.Result != nil {
+			if receipt == "" || id < receipt {
+				receipt = id
+			}
+			continue
+		}
+		pending = append(pending, id)
 	}
-	sort.Strings(ids)
-	// Recover one saved result before any fresh authority, then one exact intent.
-	for _, wantResult := range []bool{true, false} {
-		for _, id := range ids {
-			s := records[id]
-			if s.Command.SourceNodeID != node {
-				return errors.New("snapshot node identity changed")
+	// A durable result is always reported before another dispatch. A helper
+	// error leaves the exact send intent intact. Alternate one independent
+	// poll with one retry, even if a peer repeatedly refuses the new hint.
+	if receipt != "" {
+		return c.flushSnapshot(ctx, records[receipt])
+	}
+	sort.Strings(pending)
+	seek := c.snapshotSeekIndependent
+	c.snapshotSeekIndependent = false
+	var request struct {
+		Busy []string `json:"busy_source_machine_ids,omitempty"`
+	}
+	if len(pending) > 0 {
+		if !seek || len(records) >= snapshotInboxLimit {
+			i := sort.SearchStrings(pending, c.snapshotRetryNext)
+			if i == len(pending) {
+				i = 0
 			}
-			if s.Completion == nil && (s.Result != nil) == wantResult {
-				return c.flushSnapshot(ctx, s)
+			id := pending[i]
+			err := c.flushSnapshot(ctx, records[id])
+			c.snapshotSeekIndependent = snapshotCanDefer(err)
+			if c.snapshotSeekIndependent || err == nil {
+				c.snapshotRetryNext = pending[(i+1)%len(pending)]
+			} else {
+				c.snapshotRetryNext = id
 			}
+			return err
+		}
+		for _, id := range pending {
+			request.Busy = append(request.Busy, records[id].Command.SourceMachineID)
 		}
 	}
 	if len(records) >= snapshotInboxLimit {
@@ -233,7 +279,7 @@ func (c *Client) ReconcileSnapshots(ctx context.Context) error {
 	var response struct {
 		Operation *machines.SnapshotOperation `json:"operation"`
 	}
-	if err = c.execPost(ctx, "/v1/nodes/snapshots/next", struct{}{}, &response); err != nil {
+	if err = c.execPost(ctx, "/v1/nodes/snapshots/next", request, &response); err != nil {
 		return err
 	}
 	if response.Operation == nil {
@@ -243,6 +289,11 @@ func (c *Client) ReconcileSnapshots(ctx context.Context) error {
 	command := op.Command
 	if !command.Valid() || command.SourceNodeID != node || op.NodeID != node || op.OperationID != command.OperationID || op.SnapshotID != command.SnapshotID || op.Action != command.Action || op.CommandSHA256 != command.SHA256() {
 		return errors.New("invalid assigned snapshot command")
+	}
+	for _, source := range request.Busy {
+		if source == command.SourceMachineID {
+			return errors.New("snapshot source already has pending work")
+		}
 	}
 	if old, ok := records[command.OperationID]; ok {
 		if old.CommandSHA256 != command.SHA256() {
@@ -254,7 +305,15 @@ func (c *Client) ReconcileSnapshots(ctx context.Context) error {
 	if err = c.saveSnapshot(s); err != nil {
 		return err
 	}
-	return c.flushSnapshot(ctx, s)
+	err = c.flushSnapshot(ctx, s)
+	if snapshotCanDefer(err) {
+		c.snapshotSeekIndependent = len(pending) == 0
+	} else if err != nil {
+		// Pin a hard failure even when it came from an independent poll.
+		// Retrying a different, deferrable source could otherwise hide it.
+		c.snapshotRetryNext = command.OperationID
+	}
+	return err
 }
 func (c *Client) RunSnapshotWorker(ctx context.Context, onError func()) {
 	for ctx.Err() == nil {

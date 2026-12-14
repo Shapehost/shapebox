@@ -368,7 +368,10 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 		return nil, nil, e
 	}
 	page := collectionPage(c, attempt, starts, 0, progress)
-	return &page, &c, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return nil, nil, e
+	}
+	return &page, &c, nil
 }
 
 // NextPublicationCollectionPage hands the authenticated collector the first
@@ -463,7 +466,10 @@ func (s *Store) PublicationCollectionPage(ctx context.Context, leaf *x509.Certif
 	if !c.Valid() || in.Index >= len(starts) {
 		return empty, ErrConflict
 	}
-	return collectionPage(c, in.Attempt, starts, in.Index, nil), tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return empty, e
+	}
+	return collectionPage(c, in.Attempt, starts, in.Index, nil), nil
 }
 
 // ReportPublicationCollectionProgress records progress of the current attempt
@@ -495,7 +501,7 @@ func (s *Store) ReportPublicationCollectionProgress(ctx context.Context, leaf *x
 		old = *run.progress
 	}
 	if previous, _ := json.Marshal(old); bytes.Equal(previous, raw) {
-		return old, true, tx.Commit()
+		return confirmedRelease(old, true, tx.Commit())
 	}
 	if !in.Progress.Follows(old) {
 		return empty, false, ErrConflict
@@ -503,7 +509,7 @@ func (s *Store) ReportPublicationCollectionProgress(ctx context.Context, leaf *x
 	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_collection_runs SET progress=$2,progress_attempt=$3,progress_at=clock_timestamp(),progress_reports=progress_reports+1 WHERE tombstone_operation_id=$1`, t.OperationID, string(raw), in.Attempt); e != nil {
 		return empty, false, e
 	}
-	return in.Progress, false, tx.Commit()
+	return confirmedRelease(in.Progress, false, tx.Commit())
 }
 
 // consistentWithProgress requires a completion of a plan with recorded

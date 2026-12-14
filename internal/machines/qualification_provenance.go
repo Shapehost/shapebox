@@ -58,5 +58,5 @@ func (s *Store) AuthorizeQualificationProvenance(ctx context.Context, leaf *x509
 	if e != nil {
 		return zero, e
 	}
-	return QualificationProvenanceAuthorization{Acceptance: c, Grant: grant}, tx.Commit()
+	return confirmedResult(QualificationProvenanceAuthorization{Acceptance: c, Grant: grant}, tx.Commit())
 }

@@ -8,7 +8,7 @@ func TestFixedCredentialPaths(t *testing.T) {
 			t.Fatal(p)
 		}
 	}
-	for _, p := range []string{"/run/credentials/foreign/publication-backend.json", Directory + "/unknown", Directory + "/../ticket", Directory + "/publication-backend.json/", "/tmp/ticket"} {
+	for _, p := range []string{PublicationCAPath, "/run/credentials/foreign/publication-backend.json", "/run/credentials/foreign/publication-ca.pem", Directory + "/unknown", Directory + "/../ticket", Directory + "/publication-backend.json/", "/tmp/ticket"} {
 		if AllowedPath(p) {
 			t.Fatal(p)
 		}

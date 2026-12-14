@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -58,6 +59,12 @@ type planner struct {
 // Build observes one installation and returns its teardown plan, or a typed
 // *Refusal. It writes nothing.
 func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
+	return buildWithLockedReview(ctx, env, in, nil)
+}
+
+// Only the private inventory preview observes the completed plan under
+// the original DATA lock. Build and Apply never supply a review.
+func buildWithLockedReview(ctx context.Context, env Environment, in Input, review func(*planner, Host, func() bool) error) (Plan, error) {
 	var empty Plan
 	ip := in.InstallPlan
 	if serviceinstall.ValidatePlan(ip) != nil {
@@ -87,6 +94,7 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 			return empty, &Refusal{Reason: RefusalInstallerLockBusy, Path: data}
 		}
 		defer lock.Close()
+		p.env.heldData, _ = lock.(*os.File)
 	}
 	facts, err := env.Facts(ctx, ip)
 	if err != nil || !bootIDPattern.MatchString(facts.BootID) || facts.Hostname == "" || len(facts.Hostname) > 253 {
@@ -161,6 +169,23 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 		return empty, &Refusal{Reason: RefusalRetentionViolation}
 	}
 	plan.Digest = plan.digest()
+	if review != nil {
+		if plan.Applicable || p.env.heldData == nil || p.shape != ShapeComplete || p.env.InventoryRequest != nil {
+			return empty, errInventoryPreview
+		}
+		// The workspace reader does not cover installed files, enrollment
+		// or unrelated blockers. Rebuild under the same DATA lock to catch
+		// drift while the preview waits for its authority refresh.
+		revalidate := func() bool {
+			locked := p.env
+			locked.Lock = nil
+			next, err := Build(ctx, locked, in)
+			return err == nil && !next.Applicable && next.Digest == plan.Digest
+		}
+		if err := review(p, host, revalidate); err != nil {
+			return empty, err
+		}
+	}
 	return plan, nil
 }
 
@@ -623,7 +648,7 @@ func (p *planner) classifyExtraPaths() {
 	if p.forwarding {
 		known["service-network"] = true
 	}
-	for _, dir := range []string{"/etc", "/opt", "/var/lib", data} {
+	for _, dir := range append(systemArchiveRoots(), data) {
 		o, err := p.fs.lookup(dir)
 		if err != nil {
 			if !errors.Is(err, errAbsent) {
@@ -640,7 +665,7 @@ func (p *planner) classifyExtraPaths() {
 		for _, n := range names {
 			path := filepath.Join(dir, n)
 			switch {
-			case strings.HasPrefix(n, ".agents-cloud-recovery-"), strings.HasPrefix(n, ".agents-cloud-teardown-"), strings.HasPrefix(n, AnchorPrefix), dir == data && strings.HasPrefix(n, ".recovery-"):
+			case foreignAnchor(n, dir == data):
 				p.refuse(path, ReasonForeignAnchor, "")
 			case dir == data && n == JournalDirName:
 				if !p.onlyOwnJournal(path) {

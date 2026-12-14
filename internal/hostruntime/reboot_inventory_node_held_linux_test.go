@@ -54,7 +54,7 @@ func newInventoryNodeHeld(t *testing.T) *inventoryNodeHeld {
 	r := &inventoryNodeHeld{q: q, root: q.FleetProfile.Workspace, baseline: baseline}
 	// The writers' fleet: the registered root as its workspace, an empty
 	// route directory of its own (no owner of the root is touched).
-	routes, e := os.MkdirTemp("/root", ".node-held-routes-")
+	routes, e := os.MkdirTemp(rebootFixtureParent(), ".node-held-routes-")
 	if e != nil {
 		t.Fatal(e)
 	}

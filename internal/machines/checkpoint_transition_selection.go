@@ -37,7 +37,10 @@ func (s *Store) SelectCheckpointTransition(ctx context.Context, leaf *x509.Certi
 	if err != nil {
 		return zero, err
 	}
-	return op, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return zero, err
+	}
+	return op, nil
 }
 
 // LookupCheckpointTransitionAuthorization retrieves only an exact already-issued
@@ -70,7 +73,7 @@ func (s *Store) LookupCheckpointTransitionAuthorization(ctx context.Context, lea
 	var at, until time.Time
 	err = tx.QueryRowContext(ctx, `SELECT execution,authorized_at,expires_at FROM checkpoint_transition_execution_grants WHERE operation_id=$1 AND execution_sha256=$2`, input.Request.Command.Identity.OperationID, input.SHA256()).Scan(&raw, &at, &until)
 	if errors.Is(err, sql.ErrNoRows) {
-		return g, false, tx.Commit()
+		return confirmedRelease(g, false, tx.Commit())
 	}
 	if err != nil {
 		return g, false, err
@@ -84,5 +87,8 @@ func (s *Store) LookupCheckpointTransitionAuthorization(ctx context.Context, lea
 	if err != nil {
 		return g, false, err
 	}
-	return g, true, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return executiongrant.Grant{}, false, err
+	}
+	return g, true, nil
 }

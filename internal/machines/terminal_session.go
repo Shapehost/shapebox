@@ -177,7 +177,7 @@ func (s *Store) CreateTerminal(ctx context.Context, p auth.Principal, project, m
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return commitTerminalCreate(tx, r, true)
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -222,7 +222,7 @@ func (s *Store) CreateTerminal(ctx context.Context, p auth.Principal, project, m
 	if e != nil {
 		return empty, false, e
 	}
-	return r, false, tx.Commit()
+	return commitTerminalCreate(tx, r, false)
 }
 func (s *Store) GetTerminal(ctx context.Context, p auth.Principal, project, machine, id string) (TerminalSession, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -234,7 +234,7 @@ func (s *Store) GetTerminal(ctx context.Context, p auth.Principal, project, mach
 	if e != nil {
 		return r, e
 	}
-	return r, tx.Commit()
+	return commitTerminalSession(tx, r)
 }
 func (s *Store) BindTerminalEpoch(ctx context.Context, p auth.Principal, project, machine, id, epoch string) (TerminalSession, error) {
 	if !commandID.MatchString(epoch) {
@@ -253,7 +253,7 @@ func (s *Store) BindTerminalEpoch(ctx context.Context, p auth.Principal, project
 		if r.AgentEpoch != epoch {
 			return r, ErrConflict
 		}
-		return r, tx.Commit()
+		return commitTerminalSession(tx, r)
 	}
 	if r.Phase != "pending_epoch" {
 		return r, ErrConflict
@@ -262,7 +262,7 @@ func (s *Store) BindTerminalEpoch(ctx context.Context, p auth.Principal, project
 	if e != nil {
 		return r, e
 	}
-	return r, tx.Commit()
+	return commitTerminalSession(tx, r)
 }
 
 // RecordTerminalPhase accepts proof only from a trusted relay with fresh request
@@ -292,7 +292,7 @@ func (s *Store) RecordTerminalPhase(ctx context.Context, p auth.Principal, proje
 		}
 	}
 	if r.Phase == next {
-		return r, tx.Commit()
+		return commitTerminalSession(tx, r)
 	}
 	if r.Phase != expected {
 		return r, ErrConflict
@@ -301,7 +301,7 @@ func (s *Store) RecordTerminalPhase(ctx context.Context, p auth.Principal, proje
 	if e != nil {
 		return r, e
 	}
-	return r, tx.Commit()
+	return commitTerminalSession(tx, r)
 }
 
 // Close revokes future control-plane attachment; it does not assert guest reaping.
@@ -316,13 +316,13 @@ func (s *Store) CloseTerminal(ctx context.Context, p auth.Principal, project, ma
 		return r, e
 	}
 	if r.Phase == "closed" {
-		return r, tx.Commit()
+		return commitTerminalSession(tx, r)
 	}
 	r, e = scanTerminal(tx.QueryRowContext(ctx, `UPDATE terminal_sessions SET phase='closed',revision=revision+1,attachment_id=NULL,attachment_expires_at=NULL WHERE id=$1 RETURNING `+terminalColumns, id))
 	if e != nil {
 		return r, e
 	}
-	return r, tx.Commit()
+	return commitTerminalSession(tx, r)
 }
 
 // AuthorizeTerminal is a read-only authorization decision for every future
@@ -367,5 +367,19 @@ func (s *Store) AuthorizeTerminal(ctx context.Context, p auth.Principal, project
 			return empty, ErrConflict
 		}
 	}
-	return r, tx.Commit()
+	return commitTerminalSession(tx, r)
+}
+
+// A failed acknowledgement leaves the outcome unknown. Re-read the
+// session before relying on its phase, revision or attachment.
+func commitTerminalSession(tx *sql.Tx, r TerminalSession) (TerminalSession, error) {
+	if err := tx.Commit(); err != nil {
+		return TerminalSession{}, err
+	}
+	return r, nil
+}
+
+func commitTerminalCreate(tx *sql.Tx, r TerminalSession, replayed bool) (TerminalSession, bool, error) {
+	session, err := commitTerminalSession(tx, r)
+	return session, replayed && err == nil, err
 }

@@ -96,7 +96,10 @@ func (s *Store) authorizeTransitionCollect(ctx context.Context, leaf *x509.Certi
 	if err != nil {
 		return e, g, err
 	}
-	return e, g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return hostruntime.TransitionCollectExecution{}, executiongrant.Grant{}, err
+	}
+	return e, g, nil
 }
 func newTransitionDeliveryID() (string, error) { return id() }
 func (s *Store) completeTransitionCollect(ctx context.Context, leaf *x509.Certificate, input hostruntime.TransitionCollectResult) (TransitionCollectOperation, bool, error) {
@@ -120,7 +123,7 @@ func (s *Store) completeTransitionCollect(ctx context.Context, leaf *x509.Certif
 		if !sameCheckpointJSON(op.Result, input) {
 			return zero, false, ErrConflict
 		}
-		return op, true, tx.Commit()
+		return confirmedRelease(op, true, tx.Commit())
 	}
 	if err = transitionCollectionLineage(ctx, tx, cp, op); err != nil {
 		return zero, false, err
@@ -188,5 +191,5 @@ func (s *Store) completeTransitionCollect(ctx context.Context, leaf *x509.Certif
 	// Collection releases only the consumed checkpoint and target backing copy.
 	// The current machine and successor reservations are unchanged.
 	op.Result = &input
-	return op, false, tx.Commit()
+	return confirmedRelease(op, false, tx.Commit())
 }

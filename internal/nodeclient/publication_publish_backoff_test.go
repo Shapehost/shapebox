@@ -17,6 +17,7 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/snapshotstore"
 )
 
 func TestPublicationPublishBackoffIsCapped(t *testing.T) {
@@ -34,6 +35,7 @@ type callCountingBackend struct {
 	calls          atomic.Int32
 	hook           func()
 	refuseManifest atomic.Bool
+	putError       error
 }
 
 func (b *callCountingBackend) PutIfAbsent(ctx context.Context, key string, body io.Reader, size int64) error {
@@ -42,6 +44,9 @@ func (b *callCountingBackend) PutIfAbsent(ctx context.Context, key string, body 
 		b.hook()
 	}
 	if b.refuseManifest.Load() && strings.HasSuffix(key, "/manifest-v1.json") {
+		if b.putError != nil {
+			return b.putError
+		}
 		return errObjectStoreDown
 	}
 	return b.Backend.PutIfAbsent(ctx, key, body, size)
@@ -93,8 +98,12 @@ func (f *publishBackoffFixture) failures() int {
 // every byte pass fails after the chunks are stored (SNP-57).
 func newPublishBackoffFixture(t *testing.T) *publishBackoffFixture {
 	t.Helper()
-	f := &publishBackoffFixture{command: nodePublicationCommand(), now: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)}
-	command := f.command
+	return newPublishBackoffFixtureForCommand(t, nodePublicationCommand())
+}
+
+func newPublishBackoffFixtureForCommand(t *testing.T, command hostruntime.ExportCommand) *publishBackoffFixture {
+	t.Helper()
+	f := &publishBackoffFixture{command: command, now: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)}
 	raw, e := executiongrant.GenerateKey()
 	if e != nil {
 		t.Fatal(e)
@@ -352,5 +361,77 @@ func TestPublicationByteBackoffNeverDelaysReceiptRecovery(t *testing.T) {
 	records, e := f.c.readPublications(ctx)
 	if s := records[c.PublicationID]; e != nil || s.Result == nil || s.Result.ManifestSHA256 != manifest || s.Released == nil {
 		t.Fatal("recovered receipt not journaled and released", e)
+	}
+}
+
+func TestPublicationWorkerStorageFullRedactionAndRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		v2    bool
+		cause error
+		full  bool
+	}{
+		{"v1", false, snapshotstore.ErrStorageFull, true},
+		{"v2", true, snapshotstore.ErrStorageFull, true},
+		{"unavailable", false, snapshotstore.ErrUnavailable, false},
+		{"same_text", false, errors.New(snapshotstore.ErrStorageFull.Error()), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			command := nodePublicationCommand()
+			if tc.v2 {
+				command.Version = 2
+				command.PublicationFormat = nodeV2Format()
+			}
+			f := newPublishBackoffFixtureForCommand(t, command)
+			private := errors.New("private provider response")
+			f.backend.putError = errors.Join(private, tc.cause)
+			ctx := context.Background()
+			err, calls, reads := f.pass(ctx)
+			if err == nil || calls == 0 || reads == 0 || errors.Is(err, private) || strings.Contains(err.Error(), private.Error()) {
+				t.Fatalf("unexpected failure or provider detail exposed: %v", err)
+			}
+			if errors.Is(err, snapshotstore.ErrStorageFull) != tc.full {
+				t.Fatalf("wrong storage classification: %v", err)
+			}
+			if !tc.full && err.Error() != "publication bytes not verified; intent and charges retained" {
+				t.Fatalf("unexpected generic failure: %v", err)
+			}
+			if f.complete.Load() != 0 || f.failures() != 1 {
+				t.Fatal("write refusal did not retain the publication for retry")
+			}
+			// A deferred pass reports the generic diagnostic. The next actual
+			// write carries the explicit capacity signal again if still full.
+			workerPass := func(wantFull bool) {
+				t.Helper()
+				run, stop := context.WithTimeout(ctx, 10*time.Second)
+				defer stop()
+				count := 0
+				f.c.RunPublicationWorker(run, func(full bool) {
+					count++
+					stop()
+					if full != wantFull {
+						t.Errorf("storage full = %v, want %v", full, wantFull)
+					}
+				})
+				if count != 1 {
+					t.Fatalf("worker reported %d errors, want one", count)
+				}
+			}
+			before := f.backend.calls.Load()
+			workerPass(false)
+			if f.backend.calls.Load() != before || f.failures() != 1 {
+				t.Fatal("deferred pass contacted backend or changed backoff")
+			}
+			f.advance(15 * time.Second)
+			workerPass(tc.full)
+			if f.failures() != 2 || f.complete.Load() != 0 {
+				t.Fatal("second refusal changed completion or did not back off")
+			}
+			f.backend.refuseManifest.Store(false)
+			f.advance(30 * time.Second)
+			if err, _, _ := f.pass(ctx); err != nil || f.complete.Load() != 1 || f.failures() != 0 {
+				t.Fatalf("recovery failed: %v", err)
+			}
+		})
 	}
 }

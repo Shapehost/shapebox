@@ -237,6 +237,38 @@ func (x *authzNodeMatrix) leak(got authzResult) string {
 
 func authzRefusal(got authzResult) bool { return got.status >= 400 && got.status < 500 }
 
+// renewMatrixCheckpoint gives both certificate-scoped lookups the same live
+// work. The denial phases can outlast the one-minute discovery challenge.
+// Exercise expiry deterministically, then rotate via the owner API without
+// changing the admitted checkpoint, machine or reservations.
+func (f *authzFixture) renewMatrixCheckpoint(t *testing.T) string {
+	t.Helper()
+	id := f.resources["checkpoint"]
+	store := f.h.machines
+	c, err := store.GetCheckpoint(f.ctx, f.owner.id, f.projectA, id)
+	if err != nil || c.State != "discovering" {
+		t.Fatal("expected discovering checkpoint", err)
+	}
+	d := c.Discovery
+	d.IssuedAt = d.IssuedAt.Add(-2 * time.Minute)
+	d.ExpiresAt = d.ExpiresAt.Add(-2 * time.Minute)
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE machine_checkpoints SET discovery=$2,discovery_expires_at=$3 WHERE id=$1`, id, string(raw), d.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := store.NextCheckpoint(f.ctx, f.nodeCert); err != nil || next != nil {
+		t.Fatal("expected empty delivery after discovery expiry", err)
+	}
+	next, replay, err := store.RefreshCheckpointDiscovery(f.ctx, f.owner.id, f.projectA, id, d.SHA256())
+	if err != nil || replay || next.ID != id || next.Discovery.ChallengeID == d.ChallengeID {
+		t.Fatal("expected fresh challenge on the same checkpoint", err)
+	}
+	return next.Discovery.ChallengeID
+}
+
 // TestAuthorizationMatrixCrossNode is the cross-node half of the
 // authorization matrix (SEC-05, threat model B3 "Compromised node acting on
 // another node's work", §5 item 7). For every node route in authzNodeRoutes:
@@ -355,6 +387,8 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 	})
 	after := f.digest(t)
 	authzSameDigest(t, "refused cross-node and identity requests", before, after)
+	challenge := f.renewMatrixCheckpoint(t)
+	x.markers = append(x.markers, challenge)
 
 	// Certificate-scoped routes answer the caller's own state, which may
 	// write the caller's own rows (heartbeat, challenge); only the leak check
@@ -367,6 +401,11 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 			got := f.do(t, x.request(t, r, x.attacker, false))
 			counts["certificate-scoped"]++
 			attackerReal[r.Path] = got
+			// A stale or refused certificate also omits the victim's markers.
+			// Prove the other node authenticated and saw its own empty queue.
+			if r.Path == "/v1/nodes/checkpoints/next" && got != (authzResult{200, `{"checkpoint":null}`}) {
+				t.Errorf("expected empty checkpoint delivery for the other node, status %d", got.status)
+			}
 			if m := x.leak(got); m != "" {
 				t.Errorf("%s: other node's answer names victim identifier %s: %s", r.Path, m, got)
 			}
@@ -382,6 +421,13 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 			}
 			got := f.do(t, x.request(t, r, f.nodeCert, false))
 			counts["reach"]++
+			if r.Path == "/v1/nodes/checkpoints/next" {
+				var reply struct{ Checkpoint machines.CheckpointOperation }
+				if got.status != 200 || json.Unmarshal([]byte(got.body), &reply) != nil ||
+					reply.Checkpoint.ID != f.resources["checkpoint"] || reply.Checkpoint.Discovery.ChallengeID != challenge {
+					t.Error("owner did not receive the refreshed checkpoint discovery")
+				}
+			}
 			reached := got != attackerReal[r.Path]
 			if r.Resource == "" {
 				reached = x.leak(got) != ""

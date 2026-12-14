@@ -30,6 +30,11 @@ var rebootFenceHistoryTables = []string{
 // approval is pool scoped, and enrollment/maintenance records are node scoped.
 // A typed reboot recovery table added later is classified here with its reason.
 var rebootFenceExemptTables = map[string]string{
+	// 0099 tracks one node installation and its executable. No row
+	// authorizes machine restart, moves a checkpoint or releases a hold.
+	"node_upgrade_heads":                       "installation-specific issuer prefix, no machine lineage",
+	"node_service_upgrades":                    "node executable authorization, no machine lineage",
+	"node_upgrade_outcomes":                    "node authorization status and receipt, no machine lineage",
 	"checkpoint_transition_policies":           "pool-scoped approval; no machine lineage",
 	"checkpoint_transition_policy_revocations": "pool-scoped approval; no machine lineage",
 	"enrollment_ticket_cancellations":          "node enrollment; no machine lineage",

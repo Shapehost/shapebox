@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -107,6 +108,27 @@ func TestCanonicalJSON(t *testing.T) {
 	for _, in := range []string{`{"n":1.5}`, `{"n":9007199254740992}`, `{"n":1e3}`, `{} {}`, `{`} {
 		if _, err := CanonicalJSON([]byte(in)); err == nil {
 			t.Fatal("accepted", in)
+		}
+	}
+}
+
+func TestCanonicalJSONSuffix(t *testing.T) {
+	r := goldenRow()
+	r.Seq, r.PrevHash = 1, make([]byte, sha256.Size)
+	r.RowHash = Hash(r, r.PrevHash)
+	for _, suffix := range []string{"", " \t\r\n", "!", " \x00", "\xff", "}", " tru", " \"unfinished", " null", "{}"} {
+		row := r
+		row.Details = append(bytes.Clone(r.Details), suffix...)
+		got, err := CanonicalJSON(row.Details)
+		v := NewVerifier(1)
+		v.Add(row)
+		result := v.Finish(1, r.RowHash)
+		if suffix == "" || suffix == " \t\r\n" {
+			if err != nil || !bytes.Equal(got, r.Details) || result.Result != ResultPassUnanchoredTail {
+				t.Errorf("suffix %q changed canonical row or hash: %s %v %+v", suffix, got, err, result)
+			}
+		} else if err == nil || got != nil || result.Failure == nil || result.Failure.Kind != KindRowInvalid {
+			t.Errorf("suffix %q accepted: %s %v %+v", suffix, got, err, result)
 		}
 	}
 }
@@ -471,4 +493,69 @@ func TestPublicationRetentionEvents(t *testing.T) {
 			t.Error(action, spec)
 		}
 	}
+}
+
+// Unknown keys may carry raw input. Neither refusal errors nor the receipt
+// filed with a reviewer may disclose the rejected input or the affected row.
+func TestAuditRefusalAndReceiptRedaction(t *testing.T) {
+	const private = "private-session-marker"
+	for _, event := range []Event{validEvent().With(private, true), validEvent().With("previous_state", "free text "+private)} {
+		if _, err := validate(event.fill(context.Background())); !errors.Is(err, ErrInvalidEvent) || strings.Contains(err.Error(), private) {
+			t.Fatal("unredacted or missing refusal")
+		}
+	}
+	row := goldenRow()
+	row.ActorID = private
+	row.AuthSessionID = private
+	row.Details = []byte(`{"marker":"` + private + `"}`)
+	row.PrevHash = make([]byte, 32)
+	row.RowHash = Hash(row, row.PrevHash)
+	for _, want := range []string{ResultPassUnanchoredTail, ResultFail} {
+		v := NewVerifier(row.Seq)
+		v.Add(row)
+		receipt := v.Finish(row.Seq, row.RowHash)
+		raw, err := json.Marshal(receipt)
+		if err != nil || receipt.Result != want || bytes.Contains(raw, []byte(private)) {
+			t.Fatal("unexpected or unredacted receipt", err)
+		}
+		row.ActorID = "changed"
+	}
+}
+
+func TestVerifierOwnsAcceptedHash(t *testing.T) {
+	t.Run("reader reuses buffer", func(t *testing.T) {
+		rows := chain(2)
+		v := NewVerifier(1)
+		buf := make([]byte, 32)
+		for _, row := range rows {
+			copy(buf, row.RowHash)
+			row.RowHash = buf
+			v.Add(row)
+		}
+		clear(buf)
+		if r := v.Finish(2, rows[1].RowHash); r.Result != ResultPassUnanchoredTail {
+			t.Fatal(r)
+		}
+	})
+	t.Run("changed predecessor", func(t *testing.T) {
+		rows := chain(2)
+		v := NewVerifier(1)
+		v.Add(rows[0])
+		// chain shares the first row's hash with the next row's link.
+		rows[1].PrevHash[0] ^= 1
+		rows[1].RowHash = Hash(rows[1], rows[1].PrevHash)
+		v.Add(rows[1])
+		if r := v.Finish(2, rows[1].RowHash); r.Failure == nil || r.Failure.Kind != KindChainBreak {
+			t.Fatal(r)
+		}
+	})
+	t.Run("tail changed before finish", func(t *testing.T) {
+		row := chain(2)[1]
+		v := NewVerifier(2)
+		v.Add(row)
+		row.RowHash[0] ^= 1
+		if r := v.Finish(2, row.RowHash); r.Failure == nil || r.Failure.Kind != KindHeadMismatch {
+			t.Fatal(r)
+		}
+	})
 }

@@ -42,6 +42,17 @@ func TestTerminalGrantsBoundIdentityAndAuthorityExpiry(t *testing.T) {
 	if e != nil {
 		t.Fatal("wrong URL mutated ticket", e)
 	}
+	for _, commit := range []bool{false, true} {
+		fault := unconfirmedRelease(t, ctx, s, commit)
+		node, err := fault.ValidateTerminalNode(ctx, cert)
+		checkRecoveryError(t, "terminal node", err, node)
+		request, err := r.OpenRequest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		grant, err := fault.AuthorizeTerminalRequest(ctx, p, execProject, start.MachineID, r.ID, attachment.ID, request)
+		checkRecoveryError(t, "terminal authorization", err, grant)
+	}
 	if _, e = db.ExecContext(ctx, `UPDATE terminal_sessions SET attachment_expires_at=clock_timestamp()+interval '3 seconds' WHERE id=$1`, r.ID); e != nil {
 		t.Fatal(e)
 	}

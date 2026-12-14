@@ -1,6 +1,11 @@
 # Development control-plane container and Compose
 
-Status: bounded native ARM64 development Compose acceptance passed; see the [validation report](reports/m1-control-plane-compose-2026-11-14.md). Native amd64 runtime remains unqualified. Browser rendering used an API-authenticated cookie handoff, not UI form entry. This is a development deployment, not HA or production registry/trust qualification.
+Native ARM64 development Compose passed [administrator form entry](reports/s10-browser-compose-2026-12-14.md),
+[certificate reload](reports/s10-dashboard-renewal-2026-12-14.md) and
+[restart persistence](reports/s10-compose-arm64-2026-12-14.md).
+The [original validation](reports/m1-control-plane-compose-2026-11-14.md)
+used a cookie handoff. Native AMD64, production trust and high availability
+remain unqualified. The [beta distribution](supported-versions.md#beta-release-policy) ships the control plane and node agent together in a signed archive. Compose remains development-only.
 
 The bundle runs the explicitly selected native-target control plane as UID/GID 61003 using the scratch image's control-plane and shapebox executables. PostgreSQL 16 has no host-published port and is reachable only through the internal backend network. Only the control plane also joins a normal frontend bridge so Docker can publish its loopback HTTPS port; this provides ordinary development control-plane outbound networking and is not full network isolation. The dashboard listens on 0.0.0.0:8443 inside its container while Compose publishes only 127.0.0.1:8443, with external origin `https://localhost:8443`.
 
@@ -14,7 +19,7 @@ Development TLS trust export is explicit and contains only a certificate. The pr
 
 The opt-in [reusable acceptance driver](compose-acceptance-driver.md) automates
 the native architecture, API, restart/session persistence and scoped shutdown
-checks using a new private project. It does not supply browser or node acceptance.
+checks using a new private project. Use `--browser` for administrator forms. Node acceptance is separate.
 
 - Build the image from the approved artifact/source inputs; verify nonroot UID61003, executable identities, readonly root filesystem where supported, bounded temporary storage and no unnecessary capabilities.
 - Validate Compose interpolation/configuration without leaking credentials. PostgreSQL must have no published host port; the dashboard binding must remain literal127.0.0.1.
@@ -77,3 +82,14 @@ The control plane sets `GOMEMLIMIT=192MiB` and `GOMAXPROCS=1` inside its unchang
 ## Fresh development keys and certificate lifetime
 
 Fresh initialization creates a private node certificate authority and a separate execution signing key, as well as the dashboard development TLS key/certificate. These distinct keys are generated separately and remain in the protected configuration volume; never export private keys through the certificate/token retrieval procedure. Development TLS certificates last 30 days and are not automatically rotated. Initialization refuses existing volumes, so it is not a key-rotation or certificate-renewal command. Production trust distribution, expiry handling and reviewed rotation remain separate deployment requirements.
+
+## Renew the localhost development certificate
+
+Use an image containing the renewal command and the same Compose project, environment and initialized configuration volume. This explicit action replaces the 30-day development certificate with a new certificate for the existing key. It leaves the database credentials, node authority and execution signer unchanged. Back up the volume before maintenance.
+
+```sh
+docker compose -f packaging/compose.yaml --profile tools run --rm --no-deps renew-tls
+docker compose -f packaging/compose.yaml cp control-plane:/run/shapebox/tls.crt /ABSOLUTE/PRIVATE/shapebox-setup/renewed.crt
+```
+
+Verify the new certificate through the trusted local Docker host and refresh the development client's trust. Restart the control plane with `docker compose -f packaging/compose.yaml restart --no-deps control-plane`. Verify HTTPS with the renewed certificate before removing the old trust entry. A failed renewal requires inspecting the existing volume and certificate pair. Do not initialize the volumes again. The [native ARM64 drill](reports/s10-dashboard-renewal-2026-12-14.md) verified the in-place dashboard restart and then recreated both services on retained volumes. Native amd64 remains open.

@@ -298,7 +298,7 @@ func TestRebootInventoryRetainedTenantNetworkTombstone(t *testing.T) {
 // the edge names fleet/<id>.json, and a retired route whose allocation still
 // has a pool record refuses (K8).
 func TestRetainedNetworkTombstoneEdgeFollowsRetiredRoute(t *testing.T) {
-	for _, mode := range []string{"live", "retired", "retired_with_pool_record"} {
+	for _, mode := range []string{"live", "copy", "retired", "retired_with_pool_record", "copy_with_pool_record"} {
 		t.Run(mode, func(t *testing.T) {
 			id, ownerID := strings.Repeat("a", 32), strings.Repeat("b", 32)
 			at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
@@ -315,7 +315,7 @@ func TestRetainedNetworkTombstoneEdgeFollowsRetiredRoute(t *testing.T) {
 			tomb := tenantNetworkTombstonePath(ownerID, id)
 			p.NetworkClaimSHA256 = put(tomb, raw)
 			s.dirs["fleet/"+ownerID+"/"+tenantNetworkReleasedFamily] = RecoveryRootComponent{UID: 0, GID: 0, Mode: 0700}
-			if mode == "retired_with_pool_record" {
+			if strings.HasSuffix(mode, "_with_pool_record") {
 				put("persistent-network/"+id+".released.json", raw)
 			}
 			route := RecoveryFleetRoute{Version: 1, Owner: ownerID, OperationID: id, CommandSHA256: strings.Repeat("e", 64), NetworkMode: "restricted_ipv4_egress", ProfileSHA256: strings.Repeat("f", 64)}
@@ -328,10 +328,15 @@ func TestRetainedNetworkTombstoneEdgeFollowsRetiredRoute(t *testing.T) {
 			} else {
 				canonical, _ := json.Marshal(fleetEntry(route))
 				put(retired, canonical)
+				if strings.HasPrefix(mode, "copy") {
+					put(live, canonical)
+					routes[id] = route
+					want = live
+				}
 			}
 			claims := map[string]RecoveryOwnerClaim{ownerID: {OwnerOperationID: ownerID}}
 			err := s.consumeRetiredRoutes(claims, route.ProfileSHA256, routes)
-			if mode == "retired_with_pool_record" {
+			if strings.HasSuffix(mode, "_with_pool_record") {
 				if err == nil {
 					t.Fatal("retired route with a pool record accepted")
 				}

@@ -191,7 +191,7 @@ func (s *Store) GetPublication(ctx context.Context, actor, project, id string) (
 			return empty, e
 		}
 	}
-	return p, tx.Commit()
+	return confirmedResult(p, tx.Commit())
 }
 func (s *Store) ListPublications(ctx context.Context, actor, project string) ([]SnapshotPublication, error) {
 	if !text(actor, 128) || !text(project, 128) {
@@ -226,7 +226,7 @@ func (s *Store) ListPublications(ctx context.Context, actor, project string) ([]
 	if len(out) > publicationLifetimeLimit {
 		return nil, ErrConflict
 	}
-	return out, tx.Commit()
+	return confirmedResult(out, tx.Commit())
 }
 
 func clonePublicationFormat(f *hostruntime.PublicationFormat) *hostruntime.PublicationFormat {

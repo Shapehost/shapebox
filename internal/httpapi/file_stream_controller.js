@@ -369,6 +369,7 @@ export class FileStreamController {
       const path = base + "/" + admitted.transfer.id;
       this.active.path = path;
       const prepared = await this.call(path + "/prepare", {}, e, true);
+      this.validatePending(prepared);
       this.active.record = prepared;
       await this.transfer(prepared, e);
       this.check(e);
@@ -508,6 +509,7 @@ export class FileStreamController {
       const blob = new Blob(reader.parts, { type: "application/octet-stream" });
       const released = await this.call(a.path + "/release", {}, e);
       if (
+        released.id !== record.id ||
         released.phase !== "released" ||
         !equal(released.descriptor, d) ||
         !equal(released.command, record.command)
@@ -518,6 +520,7 @@ export class FileStreamController {
     } else {
       const result = await this.commit(a, e);
       if (
+        result.id !== record.id ||
         result.phase !== "committed" ||
         !equal(result.descriptor, d) ||
         !equal(result.command, record.command)
@@ -546,6 +549,19 @@ export class FileStreamController {
       refused.publishRefused = "target_exists";
       throw refused;
     }
+  }
+  validatePending(record) {
+    const known = this.active.record;
+    if (
+      !id(known?.id) ||
+      record?.id !== known.id ||
+      !["pending_discovery", "ready", "allocated", "prepared", "releasing"].includes(record.phase) ||
+      (known.command && !equal(known.command, record.command)) ||
+      (known.descriptor && !equal(known.descriptor, record.descriptor)) ||
+      (record.command && record.command.transfer_id !== known.id) ||
+      (record.descriptor && record.descriptor.transfer_id !== known.id)
+    )
+      fail();
   }
   validateTerminal(record) {
     const active = this.active;
@@ -610,6 +626,7 @@ export class FileStreamController {
     if (!a?.input) throw new Error("No recoverable request");
     const e = ++this.epoch;
     this.socket?.close();
+    this.emit("preparing");
     try {
       if (!a.path) {
         const admitted = await this.call(a.base, a.input, e);
@@ -628,12 +645,16 @@ export class FileStreamController {
       }
       if (["released", "canceled", "releasing"].includes(r.phase)) {
         if (r.phase !== "releasing") this.validateTerminal(r);
+        else this.validatePending(r);
         a.record = r;
         this.emit(r.phase);
         if (r.phase !== "releasing") this.active = null;
         return;
       }
+      this.validatePending(r);
+      a.record = r;
       r = await this.call(a.path + "/prepare", {}, e, true);
+      this.validatePending(r);
       a.record = r;
       if (r.phase === "prepared" && a.q.action === "put") {
         const committed = await this.commit(a, e);
@@ -665,6 +686,7 @@ export class FileStreamController {
     const e = ++this.epoch;
     this.socket?.close();
     this.socket = null;
+    this.emit("canceling");
     if (!a.path && !a.input) {
       this.active = null;
       this.emit("canceled");
@@ -695,10 +717,13 @@ export class FileStreamController {
   async recover() {
     const a = this.active;
     if (!a?.path) throw new Error("No admitted transfer");
-    const e = this.epoch;
+    const e = ++this.epoch;
+    this.emit("checking");
     const record = await this.call(a.path, undefined, e, true);
+    this.check(e);
     if (["released", "canceled", "committed"].includes(record.phase))
       this.validateTerminal(record);
+    else this.validatePending(record);
     a.record = record;
     this.emit(a.record.phase);
     if (["released", "canceled", "committed"].includes(a.record.phase))

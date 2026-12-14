@@ -100,7 +100,7 @@ func (s *Store) requestOrdinaryResumeRecovery(ctx context.Context, actor, projec
 		if e != nil {
 			return zero, false, e
 		}
-		return out, true, tx.Commit()
+		return confirmedRelease(out, true, tx.Commit())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, false, err
@@ -170,7 +170,7 @@ func (s *Store) requestOrdinaryResumeRecovery(ctx context.Context, actor, projec
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, body); err != nil {
 		return zero, false, err
 	}
-	return OrdinaryResumeRecoveryOperation{CheckpointID: r.ID, IssuerID: actor, Command: command}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.repair", "machine.checkpoint.ordinary-resume-recovery", project, machine, operation))
+	return confirmedRelease(OrdinaryResumeRecoveryOperation{CheckpointID: r.ID, IssuerID: actor, Command: command}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.repair", "machine.checkpoint.ordinary-resume-recovery", project, machine, operation)))
 }
 
 // RequestOrdinaryResumeRecovery admits only a fenced recovery operation; the

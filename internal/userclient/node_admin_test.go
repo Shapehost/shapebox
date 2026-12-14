@@ -326,3 +326,58 @@ func TestRevokeNodeCheckpointHoldGate(t *testing.T) {
 		t.Fatal("invalid reason sent", e)
 	}
 }
+
+func TestPublicationHoldersPage(t *testing.T) {
+	cursor := strings.Repeat("0123456789abcdef", 6)
+	const path = "/v1/publication-credential-holders"
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		if cookie, err := r.Cookie("shapebox-dev"); err != nil || cookie.Value != "secret-cookie" || r.Method != "GET" || r.ContentLength != 0 {
+			t.Error("expected authenticated holder GET")
+		}
+		calls = append(calls, r.URL.RequestURI())
+		if r.URL.Query().Get("after") == "" {
+			fmt.Fprintf(w, `{"holders":[{}],"truncated":true,"next":"%s"}`, cursor)
+			return
+		}
+		io.WriteString(w, `{"holders":[],"truncated":false}`)
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	if err := c.Login(t.Context(), "admin@example.test", "password"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := c.PublicationHolders(t.Context(), "", false)
+	if err != nil || !strings.Contains(string(first), `"next":"`+cursor+`"`) {
+		t.Fatal("first holder page", err, string(first))
+	}
+	for _, tc := range []struct {
+		node         string
+		due          bool
+		after, query string
+	}{
+		{"node-a", true, "", "?node=node-a&rotation_due=true"},
+		{"", false, cursor, "?after=" + cursor},
+		{"node-a", true, cursor, "?after=" + cursor + "&node=node-a&rotation_due=true"},
+	} {
+		got, err := c.PublicationHoldersPage(t.Context(), tc.node, tc.due, tc.after)
+		if err != nil || tc.after != "" && string(got) != `{"holders":[],"truncated":false}` {
+			t.Fatal("holder page", err, string(got))
+		}
+		if calls[len(calls)-1] != path+tc.query {
+			t.Fatal("holder requests", calls)
+		}
+	}
+	for _, bad := range []string{cursor[:95], cursor + "a", strings.ToUpper(cursor), cursor[:95] + "g", cursor + "\n"} {
+		if _, err := c.PublicationHoldersPage(t.Context(), "", false, bad); err == nil {
+			t.Fatal("invalid holder cursor accepted")
+		}
+	}
+	if len(calls) != 4 || calls[0] != path {
+		t.Fatal("unexpected holder requests", calls)
+	}
+}

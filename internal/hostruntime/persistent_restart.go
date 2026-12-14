@@ -416,7 +416,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 	if exists && phase.Retired {
 		retained++
 	}
-	if e = persistentAdmission(m.p, retained); e != nil {
+	if e = persistentAdmission(m.p, retained, restartInodes(m.p, phase)); e != nil {
 		return empty, e
 	}
 	if !exists {

@@ -36,3 +36,17 @@ func TestSeparateRegistrableOriginsAndCanonicalHosts(t *testing.T) {
 		t.Fatal(got, e)
 	}
 }
+
+func TestRejectNoncanonicalBrowserAuthorities(t *testing.T) {
+	// Browsers strip an empty port and interpret numeric endings as IPv4
+	// addresses or reject the URL, even if net/url sees a DNS hostname.
+	for _, authority := range []string{"example.test:", "127.1", "0177.0.0.1", "0x7f.0x1", "example.123"} {
+		raw := "https://" + authority
+		if _, err := New(raw, "https://preview.test"); err == nil {
+			t.Errorf("accepted dashboard %q", raw)
+		}
+		if _, err := New("https://control.test", raw); err == nil {
+			t.Errorf("accepted preview %q", raw)
+		}
+	}
+}

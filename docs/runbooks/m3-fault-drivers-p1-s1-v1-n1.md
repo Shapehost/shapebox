@@ -1,8 +1,7 @@
 # M3 fault matrix drivers: P1, S1, V1 and N1
 
-Status: **NOT DRILLED.** These are the committed drivers for four cases that
-the [installed fault matrix](m3-installed-fault-matrix.md) lists as
-**MISSING**: P1 (BRW-20), S1 (BRW-24), V1 (BRW-23, hostile guest) and N1
+Status: **NOT DRILLED.** The [installed fault matrix](m3-installed-fault-matrix.md)
+uses the [pinned drivers](#pins) for P1 (BRW-20), S1 (BRW-24), V1 (BRW-23, hostile guest) and N1
 (node↔CP partition). Nothing on this page has run on lab02 or any installed
 host. It credits no register row. The drivers ran only against fakes, the real
 guest file-stream bridge in a container (P1), and the real preview gateway in
@@ -177,8 +176,7 @@ The other outcomes are:
   answering inside the window: a call that outlives its own 10 s bound is
   recorded as `call_timeout`, not as the end of the window.
 
-S1 now expects no `4429` either. The matrix's stop condition "4429 outside S1"
-still applies to every other case.
+Stop on `4429 capacity` in any case, including S1 after BRW-81.
 
 ## V1: hostile preview guest (BRW-23)
 
@@ -378,22 +376,22 @@ follows.
 
 ## Pins
 
-Checked by `scripts/lab/test_m3_fault_psvn_pins.py`. While its `AWAITING` is
-true (this PR and any change before its pins PR), every row is `<pinned at
-merge>` and no driver may be sent or run on a lab host. The pins PR after the
-merge fills each row with the merged file's SHA-256 and sets `AWAITING` to
-false. From then on, each row must equal the file in the checkout.
+The hashes below were computed from merged revision `eb20ab604`.
+`python3 -I scripts/lab/test_m3_fault_psvn_pins.py` checks each file
+against its recorded SHA-256. A driver change must reset the affected
+pin set to the pending state until the changed files have merged.
+Pin verification alone does not qualify a driver on an installed host.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m3_fault_psvn/p1-guest-parser.sh` (P1, mutating in one guest) | `<pinned at merge>` |
-| `scripts/lab/m3_fault_psvn/n1-node-partition.sh` (N1, mutating) | `<pinned at merge>` |
-| `scripts/lab/faultclient/faultclient.go` (S1, V1) | `<pinned at merge>` |
-| `scripts/lab/terminal-stress-client/main.go` (S1) | `<pinned at merge>` |
-| `scripts/lab/previewhostile/previewhostile.go` (V1) | `<pinned at merge>` |
-| `scripts/lab/preview-hostile-fixture/main.go` (V1, guest) | `<pinned at merge>` |
-| `scripts/lab/preview-hostile-client/main.go` (V1) | `<pinned at merge>` |
-| `scripts/lab/test_m3_fault_psvn_payloads.py` (tests) | `<pinned at merge>` |
+| `scripts/lab/m3_fault_psvn/p1-guest-parser.sh` (P1, mutating in one guest) | `a274a35032fa286f2b877534fd9e604c7e2977cc90ec3f30d05126a25920f50b` |
+| `scripts/lab/m3_fault_psvn/n1-node-partition.sh` (N1, mutating) | `44da2c90cdf738a0e1deb75d284e0e8745ddc33d818f382ba42b7af9a141dcd4` |
+| `scripts/lab/faultclient/faultclient.go` (S1, V1) | `63606a86bec446e4df1577f42ffeeb044aba3e681c609918365a89c181df1a8e` |
+| `scripts/lab/terminal-stress-client/main.go` (S1) | `2801ba3155f873543a1e31421cf342d2ff9b522cfa9f8b2dd3cbc60256ba5332` |
+| `scripts/lab/previewhostile/previewhostile.go` (V1) | `55efd1db95e695e8e5cc718e427922ad9cd82fc8933b9ddf47a86f04d83ee62d` |
+| `scripts/lab/preview-hostile-fixture/main.go` (V1, guest) | `a5d2b7f2cf6d0d90579ddb91fcd5774039c31528f82f0e5aef96e2a218183181` |
+| `scripts/lab/preview-hostile-client/main.go` (V1) | `c2cebcd1418fdfce00c9fd7c4bf20f46c4904d8475a279b6a32e673836457adb` |
+| `scripts/lab/test_m3_fault_psvn_payloads.py` (tests) | `f884a9de932d542be3a55e6c341780d69ba975de2952dff04460ef945495ca42` |
 
 ## What this page does not establish
 

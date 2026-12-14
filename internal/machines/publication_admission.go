@@ -58,7 +58,7 @@ func (s *Store) CreatePublicationWithFormat(ctx context.Context, actor, project,
 		if e != nil {
 			return empty, false, e
 		}
-		return p, true, tx.Commit()
+		return confirmedAdmission(p, true, tx.Commit())
 	}
 	if e = publicationFormatAdmission(format); e != nil {
 		return empty, false, e
@@ -105,6 +105,9 @@ func (s *Store) CreatePublicationWithFormat(ctx context.Context, actor, project,
 	}
 	if source.State != "ready" || source.Manifest == nil {
 		return empty, false, ErrConflict
+	}
+	if e = requireSnapshotBacking(ctx, tx, source); e != nil {
+		return empty, false, e
 	}
 	command, e := loadCommand(ctx, tx, node, source.Command.SourceStartOperationID)
 	if e != nil {
@@ -199,7 +202,7 @@ func (s *Store) CreatePublicationWithFormat(ctx context.Context, actor, project,
 	if e != nil {
 		return empty, false, e
 	}
-	return p, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.create", audit.OutcomeAccepted).Target(project, publication).Operation(op).With("snapshot_id", snapshot))
+	return confirmedAdmission(p, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.create", audit.OutcomeAccepted).Target(project, publication).Operation(op).With("snapshot_id", snapshot)))
 }
 
 type publicationAdmissionRequest struct {

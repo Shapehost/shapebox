@@ -100,6 +100,23 @@ func TestWaitingPTYTimeoutStaysUnknown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	p := currentPeer(t, b)
+	q := fixturePTYRequest(t)
+	var e error
+	done := make(chan error, 1)
+	go func() { _, e := b.Call(ctx, "node-a", q); done <- e }()
+	if _, e = ReadRequest(ctx, c); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-done; !errors.Is(e, ErrUnknown) || errors.Is(e, noderelay.ErrAnswerTimeout) {
+		t.Fatal("waiting PTY request past its bound", e)
+	}
+	if ended(p) {
+		t.Fatal("a waiting caller's own deadline ended the shared connection")
+	}
+}
+
+func fixturePTYRequest(t *testing.T) Request {
+	t.Helper()
 	d := fixtureRequest(t).Discovery
 	q := guestpty.Request{Version: 1, Op: "inspect", Identity: guestpty.Identity{SessionID: strings.Repeat("7", 32), OpenID: strings.Repeat("8", 32), ProjectID: d.ProjectID, MachineID: d.MachineID, AssignmentID: d.AssignmentID, StartOperationID: d.StartOperationID, StartCommandSHA256: d.StartCommandSHA256, NodeID: d.NodeID, NodeGenerationSHA256: d.NodeGenerationSHA256, MachineGeneration: 1, AssignmentEpoch: 1, AgentEpoch: strings.Repeat("9", 32)}}
 	hash, e := q.SHA256()
@@ -112,15 +129,5 @@ func TestWaitingPTYTimeoutStaysUnknown(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	done := make(chan error, 1)
-	go func() { _, e := b.Call(ctx, "node-a", Request{Version: 1, PTY: &q, Grant: grant}); done <- e }()
-	if _, e = ReadRequest(ctx, c); e != nil {
-		t.Fatal(e)
-	}
-	if e = <-done; !errors.Is(e, ErrUnknown) || errors.Is(e, noderelay.ErrAnswerTimeout) {
-		t.Fatal("waiting PTY request past its bound", e)
-	}
-	if ended(p) {
-		t.Fatal("a waiting caller's own deadline ended the shared connection")
-	}
+	return Request{Sequence: 1, ID: strings.Repeat("f", 32), Version: 1, PTY: &q, Grant: grant}
 }

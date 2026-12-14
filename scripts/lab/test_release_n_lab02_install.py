@@ -53,6 +53,7 @@ def sha(data):
 
 
 MIGRATIONS = [{'version': v, 'name': 'm%d' % v, 'sha256': sha(b'%d' % v)} for v in range(1, 81)]
+MIGRATIONS[-1]['name'] = 'operation_scan_indexes'
 FILLED = {
     'RELEASE_VERSION': 'v0.0.0-lab+m5.0123abcd',
     'RELEASE_DIR_NAME': 'release-m3-0123abcd-20261127',
@@ -384,10 +385,20 @@ def report(applied=0, slow=None, **change):
     return value
 
 
-FRESH_SLOW = [{'version': 80, 'name': 'm80', 'tables': [{'name': 'operations', 'estimated_rows': 0},
-                                                         {'name': 'operation_transitions', 'estimated_rows': 0}],
-               'indexes': [{'name': 'operations_created', 'state': 'absent'}], 'prebuild_recommended': False,
-               'advice': 'tables are below the threshold'}]
+SCAN = dict(version=80, name='operation_scan_indexes', prebuild_recommended=False,
+            doc='docs/operator/upgrade.md#control-plane (migration 0080)',
+            advice='tables are below the threshold; migration 0080 is expected to fit its transaction ceiling',
+            tables=[dict(name=name, estimated_rows=0, row_threshold=n, over_threshold=False)
+                    for name, n in [('operations', 2_000_000), ('operation_transitions', 10_000_000)]],
+            indexes=[dict(name=name, state='absent') for name in
+                     ('operations_action_status', 'operations_created', 'operation_transitions_created')])
+AGE = dict(version=101, name='outbox_runtime_age', prebuild_recommended=False,
+           doc='docs/operator/upgrade.md#runtime-event-age-index-0101 (migration 0101)',
+           advice='tables are below the threshold; migration 0101 is expected to fit its transaction ceiling',
+           tables=[dict(name='outbox_events', estimated_rows=0, row_threshold=1_000_000, over_threshold=False)],
+           indexes=[dict(name='outbox_runtime_age', state='absent')])
+
+FRESH_SLOW = [SCAN]
 
 
 class UpgradeCheckTests(unittest.TestCase):
@@ -395,6 +406,48 @@ class UpgradeCheckTests(unittest.TestCase):
         with filled():
             self.assertEqual(tool.check_upgrade_report(report(slow=FRESH_SLOW), 'before-start'), [])
             self.assertEqual(tool.check_upgrade_report(report(applied=80), 'after-start'), [])
+
+    def test_registry_matches_mac_check_before_and_after_0101(self):
+        mac = release_n_build.migrations
+        source = mac.identities(mac.source_list(ROOT), 'source')
+        for n, expected in ((80, [SCAN]), (100, [SCAN]), (101, [SCAN, AGE])):
+            entries = source[:n]
+            with self.subTest(count=n), filled(MIGRATION_COUNT=n, MIGRATION_LIST_SHA256=mac.list_sha256(entries)):
+                before = report(embedded_version=n, pending_migrations=entries, slow=expected)
+                after = report(embedded_version=n, applied=n)
+                for phase, value in (('before-start', before), ('after-start', after)):
+                    self.assertEqual(mac.check_report(entries, value, phase)['check'], 'pass')
+                    self.assertEqual(tool.check_upgrade_report(value, phase), [])
+                bad = [[], [SCAN, AGE] if n < 101 else [SCAN], [AGE, SCAN], [SCAN, SCAN]]
+                for i, item in enumerate(expected):
+                    for change in (dict(version=float(item['version'])), dict(prebuild_recommended=True),
+                                   dict(doc='other'), dict(advice='other'), dict(statements=[]),
+                                   dict(tables=[]), dict(indexes=[]),
+                                   dict(indexes=[dict(item['indexes'][0], state='valid'), *item['indexes'][1:]]),
+                                   *(dict(tables=[dict(item['tables'][0], **fields), *item['tables'][1:]])
+                                     for fields in (dict(row_threshold=1), dict(estimated_rows=False),
+                                                    dict(over_threshold=True), dict(estimated_rows=1)))):
+                        bad.append([*expected[:i], dict(item, **change), *expected[i+1:]])
+                for items in bad:
+                    with self.subTest(items=items):
+                        value = dict(before, slow_migrations=items)
+                        with self.assertRaises(mac.Refused):
+                            mac.check_report(entries, value, 'before-start')
+                        self.assertIn('slow_migrations fresh', tool.check_upgrade_report(value, 'before-start'))
+
+    def test_malformed_report_refuses_even_if_list_digest_matches(self):
+        with filled():
+            for change in (dict(applied_version=False), dict(embedded_version=80.0), dict(schema=''),
+                           dict(error='refused'), dict(refused=False)):
+                self.assertTrue(tool.check_upgrade_report(report(slow=FRESH_SLOW, **change), 'before-start'))
+            for change in (dict(version=[]), dict(version=1.0), dict(extra=True)):
+                value = report(slow=FRESH_SLOW)
+                value['pending_migrations'][0].update(change)
+                self.assertTrue(tool.check_upgrade_report(value, 'before-start'))
+            self.assertTrue(tool.check_upgrade_report(report(applied=80), 'unknown'))
+        renamed = [*MIGRATIONS[:-1], dict(MIGRATIONS[-1], name='other')]
+        with filled(MIGRATION_LIST_SHA256=tool.migration_list_sha256(renamed)):
+            self.assertTrue(tool.check_upgrade_report(report(slow=FRESH_SLOW, pending_migrations=renamed), 'before-start'))
 
     def test_each_stop_is_named(self):
         drift = report()
@@ -472,6 +525,14 @@ class UpgradeCheckTests(unittest.TestCase):
             pins = self.setup(root)
             host = FakeHost({(str(tool.CP_BIN / 'control-plane-recovery'),): json.dumps(report(prebuild_recommended=True))})
             with self.assertRaisesRegex(tool.Refused, 'prebuild_recommended'):
+                self.run_check(pins, host)
+
+    def test_upgrade_check_refuses_duplicate_json_members(self):
+        with sandbox() as root:
+            pins = self.setup(root)
+            output = '{"applied_version":1,' + json.dumps(report(slow=FRESH_SLOW))[1:]
+            host = FakeHost({(str(tool.CP_BIN / 'control-plane-recovery'),): output})
+            with self.assertRaisesRegex(tool.Refused, 'duplicate JSON member'):
                 self.run_check(pins, host)
 
     def test_payload_runs_upgrade_check_with_no_arguments(self):

@@ -43,17 +43,45 @@ class HelperCrashTests(unittest.TestCase):
         source=Path(__file__).with_name('service_split_smoke.py').read_text()
         tree=ast.parse(source)
         branch=next(node for node in ast.walk(tree) if isinstance(node,ast.If) and isinstance(node.test,ast.BoolOp) and 'options.helper_crash_recovery' in ast.unparse(node.test) and 'helper_crash_process' in ast.unparse(node.test))
-        with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary);work=root/'private-work';work.mkdir();report=root/'report';report.mkdir()
-            sentinel=work/'trusted-config';sentinel.write_text('retained')
-            commands=[];stopped=[]
-            result={'passed':False,'helper_crash_process':{'stage':'explicit_recovery'}}
-            environment={'options':types.SimpleNamespace(helper_crash_recovery=True),'result':result,'deferred_cleanup':False,'command':lambda *args:commands.append(args),'stop':lambda:stopped.append(True),'runtime_fixture':None,'subprocess':fixture.subprocess,'report':report,'work':work,'schema':'owned_schema','time':time,'started':time.monotonic(),'json':json,'ident':'owned','print':lambda *args,**kwargs:None}
-            with patch.object(fixture.subprocess,'run',return_value=subprocess.CompletedProcess([],0,b'bounded logs',b'')):
-                exec(compile(ast.Module(body=[branch],type_ignores=[]),'retention-branch','exec'),environment)
-            self.assertTrue(environment['deferred_cleanup']);self.assertTrue(result['retained_for_recovery']);self.assertFalse(result['cleanup_verified'])
-            self.assertEqual(commands,[('systemctl','stop','agents-cloud-node.service')]);self.assertEqual(stopped,[True])
-            self.assertTrue(sentinel.exists());self.assertTrue((report/'result.json').exists())
+        # Execute the real predicate and its adjacent assignment. A failed
+        # managed checkpoint can require the same retention without a helper crash.
+        block = next(n.finalbody for n in ast.walk(tree)
+                     if isinstance(n, ast.Try) and branch in n.finalbody)
+        assignment = block[block.index(branch)-1]
+        self.assertIsInstance(assignment, ast.Assign)
+        self.assertEqual(ast.unparse(assignment.targets[0]), 'failed_checkpoint')
+        code = compile(ast.Module(body=[assignment, branch], type_ignores=[]),
+                       'retention-branch', 'exec')
+        for helper in (True, False):
+            with self.subTest(helper_crash=helper), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                work, report = root/'private-work', root/'report'
+                work.mkdir()
+                report.mkdir()
+                sentinel = work/'trusted-config'
+                sentinel.write_text('retained')
+                commands, stopped = [], []
+                result = {'passed': False}
+                if helper:
+                    result['helper_crash_process'] = {'stage': 'explicit_recovery'}
+                environment = {
+                    'options': types.SimpleNamespace(helper_crash_recovery=helper, managed_checkpoint=not helper),
+                    'applied': True, 'result': result, 'deferred_cleanup': False,
+                    'command': lambda *args: commands.append(args), 'stop': lambda: stopped.append(True),
+                    'runtime_fixture': None, 'subprocess': fixture.subprocess, 'report': report,
+                    'work': work, 'schema': 'owned_schema', 'time': time, 'started': time.monotonic(),
+                    'json': json, 'ident': 'owned', 'print': lambda *args, **kwargs: None,
+                }
+                with patch.object(fixture.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'bounded logs', b'')):
+                    exec(code, environment)
+                self.assertTrue(environment['deferred_cleanup'])
+                self.assertTrue(result['retained_for_recovery'])
+                self.assertFalse(result['cleanup_verified'])
+                self.assertNotIn('retention_errors', result)
+                self.assertEqual(commands, [('systemctl', 'stop', 'shapebox-node.service')])
+                self.assertEqual(stopped, [True])
+                self.assertEqual(sentinel.read_text(), 'retained')
+                self.assertEqual(json.loads((report/'result.json').read_bytes()), result)
 
     def test_ready_requires_exact_node_scope_and_generation_bound_capability(self):
         qualification={'generation':'g','receipt':{'host_generation':{'runtime_profile_sha256':'shape'}}}

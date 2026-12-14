@@ -17,6 +17,10 @@ func TestCheckpointColdDisposalStableRetry(t *testing.T) {
 			loginResponse(w)
 			return
 		}
+		if r.Method == "GET" && r.URL.Path == "/v1/projects/project1/machines/machine1/checkpoint-cold-recover" {
+			w.Write(bytes.Replace(coldAdmissionFixture("disposal_command"), []byte("project1"), []byte("other"), 1))
+			return
+		}
 		if r.Method == "GET" {
 			w.Write([]byte(`{"can_manage":true}`))
 			return
@@ -30,7 +34,11 @@ func TestCheckpointColdDisposalStableRetry(t *testing.T) {
 			http.Error(w, "lost", 503)
 			return
 		}
-		w.Write([]byte(`{"cold_recovery":{"operation_id":"accepted"}}`))
+		if len(bodies) == 2 {
+			w.Write(coldAdmissionFixture("")) // The original boot alone cannot confirm disposal.
+			return
+		}
+		w.Write(coldAdmissionFixture("disposal_command"))
 	}))
 	defer server.Close()
 	dir := privateDir(t)
@@ -41,14 +49,31 @@ func TestCheckpointColdDisposalStableRetry(t *testing.T) {
 	if _, e := c.Mutate(context.Background(), "request1", "project1", "checkpoint-cold-dispose", "machine1"); e == nil {
 		t.Fatal("lost reply hidden")
 	}
+	if _, e := c.Mutate(t.Context(), "request1", "project1", "checkpoint-cold-dispose", "machine1"); e == nil {
+		t.Fatal("incomplete disposal reply accepted")
+	}
 	c.Close()
 	c = openTest(t, server.URL, dir)
 	defer c.Close()
 	if _, e := c.Mutate(context.Background(), "request1", "project1", "checkpoint-cold-dispose", "machine1"); e != nil {
 		t.Fatal(e)
 	}
-	if len(bodies) != 2 || !bytes.Equal(bodies[0], bodies[1]) {
+	if len(bodies) != 3 || !bytes.Equal(bodies[0], bodies[1]) || !bytes.Equal(bodies[0], bodies[2]) {
 		t.Fatal("request changed")
+	}
+	if data, err := c.Get(t.Context(), "project1", "checkpoint-cold-status", "machine1"); err == nil || data != nil {
+		t.Fatal("foreign cold status shown")
+	}
+	var saved pendingRequest
+	if err := c.store.read("request-request1.json", &saved); err != nil {
+		t.Fatal(err)
+	}
+	saved.Response = coldAdmissionFixture("")
+	if err := c.store.write("request-request1.json", saved); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := c.Mutate(t.Context(), "request1", "project1", "checkpoint-cold-dispose", "machine1"); err == nil || data != nil || len(bodies) != 3 {
+		t.Fatal("incomplete cached response shown or mutation repeated")
 	}
 	var body map[string]any
 	if json.Unmarshal(bodies[0], &body) != nil || len(body) != 1 || body["key"] == nil {

@@ -26,7 +26,8 @@ from pathlib import Path
 LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 RUNBOOK = 'docs/runbooks/m3-installed-fault-matrix.md'
-AWAITING = True
+AWAITING = False
+MERGE = '45bd688fe7af8ee404868366d3763dd8a0e189e5'
 PLACEHOLDER = '<pinned at merge>'
 DRIVERS = ('scripts/lab/m3_fm_g1_kill.py', 'scripts/lab/guest_agent_crash_fixture.py',
            'scripts/lab/stream-close-client/main.go', 'scripts/lab/m3_fm_t2_browser.mjs')
@@ -76,6 +77,9 @@ class Pins(unittest.TestCase):
 
     def test_rows_match_the_committed_bytes(self):
         check(self.text, ROOT)
+        if not AWAITING:
+            self.assertRegex(MERGE, r'^[0-9a-f]{40}$')
+            self.assertIn('G1, T1 and T2 source merge: `%s`' % MERGE, self.text)
 
     def test_every_case_row_pins_its_driver(self):
         rows = {line.split(' | ')[0]: line for line in self.text.splitlines() if line.split(' | ')[0] in ('| **G1**', '| **T1**', '| **T2**')}

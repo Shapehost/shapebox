@@ -756,5 +756,227 @@ tests:
               instance: above
             exp_annotations:
               summary: "The outbox table is larger than the configured threshold"
-              description: "outbox_events holds 2GiB with indexes, above outbox_alert_table_bytes for an hour. Nothing prunes it yet; plan database space or retention (OPS-12)."
+              description: "outbox_events holds 2GiB with indexes, above outbox_alert_table_bytes for an hour. Check database space and runtime event retention (OPS-12)."
               runbook_url: "docs/runbooks/alerts.md#shapeboxoutboxtablelarge"
+
+  # Holds on maintenance nodes can exceed the remaining allocatable
+  # capacity. CPU reservations do not contribute to this disk alert.
+  - interval: 30s
+    input_series:
+      - series: 'shapebox_capacity_reserved{job="shapebox-control-plane",instance="cp",resource="disk_mib"}'
+        values: '1100x30 900x3'
+      - series: 'shapebox_capacity_allocatable{job="shapebox-control-plane",instance="cp",resource="disk_mib"}'
+        values: '1000x34'
+      - series: 'shapebox_capacity_reserved{job="shapebox-control-plane",instance="cp",resource="vcpu"}'
+        values: '16x34'
+      - series: 'shapebox_capacity_allocatable{job="shapebox-control-plane",instance="cp",resource="vcpu"}'
+        values: '16x34'
+    alert_rule_test:
+      - eval_time: 14m30s
+        alertname: ShapeboxCapacityDiskNearlyFull
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ShapeboxCapacityDiskNearlyFull
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: shapebox-control-plane
+              instance: cp
+              resource: disk_mib
+            exp_annotations:
+              summary: "Over 90% of allocatable node disk is reserved"
+              description: "Reserved/allocatable disk is 110%; new machines, snapshots and checkpoints will be refused for capacity."
+              runbook_url: docs/runbooks/alerts.md#shapeboxcapacitydisknearlyfull
+      - eval_time: 15m30s
+        alertname: ShapeboxCapacityDiskNearlyFull
+        exp_alerts: []
+
+  # A fence keeps the machine resuming until completion. Only a sustained
+  # queue on this control plane should fire, even with other fenced rows.
+  - interval: 30s
+    input_series:
+      - series: 'shapebox_checkpoints{job="shapebox-control-plane",instance="cp",state="damage_fencing"}'
+        values: '1x19 2 0x3'
+      - series: 'shapebox_checkpoints{job="shapebox-control-plane",instance="cp",state="damage_fenced"}'
+        values: '3x20 5x3'
+      - series: 'shapebox_checkpoints{job="shapebox-control-plane",instance="brief",state="damage_fencing"}'
+        values: '1x18 0x5'
+      - series: 'shapebox_checkpoints{job="other",instance="cp",state="damage_fencing"}'
+        values: '7x24'
+    alert_rule_test:
+      - eval_time: 9m30s
+        alertname: ShapeboxCheckpointDamageFencePending
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ShapeboxCheckpointDamageFencePending
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: shapebox-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "Checkpoint damage fences have been pending for ten minutes"
+              description: "2 pending now. Check node delivery and helper receipts. Compute and storage reservations remain held while a fence is pending."
+              runbook_url: docs/runbooks/alerts.md#shapeboxcheckpointdamagefencepending
+      - eval_time: 10m30s
+        alertname: ShapeboxCheckpointDamageFencePending
+        exp_alerts: []
+
+  # Half the API traffic returns 5xx. Both rate and ratio gates are met.
+  - interval: 30s
+    input_series:
+      - series: 'shapebox_http_requests_total{job="shapebox-control-plane",instance="test",route_class="project",status_class="5xx"}'
+        values: '0+60x24'
+      - series: 'shapebox_http_requests_total{job="shapebox-control-plane",instance="test",route_class="project",status_class="2xx"}'
+        values: '0+60x24'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ShapeboxAPIErrorRateHigh
+        exp_alerts: []
+      - eval_time: 10m30s
+        alertname: ShapeboxAPIErrorRateHigh
+        exp_alerts:
+          - exp_labels: {job: shapebox-control-plane, instance: test, component: control-plane, severity: warning}
+            exp_annotations:
+              summary: "Over 5% of control-plane API requests answer 5xx"
+              description: "5xx ratio 50% over 5 minutes."
+              runbook_url: docs/runbooks/alerts.md#shapeboxapierrorratehigh
+      - eval_time: 5m
+        alertname: ShapeboxAPIErrorRateCritical
+        exp_alerts: []
+      - eval_time: 5m30s
+        alertname: ShapeboxAPIErrorRateCritical
+        exp_alerts:
+          - exp_labels: {job: shapebox-control-plane, instance: test, component: control-plane, severity: critical}
+            exp_annotations:
+              summary: "Over 25% of control-plane API requests answer 5xx"
+              description: "5xx ratio 50% over 5 minutes."
+              runbook_url: docs/runbooks/alerts.md#shapeboxapierrorratehigh
+
+  # Exclude stale heartbeats, sanctioned stacks and machines still resuming.
+  - interval: 30s
+    input_series:
+      - series: 'shapebox_nodes{job="shapebox-control-plane",instance="test",state="Validating"}'
+        values: '3x62'
+      - series: 'shapebox_nodes_heartbeat_stale{job="shapebox-control-plane",instance="test"}'
+        values: '2x62'
+      - series: 'shapebox_nodes_host_stack{job="shapebox-control-plane",instance="test",state="sanctioned"}'
+        values: '4x62'
+      - series: 'shapebox_nodes_host_stack{job="shapebox-control-plane",instance="test",state="changed"}'
+        values: '1x62'
+      - series: 'shapebox_nodes_host_stack{job="shapebox-control-plane",instance="test",state="unverified"}'
+        values: '1x62'
+      - series: 'shapebox_machines{job="shapebox-control-plane",instance="test",state="resuming"}'
+        values: '4x62'
+      - series: 'shapebox_machines{job="shapebox-control-plane",instance="test",state="recovery_required"}'
+        values: '1x62'
+      - series: 'shapebox_machines{job="shapebox-control-plane",instance="test",state="resume_refused"}'
+        values: '2x62'
+      - series: 'shapebox_checkpoint_resume_failures_recent{job="shapebox-control-plane",instance="test",class="busy"}'
+        values: '2x62'
+      - series: 'shapebox_storage_holds_revoked_node{job="shapebox-control-plane",instance="test",kind="checkpoint"}'
+        values: '1x62'
+      - series: 'shapebox_storage_holds_revoked_node{job="shapebox-control-plane",instance="test",kind="resume_copy"}'
+        values: '1x62'
+    alert_rule_test:
+      - eval_time: 29m30s
+        alertname: ShapeboxFleetNodeNotReady
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ShapeboxFleetNodeNotReady
+        exp_alerts:
+          - exp_labels: {job: shapebox-control-plane, instance: test, component: control-plane, severity: warning}
+            exp_annotations:
+              summary: "1 heartbeating node(s) have not been Ready for 30 minutes"
+              description: "The node heartbeats but its qualification is missing, expired or awaiting recovery, or its artifact policy is not approved."
+              runbook_url: docs/runbooks/alerts.md#shapeboxfleetnodenotready
+      - eval_time: 4m30s
+        alertname: ShapeboxFleetHostStackUnsanctioned
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ShapeboxFleetHostStackUnsanctioned
+        exp_alerts:
+          - exp_labels: {job: shapebox-control-plane, instance: test, component: control-plane, severity: warning}
+            exp_annotations:
+              summary: "2 node(s) report a changed or unverified host stack"
+              description: "RAM-checkpoint resumes and new suspensions are refused on these nodes (host_stack_changed / host_stack_unverified) until the stack is restored or sanctioned."
+              runbook_url: docs/runbooks/alerts.md#shapeboxfleethoststackunsanctioned
+      - eval_time: 30s
+        alertname: ShapeboxCheckpointResumeFailed
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ShapeboxCheckpointResumeFailed
+        exp_alerts:
+          - exp_labels: {job: shapebox-control-plane, instance: test, component: control-plane, severity: warning}
+            exp_annotations:
+              summary: "2 checkpoint resume failure(s) reported in the last hour"
+              description: "Nodes reported typed resume failure causes (CKP-12). The machines keep their checkpoints; an operator decides the recovery."
+              runbook_url: docs/runbooks/alerts.md#shapeboxcheckpointresumefailed
+      - eval_time: 9m30s
+        alertname: ShapeboxMachinesNeedRecovery
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ShapeboxMachinesNeedRecovery
+        exp_alerts:
+          - exp_labels: {job: shapebox-control-plane, instance: test, component: control-plane, severity: warning}
+            exp_annotations:
+              summary: "3 machine(s) are recovery_required or resume_refused"
+              description: "These machines wait for an explicit, typed operator recovery; nothing retries them automatically."
+              runbook_url: docs/runbooks/alerts.md#shapeboxmachinesneedrecovery
+      - eval_time: 14m30s
+        alertname: ShapeboxRevokedNodeHoldsCharged
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ShapeboxRevokedNodeHoldsCharged
+        exp_alerts:
+          - exp_labels: {job: shapebox-control-plane, instance: test, component: control-plane, severity: warning}
+            exp_annotations:
+              summary: "2 checkpoint hold(s) remain on revoked nodes"
+              description: "No node receipt can release these holds; they stay charged to their projects (CKP-104)."
+              runbook_url: docs/runbooks/alerts.md#shapeboxrevokednodeholdscharged
+
+  # Collection and cancellation block independently. A refused metric is visible sooner.
+  - interval: 30s
+    input_series:
+      - series: 'shapebox_publication_tombstones_stranded{job="shapebox-control-plane",instance="test",reason="collector_revoked"}'
+        values: '2x122'
+      - series: 'shapebox_publication_cancellations_refused{job="shapebox-control-plane",instance="test",reason="node_journal_full"}'
+        values: '1x122'
+      - series: 'shapebox_metrics_series_refused_total{job="shapebox-control-plane",instance="test"}'
+        values: '0 1x122'
+    alert_rule_test:
+      - eval_time: 59m30s
+        alertname: ShapeboxPublicationTombstonesStranded
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: ShapeboxPublicationTombstonesStranded
+        exp_alerts:
+          - exp_labels: {job: shapebox-control-plane, instance: test, component: control-plane, severity: warning}
+            exp_annotations:
+              summary: "2 publication tombstone(s) are stranded"
+              description: "Their collector is revoked, silent or reports another destination identity, or (with publication_collector_holders enforce) is not an eligible collector holder, so the collection hand-out will not give them out."
+              runbook_url: docs/runbooks/alerts.md#shapeboxpublicationtombstonesstranded
+      - eval_time: 59m30s
+        alertname: ShapeboxPublicationCancellationsRefused
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: ShapeboxPublicationCancellationsRefused
+        exp_alerts:
+          - exp_labels: {job: shapebox-control-plane, instance: test, component: control-plane, severity: warning}
+            exp_annotations:
+              summary: "1 publication cancellation(s) cannot be journaled by their node"
+              description: "The publications stay canceling and keep their holds until the node's publication journal shrinks."
+              runbook_url: docs/runbooks/alerts.md#shapeboxpublicationcancellationsrefused
+      - eval_time: 1m
+        alertname: ShapeboxControlPlaneMetricsRefused
+        exp_alerts: []
+      - eval_time: 1m30s
+        alertname: ShapeboxControlPlaneMetricsRefused
+        exp_alerts:
+          - exp_labels: {job: shapebox-control-plane, instance: test, component: control-plane, severity: warning}
+            exp_annotations:
+              summary: "The control-plane metrics registry refused series"
+              description: "A label combination exceeded a series cap or was invalid; some metric values are missing. This is a bug to report."
+              runbook_url: docs/runbooks/alerts.md#metrics-series-refused

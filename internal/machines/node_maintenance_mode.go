@@ -128,7 +128,7 @@ func (s *Store) SetNodeMaintenanceMode(ctx context.Context, actor, node string, 
 			return NodeMaintenanceModeResult{}, e
 		}
 		out.Mode, out.Replayed, out.ChangedAt = current, true, out.ChangedAt.UTC()
-		return out, tx.Commit()
+		return confirmedResult(out, tx.Commit())
 	}
 	if current != t.From {
 		return NodeMaintenanceModeResult{}, ErrConflict
@@ -143,7 +143,11 @@ func (s *Store) SetNodeMaintenanceMode(ctx context.Context, actor, node string, 
 	// SEC-07 (audit design §2.2): the transition is recorded with its
 	// administrator as the last step of its transaction; an exact retry
 	// replays above and records nothing.
-	if e = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "node.maintenance.set", audit.OutcomeSucceeded).Target("", node).With("from_mode", t.From, "to_mode", t.To, "sequence", out.Sequence)); e != nil {
+	events, e := maintenanceUpgradeEvents(ctx, tx, node, t.From, t.To, audit.Admin(actor, "node.maintenance.set", audit.OutcomeSucceeded).Target("", node).With("from_mode", t.From, "to_mode", t.To, "sequence", out.Sequence))
+	if e != nil {
+		return NodeMaintenanceModeResult{}, e
+	}
+	if e = audit.RecordAndCommit(ctx, tx, events...); e != nil {
 		return NodeMaintenanceModeResult{}, e
 	}
 	return out, nil

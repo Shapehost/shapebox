@@ -1,13 +1,11 @@
 """One qualified Android API machine; distinct from managed checkpoint acceptance."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import secrets
-import shutil
 import time
-from android_managed_contract import SHAPE, SHAPE_SHA, MIB, bind_profile
+from android_managed_contract import measure_local, local_headroom, SHAPE, SHAPE_SHA, MIB, bind_profile
 from android_persistent_acceptance import validate_candidate, private_read, unique_object, KERNEL_SHA, TEXT_IME_SHA
 
 
@@ -21,8 +19,10 @@ def resources():
 def admit(observed):
     expected=resources()
     for key in ('runtime_capacity','qualification_reserve','project_quota'):
-        if observed.get(key)!=expected[key]:raise ValueError('Single Android '+key+' differs')
-    for key,minimum in [('available_memory_bytes',expected['required_available_memory_bytes']),('free_bytes',expected['required_free_bytes']),('vcpus',4)]:
+        values = observed.get(key)
+        if not isinstance(values, dict) or values != expected[key] or any(type(v) is not int for v in values.values()):
+            raise ValueError('Single Android '+key+' differs')
+    for key,minimum in [('available_memory_bytes',expected['required_available_memory_bytes']),('free_bytes',expected['required_free_bytes']),('vcpus',expected['required_vcpus'])]:
         if type(observed.get(key)) is not int or observed[key]<minimum:raise ValueError('Insufficient single Android '+key)
     return expected
 
@@ -47,22 +47,25 @@ def load(path,binary_directory):
     return dict(value,api_only=True)
 
 
-def preflight():
-    r=resources()
-    memory={line.split(':')[0]:int(line.split()[1])*1024 for line in Path('/proc/meminfo').read_text().splitlines()}
-    observed=dict(runtime_capacity=r['runtime_capacity'],project_quota=r['project_quota'],qualification_reserve=r['qualification_reserve'],free_bytes=shutil.disk_usage('/var/lib/agents-cloud').free,available_memory_bytes=memory['MemAvailable'],vcpus=len(os.sched_getaffinity(0)))
+def preflight(workspace=Path('/var/lib/agents-cloud/runs')):
+    r = resources()
+    observed = dict(runtime_capacity=r['runtime_capacity'], project_quota=r['project_quota'],
+                    qualification_reserve=r['qualification_reserve'], **measure_local(workspace))
     admit(observed)
     return observed
 
 
 def prepare(fixture,config):
-    candidate=Path(config['candidate']);r=resources();observed=preflight()
+    candidate=Path(config['candidate']);r=resources();preflight(Path(fixture.profile['workspace']))
     rows=validate_candidate(candidate,hashlib.sha256(Path(fixture.guest).read_bytes()).hexdigest())
     if 'busybox' not in rows or hashlib.sha256(private_read(Path(config['kernel']),64<<20)).hexdigest()!=KERNEL_SHA:raise ValueError('Android artifact pin mismatch')
     if any(Path(fixture.profile['workspace']).iterdir()):raise ValueError('Android workspace must be fresh')
+    # Hashing the 12 GiB disk pair can outlast the initial capacity reading.
+    observed = preflight(Path(fixture.profile['workspace']))
     fixture.profile=bind_profile(fixture.profile,kernel_path=config['kernel'],kernel_sha256=KERNEL_SHA,root_path=str(candidate/'root.ext4'),root_sha256=rows['root.ext4'],data_path=str(candidate/'data.ext4'),data_sha256=rows['data.ext4'],guest_profile_sha256=rows['android-profile.json'])
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
-    return dict(directory=str(candidate),manifest_sha256=hashlib.sha256((candidate/'SHA256SUMS').read_bytes()).hexdigest(),root_sha256=rows['root.ext4'],data_sha256=rows['data.ext4'],shape=r['shape'],shape_sha256=r['shape_sha256'],android_api_resources=r,resource_observation=observed)
+    return dict(directory=str(candidate),manifest_sha256=hashlib.sha256((candidate/'SHA256SUMS').read_bytes()).hexdigest(),root_sha256=rows['root.ext4'],data_sha256=rows['data.ext4'],shape=r['shape'],shape_sha256=r['shape_sha256'],android_api_resources=r,
+                resource_observation=observed, resource_headroom=local_headroom(observed, r))
 
 BROWSER_CHECKS=frozenset(('ordinary_session','describe_v2','upload_committed','installed_package_hash','package_list','package_launch','native_frame','native_png','tap_swipe_home_back','viewer_control_denied','cross_project_denied','foreign_session_denied','revocation_invalidates_export','console_clean'))
 

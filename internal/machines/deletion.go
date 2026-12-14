@@ -78,7 +78,7 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 		if e != nil {
 			return empty, false, e
 		}
-		return d, true, tx.Commit()
+		return confirmedAdmission(d, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -177,7 +177,7 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if stopOperation != "" {
 		ev = ev.With("stop_operation_id", stopOperation)
 	}
-	return d, false, audit.RecordAndCommit(ctx, tx, ev)
+	return confirmedAdmission(d, false, audit.RecordAndCommit(ctx, tx, ev))
 }
 func (s *Store) AuthorizeDelete(ctx context.Context, leaf *x509.Certificate, operation, hash string) (DeleteAuthorization, error) {
 	var empty DeleteAuthorization
@@ -245,7 +245,7 @@ func (s *Store) AuthorizeDelete(ctx context.Context, leaf *x509.Certificate, ope
 	if e != nil {
 		return empty, e
 	}
-	return DeleteAuthorization{Grant: g, DeleteOperationID: d.OperationID}, tx.Commit()
+	return confirmedResult(DeleteAuthorization{Grant: g, DeleteOperationID: d.OperationID}, tx.Commit())
 }
 func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r hostruntime.DeleteReceipt) (DeletionCompletion, bool, error) {
 	var empty DeletionCompletion
@@ -295,10 +295,14 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 		if !bytes.Equal(previousHash, hash[:]) {
 			return empty, false, ErrConflict
 		}
-		if json.Unmarshal(previousCompletion, &empty) != nil {
+		var previous DeletionCompletion
+		if json.Unmarshal(previousCompletion, &previous) != nil {
 			return empty, false, ErrConflict
 		}
-		return empty, true, tx.Commit()
+		if e = tx.Commit(); e != nil {
+			return empty, false, e
+		}
+		return previous, true, nil
 	}
 	disposedCheckpoint, disposal, disposed, e := suspendDisposedHold(ctx, tx, m, "deleted")
 	if e != nil {
@@ -395,5 +399,10 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 	if e = observationEvent(ctx, tx, d.OperationID, "machine.runtime_observed", m.ObservedRevision+1, payload); e != nil {
 		return empty, false, e
 	}
-	return result, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, node, "machine.delete", m.ProjectID, m.ID, d.OperationID, hash[:]))
+	// A release is only confirmed once the settlement and its audit event
+	// commit together. On an uncertain commit the node can retry this receipt.
+	if e = audit.RecordAndCommit(ctx, tx, completionEvent(leaf, node, "machine.delete", m.ProjectID, m.ID, d.OperationID, hash[:])); e != nil {
+		return empty, false, e
+	}
+	return result, false, nil
 }

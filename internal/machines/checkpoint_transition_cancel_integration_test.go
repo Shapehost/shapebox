@@ -166,6 +166,14 @@ func (f cancelFixture) count(t *testing.T, q string, args ...any) int {
 // recover the canceled command afterwards. The checkpoint can be admitted
 // again, with the same machine generation.
 func TestTransitionCancelRestoresPreAdmissionState(t *testing.T) {
+	testTransitionCancelRestoresPreAdmissionState(t, false)
+}
+
+func TestTransitionCancelCommitFailure(t *testing.T) {
+	testTransitionCancelRestoresPreAdmissionState(t, true)
+}
+
+func testTransitionCancelRestoresPreAdmissionState(t *testing.T, inject bool) {
 	f := newCancelFixture(t)
 	c := f.r.Command
 	machine, op := c.MachineID, c.OperationID
@@ -174,10 +182,9 @@ func TestTransitionCancelRestoresPreAdmissionState(t *testing.T) {
 	if e := f.db.QueryRowContext(f.ctx, `SELECT desired_revision,observed_revision FROM machines WHERE id=$1`, machine).Scan(&revisions[0], &revisions[1]); e != nil {
 		t.Fatal(e)
 	}
-	out, replay, err := f.cancel("cancel", f.request())
-	if err != nil || replay {
-		t.Fatal("cancel", err, replay)
-	}
+	out := checkpointCommitStatus(t, f.ctx, f.s, inject, op, "canceled", func(store *Store) (TransitionCancelOperation, bool, error) {
+		return store.CancelCheckpointTransition(f.ctx, "admin", execProject, machine, "cancel", f.request())
+	})
 	if out.Outcome != TransitionCancelOutcome || out.Acknowledgement != "closed_unrun" || out.ResumeOperationID != op || out.CommandSHA256 != c.SHA256() || out.RestoredOperationID != c.PreviousOperationID || out.RestoredState != "resume_retryable" || !out.PreparationIssued || out.ReleasedCopyDiskMiB != c.Template.MemoryMiB+c.Template.DiskMiB+64 {
 		t.Fatalf("record %+v", out)
 	}

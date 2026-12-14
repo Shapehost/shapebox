@@ -215,7 +215,11 @@ func (s *Store) ConfigureCapacity(ctx context.Context, actor, node string, c Cap
 			ev = ev.With("previous_resource_policy_sha256", oldPin.String)
 		}
 	}
-	return audit.RecordAndCommit(ctx, tx, ev)
+	events, e := maintenanceUpgradeEvents(ctx, tx, node, oldMode, nodeMode(c.Maintenance, drain), ev)
+	if e != nil {
+		return e
+	}
+	return audit.RecordAndCommit(ctx, tx, events...)
 }
 func (s *Store) ConfigureQuota(ctx context.Context, actor, project string, q Quota) error {
 	if !text(actor, 128) || !text(project, 128) || !text(q.Pool, 128) || q.Machines < 1 || q.Machines > 1000000 || !capacityValid(Capacity{VCPUs: q.VCPUs, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB}) {
@@ -319,7 +323,7 @@ func (s *Store) RegisterTemplate(ctx context.Context, actor, key string, spec Te
 		if e != nil {
 			return empty, false, e
 		}
-		return t, true, tx.Commit()
+		return confirmedRelease(t, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e

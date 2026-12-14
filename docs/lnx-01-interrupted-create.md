@@ -63,7 +63,7 @@ replays the existing route. "Recovery" means explicit operator recovery
 
 | # | Durable step | Code | Marker / record | Helper crash | Node-agent crash | Host power loss |
 |---|---|---|---|---|---|---|
-| 0 | CP create: machine, reservation, command in one transaction | `internal/machines/admission.go:44` | CP rows | n/a | n/a | Before commit nothing exists; after commit the keyed retry returns it (`create_retry_integration_test.go:37`) |
+| 0 | CP create: machine, reservation, command in one transaction | `internal/machines/admission.go:272-305` | CP rows | n/a | n/a | Before commit nothing exists; after commit the keyed retry returns it (`create_retry_integration_test.go:37`) |
 | 1 | Agent persists the command, acks, persists the receipt | `internal/nodeclient/commands.go:78`, `:82`, `:93` | `command-inbox/<id>.command.json`, `.receipt.json` | n/a | Inbox re-read; unacked command acked again | Same; immutable files are fsynced |
 | 2 | Start grant | `internal/machines/authorization.go:14` | CP grant | n/a | Fresh grant on retry | Same |
 | 3 | Fleet route = host capacity reservation | `internal/hostruntime/fleet.go:557` | `fleet/<id>.json` | No intent: `Inspect` answers not-found, the route keeps the slot reserved, and the retry completes the create | The helper start continues on the manager context (`persistent.go:192`); the agent's retry finds it | Route lost (nothing to do) or durable (retry) |

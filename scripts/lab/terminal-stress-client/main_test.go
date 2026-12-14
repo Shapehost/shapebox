@@ -91,7 +91,13 @@ func (f *fakeCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if e != nil {
 				return
 			}
-			if !bytes.Contains(b, []byte(`"op":"read"`)) {
+			// Every stream must advance its own cursor, including the observer.
+			var read struct {
+				Op       string
+				Cursor   *int
+				MaxBytes int `json:"max_bytes"`
+			}
+			if json.Unmarshal(b, &read) != nil || read.Op != "read" || read.Cursor == nil || *read.Cursor != offset || read.MaxBytes != 4096 {
 				ws.Close(4002, "invalid_message")
 				return
 			}
@@ -138,7 +144,17 @@ type env struct {
 }
 
 func private(t *testing.T) string {
-	wd, _ := os.Getwd()
+	t.Helper()
+	wd, e := os.Getwd()
+	if e != nil {
+		t.Fatal(e)
+	}
+	// A temporary macOS checkout can be reached through /var. Create
+	// fixtures under the physical path so Protected sees no symlinks.
+	wd, e = filepath.EvalSymlinks(wd)
+	if e != nil {
+		t.Fatal(e)
+	}
 	d, e := os.MkdirTemp(wd, ".s1-")
 	if e != nil {
 		t.Fatal(e)
@@ -207,15 +223,25 @@ func TestShareHeldWhileTheObserverContinues(t *testing.T) {
 		t.Fatal(code, out.String())
 	}
 	r := receipt(t, ev)
-	if r["verdict"] != "share_held" {
-		t.Fatal(r["verdict"])
+	for key, want := range map[string]any{
+		"verdict": "share_held", "case": "S1", "run": runID, "boot_id": boot,
+		"project": stressProj, "machine": stressMach, "observer_project": obsProj,
+		"observer_machine": obsMach, "streams": float64(4), "duration_s": float64(10),
+	} {
+		if r[key] != want {
+			t.Errorf("receipt %s = %v, want %v", key, r[key], want)
+		}
 	}
 	obs := r["observer"].(map[string]any)
-	if obs["close_code"].(float64) != 0 || obs["calls_ok"].(float64) < 10 || obs["slowest_call_ms"] == nil {
+	if obs["role"] != "observer" || obs["close_code"].(float64) != 0 || obs["calls_ok"].(float64) < 10 || obs["slowest_call_ms"] == nil {
 		t.Fatal("observer", obs)
 	}
-	for _, s := range r["stress"].([]any) {
-		if m := s.(map[string]any); m["close_code"].(float64) != 0 || m["calls_ok"].(float64) < 10 {
+	streams := r["stress"].([]any)
+	if len(streams) != 4 {
+		t.Fatalf("got %d stress streams, want 4", len(streams))
+	}
+	for i, s := range streams {
+		if m := s.(map[string]any); m["role"] != "stress" || m["index"] != float64(i) || m["close_code"].(float64) != 0 || m["calls_ok"].(float64) < 10 {
 			t.Fatal("stress stream", m)
 		}
 	}

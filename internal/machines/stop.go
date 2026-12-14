@@ -73,7 +73,7 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 		if e != nil {
 			return empty, false, e
 		}
-		return d, true, tx.Commit()
+		return confirmedAdmission(d, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -124,7 +124,7 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 	if e = observationEvent(ctx, tx, op, "operation.requested", 0, payload); e != nil {
 		return empty, false, e
 	}
-	return d, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "machine.stop", audit.OutcomeAccepted).Target(project, machine).Operation(op))
+	return confirmedAdmission(d, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "machine.stop", audit.OutcomeAccepted).Target(project, machine).Operation(op)))
 }
 func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, operation, hash string) (StopAuthorization, error) {
 	var empty StopAuthorization
@@ -181,7 +181,7 @@ func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, opera
 	if e != nil {
 		return empty, e
 	}
-	return StopAuthorization{Grant: g, StopOperationID: d.OperationID}, tx.Commit()
+	return confirmedResult(StopAuthorization{Grant: g, StopOperationID: d.OperationID}, tx.Commit())
 }
 func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r StopResult) (StopCompletion, bool, error) {
 	var empty StopCompletion
@@ -229,9 +229,9 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	}
 	if previousHash != nil {
 		if !bytes.Equal(previousHash, hash[:]) || json.Unmarshal(previousCompletion, &empty) != nil {
-			return empty, false, ErrConflict
+			return StopCompletion{}, false, ErrConflict
 		}
-		return empty, true, tx.Commit()
+		return confirmedRelease(empty, true, tx.Commit())
 	}
 	if m.CurrentOperationID != c.OperationID || (m.DesiredState != "stopped" && m.DesiredState != "deleted") || m.ObservedState != "stopped" {
 		return empty, false, ErrConflict
@@ -291,5 +291,5 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_stops SET completed_at=$2,receipt_sha256=$3,runtime_receipt=$4,completion=$5 WHERE operation_id=$1`, d.OperationID, now, hash[:], string(raw), string(encoded)); e != nil {
 		return empty, false, e
 	}
-	return result, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, node, "machine.stop", m.ProjectID, m.ID, d.OperationID, hash[:]))
+	return confirmedRelease(result, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, node, "machine.stop", m.ProjectID, m.ID, d.OperationID, hash[:])))
 }

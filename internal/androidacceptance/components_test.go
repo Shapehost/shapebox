@@ -251,6 +251,8 @@ func TestPrivilegeVerdictFlagsEachViolation(t *testing.T) {
 		"process 1 is":                                 func(x *Privilege) { x.VMMPID = 1 },
 		"is not the operation's helper cgroup":         func(x *Privilege) { x.VMMCgroup = "/system.slice/docker.service" },
 		"/persistent/" + ref.OperationID + "\" is not": func(x *Privilege) { x.VMMCgroup = helperCgroup + ref.OperationID },
+		"missing host runtime scan":                    func(x *Privilege) { x.HostContainerRuntimes = nil },
+		"missing host Android process scan":            func(x *Privilege) { x.HostAndroidProcesses = nil },
 		"no VMM thread evidence":                       func(x *Privilege) { x.VMMThreads = nil },
 		"thread 1 runs as uid [70000 70000 70000 0]": func(x *Privilege) {
 			thread(x, 1, func(t *PrivilegeThread) { t.UID = []string{"70000", "70000", "70000", "0"} })
@@ -357,6 +359,10 @@ func TestExternalObserverStrictEnvelope(t *testing.T) {
 	if l, e := leaks.Leaks(context.Background(), []string{"a", "b"}); e != nil || !l.Empty() {
 		t.Fatal(l, e)
 	}
+	merged := observerScript(t, `echo '{"version":1,"verb":"leaks","operations":["a,b"],"live_processes":[],"work_paths":[],"cgroups":[],"namespaces":[],"host_adb_listeners":[]}'`)
+	if _, e := merged.Leaks(context.Background(), []string{"a", "b"}); e == nil {
+		t.Fatal("one merged operation accepted for two runtime scans")
+	}
 	cpu := observerScript(t, `test "$*" = "cpu --machine m1 --owner-operation o --current-operation c" || exit 9; echo '{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/system.slice/shapebox-helper.service/persistent/c","usage_usec":7,"host_monotonic_ns":9}'`)
 	if s, e := cpu.CPU(context.Background(), ref); e != nil || s.UsageUSec != 7 || s.HostMonotonicNS != 9 {
 		t.Fatal(s, e)
@@ -375,9 +381,21 @@ func TestExternalObserverStrictEnvelope(t *testing.T) {
 			t.Errorf("cpu %s accepted: %+v", name, s)
 		}
 	}
-	clock := observerScript(t, `echo '{"version":1,"verb":"clock","machine_id":"m1","host_before_unix_ms":10,"guest_unix_s":0,"host_after_unix_ms":5}'`)
-	if _, e := clock.Clock(context.Background(), ref); e == nil {
-		t.Fatal("inverted host bracket accepted")
+	for _, fields := range []string{
+		`"host_before_unix_ms":1010,"guest_unix_s":1,"host_after_unix_ms":1005`,
+		`"host_before_unix_ms":1000,"host_after_unix_ms":1010`,
+		`"guest_unix_s":1,"host_after_unix_ms":1010`,
+		`"host_before_unix_ms":1000,"guest_unix_s":1`,
+		`"host_before_unix_ms":1000,"guest_unix_s":2305843009213693953,"host_after_unix_ms":1010`,
+	} {
+		clock := observerScript(t, `echo '{"version":1,"verb":"clock","machine_id":"m1",`+fields+`}'`)
+		if _, e := clock.Clock(context.Background(), ref); e == nil {
+			t.Errorf("invalid clock evidence accepted: %s", fields)
+		}
+	}
+	clock := observerScript(t, `echo '{"version":1,"verb":"clock","machine_id":"m1","host_before_unix_ms":1000,"guest_unix_s":1,"host_after_unix_ms":1000}'`)
+	if _, e := clock.Clock(context.Background(), ref); e != nil {
+		t.Fatal(e)
 	}
 }
 
@@ -389,7 +407,7 @@ func TestOutcomeValidatesTypedResultAgainstExactRequest(t *testing.T) {
 	stdout, _ := json.Marshal(androidops.Result{Version: 1, OperationID: op, DeviceID: machine, Action: "list", Binding: b, Packages: []string{ProbePackage}})
 	zero, one := 0, 1
 	record := func(status string, code *int, out []byte) machines.ExecRecord {
-		return machines.ExecRecord{ID: op, Status: status, Result: &guestexec.Result{ExitCode: code, Stdout: out, Stderr: []byte("denied\n")}}
+		return machines.ExecRecord{ID: op, MachineID: machine, Status: status, Result: &guestexec.Result{ExecID: op, Status: status, ExitCode: code, Stdout: out, Stderr: []byte("denied\n")}}
 	}
 	a := ClientAPI{}
 	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &zero, stdout), machine, q); o.Result == nil || o.Result.Packages[0] != ProbePackage {
@@ -404,6 +422,22 @@ func TestOutcomeValidatesTypedResultAgainstExactRequest(t *testing.T) {
 	if o := a.outcome(AndroidOutcome{OperationID: op}, record("unknown", &one, stdout), machine, q); o.Refused {
 		t.Fatal("unknown operation counted as a refusal")
 	}
+	for name, mutate := range map[string]func(*machines.ExecRecord){
+		"wrong project":   func(r *machines.ExecRecord) { r.ProjectID = strings.Repeat("a", 32) },
+		"wrong command":   func(r *machines.ExecRecord) { r.Result.CommandSHA256 = strings.Repeat("d", 64) },
+		"wrong operation": func(r *machines.ExecRecord) { r.ID = strings.Repeat("b", 32) },
+		"wrong machine":   func(r *machines.ExecRecord) { r.MachineID = strings.Repeat("c", 32) },
+		"wrong result":    func(r *machines.ExecRecord) { r.Result.ExecID = strings.Repeat("c", 32) },
+		"unknown result":  func(r *machines.ExecRecord) { r.Result.Status = "unknown" },
+	} {
+		for _, code := range []*int{&zero, &one} {
+			r := record("completed", code, stdout)
+			mutate(&r)
+			if o := a.outcome(AndroidOutcome{OperationID: op}, r, machine, q); o.Refused || o.Result != nil {
+				t.Errorf("%s credited at exit %d", name, *code)
+			}
+		}
+	}
 	timedOut := record("completed", &one, nil)
 	timedOut.Result.TimedOut = true
 	if o := a.outcome(AndroidOutcome{OperationID: op}, timedOut, machine, q); o.Refused {
@@ -417,5 +451,34 @@ func TestOutcomeValidatesTypedResultAgainstExactRequest(t *testing.T) {
 	foreign, _ := json.Marshal(androidops.Result{Version: 1, OperationID: op, DeviceID: machine, Action: "list", Binding: other})
 	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &zero, foreign), machine, q); o.Result != nil || o.Refused || o.Status != "invalid_result" {
 		t.Fatalf("stale incarnation accepted: %+v", o)
+	}
+}
+
+func TestLeakVerdictRequiresEveryScan(t *testing.T) {
+	for _, name := range []string{"live_processes", "work_paths", "cgroups", "namespaces", "host_adb_listeners"} {
+		var report Leaks
+		raw := `{"live_processes":[],"work_paths":[],"cgroups":[],"namespaces":[],"host_adb_listeners":[]}`
+		if err := json.Unmarshal([]byte(strings.Replace(raw, `"`+name+`":[]`, `"`+name+`":null`, 1)), &report); err != nil {
+			t.Fatal(err)
+		}
+		if report.Empty() {
+			t.Errorf("credited a missing %s scan as clean", name)
+		}
+	}
+}
+
+func TestExposureRequiresNonLoopbackDropsOnTheExpectedChain(t *testing.T) {
+	for name, replace := range map[string][2]string{
+		"wrong chain":        {"-A INPUT", "-A FORWARD"},
+		"loopback only":      {"! -i lo", "-i lo"},
+		"wrong interface":    {"! -i lo", "! -i eth0"},
+		"conditional source": {"-p tcp", "-s 192.0.2.1 -p tcp"},
+		"preceding return":   {"-A INPUT", "-A INPUT -j RETURN\n-A INPUT"},
+	} {
+		x := goodExposure("m")
+		x.FirewallInputV4 = strings.ReplaceAll(x.FirewallInputV4, replace[0], replace[1])
+		if bad := ExposureVerdict(x); len(bad) == 0 {
+			t.Errorf("credited %s as confinement", name)
+		}
 	}
 }

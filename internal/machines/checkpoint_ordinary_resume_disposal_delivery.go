@@ -53,23 +53,26 @@ func (s *Store) PrepareOrdinaryResumeDisposal(ctx context.Context, leaf *x509.Ce
 		return q, g, err
 	}
 	if len(raw) > 0 && (json.Unmarshal(raw, &q) != nil || !q.Valid() || !q.Repair.IsZero() || q.Command.SHA256() != o.Command.SHA256()) {
-		return q, g, ErrConflict
+		return hostruntime.OrdinaryResumeDisposalPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 	}
 	if !q.ValidAt(now) {
 		q = hostruntime.OrdinaryResumeDisposalPreparationRequest{Version: 1, Command: o.Command, IssuedAt: now, ExpiresAt: now.Add(5 * time.Minute)}
 		if !q.Valid() {
-			return q, g, ErrConflict
+			return hostruntime.OrdinaryResumeDisposalPreparationRequest{}, executiongrant.Grant{}, ErrConflict
 		}
 		body, _ := json.Marshal(q)
 		if _, err = tx.ExecContext(ctx, `UPDATE checkpoint_ordinary_resume_disposals SET preparation_request=$2 WHERE operation_id=$1`, operation, string(body)); err != nil {
-			return q, g, err
+			return hostruntime.OrdinaryResumeDisposalPreparationRequest{}, executiongrant.Grant{}, err
 		}
 	}
 	g, err = s.signer.SignCheckpoint(executiongrant.OrdinaryResumeDisposalPrepareScope, q.SHA256(), r.NodeID, o.Command.Recovery.Command.Resume.Identity.NodeGenerationSHA256, operation, now, q.ExpiresAt)
 	if err != nil {
-		return q, g, err
+		return hostruntime.OrdinaryResumeDisposalPreparationRequest{}, executiongrant.Grant{}, err
 	}
-	return q, g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return hostruntime.OrdinaryResumeDisposalPreparationRequest{}, executiongrant.Grant{}, err
+	}
+	return q, g, nil
 }
 
 func (s *Store) AuthorizeOrdinaryResumeDisposal(ctx context.Context, leaf *x509.Certificate, input hostruntime.OrdinaryResumeDisposalExecution) (executiongrant.Grant, error) {
@@ -112,9 +115,22 @@ func (s *Store) AuthorizeOrdinaryResumeDisposal(ctx context.Context, leaf *x509.
 	if json.Unmarshal(raw, &q) != nil || !q.ValidAt(now) || !q.Repair.IsZero() || q.Command.SHA256() != o.Command.SHA256() || p.Repair != q.Repair || p.RequestSHA256 != q.SHA256() || p.PreparedAt.Before(q.IssuedAt) || p.PreparedAt.After(now.Add(5*time.Second)) || !p.ExpiresAt.After(now) || p.ExpiresAt.After(q.ExpiresAt) {
 		return g, ErrConflict
 	}
+	// Reuse a still-valid grant for this exact execution. A lost
+	// acknowledgement must not consume another slot or extend its deadline.
 	var count int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_ordinary_disposal_grants WHERE operation_id=$1`, o.Command.OperationID).Scan(&count); err != nil {
+	var previous []byte
+	if err = tx.QueryRowContext(ctx, `SELECT count(*),
+ (SELECT grant_body FROM checkpoint_ordinary_disposal_grants WHERE operation_id=$1 AND execution_sha256=$2 ORDER BY sequence DESC LIMIT 1)
+ FROM checkpoint_ordinary_disposal_grants WHERE operation_id=$1`, o.Command.OperationID, input.SHA256()).Scan(&count, &previous); err != nil {
 		return g, err
+	}
+	var recorded executiongrant.Grant
+	if len(previous) > 0 && json.Unmarshal(previous, &recorded) == nil && !recorded.Payload.ExpiresAt.After(p.ExpiresAt) &&
+		executiongrant.VerifyCheckpointFor(s.signer.PublicKey(), recorded, executiongrant.OrdinaryResumeDisposalScope, input.SHA256(), r.NodeID, r.ResumeCommand.NodeGeneration, o.Command.OperationID, now) == nil {
+		if err = tx.Commit(); err != nil {
+			return g, err
+		}
+		return recorded, nil
 	}
 	if count >= 16 {
 		return g, ErrConflict
@@ -125,14 +141,17 @@ func (s *Store) AuthorizeOrdinaryResumeDisposal(ctx context.Context, leaf *x509.
 	}
 	g, err = s.signer.SignCheckpoint(executiongrant.OrdinaryResumeDisposalScope, input.SHA256(), r.NodeID, r.ResumeCommand.NodeGeneration, o.Command.OperationID, now, until)
 	if err != nil {
-		return g, err
+		return executiongrant.Grant{}, err
 	}
 	body, _ := json.Marshal(input)
 	grantBody, _ := json.Marshal(g)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO checkpoint_ordinary_disposal_grants(operation_id,sequence,execution_sha256,request,execution,grant_body) VALUES($1,$2,$3,$4,$5,$6)`, o.Command.OperationID, count+1, input.SHA256(), string(raw), string(body), string(grantBody)); err != nil {
-		return g, err
+		return executiongrant.Grant{}, err
 	}
-	return g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return executiongrant.Grant{}, err
+	}
+	return g, nil
 }
 
 // CompleteOrdinaryResumeDisposal releases only the separately proven failed copy.
@@ -164,7 +183,7 @@ func (s *Store) CompleteOrdinaryResumeDisposal(ctx context.Context, leaf *x509.C
 		if json.Unmarshal(raw, &prior) != nil || prior.SHA256() != input.SHA256() {
 			return zero, false, ErrConflict
 		}
-		return prior, true, tx.Commit()
+		return confirmedRelease(prior, true, tx.Commit())
 	}
 	if err = ordinaryDisposalCurrent(ctx, tx, o, r); err != nil {
 		return zero, false, err
@@ -232,7 +251,7 @@ func (s *Store) CompleteOrdinaryResumeDisposal(ctx context.Context, leaf *x509.C
 	if err = finishOrdinaryDisposalRepairs(ctx, tx, input); err != nil {
 		return zero, false, err
 	}
-	return input, false, tx.Commit()
+	return confirmedRelease(input, false, tx.Commit())
 }
 
 // NextOrdinaryResumeDisposal returns only the exact selected disposal authority. A
@@ -259,7 +278,10 @@ func (s *Store) NextOrdinaryResumeDisposal(ctx context.Context, leaf *x509.Certi
 			return zero, err
 		}
 	}
-	return o, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return zero, err
+	}
+	return o, nil
 }
 
 func ordinaryDisposalIssuedResult(public string, c hostruntime.OrdinaryResumeDisposalCommand, qRaw, eRaw, gRaw []byte, result hostruntime.OrdinaryResumeDisposalResult) bool {

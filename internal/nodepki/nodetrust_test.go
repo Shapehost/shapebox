@@ -250,3 +250,71 @@ func TestNodeCATrustReport(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeTrustRequiresSingleUnambiguousCA(t *testing.T) {
+	issuer, active := trustIssuer(t, time.Now())
+	old := newTestCA(t)
+	trust, err := ParseNodeTrust(active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, raw := range map[string][]byte{
+		"issued leaf":           pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuedLeaf(t, issuer).Raw}),
+		"header":                pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Headers: map[string]string{"role": "recovery_only"}, Bytes: issuer.Certificate().Raw}),
+		"truncated predecessor": append([]byte("-----BEGIN CERTIFICATE-----\nincomplete\n"), active...),
+		"extra member":          append(bytes.Clone(active), old.pem...),
+		"leading garbage":       append([]byte("invalid\n"), active...),
+		"oversized":             append(bytes.Clone(active), bytes.Repeat([]byte(" "), MaxPEMBytes)...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ParseNodeTrust(raw); err == nil {
+				t.Error("invalid legacy trust accepted")
+			}
+			if _, ok := trust.ActiveFor(raw); ok {
+				t.Error("ambiguous CA accepted for new issuance")
+			}
+		})
+	}
+}
+
+func TestNodeCATrustReportRequiresCoherentMembers(t *testing.T) {
+	old, active, unknown := newTestCA(t), newTestCA(t), newTestCA(t)
+	trust := set(NodeTrustActive, active, NodeTrustRecoveryOnly, old)
+	digest := sha256.Sum256(trust.Encode())
+	for name, report := range map[string]NodeCATrustReport{
+		"issuer outside set": trust.Report(digest, &unknown.id.SPKISHA256),
+		"no active CA":       set(NodeTrustRecoveryOnly, old).Report(digest, nil),
+	} {
+		raw, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseNodeCATrustReport(raw); err == nil {
+			t.Error(name, "accepted")
+		}
+	}
+}
+
+func TestNodeCATrustReportRejectsAmbiguousFields(t *testing.T) {
+	old, successor := newTestCA(t), newTestCA(t)
+	trust := set(NodeTrustActive, old, NodeTrustRecoveryOnly, successor)
+	raw, err := json.Marshal(trust.Report(sha256.Sum256(trust.Encode()), &old.id.SPKISHA256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string][2]string{
+		"role alias":        {`"role":"recovery_only"`, `"ROLE":"active"`},
+		"conflicting roles": {`"role":"recovery_only"`, `"role":"recovery_only","role":"active"`},
+		"escaped duplicate": {`"role":"recovery_only"`, `"role":"recovery_only","r\u006fle":"active"`},
+		"duplicate version": {`"version":1`, `"version":1,"version":2`},
+		"null version":      {`"version":1`, `"version":null`},
+		"version alias":     {`"version":1`, `"VERSION":1`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := strings.Replace(string(raw), change[0], change[1], 1)
+			if _, err := ParseNodeCATrustReport([]byte(bad)); err == nil || errors.Is(err, ErrUnknownNodeCATrustReport) {
+				t.Fatalf("malformed report did not refuse heartbeat: %v", err)
+			}
+		})
+	}
+}

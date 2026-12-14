@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -41,7 +42,7 @@ func TestOperationEventParserScopedContiguousBounded(t *testing.T) {
 			cursor := ""
 			revision := int64(-1)
 			count := 0
-			_, e := readOperationEvents(strings.NewReader(tc.input), "p", "op", &cursor, &revision, func() (bool, error) { count++; return false, nil })
+			_, e := readOperationEvents(strings.NewReader(tc.input), "p", "op", &cursor, &revision, func(int64) (bool, error) { count++; return false, nil })
 			if (e != nil) != tc.bad || count != tc.count {
 				t.Fatalf("error=%v refreshes=%d", e, count)
 			}
@@ -52,7 +53,7 @@ func TestOperationEventCursorAdvancesOnlyAfterSnapshot(t *testing.T) {
 	cursor := ""
 	revision := int64(-1)
 	failure := errors.New("snapshot failed")
-	_, e := readOperationEvents(strings.NewReader(eventFixture("p", "op", 0)), "p", "op", &cursor, &revision, func() (bool, error) { return false, failure })
+	_, e := readOperationEvents(strings.NewReader(eventFixture("p", "op", 0)), "p", "op", &cursor, &revision, func(int64) (bool, error) { return false, failure })
 	if !errors.Is(e, failure) || cursor != "" || revision != -1 {
 		t.Fatal("cursor advanced before refresh", e)
 	}
@@ -82,7 +83,11 @@ func TestWatchReconnectsWithCursorAndFreshSnapshot(t *testing.T) {
 			return
 		}
 		gets++
-		json.NewEncoder(w).Encode(map[string]string{"Status": state})
+		revision := 2
+		if state == "succeeded" {
+			revision++
+		}
+		json.NewEncoder(w).Encode(map[string]any{"ProjectID": "p", "ID": "op", "Status": state, "Revision": revision})
 	}))
 	defer server.Close()
 	c := openTest(t, server.URL, privateDir(t))
@@ -113,7 +118,7 @@ func TestWatchHistoryFailureDoesNotResetCursor(t *testing.T) {
 			fmt.Fprint(w, `{"error":"event_history_unavailable"}`)
 			return
 		}
-		fmt.Fprint(w, `{"Status":"pending"}`)
+		fmt.Fprint(w, `{"ProjectID":"p","ID":"op","Status":"pending"}`)
 	}))
 	defer server.Close()
 	c := openTest(t, server.URL, privateDir(t))
@@ -144,7 +149,7 @@ func TestWatchCancellationClosesLiveStream(t *testing.T) {
 			close(closed)
 			return
 		}
-		fmt.Fprint(w, `{"Status":"pending"}`)
+		fmt.Fprint(w, `{"ProjectID":"p","ID":"op","Status":"pending"}`)
 	}))
 	defer server.Close()
 	c := openTest(t, server.URL, privateDir(t))
@@ -183,7 +188,7 @@ func TestWatchStreamAuthorizationLossClearsSession(t *testing.T) {
 					fmt.Fprint(w, `{"error":"unauthorized"}`)
 					return
 				}
-				fmt.Fprint(w, `{"Status":"running"}`)
+				fmt.Fprint(w, `{"ProjectID":"p","ID":"op","Status":"running"}`)
 			}))
 			defer server.Close()
 			c := openTest(t, server.URL, privateDir(t))
@@ -214,7 +219,7 @@ func TestWatchImmediateEOFHasBoundedReconnectDelay(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			return
 		}
-		fmt.Fprint(w, `{"Status":"running"}`)
+		fmt.Fprint(w, `{"ProjectID":"p","ID":"op","Status":"running"}`)
 	}))
 	defer server.Close()
 	c := openTest(t, server.URL, privateDir(t))
@@ -261,7 +266,7 @@ func TestWatchSnapshotTransientFailureRetainsUnconsumedCursor(t *testing.T) {
 		if gets == 4 {
 			state = "succeeded"
 		}
-		json.NewEncoder(w).Encode(map[string]string{"Status": state})
+		json.NewEncoder(w).Encode(map[string]string{"ProjectID": "p", "ID": "op", "Status": state})
 	}))
 	defer server.Close()
 	c := openTest(t, server.URL, privateDir(t))
@@ -275,5 +280,231 @@ func TestWatchSnapshotTransientFailureRetainsUnconsumedCursor(t *testing.T) {
 	}
 	if gets != 4 || streams != 1 || emits != 2 {
 		t.Fatal("snapshot retry not bounded to unconsumed event", gets, streams, emits)
+	}
+}
+
+func TestOperationReadsPreserveCaseSensitiveState(t *testing.T) {
+	const response = `{"ProjectID":"p","ID":"op","Status":"succeeded","Revision":2,"DesiredState":{"labels":{"Team":"a","team":"b"}},"ObservedState":[{"Count":9007199254740993,"count":1}]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		fmt.Fprint(w, response)
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := c.Login(ctx, "x@y.z", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Get(ctx, "p", "operation", "op"); err != nil || string(got) != response {
+		t.Fatal("operation state changed", err)
+	}
+	var snapshots []string
+	err := c.Watch(ctx, "p", "op", time.Second, func(raw json.RawMessage) error {
+		snapshots = append(snapshots, string(raw))
+		return nil
+	})
+	if err != nil || len(snapshots) != 1 || snapshots[0] != response {
+		t.Fatal("watch state changed", err)
+	}
+}
+
+func TestOperationWatchRejectsMismatchedSnapshot(t *testing.T) {
+	for _, reply := range []string{
+		`{"ProjectID":"other","ID":"op","Status":"succeeded"}`,
+		`{"ProjectID":"p","ID":"other","Status":"succeeded"}`,
+		`{"Status":"succeeded"}`,
+		`{"ProjectID":"other","ProjectID":"p","ID":"op","Status":"succeeded"}`,
+		`{"ProjectID":"p","ID":"wrong","id":"op","Status":"succeeded"}`,
+		`{"ProjectID":"p","ID":"op","Status":"failed","\u0053tatus":"succeeded"}`,
+		`{"ProjectID":"p","ID":"op","Status":"succeeded","Revision":1,"revision":2}`,
+		`{"ProjectID":"p","ID":"op","Status":"succeeded","DesiredState":[{"Team":1,"\u0054eam":2}]}`,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/login" {
+				loginResponse(w)
+				return
+			}
+			fmt.Fprint(w, reply)
+		}))
+		defer server.Close()
+		c := openTest(t, server.URL, privateDir(t))
+		defer c.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := c.Login(ctx, "x@y.z", "pw"); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := c.Get(ctx, "p", "operation", "op"); err == nil || got != nil {
+			t.Fatal("mismatched or ambiguous operation returned")
+		}
+		if err := c.Watch(ctx, "p", "op", time.Second, func(json.RawMessage) error { t.Fatal("mismatched or ambiguous operation emitted"); return nil }); err == nil || ctx.Err() != nil {
+			t.Fatal("watch failed to reject snapshot", err)
+		}
+	}
+}
+
+func TestWatchRejectsStaleSnapshotAfterDisconnect(t *testing.T) {
+	for name, fields := range map[string]string{
+		"older":                        `"Revision":1`,
+		"same revision changed status": `"Revision":2`,
+		"missing":                      `"Action":"machine.stop"`,
+		"negative":                     `"Revision":-1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var disconnected atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/login":
+					loginResponse(w)
+				case "/v1/projects/p/operations/op/events":
+					disconnected.Store(true)
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, strings.TrimSuffix(eventFixture("p", "op", 0), "\n"))
+				case "/v1/projects/p/operations/op":
+					if disconnected.Load() {
+						fmt.Fprintf(w, `{"ProjectID":"p","ID":"op","Status":"succeeded",%s}`, fields)
+						return
+					}
+					fmt.Fprint(w, `{"ProjectID":"p","ID":"op","Status":"running","Revision":2}`)
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+					w.WriteHeader(404)
+				}
+			}))
+			defer server.Close()
+			c := openTest(t, server.URL, privateDir(t))
+			defer c.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err := c.Login(ctx, "x@y.z", "pw"); err != nil {
+				t.Fatal(err)
+			}
+			var emits int
+			err := c.Watch(ctx, "p", "op", time.Second, func(json.RawMessage) error { emits++; return nil })
+			if err == nil || !strings.Contains(err.Error(), "revision") || emits != 1 {
+				t.Fatalf("unverified completion: emitted=%d err=%v", emits, err)
+			}
+		})
+	}
+}
+
+func TestOperationEventMalformedFrameKeepsLastVerifiedCursor(t *testing.T) {
+	first := eventFixture("p", "op", 0)
+	second := eventFixture("p", "op", 1)
+	for _, tc := range []struct{ name, previous, invalid string }{
+		{"missing zero revision", "", strings.Replace(first, `"revision":0,`, "", 1)},
+		{"null zero revision", "", strings.Replace(first, `"revision":0`, `"revision":null`, 1)},
+		{"extra field", first, strings.Replace(second, `"revision":1`, `"revision":1,"status":"succeeded"`, 1)},
+		{"case variant", first, strings.Replace(second, `"revision":1`, `"Revision":1`, 1)},
+		{"duplicate revision", first, strings.Replace(second, `"revision":1`, `"revision":0,"revision":1`, 1)},
+		{"empty repeated id", first, "id:\n" + second},
+		{"empty repeated event", first, "event:\n" + second},
+		{"empty repeated data", first, "data:\n" + second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, revision := "", int64(-1)
+			calls := 0
+			refresh := func(int64) (bool, error) { calls++; return false, nil }
+			if tc.previous != "" {
+				if _, err := readOperationEvents(strings.NewReader(tc.previous), "p", "op", &cursor, &revision, refresh); err != nil {
+					t.Fatal(err)
+				}
+			}
+			saved, at, before := cursor, revision, calls
+			if _, err := readOperationEvents(strings.NewReader(tc.invalid), "p", "op", &cursor, &revision, refresh); err == nil || cursor != saved || revision != at || calls != before {
+				t.Fatalf("malformed notification advanced watch: cursor=%q revision=%d refreshes=%d err=%v", cursor, revision, calls, err)
+			}
+		})
+	}
+}
+
+func TestWatchMalformedReconnectStopsBeforeAnotherSnapshot(t *testing.T) {
+	var streams, reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/login":
+			loginResponse(w)
+		case "/v1/projects/p/operations/op/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			first := eventFixture("p", "op", 0)
+			if streams.Add(1) == 1 {
+				fmt.Fprint(w, first)
+				return
+			}
+			want := strings.TrimPrefix(strings.SplitN(first, "\n", 2)[0], "id: ")
+			if r.Header.Get("Last-Event-ID") != want {
+				t.Error("wrong resume cursor")
+			}
+			fmt.Fprint(w, strings.Replace(eventFixture("p", "op", 1), `"revision":1`, `"revision":0,"revision":1`, 1))
+		case "/v1/projects/p/operations/op":
+			if reads.Add(1) > 3 {
+				fmt.Fprint(w, `{"ProjectID":"p","ID":"op","Status":"succeeded","Revision":2}`)
+				return
+			}
+			fmt.Fprint(w, `{"ProjectID":"p","ID":"op","Status":"running","Revision":1}`)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Login(ctx, "x@y.z", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	emits := 0
+	err := c.Watch(ctx, "p", "op", time.Second, func(json.RawMessage) error { emits++; return nil })
+	if err == nil || !strings.Contains(err.Error(), "invalid operation notification") || emits != 3 || reads.Load() != 3 || streams.Load() != 2 {
+		t.Fatalf("watch accepted malformed reconnect: streams=%d reads=%d emits=%d err=%v", streams.Load(), reads.Load(), emits, err)
+	}
+}
+
+func TestWatchRejectsSnapshotBehindResumedEvent(t *testing.T) {
+	var streams, reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/login":
+			loginResponse(w)
+		case "/v1/projects/p/operations/op/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			if streams.Add(1) == 1 {
+				fmt.Fprint(w, eventFixture("p", "op", 0))
+				return
+			}
+			if r.Header.Get("Last-Event-ID") != "v1:cA:b3A:0" {
+				t.Error("wrong resume cursor")
+			}
+			fmt.Fprint(w, eventFixture("p", "op", 1))
+		case "/v1/projects/p/operations/op":
+			if reads.Add(1) > 4 {
+				fmt.Fprint(w, `{"ProjectID":"p","ID":"op","Status":"succeeded","Revision":2}`)
+				return
+			}
+			fmt.Fprint(w, `{"ProjectID":"p","ID":"op","Status":"pending","Revision":0}`)
+		default:
+			t.Error("unexpected request")
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Login(ctx, "x@y.z", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	emits := 0
+	err := c.Watch(ctx, "p", "op", time.Second, func(json.RawMessage) error { emits++; return nil })
+	if err == nil || !strings.Contains(err.Error(), "revision") || emits != 3 || reads.Load() != 4 || streams.Load() != 2 {
+		t.Fatalf("watch accepted a snapshot behind the resumed event: reads=%d streams=%d emits=%d err=%v", reads.Load(), streams.Load(), emits, err)
 	}
 }

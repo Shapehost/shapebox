@@ -4,12 +4,48 @@
 
 On Linux, the package's `TestMain` (`internal/hostruntime/testenv_linux_test.go`) checks these preconditions before any test runs. If one is missing, it prints each one by name and exits with status 2. A run that selects tests with `-run` (or lists them with `-list`) gets the same report as a warning and continues, because the selected tests may need none of them: the source guards, such as `go test -run '^TestOwnerLock' ./internal/hostruntime`, run anywhere. Status 2 never stands for a test failure; failing tests exit 1 as usual. Fixtures that need root skip, with the reason, when the run is not root.
 
+## Pinned Linux fixture check
+
+For [TST-005](../security/findings-register.md#tst-005), use the
+[CI job definitions](../../.github/workflows/ci.yml) for the regular unit,
+checkpoint, nodeclient, source guard and PostgreSQL jobs. Reproduce each job
+separately, with its own [selection and service settings](../ci.md).
+Historical non-root and root failure counts are never allowances. A failed
+test, timeout, resource kill or missing precondition requires investigation.
+
+For the Linux-specific families below, run the supplemental
+[offline check](../../scripts/ci/linux-fixture-check.sh) from the repository
+root. It tests the selected commit, ignoring uncommitted edits. Use a trusted
+checkout, Docker with cgroup v2, the cached CI Go image, and a populated
+Go module cache in `GOMODCACHE` or `$HOME/go/pkg/mod`. No host binds,
+network, image pull or privileged mode are used.
+
+```sh
+scripts/ci/linux-fixture-check.sh HEAD
+```
+
+The script pins the Go 1.27.3 image by digest and checks the source modules
+against `go.sum`. It runs UID 0 with an init process, two CPUs,
+`GOMAXPROCS=2`, `-p 1`, 3 GiB memory, a 1 GiB executable private tmpfs
+for `HOME` and `TMPDIR`, a separate writable `/run`, and a disk-backed
+build cache. Keep the compiler cache off the fixture tmpfs. The container
+gets a fresh machine ID. Only CHOWN, DAC_OVERRIDE, DAC_READ_SEARCH, FOWNER
+and SETGID are retained for protected artifacts, journal linking and the
+service group subprocess. These capabilities apply only to this check.
+
+Every selected top-level test must pass. The script rejects a missing pass,
+a hostruntime precondition warning, a missing unsupported-reflink branch
+or a cgroup OOM kill. Read the [verification record](../reports/tst-005-pinned-2026-12-14.md)
+for the exact scope, architecture limits and separate kernel requirements.
+Use the [chunk runner](../../scripts/ci/README.md#hostruntime-chunkssh)
+for full hostruntime scheduling. This check does not replace any job.
+
 ## Root run (full coverage)
 
 Use a disposable container or VM; the lab and the Mac's Colima use `--privileged`. Root fixtures write root-owned paths such as `/run/shapebox-helper-network.lock` and build protected namespaces that must be owned by uid 0.
 
 ```sh
-docker run --rm -it --privileged \
+docker run --rm -it --init --privileged \
   --tmpfs /root:rw,exec,size=900m \
   -v agents-cloud-gocache:/gocache -e GOCACHE=/gocache \
   -v "$PWD":/src -w /src golang:1.27.3 sh -c '
@@ -93,6 +129,29 @@ Root-only fixtures call `requireRoot` (or `requirePoolTransactionLock` or `requi
 
 ## Fixture PIDs
 
+### Running a compiled test binary in Docker
+
+Use `docker run --init` so the test binary runs with a PID greater than 1.
+Alpine's `sh -c` can replace itself with the last command, so even a shell
+that prepares the workspace can leave the binary running as PID 1.
+The [process identity reader](../../internal/hostruntime/persistent_ownership_linux.go)
+rejects PID 1. In a cleaned-owner fixture the
+[disposal executor](../../internal/hostruntime/ordinary_resume_disposal_pins_linux.go)
+checks its own identity before collection starts.
+
+On 14 December 2026, the same Linux ARM64 binary from `b380ca497` ran
+`TestRebootCollectionRemovesCleanedOwner` twice on Colima. Both runs used
+`alpine:3`, a read-only container with no network or host mounts,
+`--cap-add DAC_READ_SEARCH`, a protected executable tmpfs at `/root`,
+`HOME=/root` and `TMPDIR=/root/tmp`. Only the init option changed.
+
+| Docker option | Cleaned owner first | Peer retired first |
+| --- | --- | --- |
+| Default PID 1 entrypoint | `disposal prepare smoke recovery required` | `disposal prepare smoke recovery required` |
+| `--init` | Passed | Passed |
+
+### PIDs recorded in fixture data
+
 Executors prove that a recorded process (an exited runtime, a historical helper, a launched Firecracker process) is gone by reading `/proc/<pid>` (`ownershipProcess`). Any live occupant of that PID, even an unrelated one, is a refusal with `ErrRecoveryRequired`. Fixtures therefore record PIDs above `PID_MAX_LIMIT` (4194304 on 64-bit Linux), such as 2000000100. `kernel.pid_max` can never exceed that limit, so the kernel never assigns such a PID in any namespace.
 
 Fixtures used to record small PIDs (100, 101, 123, 234, 300, 999, and others). In a fresh container PID namespace a toolchain process or one of the test binary's own threads can hold such a PID, and the transition, ordinary-recovery, cleanup and inventory fixtures then failed intermittently with `smoke recovery required` (or as power-loss and death-matrix violations). `TestFixturePIDsCannotBeLive` (`internal/hostruntime/fixture_pid_guard_test.go`) fails on any integer literal at or below the limit that a test assigns to a PID, apart from a short list of values that are never looked up in `/proc`.
@@ -104,7 +163,7 @@ cd internal/hostruntime
 testdata/run-with-pinned-pids.sh -- /src/ht.test -test.skip 'TestHostruntimeTransfer(IOErrorInjection|PowerLoss)AtEveryDurableBoundary|TestHostruntimeTransferProcessDeathAtEveryDurableOperation' -test.timeout 120m
 ```
 
-The run must fail only with the [expected environment failures](#expected-environment-failures).
+Require a passing run and review [environment-specific outcomes](#expected-environment-failures).
 
 ## Cold fixtures without reflink
 
@@ -118,9 +177,10 @@ Before this fallback, the `TestCheckpointCold*`, `TestColdContained*` and CKP-10
 
 ## Expected environment failures
 
-These still fail in an otherwise correct environment. They are not regressions:
+No failure baseline is accepted. Distinguish architecture coverage and conditional kernel skips when reviewing results.
 
-- **amd64-only fixtures:** host generation observation accepts only the qualified `amd64` generation. On arm64 hosts (Colima on Apple silicon), `TestDelegatedCgroupIncarnationChangesGeneration`, `TestObserveHostGenerationStable` and `TestCandidateGenerationCaptureIncludesConfiguredShape` fail with `only qualified amd64 generation supported`. Run them on the amd64 lab host.
+- **Host generation:** live observation requires Linux AMD64. The delegated cgroup, generation stability and configured shape fixtures use [synthetic host facts on other architectures](#host-generation-on-other-architectures). A failure of those tests on ARM64 requires investigation.
+
 
 `TestOwnerLockGuardRejectsUnfencedPrimitives` and `TestOwnerLocksApplyRebootRecoveryFence` failed on integration bases between #481 and #508, because the `internal/m3purge` lock sites were not classified. #508 (G12 finding R1b) classified them, and both pass on the integration tip. A failure of either is a real source-guard failure, not an environment one.
 
@@ -142,3 +202,18 @@ Before anything else, the child records two facts about its starting state: whet
 `TestPublicationAllocationLinkCapabilityExpectations` checks these decisions on synthetic child reports, including the kernels the lab host cannot produce. `TestPublicationAllocationLinkCapabilityEffectiveProbe` checks the effective-capability probe against `CapEff` in `/proc/thread-self/status`.
 
 Both subtests check the `linkat` errno and the last allocation boundary, so an `O_TMPFILE` refusal (`EOPNOTSUPP` on overlayfs, see rule 2) is a failure, not a pass. Before this change the test checked only that the allocation returned some error: it failed on 7.0 (`allocation linked without required capability`), and it could pass on overlayfs for the wrong reason. This was not a product gap, because production links only files it opened itself.
+
+## Host generation on other architectures
+
+The production observer requires Linux AMD64. At `431085c65` the ARM64
+run of `TestDelegatedCgroupIncarnationChangesGeneration` stopped at this
+refusal before comparing the two delegated cgroups. At `db242e15f` the
+tests still call the full observer on AMD64. On other Linux architectures
+they exercise the same profile capture, runtime binding and generation
+hash with synthetic host facts. The stability test first checks that
+live observation refuses before consulting the cgroup verifier and
+returns no generation. Synthetic success supplies no hardware qualification.
+
+The cgroup incarnation, stable generation, configured shape and CPU
+identity tests passed three times on Linux ARM64. Linux vet passed for
+AMD64 and ARM64. The AMD64 live path still requires its own test host.

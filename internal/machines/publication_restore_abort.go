@@ -169,7 +169,7 @@ func (s *Store) AbortPublicationRestore(ctx context.Context, actor, project, mac
 		if e != nil {
 			return z, false, e
 		}
-		return v, true, tx.Commit()
+		return confirmedRelease(v, true, tx.Commit())
 	}
 	var locked, node string
 	if e = tx.QueryRowContext(ctx, `SELECT project_id FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&locked); e != nil {
@@ -205,7 +205,7 @@ func (s *Store) AbortPublicationRestore(ctx context.Context, actor, project, mac
 	if e != nil {
 		return z, false, e
 	}
-	return v, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.restore.abort", audit.OutcomeAccepted).Target(project, machine).Operation(v.Abort.AbortOperationID).With("restore_operation_id", c.OperationID))
+	return confirmedRelease(v, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.restore.abort", audit.OutcomeAccepted).Target(project, machine).Operation(v.Abort.AbortOperationID).With("restore_operation_id", c.OperationID)))
 }
 
 // requestPublicationRestoreAbort records an abort of the unstarted restore c
@@ -272,7 +272,7 @@ func (s *Store) GetPublicationRestoreAbort(ctx context.Context, leaf *x509.Certi
 			return nil, e
 		}
 	}
-	return &v, tx.Commit()
+	return confirmedResult(&v, tx.Commit())
 }
 func (s *Store) DrainPublicationRestoreAbort(ctx context.Context, leaf *x509.Certificate, abort hostruntime.PublicationImportAbort) (PublicationRestoreAbort, error) {
 	var z PublicationRestoreAbort
@@ -299,7 +299,7 @@ func (s *Store) DrainPublicationRestoreAbort(ctx context.Context, leaf *x509.Cer
 		return z, ErrConflict
 	}
 	if v.State != "requested" {
-		return v, tx.Commit()
+		return confirmedResult(v, tx.Commit())
 	}
 	if e = publicationAbortUnstarted(ctx, tx, c, m); e != nil {
 		return z, e
@@ -314,7 +314,7 @@ func (s *Store) DrainPublicationRestoreAbort(ctx context.Context, leaf *x509.Cer
 	}
 	v.State = "drained"
 	v.DrainedAt = &now
-	return v, tx.Commit()
+	return confirmedResult(v, tx.Commit())
 }
 func (s *Store) AuthorizePublicationRestoreAbort(ctx context.Context, leaf *x509.Certificate, abort hostruntime.PublicationImportAbort) (executiongrant.Grant, error) {
 	var z executiongrant.Grant
@@ -352,7 +352,7 @@ func (s *Store) AuthorizePublicationRestoreAbort(ctx context.Context, leaf *x509
 	if e != nil {
 		return z, e
 	}
-	return grant, tx.Commit()
+	return confirmedResult(grant, tx.Commit())
 }
 func (s *Store) CompletePublicationRestoreAbort(ctx context.Context, leaf *x509.Certificate, receipt hostruntime.PublicationImportAbortReceipt) (PublicationRestoreAbort, error) {
 	var z PublicationRestoreAbort
@@ -380,7 +380,10 @@ func (s *Store) CompletePublicationRestoreAbort(ctx context.Context, leaf *x509.
 		return z, ErrConflict
 	}
 	if v.State == "superseded" {
-		return v, tx.Commit()
+		if e = tx.Commit(); e != nil {
+			return z, e
+		}
+		return v, nil
 	}
 	raw, _ := json.Marshal(receipt)
 	sum := sha256.Sum256(raw)
@@ -392,7 +395,10 @@ func (s *Store) CompletePublicationRestoreAbort(ctx context.Context, leaf *x509.
 		if !bytes.Equal(old, sum[:]) {
 			return z, ErrConflict
 		}
-		return v, tx.Commit()
+		if e = tx.Commit(); e != nil {
+			return z, e
+		}
+		return v, nil
 	}
 	if e = publicationAbortUnstarted(ctx, tx, c, m); e != nil {
 		return z, e
@@ -455,7 +461,10 @@ func (s *Store) CompletePublicationRestoreAbort(ctx context.Context, leaf *x509.
 	if e = observationEvent(ctx, tx, abort.AbortOperationID, "machine.runtime_observed", m.ObservedRevision+1, payload); e != nil {
 		return z, e
 	}
-	return v, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return z, e
+	}
+	return v, nil
 }
 
 // Authenticated runtime evidence wins over an abort request. Supersession never

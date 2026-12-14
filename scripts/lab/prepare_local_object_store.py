@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Explicit local lab-only fixture. Default prints a sanitized plan; --apply mutates."""
+"""Local lab only. Use --verify-existing for a read-only post-boot check."""
 from lab_identity import require_lab
 import argparse
 import grp
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import pwd
+import re
 import secrets
 import shutil
 import socket
 import stat
-import time
-import urllib.request
-import urllib.error
-import re
 import subprocess
+import time
+
 
 BASE=Path('/var/lib/agents-cloud')
 IMAGE=BASE/'object-store.ext4'
@@ -108,11 +108,13 @@ WantedBy=multi-user.target
     return mount,service
 
 
-def verify_mount(expected_uuid):
+def verify_mount(expected_uuid, *, writable=False):
     rows=json.loads(run('findmnt','-J','-M',str(MOUNT),'-o','SOURCE,FSTYPE,OPTIONS,UUID'))['filesystems']
     require(len(rows)==1,'Ambiguous fixture mount')
     row=rows[0]
     require(row['fstype']=='ext4' and row.get('uuid')==expected_uuid and {'nodev','nosuid','noexec'}<=set(row['options'].split(',')),'Wrong fixture filesystem/options')
+    if writable:
+        require('rw' in row['options'].split(',') and 'ro' not in row['options'].split(','),'Fixture mount is not writable')
     source=row['source']
     require(re.fullmatch(r'/dev/loop[0-9]+',source) is not None,'Fixture is not a loop device')
     devices=json.loads(run('losetup','--json','--list','--output','NAME,BACK-FILE',source))['loopdevices']
@@ -131,7 +133,13 @@ def free_ports():
         for sock in held:sock.close()
 
 
-def verify_service():
+def verify_service(*, stop_on_failure):
+    def refuse(message):
+        if stop_on_failure:
+            run('systemctl','stop',SERVICE)
+            message += '; owned service stopped'
+        raise RuntimeError(message)
+
     end=time.monotonic()+30
     while time.monotonic()<end:
         pid=run('systemctl','show',SERVICE,'--property=MainPID','--value')
@@ -146,49 +154,76 @@ def verify_service():
             for target in ('/tmp','/var/tmp'):
                 match=[row for row in mounts if row[1]==target]
                 if not (len(match)==1 and match[0][2]=='tmpfs' and {'nosuid','nodev','noexec','size=65536k'}<=set(match[0][3].split(','))):
-                    run('systemctl','stop',SERVICE)
-                    raise RuntimeError('Temporary filesystem limit differs; owned service stopped')
+                    refuse('Temporary filesystem limit differs')
             rows=run('ss','-H','-ltnp').splitlines()
             owned=[r for r in rows if re.search(r'pid='+pid+r'[,)]',r)]
             confined=all(r.split()[3].rsplit(':',1)[0] in ('127.0.0.1','[::1]','::1') and int(r.split()[3].rsplit(':',1)[1]) in PORTS for r in owned)
             if not confined:
-                run('systemctl','stop',SERVICE)
-                raise RuntimeError('Unexpected fixture listener; owned service stopped')
+                refuse('Unexpected fixture listener')
             if any(r.split()[3]=='127.0.0.1:8333' for r in owned):
+                # Probe the owned listener directly. A proxy or redirect must
+                # not supply a different endpoint's unauthenticated 403.
+                conn=http.client.HTTPConnection('127.0.0.1',8333,timeout=2)
                 try:
-                    urllib.request.urlopen('http://127.0.0.1:8333/',timeout=2)
-                except urllib.error.HTTPError as e:
-                    if e.code==403:
-                        require(run('systemctl','is-active',SERVICE)=='active','Fixture service exited')
-                        return
-                except (urllib.error.URLError,TimeoutError):pass
+                    conn.request('GET','/')
+                    with conn.getresponse() as response:
+                        denied=response.status==403
+                except (OSError,http.client.HTTPException):
+                    denied=False
+                finally:
+                    conn.close()
+                if denied:
+                    require(run('systemctl','is-active',SERVICE)=='active','Fixture service exited')
+                    require(run('systemctl','show',SERVICE,'--property=MainPID','--value')==pid,'Fixture service changed')
+                    return
         time.sleep(.25)
-    run('systemctl','stop',SERVICE)
-    raise RuntimeError('Fixture listener/authentication startup not verified; owned service stopped')
+    refuse('Fixture listener/authentication startup not verified')
+
+
+def boot_id():
+    value=Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    require(re.fullmatch(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}',value),'Missing lab boot identity')
+    return value
 
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--apply',action='store_true');args=ap.parse_args()
-    require_lab()
+    ap=argparse.ArgumentParser()
+    mode=ap.add_mutually_exclusive_group()
+    mode.add_argument('--apply',action='store_true')
+    mode.add_argument('--verify-existing',action='store_true',help='require an active provisioned fixture without changing service state')
+    args=ap.parse_args()
+    lab=require_lab()
+    boot=boot_id() if args.verify_existing else None
     safe(BASE,True);safe(BIN)
     require(hashlib.sha256(BIN.read_bytes()).hexdigest()==SHA,'Binary digest mismatch')
     mount=json.loads(run('findmnt','-J','-M',str(BASE),'-o','SOURCE,FSTYPE,TARGET'))['filesystems']
     require(len(mount)==1 and mount[0]['source']=='/dev/vdb' and mount[0]['fstype']=='xfs','Wrong lab data mount')
+    if args.verify_existing:
+        options=run('findmnt','-n','-M',str(BASE),'-o','OPTIONS').split(',')
+        require('rw' in options and 'ro' not in options,'Lab data mount is not writable')
     mountunit=run('systemd-escape','--path','--suffix=mount',str(MOUNT))
     mounttext,servicetext=units(mountunit)
     paths={Path('/etc/systemd/system')/mountunit:mounttext,Path('/etc/systemd/system')/SERVICE:servicetext}
     if RECEIPT.exists():
         safe(RECEIPT);require(RECEIPT.stat().st_size<=16384,'Oversized receipt')
         r=json.loads(RECEIPT.read_text());require(r.get('state')=='complete','Interrupted provisioning requires operator inspection')
+        if args.verify_existing:
+            require(r.get('version')==1 and r.get('binary_sha256')==SHA,'Fixture receipt differs')
         info=safe(IMAGE);require([info.st_dev,info.st_ino,info.st_size]==r['image_identity'] and info.st_size==SIZE,'Backing file identity differs')
-        require(run('blkid','-s','UUID','-o','value',str(IMAGE))==r['filesystem_uuid'],'Filesystem UUID differs')
+        require(run('blkid','-c','/dev/null','-s','UUID','-o','value',str(IMAGE))==r['filesystem_uuid'],'Filesystem UUID differs')
         account=pwd.getpwnam(USER)
         require(account.pw_uid==61003 and account.pw_gid==61003 and account.pw_shell=='/usr/sbin/nologin' and grp.getgrnam(USER).gr_gid==61003,'Account identity differs')
         safe(ENV);require(stat.S_IMODE(ENV.stat().st_mode)==0o600,'Secret permissions differ')
         for path,text in paths.items():safe(path);require(path.read_text()==text,'Unit differs')
-        require(run('systemctl','is-active',SERVICE)=='active','Fixture service inactive; no automatic restart')
-        verify_mount(r['filesystem_uuid']);verify_service()
-        print(json.dumps({'state':'verified_existing','restarted':False,'endpoint':'http://127.0.0.1:8333','off_host':False}));return
+        require(run('systemctl','show',SERVICE,'--property=ActiveState','--value')=='active','Fixture service inactive; no automatic restart')
+        verify_mount(r['filesystem_uuid'],writable=args.verify_existing)
+        verify_service(stop_on_failure=not args.verify_existing)
+        result={'state':'verified_existing','restarted':False,'endpoint':'http://127.0.0.1:8333','off_host':False}
+        if args.verify_existing:
+            require(boot_id()==boot,'Lab rebooted during verification')
+            result.update(lab=lab,boot_id=boot)
+        print(json.dumps(result));return
+    require(not args.verify_existing,'Missing fixture receipt; no provisioning during verification')
     for p in (IMAGE,MOUNT,BIND,RECEIPT,ENV,*paths):require(not p.exists() and not p.is_symlink(),'Foreign or interrupted fixture path exists')
     for lookup,arg in ((pwd.getpwnam,USER),(pwd.getpwuid,61003),(grp.getgrnam,USER),(grp.getgrgid,61003)):
         try:lookup(arg)
@@ -221,7 +256,7 @@ def main():
     data=MOUNT/'data';data.mkdir(mode=0o700);os.chown(data,61003,61003)
     run('systemctl','start',SERVICE)
     require(run('systemctl','is-active',SERVICE)=='active','Fixture did not become active')
-    verify_service()
+    verify_service(stop_on_failure=True)
     info=IMAGE.stat();r={'version':1,'state':'complete','image_identity':[info.st_dev,info.st_ino,info.st_size],'filesystem_uuid':fsuuid,'binary_sha256':SHA}
     tmp=RECEIPT.with_suffix('.complete');exclusive(tmp,json.dumps(r).encode());os.replace(tmp,RECEIPT)
     d=os.open(BASE,os.O_DIRECTORY);os.fsync(d);os.close(d)

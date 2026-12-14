@@ -36,6 +36,7 @@ type maintenanceFixture struct {
 	objects  map[string][]byte
 	uploads  []multipartUpload
 	aborted  []string
+	abort404 string
 	deleted  []string
 	pageSize int
 	failList bool
@@ -166,6 +167,10 @@ func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprint(w, `</ListMultipartUploadsResult>`)
 	case r.Method == http.MethodDelete && r.URL.Query().Has("uploadId"):
+		if f.abort404 != "" {
+			errorXML(w, 404, f.abort404)
+			return
+		}
 		key := strings.TrimPrefix(r.URL.Path, bucket)
 		for i, u := range f.uploads {
 			if u.key == key && u.id == r.URL.Query().Get("uploadId") {
@@ -650,5 +655,23 @@ func TestPinnedCATLS(t *testing.T) {
 		if _, e := New(config(endpoint), credentials()); !errors.Is(e, ErrInvalid) {
 			t.Fatalf("%s accepted", endpoint)
 		}
+	}
+}
+
+func TestAbortStaleMultipartRequiresNoSuchUploadForAbsence(t *testing.T) {
+	for _, code := range []string{"NoSuchUpload", "NoSuchBucket", "NoSuchKey"} {
+		t.Run(code, func(t *testing.T) {
+			s, f := newMaintenanceFixture(t)
+			f.abort404 = code
+			f.uploads = []multipartUpload{{"lab/snapshots/" + key([]byte("x")), "u1", time.Now().Add(-48 * time.Hour)}}
+			report, err := s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+			if code == "NoSuchUpload" {
+				if err != nil || report.AlreadyAbsent != 1 {
+					t.Fatalf("missing upload: %+v, %v", report, err)
+				}
+			} else if !errors.Is(err, ErrUnavailable) || report.AlreadyAbsent != 0 {
+				t.Fatalf("unexpected absence: %+v, %v", report, err)
+			}
+		})
 	}
 }

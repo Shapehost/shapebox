@@ -152,11 +152,15 @@ def parse(config_path):
         match = LINE_RE.fullmatch(line)
         require(match is not None, 'config line %d: expected KEY=VALUE without spaces or quotes' % number)
         key, value = match.groups()
-        require(key in KEYS, 'config line %d: unknown key %s' % (number, key))
+        require(key in KEYS or key == 'COLIMA_PROFILE', 'config line %d: unknown key %s' % (number, key))
         require(key not in values, 'config line %d: duplicate key %s' % (number, key))
         values[key] = value
     missing = [key for key in KEYS if key not in values]
     require(not missing, 'config: missing keys ' + ','.join(missing))
+    if 'COLIMA_PROFILE' in values:
+        profile = values['COLIMA_PROFILE']
+        require(profile != 'default' and re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,54}[a-z0-9])?', profile),
+                'COLIMA_PROFILE must name a dedicated profile with a DNS-safe hostname')
     return values
 
 
@@ -312,6 +316,8 @@ def check_gate_pass(c, config_path, now):
             and values.get('readings') == c['GATE_READINGS'], 'gate.passed does not match the configured gate')
     docker = DOCKER_LINE_RE.fullmatch('docker %s %s' % (values.get('docker_name', ''), values.get('docker_mem_total', '')))
     require(docker is not None, 'gate.passed does not name the measured Docker engine')
+    if 'COLIMA_PROFILE' in c:
+        require(docker.group(1) == 'colima-' + c['COLIMA_PROFILE'], 'gate.passed names another profile')
     age = now - passed
     require(0 <= age <= GATE_PASS_MAX_AGE_S,
             'gate pass is %d s old; it must be 0..%d s old (rerun gate-watch.sh)' % (age, GATE_PASS_MAX_AGE_S))
@@ -363,7 +369,7 @@ DOCKER_LINE_RE = re.compile(r'docker ([A-Za-z0-9][A-Za-z0-9.-]{0,63}) ([1-9][0-9
 HOSTNAME_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9.-]{0,63}')
 
 
-def evaluate_reading(text, floor_mib, psi_max_hundredths):
+def evaluate_reading(text, floor_mib, psi_max_hundredths, profile=None):
     """One VM reading: `docker <Name> <MemTotal>`, the VM hostname, /proc/meminfo,
     /proc/pressure/memory. Returns (ok, detail)."""
     lines = text.split('\n', 2)
@@ -380,6 +386,8 @@ def evaluate_reading(text, floor_mib, psi_max_hundredths):
     # docker info reports the engine host's MemTotal in bytes (kB from /proc/meminfo x 1024).
     if docker.group(1) != hostname or int(docker.group(2)) != int(total[0]) * 1024:
         return False, vm + ' reason=docker_engine_is_not_this_vm'
+    if profile and hostname != 'colima-' + profile:
+        return False, vm + ' reason=wrong_colima_profile'
     avail = re.findall(r'^MemAvailable:\s+([0-9]{1,12}) kB$', text, re.M)
     some = re.findall(r'^some avg10=([0-9]+\.[0-9]{2}) avg60=([0-9]+\.[0-9]{2}) avg300=[0-9]+\.[0-9]{2} total=[0-9]+$', text, re.M)
     full = re.findall(r'^full avg10=([0-9]+\.[0-9]{2}) avg60=[0-9]+\.[0-9]{2} avg300=[0-9]+\.[0-9]{2} total=[0-9]+$', text, re.M)
@@ -441,8 +449,8 @@ def main(argv=None):
     if (args.role is not None) != (args.helper == 'vm'):
         print('refused: --role applies to, and is required by, --helper vm', file=sys.stderr)
         return 2
-    if args.reading_stdin and args.helper != 'gate':
-        print('refused: --reading-stdin applies only to --helper gate', file=sys.stderr)
+    if args.reading_stdin and args.helper not in ('gate', 'sampler'):
+        print('refused: --reading-stdin applies only to --helper gate or sampler', file=sys.stderr)
         return 2
     if not os.path.isabs(args.config):
         print('refused: config path must be absolute', file=sys.stderr)
@@ -459,9 +467,11 @@ def main(argv=None):
         return 2
     if args.reading_stdin:
         ok, detail = evaluate_reading(sys.stdin.read(65536), int(c['GATE_MEM_FLOOR_MIB']),
-                                      psi_hundredths(c['GATE_PSI_SOME_AVG60_MAX']))
+                                      psi_hundredths(c['GATE_PSI_SOME_AVG60_MAX']), c.get('COLIMA_PROFILE'))
         print(('ok ' if ok else 'fail ') + detail)
         return 0 if ok else 1
+    if args.helper in ('gate', 'sampler', 'start'):
+        print('COLIMA_PROFILE=' + c.get('COLIMA_PROFILE', ''))
     for key in KEYS:
         print('%s=%s' % (key, c[key]))
     for key in sorted(extra):

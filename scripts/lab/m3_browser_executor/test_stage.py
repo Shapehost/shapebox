@@ -27,10 +27,11 @@ class StageTests(unittest.TestCase):
     def test_foreign_adapter_refuses_before_output(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory).resolve() / 'new'
-            with patch.dict(stage.ADAPTER_PINS, {'persistent_workflow_browser.mjs': '0' * 64}):
-                with self.assertRaises(ValueError):
-                    stage.stage(output)
-            self.assertFalse(output.exists())
+            for name in tuple(stage.ADAPTER_PINS):
+                with self.subTest(adapter=name), patch.dict(stage.ADAPTER_PINS, {name: '0' * 64}):
+                    with self.assertRaisesRegex(ValueError, 'reviewed adapter source changed'):
+                        stage.stage(output)
+                    self.assertFalse(output.exists())
     def test_unprotected_parent_and_symlink_refuse(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

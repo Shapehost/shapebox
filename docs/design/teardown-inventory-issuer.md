@@ -1,0 +1,459 @@
+# Issuing teardown inventory for INS-46
+
+**Proposal against `129bd531b`. [INS-46](../security/findings-register.md#ins-46) remains open.**
+The [December drill](../reports/r8-fresh-install-drill-2026-12-13.md#final-cleanup-and-open-finding)
+left four deleted machines, two deleted disk pairs and a retired checkpoint.
+[Option C](teardown-inventory-request.md) still covers ordinary retained workspaces.
+A `paired-snapshots` directory requires inventory even after drain succeeds.
+
+[Teardown](../../cmd/shapebox/teardown.go) and the
+[diagnostic](../../cmd/reboot-inventory-inspect/main.go) consume a
+[RecoveryInventoryRequest](../../internal/hostruntime/reboot_inventory.go).
+The [retirement](../../internal/hostruntime/reboot_retirement_authority.go) and
+[collection](../../internal/hostruntime/reboot_collection_linux.go) constructors
+already require a registration and graph. Neither can bootstrap this request.
+A SHA-256 pin detects changed bytes. It cannot authenticate their origin.
+
+## Offline preview against `513ad500d`
+
+The [preview](../../internal/nodeteardown/inventory_issuer.go) tests one part
+of the proposal with [synthetic inputs](../../internal/nodeteardown/inventory_issuer_test.go).
+It has no production caller. Only the test signs exports. Its output contains
+sorted v2 qualification-lane owner claims, the full old generation and scope
+pins. It lacks the root, fleet profile and limits needed for an inventory request.
+
+The experiment makes three assumptions.
+
+1. A separate authenticated channel supplies the current platform-admin
+   identity and disabled status, trusted Ed25519 public key, exact export
+   digest, node, install-plan digest, review challenge and snapshot revision.
+   The verifier checks these before returning any claims. The export and
+   reviewed decision must match their exact typed Go JSON encodings.
+2. The snapshot revision changes on every relevant history or hold change.
+   A new review rotates the challenge. The test allows at most five minutes
+   from issue, excluding the expiry second. Rechecking identical inputs in
+   that interval is possible. There is no persistent replay protection.
+3. Independent readers have already verified the accepted generation and
+   complete local owner histories. The preview checks the enrolled lab
+   decision, node, host, install plan and single generation. It matches
+   each deleted and released machine to one local project, machine, original
+   owner, current head, stop digest and delete digest. Omissions on both
+   sides are undetectable.
+
+### Private database signing review
+
+The [control-plane review](../../internal/machines/teardown_inventory_review.go)
+and node verifier use one [typed encoding](../../internal/teardownproof/claims.go).
+The private signed format is now `shapebox-offline-teardown-inventory-v2`.
+It binds `QualificationChallengeID` and `QualificationReceiptSHA256` from
+the selected accepted row or retained anchor. A renewal can share a host
+generation with another acceptance. The node checks the challenge against
+its independent selection and the paired reader checks the digest against
+the signed acceptance and original receipt stored on the node.
+Both sides must use v2.
+The verifier rejects v1 exports, which must be reviewed and signed again.
+This change leaves the inventory request and paired proof versions unchanged.
+
+The review first reads a trusted scope, checks the administrator and validates
+the complete database history. Both sides use the same [paired proof checks](../../internal/teardownproof/paired.go)
+to bind deleted snapshots and local forks to the source project, machine
+and manifest. The [mixed fixture](../../internal/machines/teardown_inventory_mixed_integration_test.go)
+checks a signed snapshot and restarted fork against an earlier database read.
+The node still needs the independent locked graph and journal comparison.
+
+The reviewer checks cancellation and expiry before passing a copy of the
+encoded claims to the trusted internal signer. It verifies the signature
+against the independently pinned key, refreshes the entire scope and then
+starts a new read-only database transaction. This order catches a disabled
+administrator, lifted cordon or restored reservation during the refresh.
+Both projections must encode to identical bytes. The reviewer checks
+cancellation, clock rollback and the five-minute deadline again before
+returning. The [transaction tests](../../internal/machines/teardown_inventory_signed_integration_test.go)
+also cover changed scope fields, wrong keys and signer buffer reuse.
+The external scope and database observations are separate. A later change
+can still invalidate a successful review.
+
+Only fixtures provide the signer and revision source. Identical repeated
+reads cannot detect an intervening change that was reversed without a revision
+advance. There is no live disclosure path, authenticated installation ledger,
+persistent challenge store or authorization to apply.
+
+### Offline paired comparison
+
+The [signed proof set](../../internal/teardownproof/claims.go)
+adds version 1 deleted snapshot bindings, canonical capture and delete
+command hashes and local restore bindings. Each restore must name a distinct
+fork owner in the source project and match its snapshot manifest. The
+owner-only preview refuses paired exports. The paired verifier requires this
+section and checks the signature and scope before invoking the local reader.
+It compares complete sets by snapshot and fork operation ID. Authority
+reads before, between and after the two walks must agree on every field,
+including the signing key, admin status, challenge,
+export digest and snapshot revision. Failure to refresh, clock rollback and
+expiry refuse the preview. After the authority refresh the verifier repeats
+the entire local read with a fresh copy of the signed scope. Both reads
+must match the signed snapshot and fork sets. On Linux the original root
+descriptors remain open, both drain and receipt checks run again and the
+validated graph digest must stay identical. After the last authority
+challenge the [final checks](teardown-freshness.md#inputs-and-sequence)
+include the units, descriptors and terminal records. A source consistently
+serving stale data can still pass. Replay within an unchanged review
+remains possible.
+
+The [Linux reader](../../internal/nodeteardown/inventory_paired_linux.go)
+requires independent owner observations and a verified complete installation.
+The private [descriptor capture](../../internal/nodeteardown/inventory_root_linux.go)
+runs after the planner checks retention, before it releases the DATA lock.
+The reader checks drain and owner receipts. Before constructing the graph it
+compares the exact signed subset of snapshot sources and local forks with
+[claims derived from the deleted journal](../../internal/hostruntime/deleted_snapshot_owners.go).
+The graph copies project and machine IDs from the request, so checking the
+graph alone cannot establish those identities. The local walk uses a duplicate
+of the pinned workspace descriptor. It collapses repeated captures of one
+owner and rejects conflicting identities or cyclic fork ancestry. A machine
+without a local capture or fork still needs independent evidence.
+
+The independent authority also selects one historical qualification challenge
+and its execution public key. Both values must survive the refresh. The
+[trust check](../../internal/nodeteardown/inventory_qualification.go) requires
+a matching installed node ID and a unique active or retained verifier in
+the pinned runtime trust file. The [descriptor reader](../../internal/hostruntime/accepted_generation_linux.go)
+checks the signed acceptance, capture, original lane intent, receipt and
+workspace identities. Both reads must produce the generation digest in the
+signed claims. Missing or pruned history blocks the preview. This verifies
+one historical acceptance and cannot establish current authority.
+
+On each locked read, before graph construction, the
+[terminal reader](../../internal/hostruntime/teardown_terminal_linux.go)
+uses only the ordered owner IDs to locate journals below the pinned workspace.
+Each owner must have exactly one complete deletion pair. An ordinary intent
+and receipt must be byte-identical and name the same head as their filenames.
+For a warm resume, the cleanup intent and completed result select the head.
+The [record checks](../../internal/hostruntime/teardown_terminal.go) bind the
+stopped runtime to the command and profile and require deletion at or after
+the stop. The warm result must also pin the resumed checkpoint manifest,
+which supplies the project, machine, node and generation.
+
+The preview compares each observed head and both canonical record digests
+with the independent owner evidence. Ordinary records alone cannot identify
+a project or machine. The graph, lineage, drain and receipt checks still
+apply. The [Linux fixtures](../../internal/hostruntime/teardown_terminal_linux_test.go)
+cover ordinary, restarted and warm heads, changed bytes and conflicting
+journals. A failed read returns no partial set.
+
+For ordinary owners outside the verified capture and fork set, the
+[assignment check](../../internal/nodeteardown/inventory_assignments.go)
+requires a separate SHA-256 pin from the authenticated authority. A plain
+[create command](../../internal/machines/command.go) omits the project.
+The installed journal preserves only the command digest. An independent
+assignment ledger would need to retain project membership at assignment,
+machine ID, original disk owner, and each successor operation and command
+digest. It must track the final head even after deletion. Deriving the
+pin from the reviewed export or graph would defeat this check.
+
+The pin covers canonical Go JSON for [Assignments](../../internal/teardownproof/assignments.go) in struct
+field order, scoped to the node, install plan and accepted generation.
+Entries are ordered by original owner operation ID. Each locked read
+combines the claimed project and machine with the locally observed owner,
+head and command hash and compares the digest for the exact remaining set.
+An empty set requires an absent pin. A verified warm manifest independently
+covers a warm owner. The [refresh tests](../../internal/nodeteardown/inventory_issuer_test.go)
+reject a changed pin or command. Only fixtures supply the ledger digest.
+The [shared vector](../../internal/teardownproof/assignmenttest/vector.go)
+covers one plain creation and one restart. The challenged producer
+reconstructs the exact digest from a mixed audit history. The signed
+preview exercises both comparisons in a different owner order, alongside
+a separate synthetic capture and fork. Re-signing a different project or
+head still fails when the independent assignment digest stays fixed.
+
+The reader builds a v2 request in memory from the pinned profile, runtime capacity
+and authenticated claims. The reviewed planner decision must pin the exact
+decision bytes checked by the preview. For each owner, the signed stop and
+deletion digests must match the locked graph's raw terminal records for the
+same project, machine and head. Warm resumes use the checkpoint stop record
+and completed checkpoint cleanup result. The reader also compares the graph
+with the independent deleted snapshot journal under the workspace identity.
+Export and import-abort records and remote restores are outside this experiment.
+No request is emitted.
+
+### Assignment history and the missing trust anchor
+
+The [machine lineage](../../migrations/0014_machine_incarnations.sql),
+operations, command acknowledgements and reservations are inputs to the
+[issuer](../../internal/machines/teardown_inventory_deletion.go). Querying
+those same joins again provides no independent evidence of project ownership.
+For admissions after [audit genesis](../../migrations/0078_audit_events.sql),
+the [offline producer](../../internal/machines/teardown_assignment_audit.go)
+can reconstruct a nonempty ordinary assignment set without the export.
+
+1. Verify every audit row from sequence one through an independently pinned
+   sequence and hash. Select successful node-authenticated `machine.delete`
+   events for that node. Match each completion to a unique user delete
+   admission in the same project, including owners covered by the journal.
+   A capture requires a completed stop and a matching node completion.
+   A local restore must follow that capture in the same project and precede
+   admission of snapshot deletion. Require matching snapshot delete admission
+   and node completion. Each local fork must finish stopping before its own
+   deletion. The snapshot can be deleted earlier once its reference is
+   released. Set those owners aside for the independent locked journal check.
+2. Walk [create](../../internal/machines/admission.go), stop and
+   [restart](../../internal/machines/restart.go) admissions in sequence.
+   Each restart needs a matching node stop completion for its predecessor.
+   Deletion can find a machine already stopped, inherit a pending stop or
+   request an implicit stop. Any requested stop must complete before deletion.
+   The project must agree throughout. Ordinary assignments must be unique
+   and restarts must retain the original template and artifact manifest.
+3. [CompleteDelete](../../internal/machines/deletion.go) records the typed
+   receipt hash in the audit event. Verify `machine_deletions.runtime_receipt`
+   against it, then bind the final command to the receipt. Each restart
+   commits to its predecessor and original owner. Recompute the command
+   hashes from revision-zero `operation.requested` payloads in `outbox_events`.
+   Missing preimages or an unsupported lineage refuse the entire digest.
+   The offline reader checks the exact lower-case keys of the supported
+   audit details, deletion receipts and v1/v2 commands, including nested
+   templates and artifact manifests. It rejects duplicate or case-variant
+   keys and null values before typed decoding. Database JSON object order
+   and spacing do not affect the comparison. A template ID in the admission
+   does not independently prove the contents of the template.
+
+The [PostgreSQL fixture](../../internal/machines/teardown_assignment_audit_integration_test.go)
+uses real admission and deletion writers and simulates pinning its head.
+[Mutation tests](../../internal/machines/teardown_assignment_audit_test.go)
+include a rewritten chain. The [audit verifier](../../internal/audit/verify.go)
+alone reports an unanchored tail. A writer can rehash a suffix and reset
+the database head. An independent append-only service must retain the
+sequence and hash with node, installation and generation scope, verify
+continuity and authenticate the current tip for the review. Retain the
+receipt and command payloads through review. No such service or production
+reader is connected. Earlier actions have no audit backfill. Missing owners,
+including those predating the chain, cannot pass the node's exact comparison.
+The producer alone establishes neither completeness nor freshness.
+
+### Challenged assignment head
+
+The [private verifier](../../internal/machines/teardown_assignment_authority.go)
+requires an independently pinned Ed25519 witness key and a previously
+authenticated audit sequence and row hash for the same node, install
+plan and generation. These pins must come from outside the database and
+the teardown export. Use a dedicated witness key separate from the
+inventory signer and the execution authority.
+
+The verifier sends the node ID and a fresh random 32-byte challenge.
+The witness selects its own current tip. The signed message concatenates
+`shapebox/teardown-assignment-head/v1\x00` (ending in one NUL byte),
+the raw challenge and compact Go JSON for `teardownAssignmentAnchor`.
+Its fields in order are `NodeID`, `InstallPlanSHA256`, `GenerationSHA256`,
+`Seq` and `Hash`. The hash is a 32-element byte array. This private
+format is separate from the [proposed audit checkpoint](audit-log.md).
+
+The full chain must contain the retained point and end at the signed tip.
+After reconstructing the assignment digest, the verifier repeats the
+challenge with a new nonce and requires the same tip. A failure returns
+neither head nor digest. The offline node authority carries both as
+[AssignmentHead](../../internal/teardownproof/assignments.go). A nonempty
+value requires a positive sequence, nonzero row hash and matching node,
+installation and generation. The [preview](../../internal/nodeteardown/inventory_issuer.go)
+compares both values across the two authority observations. A changed
+sequence or row hash invalidates the review even when the assignment
+digest stays fixed. This is a private authority input. The v1 challenge
+encoding and the signed v2 inventory export remain unchanged.
+
+[Offline tests](../../internal/machines/teardown_assignment_authority_test.go)
+use disposable keys. They exercise replayed challenges, a changed tip,
+key substitution and disagreement with the retained point. Fresh replies
+cannot detect a witness serving stale storage above the retained point,
+or changes after the last reply. This exercise assumes immutable review
+inputs. It adds no signing service, key rotation, external storage or
+live transfer of witnessed heads to the locked node preview.
+
+### Locked workspace descriptor capture
+
+The private Linux preview inspects a plan blocked solely on inventory for
+`paired-snapshots` and optionally `snapshot-restores` for local forks. The plan
+retains these blockers. The preview discards it. Ordinary planning and apply
+do not invoke this review.
+
+The planner's exclusive DATA descriptor must match the directory reopened
+through protected ancestors, the host observation and the live mount ID.
+The workspace must descend from DATA by 1–32 components. Each directory is
+opened relative to its parent with `openat2` beneath that descriptor, refusing
+symlinks and mount crossings. The reader records device, inode, owner, group,
+mode and filesystem type for the v1 descriptor. The original descriptors stay
+open through the final walk comparing the descriptor hash and mount. All
+observations reject nested mount points and require stopped agent and helper
+units. The graph reader retains its independent generation and filesystem
+identity checks.
+
+[Portable tests](../../internal/nodeteardown/inventory_root_test.go) cover
+scope, blocker and service policy. The [Linux fixtures](../../internal/nodeteardown/inventory_root_linux_test.go)
+exercise root-owned directories, lock contention, replacement and the
+unchanged plan. Two observations cannot exclude transient changes or replace
+coordination with writers. Installed execution, a trusted assignment ledger
+for ordinary owners outside the snapshot journal, authenticated export and
+revalidation at apply remain open. INS-46 and L14 stay held.
+
+## Proposed lab issuer
+
+Revisit option A **only where the planner requires inventory**. Build a platform-admin
+export on the control plane (CP) and a Linux root composer on the stopped,
+cordoned installation. Both are missing. Keep administrator credentials off
+the node. Transfer the private export with a separately verified digest from
+the authenticated admin session. Refuse a missing or mismatched pin.
+
+### 1. Export one node's claims
+
+The [candidate query](../../internal/machines/teardown_inventory.go) reads
+one cordoned node across projects. It checks admin status, machine and
+compute release, original owner, current head and the intervening lineage
+against one supplied generation hash. It rejects canceled transitions,
+cross-node histories and partial results. The [PostgreSQL test](../../internal/machines/teardown_inventory_integration_test.go)
+includes a second project with unfinished work.
+
+The private [terminal projection](../../internal/machines/teardown_inventory_evidence.go)
+returns the accepted generation and one proof per original disk owner only
+after the transaction commits. For a restart it retains the latest head
+separately. The stop digest covers the compact JSON of the typed status,
+including a spontaneous stop. Ordinary deletion hashes the delete receipt.
+A warm resume hashes the entire checkpoint cleanup result for deletion.
+Its stopped status must carry the matching shutdown operation and preserve
+all startup evidence from the resume receipt. Acknowledgments, applied
+observations and stop records must identify the same machine and node.
+These digests must match the independent local files byte for byte.
+Snapshot capture and deletion command hashes and original fork bindings
+travel together when present. The query orders owners by original operation
+ID, snapshots by snapshot ID and restores within each snapshot by operation ID.
+PostgreSQL tests cover the original owner, restarted fork, resumed stop and
+complete cleanup record. This projection does not sign, publish or authorize
+a teardown.
+
+Only the locked offline preview can compare a restarted local fork. The
+[Linux fork reader](../../internal/hostruntime/teardown_fork_linux.go)
+walks from the deletion head to the original restore. Every generation
+requires an authorized stop. Each restart must preserve the route profile,
+clone both disks into distinct files and retain all five handoff records.
+For a restarted fork the reader checks the writer's exact JSON encoding and
+operation-prefixed filenames. A bare phase suffix alongside a valid record
+also fails. From the original restore through the last restart, preparation
+and launch must fall between that generation's start and stop, in order.
+The [preview fixture](../../internal/hostruntime/teardown_restart_linux_test.go)
+checks these refusals with a synthetic launch and a real journal handoff.
+The plan and apply reader still requires a direct fork. Reboot registration
+rejects a deletion receipt under the restore owner even when the filename
+names a later head.
+
+In that same read-only, repeatable-read transaction the query recovers the
+historical generation from an accepted receipt or a compacted anchor. It
+checks every live receipt for the node and hash against its digest and
+challenge ID. Every accepted row for that pair must match the validated
+generation's typed JSON exactly under PostgreSQL JSONB equality. The
+[history tests](../../internal/machines/teardown_inventory_qualification_integration_test.go)
+cover missing evidence, bad receipts, renewals and conflicting anchors.
+This proves historical acceptance only.
+
+In the same snapshot the [ordinary deletion checks](../../internal/machines/teardown_inventory_deletion.go)
+require a successful create and any subsequent successful starts. Every
+command must match its incarnation, acknowledgment and predecessor chain
+back to the original disk owner. The last applied report for each incarnation
+must prove successful startup and a stop on the deleted profile. Stop
+revisions must increase in generation order. The create request must name
+the recorded template and the restart and deletion requests must name the
+same machine. Each requested stop must have a
+matching completed receipt and successful operation. Only the head can stop
+spontaneously without a stop request. Its report must immediately precede
+deletion in observed revision order. The query checks the completed deletion
+against the successful delete operation, head command and stored receipt
+digest using the existing deleted-owner binding.
+
+The [restart tests](../../internal/machines/teardown_inventory_restart_integration_test.go)
+exercise missing and corrupted evidence. The [snapshot walk](../../internal/machines/teardown_inventory_snapshot.go) checks the source, capture and deletion receipts, released reservations and outstanding references. Each [local fork](../../internal/machines/teardown_inventory_restore.go) must appear exactly once as a deleted owner. Restarts preserve the restore identity. The [mixed test](../../internal/machines/teardown_inventory_mixed_integration_test.go) checks concurrent changes under repeatable read.
+
+The [checkpoint verifier](../../internal/machines/teardown_inventory_checkpoint.go) covers a separate owner with a linear warm resume history ending in a completed stop and checkpoint deletion. It checks each suspend, resume, attempt, acknowledgment, released hold and terminal observation. A stop observation alone leaves the stop operation pending. Reboot registration still refuses this terminal case. Combining captures and checkpoints on one owner, retry or cold recovery, and reboot retirement remain outside this query. It returns owner candidates only and has no production caller. The same transaction now rejects unreleased machine, snapshot, checkpoint, cold source, retry copy, staging and remote publication holds, outstanding transfers, imports and unfinished collector assignments. Connecting this query to the offline comparison and establishing export freshness remain open. The offline preview uses independent fixtures.
+
+Authorize a non-disabled platform administrator before disclosing cross-project
+data. Use a single read-only, repeatable-read snapshot. Implement plain SELECTs
+with the same authorization predicate as [admin](../../internal/machines/store.go).
+That helper and the [registration checks](../../internal/machines/reboot_ownership.go)
+take row locks incompatible with a read-only transaction. Reuse pure validation
+logic without registering a root or changing any holds.
+
+| Request field | Authoritative source and checks |
+| --- | --- |
+| `NodeID` | Exact `nodes.id` selected by the administrator. Require the same node throughout every join. |
+| `Owners` | All projects' `machines` on that node, including released and deleted machines. Map original `operation_id`, `project_id`, `id` to `owner_operation_id`, `project_id`, `machine_id`. Sort by owner, require 1–1024 unique owners and unique machines. Check `machine_incarnations` lineage and disk-owner commands. A fork has its own owner. A restart head or resume operation cannot replace the original owner. |
+| `OldGeneration` | Resolve the one generation hash required by those incarnations, snapshot sources and checkpoints. Use [historical qualification readers](../../internal/machines/qualification_anchors.go) for accepted `node_qualifications.receipt.host_generation` and compacted `node_qualification_anchors.host_generation`. Verify live receipt digest and challenge ID, strict generation decode, validity, hash and exact accepted pair. Preserve the full value. Reject missing or conflicting evidence and histories requiring multiple generations. |
+| `Version`, `GenerationWorkspaceRole` | For this installation issue only `2`, `qualification_lane`. The [lane binding](../../internal/hostruntime/reboot_generation_role.go) checks the derived profile, lane inode and artifacts. Never substitute the current boot, rewrite a lane into a fleet generation or send v3 fields. |
+
+Include a separate, versioned set of expected IDs and digests for comparison
+during composition. The request has no fields for these proofs.
+
+- Require deleted machines and released `machine_reservations`. Match
+  [machine_deletions](../../internal/machines/reboot_deleted_owner.go) to
+  the current head, successful operation, stop and delete receipts.
+- For a checkpoint delete, match `machine_checkpoints` suspend, resume and
+  cleanup commands and receipts to the resumed head's `machine_stops` receipt,
+  local exit proof and released `machine_checkpoint_reservations`. Require
+  retired checkpoints. The [registration rule](../../internal/machines/reboot_checkpoint_deleted_owner.go)
+  requires another suspend after resume and rejects a stopped successor.
+  Implement that terminal case separately for teardown.
+- Match [disk_snapshots and snapshot_operations](../../internal/machines/snapshot_delivery.go)
+  to source owner, start command, project, manifest, disk size and completed
+  capture and deletion results. Require released snapshot reservations and
+  no live restore or transfer references. Bind each [fork](../../internal/machines/reboot_restore.go)
+  to its restore command, machine and `snapshot_restore_references` row.
+
+### 2. Compose and verify on the node
+
+Under the [planner's DATA lock](../../internal/nodeteardown/planner_linux.go),
+check the original protected install plan with
+[ParsePlan and the install journal validators](../../internal/serviceinstall/teardown_view.go).
+Match the observed host and DATA identity, enrolled `service-agent/identity.json`
+node ID, export and [reviewed decision](../../internal/nodeteardown/decision.go).
+Require `typed_teardown_completed` for this proof.
+
+- Read `FleetProfile` from the exact `SmokeProfile` pin using the planner's
+  `profileBytes`. Take `FleetLimits` from `Plan.Config.Runtime.Capacity`, checked
+  against installed `helper.json`. Exclude the qualification reserve.
+- Propose verified DATA as `Root.AllowedParent` for this teardown only.
+  Capture a [version 1 descriptor](../../internal/hostruntime/reboot_retirement.go)
+  through the pinned fleet workspace, component by component without following
+  links. Record path, live device, inode, UID, GID, mode and filesystem type
+  from open descriptors. Refuse nested mounts, aliases and identity changes.
+  Preserve the reader's [filesystem checks](../../internal/hostruntime/reboot_device_linux.go).
+- Run drain and [workspace attribution](../../internal/nodeteardown/workspace_linux.go).
+  Require exact coverage between export, graph and independent
+  [VerifyDeletedSnapshotHistoryAt](../../internal/hostruntime/deleted_snapshot_evidence_linux.go)
+  evidence for each pair. Reject missing, extra, pending
+  or ambiguous records. Fleet names and an empty active list prove nothing.
+  The local paired reader now checks the terminal fork and warm-stop
+  evidence. [Its locked entry point](../../internal/hostruntime/reboot_inventory_linux.go)
+  requires the same DATA path and inode as the caller's exclusive lock.
+  A second independent lock on the directory would conflict with the installer.
+  This path covers paired teardown only. The issuer must keep the original
+  descriptor open until the read finishes.
+
+Share the diagnostic's duplicate-key, UTF-8, depth and schema checks with the
+composer and teardown decoder. Emit only the deterministic request, at most
+4 MiB, via [exclusive protected output](../../internal/nodeteardown/output_linux.go)
+under trusted parents outside installation and workspace trees, root-owned
+`0600`. Report counts and exact-byte SHA-256 only. Supply identical
+`--inventory-request` and `--inventory-request-sha256` inputs to plan, check and
+apply. Verify the plan binds both request and graph digests.
+
+## Decisions and release gates
+
+- Review the cross-project export authorization, audit and transfer contract,
+  DATA parent policy and how to scope retained evidence across reinstalls.
+  Refuse unresolved prior-install history. The existing CLI cannot enforce
+  issuer provenance or freshness. Decide how to bind the export to the plan
+  and revalidate it before apply. A signed CP readiness statement remains T5.
+- Test admin denial, cross-project completeness, compacted qualifications,
+  conflicting generations, swapped node, changed profile or limits, mount
+  substitution, duplicate keys and pin drift. Reproduce the mixed drill with
+  both forks. Remove one receipt, alter a successor, leave a reference live
+  and interrupt cleanup independently. Each must refuse without mutation.
+  Keep ordinary teardown passing and reboot registration and v3 refusals intact.
+- [L14](../plans/completion/delegation.md#l14) requires a disposable installation,
+  product-issued input, applicable plan, check, apply, verified receipt,
+  unchanged workspace and reinstall. No hand-built request, deleted history
+  or loss override counts. Apply remains `lab_drill` and `cp_unverified`.
+  Inventory grants no purge, recovery, resource release or production authority.

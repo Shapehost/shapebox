@@ -4,7 +4,9 @@ package machines
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +26,13 @@ func TestObservabilitySnapshotMatchesAdmissionAccounting(t *testing.T) {
  ('not-opaque-`+sentinel+`','project','custom.`+sentinel+`','k1',decode(repeat('a',64),'hex'),jsonb_build_object('secret',$1::text),'failed'),
  ($2,'admin:admin','admin.`+sentinel+`','k2',decode(repeat('a',64),'hex'),jsonb_build_object('secret',$1::text),'succeeded')`, sentinel, strings.Repeat("e", 32)); e != nil {
 		t.Fatal(e)
+	}
+	for _, commit := range []bool{false, true} {
+		faulty := unconfirmedRelease(t, ctx, s, commit)
+		counts, err := faulty.ObservabilitySnapshot(ctx)
+		checkRecoveryError(t, "metrics", err, counts)
+		ops, err := faulty.RecentOperations(ctx, 10)
+		checkRecoveryError(t, "recent operations", err, ops)
 	}
 	got, e := s.ObservabilitySnapshot(ctx)
 	if e != nil {
@@ -212,6 +221,17 @@ func TestOperationStepSamplesFromTransitions(t *testing.T) {
 		t.Fatal(e)
 	}
 	start := StepCursor{At: cursor.At.Add(-time.Hour)}
+	// A failed refresh must neither publish samples nor consume its cursor.
+	for _, commit := range []bool{false, true} {
+		faulty := unconfirmedRelease(t, ctx, s, commit)
+		for _, before := range []StepCursor{{}, start} {
+			pending, after, err := faulty.OperationStepSamples(ctx, before, 100)
+			checkRecoveryError(t, "step samples", err, pending)
+			if after != before {
+				t.Error("failed refresh moved the cursor")
+			}
+		}
+	}
 	samples, next, e := s.OperationStepSamples(ctx, start, 100)
 	if e != nil {
 		t.Fatal(e)
@@ -247,5 +267,26 @@ func TestOperationStepSamplesFromTransitions(t *testing.T) {
 	rest, _, e := s.OperationStepSamples(ctx, mid, 100)
 	if e != nil || len(rest) != 2 {
 		t.Fatalf("resumed batch %+v %v", rest, e)
+	}
+}
+
+func TestObservabilitySnapshotDiscardsPartialCounts(t *testing.T) {
+	s, db, ctx, _ := admissionFixture(t)
+	// Hide the fixture's snapshot state column on this connection only.
+	// Capacity and node counts have already been read when this query fails.
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, `CREATE TEMP TABLE disk_snapshots (id text)`); err != nil {
+		t.Fatal(err)
+	}
+	counts, err := s.ObservabilitySnapshot(ctx)
+	var sqlErr interface{ SQLState() string }
+	if !errors.As(err, &sqlErr) || sqlErr.SQLState() != "42703" || !reflect.ValueOf(counts).IsZero() {
+		t.Fatal("snapshot must discard partial counts on missing column", err)
+	}
+	if _, err := db.ExecContext(ctx, `DROP TABLE pg_temp.disk_snapshots`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ObservabilitySnapshot(ctx); err != nil || got.Allocatable.VCPUs != 4 {
+		t.Fatal("snapshot retry", err)
 	}
 }

@@ -62,9 +62,9 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 			return empty, false, ErrConflict
 		}
 		if e = json.Unmarshal(oldReceipt, &empty); e != nil {
-			return empty, false, e
+			return ObservationReceipt{}, false, e
 		}
-		return empty, true, tx.Commit()
+		return confirmedRelease(empty, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -159,7 +159,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 		if _, e = tx.ExecContext(ctx, `INSERT INTO machine_runtime_observations(operation_id,report_key,machine_id,node_id,request_sha256,report,receipt,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, c.OperationID, input.ReportKey, m.ID, node, hash[:], string(raw), string(encoded), now); e != nil {
 			return empty, false, e
 		}
-		return receipt, false, tx.Commit()
+		return confirmedRelease(receipt, false, tx.Commit())
 	}
 	previousObserved := m.ObservedAt
 	var priorAppliedJSON []byte
@@ -269,7 +269,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 			return empty, false, e
 		}
 	}
-	return receipt, false, tx.Commit()
+	return confirmedRelease(receipt, false, tx.Commit())
 }
 func observationEvent(ctx context.Context, tx *sql.Tx, operation, kind string, revision int64, payload []byte) error {
 	event, e := id()

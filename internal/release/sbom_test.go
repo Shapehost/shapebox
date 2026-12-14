@@ -268,3 +268,38 @@ func TestRefusesTamperedSBOM(t *testing.T) {
 		t.Fatal("checkSBOM digest binding")
 	}
 }
+
+func TestRefusesAmbiguousSignedSBOM(t *testing.T) {
+	good := string(encodeSBOM(t, goodSBOM("shapebox")))
+	for name, edit := range map[string][2]string{
+		"other described package":     {`"packages":`, `"documentDescribes":["SPDXRef-Component-sys"],"packages":`},
+		"multiple described packages": {`"packages":`, `"documentDescribes":["SPDXRef-Package-shapebox","SPDXRef-Component-sys"],"packages":`},
+		"inverse description":         {`"relationships": [`, `"relationships": [{"spdxElementId":"SPDXRef-Component-sys","relationshipType":"DESCRIBED_BY","relatedSpdxElement":"SPDXRef-DOCUMENT"},`},
+		"duplicate document version":  {`"spdxVersion":`, `"spdxVersion":"SPDX-2.2","spdxVersion":`},
+		"duplicate escaped name":      {`"name":`, `"n\u0061me":"bin/other","name":`},
+		"duplicate checksum":          {`"checksumValue":`, `"checksumValue":"wrong","checksumValue":`},
+		"wrong case":                  {`"versionInfo":`, `"VersionInfo":`},
+		"invalid UTF-8":               {`"packages":`, "\"comment\":\"\xff\",\"packages\":"},
+		"empty first relationship":    {`"relationships": [`, `"relationships": [{"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":""},`},
+		"document as binary":          {"SPDXRef-Package-shapebox", "SPDXRef-DOCUMENT"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := strings.ReplaceAll(good, edit[0], edit[1])
+			if doc == good {
+				t.Fatal("fixture did not change")
+			}
+			refuseSBOMBytes(t, []byte(doc))
+		})
+	}
+}
+
+func TestMatchingSPDXDescriptions(t *testing.T) {
+	doc := goodSBOM("shapebox")
+	id := doc.Packages[0].SPDXID
+	doc.Relationships = append(doc.Relationships, sbomRel{id, "DESCRIBED_BY", doc.SPDXID})
+	body := strings.Replace(string(encodeSBOM(t, doc)), `"packages":`, `"documentDescribes":["`+id+`"],"packages":`, 1)
+	f := sbomRelease(t, Format, merge(goodSBOMFiles(t), map[string][]byte{"sbom/shapebox.spdx.json": []byte(body)}), nil, false)
+	if _, err := Verify(t.Context(), f.mp, f.sp, f.ap, f.pub, faultWant); err != nil {
+		t.Fatal(err)
+	}
+}

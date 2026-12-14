@@ -1,0 +1,119 @@
+# Independent client compatibility review, 13 December 2026
+
+**[X13](../plans/completion/integrations.md#x13) remains open.** The current
+v1 handler passed the local checks below. Withhold support for every proposed
+server integration. No registered-client listener, delegated issuance or
+enabled grant path was available. No standalone installation, production TLS,
+release upgrade, restore or rollback was exercised.
+
+## Versions and scope
+
+| Component | Evidence |
+|---|---|
+| Server | Source through `08ea35f4279ae0d7d3046b548f5a849b84039041`, including X07–X10. Development loopback HTTP handler, private PostgreSQL 16.16, Go 1.27.3 on darwin/arm64. |
+| Independent client | Python 3.9.6 standard library, probe below. One synthetic browser session per fixture. No shared decoder or Go client library. |
+| Existing clients | Same-tree Go user client and CLI recovery tests. Browser HTTP fixtures only. No released binary, browser UI, previous server or previous client in this run. |
+| Feature states | Delegation absent throughout. Terminal broker absent and present in separate synthetic fixtures. Desktop, file stream and preview flags false in both. This tests flag reporting and selected reads only. |
+
+## Support matrix for this source revision
+
+The evidence column identifies passing local checks. Each row links to the
+design under review. All claims in the last column remain withheld.
+
+| Proposal | Existing behavior checked | Missing evidence or decision |
+|---|---|---|
+| [X01 Trust](server-client-trust.md) | `TestServerClientHeaderCannot*` and Python. A bearer header alone cannot replace a session or authorize an attachment. | Separate listener and key custody, two registered clients, rotation on reused connections, end-to-end redaction. |
+| [X02 Sessions](delegated-sessions.md) | Browser bootstrap, logout protections, session loss on streams and user client redirect handling. | Exchange, audience and scope, fresh authentication, remote sign-out, atomic audit and revocation. |
+| [X03 API](api-compatibility.md) | `TestAPICompatibility*` and Python. Current v1 field case, query refusal, selected errors and inventory paging. | Cross-version readers and servers. A legacy struct decoder cannot qualify an older binary. Pages have no shared snapshot. |
+| [X04 Replay](server-client-replay.md) | Shared project admission keys, request budgets across routes and trusted forwarding address selection. | Client-specific replay scope and budgets, single disclosure after response loss, independent replica and failover tests. |
+| [X05 Accounts](portable-accounts.md) | Local role removal, sole-owner protection and disablement across sessions. | Provider and notification outage, invitation redemption, recovery and challenge invalidation on restore. |
+| [X06 Inventory](machine-inventory-policy.md) | Delete refusal and retry, lease expiry requesting suspension. | Delegated visibility and actual resource release. A request to suspend cannot establish reclamation. |
+| [X07 Feeds](resumable-change-feeds.md) | Operation SSE reconnect, gaps, session isolation, foreign history and revocation. | Project and pool feeds, durable restore epochs, cross-replica backpressure and per-client revocation. |
+| [X08 Interactive](interactive-client-transport.md) | Ticket isolation and released-controller refusal in store fixtures. | Delegated relay, real guest input and disconnect, TLS preview isolation and slot recovery. |
+| [X09 Files](scoped-file-access.md) | Two-project download isolation, expiry and release using synthetic guest responses. | Scoped listing, handle races, live withdrawal and verified spool removal. Linux filesystem tests were outside this run. |
+| [X10 Pools](pool-operator-apis.md) | Platform authority and ticket binding, stale heartbeat and drain during admission. | Pool labels grant no operator authority. Prove last-operator recovery, pool moves, sustained drain and audited removal. |
+| [X11 Snapshots](snapshot-portability.md) | Visibility after role change, failed restore collection fencing and live capture refusal. | Independent source-absent restore, guest hashes, real cleanup receipts and capacity reconciliation. Live capture needs separate qualification. |
+| [X12 Usage and jobs](usage-execution-evidence.md) | Reservation units, replay and retained job evidence visibility. | Metered intervals, restart deduplication, installed job execution, unsupported image refusal and physical cleanup after lost contact. |
+
+## Compatibility decisions before enabling anything
+
+1. **Keep the delegated response separate.** The Python probe found
+   `DesiredState` and `ObservedState` in the authorized operation response.
+   X02 permits only operation ID, status and revision. Forwarding the browser
+   response or using it for X07 gap recovery would exceed that scope.
+   [X04's same-project output finding](server-client-replay.md) also requires
+   an explicit sharing decision for both direct lookup and replay before
+   exposing execution results.
+2. **Preserve browser behavior.** The existing handler accepts a valid
+   cookie with an unrelated Authorization header. X02 requires refusing
+   mixed credentials on its separate listener. Test both outcomes and keep
+   client keys out of browser sessions. Pin X02's stricter original sign-in
+   deadline in exchange tests, including a delayed approval and lock wait.
+3. **Prove audit and rollback together.** Require durable client, person,
+   session and decision attribution without secrets. Interrupt audit commit
+   and lose the reply. Verify no premature disclosure or repeat issuance.
+   Test old and new schemas, disabled startup, rollback and backup restore.
+   Revoke stale grants, handles and cursors before permitting access again.
+4. **Repeat at freeze.** Record exact candidate and predecessor digests.
+   Install, upgrade and recover standalone with every integration absent and
+   no external dependency. Repeat affected CLI and real browser journeys with
+   each approved extension enabled and disabled, then test two independent
+   clients, people and projects against the deployed listener. No installed
+   gate follows from these local results.
+
+## Reproduction notes
+
+The following selection passed 31 top-level tests with the race detector
+and a private test database. Five additional CLI recovery tests passed on
+a disposable SCRAM-protected loopback PostgreSQL instance named
+`shapebox_test`. The first recovery run stopped at the database guard
+because the shared fixture uses a Unix socket and database `test`.
+Keep the guard in place and use the required separate fixture.
+
+```sh
+go test -p 1 -race -count=1 -tags integration -v \
+  -run '^Test(ServerClient|APICompatibility|ForwardingTrustedProxyUsesRightmostUntrustedHop|SharedBudgetAcross|AdmissionReplaySharedBy|PortableAccounts|InventoryPolicy|ChangeFeed|InteractiveTransport|ScopedDownload|PoolOperator|SnapshotPortability|ExecutionEvidence|UsageEvidence|BrowserBootstrapSessionAndScope|OperationSSEAuthorizationRevocation|LocalRecovery|AuthorizationFailurePreserves|RedirectNeverForwards|SessionRedactionExpiry|WatchStreamAuthorizationLoss)' \
+  ./internal/httpapi ./internal/machines ./internal/userclient
+
+# With SHAPEBOX_TEST_DATABASE_URL pointing to the separate recovery fixture
+go test -p 1 -race -count=1 -tags integration -v -run '^TestLocalRecovery' ./cmd/shapebox
+```
+
+The Python probe ran from a temporary Go test overlay in
+`internal/httpapi`. Start a fresh [terminalRunningFixture](../../internal/httpapi/terminal_relay_integration_test.go)
+for each case. In the off case clear the handler's `terminalBroker`,
+`terminalContext` and `terminalSlots` before the first request. The initial
+attempt using only [newEventFixture](../../internal/httpapi/operation_events_integration_test.go)
+returned 404 on inventory because it lacks the [machine store](../../internal/httpapi/machines.go).
+Both final cases keep that store and one machine. Supply a JSON array
+through stdin to `python3 -I` running this script, with the fixture URL,
+synthetic cookie pair, project ID, operation ID and broker boolean.
+Never pass credentials on the command line.
+
+```python
+import http.client,json,sys,urllib.parse,ipaddress
+address,cookie,project,op,on=json.load(sys.stdin)
+url=urllib.parse.urlsplit(address)
+assert ipaddress.ip_address(url.hostname).is_loopback
+def get(path,status=200,h=None):
+    c=http.client.HTTPConnection(url.hostname,url.port,timeout=4)
+    c.request("GET",path,headers=h if h is not None else {"Cookie":cookie})
+    r=c.getresponse()
+    assert r.status==status,(r.status,status)
+    assert r.getheader("Cache-Control")=="no-store"
+    d=json.load(r)
+    c.close()
+    return d
+s=get("/v1/session")
+assert s["terminal_relay_enabled"] is on
+assert not any(s[f+"_enabled"] for f in ["desktop_relay","file_stream","preview"])
+assert get("/v1/session",401,{"Authorization":"Bearer "+cookie.split("=",1)[1]})["error"]=="unauthorized"
+base="/v1/projects/"+project
+assert get("/v1/version",404)["error"]=="not_found"
+assert get(base+"/machines?limit=1&limit=2",400)["error"]=="query_not_supported"
+assert len(get(base+"/machines")["machines"])==1
+o=get(base+"/operations/"+op)
+assert o["ID"]==op and o["ProjectID"]==project and "Revision" in o and "Status" in o
+assert "DesiredState" in o and "ObservedState" in o
+assert get("/v1/projects/foreign/operations/"+op,404)["error"]=="not_found"
+```

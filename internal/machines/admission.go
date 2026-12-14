@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/upgradeevents"
 )
 
 const machineColumns = "id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,created_at,observed_at,observed_revision,runtime_started_at,runtime_stopped_at,current_operation_id"
@@ -107,7 +108,7 @@ func (s *Store) createOnce(ctx context.Context, actor, project, key, templateID 
 			if json.Unmarshal(result, &empty) != nil {
 				return empty, false, ErrConflict
 			}
-			return empty, true, tx.Commit()
+			return confirmedAdmission(empty, true, tx.Commit())
 		}
 		m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE operation_id=$1 AND project_id=$2`, operation, project))
 		if errors.Is(e, sql.ErrNoRows) {
@@ -116,7 +117,7 @@ func (s *Store) createOnce(ctx context.Context, actor, project, key, templateID 
 		if e != nil {
 			return empty, false, e
 		}
-		return m, true, tx.Commit()
+		return confirmedAdmission(m, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -296,7 +297,22 @@ func (s *Store) createOnce(ctx context.Context, actor, project, key, templateID 
 		return empty, false, e
 	}
 	// SEC-07: the operations row has no actor column; the admission event does.
-	return m, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "machine.create", audit.OutcomeAccepted).Target(project, machineID).Operation(operationID).With("template_id", templateID))
+	voids, e := upgradeevents.VoidPlacement(ctx, tx, node)
+	if e != nil {
+		return empty, false, e
+	}
+	events := append([]audit.Event{audit.User(actor, "machine.create", audit.OutcomeAccepted).Target(project, machineID).Operation(operationID).With("template_id", templateID)}, voids...)
+	return confirmedAdmission(m, false, audit.RecordAndCommit(ctx, tx, events...))
+}
+
+// A failed commit may have taken effect. Return neither a provisional
+// assignment nor a replay confirmation until the caller retries the same key.
+func confirmedAdmission[T any](m T, replayed bool, err error) (T, bool, error) {
+	if err != nil {
+		var zero T
+		return zero, false, err
+	}
+	return m, replayed, nil
 }
 
 // admissionResult encodes the durable idempotent response and returns the
@@ -400,5 +416,8 @@ func (s *Store) ListPage(ctx context.Context, actor, project string, q Inventory
 		}
 	}
 	page.Machines = machines
-	return page, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return InventoryPage{}, e
+	}
+	return page, nil
 }

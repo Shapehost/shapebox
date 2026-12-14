@@ -4,16 +4,22 @@ package httpapi
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/operations"
@@ -29,6 +35,11 @@ type eventFixture struct {
 }
 
 func newEventFixture(t *testing.T) *eventFixture {
+	t.Helper()
+	return eventFixtureWithHandler(t, nil)
+}
+
+func eventFixtureWithHandler(t *testing.T, wrap func(*eventFixture, config.Config) http.Handler) *eventFixture {
 	t.Helper()
 	db, ctx := httpDatabase(t)
 	service := auth.NewService(db)
@@ -54,14 +65,19 @@ func newEventFixture(t *testing.T) *eventFixture {
 	}
 	server := httptest.NewUnstartedServer(nil)
 	origin := "http://" + server.Listener.Addr().String()
-	handler, e := New(service, config.Config{Listen: server.Listener.Addr().String(), ExternalOrigin: origin, DatabaseURLFile: "/test/database", DevLoopback: true})
+	cfg := config.Config{Listen: server.Listener.Addr().String(), ExternalOrigin: origin, DatabaseURLFile: "/test/database", DevLoopback: true}
+	handler, e := New(service, cfg)
 	if e != nil {
 		t.Fatal(e)
+	}
+	f := &eventFixture{db, ctx, service, handler.(*Handler), server, login.SessionToken, project, op.ID}
+	if wrap != nil {
+		handler = wrap(f, cfg)
 	}
 	server.Config.Handler = handler
 	server.Start()
 	t.Cleanup(server.Close)
-	return &eventFixture{db, ctx, service, handler.(*Handler), server, login.SessionToken, project, op.ID}
+	return f
 }
 func (f *eventFixture) open(t *testing.T, cursor string) (*http.Response, context.CancelFunc) {
 	t.Helper()
@@ -342,4 +358,106 @@ func TestOperationSSEHistoryIgnoresRuntimeRowsAndRefusesGaps(t *testing.T) {
 	if status, body := replay(); status != 409 || !strings.Contains(body, "event_history_unavailable") {
 		t.Fatal("gap answer", status, body)
 	}
+}
+
+// TestOperationSSENativeBrowserReplay deliberately ends the first HTTP stream
+// after Chromium dispatches revision zero. The same EventSource must supply
+// the resume header to a new handler with no in-memory state.
+func TestOperationSSENativeBrowserReplay(t *testing.T) {
+	if os.Getenv("SHAPEBOX_OPERATION_BROWSER") != "1" {
+		t.Skip("set SHAPEBOX_OPERATION_BROWSER=1 with Playwright and Chromium installed")
+	}
+	dbcfg, err := pgx.ParseConfig(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
+	if err != nil || !oidcBrowserDatabaseAllowed(dbcfg) {
+		t.Fatal("isolated loopback database required")
+	}
+	var streams atomic.Int32
+	var replacement *Handler
+	f := eventFixtureWithHandler(t, func(f *eventFixture, cfg config.Config) http.Handler {
+		next, err := New(auth.NewService(f.db), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replacement = next.(*Handler)
+		observed := errors.New("browser acknowledged revision zero")
+		ctx, disconnect := context.WithCancelCause(f.ctx)
+		t.Cleanup(func() { disconnect(context.Canceled) })
+		done := make(chan struct{})
+		path := "/v1/projects/" + f.project + "/operations/" + f.operation
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/":
+				w.Header().Set("Content-Type", "text/html")
+				io.WriteString(w, "<!doctype html><title>Operation replay</title>")
+			case "/observed":
+				if streams.Load() != 1 || ctx.Err() != nil {
+					t.Error("unexpected browser acknowledgement")
+					w.WriteHeader(http.StatusConflict)
+					return
+				}
+				disconnect(observed)
+				w.WriteHeader(http.StatusNoContent)
+			case path + "/events":
+				switch streams.Add(1) {
+				case 1:
+					defer close(done)
+					stop := context.AfterFunc(r.Context(), func() { disconnect(r.Context().Err()) })
+					defer stop()
+					f.handler.ServeHTTP(w, r.WithContext(ctx))
+					if context.Cause(ctx) != observed || r.Context().Err() != nil {
+						t.Error("stream ended before browser acknowledgement")
+						return
+					}
+					// Commit both changes while neither handler is streaming.
+					store := operations.Store{DB: f.db}
+					for i, state := range []string{"running", "succeeded"} {
+						if _, _, err := store.Transition(f.ctx, operations.TransitionRequest{ProjectID: f.project, OperationID: f.operation, Key: state, ExpectedRevision: int64(i), Status: state}); err != nil {
+							t.Error(err)
+							return
+						}
+					}
+				case 2:
+					if r.Header.Get("Last-Event-ID") != eventCursor(f.project, f.operation, 0) {
+						t.Error("wrong native resume header")
+						w.WriteHeader(400)
+						return
+					}
+					select {
+					case <-done:
+					case <-f.ctx.Done():
+						w.WriteHeader(503)
+						return
+					}
+					replacement.ServeHTTP(w, r)
+				default:
+					t.Error("unexpected extra stream")
+					w.WriteHeader(204)
+				}
+			default:
+				replacement.ServeHTTP(w, r)
+			}
+		})
+	})
+	input, err := json.Marshal(map[string]string{"origin": f.server.URL, "token": f.token, "project": f.project, "operation": f.operation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(f.ctx, "node", "testdata/operation_replay.mjs")
+	for _, key := range []string{"PATH", "HOME", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH", "SHAPEBOX_PLAYWRIGHT_MODULE"} {
+		if value, ok := os.LookupEnv(key); ok {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+	}
+	cmd.Stdin = bytes.NewReader(input)
+	out, err := cmd.Output()
+	var report struct {
+		Passed         bool
+		Stage, Version string
+	}
+	if json.Unmarshal(out, &report) != nil || err != nil || !report.Passed || streams.Load() != 2 {
+		t.Fatal("browser replay failed", report.Stage, streams.Load(), err)
+	}
+	waitStreamSlots(t, f.handler, 0)
+	waitStreamSlots(t, replacement, 0)
+	t.Log("native reconnect, revisions 0/1/2, confirmed terminal GET, Chromium", report.Version)
 }

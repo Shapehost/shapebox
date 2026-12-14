@@ -441,6 +441,11 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(verified.Artifacts.References) != 1 {
+		t.Fatal("missing publication reference")
+	}
+	ref := verified.Artifacts.References[0]
+	checkRecoveryPublication(t, ctx, db, ref)
 	attest := filepath.Join(recoveryDir(t), "attestation.json")
 	rawAttest, _ := json.Marshal(cprecovery.Attestation{Version: 1, BackupManifestSHA256: verified.ManifestSHA256, OriginalOrigin: srcCfg.ExternalOrigin, OriginalFencedBy: "integration test: source database role closed to writers", OriginalFencedAt: time.Now().UTC(), NoWritesAfterBackup: true})
 	writePrivate(t, attest, rawAttest)
@@ -561,6 +566,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		}
 		tdb := openTarget(t, target.dsn)
 		anchor.check(t, ctx, tdb)
+		checkRecoveryPublication(t, ctx, tdb, ref)
 		var active, sessions, bootstrap int
 		if err = tdb.QueryRow(`SELECT (SELECT count(*) FROM nodes WHERE state<>'Revoked')+(SELECT count(*) FROM node_certificates WHERE status<>'retired'),(SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL),(SELECT count(*) FROM auth_bootstrap WHERE consumed_at IS NULL AND expires_at>clock_timestamp())`).Scan(&active, &sessions, &bootstrap); err != nil || active != 0 || sessions != 0 || bootstrap != 0 {
 			t.Fatal("fencing incomplete", active, sessions, bootstrap, err)
@@ -621,6 +627,76 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		impersonating.ExternalOrigin = srcCfg.ExternalOrigin
 		if loaded.CheckConfig(impersonating) == nil {
 			t.Fatal("fenced installation may serve the original origin")
+		}
+	})
+
+	t.Run("restore reconciles artifact list with restored publications", func(t *testing.T) {
+		target := newTarget(t, admin, restoreURL, schema, "https://restored.dr.test")
+		// Each copy passes file verification but disagrees with the database.
+		checkMismatch := func(name string, mutate func(*cprecovery.ArtifactSet)) string {
+			t.Helper()
+			dir := recoveryDir(t)
+			for _, name := range []string{"metadata.dump", "inventory.json"} {
+				raw, err := os.ReadFile(filepath.Join(backupDir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				writePrivate(t, filepath.Join(dir, name), raw)
+			}
+			altered, err := cprecovery.VerifyBackup(backupDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mutate(&altered.Artifacts)
+			altered.Manifest.Artifacts.References = len(altered.Artifacts.References)
+			altered.Manifest.Artifacts.Excluded = altered.Artifacts.Excluded
+			raw, err := json.Marshal(altered.Artifacts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writePrivate(t, filepath.Join(dir, "artifacts.json"), raw)
+			altered.Manifest.Files["artifacts.json"] = cprecovery.FileDigest{SHA256: fmt.Sprintf("%x", sha256.Sum256(raw)), Bytes: int64(len(raw))}
+			raw, err = json.Marshal(altered.Manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writePrivate(t, filepath.Join(dir, "manifest.json"), raw)
+			if _, err := cprecovery.VerifyBackup(dir); err != nil {
+				t.Fatal("file verification", err)
+			}
+			check, err := cprecovery.VerifyRestore(ctx, cprecovery.RestoreCheckOptions{Backup: dir, DatabaseURLFile: target.cfg.DatabaseURLFile, PostgresBin: pgBin})
+			if !errors.Is(err, cprecovery.ErrRefused) || !check.Dropped || !strings.Contains(err.Error(), "artifact") {
+				t.Errorf("%s: scratch restore missed publication mismatch or cleanup: %v, dropped=%t", name, err, check.Dropped)
+			}
+			return dir
+		}
+		checkMismatch("changed backend", func(a *cprecovery.ArtifactSet) {
+			a.References[0].BackendConfigSHA256 = strings.Repeat("b", 64)
+		})
+		checkMismatch("extra publication", func(a *cprecovery.ArtifactSet) {
+			extra := a.References[0]
+			extra.PublicationID = strings.Repeat("e", 32)
+			a.References = append(a.References, extra)
+		})
+		checkMismatch("excluded count", func(a *cprecovery.ArtifactSet) {
+			a.Excluded["tombstoned"]++
+		})
+		dir := checkMismatch("omitted publication", func(a *cprecovery.ArtifactSet) {
+			a.References = []cprecovery.ArtifactReference{}
+		})
+		o := opts(target)
+		o.Backup = dir
+		receipt, err := cprecovery.Restore(ctx, o)
+		if !errors.Is(err, cprecovery.ErrRefused) || receipt.Completed || receipt.FailedStage != "verify_and_fence" || receipt.Fencing == nil || receipt.Fencing.RevokedNodes < 1 {
+			t.Fatalf("restore missed publication mismatch or fencing: %v, stage=%q", err, receipt.FailedStage)
+		}
+		if _, err = cprecovery.LoadReceipt(target.cfg.RecoveryReceiptFile); err == nil {
+			t.Fatal("publication mismatch left a startable receipt")
+		}
+		for _, path := range []string{target.cfg.NodeCAKeyFile, target.cfg.NodeCACertFile, target.cfg.ExecutionSigningKeyFile} {
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatal("publication mismatch left installed keys", err)
+			}
 		}
 	})
 
@@ -688,6 +764,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		if _, err = loaded.ExecutionRetiredKeys([]string{srcSigner.PublicKey()}); err == nil {
 			t.Fatal("startup accepts the compromised source key as a retired key")
 		}
+		checkRecoveryPublication(t, ctx, tdb, ref)
 		restoredStore, err := NewStoreWithExecutionKeys(tdb, installedSigner, retired)
 		if err != nil {
 			t.Fatal(err)
@@ -724,7 +801,58 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 			t.Fatal("takeover revoked node identities", err)
 		}
 		anchor.check(t, ctx, tdb)
+		checkRecoveryPublication(t, ctx, tdb, ref)
 	})
+}
+
+// Database inventory equality alone does not exercise tenant authorization
+// or the product's typed readers. Use the same backup reference before and
+// after fencing, including when the original node can no longer authenticate.
+func checkRecoveryPublication(t *testing.T, ctx context.Context, db *sql.DB, ref cprecovery.ArtifactReference) {
+	t.Helper()
+	s := NewStore(db)
+	p, err := s.GetPublication(ctx, "operator", "project", ref.PublicationID)
+	if err != nil || p.ID != ref.PublicationID || p.ProjectID != ref.ProjectID || p.SnapshotID != ref.SnapshotID || p.Source != ref.Source ||
+		p.State != "verified" || p.State != ref.State || p.Backend.ID != ref.BackendID ||
+		p.Backend.ConfigSHA256 != ref.BackendConfigSHA256 || p.Backend.Scope != ref.BackendScope {
+		t.Fatal("publication differs from the verified backup reference", err)
+	}
+	snap, err := s.GetSnapshot(ctx, "operator", "project", ref.SnapshotID)
+	if err != nil || snap.ID != ref.SnapshotID || snap.ProjectID != ref.ProjectID || snap.State != "ready" || snap.NodeID != p.NodeID || snap.Manifest == nil ||
+		snap.ManifestSHA256 != ref.Source.SourceManifestSHA256 ||
+		snap.Manifest.Root.Bytes != ref.Source.Root.Bytes || snap.Manifest.Root.SHA256 != ref.Source.Root.SHA256 ||
+		snap.Manifest.Data.Bytes != ref.Source.Data.Bytes || snap.Manifest.Data.SHA256 != ref.Source.Data.SHA256 {
+		t.Fatal("snapshot source or disk identity changed", err)
+	}
+	// A successful empty list proves the second project's owner still has
+	// access there. Also try the original project and a known viewer.
+	if pubs, err := s.ListPublications(ctx, "foreign", "foreign-project"); err != nil || len(pubs) != 0 {
+		t.Fatal("foreign project publication visibility changed", err)
+	}
+	if snaps, err := s.ListSnapshots(ctx, "foreign", "foreign-project"); err != nil || len(snaps) != 0 {
+		t.Fatal("foreign project snapshot visibility changed", err)
+	}
+	for _, tc := range []struct{ actor, project string }{{"foreign", "foreign-project"}, {"foreign", "project"}, {"viewer", "project"}} {
+		if got, err := s.GetPublication(ctx, tc.actor, tc.project, p.ID); !errors.Is(err, ErrUnauthorized) || !reflect.DeepEqual(got, SnapshotPublication{}) {
+			t.Fatalf("publication exposed to %s in %s, error %v", tc.actor, tc.project, err)
+		}
+		if got, err := s.GetSnapshot(ctx, tc.actor, tc.project, snap.ID); !errors.Is(err, ErrUnauthorized) || !reflect.DeepEqual(got, Snapshot{}) {
+			t.Fatalf("snapshot exposed to %s in %s, error %v", tc.actor, tc.project, err)
+		}
+	}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	command, err := loadPublicationCommand(ctx, tx, p)
+	if err != nil {
+		t.Fatal("retained publication command", err)
+	}
+	completion, err := loadPublicationCompletion(ctx, tx, p, command, false)
+	if err != nil || completion.Decision.ManifestSHA256 != ref.ManifestSHA256 {
+		t.Fatal("retained publication decision differs from the verified manifest", err)
+	}
 }
 
 // sourceGrant returns a retained-grant check for a grant the source signed
@@ -811,10 +939,19 @@ func selfSignedTLS(t *testing.T, host string) ([]byte, []byte) {
 // source server is the simulated disaster. It also prepares the separate
 // target installation files the drill restores into.
 func TestControlPlaneDisasterRecoveryDrillSeed(t *testing.T) {
-	root, cli := os.Getenv("SHAPEBOX_DR_DRILL_DIR"), "/opt/acdr/bin/control-plane-recovery"
+	root := os.Getenv("SHAPEBOX_DR_DRILL_DIR")
 	if root == "" || os.Getenv("SHAPEBOX_TEST_RESTORE_DATABASE_URL") == "" {
 		t.Skip("drill seed runs only inside the local drill")
 	}
+	// Use the same binary directory as control_plane_dr_drill_inner.sh.
+	bin := os.Getenv("SHAPEBOX_DR_BIN")
+	if bin == "" {
+		bin = "/opt/acdr/bin"
+	}
+	if !filepath.IsAbs(bin) || filepath.Clean(bin) != bin {
+		t.Fatal("SHAPEBOX_DR_BIN must be a clean absolute path")
+	}
+	cli := filepath.Join(bin, "control-plane-recovery")
 	mk := func(p string) string {
 		if err := os.Mkdir(p, 0o700); err != nil {
 			t.Fatal(err)

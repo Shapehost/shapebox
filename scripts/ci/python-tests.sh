@@ -10,7 +10,6 @@
 # Every tracked test_*.py / *_test.py is in exactly one class:
 #
 #   run        runs; every test must pass, and there must be at least one
-#   serial     the same, but run alone after the parallel pass (timing tests)
 #   listed     has an entry in KNOWN_FAILURES (or, off macOS, MACOS_ONLY): it
 #              runs, and the set of its failing or erroring tests must be
 #              EXACTLY the test ids of the entry. Any other failure, a file
@@ -54,21 +53,6 @@ FILE_TIMEOUT=${FILE_TIMEOUT:-900} # seconds per file, when timeout(1) exists
 KNOWN_FAILURES='
 scripts/lab/test_m3_lab02_install.py|test_m3_lab02_install.NodeTests.test_pins_are_the_fresh_cycle_inputs|pinned M3 install record: reads the control-plane unit file under its name from before R8 (#1033)
 scripts/lab/test_m5_lab02_install.py|test_m5_lab02_install.ConfigTests.test_services_config_fields_exist_in_strict_go_config|pinned M5 install record: asserts the services release root under its name from before R8 (#1033)
-scripts/lab/test_checkpoint_ack_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_checkpoint_integrity_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_checkpoint_integrity_fixture.IntegrityFaultTests.test_isolated_mode_requires_full_chain|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_cold_disposal_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_cold_disposal_fixture.ColdDisposalFixtureTests.test_disposal_mode_requires_full_isolated_cold_chain|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_cold_launch_recovery_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_cold_launch_recovery_fixture.ColdLaunchFaultTests.test_launch_recovery_requires_isolated_mode_and_excludes_disposal|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_cold_lifecycle_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_cold_lifecycle_fixture.ColdLifecycleTests.test_lifecycle_requires_isolated_chain_and_excludes_fault_modes|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_dead_resume_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_dead_resume_fixture.DeadResumeFixtureTests.test_only_isolated_managed_mode_is_accepted|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_desktop_fixture.py|test_desktop_fixture.DesktopFixtureTests.test_desktop_mode_only_reaches_fixed_host_guard|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_idle_wake_fixture.py|test_idle_wake_fixture.IdleArgumentTests.test_real_parser_accepts_only_isolated_mode|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_prelaunch_refusal_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_prelaunch_refusal_fixture.PrelaunchFixtureTests.test_cold_status_bound_and_mode_isolation,test_prelaunch_refusal_fixture.PrelaunchFixtureTests.test_mode_requires_isolated_fresh_managed_candidate|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_preview_gateway_mode.py|test_preview_gateway_mode.GatewayModeTests.test_existing_gateway_mode_reaches_host_guard_and_rejects_mixed_modes|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_preview_idle_fixture.py|test_preview_idle_fixture.PreviewIdleTests.test_real_parser_isolated_mode|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_publication_memory_cancel_fixture.py|test_publication_memory_cancel_fixture.MemoryCancelFlags.test_mode_is_fresh_and_separate|asserts the old guard text (Wrong host) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_publication_memory_fixture.py|test_publication_memory_fixture.PublicationMemoryFlagTests.test_only_fresh_publication_mode_reaches_host_guard|asserts the old guard text (Wrong host) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_runtime_install_fixture.py|test_runtime_install_fixture.ResourceEnvelopeFlagTests.test_exact_mode_reaches_existing_host_guard|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
-scripts/lab/test_warm_file_cleanup_fixture.py|test_checkpoint_ack_fixture.ArgumentTests.test_valid_mode_reaches_host_guard_without_filesystem_actions,test_warm_file_cleanup_fixture.WarmFixtureTests.test_parser_accepts_isolated_mode_but_rejects_mixed_modes|asserts the old guard text (Wrong host or user) and does not stub the SMBIOS UUID that lab_identity.require_lab reads first, so it errors on that read or gets the new text; digest-pinned in evidence manifests, so not edited
 '
 
 # The same, for tests of the tooling of the operator Mac. On macOS these files
@@ -98,11 +82,6 @@ scripts/lab/test_m5_lab02_observe.py|test_m5_lab02_observe.Qualification.test_ca
 # path|reason. The file is never started.
 NORUN='
 scripts/lab/test_local_snapshot_apt.py|a root-only fixture script, not a unittest file: needs /root, gpg, dpkg-deb, apt and a network namespace with only lo
-'
-
-# path|reason. Runs alone, after the parallel pass.
-SERIAL='
-scripts/lab/test_lw9_lab02.py|counts polls of a 1 s window: two assertions fail when the runner is loaded
 '
 
 # path|reason. Runs with TMPDIR=/tmp instead of the private directory.
@@ -143,7 +122,6 @@ class_of() {
   case "$1" in internal/*/testdata/*) echo archive; return ;; esac
   if in_list "$LISTED" "$1"; then echo listed
   elif in_list "$NORUN" "$1"; then echo norun
-  elif in_list "$SERIAL" "$1"; then echo serial
   else echo run; fi
 }
 
@@ -222,9 +200,8 @@ check_list KNOWN_FAILURES 3 "$KNOWN_FAILURES"
 check_list MACOS_ONLY 3 "$MACOS_ONLY"
 check_list FLAKY 3 "$FLAKY"
 check_list NORUN 2 "$NORUN"
-check_list SERIAL 2 "$SERIAL"
 check_list SHARED_TMP 2 "$SHARED_TMP"
-dup=$(list_names "$KNOWN_FAILURES$MACOS_ONLY$NORUN$SERIAL$SHARED_TMP" | LC_ALL=C sort | uniq -d)
+dup=$(list_names "$KNOWN_FAILURES$MACOS_ONLY$NORUN$SHARED_TMP" | LC_ALL=C sort | uniq -d)
 if [ -n "$dup" ]; then problems+=("listed more than once: $(echo $dup)"); fi
 dup=$(list_names "$FLAKY" | LC_ALL=C sort | uniq -d)
 if [ -n "$dup" ]; then problems+=("listed more than once in FLAKY: $(echo $dup)"); fi
@@ -254,11 +231,10 @@ trap 'chmod -R u+rwx "$logs" 2>/dev/null; rm -rf "$logs"' EXIT
 mkdir -m 700 "$logs/tmp"
 export PYTHON FILE_TIMEOUT TMPDIR="$logs/tmp"
 
-parallel=() serial=()
+parallel=()
 for f in "${FILES[@]}"; do
   case "$(class_of "$f")" in
     run | listed) parallel+=("$f") ;;
-    serial) serial+=("$f") ;;
   esac
 done
 
@@ -266,7 +242,6 @@ done
 if [ "${#parallel[@]}" -gt 0 ]; then
   printf '%s\n' "${parallel[@]}" | xargs -P "$JOBS" -I{} bash "$0" --one {} "$logs" >>"$logs/results.tsv"
 fi
-for f in ${serial[@]+"${serial[@]}"}; do bash "$0" --one "$f" "$logs" >>"$logs/results.tsv"; done
 
 files_passed=0 tests_ran=0 tests_skipped=0 files_listed=0 tests_listed=0
 retries=()
@@ -298,7 +273,7 @@ while IFS=$'\t' read -r rc ran known skipped secs file retried; do
 done < <(LC_ALL=C sort -t$'\t' -k6 "$logs/results.tsv")
 
 started=$(wc -l <"$logs/results.tsv" | tr -d ' ')
-expected=$((${#parallel[@]} + ${#serial[@]}))
+expected=${#parallel[@]}
 if [ "$started" -ne "$expected" ]; then
   problems+=("$expected files were scheduled but $started reported a result")
 fi

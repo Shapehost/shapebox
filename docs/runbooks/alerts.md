@@ -7,17 +7,18 @@ in [observability](../observability.md). The alerting minimum is derived from
 the incident classes the runbooks and the findings register name
 ([OPS-04](../security/findings-register.md#ops-04)).
 
-**Status:** rule files and runbook only. Nothing in the product routes an
-alert to a person. Delivery (Alertmanager receivers, a pager, a chat channel,
-on-call hours) is an operator decision that is still open. The rules have
-only been checked against the source (`TestControlPlaneAlertRules`,
+The [beta decision](../decisions-brief.md#operations-and-on-call) assigns
+one owner to critical pages by email and push. The [example receiver](#beta-notifications)
+is disabled until configured by the operator. The rules have
+been checked against the source (`TestControlPlaneAlertRules`,
 `TestNodeAgentAlertRules`, `TestBackupAlertRules`) and by `promtool test rules
-packaging/prometheus/tests/*.test.yml` on synthetic series; no installed
-Prometheus has evaluated them. The Grafana dashboards in
+packaging/prometheus/tests/*.test.yml` on synthetic series. A [loopback drill](../reports/s34-prometheus-delivery-2026-12-14.md)
+also evaluated the rules in Prometheus and delivered synthetic critical
+notifications to local sinks. No installed system has been qualified. The Grafana dashboards in
 [`packaging/grafana/`](../../packaging/grafana/) chart the same families and
 are checked against the source too (`TestControlPlaneDashboard`,
-`TestNodeAgentDashboard`, `TestBackupDashboard`); no installed Grafana has
-rendered them.
+`TestNodeAgentDashboard`, `TestBackupDashboard`). A [local browser drill](../reports/s34-grafana-rendering-2026-12-14.md)
+verified rendering with synthetic data. Installed measurements remain open.
 
 ## Setup
 
@@ -78,6 +79,43 @@ until an operator acts outside the product (`ShapeboxCheckpointRetirementStuck`,
 abandoned without a revoke). Once the evidence is recorded and the case is
 escalated, silence that alert in Alertmanager with an expiry and a link to
 the escalation, rather than editing the rule.
+
+## Beta notifications
+
+Use the [Alertmanager example](../../packaging/alertmanager/beta.example.yml)
+on a dedicated instance. Its default receiver has no integrations.
+Warnings stay visible in the alert list for working-day review. Only
+`severity="critical"` reaches the owner. The 30-second group wait,
+five-minute group interval and four-hour repeat are example settings.
+Keep unrelated routes intact on shared deployments.
+
+1. Copy the file outside the repository. Replace the reserved addresses
+   with the owner's email, a permitted sender, a TLS-capable SMTP relay
+   and an HTTPS push adapter that accepts Alertmanager webhook JSON.
+   Mount any required credentials privately. Keep notification payloads
+   within approved destinations.
+2. Run `amtool check-config` on the private file and verify both severity
+   routes with `amtool config routes test`. Point the central Prometheus
+   `alerting.alertmanagers` at that instance and validate its configuration
+   with `promtool check config` before reload.
+3. With the owner present in an agreed test window, exercise a synthetic
+   warning and a critical alert. Confirm the warning remains visible
+   without paging, then confirm firing and resolved notifications on both
+   channels. Record times, labels and acknowledgement without destination
+   addresses or message bodies. Check delivery errors before declaring
+   the route ready.
+
+For an offline check from the repository root, put `amtool` on PATH and
+run `bash scripts/ci/check-alert-routes.sh`. With amtool 0.35.1 the example
+routed all 13 critical rules to the owner and all 47 warnings to
+`no-page` on 14 December 2026. Missing and unknown severities also stayed
+silent. Installed rule evaluation and owner receipt remain unverified.
+
+The [Python CI checks](../reports/s34-monitoring-ci-2026-12-14.md) cover
+the route arguments, local destinations, synthetic forwarding results and
+both loopback receivers. For actual offline forwarding with verified local
+executables, follow the [Prometheus delivery exercise](../reports/s34-prometheus-delivery-2026-12-14.md).
+
 
 ## Not covered
 
@@ -221,7 +259,7 @@ snapshot keep working; every API mutation and node receipt fails, and
 
 A control-plane background loop (`exec_private_purge`,
 `exec_job_private_purge`, `file_private_purge`, `idle_reconcile`,
-`session_record_retention`, `metrics_snapshot`) keeps failing. Errors are
+`upgrade_expiry`, `session_record_retention`, `metrics_snapshot`) keeps failing. Errors are
 never logged verbatim; the journal shows the fixed line for the loop (for
 example `Metrics snapshot deferred`).
 
@@ -261,10 +299,10 @@ the number of running machines
 
 `outbox_events` (with its indexes and TOAST) has been larger than that
 threshold for an hour. The table grows on every operation and on every
-runtime report of a running machine, and nothing prunes it yet. A large
-table is not a fault in itself: the
-[outbox design](../design/outbox-retention.md) explains what the rows are
-and why none is deleted today.
+runtime report of a running machine. The optional
+[runtime event cleanup](../design/outbox-retention.md#43-opt-in-prune-of-runtime-events-o3)
+keeps the newest revision per operation. History, commands and damage
+notices continue to accumulate.
 
 1. Look at the **Database retention** row of the control-plane dashboard:
    `shapebox_database_table_bytes` for both `outbox_events` and
@@ -276,9 +314,10 @@ and why none is deleted today.
    stored node commands, so deleting them breaks event replay (409
    `event_history_unavailable`) and refuses node delivery and checkpoint
    recovery. Runtime observation rows are read by replay and recovery too.
-3. `VACUUM` does not shrink the table, because no rows are deleted.
-   Retention of the runtime rows is a decision that is still open (OPS-12
-   slice O3, D-06).
+3. Check `shapebox_outbox_pruned_total` and loop failures for
+   `outbox_prune` if enabled. Verify the approved window and active leases.
+   Ordinary vacuum can reuse freed space without shrinking the file.
+   The owner has yet to select a deployment window (D-06).
 
 ### Metrics series refused
 
@@ -665,18 +704,25 @@ settles. A typed refusal (#674,
 checkpoint returns to `resuming`, the retirement no longer counts here, and a
 corrected retirement can be admitted.
 
-1. Read the node and helper journals for the retirement operation. A typed
-   permanent mismatch (`historical_policy_mismatch`,
-   `expected_ownership_mismatch`, `active_session`) on a helper and node that
-   support refusal settles by itself within a delivery cycle; if it does
-   not, check that the node delivers the refusal
-   ([retirement refusal](../checkpoint-resume-retirement-refusal.md)).
-2. A retirement that already has an execution row, or whose preparation
-   fails permanently without a typed reason (missing or unaudited policy,
-   version 2 provenance capture, compatibility change, network residue),
-   still has no product exit. Do not edit the database. Record the evidence
-   and escalate: the only exit is the installation teardown (CKP-103
-   remainder); silence the alert with an expiry once escalated.
+1. Read the node and helper journals for the retirement operation and
+   check for execution authority. Without an execution row, a valid
+   `historical_policy_mismatch`, `expected_ownership_mismatch`,
+   `active_session` or `historical_provenance_not_found` receipt can
+   settle through normal node delivery. If it stays pending, check
+   [version support](../checkpoint-resume-retirement-refusal.md#compatibility)
+   and delivery of the exact refusal. Preserve the journal for replay.
+2. For [provenance no-match](../checkpoint-resume-retirement-refusal.md#provenance-no-match-under-policy-version-2),
+   verify the digest against independent qualification evidence. After
+   settlement, admit a corrected retirement only if its capture and
+   acceptance still exist. A missing capture pair can give the same
+   result as a wrong digest. Stop if evidence is missing. The limit is
+   16 refusals per attempt. No refusal releases the copy or reservation.
+3. An execution row prevents refusal settlement. A permanently unresolved
+   preparation failure, including unaudited policy, invalid capture evidence,
+   compatibility change or network residue, can still require installation
+   teardown. Preserve the evidence and escalate for separate review.
+   Do not edit the database or remove helper records. Silence the alert
+   with an expiry once escalated.
 
 ### ShapeboxCheckpointSuspendUnsettled
 
@@ -863,6 +909,21 @@ so reserved can exceed allocatable.
 3. Add capacity or ask projects to delete checkpoints, snapshots and
    machines they no longer need.
 
+### ShapeboxNodeFilesystemUnreadable
+
+For five minutes the node agent has been unable to read the capacity of a
+configured volume. The agent drops the free-space and inode samples on a
+failed read, so the low-space alerts cannot warn about that volume.
+
+1. Match the alert's `instance` and `volume` to the state directory or the
+   corresponding `metrics_filesystems` entry in the local node configuration.
+2. Check that the expected filesystem is mounted and the agent can reach
+   the monitored directory. Verify the mount identity before creating any
+   directories. A missing mount can expose a different filesystem underneath.
+3. Confirm `shapebox_node_filesystem_readable` returns to 1 and that the
+   free-space and inode readings return for the same volume. A successful
+   read alone does not establish that the intended filesystem is mounted.
+
 ### ShapeboxNodeFilesystemLow
 
 `ShapeboxNodeFilesystemLow` (under 10 % free), `ShapeboxNodeFilesystemCritical`
@@ -928,8 +989,8 @@ journal.
 A node worker (`publication`, `checkpoint`, `exec`, a relay, a reconciler)
 has more than five incomplete iterations per 15 minutes for 15 minutes. Read
 the node journal for that worker; errors are typed lines without payloads.
-For `worker="publication"`, also see
-[ShapeboxNodePublicationJournal](#shapeboxnodepublicationjournal).
+For `worker="publication"`, check [object store capacity](#object-store-capacity-during-publication)
+and the [publication journal](#shapeboxnodepublicationjournal).
 
 ## Publications
 
@@ -1065,8 +1126,8 @@ untouched: a failed run never deletes a verified entry.
    dump did not restore into the scratch database or its inventory differs:
    treat the entry as unusable and keep it for diagnosis (it is an
    incomplete attempt, retained up to `keep_failed_attempts`).
-3. A `verify_restore` run that could not drop its scratch database says so
-   and names the random `ac_backup_verify_…` database; drop it by hand.
+3. If scratch cleanup is unverified, [confirm the database identity](control-plane-backup-schedule.md#scratch-cleanup)
+   before manual cleanup. Never drop a database by name alone.
 4. Fix the cause and [run once](control-plane-backup-schedule.md#run-once-and-check).
 
 ### ShapeboxBackupNotRunning
@@ -1133,8 +1194,107 @@ kept ([key bundle check](control-plane-backup-schedule.md#key-bundle-check)).
 
 ### ShapeboxBackupOffsiteStale
 
-An off-site hook is configured and has not succeeded for over 26 hours.
+An off-site hook is configured and its last known success is over 26 hours
+old or unknown. A zero timestamp means no usable success time. Check host
+clock corrections if a successful copy appears in the hook log. The scheduler
+discards a prior copy time later than the previous finish or the new start,
+and any copy time later than the current finish.
 Local backups and their retention continue. `status.json` records the hook's
 result (`failed`, `timed_out`) and exit code; the job does not capture the
 hook's output, so read the hook's own log. The product names no off-site
 destination: the hook and its destination are the operator's (D-05).
+
+### ShapeboxBackupClockSkew
+
+For 15 minutes Prometheus has seen a future timestamp for a scheduled run,
+a verified snapshot or a configured off-site copy. A future timestamp can
+delay a stale-backup warning even when the timer has stopped.
+
+1. Compare UTC time and synchronization status on Prometheus, the backup
+   host and PostgreSQL. Identify which timestamp in the backup textfile
+   is ahead and compare it with the original verification record.
+2. Check the latest usable backup and any remote copy independently.
+   Preserve the original records. Follow the host's clock correction
+   procedure before relying on age calculations.
+3. Confirm the next scheduled run publishes consistent timestamps. Check
+   [retention](#shapeboxbackupretentionincomplete) separately if the
+   scheduler set aside future-dated entries. The alert can clear just
+   because time caught up.
+
+## Object store capacity during publication
+
+Use this procedure when [worker errors](#shapeboxnodeworkererrors) affect
+`worker="publication"` and uploads stall. The node logs
+`Publication incomplete; retaining identity and reservations for retry`
+for several failure modes. A provider HTTP 500 or an increasing worker
+error counter alone cannot diagnose a full store.
+
+A failed publication write with an explicit HTTP 507 and no successful
+readback produces `Publication storage full` in the node log. This reports
+the service response. Check whether a proxy, quota or storage volume
+caused it. A deferred retry makes no fresh write and can still emit the
+generic message. HTTP 400 and 500 remain ambiguous even when a provider
+uses them during capacity exhaustion. The control plane retains the
+reservation and has no separate capacity event.
+
+The node dashboard's **Worker errors** panel shows the HTTP 507 subset.
+For a 15-minute view per node, use this PromQL query.
+
+```promql
+sum by (instance) (increase(shapebox_node_publication_storage_full_total{job="shapebox-node-agent"}[15m]))
+```
+
+Each increment counts one failed worker pass with a fresh refusal.
+The publication error total already includes it. A deferred retry cannot
+increment this subset. A zero value cannot rule out a full store.
+
+1. Record the node, project, publication ID and UTC interval. Check
+   `shapebox user publication --project PROJECT --publication ID`.
+   Compare provider write refusals, account and bucket quotas, usable
+   volume capacity and free-space thresholds over that interval. Check
+   availability, credentials and the [local journal](#shapeboxnodepublicationjournal)
+   if capacity is inconclusive. An intact read path can coexist with
+   refused writes.
+2. Keep the existing request, source export, journal and reservations.
+   Avoid duplicate submissions and restart loops. Never delete chunks,
+   manifests, versions or journal files by hand. Chunks may be shared.
+   Arrange capacity with the storage operator. If removal of expired
+   publications is authorized, follow the normal
+   [retention procedure](../operator/publications.md#delete-a-publication).
+3. Confirm that the provider can accept writes again. Collection can
+   finish before the backend reclaims space. Version retention and
+   object locks can keep old data charged. SeaweedFS may need a volume
+   vacuum after asynchronous filer deletions, and MinIO may retain trash
+   for minutes. Have the provider operator check reclaim status under
+   their normal maintenance policy. The [isolated storage test](../reports/s39-linux-storage-full-2026-12-14.md)
+   deliberately fills its server and must never target a shared store.
+4. Watch the original publication ID. Byte retries wait 15 seconds after
+   the first failure and double up to ten minutes. Deferred passes still
+   count as worker errors. Confirm the original publication reaches
+   `verified` and then `released` after source export release. It may
+   already show `released` at the next check. The remote reservation
+   remains while the publication is retained. If the next retry after
+   confirmed recovery still fails, escalate with the IDs, timeline and
+   sanitized provider error codes. Exclude credentials and signed URLs.
+
+### ShapeboxCheckpointDamageFencePending
+
+The control plane has reported a nonzero count of `damage_fencing`
+checkpoints for ten minutes. Different requests may contribute over
+time. The machine stays `resuming` during fencing, outside the two states
+watched by [ShapeboxMachinesNeedRecovery](#shapeboxmachinesneedrecovery).
+
+1. Check [snapshot freshness](#shapeboxdatabasesnapshotstale) and the
+   **Checkpoints by state** panel on the control-plane dashboard. Confirm
+   which machines have `checkpoint_damage.state` set to `fencing`. Use the
+   recorded fence operation ID to check progress.
+2. Check the node heartbeat and delivery queue. Follow the
+   [fence procedure](../operator/checkpoint-damage.md#fence) to compare
+   the helper result with the control-plane record. If the diagnosis
+   changed or the node restarted, preserve the original operation and
+   escalate with the [operator diagnosis](../operator/checkpoint-damage.md#reading-diagnoses).
+   Keep the files and reservations intact.
+3. Confirm completion against the original operation. A completed fence
+   releases compute and retains the checkpoint and disk reservations.
+   Check the incident record and node maintenance state before allowing
+   new placements. A zero pending count alone cannot prove storage release.

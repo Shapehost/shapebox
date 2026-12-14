@@ -126,7 +126,7 @@ func sec90PathStart(m *PersistentManager, ctx context.Context, id, commandSHA256
 	if e != nil {
 		return PersistentStatus{}, e
 	}
-	if e = persistentAdmission(m.p, retained); e != nil {
+	if e = persistentAdmission(m.p, retained, persistentBootInodes(m.p, restored)); e != nil {
 		return PersistentStatus{}, e
 	}
 	dir := filepath.Join(m.p.Workspace, "persistent")
@@ -785,7 +785,7 @@ func sec90PathRestart(m *PersistentManager, ctx context.Context, spec RestartSpe
 	if exists && phase.Retired {
 		retained++
 	}
-	if e = persistentAdmission(m.p, retained); e != nil {
+	if e = persistentAdmission(m.p, retained, restartInodes(m.p, phase)); e != nil {
 		return empty, e
 	}
 	if !exists {

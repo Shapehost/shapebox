@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -67,7 +68,7 @@ func seedRecoveryBrowser(t *testing.T, ctx context.Context, db *sql.DB, project,
 	for _, key := range []string{"ready_snapshot", "held_snapshot", "deleted_snapshot", "stale_snapshot"} {
 		id := ids[key]
 		create := op("snapshot.create")
-		now := time.Now().UTC().Add(-time.Minute)
+		now := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
 		c := hostruntime.SnapshotCommand{Version: 1, Action: "create", OperationID: create, SnapshotID: id, ProjectID: project, SourceMachineID: machine, SourceGeneration: 1, SourceAssignmentID: assignment, SourceAssignmentEpoch: 1, SourceStartOperationID: start, SourceStartCommandSHA256: strings.Repeat("a", 64), DiskOwnerOperationID: start, SourceNodeID: node, SourceNodeGenerationSHA256: strings.Repeat("a", 64), StopOperationID: strings.Repeat("f", 32), ShutdownEvidenceSHA256: strings.Repeat("a", 64), QualifiedProfileSHA256: strings.Repeat("a", 64), ArtifactPolicyID: policy, KernelSHA256: strings.Repeat("a", 64), RootFSSHA256: strings.Repeat("a", 64), DataDiskSHA256: strings.Repeat("a", 64), IssuedAt: now}
 		m := hostruntime.SnapshotManifest{Version: 1, Command: c, Consistency: "offline", Durability: "local_ready", Root: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("a", 64)}, Data: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("b", 64)}, CreatedAt: now}
 		if !m.Valid() {
@@ -80,7 +81,13 @@ func seedRecoveryBrowser(t *testing.T, ctx context.Context, db *sql.DB, project,
 			state = "deleted"
 			deleted = time.Now().UTC()
 		}
-		exec(`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,ready_at,deleted_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,clock_timestamp(),$11)`, id, project, machine, node, template, create, state, marshal(c), marshal(m), m.SHA256(), deleted)
+		exec(`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,created_at,ready_at,deleted_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$12)`, id, project, machine, node, template, create, state, marshal(c), marshal(m), m.SHA256(), now, deleted)
+		result := hostruntime.SnapshotResult{Version: 1, OperationID: create, CommandSHA256: c.SHA256(), SnapshotID: id, State: "ready", Manifest: &m, ManifestSHA256: m.SHA256()}
+		raw := marshal(result)
+		hash := sha256.Sum256([]byte(raw))
+		completion := machines.SnapshotCompletion{OperationID: create, SnapshotID: id, CommandSHA256: c.SHA256(), ManifestSHA256: m.SHA256(), State: "ready", DiskReservationHeld: true, CompletedAt: now}
+		exec(`INSERT INTO snapshot_operations(operation_id,snapshot_id,node_id,action,command,command_sha256,requested_at,completed_at,result,result_sha256,completion)
+ SELECT create_operation_id,id,node_id,'create',command,$2,$3,ready_at,$4,$5,$6 FROM disk_snapshots WHERE id=$1`, id, c.SHA256(), now, raw, hash[:], marshal(completion))
 		exec(`INSERT INTO snapshot_reservations(snapshot_id,project_id,node_id,disk_mib,released_at) VALUES($1,$2,$3,256,$4)`, id, project, node, deleted)
 	}
 	for _, key := range []string{"released_publication", "pending_publication", "stale_publication", "cleanup_publication"} {
@@ -147,6 +154,11 @@ func TestSnapshotRecoveryBrowserSeedContracts(t *testing.T) {
 	v, e := store.SnapshotRecovery(ctx, login.User.ID, project, backend)
 	if e != nil || len(v.Snapshots) != 4 || len(v.Publications) != 4 {
 		t.Fatal("seed projection invalid", e)
+	}
+	for _, item := range v.Snapshots {
+		if item.LocalAvailable != (item.Snapshot.State == "ready") {
+			t.Fatal("seed lacks matching capture or reservation", item.Snapshot.ID)
+		}
 	}
 	for _, p := range v.Publications {
 		if p.OffHostDurable {

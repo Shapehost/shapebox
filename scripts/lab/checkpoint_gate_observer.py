@@ -415,7 +415,7 @@ def kernel_sample(boundary, workspace, pool_root, root):
     links = command('/usr/sbin/ip', '-j', '-d', 'link', 'show', 'dev', 'acpo' + operation[:10])
     check(len(links) == 1, 'Owned host link is ambiguous')
     link = links[0]
-    check(link['ifindex'] == claim['host_ifindex'] and link.get('ifalias') == 'agents-cloud:' + operation and
+    check(link['ifindex'] == claim['host_ifindex'] and link.get('ifalias') == 'shapebox:' + operation and
           'UP' not in link.get('flags', []), 'Host egress gate is not the exact DOWN interface')
     ns = os.stat('/run/netns/' + claim['namespace'], follow_symlinks=False)
     check(ns.st_dev == claim['namespace_device'] and ns.st_ino == claim['namespace_inode'], 'Namespace replaced')

@@ -1,0 +1,34 @@
+Linux 6.8.0-100-generic aarch64 Linux
+uid=65534(nobody) gid=65534(nobody) groups=65534(nobody)
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+NoNewPrivs:	1
+aa4a361d7e2ca059771c36f2c45f7b1851ac4990dfcce7e6576aaac93eb0721b  /helper.test
+=== RUN   TestTransitionResumeUnixTransport
+    runtime_checkpoint_transition_resume_transport_linux_test.go:35: preparation helper probe failed
+--- FAIL: TestTransitionResumeUnixTransport (0.01s)
+=== RUN   TestTransitionTerminalUnixTransport
+    runtime_checkpoint_transition_transport_linux_test.go:33: helper probe failed
+--- FAIL: TestTransitionTerminalUnixTransport (0.00s)
+=== RUN   TestTransitionDisposalUnixTransport
+    runtime_checkpoint_transition_transport_linux_test.go:68: helper probe failed
+--- FAIL: TestTransitionDisposalUnixTransport (0.00s)
+=== RUN   TestTransitionAmbiguousDisposalUnixTransport
+    runtime_checkpoint_transition_transport_linux_test.go:103: helper probe failed
+--- FAIL: TestTransitionAmbiguousDisposalUnixTransport (0.01s)
+=== RUN   TestTransitionPredecessorDisposalUnixTransport
+    runtime_checkpoint_transition_transport_linux_test.go:138: helper probe failed
+--- FAIL: TestTransitionPredecessorDisposalUnixTransport (0.00s)
+=== RUN   TestTransitionAmbiguousUnixTransport
+    runtime_checkpoint_transition_transport_linux_test.go:173: helper probe failed
+--- FAIL: TestTransitionAmbiguousUnixTransport (0.01s)
+=== RUN   TestTransitionCleanupUnixTransport
+    runtime_checkpoint_transition_transport_linux_test.go:205: execution helper probe failed
+--- FAIL: TestTransitionCleanupUnixTransport (0.01s)
+=== RUN   TestTransitionCollectUnixTransport
+    runtime_checkpoint_transition_transport_linux_test.go:228: execution helper probe failed
+--- FAIL: TestTransitionCollectUnixTransport (0.03s)
+=== RUN   TestTransitionObservationUnixTransport
+    runtime_checkpoint_transition_transport_linux_test.go:250: observation helper probe failed
+--- FAIL: TestTransitionObservationUnixTransport (0.01s)
+FAIL

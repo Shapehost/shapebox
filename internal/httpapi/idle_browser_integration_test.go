@@ -39,7 +39,7 @@ func TestIdleBrowserFixture(t *testing.T) {
 	if e != nil || !accountRecoveryBrowserDatabaseAllowed(cfg) {
 		t.Fatal("isolated loopback shapebox_test required")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := browserFixtureContext(10 * time.Minute)
 	defer cancel()
 	var schema string
 	result := map[string]any{"completed": false, "scope": "CP-only synthetic machine observations; no runtime wake proof"}

@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"net/http/httptest"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -29,6 +30,21 @@ import (
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/migrations"
 )
+
+// The combined runner launches a dedicated Go process per fixture.
+// Keep its cleanup callbacks alive when the driver exits without a receipt.
+// An ordinary integration test process must retain its usual signal handlers.
+func browserFixtureContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	if os.Getenv("SHAPEBOX_BROWSER_RUNNER") != "1" {
+		return ctx, cancel
+	}
+	controlled, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	return controlled, func() {
+		stop()
+		cancel()
+	}
+}
 
 func recoveryBrowserPrivate(path string, dir bool) error {
 	st, e := os.Lstat(path)
@@ -171,7 +187,7 @@ func TestSnapshotRecoveryBrowserFixture(t *testing.T) {
 	if e != nil {
 		t.Fatal("invalid test database configuration")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := browserFixtureContext(15 * time.Minute)
 	defer cancel()
 	adminDB := stdlib.OpenDB(*cfg)
 	defer adminDB.Close()

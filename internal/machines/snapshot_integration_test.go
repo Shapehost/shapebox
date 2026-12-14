@@ -59,6 +59,10 @@ func snapshotStopFixture(t *testing.T, s *Store, ctx context.Context, cert *x509
 	t.Helper()
 	var e error
 	running := runtimeReport(*c, "running", true)
+	if c.Action == "machine.restore" {
+		// A fork cannot start before its snapshot was captured.
+		running.Status.StartedAt = running.ObservedAt
+	}
 	if _, _, e = s.ObserveRuntime(ctx, cert, running); e != nil {
 		t.Fatal(e)
 	}
@@ -116,6 +120,25 @@ func TestSnapshotCaptureLocksQuotaReplayAndDeletion(t *testing.T) {
 	if e != nil || replay {
 		t.Fatal(e)
 	}
+	// The Android driver correlates the stopped inventory with this admission.
+	inventory, err := s.List(ctx, "operator", "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched := false
+	for _, source := range inventory {
+		if source.ID != r.SourceMachineID {
+			continue
+		}
+		cmd := r.Command
+		matched = source.ObservedState == "stopped" && source.TemplateID == r.TemplateID && source.ProjectID == r.ProjectID &&
+			source.NodeID == cmd.SourceNodeID && source.NodeGenerationSHA256 == cmd.SourceNodeGenerationSHA256 &&
+			source.Generation == cmd.SourceGeneration && source.AssignmentID == cmd.SourceAssignmentID && source.AssignmentEpoch == cmd.SourceAssignmentEpoch &&
+			source.CurrentOperationID == cmd.SourceStartOperationID && source.LifecycleOperationID == cmd.StopOperationID
+	}
+	if !matched {
+		t.Fatal("capture not bound to stopped machine inventory")
+	}
 	again, replay, e := s.CreateSnapshot(ctx, "operator", "project", c.MachineID, "snap")
 	if e != nil || !replay || again.ID != r.ID {
 		t.Fatal("replay", e)
@@ -169,8 +192,23 @@ func TestSnapshotCaptureLocksQuotaReplayAndDeletion(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT disk_mib FROM snapshot_reservations WHERE snapshot_id=$1 AND released_at IS NULL`, r.ID).Scan(&reserved); e != nil || reserved != 256 {
 		t.Fatal("logical pair charge", reserved, e)
 	}
-	if _, _, e = s.RestoreSnapshot(ctx, "operator", "project", r.ID, "no-gate"); !errors.Is(e, ErrNoCapacity) {
+	if _, _, e = s.RestoreSnapshot(ctx, "operator", "project", r.ID, "no-gate"); !errors.Is(e, ErrNoCapacity) || !errors.Is(e, ErrSnapshotInitramfsRequired) {
 		t.Fatal("restore without immutable gate", e)
+	}
+	if _, _, e = s.RestoreSnapshot(ctx, "foreign", "project", r.ID, "foreign"); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("cross-project caller learned restore prerequisite", e)
+	}
+	view, err := s.SnapshotRecovery(ctx, "operator", "project", PublicationBackend{})
+	if err != nil || len(view.Snapshots) != 1 {
+		t.Fatal("snapshot recovery", err)
+	}
+	actions := view.Snapshots[0].Actions
+	if actions["restore"].Eligible || !strings.Contains(actions["restore"].Reason, "immutable initramfs") || !actions["delete"].Eligible {
+		t.Fatal("restore advisory", actions)
+	}
+	var refs int
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM snapshot_restore_references WHERE snapshot_id=$1`, r.ID).Scan(&refs); e != nil || refs != 0 {
+		t.Fatal("refusal created a restore reference", refs, e)
 	}
 	// Source deletion admission does not release the independent snapshot charge.
 	sourceDelete, _, e := s.Delete(ctx, "operator", "project", c.MachineID, "delete-source")
@@ -209,6 +247,10 @@ func TestSnapshotCaptureLocksQuotaReplayAndDeletion(t *testing.T) {
 	deleted := hostruntime.SnapshotResult{Version: 1, OperationID: d.OperationID, CommandSHA256: d.CommandSHA256, SnapshotID: r.ID, State: "deleted", Manifest: &m, ManifestSHA256: m.SHA256()}
 	if _, _, e = s.CompleteSnapshot(ctx, cert, deleted); e != nil {
 		t.Fatal("snapshot independent delete", e)
+	}
+	retired, err := s.GetSnapshot(ctx, "operator", "project", r.ID)
+	if err != nil || retired.State != "deleted" || retired.Command.SHA256() != r.Command.SHA256() || retired.TemplateID != r.TemplateID {
+		t.Fatal("deleted snapshot lost its original capture identity", err)
 	}
 	var released bool
 	if e = db.QueryRowContext(ctx, `SELECT released_at IS NOT NULL FROM snapshot_reservations WHERE snapshot_id=$1`, r.ID).Scan(&released); e != nil || !released {
@@ -480,5 +522,71 @@ func TestSnapshotRejectsMissingQualifiedBaseProfile(t *testing.T) {
 	var n int
 	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM disk_snapshots`).Scan(&n); e != nil || n != 0 {
 		t.Fatal("invalid profile allocated snapshot", n, e)
+	}
+}
+
+func TestSnapshotNextIndependentSourcePreservesPendingCapture(t *testing.T) {
+	s, db, ctx, cert, first := snapshotFixture(t, true, true)
+	one, _, err := s.CreateSnapshot(ctx, "operator", "project", first.MachineID, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.Create(ctx, "operator", "project", "other-source", one.TemplateID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.NextCommand(ctx, cert)
+	if err != nil || second == nil || second.MachineID == first.MachineID {
+		t.Fatal("second source", err)
+	}
+	if _, err = s.AckCommand(ctx, cert, second.OperationID, second.SHA256()); err != nil {
+		t.Fatal(err)
+	}
+	snapshotStopFixture(t, s, ctx, cert, second, "operator", "project", true)
+	two, _, err := s.CreateSnapshot(ctx, "operator", "project", second.MachineID, "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		busy []string
+		want string
+	}{
+		{nil, one.CreateOperationID},
+		{[]string{first.MachineID}, two.CreateOperationID},
+		{[]string{first.MachineID, second.MachineID}, ""},
+		{nil, one.CreateOperationID},
+	} {
+		got, err := s.NextSnapshotOutside(ctx, cert, test.busy)
+		if err != nil || (test.want == "") != (got == nil) || got != nil && got.OperationID != test.want {
+			t.Fatalf("busy=%v want=%q got=%v err=%v", test.busy, test.want, got, err)
+		}
+	}
+	for _, ids := range [][]string{{"invalid"}, make([]string, 1025)} {
+		if _, err = s.NextSnapshotOutside(ctx, cert, ids); !errors.Is(err, ErrInvalid) {
+			t.Fatal("bad hint", err)
+		}
+	}
+	for _, pair := range []Snapshot{one, two} {
+		if _, err = s.AuthorizeSnapshot(ctx, cert, pair.CreateOperationID, pair.Command.SHA256()); err != nil {
+			t.Fatal("original grant unavailable", err)
+		}
+	}
+	var count int
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM snapshot_reservations WHERE released_at IS NULL`).Scan(&count); err != nil || count != 2 {
+		t.Fatal("snapshot charges changed", count, err)
+	}
+}
+
+func TestSnapshotRestoreMaintenanceKeepsGenericCapacityError(t *testing.T) {
+	s, db, ctx, cert, c := snapshotFixture(t, true, true)
+	r := snapshotReady(t, s, ctx, cert, c, "pinned-pair")
+	if r.Command.InitrdSHA256 == "" {
+		t.Fatal("expected pinned initramfs")
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true WHERE node_id=$1`, c.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := s.RestoreSnapshot(ctx, "operator", "project", r.ID, "maintenance")
+	if !errors.Is(err, ErrNoCapacity) || errors.Is(err, ErrSnapshotInitramfsRequired) {
+		t.Fatal("wrong placement refusal", err)
 	}
 }

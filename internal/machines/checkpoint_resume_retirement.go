@@ -59,7 +59,7 @@ func (s *Store) RetireCheckpointResume(ctx context.Context, actor, project, mach
 		if e != nil {
 			return zero, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return zero, false, e
@@ -131,7 +131,7 @@ func (s *Store) RetireCheckpointResume(ctx context.Context, actor, project, mach
 	}
 	r.State = "resume_retiring"
 	r.ResumeRetirementCommand = &command
-	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.retire", "machine.checkpoint.resume-retire", project, machine, operation))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.retire", "machine.checkpoint.resume-retire", project, machine, operation)))
 }
 
 // Historical replay returns the exact attempt, even after the current pointer
@@ -217,7 +217,7 @@ func (s *Store) CompleteCheckpointResumeRetirement(ctx context.Context, leaf *x5
 		if !sameCheckpointJSON(historical.ResumeRetirementReceipt, input) {
 			return zero, false, ErrConflict
 		}
-		return historical, true, tx.Commit()
+		return confirmedRelease(historical, true, tx.Commit())
 	}
 	m, e := retirementCurrent(ctx, tx, r)
 	if e != nil {
@@ -284,5 +284,5 @@ func (s *Store) CompleteCheckpointResumeRetirement(ctx context.Context, leaf *x5
 	r.State = "resume_retryable"
 	r.ResumeRetirementReceipt = &input
 	r.RetryOwnership = &owner
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }

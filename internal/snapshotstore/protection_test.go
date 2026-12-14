@@ -89,6 +89,7 @@ func TestBucketProtectionReportsProviderConfiguration(t *testing.T) {
 		{"lock_without_mode", ok(versioningEnabled), ok(lockNoMode), BucketProtection{Versioning: ProtectionEnabled, ObjectLock: ProtectionNotEnabled}},
 		{"rule_without_lock_enabled", ok(versioningEnabled), ok(lockDisabledRule), BucketProtection{Versioning: ProtectionEnabled, ObjectLock: ProtectionNotEnabled}},
 		{"access_denied", reply{403, "AccessDenied"}, reply{403, "AccessDenied"}, BucketProtection{Versioning: ProtectionUnknown, ObjectLock: ProtectionUnknown}},
+		{"missing_bucket", reply{404, "NoSuchBucket"}, reply{404, "NoSuchBucket"}, BucketProtection{Versioning: ProtectionUnknown, ObjectLock: ProtectionUnknown}},
 		{"not_implemented", reply{501, "NotImplemented"}, reply{501, "NotImplemented"}, BucketProtection{Versioning: ProtectionUnknown, ObjectLock: ProtectionUnknown}},
 		{"versioning_unreadable_lock_present", reply{503, "SlowDown"}, ok(lockGovernance), BucketProtection{Versioning: ProtectionUnknown, ObjectLock: ProtectionEnabled, ObjectLockMode: "GOVERNANCE"}},
 		{"oversized_answer_bounded", ok(versioningEnabled[:len(versioningEnabled)-len("</VersioningConfiguration>")] + strings.Repeat(" ", int(maxControlResponseBytes)) + "</VersioningConfiguration>"), ok(lockGovernance), BucketProtection{Versioning: ProtectionUnknown, ObjectLock: ProtectionEnabled, ObjectLockMode: "GOVERNANCE"}},
@@ -132,5 +133,67 @@ func TestBucketProtectionRefusesUnusableStoreAndCanceledContext(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.requests) != 0 {
 		t.Fatal("refused check reached the provider", f.requests)
+	}
+}
+
+// A provider may report Enabled while excluding publication keys from
+// versioning. Exercise the wire response through the actual SDK adapter.
+func TestBucketProtectionRequiresUnambiguousVersioning(t *testing.T) {
+	const enabled = "<Status>Enabled</Status>"
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		{"plain", enabled, ProtectionEnabled},
+		{"mfa first", "<MfaDelete>Disabled</MfaDelete>" + enabled, ProtectionEnabled},
+		{"duplicate_mfa", enabled + "<MfaDelete>Disabled</MfaDelete><MFADelete>Enabled</MFADelete>", ProtectionUnknown},
+		{"status_override", `<Status prefix="partial">Enabled</Status>`, ProtectionUnknown},
+		{"empty_status", "<Status/>", ProtectionUnknown},
+		{"split_status", "<Status>Enabled<!-- incomplete -->Suspended</Status>", ProtectionUnknown},
+		{"mfa", enabled + "<MfaDelete>Disabled</MfaDelete>", ProtectionEnabled},
+		{"excluded_prefix", enabled + "<ExcludedPrefixes><Prefix>lab/snapshots/</Prefix></ExcludedPrefixes>", ProtectionUnknown},
+		{"purge_on_delete", enabled + "<PurgeOnDelete>Enabled</PurgeOnDelete>", ProtectionUnknown},
+		{"unknown_extension", enabled + "<ProviderOverrides/>", ProtectionUnknown},
+		{"conflicting_status", "<Status>Suspended</Status>" + enabled, ProtectionUnknown},
+		{"conflicting_case", enabled + "<status>Enabled</status>", ProtectionUnknown},
+		{"foreign_status", `<Status xmlns="urn:other">Enabled</Status>`, ProtectionUnknown},
+		{"multiple_documents", enabled + "</VersioningConfiguration><VersioningConfiguration>" + enabled, ProtectionUnknown},
+		{"nested", "<Status>Enabled<Override/></Status>", ProtectionUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `<?xml version="1.0"?><VersioningConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">` + tc.body + "</VersioningConfiguration>"
+			s, _ := newProtectionFixture(t, ok(raw), ok(lockGovernance))
+			got, err := s.BucketProtection(t.Context())
+			if err != nil || got.Versioning != tc.want || got.VersioningEnabled() != (tc.want == ProtectionEnabled) || got.ObjectLock != ProtectionEnabled {
+				t.Fatalf("got %+v, %v; want versioning %s and independent lock check", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestBucketProtectionRefusesAmbiguousObjectLock(t *testing.T) {
+	for _, tc := range []struct{ name, from, to string }{
+		{"overflow", "<Days>30", "<Days>2147483648"},
+		{"negative", "<Days>30", "<Days>-2"},
+		{"nested scalar", "<Days>30", "<Days><Count>30</Count>"},
+		{"duplicate mode", "<Mode>", "<Mode>COMPLIANCE</Mode><Mode>"},
+		{"duplicate days", "<Days>", "<Days>0</Days><Days>"},
+		{"both periods", "<Days>", "<Years>1</Years><Days>"},
+		{"duplicate state", "<ObjectLockEnabled>", "<ObjectLockEnabled>Disabled</ObjectLockEnabled><ObjectLockEnabled>"},
+		{"selective default", "<Rule>", "<Rule><Filter><Prefix>other/</Prefix></Filter>"},
+		{"rule attribute", "<Rule>", `<Rule prefix="other/">`},
+		{"foreign rule", "<Rule>", `<Rule xmlns="urn:other">`},
+		{"extra rule", "<Rule>", "<Rule/><Rule>"},
+		{"second document", "", "<ObjectLockConfiguration/>"},
+		{"split mode", "GOVERNANCE", "GOVERN<!-- split -->ANCE"},
+		{"unknown extension", "</DefaultRetention>", "<ExceptPrefix>snapshots/</ExceptPrefix></DefaultRetention>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := strings.Replace(lockGovernance, tc.from, tc.to, 1)
+			s, _ := newProtectionFixture(t, ok(versioningEnabled), ok(raw))
+			got, err := s.BucketProtection(t.Context())
+			if err != nil || got.Versioning != ProtectionEnabled || got.ObjectLock != ProtectionUnknown || got.ObjectLockMode != "" {
+				t.Fatalf("ambiguous response reported %+v %v", got, err)
+			}
+		})
 	}
 }

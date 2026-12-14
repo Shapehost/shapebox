@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strings"
 
 	"github.com/shapehost/shapebox/internal/machines"
 )
@@ -14,7 +16,7 @@ import (
 // like the other administrator mutations. The records change no collector
 // selection in this slice.
 //
-//	GET  /v1/publication-credential-holders[?node=ID][&rotation_due=true]
+//	GET  /v1/publication-credential-holders[?node=ID][&rotation_due=true][&after=CURSOR]
 //	POST /v1/publication-credential-holders         {"node_id","role"[,"backend"]}
 //	POST /v1/publication-credential-holders/revoke  {"holder_id"}
 //	POST /v1/publication-credential-holders/rotated {"holder_id"} (S5)
@@ -34,30 +36,38 @@ func publicationHolderQuery(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.URL.Path == publicationHoldersPath && r.URL.RawQuery != "" && !r.URL.ForceQuery
 }
 
-// publicationHolderFilter parses the listing's query: at most one non-empty
-// "node=ID" and at most one "rotation_due=true" (S5), nothing else.
-func publicationHolderFilter(raw string) (node string, rotationDue bool, ok bool) {
+var publicationHolderCursor = regexp.MustCompile(`^[0-9a-f]{96}$`)
+
+// Allow percent encoding of every byte in the three parameters.
+const maxPublicationHolderQuery = 3 * (128 + 96 + len("node=&rotation_due=true&after="))
+
+func publicationHolderFilter(raw string) (node string, rotationDue bool, after string, ok bool) {
 	if raw == "" {
-		return "", false, true
+		return "", false, "", true
 	}
-	if len(raw) > 256 {
-		return "", false, false
+	if len(raw) > maxPublicationHolderQuery || strings.HasPrefix(raw, "&") || strings.HasSuffix(raw, "&") || strings.Contains(raw, "&&") {
+		return "", false, "", false
 	}
 	values, err := url.ParseQuery(raw)
 	if err != nil || len(values) == 0 {
-		return "", false, false
+		return "", false, "", false
 	}
 	for key, v := range values {
+		if len(v) != 1 || v[0] == "" {
+			return "", false, "", false
+		}
 		switch {
-		case key == "node" && len(v) == 1 && v[0] != "":
+		case key == "node" && len(v[0]) <= 128:
 			node = v[0]
-		case key == "rotation_due" && len(v) == 1 && v[0] == "true":
+		case key == "rotation_due" && v[0] == "true":
 			rotationDue = true
+		case key == "after" && publicationHolderCursor.MatchString(v[0]):
+			after = v[0]
 		default:
-			return "", false, false
+			return "", false, "", false
 		}
 	}
-	return node, rotationDue, true
+	return node, rotationDue, after, true
 }
 
 func (h *Handler) publicationHolderRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
@@ -72,12 +82,12 @@ func (h *Handler) publicationHolderRequest(w http.ResponseWriter, r *http.Reques
 	if path == publicationHoldersPath {
 		switch r.Method {
 		case http.MethodGet:
-			node, rotationDue, ok := publicationHolderFilter(r.URL.RawQuery)
+			node, rotationDue, after, ok := publicationHolderFilter(r.URL.RawQuery)
 			if !ok {
 				failure(w, 400, "invalid_request")
 				return true
 			}
-			v, e := h.machines.ListPublicationCredentialHoldersFiltered(r.Context(), actor, node, rotationDue)
+			v, e := h.machines.PublicationCredentialHolderPage(r.Context(), actor, node, rotationDue, after)
 			if e != nil {
 				publicationHolderError(w, e)
 				return true

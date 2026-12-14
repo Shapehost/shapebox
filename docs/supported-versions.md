@@ -1,6 +1,6 @@
-# Supported versions policy (draft)
+# Supported versions and beta policy
 
-Status: DRAFT for owner review (tracker M7-05). This document records the version pins that the repository and its lab qualification reports already use, as a starting point for a supported matrix. These pins were exercised only in nested lab VMs on a single parent machine; this is not the two-host compatibility matrix required by D-02 and M0-11, which remains open. The [M0-11 consolidated matrix](reports/m0-baseline-and-compatibility-2026-11-17.md) records the same single-parent pins from existing receipts. It does not declare any release production-supported, and it does not commit to a support window. Items marked OPEN DECISION need the owner.
+**Beta policy adopted 14 December 2026 ([U5](decisions-brief.md#upgrade-and-release)).** No production-supported release has been published. The [M0-11 matrix](reports/m0-baseline-and-compatibility-2026-11-17.md) records nested VMs on one parent. The [December hardware review](reports/hardware-admission-2026-12-13.md) adds a bare-metal SATA smoke test. The two-host compatibility matrix required by D-02 and M0-11 remains open.
 
 ## Version pins recorded in the repository
 
@@ -18,24 +18,30 @@ Status: DRAFT for owner review (tracker M7-05). This document records the versio
 
 The Ubuntu 26.04 / kernel 7.0 machine described in the [M0 host assessment](reports/m0-host-assessment-2026-11-06.md) is a recorded deviation used for development only; it is not part of this matrix.
 
-These pins describe what was qualified, in isolated labs, for bounded capabilities. They are not a statement that every listed combination has passed every acceptance test; consult each report for its scope. Qualification of new host kernels (for example a later Ubuntu 24.04 HWE kernel) and new Firecracker releases requires a fresh reviewed qualification run before the matrix is widened.
+These observations cover bounded capabilities on isolated lab systems. Each report identifies what was tested. A new host kernel or Firecracker version needs reviewed qualification evidence before adoption.
 
-## Proposed policy (to adopt or amend)
+## Release verification and installation
 
-- Only combinations in the table above are supported. A host OS, kernel series, Firecracker/jailer version or CPU architecture outside the table is unsupported until a qualification report adds it.
-- A release is supported only if its signed manifest verifies against the independently pinned production key (see the trust caveat in [signed release archives](signed-release-archives.md)), and only for the target in that manifest.
-- Security fixes are published as a new signed release with updated SBOMs and notices. In-place upgrade and rollback are not delivered yet, so every fix is delivered by fresh installation until an upgrade procedure is accepted. Release verification has no automatic anti-rollback check: an operator can assert a floor with `shapebox release verify|extract --min-security-epoch N`, and the node agent and control plane record and report their security floors without refusing yet ([REL-05](security/findings-register.md#rel-05), slices A0–A3). The only refusing downgrade guard is that a control-plane binary refuses a database with a migration version it does not know, so a schema upgraded by a newer control plane cannot be rolled back by reinstalling the older binary (see [operator upgrade notes](operator/upgrade.md)).
-- Firecracker, kernel and Go toolchain updates change the pins in this document and in the code in the same reviewed change, with qualification evidence.
+- Verify the signed manifest against the independently pinned production key and the expected version and target. The [test builds](reports/format4-rebuild-2026-12-14.md) carry disposable signatures only.
+- Deliver fixes in a fresh signed release with updated SBOMs and notices. Use fresh installation until an upgrade procedure is qualified.
+- An older signed archive may still verify. Operators can specify a minimum security epoch during verification or extraction. Reinstalling an older control plane cannot undo a schema upgrade. See [REL-05](security/findings-register.md#rel-05) and [upgrade limits](operator/upgrade.md).
+- Update the Firecracker, kernel and Go toolchain pins together with the corresponding code changes and qualification evidence.
 
-## OPEN DECISIONS for the owner
+## Beta release policy
 
-1. **Support window.** Which release lines receive security fixes and for how long: `<OWNER TO FILL IN, for example latest minor only / last N minors / N months>`.
-2. **Backport policy.** Whether fixes are backported to older minors or only shipped on the newest line: `<OWNER TO FILL IN>`.
-3. **End-of-life notice period** before a release line or a host OS/Firecracker pin stops being supported: `<OWNER TO FILL IN>`.
-4. **Production signing key custody** and the public-key distribution channel (D-03/D-04). Until decided, no release is production-supported.
-5. **Project license**: decided 2026-12-05 (D-03, brief G4): Apache-2.0, see [LICENSE](../LICENSE) and [NOTICE](../NOTICE). Release archives built from current source ship both files, and their SBOMs and `THIRD_PARTY_NOTICES` name Apache-2.0 ([#959](https://github.com/Shapehost/shapebox/pull/959)); releases built earlier, including the M5 lab releases, do not.
-6. Which host kernels beyond the observed 6.8.0-147-generic and 6.8.0-149-generic are accepted for Ubuntu 24.04.
+- **Fixes.** Only the latest beta release receives fixes, including security fixes. There are no backports to earlier beta releases.
+- **Packaging.** The control plane and node agent ship together in one [signed Linux amd64 archive](signed-release-archives.md). Compose remains development-only.
+- Give **30 days’ notice** before planned withdrawal of support for a Linux host or Firecracker version. For urgent security changes, give **immediate notice**. This notice policy does not extend fixes to older beta releases.
+- **Release trust.** The owner chose offline Ed25519 custody with one sealed backup ([K1](decisions-brief.md#keys-and-custody)). Provisioning the production key and distributing its public key independently remain outstanding. Rotation is deferred past beta.
+- **Project license.** The owner chose Apache-2.0 on 5 December 2026 (G4). See [LICENSE](../LICENSE) and [NOTICE](../NOTICE). Release archives built from current source ship both files, and their SBOMs and `THIRD_PARTY_NOTICES` name Apache-2.0 ([#959](https://github.com/Shapehost/shapebox/pull/959)). Earlier builds, including the M5 lab releases, omit these files.
+- **Host qualification.** The beta covers one tested Linux distribution and kernel pair. The exact pair still needs selection and qualification. Observing a kernel in a lab does not make it supported.
 
-Vulnerability reporting: see [SECURITY.md](../SECURITY.md) (decided 2026-12-05, brief G5).
+See [SECURITY.md](../SECURITY.md) for private vulnerability reporting and disclosure timelines.
 
-Operator install, upgrade, uninstall and recovery boundaries: see [operator documentation](operator/README.md) and its [known gaps](operator/known-gaps.md).
+See the [operator documentation](operator/README.md) and [known gaps](operator/known-gaps.md) for installation, upgrade, uninstall and recovery limits.
+
+## Additional lab observations
+
+The [lab Linux guest kernel](../scripts/lab/artifacts.json) is 6.1.155 x86_64, SHA-256 `e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2`. [Independent publisher authentication](reports/s07-paired-inventory-2026-12-14.md) remains open.
+
+The [December inventory](reports/hardware-admission-2026-12-13.md) additionally records Ubuntu host kernels `6.8.0-146-generic`, `6.8.0-151-generic` and `6.8.0-155-generic`, and PostgreSQL 16.16. These observations do not select the beta kernel. Use the [offline pair comparison](runbooks/lw18-preinstall-inventory.md#compare-two-verified-inventories-offline) to check kernel package agreement before a two-host drill.

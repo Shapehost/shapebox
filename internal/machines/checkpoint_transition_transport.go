@@ -136,9 +136,9 @@ func (s *Store) AdmitCheckpointTransition(ctx context.Context, actor, project, m
 		return result, false, err
 	}
 	if replay {
-		return result, true, tx.Commit()
+		return confirmedRelease(result, true, tx.Commit())
 	}
-	return result, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.transition", "machine.checkpoint-transition", project, machine, result.Command.OperationID))
+	return confirmedRelease(result, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.transition", "machine.checkpoint-transition", project, machine, result.Command.OperationID)))
 }
 
 func (s *Store) RequestCheckpointTransitionNoDelivery(ctx context.Context, actor, project, machine, key string, expected checkpoint.TransitionOwnership, authority hostruntime.TransitionExecutionAuthorization) (_ TransitionTerminalOperation, _ bool, err error) {

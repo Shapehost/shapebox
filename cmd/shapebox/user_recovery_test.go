@@ -22,3 +22,74 @@ func TestSnapshotRecoveryHumanCurrentCharges(t *testing.T) {
 		t.Fatal("historical amount displayed as current", s)
 	}
 }
+
+func TestSnapshotRecoveryHumanRetentionAndImportFailures(t *testing.T) {
+	raw := []byte(`{"project_id":"p","publications":[
+		{"publication":{"id":"a","state":"released"}},
+		{"publication":{"id":"b","state":"released"},"retention":"collecting","remote_reserved_mib":17},
+		{"publication":{"id":"c","state":"released"},"retention":"collected"}
+	],"restores":[
+		{"machine_id":"new","state":"pending"},
+		{"machine_id":"retry","state":"pending","failure":{"last_class":"timeout","terminal_failures":2,"terminal":false,"details":"private debug text"}},
+		{"machine_id":"draining","state":"failed_releasing","staging_reserved_mib":32,"reference_held":true,"failure":{"last_class":"store_missing","terminal_failures":5,"terminal_class":"store_missing","terminal":true}},
+		{"machine_id":"done","state":"failed","failure":{"last_class":"integrity_mismatch","terminal_failures":5,"terminal_class":"integrity_mismatch","terminal":true}}
+	]}`)
+	var out bytes.Buffer
+	if err := printSnapshotRecovery(&out, raw); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	for _, want := range []string{
+		"Retention: Retained", "Retention: collecting", "Retention: collected",
+		"Last import failure: timeout", "Failures counted toward automatic abort: 2",
+		"Import machine draining: failed_releasing", "Current staging: 32 MiB; reference held true", "Terminal failure: store_missing",
+		"Import machine done: failed", "Current staging: 0 MiB; reference held false", "Terminal failure: integrity_mismatch",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in %s", want, s)
+		}
+	}
+	if strings.Count(s, "Last import failure:") != 3 || strings.Count(s, "Terminal failure:") != 2 || strings.Contains(s, "private debug text") {
+		t.Fatal(s)
+	}
+}
+
+func TestSnapshotRecoveryHumanSeparatePublicationRetention(t *testing.T) {
+	raw := []byte(`{"project_id":"p","snapshots":[{"snapshot":{"id":"s","state":"deleted"}}],"publications":[
+		{"publication":{"id":"a","snapshot_id":"s","state":"released"},"remote_reserved_mib":17},
+		{"publication":{"id":"b","state":"released"},"retention":"collected"},
+		{"publication":{"id":"c","snapshot_id":"other\nrow","state":"verified"}}
+	]}`)
+	var out bytes.Buffer
+	if err := printSnapshotRecovery(&out, raw); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	for _, want := range []string{
+		"Deleting a local snapshot leaves its publications and their remote reservations in place.",
+		"Source snapshot: \"s\"\n  Current remote reservation: 17 MiB",
+		"Source snapshot: unavailable",
+		`Source snapshot: "other\nrow"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in %s", want, s)
+		}
+	}
+}
+
+func TestSnapshotRecoveryHumanHistoricalDiskSizes(t *testing.T) {
+	raw := []byte(`{"snapshots":[
+		{"snapshot":{"id":"a","source_machine_id":"source","state":"deleted","manifest":{"root":{"bytes":256},"data":{"bytes":512}}},"local_reserved_mib":0},
+		{"snapshot":{"id":"b","state":"pending"},"local_reserved_mib":128},
+		{"snapshot":{"id":"c","manifest":{"root":{"bytes":12},"data":{"bytes":22}}},"manifest_invalid":true}
+	]}`)
+	var out bytes.Buffer
+	if err := printSnapshotRecovery(&out, raw); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	if !strings.Contains(s, "Source machine: \"source\"\n  Captured disk sizes: root 256 bytes, data 512 bytes\n  Current local reservation: 0 MiB") ||
+		strings.Count(s, "Captured disk sizes: unavailable") != 2 || !strings.Contains(s, "Current local reservation: 128 MiB") {
+		t.Fatal(s)
+	}
+}

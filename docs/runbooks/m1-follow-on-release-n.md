@@ -9,6 +9,12 @@ on release N, install A ([LW1](release-n-lab02-install.md)). It adapts the
 (`m1_live.py`, `m1-restart-cp.sh`, `m1-restart-node.sh`, `observe-revoked.sh`,
 `node_revoke.py`). Those files stay pinned history and are not sent again.
 
+**13 December 2026 · offline candidate only.** The [candidate hashes](#unpublished-candidate-hashes)
+identify the files tested locally. Keep P-PINS closed. These procedures still
+target the older CLI, service units and installer paths. The current
+[format-4 layout](release-n-format4.md) requires a separately reviewed
+adaptation and another pin check before any live use.
+
 | Run | Audit gap | What it shows | When |
 | --- | --- | --- | --- |
 | **R2** | G4 on a current release | one live machine across a CP restart and then a node-agent restart: `rediscovered cp` and `rediscovered node` with no mismatch. Optionally, after the delete, a helper restart (helper and agent together) on a drained node, and the node Ready again | right after LW1 E–F, before LW2 changes install A; about 1–2 h |
@@ -37,7 +43,7 @@ nothing from this page.
 | --- | --- | --- |
 | P-LW1 | LW1 D–E passed on install A, report merged; LW1 F done or running | the LW1 report; `BOOT_A` recorded |
 | P-LW2 | LW2 has **not** started (R2, R3, R5 only) | coordinator's window record |
-| P-PINS | the pin rows below are filled (pins PR merged) and equal the files | `python3 -I scripts/lab/test_m1_followon_pins.py` |
+| P-PINS | the pins PR has merged, every pin row is populated, and `AWAITING = False` | Verify the merged revision and flag, then run `python3 -I scripts/lab/test_m1_followon_pins.py`. The test also passes in placeholder mode. |
 | P-TOOL | `m1f_live.py` runs under the Mac's `/usr/bin/python3 -I` from the clean checkout `K` | `git -C "$K" status --porcelain --ignored` is empty |
 | P-R4 | (R4 only) the coordinator wrote the D4 answer and the R4 slot; nothing after R4 needs install A's node | task brief |
 | P-OWN | the coordinator holds lab02 and writes this window's scope | task brief |
@@ -208,10 +214,14 @@ Never re-enroll the same identity.
    `m1f/revoke.sent` before the send, so if a run dies mid-call, a rerun
    records `uncertain` and sends nothing. Go to 4 either way.
 4. Wait for the watch to finish. Pass: `"verdict":"pass"`:
-   - `exit_sample`, taken within 0.25 s of the exit, before systemd can
-     collect the unit: `ExecMainCode=1`, `ExecMainStatus=77`,
+   - `exit_sample`, captured before systemd collects the unit (the watcher
+     sleeps 0.25 s between polls, which does not guarantee capture latency): `ExecMainCode=1`, `ExecMainStatus=77`,
      `Result=success`, `NRestarts=0`, `ActiveState=inactive`;
-   - no restart in the 30 s after;
+   - `settle.complete=true` and `settle.restarted=false` over the following
+     30 seconds. The watcher checks every read through `after_sample`, including
+     the final read. Only the first 20 state changes appear in `settle.changes`.
+     Missing fields or a failed read invalidate the observation, even when
+     the displayed changes show no restart.
    - at least one `node revoked by control plane; stopping` line, and no `node
      agent failed`, restart-counter or start-limit line;
    - `marker`: `exists: true`, `uid: 61002`, `mode: "0600"`, `node_id` equal
@@ -235,7 +245,7 @@ Never re-enroll the same identity.
    - `systemctl start` returned 0;
    - the exit sample is as in 4, with the main process alive at most 10 s
      (`run_ms`);
-   - no restart in 30 s;
+   - the same complete 30-second restart check as in step 4, including the final read;
    - exactly one revocation line and one `status=77` exit line, and no
      heartbeat, `node agent failed`, restart-counter or start-limit line;
    - the marker unchanged.
@@ -278,7 +288,8 @@ the same API). The report says so.
 | R3 `fail` | an apply was accepted or changed state | **stop install A**: keep everything; a teardown decision |
 | R3 `inconclusive` | nothing changed | record; skip the rest of R3 |
 | R4 `revoke` `uncertain` | unknown | `L revoked`; never a second revoke |
-| R4 watch `not-observed` | the agent still runs after `WAIT_S` | `L revoked`; read-only `node-journal.sh`; report; the start step is not run |
+| R4 watch `not-observed` | the watcher could not confirm exit by `WAIT_S` | `L revoked`; read-only `node-journal.sh`; report; the start step is not run |
+| R4 watch or start with incomplete settlement | restart status unknown | Preserve the first and final samples, record the missing evidence and stop. Never repeat a revocation or start to fill a gap. |
 | R5 a check fails | read-only (U4 leaves a ticket until cancelled) | cancel the ticket; screenshots; report |
 
 General stops: any change of boot ID, any `4429 capacity`, a node that leaves
@@ -325,3 +336,24 @@ Checked without lab access. Each payload and the Mac tool ran on a fake tree
 (`scripts/lab/test_m1_followon.py`). The R3 digest code was checked against
 Go's `planHash` (`internal/serviceinstall/m1f_plan_digest_test.go`). The tools
 were mutation-tested (see the PR). Not drilled.
+
+## Unpublished candidate hashes
+
+At `319865b052219ce8252ab6d1cab7b8e6ee0c52ee`, R4 preserves the
+failed exit when the first observation already shows automatic restart.
+The fake systemd tests also cover a missing observation and a restart
+visible only on the final read after the displayed history fills up.
+
+These SHA-256 values identify the **unpublished local candidate**. Only the
+[publication table](#pins-of-the-m1-follow-on-files) can satisfy P-PINS after the pins PR merges.
+Recompute all five from the reviewed merge commit, including the test file.
+If any changes, review the changed bytes and repeat the fake-tree checks
+before preparing the separate pins PR.
+
+| Local SHA-256 | Repository file |
+| --- | --- |
+| `4b421b2fb2d91fe067b4afdf0a39cd00ef45fccc6d84a9b033fcf71f537c4d8e` | `scripts/lab/m1_followon/m1f-restart.sh` |
+| `8fc52e00fb6567502fde5fd0d3306a992cd5173ea05b862d7ae38d5cc52ab8cb` | `scripts/lab/m1_followon/m1f-installer-negative.sh` |
+| `cb34330dfb34539acf038e76d0891895b9df1af233c9b03eff02a5bf6e12c94e` | `scripts/lab/m1_followon/m1f-revoked.sh` |
+| `65802848a04315acbe48ed3e3d308cc16a1f605b175dcabe9389fe2e8cfbbd18` | `scripts/lab/m1_followon/m1f_live.py` |
+| `985df0629bd519de88c254ba599a509c9f7d5fff7eb5b5028834f69cfbcd55bb` | `scripts/lab/test_m1_followon.py` |

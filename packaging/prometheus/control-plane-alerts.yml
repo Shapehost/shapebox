@@ -359,7 +359,7 @@ groups:
           component: control-plane
         annotations:
           summary: "The outbox table is larger than the configured threshold"
-          description: "outbox_events holds {{ $value | humanize1024 }}B with indexes, above outbox_alert_table_bytes for an hour. Nothing prunes it yet; plan database space or retention (OPS-12)."
+          description: "outbox_events holds {{ $value | humanize1024 }}B with indexes, above outbox_alert_table_bytes for an hour. Check database space and runtime event retention (OPS-12)."
           runbook_url: docs/runbooks/alerts.md#shapeboxoutboxtablelarge
 
       - alert: ShapeboxControlPlaneMetricsRefused
@@ -372,3 +372,15 @@ groups:
           summary: "The control-plane metrics registry refused series"
           description: "A label combination exceeded a series cap or was invalid; some metric values are missing. This is a bug to report."
           runbook_url: docs/runbooks/alerts.md#metrics-series-refused
+
+      # A nonempty fleet count over the interval need not be the same fence.
+      - alert: ShapeboxCheckpointDamageFencePending
+        expr: sum by (job, instance) (shapebox_checkpoints{job="shapebox-control-plane",state="damage_fencing"}) > 0
+        for: 10m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "Checkpoint damage fences have been pending for ten minutes"
+          description: "{{ $value }} pending now. Check node delivery and helper receipts. Compute and storage reservations remain held while a fence is pending."
+          runbook_url: docs/runbooks/alerts.md#shapeboxcheckpointdamagefencepending

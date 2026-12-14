@@ -55,14 +55,28 @@ func reflinkPinned(ctx context.Context, a Artifact, dest string, uid, gid uint32
 	}
 	return syncDir(filepath.Dir(dest))
 }
+
+// The fleet and reflink probe share this minimum. Operation-specific
+// admission also counts fresh directories and copies. These are lower
+// bounds, not reservations: journals and other allocations can still fail.
+const diskPairInodes = 2 // root and data, or the probe source and clone
+
+func writableRuntimeXFS(fs unix.Statfs_t, inodes uint64) bool {
+	// Reject missing or inconsistent counters, including the all-ones
+	// sentinel, before using the available byte or inode counts.
+	return fs.Type == unix.XFS_SUPER_MAGIC && fs.Flags&unix.ST_RDONLY == 0 &&
+		fs.Bsize > 0 && fs.Bavail <= ^uint64(0)/uint64(fs.Bsize) &&
+		fs.Files != ^uint64(0) && fs.Ffree <= fs.Files && fs.Ffree >= inodes
+}
+
 func probeStorage(ctx context.Context, work string) (*StorageEvidence, error) {
 	evidence := &StorageEvidence{Mode: "xfs_reflink_v1", ProbeBytes: 1 << 20}
 	var fs unix.Statfs_t
 	if e := unix.Statfs(work, &fs); e != nil {
 		return evidence, e
 	}
-	if fs.Type != 0x58465342 || fs.Flags&unix.ST_RDONLY != 0 {
-		return evidence, errors.New("storage probe requires writable XFS")
+	if !writableRuntimeXFS(fs, diskPairInodes) {
+		return evidence, errors.New("storage probe requires writable XFS with free inodes")
 	}
 	if e := ctx.Err(); e != nil {
 		return evidence, e

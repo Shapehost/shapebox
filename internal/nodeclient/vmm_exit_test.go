@@ -434,3 +434,39 @@ func TestReportVMMExitOutlivesExpiredLookupContext(t *testing.T) {
 		t.Fatalf("reports %d, attempt %+v", n, a)
 	}
 }
+
+func TestVMMExitObservationExcludesDeliveryRetries(t *testing.T) {
+	command := testAssignedCommand()
+	lookup := error(&vmmExitLookupError{class: hostruntime.VMMExitOOMAncestor})
+	cp := &vmmExitCP{status: 503}
+	c := vmmExitClient(t, command, &lookup, cp)
+	var observed []string
+	c.SetVMMExitObserver(func(class string) { observed = append(observed, class) })
+	report := func() {
+		t.Helper()
+		if err := c.ReconcileRuntimes(t.Context()); !errors.Is(err, lookup) {
+			t.Fatal(err)
+		}
+	}
+	report()
+	report()
+	c.lifecycleMu.Lock()
+	attempt := c.vmmExits[command.OperationID]
+	attempt.at = attempt.at.Add(-2 * vmmExitRetryInterval)
+	c.vmmExits[command.OperationID] = attempt
+	c.lifecycleMu.Unlock()
+	report()
+	if len(cp.reports()) != 2 || len(observed) != 1 || observed[0] != hostruntime.VMMExitOOMAncestor {
+		t.Fatal("delivery retries counted", observed)
+	}
+	lookup = &vmmExitLookupError{class: "not-a-class"}
+	report()
+	lookup = &vmmExitLookupError{class: hostruntime.VMMExitSignaled}
+	report()
+	c.SetVMMExitObserver(nil)
+	lookup = &vmmExitLookupError{class: hostruntime.VMMExitExited}
+	report()
+	if len(observed) != 2 || observed[1] != hostruntime.VMMExitSignaled {
+		t.Fatal("wrong observations", observed)
+	}
+}

@@ -34,7 +34,11 @@ func fleetHostResourceCapacity(workspace string, memoryMiB, diskMiB int64) error
 	if e = unix.Statfs(workspace, &st); e != nil {
 		return e
 	}
-	if st.Type != 0x58465342 || st.Flags&unix.ST_RDONLY != 0 || st.Bavail*uint64(st.Bsize) < uint64(diskMiB+768)<<20 {
+	return fleetDiskCapacity(st, diskMiB)
+}
+
+func fleetDiskCapacity(st unix.Statfs_t, diskMiB int64) error {
+	if !writableRuntimeXFS(st, diskPairInodes) || st.Bavail*uint64(st.Bsize) < uint64(diskMiB+768)<<20 {
 		return ErrBusy
 	}
 	return nil

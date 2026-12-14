@@ -7,6 +7,11 @@ The bounded PostgreSQL and real-browser acceptance subsequently passed at
 executed checks from remaining gates. No second full disk publication is necessary
 to validate this read model and its UI.
 
+The [14 December browser rerun](reports/s22-snapshot-browser-2026-12-14.md)
+verified the current fixture with a process-scoped public key and three
+separate PostgreSQL clusters. Use a private output directory with no
+symlink components, including its ancestors, for the CLI state.
+
 ## Focused source and database checks
 
 From the exact source checkout:

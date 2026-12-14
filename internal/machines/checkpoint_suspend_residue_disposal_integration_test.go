@@ -69,6 +69,14 @@ func disposalResultFor(c hostruntime.SuspendResidueDisposalCommand, at time.Time
 // resume, suspend or checkpoint delete returns the machine to service; the
 // ordinary delete admits it and its completion releases both holds.
 func TestCheckpointSuspendResidueDisposalEndToEnd(t *testing.T) {
+	testSuspendResidueDisposalEndToEnd(t, false)
+}
+
+func TestCheckpointSuspendResidueDisposalCommitFailure(t *testing.T) {
+	testSuspendResidueDisposalEndToEnd(t, true)
+}
+
+func testSuspendResidueDisposalEndToEnd(t *testing.T, inject bool) {
 	s, db, ctx, cert, c, r, observation := heldR4Checkpoint(t)
 	other := crossNodeCert(t, db, ctx)
 	src := r.SuspendCommand.Source
@@ -179,9 +187,11 @@ func TestCheckpointSuspendResidueDisposalEndToEnd(t *testing.T) {
 	if _, _, e = s.CompleteCheckpointSuspendResidueDisposal(ctx, cert, foreign); !errors.Is(e, ErrInvalid) {
 		t.Fatal("partial receipt", e)
 	}
-	done, replay, e := s.CompleteCheckpointSuspendResidueDisposal(ctx, cert, receipt)
-	if e != nil || replay || done.Receipt == nil || done.CompletedAt == nil {
-		t.Fatal("complete", e)
+	done := checkpointReleaseCommit(t, ctx, s, inject, o.OperationID, func(store *Store) (SuspendResidueDisposalOperation, bool, error) {
+		return store.CompleteCheckpointSuspendResidueDisposal(ctx, cert, receipt)
+	})
+	if !sameCheckpointJSON(done.Receipt, receipt) || done.CompletedAt == nil {
+		t.Fatal("confirmed disposal receipt changed")
 	}
 	if again, replay, e := s.CompleteCheckpointSuspendResidueDisposal(ctx, cert, receipt); e != nil || !replay || again.Receipt == nil {
 		t.Fatal("complete replay", replay, e)

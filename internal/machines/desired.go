@@ -25,36 +25,36 @@ type DesiredState struct {
 func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, hash string) (DesiredState, error) {
 	var out DesiredState
 	if !commandID.MatchString(operation) || !commandHash.MatchString(hash) {
-		return out, ErrInvalid
+		return DesiredState{}, ErrInvalid
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
-		return out, e
+		return DesiredState{}, e
 	}
 	defer tx.Rollback()
 	node, e := resolveNode(ctx, tx, leaf)
 	if e != nil {
-		return out, e
+		return DesiredState{}, e
 	}
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
-		return out, e
+		return DesiredState{}, e
 	}
 	c, e := loadCommand(ctx, tx, node, operation)
 	if e != nil {
-		return out, e
+		return DesiredState{}, e
 	}
 	if c.SHA256() != hash {
-		return out, ErrConflict
+		return DesiredState{}, ErrConflict
 	}
 	e = tx.QueryRowContext(ctx, `SELECT i.operation_id,r.command_sha256,m.id,i.assignment_id,i.node_id,CASE WHEN i.operation_id=m.current_operation_id THEN m.desired_state ELSE 'superseded' END,m.desired_revision,COALESCE(s.operation_id,''),COALESCE(d.operation_id,''),m.current_operation_id FROM machine_incarnations i JOIN machines m ON m.id=i.machine_id JOIN machine_command_receipts r ON r.operation_id=i.operation_id AND r.node_id=i.node_id AND r.assignment_id=i.assignment_id LEFT JOIN machine_stops s ON s.create_operation_id=i.operation_id LEFT JOIN machine_deletions d ON d.create_operation_id=i.operation_id WHERE m.id=$1 AND i.node_id=$2 AND i.operation_id=$3`, c.MachineID, node, operation).Scan(&out.OperationID, &out.CommandSHA256, &out.MachineID, &out.AssignmentID, &out.NodeID, &out.DesiredState, &out.DesiredRevision, &out.StopOperationID, &out.DeleteOperationID, &out.CurrentOperationID)
 	if errors.Is(e, sql.ErrNoRows) {
-		return out, ErrConflict
+		return DesiredState{}, ErrConflict
 	}
 	if e != nil {
-		return out, e
+		return DesiredState{}, e
 	}
 	if out.CommandSHA256 != hash || out.AssignmentID != c.AssignmentID {
-		return out, ErrConflict
+		return DesiredState{}, ErrConflict
 	}
 	// Completed typed checkpoint deletion has no ordinary deletion operation.
 	if out.DesiredState == "deleted" && out.DeleteOperationID == "" {
@@ -62,20 +62,20 @@ func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, 
 		var cleanupOperation, anchorID string
 		e = tx.QueryRowContext(ctx, `SELECT k.cleanup_command,k.cleanup_receipt,k.cleanup_operation_id,k.id FROM machine_checkpoints k JOIN operations o ON o.id=k.cleanup_operation_id JOIN machines m ON m.id=k.machine_id WHERE k.machine_id=$1 AND k.node_id=$2 AND k.state='retired' AND k.cleanup_receipt IS NOT NULL AND o.status='succeeded' AND m.observed_state='deleted' AND m.current_operation_id=$3 AND NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=m.id AND released_at IS NULL) AND NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations cr JOIN machine_checkpoints ck ON ck.id=cr.checkpoint_id WHERE ck.machine_id=m.id AND cr.released_at IS NULL)`, c.MachineID, node, c.OperationID).Scan(&rawCommand, &rawReceipt, &cleanupOperation, &anchorID)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
-			return out, e
+			return DesiredState{}, e
 		}
 		if e == nil {
 			var command hostruntime.CheckpointCleanupCommand
 			var receipt hostruntime.CheckpointCleanupResult
 			if json.Unmarshal(rawCommand, &command) != nil || json.Unmarshal(rawReceipt, &receipt) != nil || !receipt.ValidFor(command) || command.OperationID != cleanupOperation || command.MachineID != c.MachineID || command.NodeID != node {
-				return out, ErrConflict
+				return DesiredState{}, ErrConflict
 			}
 			anchor, err := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1`, anchorID))
 			if err != nil {
-				return out, err
+				return DesiredState{}, err
 			}
 			if current, hash := checkpointCleanupMachineCommand(anchor, command); current != c.OperationID || hash != c.SHA256() {
-				return out, ErrConflict
+				return DesiredState{}, ErrConflict
 			}
 			out.DesiredState = "superseded"
 		}
@@ -85,7 +85,7 @@ func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, 
 	if out.DesiredState == "deleted" && out.DeleteOperationID == "" {
 		superseded, err := transitionCleanupSupersedes(ctx, tx, c, node)
 		if err != nil {
-			return out, err
+			return DesiredState{}, err
 		}
 		if superseded {
 			out.DesiredState = "superseded"
@@ -94,13 +94,16 @@ func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, 
 	if c.Version == 4 {
 		var aborted bool
 		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM publication_restore_aborts WHERE operation_id=$1 AND machine_id=$2 AND released_at IS NOT NULL)`, c.OperationID, c.MachineID).Scan(&aborted); e != nil {
-			return out, e
+			return DesiredState{}, e
 		}
 		if aborted {
 			out.DesiredState = "superseded"
 		}
 	}
-	return out, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return DesiredState{}, e
+	}
+	return out, nil
 }
 
 // transitionCleanupSupersedes reports whether a completed transition
@@ -171,7 +174,10 @@ func (s *Store) LifecyclePriority(ctx context.Context, leaf *x509.Certificate, a
 	if e != nil {
 		return nil, e
 	}
-	return out, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return nil, e
+	}
+	return out, nil
 }
 
 func checkpointCleanupCurrentHash(c hostruntime.CheckpointCleanupCommand) string {

@@ -5,14 +5,24 @@ package machines
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func TestOrdinaryResumeDisposalReleasesOnlyFailedCopy(t *testing.T) {
+	testOrdinaryResumeDisposal(t, false)
+}
+
+func TestOrdinaryResumeDisposalCommitFailure(t *testing.T) {
+	testOrdinaryResumeDisposal(t, true)
+}
+
+func testOrdinaryResumeDisposal(t *testing.T, inject bool) {
 	s, db, ctx, cert, current, _, in := ordinaryRecoveryFixture(t)
 	if _, err := db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'admin','owner')`, execProject); err != nil {
 		t.Fatal(err)
@@ -50,8 +60,14 @@ func TestOrdinaryResumeDisposalReleasesOnlyFailedCopy(t *testing.T) {
 	if _, _, err = s.DisposeOrdinaryResume(ctx, "operator", execProject, current.MachineID, "not-admin", o.Command.OperationID, in.RecoveryHelperSHA256); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("non-admin disposal", err)
 	}
-	d, replay, err := s.DisposeOrdinaryResume(ctx, "admin", execProject, current.MachineID, "dispose", o.Command.OperationID, in.RecoveryHelperSHA256)
-	if err != nil || replay {
+	admit := func(store *Store) (OrdinaryResumeDisposalOperation, bool, error) {
+		return store.DisposeOrdinaryResume(ctx, "admin", execProject, current.MachineID, "dispose", o.Command.OperationID, in.RecoveryHelperSHA256)
+	}
+	if inject {
+		ordinaryAdmissionConfirmation(t, ctx, s, db, "machine.checkpoint.ordinary-resume-dispose", admit)
+	}
+	d, replay, err := admit(s)
+	if err != nil || replay != inject {
 		t.Fatal("dispose", err)
 	}
 	again, replay, err := s.DisposeOrdinaryResume(ctx, "admin", execProject, current.MachineID, "dispose", o.Command.OperationID, in.RecoveryHelperSHA256)
@@ -60,6 +76,32 @@ func TestOrdinaryResumeDisposalReleasesOnlyFailedCopy(t *testing.T) {
 	}
 	if _, _, err = s.DisposeOrdinaryResume(ctx, "admin", execProject, current.MachineID, "dispose", o.Command.OperationID, strings.Repeat("a", 64)); !errors.Is(err, ErrConflict) {
 		t.Fatal("changed helper reused key", err)
+	}
+	checkSelection := func(completed bool) {
+		t.Helper()
+		for _, commit := range []bool{false, true} {
+			got, err := unconfirmedRelease(t, ctx, s, commit).NextOrdinaryResumeDisposal(ctx, cert, d.Command.OperationID, d.Command.SHA256())
+			if !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(got).IsZero() {
+				t.Errorf("commit=%v completed=%v unconfirmed selection: %v", commit, completed, err)
+			}
+		}
+		got, err := s.NextOrdinaryResumeDisposal(ctx, cert, d.Command.OperationID, d.Command.SHA256())
+		if err != nil || got.Command.SHA256() != d.Command.SHA256() || (got.Result != nil) != completed {
+			t.Fatal("selection retry", err)
+		}
+	}
+	if inject {
+		checkSelection(false)
+		for _, commit := range []bool{false, true, true} {
+			req, g, err := unconfirmedRelease(t, ctx, s, commit).PrepareOrdinaryResumeDisposal(ctx, cert, d.Command.OperationID, d.Command.SHA256())
+			if !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(req).IsZero() || !reflect.ValueOf(g).IsZero() {
+				t.Errorf("commit=%v unconfirmed preparation: %v", commit, err)
+			}
+			var stored bool
+			if err = db.QueryRowContext(ctx, `SELECT preparation_request IS NOT NULL FROM checkpoint_ordinary_resume_disposals WHERE operation_id=$1`, d.Command.OperationID).Scan(&stored); err != nil || stored != commit {
+				t.Fatal("stored preparation", stored, err)
+			}
+		}
 	}
 	dq, _, err := s.PrepareOrdinaryResumeDisposal(ctx, cert, d.Command.OperationID, d.Command.SHA256())
 	if err != nil {
@@ -91,9 +133,33 @@ func TestOrdinaryResumeDisposalReleasesOnlyFailedCopy(t *testing.T) {
 	if _, _, err = s.CompleteOrdinaryResumeDisposal(ctx, cert, dr); !errors.Is(err, ErrConflict) {
 		t.Fatal("unissued disposal accepted", err)
 	}
+	var issued executiongrant.Grant
+	if inject {
+		for _, commit := range []bool{false, true, true} {
+			g, err := unconfirmedRelease(t, ctx, s, commit).AuthorizeOrdinaryResumeDisposal(ctx, cert, de)
+			if !errors.Is(err, errReleaseCommit) || !reflect.ValueOf(g).IsZero() {
+				t.Errorf("commit=%v unconfirmed authorization: %v", commit, err)
+			}
+			var count int
+			var raw []byte
+			err = db.QueryRowContext(ctx, `SELECT count(*),(SELECT grant_body FROM checkpoint_ordinary_disposal_grants WHERE operation_id=$1 AND sequence=1) FROM checkpoint_ordinary_disposal_grants WHERE operation_id=$1`, d.Command.OperationID).Scan(&count, &raw)
+			if err != nil || count > 1 || (count == 1) != commit {
+				t.Fatalf("commit=%v grant count=%d err=%v", commit, count, err)
+			}
+			if commit && json.Unmarshal(raw, &issued) != nil {
+				t.Fatal("missing recorded grant")
+			}
+		}
+	}
 	grant, err := s.AuthorizeOrdinaryResumeDisposal(ctx, cert, de)
 	if err != nil {
 		t.Fatal("authorize disposal", err)
+	}
+	if inject && grant.Signature != issued.Signature {
+		t.Fatal("confirmed retry replaced grant")
+	}
+	if err = executiongrant.VerifyCheckpointFor(s.signer.PublicKey(), grant, executiongrant.OrdinaryResumeDisposalScope, de.SHA256(), current.NodeID, current.NodeGeneration, d.Command.OperationID, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 	if snapshot() != before {
 		t.Fatal("disposal authority changed original history or holds")
@@ -113,8 +179,14 @@ func TestOrdinaryResumeDisposalReleasesOnlyFailedCopy(t *testing.T) {
 		t.Fatal("revoked new work", err)
 	}
 	dr.CompletedAt = time.Now().UTC()
-	if _, replay, err = s.CompleteOrdinaryResumeDisposal(ctx, cert, dr); err != nil || replay {
-		t.Fatal("terminal disposal after revocation", err)
+	confirmed := checkpointReleaseCommit(t, ctx, s, inject, dr.Command.OperationID, func(store *Store) (hostruntime.OrdinaryResumeDisposalResult, bool, error) {
+		return store.CompleteOrdinaryResumeDisposal(ctx, cert, dr)
+	})
+	if inject {
+		checkSelection(true)
+	}
+	if !sameCheckpointJSON(confirmed, dr) {
+		t.Fatal("confirmed disposal receipt changed")
 	}
 	if _, replay, err = s.CompleteOrdinaryResumeDisposal(ctx, cert, dr); err != nil || !replay {
 		t.Fatal("lost disposal ack", err)

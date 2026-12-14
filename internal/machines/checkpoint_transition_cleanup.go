@@ -69,7 +69,7 @@ func (s *Store) requestTransitionCleanup(ctx context.Context, actor, project, ma
 		if err != nil {
 			return empty, false, err
 		}
-		return out, true, tx.Commit()
+		return confirmedRelease(out, true, tx.Commit())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return empty, false, err
@@ -210,5 +210,5 @@ func (s *Store) requestTransitionCleanup(ctx context.Context, actor, project, ma
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, body); err != nil {
 		return empty, false, err
 	}
-	return TransitionCleanupOperation{CheckpointID: anchor.ID, IssuerID: actor, Command: command}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-cleanup", project, machine, operation))
+	return confirmedRelease(TransitionCleanupOperation{CheckpointID: anchor.ID, IssuerID: actor, Command: command}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-cleanup", project, machine, operation)))
 }

@@ -7,7 +7,7 @@ import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from android_managed_fixture import AndroidCycles, runtime_contract, load, installed_apk, UPLOAD_CREATE_SCRIPT
+from android_managed_fixture import AndroidCycles, runtime_contract, load, prepare, installed_apk, UPLOAD_CREATE_SCRIPT
 from android_managed_contract import resources
 from runtime_install_fixture import validate_installed_runtime
 
@@ -66,18 +66,57 @@ class ManagedAndroidTests(unittest.TestCase):
         blob=b'input';pin=hashlib.sha256(blob).hexdigest()
         value=dict(candidate='/candidate',apk='/fixture.apk',apk_sha256=pin,kernel='/kernel',snapshot_initrd='/initrd',initrd_sha256=pin,cycles=2,source_commit='a'*40,binary_sha256={n:pin for n in ('control-plane','node-agent','guest-agent','vmctl')})
         def read(path,bound):return json.dumps(value).encode() if str(path)=='/config' else blob
-        with patch('android_managed_fixture.private_read',read):
-            self.assertEqual(load('/config','/bins')['cycles'],2)
+        required_kib = resources(2)['required_available_memory_bytes'] // 1024
+        available = f'MemAvailable: {required_kib} kB\n'
+        with patch('android_managed_fixture.private_read',read), \
+                patch('android_managed_contract.shutil.disk_usage', return_value=SimpleNamespace(free=resources(2)['required_free_bytes'])) as disk, \
+                patch.object(Path, 'read_text', return_value=available) as memory, \
+                patch('android_managed_contract.os.sched_getaffinity', create=True, return_value=set(range(6))) as affinity:
+            for cycles in (2,100):
+                value['cycles'] = cycles
+                with self.subTest(cycles=cycles):
+                    disk.return_value.free -= 1
+                    with self.assertRaisesRegex(ValueError, 'free_bytes'):
+                        load('/config','/bins')
+                    disk.return_value.free += 1
+                    affinity.return_value = set(range(5))
+                    with self.assertRaisesRegex(ValueError, 'vcpus'):
+                        load('/config','/bins')
+                    affinity.return_value = set(range(6))
+                    memory.return_value = f'MemAvailable: {required_kib-1} kB\n'
+                    with self.assertRaisesRegex(ValueError, 'available_memory_bytes'):
+                        load('/config','/bins')
+                    memory.return_value = available
+                    self.assertEqual(load('/config','/bins')['cycles'],cycles)
+                    disk.assert_called_with(Path('/var/lib/agents-cloud/runs'))
+            for malformed in ('', available + available, available.replace('kB', 'B')):
+                memory.return_value = malformed
+                with self.assertRaisesRegex(ValueError, 'available_memory_bytes'):
+                    load('/config','/bins')
+            memory.return_value = available
             value['cycles']=3
             with self.assertRaises(ValueError):load('/config','/bins')
             value['cycles']=100;value['binary_sha256']['vmctl']='0'*64
             with self.assertRaises(ValueError):load('/config','/bins')
 
+    def test_workspace_rechecked_before_candidate_binding(self):
+        profile = {'workspace': '/fixture/runtime'}
+        fixture = SimpleNamespace(profile=profile)
+        r = resources(2)
+        available = "MemAvailable: %d kB\n" % (r['required_available_memory_bytes'] // 1024)
+        with patch.object(Path, 'read_text', return_value=available), \
+                patch('android_managed_contract.os.sched_getaffinity', create=True, return_value=set(range(6))), \
+                patch('android_managed_contract.shutil.disk_usage', return_value=SimpleNamespace(free=r['required_free_bytes']-1)) as disk:
+            with self.assertRaisesRegex(ValueError, 'free_bytes'):
+                prepare(fixture, {'candidate': '/fixture/candidate', 'cycles': 2})
+            disk.assert_called_once_with(Path(profile['workspace']))
+            self.assertEqual(fixture.profile, {'workspace': '/fixture/runtime'})
+
     def test_exact_capacity_installer_and_verifier(self):
         for count in (2,100):
-            c=runtime_contract('/etc/agents-cloud-services/runtime-trust.json',count);r=resources(count)
+            c=runtime_contract('/etc/shapebox-services/runtime-trust.json',count);r=resources(count)
             self.assertEqual(c['capacity']['disk_mib'],147840)
-            node=dict(expected_node_id='n',auto_qualification=True,runtime_reconciliation=True,lifecycle_reconciliation=True,exec_reconciliation=True,helper_socket='/run/agents-cloud-helper/helper.sock')
+            node=dict(expected_node_id='n',auto_qualification=True,runtime_reconciliation=True,lifecycle_reconciliation=True,exec_reconciliation=True,helper_socket='/run/shapebox-helper/helper.sock')
             helper=dict(runtime_trust_file=c['trust_file'],runtime_capacity=c['capacity'],qualification_reserve=c['qualification_reserve'])
             validate_installed_runtime('n',node,helper,{'node_id':'n'},android_cycles=count)
             helper['runtime_capacity']=dict(c['capacity'],disk_mib=45056)

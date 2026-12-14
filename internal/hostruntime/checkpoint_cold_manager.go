@@ -76,7 +76,7 @@ func (m *PersistentManager) coldRecoverCheckpointReceipt(ctx context.Context, c 
 	if e = validateProfile(ctx, m.p); e != nil {
 		return z, e
 	}
-	if e = persistentAdmission(m.p, 0); e != nil {
+	if e = persistentAdmission(m.p, 0, persistentBootInodes(m.p, false)); e != nil {
 		return z, e
 	}
 	current, e := CurrentCheckpointCompatibility(ctx, m.p)

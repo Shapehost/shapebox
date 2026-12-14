@@ -327,7 +327,7 @@ class Workflow:
     def browser(self, phase, generation):
         self.stage('browser_' + phase)
         required = set(browser_checks(phase)) if phase != 'deleted' else {'lifecycle_stream_closed', 'deleted_machine_attach_denied', 'executor_owned_sessions_closed'}
-        if phase != 'deleted': required |= {'terminal_authenticated', 'file_upload_download_hash', 'cross_project_attach_denied', 'cross_project_ticket_denied', 'package_version_visible', 'data_marker_visible'}
+        if phase != 'deleted': required |= {'terminal_authenticated', 'file_upload_download_hash', 'cross_project_attach_denied', 'cross_project_ticket_denied', 'cross_project_terminal_ticket_denied', 'cross_project_terminal_attach_denied', 'package_version_visible', 'data_marker_visible'}
         binding = {'project_id': self.c['project_id'], 'machine_id': self.machine, 'generation': generation, 'phase': phase, 'receipt_id': secrets.token_hex(16)}
         request_path = self.work / (phase + '-browser-request.json')
         receipt_path = self.work / (phase + '-browser-receipt.json')

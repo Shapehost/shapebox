@@ -2,13 +2,11 @@
 import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import secrets
-import shutil
 import time
-from android_managed_contract import resources, bind_profile, admit
+from android_managed_contract import measure_local, local_headroom, resources, bind_profile, admit
 from android_persistent_acceptance import validate_candidate, private_read, unique_object, KERNEL_SHA
 
 
@@ -47,6 +45,8 @@ def load(path,binary_directory):
     if hashlib.sha256(private_read(Path(value['snapshot_initrd']),64*1024**2)).hexdigest()!=value['initrd_sha256']:raise ValueError('Initrd differs')
     raw=private_read(Path(value['apk']),1024**2)
     if hashlib.sha256(raw).hexdigest()!=value['apk_sha256']:raise ValueError('APK pin mismatch')
+    # The harness loads this before creating its fixture or reserving a VM.
+    preflight(Path('/var/lib/agents-cloud/runs'), value['cycles'])
     return value
 
 
@@ -56,23 +56,34 @@ def runtime_contract(trust,cycles):
                 qualification_reserve=r['qualification_reserve'])
 
 
+def preflight(workspace, cycles):
+    """Check local capacity only. Physical backing needs separate host evidence."""
+    r = resources(cycles)
+    observed = measure_local(workspace)
+    admit(dict(runtime_capacity=r['runtime_capacity'], project_quota=r['project_quota'],
+               qualification_reserve=r['qualification_reserve'], historical_collection=True,
+               exec_retirement=True, **observed), cycles)
+    return observed
+
+
 def prepare(fixture,config):
     candidate=Path(config['candidate']);r=resources(config['cycles'])
-    memory={line.split(':')[0]:int(line.split()[1])*1024 for line in Path('/proc/meminfo').read_text().splitlines()}
-    admit(dict(runtime_capacity=r['runtime_capacity'],project_quota=r['project_quota'],qualification_reserve=r['qualification_reserve'],
-               free_bytes=shutil.disk_usage('/var/lib/agents-cloud').free,available_memory_bytes=memory['MemAvailable'],
-               vcpus=len(os.sched_getaffinity(0)),historical_collection=True,exec_retirement=True),config['cycles'])
+    # Recheck on the actual workspace after the base fixture consumed space.
+    preflight(Path(fixture.profile['workspace']), config['cycles'])
     agent_sha=hashlib.sha256(Path(fixture.guest).read_bytes()).hexdigest()
     rows=validate_candidate(candidate,agent_sha)
     if 'busybox' not in rows:raise ValueError('Managed Android requires pinned BusyBox candidate')
     if hashlib.sha256(private_read(Path(config['kernel']),64*1024**2)).hexdigest()!=KERNEL_SHA:raise ValueError('Android kernel pin mismatch')
     if any(Path(fixture.profile['workspace']).iterdir()):raise ValueError('Android workspace must be fresh')
+    # Hashing the 12 GiB disk pair can outlast the initial capacity reading.
+    observed = preflight(Path(fixture.profile['workspace']), config['cycles'])
     fixture.profile=bind_profile(fixture.profile,kernel_path=config['kernel'],kernel_sha256=KERNEL_SHA,
         root_path=str(candidate/'root.ext4'),root_sha256=rows['root.ext4'],data_path=str(candidate/'data.ext4'),
         data_sha256=rows['data.ext4'],guest_profile_sha256=rows['android-profile.json'])
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return dict(directory=str(candidate),manifest_sha256=hashlib.sha256((candidate/'SHA256SUMS').read_bytes()).hexdigest(),
-                root_sha256=rows['root.ext4'],data_sha256=rows['data.ext4'],shape=r['shape'],shape_sha256=r['shape_sha256'],android_resources=r)
+                root_sha256=rows['root.ext4'],data_sha256=rows['data.ext4'],shape=r['shape'],shape_sha256=r['shape_sha256'],android_resources=r,
+                resource_observation=observed, resource_headroom=local_headroom(observed, r))
 
 
 class AndroidCycles:

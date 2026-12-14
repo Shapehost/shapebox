@@ -1,6 +1,6 @@
 #!/bin/sh
 # Writes the published, transition-cleaned REV_S5 store that
-# TestR4DrainsPassOnPublishedREVS5Store (internal/m3teardown) reads.
+# TestR4DrainsOnPublishedStores (internal/m3teardown) reads.
 #
 #   write-store.sh <REV_S5 tree> <output dir> <writer gid>
 #

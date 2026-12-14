@@ -61,6 +61,7 @@ type nftTable struct {
 	name   string
 	sets   map[string][]netip.Prefix
 	chains map[string]*nftChain
+	counts map[string]uint64 // optional trace of named counter statements
 }
 
 var nftChainPattern = regexp.MustCompile(`(?s)chain ([a-z_0-9]+) \{(.*?)(?:\n \}|; \})`)
@@ -329,6 +330,9 @@ func (tb nftTable) evalRule(t nftFailer, chain string, rule []string, p nftPacke
 		case "counter":
 			i++
 			if i+1 < len(rule) && rule[i] == "name" {
+				if tb.counts != nil {
+					tb.counts[rule[i+1]]++
+				}
 				i += 2
 			}
 		case "accept", "drop", "masquerade":

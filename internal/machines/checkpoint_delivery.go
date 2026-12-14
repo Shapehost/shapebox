@@ -97,7 +97,10 @@ func (s *Store) AuthorizeCheckpointDiscovery(ctx context.Context, leaf *x509.Cer
 	if e != nil {
 		return empty, e
 	}
-	return g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return empty, e
+	}
+	return g, nil
 }
 func (s *Store) CompleteCheckpointDiscovery(ctx context.Context, leaf *x509.Certificate, input hostruntime.CheckpointDiscoveryResult) (CheckpointOperation, bool, error) {
 	var empty CheckpointOperation
@@ -125,7 +128,7 @@ func (s *Store) CompleteCheckpointDiscovery(ctx context.Context, leaf *x509.Cert
 		if json.Unmarshal(previous, &old) != nil || !sameCheckpointJSON(old, input) {
 			return empty, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if r.State != "discovering" {
 		return empty, false, ErrConflict
@@ -152,7 +155,7 @@ func (s *Store) CompleteCheckpointDiscovery(ctx context.Context, leaf *x509.Cert
 	}
 	r.State = "suspending"
 	r.SuspendCommand = &c
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }
 func (s *Store) AuthorizeSuspend(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
 	var empty executiongrant.Grant
@@ -183,7 +186,10 @@ func (s *Store) AuthorizeSuspend(ctx context.Context, leaf *x509.Certificate, id
 	if e != nil {
 		return empty, e
 	}
-	return g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return empty, e
+	}
+	return g, nil
 }
 func (s *Store) CompleteSuspend(ctx context.Context, leaf *x509.Certificate, input hostruntime.SuspendResult) (CheckpointOperation, bool, error) {
 	var empty CheckpointOperation
@@ -206,7 +212,7 @@ func (s *Store) CompleteSuspend(ctx context.Context, leaf *x509.Certificate, inp
 		if !sameCheckpointJSON(r.SuspendReceipt, input) {
 			return empty, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if r.State != "suspending" {
 		return empty, false, ErrConflict
@@ -239,7 +245,7 @@ func (s *Store) CompleteSuspend(ctx context.Context, leaf *x509.Certificate, inp
 	r.SuspendReceipt = &input
 	// SEC-07 completion (design §4.1): the node's receipt settles the suspend.
 	hash := sha256.Sum256(raw)
-	return r, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, r.NodeID, "machine.suspend", r.ProjectID, r.MachineID, r.Discovery.Source.SuspendOperationID, hash[:]))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, r.NodeID, "machine.suspend", r.ProjectID, r.MachineID, r.Discovery.Source.SuspendOperationID, hash[:])))
 }
 
 func (s *Store) AuthorizeResume(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
@@ -288,7 +294,10 @@ func (s *Store) AuthorizeResume(ctx context.Context, leaf *x509.Certificate, id,
 	if e != nil {
 		return empty, e
 	}
-	return g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return empty, e
+	}
+	return g, nil
 }
 func (s *Store) CompleteResume(ctx context.Context, leaf *x509.Certificate, input hostruntime.ResumeResult) (CheckpointOperation, bool, error) {
 	var empty CheckpointOperation
@@ -313,7 +322,7 @@ func (s *Store) CompleteResume(ctx context.Context, leaf *x509.Certificate, inpu
 		if !bytes.Equal(oldRaw, newRaw) {
 			return empty, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if r.State != "resuming" && r.State != "aborting" {
 		return empty, false, ErrConflict
@@ -388,7 +397,7 @@ func (s *Store) CompleteResume(ctx context.Context, leaf *x509.Certificate, inpu
 	r.ResumeReceipt = &input
 	// SEC-07 completion (design §4.1): the node's receipt settles the resume.
 	hash := sha256.Sum256(raw)
-	return r, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, r.NodeID, "machine.resume", r.ProjectID, r.MachineID, r.ResumeCommand.OperationID, hash[:]))
+	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, r.NodeID, "machine.resume", r.ProjectID, r.MachineID, r.ResumeCommand.OperationID, hash[:])))
 }
 
 // NextCheckpoint returns durable work only. Each execution still needs its fresh
@@ -418,5 +427,8 @@ func (s *Store) NextCheckpoint(ctx context.Context, leaf *x509.Certificate) (*Ch
 	if e != nil {
 		return nil, e
 	}
-	return &r, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return nil, e
+	}
+	return &r, nil
 }

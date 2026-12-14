@@ -7,7 +7,7 @@ import (
 	"os"
 )
 
-func snapshotSourceSeals(context.Context, Profile, string) (retainedDiskSeal, retainedDiskSeal, error) {
+func snapshotSourceSeals(context.Context, Profile, PersistentStatus) (retainedDiskSeal, retainedDiskSeal, error) {
 	return retainedDiskSeal{}, retainedDiskSeal{}, ErrRecoveryRequired
 }
 func verifySnapshotPair(context.Context, string, snapshotRecord) error { return ErrRecoveryRequired }

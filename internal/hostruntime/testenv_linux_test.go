@@ -69,6 +69,9 @@ func selectsTests() bool {
 // requireRoot themselves.
 func hostruntimeTestEnvironmentProblems() []string {
 	var problems []string
+	if p := testProcessProblem(os.Getpid()); p != "" {
+		problems = append(problems, p)
+	}
 	if p := machineIDProblem("/etc/machine-id"); p != "" {
 		problems = append(problems, p)
 	}
@@ -76,6 +79,15 @@ func hostruntimeTestEnvironmentProblems() []string {
 		problems = append(problems, fixtureDirProblems(d.source, d.dir, os.Geteuid(), d.tmpfile)...)
 	}
 	return problems
+}
+
+// Several fixtures call ownershipProcess on the test process itself.
+// parseOwnershipProcessStat rejects PID 1 even when procfs is readable.
+func testProcessProblem(pid int) string {
+	if pid == 1 {
+		return "the test binary is PID 1. Process identity checks refuse it with \"smoke recovery required\". Run the binary as a child process (docker run --init)"
+	}
+	return ""
 }
 
 // fixtureParent is a directory fixtures are created under. tmpfile marks the
@@ -234,6 +246,12 @@ func requireRootOwnedNamespace(t testing.TB) {
 }
 
 func TestHostruntimeTestEnvironmentNamesProblems(t *testing.T) {
+	if p := testProcessProblem(1); !strings.Contains(p, "PID 1") || !strings.Contains(p, "smoke recovery required") || !strings.Contains(p, "--init") {
+		t.Fatalf("PID 1 diagnosis or remedy missing: %q", p)
+	}
+	if p := testProcessProblem(2); p != "" {
+		t.Fatalf("child process reported as PID 1: %q", p)
+	}
 	dir := t.TempDir()
 	if e := os.WriteFile(filepath.Join(dir, "bad-id"), []byte("not-hex\n"), 0o600); e != nil {
 		t.Fatal(e)

@@ -52,6 +52,9 @@ func BuildPlan(c Config, s Snapshot) (Plan, error) {
 		return Plan{}, errors.New("invalid boot or filesystem identity")
 	}
 	if s.Status == "PreflightPassed" {
+		if !s.PreflightPassed() {
+			return Plan{}, errors.New("passed snapshot contradicts reboot or blocking evidence")
+		}
 		if !validDigest(s.MachineIDHash) || s.MountID == "" || s.DataInode == 0 || len(s.Artifacts) != len(c.Artifacts) {
 			return Plan{}, errors.New("incomplete passed snapshot")
 		}

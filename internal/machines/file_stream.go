@@ -168,7 +168,7 @@ func (s *Store) CreateFileTransfer(ctx context.Context, p auth.Principal, projec
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -212,7 +212,7 @@ func (s *Store) CreateFileTransfer(ctx context.Context, p auth.Principal, projec
 	if e != nil {
 		return empty, false, e
 	}
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }
 func (s *Store) GetFileTransfer(ctx context.Context, p auth.Principal, project, machine, id string) (FileTransfer, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -222,9 +222,9 @@ func (s *Store) GetFileTransfer(ctx context.Context, p auth.Principal, project, 
 	defer tx.Rollback()
 	r, e := transferLoad(ctx, tx, p, project, machine, id, false)
 	if e != nil {
-		return r, e
+		return FileTransfer{}, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 func (s *Store) FileTransferDiscovery(ctx context.Context, p auth.Principal, project, machine, id string) (fs.Discovery, executiongrant.Grant, error) {
 	var d fs.Discovery
@@ -258,13 +258,16 @@ func (s *Store) FileTransferDiscovery(ctx context.Context, p auth.Principal, pro
 	}
 	g, e = s.signer.SignFileStreamDiscovery(r.Discovery, now, until)
 	if e != nil {
-		return d, g, e
+		return d, executiongrant.Grant{}, e
 	}
 	_, e = tx.ExecContext(ctx, `UPDATE file_transfers SET discovery_authorized_at=COALESCE(discovery_authorized_at,clock_timestamp()) WHERE id=$1`, id)
 	if e != nil {
-		return d, g, e
+		return d, executiongrant.Grant{}, e
 	}
-	return r.Discovery, g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return d, executiongrant.Grant{}, e
+	}
+	return r.Discovery, g, nil
 }
 func (s *Store) CompleteFileTransferDiscovery(ctx context.Context, leaf *x509.Certificate, result fs.DiscoveryResult) (FileTransfer, error) {
 	var empty FileTransfer
@@ -300,7 +303,7 @@ func (s *Store) CompleteFileTransferDiscovery(ctx context.Context, leaf *x509.Ce
 		if *r.Result != result {
 			return empty, ErrConflict
 		}
-		return r, tx.Commit()
+		return confirmedResult(r, tx.Commit())
 	}
 	var boot string
 	e = tx.QueryRowContext(ctx, `SELECT report->'status'->>'guest_boot_id' FROM machine_runtime_observations WHERE operation_id=$1 AND COALESCE(report->'status'->>'guest_boot_id','')<>'' ORDER BY received_at,report_key LIMIT 1`, r.Discovery.StartOperationID).Scan(&boot)
@@ -325,7 +328,7 @@ func (s *Store) CompleteFileTransferDiscovery(ctx context.Context, leaf *x509.Ce
 	if e = saveTransfer(ctx, tx, r); e != nil {
 		return empty, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 
 func (s *Store) AuthorizeFileTransfer(ctx context.Context, p auth.Principal, project, machine, id, scope, attachment string) (FileTransfer, executiongrant.Grant, error) {
@@ -402,18 +405,21 @@ func (s *Store) AuthorizeFileTransfer(ctx context.Context, p auth.Principal, pro
 		g, e = s.signHistoricalFileTransfer(ctx, tx, &r, scope, now, until)
 	} else {
 		if e := rebootUnfenced(ctx, tx, r.Discovery.MachineID); e != nil {
-			return empty, g, e
+			return empty, executiongrant.Grant{}, e
 		}
 		g, e = s.signer.SignFileStream(scope, *r.Command, d, now, until)
 	}
 	if e != nil {
-		return empty, g, e
+		return empty, executiongrant.Grant{}, e
 	}
 	_, e = tx.ExecContext(ctx, `UPDATE file_transfers SET authorized_ops=CASE WHEN $2=ANY(authorized_ops) THEN authorized_ops ELSE array_append(authorized_ops,$2) END WHERE id=$1`, id, scope)
 	if e != nil {
-		return empty, g, e
+		return empty, executiongrant.Grant{}, e
 	}
-	return r, g, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return empty, executiongrant.Grant{}, e
+	}
+	return r, g, nil
 }
 func (s *Store) CompleteFileTransferStatus(ctx context.Context, leaf *x509.Certificate, scope string, status fs.Status) (FileTransfer, error) {
 	var empty FileTransfer
@@ -445,7 +451,7 @@ func (s *Store) CompleteFileTransferStatus(ctx context.Context, leaf *x509.Certi
 		if status.State != "released" || status.Receipt == nil || r.Receipt == nil || *status.Receipt != *r.Receipt {
 			return empty, ErrConflict
 		}
-		return r, tx.Commit()
+		return confirmedResult(r, tx.Commit())
 	}
 	if r.Receipt != nil && status.Receipt != nil && r.Receipt.State == status.Receipt.State && *r.Receipt != *status.Receipt {
 		return empty, ErrConflict
@@ -507,7 +513,7 @@ func (s *Store) CompleteFileTransferStatus(ctx context.Context, leaf *x509.Certi
 	if e = saveTransfer(ctx, tx, r); e != nil {
 		return empty, e
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }
 func (s *Store) ReleaseFileTransfer(ctx context.Context, p auth.Principal, project, machine, id string) (FileTransfer, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -517,10 +523,10 @@ func (s *Store) ReleaseFileTransfer(ctx context.Context, p auth.Principal, proje
 	defer tx.Rollback()
 	r, e := transferLoad(ctx, tx, p, project, machine, id, false)
 	if e != nil {
-		return r, e
+		return FileTransfer{}, e
 	}
 	if r.Phase == "committed" || r.Phase == "canceled" {
-		return r, tx.Commit()
+		return confirmedResult(r, tx.Commit())
 	}
 	if r.Phase != "released" {
 		r.Phase = "releasing"
@@ -528,12 +534,12 @@ func (s *Store) ReleaseFileTransfer(ctx context.Context, p auth.Principal, proje
 			r.Phase = "canceled"
 		}
 		if e = saveTransfer(ctx, tx, r); e != nil {
-			return r, e
+			return FileTransfer{}, e
 		}
 		_, e = tx.ExecContext(ctx, `UPDATE file_transfers SET ticket_hash=NULL,attachment_expires_at=NULL WHERE id=$1`, id)
 		if e != nil {
-			return r, e
+			return FileTransfer{}, e
 		}
 	}
-	return r, tx.Commit()
+	return confirmedResult(r, tx.Commit())
 }

@@ -30,6 +30,33 @@ func Verify(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := verifyLedger(ctx, tx, plan); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// LockUpgradeSchema verifies the current ledger and pins it against the
+// migration runner and its floor updates until the caller finishes tx.
+// Take this shared lock before any application row locks. A waiter must
+// read a fresh snapshot after acquiring it, so require READ COMMITTED.
+// As in Verify, only the selected schema is visible for the rest of tx.
+func LockUpgradeSchema(ctx context.Context, tx *sql.Tx) error {
+	var isolation string
+	if err := tx.QueryRowContext(ctx, "SHOW transaction_isolation").Scan(&isolation); err != nil {
+		return err
+	}
+	if isolation != "read committed" {
+		return errors.New("upgrade assessment requires read committed")
+	}
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock_shared($1)", advisoryKey); err != nil {
+		return err
+	}
+	return verifyLedger(ctx, tx, migrationPlan())
+}
+
+func verifyLedger(ctx context.Context, tx *sql.Tx, plan []migration) error {
+	var err error
 	var schema string
 	if err = tx.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
 		return err
@@ -80,5 +107,5 @@ func Verify(ctx context.Context, db *sql.DB) error {
 	if err = rows.Close(); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }

@@ -49,7 +49,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 		if e != nil {
 			return empty, false, e
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -78,7 +78,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 		if e != nil {
 			return empty, false, e
 		}
-		return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.machine.delete", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID))
+		return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.machine.delete", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID)))
 	}
 	var cold *CheckpointColdOperation
 	coldRow, coldErr := scanCold(tx.QueryRowContext(ctx, `SELECT `+coldColumns+` FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1 FOR UPDATE`, machine))
@@ -266,7 +266,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	}
 	anchor.State = "cleaning"
 	anchor.CleanupCommand = &cleanup
-	return anchor, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.machine.delete", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", anchor.ID))
+	return confirmedRelease(anchor, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.machine.delete", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", anchor.ID)))
 }
 func (s *Store) AuthorizeCheckpointCleanup(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
 	var empty executiongrant.Grant
@@ -295,7 +295,7 @@ func (s *Store) AuthorizeCheckpointCleanup(ctx context.Context, leaf *x509.Certi
 	if e != nil {
 		return empty, e
 	}
-	return g, tx.Commit()
+	return confirmedResult(g, tx.Commit())
 }
 func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certificate, input hostruntime.CheckpointCleanupResult) (CheckpointOperation, bool, error) {
 	var empty CheckpointOperation
@@ -326,7 +326,7 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 		if !bytes.Equal(old, raw) {
 			return empty, false, ErrConflict
 		}
-		return r, true, tx.Commit()
+		return confirmedRelease(r, true, tx.Commit())
 	}
 	if r.State != "cleaning" {
 		return empty, false, ErrConflict
@@ -498,7 +498,7 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 	}
 	r.State = "retired"
 	r.CleanupReceipt = &input
-	return r, false, tx.Commit()
+	return confirmedRelease(r, false, tx.Commit())
 }
 
 // ErrCheckpointCleanupBinding refuses a checkpoint cleanup completion whose
