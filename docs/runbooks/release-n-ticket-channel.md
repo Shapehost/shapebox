@@ -15,11 +15,12 @@ python3 -I -B -W error scripts/lab/test_release_n_ticket_channel.py -v
 ```
 
 The tests generate disposable leaf certificates in a private directory,
-connect two local TCP sockets and use a public synthetic test vector. macOS
-tests substitute the effective user for the Linux root check and exercise
-named temporary files. Linux staging requires root and a filesystem supporting
-unnamed temporary files and publication through `/proc/self/fd`. Do not
-change staging permissions to make a failed rehearsal pass.
+connect two local TCP sockets and use a public synthetic test vector. On
+macOS and unprivileged Linux runners, only the synthetic fixture substitutes
+the effective user for the Linux root check. macOS exercises named temporary
+files. Linux exercises unnamed temporary files and publication through
+`/proc/self/fd`. Outside the fixture Linux staging still requires root.
+Do not change staging permissions to make a failed rehearsal pass.
 
 ## Trust and framing
 

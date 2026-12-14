@@ -51,7 +51,9 @@ class PrivateChannelTests(unittest.TestCase):
         self.directory, self.journal = root / 'pending', root / 'journal'
         for path in (self.directory, self.journal):
             path.mkdir(mode=0o700)
-        if sys.platform == 'darwin':
+        # Match the pending-file fixture on unprivileged Linux CI. Keep
+        # the real staging operations and check ownership against this UID.
+        if sys.platform != 'linux' or os.geteuid() != 0:
             self.enterContext(patch.object(pending, '_platform_uid', return_value=os.geteuid()))
 
     @contextmanager
