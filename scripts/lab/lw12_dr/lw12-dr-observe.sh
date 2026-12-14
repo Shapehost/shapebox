@@ -90,7 +90,12 @@ for unit, props in (('agents-cloud-control-plane.service', UNIT_PROPS), ('agents
     for line in out.splitlines():
         k, _, v = line.partition('=')
         if k in props:
-            got[k] = printable(v)
+            # A second calendar line must not silently replace the first.
+            # Truncation can also discard a trigger or part of a delay.
+            if k in ('TimersCalendar', 'RandomizedDelayUSec') and (k in got or len(v) > 200):
+                got[k] = None
+            else:
+                got[k] = printable(v)
     units[unit] = got if rc == 0 else None
 doc['units'] = units
 

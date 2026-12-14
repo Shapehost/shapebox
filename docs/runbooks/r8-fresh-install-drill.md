@@ -502,6 +502,39 @@ grep -rIihE 'agents[-_ ]?cloud' /var/lib/shapebox-backup /var/lib/shapebox-backu
 
 Expected: no output.
 
+#### Check the backup evidence before cleanup
+
+A successful local backup can leave a failed hook and an old names file.
+Check the service exit and compare `started_at` with the drill's actual
+start time independently. After the job finishes, copy the following
+four files into a new private directory on the review computer. Use the entry named by this run's status. Do not copy
+the backup itself, keys, configuration or environment values.
+
+- `/var/lib/shapebox-backup/status.json`
+- `/var/lib/shapebox-backup/<entry>/verification.json`
+- `/var/lib/shapebox-backup-metrics/shapebox_backup.prom`
+- `/var/lib/shapebox-backup-metrics/offsite-env-names.txt`
+
+Use an absolute physical path without symlinks. The reviewer must own
+the directory (0700) and all four regular files (0600 or 0400, single
+link, at most 64 KiB each). Keep only these files and exclude writers.
+From the trusted checkout run
+
+```sh
+python3 -IB scripts/lab/r8_backup_evidence.py "$BACKUP_COPY"
+```
+
+Record the exit and fixed message. On refusal, check the original files
+and command results privately before proceeding. Never publish the copies.
+The [offline check](../reports/r8-backup-evidence-2026-12-14.md) compares
+the sealed entry record, scratch cleanup, hook result, selected metrics
+and variable names. An internally consistent older set or a reused list
+of identical names cannot be dated by this check alone. The local clock
+must preserve the order of the backup and hook events. PostgreSQL may
+use a separate clock. The check compares the snapshot timestamp across
+records and metrics without assuming it falls between host events.
+The local hook does not establish an offsite copy.
+
 ### 5. Node install and qualification (40 min)
 
 Provision the account and check the data directory. The installer checks the

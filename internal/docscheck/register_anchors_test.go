@@ -32,14 +32,32 @@ var (
 	htmlAnchorRE = regexp.MustCompile(`<a\s+(?:name|id)="([^"]*)"`)
 )
 
-// registerAnchorTargets returns how many targets fragment frag has in the
-// register: each HTML anchor of that name, plus one if a heading has that
+func htmlAnchorCounts(text string) map[string]int {
+	anchors := map[string]int{}
+	fenced := false
+	for line := range strings.SplitSeq(text, "\n") {
+		// Follow rulecheck.Section for fenced examples.
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+			continue
+		}
+		if !fenced {
+			for _, m := range htmlAnchorRE.FindAllStringSubmatch(line, -1) {
+				anchors[m[1]]++
+			}
+		}
+	}
+	return anchors
+}
+
+// markdownAnchorTargets returns how many targets fragment frag has in the
+// document: each HTML anchor of that name, plus one if a heading has that
 // GitHub anchor. Heading anchors come from rulecheck.Section, the slug rules
 // the alert runbook links already use (duplicate headings get -1, -2 …;
 // headings in code fences do not count).
-func registerAnchorTargets(register string, anchors map[string]int, frag string) int {
+func markdownAnchorTargets(text string, anchors map[string]int, frag string) int {
 	n := anchors[frag]
-	if _, ok := rulecheck.Section(register, frag); ok {
+	if _, ok := rulecheck.Section(text, frag); ok {
 		n++
 	}
 	return n
@@ -54,10 +72,7 @@ func registerAnchorTargets(register string, anchors map[string]int, frag string)
 // URL scheme are not checked. It returns one message per problem and the
 // number of links checked.
 func checkRegisterAnchors(register string, docs []doc) (problems []string, n int) {
-	anchors := map[string]int{}
-	for _, m := range htmlAnchorRE.FindAllStringSubmatch(register, -1) {
-		anchors[m[1]]++
-	}
+	anchors := htmlAnchorCounts(register)
 	targets := map[string]int{}
 	for _, d := range docs {
 		self := d.path == registerPath
@@ -80,7 +95,7 @@ func checkRegisterAnchors(register string, docs []doc) (problems []string, n int
 				}
 				c, ok := targets[frag]
 				if !ok {
-					c = registerAnchorTargets(register, anchors, frag)
+					c = markdownAnchorTargets(register, anchors, frag)
 					targets[frag] = c
 				}
 				switch {

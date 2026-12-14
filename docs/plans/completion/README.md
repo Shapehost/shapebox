@@ -37,6 +37,12 @@ and [dedicated browser rehearsal](../../reports/s20-browser-lifecycle-2026-12-14
 used disposable local VMs. Both were removed. The [broker crash](../../reports/m3-terminal-desktop-review-2026-12-14.md#pending-write-and-broker-exit)
 overlapped a pending write. Installed browser and terminal drills remain open.
 
+The [offline build comparison](../../reports/offline-runtime-rehearsal-2026-12-14.md)
+matched seven Linux AMD64 programs and all 8,232 network inventory entries
+across two builders on one computer. The [recovery evaluator](../../runbooks/control-plane-dr-drill.md#measurements-this-produces)
+now requires a complete scheduled backup stage sequence before judging
+recovery objectives. Neither check establishes installed readiness.
+
 The [beta policy](execution.md#beta-policy-and-lab-evidence) covers the latest
 beta only. Operators receive 30 days’ notice of planned Linux or Firecracker
 support withdrawals and immediate notice of urgent security changes.

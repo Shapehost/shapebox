@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 LAB = Path(__file__).resolve().parent
@@ -67,6 +68,20 @@ def sha(path):
 def doc_of(out):
     lines = [l for l in out.splitlines() if l.startswith('{')]
     return json.loads(lines[-1])
+
+
+def backup_stages(sealed=False, identity=False, offsite=False):
+    names = ['configuration', 'backup', 'verify_files', 'verify_restore']
+    if sealed:
+        names.append('seal')
+    names.append('record')
+    if identity:
+        names.append('key_identity')
+    if offsite:
+        names.append('offsite')
+    names.append('retention')
+    durations = {'backup': 4000, 'verify_restore': 3000, 'seal': 500, 'key_identity': 100, 'offsite': 1500}
+    return [{'name': name, 'duration_ms': durations.get(name, 0)} for name in names]
 
 
 # ------------------------------------------------------------------ fakes ----
@@ -377,7 +392,7 @@ class Fixture:
              'restore_check': {'tables': 80, 'rows': 1234, 'duration_ms': 800, 'scratch_database_dropped': True},
              'retention': {'verified': 2, 'newest_verified': entries[-1], 'deleted': [], 'over_bound': False},
              'offsite': {'configured': False, 'result': 'not_configured'},
-             'stages': [{'name': 'backup', 'duration_ms': 4000}, {'name': 'verify_restore', 'duration_ms': 3000}]}), 0o600)
+             'stages': backup_stages(sealed)}), 0o600)
         return broot
 
     def custody(self, files=('keys.bundle', 'wrapping.key')):
@@ -992,17 +1007,29 @@ class Cleanup(unittest.TestCase):
         (run_dir / 'r1/target').mkdir(parents=True)
         cfg = str(run_dir / 'r1/target/server.json')
         cp = str(f.root / 'opt/agents-cloud/bin/control-plane')
-        sleeper = subprocess.Popen(['sleep', '300'])
-        other = subprocess.Popen(['sleep', '300'])
-        self.addCleanup(lambda: [p.kill() for p in (sleeper, other)])
+        def dummy_process():
+            process = subprocess.Popen(['sleep', '300'])
+            # Cleanups run in reverse order. Reap each child even if setup fails.
+            self.addCleanup(process.wait, timeout=10)
+            self.addCleanup(process.kill)
+            return process
+
+        sleeper = dummy_process()
+        other = dummy_process()
         write(f.root / 'proc' / str(sleeper.pid) / 'cmdline', '\0'.join(['runuser', '-u', ME, '--', cp, '--config', cfg]) + '\0')
         write(f.root / 'proc' / str(other.pid) / 'cmdline', '\0'.join([cp, '--config', '/etc/agents-cloud/control-plane.json']) + '\0')
-        r, c = f.cleanup('1')
-        sleeper.wait(10)
+        # Reap the target while cleanup is waiting and mirror Linux /proc.
+        # Otherwise a zombie stays visible for the entire termination timeout.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            cleanup = pool.submit(f.cleanup, '1')
+            self.assertEqual(sleeper.wait(10), -signal.SIGTERM)
+            (f.root / 'proc' / str(sleeper.pid) / 'cmdline').unlink()
+            r, c = cleanup.result()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(c['processes_found'], 1)
+        self.assertEqual(c['processes_killed'], 0)
         self.assertIsNone(other.poll(), 'the original control plane is not touched')
-        # the fake /proc still lists the dead PID; the real check uses /proc too
-        self.assertIn(c['verdict'], ('clean', 'failed'))
+        self.assertEqual(c['verdict'], 'clean')
 
     def test_wrong_confirmation_is_refused(self):
         f = Fixture(self)
@@ -1040,13 +1067,35 @@ class Observe(unittest.TestCase):
         self.assertEqual([e['name'] for e in d['entries']], [ENTRY1, ENTRY2])
         self.assertTrue(all(e['verified'] and e['encrypted'] for e in d['entries']))
         self.assertEqual(d['status']['success'], True)
-        self.assertEqual(d['units']['agents-cloud-control-plane-backup.timer']['RandomizedDelayUSec'], '30min')
+        self.assertEqual(record.backup_duration_s(d['status'], d['schedule']), 7.5)
+        timer = d['units']['agents-cloud-control-plane-backup.timer']
+        self.assertEqual(timer['RandomizedDelayUSec'], '30min')
+        self.assertEqual(record.schedule_interval_s(timer['TimersCalendar']), 86400)
+        self.assertEqual(record.duration_s(timer['RandomizedDelayUSec']), 1800)
         self.assertIsNone(d['scratch_cluster'])
         f.provision()
         d = doc_of(f.run('lw12-dr-observe.sh', {'RUN': RUN}).stdout)
         self.assertEqual(d['scratch_cluster']['status'], 'online')
         self.assertIn('scratch.url', d['drill_state'])
         self.assertNotIn('postgres://', json.dumps(d))
+
+    def test_ambiguous_timer_properties_do_not_supply_a_schedule(self):
+        f = Fixture(self)
+        f.install()
+        for prop, extra in (('TimersCalendar', '{ OnCalendar=weekly }'),
+                            ('RandomizedDelayUSec', '1h'),
+                            ('TimersCalendar', 'x' * 201)):
+            with self.subTest(prop=prop, extra=extra):
+                script = FAKE_SYSTEMCTL.replace('#!PY', '#!' + PY)
+                if len(extra) > 200:
+                    script = script.replace('next_elapse=Tue', 'next_elapse=' + extra)
+                else:
+                    script = script.replace('TimersCalendar=', prop + '=' + extra + r'\nTimersCalendar=')
+                write(f.bin / 'systemctl', script, 0o755)
+                r = f.run('lw12-dr-observe.sh', {'RUN': RUN})
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                timer = doc_of(r.stdout)['units']['agents-cloud-control-plane-backup.timer']
+                self.assertIsNone(timer[prop])
 
     def test_an_entry_without_a_record_is_not_verified(self):
         f = Fixture(self)
@@ -1105,8 +1154,9 @@ class Record(unittest.TestCase):
         d = Path(tempfile.mkdtemp(prefix='lw12e-'))
         self.addCleanup(shutil.rmtree, str(d), True)
         rel = {'control-plane': 'a' * 64, 'control-plane-recovery': 'b' * 64}
-        status = {'success': True, 'finished_at': '2026-12-14T03:03:27Z', 'stages': [{'name': 'backup', 'duration_ms': 4000},
-                                                                                     {'name': 'verify', 'duration_ms': 3000}]}
+        schedule = {'encrypted': False, 'custody_identity_configured': False, 'offsite_configured': False}
+        status = {'success': True, 'finished_at': '2026-12-14T03:03:27Z', 'encrypted': False,
+                  'offsite': {'result': 'not_configured'}, 'stages': backup_stages()}
         units = {'agents-cloud-control-plane.service': {'ActiveState': 'active'},
                  'agents-cloud-control-plane-backup.timer': {'ActiveState': 'active',
                                                              'TimersCalendar': '{ OnCalendar=*-*-* 02:30:00 UTC ; next_elapse=x }',
@@ -1120,9 +1170,9 @@ class Record(unittest.TestCase):
              'manifest_sha256': 'd' * 64, 'snapshot_at': '2026-12-14T02:03:20Z'},
         ]
         put('observe-before.json', {'observation': 'complete', 'run': RUN, 'release_sha256': dict(rel, vmctl='v' * 64), 'units': units,
-                                    'status': status, 'scratch_cluster': None, 'entries': inventory})
+                                    'schedule': schedule, 'status': status, 'scratch_cluster': None, 'entries': inventory})
         put('observe-final.json', {'observation': 'complete', 'run': RUN, 'release_sha256': rel, 'units': units,
-                                   'status': status, 'scratch_cluster': None})
+                                   'schedule': schedule, 'status': status, 'scratch_cluster': None})
         put('scratch-provision.json', {'verdict': 'provisioned', 'run': RUN, 'role_attributes': {'super': False}})
         put('scratch-destroy.json', {'verdict': 'destroyed', 'run': RUN})
         for n, index in enumerate(entries, 1):
@@ -1146,7 +1196,7 @@ class Record(unittest.TestCase):
                     'key_bundle_check': None if key_custody == 'offhost' else 1.0, 'verify_restore': 2.0,
                     'provision_target': 3.0, 'restore': 10.0, 'startup': 12.0}})
             put('cleanup-r%d.json' % n, {'verdict': 'clean', 'run': RUN, 'n': n})
-            put('observe-after-r%d.json' % n, {'observation': 'complete', 'run': RUN, 'units': units, 'status': status})
+            put('observe-after-r%d.json' % n, {'observation': 'complete', 'run': RUN, 'units': units, 'schedule': schedule, 'status': status})
             if key_custody == 'offhost':
                 put('key-bundle-r%d.json' % n, {'key_bundle': 'verified', 'keys': {}})
         return d
@@ -1220,6 +1270,86 @@ class Record(unittest.TestCase):
                 self.assertEqual(result['drill'], 'fail')
                 self.assertTrue(any(reason in f for f in result['failures']), result['failures'])
                 self.assertIn('not judged', result['objectives']['status'])
+
+    def test_schedule_rpo_requires_valid_stage_durations(self):
+        d = self.evidence()
+        path = d / 'observe-before.json'
+        doc = json.loads(path.read_text().splitlines()[-1])
+        objectives = {'rpo_s': 88205, 'rto_s': 60, 'decided_by': 'fixture'}
+        baseline = self.evaluate(d, objectives=objectives)
+        self.assertEqual(baseline['measured']['schedule_worst_case_rpo_s'], 88207)
+        self.assertFalse(baseline['objectives']['rpo_met'])
+        stages = backup_stages()
+        del stages[3]['duration_ms']
+        malformed = [None, [], {}, 'bad', [None], [stages[0], []], stages]
+        for bad in (None, True, False, -1, 0.1, '1000', 'bad', 2**63, 10**400):
+            stages = backup_stages()
+            stages[3]['duration_ms'] = bad
+            malformed.append(stages)
+        for stages in malformed:
+            with self.subTest(stages=stages):
+                doc['status']['stages'] = stages
+                path.write_text(json.dumps(doc) + '\n')
+                result = self.evaluate(d, objectives=objectives)
+                self.assertEqual(result['drill'], 'fail')
+                self.assertIn('invalid scheduled backup stages before the window', result['failures'])
+                self.assertIsNone(result['measured']['schedule_worst_case_rpo_s'])
+                self.assertIsNone(result['measured']['schedule_worst_case_rpo_basis']['backup_duration_s'])
+                self.assertEqual(result['measured']['drill_rpo_s'], baseline['measured']['drill_rpo_s'])
+                self.assertEqual(result['objectives'], {'status': 'not judged: invalid backup schedule evidence'})
+
+        doc['status']['stages'] = backup_stages()
+        doc['status']['stages'][3]['duration_ms'] = 0
+        path.write_text(json.dumps(doc) + '\n')
+        result = self.evaluate(d, objectives=objectives)
+        self.assertEqual(result['failures'], [])
+        self.assertEqual(result['measured']['schedule_worst_case_rpo_s'], 88204)
+        self.assertTrue(result['objectives']['rpo_met'])
+
+    def test_schedule_stages_match_successful_producer_order(self):
+        for sealed, identity, result, duration in (
+                (False, False, 'not_configured', 7), (False, True, 'not_configured', 7.1),
+                (True, False, 'not_configured', 7.5), (True, True, 'not_configured', 7.6),
+                (True, False, 'succeeded', 9), (True, True, 'failed', 9.1), (True, True, 'timed_out', 9.1)):
+            with self.subTest(sealed=sealed, identity=identity, result=result):
+                configured = result != 'not_configured'
+                schedule = {'encrypted': sealed, 'custody_identity_configured': identity, 'offsite_configured': configured}
+                stages = backup_stages(sealed, identity, configured)
+                status = {'encrypted': sealed, 'offsite': {'result': result}, 'stages': stages}
+
+                def measured(**updates):
+                    return record.backup_duration_s(dict(status, **updates), schedule)
+
+                self.assertEqual(measured(), duration)
+                for i, stage in enumerate(stages):
+                    self.assertIsNone(measured(stages=stages[:i] + stages[i+1:]))
+                    self.assertIsNone(measured(stages=stages[:i] + [stage] + stages[i:]))
+                self.assertIsNone(measured(stages=stages[::-1]))
+                self.assertIsNone(measured(stages=stages + [{'name': 'other', 'duration_ms': 0}]))
+                self.assertIsNone(measured(encrypted=not sealed))
+                self.assertIsNone(measured(encrypted=int(sealed)))
+                self.assertIsNone(measured(offsite=None))
+                self.assertIsNone(measured(offsite={'result': 'skipped'}))
+                self.assertIsNone(measured(offsite={'result': 'not_configured' if configured else 'succeeded'}))
+                for flag in schedule:
+                    for invalid in (None, int(schedule[flag]), not schedule[flag]):
+                        self.assertIsNone(record.backup_duration_s(status, {**schedule, flag: invalid}))
+        self.assertIsNone(record.backup_duration_s(
+            {'encrypted': False, 'offsite': {'result': 'failed'}, 'stages': backup_stages(offsite=True)},
+            {'encrypted': False, 'offsite_configured': True, 'custody_identity_configured': False}))
+
+    def test_incomplete_schedule_stages_prevent_objective_judgment(self):
+        for observation in ('before', 'after-r1', 'final'):
+            with self.subTest(observation=observation):
+                d = self.evidence()
+                path = d / ('observe-%s.json' % observation)
+                doc = doc_of(path.read_text())
+                del doc['status']['stages'][3]
+                path.write_text(json.dumps(doc) + '\n')
+                result = self.evaluate(d, objectives={'rpo_s': 88205, 'rto_s': 60, 'decided_by': 'fixture'})
+                self.assertEqual(result['drill'], 'fail')
+                self.assertIsNone(result['measured']['schedule_worst_case_rpo_s'])
+                self.assertEqual(result['objectives'], {'status': 'not judged: invalid backup schedule evidence'})
 
     def test_schedule_finish_order_uses_instants(self):
         for first, last, expected in (
@@ -1413,15 +1543,46 @@ class Record(unittest.TestCase):
         self.assertEqual(record.main(['evaluate', str(self.evidence()), '--key-custody', 'onhost', '--objectives-undecided',
                                       '--install-tool', '/nonexistent']), 2)
 
+    def test_schedule_rpo_timer_precision(self):
+        d = self.evidence()
+        path = d / 'observe-before.json'
+        doc = json.loads(path.read_text().splitlines()[-1])
+        timer = doc['units']['agents-cloud-control-plane-backup.timer']
+        shipped = timer['TimersCalendar']
+        objectives = {'rpo_s': 88207, 'rto_s': 60, 'decided_by': 'fixture'}
+        for calendar, delay, estimate, met in (
+                (shipped, '30min', 88207, True),
+                (shipped, '30min 1us', 88207.000001, False),
+                (shipped, '1800.000001s', 88207.000001, False),
+                (shipped, '29min 59s 999ms 999us', 88206.999999, True),
+                (shipped, 0, None, False),
+                (shipped, '30min 0.1us', None, False),
+                (shipped.replace('UTC', 'Europe/Berlin'), '30min', None, False),
+                (shipped.replace(' UTC', ''), '30min', None, False),
+                (shipped.replace('02:30:00', '24:00:00'), '30min', None, False)):
+            with self.subTest(calendar=calendar, delay=delay):
+                timer.update(TimersCalendar=calendar, RandomizedDelayUSec=delay)
+                path.write_text(json.dumps(doc) + '\n')
+                result = self.evaluate(d, objectives=objectives)
+                self.assertEqual(result['drill'], 'pass')
+                self.assertEqual(result['measured']['schedule_worst_case_rpo_s'], estimate)
+                self.assertIs(result['objectives']['rpo_met'], met)
+                self.assertTrue(result['objectives']['rto_met'])
+
     def test_time_spans_and_calendar(self):
         self.assertEqual(record.duration_s('30min'), 1800)
         self.assertEqual(record.duration_s('1h 30min'), 5400)
         self.assertEqual(record.duration_s('0'), 0)
         self.assertAlmostEqual(record.duration_s('5s 200ms'), 5.2)
-        for bad in (None, '', 'soon', '5 parsecs', '1x'):
+        for bad in (None, '', 'soon', '5 parsecs', '1x', '9' * 400, '18446744073709551615us',
+                    'infinity', '30min 0.0000001s', 0, False, ['0']):
             self.assertIsNone(record.duration_s(bad), bad)
         self.assertEqual(record.schedule_interval_s('{ OnCalendar=*-*-* 02:30:00 UTC ; next_elapse=x }'), 86400)
-        for other in ('{ OnCalendar=Mon *-*-* 02:30:00 UTC ; x }', '{ OnCalendar=*-*-* 00/6:00:00 ; x }', None, ''):
+        self.assertEqual(record.schedule_interval_s('OnCalendar=*-*-* 23:59:59 UTC'), 86400)
+        for other in ('{ OnCalendar=Mon *-*-* 02:30:00 UTC ; x }', '{ OnCalendar=*-*-* 00/6:00:00 ; x }',
+                      'OnCalendar=*-*-* 01:60:00 UTC', 'OnCalendar=*-*-* 01:00:60 UTC',
+                      'OnCalendar=*-*-* 02:30:00 UTC extra', 'BadOnCalendar=*-*-* 02:30:00 UTC',
+                      '{ OnCalendar=*-*-* 02:30:00 UTC } { OnCalendar=weekly }', ['OnCalendar=*-*-* 02:30:00 UTC'], None, ''):
             self.assertIsNone(record.schedule_interval_s(other), other)
         d = self.evidence()
         lines = (d / 'observe-before.json').read_text().splitlines()

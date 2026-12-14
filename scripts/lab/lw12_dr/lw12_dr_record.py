@@ -119,27 +119,78 @@ def load(path):
     return doc, text
 
 
+def exact_seconds(seconds):
+    """Withhold a measurement if its JSON number would lose precision."""
+    value = float(seconds)
+    return value if Decimal(str(value)) == seconds else None
+
+
 def duration_s(value):
-    """systemd time span ('30min', '1h 30min', '0', '5s 200ms') in seconds."""
-    if value in (None, ''):
+    """Decode systemctl's RandomizedDelayUSec text at microsecond resolution."""
+    # The observer emits printable property strings of at most 200 characters.
+    if not isinstance(value, str) or len(value) > 200 or not value.strip():
         return None
-    units = {'us': 1e-6, 'ms': 1e-3, 's': 1, 'sec': 1, 'min': 60, 'm': 60, 'h': 3600, 'hr': 3600, 'd': 86400}
-    total = 0.0
-    parts = str(value).split()
-    if not parts:
-        return None
-    for part in parts:
-        m = re.fullmatch(r'([0-9]+(?:\.[0-9]+)?)([a-z]*)', part)
-        if not m or (m.group(2) and m.group(2) not in units):
+    if value == '0':
+        return 0.0
+    units = {'us': 1, 'ms': 1000, 's': 10**6, 'sec': 10**6, 'min': 60*10**6, 'm': 60*10**6,
+             'h': 3600*10**6, 'hr': 3600*10**6, 'd': 86400*10**6}
+    total_us = 0
+    for part in value.split():
+        m = re.fullmatch(r'([0-9]{1,20}(?:\.[0-9]{1,6})?)([a-z]+)', part)
+        if not m or m.group(2) not in units:
             return None
-        total += float(m.group(1)) * units.get(m.group(2) or 's')
-    return total
+        us = Decimal(m.group(1)) * units[m.group(2)]
+        if us != int(us):
+            return None
+        total_us += int(us)
+        if total_us >= 2**64 - 1:  # UINT64_MAX denotes infinity.
+            return None
+    return exact_seconds(Decimal(total_us) / 10**6)
 
 
 def schedule_interval_s(calendar):
-    """24 h for a daily `*-*-* HH:MM:SS` calendar; None for any other form (state it by hand)."""
-    m = re.search(r'OnCalendar=\*-\*-\* [0-9]{2}:[0-9]{2}:[0-9]{2}( UTC)?(\s|;|$)', str(calendar or ''))
-    return 86400.0 if m else None
+    """Only a single daily UTC trigger has the supported fixed interval."""
+    if not isinstance(calendar, str) or len(calendar) > 200:
+        return None
+    wrapped = re.fullmatch(r'\{ *(OnCalendar=[^;{}\r\n]+?)(?: *; *next_elapse=[^;={}\r\n]+)? *\}', calendar)
+    trigger = wrapped.group(1) if wrapped else calendar
+    daily = r'OnCalendar=\*-\*-\* (?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9] UTC'
+    return 86400.0 if re.fullmatch(daily, trigger) else None
+
+
+def backup_duration_s(status, schedule):
+    """Match the successful ScheduleRun.Run sequence in internal/cprecovery/schedule.go."""
+    stages = status.get('stages')
+    encrypted, offsite = schedule.get('encrypted'), status.get('offsite')
+    identity = schedule.get('custody_identity_configured')
+    configured = schedule.get('offsite_configured')
+    if not all(type(flag) is bool for flag in (encrypted, identity, configured)):
+        return None
+    if status.get('encrypted') is not encrypted or not isinstance(stages, list) or not isinstance(offsite, dict):
+        return None
+    names, total_ms = [], 0
+    for stage in stages:
+        ms = stage.get('duration_ms') if isinstance(stage, dict) else None
+        if type(ms) is not int or not 0 <= ms < 2**63:
+            return None
+        names.append(stage.get('name'))
+        total_ms += ms
+
+    expected = ['configuration', 'backup', 'verify_files', 'verify_restore']
+    if encrypted:
+        expected.append('seal')
+    expected.append('record')
+    if identity:
+        expected.append('key_identity')
+    if configured:
+        # The local backup can succeed even when a configured hook fails.
+        if not encrypted or offsite.get('result') not in ('succeeded', 'failed', 'timed_out'):
+            return None
+        expected.append('offsite')
+    elif offsite.get('result') != 'not_configured':
+        return None
+    expected.append('retention')
+    return exact_seconds(Decimal(total_ms) / 1000) if names == expected else None
 
 
 def objectives_from(args):
@@ -265,15 +316,17 @@ def evaluate(evidence, key_custody, objectives, tool):
         healthy = need(cp.get('ActiveState') == 'active', 'original control plane not active ' + when)
         healthy &= need(timer.get('ActiveState') == 'active', 'backup timer not active ' + when)
         healthy &= need(status.get('success') is True, 'last scheduled backup did not succeed ' + when)
+        duration = backup_duration_s(status, fields(observation.get('schedule')))
+        healthy &= need(duration is not None, 'invalid scheduled backup stages ' + when)
         try:
             finished = instant_ns(status.get('finished_at'))
         except (ValueError, TypeError):
             failures.append('invalid status.json finished_at ' + when)
             finished = None
-        return healthy and finished is not None, finished
+        return healthy and finished is not None, finished, duration
 
-    before_ok, first_finish = check_schedule(before, 'before the window')
-    final_ok, last_finish = check_schedule(final, 'after the window')
+    before_ok, first_finish, backup_s = check_schedule(before, 'before the window')
+    final_ok, last_finish, _ = check_schedule(final, 'after the window')
     schedule_ok = before_ok and final_ok
     if first_finish is not None and last_finish is not None:
         schedule_ok &= need(last_finish >= first_finish, 'status.json went backwards')
@@ -339,13 +392,12 @@ def evaluate(evidence, key_custody, objectives, tool):
             ok &= need(False, '%s: %s' % (tag, e))
         try:
             oa = get('observe-after-r%d.json' % n)
-            u = oa.get('units') or {}
-            ok &= need(oa.get('observation') == 'complete' and oa.get('run') == window
-                       and (u.get('agents-cloud-control-plane.service') or {}).get('ActiveState') == 'active'
-                       and (u.get('agents-cloud-control-plane-backup.timer') or {}).get('ActiveState') == 'active'
-                       and (oa.get('status') or {}).get('success') is True,
-                       '%s: the original or its backup schedule was not healthy after the run' % tag)
+            healthy, _, _ = check_schedule(oa, 'after ' + tag)
+            healthy &= oa.get('observation') == 'complete' and oa.get('run') == window
+            schedule_ok &= healthy
+            ok &= need(healthy, '%s: the original or its backup schedule was not healthy after the run' % tag)
         except Refused as e:
+            schedule_ok = False
             ok &= need(False, '%s: %s' % (tag, e))
         timing_ok = consistent_timing(r, key_custody)
         ok &= need(timing_ok, '%s: missing or inconsistent recovery timing' % tag)
@@ -378,14 +430,13 @@ def evaluate(evidence, key_custody, objectives, tool):
             if rx.search(text):
                 failures.append('%s: matches the no-secrets pattern %s' % (name, rx.pattern))
 
-    st_before = fields(before.get('status'))
     timer = fields(fields(before.get('units')).get('agents-cloud-control-plane-backup.timer'))
     interval = schedule_interval_s(timer.get('TimersCalendar'))
     delay = duration_s(timer.get('RandomizedDelayUSec'))
-    backup_s = sum(int(s.get('duration_ms') or 0) for s in (st_before.get('stages') or [])) / 1000.0 if st_before.get('stages') else None
     worst = None
-    if interval is not None and delay is not None and backup_s is not None:
-        worst = round(interval + delay + backup_s, 3)
+    if schedule_ok and interval is not None and delay is not None:
+        # Preserve the delay down to the last microsecond at the objective boundary.
+        worst = exact_seconds(Decimal(str(interval)) + Decimal(str(delay)) + Decimal(str(backup_s)))
     rpos = [r['rpo_s'] for r in passed if isinstance(r['rpo_s'], (int, float))]
     rtos = [r['rto_s'] for r in passed if isinstance(r['rto_s'], (int, float))]
     measured = {'drill_rpo_s': {'min': min(rpos), 'max': max(rpos)} if rpos else None,

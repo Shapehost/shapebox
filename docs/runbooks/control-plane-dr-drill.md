@@ -1,5 +1,14 @@
 # Installed control-plane DR drill (OPS-03, OPS-19)
 
+**The historical LW12a payloads remain on hold.** They refer to
+`agents-cloud` units, `/etc/agents-cloud` and `vmctl`. The current
+[backup schedule](control-plane-backup-schedule.md) uses Shapebox
+units and `/etc/shapebox`. Do not run these payloads on a current
+installation. The [format-4 comparison](../reports/s32-current-dr-identity-2026-12-14.md)
+checks only program identity. A current restore procedure, release pins
+and an approved drill window are still required. Offline evaluator results do not qualify
+an installation.
+
 This is the procedure for a disaster-recovery drill on an **installed**
 control plane with at least one enrolled node, using a backup the
 [scheduled job](control-plane-backup-schedule.md) produced. It is the
@@ -254,7 +263,7 @@ or row.
 | Value | Field |
 |---|---|
 | Drill RPO | `rpo_s` per run (`t0 − snapshot_at`) |
-| Worst-case schedule RPO | `measured.schedule_worst_case_rpo_s` = timer interval (24 h for the shipped daily calendar) + `RandomizedDelaySec` + the last backup's stage durations; `null` for any other calendar (state it by hand) |
+| Schedule RPO estimate | `measured.schedule_worst_case_rpo_s` = timer interval (24 h for the shipped daily calendar) + `RandomizedDelaySec` + the last backup's stage durations |
 | RTO and its split | `durations_s.rto_total` and `copy`, `unseal`, `key_bundle_check`, `verify_restore`, `provision_target`, `restore`, `startup`; the receipt's own `stages` and `total_ms` |
 | Data volume | `volume` (tables, rows, dump bytes, sealed bytes, artifact references) and the receipt's `logical_mib` |
 | Environment | release hashes, `source.server_version`, `pg_dump_version`, the scratch cluster's `server_version` |
@@ -268,6 +277,43 @@ inventory by name, manifest digest, encryption flag and snapshot instant.
 The operator chooses the newest and older verified backups and confirms
 the newest, older, newest sequence. The evaluator checks the minimum run
 and backup counts and leaves that ordering to the operator.
+
+Automatic scoring requires one daily UTC trigger with a valid clock
+time and a readable `RandomizedDelayUSec` time span. The observer
+records repeated or overlong calendar and delay properties as `null`.
+Earlier observations cannot establish that a second calendar was absent.
+Local clock times can skip a day at a daylight saving transition. For
+other calendars or unreadable delays the estimate is `null` and cannot meet an objective.
+Record a separate estimate by hand in those cases. The calculation
+preserves microseconds when comparing the delay against the objective.
+For a seven-second backup and a 30-minute delay, the estimate is 88,207
+seconds. One additional microsecond exceeds an objective of 88,207 seconds.
+
+The [shipped timer](../../packaging/systemd/shapebox-control-plane-backup.timer)
+also allows one minute of scheduling tolerance through `AccuracySec`.
+The estimate excludes this tolerance, missed triggers and host downtime.
+Account for them separately when assessing actual recovery coverage.
+
+The schedule RPO calculation uses the last backup in the initial
+observation. Its stage list must be nonempty and every stage must report
+`duration_ms` as a nonnegative integer in the signed 64-bit range.
+Zero is valid for a step shorter than a millisecond. Missing or malformed
+durations fail the drill and withhold the schedule RPO and objective
+judgment. Valid restore measurements remain visible.
+
+Each successful observation must match the [scheduled backup sequence](../../internal/cprecovery/schedule.go)
+in order, with each required stage appearing once. The sequence starts
+with `configuration`, `backup`, `verify_files` and `verify_restore`.
+Encrypted backups add `seal` before `record`. A configured custody
+identity adds `key_identity` after `record`. A configured offsite hook requires sealing
+and adds `offsite` even if it failed or timed out. Its duration counts
+toward the estimate without establishing a successful copy.
+`retention` must come last. An incomplete sequence at any observation
+withholds the schedule estimate and objective judgment. The observer
+reads current settings separately from the last backup status. After
+a configuration change, collect fresh observations once a successful
+backup reflects the new settings. Stage presence alone cannot prove
+that a key identity check passed.
 
 The [offline timing check](../reports/s32-recovery-timing-2026-12-14.md)
 matches the selected backup's snapshot to the restore receipt and checks
@@ -301,12 +347,12 @@ it is sent or run.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/lw12_dr/lw12-dr-observe.sh` (read-only) | `0e9f5540b28f925286680912d26daa83b6d15cf77bf5468516af5d78aa505b8c` |
+| `scripts/lab/lw12_dr/lw12-dr-observe.sh` (read-only) | `a39baa8cee6f026085eab2d9a49a43e721e4d3a6c105f4643acb7c51b47c98d8` |
 | `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
 | `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `3981e42bb95018a786e9509aa74ece527ac58f257a138fa38dcbddeb24e235ff` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
-| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `263dd63493459fd158049f3f1f09dd1b1c8f7489f87524867372a224f02862a7` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `7edac7948036aeb4ff345879fbf2a7c6cf7e9ab60c5f6d3b05dde72e3e081c7e` |
+| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `1155dedfaa6c4f75ee59bd81773e10061681aaf99e4d18640c31a5c5cad845bb` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `f22532e2b3027ef53bce4ca055e483951fe91502c57d842312bca540eb59ae58` |
 
 ## Disposable local comparison
 
