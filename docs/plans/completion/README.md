@@ -63,7 +63,9 @@ and [profile sequence](../../reports/release-n-profile-sequence-2026-12-13.md)
 before scheduling another host action.
 
 The [merged build rehearsal](../../reports/merged-build-2026-12-14.md)
-at `5319f8aec` reproduced both builds and matched five public files.
+at `5319f8aec` reproduced both builds and initially matched five public files.
+The [later comparison](../../reports/merged-build-2026-12-14.md#public-browser-version-comparison)
+matched ten public files and checked four browser dependency versions.
 Emulated Linux extraction passed only on retry after a runtime error.
 Native Linux AMD64 validation of `5319f8aec` and installed qualification remain open.
 
