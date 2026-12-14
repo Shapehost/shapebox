@@ -1,5 +1,11 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
+**14 December 2026** · [The third Paris rehearsal](../reports/r8-fresh-install-drill-2026-12-14-third.md)
+failed at step 5 on `d59f16339`. IPv6 denial passed. The runtime could
+not verify that both source images were unchanged. Later checks matched
+both digests. The cause remains unresolved. Teardown and revocation passed.
+Steps 6–9 and 12 did not run.
+
 **14 December 2026** · [The second Paris rehearsal](../reports/r8-fresh-install-drill-2026-12-14-second.md)
 failed at step 5 on `ce6daa1ff`. The IPv6 measurement completed without
 verifying denial. Teardown and revocation passed. Steps 6–9 did not run.
