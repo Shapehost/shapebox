@@ -43,7 +43,7 @@ nothing from this page.
 | --- | --- | --- |
 | P-LW1 | LW1 D–E passed on install A, report merged; LW1 F completed before any workload or restart | the LW1 report; `BOOT_A` recorded |
 | P-LW2 | LW2 has **not** started (R2, R3, R5 only) | coordinator's window record |
-| P-PINS | the pins PR has merged, every pin row is populated, and `AWAITING = False` | Verify the merged revision and flag, then run `python3 -I scripts/lab/test_m1_followon_pins.py`. The test also passes in placeholder mode. |
+| P-PINS | the pins PR has merged, every pin row is populated, and `AWAITING = False` | Check [merge ancestry and published bytes](#pins-of-the-m1-follow-on-files) in the clean checkout. The default tests also pass in placeholder mode. |
 | P-TOOL | `m1f_live.py` runs under the Mac's `/usr/bin/python3 -I` from the clean checkout `K` | `git -C "$K" status --porcelain --ignored` is empty |
 | P-R4 | (R4 only) the coordinator wrote the D4 answer and the R4 slot; nothing after R4 needs install A's node | task brief |
 | P-OWN | the coordinator holds lab02 and writes this window's scope | task brief |
@@ -371,8 +371,19 @@ Private files (sessions, CA, passwords, tickets, shapebox state) stay in
 ## Pins of the M1 follow-on files
 
 Source merge for #1073 was `505382c842d1145806ae4014d957c1502d368ff2`.
-Verify these hashes with `python3 -IB scripts/lab/test_m1_followon_pins.py`
-and confirm that the pins PR has merged before any use.
+The separate pins PR #1077 merged as `d3639ae8a476e9598978b2a531826567899ef444`.
+From the root of the clean checkout, require all three commands to succeed.
+
+```bash
+git merge-base --is-ancestor 505382c842d1145806ae4014d957c1502d368ff2 d3639ae8a476e9598978b2a531826567899ef444 &&
+git merge-base --is-ancestor d3639ae8a476e9598978b2a531826567899ef444 HEAD &&
+python3 -IB scripts/lab/test_m1_followon_pins.py --require-published
+```
+
+The [offline check](../reports/m1-followon-publication-2026-12-14.md)
+covers the reviewed payloads. If a pinned file changes, restore the
+placeholders and set `AWAITING = True`. After source merge, publish the
+new pins in a separate PR. Update both merge references here after it lands.
 
 | File | SHA-256 |
 | --- | --- |

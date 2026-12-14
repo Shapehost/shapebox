@@ -1,0 +1,46 @@
+# M1 follow-on publication and layout, 14 December 2026
+
+**The five reviewed files match the published pins.** The source merge
+for #1073 (`505382c84`) precedes the separate publication merge for #1077
+(`d3639ae8a`), which precedes the reviewed checkout `8a367e98c`.
+Both ancestry checks passed. SHA-256 over each Git blob at all three
+revisions matched the [publication table](../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files).
+The older unpublished candidate table has no role in this comparison.
+No payload or published digest changed.
+
+## Reproduction
+
+Run the three commands in the linked publication table section, then run
+
+```bash
+python3 -B -m unittest discover -s scripts/lab -p 'test_m1_followon*.py'
+python3 -B -m unittest discover -s scripts/lab -p 'test_release_n_lab02_install_v4.py'
+go test -count=1 -run '^TestM1FollowOnPlanDigestMatchesPlanHash$' ./internal/serviceinstall
+```
+
+- Python 3.12.13 passed all 71 fake-tree cases and four pin checks
+  in 278.332 seconds. The final pin checks also passed independently
+  after the publication-mode tests were updated.
+- The [pin check](../../scripts/lab/test_m1_followon_pins.py) in publication
+  mode requires the flag to be false, the exact directory inventory and
+  matching bytes. An isolated copy with all five placeholders and
+  `AWAITING = True` passed the four development tests and correctly
+  returned nonzero with `--require-published`. The published checkout
+  passed on macOS ARM64 with Python 3.9.6 and 3.12.13.
+- Python 3.12.13 passed 38 installer tests on `8a367e98c` and 41 in a
+  separate rehearsal with the pending installer changes. The
+  [layout comparison](../../scripts/lab/test_release_n_lab02_install_v4.py)
+  checks the reviewed service plan, units, helper cgroup, server CA,
+  CLI, preflight configuration, forwarding unit and bind target against
+  the relevant shell payloads. Python 3.9.6 lacks the installer suite's
+  `TestCase.enterContext` and failed setup before these checks.
+- Go 1.27.3 passed the R3 comparison of the installed and changed plan
+  digests against the service installer's calculation.
+
+## Installed limits
+
+This verifies the tool inputs for the recorded source. Recheck P-PINS
+in the actual clean checkout. R2 through R5 remain unverified on an
+installed release. No machine, service, archive marker or lab host was
+changed. The [other prerequisites](../runbooks/m1-follow-on-release-n.md#prerequisites)
+still apply.

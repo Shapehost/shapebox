@@ -13,6 +13,7 @@ Python 3.9, standard library only; run with `python3 -I`.
 import hashlib
 import re
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,6 +53,10 @@ def rows(text):
 
 def check(text, root, awaiting=AWAITING):
     r = rows(text)
+    directory = root / 'scripts/lab/m1_followon'
+    found = sorted(p.name for p in directory.iterdir() if p.name != '__pycache__')
+    if found != sorted(Path(p).name for p in PINNED if p.startswith('scripts/lab/m1_followon/')):
+        raise AssertionError('M1 follow-on directory differs from the publication table')
     if awaiting:
         if set(r.values()) != {PLACEHOLDER}:
             raise AssertionError('AWAITING: every M1 follow-on row must be the placeholder until the pins PR')
@@ -64,16 +69,32 @@ def check(text, root, awaiting=AWAITING):
             raise AssertionError('%s: pin %s != file %s' % (path, r[path], actual))
 
 
+def require_published(text, root, awaiting=AWAITING):
+    """Check P-PINS bytes. The coordinator verifies merge ancestry separately."""
+    if awaiting is not False:
+        raise AssertionError('M1 follow-on pins still awaiting publication')
+    check(text, root, awaiting=False)
+
+
 class M1FollowOnPins(unittest.TestCase):
     def setUp(self):
         self.text = RUNBOOK.read_text(encoding='utf-8')
 
     def test_rows_equal_file_bytes(self):
-        check(self.text, ROOT)
+        if AWAITING:
+            check(self.text, ROOT)
+        else:
+            require_published(self.text, ROOT)
 
-    def test_directory_holds_exactly_the_pinned_files(self):
-        found = sorted('scripts/lab/m1_followon/' + p.name for p in (LAB / 'm1_followon').iterdir() if p.name != '__pycache__')
-        self.assertEqual(found, sorted(p for p in PINNED if p.startswith('scripts/lab/m1_followon/')))
+    def test_require_published_refuses_pending_pins(self):
+        with self.assertRaisesRegex(AssertionError, 'awaiting publication'):
+            require_published(self.text, ROOT, awaiting=True)
+        table = section(self.text)
+        placeholders = re.sub(r'`[0-9a-f]{64}`', '`%s`' % PLACEHOLDER, table)
+        pending = self.text.replace(table, placeholders)
+        check(pending, ROOT, awaiting=True)
+        with self.assertRaisesRegex(AssertionError, 'not a full SHA-256'):
+            require_published(pending, ROOT, awaiting=False)
 
     def test_a_filled_row_while_awaiting_or_a_changed_byte_fails(self):
         if AWAITING:
@@ -90,19 +111,24 @@ class M1FollowOnPins(unittest.TestCase):
                 start = filled.index('| `%s`' % path, filled.index('\n' + HEADING + '\n'))
                 end = filled.index('\n', start)
                 filled = filled[:start] + filled[start:end].replace('`%s`' % PLACEHOLDER, '`%s`' % digest) + filled[end:]
-            check(filled, ROOT, awaiting=False)
+            require_published(filled, ROOT, awaiting=False)
             return
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
             for p in PINNED:
                 (tmp / p).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(str(ROOT / p), str(tmp / p))
-            check(self.text, tmp)
+            require_published(self.text, tmp)
+            extra = tmp / 'scripts/lab/m1_followon/extra.sh'
+            extra.touch()
+            with self.assertRaisesRegex(AssertionError, 'directory differs'):
+                require_published(self.text, tmp)
+            extra.unlink()
             for p in PINNED:
                 b = (ROOT / p).read_bytes()
                 (tmp / p).write_bytes(b + b'\n')
                 with self.assertRaises(AssertionError, msg=p):
-                    check(self.text, tmp)
+                    require_published(self.text, tmp)
                 (tmp / p).write_bytes(b)
 
     def test_a_missing_or_extra_row_fails(self):
@@ -117,4 +143,11 @@ class M1FollowOnPins(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    unittest.main()
+    if sys.argv[1:] == ['--require-published']:
+        try:
+            require_published(RUNBOOK.read_text(encoding='utf-8'), ROOT)
+        except (AssertionError, OSError) as exc:
+            sys.exit(str(exc))
+        print('M1 follow-on publication bytes match. Verify merge ancestry separately.')
+    else:
+        unittest.main()
