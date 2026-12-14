@@ -262,15 +262,15 @@ SNP-02,high,open,S23,L09,G4,../../security/findings-register.md#snp-02,Local sto
 SNP-04,high,open,S22,L18,G4,../../security/findings-register.md#snp-04,Fresh restore after 12 partial data writes passed on two local stores. Independent host and guest verification pending.,../../reports/m4-restore-process-exit-2026-12-14.md
 SNP-05,medium,fixed,G4,,G4,../../security/findings-register.md#snp-05,verify on impact,
 SNP-06,medium,open,S24,L09,G4,../../security/findings-register.md#snp-06,Paged holder inventory verified locally - installed evidence and owner policy pending,../../reports/s24-holder-inventory-2026-12-14.md
-SNP-07,medium,open,S23,L09,G4,../../security/findings-register.md#snp-07,pending,
+SNP-07,medium,open,S23,L09,G4,../../security/findings-register.md#snp-07,Worker refused damaged gzip and recovered the original pin in a fixture. Managed rollout remains disabled.,../../reports/s23-compressed-worker-recovery-2026-12-14.md
 SNP-08,medium,open,S22,L09,G4,../../security/findings-register.md#snp-08,384 admission races passed. Installed fairness remains open.,../../reports/s22-publication-slot-2026-12-14.md#repeated-competition
 SNP-09,medium,fixed,G4,,G4,../../security/findings-register.md#snp-09,verify on impact,
 SNP-10,medium,open,S22,L09 L18,G4,../../security/findings-register.md#snp-10,pending,
-SNP-11,medium,open,S22,L09,G4,../../security/findings-register.md#snp-11,pending,
+SNP-11,medium,open,S22,L09,G4,../../security/findings-register.md#snp-11,Replay syncs completed disk copies before sealing. Partial copies retain their charge. Installed recovery pending.,../../reports/s22-snapshot-backing-2026-12-14.md#file-sync-after-interrupted-local-capture
 SNP-12,medium,open,S23,L09,G4,../../security/findings-register.md#snp-12,72 local engine RSS observations - node memory enforcement and qualification pending,../../reports/s23-engine-memory-2026-12-14.md
 SNP-13,medium,open,S24,L09,G4,../../security/findings-register.md#snp-13,Paged holder inventory verified locally - installed evidence and owner policy pending,../../reports/s24-holder-inventory-2026-12-14.md
 SNP-14,medium,open,S23,L09,G4,../../security/findings-register.md#snp-14,SeaweedFS recovery and HTTP 507 node counter tested - control-plane visibility and qualified provider pending,execution.md#publication-capacity-and-retry-evidence
-SNP-15,medium,open,S23,L09,G4,../../security/findings-register.md#snp-15,pending,
+SNP-15,medium,open,S23,L09,G4,../../security/findings-register.md#snp-15,Compressed node reconciliation tested with simulated storage. Independent provider and managed enablement pending.,../../reports/s23-compressed-worker-recovery-2026-12-14.md
 SNP-16,medium,open,S23,L09,G4,../../security/findings-register.md#snp-16,pending,
 SNP-17,medium,open,S24,L09,G4,../../security/findings-register.md#snp-17,pending,
 SNP-18,medium,open,S24,L09,G4,../../security/findings-register.md#snp-18,pending,

@@ -1,7 +1,7 @@
 # Restore after a partial data write on 14 December 2026
 
 **Both loopback stores passed.** The [paired process contract](../../internal/snapshotstore/paired_process_integration_test.go)
-at `219756e33b39dee851fc20e046b484f97bb92519` extends the
+at `2cf48586c512ff7ad2aad90d030862b87f5e8572` extends the
 [publication exit rehearsal](local-storage-recovery-2026-12-13.md#paired-disks-after-process-death-on-14-december)
 to the receiving process. The test used Go 1.27.3 on one ARM64 Mac.
 
