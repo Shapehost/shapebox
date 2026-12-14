@@ -95,7 +95,7 @@ class RecordedRunTests(unittest.TestCase):
         for check in self.rep["checks"]:
             check.setdefault("status", "pass")
         self.rep["checks"].append({"name": "recorded_run", "status": "pass", "target": "v1"})
-        self.rep["latencies"][0]["count"] = 10
+        self.rep["latencies"][0].update(count=10, p50_seconds=0.1, p90_seconds=0.25)
 
     def build(self, run=None, rep=None):
         lad = Ladder(self)
@@ -268,6 +268,29 @@ class RecordedRunTests(unittest.TestCase):
         self.rep["pass"] = False
         self.rep["checks"][-1]["status"] = "fail"
         self.assertFalse(self.build())
+
+    def test_http_summary_shape(self):
+        for value in (None, []):
+            self.assertTrue(self.build(rep=dict(self.rep, latencies=value)))
+        for value in ({}, "bad", [None]):
+            with self.subTest(latencies=value), self.assertRaises(cp.ReceiptError):
+                self.build(rep=dict(self.rep, latencies=value))
+
+    def test_http_ranks_follow_histogram_buckets(self):
+        for change in (dict(p50_seconds=None), dict(p50_seconds=True), dict(p90_seconds="0.25"),
+                       dict(p50_seconds=0.2), dict(p99_seconds=0.4), dict(p90_seconds=1),
+                       dict(p50_seconds=0.5), dict(count=1), dict(count=9)):
+            with self.subTest(change=change), self.assertRaises(cp.ReceiptError):
+                self.build(rep=dict(self.rep, latencies=[dict(self.rep["latencies"][0], **change)]))
+        # At nine observations both p90 and p99 represent the ninth observation.
+        self.rep["latencies"][0].update(count=9, p90_seconds=0.5)
+        self.assertTrue(self.build())
+
+    def test_http_one_observation_per_bucket(self):
+        for v in (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30):
+            with self.subTest(bucket=v):
+                self.rep["latencies"][0].update(count=1, p50_seconds=v, p90_seconds=v, p99_seconds=v)
+                self.assertTrue(self.build())
 
     def test_incomplete_route(self):
         for change in (dict(count=-1), dict(count=True), dict(count=1.5), dict(count=0), dict(labels={}),
