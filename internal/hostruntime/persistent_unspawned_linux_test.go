@@ -450,7 +450,7 @@ func TestTransitionUnspawnedSettlementConvergesAfterEveryInterruption(t *testing
 	}
 }
 
-// The spawn commit runs after every check and immediately before Start; a
+// The spawn commit runs after the guard and before Start. A
 // failed commit never starts the child.
 func TestGuardedSpawnCommitIsTheLastStepBeforeStart(t *testing.T) {
 	executable, err := os.Executable()
@@ -809,4 +809,38 @@ func TestTransitionNeverWithoutRecordRequiresRuntimeObjectsAbsent(t *testing.T) 
 		t.Fatal(err)
 	}
 	settleUnspawnedThroughNeverLaunched(t, f, c)
+}
+
+func TestGuardedSpawnCanceledDuringCommit(t *testing.T) {
+	id := strings.Repeat("c", 32)
+	p, s := unspawnedRecordWorkspace(t, id)
+	original := *s.unspawnedRecord
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.command = exec.Command(executable, "-test.run=^TestTransitionGuardedChildProcess$")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err = startGuardedPersistentCommand(ctx, s.command, func(context.Context) error { return nil }, func() error {
+		if err := s.releaseUnspawned(); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	})
+	if s.command.Process != nil {
+		_ = s.command.Wait()
+		t.Fatal("started child after cancellation during commit")
+	}
+	if !errors.Is(err, context.Canceled) || s.unspawned {
+		t.Fatal("expected cancellation after record release", err, s.unspawned)
+	}
+	if err := s.restoreUnspawnedAfterFailedStart(); err != nil {
+		t.Fatal(err)
+	}
+	u, err := readUnspawned(p.Workspace, id)
+	if err != nil || !s.unspawned || u == nil || u.Prepared != nil || u.Record != original {
+		t.Fatal("failed to restore original unspawned record", err, u)
+	}
 }

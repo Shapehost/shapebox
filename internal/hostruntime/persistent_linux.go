@@ -660,7 +660,7 @@ func syncPersistentDisk(path string, allowMissing bool, sizes ...int64) error {
 	return f.Sync()
 }
 
-// commit runs after every check, immediately before command.Start; a
+// commit runs after the launch guard, before command.Start. A commit
 // failure leaves the child unstarted (CKP-108: the spawn commit).
 func startGuardedPersistentCommand(ctx context.Context, command *exec.Cmd, beforeSpawn func(context.Context) error, commit ...func() error) error {
 	if beforeSpawn != nil {
@@ -675,6 +675,10 @@ func startGuardedPersistentCommand(ctx context.Context, command *exec.Cmd, befor
 		if err := step(); err != nil {
 			return err
 		}
+	}
+	// Releasing the unspawned record can block on filesystem sync.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return command.Start()
 }
