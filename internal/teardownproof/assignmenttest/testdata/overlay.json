@@ -1,0 +1,7 @@
+{
+  "Replace": {
+    "internal/machines/assignment_loopback_test.go": "internal/teardownproof/assignmenttest/testdata/loopback_test.go",
+    "internal/nodeteardown/assignment_loopback.go": "internal/teardownproof/assignmenttest/testdata/reader_test.go",
+    "internal/machines/assignment_loopback_external_test.go": "internal/teardownproof/assignmenttest/testdata/external_test.go"
+  }
+}

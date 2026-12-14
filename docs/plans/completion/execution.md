@@ -2047,6 +2047,20 @@ boot or cleanup was attempted.
   at `a707ee77f` refused nine inconsistent summaries. The installed
   capacity ladder, owner review and uninterrupted 72-hour soak remain open.
 
+## Authority and restore checks on 14 December
+
+The [assignment witness rehearsal](../../reports/teardown-witness-loopback-2026-12-14.md)
+connected the control-plane responder and stopped-node reader over mutual
+TLS on loopback. Nine cases passed three times with the race detector.
+A shared stale view could still satisfy both readers. Live checkpoint
+custody and a locked comparison on an installed node remain open.
+
+The [fenced restore rehearsal](../../reports/upgrade-fenced-history-2026-12-14.md)
+used two disposable PostgreSQL clusters on one computer. The same signed
+issuer head described snapshots before and after a completion, with
+different outcomes. Both refused the later issuer head. The completion
+and node journal were synthetic. No upgrade or rollback ran on a node.
+
 ## Next dispatch
 
 1. **L08D with S29** verified [100 cycles and settlement](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification) for `service-split-42deeea7e95b`. The [32 retained markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check) block L01. Preserve them. The isolated fixtures have settled. Require a new preflight before another host action.

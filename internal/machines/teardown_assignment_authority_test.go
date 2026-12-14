@@ -26,22 +26,18 @@ type delayedAssignmentTimer struct {
 
 func (c delayedAssignmentTimer) Deadline() (time.Time, bool) { return c.deadline, true }
 
-func TestTeardownAssignmentAuthority(t *testing.T) {
-	encode := func(v any) []byte {
-		b, err := json.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	public, key, err := ed25519.GenerateKey(nil)
+func assignmentJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, foreign, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	return b
+}
+
+func assignmentAuthorityFixture(t *testing.T) (teardownAssignmentAnchor, []audit.Row, teardownAssignmentRecords, teardownproof.Assignments) {
+	t.Helper()
+	encode := func(v any) []byte { return assignmentJSON(t, v) }
 	c := snapshotCommandFixture()
 	project, del := strings.Repeat("1", 32), strings.Repeat("2", 32)
 	raw := encode(hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: c.OperationID, DeleteOperationID: del,
@@ -66,6 +62,19 @@ func TestTeardownAssignmentAuthority(t *testing.T) {
 	head := teardownAssignmentAnchor{NodeID: c.NodeID, InstallPlanSHA256: strings.Repeat("e", 64), GenerationSHA256: c.NodeGeneration, Seq: 3, Hash: [32]byte(prev)}
 	want := teardownproof.Assignments{Kind: teardownproof.AssignmentsKind, NodeID: c.NodeID, InstallPlanSHA256: head.InstallPlanSHA256, GenerationSHA256: c.NodeGeneration,
 		Owners: []teardownproof.Assignment{{OwnerOperationID: c.OperationID, ProjectID: project, MachineID: c.MachineID, HeadOperationID: c.OperationID, CommandSHA256: c.SHA256()}}}
+	return head, rows, records, want
+}
+
+func TestTeardownAssignmentAuthority(t *testing.T) {
+	public, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, foreign, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, rows, records, want := assignmentAuthorityFixture(t)
 	for _, late := range []int{0, 1, 2} {
 		t.Run(fmt.Sprintf("deadline at read %d", late), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -81,7 +90,7 @@ func TestTeardownAssignmentAuthority(t *testing.T) {
 						time.Sleep(time.Second)
 					}
 					msg := append([]byte(assignmentHeadDomain), nonce[:]...)
-					return head, ed25519.Sign(key, append(msg, encode(head)...)), nil
+					return head, ed25519.Sign(key, append(msg, assignmentJSON(t, head)...)), nil
 				}
 				got, err := src.verify(ctx, rows, records)
 				if err != ErrConflict || got != (verifiedAssignmentHead{}) || calls != late {
@@ -105,7 +114,7 @@ func TestTeardownAssignmentAuthority(t *testing.T) {
 			var first [32]byte
 			src.Fetch = func(_ context.Context, node string, challenge [32]byte) (teardownAssignmentAnchor, []byte, error) {
 				calls++
-				if node != c.NodeID || challenge == [32]byte{} || challenge == first || calls > 2 {
+				if node != head.NodeID || challenge == [32]byte{} || challenge == first || calls > 2 {
 					t.Fatal("unexpected challenge")
 				}
 				tip, signer, domain := head, key, "shapebox/teardown-assignment-head/v1\x00"
@@ -144,7 +153,7 @@ func TestTeardownAssignmentAuthority(t *testing.T) {
 					}
 				}
 				msg := append([]byte(domain), challenge[:]...)
-				return tip, ed25519.Sign(signer, append(msg, encode(tip)...)), nil
+				return tip, ed25519.Sign(signer, append(msg, assignmentJSON(t, tip)...)), nil
 			}
 			switch name {
 			case "same pin":
