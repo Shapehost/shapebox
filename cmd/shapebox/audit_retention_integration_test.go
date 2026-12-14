@@ -45,6 +45,10 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 		if json.Unmarshal(out.Bytes(), &r) != nil || strings.Contains(out.String(), "fixture-private") || r.Chain != audit.ResultPassUnanchoredTail || r.CheckedAt.IsZero() || !r.Cutoff.Equal(r.CheckedAt.Add(-400*24*time.Hour)) {
 			t.Fatal("invalid retention report")
 		}
+		if r.HoldStatus != "unknown" || !strings.Contains(out.String(), `"deletion_authorized":false`) ||
+			r.ExpiredPrefix+r.BlockedExpired != r.Expired {
+			t.Fatal("invalid retention scope or counts")
+		}
 		return r
 	}
 	// No writer override. Turn the disposable runtime role into an audit reader.
@@ -58,18 +62,23 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 		t.Fatal(r)
 	}
 
-	// Construct a correctly linked fixture without changing triggers. A fresh
-	// event precedes the older row so checking a prefix cannot pass this case.
+	// End the first page with a fresh event. The older event on the
+	// next page must still count as blocked, even across a page break.
 	var now time.Time
 	if err := f.Owner.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
 		t.Fatal(err)
 	}
 	prev := make([]byte, 32)
-	for i, age := range []int{399, 401, -1, 1} {
+	ages := make([]int, audit.PageSize-1)
+	for i := range ages {
+		ages[i] = 401
+	}
+	ages = append(ages, 399, 401, -1, 1)
+	for i, age := range ages {
 		row := audit.Row{Seq: int64(i + 1), EventID: fmt.Sprintf("%032x", i+1), Schema: audit.Schema, OccurredAt: now.Add(-time.Duration(age) * 24 * time.Hour),
 			ActorKind: "user", ActorID: "fixture-private", AuthnMethod: "session", Action: "node.revoke", Outcome: "succeeded", TargetKind: "node", TargetID: "fixture-private", Details: []byte("{}")}
 		hash := audit.Hash(row, prev)
-		if i == 3 {
+		if i == len(ages)-1 {
 			hash[0] ^= 1
 		}
 		if _, err := f.Owner.ExecContext(ctx, `INSERT INTO audit_events(seq,event_id,schema,occurred_at,actor_kind,actor_id,authn_method,
@@ -82,17 +91,17 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		prev = hash
-		switch i {
+		switch i + 1 - audit.PageSize {
 		case 0:
-			if r := check(0, true); r.Events != 1 || r.Expired != 0 || r.Future != 0 {
+			if r := check(1, true); r.Events != audit.PageSize || r.ExpiredPrefix != audit.PageSize-1 || r.BlockedExpired != 0 || r.Future != 0 {
 				t.Fatal(r)
 			}
 		case 1:
-			if r := check(1, true); r.Events != 2 || r.Expired != 1 || r.Future != 0 {
+			if r := check(1, true); r.Events != audit.PageSize+1 || r.Expired != audit.PageSize || r.BlockedExpired != 1 || r.Future != 0 {
 				t.Fatal(r)
 			}
 		case 2:
-			if r := check(1, true); r.Events != 3 || r.Expired != 1 || r.Future != 1 {
+			if r := check(1, true); r.Events != audit.PageSize+2 || r.Expired != audit.PageSize || r.BlockedExpired != 1 || r.Future != 1 {
 				t.Fatal(r)
 			}
 		case 3:

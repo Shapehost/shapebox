@@ -292,9 +292,20 @@ restarts the clock. The report counts every event, including any subject
 to a hold, without exposing row contents. It does not evaluate holds,
 determine which accounts were deleted or authorize deletion.
 
+The report splits `at_or_beyond_400_days` into two counts in chain order.
+`expired_prefix` counts consecutive expired events from the first row.
+The first event newer than the cutoff, including a future-dated event,
+ends that prefix. `blocked_expired` counts expired events after that point.
+For example, ages of 401, 399 and 402 days give one event in each count.
+A prefix alone cannot cover all expired events in that case.
+
+These counts describe age only. The report always returns `hold_status`
+as `unknown` and `deletion_authorized` as `false`. Review holds separately
+even when every event belongs to the prefix.
+
 | Exit | Operator action |
 | --- | --- |
-| 0 | Both age counters are zero. Check `events` for the number examined. An empty chain gives no event evidence. |
+| 0 | No events are expired or future-dated. Check `events` for the number examined. An empty chain gives no event evidence. |
 | 1 with a complete JSON report | Review expired events and `future_dated` events with the deployment owner. Check clock corrections and restore history. Respect any holds and preserve the chain. |
 | 1 without a complete report | Resolve the usage, role, database or output error and repeat the check. |
 | 4 | Chain verification failed. Follow the [failed verification procedure](#verifying-the-chain) before relying on timestamps. |
