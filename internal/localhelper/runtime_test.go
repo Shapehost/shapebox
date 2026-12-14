@@ -40,6 +40,15 @@ func runtimeObservation() hostruntime.GenerationObservation {
 	return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: g, SHA256: hex.EncodeToString(h[:]), RestrictedNetwork: true}
 }
 
+func runtimeCreateCommand(t *testing.T, g hostruntime.GenerationObservation) machines.Command {
+	t.Helper()
+	a, err := json.Marshal(g.Generation.Artifacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return machines.Command{Version: 1, Action: "machine.create", MachineID: strings.Repeat("1", 32), OperationID: strings.Repeat("2", 32), AssignmentID: strings.Repeat("3", 32), NodeID: "node-a", NodeGeneration: g.SHA256, Epoch: 1, Generation: 1, Template: machines.TemplateSpec{Name: "baseline", Pool: "lab", ArtifactPolicyID: strings.Repeat("5", 32), VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512}, Artifacts: a, ReservedVCPUs: 1, ReservedMemoryMiB: 768, ReservedDiskMiB: 768}
+}
+
 func TestRuntimeStartChecksAuthorityBeforeManager(t *testing.T) {
 	for _, reason := range []string{"valid", "valid_profile", "valid_profile_bound", "omitted_profile_bound", "node", "resources", "hash", "expired", "generation", "artifacts", "unqualified_profile", "profile_mismatch", "explicit_profile_without_fleet"} {
 		t.Run(reason, func(t *testing.T) {
@@ -58,8 +67,7 @@ func TestRuntimeStartChecksAuthorityBeforeManager(t *testing.T) {
 					t.Fatal("invalid explicit base fixture")
 				}
 			}
-			a, _ := json.Marshal(g.Generation.Artifacts)
-			c := machines.Command{Version: 1, Action: "machine.create", MachineID: strings.Repeat("1", 32), OperationID: strings.Repeat("2", 32), AssignmentID: strings.Repeat("3", 32), NodeID: "node-a", NodeGeneration: g.SHA256, Epoch: 1, Generation: 1, Template: machines.TemplateSpec{Name: "baseline", Pool: "lab", ArtifactPolicyID: strings.Repeat("5", 32), VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512}, Artifacts: a, ReservedVCPUs: 1, ReservedMemoryMiB: 768, ReservedDiskMiB: 768}
+			c := runtimeCreateCommand(t, g)
 
 			if reason == "valid_profile" || reason == "valid_profile_bound" || reason == "unqualified_profile" || reason == "profile_mismatch" || reason == "explicit_profile_without_fleet" {
 				shape := runtimeprofile.Legacy()

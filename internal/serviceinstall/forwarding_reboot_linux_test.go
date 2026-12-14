@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -321,5 +322,76 @@ func TestReadTeardownPlanRefusesAnUnprotectedFile(t *testing.T) {
 	}
 	if _, e := readTeardownPlan("relative/plan.json"); e == nil {
 		t.Fatal("a relative path was read")
+	}
+}
+
+// A reboot can reproduce every observed setting. Even then the transaction
+// must leave the journal and forwarding untouched, including on retry.
+func TestForwardingRollbackRefusesPriorBoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-owned /run fixture required")
+	}
+	before := forwardingFixture()
+	sha := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name, marker, want string
+		misplaced          bool
+	}{
+		{"completed", "", "no forwarding journal for current boot", false},
+		{"interrupted rollback", "rollback.json", "no forwarding journal for current boot", false},
+		{"old intent under current boot", "", "forwarding intent does not belong to current boot", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := os.MkdirTemp("/run", "shapebox-forwarding-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(data) })
+			now := forwardingTarget(before)
+			now.BootID = "00000000-0000-0000-0000-000000000002"
+			boot := before.BootID
+			if tc.misplaced {
+				boot = now.BootID
+			}
+			dir := filepath.Join(data, "service-network", boot)
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			writeRebootJSON(t, filepath.Join(dir, "intent.json"), networkIntent{1, sha, before})
+			writeRebootJSON(t, filepath.Join(dir, "complete.json"), networkCompletion{1, sha, forwardingTarget(before)})
+			if tc.marker != "" {
+				writeRebootJSON(t, filepath.Join(dir, tc.marker), map[string]any{"version": 1, "config_sha256": sha})
+			}
+			snapshot := func() map[string]string {
+				out := map[string]string{}
+				err := filepath.WalkDir(data, func(path string, d os.DirEntry, err error) error {
+					if err != nil {
+						return err
+					}
+					if d.IsDir() {
+						out[path] = "directory"
+						return nil
+					}
+					b, err := os.ReadFile(path)
+					out[path] = string(b)
+					return err
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			initial := snapshot()
+			io := &fakeForwarding{s: now}
+			for range 2 {
+				err := forwardingJournalTransaction(t.Context(), networkConfig{DataDir: data}, sha, io, now, true)
+				if !errors.Is(err, ErrRecoveryRequired) || !strings.Contains(err.Error(), tc.want+" "+now.BootID) {
+					t.Fatalf("expected refusal naming current boot, got %v", err)
+				}
+				if len(io.writes) != 0 || !maps.Equal(initial, snapshot()) {
+					t.Fatal("cross-boot recovery changed forwarding or its journal")
+				}
+			}
+		})
 	}
 }

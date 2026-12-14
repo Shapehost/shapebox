@@ -156,3 +156,61 @@ class Review(unittest.TestCase):
         path.unlink()
         os.mkfifo(path)
         self.invoke()
+
+
+class Transcripts(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve() / 'private-example'
+        self.root.mkdir(mode=0o700)
+        self.counts = '2,1,1,1,1,0,0,0,0,1,1,1'
+        for step, count in enumerate(map(int, self.counts.split(',')), 1):
+            path = self.root / f'step-{step:02d}.jsonl'
+            path.touch(mode=0o600)
+            rows = [['private-command', 0, ''] for _ in range(count)]
+            if step == 1:
+                rows[-1] = ['private-command', 23, 'private-output\nline two']
+            path.write_text(''.join(json.dumps(r)+'\n' for r in rows or [['private-reason']]))
+        self.one = self.root / 'step-01.jsonl'
+
+    def run_review(self, counts=None, expected=1):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = review.main(['transcripts', counts or self.counts, str(self.root)])
+        self.assertEqual(code, expected)
+        self.assertNotIn('private-', output.getvalue())
+        if expected == 0:
+            return json.loads(output.getvalue())
+        self.assertEqual(output.getvalue(), 'R8 sweep review refused\n')
+
+    def test_interrupted_drill(self):
+        steps = self.run_review(expected=0)['steps']
+        self.assertEqual(len(steps), 12)
+        self.assertEqual(steps[0], {'commands': 2, 'nonzero': 1, 'skipped': False})
+        self.assertEqual([i+1 for i, row in enumerate(steps) if row['skipped']], [6, 7, 8, 9])
+
+    def test_independent_counts(self):
+        for counts in (self.counts[2:], self.counts+',1', '1'+self.counts[1:],
+                       '02'+self.counts[1:], '0,'*11+'0', self.counts.replace(',0', ',1')):
+            self.run_review(counts)
+        self.one.unlink()
+        self.run_review()
+
+    def test_missing_or_invalid_record(self):
+        for raw in (b'["private-command",true,""]\n', b'["x",256,""]\n', b'["x",0]\n',
+                    b'["x",0,null]\n', b'[" ",0,""]\n', b'["x",0,""]', b'\xff\n',
+                    b'['*2000+b']'*2000+b'\n'):
+            self.one.write_bytes(b'["x",0,""]\n'+raw)
+            self.run_review()
+
+    def test_skip_requires_reason(self):
+        (self.root / 'step-06.jsonl').write_text('[" "]\n')
+        self.run_review()
+
+    def test_refuse_loose_or_extra_files(self):
+        self.one.chmod(0o644)
+        self.run_review()
+        self.one.chmod(0o600)
+        (self.root / 'private-extra').touch()
+        self.run_review()

@@ -170,6 +170,13 @@ func networkTransaction(ctx context.Context, path string, recover bool) error {
 			}
 		}
 	}
+	return forwardingJournalTransaction(ctx, c, configSHA, io, current, recover)
+}
+
+// The caller holds the installation lock and has checked service inactivity
+// for rollback. Only the observed boot can supply the transaction journal.
+func forwardingJournalTransaction(ctx context.Context, c networkConfig, configSHA string, io forwardingIO, current ForwardingSnapshot, recover bool) error {
+	var e error
 	root := filepath.Join(c.DataDir, "service-network")
 	if _, e = os.Lstat(root); os.IsNotExist(e) {
 		if recover {
@@ -205,6 +212,9 @@ func networkTransaction(ctx context.Context, path string, recover bool) error {
 	}
 	dir := filepath.Join(root, current.BootID)
 	if _, e = os.Lstat(dir); os.IsNotExist(e) {
+		if recover && len(entries) > 0 {
+			return fmt.Errorf("%w: no forwarding journal for current boot %s, rollback cannot use another boot's records", ErrRecoveryRequired, current.BootID)
+		}
 		if recover || len(entries) >= 64 {
 			return ErrRecoveryRequired
 		}
@@ -259,7 +269,13 @@ func networkTransaction(ctx context.Context, path string, recover bool) error {
 	if e = read("intent.json", &intent); e != nil {
 		return ErrRecoveryRequired
 	}
-	if intent.Version != 1 || intent.ConfigSHA256 != configSHA || intent.Before.BootID != current.BootID || !validForwardingSnapshot(intent.Before) {
+	if intent.Version != 1 || intent.ConfigSHA256 != configSHA || !validForwardingSnapshot(intent.Before) {
+		return ErrRecoveryRequired
+	}
+	if intent.Before.BootID != current.BootID {
+		if recover {
+			return fmt.Errorf("%w: forwarding intent does not belong to current boot %s, preserve the journal for investigation", ErrRecoveryRequired, current.BootID)
+		}
 		return ErrRecoveryRequired
 	}
 	if !recover {

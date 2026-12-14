@@ -45,8 +45,10 @@ from storage. No beta release or Linux pair is qualified yet.
 
 The [public PR build rehearsal](../../reports/public-build-2026-12-14.md)
 at `6b365654c` reproduced the signed archive and matched public sources.
-Both network inventories passed offline. The full inventory had only
-558 bytes left. The [earlier lab build](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build)
+Both network inventories passed offline. That full inventory had
+558 bytes left. A [later full export](../../reports/network-manifest-5319f8aec-2026-12-14.md#inventory-comparison)
+at `5319f8aec` retained all 8,168 entries using Base64 with 161,747
+bytes to spare. Recheck the selected build before delivery. The [earlier lab build](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build)
 at `1072f7adf` remains separate. Both used disposable keys and neither
 was installed. Distribution remains on hold. The [execution log](execution.md#batch-four) separates
 the earlier 20-cycle failure, subsequent recovery and independent rerun.

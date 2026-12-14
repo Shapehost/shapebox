@@ -1146,6 +1146,45 @@ database URL or bootstrap token, and no value from `environment.txt` without
 reading it. The repository is public: no internal address or hostname of the
 lab either.
 
+#### Check private transcripts before deleting the VM
+
+Start a separate command tally for each of steps 1 through 12 before
+the drill. Count retries and failures too. Keep this tally independently
+of the transcript files. Before cleanup, compare the copied transcripts
+against the tally. Do this even if qualification stopped the workload.
+
+Use a separate private directory with the same permissions and path rules
+as the sweep copy below. Keep exactly twelve UTF-8 files named
+`step-01.jsonl` through `step-12.jsonl`, each at most 8 MiB. Keep larger
+originals privately for manual review if the check cannot run. Never
+truncate a transcript to fit. Record one JSON array per command in order,
+with the command text, integer exit status and combined output. Escape
+embedded newlines and end every record with a newline. A silent command
+still needs its empty output string. For example, two records could be
+
+```json
+["printf 'ready\\n'",0,"ready\n"]
+["true",0,""]
+```
+
+For a wholly skipped step, use one record with only a reason such as
+`["Qualification failed before workload launch"]`. Record any individual
+omissions in the step report. Run the following with your twelve actual
+counts in order, comma separated, each from 0 to 999. Use zero only for
+a wholly skipped step. At least one command must have run. Keep step 13
+cleanup results separately.
+
+```sh
+python3 -IB scripts/lab/r8_sweep_review.py transcripts "$COUNTS" "$TRANSCRIPT_COPY"
+```
+
+Exit 0 confirms structure and counts only. Review every nonzero exit,
+omission and output privately against the runbook. The check cannot
+spot a substituted command or certify that output is complete or safe to
+publish. On refusal, recover missing records before cleanup where possible.
+Keep cleanup within the reservation and mark any remaining gap in the
+report. Never commit the private files.
+
 #### Review sweep copies offline before cleanup
 
 Keep a private transcript of each command and its status. At each sweep,
