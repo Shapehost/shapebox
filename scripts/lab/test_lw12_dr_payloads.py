@@ -1055,7 +1055,10 @@ class Observe(unittest.TestCase):
         self.assertTrue(all(e['verified'] and e['encrypted'] for e in d['entries']))
         self.assertEqual(d['status']['success'], True)
         self.assertEqual(record.backup_duration_s(d['status'], d['schedule']), 7.5)
-        self.assertEqual(d['units']['agents-cloud-control-plane-backup.timer']['RandomizedDelayUSec'], '30min')
+        timer = d['units']['agents-cloud-control-plane-backup.timer']
+        self.assertEqual(timer['RandomizedDelayUSec'], '30min')
+        self.assertEqual(record.schedule_interval_s(timer['TimersCalendar']), 86400)
+        self.assertEqual(record.duration_s(timer['RandomizedDelayUSec']), 1800)
         self.assertIsNone(d['scratch_cluster'])
         f.provision()
         d = doc_of(f.run('lw12-dr-observe.sh', {'RUN': RUN}).stdout)
@@ -1509,15 +1512,46 @@ class Record(unittest.TestCase):
         self.assertEqual(record.main(['evaluate', str(self.evidence()), '--key-custody', 'onhost', '--objectives-undecided',
                                       '--install-tool', '/nonexistent']), 2)
 
+    def test_schedule_rpo_timer_precision(self):
+        d = self.evidence()
+        path = d / 'observe-before.json'
+        doc = json.loads(path.read_text().splitlines()[-1])
+        timer = doc['units']['agents-cloud-control-plane-backup.timer']
+        shipped = timer['TimersCalendar']
+        objectives = {'rpo_s': 88207, 'rto_s': 60, 'decided_by': 'fixture'}
+        for calendar, delay, estimate, met in (
+                (shipped, '30min', 88207, True),
+                (shipped, '30min 1us', 88207.000001, False),
+                (shipped, '1800.000001s', 88207.000001, False),
+                (shipped, '29min 59s 999ms 999us', 88206.999999, True),
+                (shipped, 0, None, False),
+                (shipped, '30min 0.1us', None, False),
+                (shipped.replace('UTC', 'Europe/Berlin'), '30min', None, False),
+                (shipped.replace(' UTC', ''), '30min', None, False),
+                (shipped.replace('02:30:00', '24:00:00'), '30min', None, False)):
+            with self.subTest(calendar=calendar, delay=delay):
+                timer.update(TimersCalendar=calendar, RandomizedDelayUSec=delay)
+                path.write_text(json.dumps(doc) + '\n')
+                result = self.evaluate(d, objectives=objectives)
+                self.assertEqual(result['drill'], 'pass')
+                self.assertEqual(result['measured']['schedule_worst_case_rpo_s'], estimate)
+                self.assertIs(result['objectives']['rpo_met'], met)
+                self.assertTrue(result['objectives']['rto_met'])
+
     def test_time_spans_and_calendar(self):
         self.assertEqual(record.duration_s('30min'), 1800)
         self.assertEqual(record.duration_s('1h 30min'), 5400)
         self.assertEqual(record.duration_s('0'), 0)
         self.assertAlmostEqual(record.duration_s('5s 200ms'), 5.2)
-        for bad in (None, '', 'soon', '5 parsecs', '1x'):
+        for bad in (None, '', 'soon', '5 parsecs', '1x', '9' * 400, '18446744073709551615us',
+                    'infinity', '30min 0.0000001s', 0, False, ['0']):
             self.assertIsNone(record.duration_s(bad), bad)
         self.assertEqual(record.schedule_interval_s('{ OnCalendar=*-*-* 02:30:00 UTC ; next_elapse=x }'), 86400)
-        for other in ('{ OnCalendar=Mon *-*-* 02:30:00 UTC ; x }', '{ OnCalendar=*-*-* 00/6:00:00 ; x }', None, ''):
+        self.assertEqual(record.schedule_interval_s('OnCalendar=*-*-* 23:59:59 UTC'), 86400)
+        for other in ('{ OnCalendar=Mon *-*-* 02:30:00 UTC ; x }', '{ OnCalendar=*-*-* 00/6:00:00 ; x }',
+                      'OnCalendar=*-*-* 01:60:00 UTC', 'OnCalendar=*-*-* 01:00:60 UTC',
+                      'OnCalendar=*-*-* 02:30:00 UTC extra', 'BadOnCalendar=*-*-* 02:30:00 UTC',
+                      '{ OnCalendar=*-*-* 02:30:00 UTC } { OnCalendar=weekly }', ['OnCalendar=*-*-* 02:30:00 UTC'], None, ''):
             self.assertIsNone(record.schedule_interval_s(other), other)
         d = self.evidence()
         lines = (d / 'observe-before.json').read_text().splitlines()

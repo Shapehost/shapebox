@@ -119,27 +119,43 @@ def load(path):
     return doc, text
 
 
+def exact_seconds(seconds):
+    """Withhold a measurement if its JSON number would lose precision."""
+    value = float(seconds)
+    return value if Decimal(str(value)) == seconds else None
+
+
 def duration_s(value):
-    """systemd time span ('30min', '1h 30min', '0', '5s 200ms') in seconds."""
-    if value in (None, ''):
+    """Decode systemctl's RandomizedDelayUSec text at microsecond resolution."""
+    # The observer emits printable property strings of at most 200 characters.
+    if not isinstance(value, str) or len(value) > 200 or not value.strip():
         return None
-    units = {'us': 1e-6, 'ms': 1e-3, 's': 1, 'sec': 1, 'min': 60, 'm': 60, 'h': 3600, 'hr': 3600, 'd': 86400}
-    total = 0.0
-    parts = str(value).split()
-    if not parts:
-        return None
-    for part in parts:
-        m = re.fullmatch(r'([0-9]+(?:\.[0-9]+)?)([a-z]*)', part)
-        if not m or (m.group(2) and m.group(2) not in units):
+    if value == '0':
+        return 0.0
+    units = {'us': 1, 'ms': 1000, 's': 10**6, 'sec': 10**6, 'min': 60*10**6, 'm': 60*10**6,
+             'h': 3600*10**6, 'hr': 3600*10**6, 'd': 86400*10**6}
+    total_us = 0
+    for part in value.split():
+        m = re.fullmatch(r'([0-9]{1,20}(?:\.[0-9]{1,6})?)([a-z]+)', part)
+        if not m or m.group(2) not in units:
             return None
-        total += float(m.group(1)) * units.get(m.group(2) or 's')
-    return total
+        us = Decimal(m.group(1)) * units[m.group(2)]
+        if us != int(us):
+            return None
+        total_us += int(us)
+        if total_us >= 2**64 - 1:  # UINT64_MAX denotes infinity.
+            return None
+    return exact_seconds(Decimal(total_us) / 10**6)
 
 
 def schedule_interval_s(calendar):
-    """24 h for a daily `*-*-* HH:MM:SS` calendar; None for any other form (state it by hand)."""
-    m = re.search(r'OnCalendar=\*-\*-\* [0-9]{2}:[0-9]{2}:[0-9]{2}( UTC)?(\s|;|$)', str(calendar or ''))
-    return 86400.0 if m else None
+    """Only a single daily UTC trigger has the supported fixed interval."""
+    if not isinstance(calendar, str) or len(calendar) > 200:
+        return None
+    wrapped = re.fullmatch(r'\{ *(OnCalendar=[^;{}\r\n]+?)(?: *; *next_elapse=[^;={}\r\n]+)? *\}', calendar)
+    trigger = wrapped.group(1) if wrapped else calendar
+    daily = r'OnCalendar=\*-\*-\* (?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9] UTC'
+    return 86400.0 if re.fullmatch(daily, trigger) else None
 
 
 def backup_duration_s(status, schedule):
@@ -174,7 +190,7 @@ def backup_duration_s(status, schedule):
     elif offsite.get('result') != 'not_configured':
         return None
     expected.append('retention')
-    return total_ms / 1000 if names == expected else None
+    return exact_seconds(Decimal(total_ms) / 1000) if names == expected else None
 
 
 def objectives_from(args):
@@ -419,7 +435,8 @@ def evaluate(evidence, key_custody, objectives, tool):
     delay = duration_s(timer.get('RandomizedDelayUSec'))
     worst = None
     if schedule_ok and interval is not None and delay is not None:
-        worst = round(interval + delay + backup_s, 3)
+        # Preserve the delay down to the last microsecond at the objective boundary.
+        worst = exact_seconds(Decimal(str(interval)) + Decimal(str(delay)) + Decimal(str(backup_s)))
     rpos = [r['rpo_s'] for r in passed if isinstance(r['rpo_s'], (int, float))]
     rtos = [r['rto_s'] for r in passed if isinstance(r['rto_s'], (int, float))]
     measured = {'drill_rpo_s': {'min': min(rpos), 'max': max(rpos)} if rpos else None,

@@ -254,7 +254,7 @@ or row.
 | Value | Field |
 |---|---|
 | Drill RPO | `rpo_s` per run (`t0 − snapshot_at`) |
-| Worst-case schedule RPO | `measured.schedule_worst_case_rpo_s` = timer interval (24 h for the shipped daily calendar) + `RandomizedDelaySec` + the last backup's stage durations; `null` for any other calendar (state it by hand) |
+| Schedule RPO estimate | `measured.schedule_worst_case_rpo_s` = timer interval (24 h for the shipped daily calendar) + `RandomizedDelaySec` + the last backup's stage durations |
 | RTO and its split | `durations_s.rto_total` and `copy`, `unseal`, `key_bundle_check`, `verify_restore`, `provision_target`, `restore`, `startup`; the receipt's own `stages` and `total_ms` |
 | Data volume | `volume` (tables, rows, dump bytes, sealed bytes, artifact references) and the receipt's `logical_mib` |
 | Environment | release hashes, `source.server_version`, `pg_dump_version`, the scratch cluster's `server_version` |
@@ -268,6 +268,20 @@ inventory by name, manifest digest, encryption flag and snapshot instant.
 The operator chooses the newest and older verified backups and confirms
 the newest, older, newest sequence. The evaluator checks the minimum run
 and backup counts and leaves that ordering to the operator.
+
+Automatic scoring requires one daily UTC trigger with a valid clock
+time and a readable `RandomizedDelayUSec` time span. Local clock times
+can skip a day at a daylight saving transition. For other calendars or
+unreadable delays the estimate is `null` and cannot meet an objective.
+Record a separate estimate by hand in those cases. The calculation
+preserves microseconds when comparing the delay against the objective.
+For a seven-second backup and a 30-minute delay, the estimate is 88,207
+seconds. One additional microsecond exceeds an objective of 88,207 seconds.
+
+The [shipped timer](../../packaging/systemd/shapebox-control-plane-backup.timer)
+also allows one minute of scheduling tolerance through `AccuracySec`.
+The estimate excludes this tolerance, missed triggers and host downtime.
+Account for them separately when assessing actual recovery coverage.
 
 The schedule RPO calculation uses the last backup in the initial
 observation. Its stage list must be nonempty and every stage must report
@@ -326,8 +340,8 @@ it is sent or run.
 | `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
 | `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `3981e42bb95018a786e9509aa74ece527ac58f257a138fa38dcbddeb24e235ff` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
-| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `f8f6f7a95eb2ca84a839782079fa3c10353b7fb6f263047e4b3f5269d0c478f9` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `b9ef428b0e358ecae3a55ae914ad23c6ce0f13f3f20baaf0b244ee53db3cc73f` |
+| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `1155dedfaa6c4f75ee59bd81773e10061681aaf99e4d18640c31a5c5cad845bb` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `70fd055022b291262e01e3b6806ee3c26bbdbb8a11412094f5556daee2378744` |
 
 ## Disposable local comparison
 
