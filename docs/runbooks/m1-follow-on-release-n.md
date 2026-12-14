@@ -106,7 +106,10 @@ files hold no secret.)
 ## R2. Live machine across restarts (G4)
 
 Tunnel open (LW1 F conventions), `m1f.conf` written. Each restart payload is
-sent once.
+sent once. For process continuity, use the [four R2 observations](../reports/m1-format4-2026-12-13.md#four-observations)
+around steps 3 and 5. The bounded display in the restart payload cannot
+establish the full inventory. Keep the independent review result with the
+health, journal and rediscovery evidence.
 
 1. `L precheck`. Pass: exit 0. It refuses unless `shapebox` is the pinned binary,
    NODE is Ready, its maintenance plan is empty, drained and without retained
