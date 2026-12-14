@@ -45,7 +45,7 @@ func TestRedactedFailure(t *testing.T) {
 	if !collect(bytes.NewReader(encode(t, r)), &out) {
 		t.Fatal("valid receipt refused")
 	}
-	const want = `{"scope":"r8_qualification_failure","started_at":"2025-01-02T03:04:05.123456789Z","completed_at":"2025-01-02T03:04:51.123456789Z","error_code":"smoke_failed","guest_ready":true,"block_probe_verified":true,"cleanup_verified":true,"failed_stage":"ipv6-deny","ipv6_denied":false,"last_recorded_ipv6_drops":0}`
+	const want = `{"scope":"r8_qualification_failure","started_at":"2025-01-02T03:04:05.123456789Z","completed_at":"2025-01-02T03:04:51.123456789Z","error_code":"smoke_failed","guest_ready":true,"block_probe_verified":true,"cleanup_verified":true,"network_passed":false,"failed_stage":"ipv6-deny","ipv6_denied":false,"last_recorded_ipv6_drops":0}`
 	if out.String() != want+"\n" {
 		t.Fatalf("unexpected projection %s", out.String())
 	}
@@ -135,5 +135,49 @@ func TestObservationSummary(t *testing.T) {
 		if collect(bytes.NewReader(encode(t, r)), &out) || out.Len() != 0 {
 			t.Fatal("contradictory observation accepted")
 		}
+	}
+}
+
+func TestOptionalFailureEvidence(t *testing.T) {
+	r := failure()
+	project := func() map[string]json.RawMessage {
+		t.Helper()
+		var out bytes.Buffer
+		var fields map[string]json.RawMessage
+		if !collect(bytes.NewReader(encode(t, r)), &out) || json.Unmarshal(out.Bytes(), &fields) != nil {
+			t.Fatal("valid receipt refused")
+		}
+		if strings.Contains(out.String(), "private") {
+			t.Fatal("private evidence in summary")
+		}
+		return fields
+	}
+	r.Evidence.Network = nil
+	if fields := project(); fields["network_passed"] != nil || fields["source_images_unchanged"] != nil {
+		t.Fatal("invented absent evidence")
+	}
+	s := &hostruntime.StorageEvidence{Mode: "private-mode", SourceImagesUnchanged: true}
+	r.Evidence.Storage = s
+	for _, clones := range [][2]bool{{false, false}, {true, false}, {false, true}} {
+		s.RootImageCloned, s.DataImageCloned = clones[0], clones[1]
+		if project()["source_images_unchanged"] != nil {
+			t.Fatal("reported source verification without both clones")
+		}
+	}
+	s.RootImageCloned, s.DataImageCloned, s.SourceImagesUnchanged = true, true, false
+	r.Evidence.Network = &hostruntime.NetworkEvidence{
+		Mode: "restricted_ipv4_egress", DNS: true, HTTP: true, TCP443: true, IPv6Denied: true,
+		PrivateDenied: true, MetadataDenied: true, GatewayDenied: true, OtherPortDenied: true,
+		SpoofedIPDenied: true, SpoofedMACDenied: true,
+		Counters: map[string]uint64{"private_drops": 2, "host_drops": 1, "other_drops": 1,
+			"ip_spoof_drops": 1, "mac_spoof_drops": 1, "ipv6_drops": 1, "private-counter": 7},
+	}
+	if fields := project(); string(fields["source_images_unchanged"]) != "false" || string(fields["network_passed"]) != "true" {
+		t.Fatal("lost unverified source images or passing network checks")
+	}
+	s.SourceImagesUnchanged = true
+	delete(r.Evidence.Network.Counters, "host_drops")
+	if fields := project(); string(fields["source_images_unchanged"]) != "true" || string(fields["network_passed"]) != "false" {
+		t.Fatal("lost source verification or ignored a missing network counter")
 	}
 }
