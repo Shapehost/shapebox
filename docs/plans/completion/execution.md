@@ -1881,6 +1881,23 @@ needs the installed software and file persistence workflow.
   separately. These checks cover different revisions. They do not
   qualify the latest staged build for installation.
 
+## Recovery checks on 14 December
+
+The [terminal broker shutdown test](../../operator/stream-close-reasons.md#terminal-recovery-after-a-gateway-restart)
+passed 100 race-enabled runs on loopback. A dispatched write with no reply
+remained uncertain. The replacement broker needed a new node registration.
+BRW-08 remains open for distributed operation. The
+[helper drift test](../../resource-envelope.md#drift-between-observation-and-start)
+covered four changes before start. The
+[forwarding checks](../../operator/uninstall.md#forwarding-recovery-after-a-reboot)
+preserved settings and journals across repeated refusals in Linux fixtures.
+No installed reboot or automatic cross-boot rollback was demonstrated.
+
+The [R8 transcript check](../../runbooks/r8-fresh-install-drill.md#check-private-transcripts-before-deleting-the-vm)
+passed 15 unit tests including the existing sweep checks and 14 independent
+CLI checks on synthetic copies. It checks counts and structure only.
+Missing transcripts from earlier drills remain missing.
+
 ## Named browser gate and release sources
 
 - **S20 and S39** passed the [strict named gate and guardian cleanup](../../reports/s20-browser-lifecycle-2026-12-14.md#named-profile-and-guardian-verification)
