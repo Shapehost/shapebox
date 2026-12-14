@@ -109,7 +109,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (migrations) | `go test -tags integration ./migrations` | 19 s | 2 min 25 s |
 | `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 4 min 45 s |
 | `postgres` (other) | `go test -tags integration` of packages found at run time by scanning `*_test.go` for the integration build tag or the literal `SHAPEBOX_TEST_DATABASE_URL`. Excludes the four named suites, `cmd/shapebox` and `internal/nodeclient`. The job prints the package list and fails on an empty selection. Even a test fixture mentioning the variable, such as `internal/docscheck`, can select a package. | 46 s | 5 min 4 s |
-| `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step requires explicit passes for the [loopback checks](#why-cmdshapebox-has-its-own-job) | — | 2 min 15 s |
+| `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step requires explicit passes for the [loopback and retention checks](#why-cmdshapebox-has-its-own-job) | — | 2 min 15 s |
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
 | `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
 | `node-tests` | `bash scripts/ci/node-tests.sh`: every tracked `*_test.mjs`, `*.test.mjs` and `test_*.mjs` under `internal/httpapi` and `scripts/lab`, each run with `node:test` on Node 22.22.3 ([below](#node-tests)) | 3 s (Mac) | 22 s (run [48946513766](https://github.com/Shapehost/shapebox/actions/runs/48946513766)) |
@@ -213,7 +213,12 @@ own `127.0.0.1` has no server. `postgres-vmctl` therefore runs on the runner:
 the service is published on the runner's loopback only (`127.0.0.1:5432:5432`),
 and the tests run in the pinned `golang:1.27.3` image with `--network host`, as
 root without `--privileged` and with the same tmpfs `/tmp`. The guard is
-unchanged. The job also runs `TestLocalRecoveryDatabaseGuardRejectsOverrides`,
+unchanged. The job requires a recorded pass for each of those four tests
+and for `TestAuditCheckRetentionPostgreSQL`. The latter creates disposable
+roles and a database on the test server. It can skip without a superuser,
+so a successful package exit alone cannot establish that it ran.
+
+The job also runs `TestLocalRecoveryDatabaseGuardRejectsOverrides`,
 which is integration-tagged and needs no database.
 
 `internal/docscheck` and `internal/metrics/rulecheck` are ordinary unit tests,
