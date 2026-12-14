@@ -252,6 +252,38 @@ The steps need a host that meets the managed contract
 ([Android host capacity plan](../design/android-host-capacity-plan.md)). Until then
 these steps are tooling only.
 
+### Inventory Android inputs before booking hardware
+
+From the reviewed checkout, use the [offline checker](../../scripts/lab/android_build_inputs.py)
+to compare the six B.3a inputs and the two-cycle probe APK. Use the
+protected B.1 directory after independently verifying its build record.
+Keep it free of other writers. The checker reads the guest agent from the
+verified archive in `build-a` by default. To check a separately staged
+binary instead, add `--guest-agent "$GUEST_AGENT"`.
+
+```sh
+python3 -IB scripts/lab/android_build_inputs.py --release-dir "$R" \
+  --kernel "$ANDROID_KERNEL" --archive "$REDROID_ARCHIVE" \
+  --text-ime "$TEXT_IME" --busybox "$BUSYBOX" --probe "$PROBE_APK"
+```
+
+Omit unavailable inputs for a partial report. Exit 1 indicates an
+incomplete comparison. Exit 0 means all seven hashes matched. This grants
+no approval to use a host or release. Check input provenance, build-host
+identity, capacity and candidate pins separately. The builder still checks
+the installed BusyBox and the guest image on the admitted build host.
+
+On 14 December the local check for the disposable build at `6b365654c`
+matched the builder, guest agent, text IME and probe APK. The BusyBox
+binary extracted without installation from Ubuntu's
+`busybox-static_1.36.1-6ubuntu3.1_amd64.deb` also matched. The package
+SHA-256 was `944b2728f53ceb3916cec2c962873c9951e612408099601751db2a0a5d81e0ed`.
+The original `6ubuntu3` package gave a different binary. The pinned
+Android kernel and ReDroid archive were unavailable for this check, so
+the inventory returned 1. No candidate was built.
+
+### Build and registration
+
 | Step | Where | Subcommand | Writes | Refuses |
 | --- | --- | --- | --- | --- |
 | B.3a plan | Mac | `plan --release-dir R --host H --guest-agent P --archive P --text-ime P` | nothing | a build host the builder does not admit (`agents-cloud-m0-01`, `agents-cloud-m0-02`); a non-canonical path; `R/release-n-build.json` without release N's `bin/guest-agent` and `bin/node-agent` pins, or naming a G3 release |
