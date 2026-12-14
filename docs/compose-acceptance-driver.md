@@ -163,11 +163,13 @@ architecture of its engine, which may itself run in a virtual machine.
 Record the physical host and guest architectures independently before
 claiming native results.
 
-The platform override and container image ID checks were added after the
-December native runs. Local fixtures cover an inherited AMD64 default on
-an ARM64 engine, a mismatched executable in each of the three positions on
-both targets, and a different image in each container role. The earlier
-receipts do not exercise these new checks. For a future comparison, record
+A [fresh ARM64 run](reports/s10-arm64-image-identity-2026-12-14.md)
+verified the platform override and container image ID checks with an
+inherited AMD64 default. The earlier AMD64 receipt predates these checks.
+Local fixtures reject a mismatched executable in each of the three
+positions on both targets and a different image in each container role.
+
+For a future comparison, record
 the engine and emulator versions, image and executable identities,
 negotiated HTTP version, exit status, OOM status and sanitized crash
 signature for each attempt. Keep the two crashes distinct from the earlier
