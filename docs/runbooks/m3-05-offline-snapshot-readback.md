@@ -143,7 +143,7 @@ Wait for `deleted`, then run `observe-settled.sh`.
 
 ## Pins
 
-Awaiting source merge. Do not send this driver to a host until both pins are refreshed.
+Source merge: `c7d17fc83f9d50cd6c2dce5be01371d0ba34d20d` (PR #1123).
 
 The earlier
 [December receipts](../reports/s22-snapshot-browser-2026-12-14.md#historical-durability-and-local-availability)
@@ -154,8 +154,8 @@ rule as the [P1/S1/V1/N1 pins](m3-fault-drivers-p1-s1-v1-n1.md#pins).
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m3_05_snapshot_readback.py` (M3-05) | `<pinned at merge>` |
-| `scripts/lab/test_m3_05_snapshot_readback.py` (tests) | `<pinned at merge>` |
+| `scripts/lab/m3_05_snapshot_readback.py` (M3-05) | `d814d796e117be83df360f111aa64f2f7ca0eca4aebd3dc449e57bb5454b3c79` |
+| `scripts/lab/test_m3_05_snapshot_readback.py` (tests) | `76dfdbb7e2f46971ec5252a419cf40e5a33ed50b120ebb8fef4a0d3f8db987ba` |
 
 ## What this page does not establish
 

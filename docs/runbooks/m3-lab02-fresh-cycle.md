@@ -1053,15 +1053,17 @@ for E or close it (kill the supervisor) and reopen it with a new name.
 ## E. Step-3 rerun on the fresh installation (rerun 9)
 
 Authoritative procedure: [How to run rerun N](m3-loopback-origin.md#how-to-run-rerun-n-with-the-operator-helpers)
-with the pinned helpers, the runner pin `cdfef15d…` and the executor pins
-(adapter `e6c1c60d…`, `stage.py` `10c4c857…`). Nothing in those files changes
-for the fresh install; only the config values do. Needs P-8 and A.
+with the pinned helpers. Rerun 9 used the historical runner `cdfef15d…`,
+adapter `e6c1c60d…` and `stage.py` `10c4c857…`. For a new drill, verify the
+[runner](m3-loopback-origin.md#current-runner-pins) and
+[executor](m3-loopback-origin.md#current-executor-pins)
+against the PR #1123 tables. Needs P-8 and A.
 
 1. In `$K`, check the helper and executor pins, then run the suites under the
    run's interpreters (watch the Mac power log if a suite stalls; a stall is
    host sleep, not a flake):
-   `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py`
-   (69 tests), `-p test_persistent_user_workflow.py` (25),
+   `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py`,
+   `-p test_persistent_user_workflow.py`,
    `-p test_m3_lab02_fresh.py` (this sequence's payloads), and from the
    repository root `node --test scripts/lab/persistent_workflow_browser_test.mjs
    scripts/lab/persistent_workflow_browser_signals_test.mjs`.
@@ -1082,7 +1084,7 @@ for the fresh install; only the config values do. Needs P-8 and A.
    `project_id` TARGET, `foreign_project_id` FOREIGN, `template_id` from D.7,
    `package hello`, `package_version 2.10-3build1`, `deadline_seconds 3600`.
 5. `operator.conf` from the example: `INSTALL_DIR=$P`, `VMCTL=$V`,
-   `VMCTL_SHA256=VMCTL_MAC`, `RUNNER_CHECKOUT=$K`, `RUNNER_SHA256=cdfef15d6016f452ea0e27113b826d61448db5e45f247625142b9bdcb41e37c3`,
+   `VMCTL_SHA256=VMCTL_MAC`, `RUNNER_CHECKOUT=$K`, `RUNNER_SHA256=e80041f8ac5fd48b3d51d6d0b5cde2ed7e564509aab1480157c4a5b90a811356`,
    `RUNNER_CONFIG=$L/workflow.json`, `STAGE_DIR=$L/executor`, `LOG_DIR=$L`,
    `WORK_DIR=$L/run-1`; the gate and slot values exactly as the example
    (`headroom`, 2048, 3, 60, 1.00, the observed long-lived containers,
@@ -1954,8 +1956,8 @@ Pins used here from elsewhere: the QGA payloads and operator helpers in
 [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins)
 (`observe-revoked.sh`, `observe-terminal.sh` and the operator-helper test file
 changed after #471/#472 and were pinned there at merge `f01b9f1d`, PR #476),
-the [runner pin](m3-loopback-origin.md#runner-pin-detached-package-install),
-the [executor pins](m3-loopback-origin.md#executor-pins-for-the-step-3-rerun),
+the [runner pin](m3-loopback-origin.md#current-runner-pins),
+the [executor pins](m3-loopback-origin.md#current-executor-pins),
 and the builder `ddb49fc2…`/`a4ac25cb…`. The teardown binary is now r2
 (`2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e`, built from `fefb13505019fdd87b7539386129ed80f993a8a8`). The
 fresh-cycle 2 teardown uses r3 instead
