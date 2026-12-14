@@ -22,8 +22,9 @@ func buildNotices(version, commit, licenseID string, inv *inventory) []byte {
 	b.WriteString("vendored sources. License identifiers are heuristic text matches, not legal\n")
 	b.WriteString("conclusions. The sbom/*.spdx.json files carry the same inventory per binary.\n")
 	fmt.Fprintf(&b, "The %s project itself is licensed under %s: see LICENSE and NOTICE\n", product, licenseID)
-	b.WriteString("at the root of this archive. NOTICE also records where the source of the\n")
-	b.WriteString("locally modified noVNC core/rfb.js (MPL-2.0) is available.\n\n")
+	b.WriteString("at the root of this archive.\n\n")
+	b.WriteString("Source for the locally modified noVNC core/rfb.js (MPL-2.0) in this release\n")
+	fmt.Fprintf(&b, "https://github.com/Shapehost/shapebox/blob/%s/internal/httpapi/vendor/novnc/core/rfb.js\n\n", commit)
 	b.WriteString(rule + "COMPONENTS\n" + rule)
 	for _, c := range inv.all {
 		fmt.Fprintf(&b, "%s %s [%s] license: %s; used by: %s\n", c.Name, c.Version, c.Kind, strings.Join(c.licenseIDs(), ", "), strings.Join(c.Binaries, ", "))

@@ -116,6 +116,19 @@ Only this page's sweeps and content checks read it.
 | Kernel, root filesystem, Firecracker and jailer for the smoke profile and one Linux template | [Linux user workflow §3](linux-user-workflow.md#3-bind-the-desktop-profile-and-make-it-available) | **Give every input file a neutral name.** A kernel or image file whose name holds an old name is a self-inflicted sweep finding. Keep the root and data images on the data filesystem (the second drill used `/var/lib/shapebox/drill-inputs`, root-owned `0755`): the helper reflinks them into each jail, which works only within one XFS filesystem |
 | Policy, capacity, quota and template JSON | `examples/linux-onboarding/` | |
 
+Build the [offline failure summary](../../scripts/lab/r8-failure-summary/main.go)
+from the same checkout as the release, on the build host. Record its hash,
+stage it separately in the guest at `/root/drill/r8-failure-summary` with
+mode `0700` and check its hash there before use. This lab tool stays outside
+the signed release. Use a new private directory outside the checkout
+so the release builder still sees a clean tree.
+
+```sh
+summary_dir=$(mktemp -d /tmp/r8-summary.XXXXXXXX) || exit 1
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$summary_dir/r8-failure-summary" ./scripts/lab/r8-failure-summary
+shasum -a 256 "$summary_dir/r8-failure-summary"
+```
+
 The guest image itself still carries guest-side names (rename slice R9, at the
 next image rebuild). They are inside the image, not on the host. They reach the
 host only as text in the guest console tail (step 9). An image built by the
@@ -575,8 +588,49 @@ register the artifact policy now, with the command of
 (`shapebox user artifact-policy-register … --request drill-policy-v1 --spec-stdin`),
 and list again. Wait until the node is `Ready` with `linux_smoke_current: true`
 and `artifact_policy_approved: true` (about 25 s in the first drill); a running
-service alone is not proof of enrollment or qualification. Then read the two
-observers (they keep running):
+service alone is not proof of enrollment or qualification.
+
+**If qualification fails after enrollment**, stop polling when the node
+journal reports a retained failed smoke requiring recovery. Record the
+unit state and node inventory privately. Stop both observers as in step 7.
+Do not start a workload, retry enrollment or cancel the redeemed ticket.
+For the [14 December failure](../reports/r8-fresh-install-drill-2026-12-14.md),
+the helper retained a terminal receipt before the readiness timeout.
+
+For a fresh guest with one attempt, run this read-only content check as
+root before teardown. Confirm privately that the operation belongs to
+this attempt. Keep the receipt and journal on the guest.
+
+```bash
+(
+  set -euC
+  umask 077
+  set -- /var/lib/shapebox/workspace/qualification/operations/*.receipt.json
+  test "$#" -eq 1
+  test -f "$1" && test ! -L "$1" || exit 1
+  "$D/r8-failure-summary" < "$1" > "$D/qualification-failure.json"
+)
+```
+
+Only use the output on exit zero. The tool reads one unchanged version 2
+journal record, checks the generation and profile bindings and requires
+`smoke_failed` with verified cleanup. It reports UTC times and three
+evidence flags. The recorded stage `ipv6-deny` includes the denial flag and
+the last recorded drop count only if present. The producer updates the saved
+counters on success. A failed check leaves the earlier count in place.
+A false denial flag means the check did not verify denial.
+Other nonempty stages become `other`.
+The summary omits identifiers, arbitrary strings and counter names.
+It cannot prove origin, explain the failure or authorize teardown.
+If the input is missing, ambiguous or refused, record that finding and
+preserve the original evidence for review.
+
+Follow the [enrolled teardown procedure](../operator/node-teardown-apply.md#1-before-you-start)
+and step 10, checking for zero machines and zero owners before proceeding.
+Verify the receipt and revoke the retired identity. Skip reinstall and
+record steps 6–9 as unrun. Continue with steps 11 and 13.
+
+**If qualification passes**, read the two observers (they keep running):
 
 ```sh
 old_names < "$D/nft-monitor-host.log"

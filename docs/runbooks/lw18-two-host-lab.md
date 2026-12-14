@@ -103,8 +103,18 @@ apply unchanged. This section adds the inventory record.
 
 ### 1.2 Inventory record (both hosts, same commands)
 
-Collect into `inventory-<host>.json`. Hash each raw output, and copy no
-secrets:
+Keep each host's inventory in a separate protected directory. Hash each
+raw output and exclude secrets. Record the initial identity for §2 before
+using a pinned harness. Once the identity change is approved and merged,
+the [pre-install inventory procedure](lw18-preinstall-inventory.md)
+covers part of this table on an eligible blank NVMe host. Capture before
+formatting, retain the same-boot review and verify the independently
+pinned inputs offline. The blank-device procedure does not cover an
+already provisioned data volume or a nested reference host.
+
+Collect the remaining facts separately. Add the XFS observations after
+the data filesystem is prepared and KVM API evidence from the boot smoke.
+Mark facts still unavailable at the time of collection as pending.
 
 | Fact | Source |
 |---|---|
@@ -321,13 +331,26 @@ and fill it as follows:
 | Two-host run instructions | This page, as drilled, with every deviation recorded |
 | Exact dependency matrix | §1.2 for both hosts. This adds the Host B column to the [baseline report](../reports/m0-baseline-and-compatibility-2026-11-17.md), plus the facts that report lists as not recorded |
 | 100 Linux cycles | [Release-N Linux 100-cycle](release-n-linux-100-cycle.md) on host B (and on host A in tier 2), in the pre-install slot of §3 step 4, after the §2 pin |
-| 100 Android cycles | [Android managed acceptance](android-managed-acceptance.md) on host B: cold run, then 2 cycles, then 100. Host B must pass `admit()` of `scripts/lab/android_managed_contract.py` |
+| 100 Android cycles | [Android managed acceptance](android-managed-acceptance.md) on host B with cold readiness and 2 cycles, then a separate 100-cycle run. Host B must pass `admit()` of `scripts/lab/android_managed_contract.py` |
 | Latency and resource measurements | The [M0 baseline measurement tools](m0-baseline-measurement-tools.md) (merged in [PR #854](https://github.com/Shapehost/shapebox/pull/854), NOT DRILLED): cold and cached boot timing per image, and terminal and desktop latency through the product route. Both need the §2 pin to run on host B. Record the §4 link numbers beside them |
 | Failure analysis | Every failed run kept and diagnosed before a rerun (M0 gate: "without unexplained state loss") |
 | Reviewer disposition | M0-12, with the owner's sign-off |
 
-Nested lab02 numbers are reference points only. In tier 1, only host B's
-numbers are dedicated-hardware numbers.
+Where both hosts have verified inventories, attach the
+[offline comparison](lw18-preinstall-inventory.md#compare-two-verified-inventories-offline)
+and review each difference alongside the supplemental §1.2 observations.
+The comparison cannot establish physical independence, admission or a RAM
+checkpoint class. In tier 1, label lab02 as a nested reference. Only host B
+provides dedicated-hardware measurements.
+
+Record the Linux disk campaign separately from the
+[network witness campaigns](network-checkpoint-witness-controller.md#separate-100-cycle-acceptance).
+Keep the two-cycle and 100-cycle results distinct for network and Android.
+Report Android cold readiness with its first two-cycle run. Link failures,
+cleanup and reruns to each host's exact configuration. For M0-12, present
+Linux, Android, storage and checkpoints for independent proceed or revise
+decisions. Use measured throughput and remaining bookings to update the
+delivery estimate.
 
 ## §8 Two-host cases
 

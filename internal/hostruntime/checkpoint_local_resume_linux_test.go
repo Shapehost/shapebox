@@ -50,6 +50,10 @@ func TestLocalLaunchRefusesForeignHostAndBoot(t *testing.T) {
 // Exercise the warm restore path without a clone substitution. An empty
 // CgroupRoot stops the guarded boot before it can touch a runtime.
 func TestLocalCheckpointRestorePrivatePayload(t *testing.T) {
+	if os.Getenv("SHAPEBOX_XFS_RESTORE_MEASURE") == "1" {
+		t.Run("xfs_measure", measureXFSRestore)
+		return
+	}
 	p, m, source := checkpointCleanupFileFixture(t)
 	p.UID, p.GID = 61011, 61012
 	_, _, r := checkpointCommandFixture()

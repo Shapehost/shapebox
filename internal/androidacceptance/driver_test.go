@@ -264,6 +264,13 @@ func (a fakeAPI) CheckpointAction(ctx context.Context, name, action, id string) 
 		if a.w.hit("resume_reset_app") {
 			f.app.taps, f.app.swipe = 0, SwipeNone
 		}
+		for pkg := range f.data {
+			if a.w.hit("resume_data_lost:" + pkg) {
+				delete(f.data, pkg)
+			} else if a.w.hit("resume_data_changed:" + pkg) {
+				f.data[pkg]++
+			}
+		}
 		if a.w.hit("resume_foreign_checkpoint") {
 			other := *c
 			other.ID = a.w.id()
