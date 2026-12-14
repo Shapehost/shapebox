@@ -363,6 +363,31 @@ class BuildTests(unittest.TestCase):
                         tool.check_release(cfg, again, pin)
                     self.assertEqual(again.argvs, [])
 
+    def test_receipts_require_unambiguous_values_and_clean_refusal(self):
+        for fault in ('verified number', 'duplicate executed', 'float format', 'duplicate size', 'refusal stdout'):
+            with self.subTest(fault=fault), setup() as (cfg, host):
+                def altered(*args, **kwargs):
+                    result = host(*args, **kwargs)
+                    if tool.BOOTSTRAP in args:
+                        if fault == 'verified number':
+                            result.stdout = result.stdout.replace('"verified": true', '"verified": 1')
+                        elif fault == 'duplicate executed':
+                            result.stdout = '{"executed":true,' + result.stdout[1:]
+                    if args[1:3] == ('release', 'verify'):
+                        if result.returncode and fault == 'refusal stdout':
+                            result.stdout = '{"operation":"verify"}'
+                        elif fault == 'float format':
+                            result.stdout = result.stdout.replace('"format": 4', '"format": 4.0')
+                        elif fault == 'duplicate size':
+                            result.stdout = result.stdout.replace('"size":', '"size":0,"size":', 1)
+                    return result
+
+                tool.build(cfg, host)
+                altered.dry_run = False
+                with self.assertRaises(tool.Refused):
+                    tool.release_verify(cfg, altered, cfg.release / 'tools' / 'shapebox-darwin',
+                                        json.loads((cfg.release / 'build-a' / (cfg.base + '.manifest.json')).read_bytes()))
+
     def test_output_refusals(self):
         cases = [(dict(differ=True), 'two release builds differ'),
                  (dict(extra={'./release-signing-test.key': b'k'}), 'unexpected output entry'),

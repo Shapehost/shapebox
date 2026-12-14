@@ -424,6 +424,18 @@ def check_upgrade_dry(release):
     return text
 
 
+def check_receipt(raw, expected, message):
+    # JSON object equality alone treats true as 1 and silently keeps the
+    # last value of a repeated field, including nested manifest metadata.
+    try:
+        actual = json.loads(raw, object_pairs_hook=migrations.unique_object,
+                            parse_constant=migrations.reject_number, parse_float=migrations.reject_number,
+                            parse_int=migrations.json_integer)
+        require(record_text(actual) == record_text(expected), message)
+    except (ValueError, RecursionError):
+        raise Refused(message)
+
+
 def release_verify(cfg, run, shapebox, manifest=None):
     b = cfg.release / 'build-a'
     args = ['--manifest', b / (cfg.base + '.manifest.json'), '--signature', b / (cfg.base + '.manifest.sig'),
@@ -433,18 +445,18 @@ def release_verify(cfg, run, shapebox, manifest=None):
     bootstrap = run(sys.executable, '-I', '-B', BOOTSTRAP, '--openssl', cfg.openssl, *args,
                     '--companion', companion, '--version', cfg.version)
     if not run.dry_run:
-        require(json.loads(bootstrap.stdout) == {'verified': True, 'executed': False, 'companion': str(companion),
-                'version': cfg.version, 'format': MANIFEST_FORMAT, 'size': companion.stat().st_size,
-                'sha256': sha_file(companion)}, 'bootstrap receipt differs from the companion')
+        expected = {'verified': True, 'executed': False, 'companion': str(companion), 'version': cfg.version,
+                    'format': MANIFEST_FORMAT, 'size': companion.stat().st_size, 'sha256': sha_file(companion)}
+        check_receipt(bootstrap.stdout, expected, 'bootstrap receipt differs from the companion')
     args += ['--archive', b / (cfg.base + '.tar.gz'), '--os', 'linux', '--arch', 'amd64']
     good = run(shapebox, 'release', 'verify', *args, '--version', cfg.version)
     bad = run(shapebox, 'release', 'verify', *args, '--version', WRONG_VERSION, check=False)
     if run.dry_run:
         return None
-    require(bad.returncode == 1 and 'release verify failed: invalid release artifact' in bad.stderr,
+    require(bad.returncode == 1 and not bad.stdout and 'release verify failed: invalid release artifact' in bad.stderr,
             'release verify did not refuse a wrong version as expected')
-    receipt = json.loads(good.stdout)
-    require(receipt == {'operation': 'verify', 'manifest': manifest}, 'release verify receipt differs from the manifest')
+    check_receipt(good.stdout, {'operation': 'verify', 'manifest': manifest},
+                  'release verify receipt differs from the manifest')
     return {'verified': True, 'wrong_version_refused': True, 'bootstrap_sha256': BOOTSTRAP_SHA256,
             'receipt_sha256': hashlib.sha256(good.stdout.encode()).hexdigest()}
 
