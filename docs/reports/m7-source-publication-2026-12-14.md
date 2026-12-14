@@ -1,7 +1,8 @@
 # M7-05 source publication check, 14 December 2026
 
-**Hold binary distribution.** Rebuild from a publicly reachable commit
-containing the updated notices. Verify the new signed archive and repeat
+**Hold binary distribution.** The [second Paris drill](#second-paris-drill-source)
+used a publicly reachable commit containing the updated notices and a
+disposable key. Verify the production archive and repeat
 the [source publication checklist](../signed-release-archives.md#source-publication-checklist)
 at its exact `source_commit`.
 

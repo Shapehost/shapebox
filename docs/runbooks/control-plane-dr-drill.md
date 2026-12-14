@@ -4,8 +4,9 @@
 `agents-cloud` units, `/etc/agents-cloud` and `vmctl`. The current
 [backup schedule](control-plane-backup-schedule.md) uses Shapebox
 units and `/etc/shapebox`. Do not run these payloads on a current
-installation. A reviewed adapter, current release pins and an approved
-drill window are still required. Offline evaluator results do not qualify
+installation. The [format-4 comparison](../reports/s32-current-dr-identity-2026-12-14.md)
+checks only program identity. A current restore procedure, release pins
+and an approved drill window are still required. Offline evaluator results do not qualify
 an installation.
 
 This is the procedure for a disaster-recovery drill on an **installed**
@@ -281,8 +282,8 @@ Automatic scoring requires one daily UTC trigger with a valid clock
 time and a readable `RandomizedDelayUSec` time span. The observer
 records repeated or overlong calendar and delay properties as `null`.
 Earlier observations cannot establish that a second calendar was absent.
-Local clock times can skip a day at a daylight saving transition. For other calendars or
-unreadable delays the estimate is `null` and cannot meet an objective.
+Local clock times can skip a day at a daylight saving transition. For
+other calendars or unreadable delays the estimate is `null` and cannot meet an objective.
 Record a separate estimate by hand in those cases. The calculation
 preserves microseconds when comparing the delay against the objective.
 For a seven-second backup and a 30-minute delay, the estimate is 88,207

@@ -506,9 +506,8 @@ Expected: no output.
 
 A successful local backup can leave a failed hook and an old names file.
 Check the service exit and compare `started_at` with the drill's actual
-start time independently. After the job
-finishes, copy the following four files into a new private directory on
-the review computer. Use the entry named by this run's status. Do not copy
+start time independently. After the job finishes, copy the following
+four files into a new private directory on the review computer. Use the entry named by this run's status. Do not copy
 the backup itself, keys, configuration or environment values.
 
 - `/var/lib/shapebox-backup/status.json`
@@ -534,8 +533,7 @@ of identical names cannot be dated by this check alone. The local clock
 must preserve the order of the backup and hook events. PostgreSQL may
 use a separate clock. The check compares the snapshot timestamp across
 records and metrics without assuming it falls between host events.
-The local hook
-does not establish an offsite copy.
+The local hook does not establish an offsite copy.
 
 ### 5. Node install and qualification (40 min)
 
