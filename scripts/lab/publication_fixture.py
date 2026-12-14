@@ -10,7 +10,7 @@ import secrets
 
 HEX32 = re.compile(r'^[0-9a-f]{32}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
-NODE_SERVICE = 'agents-cloud-node.service'
+NODE_SERVICE = 'shapebox-node.service'
 
 
 def check(value, message):
