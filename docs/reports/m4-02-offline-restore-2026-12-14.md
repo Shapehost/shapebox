@@ -30,40 +30,6 @@ M4-02 still needs installed recovery on an independent host with the
 source unavailable, independent storage and guest verification. The
 same-host beta scope is unchanged.
 
-## S3 client recovery after a full store
-
-The [SDK test](../../internal/snapshotstore/publication_test.go) uses the
-production S3 client against loopback HTTP fixtures. The first endpoint
-returned HTTP 507 on the data chunk. Publication reported
-`ErrStorageFull`, returned no pin and issued no manifest PUT. The retry
-reused the root chunk and stored the failed chunk at its original key.
-Across both attempts the fixture saw three chunk PUTs and one manifest PUT.
-
-After a successful restore at the first endpoint, the test closed that
-endpoint, copied the stored objects and cleared the original objects,
-source disks and restored disks. Each subsequent restore used a fresh
-endpoint and client. Version 1 used raw data and version 2 used gzip.
-
-| Data object at the new endpoint | Result with either version |
-| --- | --- |
-| Missing | `ErrNotFound`, no publication and unchanged data scratch |
-| One byte changed | `ErrIntegrity`, no publication and unchanged data scratch |
-| Intact | Both disk digests, version, publication ID and manifest pin matched |
-
-Each case completed the root disk, made three GETs and issued no PUTs.
-The focused test passed ten consecutive runs under the race detector
-on macOS ARM64 with Go 1.27.3. The full snapshotstore package passed
-with the same race checks.
-
-```sh
-go test -count=10 -race -run '^TestSDKPublicationResumesAfterStorageFull$' ./internal/snapshotstore
-go test -count=1 -race ./internal/snapshotstore
-```
-
-The HTTP 507 response was injected. Both endpoints ran in one process.
-A real provider at capacity and a restore on independent hardware remain
-separate acceptance checks.
-
 ## Recovery across two MinIO processes
 
 At `a227caf26` the [two-store test](../testing/s3-contract-suite.md#paired-disk-recovery-from-a-second-store)
@@ -101,3 +67,37 @@ The storage suite passed under the race detector. The node multipart tests
 passed five race-enabled runs. These results cover local process separation
 and injected responses. Installed collection, provider replication, a second
 physical host and guest boot remain unverified.
+
+## S3 client recovery after a full store
+
+The [SDK test](../../internal/snapshotstore/publication_test.go) uses the
+production S3 client against loopback HTTP fixtures. The first endpoint
+returned HTTP 507 on the data chunk. Publication reported
+`ErrStorageFull`, returned no pin and issued no manifest PUT. The retry
+reused the root chunk and stored the failed chunk at its original key.
+Across both attempts the fixture saw three chunk PUTs and one manifest PUT.
+
+After a successful restore at the first endpoint, the test closed that
+endpoint, copied the stored objects and cleared the original objects,
+source disks and restored disks. Each subsequent restore used a fresh
+endpoint and client. Version 1 used raw data and version 2 used gzip.
+
+| Data object at the new endpoint | Result with either version |
+| --- | --- |
+| Missing | `ErrNotFound`, no publication and unchanged data scratch |
+| One byte changed | `ErrIntegrity`, no publication and unchanged data scratch |
+| Intact | Both disk digests, version, publication ID and manifest pin matched |
+
+Each case completed the root disk, made three GETs and issued no PUTs.
+The focused test passed ten consecutive runs under the race detector
+on macOS ARM64 with Go 1.27.3. The full snapshotstore package passed
+with the same race checks.
+
+```sh
+go test -count=10 -race -run '^TestSDKPublicationResumesAfterStorageFull$' ./internal/snapshotstore
+go test -count=1 -race ./internal/snapshotstore
+```
+
+The HTTP 507 response was injected. Both endpoints ran in one process.
+A real provider at capacity and a restore on independent hardware remain
+separate acceptance checks.
