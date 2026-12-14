@@ -340,7 +340,7 @@ CKP-21,medium,open,S25,,G5,../../security/findings-register.md#ckp-21,cross-gene
 CKP-22,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-22,verify on impact,
 CKP-23,low,open,S25,L05,G5,../../security/findings-register.md#ckp-23,Bounded helper export checked in three logging formats. Host journal persistence remains open.,../../runbooks/checkpoint-resume-diagnostics.md#export-a-bounded-resume-summary
 CKP-24,low,open,S25,L05,G5,../../security/findings-register.md#ckp-24,Child identity and final cancellation checked - blocked filesystem calls remain open,../../reports/checkpoint-exit-proof-2026-12-14.md
-CKP-25,low,open,S25,L05,G5,../../security/findings-register.md#ckp-25,pending,
+CKP-25,low,open,S25,L05,G5,../../security/findings-register.md#ckp-25,Marker-only interruptions keep both owners charged. Automatic recovery remains unavailable.,../../reports/ckp25-cold-marker-interruption-2026-12-14.md
 CKP-26,low,open,S28,,G5,../../security/findings-register.md#ckp-26,Ordinary restart ancestry accepted locally - installed mixed history pending,../../reports/s28-restart-ancestry-2026-12-14.md
 CKP-27,low,open,S28,,G5,../../security/findings-register.md#ckp-27,fixed - accepted input alone advances terminal activity,../../reports/terminal-idle-accounting-2026-12-14.md
 CKP-28,low,open,S26,L13,G5,../../security/findings-register.md#ckp-28,project status and file rehash verified locally - installed network and owner ordering open,../../reports/reboot-collection-status-2026-12-14.md
@@ -459,10 +459,10 @@ OPS-10,medium,open,S34,L04 L07,G7,../../security/findings-register.md#ops-10,Cla
 OPS-11,medium,fixed,G7,,G7,../../security/findings-register.md#ops-11,verify on impact,
 OPS-12,medium,open,S36,L11,G7,../../security/findings-register.md#ops-12,Opt-in superseded runtime event pruning tested. D-06 and other growth remain open.,../../reports/outbox-retention-2026-12-14.md
 OPS-13,medium,open,S34,L11,G7,../../security/findings-register.md#ops-13,Offline host and service routing checks passed. Policy and installed retention and delivery pending.,../../reports/s34-journal-configuration-2026-12-14.md
-OPS-14,medium,open,S36,L11,G7,../../security/findings-register.md#ops-14,pending,
+OPS-14,medium,open,S36,L11,G7,../../security/findings-register.md#ops-14,Full aggregate counted 32768 operations locally. Retention and installed measurements pending.,../../reports/operation-step-cutoff-2026-12-14.md
 OPS-15,low,fixed,G7,,G7,../../security/findings-register.md#ops-15,verify on impact,
 OPS-16,low,fixed,G7,,G7,../../security/findings-register.md#ops-16,verify on impact,
-OPS-17,low,open,S36,L11,G7,../../security/findings-register.md#ops-17,pending,
+OPS-17,low,open,S36,L11,G7,../../security/findings-register.md#ops-17,Sampler now uses both index bounds. Unbounded history still needs a retention decision.,../../reports/operation-step-cutoff-2026-12-14.md
 OPS-18,medium,open,S32,L12,G7,../../security/findings-register.md#ops-18,Non-superuser restore and scaled local history passed - scheduled verification policy open,../../reports/s32-sealed-history-2026-12-14.md
 OPS-19,blocker,needs-lab-evidence,S32,L12,G7,../../security/findings-register.md#ops-19,pending,
 OPS-20,high,needs-lab-evidence,S35,L10 L12,G7,../../security/findings-register.md#ops-20,pending,
