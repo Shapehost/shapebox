@@ -368,14 +368,15 @@ func TestExternalObserverStrictEnvelope(t *testing.T) {
 		t.Fatal(s, e)
 	}
 	for name, body := range map[string]string{
+		"wrong service":   `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/system.slice/other.service/persistent/c","usage_usec":7,"host_monotonic_ns":9}`,
 		"foreign cgroup":  `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/system.slice/shapebox-helper.service/persistent/o","usage_usec":7,"host_monotonic_ns":9}`,
 		"suffix only":     `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/persistent/xc","usage_usec":7,"host_monotonic_ns":9}`,
-		"negative usage":  `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/p/c","usage_usec":-1,"host_monotonic_ns":9}`,
-		"no clock":        `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/p/c","usage_usec":7,"host_monotonic_ns":0}`,
-		"foreign machine": `{"version":1,"verb":"cpu","machine_id":"m2","cgroup":"/p/c","usage_usec":7,"host_monotonic_ns":9}`,
-		"wrong verb":      `{"version":1,"verb":"clock","machine_id":"m1","cgroup":"/p/c","usage_usec":7,"host_monotonic_ns":9}`,
-		"wrong version":   `{"version":2,"verb":"cpu","machine_id":"m1","cgroup":"/p/c","usage_usec":7,"host_monotonic_ns":9}`,
-		"unknown field":   `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/p/c","usage_usec":7,"host_monotonic_ns":9,"x":1}`,
+		"negative usage":  `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/system.slice/shapebox-helper.service/persistent/c","usage_usec":-1,"host_monotonic_ns":9}`,
+		"no clock":        `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/system.slice/shapebox-helper.service/persistent/c","usage_usec":7,"host_monotonic_ns":0}`,
+		"foreign machine": `{"version":1,"verb":"cpu","machine_id":"m2","cgroup":"/system.slice/shapebox-helper.service/persistent/c","usage_usec":7,"host_monotonic_ns":9}`,
+		"wrong verb":      `{"version":1,"verb":"clock","machine_id":"m1","cgroup":"/system.slice/shapebox-helper.service/persistent/c","usage_usec":7,"host_monotonic_ns":9}`,
+		"wrong version":   `{"version":2,"verb":"cpu","machine_id":"m1","cgroup":"/system.slice/shapebox-helper.service/persistent/c","usage_usec":7,"host_monotonic_ns":9}`,
+		"unknown field":   `{"version":1,"verb":"cpu","machine_id":"m1","cgroup":"/system.slice/shapebox-helper.service/persistent/c","usage_usec":7,"host_monotonic_ns":9,"x":1}`,
 	} {
 		if s, e := observerScript(t, "echo '"+body+"'").CPU(context.Background(), ref); e == nil {
 			t.Errorf("cpu %s accepted: %+v", name, s)

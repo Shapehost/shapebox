@@ -318,8 +318,56 @@ Expected: the manifest lists `share/systemd/shapebox-control-plane.service`,
 `share/systemd/shapebox-control-plane-backup.service`,
 `share/systemd/shapebox-control-plane-backup.timer` and
 `share/sysusers.d/shapebox-control-plane.conf`; the count is `0`; `find` and the
-last `grep` print nothing. Copy `/ABSOLUTE/NEW/release` to the VM as
-`/root/release`.
+last `grep` print nothing.
+
+#### Compare the transfer before installation
+
+For the 17-file format-4 drill, retain the full reviewed Git commit
+(`REV`) and SHA-256 of the authenticated manifest (`MANIFEST_SHA256`)
+independently of the transfer. From the trusted checkout on the build
+side, check the exact tree to be copied. Use a protected directory without
+other writers. Use absolute paths and run as the owner of the extraction
+and the separate single-link manifest. This compares bytes and modes
+without executing any received file. It requires the preceding signature
+and archive verification.
+
+```sh
+python3 -IB /TRUSTED/CHECKOUT/scripts/lab/release_n_received.py --tree /ABSOLUTE/NEW/release \
+  --manifest "$O/$B.manifest.json" --manifest-sha256 "$MANIFEST_SHA256" --rev "$REV"
+```
+
+Require exit zero, 17 files and matching revision, version, manifest and
+archive digests. Preserve the receipt. For the transfer comparison, use
+a protected reference copy on isolated Linux. Run this same check there
+as root with a root-owned copy of the authenticated manifest. Require
+`root:root` throughout the reference and destination trees. Keep the checkout off the drill
+VM. Copy the reference to a fresh `/root/release` on the VM, preserving
+modes. Keep both trees free of other writers through the comparison.
+
+Run this Bash block on each Linux side with `TREE` set to the absolute,
+physical path of its root-owned copy without a trailing slash. On the VM
+set `TREE=/root/release`. Use matching GNU tar versions. This normalizes
+timestamps and traversal order while keeping file names, content, types
+and permissions. The transfer digest is separate from the archive digest.
+
+```bash
+(
+set -eu -o pipefail
+export LC_ALL=C
+unset TAR_OPTIONS
+cd -P -- "$TREE"
+test "$(pwd -P)" = "$TREE"
+bad=$(find . \( ! -uid 0 -o ! -gid 0 -o \( ! -type d ! -type f \) -o \( -type f ! -links 1 \) \) -print -quit)
+test -z "$bad"
+tar --sort=name --format=gnu --mtime=@0 --numeric-owner -cf - . | sha256sum
+)
+```
+
+Require a successful exit on both sides and equal SHA-256 values before
+using any files in step 3. Record both results. Stop on mismatch and
+investigate before retrying with a fresh copy. The comparison does not
+cover extended attributes or later changes. See the [isolated copy
+rehearsal](../reports/format4-rebuild-2026-12-14.md#received-release-copy).
 
 ### 2. Clean-host baseline (5 min)
 
@@ -619,6 +667,12 @@ evidence flags. The recorded stage `ipv6-deny` includes the denial flag and
 the last recorded drop count only if present. The producer updates the saved
 counters on success. A failed check leaves the earlier count in place.
 A false denial flag means the check did not verify denial.
+For a failed `ipv6-deny` check, the optional `ipv6_observation` field
+distinguishes an incomplete measurement (`incomplete`) from a completed
+measurement that did not establish denial (`unverified`). Neither value
+establishes the cause. Absence leaves the distinction unknown. Older
+strict readers reject receipts containing this field. Use the summary
+tool built from the same revision as the producer.
 Other nonempty stages become `other`.
 The summary omits identifiers, arbitrary strings and counter names.
 It cannot prove origin, explain the failure or authorize teardown.

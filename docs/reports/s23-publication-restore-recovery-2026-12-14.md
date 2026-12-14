@@ -64,3 +64,25 @@ installed source, helper or independent object-store results. SNP-56 keeps
 the five-attempt policy and existing release authority. SNP-59 and SNP-60
 still need installed verification. M4-02 still requires a second host
 and independent storage with the original host unavailable.
+
+## Data disk failure after the root disk arrived
+
+The [node-client regression](../../internal/nodeclient/publication_restore_failure_test.go)
+used an in-memory object store and a simulated helper. For each of
+publication formats 1 and 2, the test removed the stored data object or
+changed one byte without changing its size. The node reported the
+corresponding missing-object or integrity error. Only root bytes reached
+scratch. Neither case produced a prepared journal or seal, and the node
+refused a start request.
+
+One import is allowed per reconciliation pass. An independent pair
+completed on the next pass during the failed operation's backoff. Restoring
+the original object bytes left the first pair unprepared one nanosecond
+before the retry deadline. At the deadline the retry sealed the expected
+root and data bytes together. Another pass left both seal counts at one
+and the failure map empty.
+
+All four cases passed three times with Go 1.27.3 and the race detector
+on Linux ARM64. The macOS run could not open the Linux journal. This
+fixture does not exercise a live helper, provider or second host.
+M4-02 remains open.

@@ -1434,6 +1434,7 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 		_, e := restore(restoreCtx, vsock, "restore-network", []string{"/bin/busybox", "sh", "-c", configure + "; /bin/busybox sysctl -q -w net.ipv6.conf.eth0.disable_ipv6=1"})
 		if e != nil {
 			result.FailedStage = "restore-network"
+			result.IPv6Observation = ""
 			err = errors.Join(err, e)
 		}
 	}()
@@ -1466,6 +1467,7 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 			defer cancel()
 			if e := removeDenyProbeTable(cleanupCtx, n.net.ns); e != nil {
 				result.FailedStage = "deny-probe-cleanup"
+				result.IPv6Observation = ""
 				err = errors.Join(err, e)
 			}
 		}()
@@ -1476,6 +1478,7 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 	evidence := denyProbeEvidence{ns: n.net.ns, flows: flows, counters: n.net.counters, call: call}
 	negative := func(id, counter string, args ...string) error {
 		o, e := evidence.run(ctx, id, counter, args...)
+		result.recordIPv6Observation(id, o, e)
 		if e != nil {
 			return e
 		}

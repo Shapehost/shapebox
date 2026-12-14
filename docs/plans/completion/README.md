@@ -40,12 +40,21 @@ support withdrawals and immediate notice of urgent security changes.
 Each deployment controls its own external key manager, separate
 from storage. No beta release or Linux pair is qualified yet.
 
-The latest [locally staged build](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build)
-is `1072f7adf`. Its signing key was disposable. It has not been installed. The [execution log](execution.md#batch-four) separates
+The [public PR build rehearsal](../../reports/public-build-2026-12-14.md)
+at `6b365654c` reproduced the signed archive and matched public sources.
+Both network inventories passed offline. The full inventory had only
+558 bytes left. The [earlier lab build](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build)
+at `1072f7adf` remains separate. Both used disposable keys and neither
+was installed. Distribution remains on hold. The [execution log](execution.md#batch-four) separates
 the earlier 20-cycle failure, subsequent recovery and independent rerun.
 Check the [capacity review](../../reports/release-n-capacity-2026-12-13.md)
 and [profile sequence](../../reports/release-n-profile-sequence-2026-12-13.md)
 before scheduling another host action.
+
+The [merged build rehearsal](../../reports/merged-build-2026-12-14.md)
+at `5319f8aec` reproduced both builds and matched five public files.
+Emulated Linux extraction passed only on retry after a runtime error.
+Native Linux AMD64 validation and installed qualification remain open.
 
 ## What completion means
 

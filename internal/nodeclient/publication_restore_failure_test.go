@@ -26,6 +26,11 @@ import (
 // low sorts before high. Each has its own publication and disk bytes.
 func publicationRestorePairFixture(t *testing.T) (low, high machines.Command, backend *publicationTestBackend) {
 	t.Helper()
+	return publicationRestorePairVersion(t, snapshotexport.Version)
+}
+
+func publicationRestorePairVersion(t *testing.T, version int) (low, high machines.Command, backend *publicationTestBackend) {
+	t.Helper()
 	backend = &publicationTestBackend{objects: map[string][]byte{}}
 	engine, err := snapshotpublication.New(backend)
 	if err != nil {
@@ -39,11 +44,21 @@ func publicationRestorePairFixture(t *testing.T) (low, high machines.Command, ba
 		m.Data = hostruntime.SnapshotDisk{Bytes: int64(len(data)), SHA256: publicationHash([]byte(data))}
 		source.Snapshot = m
 		source.PublicationID = publication
-		p, err := engine.Publish(context.Background(), source.SourceSpec(), publication, bytes.NewReader([]byte(root)), bytes.NewReader([]byte(data)))
-		if err != nil {
-			t.Fatal(err)
+		rr, dr := strings.NewReader(root), strings.NewReader(data)
+		if version == snapshotexport.VersionV2 {
+			source.PublicationFormat = nodeV2Format()
+			p, err := engine.PublishV2(t.Context(), source.SourceSpec(), publication, source.PublicationFormat.EncoderProfile, rr, dr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source.PublicationManifestSHA256 = p.ManifestSHA256
+		} else {
+			p, err := engine.Publish(t.Context(), source.SourceSpec(), publication, rr, dr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source.PublicationManifestSHA256 = p.ManifestSHA256
 		}
-		source.PublicationManifestSHA256 = p.ManifestSHA256
 		command.OperationID, command.MachineID, command.AssignmentID = op, machine, assignment
 		command.SnapshotManifestSHA256 = m.SHA256()
 		command.PublicationRestore = &source
@@ -84,7 +99,7 @@ type publicationRestorePairHarness struct {
 	drains                atomic.Int32
 	mu                    sync.Mutex
 	helper                map[string]*hostruntime.PublicationImportStatus
-	written               map[string][]byte
+	written, sealed       map[string][]byte
 	begins, seals, aborts map[string]int
 	opens                 atomic.Int32
 	now                   time.Time
@@ -148,7 +163,7 @@ func (h *publicationRestorePairHarness) failureReport(w http.ResponseWriter, r *
 
 func newPublicationRestorePairHarness(t *testing.T, backend *publicationTestBackend, commands ...machines.Command) (*Client, *publicationRestorePairHarness) {
 	t.Helper()
-	h := &publicationRestorePairHarness{t: t, commands: map[string]machines.Command{}, abortGetFails: map[string]bool{}, abortFor: map[string]*machines.PublicationRestoreAbort{}, writeFails: map[string]bool{}, helper: map[string]*hostruntime.PublicationImportStatus{}, written: map[string][]byte{}, begins: map[string]int{}, seals: map[string]int{}, aborts: map[string]int{}, now: time.Now(), counted: map[string]int{}, lastAttempt: map[string]string{}, terminal: map[string]bool{}, reportFails: map[string]int{}, lostReply: map[string]int{}}
+	h := &publicationRestorePairHarness{t: t, commands: map[string]machines.Command{}, abortGetFails: map[string]bool{}, abortFor: map[string]*machines.PublicationRestoreAbort{}, writeFails: map[string]bool{}, helper: map[string]*hostruntime.PublicationImportStatus{}, written: map[string][]byte{}, sealed: map[string][]byte{}, begins: map[string]int{}, seals: map[string]int{}, aborts: map[string]int{}, now: time.Now(), counted: map[string]int{}, lastAttempt: map[string]string{}, terminal: map[string]bool{}, reportFails: map[string]int{}, lostReply: map[string]int{}}
 	for _, command := range commands {
 		h.commands[command.OperationID] = command
 	}
@@ -242,6 +257,7 @@ func newPublicationRestorePairHarness(t *testing.T, backend *publicationTestBack
 		Seal: func(_ context.Context, _ string, command machines.Command, _ executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
+			h.sealed[command.OperationID] = bytes.Clone(h.written[command.OperationID])
 			s := status(command, "prepared")
 			h.helper[command.OperationID] = &s
 			h.seals[command.OperationID]++
@@ -370,6 +386,107 @@ func TestPublicationRestoreCorruptChunkDoesNotStarveLaterRestores(t *testing.T) 
 	}
 	if len(c.publicationRestoreFailures) != 0 {
 		t.Fatal("failure record retained after success", c.publicationRestoreFailures)
+	}
+}
+
+// A verified root alone cannot make a disk pair startable. Fail the
+// second disk after the first reaches scratch, then repair the same object.
+func TestPublicationRestoreLateDataFailureAndRetry(t *testing.T) {
+	for _, version := range []int{snapshotexport.Version, snapshotexport.VersionV2} {
+		for _, tc := range []struct {
+			fault string
+			cause error
+			class PublicationRestoreFailureClass
+		}{
+			{"missing", snapshotpublication.ErrNotFound, PublicationRestoreStoreMissing},
+			{"corrupt", snapshotexport.ErrIntegrity, PublicationRestoreIntegrityMismatch},
+		} {
+			t.Run(fmt.Sprintf("v%d/%s", version, tc.fault), func(t *testing.T) {
+				low, high, backend := publicationRestorePairVersion(t, version)
+				ctx := t.Context()
+				engine, err := snapshotpublication.New(backend)
+				if err != nil {
+					t.Fatal(err)
+				}
+				source := low.PublicationRestore
+				spec := source.SourceSpec()
+				publication, err := engine.LookupVersioned(ctx, spec, source.PublicationID, version)
+				if err != nil || publication.ManifestSHA256 != source.PublicationManifestSHA256 {
+					t.Fatal("missing fixture manifest", err)
+				}
+				encoding, digest := "raw", spec.Data.SHA256
+				if publication.V2 != nil {
+					extent := publication.V2.Data.Extents[0]
+					encoding, digest = extent.Encoding, extent.StoredSHA256
+				}
+				key := "projects/" + spec.ProjectID + "/chunks/" + encoding + "/" + digest
+				original := bytes.Clone(backend.objects[key])
+				if len(original) == 0 || publicationHash(original) != digest {
+					t.Fatal("missing fixture data object")
+				}
+				if tc.fault == "missing" {
+					delete(backend.objects, key)
+				} else {
+					backend.objects[key][0] ^= 1
+				}
+				c, h := newPublicationRestorePairHarness(t, backend, low, high)
+				err = c.ReconcilePublicationRestores(ctx)
+				want := PublicationRestoreFailure{OperationID: low.OperationID, Class: tc.class, Attempt: 1, RetryAfter: publicationRestoreBackoffBase}
+				failures := publicationRestoreFailuresOf(err)
+				if !errors.Is(err, tc.cause) || len(failures) != 1 || failures[0] != want {
+					t.Fatalf("unexpected second disk failure: %v, %+v", err, failures)
+				}
+				partial := func() {
+					t.Helper()
+					id := low.OperationID
+					state, found, err := c.readPublicationRestore(low)
+					if err != nil || !found || state.Prepared != nil || state.Abort != nil || h.begins[id] != 1 || h.seals[id] != 0 || h.aborts[id] != 0 ||
+						h.helper[id] == nil || h.helper[id].State != "receiving" || string(h.written[id]) != "rooA\x00\x00\x00\x00" {
+						t.Fatalf("partial pair did not stay in scratch: %q, %v", h.written[id], err)
+					}
+					if _, err := c.RuntimeCommand(ctx, id, "start"); err == nil || err.Error() != "publication restore import not prepared" {
+						t.Fatalf("wrong start gate for partial pair: %v", err)
+					}
+				}
+				reconcile := func() {
+					t.Helper()
+					if err := c.ReconcilePublicationRestores(ctx); err != nil {
+						t.Fatal(err)
+					}
+				}
+				prepared := func(command machines.Command, attempts int, pair string) {
+					t.Helper()
+					id := command.OperationID
+					ready, err := c.publicationRestorePrepared(command)
+					if err != nil || !ready || h.begins[id] != attempts || h.seals[id] != 1 || h.aborts[id] != 0 || string(h.sealed[id]) != pair || string(h.written[id]) != pair {
+						t.Fatalf("expected one seal of %s after %d attempts, got %q at seal and %q afterward with %d attempts, %d seals: %v", pair, attempts, h.sealed[id], h.written[id], h.begins[id], h.seals[id], err)
+					}
+				}
+				partial()
+				// Admission permits one import per pass. The independent
+				// pair must finish on the first pass during A's backoff.
+				if h.begins[high.OperationID] != 0 || h.seals[high.OperationID] != 0 {
+					t.Fatal("multiple imports in one pass")
+				}
+				reconcile()
+				prepared(high, 1, "rooBdatB")
+				backend.mu.Lock()
+				backend.objects[key] = original
+				backend.mu.Unlock()
+				h.advance(publicationRestoreBackoffBase - time.Nanosecond)
+				reconcile()
+				partial()
+				h.advance(time.Nanosecond)
+				reconcile()
+				prepared(low, 2, "rooAdatA")
+				reconcile()
+				prepared(low, 2, "rooAdatA")
+				prepared(high, 1, "rooBdatB")
+				if len(c.publicationRestoreFailures) != 0 {
+					t.Fatal("failure retained after repair")
+				}
+			})
+		}
 	}
 }
 

@@ -103,6 +103,9 @@ jobs:
       - name: docscheck (register and document citations)
         run: go test -count=1 ./internal/docscheck
 
+      - name: Test Linux AMD64 archive with its own companion
+        run: bash scripts/ci/release-roundtrip.sh
+
   unit:
     name: unit tests
     if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}

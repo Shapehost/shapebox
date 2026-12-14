@@ -439,7 +439,7 @@ func (o ExternalObserver) Privilege(ctx context.Context, m MachineRef) (Privileg
 func (o ExternalObserver) CPU(ctx context.Context, m MachineRef) (CPUSample, error) {
 	var r CPUSample
 	e := o.run(ctx, &r, "cpu", machineArgs(m)...)
-	if e == nil && (r.Version != 1 || r.Verb != "cpu" || r.MachineID != m.ID || !strings.HasSuffix(r.Cgroup, "/"+m.CurrentOperationID) || r.UsageUSec < 0 || r.HostMonotonicNS <= 0) {
+	if e == nil && (r.Version != 1 || r.Verb != "cpu" || r.MachineID != m.ID || r.Cgroup != helperCgroup+m.CurrentOperationID || r.UsageUSec < 0 || r.HostMonotonicNS <= 0) {
 		e = errors.New("observer cpu envelope differs")
 	}
 	return r, e

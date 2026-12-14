@@ -123,6 +123,70 @@ agent, Firecracker, jailer, kernel and any initramfs must each fit within
 512 MiB. For a non-restore review, use a fixture without an `initrd` entry.
 Even a dangling link at that name prevents replay.
 
+## Review the lab02 reinstall baseline offline
+
+This check covers only the existing lab02 mount identified by `LAB_DATA`
+above. It grants no host access or installation approval.
+For a new review, use version 2 of the
+[offline baseline checker](../../scripts/lab/release_n_reinstall_preflight.py).
+Version 1 accepts manually summarized archive and journal flags. It cannot
+check the original counts or detect a failed marker probe. The checker
+without arguments still accepts version 1 for historical comparisons.
+
+1. Obtain the original stdout and process exit status from the same
+   [read-only marker observation](../../scripts/lab/teardown-baseline/main_linux.go).
+   Retain them together with the reviewed executable digest, host, boot and
+   direct DATA mount identity. Check these independently and exclude concurrent
+   changes. The observer takes no installer lock. Stop if evidence is missing,
+   transport failed or the observer returned 2.
+2. Use a private JSON file of at most 64 KiB. Follow the
+   [input schema and tests](../../scripts/lab/test_release_n_reinstall_preflight.py)
+   for the account, paths, units and storage fields. Supply actual sanitized
+   results from completed checks. Set the top-level `version` to `2`. Under
+   `teardown`, embed the original stdout object as `markers` without rewriting
+   fields, and set `marker_rc` to the observed integer exit status. Include the
+   sanitized `teardown-verify` result for the exact prior receipt in
+   `verification` when available. Use `null` if absent. Never include a
+   receipt, credentials or private keys.
+
+The [13 December observation](../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check)
+would yield this **blocked** `teardown` object.
+
+```json
+{
+  "marker_rc": 1,
+  "markers": {
+    "system_anchors": 24,
+    "data_anchors": 8,
+    "teardown_journal_present": false
+  },
+  "verification": null
+}
+```
+
+The observer returns 0 only for zero anchors and no journal. Any matching
+name requires 1. The three system directories each allow up to 65,536
+entries. The DATA mount point consumes one slot under `/var/lib`, so at
+most 196,607 system entries can be anchors. DATA has the same per-directory
+limit and the journal consumes one entry there.
+The checker rejects inconsistent counts and exit codes.
+
+Run the following command on the review machine, with `BASELINE` naming
+the complete private input file.
+
+```sh
+python3 -I -B scripts/lab/release_n_reinstall_preflight.py --require-v2 < "$BASELINE"
+```
+
+Exit 2 with JSON lists blockers. Exit 2 without JSON indicates invalid or
+incomplete input. Either outcome requires a stop. A verified receipt cannot
+clear prior markers. Preserve all archives and the dedicated account.
+Exit 0 covers only the supplied baseline subset and still reports
+`applicable=false`. The checker cannot establish freshness, receipt
+provenance, workspace ownership, released holds or an authorized
+[teardown inventory](../design/teardown-inventory-issuer.md). INS-46
+and the installed teardown and reinstall drill remain open.
+
 ## Compare a complete preflight capture
 
 For a review backed by the [node installer](../../cmd/shapebox/install.go),

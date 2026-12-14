@@ -107,3 +107,28 @@ func TestRefusals(t *testing.T) {
 	refuse(t, bytes.Replace(raw, []byte(`"guest_ready":true`), []byte(`"guest_ready":true,"unknown":"private"`), 1))
 	refuse(t, bytes.Replace(raw, []byte("private-guest"), bytes.Repeat([]byte("x"), maxReceipt), 1))
 }
+
+func TestObservationSummary(t *testing.T) {
+	for _, value := range []hostruntime.IPv6Observation{"incomplete", "unverified"} {
+		r := failure()
+		r.Evidence.Network.IPv6Observation = value
+		var out bytes.Buffer
+		if !collect(bytes.NewReader(encode(t, r)), &out) || !strings.Contains(out.String(), `"ipv6_observation":"`+string(value)+`"`) {
+			t.Fatal("missing observation", out.String())
+		}
+	}
+	for _, change := range []func(*hostruntime.NetworkEvidence){
+		func(n *hostruntime.NetworkEvidence) { n.IPv6Observation = "private" },
+		func(n *hostruntime.NetworkEvidence) { n.IPv6Denied = true },
+		func(n *hostruntime.NetworkEvidence) { n.FailedStage = "" },
+		func(n *hostruntime.NetworkEvidence) { n.FailedStage = "other" },
+	} {
+		r := failure()
+		r.Evidence.Network.IPv6Observation = "incomplete"
+		change(r.Evidence.Network)
+		var out bytes.Buffer
+		if collect(bytes.NewReader(encode(t, r)), &out) || out.Len() != 0 {
+			t.Fatal("contradictory observation accepted")
+		}
+	}
+}

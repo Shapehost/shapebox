@@ -84,13 +84,29 @@ def network_inputs():
     return required
 
 
+def inventory_files(raw):
+    # The outer pin always authenticates the original JSON bytes, regardless
+    # of the representation chosen by the trusted renderer.
+    files = document(raw, 1 << 20)
+    if set(files) == {'sha256_base64'}:
+        files = files['sha256_base64']
+        require(type(files) is dict and len(files) <= 10000, 'Invalid Base64 inventory')
+        for name, pin in files.items():
+            require(isinstance(pin, str) and len(pin) == 44, 'Invalid Base64 digest')
+            decoded = base64.b64decode(pin, validate=True)
+            require(len(decoded) == 32 and base64.b64encode(decoded).decode('ascii') == pin,
+                    'Noncanonical Base64 digest')
+            files[name] = decoded.hex()
+    return files
+
+
 def verify_inventory(root, manifest_sha):
     # Parse the same bytes whose digest was approved. Include all files in
     # the comparison, especially unlisted import candidates and bytecode.
     raw = bytearray()
     require(digest(root / 'source-sha256.json', 1 << 20, capture=raw) == manifest_sha,
             'Wrong source manifest')
-    files = document(bytes(raw), 1 << 20)
+    files = inventory_files(bytes(raw))
     required = network_inputs()
     require(required <= files.keys() and len(files) <= 10000 and 'source-sha256.json' not in files,
             'Incomplete source inventory')
@@ -131,11 +147,11 @@ def verify_inventory(root, manifest_sha):
     require(manifest_seen and seen == files.keys(), 'Missing source input')
 
 
-GUEST = '''import contextlib,hashlib,importlib.util,json,os,pathlib,re,stat,sys,tempfile
+GUEST = '''import base64,contextlib,hashlib,importlib.util,json,os,pathlib,re,stat,sys,tempfile
 from pathlib import Path
 if not __debug__: raise RuntimeError("Optimized guest refused")
 ''' + '\n'.join(inspect.getsource(fn) for fn in (
-    require, unique, document, parents, digest, network_inputs, verify_inventory)) + r'''
+    require, unique, document, parents, digest, network_inputs, inventory_files, verify_inventory)) + r'''
 bundle,candidate,config,initrd,manifest_sha,source_commit,cycles=sys.argv[1:]
 cycles=int(cycles);assert cycles in (2,100)
 root=pathlib.Path(bundle)

@@ -524,3 +524,41 @@ func TestDenyProbeLeftoverRecoveredOnlyInExactShape(t *testing.T) {
 		}
 	}
 }
+
+func TestIPv6ObservationFailureOnly(t *testing.T) {
+	for _, pool := range []bool{false, true} {
+		for _, tc := range []struct {
+			incomplete, cleanup bool
+			want                IPv6Observation
+		}{
+			{false, false, IPv6ObservationUnverified}, {true, false, IPv6ObservationIncomplete}, {true, true, ""},
+		} {
+			var run func(context.Context, string) (*NetworkEvidence, error)
+			var h *probeHost
+			if pool {
+				n, host := probeFixture(t, optedInLane())
+				run, h = n.Probe, host
+			} else {
+				n, host := smokeProbeFixture(t)
+				run, h = n.probe, host
+			}
+			const id = "ipv6-deny"
+			h.failProbeDelete = tc.cleanup
+			h.guest[id] = []func() error{func() error {
+				if tc.incomplete {
+					h.probe["foreign_after"] = 0
+				}
+				return strayDeny(h, id, "stray")()
+			}}
+			ctx, _ := probeCtx(t)
+			n, err := run(ctx, "/nonexistent/vsock")
+			wantStage := id
+			if tc.cleanup {
+				wantStage = "deny-probe-cleanup"
+			}
+			if err == nil || n.Passed() || n.IPv6Denied || n.FailedStage != wantStage || n.IPv6Observation != tc.want || h.execs[id] != 1 || n.Counters["ipv6_drops"] != 0 {
+				t.Fatalf("pool %v case %+v: %v %+v", pool, tc, err, n)
+			}
+		}
+	}
+}

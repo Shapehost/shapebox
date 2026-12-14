@@ -202,14 +202,28 @@ older harness. Reconcile the failed transfer before a fresh attempt. The
 single-launch and lost-acknowledgment rules above still apply.
 
 The [network launcher](../../scripts/lab/checkpoint_network_two_cycle_launcher.py)
-reads the approved `source-sha256.json` bytes once per check. Use a JSON
-object mapping canonical relative file paths to lowercase SHA-256 values.
+reads the approved `source-sha256.json` bytes once per check. The
+[renderer](#render-the-compact-inventory-offline) maps canonical relative
+paths to lowercase SHA-256 hex strings. If that map exceeds 1 MiB, the
+renderer writes a JSON object with one field, `sha256_base64`. Its value
+is the same path map with each full 32-byte digest encoded as 44 characters
+of standard padded Base64. The guest checks the encoding and converts those
+digests back to hex before comparing files. Keep the independent digest of
+the manifest itself in lowercase hex. Older launchers accept only the flat
+hex map. Use the launcher from the same reviewed revision as the renderer.
+
 Include every regular file except that manifest. Use at most 64 path
 components per entry and 128 MiB per file within the aggregate limits above.
 Include only directories needed for these files. Each file must have one
 link. Symlinks, bytecode, duplicate names, unlisted files and paths writable
 by group or others fail verification. Tracked empty files such as the log
 above are permitted outside the required inputs.
+
+Git tar entries can carry group-write permission. In a fresh protected
+directory, use a restrictive umask such as `077` and GNU tar options
+`--no-same-owner --no-same-permissions` when extracting as root. Check
+the resulting ownership and modes before verification. After a staging
+failure, preserve the evidence and reconcile the transfer before retrying.
 
 Use `network_inputs()` from the reviewed launcher for the minimum nonempty
 set. It includes the five network binaries, the qualification observer,
@@ -365,6 +379,12 @@ python3.12 -B -m unittest discover -s scripts/lab -p test_checkpoint_network_wit
 
 ## Render the compact inventory offline
 
+The [full inventory exceeded the limit](../reports/s29-joint-flow-2026-12-14.md#full-inventory-limit-reached)
+at `23533ebbe`. Measure again at the selected revision. If the full
+render is refused for size, keep the full archive for comparison and
+use the separate network-only procedure below in a fresh directory.
+Never use output from a failed render.
+
 Use the [renderer](../../scripts/lab/checkpoint_network_manifest.py) from a
 trusted checkout matching the reviewed source commit. Supply the exact
 uncompressed Git tar that will be extracted into the fresh bundle. Keep
@@ -383,11 +403,21 @@ python3 -I -B scripts/lab/checkpoint_network_manifest.py --binaries "$BIN" \
 shasum -a 256 "$WORK/source-sha256.json"
 ```
 
+The [full export rehearsal](../reports/network-manifest-5319f8aec-2026-12-14.md)
+covered the full `5319f8aec` export plus six programs, 8,168 entries
+in total. The flat hex map exceeded the limit by 1,595 bytes. The new
+renderer automatically switched to Base64 and left 161,747 bytes free.
+This switch preserves every file. Try the full export first, and
+distinguish a successful encoding change from a failed render.
+
 Record the hash of these exact bytes independently. Do not reformat the
 JSON or add a newline. A failed render requires a new output file. Require
 the normal inventory, source commit, binary, observer and config checks on
 delivery. The renderer cannot authenticate an archive or grant permission
-to launch.
+to launch. For an independent comparison, decode each Base64 value to
+32 bytes and compare its lowercase hex form with the SHA-256 of the named
+file. Reject missing or additional entries. If neither format fits, stop
+before delivery and review the separate export option below.
 
 For a **fresh network-only bundle**, the [reviewed smaller export](../reports/s29-joint-flow-2026-12-14.md#network-only-export-review)
 can omit historical evidence. Keep the full source for builds, CI,

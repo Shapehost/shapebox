@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 OPERATION = re.compile(r'[0-9a-f]{32}')
 MACHINE = re.compile(r'[A-Za-z0-9_-]{1,128}')
 CONTAINER = 'agents-cloud-android'
-HELPER_CGROUP_REL = '/system.slice/agents-cloud-helper.service/persistent'
+HELPER_CGROUP_REL = '/system.slice/shapebox-helper.service/persistent'
 HELPER_CGROUP = Path('/sys/fs/cgroup' + HELPER_CGROUP_REL)
 RUNTIME_BINARIES = ('jailer', 'firecracker')
 ADB_PORTS = (5555, 5037)

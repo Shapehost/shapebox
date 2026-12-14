@@ -359,6 +359,7 @@ func (n *smokeNetwork) probe(ctx context.Context, vsock string) (result *Network
 			defer cancel()
 			if e := removeDenyProbeTable(cleanupCtx, n.ns); e != nil {
 				result.FailedStage = "deny-probe-cleanup"
+				result.IPv6Observation = ""
 				err = errors.Join(err, e)
 			}
 		}()
@@ -369,6 +370,7 @@ func (n *smokeNetwork) probe(ctx context.Context, vsock string) (result *Network
 	evidence := denyProbeEvidence{ns: n.ns, flows: flows, counters: n.counters, call: call}
 	negative := func(id, counter string, args ...string) error {
 		o, e := evidence.run(ctx, id, counter, args...)
+		result.recordIPv6Observation(id, o, e)
 		if e != nil {
 			return e
 		}

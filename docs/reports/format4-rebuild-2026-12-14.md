@@ -624,3 +624,34 @@ All 17 extracted files and their directories matched. Tar ignored macOS
 provenance attributes during transfer. The container was removed on exit.
 This checks the earlier disposable build only. Native installation,
 qualification and production signing remain open.
+
+## Received release copy
+
+The [R8 transfer check](../runbooks/r8-fresh-install-drill.md#compare-the-transfer-before-installation)
+ran on a separate copy of the extraction from public PR #1080 at
+`6b365654c683db8bfaf646ee1d9b37fcc8930f54`. The disposable signing
+key's build record had SHA-256
+`c0730634fa23be2cacb7e738d4347a53b11b63e564f06ff2704453cef2eb2c20`.
+The Linux AMD64 companion ran under emulation in a network-disabled Linux
+ARM64 container. It verified the archive, refused extraction for the
+wrong version without leaving a destination, then extracted the requested
+version. Its extraction receipt matched the Mac result. All 17 files and
+their directories matched the expected inventory.
+
+The [offline checker](../../scripts/lab/release_n_received.py) accepted
+the separate copy. It refused a one-byte change in the sysusers file,
+a mode change on the guest agent, an external hard link and an extra file.
+Restoring the copy reproduced the original receipt. The GNU tar comparison
+also detected the changed bytes and mode, and its metadata check refused
+the extra link. The reference and restored copies had equal digests.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Authenticated manifest | `3aae9939a41b31108ec4089a3837317fa52cee35612b0e568e2c718f128c3fb7` |
+| Extraction receipt | `30d5ecfe7f1b883d1934d80e34e68bd005a095589e80aec868ca96800ff73cef` |
+| Received copy receipt | `0d946c91759d88335fdf9384777ce0c0454f3da1284b54eee0be89739fbfea64` |
+| Normalized transfer | `8991c34a71cec44d60f6405a5acafbc5265b9e9064ad09a288bff41657f7a3a6` |
+
+Both directories were on disposable temporary storage in one container.
+No transfer to a separate host, native AMD64 installation or qualification
+was attempted. The copy checker itself ran no release binaries.

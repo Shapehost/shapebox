@@ -1101,11 +1101,11 @@ class Record(unittest.TestCase):
         with self.assertRaises(record.Refused):
             record.release_pins(str(p))
 
-    def evidence(self, n_runs=3, entries=(('e1', 'c' * 64), ('e2', 'd' * 64), ('e1', 'c' * 64)), key_custody='onhost'):
+    def evidence(self, entries=(0, 1, 0), key_custody='onhost'):
         d = Path(tempfile.mkdtemp(prefix='lw12e-'))
         self.addCleanup(shutil.rmtree, str(d), True)
         rel = {'control-plane': 'a' * 64, 'control-plane-recovery': 'b' * 64}
-        status = {'success': True, 'finished_at': '2026-12-13T02:45:09Z', 'stages': [{'name': 'backup', 'duration_ms': 4000},
+        status = {'success': True, 'finished_at': '2026-12-14T03:03:27Z', 'stages': [{'name': 'backup', 'duration_ms': 4000},
                                                                                      {'name': 'verify', 'duration_ms': 3000}]}
         units = {'agents-cloud-control-plane.service': {'ActiveState': 'active'},
                  'agents-cloud-control-plane-backup.timer': {'ActiveState': 'active',
@@ -1113,15 +1113,21 @@ class Record(unittest.TestCase):
                                                              'RandomizedDelayUSec': '30min'}}
         def put(name, obj):
             (d / name).write_text('qga stdout\n' + json.dumps(obj) + '\n')
+        inventory = [
+            {'name': 'cp-20261214T030320Z', 'verified': True, 'encrypted': False,
+             'manifest_sha256': 'c' * 64, 'snapshot_at': '2026-12-14T03:03:20Z'},
+            {'name': 'cp-20261214T020320Z', 'verified': True, 'encrypted': True,
+             'manifest_sha256': 'd' * 64, 'snapshot_at': '2026-12-14T02:03:20Z'},
+        ]
         put('observe-before.json', {'observation': 'complete', 'run': RUN, 'release_sha256': dict(rel, vmctl='v' * 64), 'units': units,
-                                    'status': status, 'scratch_cluster': None})
+                                    'status': status, 'scratch_cluster': None, 'entries': inventory})
         put('observe-final.json', {'observation': 'complete', 'run': RUN, 'release_sha256': rel, 'units': units,
-                                   'status': dict(status, finished_at='2026-12-14T02:45:09Z'), 'scratch_cluster': None})
+                                   'status': status, 'scratch_cluster': None})
         put('scratch-provision.json', {'verdict': 'provisioned', 'run': RUN, 'role_attributes': {'super': False}})
         put('scratch-destroy.json', {'verdict': 'destroyed', 'run': RUN})
-        for i in range(n_runs):
-            n = i + 1
-            entry, msha = entries[i]
+        for n, index in enumerate(entries, 1):
+            backup = inventory[index]
+            entry, msha = backup['name'], backup['manifest_sha256']
             put('r%d.json' % n, {
                 'run': RUN, 'n': n, 'entry': entry, 'verdict': 'pass', 'key_custody': key_custody, 'release_sha256': rel,
                 'checks': {'served': True, 'fencing_complete': True},
@@ -1129,13 +1135,14 @@ class Record(unittest.TestCase):
                 'restored_state': {'marker_rows_target': 0, 'marker_after_snapshot_original': 1, 'projects_missing_in_target': 0,
                                    'projects_at_snapshot_original': 3, 'nodes_not_revoked': 0, 'unrevoked_sessions': 0},
                 'receipt': {'mode': 'fenced', 'completed': True, 'keys_differ_from_source': True, 'sha256': 'f' * 64,
-                            'backup_manifest_sha256': msha, 'source_snapshot_at': '2026-12-14T03:03:20.000000000Z',
+                            'backup_manifest_sha256': msha, 'source_snapshot_at': backup['snapshot_at'],
                             'total_ms': 1500, 'stages': [], 'artifacts': {'logical_mib': 0}},
-                'entry_record': {'manifest_sha256': msha, 'snapshot_at': '2026-12-14T05:03:20+02:00'},
+                'entry_record': {'manifest_sha256': msha, 'encrypted': backup['encrypted'],
+                                 'snapshot_at': '2026-12-14T%02d:03:20+02:00' % (5 - index)},
                 'key_bundle': {'result': 'verified' if key_custody == 'onhost' else 'offhost: attach'},
                 'times_utc': {'t0': '2026-12-14T10:00:%02d.000Z' % n,
                               't_serving': '2026-12-14T10:00:%02d.000Z' % (30 + 2*n)},
-                'rpo_s': 25000.0 + n, 'durations_s': {'rto_total': 30.0 + n, 'copy': 1.0, 'unseal': 0.0,
+                'rpo_s': 25000.0 + 3600 * index + n, 'durations_s': {'rto_total': 30.0 + n, 'copy': 1.0, 'unseal': 0.0,
                     'key_bundle_check': None if key_custody == 'offhost' else 1.0, 'verify_restore': 2.0,
                     'provision_target': 3.0, 'restore': 10.0, 'startup': 12.0}})
             put('cleanup-r%d.json' % n, {'verdict': 'clean', 'run': RUN, 'n': n})
@@ -1153,14 +1160,89 @@ class Record(unittest.TestCase):
         self.assertEqual(s['drill'], 'pass')
         self.assertEqual(s['distinct_entries'], 2)
         self.assertEqual(s['measured']['rto_s'], {'min': 31.0, 'max': 33.0})
-        self.assertEqual(s['measured']['drill_rpo_s'], {'min': 25001.0, 'max': 25003.0})
+        self.assertEqual(s['measured']['drill_rpo_s'], {'min': 25001.0, 'max': 28602.0})
         self.assertEqual(s['measured']['schedule_worst_case_rpo_s'], 86400 + 1800 + 7.0)
         self.assertIn('not judged', s['objectives']['status'])
         s = self.evaluate(self.evidence(key_custody='offhost'), key_custody='offhost')
         self.assertEqual(s['failures'], [])
         md = record.markdown(s)
-        self.assertIn('| r1 | `e1` |', md)
+        self.assertIn('| r1 | `cp-20261214T030320Z` |', md)
         self.assertIn('Objectives: not judged', md)
+
+    def test_restore_requires_one_verified_backup_in_the_initial_inventory(self):
+        for case, mutate in (
+                ('missing inventory', lambda doc: doc.pop('entries')),
+                ('malformed inventory', lambda doc: doc.update(entries={})),
+                ('absent entry', lambda doc: doc['entries'].pop()),
+                ('duplicate entry', lambda doc: doc['entries'].append(doc['entries'][1])),
+                ('unknown name', lambda doc: doc['entries'][1].update(name=ENTRY1)),
+                ('unverified', lambda doc: doc['entries'][1].update(verified=False)),
+                ('bad verification type', lambda doc: doc['entries'][1].update(verified=1)),
+                ('another digest', lambda doc: doc['entries'][1].update(manifest_sha256='e' * 64)),
+                ('missing encryption flag', lambda doc: doc['entries'][1].pop('encrypted')),
+                ('different encryption', lambda doc: doc['entries'][1].update(encrypted=False)),
+                ('invalid time', lambda doc: doc['entries'][1].update(snapshot_at=None)),
+                ('different snapshot', lambda doc: doc['entries'][1].update(snapshot_at='2026-12-14T02:03:20.000000001Z'))):
+            with self.subTest(case=case):
+                d = self.evidence()
+                path = d / 'observe-before.json'
+                doc = json.loads(path.read_text().splitlines()[-1])
+                mutate(doc)
+                path.write_text(json.dumps(doc) + '\n')
+                result = self.evaluate(d, objectives={'rpo_s': 90000, 'rto_s': 60, 'decided_by': 'fixture'})
+                self.assertEqual(result['drill'], 'fail')
+                self.assertIn('r2: expected one matching verified entry in observe-before', result['failures'])
+                self.assertFalse(result['runs'][1]['pass'])
+                self.assertLess(result['distinct_entries'], 2)
+                self.assertIn('not judged', result['objectives']['status'])
+                if result['distinct_entries'] == 1:
+                    self.assertEqual(result['measured']['drill_rpo_s']['max'], 25003.0)
+
+    def test_schedule_requires_complete_observations_in_the_same_window(self):
+        for phase, key, value, reason in (
+                ('before', 'run', '', 'invalid RUN'),
+                ('before', 'run', None, 'invalid RUN'),
+                ('final', 'run', None, 'different RUN'),
+                ('final', 'run', 'lw12-20261214-b', 'different RUN'),
+                ('before', 'observation', 'refused', 'observe-before is not complete'),
+                ('final', 'observation', None, 'observe-final is not complete'),
+                ('final', 'scratch_cluster', None, 'scratch cluster')):
+            with self.subTest(phase=phase, key=key, value=value):
+                d = self.evidence()
+                path = d / ('observe-%s.json' % phase)
+                doc = json.loads(path.read_text().splitlines()[-1])
+                if value is None:
+                    del doc[key]
+                else:
+                    doc[key] = value
+                path.write_text(json.dumps(doc) + '\n')
+                result = self.evaluate(d, objectives={'rpo_s': 90000, 'rto_s': 60, 'decided_by': 'fixture'})
+                self.assertEqual(result['drill'], 'fail')
+                self.assertTrue(any(reason in f for f in result['failures']), result['failures'])
+                self.assertIn('not judged', result['objectives']['status'])
+
+    def test_schedule_finish_order_uses_instants(self):
+        for first, last, expected in (
+                ('2026-12-14T05:45:09+01:00', '2026-12-14T04:45:09Z', None),
+                ('2026-12-14T04:45:09Z', '2026-12-14T04:45:09.000000001Z', None),
+                ('2026-12-14T04:45:09.000000001Z', '2026-12-14T04:45:09Z', 'backwards'),
+                ('2026-12-14T04:45:09Z', '2026-12-14T05:45:09+02:00', 'backwards'),
+                (None, '2026-12-14T04:45:09Z', 'invalid status.json finished_at before'),
+                ('2026-12-14T04:45:09Z', '2026-12-14T04:45:09+24:00', 'invalid status.json finished_at after')):
+            with self.subTest(first=first, last=last):
+                d = self.evidence()
+                for phase, value in (('before', first), ('final', last)):
+                    path = d / ('observe-%s.json' % phase)
+                    doc = json.loads(path.read_text().splitlines()[-1])
+                    doc['status']['finished_at'] = value
+                    path.write_text(json.dumps(doc) + '\n')
+                result = self.evaluate(d, objectives={'rpo_s': 90000, 'rto_s': 60, 'decided_by': 'fixture'})
+                if expected is None:
+                    self.assertEqual(result['failures'], [])
+                else:
+                    self.assertEqual(result['drill'], 'fail')
+                    self.assertTrue(any(expected in f for f in result['failures']), result['failures'])
+                    self.assertIn('not judged', result['objectives']['status'])
 
     def test_timing_evidence_must_match_each_restore(self):
         for key, value in (('rpo_s', 1), ('rpo_s', True), ('rpo_s', None),
@@ -1189,7 +1271,7 @@ class Record(unittest.TestCase):
                 self.assertEqual(result['drill'], 'fail')
                 self.assertFalse(result['runs'][0]['pass'])
                 self.assertEqual(result['measured']['rto_s']['min'], 32.0)
-                self.assertEqual(result['measured']['drill_rpo_s']['min'], 25002.0)
+                self.assertEqual(result['measured']['drill_rpo_s']['min'], 25003.0)
 
     def test_timing_rounding_and_offhost_custody(self):
         d = self.evidence(key_custody='offhost')
@@ -1248,6 +1330,12 @@ class Record(unittest.TestCase):
             ('verdict', set_('r1.json', ['verdict'], 'fail'), "r1: verdict 'fail'"),
             ('custody', set_('r2.json', ['key_custody'], 'offhost'), 'r2: key custody'),
             ('release', set_('r1.json', ['release_sha256', 'control-plane'], 'e' * 64), 'r1: binaries are not release N'),
+            ('before cp', set_('observe-before.json', ['units', 'agents-cloud-control-plane.service'], None),
+             'control plane not active before'),
+            ('before timer', set_('observe-before.json', ['units', 'agents-cloud-control-plane-backup.timer', 'ActiveState'], 'inactive'),
+             'backup timer not active before'),
+            ('before failed', set_('observe-before.json', ['status', 'success'], False), 'did not succeed before'),
+            ('before non-boolean', set_('observe-before.json', ['status', 'success'], 1), 'did not succeed before'),
             ('before release', set_('observe-before.json', ['release_sha256', 'control-plane-recovery'], 'e' * 64), 'observe-before'),
             ('check', set_('r1.json', ['checks', 'served'], False), 'r1: a check failed: served'),
             ('probe', set_('r1.json', ['startup_refusals', 'source_keys', 'result'], 'SERVED'), 'five startup refusals'),
@@ -1290,14 +1378,14 @@ class Record(unittest.TestCase):
         for name, mutate, expect in cases:
             with self.subTest(name=name):
                 if name == 'one entry':
-                    d = self.evidence(entries=(('e1', 'c' * 64),) * 3)
+                    d = self.evidence(entries=(0, 0, 0))
                 else:
                     d = self.evidence()
                     mutate(d)
                 s = self.evaluate(d)
                 self.assertEqual(s['drill'], 'fail', name)
                 self.assertTrue(any(expect in f for f in s['failures']), (name, s['failures']))
-        d = self.evidence(n_runs=4, entries=(('e1', 'c' * 64), ('e1', 'c' * 64), ('e1', 'c' * 64), ('e2', 'd' * 64)))
+        d = self.evidence(entries=(0, 0, 0, 1))
         set_('r4.json', ['verdict'], 'fail')(d)
         s = self.evaluate(d)
         self.assertEqual(s['distinct_entries'], 1)

@@ -22,6 +22,7 @@ import (
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/nodeclient"
 	"github.com/shapehost/shapebox/internal/release"
+	"github.com/shapehost/shapebox/scripts/lab/internal/recoveryreview"
 	"github.com/shapehost/shapebox/scripts/lab/m1review"
 	"golang.org/x/sys/unix"
 )
@@ -35,6 +36,8 @@ var digest = regexp.MustCompile("^[0-9a-f]{64}$")
 var id = regexp.MustCompile("^[0-9a-f]{32}$")
 
 type observation struct {
+	recovery                           recoveryreview.Pins
+	workspaceInode                     uint64
 	target                             m1review.Target
 	cpDigest, nodeDigest, helperDigest string
 	cpUnit                             m1review.Unit
@@ -61,7 +64,7 @@ func capture(read func() (observation, error), census func() ([]m1review.VMM, er
 		return empty, refused
 	}
 	return m1review.RestartSnapshot{
-		Complete: true, At: at, Target: a.target, ControlPlaneUnit: a.cpUnit,
+		Complete: true, At: at, Recovery: a.recovery, WorkspaceInode: a.workspaceInode, Target: a.target, ControlPlaneUnit: a.cpUnit,
 		ControlPlaneSHA256: a.cpDigest, NodeConfigSHA256: a.nodeDigest, HelperConfigSHA256: a.helperDigest,
 		ControlPlane: a.cp, Node: a.node, Helper: a.helper, Persistent: first,
 	}, nil
@@ -168,7 +171,59 @@ func configuredNode(raw []byte) (string, error) {
 	return cfg.ExpectedNodeID, nil
 }
 
-func readHost(ctx context.Context, data, agent string) (observation, error) {
+// Open each component relative to its protected parent. Never enumerate
+// directories or read any registry or workspace contents.
+func withRecovery(o observation, data string, uid, stateGID, parentGID uint32) (observation, error) {
+	seen := make(map[uint64]bool)
+	open := func(parent int, name string) (int, unix.Stat_t, error) {
+		var st unix.Stat_t
+		fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return -1, st, refused
+		}
+		if unix.Fstat(fd, &st) != nil || st.Mode&07777 != 0700 || st.Uid != uid ||
+			uint64(st.Dev) != o.target.DataDevice || st.Ino == 0 || seen[st.Ino] {
+			unix.Close(fd)
+			return -1, st, refused
+		}
+		seen[st.Ino] = true
+		return fd, st, nil
+	}
+	root, d, err := open(unix.AT_FDCWD, data)
+	if err != nil {
+		return observation{}, refused
+	}
+	defer unix.Close(root)
+	if d.Ino != o.target.DataInode || o.target.DataDevice == 0 {
+		return observation{}, refused
+	}
+	registry, state, err := open(root, "recovery-registry")
+	if err != nil {
+		return observation{}, refused
+	}
+	defer unix.Close(registry)
+	runtime, parent, err := open(root, "release-n-runtime")
+	if err != nil {
+		return observation{}, refused
+	}
+	defer unix.Close(runtime)
+	if state.Gid != stateGID || parent.Gid != parentGID {
+		return observation{}, refused
+	}
+	workspace, w, err := open(runtime, "workspace")
+	if err != nil {
+		return observation{}, refused
+	}
+	defer unix.Close(workspace)
+	if w.Gid != parentGID {
+		return observation{}, refused
+	}
+	o.recovery = recoveryreview.Pins{StateInode: state.Ino, ParentInode: parent.Ino}
+	o.workspaceInode = w.Ino
+	return o, nil
+}
+
+func readHost(ctx context.Context, data, agent string, recovery bool) (observation, error) {
 	var o observation
 	if (data != "/var/lib/shapebox" && data != "/var/lib/agents-cloud") || !digest.MatchString(agent) {
 		return o, refused
@@ -184,6 +239,14 @@ func readHost(ctx context.Context, data, agent string) (observation, error) {
 	t.AgentSHA256 = s.Artifacts[0].SHA256
 	t.MachineIDHash, t.BootID, t.FilesystemUUID, t.MountID = s.MachineIDHash, s.BootID, s.FilesystemUUID, s.MountID
 	t.DataDevice, t.DataInode = s.DataDevice, s.DataInode
+	if recovery {
+		o, err = withRecovery(o, data, 0, 61002, 0)
+		if err != nil || installer.ValidateRuntimeWorkspace(s, data+"/recovery-registry") != nil ||
+			installer.ValidateRuntimeWorkspace(s, data+"/release-n-runtime") != nil ||
+			installer.ValidateRuntimeWorkspace(s, data+"/release-n-runtime/workspace") != nil {
+			return observation{}, refused
+		}
+	}
 	o.cpUnit, o.cp, err = unit(ctx, "shapebox-control-plane.service")
 	if err != nil {
 		return o, refused
@@ -268,13 +331,14 @@ func hostView(proc string) bool {
 }
 
 func run(args []string, w io.Writer) error {
-	if len(args) != 2 || !digest.MatchString(args[1]) || (args[0] != "/var/lib/shapebox" && args[0] != "/var/lib/agents-cloud") || os.Geteuid() != 0 || !hostView("/proc") {
+	recovery := len(args) == 3 && args[2] == "--recovery"
+	if (len(args) != 2 && !recovery) || !digest.MatchString(args[1]) || (args[0] != "/var/lib/shapebox" && args[0] != "/var/lib/agents-cloud") || os.Geteuid() != 0 || !hostView("/proc") {
 		return refused
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	snapshot, err := capture(
-		func() (observation, error) { return readHost(ctx, args[0], args[1]) },
+		func() (observation, error) { return readHost(ctx, args[0], args[1], recovery) },
 		func() ([]m1review.VMM, error) { return m1review.PersistentCensus(os.DirFS("/proc")) },
 		monotonic,
 	)

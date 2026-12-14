@@ -259,6 +259,16 @@ or row.
 | Data volume | `volume` (tables, rows, dump bytes, sealed bytes, artifact references) and the receipt's `logical_mib` |
 | Environment | release hashes, `source.server_version`, `pg_dump_version`, the scratch cluster's `server_version` |
 
+The evaluator checks service and timer activity and backup success before
+and after the drill. Both observations must be complete and identify the
+same run. The final observation must explicitly report a null
+`scratch_cluster`. The final backup completion time must equal or follow
+the initial one. Each restore must match one verified entry in the initial
+inventory by name, manifest digest, encryption flag and snapshot instant.
+The operator chooses the newest and older verified backups and confirms
+the newest, older, newest sequence. The evaluator checks the minimum run
+and backup counts and leaves that ordering to the operator.
+
 The [offline timing check](../reports/s32-recovery-timing-2026-12-14.md)
 matches the selected backup's snapshot to the restore receipt and checks
 both elapsed times against the recorded instants. It allows one millisecond
@@ -295,8 +305,8 @@ it is sent or run.
 | `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
 | `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `3981e42bb95018a786e9509aa74ece527ac58f257a138fa38dcbddeb24e235ff` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
-| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `cfc8a66e1ac6cb5b71b6b4b469b1946e57072e2759abdf0851f1b64acda03a11` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `3eef7c09ad782b375d3c62e8933dda0257e894f2e54280e43503d4718bffb6e6` |
+| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `263dd63493459fd158049f3f1f09dd1b1c8f7489f87524867372a224f02862a7` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `7edac7948036aeb4ff345879fbf2a7c6cf7e9ab60c5f6d3b05dde72e3e081c7e` |
 
 ## Disposable local comparison
 

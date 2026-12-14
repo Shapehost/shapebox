@@ -37,6 +37,19 @@ pull request that changes the workflow's `runs-on` can name their labels
 fork, that run waits for a maintainer's approval
 ([public repository](#public-repository)).
 
+## Linux AMD64 archive test
+
+The lint job runs a format-4 round trip in the pinned Go container.
+It builds the five binaries from the clean checkout with a disposable
+test key and cached dependencies. The bootstrap verifier checks the
+companion before execution. The companion must verify the archive,
+refuse extraction with the wrong version without leaving a tree and
+extract the correct version. The test compares the extracted companion,
+licence and notice byte for byte. It removes its temporary directory on
+exit and publishes no artifacts. A pass applies to that checkout only.
+Independent reproducibility, production signing and installation remain
+separate requirements.
+
 ## Ground rules
 
 - `permissions: contents: read` for the whole workflow. No job gets a token
@@ -87,7 +100,7 @@ build cache. The hosted times are wall times of the whole job on
 
 | Job | Commands | Lab (test time) | Hosted (job) |
 | --- | --- | --- | --- |
-| `lint` | `gofmt -l .` (must print nothing), `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags artifactscale` of the packages with an `artifactscale` file (today `internal/cprecovery`), `go test ./internal/docscheck` | 17 s | 2 min 52 s |
+| `lint` | `gofmt -l .` (must print nothing), `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags artifactscale` of the packages with an `artifactscale` file (today `internal/cprecovery`), `go test ./internal/docscheck`, [Linux AMD64 archive test](../scripts/ci/release-roundtrip.sh) | 17 s | 2 min 52 s |
 | `unit` | `go test` of every package except `internal/hostruntime`, `internal/checkpoint` and `internal/nodeclient`, with one skip (below) | 178 s | 10 min 44 s |
 | `checkpoint` | `go test ./internal/checkpoint`; its own job because it is the slowest package after hostruntime (`TestCheckpointIOErrorInjectionAtEveryDurableBoundary` alone took 557 s) | 767 s | 24 min 27 s |
 | `nodeclient` | `go test ./internal/nodeclient`, `-timeout 110m`; its own job because the package takes about 29 minutes on the 4-CPU lab-host runner ([TST-137](security/findings-register.md#tst-137)) | 1,714 s (4 CPUs) | 4 min 50 s (test 174 s) |

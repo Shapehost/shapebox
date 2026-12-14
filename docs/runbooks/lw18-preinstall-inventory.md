@@ -167,8 +167,14 @@ line is reported separately. A false flag fails the
 The comparison also covers processor identity and feature sets, microcode,
 total memory, the OS image, BIOS, firmware packages and the selected NVMe
 model, firmware, vendor and size. It ignores processor order, flag order
-and transient CPU speeds. Compare topology and the remaining hardware
-worksheet fields separately. An empty difference list does not establish
+and transient CPU speeds. For topology, compare the reported socket,
+core-per-socket, thread-per-core and NUMA node counts. Each count must
+appear exactly once as a positive integer. Review CPU placement and
+offline CPUs separately. A `packages_sha256` difference means that the
+complete package listing changed, including any change in row order.
+Review the original protected records before attributing the difference
+to a package version. Record the remaining hardware worksheet fields
+separately. An empty difference list does not establish
 independent hardware or equal checkpoint classes. See the
 [synthetic comparison results](../reports/s07-paired-inventory-2026-12-14.md).
 

@@ -142,7 +142,7 @@ class ObserverTests(unittest.TestCase):
             proc, empty = root / 'proc', root / 'empty'
             empty.mkdir()
             other = 'c' * 32
-            helper = '0::/system.slice/agents-cloud-helper.service/persistent/'
+            helper = '0::/system.slice/shapebox-helper.service/persistent/'
 
             def scan(ops, pid):
                 with patch.object(observer.os, 'getpid', return_value=pid):
@@ -183,7 +183,7 @@ class ObserverTests(unittest.TestCase):
         proc, cg = root / 'proc', root / 'cg'
         (cg / OP).mkdir(parents=True)
         (cg / OP / 'cgroup.procs').write_text('70\n')
-        helper = '0::/system.slice/agents-cloud-helper.service/persistent/' + OP
+        helper = '0::/system.slice/shapebox-helper.service/persistent/' + OP
 
         def process(pid, ppid, argv, exe, cgroup='0::/user.slice/session-1.scope', threads=None):
             entry = proc / str(pid)
@@ -197,7 +197,7 @@ class ObserverTests(unittest.TestCase):
             for tid, status in (threads or {}).items():
                 (entry / 'task' / str(tid)).mkdir(parents=True)
                 (entry / 'task' / str(tid) / 'status').write_text(status)
-        good = ('Name:\tfirecracker\nUid:\t61000\t61000\t61000\t61000\nGid:\t62000\t62000\t62000\t62000\n'
+        good = ('Name:\tfirecracker\nUid:\t71000\t71000\t71000\t71000\nGid:\t72000\t72000\t72000\t72000\n'
                 'NoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\n')
         process(1, 0, ['/sbin/init'], 'systemd')
         process(50, 1, ['sshd: lab@notty'], 'sshd')
@@ -211,7 +211,7 @@ class ObserverTests(unittest.TestCase):
     def privilege_body(self, proc, cg, outputs=None):
         outputs = {INSPECT: CONTAINER + '\n',
                    ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.Privileged}}', 'agents-cloud-android'): 'true\n'} if outputs is None else outputs
-        proof = {'launched': {'process': {'pid': 70}}, 'prepared': {'runtime_uid': 61000, 'runtime_gid': 62000, 'network_mode': 'isolated_no_nic'},
+        proof = {'launched': {'process': {'pid': 70}}, 'prepared': {'runtime_uid': 71000, 'runtime_gid': 72000, 'network_mode': 'isolated_no_nic'},
                  'launched_process_verified': True, 'prepared_resources_verified': True}
         with patch.object(observer.os, 'getpid', return_value=53):
             return observer.privilege(FakeRuntime(outputs), proof, OP, OP, proc=proc, cgroups=cg)
@@ -222,12 +222,12 @@ class ObserverTests(unittest.TestCase):
             body = self.privilege_body(proc, cg)
         self.assertEqual(body['vmm_pid'], 70)
         self.assertEqual(body['vmm_exe'], 'firecracker')
-        self.assertEqual(body['vmm_cgroup'], '/system.slice/agents-cloud-helper.service/persistent/' + OP)
+        self.assertEqual(body['vmm_cgroup'], '/system.slice/shapebox-helper.service/persistent/' + OP)
         self.assertEqual(len(body['vmm_threads']), 2)
-        self.assertEqual(body['vmm_threads'][0], {'uid': ['61000'] * 4, 'gid': ['62000'] * 4, 'seccomp': '2', 'no_new_privs': '1',
+        self.assertEqual(body['vmm_threads'][0], {'uid': ['71000'] * 4, 'gid': ['72000'] * 4, 'seccomp': '2', 'no_new_privs': '1',
                                                   'cap_eff': '0000000000000000', 'cap_prm': '0000000000000000'})
         self.assertEqual(body['helper_cgroup_members'], [{'pid': 70, 'exe': 'firecracker'}])
-        self.assertEqual((body['runtime_uid'], body['runtime_gid'], body['runtime_network_mode']), (61000, 62000, 'isolated_no_nic'))
+        self.assertEqual((body['runtime_uid'], body['runtime_gid'], body['runtime_network_mode']), (71000, 72000, 'isolated_no_nic'))
         self.assertTrue(body['ownership_verified'])
         self.assertEqual(body['host_container_runtimes'], [])
         # The observer's own lineage names the container but is excluded.
@@ -236,7 +236,7 @@ class ObserverTests(unittest.TestCase):
         self.assertIs(body['guest_container_privileged'], True)
 
     def test_privilege_reports_host_docker_and_android_processes(self):
-        helper = '0::/system.slice/agents-cloud-helper.service/persistent/' + OP
+        helper = '0::/system.slice/shapebox-helper.service/persistent/' + OP
         extra = [(90, 1, ['/usr/bin/dockerd', '-H', 'fd://'], 'dockerd'),
                  (91, 1, ['/usr/bin/containerd'], 'containerd'),
                  (92, 1, ['/usr/bin/containerd-shim-runc-v2', '-namespace', 'moby', '-id', CONTAINER], 'containerd-shim-runc-v2'),
@@ -259,7 +259,7 @@ class ObserverTests(unittest.TestCase):
                        ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.Privileged}}', 'agents-cloud-android'): 'false\n'}
             body = self.privilege_body(proc, cg, outputs)
             self.assertIs(body['guest_container_privileged'], False)
-            proof = {'launched': {'process': {'pid': 70}}, 'prepared': {'runtime_uid': 61000, 'runtime_gid': 62000},
+            proof = {'launched': {'process': {'pid': 70}}, 'prepared': {'runtime_uid': 71000, 'runtime_gid': 72000},
                      'launched_process_verified': True, 'prepared_resources_verified': False}
             with patch.object(observer.os, 'getpid', return_value=53):
                 body = observer.privilege(FakeRuntime({}), proof, OP, OP, proc=proc, cgroups=cg)
@@ -326,13 +326,23 @@ class ObserverTests(unittest.TestCase):
                 observer.main(['--workspace', ws, 'leaks', '--operation', OP])
         self.assertEqual(json.loads(stdout.getvalue()), {'version': 1, 'verb': 'leaks', 'operations': [OP], 'live_processes': [], 'work_paths': [], 'cgroups': [], 'namespaces': [], 'host_adb_listeners': []})
 
+    def test_installed_helper_cgroup_matches_runtime_and_driver(self):
+        root = Path(__file__).resolve().parents[2]
+        group = '/system.slice/shapebox-helper.service'
+        self.assertIn('const DelegatedCgroupRoot = "/sys/fs/cgroup' + group + '"',
+                      (root / 'internal/hostruntime/cgroup.go').read_text())
+        self.assertIn('const helperCgroup = "' + group + '/persistent/"',
+                      (root / 'internal/androidacceptance/observer.go').read_text())
+        self.assertEqual(observer.HELPER_CGROUP_REL, group + '/persistent')
+        self.assertEqual(observer.HELPER_CGROUP, Path('/sys/fs/cgroup' + group + '/persistent'))
+
     def test_cpu_reads_only_the_runtime_cgroup_usage(self):
         with tempfile.TemporaryDirectory() as root:
             groups = Path(root)
             (groups / OP).mkdir()
             (groups / OP / 'cpu.stat').write_text('usage_usec 123456\nuser_usec 100000\nsystem_usec 23456\n')
             got = observer.cpu(OP, cgroups=groups, monotonic_ns=lambda: 77)
-            self.assertEqual(got, {'cgroup': observer.HELPER_CGROUP_REL + '/' + OP, 'usage_usec': 123456, 'host_monotonic_ns': 77})
+            self.assertEqual(got, {'cgroup': '/system.slice/shapebox-helper.service/persistent/' + OP, 'usage_usec': 123456, 'host_monotonic_ns': 77})
             for bad in ('user_usec 1\n', 'usage_usec x\n', 'usage_usec -1\n', 'usage_usec 1\nusage_usec 2\n', 'usage_usec 1\n' + 'x' * 5000):
                 with self.subTest(bad=bad[:30]):
                     (groups / OP / 'cpu.stat').write_text(bad)
