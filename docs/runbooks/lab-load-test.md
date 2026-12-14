@@ -307,6 +307,9 @@ counts as missing). For version 1 recordings, it checks the manifest
 structure, report timestamps and `recorded_run` verdict against the run
 ID. A failed verdict ends the ladder. A passing one also needs a matching
 steady duration and positive integer counts for reported HTTP percentiles.
+At the proposed step, version 1 control-plane HTTP p50, p90 and p99 must
+follow the [histogram buckets and ranks](../reports/s34-http-ranks-2026-12-14.md).
+Quantiles at the same rank must report the same bucket.
 For a passing multi-tenant step with any version 1 recording, the earliest
 drain must follow the latest steady start across all tenants. Missing or
 disjoint phase times give exit 2. Read the shared steady time beside the

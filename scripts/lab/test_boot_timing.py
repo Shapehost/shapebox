@@ -519,6 +519,54 @@ class RunTests(Fixture):
         self.assertTrue(s['cleanup_verified'])
         self.assertEqual(list((self.host.base / 'runs').iterdir()), [])
 
+    def test_nested_cache_scope_survives_hidden_hypervisor_flag(self):
+        facts = self.host.facts()
+        facts.update(nested=False, cpu={'hypervisor_flag': False})
+        with patch.object(self.host, 'facts', return_value=facts):
+            code, exc, rec = self.main(pairs='1')
+        self.assertEqual(code, 0, exc)
+        self.assertTrue(rec['host']['nested'])
+        self.assertFalse(rec['host']['cpu']['hypervisor_flag'])
+        self.assertFalse(rec['parent_cache_controlled'])
+
+    def test_timeout_wins_over_marks_published_after_wait(self):
+        original = bt.Serial.start
+
+        def late(reader):
+            wait = reader.ready.wait
+
+            def timed_out(timeout):
+                wait(timeout)
+                return False
+
+            reader.ready.wait = timed_out
+            original(reader)
+
+        with patch.object(bt.Serial, 'start', late):
+            rec, s = self.failed('ok', 'ready mark deadline exceeded')
+        self.assertIn('ready', s['marks_seconds'])
+        self.assertTrue(s['cleanup_verified'])
+
+    def test_serial_failure_after_ready_invalidates_sample(self):
+        original = bt.Serial.run
+
+        def failed_drain(reader):
+            original(reader)
+            if reader.eof:
+                reader.error = 'serial drain failed'
+
+        with patch.object(bt.Serial, 'run', failed_drain):
+            rec, s = self.failed('ok', 'serial drain failed')
+        self.assertTrue(s['cleanup_verified'])
+        self.assertEqual(rec['summary']['cold']['valid_samples'], 0)
+
+    def test_launch_time_counts_against_ready_deadline(self):
+        # The console arrives immediately after a slow process launch.
+        times = iter([0])
+        with patch.object(bt.time, 'monotonic_ns', side_effect=lambda: next(times, 5_000_000_001)):
+            rec, s = self.failed('ok', 'ready mark deadline exceeded')
+        self.assertTrue(s['cleanup_verified'])
+
     def test_serial_flood_fails(self):
         rec, s = self.failed('flood', 'serial output exceeded 2 MiB')
         self.assertTrue(s['cleanup_verified'])
@@ -547,7 +595,9 @@ class RunTests(Fixture):
         self.assertFalse(s['cleanup_verified'] or s['valid'])
         self.assertIn('cgroup still has processes; retaining runtime files', s['cleanup_errors'])
         self.assertTrue((self.host.base / 'runs' / rec['run_id'] / s['id']).exists())
-        self.assertEqual(len(rec['samples']), 2)
+        self.assertEqual(len(rec['samples']), 1)
+        self.assertEqual(len(self.jailer_calls()), 1)
+        self.assertEqual(rec['summary']['cached']['valid_samples'], 0)
 
     def assert_refused(self, message, pairs='1'):
         code, exc, rec = self.main(pairs=pairs)

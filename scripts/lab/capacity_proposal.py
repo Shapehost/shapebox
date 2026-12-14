@@ -33,7 +33,8 @@ CAPACITY_REFUSAL = "api_no_capacity"
 HTTP_FAMILY = "shapebox_http_request_duration_seconds"
 # internal/soak/report.go maps +Inf to the last finite HTTP bucket in
 # internal/metrics/http.go. The summary alone cannot disambiguate those ranks.
-HTTP_LAST_BUCKET = 30.0
+HTTP_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30)
+HTTP_LAST_BUCKET = HTTP_BUCKETS[-1]
 HTTP_ROUTES = frozenset({"admin", "auth", "health", "node", "other", "project", "static"})
 RSS_METRIC = "shapebox_process_resident_memory_bytes"
 MACHINES_MARGIN = 0.75
@@ -397,11 +398,29 @@ def _action_p99(name):
     return get
 
 
+def _check_http_ranks(source, row, count):
+    # soak.latencies selects the first cumulative bucket that covers q * count.
+    # A shared rank must select the same bucket, even when it represents +Inf.
+    previous_rank, previous = 0, 0
+    for key, q in (("p50_seconds", 0.5), ("p90_seconds", 0.9), ("p99_seconds", 0.99)):
+        rank = math.ceil(q * count)
+        value = row.get(key)
+        if (type(value) not in (int, float) or value not in HTTP_BUCKETS or value < previous
+                or (rank == previous_rank and value != previous)):
+            raise ReceiptError(f"{source}: inconsistent HTTP {key} for {count} observations")
+        previous_rank, previous = rank, value
+
+
 def _route_classes(tenants, cp_target):
     out = {}
     for t in tenants:
         seen = set()
-        for lat in t.report.get("latencies") or []:
+        latencies = t.report.get("latencies")
+        if latencies is None:
+            continue
+        if not isinstance(latencies, list) or not all(isinstance(row, dict) for row in latencies):
+            raise ReceiptError(f"{t.source}: invalid latency summary")
+        for lat in latencies:
             if lat.get("family") != HTTP_FAMILY or lat.get("target") != cp_target:
                 continue
             labels = lat.get("labels")
@@ -417,6 +436,8 @@ def _route_classes(tenants, cp_target):
             if not isinstance(rc, str) or rc not in HTTP_ROUTES or rc in seen:
                 raise ReceiptError(f"{t.source}: unknown or repeated HTTP route class")
             seen.add(rc)
+            if t.run.get("record_version") == 1:
+                _check_http_ranks(t.source, lat, count)
             v = lat.get("p99_seconds")
             if v is None and not lat.get("count"):
                 continue
