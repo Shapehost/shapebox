@@ -547,7 +547,8 @@ func (r *Runner) admit(ctx context.Context, machine bool, submit func() (string,
 		return id, op, nil
 	}
 	var refusal *userclient.APIError
-	if errors.As(err, &refusal) && refusal.Status >= 400 && refusal.Status < 500 && refusal.Status != 408 {
+	if errors.Is(err, errBeforeMutation) ||
+		(errors.As(err, &refusal) && refusal.Status >= 400 && refusal.Status < 500 && refusal.Status != 408) {
 		if machine {
 			r.fleet.cancelCreate()
 		}

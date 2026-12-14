@@ -84,8 +84,9 @@ func errorCategory(err error) string {
 }
 
 var (
-	errBadState   = errors.New("machine entered a non-recoverable state")
-	errExecFailed = errors.New("exec returned non-zero")
+	errBeforeMutation = errors.New("client rotation failed before submission")
+	errBadState       = errors.New("machine entered a non-recoverable state")
+	errExecFailed     = errors.New("exec returned non-zero")
 )
 
 // UserAPI implements API with internal/userclient. Calls are serialized
@@ -180,16 +181,16 @@ func (a *UserAPI) mutate(ctx context.Context, fn func(c *userclient.Client, name
 	defer a.mu.Unlock()
 	if a.requests >= requestsPerState {
 		if err := a.rotateLocked(ctx); err != nil {
-			return nil, err
+			return nil, errors.Join(errBeforeMutation, err)
 		}
 	}
 	a.requests++
 	a.seq++
 	name := fmt.Sprintf("soak-%s-%d", a.runID, a.seq)
 	data, err := fn(a.client, name)
-	if err != nil && strings.Contains(err.Error(), "login required") {
+	if err != nil && err.Error() == "login required" {
 		if rerr := a.rotateLocked(ctx); rerr != nil {
-			return nil, rerr
+			return nil, errors.Join(errBeforeMutation, rerr)
 		}
 		a.requests++
 		data, err = fn(a.client, name+"-r")

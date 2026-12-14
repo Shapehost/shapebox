@@ -65,9 +65,12 @@ func TestUserAPIReadAfterFailedRotation(t *testing.T) {
 	f := &rotationFixture{failSecond: true}
 	api := f.open(t)
 	api.requests = requestsPerState
-	if _, _, err := api.Create(t.Context()); err == nil || f.admissions.Load() != 0 {
-		t.Fatalf("unexpected admission during failed rotation: %v", err)
+	r, _ := drainRunner(t, api, false, nil, nil)
+	r.phase.Store(PhaseSteady)
+	if !r.runAction(t.Context(), 1, "create") || r.drain(t.Context()) != 0 || f.admissions.Load() != 0 {
+		t.Fatal("failed login before dispatch must not charge an unresolved admission")
 	}
+
 	states, err := api.Machines(t.Context())
 	if err != nil || states["m1"].Observed != "running" || f.logins.Load() != 2 || api.requests != requestsPerState {
 		t.Fatalf("inventory after failed rotation: %v logins=%d requests=%d", err, f.logins.Load(), api.requests)
