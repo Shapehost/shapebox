@@ -386,6 +386,12 @@ func checkCapacityEvidence(target string, t *targetSamples, add func(Check)) {
 	valid := true
 	for _, s := range t.all {
 		if !s.OK {
+			switch s.Error {
+			case invalidCapacity:
+				observed, valid = true, false
+			case invalidHolds:
+				holdsObserved, holdsValid = true, false
+			}
 			continue
 		}
 		scrapes++

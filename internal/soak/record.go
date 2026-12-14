@@ -32,7 +32,8 @@ const (
 )
 
 // Sample is one scrape of one target. Values are keyed by metrics.SeriesKey.
-// NaN values are dropped (JSON cannot carry them).
+// Nonfinite accounting values invalidate the scrape. Other nonfinite values
+// are dropped because JSON cannot carry them.
 type Sample struct {
 	Time   time.Time          `json:"t"`
 	Target string             `json:"target"`
@@ -167,6 +168,13 @@ func (d recordDigest) summary() RecordSummary {
 	return RecordSummary{Rows: d.rows, SHA256: hex.EncodeToString(d.digest.Sum(nil))}
 }
 
+// A duplicate or nonfinite accounting observation is invalid evidence even
+// when the scrape failure ratio remains within tolerance.
+const (
+	invalidCapacity = "invalid_capacity"
+	invalidHolds    = "invalid_holds"
+)
+
 // Scraper fetches and filters one exposition per target.
 type Scraper struct {
 	Client      *http.Client
@@ -206,17 +214,30 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 		out.Error = "parse"
 		return out
 	}
-	out.OK = true
-	out.Values = map[string]float64{}
+	values := map[string]float64{}
 	for _, v := range exp.Samples {
-		if math.IsNaN(v.Value) || math.IsInf(v.Value, 0) {
-			continue
-		}
 		if base, ok := strings.CutSuffix(v.Name, "_bucket"); ok && !s.KeepBuckets[base] {
 			continue
 		}
-		out.Values[v.Key()] = v.Value
+		key := v.Key()
+		nonfinite := math.IsNaN(v.Value) || math.IsInf(v.Value, 0)
+		if _, duplicate := values[key]; duplicate || nonfinite {
+			switch v.Name {
+			case "shapebox_storage_holds", "shapebox_storage_holds_disk_mib":
+				out.Error = invalidHolds
+				return out
+			case "shapebox_capacity_reserved", "shapebox_capacity_allocatable",
+				"shapebox_capacity_reserved_machines", "shapebox_observability_snapshot_timestamp_seconds":
+				out.Error = invalidCapacity
+				return out
+			}
+		}
+		if nonfinite {
+			continue
+		}
+		values[key] = v.Value
 	}
+	out.OK, out.Values = true, values
 	return out
 }
 

@@ -459,7 +459,7 @@ Output files (all 0600):
 | --- | --- |
 | `run.json` | run ID, phase start times, configuration summary and tolerances, `drain_remaining`; with `preserve_on_failure`, also `preserve_on_failure`, `preserved_failure` and the kept labels in `preserved` |
 | `preserved.json` | only with `preserve_on_failure` after a failure: the recovery record (see [preserving a failed machine](#preserving-a-failed-machine)) |
-| `samples.jsonl` | one line per target scrape: phase, success, an error category (`unreachable`, `status`, `parse`), and values keyed by series |
+| `samples.jsonl` | one line per target scrape: phase, success, an error category (`request`, `unreachable`, `status`, `parse`, `invalid_capacity`, `invalid_holds`), and values keyed by series |
 | `events.jsonl` | one line per action: phase, worker, action, harness machine ordinal (`m00001`), outcome, error category, seconds, the opaque operation ID when the API returned one, and for canary events the lifecycle `step` |
 | `streams.jsonl` | only after a `stream` session: one line per session (see [browser stream sessions](#browser-stream-sessions-optional)) |
 | `inventory/` | optional, written by the operator: `<node>.baseline.json` and `<node>.final.json` (see [kernel-object inventory](#kernel-object-inventory)) |
@@ -667,6 +667,13 @@ storage hold gauge must include both count and disk MiB for every hold
 kind on each successful scrape, including zeros. Older records containing
 only a valid machine count support machine accounting but cannot establish
 resource headroom or rule out hold leaks.
+
+A duplicate series or nonfinite reading in the capacity gauges, database
+snapshot timestamp or storage hold gauges invalidates the entire scrape.
+The recorder saves `invalid_capacity` or `invalid_holds` without any sample
+values. The corresponding evidence check fails even within the scrape
+failure tolerance. Older recordings cannot reveal duplicates overwritten
+or nonfinite values dropped during collection.
 
 | Check | Metric | Fails when |
 | --- | --- | --- |
