@@ -285,16 +285,16 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 	if e != nil {
 		return result, e
 	}
-	return publishCompletion(result, done)
+	b, e := json.Marshal(done)
+	if e == nil {
+		e = exclusive(filepath.Join(journal, "complete.json"), b, 0600)
+	}
+	return completionResult(result, done, e)
 }
 
 // Service health alone does not establish a completed installation.
 // Preserve the observed states for diagnosis even if the journal write fails.
-func publishCompletion(result Result, done completion) (Result, error) {
-	b, err := json.Marshal(done)
-	if err == nil {
-		err = exclusive(filepath.Join(result.JournalPath, "complete.json"), b, 0600)
-	}
+func completionResult(result Result, done completion, err error) (Result, error) {
 	if err != nil {
 		result.Status = "Incomplete"
 		return result, err
