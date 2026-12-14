@@ -554,6 +554,64 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		}
 	})
 
+	// Both failures happen after the real pg_restore has committed. Takeover
+	// normally retains node identities, so it must run the full failure fence
+	// even if the last step (publishing the receipt) is what failed.
+	t.Run("interrupted restore requires a fresh target", func(t *testing.T) {
+		for _, stage := range []string{"pg_restore", "receipt"} {
+			t.Run(stage, func(t *testing.T) {
+				target := newTarget(t, admin, restoreURL, schema, srcCfg.ExternalOrigin)
+				o := takeover(target)
+				o.PostgresBin = interruptedRestoreTools(t, pgBin, stage, target.cfg.RecoveryReceiptFile)
+				r, err := cprecovery.Restore(ctx, o)
+				if !errors.Is(err, cprecovery.ErrRefused) || r.Completed || r.FailedStage != stage || r.Fencing == nil || r.Fencing.RevokedNodes < 1 || r.Fencing.RetiredCertificates < 1 {
+					t.Fatalf("interrupted restore: err=%v completed=%t stage=%q fence=%+v", err, r.Completed, r.FailedStage, r.Fencing)
+				}
+				tdb := openTarget(t, target.dsn)
+				var active int
+				if err := tdb.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM nodes WHERE state<>'Revoked')+
+ (SELECT count(*) FROM node_certificates WHERE status<>'retired')+
+ (SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL)`).Scan(&active); err != nil || active != 0 {
+					t.Fatal("interrupted restore left active identities", active, err)
+				}
+				if _, err := cprecovery.LoadReceipt(target.cfg.RecoveryReceiptFile); err == nil {
+					t.Fatal("interrupted restore allowed startup")
+				}
+				raw, err := os.ReadFile(target.cfg.RecoveryReceiptFile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if stage == "pg_restore" {
+					var refusal cprecovery.Receipt
+					if json.Unmarshal(raw, &refusal) != nil || refusal.Completed || refusal.FailedStage != stage {
+						t.Fatal("missing refusal receipt after lost completion")
+					}
+					for _, path := range []string{target.cfg.NodeCACertFile, target.cfg.NodeCAKeyFile, target.cfg.ExecutionSigningKeyFile} {
+						if _, err := os.Lstat(path); !os.IsNotExist(err) {
+							t.Fatal("installed key before verification", err)
+						}
+					}
+				} else if string(raw) != "occupied" {
+					t.Fatal("overwrote the occupied receipt path")
+				}
+				if _, err := cprecovery.Restore(ctx, takeover(target)); !errors.Is(err, cprecovery.ErrRefused) {
+					t.Fatal("accepted retry in the interrupted installation", err)
+				}
+			})
+		}
+		fresh := newTarget(t, admin, restoreURL, schema, "https://retry.dr.test")
+		r, err := cprecovery.Restore(ctx, opts(fresh))
+		if err != nil || !r.Completed || r.BackupManifestSHA256 != verified.ManifestSHA256 {
+			t.Fatal("fresh fenced retry", err)
+		}
+		tdb := openTarget(t, fresh.dsn)
+		loaded, err := cprecovery.LoadReceipt(fresh.cfg.RecoveryReceiptFile)
+		if err != nil || loaded.CheckConfig(fresh.cfg) != nil || loaded.CheckDatabase(ctx, tdb) != nil {
+			t.Fatal("fresh retry failed startup checks", err)
+		}
+		checkRecoveryPublication(t, ctx, tdb, ref)
+	})
+
 	t.Run("fenced restore", func(t *testing.T) {
 		target := newTarget(t, admin, restoreURL, schema, "https://restored.dr.test")
 		receipt, err := cprecovery.Restore(ctx, opts(target))
@@ -1061,4 +1119,32 @@ func otherMajorTools(t *testing.T, major int) string {
 		t.Fatal(err)
 	}
 	return real
+}
+
+// interruptedRestoreTools forwards version and archive listing calls. For
+// restores it loses the success signal or occupies the preflighted receipt
+// path only after the actual database transaction succeeded.
+func interruptedRestoreTools(t *testing.T, bin, stage, receipt string) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(recoveryDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+	for _, name := range []string{"pg_dump", "pg_restore"} {
+		body := "#!/bin/sh\nset -eu\n" + quote(filepath.Join(bin, name)) + " \"$@\"\n"
+		if name == "pg_restore" {
+			body += "case \" $* \" in *' --dbname='*) "
+			if stage == "pg_restore" {
+				body += "kill -TERM $$"
+			} else {
+				body += "umask 077; set -C; printf occupied > " + quote(receipt)
+			}
+			body += ";; esac\n"
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
 }

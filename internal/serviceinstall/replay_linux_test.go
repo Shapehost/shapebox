@@ -103,3 +103,33 @@ func TestTicketRecordOmitsDigest(t *testing.T) {
 		t.Fatal("ticket recorded beyond inode metadata")
 	}
 }
+
+func TestInterruptedCompletionReplay(t *testing.T) {
+	journal := rootFixture(t)
+	p := fixturePlan()
+	intent := installIntentBytes(p)
+	path := filepath.Join(journal, "intent.json")
+	if err := exclusive(path, intent, 0600); err != nil {
+		t.Fatal(err)
+	}
+	partial := filepath.Join(journal, "complete.json")
+	for _, body := range []string{"", `{"version":1,"plan_sha256":`} {
+		if body != "" {
+			if err := exclusive(partial, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			got, err := replay(context.Background(), p, journal, filepath.Join(journal, "state"))
+			if !errors.Is(err, ErrRecoveryRequired) || got.Status != "Incomplete" {
+				t.Fatalf("interrupted replay: %+v %v", got, err)
+			}
+		}
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != string(intent) {
+			t.Fatal("intent changed", err)
+		}
+		if raw, err := os.ReadFile(partial); (body == "" && !os.IsNotExist(err)) || (body != "" && (err != nil || string(raw) != body)) {
+			t.Fatal("completion changed", err)
+		}
+	}
+}

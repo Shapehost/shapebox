@@ -223,6 +223,9 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 		if err != nil {
 			return r, err
 		}
+		if r.CleanupSyncUnconfirmed {
+			fmt.Fprintln(os.Stderr, "warning: restore committed but receipt cleanup sync failed. Startup may refuse after reboot. Keep the staging link intact if it reappears.")
+		}
 		return r, nil
 	}
 	return nil, errors.New("unknown command")

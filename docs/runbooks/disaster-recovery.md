@@ -268,11 +268,11 @@ Then it runs `pg_restore --single-transaction --exit-on-error --no-owner
 --no-privileges`, and in one `REPEATABLE READ` transaction re-checks the
 selected schema, migration rows and checksums, inventory and [publication references
 and excluded counts](../reports/s32-restored-publications-2026-12-14.md) before fencing. Keys are installed `0600`
-only after that commit, and the receipt is written last. If anything fails
-after `pg_restore` started, the tool applies **full node fencing** where the
-schema exists and writes an incomplete receipt; the control plane refuses to
-start with it. Retain such a target for inspection; a retry needs a fresh
-database and receipt path.
+only after that commit, and the receipt is written last. On failure after
+`pg_restore` starts, the tool attempts full node fencing and an incomplete
+receipt. If restore fails or its result is unknown, keep the target offline.
+Follow the [interrupted restore procedure](#interrupted-restore) and retry
+in a fresh installation.
 
 ## Startup gate
 
@@ -537,3 +537,36 @@ Limits:
   schema name and cannot rename it.
 - Original object owners and grants are not reproduced (`--no-owner
   --no-privileges`, as before). A superuser restore drops them too.
+
+## Interrupted restore
+
+**If restore exits unsuccessfully or its result is unknown, keep the target
+offline.** On a reported error after `pg_restore` starts, the tool attempts
+full node fencing, even during takeover, and tries to write an incomplete
+receipt. The [interruption test](../reports/s32-interrupted-restore-2026-12-14.md)
+covers loss of the database tool's success signal and a failure to create
+the final receipt. An occupied receipt path is never overwritten. The startup
+gate rejects missing and incomplete receipts.
+
+Use a protected directory on a local filesystem supporting hard links and
+directory sync. Keep it under one operator's control throughout restore.
+The writer syncs a private staging file and its directory, creates the
+configured receipt name as a second link, syncs the directory again, then
+removes the staging name to commit. Startup requires a single link, so a
+failure before commit leaves the configured receipt absent or blocked.
+Existing single-link receipts still work.
+
+**Preserve every `.restore-pending-*` file with the failed installation.**
+Never point startup at one, copy it into place or remove a link to force
+startup. Removing the second link can make a failed receipt appear complete.
+
+If the final directory sync after commit fails, the CLI warns on standard
+error. The committed receipt is usable, but a reboot may bring back the
+staging link and block startup. Recheck startup after reboot. If blocked,
+preserve both names and retry in a fresh installation.
+
+A process or host failure can prevent cleanup. Treat an unknown outcome as
+uncertain even if startup checks pass. Retain the failed installation for
+inspection, including any keys already written. Retry with a fresh database,
+installation directory, key paths and receipt path. Keep takeover fencing in
+place throughout.

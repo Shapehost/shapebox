@@ -1966,7 +1966,8 @@ These checks leave all tracker states and gate decisions unchanged.
 | M5-02 | [Resume and predecessor collection evidence](../../reports/release-n-lw8-disk-2026-12-13.md#restore-evidence-review) at `a12fc416f` | [`fb6ae964f`](../../reports/release-n-lw8-disk-2026-12-13.md#paired-disk-growth-and-cleanup-on-14-december) |
 | M6-04 | [Typed APK refusals, fork identity and cleanup](execution.md#parallel-source-checks) at `dc754a624` | [`4c242a0b5`](../../reports/s31-android-fork-write-2026-12-14.md#final-source-readback) |
 | M6-05 | [Template limitations and copied identifiers](../../android-limitations-and-fork.md) | [`e12fe12d8`](../../runbooks/android-managed-acceptance.md#local-validation-no-lab) |
-| M7-01 | [Sealed recovery and scratch identity](../../reports/scheduled-copy-2026-12-14.md) at `6a64a7267` | [`6f154436b`](../../runbooks/control-plane-dr-drill.md#measurements-this-produces) |
+| M7-01 | [Sealed recovery and scratch identity](../../reports/scheduled-copy-2026-12-14.md) at `6a64a7267` and [scoring at `6f154436b`](../../runbooks/control-plane-dr-drill.md#measurements-this-produces) | [Local interrupted takeover and fresh retry at `8e3b11c6a`](../../reports/s32-interrupted-restore-2026-12-14.md) |
+| M7-02 | [Issuer outage and per-tenant checks](execution.md#integrated-build-and-interruption-tests) | [Local create and stop during database outages at `36cf6e6e0`](../../reports/s35-database-outage-http-2026-12-14.md) |
 | M7-05 | [Absolute sysusers path build and staging](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build) at `1072f7adf` | [`5319f8aec`](../../reports/merged-build-2026-12-14.md) |
 
 M4-04 also includes the [quota reuse check](../../reports/local-storage-recovery-2026-12-13.md#collection-during-restore-completion)

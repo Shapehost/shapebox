@@ -366,9 +366,9 @@ func fence(ctx context.Context, tx *sql.Tx, schema string, revokeNodes bool) (Fe
 }
 
 // Restore performs the verified, fenced restore. All refusals before the
-// pg_restore stage leave the target untouched. After restore starts, any
-// failure applies full node fencing and writes an incomplete receipt, which
-// the control plane refuses to start with.
+// pg_restore stage leave the target untouched. On subsequent errors it
+// attempts full node fencing and an incomplete receipt. Keep the target
+// offline after any failure, including uncertain receipt publication.
 func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	started := time.Now()
 	clock := &stageClock{}
@@ -497,6 +497,9 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	failed := func(stage, reason string) (Receipt, error) {
 		clock.end()
 		r.Completed, r.FailedStage, r.Stages = false, stage, clock.stages
+		// A prior takeover fence preserved nodes. Only report full failure
+		// fencing if the cleanup transaction itself commits.
+		r.Fencing = nil
 		r.TotalMillis = time.Since(started).Milliseconds()
 		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
 		defer stop()
@@ -578,8 +581,11 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	r.Completed, r.Stages = true, clock.stages
 	r.RestoredAt = time.Now().UTC()
 	r.TotalMillis = time.Since(started).Milliseconds()
-	if err = createPrivateJSON(cfg.RecoveryReceiptFile, r); err != nil {
-		return r, refuse("receipt", err.Error())
+	r.CleanupSyncUnconfirmed, err = publishReceipt(cfg.RecoveryReceiptFile, r, createPrivateJSON, syncDir, os.Remove)
+	if err != nil {
+		// The takeover transaction retained the source node identities.
+		// Losing the final receipt still requires the full failure fence.
+		return failed("receipt", "completion receipt publication failed")
 	}
 	return r, nil
 }

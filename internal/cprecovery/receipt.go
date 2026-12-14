@@ -43,6 +43,10 @@ const (
 // installation unless the receipt is complete and matches its database,
 // configuration and loaded keys.
 type Receipt struct {
+	// CleanupSyncUnconfirmed is a post-commit warning for the caller.
+	// It is never part of the persisted receipt or its format.
+	CleanupSyncUnconfirmed bool `json:"-"`
+
 	Format               string                `json:"format"`
 	Completed            bool                  `json:"completed"`
 	FailedStage          string                `json:"failed_stage,omitempty"`

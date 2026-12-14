@@ -59,7 +59,7 @@ before scheduling another host action.
 The [merged build rehearsal](../../reports/merged-build-2026-12-14.md)
 at `5319f8aec` reproduced both builds and matched five public files.
 Emulated Linux extraction passed only on retry after a runtime error.
-Native Linux AMD64 validation and installed qualification remain open.
+Native Linux AMD64 validation of `5319f8aec` and installed qualification remain open.
 
 ## What completion means
 
