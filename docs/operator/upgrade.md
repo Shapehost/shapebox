@@ -98,8 +98,8 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
      [checkpoint restriction](#suspended-ram-checkpoints-restrict-host-changes)
      below). With fresh installation as the only supported procedure, set it
      when you install.
-  Without the opt-in, every receipt and profile is byte-identical to REV_S3's.
-  See the rollback notes below.
+  Without the opt-in, receipts omit `network.allow_retry`. A failed IPv6
+  probe can still add a field older readers reject (see rollback limits).
 
 ## Suspended RAM checkpoints restrict host changes
 
@@ -925,8 +925,15 @@ commands changed. No migration and no wire change.
   - an older control plane refuses the result, the provenance authorization
     and the restart path's re-read of such a receipt, which is why it is
     upgraded first.
-  Receipts of smokes that did not retry are byte-identical, so none of this
-  applies to them.
+- **Failed IPv6 probes.** A failed `ipv6-deny` check can write
+  `network.ipv6_observation` even with allow-probe retries disabled.
+  Strict readers predating that field, including REV_S3, reject receipts
+  that contain it. Use `node-agent smoke-inspect` from the helper's revision
+  to [inspect the retained failure](nodes.md#qualification-awaiting-explicit-recovery).
+  The value `incomplete` means the measurement did not finish. With
+  `unverified`, the measurement completed but did not establish denial.
+  An absent field leaves that distinction unknown. Neither value identifies
+  the cause. Preserve the original receipt.
 - **Fleet route retention, release N (readers and root history budget).**
   This helper reads retired fleet routes
   (`fleet/<owner>/retired-routes/<op>.json`,

@@ -309,6 +309,11 @@ receipt for that reason (only the 5-minute challenge expiry applies).
 
 REV_S3's A3/B3 helpers are frozen. Any helper change ships in the next release.
 
+The compatibility comparisons here isolate the retry change. They assume
+the receipt omits the later `network.ipv6_observation` diagnostic. An
+`ipv6-deny` failure can carry that field independently of retries, and
+[older strict readers reject it](operator/upgrade.md).
+
 - **(b)** is node-only, so it works with A3/B3 helpers and an unchanged CP.
   This is its real advantage.
 - **(a)** adds an evidence field. The strict decoders in section 2 decide what
@@ -535,8 +540,9 @@ change is visible in the receipt, as the #596 review asked, not silent.
      transition tool may change the profile or move only one unit, it must
      refuse an opt-in profile unless the node unit's target executable is
      release R or later.
-3. **Without the opt-in,** receipts are byte-identical to REV_S3's, which a
-   golden test pins (section 7).
+3. **Without the opt-in,** the retry change adds no receipt fields. A
+   golden test pins the REV_S3 fixture (section 7). See section 4.5 for
+   the separate IPv6 diagnostic.
 
 ### 5.5 Observability
 
