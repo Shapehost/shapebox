@@ -67,14 +67,28 @@ type Exit struct {
 	Marker  Marker
 }
 
+// RecoveryObservation records the three directories on the same XFS mount
+// as DATA. The collector must check the paths, ownership, modes and mount
+// identity at each read without opening registry or workspace contents.
+type RecoveryObservation struct {
+	Pins           recoveryreview.Pins
+	WorkspaceInode uint64
+}
+
+func (r RecoveryObservation) validWorkspace(data uint64) bool {
+	w := r.WorkspaceInode
+	return w != 0 && w != data && w != r.Pins.StateInode && w != r.Pins.ParentInode
+}
+
 type Observation struct {
-	Target                              Target
-	Watch                               Exit
-	Before                              Sample
-	HelperRunning, SingleStartSucceeded bool
-	BeforeMarker                        Marker
-	StartedAt, ExitedAt                 time.Duration
-	Start                               Exit
+	WatchRecovery, BeforeRecovery, StartRecovery RecoveryObservation `json:",omitzero"`
+	Target                                       Target
+	Watch                                        Exit
+	Before                                       Sample
+	HelperRunning, SingleStartSucceeded          bool
+	BeforeMarker                                 Marker
+	StartedAt, ExitedAt                          time.Duration
+	Start                                        Exit
 }
 
 func (u Unit) matches(name, body string) bool {
@@ -134,7 +148,28 @@ func reviewTarget(a Approval, p serviceinstall.Plan, t Target, recovery *recover
 // Review covers only the two observer portions of R4. It does not evaluate
 // the independent control-plane reads or grant approval for a live run.
 func Review(a Approval, p serviceinstall.Plan, o Observation) error {
-	if err := reviewTarget(a, p, o.Target, nil); err != nil {
+	if o.WatchRecovery != (RecoveryObservation{}) || o.BeforeRecovery != (RecoveryObservation{}) || o.StartRecovery != (RecoveryObservation{}) {
+		return errors.New("unexpected recovery observation")
+	}
+	return reviewRevocation(a, p, o, nil)
+}
+
+// ReviewWithRecovery checks the same R4 evidence for the opt-in layout.
+// Supply approved from the independent installation review, never from the
+// observed guest. Workspace identity must remain stable across all three reads.
+func ReviewWithRecovery(a Approval, p serviceinstall.Plan, o Observation, approved recoveryreview.Pins) error {
+	r := o.WatchRecovery
+	marker := o.Watch.Marker.Inode
+	if r != o.BeforeRecovery || r != o.StartRecovery || r.Pins != approved ||
+		!r.validWorkspace(o.Target.DataInode) || marker == approved.StateInode ||
+		marker == approved.ParentInode || marker == r.WorkspaceInode {
+		return errors.New("invalid or changed recovery directories")
+	}
+	return reviewRevocation(a, p, o, &approved)
+}
+
+func reviewRevocation(a Approval, p serviceinstall.Plan, o Observation, approved *recoveryreview.Pins) error {
+	if err := reviewTarget(a, p, o.Target, approved); err != nil {
 		return err
 	}
 	t := o.Target
@@ -231,8 +266,8 @@ func ReviewRestartContinuity(a Approval, p serviceinstall.Plan, operation, contr
 	var pins *recoveryreview.Pins
 	if beforeCP.Recovery != (recoveryreview.Pins{}) {
 		pins = &beforeCP.Recovery
-		w := beforeCP.WorkspaceInode
-		if w == 0 || w == pins.StateInode || w == pins.ParentInode || w == beforeCP.Target.DataInode {
+		observed := RecoveryObservation{Pins: *pins, WorkspaceInode: beforeCP.WorkspaceInode}
+		if !observed.validWorkspace(beforeCP.Target.DataInode) {
 			return errors.New("invalid recovery workspace")
 		}
 	} else if beforeCP.WorkspaceInode != 0 {

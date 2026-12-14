@@ -230,7 +230,10 @@ the R2 approval.
 
 Only in the slot that the coordinator wrote (P-R4). After R4, install A has no
 usable node. Its teardown is LW14 (or the reviewed teardown of that sitting).
-Never re-enroll the same identity.
+Never re-enroll the same identity. Prepare [complete private observation](../reports/m1-format4-2026-12-13.md#private-r4-collection-and-review)
+before starting. The displayed change list alone cannot establish
+the two settlement periods. Keep the independent verdict with the
+action receipts and control-plane evidence.
 
 1. Precondition reads: `L status` (if R2 ran here, `settled` passed), and NODE
    Ready with an empty plan (the `revoke` step checks both again).

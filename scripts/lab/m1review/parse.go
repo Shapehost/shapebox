@@ -33,7 +33,7 @@ func ParseNodeShow(raw string, rc int, at time.Duration) (NodeSnapshot, error) {
 // Never use the helper's properties as a node sample.
 func HelperRunning(raw string, rc int, at time.Duration) bool {
 	s, err := parseShow(raw, rc, at, "shapebox-helper.service")
-	return err == nil && s.Active == "active"
+	return err == nil && s.Active == "active" && s.Restarts == 0
 }
 
 func parseShow(raw string, rc int, at time.Duration, unit string) (NodeSnapshot, error) {

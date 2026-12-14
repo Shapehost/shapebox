@@ -16,23 +16,43 @@ import (
 
 func fixture(t *testing.T, data string) (Approval, serviceinstall.Plan, Observation) {
 	t.Helper()
+	return revocationFixture(t, data, false)
+}
+
+func revocationFixture(t *testing.T, data string, recovery bool) (Approval, serviceinstall.Plan, Observation) {
+	t.Helper()
 	now := time.Unix(1780000000, 0).UTC()
 	sha := strings.Repeat("a", 64)
 	agent := installer.Artifact{Kind: "node-agent", Path: "/opt/shapebox-input/node-agent", SHA256: sha}
 	pin := func(name string) serviceinstall.Pin {
 		return serviceinstall.Pin{Path: "/etc/shapebox-input/" + name, SHA256: sha}
 	}
-	trust, profile := pin("runtime.json"), pin("profile.json")
+	trust, profile := pin("runtime-trust.json"), pin("smoke-profile.json")
 	p := serviceinstall.Plan{
 		Version: 1, CreatedAt: now, AutomaticQualification: true,
 		Account: serviceinstall.Account{Name: "shapebox", UID: 61002, GID: 61002, Home: "/nonexistent", Shell: "/usr/sbin/nologin"},
-		Agent:   agent, NodeConfig: pin("node.json"), ServerCA: pin("server.pem"), NodeCA: pin("node.pem"), HelperPreflight: pin("preflight.json"), RuntimeTrust: &trust, SmokeProfile: &profile,
+		Agent:   agent, NodeConfig: pin("node.json"), ServerCA: pin("server-ca.pem"), NodeCA: pin("node-ca.pem"), HelperPreflight: pin("preflight.json"), RuntimeTrust: &trust, SmokeProfile: &profile,
 		Snapshot: installer.Snapshot{Status: "PreflightPassed", ObservedAt: now, DataDir: data, MachineIDHash: sha, MountID: "42", DataDevice: 25, DataInode: 12, FilesystemUUID: "c2b3c4d5-1234-4321-8123-456789012345", BootID: "a2b3c4d5-1234-4321-8123-456789012345", Artifacts: []installer.ArtifactObservation{{Kind: agent.Kind, Path: agent.Path, SHA256: sha, SizeBytes: 10}}},
 	}
 	p.Config = serviceinstall.Config{
 		Installer:           installer.Config{EnableService: true, DataDir: data, Artifacts: []installer.Artifact{agent}, MinMemoryBytes: 1, MinDiskBytes: 1, NodeConfigFile: p.NodeConfig.Path},
 		HelperPreflightFile: p.HelperPreflight.Path, SmokeProfileFile: profile.Path,
 		Runtime: &serviceinstall.RuntimeConfig{TrustFile: trust.Path, Capacity: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072}},
+	}
+	p.Snapshot.Filesystem = "xfs"
+	p.Snapshot.MemoryAvailableBytes, p.Snapshot.MemoryTotalBytes = 6<<30, 8<<30
+	p.Snapshot.DiskAvailableBytes = 64 << 30
+	if recovery {
+		p.Config.RebootRecovery = &serviceinstall.RebootRecoveryConfig{
+			StateDirectory: data + "/recovery-registry", AllowedParents: []string{data + "/release-n-runtime"},
+		}
+		p.RebootRecovery = &serviceinstall.RebootRecoveryPlan{Parents: make([]serviceinstall.InstallRecord, 1)}
+		state, parent := &p.RebootRecovery.State, &p.RebootRecovery.Parents[0]
+		state.Path, state.Mode, state.GID = p.Config.RebootRecovery.StateDirectory, 0700, 61002
+		state.Device, state.Inode = p.Snapshot.DataDevice, 13
+		state.BootID, state.FilesystemUUID = p.Snapshot.BootID, p.Snapshot.FilesystemUUID
+		*parent = *state
+		parent.Path, parent.Inode, parent.GID = p.Config.RebootRecovery.AllowedParents[0], 14, 0
 	}
 	p = serviceinstall.SealPlan(p)
 	if err := serviceinstall.ValidatePlan(p); err != nil {
@@ -63,6 +83,10 @@ func fixture(t *testing.T, data string) (Approval, serviceinstall.Plan, Observat
 	}
 	o := Observation{Target: target, Watch: exit(100, time.Second), Before: Sample{Complete: true, At: 152 * time.Second, Active: "inactive", Sub: "dead"},
 		HelperRunning: true, SingleStartSucceeded: true, BeforeMarker: m, StartedAt: 153 * time.Second, ExitedAt: 163 * time.Second, Start: exit(104, 163*time.Second)}
+	if recovery {
+		observed := RecoveryObservation{Pins: recoveryreview.Pins{StateInode: 13, ParentInode: 14}, WorkspaceInode: 15}
+		o.WatchRecovery, o.BeforeRecovery, o.StartRecovery = observed, observed, observed
+	}
 	return a, p, o
 }
 
@@ -269,5 +293,69 @@ func TestRestartContinuity(t *testing.T) {
 				t.Fatal("accepted inconsistent restart observations")
 			}
 		})
+	}
+}
+
+func TestRevocationRecovery(t *testing.T) {
+	pins := recoveryreview.Pins{StateInode: 13, ParentInode: 14}
+	for _, data := range []string{"/var/lib/shapebox", "/var/lib/agents-cloud"} {
+		a, p, o := revocationFixture(t, data, true)
+		if err := ReviewWithRecovery(a, p, o, pins); err != nil {
+			t.Fatal(err)
+		}
+		b, basic, plain := fixture(t, data)
+		if Review(a, p, plain) == nil || ReviewWithRecovery(b, basic, o, pins) == nil {
+			t.Fatal("accepted a different plan profile")
+		}
+		if Review(b, basic, o) == nil {
+			t.Fatal("basic review ignored recovery evidence")
+		}
+		if ReviewWithRecovery(a, p, o, recoveryreview.Pins{}) == nil {
+			t.Fatal("missing approval")
+		}
+	}
+}
+
+func TestRefuseRevocationRecovery(t *testing.T) {
+	for name, change := range map[string]func(*Observation){
+		"missing watch":                 func(o *Observation) { o.WatchRecovery = RecoveryObservation{} },
+		"parent changed before start":   func(o *Observation) { o.BeforeRecovery.Pins.ParentInode++ },
+		"registry changed after start":  func(o *Observation) { o.StartRecovery.Pins.StateInode = 18 },
+		"workspace changed after start": func(o *Observation) { o.StartRecovery.WorkspaceInode++ },
+		"missing last sample":           func(o *Observation) { o.Start.Settle[119].Complete = false },
+		"missing receipt":               func(o *Observation) { o.SingleStartSucceeded = false },
+		"wrong marker":                  func(o *Observation) { o.BeforeMarker.Inode++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, p, o := revocationFixture(t, "/var/lib/shapebox", true)
+			change(&o)
+			if ReviewWithRecovery(a, p, o, recoveryreview.Pins{StateInode: 13, ParentInode: 14}) == nil {
+				t.Fatal("accepted invalid recovery observation")
+			}
+		})
+	}
+	a, p, o := revocationFixture(t, "/var/lib/shapebox", true)
+	pins := recoveryreview.Pins{StateInode: 13, ParentInode: 14}
+	for _, ino := range []uint64{0, o.Target.DataInode, pins.StateInode, pins.ParentInode, o.Watch.Marker.Inode} {
+		bad := o
+		bad.WatchRecovery.WorkspaceInode = ino
+		bad.BeforeRecovery, bad.StartRecovery = bad.WatchRecovery, bad.WatchRecovery
+		if ReviewWithRecovery(a, p, bad, pins) == nil {
+			t.Fatalf("accepted workspace inode %d", ino)
+		}
+	}
+	for _, ino := range []uint64{pins.StateInode, pins.ParentInode} {
+		bad := o
+		bad.Watch.Marker.Inode = ino
+		bad.BeforeMarker, bad.Start.Marker = bad.Watch.Marker, bad.Watch.Marker
+		if ReviewWithRecovery(a, p, bad, pins) == nil {
+			t.Fatalf("accepted marker inode %d", ino)
+		}
+	}
+	wrong := recoveryreview.Pins{StateInode: 17, ParentInode: 18}
+	o.WatchRecovery.Pins = wrong
+	o.BeforeRecovery, o.StartRecovery = o.WatchRecovery, o.WatchRecovery
+	if ReviewWithRecovery(a, p, o, pins) == nil || ReviewWithRecovery(a, p, o, wrong) == nil {
+		t.Fatal("accepted observations contradicting approval or sealed plan")
 	}
 }
