@@ -1,4 +1,4 @@
-"""Render unsigned SPDX 2.3 inventories from retained records, without reading disk images."""
+"""Render unsigned SPDX 2.3 inventories. Optionally compare four local runtime files."""
 import argparse
 import json
 from pathlib import Path
@@ -57,6 +57,12 @@ PAIRS = {
 HISTORICAL = '5d345712338a60d8dddd45aa1b7f76393b9bcb0018643371302eda7aa22a5e56'
 
 
+IMAGE_DOCUMENTS = {
+    'minimal': '1e10a6b3eee8ee6b519c08c257a47ebd44a3c22ba62d5df24e374c6b4a9c5ce7',
+    'desktop': 'e6244aa2a8da8479dd7b12300f1b26d5df0514c396e77ff7cec203ce0cb44837',
+}
+
+
 def companion(evidence):
     packages = []
 
@@ -98,12 +104,55 @@ def companion(evidence):
                 documentDescribes=[p['SPDXID'] for p in packages], packages=packages)
 
 
+def checked_runtime(evidence, runtime_dir, agent):
+    """Emit only the packages whose bytes were read. Never infer a disk match."""
+    require(not runtime_dir.is_symlink(), 'invalid runtime directory')
+    retained = {p['name']: p for p in companion(evidence)['packages']}
+    packages = []
+    for name in ('kernel', 'firecracker', 'jailer'):
+        item = retained[name]
+        path = runtime_dir / ('vmlinux' if name == 'kernel' else name)
+        require(sha(read(path, 64 << 20)) == item['checksums'][0]['checksumValue'],
+                'runtime bytes differ')
+        item['sourceInfo'] += '. Local file SHA256 matched.'
+        packages.append(item)
+
+    agent_hash = sha(read(agent, 32 << 20))
+    agents = {}
+    for template, pin in IMAGE_DOCUMENTS.items():
+        raw = read(evidence / ('rel12-' + template + '-5c2bfd537-2026-12-14.spdx.json'))
+        require(sha(raw) == pin, 'unexpected image inventory')
+        doc = decode(raw)
+        name = 'linux-' + template + '-root.ext4'
+        root, = [p for p in doc['packages'] if p['name'] == name]
+        embedded, = [p for p in doc['packages'] if p['SPDXID'] == 'SPDXRef-guest-agent']
+        require(root['checksums'] == retained[name]['checksums'] and
+                embedded['checksums'] == [dict(algorithm='SHA256', checksumValue=agent_hash)],
+                'inconsistent image or guest agent')
+        agents[template] = embedded
+    require(agents['minimal'] == agents['desktop'], 'inconsistent guest agent metadata')
+    embedded = agents['minimal']
+    embedded['sourceInfo'] = ('Local file SHA256 matched minimal and desktop inventories: ' +
+                              ', '.join(IMAGE_DOCUMENTS.values()))
+    packages.append(embedded)
+    namespace = sha(json.dumps(packages, sort_keys=True, separators=(',', ':')).encode())
+    return dict(spdxVersion='SPDX-2.3', dataLicense='CC0-1.0', SPDXID='SPDXRef-DOCUMENT',
+                name='shapebox-checked-linux-amd64-runtime',
+                documentNamespace='https://spdx.org/spdxdocs/shapebox-runtime-' + namespace,
+                creationInfo=dict(created='1970-01-01T00:00:00Z', creators=['Tool: guest_spdx.py']),
+                comment='Unsigned local SHA256 comparison only. No disk bytes, signatures or installation verified.',
+                documentDescribes=[p['SPDXID'] for p in packages], packages=packages)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--companion', type=Path, required=True, metavar='EVIDENCE_DIRECTORY')
+    parser.add_argument('--check-runtime', nargs=2, type=Path, metavar=('RUNTIME_DIRECTORY', 'GUEST_AGENT'),
+                        help='read vmlinux, firecracker, jailer and the guest agent, and emit only these four packages')
     args = parser.parse_args()
     try:
-        result = companion(args.companion)
+        result = (checked_runtime(args.companion, *args.check_runtime)
+                  if args.check_runtime else companion(args.companion))
     except (OSError, ValueError, KeyError, TypeError):
         parser.error('unreadable or inconsistent artifact records')
     print(json.dumps(result, sort_keys=True, indent=2))

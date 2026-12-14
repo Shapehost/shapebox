@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -72,6 +73,65 @@ class Inventory(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, b'')
                 shutil.copyfile(EVIDENCE / path, self.root / path)
+
+    def test_runtime_checks_all_four_files_and_both_image_documents(self):
+        # Pin small synthetic files instead of shipping binaries to CI.
+        builds = 'desktop-rebuild-2026-12-14'
+        (self.root / builds).mkdir()
+        for label in 'abmn':
+            relative = Path(builds) / ('check-' + label + '.txt')
+            shutil.copyfile(EVIDENCE / relative, self.root / relative)
+        runtime = 'rel12-guest-inventory-2026-12-14.json'
+        record = inv.decode((EVIDENCE / runtime).read_bytes())
+        for name, row in record['runtime'].items():
+            data = name.encode()
+            (self.root / ('vmlinux' if name == 'kernel' else name)).write_bytes(data)
+            row['sha256'] = inv.sha(data)
+        raw = json.dumps(record).encode()
+        (self.root / runtime).write_bytes(raw)
+        agent = self.root / 'guest-agent'
+        agent.write_bytes(b'agent')
+        pins = {}
+        files = [self.root / name for name in ('vmlinux', 'firecracker', 'jailer')] + [agent]
+        for template in ('minimal', 'desktop'):
+            name = 'rel12-' + template + '-5c2bfd537-2026-12-14.spdx.json'
+            doc = inv.decode((EVIDENCE / name).read_bytes())
+            doc['packages'][1]['checksums'][0]['checksumValue'] = inv.sha(agent.read_bytes())
+            payload = json.dumps(doc).encode()
+            (self.root / name).write_bytes(payload)
+            pins[template] = inv.sha(payload)
+            files.append(self.root / name)
+        with patch.object(guest_spdx, 'HISTORICAL', inv.sha(raw)), patch.object(guest_spdx, 'IMAGE_DOCUMENTS', pins):
+            result = guest_spdx.checked_runtime(self.root, self.root, agent)
+            self.assertEqual([p['name'] for p in result['packages']], ['kernel', 'firecracker', 'jailer', 'guest-agent'])
+            self.assertNotIn('relationships', result)
+            for path in files:
+                with self.subTest(path=path):
+                    original = path.read_bytes()
+                    path.write_bytes(original + b' ')
+                    with self.assertRaises(inv.EvidenceError):
+                        guest_spdx.checked_runtime(self.root, self.root, agent)
+                    path.write_bytes(original)
+            # Even newly pinned inventories must agree on agent and disk.
+            original = files[-1].read_bytes()
+            for index in (0, 1):
+                bad = inv.decode(files[-1].read_bytes())
+                bad['packages'][index]['checksums'][0]['checksumValue'] = '0' * 64
+                payload = json.dumps(bad).encode()
+                files[-1].write_bytes(payload)
+                pins['desktop'] = inv.sha(payload)
+                with self.assertRaises(inv.EvidenceError):
+                    guest_spdx.checked_runtime(self.root, self.root, agent)
+                files[-1].write_bytes(original)
+
+    def test_check_runtime_cli_never_falls_back_to_record_only(self):
+        (self.root / 'vmlinux').write_bytes(b'wrong')
+        result = subprocess.run([sys.executable, '-I', '-B', HERE / 'guest_spdx.py',
+                                 '--companion', EVIDENCE, '--check-runtime', self.root, self.root / 'agent'],
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, b'')
+        self.assertNotIn(str(self.root).encode(), result.stderr)
 
     def test_retained_fixture_and_deterministic_output(self):
         result = self.cli()

@@ -101,7 +101,7 @@ REL-08,low,open,S07,L01,G7,../../security/findings-register.md#rel-08,fixed with
 REL-09,low,open,S07,L16,G7,../../security/findings-register.md#rel-09,Reviewed inventory marker check passed synthetically. Original workaround remains unqualified.,../../runbooks/lw18-preinstall-inventory.md#review-the-historical-boot-workaround
 REL-10,low,fixed,G7,,G7,../../security/findings-register.md#rel-10,verify on impact,
 REL-11,low,open,S09,,G7,../../security/findings-register.md#rel-11,Signed binary SBOM ambiguity refused - guest and kernel coverage open,../../signed-release-archives.md#sboms-and-third-party-notices
-REL-12,low,open,S09,,G7,../../security/findings-register.md#rel-12,Unsigned guest inventories and disk and runtime companion verified. Production signing and installed checks pending.,../../reports/rel12-minimal-2026-12-14.md#retained-package-records
+REL-12,low,open,S09,,G7,../../security/findings-register.md#rel-12,Four local runtime files matched unsigned inventories. Production signing and installed checks pending.,../../reports/rel12-guest-inventory-2026-12-14.md#local-runtime-comparison
 REL-13,low,accepted-risk,S43,,G7,../../security/findings-register.md#rel-13,check scope,
 REL-14,high,fixed,G7,,G7,../../security/findings-register.md#rel-14,verify on impact,
 REL-15,medium,fixed,G7,,G7,../../security/findings-register.md#rel-15,verify on impact,
