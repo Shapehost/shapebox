@@ -10,6 +10,15 @@ import (
 	"github.com/shapehost/shapebox/internal/config"
 )
 
+func clusterID(t *testing.T, s pgServer) string {
+	t.Helper()
+	var id string
+	if err := s.admin.QueryRow("SELECT system_identifier::text FROM pg_control_system()").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 // TestSealedMetadataAcrossClusters keeps only the sealed copy, its digest and
 // the separate encryption key across source teardown. The digest below checks
 // actual project and membership contents in addition to the backup row counts.
@@ -31,15 +40,7 @@ func testSealedMetadataAcrossClusters(t *testing.T, operations int) {
 		t.Skip("separate disposable PostgreSQL restore server required")
 	}
 	source, target := testServer(t), testServerAt(t, restoreURL)
-	clusterID := func(s pgServer) string {
-		t.Helper()
-		var id string
-		if err := s.admin.QueryRow("SELECT system_identifier::text FROM pg_control_system()").Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
-	if clusterID(source) == clusterID(target) {
+	if clusterID(t, source) == clusterID(t, target) {
 		t.Fatal("source and restore must use independent PostgreSQL clusters")
 	}
 	const projects = 20000
