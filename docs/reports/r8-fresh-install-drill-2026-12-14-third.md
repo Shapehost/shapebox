@@ -162,3 +162,13 @@ does not measure the full helper on hardware.
 
 The simulated timeout does not explain the installed failure conclusively.
 Repeat the full installation with the new build before granting credit.
+
+### Deadline test stability
+
+On Linux ARM64 at `33199cbec`, the simulated expiration test failed
+99 times in 300 runs. The sleep could finish at exactly 90 seconds
+before cancellation became visible. Commit `96f546d0c` waits for the
+deadline signal and checks its cause. Both deadline tests passed 100
+times each at one, two and four Go processors on Linux AMD64. The same
+change in a temporary ARM64 export also passed all 600 runs. This
+correction changes only the test.
