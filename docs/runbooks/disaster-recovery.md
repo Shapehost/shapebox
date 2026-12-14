@@ -268,11 +268,11 @@ Then it runs `pg_restore --single-transaction --exit-on-error --no-owner
 --no-privileges`, and in one `REPEATABLE READ` transaction re-checks the
 selected schema, migration rows and checksums, inventory and [publication references
 and excluded counts](../reports/s32-restored-publications-2026-12-14.md) before fencing. Keys are installed `0600`
-only after that commit, and the receipt is written last. If anything fails
-after `pg_restore` started, the tool applies **full node fencing** where the
-schema exists and writes an incomplete receipt; the control plane refuses to
-start with it. Retain such a target for inspection; a retry needs a fresh
-database and receipt path.
+only after that commit, and the receipt is written last. On failure after
+`pg_restore` starts, the tool attempts full node fencing and an incomplete
+receipt. If restore fails or its result is unknown, keep the target offline.
+Follow the [interrupted restore procedure](#interrupted-restore) and retry
+in a fresh installation.
 
 ## Startup gate
 
@@ -537,3 +537,21 @@ Limits:
   schema name and cannot rename it.
 - Original object owners and grants are not reproduced (`--no-owner
   --no-privileges`, as before). A superuser restore drops them too.
+
+## Interrupted restore
+
+**If restore exits unsuccessfully or its result is unknown, keep the target
+offline.** On a reported error after `pg_restore` starts, the tool attempts
+full node fencing, even during takeover, and tries to write an incomplete
+receipt. The [interruption test](../reports/s32-interrupted-restore-2026-12-14.md)
+covers loss of the database tool's success signal and a failure to create
+the final receipt. An occupied receipt path is never overwritten. The startup
+gate rejects missing and incomplete receipts.
+
+A process or host failure can prevent cleanup. A late file sync, close or
+directory sync error can leave a complete receipt visible. **Startup may
+accept that receipt** because it cannot observe the earlier write error.
+Treat the outcome as uncertain even if every startup check passes.
+Retain the failed installation for inspection, including any keys
+already written. Retry with a fresh database, installation directory, key
+paths and receipt path. Keep takeover fencing in place throughout.
