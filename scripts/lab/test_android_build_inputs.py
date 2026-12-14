@@ -63,6 +63,22 @@ class BuildInputs(unittest.TestCase):
             code, result = self.invoke(*args)
             self.assertEqual(code, 0)
             self.assertTrue(result['all_matched'])
+            pins = json.loads(inputs.SAMPLE_SET.read_text())
+            for name in inputs.SAMPLES:
+                (self.root / (name + '.apk')).write_bytes(self.binary.read_bytes())
+                pins['apks'][name]['apk_sha256'] = self.pin
+            index = self.root / 'reviewed.json'
+            index.write_text(json.dumps(pins))
+            with patch.object(inputs, 'SAMPLE_SET', index):
+                complete = args + ['--sample-dir', self.root]
+                code, result = self.invoke(*complete)
+                self.assertEqual(code, 0)
+                self.assertTrue(result['all_matched'])
+                (self.root / 'jni-durable.apk').write_bytes(b'resigned')
+                code, result = self.invoke(*complete)
+                self.assertEqual(code, 1)
+                self.assertFalse(result['all_matched'])
+                self.assertEqual(result['inputs']['sample_jni-durable'], 'hash_mismatch')
             self.binary.write_bytes(b'changed')
             code, result = self.invoke(*args)
             self.assertEqual(code, 1)

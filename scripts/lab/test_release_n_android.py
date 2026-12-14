@@ -11,6 +11,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -255,7 +256,7 @@ class Specs(unittest.TestCase):
             '--spec-stdin < %s/node-capacity.json > "$E/android-capacity-set.json"' % d,
             '"$V" user project-quota-set "${C[@]}" "${A[@]}" --project proj-android --request rn-android-20261201-quota '
             '--spec-stdin < %s/project-quota.json > "$E/android-quota-set.json"' % d,
-            'python3 -I scripts/lab/release_n_android.py template --policy-receipt "$E/android-policy-register.json" '
+            'python3 -I scripts/lab/release_n_android.py template --day 20261201 --policy-receipt "$E/android-policy-register.json" '
             '--out %s/template' % d])
 
     def test_specs_refuse_unpinned_before_creating_anything(self):
@@ -371,15 +372,25 @@ class Template(unittest.TestCase):
 
     def test_template_writes_one_file_from_an_exact_receipt(self):
         with pinned():
-            out = ra.write_template(self.receipt(), str(self.dir / 't'))
+            out = ra.write_template(self.receipt(), str(self.dir / 't'), '20261201')
         path = self.dir / 't' / 'android-template.json'
         self.assertEqual(os.listdir(str(self.dir / 't')), ['android-template.json'])
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(json.loads(path.read_text()), json.loads(json.dumps(ra.template_spec('pol_0123'))))
         self.assertEqual(out['template_sha256'], hashlib.sha256(path.read_bytes()).hexdigest())
         self.assertEqual(out['artifact_policy_id'], 'pol_0123')
-        self.assertEqual(out['next'], '"$V" user template-register "${C[@]}" "${A[@]}" --request rn-android-<DAY>-template '
+        self.assertEqual(out['next'], '"$V" user template-register "${C[@]}" "${A[@]}" --request rn-android-20261201-template '
                                       '--spec-stdin < %s' % path)
+
+        command = 'V=stub; stub() { echo "$@"; cat; }; ' + out['next']
+        result = subprocess.run(['bash', '-c', command], cwd=self.dir, check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout, 'user template-register --request rn-android-20261201-template --spec-stdin\n'
+                         + path.read_text())
+
+    def test_template_rejects_trailing_newline_before_writing(self):
+        with pinned(), self.assertRaisesRegex(ra.Refused, 'DAY'):
+            ra.write_template(self.receipt(), str(self.dir / 't'), '20261201\n')
+        self.assertFalse((self.dir / 't').exists())
 
     def test_template_refuses_a_receipt_that_differs(self):
         with pinned():
@@ -390,14 +401,14 @@ class Template(unittest.TestCase):
                      ({'id': ''}, 'ID malformed'), ({'id': 7}, 'ID malformed')]
             for over, message in cases:
                 with self.assertRaisesRegex(ra.Refused, message):
-                    ra.write_template(self.receipt(**over), str(self.dir / 'never'))
+                    ra.write_template(self.receipt(**over), str(self.dir / 'never'), '20261201')
                 self.assertFalse((self.dir / 'never').exists())
             arr = self.dir / 'list.json'
             arr.write_text('[]')
             with self.assertRaisesRegex(ra.Refused, 'not an object'):
-                ra.write_template(str(arr), str(self.dir / 'never'))
+                ra.write_template(str(arr), str(self.dir / 'never'), '20261201')
         with self.assertRaisesRegex(ra.Refused, 'pins not filled'):
-            ra.write_template(self.receipt(), str(self.dir / 'never'))
+            ra.write_template(self.receipt(), str(self.dir / 'never'), '20261201')
 
 
 class ReadJson(unittest.TestCase):
@@ -483,6 +494,23 @@ class Plan(unittest.TestCase):
         args.update(over)
         return ra.plan(**args)
 
+    def test_verify_command_requires_one_quoted_candidate_path(self):
+        command = r'python3() { printf "%s\n" "$@"; }; ' + self.plan()['commands'][-1]
+        with tempfile.TemporaryDirectory() as cwd:
+            def invoke(path):
+                return subprocess.run(['bash', '-c', command], cwd=cwd, capture_output=True, text=True,
+                                      env=dict(os.environ, ANDROID_IMAGE_DIR=path))
+
+            missing = invoke('')
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn('ANDROID_IMAGE_DIR', missing.stderr)
+            path = '/example/new directory'
+            result = invoke(path)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), ['-I', 'scripts/lab/release_n_android.py', 'candidate-verify',
+                                                          '--image-dir', path, '--guest-agent-sha256', AGENT])
+            self.assertEqual(os.listdir(cwd), [])
+
     def test_plan_names_release_n_agent_and_the_pinned_inputs(self):
         before = sorted(os.listdir(str(self.r)))
         out = self.plan()
@@ -504,7 +532,8 @@ class Plan(unittest.TestCase):
                           ('/usr/bin/busybox', ra.BUSYBOX_SHA), ('/root/rn/android-text-ime.apk', ra.TEXT_IME_SHA)):
             self.assertIn('test "$(sha256sum %s | cut -d" " -f1)" = %s' % (path, sha), checks)
         self.assertEqual(cmds[i + 1:], ['python3 -I scripts/lab/release_n_android.py candidate-verify --image-dir '
-                                        '%s/<candidate> --guest-agent-sha256 %s' % (ra.IMAGE_BASE, AGENT)])
+                                        '"${ANDROID_IMAGE_DIR:?set ANDROID_IMAGE_DIR to the new candidate directory}" '
+                                        '--guest-agent-sha256 %s' % AGENT])
         self.assertEqual(out['inputs'][ra.KERNEL_PATH], ra.KERNEL_SHA)
 
     def test_plan_requires_distinct_inputs(self):
@@ -684,7 +713,7 @@ class Cli(unittest.TestCase):
             self.assertIn('pins not filled', json.loads(err)['refused'])
             self.assertFalse(Path(d, 's').exists())
             Path(d, 'r.json').write_text('{}')
-            code, out, err = self.run_main(['template', '--policy-receipt', d + '/r.json', '--out', d + '/t'])
+            code, out, err = self.run_main(['template', '--day', '20261201', '--policy-receipt', d + '/r.json', '--out', d + '/t'])
             self.assertEqual(code, 2)
             self.assertFalse(Path(d, 't').exists())
 

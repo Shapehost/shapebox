@@ -43,7 +43,7 @@ permission to run those commands.
   `3a16bd435ad679e8c6e69f03084a8a563b07ec5bc152a478147eefba3a5b8823`.
 - The [earlier CLI build](format4-rebuild-2026-12-14.md#cli-precision-build)
   at `38bc4f11f` failed the current sysusers file pin as expected.
-- Python 3.9 and 3.12 passed all 35 planner and registration tests.
+- Python 3.9 and 3.12 passed all 38 planner and registration tests.
   The format 4 fixtures use simulated verifier commands. They checked
   changed record bytes, inconsistent hashes, the full source revision,
   the negative version check, host restrictions and key mode.
@@ -57,3 +57,20 @@ This verifies planning only. No candidate was built, installed or
 registered. The [input inventory and candidate checks](../runbooks/release-n-lab02-install-tooling.md#opt-in-android-steps-m6-s5)
 and separate pin review still apply. The registration commands remain
 held while pins are missing. M6-01 needs an installed managed guest.
+
+## Input inventory for 1072f7adf
+
+The offline inventory with `--sample-dir` matched eight of ten inputs.
+The builder, BusyBox, release guest agent, text IME and API probe matched.
+The three proposed M6-04 APKs also matched the signed APK hashes in the
+[reviewed sample index](evidence/android-sample-apks-2026-11-30/sample-set.json).
+The build receipts matched the index and all 16 source hashes matched
+the checkout (five for Kotlin, eight for JNI and three for ARM).
+The sample builder SHA-256 was
+`006f293c0d98195a8a7f2e65b19ee78a9764576417b58f9d112ff4073e07d037`.
+
+The [kernel](android-kernel-recipe-2026-12-14.md) and
+[ReDroid archive](m6-redroid-archive-2026-12-14.md) were unavailable.
+The inventory exited 1. No APK was installed or approved for acceptance.
+Bash tests used stand-ins for the verifier and CLI to check argument
+passing and template input without touching the control plane.

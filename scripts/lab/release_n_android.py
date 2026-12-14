@@ -29,11 +29,11 @@ Subcommands, in order:
                    node-capacity.json and project-quota.json for the Android node and
                    project, and the vmctl commands of E.3a. Refuses while any
                    release-N or Android pin is unfilled, and unless the CP's own
-                   `vmctl user nodes` listing agrees with the targets.
+                   `shapebox user nodes` listing agrees with the targets.
   template         Mac, writes: android-template.json from the artifact-policy-register
                    receipt, after checking that the receipt is exactly the expected
                    policy (pool, artifacts, manifest hash). Refuses while unpinned.
-  check-templates  Mac, read-only: the operator's `vmctl user templates` output lists
+  check-templates  Mac, read-only: the operator's `shapebox user templates` output lists
                    the Android template with the pinned shape, no guest network and
                    the fixed limitations block (runtime_acceptance still "pending").
 
@@ -42,7 +42,7 @@ capacity is one row per node and project quota one row per project (one pool), s
 writing Android values to either would replace the Linux ones. `specs` takes either
 --standalone-install (a separate release-N install whose CP serves only the Android
 node) or both Linux targets, which must differ from the Android ones. Either form is
-checked against the CP's `vmctl user nodes` listing (check_nodes). The Android node
+checked against the CP's `shapebox user nodes` listing (check_nodes). The Android node
 enrolls in its own pool, ANDROID_POOL.
 
 Python 3.9, standard library only; run with `python3 -I`. Exit 0 pass, 2 refused.
@@ -261,8 +261,9 @@ def render_plan(record, host, guest_agent, archive, text_ime):
     commands += ['test "$(sha256sum %s | cut -d" " -f1)" = %s' % (q(p), s) for p, s in checks]
     commands.append('%s --persistent-android %s %s %s %s %s' % (q(BUILDER), q(guest_agent), q(archive), ARCHIVE_SHA,
                                                                  q(text_ime), TEXT_IME_SHA))
-    commands.append('python3 -I scripts/lab/release_n_android.py candidate-verify --image-dir %s/<candidate> '
-                    '--guest-agent-sha256 %s' % (IMAGE_BASE, agent))
+    commands.append('python3 -I scripts/lab/release_n_android.py candidate-verify --image-dir '
+                    '"${ANDROID_IMAGE_DIR:?set ANDROID_IMAGE_DIR to the new candidate directory}" '
+                    '--guest-agent-sha256 %s' % agent)
     return {'step': 'B.3a', 'release_version': version, 'guest_agent_sha256': agent, 'node_agent_sha256': helper,
             'build_host': host, 'kernel': {'path': KERNEL_PATH, 'sha256': KERNEL_SHA},
             'inputs': {p: s for p, s in checks}, 'commands': commands,
@@ -314,7 +315,7 @@ def distinct_targets(android_node, android_project, linux_node, linux_project, s
 
 
 def check_nodes(listing, android_node, linux_node, standalone):
-    """The target CP's own `vmctl user nodes`, so the node rules never rest on typed IDs alone.
+    """The target CP's own `shapebox user nodes`, so the node rules never rest on typed IDs alone.
 
     node-capacity-set and project-quota-set upsert one row per node and per project
     (internal/machines/store.go). The Android node must be enrolled in ANDROID_POOL.
@@ -323,7 +324,7 @@ def check_nodes(listing, android_node, linux_node, standalone):
     named Linux node is on this CP and outside ANDROID_POOL.
     """
     require(isinstance(listing, dict) and isinstance(listing.get('nodes'), list), 'nodes output malformed')
-    require('next_after' not in listing, 'nodes output is one page: give the complete `vmctl user nodes` listing')
+    require('next_after' not in listing, 'nodes output is one page: give the complete `shapebox user nodes` listing')
     pools = {}
     for node in listing['nodes']:
         require(isinstance(node, dict) and isinstance(node.get('id'), str) and isinstance(node.get('pool'), str),
@@ -344,7 +345,7 @@ def check_nodes(listing, android_node, linux_node, standalone):
 def write_specs(out, cycles, day, android_node, android_project, linux_node=None, linux_project=None, standalone=False,
                 nodes=None):
     require(type(cycles) is int and cycles in CYCLES, 'cycles must be 2 or 100 (the managed contract)')
-    require(isinstance(day, str) and DAY_RE.match(day), 'DAY must be YYYYMMDD')
+    require(isinstance(day, str) and DAY_RE.fullmatch(day), 'DAY must be YYYYMMDD')
     distinct_targets(android_node, android_project, linux_node, linux_project, standalone)
     check_nodes(nodes, android_node, linux_node, standalone)
     require_pins()
@@ -364,8 +365,8 @@ def write_specs(out, cycles, day, android_node, android_project, linux_node=None
         % (q(android_node), pre, q(str(directory / 'node-capacity.json'))),
         '"$V" user project-quota-set "${C[@]}" "${A[@]}" --project %s --request %s-quota --spec-stdin < %s > "$E/android-quota-set.json"'
         % (q(android_project), pre, q(str(directory / 'project-quota.json'))),
-        'python3 -I scripts/lab/release_n_android.py template --policy-receipt "$E/android-policy-register.json" --out %s'
-        % q(str(directory / 'template')),
+        'python3 -I scripts/lab/release_n_android.py template --day %s --policy-receipt "$E/android-policy-register.json" --out %s'
+        % (day, q(str(directory / 'template'))),
     ]
     return {'step': 'E.3a', 'cycles': cycles, 'pool': ANDROID_POOL, 'directory': str(directory), 'spec_sha256': digests,
             'manifest_sha256': manifest_sha256(specs['artifact-policy.json']['artifacts']),
@@ -383,7 +384,8 @@ def check_policy_receipt(receipt):
     return receipt.get('id')   # template_spec() refuses a malformed ID
 
 
-def write_template(policy_receipt, out):
+def write_template(policy_receipt, out, day):
+    require(isinstance(day, str) and DAY_RE.fullmatch(day), 'DAY must be YYYYMMDD')
     require_pins()
     policy_id = check_policy_receipt(read_json(policy_receipt))
     spec = template_spec(policy_id)
@@ -392,8 +394,8 @@ def write_template(policy_receipt, out):
     write_new(directory / 'android-template.json', text)
     return {'step': 'E.3a', 'artifact_policy_id': policy_id, 'template_sha256': sha_text(text.encode()),
             'file': str(directory / 'android-template.json'),
-            'next': '"$V" user template-register "${C[@]}" "${A[@]}" --request rn-android-<DAY>-template --spec-stdin < %s'
-                    % shlex.quote(str(directory / 'android-template.json'))}
+            'next': '"$V" user template-register "${C[@]}" "${A[@]}" --request rn-android-%s-template --spec-stdin < %s'
+                    % (day, shlex.quote(str(directory / 'android-template.json')))}
 
 
 def check_templates(templates, policy_id):
@@ -450,12 +452,13 @@ def main(argv=None, validator=default_validator, runner=None):
         p.add_argument('--' + name, help='the Linux node/project the same CP serves (install A); must differ')
     p.add_argument('--standalone-install', action='store_true',
                    help='the CP serves only the Android node (a separate release-N install): no Linux targets')
-    p.add_argument('--nodes', required=True, help="the operator's complete `vmctl user nodes` output from the same CP")
+    p.add_argument('--nodes', required=True, help="the operator's complete `shapebox user nodes` output from the same CP")
     p = sub.add_parser('template')
+    p.add_argument('--day', required=True)
     p.add_argument('--policy-receipt', required=True)
     p.add_argument('--out', required=True, help='new absolute directory')
     p = sub.add_parser('check-templates')
-    p.add_argument('--templates', required=True, help="operator's `vmctl user templates` output for the Android project")
+    p.add_argument('--templates', required=True, help="operator's `shapebox user templates` output for the Android project")
     p.add_argument('--policy-id', required=True)
     args = parser.parse_args(argv)
     try:
@@ -475,7 +478,7 @@ def main(argv=None, validator=default_validator, runner=None):
             out = write_specs(args.out, args.cycles, args.day, args.android_node, args.android_project,
                               args.linux_node, args.linux_project, args.standalone_install, read_json(args.nodes))
         elif args.command == 'template':
-            out = write_template(args.policy_receipt, args.out)
+            out = write_template(args.policy_receipt, args.out, args.day)
         else:
             out = check_templates(read_json(args.templates), args.policy_id)
     except Refused as error:
