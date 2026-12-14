@@ -13,12 +13,16 @@ import signal
 import socket
 import subprocess
 import struct
+import sys
 import time
 import uuid
 
 from network import RestrictedNetwork
 
 BASE = Path('/var/lib/agents-cloud')
+CGROUP = Path('/sys/fs/cgroup/agents-cloud-m0')
+NETNS = Path('/run/netns')
+BUSYBOX = Path('/usr/bin/busybox')
 RUNTIME = Path('/opt/agents-cloud-lab/release-v1.16.0-x86_64')
 PINS = {
     'firecracker-v1.16.0-x86_64': '9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61',
@@ -106,12 +110,26 @@ def main():
         raise RuntimeError('Expected project XFS mount')
     if shutil.disk_usage(BASE).free < 4 * 1024**3:
         raise RuntimeError('Less than 4 GiB free; refusing run')
-    lock = open(BASE / 'boot-smoke.lock', 'a')
+    with open(BASE / 'boot-smoke.lock', 'a') as lock:
+        boot(options, lock)
+
+
+def present(path):
+    # Only ENOENT proves absence. A dangling symlink is still a leftover.
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def boot(options, lock):
+    require_lab()
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     for name, expected in PINS.items():
         if digest(RUNTIME / name) != expected:
             raise RuntimeError('Runtime checksum mismatch: ' + name)
-    if digest('/usr/bin/busybox') != BUSYBOX_SHA:
+    if digest(BUSYBOX) != BUSYBOX_SHA:
         raise RuntimeError('BusyBox checksum mismatch')
     manifest = json.loads((Path(__file__).with_name('artifacts.json')).read_text())
     kernel = BASE / 'artifacts' / manifest['kernel']['filename']
@@ -121,22 +139,26 @@ def main():
     report_dir = BASE / 'reports' / ident
     report_dir.mkdir(parents=True, mode=0o700)
     work = BASE / 'runs' / ident
-    work.mkdir(parents=True, mode=0o700)
+    work_created = False
     fc = RUNTIME / 'firecracker-v1.16.0-x86_64'
     jail = work / fc.name / ident / 'root'
-    jail.mkdir(parents=True)
-    cg = Path('/sys/fs/cgroup/agents-cloud-m0') / ident
+    cg = CGROUP / ident
     proc = None
     net_created = False
     network = RestrictedNetwork(ident, lock) if options.network else None
-    namespace_path = network.namespace_path if network else "/run/netns/" + ident
+    namespace_path = network.namespace_path if network else str(NETNS / ident)
     result = {'id': ident, 'passed': False, 'kernel': manifest['kernel'],
               'harness_sha256': digest(__file__), 'host_kernel': os.uname().release}
     try:
+        if present(cg) or present(Path(namespace_path)):
+            raise RuntimeError('Run cgroup or namespace already exists')
+        work.mkdir(parents=True, mode=0o700)
+        work_created = True
+        jail.mkdir(parents=True)
         root = work / 'root-tree'
         for d in ['bin', 'dev', 'proc', 'sys', 'data', 'etc']:
             (root / d).mkdir(parents=True)
-        shutil.copyfile('/usr/bin/busybox', root / 'bin/busybox')
+        shutil.copyfile(BUSYBOX, root / 'bin/busybox')
         (root / 'bin/busybox').chmod(0o755)
         for name in ['sh', 'mount', 'sync', 'sleep', 'cat']:
             (root / 'bin' / name).symlink_to('busybox')
@@ -163,9 +185,11 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
             (root / 'bin/guest-agent').chmod(0o755)
             init = (root / 'init').read_text().replace('echo M0_GUEST_READY', '/bin/guest-agent --port=1024 &\necho M0_GUEST_READY')
             (root / 'init').write_text(init)
-            result['guest_agent_sha256'] = digest(options.guest_agent)
+            result['guest_agent_sha256'] = digest(root / 'bin/guest-agent')
         (root / 'init').chmod(0o755)
         shutil.copyfile(kernel, jail / 'vmlinux')
+        if digest(jail / 'vmlinux') != manifest['kernel']['sha256'] or digest(root / 'bin/busybox') != BUSYBOX_SHA:
+            raise RuntimeError('Staged boot input checksum mismatch')
         for name, size in [('root.ext4', 64), ('data.ext4', 32)]:
             with open(jail / name, 'wb') as f:
                 f.truncate(size * 1024**2)
@@ -183,6 +207,9 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
         if network:
             config['network-interfaces'] = [{'iface_id': 'eth0', 'guest_mac': '06:00:0a:fa:00:02', 'host_dev_name': network.tap_name}]
         (jail / 'config.json').write_text(json.dumps(config))
+        # Fingerprint the actual launch files before the VMM can write either disk.
+        result['prelaunch_sha256'] = {name: digest(jail / name) for name in
+                                      ('root.ext4', 'data.ext4', 'config.json', 'vmlinux')}
         for p in jail.iterdir():
             os.chown(p, 61000, 61000)
         if network:
@@ -272,32 +299,55 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
             except Exception as exc:
                 cleanup_errors.append('runtime termination: ' + repr(exc))
         runtime_gone = (proc is None or proc.poll() is not None)
-        if cg.exists() and (cg / 'cgroup.procs').read_text().strip():
+        try:
+            has_cgroup = present(cg)
+            if has_cgroup and (cg / 'cgroup.procs').read_bytes().strip():
+                runtime_gone = False
+                cleanup_errors.append('cgroup still has processes; retaining runtime files')
+        except OSError as exc:
             runtime_gone = False
-            cleanup_errors.append('cgroup still has processes; retaining runtime files')
+            cleanup_errors.append('cgroup inspection failed; retaining runtime files: ' + repr(exc))
         if runtime_gone:
             actions = []
             if network:
                 actions.append(('restricted network', network.cleanup))
             if net_created:
                 actions.append(('network namespace', lambda: run('ip', 'netns', 'del', ident)))
-            if cg.exists():
+            if has_cgroup and proc is not None:
                 actions.append(('cgroup', cg.rmdir))
-            actions.append(('run files', lambda: shutil.rmtree(work)))
+            if work_created:
+                actions.append(('run files', lambda: shutil.rmtree(work)))
             for name, action in actions:
                 try:
                     action()
                 except Exception as exc:
                     cleanup_errors.append(name + ': ' + repr(exc))
-        result['cleanup_verified'] = runtime_gone and not work.exists() and not cg.exists() and not Path(namespace_path).exists() and (network is None or not (network.created_link or network.created_table))
+        try:
+            result['cleanup_verified'] = (runtime_gone and not cleanup_errors and not present(work)
+                                          and not present(cg) and not present(Path(namespace_path))
+                                          and (network is None or not (network.created_link or network.created_table)))
+        except OSError as exc:
+            result['cleanup_verified'] = False
+            cleanup_errors.append('cleanup inspection failed: ' + repr(exc))
         if cleanup_errors or not result['cleanup_verified']:
             result['passed'] = False
             result['cleanup_errors'] = cleanup_errors
         (report_dir / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
-        print(json.dumps(result, indent=2), flush=True)
+        # Never relay error text, guest responses or arbitrary manifest fields.
+        summary = {k: result[k] for k in ('id', 'passed', 'cleanup_verified', 'harness_sha256',
+                   'guest_agent_sha256', 'network_helper_sha256', 'prelaunch_sha256',
+                   'data_disk_write_verified', 'jail_and_limits_verified', 'vsock_roundtrip_verified',
+                   'restricted_network_verified') if k in result}
+        summary.update(runtime_sha256=PINS, busybox_sha256=BUSYBOX_SHA, python_version=list(sys.version_info[:3]))
+        text = json.dumps(summary, indent=2) + '\n'
+        (report_dir / 'summary.json').write_text(text)
+        print(text, end='', flush=True)
         if cleanup_errors or not result['cleanup_verified']:
             raise RuntimeError('Scoped cleanup incomplete; see retained receipt')
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception:
+        sys.exit('Boot smoke failed. Check prerequisites and any private run receipt.')
