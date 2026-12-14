@@ -349,7 +349,7 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `operator/node_revoke.py` (step C, irreversible; run once, rerun 9 C, node `fb235e48`) | `37e9833738dbcc009a4fb0f0c7f3e961fb5dc82b56eafaec17b620e05a56849c` |
 | `operator/operator.conf.example` (template, not executed; changed) | `a41c2ef30d3f9203742b1a91c1fbd6c71d68c0e2e27cbf7f89245b6907fd11b0` |
 | `observe-service-cgroups.sh` (read-only; nothing prepended; changed: owned set = the r2 tool's `ownedCgroups`, object store reported separately) | `53d38607395aeda0eba3a4a3b95de58e568edf3444355e45eff9cdfa477c1db0` |
-| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-revoked.sh` behaviour and `observe-terminal.sh` readiness/qualification tests; G12 R1, #508: the cgroup parity test reads `ownedCgroups` from `spec.go` `Use()`) | `95e3a63e0127f1acf93813e56f5fac15c36c6a06f120d6f781c585d139951ff4` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-revoked.sh` behaviour and `observe-terminal.sh` readiness/qualification tests; G12 R1, #508: the cgroup parity test reads `ownedCgroups` from `spec.go` `Use()`; #1115 uses a simulated watcher clock) | `21ad1c4ad978b2d3e302b331022c2f0880037e2cb8e15fcbf82f5fee690b3bcb` |
 
 The terminal cold-restart diagnosis
 ([report](../reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md))
