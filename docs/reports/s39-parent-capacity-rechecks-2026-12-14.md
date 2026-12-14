@@ -214,9 +214,9 @@ the last record. Truncation, an additional hard link or changed mode
 before dispatch also prevented the callback.
 
 Keep all attempts and reconcile missing handoffs independently. These
-checks assume trusted storage and exclusive scheduling. They cannot
-detect every change between observations or an equal-length rewrite
-of the same file. A new review of the pressure command's source pins
+checks assume trusted storage and exclusive scheduling. At `21e3704dc`
+they could miss an equal-length rewrite of the same file. The next
+section covers the additional check. A new review of the pressure command's source pins
 is required before use. No new permission, host observation, deployment
 or cleanup is implied.
 
@@ -226,4 +226,93 @@ networking disabled and all capabilities dropped.
 
 ```sh
 python3 -B -W error -m unittest discover -s scripts/lab -p 'test_parent_*.py'
+```
+
+## Same-size journal rewrites
+
+Three synthetic cases on `866902c00` changed a unit name in the plan
+without changing file length or identity. Rewriting it after intent,
+completion or cleanup handoff let the queue return success in all three
+cases. The [coordinator](../../scripts/lab/m5_parent_capacity/coordinator.py)
+now stops at the first observed mismatch. In the first case no callback
+ran. In the second only the first callback ran. In the third both callbacks
+had already run, but the queue refused to return a result.
+
+The queue tracks the SHA-256 of the ASCII records it synced and checks
+the whole attempt at each journal check, including after final permission
+review. It reads through a duplicate of the original descriptor in blocks
+of at most 64 KiB, up to the coordinator's own byte count. A read error,
+early end or mismatched content stops further appends and prevents success.
+Repeated scans cost more as the journal grows. Keep these queues short
+and include verification time in the cleanup budget.
+
+All 56 parent tests passed from a clean export on macOS ARM64 with
+Python 3.9.6 using the discovery command above. The 25 coordinator tests
+include short reads, a transient read failure before handoff and a rewrite
+during final permission review. No lab host was contacted.
+
+The digest lives only in the active process. It cannot detect a change
+reversed between checks, authenticate a saved journal or establish cleanup.
+Exclusive scheduling, trusted storage and independent reconciliation
+remain necessary. Review the changed source pins before any deployment.
+LAB-07 still needs installed verification.
+
+## Linux journal verification
+
+All 56 parent tests passed at `9a5910ef0` on Linux ARM64 with Python
+3.12.16 and Docker 29.2.1 in Colima. The first export included only
+`scripts/lab`, so three parent drift tests lacked archived JSON files.
+The repeat included those fixtures. Neither run contacted the lab.
+The container used a cached image, a read-only root filesystem and
+temporary memory storage without network access, capabilities or host
+directory mounts.
+
+A separate synthetic queue completed 220 callbacks in each of two runs.
+Both journals had 443 records. The unchanged 105,201-byte journal
+returned success. In the 105,195-byte journal, changing one byte beyond
+offset 65,536 in the final handoff during the last authorization check
+produced `journal_changed`. Both sizes can vary with timestamp rendering.
+This exercises the second block of the actual queue scan.
+
+To repeat with the cached image, run in Bash from the repository root.
+
+```bash
+set -euo pipefail
+git archive 9a5910ef0 scripts/lab 'docs/reports/evidence/*/parent-*.json' | docker --context colima run --pull=never --rm -i \
+  --network none --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=128m \
+  --cap-drop=ALL --security-opt=no-new-privileges --memory=512m --cpus=1 --pids-limit=64 \
+  python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 \
+  sh -ec 'cd /tmp; tar --no-same-owner -xf -; uname -sm; python3 -V
+python3 -B -W error -m unittest discover -s scripts/lab -p "test_parent_*.py"
+cd scripts/lab; python3 -B -W error -c "$1"' check 'from pathlib import Path
+import tempfile
+from unittest.mock import patch
+from m5_parent_capacity import coordinator as c, recheck
+from test_parent_capacity_recheck import SAMPLE, window
+from test_parent_capacity_coordinator import records
+
+with tempfile.TemporaryDirectory() as tmp, patch.object(recheck, "read_sample", return_value=SAMPLE):
+    for mutate in (False, True):
+        journal = Path(tmp) / str(mutate)
+        names = [f"u{i:03d}" + "x"*58 for i in range(220)]
+        done = []
+        units = [c.Unit(name, 1, lambda _, n=name: done.append(n) or True) for name in names]
+        def approve(unit):
+            if unit is None and records(journal)[-1]["event"] == "cleanup_handoff":
+                with journal.open("r+b") as out:
+                    pos = out.read().rindex(names[-1].encode())
+                    assert pos > 65536
+                    if mutate:
+                        out.seek(pos)
+                        out.write(b"v")
+            return True
+        try:
+            assert c.run_queue(window(), units, authorize=approve, cleanup_seconds=60, journal=journal) == SAMPLE
+            assert not mutate
+        except recheck.StopWork as error:
+            assert mutate and str(error) == "journal_changed"
+        rows = records(journal)
+        assert done == names and len(rows) == 443
+        assert rows[-1]["completed"][-1][0] == ("v" if mutate else "u")
+        print("mutated", mutate, "bytes", journal.stat().st_size, "lines", len(rows), "PASS")'
 ```

@@ -1,4 +1,5 @@
 """LAB-07 coordinator integration with fake parent tools and disposable journals."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -261,6 +262,81 @@ run_queue(window(), [Unit('first', 10, lambda _: True), Unit('second', 10, lambd
                 self.assertEqual(records(old)[-1]['event'], when)
                 self.assertEqual(dispatched, {'intent': [], 'completed': ['one'],
                                               'cleanup_handoff': ['one', 'two']}[when])
+
+    def test_same_size_rewrite_stops_queue(self):
+        record = coordinator._record
+        for when, expected in [('intent', []), ('completed', ['one']),
+                               ('cleanup_handoff', ['one', 'two'])]:
+            with self.subTest(when=when):
+                self.job = window()
+                self.journal = self.journal.with_name(when)
+                dispatched = []
+                self.units = [Unit(name, 10, lambda _, n=name: dispatched.append(n) or True)
+                              for name in ('one', 'two')]
+
+                def rewrite(stream, event, **fields):
+                    record(stream, event, **fields)
+                    if event == when:
+                        with self.journal.open('r+b') as out:
+                            # Change the plan, leaving the latest record intact.
+                            out.seek(out.read().index(b'"one"'))
+                            out.write(b'"six"')
+
+                with patch.object(coordinator, '_record', side_effect=rewrite):
+                    with self.assertRaisesRegex(recheck.StopWork, 'journal_changed'):
+                        self.execute()
+                self.assertTrue(self.job.stopped)
+                self.assertEqual(records(self.journal)[-1]['event'], when)
+                self.assertEqual(dispatched, expected)
+
+    def test_rewrite_during_final_authorization_refuses_result(self):
+        def authorize(unit):
+            if unit is None and records(self.journal)[-1]['event'] == 'cleanup_handoff':
+                with self.journal.open('r+b') as out:
+                    out.seek(out.read().rindex(b'"one"'))
+                    out.write(b'"six"')
+            return True
+
+        with self.assertRaisesRegex(recheck.StopWork, 'journal_changed'):
+            self.execute(authorize)
+        self.assertTrue(self.job.stopped)
+        self.assertEqual(records(self.journal)[-1]['completed'][0], 'six')
+
+    def test_transient_read_failure_forbids_handoff(self):
+        pread = os.pread
+        failed = False
+
+        def read(fd, size, offset):
+            nonlocal failed
+            if self.job.stopped and not failed:
+                failed = True
+                raise OSError('synthetic read failure')
+            return pread(fd, size, offset)
+
+        with patch.object(os, 'pread', side_effect=read):
+            with self.assertRaisesRegex(recheck.StopWork, 'journal_changed'):
+                self.execute()
+        self.assertTrue(failed)
+        self.assertTrue(self.job.stopped)
+        self.assertEqual(records(self.journal)[-1]['event'], 'settled')
+
+    def test_journal_scan_bounds_and_short_reads(self):
+        data = b'a' * 70000
+        digest = hashlib.sha256(data)
+        pread = os.pread
+
+        def short_read(fd, size, offset):
+            self.assertLessEqual(size, min(65536, len(data) - offset))
+            return pread(fd, min(9071, size), offset)
+
+        with self.journal.open('w+b') as out:
+            out.write(data)
+            out.flush()
+            with patch.object(os, 'pread', side_effect=short_read):
+                self.assertTrue(coordinator._matches_content(out.fileno(), len(data), digest))
+                self.assertEqual(out.tell(), len(data))
+                out.truncate(len(data) - 1)
+                self.assertFalse(coordinator._matches_content(out.fileno(), len(data), digest))
 
     def test_incomplete_or_shared_intent_stops_before_dispatch(self):
         for fault in ('truncate', 'link', 'mode'):
