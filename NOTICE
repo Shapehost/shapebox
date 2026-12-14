@@ -27,10 +27,14 @@ screenshot export. The upstream and patched SHA-256 digests and the patch
 description are recorded in internal/httpapi/vendor/novnc/provenance.json
 (`local_patches`).
 
-That file remains under the Mozilla Public License 2.0, not the Apache License.
-Its Source Code Form, including the modification, is the file at that path in
-this repository's public GitHub source, at the source commit named in each
-release's signed manifest. Upstream noVNC is available from
+That file remains under the Mozilla Public License 2.0. Its Source Code Form,
+including the modification, is available at the path above in the public
+Shapebox repository. Select the revision named by source_commit in the
+signed release manifest.
+
+https://github.com/Shapehost/shapebox
+
+Upstream noVNC is available from
 https://github.com/novnc/noVNC/releases/tag/v1.7.0. The MPL-2.0 text is at
 https://mozilla.org/MPL/2.0/.
 

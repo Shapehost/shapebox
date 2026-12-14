@@ -127,6 +127,15 @@ These commands describe verification and extraction. See the [operator guide](op
 
 ## Source publication checklist
 
+For new builds, `NOTICE` names the public repository and `THIRD_PARTY_NOTICES`
+links directly to the patched noVNC file. Check that the link equals
+`https://github.com/Shapehost/shapebox/blob/<source_commit>/internal/httpapi/vendor/novnc/core/rfb.js`
+with the full 40-character commit from the authenticated manifest. The
+builder renders this link offline. A matching file on another revision
+cannot establish availability at the release commit. The
+[14 December comparison](reports/m7-source-publication-2026-12-14.md)
+shows why the earlier lab build remains on hold.
+
 1. Verify and extract the archive with the [operator sequence](#operator-sequence) through step 4. Record the authenticated manifest digest and full `source_commit`. Use a clean source checkout containing that exact commit.
 2. Check that the release commit is available through a public branch or tag of [Shapehost/shapebox](https://github.com/Shapehost/shapebox). Record the public reference and commit URL. A public repository alone does not establish that the release commit is available.
 3. Save the following Bash script outside the checkout. From the repository root, run it with the full verified commit as its only argument. It compares five anonymous downloads with the Git blobs and stops on any failure.

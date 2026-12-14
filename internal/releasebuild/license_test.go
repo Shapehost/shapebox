@@ -38,7 +38,8 @@ func TestBuildShipsProjectLicenseAndDeclaresIt(t *testing.T) {
 	}
 	got := extractVerified(t, o, a)
 	covered := map[string]release.Entry{}
-	for _, f := range readManifest(t, a.Manifest).Files {
+	manifest := readManifest(t, a.Manifest)
+	for _, f := range manifest.Files {
 		covered[f.Path] = f
 	}
 	for path, want := range map[string]string{release.LicensePath: fixtureProjectLicense, release.NoticePath: fixtureProjectNotice} {
@@ -69,6 +70,10 @@ func TestBuildShipsProjectLicenseAndDeclaresIt(t *testing.T) {
 		}
 	}
 	notices := string(got[release.ThirdPartyNoticesPath])
+	sourceURL := "https://github.com/Shapehost/shapebox/blob/" + manifest.SourceCommit + "/internal/httpapi/vendor/novnc/core/rfb.js"
+	if !strings.Contains(notices, "\n"+sourceURL+"\n") {
+		t.Fatalf("missing release-specific noVNC source URL %q", sourceURL)
+	}
 	if strings.Contains(notices, "no license file") || !strings.Contains(notices, "The shapebox project itself is licensed under Apache-2.0: see LICENSE and NOTICE\nat the root of this archive.") || !strings.Contains(notices, "noVNC core/rfb.js (MPL-2.0)") {
 		t.Fatalf("notices header:\n%s", notices[:min(len(notices), 1200)])
 	}
@@ -162,7 +167,7 @@ func TestRepositoryLicenseIsApacheAndNoticeRecordsNoVNC(t *testing.T) {
 		t.Fatalf("repository LICENSE recognized as %q", got)
 	}
 	notice := repoFile(t, "NOTICE")
-	for _, want := range []string{"Apache License, Version 2.0", "internal/httpapi/vendor/novnc/core/rfb.js", "Mozilla Public License 2.0"} {
+	for _, want := range []string{"Apache License, Version 2.0", "internal/httpapi/vendor/novnc/core/rfb.js", "Mozilla Public License 2.0", "https://github.com/Shapehost/shapebox", "source_commit"} {
 		if !strings.Contains(notice, want) {
 			t.Fatalf("NOTICE lacks %q", want)
 		}

@@ -21,11 +21,13 @@ import (
 // that change. The on-host rename (rename slice R8) changed both once more: the
 // shipped control-plane units and sysusers file are share/systemd/shapebox-* and
 // share/sysusers.d/shapebox-control-plane.conf, with the renamed paths, account and
-// descriptions inside; re-measured with it. Releases already built keep verifying with their own tools: the
-// verifier does not compare archives with this fixture.
+// descriptions inside. The M7-05 source URL changed only THIRD_PARTY_NOTICES
+// in this fixture, which uses a synthetic NOTICE. Both hashes were remeasured.
+// Existing releases keep verifying with their own tools. The verifier does
+// not compare archives with this fixture.
 const (
-	preU1FixtureArchiveSHA256 = "ff26643e21ad6e3d4334b73b17a5b21b8e81cd4bc26fbc9404b4ceacd1ab6cec"
-	preU1FixtureFilesSHA256   = "4154aa84fd46e6935acc93494ec0319087fe085ddafbbfd58789e4d1b8c268ee"
+	preU1FixtureArchiveSHA256 = "f0ad40ee6c51cd600a68724ac38bbbda4586a116efb13b2075911cdd264db20d"
+	preU1FixtureFilesSHA256   = "17ca8502466c49859df87f659371a6bd1a3418d38e496d4593bf63595313f913"
 )
 
 func TestBuildWithoutCompatIsByteIdenticalToPreU1(t *testing.T) {
