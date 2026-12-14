@@ -111,16 +111,58 @@ func TestCompletionMilestones(t *testing.T) {
 		if pin := row["candidate_commit"]; pin != "" && !commit.MatchString(pin) {
 			t.Errorf("%s: expected a full commit or an empty candidate for unpinned evidence", id)
 		}
-		file, _, _ := strings.Cut(row["evidence"], "#")
-		target := path.Join("docs/plans/completion", file)
-		if file == "" || path.IsAbs(file) || !strings.HasPrefix(target, "docs/") || strings.TrimSpace(row["disposition"]) == "" {
-			t.Errorf("%s: missing evidence path or scope", id)
-		} else if _, ok := readRepoFile(target); !ok {
-			t.Errorf("%s: unreadable evidence %s", id, target)
+		if strings.TrimSpace(row["disposition"]) == "" {
+			t.Errorf("%s: missing evidence scope", id)
+		}
+		if err := checkMilestoneEvidence(row["evidence"], readRepoFile); err != nil {
+			t.Errorf("%s: %v", id, err)
 		}
 	}
 	for id := range expected {
 		t.Errorf("milestones.csv missing %s", id)
+	}
+}
+
+func checkMilestoneEvidence(evidence string, read func(string) (string, bool)) error {
+	file, frag, linked := strings.Cut(evidence, "#")
+	target := path.Join("docs/plans/completion", file)
+	if file == "" || path.IsAbs(file) || !strings.HasPrefix(target, "docs/") {
+		return fmt.Errorf("invalid evidence path %q", file)
+	}
+	text, ok := read(target)
+	if !ok {
+		return fmt.Errorf("unreadable evidence %s", target)
+	}
+	if linked {
+		if frag == "" {
+			return fmt.Errorf("empty evidence fragment in %s", evidence)
+		}
+		if n := markdownAnchorTargets(text, htmlAnchorCounts(text), frag); n != 1 {
+			return fmt.Errorf("evidence %s has %d anchor targets, expected one", evidence, n)
+		}
+	}
+	return nil
+}
+
+func TestMilestoneEvidence(t *testing.T) {
+	const report = "## `Local` replay!\n## Local replay\n<a id=\"manual\"></a>\n" +
+		"```md\n## Example\n<a name=\"sample\"></a>\n```\n" +
+		"## Duplicate\n<a name=\"duplicate\"></a>\n"
+	read := func(file string) (string, bool) {
+		return report, file == "docs/reports/run.md"
+	}
+	for _, tc := range []struct {
+		file  string
+		valid bool
+	}{
+		{"run.md", true}, {"run.md#local-replay", true}, {"run.md#local-replay-1", true},
+		{"run.md#manual", true}, {"missing.md", false}, {"run.md#", false},
+		{"run.md#renamed", false}, {"run.md#example", false}, {"run.md#sample", false},
+		{"run.md#duplicate", false}, {"run.md#local-replay-2", false},
+	} {
+		if err := checkMilestoneEvidence("../../reports/"+tc.file, read); (err == nil) != tc.valid {
+			t.Errorf("%s: valid=%t, got error %v", tc.file, tc.valid, err)
+		}
 	}
 }
 
