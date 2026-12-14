@@ -194,6 +194,8 @@ one pako version statement and the noVNC release in its provenance file.
 It checks the pako README digest against that provenance and compares
 the README and five manifest digests with SPDX. The two generated
 outputs can agree on an incorrect version, so both must match source.
+Each browser component must appear exactly once across all `Applies to:`
+groups, even when another heading lists a different version.
 The [earlier eight-file replay](reports/merged-build-2026-12-14.md#anonymous-source-replay)
 predates these checks.
 

@@ -153,6 +153,26 @@ class SourceNotices(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify(notices=self.notices.replace(b'  noVNC ', b'  other '))
 
+    def test_conflicting_attribution_before_or_after_valid_block(self):
+        intro, first, rest = self.notices.partition(RULE)
+        for path, (component, licence) in check.LICENCES.items():
+            name = path.removeprefix(check.NOVNC) if path.startswith(check.NOVNC) else path.removeprefix(check.VENDOR)
+            heading = f'  {component} 99.99.99 ({name})\nRecognized as: {licence}\n'.encode()
+            extra = RULE + b'Applies to:\n' + heading + RULE + self.public[path].removesuffix(b'\n') + b'\n'
+            for position, notices in [('first', intro + extra + b'\n' + first + rest),
+                                      ('last', self.notices + b'\n' + extra)]:
+                with self.subTest(component=component, position=position), self.assertRaises(ValueError):
+                    self.verify(notices=notices)
+
+    def test_conflicting_attribution_in_shared_licence_group(self):
+        group = (RULE + b'Applies to:\n  example 1.0.0 (LICENSE)\n'
+                 b'  pako 99.99.99 (vendor/pako/LICENSE)\nRecognized as: MIT\n'
+                 + RULE + b'Group licence text mentioning pako\n')
+        with self.assertRaises(ValueError):
+            self.verify(notices=self.notices + b'\n' + group)
+        # A distinct package whose name starts with pako is unrelated.
+        self.verify(notices=self.notices + b'\n' + group.replace(b'  pako ', b'  pako-helper '))
+
     def test_ambiguous_documents(self):
         for bad in (b'[]', b'\xff', b'{"a":NaN}', b'{"a":1,"a":2}'):
             with self.assertRaises(ValueError):
