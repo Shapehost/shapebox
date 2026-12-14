@@ -111,3 +111,57 @@ func TestRotationFencesCompetingHostGenerations(t *testing.T) {
 	}
 	refused(fresh, 6, g, ErrUnauthorized)
 }
+
+// A recreated helper cgroup can move the host generation without changing
+// the machine, boot, binary, node identity or approved artifact manifest.
+func TestHelperCgroupReplacementRequiresFreshQualification(t *testing.T) {
+	s, _, ctx, _, _, identity := enrolled(t)
+	cert := leaf(t, identity)
+	g := qualificationGeneration()
+	g.CgroupDevice, g.CgroupInode = 7, 101
+	heartbeat := func(sequence int64, want string) {
+		t.Helper()
+		n, err := s.Heartbeat(ctx, cert, sequence, qualificationCaps(g.SHA256()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.ID != identity.NodeID || n.Sequence != sequence || n.State != want ||
+			n.LinuxSmokeCurrent != (want == "Ready") || (want == "Ready" && !n.ArtifactPolicyApproved) {
+			t.Fatalf("heartbeat %d: unexpected readiness %+v", sequence, n)
+		}
+	}
+
+	heartbeat(1, "Validating")
+	first, err := s.Challenge(ctx, cert, strings.Repeat("1", 32), g.SHA256())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := qualificationReceipt(first)
+	original := g
+	before.HostGeneration = &original
+	if _, err := s.AcceptQualification(ctx, cert, before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApproveArtifacts(ctx, "admin", "pool", strings.Repeat("4", 32), *g.Artifacts); err != nil {
+		t.Fatal(err)
+	}
+	heartbeat(2, "Ready")
+	heartbeat(3, "Ready")
+
+	g.CgroupInode++
+	heartbeat(4, "Validating")
+	if _, err := s.AcceptQualification(ctx, cert, before); !errors.Is(err, ErrConflict) {
+		t.Fatal("prior qualification replay after cgroup change", err)
+	}
+	heartbeat(5, "Validating")
+	next, err := s.Challenge(ctx, cert, strings.Repeat("2", 32), g.SHA256())
+	if err != nil || next.Epoch != first.Epoch+1 {
+		t.Fatalf("expected one epoch change, got %d -> %d, err=%v", first.Epoch, next.Epoch, err)
+	}
+	after := qualificationReceipt(next)
+	after.HostGeneration = &g
+	if _, err := s.AcceptQualification(ctx, cert, after); err != nil {
+		t.Fatal(err)
+	}
+	heartbeat(6, "Ready")
+}

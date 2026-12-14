@@ -187,7 +187,7 @@ BRW-80,medium,open,S19,L02,G3,../../security/findings-register.md#brw-80,pending
 BRW-09,low,open,S20,L02,G3,../../security/findings-register.md#brw-09,pending,
 BRW-10,low,fixed,G3,,G3,../../security/findings-register.md#brw-10,verify on impact,
 BRW-11,low,fixed,G3,,G3,../../security/findings-register.md#brw-11,verify on impact,
-BRW-12,low,open,S12,L02,G3,../../security/findings-register.md#brw-12,pending,
+BRW-12,low,open,S12,L02,G3,../../security/findings-register.md#brw-12,Fresh qualification expected after cgroup replacement. Installed timing pending.,../../design/node-identity-liveness.md#helper-cgroup-replacement-on-14-december-2026
 BRW-13,low,open,S20,L02,G3,../../security/findings-register.md#brw-13,pending,
 BRW-14,low,fixed,G3,,G3,../../security/findings-register.md#brw-14,verify on impact,
 BRW-15,low,open,S21,L17,G3,../../security/findings-register.md#brw-15,fixed for installed private warm wake only at 21481528e,execution.md#private-preview-and-release-evidence
