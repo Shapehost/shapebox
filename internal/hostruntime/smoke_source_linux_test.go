@@ -160,3 +160,59 @@ func TestSmokeSourceFailureReceiptReplay(t *testing.T) {
 		t.Fatal("failed receipt not replayed", err)
 	}
 }
+
+type timedSmokeSourceRunner struct {
+	*fakeRunner
+	budget time.Duration
+}
+
+func (r *timedSmokeSourceRunner) Run(ctx context.Context, p Profile, id string) (Evidence, error) {
+	deadline, _ := ctx.Deadline()
+	r.budget = time.Until(deadline)
+	time.Sleep(80 * time.Second)
+	r.e.CleanupVerified, r.err = finishSmokeChecks(ctx, p, r.e.Storage, func(cleanup context.Context) bool {
+		time.Sleep(3 * time.Second)
+		return cleanup.Err() == nil
+	})
+	return r.fakeRunner.Run(ctx, p, id)
+}
+
+func TestSmokeSourceInheritsHelperDeadline(t *testing.T) {
+	// Both runs take 83 seconds from journal intent to receipt. Only the
+	// time spent before the intent (profile validation, etc.) differs.
+	for _, tc := range []struct {
+		preamble, budget time.Duration
+		success          bool
+		code             string
+	}{
+		{30 * time.Second, 90 * time.Second, true, ""},
+		{38 * time.Second, 82 * time.Second, false, "smoke_failed"},
+	} {
+		t.Run(tc.preamble.String(), func(t *testing.T) {
+			p, f := fixture(t)
+			images, storage := smokeSourcePair(t)
+			p.RootFS, p.DataDisk = images.RootFS, images.DataDisk
+			f.e.Storage = storage
+			runner := &timedSmokeSourceRunner{fakeRunner: f}
+			synctest.Test(t, func(t *testing.T) {
+				helper, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+				defer cancel()
+				time.Sleep(tc.preamble)
+				r, err := run(helper, p, testID, runner, fixedGeneration)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if runner.budget != tc.budget || r.CompletedAt.Sub(r.StartedAt) != 83*time.Second {
+					t.Fatalf("budget=%s receipt duration=%s", runner.budget, r.CompletedAt.Sub(r.StartedAt))
+				}
+				if !r.Evidence.CleanupVerified || r.Evidence.Storage.SourceImagesUnchanged != tc.success || r.Success != tc.success || r.ErrorCode != tc.code {
+					t.Fatalf("unexpected receipt: %+v storage=%+v", r, r.Evidence.Storage)
+				}
+				again, err := run(t.Context(), p, testID, runner, fixedGeneration)
+				if err != nil || !reflect.DeepEqual(r, again) || runner.calls != 1 {
+					t.Fatal("fresh request did not replay the committed receipt", err)
+				}
+			})
+		})
+	}
+}
