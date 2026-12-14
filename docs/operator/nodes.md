@@ -270,6 +270,27 @@ rotates immediately. The old identity overlaps for at most five minutes and is
 retired on acknowledgement. Node ID, generation, assignments and holds are
 preserved. An agent outside the overlap or expiry window fails closed.
 
+## Readiness after a helper restart
+
+Drain the node before planned helper maintenance. Stopping the helper
+ends running microVMs in its service cgroup. Restarting the node agent
+alone leaves the helper running. Check the [upgrade limits](upgrade.md)
+before acting on a host with retained checkpoints.
+
+A helper restart can recreate that cgroup. Its inode is part of the
+host generation, even when the binary, host boot and node ID stay the
+same. Expect `Validating` when the node reports a new generation. The
+previous smoke result no longer applies. Keep the existing enrollment.
+A fresh successful qualification can reuse the existing approval for
+unchanged artifacts.
+
+Before resuming placement, confirm a fresh heartbeat for the same node,
+`Ready`, `linux_smoke_current=true` and `artifact_policy_approved=true`.
+An active unit alone cannot establish readiness. If qualification fails,
+follow the [recovery guidance](#qualification-awaiting-explicit-recovery).
+The [earlier drained-node observation](../reports/m3-lab02-persistent-m1-2026-11-18.md)
+took about a minute. That observation sets no time limit for recovery.
+
 ## Control-plane qualification history
 
 Each qualification renewal is one `node_qualifications` row, about 100 a day

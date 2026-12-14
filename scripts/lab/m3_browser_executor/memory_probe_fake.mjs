@@ -172,7 +172,13 @@ function terminalSocket(ws,t){
    const send=()=>ws.send(JSON.stringify(resp({first_offset:0,next_offset:from+bytes.length,...(bytes.length?{data:bytes.toString('base64')}:{})},req)));
    if(bytes.length)send();else setTimeout(()=>{if(t.out.length>from){const b=t.out.subarray(from,Math.min(t.out.length,from+12000));ws.send(JSON.stringify(resp({next_offset:from+b.length,data:b.toString('base64')},req)));}else send();},50);return;}
   if(f.op==='input'){const bytes=Buffer.from(f.data,'base64');t.sequence=f.sequence+1;
-   for(const c of bytes){if(c===13){const line=t.line;t.line='';t.write('\r\n'+answer(line)+'$ ');}else{t.line+=String.fromCharCode(c);t.write(String.fromCharCode(c));}}
+   for(const c of bytes){
+    if(c===13){const line=t.line;t.line='';t.write('\r\n'+answer(line)+'$ ');continue;}
+    const byte=String.fromCharCode(c);
+    t.line+=byte;
+    if(t.heldEcho!==undefined)t.heldEcho+=byte;
+    else t.write(byte);
+   }
    ws.send(JSON.stringify(resp({},req)));return;}
   if(f.op==='resize'){t.sequence=f.sequence+1;ws.send(JSON.stringify(resp({rows:f.rows,cols:f.cols},req)));return;}
   if(f.op==='close'){ws.send(JSON.stringify({...resp({},req),status:'closed',closed:true}));return;}
@@ -271,6 +277,14 @@ process.stdin.on('data',b=>{for(const line of b.toString().split('\n').filter(Bo
  if(line==='stop'){running=false;resetScene();for(const d of desktops.values())for(const ws of d.sockets)ws.close(1001);console.log(JSON.stringify({ok:'stop'}));}
  else if(line==='start'){running=true;generation++;resetScene();console.log(JSON.stringify({ok:'start',generation}));}
  else if(line==='delete'){running=false;deleted=true;resetScene();for(const d of desktops.values())for(const ws of d.sockets)ws.close(1001);console.log(JSON.stringify({ok:'delete'}));}
+ // Hold only the echo. Reads, input acknowledgements and line accounting continue.
+ else if(line==='hold-echo'||line==='release-echo'){
+  const [t]=terminals.values();
+  if(terminals.size!==1||(line==='hold-echo')!==(t.heldEcho===undefined))throw Error('invalid echo control');
+  if(line==='hold-echo')t.heldEcho='';
+  else{t.write(t.heldEcho);delete t.heldEcho;}
+  console.log(JSON.stringify({ok:line}));
+ }
  // The input test types no line breaks. Hash the raw bytes received by the
  // fake TTY, independent of the browser's composition view and screen reader.
  else if(line==='terminal-input')console.log(JSON.stringify([...terminals.values()].map(t=>({length:t.line.length,sha256:sha(Buffer.from(t.line,'latin1'))}))));

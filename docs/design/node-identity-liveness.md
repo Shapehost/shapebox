@@ -29,6 +29,35 @@ explicitly. A different install cannot fill a gap.
   restart and interrupted qualification. Installed rotation, rediscovery,
   marker behavior and systemd restart counts need separate live evidence.
 
+### Helper cgroup replacement on 14 December 2026
+
+[BRW-12](../security/findings-register.md#brw-12) asks whether another
+qualification is expected. It is expected when the cgroup identity
+changes. [Linux observation](../../internal/hostruntime/cgroup_linux.go)
+reads the delegated root's device and inode. [Generation construction](../../internal/hostruntime/generation_linux.go)
+includes both in the digest. The [operator procedure](../operator/nodes.md#readiness-after-a-helper-restart)
+distinguishes this case from agent-only restart.
+
+With the [new test](../../internal/enrollment/identity_liveness_integration_test.go)
+on `39524513a`, changing only the inode moved a Ready node back to
+Validating. Replaying the original receipt returned a conflict. The
+next heartbeat still showed Validating. The qualification epoch advanced
+exactly once. A new accepted receipt restored Ready with the same node ID
+and approved policy.
+
+On macOS ARM64, Go 1.27.3 ran the following selection against a disposable
+PostgreSQL 16.16 cluster. All 15 top-level runs passed without skips.
+The unit rendering test passed for both minimal and M5 profiles.
+
+```sh
+go test -race -count=5 -tags integration -run '^Test(HelperCgroupReplacementRequiresFreshQualification|RotationFencesCompetingHostGenerations|ArtifactPolicyReadinessAndDemotion)$' ./internal/enrollment
+go test -race -count=1 -run '^TestUpgradeFactHelperRestartEndsMicroVMs$' ./internal/serviceinstall
+```
+
+The test supplied synthetic generations and receipts. It did not restart
+systemd or measure current installed downtime. Keep the optional drained
+restart separate from live-machine continuity in R2.
+
 ## R2 · Continuity across restarts
 
 Start Ready with an empty maintenance plan, no retained disks and no live
