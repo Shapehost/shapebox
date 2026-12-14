@@ -22,3 +22,40 @@ The administrator may pin a capacity row with `resource_policy_sha256`. A nonemp
 Fresh admission and dispatch paths require matching current evidence. Historical authenticated stop, cancellation, drain and release remain available during drift. An administrator can enable maintenance with unchanged capacities and an omitted pin even when fresh evidence is unavailable; this exception cannot increase capacity, change the pin, re-enable scheduling or release reservations.
 
 Evidence is observed by the helper and relayed by the enrolled node over its authenticated connection. This is not an independently signed root attestation and does not protect against a malicious enrolled reporter or host root. Fresh compressed-v2 publication remains disabled. Independent storage, source-unavailable restore, natural sizing and the original milestone exit gates require separate acceptance.
+
+## Drift between observation and start
+
+A control plane can still have the last accepted generation when the
+local resource envelope changes. The [helper start handler](../internal/localhelper/runtime.go)
+requests another observation before dispatch. The
+[INS-16 regression](../internal/localhelper/resource_envelope_drift_test.go)
+uses a signed test request, the fleet generation checks and a recording
+runtime manager. The boot ID, executable and policy stay fixed in both
+limit-change cases.
+
+| Local evidence at start | Result |
+| --- | --- |
+| A compatible finite limit replaces unlimited memory on `system.slice` | Valid generation with a different digest |
+| The node memory limit rises 4096 bytes above policy | Invalid envelope |
+| The previously present envelope disappears | Different generation digest |
+| Observation fails | No fresh evidence |
+
+In each case the helper returned HTTP 409 and made zero start calls.
+A historical stop still reached the manager without another generation
+read. After the fixture restored the baseline, the same unexpired start
+request reached the manager exactly once.
+
+On 14 December 2026 the following selection passed three times with
+Go 1.27.3 on the `39524513a` base plus the linked test. macOS arm64
+with race detection passed 24 top-level test executions. An isolated
+non-root Linux arm64 container with networking disabled passed 33
+without race detection, including the Linux descriptor and controller
+checks. Neither selection skipped tests.
+
+```sh
+go test -count=3 -v -run '^Test(ResourceEnvelope|RuntimeStartChecksAuthorityBeforeManager)' ./internal/localhelper ./internal/hostruntime
+```
+
+The observation inputs are synthetic. This test does not change host
+cgroups, start a VM, exercise an installed grant or invalidate the
+control plane's last observation. INS-16 remains open.
