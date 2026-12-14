@@ -414,6 +414,7 @@ func (d *Driver) Run(ctx context.Context) *Report {
 		tasks = append(tasks, "M6-04")
 	}
 	d.r = &Report{Version: 1, Kind: "android-managed-acceptance", RunID: d.RunID, TrackerTasks: tasks, StartedAt: d.start, Identity: map[string]string{}, RequestedCycle: d.Config.Cycles, Failures: []string{}, Teardown: map[string]any{}}
+	d.r.ClockToleranceMS = d.Config.ClockTolerance.Milliseconds()
 	for k, v := range d.Identity {
 		d.r.Identity[k] = v
 	}
@@ -1092,12 +1093,11 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	} else if !s.validFor(m.ID) {
 		d.fail("M0-10.clock", "clock", errors.New("invalid resume clock sample"))
 	} else {
-		guest := s.GuestUnixS * 1000
-		tol := d.Config.ClockTolerance.Milliseconds()
-		midpoint := s.HostBeforeUnixM + (s.HostAfterUnixM-s.HostBeforeUnixM)/2
-		skew := guest - midpoint
+		c.ClockSample = &s
+		tol := d.r.ClockToleranceMS
+		skew, within := s.compare(tol)
 		c.ClockSkewMS = &skew
-		d.check("M0-10.clock", "clock", fmt.Sprintf("guest realtime within %dms of host after resume", tol), s.HostBeforeUnixM-guest <= tol && guest-s.HostAfterUnixM <= tol, fmt.Sprintf("skew %dms", skew))
+		d.check("M0-10.clock", "clock", fmt.Sprintf("guest realtime within %dms of host after resume", tol), within, fmt.Sprintf("skew %dms", skew))
 	}
 	v, _, ok := d.openViewer(ctx, d.source.ID, "portrait", 720, 1280, "M0-10.display", "display")
 	if !ok {

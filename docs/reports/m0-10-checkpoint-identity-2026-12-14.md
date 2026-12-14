@@ -106,3 +106,27 @@ No Android device or installed workload ran.
 ```sh
 go test -p 1 -race -count=1 -run '^Test(ResumeSwipeMustPreserveTapState|HundredCycleReportRequiresCompleteEvidence|HundredCyclesClaimsM010AndReportsP95|PassingRunRecordsEveryAssertionAndMetrics)$' ./internal/androidacceptance
 ```
+
+## Resume clock evidence
+
+At `29e76f1c3`, replacing the last midpoint skew in a passing 100-cycle
+simulation with the largest signed 64-bit integer still produced a pass.
+The driver had discarded the underlying readings. The CLI also accepted
+negative tolerances and a millisecond value that overflowed when converted
+to a Go duration.
+
+New reports retain the effective tolerance and the node observer's clock
+sample for each verified resume. The final check rejects a missing sample,
+a different machine, inverted host times, guest seconds that overflow in
+milliseconds, inconsistent skew and a guest time outside the allowed
+interval even when the reported skew agrees. Tests also cover an asymmetric
+interval, arithmetic near the signed limit and reading older reports.
+The [runbook](../runbooks/android-managed-acceptance.md#reviewing-the-clock-readings)
+describes the calculation.
+
+These local checks still depend on the observer's host clock. They cannot
+establish the authenticity of a saved report or qualify installed Android.
+
+```sh
+go test -p 1 -race -count=1 -run 'TestResumeClockEvidence|TestHundredCycleReportRequiresCompleteEvidence|TestLoadConfigRefusesUnsafeOrUnpinnedInputs|TestInvalidResumeClockEvidence' ./internal/androidacceptance ./cmd/android-acceptance
+```

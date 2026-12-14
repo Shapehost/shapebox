@@ -40,6 +40,9 @@ type Cycle struct {
 	ClockSkewMS       *int64   `json:"clock_skew_ms,omitempty"`
 	Passed            bool     `json:"passed"`
 	Failures          []string `json:"failures,omitempty"`
+
+	// Older reports recorded only the derived midpoint skew.
+	ClockSample *ClockSample `json:"clock_sample,omitempty"`
 }
 
 // Measurement summarizes one metric. P95 is reported only with at least 20
@@ -77,6 +80,9 @@ type Report struct {
 	Failures       []string             `json:"failures"`
 	Teardown       map[string]any       `json:"teardown"`
 	samples        map[string][]float64 `json:"-"`
+
+	// Effective tolerance after applying driver defaults.
+	ClockToleranceMS int64 `json:"clock_tolerance_ms,omitempty"`
 }
 
 func (r *Report) sample(metric string, v float64) {
