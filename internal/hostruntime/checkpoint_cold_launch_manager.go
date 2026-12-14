@@ -26,10 +26,10 @@ func coldLaunchPreparedOwner(workspace, profile string, c CheckpointColdRecovery
 		return PersistentOwnership{}, err
 	}
 	prepared, err := readPersistentPrepared(workspace, c.Identity.OperationID)
-	if os.IsNotExist(err) {
-		return PersistentOwnership{}, ErrRecoveryRequired
+	if err != nil {
+		return PersistentOwnership{}, coldOwnershipReadError(err)
 	}
-	return prepared, err
+	return prepared, nil
 }
 
 func coldLaunchOwnership(p Profile, c CheckpointColdRecoveryCommand) (PersistentOwnership, LaunchedOwnership, error) {

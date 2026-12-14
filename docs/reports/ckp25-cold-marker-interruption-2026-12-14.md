@@ -51,3 +51,28 @@ there was no isolated cgroup parent. The tmpfs fixture used the test-only
 byte-copy fallback for 102 disks. No VM or installed helper was launched.
 This covers process exit on a running kernel. Power loss, production
 reflinks and installed ownership recovery need separate verification.
+
+## Surviving containment evidence
+
+A second fixture on `631e0e094` first verified intact metadata, then
+removed the persistent prepared owner from the disposable copy while
+leaving the containment attestation, launch marker and runtime intent.
+[Metadata verification](../../internal/hostruntime/checkpoint_cold_drain.go)
+returned `ENOENT` before reaching the earlier ownership check. Launch
+recovery reproduced the same error.
+
+The shared check now reports `ErrRecoveryRequired` when the required
+owner is missing or a containment record already observed is missing on
+read. Other read errors propagate. The initial check for an optional
+containment record still permits its absence.
+
+`TestCheckpointColdMarkerOrphanContainment` checks the metadata refusal
+and repeats all four operations twice. Both fleet entries remain present.
+The unfinished runtime intent blocks resource accounting itself. The
+test requires that refusal and checks that the eight calls leave the
+source and target trees unchanged. No cleanup authority was added.
+
+Repeating the Linux selection above with the additional case produced
+27 top-level passes. The live cgroup test skipped again and the fixture
+byte-copied 104 disks. Three fleet routing and reflink source guards
+also passed on macOS ARM64.

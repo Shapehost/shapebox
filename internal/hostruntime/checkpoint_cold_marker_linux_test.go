@@ -89,6 +89,14 @@ func TestCheckpointColdMarkerInterruption(t *testing.T) {
 				t.Fatal("unexpected marker contents")
 			}
 			checkColdMarkerHeld(t, f, d)
+			entries, err := f.entries()
+			if err != nil {
+				t.Fatal(err)
+			}
+			active, retained, usage, err := f.resourceUsage(entries)
+			if err != nil || active != 2 || retained != 2 || usage.DiskMiB < 2*cold.Abort.Command.Resume.Manifest.Resources.DiskBudgetMiB() || usage.MemoryMiB <= 0 || usage.VCPUs <= 0 {
+				t.Fatal("unexpected hold accounting", active, retained, usage, err)
+			}
 		})
 	}
 }
@@ -121,12 +129,31 @@ func checkColdMarkerHeld(t *testing.T, f *PersistentFleet, d CheckpointColdDispo
 	if !maps.Equal(before, inventoryTree(t, f.dir)) {
 		t.Fatal("refusal changed source or target")
 	}
-	entries, err := f.entries()
-	if err != nil {
+}
+
+// A containment attestation can outlast the prepared owner it names.
+// Neither the attestation nor the marker proves a safe cleanup on its own.
+func TestCheckpointColdMarkerOrphanContainment(t *testing.T) {
+	f, c, p, prepared, _ := coldContainedFixture(t)
+	if err := verifyColdPreparedMetadata(p.Workspace, c.Cold, profileHash(p)); err != nil {
+		t.Fatal("intact ownership", err)
+	}
+	if err := os.Remove(filepath.Join(p.Workspace, "persistent-ownership", prepared.OperationID+".prepared.json")); err != nil {
 		t.Fatal(err)
 	}
-	active, retained, usage, err := f.resourceUsage(entries)
-	if err != nil || active != 2 || retained != 2 || usage.DiskMiB < 2*cold.Abort.Command.Resume.Manifest.Resources.DiskBudgetMiB() || usage.MemoryMiB <= 0 || usage.VCPUs <= 0 {
-		t.Fatal("unexpected hold accounting", active, retained, usage, err)
+	if err := verifyColdPreparedMetadata(p.Workspace, c.Cold, profileHash(p)); !errors.Is(err, ErrRecoveryRequired) || errors.Is(err, os.ErrNotExist) {
+		t.Error("orphaned containment did not require recovery", err)
+	}
+	d := CheckpointColdDisposalCommand{Version: 1, OperationID: strings.Repeat("5", 32), Cold: c.Cold, IssuedAt: c.Cold.IssuedAt}
+	checkColdMarkerHeld(t, f, d)
+
+	// The unfinished runtime intent also blocks accounting. A failed
+	// projection cannot authorize reuse of either owner's resources.
+	entries, err := f.entries()
+	if err != nil || len(entries) != 2 {
+		t.Fatal("missing fleet entries", err)
+	}
+	if _, _, _, err := f.resourceUsage(entries); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("accounting accepted orphaned containment", err)
 	}
 }
