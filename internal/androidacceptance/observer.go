@@ -409,6 +409,16 @@ func (s ClockSample) validFor(machine string) bool {
 		s.GuestUnixS > 0 && s.GuestUnixS <= math.MaxInt64/1000
 }
 
+// compare requires a sample accepted by validFor. The midpoint describes
+// skew, but the tolerance applies to the host interval, including its ends.
+// Subtract positive readings instead of adding tolerance near MaxInt64.
+func (s ClockSample) compare(toleranceMS int64) (skewMS int64, within bool) {
+	guest := s.GuestUnixS * 1000
+	midpoint := s.HostBeforeUnixM + (s.HostAfterUnixM-s.HostBeforeUnixM)/2
+	return guest - midpoint, toleranceMS > 0 && toleranceMS <= math.MaxInt64/int64(time.Millisecond) &&
+		s.HostBeforeUnixM-guest <= toleranceMS && guest-s.HostAfterUnixM <= toleranceMS
+}
+
 func (o ExternalObserver) Clock(ctx context.Context, m MachineRef) (ClockSample, error) {
 	var r ClockSample
 	e := o.run(ctx, &r, "clock", machineArgs(m)...)

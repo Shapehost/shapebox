@@ -43,6 +43,8 @@ func TestLoadConfigRefusesUnsafeOrUnpinnedInputs(t *testing.T) {
 		"http origin":         func(c map[string]any) { c["origin"] = "http://cp.lab.test" },
 		"apk pin":             func(c map[string]any) { c["apk_sha256"] = strings.Repeat("0", 64) },
 		"observer pin":        func(c map[string]any) { c["observer_sha256"] = strings.Repeat("0", 64) },
+		"negative clock":      func(c map[string]any) { c["clock_tolerance_ms"] = -1 },
+		"clock overflow":      func(c map[string]any) { c["clock_tolerance_ms"] = int64(9223372036855) },
 		"zero cycles":         func(c map[string]any) { c["cycles"] = 0 },
 		"over request budget": func(c map[string]any) { c["cycles"] = maxCycles + 1 },
 		"same identities":     func(c map[string]any) { c["foreign_email"] = c["operator_email"] },

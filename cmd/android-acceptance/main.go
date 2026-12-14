@@ -16,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -169,6 +170,8 @@ func loadConfig(path string) (Config, []byte, error) {
 		return c, nil, errors.New("config: project and template_id required")
 	case !hex64.MatchString(c.APKSHA256) || !hex64.MatchString(c.ObserverSHA256):
 		return c, nil, errors.New("config: apk_sha256 and observer_sha256 pins required")
+	case c.ClockToleranceMS < 0 || int64(c.ClockToleranceMS) > math.MaxInt64/int64(time.Millisecond):
+		return c, nil, errors.New("config: clock_tolerance_ms must fit a nonnegative duration")
 	case c.Cycles < 1 || c.Cycles > maxCycles:
 		return c, nil, fmt.Errorf("config: cycles must be 1..%d (2 for M6 two-cycle, 100 for M0-10)", maxCycles)
 	case c.OperatorEmail == "" || c.ForeignEmail == "" || c.OperatorEmail == c.ForeignEmail:
