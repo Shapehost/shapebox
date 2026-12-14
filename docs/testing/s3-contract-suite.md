@@ -6,6 +6,7 @@ restore, retention and bucket protection against an S3-compatible provider.
 | Test | File |
 | --- | --- |
 | `TestContractCollectionRetainsSharedChunksOnRealS3`, `TestContractMultipartCleanupOwnedOnlyOnRealS3`, `TestContractSweepCollectsCanceledUploadDebtOnRealS3` | `contract_integration_test.go` |
+| `TestContractPairedProcessLoss` (loopback only) | [paired_process_integration_test.go](../../internal/snapshotstore/paired_process_integration_test.go) |
 | `TestContractPairedDiskRestoreWithoutSourceOnRealS3` | `contract_restore_integration_test.go` |
 | `TestContractCrossProjectObjectsIsolatedOnRealS3` | `contract_crossproject_integration_test.go` |
 | `TestContractResumableCollectionOfLargeTargetOnRealS3`, `TestContractResumableSweepBeyondFormerBoundsOnRealS3` | `contract_scale_integration_test.go` |

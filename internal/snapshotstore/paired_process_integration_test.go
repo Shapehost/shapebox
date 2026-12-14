@@ -32,6 +32,36 @@ func (s exitOnStoredObject) PutIfAbsent(ctx context.Context, key string, body io
 	return nil
 }
 
+// Simulate process loss after a real partial data write, before the
+// caller can receive a result or run deferred scratch cleanup.
+type exitDuringRestore struct{ *os.File }
+
+func (w exitDuringRestore) WriteAt(b []byte, off int64) (int, error) {
+	if off != 0 || len(b) < 2 {
+		return 0, io.ErrShortWrite
+	}
+	n, err := w.File.WriteAt(b[:len(b)/2], off)
+	if err == nil {
+		os.Exit(74)
+	}
+	return n, err
+}
+
+func (p pairProcess) interruptRestore(t *testing.T, engine *snapshotpublication.Engine) {
+	t.Helper()
+	create := func(name string) *os.File {
+		f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		return f
+	}
+	root, data := create("partial-root"), create("partial-data")
+	_, err := engine.RestoreVersionedPinnedToScratch(t.Context(), p.Ref.Source, p.Ref.ID, p.Ref.Version, p.Ref.ManifestSHA256, root, exitDuringRestore{data})
+	t.Fatalf("restore returned instead of exiting during data write: %v", err)
+}
+
 const pairChild = "SHAPEBOX_TEST_PAIR_PROCESS"
 
 type pairProcess struct {
@@ -45,14 +75,16 @@ func (p pairProcess) child(t *testing.T) {
 	if !regexp.MustCompile("^"+regexp.QuoteMeta(contractRetentionRoot)+"[0-9a-f]{16}/$").MatchString(p.Prefix) || os.Getenv(envTLS) != "" {
 		t.Fatal("requires a loopback contract prefix")
 	}
-	if p.Phase == "restore" {
+	if p.Phase == "restore" || p.Phase == "partial" {
 		for _, name := range []string{"root", "data"} {
 			if _, err := os.Stat(name); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("unexpected source")
 			}
 		}
-		restoreContractPair(t, p.Prefix, p.Ref, nil)
-		return
+		if p.Phase == "restore" {
+			restoreContractPair(t, p.Prefix, p.Ref, nil)
+			return
+		}
 	}
 	settings, err := loadContractSettings(os.Getenv, true)
 	if err != nil {
@@ -67,13 +99,17 @@ func (p pairProcess) child(t *testing.T) {
 	switch p.Phase {
 	case "exit":
 		backend = exitOnStoredObject{store}
-	case "retry":
+	case "retry", "partial":
 	default:
 		t.Fatal("unknown phase")
 	}
 	engine, err := snapshotpublication.New(backend)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if p.Phase == "partial" {
+		p.interruptRestore(t, engine)
+		return
 	}
 	root, err := os.Open("root")
 	if err != nil {
@@ -143,10 +179,14 @@ func TestContractPairedProcessLoss(t *testing.T) {
 				cmd.Dir = dir
 				cmd.Env = append(os.Environ(), pairChild+"="+string(b))
 				result, err := cmd.CombinedOutput()
-				if phase == "exit" {
+				if phase == "exit" || phase == "partial" {
+					want := 73
+					if phase == "partial" {
+						want = 74
+					}
 					var exit *exec.ExitError
-					if !errors.As(err, &exit) || exit.ExitCode() != 73 {
-						t.Fatalf("expected client exit after PUT: %v", err)
+					if !errors.As(err, &exit) || exit.ExitCode() != want {
+						t.Fatalf("%s child expected exit %d: %v", phase, want, err)
 					}
 				} else if err != nil || !bytes.Contains(result, []byte("--- PASS: TestContractPairedProcessLoss ")) {
 					t.Fatalf("%s child did not pass: %v", phase, err)
@@ -184,7 +224,27 @@ func TestContractPairedProcessLoss(t *testing.T) {
 			if _, err := os.Stat(source); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("source still exists", err)
 			}
+			// The failed attempt leaves a complete root alongside torn data.
+			// Retain both as evidence while a new child starts from scratch.
+			partial := t.TempDir()
+			invoke("partial", partial)
+			read := func(name string) []byte {
+				t.Helper()
+				b, err := os.ReadFile(filepath.Join(partial, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			root, data := read("partial-root"), read("partial-data")
+			if int64(len(root)) != ref.Source.Root.Bytes || hash(root) != ref.Source.Root.SHA256 ||
+				len(data) == 0 || int64(len(data)) >= ref.Source.Data.Bytes || !bytes.Equal(data, bytes.Repeat([]byte("paired-data"), 8192)[:len(data)]) {
+				t.Fatalf("unexpected interrupted pair lengths: root %d data %d", len(root), len(data))
+			}
 			invoke("restore", t.TempDir())
+			if !bytes.Equal(root, read("partial-root")) || !bytes.Equal(data, read("partial-data")) || len(env.list(t, env.root)) != 3 {
+				t.Fatal("fresh restore changed interrupted scratch or object count")
+			}
 		})
 	}
 }

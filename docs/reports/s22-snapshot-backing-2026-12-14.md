@@ -70,3 +70,38 @@ independent-host recovery. At this revision a malformed manifest still
 failed the catalog read. The [follow-up](s22-manifest-recovery-2026-12-14.md)
 isolates that damage in the recovery projection. The installed interrupted
 capture and independent restore tests for SNP-11 and SNP-04 remain open.
+
+## File sync after interrupted local capture
+
+The [capture writer](../../internal/hostruntime/persistent_snapshot_linux.go)
+can find a complete copy of either disk when replaying an interrupted
+capture. The original process may have stopped between copying the last
+byte and syncing the file. On `39524513a`, replay checked the size and
+hash and continued without syncing the existing file. Syncing the
+directory alone does not establish that the copied data reached storage.
+
+The [Linux regression](../../internal/hostruntime/persistent_snapshot_capture_replay_linux_test.go)
+interrupted capture before the file sync, first for the root disk and then
+for the data disk. Before the fix, both replays returned success without
+reaching the expected sync. Replay now syncs the verified file through
+the same open descriptor before proceeding. Injecting an error immediately
+before that sync prevented publication of the pair seal. The original
+intent, disk charge and source fence remained in place.
+
+After the fixture removed the injected error, replay synced and reused
+the same inode. The snapshot stayed pending until the fixture wrote the
+ready record. The disk charge remained. In separate cases a one-byte
+partial copy of either disk blocked two consecutive attempts. Both left
+the partial file and intent unchanged.
+
+Ten selected snapshot tests passed three times without skips on Linux
+arm64 with Go 1.27.3. The [restore tests](../../internal/hostruntime/persistent_snapshot_restore_liveness_linux_test.go)
+included 33 process interruptions per run. Both slice 5f journal path
+guards passed separately. Linux amd64 compilation and vet passed.
+
+The isolated test workspace used byte copies because it lacked reflink
+support. Capture interruption and sync errors were simulated. This
+does not establish recovery from power loss, actual writeback failures
+or malformed journals. The scope remains a source-host disk pair from
+a cleanly stopped machine. No running memory or application consistency
+is covered. Installed interruption evidence for SNP-11 remains open.
