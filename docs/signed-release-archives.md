@@ -161,3 +161,33 @@ done
 
 4. Compare the downloaded `LICENSE` and `NOTICE` digests with the signed manifest entries. Compare the patched `core/rfb.js` digest with both the noVNC provenance record and the control-plane SPDX file entry. Review the patch list for any additional modified files and repeat the comparison for each. Check the upstream notice texts and source references in `THIRD_PARTY_NOTICES`.
 5. Retain the UTC check time, reference, manifest digest, comparison results and reviewer decision with the release evidence. Hold publication of binaries if source availability or any comparison is unresolved. Recheck availability throughout distribution.
+
+### Automated comparison for a release on main
+
+After operator verification and extraction, run the
+[public source checker](../scripts/lab/release_source_check.py) from a
+clean checkout containing the release commit and current public main
+history. Use Python 3.9 or newer on macOS or Linux. Keep the extraction
+directory private and unchanged. Supply the manifest SHA-256 recorded
+during authentication, independently of the files being compared.
+
+```sh
+python3 -IB scripts/lab/release_source_check.py \
+  --manifest "$MANIFEST" --manifest-sha256 "$AUTHENTICATED_SHA256" \
+  --extracted "$EXTRACTED"
+```
+
+The checker supports the current Linux AMD64 format 4 and reviewed noVNC
+1.7.0 patch set. It checks four extracted files against the pinned
+manifest before contacting GitHub. It reads the public main reference
+and downloads eight files over anonymous HTTPS with no redirects.
+It compares the five files above and three additional licence files
+for pako, xterm.js and addon-fit with Git at the release commit.
+It checks the source link, patch list, control-plane SPDX entries and
+attributed licence text in the notices.
+
+Retain the JSON output with the reviewer decision. The tool does not
+verify signatures, decide legal compliance or approve distribution.
+If main moved beyond local history, fetch the new public history and
+rerun. Use the manual checklist for a tag or another branch. Stop on
+any unresolved difference. See the [merged build replay](reports/merged-build-2026-12-14.md#anonymous-source-replay).

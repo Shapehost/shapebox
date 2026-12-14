@@ -17,10 +17,12 @@ import test_release_n_build as fixtures  # noqa: E402
 
 class Extraction(unittest.TestCase):
     def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         # The synthetic builder writes path bytes for all packaged files.
-        self.enterContext(patch.object(tool.build, 'FORMAT4_UNIT_PINS', {
+        stack.enter_context(patch.object(tool.build, 'FORMAT4_UNIT_PINS', {
             name: fixtures.sha(name.encode()) for name in tool.build.FORMAT4_UNIT_PINS}))
-        self.cfg, self.host = self.enterContext(fixtures.setup())
+        self.cfg, self.host = stack.enter_context(fixtures.setup())
         self.record = tool.build.build(self.cfg, self.host)
         self.pin = fixtures.sha(tool.build.record_text(self.record).encode())
         self.host.argvs.clear()

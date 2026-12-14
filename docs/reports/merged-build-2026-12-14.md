@@ -90,3 +90,21 @@ No release was published or installed. Repeat the
 [source publication checklist](../signed-release-archives.md#source-publication-checklist)
 for the exact distribution candidate. Production signing and installed
 qualification remain separate release requirements.
+
+## Anonymous source replay
+
+At 17:29 UTC on 14 December the [automated comparison](../signed-release-archives.md#automated-comparison-for-a-release-on-main)
+at `a6fafc330` reproduced the [eight public file digests](evidence/public-source-5319f8aec-2026-12-14.json).
+The retained test archive was verified and extracted again. Both receipts
+matched the SHA-256 values above. Public main at `0df30501e` contained
+the signed source commit `5319f8aec`. All eight anonymous downloads matched
+that commit. The patched file matched the single reviewed noVNC patch and
+the control-plane SPDX entry. The four browser licence texts matched their
+attributions. The two comparisons at 17:28 and 17:29 agreed apart from time.
+
+The first Python 3.9 run found that three existing extraction tests used
+a Python 3.11 test helper. Using an exit stack kept fixture cleanup on both
+versions. Python 3.9 and 3.12 each passed 44 checks across the source,
+build and extraction suites. The opt-in rebuild was skipped on each.
+This replay used existing disposable-key artifacts. Release review and
+production signing remain open.

@@ -328,6 +328,11 @@ vulnerability reporting was enabled and the approval policy for fork
 workflows was `all_external_contributors`. The [S39 review](plans/completion/delegation.md#s39)
 changed no repository settings. GOV-01 remains open.
 
+A second read-only check on 14 December at 17:29 UTC found `main`
+at `0df30501e` and the integration branch at `338161069`. Both still
+reported no protection or required checks. The ruleset list including
+inherited rules was empty. The owner settings below remain pending.
+
 ### Required and optional checks
 
 | Check (job name, as GitHub shows it) | Required |
