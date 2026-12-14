@@ -705,8 +705,21 @@ this attempt. Keep the receipt and journal on the guest.
 
 Only use the output on exit zero. The tool reads one unchanged version 2
 journal record, checks the generation and profile bindings and requires
-`smoke_failed` with verified cleanup. It reports UTC times and three
-evidence flags. The recorded stage `ipv6-deny` includes the denial flag and
+`smoke_failed` with verified cleanup. It reports UTC times, guest readiness,
+block probe verification and cleanup verification. Two optional flags help
+interpret a failure even when no network stage was recorded.
+
+- `source_images_unchanged` appears only when storage evidence records both
+  root and data image clones. A false value means the runtime could not
+  confirm both source digests. It cannot distinguish a mismatch from a
+  read error or a timeout.
+- `network_passed` appears whenever network evidence exists. It reports
+  the aggregate result of `NetworkEvidence.Passed()`, including the mode,
+  probe results, stage, counters and retry consistency. Missing counters
+  can yield false even when all individual probes passed. This field
+  excludes network rebind and does not establish why qualification failed.
+
+An omitted flag leaves that result unknown. The recorded stage `ipv6-deny` includes the denial flag and
 the last recorded drop count only if present. The producer updates the saved
 counters on success. A failed check leaves the earlier count in place.
 A false denial flag means the check did not verify denial.
@@ -716,7 +729,7 @@ measurement that did not establish denial (`unverified`). Neither value
 establishes the cause. Absence leaves the distinction unknown. Older
 strict readers reject receipts containing this field. Use the summary
 tool built from the same revision as the producer.
-A failure at `ipv6-config` reports that stage alone. Before the single
+A failure at `ipv6-config` omits the denial flag and drop count. Before the single
 denial attempt, setup checks that the guest route to `2001:db8::1`
 selects `2001:db8::2` on eth0. Address assignment can return while the
 address is tentative. Only route reads repeat, with up to 22 waits of
