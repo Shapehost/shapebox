@@ -108,3 +108,28 @@ versions. Python 3.9 and 3.12 each passed 44 checks across the source,
 build and extraction suites. The opt-in rebuild was skipped on each.
 This replay used existing disposable-key artifacts. Release review and
 production signing remain open.
+
+## Offline comparison of browser versions
+
+At `b515e35f0`, changing a component version to `99.99.99` in both the
+SPDX package and the corresponding licence heading passed the offline
+check for pako, xterm.js and addon-fit. The
+[updated checker](../signed-release-archives.md#automated-comparison-for-a-release-on-main)
+refused all three substitutions. It also rejected inconsistent xterm
+manifest rows and an ambiguous pako README even when the test recomputed
+the README digests in provenance and SPDX.
+
+From a clean export on macOS ARM64, Python 3.9.6, 3.11.15, 3.12.13 and
+3.13.13 each passed all 26 offline checks.
+
+```sh
+python3 -IB -W error -m unittest discover -s scripts/lab -p 'test_release_source*.py'
+```
+
+A separate disposable test called the Go 1.27.3 builder's
+`vendoredComponents`, `buildSBOM` and `buildNotices` with the repository's
+browser files and synthetic binary metadata. All 63 SPDX vendor digests
+matched the exported files. The Python check accepted the four licence
+blocks and versions using ten local files. No binary, key or public
+download was involved. The ten-file public check still needs to run
+against the authenticated distribution candidate.
