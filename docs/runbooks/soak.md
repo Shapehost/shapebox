@@ -662,18 +662,7 @@ integer on every successful scrape. Zero means the control plane has
 never completed a database snapshot. Check the
 [database freshness alert](alerts.md#shapeboxdatabasesnapshotstale)
 separately. A positive timestamp alone does not establish freshness.
-A target reporting any resource gauge, database snapshot timestamp or
-storage hold gauge must include both count and disk MiB for every hold
-kind on each successful scrape, including zeros. Older records containing
-only a valid machine count support machine accounting but cannot establish
-resource headroom or rule out hold leaks.
-
-A duplicate series or nonfinite reading in the capacity gauges, database
-snapshot timestamp or storage hold gauges invalidates the entire scrape.
-The recorder saves `invalid_capacity` or `invalid_holds` without any sample
-values. The corresponding evidence check fails even within the scrape
-failure tolerance. Older recordings cannot reveal duplicates overwritten
-or nonfinite values dropped during collection.
+See [accounting evidence](#accounting-evidence) for hold gauges, malformed scrapes and older recordings.
 
 | Check | Metric | Fails when |
 | --- | --- | --- |
@@ -883,3 +872,18 @@ Each tenant's final scrapes must fall between its drain start and finish.
 Its drain actions must complete by its first final scrape. A passing
 `drain_complete` alone cannot establish that the run was uninterrupted
 or that no resources were preserved for recovery.
+
+## Accounting evidence
+
+A target reporting any resource gauge, database snapshot timestamp or
+storage hold gauge must include both count and disk MiB for every hold
+kind on each successful scrape, including zeros. Older records containing
+only a valid machine count support machine accounting but cannot establish
+resource headroom or rule out hold leaks.
+
+A duplicate series or nonfinite reading in the capacity gauges, database
+snapshot timestamp or storage hold gauges invalidates the entire scrape.
+The recorder saves `invalid_capacity` or `invalid_holds` without any sample
+values. The corresponding evidence check fails even within the scrape
+failure tolerance. Older recordings cannot reveal duplicates overwritten
+or nonfinite values dropped during collection.
