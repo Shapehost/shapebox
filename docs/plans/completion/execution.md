@@ -2120,3 +2120,21 @@ blocked workload registration. The following checks target later changes.
 Sustained installed readiness, qualification renewal under load, the
 helper shutdown cause and the remaining R8 steps are open. Remote suspend
 remains disabled. The run did not qualify two physical hosts.
+
+### Renewal after a slow qualification
+
+The 82–83 second receipts from the fourth installation exceeded the
+previous one-minute renewal window. Commit `7a6e1a251` uses the last
+accepted duration to [schedule renewal](../../operator/nodes.md#qualification-renewal-timing)
+without extending validity. At `2a4634cf7`, 48 selected Linux AMD64
+client tests passed in short mode, including restart, earlier renewal
+and lost readiness. The skipped history test passed separately. At
+`f6a7a1655`, two simulated 1,150-cycle histories passed on Linux AMD64.
+One used the earlier 867.5-second interval and the other used 735 seconds
+to stress retention at the fastest ordinary rate for a successful smoke.
+Both covered restarts, two generation changes and a refusal interval.
+These are simulated history ages. They do not measure installed uptime.
+
+The next [workload drill](../../runbooks/r8-fresh-install-drill.md#6-workload-25-min)
+must distinguish advancing heartbeats from repeated reads of a single
+sequence. Verify renewal under workload and record any loss of readiness.
