@@ -468,17 +468,55 @@ func (t *termSession) input(ctx context.Context, data []byte) error {
 
 // drain reads until one read returns no data, bounded by sampleDeadline.
 func (t *termSession) drain(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, sampleDeadline)
+	defer cancel()
 	deadline := t.now().Add(sampleDeadline)
 	for t.now().Before(deadline) {
 		data, e := t.read(ctx)
 		if e != nil {
 			return e
 		}
-		if len(data) == 0 {
-			return nil
+		if len(data) == 0 && !t.now().After(deadline) {
+			return ctx.Err()
 		}
 	}
 	return errors.New("terminal output never went quiet")
+}
+
+// The input acknowledgement and all polls share one sample budget.
+func (t *termSession) echo(ctx context.Context, s *Sample, ch byte) error {
+	ctx, cancel := context.WithTimeout(ctx, sampleDeadline)
+	defer cancel()
+	t0 := t.now()
+	if err := t.input(ctx, []byte{ch}); err != nil {
+		return err
+	}
+	ack := t.now()
+	s.AckNS = ack.Sub(t0).Nanoseconds()
+	for {
+		p0 := t.now()
+		if p0.Sub(t0) >= sampleDeadline {
+			break
+		}
+		data, err := t.read(ctx)
+		if err != nil {
+			return err
+		}
+		p1 := t.now()
+		if p1.Sub(t0) > sampleDeadline {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s.Polls++
+		s.LastPollNS = p1.Sub(p0).Nanoseconds()
+		if bytes.IndexByte(data, ch) >= 0 {
+			s.LatencyNS = p1.Sub(t0).Nanoseconds()
+			return nil
+		}
+	}
+	return fmt.Errorf("sample %d: echo absent after %s (does the shell echo?)", s.Index, sampleDeadline)
 }
 
 func (t *termSession) measure(ctx context.Context, warmup, samples int, interval time.Duration) ([]Sample, error) {
@@ -507,29 +545,9 @@ func (t *termSession) measure(ctx context.Context, warmup, samples int, interval
 				return out, e
 			}
 		}
-		ch := byte('a' + i%26)
-		t0 := t.now()
-		if e := t.input(ctx, []byte{ch}); e != nil {
-			return out, e
-		}
-		ack := t.now().Sub(t0)
-		s := Sample{Index: i, Warmup: i < warmup, AckNS: ack.Nanoseconds()}
-		for {
-			p0 := t.now()
-			data, e := t.read(ctx)
-			if e != nil {
-				return out, e
-			}
-			p1 := t.now()
-			s.Polls++
-			s.LastPollNS = p1.Sub(p0).Nanoseconds()
-			if bytes.IndexByte(data, ch) >= 0 {
-				s.LatencyNS = p1.Sub(t0).Nanoseconds()
-				break
-			}
-			if p1.Sub(t0) > sampleDeadline {
-				return out, fmt.Errorf("sample %d: echo absent after %s (does the shell echo?)", i, sampleDeadline)
-			}
+		s := Sample{Index: i, Warmup: i < warmup}
+		if err := t.echo(ctx, &s, byte('a'+i%26)); err != nil {
+			return out, err
 		}
 		out = append(out, s)
 		t.sleep(interval)
@@ -772,7 +790,7 @@ func (d *display) reader() {
 }
 
 func near(r rect, x, y int) bool {
-	return r.x <= x+pointerBox && x-pointerBox < r.x+r.w && r.y <= y+pointerBox && y-pointerBox < r.y+r.h
+	return r.w > 0 && r.h > 0 && r.x <= x+pointerBox && x-pointerBox < r.x+r.w && r.y <= y+pointerBox && y-pointerBox < r.y+r.h
 }
 
 // hits reports whether an update that started arriving at or after t0 has a
@@ -826,6 +844,45 @@ func (d *display) settle(ctx context.Context) error {
 	return errors.New("desktop never went quiet")
 }
 
+// A ready event can win the timer race in next. Require both the header
+// and the complete pixel payload within the original sample window.
+func (d *display) pointerSample(ctx context.Context, s *Sample, x, y int) error {
+	if err := d.conn.SetWriteDeadline(time.Now().Add(sampleDeadline)); err != nil {
+		return err
+	}
+	defer d.conn.SetWriteDeadline(time.Time{})
+	t0 := d.now()
+	if err := d.pointer(x, y); err != nil {
+		return err
+	}
+	for {
+		left := sampleDeadline - d.now().Sub(t0)
+		if left <= 0 {
+			break
+		}
+		u, got, err := d.next(ctx, left)
+		if err != nil {
+			return err
+		}
+		if !got || u.done.Sub(t0) > sampleDeadline {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s.Updates++
+		if hits(u, t0, x, y) {
+			if u.done.Before(u.header) {
+				return errors.New("desktop update finished before its header")
+			}
+			s.LatencyNS = u.header.Sub(t0).Nanoseconds()
+			s.CompleteNS = u.done.Sub(t0).Nanoseconds()
+			return nil
+		}
+	}
+	return fmt.Errorf("sample %d: no update touched the pointer within %s", s.Index, sampleDeadline)
+}
+
 func (d *display) measure(ctx context.Context, warmup, samples int, interval time.Duration) ([]Sample, error) {
 	if d.now == nil {
 		d.now = time.Now
@@ -852,29 +909,9 @@ func (d *display) measure(ctx context.Context, warmup, samples int, interval tim
 	}
 	for i := 0; i < warmup+samples; i++ {
 		x, y := points[i%2][0], points[i%2][1]
-		t0 := d.now()
-		if e := d.pointer(x, y); e != nil {
-			return out, e
-		}
 		s := Sample{Index: i, Warmup: i < warmup}
-		for {
-			left := sampleDeadline - d.now().Sub(t0)
-			if left <= 0 {
-				return out, fmt.Errorf("sample %d: no update touched the pointer within %s", i, sampleDeadline)
-			}
-			u, got, e := d.next(ctx, left)
-			if e != nil {
-				return out, e
-			}
-			if !got {
-				continue
-			}
-			s.Updates++
-			if hits(u, t0, x, y) {
-				s.LatencyNS = u.header.Sub(t0).Nanoseconds()
-				s.CompleteNS = u.done.Sub(t0).Nanoseconds()
-				break
-			}
+		if err := d.pointerSample(ctx, &s, x, y); err != nil {
+			return out, err
 		}
 		out = append(out, s)
 		d.sleep(interval)

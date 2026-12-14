@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -437,6 +438,8 @@ func TestNearBox(t *testing.T) {
 		x, y int
 		want bool
 	}{
+		{rect{100, 100, 0, 1}, 100, 100, false},
+		{rect{100, 100, 1, 0}, 100, 100, false},
 		{rect{100, 100, 1, 1}, 100, 100, true},
 		{rect{132, 100, 1, 1}, 100, 100, true},
 		{rect{133, 100, 1, 1}, 100, 100, false},
@@ -770,4 +773,84 @@ func TestEndToEndFailuresEmitIncompleteReceipts(t *testing.T) {
 		t.Fatal("desktop revocations", g.revoked)
 	}
 	g.mu.Unlock()
+}
+
+func TestTerminalSampleDeadlineIncludesAckAndEcho(t *testing.T) {
+	for _, extra := range []time.Duration{0, time.Nanosecond} {
+		now := time.Unix(1, 0)
+		sh := &fakeShell{}
+		sh.clockAdv = func() {
+			// After warmup, b takes half the budget to acknowledge and the rest to echo.
+			if len(sh.inputs) == 2 && int(sh.seq) == 2 {
+				now = now.Add(sampleDeadline / 2)
+			}
+			if len(sh.inputs) == 3 {
+				now = now.Add(sampleDeadline/2 + extra)
+			}
+		}
+		ts := &termSession{x: sh, now: func() time.Time { return now }, sleep: func(time.Duration) {}}
+		out, err := ts.measure(t.Context(), 1, 1, 0)
+		if extra == 0 {
+			if err != nil || len(out) != 2 || out[1].LatencyNS != int64(sampleDeadline) {
+				t.Fatal(out, err)
+			}
+		} else if err == nil || len(out) != 1 || summarize(out).Count != 0 {
+			t.Fatal("late echo accepted", out, err)
+		}
+	}
+}
+
+func TestTerminalDrainRejectsLateQuietRead(t *testing.T) {
+	now := time.Unix(1, 0)
+	sh := &fakeShell{clockAdv: func() { now = now.Add(sampleDeadline + time.Nanosecond) }}
+	ts := &termSession{x: sh, now: func() time.Time { return now }}
+	if err := ts.drain(t.Context()); err == nil {
+		t.Fatal("late quiet read accepted")
+	}
+}
+
+func TestDesktopSampleRequiresCompleteFrameWithinDeadline(t *testing.T) {
+	t0 := time.Unix(1, 0)
+	for _, tc := range []struct {
+		name         string
+		header, done time.Duration
+		ok           bool
+	}{
+		{"exact", time.Millisecond, sampleDeadline, true},
+		{"late pixels", time.Millisecond, sampleDeadline + time.Nanosecond, false},
+		{"late header", sampleDeadline + time.Nanosecond, sampleDeadline + time.Millisecond, false},
+		{"inverted", time.Millisecond, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := net.Pipe()
+			defer a.Close()
+			defer b.Close()
+			// Receive the pointer event and the next incremental update request.
+			go io.Copy(io.Discard, b)
+			d := display{conn: a, width: 320, height: 200, now: func() time.Time { return t0 }, events: make(chan update, 1)}
+			d.events <- update{header: t0.Add(tc.header), done: t0.Add(tc.done), rects: []rect{{100, 100, 1, 1}}}
+			var s Sample
+			err := d.pointerSample(t.Context(), &s, 100, 100)
+			if (err == nil) != tc.ok || tc.ok && (s.LatencyNS != int64(tc.header) || s.CompleteNS != int64(tc.done)) {
+				t.Fatal(s, err)
+			}
+		})
+	}
+}
+
+func TestDesktopSampleBoundsBlockedPointerWrite(t *testing.T) {
+	old := sampleDeadline
+	sampleDeadline = 50 * time.Millisecond
+	defer func() { sampleDeadline = old }()
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	// No peer reads the event. Close the other end if the deadline regresses.
+	safety := time.AfterFunc(5*time.Second, func() { b.Close() })
+	defer safety.Stop()
+	d := display{conn: a, now: time.Now}
+	var s Sample
+	if err := d.pointerSample(t.Context(), &s, 100, 100); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal("write did not time out", err)
+	}
 }
