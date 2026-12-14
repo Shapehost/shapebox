@@ -11,9 +11,10 @@ judges leaks across several harness processes run together, and
 soak for the report to compare.
 
 This runbook covers the harness and how to run it. **No multi-day soak has
-been run yet.** The harness has only been exercised against in-memory fakes
-and fake metrics endpoints (`internal/soak`, `cmd/soak-harness`). Results only
-count as M7-04 soak evidence once a run on lab hosts has been reviewed.
+been run yet.** The [loopback rehearsal](../reports/s35-soak-evidence-2026-12-14.md#control-plane-admissions-and-interrupted-cleanup)
+used PostgreSQL and the real control-plane handlers with simulated node
+observations. Results only count as M7-04 soak evidence once a run on
+lab hosts has been reviewed.
 
 ## What it needs
 
@@ -158,6 +159,24 @@ The run has four phases, and every sample and event records its phase:
 A machine that reaches a state the workload cannot drive (for example
 `recovery_required` or `resume_refused`) is excluded from further actions, but
 the drain still tries to delete it, unless `preserve_on_failure` kept it.
+
+### Unknown outcomes during the workload
+
+If a machine create, snapshot capture or snapshot restore may have reached
+the server but the harness cannot confirm an ID, it stops scheduling work.
+The drain counts each uncertain admission in `drain_remaining`. A possible
+new machine still uses a fleet slot. A possible snapshot does not take a
+machine slot. The drain can only clean up resources with confirmed IDs.
+It retries cleanup of tracked snapshots with a fresh context when the
+action deadline expired before deletion.
+
+Reconcile the private request history with the dedicated project's machine,
+snapshot and operation records before another run. A lost response can
+leave an admitted resource, and a transport error can also occur before
+the server receives anything. Never guess which resource to delete.
+A pre-canceled action, a failed login before submission or a confirmed
+client refusal other than HTTP 408 releases the pending slot. A failed
+client rotation leaves the previous client available for inventory reads.
 
 ## Publication restore
 
