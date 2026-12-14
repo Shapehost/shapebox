@@ -409,3 +409,35 @@ test('one byte over the read limit never renders even at the same encoded length
  assert.equal(a.c.queuedBytes,0);
  assert.equal(a.timers.size,0);
 });
+
+test('resize coalescing preserves geometry on both sides of queued input',async()=>{
+ const a=fixture();await a.open();
+ const ws=a.sockets[0];
+ a.c.resize(30,90);a.c.resize(31,91);a.c.input('stty size\r');a.c.resize(32,92);a.c.resize(33,93);
+ a.reply();
+ assert.deepEqual(ws.sent.at(-1),{op:'resize',rows:31,cols:91,sequence:1});
+ a.reply({next_sequence:2});
+ assert.deepEqual(ws.sent.at(-1),{op:'input',data:btoa('stty size\r'),sequence:2});
+ a.reply({next_sequence:3});
+ assert.deepEqual(ws.sent.at(-1),{op:'resize',rows:33,cols:93,sequence:3});
+ a.reply({next_sequence:4});
+ assert.equal(ws.sent.at(-1).op,'read');
+});
+
+test('a full queue can replace a trailing resize but never discard an earlier resize',async()=>{
+ const a=fixture();await a.open();
+ for(let i=0;i<64;i++){
+  assert.equal(a.c.input('x'),true);
+  assert.equal(a.c.resize(24,80+i),true);
+ }
+ assert.equal(a.c.queue.length,128);
+ assert.equal(a.c.resize(30,150),true);
+ assert.equal(a.c.queue.at(-1).cols,150);
+ assert.equal(a.c.input('y'),false);
+ a.reply();
+ assert.equal(a.c.input('y'),true);
+ const before=JSON.stringify(a.c.queue);
+ assert.equal(a.c.resize(31,151),false);
+ assert.equal(JSON.stringify(a.c.queue),before);
+ assert.match(a.states.at(-1).message,/resize was not sent/);
+});

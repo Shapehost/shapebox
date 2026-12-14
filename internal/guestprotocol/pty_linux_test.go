@@ -477,3 +477,53 @@ func TestPTYExitedLeaderIsReapedWithoutRecreation(t *testing.T) {
 		t.Fatal("leader PID still exists after Wait")
 	}
 }
+
+// A browser may lose a resize acknowledgement, reconnect, replay that
+// exact resize and then send the new fitted size. Check the real shell
+// rather than relying solely on the geometry stored by the manager.
+func TestPTYResizeReattachAndExit(t *testing.T) {
+	m := ptyTestManager(t)
+	spec := ptySpec()
+	c := ptyTestOpen(t, m, spec)
+	c.input(t, "LOCAL_ONLY=retained; printf 'SHELL-%s\\n' ready\n")
+	c.until(t, "SHELL-ready")
+	q := c.request("resize")
+	c.sequence++
+	q.Sequence, q.WriterLease, q.Rows, q.Cols = c.sequence, c.lease, 31, 91
+	first := ptyChecked(t, m, q)
+	open := c.request("open")
+	open.Open = &spec
+	attached := ptyChecked(t, m, open)
+	if attached.Status != "running" || attached.WriterLease != c.lease || attached.NextSequence != c.sequence+1 || attached.Rows != 31 || attached.Cols != 91 {
+		t.Fatal("reattach lost resize state")
+	}
+	if !reflect.DeepEqual(ptyChecked(t, m, q), first) {
+		t.Fatal("unconfirmed resize changed on replay")
+	}
+	changed := q
+	changed.Cols++
+	if ptyChecked(t, m, changed).ErrorCode != "conflict" {
+		t.Fatal("changed resize accepted at previous sequence")
+	}
+	c.input(t, "printf 'FIRST-%s:' \"$LOCAL_ONLY\"; stty size\n")
+	c.until(t, "FIRST-retained:31 91")
+	c.sequence++
+	q.Sequence, q.Rows, q.Cols = c.sequence, 42, 112
+	if ptyChecked(t, m, q).Status != "running" {
+		t.Fatal("second resize failed")
+	}
+	c.input(t, "printf 'LAST-%s:' \"$LOCAL_ONLY\"; stty size; exit 17\n")
+	c.until(t, "LAST-retained:42 112")
+	m.mu.Lock()
+	done := m.sessions[c.identity.SessionID].done
+	m.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shell did not exit")
+	}
+	end := ptyChecked(t, m, open)
+	if end.Status != "exited" || end.ExitCode == nil || *end.ExitCode != 17 || end.WriterLease != "" {
+		t.Fatal("reattachment did not preserve final exit status")
+	}
+}
