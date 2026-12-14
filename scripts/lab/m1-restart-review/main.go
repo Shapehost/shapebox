@@ -15,6 +15,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/nodeclient"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/scripts/lab/internal/recoveryreview"
 	"github.com/shapehost/shapebox/scripts/lab/m1review"
 )
 
@@ -24,6 +25,7 @@ const maxInput = 65536
 // At is monotonic nanoseconds. Order is before/after control-plane restart,
 // then before/after node restart.
 type request struct {
+	Recovery           *recoveryreview.Pins       `json:"recovery,omitempty"`
 	Approval           m1review.Approval          `json:"approval"`
 	Plan               serviceinstall.Plan        `json:"plan"`
 	NodeConfigSource   []byte                     `json:"node_config_source"`
@@ -52,7 +54,21 @@ func review(src io.Reader) bool {
 	if err != nil || expected.Format(order) != nil || !bytes.Equal(input, expected) {
 		return false
 	}
+	// Match each observation to the independent approval. The continuity
+	// reviewer separately checks the observations against the sealed plan.
+	var approved recoveryreview.Pins
+	if req.Recovery != nil {
+		approved = *req.Recovery
+		if approved.StateInode == 0 || approved.ParentInode == 0 {
+			return false
+		}
+	}
 	s := req.Snapshots
+	for _, snapshot := range s {
+		if snapshot.Recovery != approved {
+			return false
+		}
+	}
 	if m1review.ReviewRestartContinuity(req.Approval, req.Plan, req.Operation, req.ControlPlaneSHA256, s[0], s[1], s[2], s[3]) != nil {
 		return false
 	}

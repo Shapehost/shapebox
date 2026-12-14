@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 )
 
 func TestBracketedRead(t *testing.T) {
-	for _, fault := range []string{"", "first", "last", "restart", "unit changed", "cp changed", "node config changed", "helper config changed", "missing helper digest", "missing digest", "lost mount", "empty", "many", "first census", "last census", "ticks", "moved", "clock"} {
+	for _, fault := range []string{"", "first", "last", "restart", "unit changed", "cp changed", "node config changed", "helper config changed", "missing helper digest", "missing digest", "registry drift", "parent drift", "workspace drift", "lost mount", "empty", "many", "first census", "last census", "ticks", "moved", "clock"} {
 		t.Run("read-"+fault, func(t *testing.T) {
 			calls, scans := 0, 0
 			read := func() (observation, error) {
@@ -29,6 +30,7 @@ func TestBracketedRead(t *testing.T) {
 				}
 				o := observation{node: m1review.RunningUnit{PID: 70}, cpUnit: m1review.Unit{Name: "shapebox-control-plane.service"}}
 				o.target.MountID = "42"
+				o.recovery.StateInode, o.recovery.ParentInode, o.workspaceInode = 11, 12, 13
 				o.cpDigest, o.nodeDigest = strings.Repeat("a", 64), strings.Repeat("b", 64)
 				o.helperDigest = strings.Repeat("e", 64)
 				if fault == "missing helper digest" {
@@ -49,6 +51,12 @@ func TestBracketedRead(t *testing.T) {
 						o.nodeDigest = strings.Repeat("d", 64)
 					case "helper config changed":
 						o.helperDigest = strings.Repeat("f", 64)
+					case "registry drift":
+						o.recovery.StateInode++
+					case "parent drift":
+						o.recovery.ParentInode++
+					case "workspace drift":
+						o.workspaceInode++
 					case "lost mount":
 						o.target.MountID = ""
 					}
@@ -89,9 +97,78 @@ func TestBracketedRead(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || got.ControlPlaneSHA256 != strings.Repeat("a", 64) || got.NodeConfigSHA256 != strings.Repeat("b", 64) ||
+			if err != nil || got.Recovery.StateInode != 11 || got.Recovery.ParentInode != 12 || got.WorkspaceInode != 13 ||
+				got.ControlPlaneSHA256 != strings.Repeat("a", 64) || got.NodeConfigSHA256 != strings.Repeat("b", 64) ||
 				got.HelperConfigSHA256 != strings.Repeat("e", 64) || calls != 2 || scans != 2 || !got.Complete || got.At != 55*time.Second || got.Node.PID != 70 || got.Target.MountID != "42" || got.Persistent[0].StartTicks != 99 {
 				t.Fatal("missing snapshot evidence")
+			}
+		})
+	}
+}
+
+func TestRecoveryMetadata(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "data")
+	registry, runtime := data+"/recovery-registry", data+"/release-n-runtime"
+	workspace := runtime + "/workspace"
+	paths := []string{data, registry, runtime, workspace}
+	for _, path := range paths {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stat := func(path string) *syscall.Stat_t {
+		t.Helper()
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Sys().(*syscall.Stat_t)
+	}
+	d, state, parent := stat(data), stat(registry), stat(runtime)
+	var o observation
+	o.target.DataDevice, o.target.DataInode = uint64(d.Dev), d.Ino
+	got, err := withRecovery(o, data, d.Uid, state.Gid, parent.Gid)
+	if err != nil || got.recovery.StateInode != state.Ino || got.recovery.ParentInode != parent.Ino ||
+		got.workspaceInode != stat(workspace).Ino {
+		t.Fatal("missing recovery metadata")
+	}
+	reject := func(input observation, uid, stateGID, parentGID uint32) {
+		t.Helper()
+		if got, err := withRecovery(input, data, uid, stateGID, parentGID); err != refused || got != (observation{}) {
+			t.Fatal("invalid recovery metadata accepted")
+		}
+	}
+	reject(o, d.Uid+1, state.Gid, parent.Gid)
+	reject(o, d.Uid, state.Gid+1, parent.Gid)
+	reject(o, d.Uid, state.Gid, parent.Gid+1)
+	other := o
+	other.target.DataDevice++
+	reject(other, d.Uid, state.Gid, parent.Gid)
+	other = o
+	other.target.DataInode = state.Ino
+	reject(other, d.Uid, state.Gid, parent.Gid)
+	for _, path := range paths {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			if err := os.Chmod(path, 0755); err != nil {
+				t.Fatal(err)
+			}
+			reject(o, d.Uid, state.Gid, parent.Gid)
+			if err := os.Chmod(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(path, path+".saved"); err != nil {
+				t.Fatal(err)
+			}
+			reject(o, d.Uid, state.Gid, parent.Gid)
+			if err := os.Symlink(path+".saved", path); err != nil {
+				t.Fatal(err)
+			}
+			reject(o, d.Uid, state.Gid, parent.Gid)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(path+".saved", path); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
@@ -141,13 +218,13 @@ func TestFilesAndRefusals(t *testing.T) {
 			t.Fatal("invalid size accepted")
 		}
 	}
-	for _, args := range [][]string{nil, {"/var/lib/shapebox", "invalid"}, {"/wrong", strings.Repeat("0", 64)}} {
+	for _, args := range [][]string{nil, {"/var/lib/shapebox", "invalid"}, {"/wrong", strings.Repeat("0", 64)}, {"/var/lib/shapebox", strings.Repeat("0", 64), "--other"}} {
 		var w bytes.Buffer
 		if run(args, &w) == nil || w.Len() != 0 {
 			t.Fatal("invalid arguments accepted")
 		}
 	}
-	if _, e := readHost(context.Background(), "/tmp", strings.Repeat("0", 64)); e == nil {
+	if _, e := readHost(context.Background(), "/tmp", strings.Repeat("0", 64), true); e == nil {
 		t.Fatal("unapproved data path")
 	}
 	if monotonic() <= 0 {

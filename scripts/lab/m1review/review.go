@@ -13,6 +13,7 @@ import (
 	"github.com/shapehost/shapebox/internal/nodeclient"
 	"github.com/shapehost/shapebox/internal/servicecredentials"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/scripts/lab/internal/recoveryreview"
 )
 
 // Approval is retained separately from the observed guest and sealed plan.
@@ -107,9 +108,9 @@ func (e Exit) valid() bool {
 		j.Exit77 >= 0 && j.Exits >= j.Exit77 && j.Failures == 0 && j.RestartCounter == 0 && j.StartLimit == 0
 }
 
-func reviewTarget(a Approval, p serviceinstall.Plan, t Target) error {
+func reviewTarget(a Approval, p serviceinstall.Plan, t Target, recovery *recoveryreview.Pins) error {
 	if a.Format != 4 || p.Digest != a.PlanSHA256 || serviceinstall.ValidatePlan(p) != nil ||
-		p.Publication != nil || p.RebootRecovery != nil || !p.Config.Installer.EnableService || !p.AutomaticQualification ||
+		p.Publication != nil || !recoveryreview.Matches(p, recovery) || !p.Config.Installer.EnableService || !p.AutomaticQualification ||
 		p.Agent.Path != "/opt/shapebox-input/node-agent" || p.NodeConfig.Path != "/etc/shapebox-input/node.json" {
 		return errors.New("expected approved format-4 lab plan")
 	}
@@ -133,7 +134,7 @@ func reviewTarget(a Approval, p serviceinstall.Plan, t Target) error {
 // Review covers only the two observer portions of R4. It does not evaluate
 // the independent control-plane reads or grant approval for a live run.
 func Review(a Approval, p serviceinstall.Plan, o Observation) error {
-	if err := reviewTarget(a, p, o.Target); err != nil {
+	if err := reviewTarget(a, p, o.Target, nil); err != nil {
 		return err
 	}
 	t := o.Target
@@ -166,7 +167,9 @@ type RestartSnapshot struct {
 	ControlPlaneUnit           Unit
 	ControlPlaneSHA256         string
 	HelperConfigSHA256         string
-	NodeConfigSHA256           string // installed configuration after the installer rewrites input paths
+	Recovery                   recoveryreview.Pins `json:",omitzero"`
+	WorkspaceInode             uint64              `json:",omitzero"`
+	NodeConfigSHA256           string              // installed configuration after the installer rewrites input paths
 	ControlPlane, Node, Helper RunningUnit
 	Persistent                 []VMM
 }
@@ -225,7 +228,17 @@ func (s RestartSnapshot) valid(operation, controlPlaneSHA256 string) bool {
 // the independently verified release manifest. Only the single-VM case is in
 // scope. Journal, health, command and control-plane evidence remain separate.
 func ReviewRestartContinuity(a Approval, p serviceinstall.Plan, operation, controlPlaneSHA256 string, beforeCP, afterCP, beforeNode, afterNode RestartSnapshot) error {
-	if err := reviewTarget(a, p, beforeCP.Target); err != nil {
+	var pins *recoveryreview.Pins
+	if beforeCP.Recovery != (recoveryreview.Pins{}) {
+		pins = &beforeCP.Recovery
+		w := beforeCP.WorkspaceInode
+		if w == 0 || w == pins.StateInode || w == pins.ParentInode || w == beforeCP.Target.DataInode {
+			return errors.New("invalid recovery workspace")
+		}
+	} else if beforeCP.WorkspaceInode != 0 {
+		return errors.New("unexpected recovery workspace")
+	}
+	if err := reviewTarget(a, p, beforeCP.Target, pins); err != nil {
 		return err
 	}
 	helper, ok := serviceinstall.InstalledFileBytes(p, beforeCP.Target.HelperConfig)
@@ -237,7 +250,8 @@ func ReviewRestartContinuity(a Approval, p serviceinstall.Plan, operation, contr
 	}
 	last := beforeCP.At
 	for _, s := range []RestartSnapshot{afterCP, beforeNode, afterNode} {
-		if !s.valid(operation, controlPlaneSHA256) || s.At <= last || s.Target != beforeCP.Target ||
+		if !s.valid(operation, controlPlaneSHA256) || s.At <= last || s.Target != beforeCP.Target || s.Recovery != beforeCP.Recovery ||
+			s.WorkspaceInode != beforeCP.WorkspaceInode ||
 			s.NodeConfigSHA256 != beforeCP.NodeConfigSHA256 || s.HelperConfigSHA256 != beforeCP.HelperConfigSHA256 ||
 			s.Helper != beforeCP.Helper || s.Persistent[0] != beforeCP.Persistent[0] {
 			return errors.New("restart target or persistent process changed")

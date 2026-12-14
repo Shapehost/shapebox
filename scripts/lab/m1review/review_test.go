@@ -11,6 +11,7 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/scripts/lab/internal/recoveryreview"
 )
 
 func fixture(t *testing.T, data string) (Approval, serviceinstall.Plan, Observation) {
@@ -209,6 +210,9 @@ func TestRestartContinuity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*sequence){
+		"unexpected workspace":       func(s *sequence) { s[0].WorkspaceInode = 15 },
+		"unapproved recovery":        func(s *sequence) { s[0].Recovery = recoveryreview.Pins{StateInode: 13, ParentInode: 14} },
+		"late recovery":              func(s *sequence) { s[3].Recovery.StateInode = 13 },
 		"helper configuration drift": func(s *sequence) { s[1].HelperConfigSHA256 = strings.Repeat("f", 64) },
 		"wrong helper throughout": func(s *sequence) {
 			for i := range s {

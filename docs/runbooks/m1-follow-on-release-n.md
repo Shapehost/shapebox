@@ -53,10 +53,12 @@ nothing from this page.
 
 Stop before starting if any one fails. **R2 remains held on install A.**
 Check the [observer prerequisites](../reports/m1-format4-2026-12-13.md#before-the-installed-run)
-before creating a machine. LW1 H-N2 requires reboot recovery, which this
-observer currently excludes. Do not remove recovery settings to fit the
-observer. Require compatible reviewed tooling, a qualified template,
-capacity and quota before scheduling the run.
+before creating a machine. LW1 H-N2 requires reboot recovery. Use only
+the [reviewed recovery layout](release-n-format4.md#optional-xfs-recovery-layout)
+with the matching signed candidate and independently pinned inodes.
+Do not reuse the historical registry outside the data mount. Require
+a qualified installation, both templates, capacity and quota before
+scheduling the run. The offline checks do not qualify an installation.
 
 ## Conventions
 
