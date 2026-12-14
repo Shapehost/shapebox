@@ -133,3 +133,18 @@ matched the exported files. The Python check accepted the four licence
 blocks and versions using ten local files. No binary, key or public
 download was involved. The ten-file public check still needs to run
 against the authenticated distribution candidate.
+
+## Public browser version comparison
+
+On 14 December at 19:24 UTC the CLI built from `4fc0e2b0d` verified
+and extracted the retained lab archive from `5319f8aec` with its
+disposable public key and the manifest digest above. All 17 extracted
+files matched their signed lengths and SHA-256 values on readback.
+
+The [ten anonymous downloads](evidence/browser-versions-5319f8aec-2026-12-14.json)
+matched the source commit, an ancestor of public main at `2bc99aaba`.
+All eight earlier file digests matched. The additional xterm manifest
+and pako README let the checker compare the four browser versions with
+source records independently of the notice headings and SPDX versions.
+This covers the earlier lab archive only. Repeat for the distribution
+candidate with independently authenticated signing material.
