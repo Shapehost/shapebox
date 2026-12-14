@@ -115,8 +115,8 @@ matched the corresponding paired build records. The cached kernel
 (44,279,576 bytes), Firecracker (3,527,104 bytes) and jailer (2,181,256
 bytes) matched the November runtime hashes.
 
-Build the agent in the checkout above. Use an empty temporary directory
-for the output and set RUNTIME to the directory containing the three
+Build the agent in the checkout above. Set OUT to an empty temporary
+directory and set RUNTIME to the directory containing the three
 cached files named `vmlinux`, `firecracker` and `jailer`. Run the comparison
 from the checkout containing the [four-package SPDX document](evidence/rel12-runtime-2026-12-14.spdx.json).
 
@@ -130,7 +130,8 @@ python3 -IB scripts/release/guest_spdx.py --companion docs/reports/evidence \
 
 Python 3.9, 3.11, 3.12 and 3.13 produced identical output with SHA-256
 `9f6f11df3fe52e89397f8942480594c64991eb93c4932b8f47e3ee55da360697`.
-All 28 inventory tests passed on each version. The document passed
+All 28 inventory tests passed on each version. The automated runtime
+test uses synthetic files. The local comparison used actual binaries. The document passed
 SPDX 2.3 schema validation. No disk bytes were read. The second Paris
 drill used a different minimal root despite the matching guest agent.
 This unsigned comparison leaves installed verification and signing open.
