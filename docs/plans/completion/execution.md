@@ -1987,6 +1987,51 @@ The follow-up introduced a competing quota reduction.
 For M7-05, `5319f8aec` identifies the tested source. The build report
 landed separately at `3489349b4`. Distribution remains on hold.
 
+### Native Linux journal and command checks
+
+At `32b1d1427` on 14 December, a disposable native Linux AMD64
+container ran Go 1.27.3 with networking disabled, a read-only module
+cache and temporary fixture directories. The full command packages
+passed 51 top-level node-agent tests and 95 Shapebox CLI tests with
+no skips. This includes the previously platform-dependent trust stage.
+
+The focused selection passed 72 service installer tests and three
+CLI tests, including authenticated upgrade journal replay, interruption
+and recheck. The selection matched no node-agent tests, so the node-agent
+count above comes from the separate full command run. To repeat the
+selection in an isolated Linux test environment use
+
+```sh
+go test -count=1 -timeout 8m -v -run '^Test(Upgrade|.*Interruption|.*Issuer|.*Journal|NodeTrustStage|AgentStartup)' ./internal/serviceinstall ./cmd/shapebox ./cmd/node-agent
+```
+
+The first restricted fixture setup could not write under `/run` and
+`/root` or change ownership. With private tmpfs mounts and ownership
+support, the full installer package had 202 top-level passes, 19 skips
+and one failure. Three device fixtures in
+`TestSEC65HostileRecordsRefusedByForwardingDrain` returned
+`operation not permitted` during setup. The broader suite remains open.
+All test containers were removed. Both lab nodes stayed off.
+No installed service, issuer or upgrade was exercised.
+
+### Workflow and backup observations
+
+The [snapshot reader](../../runbooks/m3-05-offline-snapshot-readback.md)
+at `f5e6e375b` checks the root and data device numbers before accepting
+either hash set. The [persistent workflow](../../runbooks/linux-user-workflow.md)
+at `3c35867f2` requires two distinct boots and installed package state.
+The CLI regression in `ba7460add` exercised four lifecycle operations
+through loopback HTTP and PostgreSQL 16.16 with simulated node reports.
+Refresh merged pins before installed tests. At `f9143d0c1` the
+[backup alert](../../runbooks/alerts.md#shapeboxbackupstatusmissing)
+detected missing status from one dedicated target while another still
+reported. Prometheus 2.55.1 and 3.7.3 passed the rule tests offline.
+
+The [boot harness](../../../scripts/lab/README.md) at `86cad7311`
+records both initial disk hashes and retains the private run directory
+on uncertain cgroup cleanup. Five offline tests passed. No new installed
+boot or cleanup was attempted.
+
 ## Timing and workspace checks on 14 December
 
 - M0-11 retains the [measured baseline](../../reports/m0-baseline-2026-12-14.md).

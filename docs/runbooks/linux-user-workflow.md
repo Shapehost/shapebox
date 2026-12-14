@@ -363,6 +363,42 @@ resources or prove the full M2 zero-leak gate. It never sweeps project inventory
 deletes existing machines, closes the supplied accounts, or tears down the
 installation. Unrelated concurrent project activity is not mutated.
 
+Inspect the private `result.json` for the following evidence.
+
+- Each `lifecycle` entry for create, stop, start and delete records the successful
+  operation, current launch operation, generation and observed state. The same
+  inventory row must match the admitted template, original create operation,
+  current launch, lifecycle operation and desired state. Stop refers to the first
+  launch and delete to the second. Start must advance exactly one generation.
+- `guest_boot_ids.initial` and `guest_boot_ids.cold` must be distinct Linux
+  boot UUIDs from the guest. Empty or malformed output fails the run.
+- Both `persistence` records must show `package_status` equal to
+  `install ok installed` and the requested `package_version`. A package
+  removed with configuration files left behind may still have the same version.
+
+The installed drill requires a reviewed runner pin from the merged revision.
+Historical receipts cannot establish the added checks.
+
+A local contract test replays the CLI responses for all four operations through
+the Python lifecycle checks, including the implicit stop during deletion.
+It uses the loopback HTTP API, synthetic node reports and a disposable
+PostgreSQL 16 database. It does not exercise a guest, browser or package install.
+From the repository root, with Python 3 available and `SHAPEBOX_TEST_DATABASE_URL`
+set to the disposable database, run the following in a subshell.
+
+```sh
+(
+  set -eu
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  go build -o "$work/shapebox" ./cmd/shapebox
+  SHAPEBOX_INVENTORY_CLI="$work/shapebox" go test -tags integration -count=1 -v \
+    -run '^TestPersistentWorkflowLifecycleContract$' ./internal/httpapi
+)
+```
+
+Require the named test to pass. A missing database or executable setting skips it.
+
 Failures retain the private result and CLI request journals, with the failed
 stage and exception category. There is **no automatic failure deletion or rerun**.
 A lost create may have admitted a machine even without a returned machine ID;

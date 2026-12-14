@@ -73,8 +73,63 @@ tests:
               severity: warning
               component: control-plane-backup
             exp_annotations:
-              summary: "No scheduled control-plane backup status is being scraped"
-              description: "Prometheus sees no shapebox_backup_* series: the backup timer is not installed or has never run, the textfile is not configured, or the textfile collector does not read it. Control-plane metadata may have no backup."
+              summary: "Scheduled control-plane backup status is missing"
+              description: "Prometheus has no last-run timestamp for any backup target. Check the scrape, backup timer and textfile collector. Control-plane metadata may have no backup."
+              runbook_url: "docs/runbooks/alerts.md#shapeboxbackupstatusmissing"
+
+  # One backup target has no textfile even though another is reporting.
+  # A scrape of the same instance under another job must not mask this.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="shapebox-backup",instance="cp1"}'
+        values: '1x70'
+      - series: 'shapebox_backup_last_run_timestamp_seconds{job="shapebox-backup",instance="cp1"}'
+        values: '0x70'
+      - series: 'up{job="shapebox-backup",instance="cp2"}'
+        values: '1x70'
+      - series: 'shapebox_backup_last_run_timestamp_seconds{job="node",instance="cp2"}'
+        values: '0x70'
+      - series: 'shapebox_backup_last_run_timestamp_seconds{job="shapebox-backup",instance="cp2"}'
+        values: '_x61 3660x9'
+      - series: 'up{job="node",instance="unrelated"}'
+        values: '1x70'
+    alert_rule_test:
+      - eval_time: 59m30s
+        alertname: ShapeboxBackupStatusMissing
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: ShapeboxBackupStatusMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: shapebox-backup
+              instance: cp2
+            exp_annotations:
+              summary: "Scheduled control-plane backup status is missing"
+              description: "Prometheus has no last-run timestamp for cp2. Check the scrape, backup timer and textfile collector. Control-plane metadata may have no backup."
+              runbook_url: "docs/runbooks/alerts.md#shapeboxbackupstatusmissing"
+      - eval_time: 61m
+        alertname: ShapeboxBackupStatusMissing
+        exp_alerts: []
+
+  # A failed scrape with no backup series produces only the target alert.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="shapebox-backup",instance="cp"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ShapeboxBackupStatusMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: shapebox-backup
+              instance: cp
+            exp_annotations:
+              summary: "Scheduled control-plane backup status is missing"
+              description: "Prometheus has no last-run timestamp for cp. Check the scrape, backup timer and textfile collector. Control-plane metadata may have no backup."
               runbook_url: "docs/runbooks/alerts.md#shapeboxbackupstatusmissing"
 
   # A run fails at minute 2: quiet for the 5 minute hold, then firing.

@@ -318,6 +318,37 @@ class Workflow:
             if v and v.get('observed_state') == state and (state != 'running' or v.get('runtime_current') is True): return v
             time.sleep(min(1, self.seconds()))
 
+    def confirm_lifecycle(self, action, launch, admission=None):
+        """Bind the observed state to this run's admitted operation and incarnation."""
+        state = {'create': 'running', 'stop': 'stopped', 'start': 'running', 'delete': 'deleted'}[action]
+        current = launch['current_operation_id']
+        if state == 'running':
+            operation = current
+        else:
+            operation = admission['operation_id']
+            require(admission.get('machine_id') == self.machine and admission.get('create_operation_id') == current,
+                    'Lifecycle admission targets another incarnation')
+        observations = self.report.setdefault('lifecycle', {})
+        require(all(v['operation_id'] != operation for v in observations.values()), 'Lifecycle operation reused')
+        self.wait_operation(operation)
+        row = self.wait_machine(state)
+        generation = launch['generation']
+        require(type(generation) is int and generation > 0 and type(row.get('generation')) is int
+                and row['generation'] == generation and row.get('template_id') == self.c['template_id']
+                and row.get('operation_id') == launch['operation_id'] and row.get('current_operation_id') == current
+                and row.get('lifecycle_operation_id') == operation and row.get('desired_state') == state,
+                'Observed machine differs from admitted lifecycle')
+        observations[action] = {'operation_id': operation, 'current_operation_id': current,
+                                'generation': generation, 'observed_state': state}
+        save(self.path, self.report)
+        return row
+
+    def guest_boot(self, phase):
+        boot = self.execute(['/bin/cat', '/proc/sys/kernel/random/boot_id'], 'boot-' + phase)
+        require(re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\n?', boot),
+                'Invalid guest boot identity')
+        return boot.rstrip('\n')
+
     def execute(self, argv, suffix, timeout_ms=30000):
         value = self.cli('exec', self.machine_args() + ['--request', self.request(suffix), '--command-stdin', '--wait=true', '--interval', '1s'], payload={'argv': argv, 'env': [], 'cwd': '/', 'timeout_ms': timeout_ms, 'max_output_bytes': 16384})
         r = value.get('result') or {}
@@ -364,15 +395,16 @@ class Workflow:
             created = self.cli('create', self.scope() + ['--template', self.c['template_id'], '--request', self.report['create_request']])['machine']
             require(HEX.fullmatch(created.get('id', '')) and created['id'] not in baseline and created.get('project_id') == self.c['project_id'] and created.get('template_id') == self.c['template_id'], 'Create did not return a fresh scoped machine')
             self.machine = created['id']; self.report['machine_id'] = self.machine; save(self.path, self.report)
-            self.wait_operation(created['current_operation_id']); first = self.wait_machine('running')
+            require(created['operation_id'] == created['current_operation_id'], 'Create incarnation differs')
+            first = self.confirm_lifecycle('create', created)
             self.report['first_generation'] = first['generation']
             self.stage('software_and_data')
             self.install_package()
             self.report['data_path'] = '/data/workflow-' + self.report['run_id']
             marker = self.report['run_id']
             self.execute(['/bin/sh', '-c', 'set -eu; printf %s "$1" > "$2"; sync', 'sh', marker, self.report['data_path']], 'data-write')
-            first_boot = self.execute(['/bin/cat', '/proc/sys/kernel/random/boot_id'], 'boot-initial').strip()
-            require(re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', first_boot), 'Invalid guest boot identity')
+            first_boot = self.guest_boot('initial')
+            self.report['guest_boot_ids'] = {'initial': first_boot}
             self.check_persistence('initial')
             self.cli('machines', self.scope(), role='foreign', denied=True)
             self.browser('initial', first['generation'])
@@ -381,11 +413,15 @@ class Workflow:
                 self.browser_worker.barrier('stop', secrets.token_hex(16), self.seconds(30))
                 self.report['browser_live_before_stop'] = True; save(self.path, self.report)
             stopped = self.cli('stop', self.machine_args() + ['--request', self.request('stop')])['stop']
-            self.wait_operation(stopped['operation_id']); self.wait_machine('stopped')
+            self.confirm_lifecycle('stop', created, stopped)
             started = self.cli('start', self.machine_args() + ['--request', self.request('start')])['machine']
-            self.wait_operation(started['current_operation_id']); second = self.wait_machine('running')
-            require(second['generation'] > first['generation'] and second['current_operation_id'] != first['current_operation_id'], 'Cold incarnation did not change')
-            require(self.execute(['/bin/cat', '/proc/sys/kernel/random/boot_id'], 'boot-cold').strip() != first_boot, 'Cold boot identity unchanged')
+            require(started.get('id') == self.machine and started.get('project_id') == self.c['project_id']
+                    and started.get('operation_id') == created['operation_id']
+                    and started.get('generation') == first['generation'] + 1, 'Cold incarnation differs')
+            second = self.confirm_lifecycle('start', started)
+            second_boot = self.guest_boot('cold')
+            self.report['guest_boot_ids']['cold'] = second_boot
+            require(second_boot != first_boot, 'Cold boot identity unchanged')
             self.check_persistence('cold'); self.browser('cold_restart', second['generation'])
             self.stage('owned_cleanup')
             if self.browser_worker is not None:
@@ -394,7 +430,7 @@ class Workflow:
             # This target only comes from the fresh create response. No inventory
             # sweep and no cleanup on uncertain or failed acceptance.
             deleted = self.cli('delete', self.machine_args() + ['--request', self.request('delete')])['deletion']
-            self.wait_operation(deleted['operation_id']); self.wait_machine('deleted')
+            self.confirm_lifecycle('delete', started, deleted)
             self.report['machine_deletion_observed'] = True; save(self.path, self.report)
             self.browser('deleted', second['generation'])
             if self.browser_worker is not None:
@@ -509,8 +545,9 @@ class Workflow:
         require(final['version'] == version, 'Installed package version differs')
 
     def check_persistence(self, phase):
-        actual = self.execute(['/usr/bin/dpkg-query', '-W', '-f=${Version}', self.c['package']], 'package-' + phase)
-        require(actual == self.c['package_version'], 'Installed package version differs')
+        package = self.package_status('package-' + phase)
+        require(package['status'] == 'install ok installed', 'Package no longer installed')
+        require(package['version'] == self.c['package_version'], 'Installed package version differs')
         require(self.execute(['/bin/cat', self.report['data_path']], 'marker-' + phase) == self.report['run_id'], 'Persistent marker differs')
         if phase == 'initial':
             payload = self.work / 'upload.bin'; payload.write_bytes(secrets.token_bytes(65536)); payload.chmod(0o600)
@@ -520,7 +557,7 @@ class Workflow:
         target = self.work / ('download-' + phase + '.bin')
         downloaded = self.cli('file-download', self.machine_args() + ['--request', self.request('download-' + phase), '--name', 'workflow-' + self.report['run_id'], '--output', target])
         require(downloaded.get('phase') == 'released' and hashlib.sha256(protected(str(target)).read_bytes()).hexdigest() == self.report['file_sha256'], 'Download hash/release differs')
-        self.report.setdefault('persistence', {})[phase] = {'package_version': actual, 'marker_verified': True, 'file_sha256': self.report['file_sha256']}
+        self.report.setdefault('persistence', {})[phase] = {'package_version': package['version'], 'package_status': package['status'], 'marker_verified': True, 'file_sha256': self.report['file_sha256']}
         save(self.path, self.report)
 
 

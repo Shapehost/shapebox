@@ -11,13 +11,13 @@ import (
 	"github.com/shapehost/shapebox/internal/metrics/rulecheck"
 )
 
-// The backup alert rules may reference only the gauges the scheduled job
-// writes to its textfile, so a renamed gauge fails here instead of silently
+// The backup alerts use Prometheus up for the dedicated backup job and
+// gauges from the textfile. A renamed gauge fails here instead of silently
 // disabling a backup alert (OPS-03, OPS-04). The exposition is rendered from
 // a failed run's status, which still writes every family.
 func TestBackupAlertRules(t *testing.T) {
 	families, text := backupTextfileFamilies(t)
-	n, problems, err := rulecheck.CheckFile("../../packaging/prometheus/backup-alerts.yml", families, rulecheck.Options{Component: "control-plane-backup", Job: "node", RepoRoot: "../..", Exposition: text})
+	n, problems, err := rulecheck.CheckFile("../../packaging/prometheus/backup-alerts.yml", families, rulecheck.Options{Component: "control-plane-backup", Job: "shapebox-backup", RepoRoot: "../..", Exposition: text})
 	if err != nil {
 		t.Fatal(err)
 	}

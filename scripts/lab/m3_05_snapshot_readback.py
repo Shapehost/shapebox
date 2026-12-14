@@ -118,29 +118,54 @@ def save(path, value):
 
 GUEST_DIRS = ('/data/m305-{run}', '/var/lib/agents-cloud-m305/{run}')
 
-WRITE = r'''set -eu
-umask 077
-for d in "$@"; do test ! -e "$d"; done
+# The qualified Linux image uses whole virtio disks. Directory names alone
+# cannot distinguish a mounted data disk from an empty directory on root.
+DEVICES = r'''set -eu
+root=$(stat -c %r /dev/vda)
+data=$(stat -c %r /dev/vdb)
+test "$root" -gt 0
+test "$data" -gt 0
+test "$root" != "$data"
+test "$(stat -c %d /)" = "$root"
+test "$(stat -c %d /data)" = "$data"
+check_dirs() {
+  test "$(stat -c %d "$1")" = "$data"
+  test "$(stat -c %d "$2")" = "$root"
+}
+'''
+
+HASHES = r'''check_dirs "$@"
 for d in "$@"; do
-  mkdir -p "$d"
+  device=$(stat -c %d "$d")
+  for f in marker durable.bin visible.bin; do
+    test -f "$d/$f"
+    test ! -L "$d/$f"
+    test "$(stat -c %d "$d/$f")" = "$device"
+    sha256sum "$d/$f"
+  done
+done
+printf 'devices %s %s\n' "$root" "$data"
+'''
+
+WRITE = DEVICES + r'''umask 077
+for d in "$@"; do test ! -e "$d"; done
+mkdir -p "$@"
+check_dirs "$@"
+for d in "$@"; do
   printf '%s\n' "$M305_MARKER" > "$d/marker"
   head -c {durable} /dev/urandom > "$d/durable.bin"
   sync "$d/marker" "$d/durable.bin"
 done
 for d in "$@"; do head -c {visible} /dev/urandom > "$d/visible.bin"; done
-for d in "$@"; do for f in marker durable.bin visible.bin; do sha256sum "$d/$f"; done; done
-cat /proc/sys/kernel/random/boot_id
-'''.replace('{durable}', str(DURABLE_BYTES)).replace('{visible}', str(VISIBLE_BYTES))
+'''.replace('{durable}', str(DURABLE_BYTES)).replace('{visible}', str(VISIBLE_BYTES)) + HASHES + 'cat /proc/sys/kernel/random/boot_id\n'
 
-READ = r'''set -eu
-for d in "$@"; do for f in marker durable.bin visible.bin; do sha256sum "$d/$f"; done; done
-for d in "$@"; do cat "$d/marker"; done
+READ = DEVICES + HASHES + r'''for d in "$@"; do cat "$d/marker"; done
 cat /proc/sys/kernel/random/boot_id
 '''
 
 
 def parse_hashes(text, dirs):
-    """Exactly one `<sha256>  <dir>/<file>` line per directory and file, then the rest."""
+    """Exactly one `<sha256>  <dir>/<file>` line per directory and file, then the device numbers and remaining lines."""
     lines = text.splitlines()
     want = ['%s/%s' % (d, f) for d in dirs for f in FILES]
     require(len(lines) >= len(want) + 1, 'guest output is short')
@@ -149,7 +174,9 @@ def parse_hashes(text, dirs):
         m = re.fullmatch(r'([0-9a-f]{64})  (\S+)', line)
         require(m and m.group(2) == path, 'unexpected guest hash line')
         out[path] = m.group(1)
-    return out, lines[len(want):]
+    devices = re.fullmatch(r'devices ([1-9][0-9]{0,19}) ([1-9][0-9]{0,19})', lines[len(want)])
+    require(devices and devices[1] != devices[2], 'missing or invalid guest disk identities')
+    return out, {'root': int(devices[1]), 'data': int(devices[2])}, lines[len(want) + 1:]
 
 
 class Driver:
@@ -241,7 +268,7 @@ class Driver:
         self.stage('write')
         marker = 'm305-%s-%s' % (o.run, secrets.token_hex(16))
         out = self.execute(o.machine, WRITE, 'write', env=['M305_MARKER=' + marker])
-        expected, rest = parse_hashes(out, self.dirs)
+        expected, rec['source_devices'], rest = parse_hashes(out, self.dirs)
         require(len(rest) == 1 and BOOT.fullmatch(rest[0]), 'source boot ID missing')
         want_marker = hashlib.sha256((marker + '\n').encode()).hexdigest()
         for d in self.dirs:
@@ -296,7 +323,7 @@ class Driver:
 
         self.stage('readback')
         out = self.execute(fork['id'], READ, 'readback')
-        got, rest = parse_hashes(out, self.dirs)
+        got, rec['fork_devices'], rest = parse_hashes(out, self.dirs)
         require(len(rest) == len(self.dirs) + 1 and BOOT.fullmatch(rest[-1]), 'fork readback output malformed')
         markers = rest[:-1]
         comparison = [{'path': p, 'expected': expected[p], 'fork': got[p], 'equal': expected[p] == got[p]} for p in sorted(expected)]

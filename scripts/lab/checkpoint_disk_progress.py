@@ -214,17 +214,53 @@ def measurements(cycle):
         number(event['total_ms'])
 
 
+def runtime_identity(runtime):
+    # Mirror checkpoint.RuntimeIdentity. Validate every number before
+    # comparing records, since Python would treat 1.0 and True as 1.
+    identity(runtime['operation_id'])
+    digest(runtime['command_sha256'])
+    check(re.fullmatch('[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', runtime['host_boot_id']))
+    number(runtime['pid'], 2)
+    for key in ('start_ticks', 'cgroup_device', 'cgroup_inode'):
+        number(runtime[key], 1)
+
+
 def sequence(managed, workload, verified):
     # Rebuild the acknowledged prefixes once, incrementally, across all
     # observations, using checkpoint_io_reliability_fixture.record's format.
-    digest = hashlib.sha256()
+    prefix = hashlib.sha256()
     ack = 0
     checkpoints, assignments = set(), set()
-    last_counter = last_writer = previous_id = None
+    owner = identity(workload['helper_exec_budget']['owners'][managed['machine_id']]['owner'])
+    operations = {owner}
+    processes = set()
+    last_counter = last_writer = previous_id = previous_runtime = node = None
     for i, (cycle, writer) in enumerate(zip(managed['cycles'], workload['cycles'], strict=True), 1):
         machine = cycle['machine']
         check(number(writer['cycle']) == i and machine['id'] == managed['machine_id']
               and number(machine['generation']) == number(writer['machine_generation']) == i + 1)
+        # A progressing guest counter alone cannot identify the host VMM.
+        # Each exit must name the previous resume, starting at the fleet owner.
+        source, resumed = cycle['source_exit']['runtime'], cycle['resume_runtime']
+        runtime_identity(source)
+        runtime_identity(resumed)
+        digest(cycle['source_exit']['receipt_sha256'])
+        if previous_runtime is None:
+            check(source['operation_id'] == owner)
+            processes.add((source['pid'], source['start_ticks']))
+        else:
+            check(source == previous_runtime)
+        process_key = (resumed['pid'], resumed['start_ticks'])
+        check(process_key not in processes)
+        processes.add(process_key)
+        placement = (machine['node_id'], digest(machine['node_generation_sha256']))
+        check(isinstance(placement[0], str) and placement[0] and (node is None or placement == node))
+        check(machine['operation_id'] == owner and machine['observed_state'] == 'running'
+              and machine['current_operation_id'] == resumed['operation_id']
+              and source['host_boot_id'] == resumed['host_boot_id']
+              and resumed['operation_id'] not in operations)
+        operations.add(resumed['operation_id'])
+        previous_runtime, node = resumed, placement
         cid = identity(cycle['checkpoint_id'])
         checkpoints.add(cid)
         assignments.add(identity(machine['assignment_id']))
@@ -243,8 +279,8 @@ def sequence(managed, workload, verified):
             check(end < MAX_RECORDS and number(sample['acknowledged_bytes_per_disk']) == end * RECORD_BYTES)
             while ack < end:
                 ack += 1
-                digest.update(('%08d:%08d:%04096d\n' % (ack, MAX_RECORDS - ack, ack)).encode())
-            check(sample['root_sha256'] == sample['data_sha256'] == digest.hexdigest())
+                prefix.update(('%08d:%08d:%04096d\n' % (ack, MAX_RECORDS - ack, ack)).encode())
+            check(sample['root_sha256'] == sample['data_sha256'] == prefix.hexdigest())
             last_writer = sample
         measurements(cycle)
         timing = cycle['timing_seconds']
