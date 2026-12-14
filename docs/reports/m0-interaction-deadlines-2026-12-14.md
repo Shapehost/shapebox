@@ -39,11 +39,13 @@ deadline. All three expired before the one second safety close.
 
 Go 1.27.3 on macOS ARM64 passed vet and all 19 tests three times under
 the race detector without skips. The suite includes loopback receipts
-for both modes.
+for both modes. The desktop case received a 1280 × 800 initial screen
+at 32 bits per pixel over messages of at most 64 KiB, measured four
+pointer movements and confirmed session revocation.
 
 ```sh
 go vet ./scripts/lab/interaction-latency-client
-go test -count=3 -race -shuffle=1797267885450725000 ./scripts/lab/interaction-latency-client
+go test -count=3 -race -shuffle=1797267941507357000 ./scripts/lab/interaction-latency-client
 ```
 
 These synthetic clocks, pipes and loopback sessions verify the measurement

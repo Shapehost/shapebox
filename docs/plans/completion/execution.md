@@ -1981,7 +1981,7 @@ landed separately at `3489349b4`. Distribution remains on hold.
 - M0-11 retains the [measured baseline](../../reports/m0-baseline-2026-12-14.md).
   The [boot timing checks](../../reports/m0-boot-timing-2026-12-14.md)
   at `6ed2c3909` and [terminal and desktop checks](../../reports/m0-interaction-deadlines-2026-12-14.md)
-  at `ac2187882` used simulated observations. Dedicated measurements remain open.
+  through `f0ee1930e` used simulated observations. Dedicated measurements remain open.
 - M1-04 and M7-02 now check a [drained workspace](../../reports/m1-fleet-preflight-2026-12-14.md)
   against the proposed profile and retained routes at `81e46ff75`.
   Five Linux installer tests passed three times with the pending completion

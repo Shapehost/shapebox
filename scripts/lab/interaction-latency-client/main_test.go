@@ -696,6 +696,8 @@ func runWith(t *testing.T, g *gateway, ca string, over map[string]any) (int, Rec
 
 func TestEndToEndTerminalAndDesktopReceipts(t *testing.T) {
 	g, ca := newGateway(t)
+	// Exercise the full 32-bit desktop over multiple 64 KiB messages.
+	g.rfb.w, g.rfb.h = maxDesktopWidth, maxDesktopHeight
 	code, r, raw := runWith(t, g, ca, nil)
 	if code != 0 || !r.Completed || r.Stage != "done" || r.Schema != Schema || r.Mode != "terminal" || r.Session != "t1" {
 		t.Fatal(raw)
@@ -710,10 +712,10 @@ func TestEndToEndTerminalAndDesktopReceipts(t *testing.T) {
 		t.Fatal("limitations")
 	}
 	code, r, raw = runWith(t, g, ca, map[string]any{"mode": "desktop", "samples": 4, "warmup": 0})
-	if code != 0 || !r.Completed || r.Mode != "desktop" || r.Session != "d1" || r.Summary.Count != 4 || r.Display["width"] != float64(320) {
+	if code != 0 || !r.Completed || r.Mode != "desktop" || r.Session != "d1" || r.Summary.Count != 4 || r.Display["width"] != float64(maxDesktopWidth) || r.Display["height"] != float64(maxDesktopHeight) {
 		t.Fatal(raw)
 	}
-	if r.Display["bytes_read"].(float64) < 320*200*4 || r.Method != desktopMethod || r.Revoked == nil || !*r.Revoked {
+	if r.Display["bytes_read"].(float64) < maxDesktopWidth*maxDesktopHeight*4 || r.Method != desktopMethod || r.Revoked == nil || !*r.Revoked {
 		t.Fatal(raw)
 	}
 	g.mu.Lock()

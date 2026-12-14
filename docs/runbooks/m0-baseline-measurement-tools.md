@@ -200,7 +200,10 @@ end. The shell must echo input.
 **Desktop.** The client creates a `control` desktop session, takes a ticket
 and attaches with `shapebox-desktop-v1`. It completes RFB 3.8 (None
 security inside the authenticated stream, shared ClientInit, Raw encoding
-only) without client-side pacing. Each sample moves the pointer between two
+only) without client-side pacing. Before sampling, the initial updates must
+cover the entire screen and the stream must then stay quiet for 150 ms.
+Both steps share a 30-second settling window. Overlapping rectangles count
+each pixel only once. Each sample moves the pointer between two
 points 240 px apart on the centre line. One incremental update request is
 always outstanding. A sample requires a nonempty rectangle and complete
 pixel data within five seconds of starting the pointer write. The
