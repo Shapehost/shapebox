@@ -1,0 +1,13 @@
+{
+  "archive_sha256": "1eb07d9f90185a1d0ffbce1f17a2dfc1cb9417a64e2653e562404632d45fe7ff",
+  "linux_companion_executed": false,
+  "manifest_sha256": "067bf6039e4796e1bf89600fb91ceb34282dbbd2b7b6b68d651af36d339c9a66",
+  "receipt_sha256": "fc804122c080b2793f4f156addcaa5a189f630b6d5cd969627d5a23c504337d2",
+  "record_sha256": "7ac1f22d64850881a87fcd3911c35bba66b93ef41e5d6b84fe2af9f84380bd94",
+  "rev": "1072f7adf75ac980cd520bde93936a5533e9ee8e",
+  "scope": "offline-format4-extraction",
+  "scratch_removed": true,
+  "verified_files": 17,
+  "version": "v0.0.0-lab+m5.1072f7ad",
+  "wrong_version_refused": true
+}

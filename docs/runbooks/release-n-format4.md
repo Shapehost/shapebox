@@ -72,6 +72,25 @@ production signing authority, image or kernel provenance, or freshness.
 This lab release omits `compat.json` and counts as security epoch 0. Keep
 upgrade decisions and [release signing](../signed-release-archives.md) separate.
 
+## Rehearse extraction on the Mac
+
+Keep the protected tools directory free of other writers. The
+[extraction rehearsal](../../scripts/lab/release_n_extract.py) repeats
+the offline recheck, then uses the pinned Mac CLI to extract the Linux
+archive into a temporary directory beside the build.
+
+```sh
+python3 -I -B scripts/lab/release_n_extract.py --tools "$TOOLS" \
+  --rev "$REV" --day "$DAY" --record-sha256 "$RECORD_SHA256"
+```
+
+If needed, supply the same trusted absolute OpenSSL path with `--openssl`.
+Require exit zero, the expected record and archive digests, 17 verified
+files, refusal of the wrong version and scratch removal. Keep the output
+with the rehearsal record. After interruption inspect any leftover scratch
+before retrying. Do not treat this as installed Linux evidence. See the
+[separate companion check](../reports/format4-rebuild-2026-12-14.md#offline-extraction-rehearsal).
+
 ## Bind the lab data mount
 
 The [offline installer review](../../scripts/lab/release_n_lab02_install_v4.py)
