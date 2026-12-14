@@ -4,11 +4,11 @@
 #   BOOT_ID=<lowercase boot UUID>          the boot the window runs in
 #   RUN=m1f-<YYYYMMDD>-<1..12 [a-z0-9]>    the follow-on's run ID
 #   CASE=apply-digest|preflight-unmounted
-#   VMCTL_SHA=<64 hex>   release N's bin/vmctl, installed at /opt/agents-cloud/bin/vmctl
-#   PLAN_SHA=<64 hex>    sha256 of /etc/agents-cloud-input/service-plan.json as reviewed in D
+#   SHAPEBOX_CLI_SHA=<64 hex>   release N's bin/shapebox, installed at /opt/shapebox/bin/shapebox
+#   PLAN_SHA=<64 hex>    sha256 of /root/service-plan.json as reviewed in D
 #   LAB_CONFIRM=--lab-confirm=<CASE>:<RUN>
 #
-# apply-digest (G2 negative): `vmctl node service-apply` with a plan whose digest
+# apply-digest (G2 negative): `shapebox node service-apply` with a plan whose digest
 #   differs from the completed one, then the control. The changed plan is the
 #   installed plan with only `created_at` one second later and `plan_sha256`
 #   recomputed: what any re-plan of the same configuration produces. The payload
@@ -21,7 +21,7 @@
 #   replay digest check). Control, right after: the installed plan itself, which
 #   must replay (`replayed: true`, `SplitServicesRunning`, the recorded digest),
 #   as LW1 D.8 did. The changed plan file is removed at the end.
-# preflight-unmounted (G5 negative): `vmctl node install --preflight` with the
+# preflight-unmounted (G5 negative): `shapebox node install --preflight` with the
 #   installed preflight configuration whose data_dir is a new empty directory
 #   /run/agents-cloud-lab/m1f/<RUN>/unmounted-data (root 0700), which is on no XFS
 #   mount. Expected: a non-zero exit and the finding `storage.filesystem` Blocked
@@ -29,15 +29,15 @@
 #   removed at the end.
 #
 # Both refuse (exit 2, nothing sent) unless: the values match their forms and
-# LAB_CONFIRM; root on lab02 in BOOT_ID; the installed vmctl and plan have the
+# LAB_CONFIRM; root on lab02 in BOOT_ID; the installed shapebox and plan have the
 # prepended hashes; no VMM process, persistent leaf, smoke leaf or smoke process
 # exists (R3 runs after R2's delete and settle); and no run of CASE is recorded for RUN
 # (/run/agents-cloud-lab/m1f/<RUN>/<CASE>.json, O_EXCL, before anything is sent).
 # Each takes a before and an after snapshot of what an apply could change: the
 # CP, node, helper and network units (state, main PID, invocation, NRestarts);
 # the data directory's service-install journal, service-agent and service-network;
-# /etc/agents-cloud-services, /opt/agents-cloud-services, the unit files and drop-in
-# directories, /var/lib/agents-cloud-node, the installed plan and vmctl (type, mode,
+# /etc/shapebox-services, /opt/shapebox-services, the unit files and drop-in
+# directories, /var/lib/shapebox-node, the installed plan and shapebox (type, mode,
 # owner, group, inode, size and an internal SHA-256 of regular files; a directory
 # is compared without its times; service-agent only by its own identity, since the
 # agent writes in it). The SHA-256s are compared, never printed. preflight-unmounted
@@ -54,26 +54,26 @@ refuse() { echo "refused: $*"; exit 2; }
 [[ ${BOOT_ID-} =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || refuse 'BOOT_ID must be prepended as the lowercase boot UUID'
 [[ ${RUN-} =~ ^m1f-20[0-9]{6}-[a-z0-9]{1,12}$ ]] || refuse 'RUN must be prepended as m1f-<YYYYMMDD>-<1..12 [a-z0-9]>'
 [[ ${CASE-} =~ ^(apply-digest|preflight-unmounted)$ ]] || refuse 'CASE must be apply-digest or preflight-unmounted'
-[[ ${VMCTL_SHA-} =~ ^[0-9a-f]{64}$ ]] || refuse 'VMCTL_SHA must be prepended as 64 lowercase hex digits'
+[[ ${SHAPEBOX_CLI_SHA-} =~ ^[0-9a-f]{64}$ ]] || refuse 'SHAPEBOX_CLI_SHA must be prepended as 64 lowercase hex digits'
 [[ ${PLAN_SHA-} =~ ^[0-9a-f]{64}$ ]] || refuse 'PLAN_SHA must be prepended as 64 lowercase hex digits'
 [ "${LAB_CONFIRM-}" = "--lab-confirm=$CASE:$RUN" ] || refuse 'LAB_CONFIRM must be exactly --lab-confirm=<CASE>:<RUN>'
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr '[:upper:]' '[:lower:]' < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 [ "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" = "$BOOT_ID" ] || refuse 'not the boot BOOT_ID names (lab02 rebooted?)'
-python3 -I - "$RUN" "$CASE" "$VMCTL_SHA" "$PLAN_SHA" "$BOOT_ID" <<'PY'
+python3 -I - "$RUN" "$CASE" "$SHAPEBOX_CLI_SHA" "$PLAN_SHA" "$BOOT_ID" <<'PY'
 import calendar, datetime, hashlib, json, os, re, shutil, stat, subprocess, sys, time
 
-run_id, case, vmctl_sha, plan_sha, boot = sys.argv[1:6]
-PLAN = '/etc/agents-cloud-input/service-plan.json'
-PREFLIGHT = '/etc/agents-cloud-input/preflight.json'
-VMCTL = '/opt/agents-cloud/bin/vmctl'
+run_id, case, shapebox_sha, plan_sha, boot = sys.argv[1:6]
+PLAN = '/root/service-plan.json'
+PREFLIGHT = '/etc/shapebox-input/preflight.json'
+SHAPEBOX_CLI = '/opt/shapebox/bin/shapebox'
 STATE = '/run/agents-cloud-lab/m1f'
-HELPER_CG = '/sys/fs/cgroup/system.slice/agents-cloud-helper.service'
+HELPER_CG = '/sys/fs/cgroup/system.slice/shapebox-helper.service'
 PROC = '/proc'
 MOUNTINFO = '/proc/self/mountinfo'
-UNITS = ('agents-cloud-control-plane.service', 'agents-cloud-node.service', 'agents-cloud-helper.service',
-         'agents-cloud-network.service')
+UNITS = ('shapebox-control-plane.service', 'shapebox-node.service', 'shapebox-helper.service',
+         'shapebox-network.service')
 UNIT_PROPS = ('LoadState', 'ActiveState', 'SubState', 'MainPID', 'InvocationID', 'NRestarts')
 RECOVERY = 'split service installation requires explicit recovery'
 VALUE = re.compile(r'[A-Za-z0-9 :._+/@=-]{0,120}')
@@ -239,16 +239,16 @@ def tree(root, limit=400):
 
 def snapshot(d):
     files = {}
-    for root in (d + '/service-install', d + '/service-network', '/etc/agents-cloud-services', '/opt/agents-cloud-services'):
+    for root in (d + '/service-install', d + '/service-network', '/etc/shapebox-services', '/opt/shapebox-services'):
         files.update(tree(root))
-    for p in (d + '/service-agent', '/var/lib/agents-cloud-node'):
+    for p in (d + '/service-agent', '/var/lib/shapebox-node'):
         files[p] = entry(p, content=False)
     for u in ('node', 'helper', 'network'):
-        p = '/etc/systemd/system/agents-cloud-%s.service' % u
+        p = '/etc/systemd/system/shapebox-%s.service' % u
         files[p] = entry(p)
         files[p + '.d'] = entry(p + '.d', content=False)
     files[PLAN] = entry(PLAN)
-    files[VMCTL] = entry(VMCTL)
+    files[SHAPEBOX_CLI] = entry(SHAPEBOX_CLI)
     return {'units': {u: show(u) for u in UNITS}, 'files': files}
 
 
@@ -304,9 +304,9 @@ def exclusive(path, data, mode=0o600):
         f.write(data)
 
 
-def vmctl(args, timeout):
+def shapebox(args, timeout):
     try:
-        r = subprocess.run([VMCTL] + args, capture_output=True, timeout=timeout)
+        r = subprocess.run([SHAPEBOX_CLI] + args, capture_output=True, timeout=timeout)
     except Exception as e:
         return 'error_' + type(e).__name__, b'', b''
     return r.returncode, r.stdout[:1 << 20], r.stderr[:1 << 16]
@@ -363,10 +363,10 @@ def apply_digest(d, rdir):
     path = rdir + '/service-plan-changed.json'
     exclusive(path, (go_compact(changed) + '\n').encode('utf-8'))
     before = snapshot(d)
-    rc, out, err = vmctl(['node', 'service-apply', '--plan', path], 240)
+    rc, out, err = shapebox(['node', 'service-apply', '--plan', path], 240)
     doc['changed_apply'] = {'rc': rc, 'stdout_bytes': len(out), 'stderr_last': last_line(err)}
     refused_recovery = rc not in (0,) and isinstance(rc, int) and RECOVERY in err.decode('utf-8', 'replace')
-    rc2, out2, err2 = vmctl(['node', 'service-apply', '--plan', PLAN], 240)
+    rc2, out2, err2 = shapebox(['node', 'service-apply', '--plan', PLAN], 240)
     try:
         res = json.loads(out2.decode('utf-8')) if rc2 == 0 else {}
     except ValueError:
@@ -408,7 +408,7 @@ def preflight_unmounted(d, rdir):
     exclusive(path, (go_compact(cfg) + '\n').encode('utf-8'))
     doc['data_dir_tried'] = target
     before, blk, mnt = snapshot(d), lsblk(), mounts()
-    rc, out, err = vmctl(['node', 'install', '--preflight', '--config', path], 120)
+    rc, out, err = shapebox(['node', 'install', '--preflight', '--config', path], 120)
     try:
         snap = json.loads(out.decode('utf-8'))
     except ValueError:
@@ -446,11 +446,11 @@ def preflight_unmounted(d, rdir):
 
 def main():
     try:
-        got_vmctl, got_plan = sha(VMCTL), sha(PLAN)
+        got_shapebox, got_plan = sha(SHAPEBOX_CLI), sha(PLAN)
     except OSError:
-        refuse('the installed vmctl or service plan is missing')
-    if got_vmctl != vmctl_sha or got_plan != plan_sha:
-        refuse('the installed vmctl or service plan differs from VMCTL_SHA/PLAN_SHA')
+        refuse('the installed shapebox or service plan is missing')
+    if got_shapebox != shapebox_sha or got_plan != plan_sha:
+        refuse('the installed shapebox or service plan differs from SHAPEBOX_CLI_SHA/PLAN_SHA')
     try:
         d = go_load(read(PLAN))['config']['installer']['data_dir']
     except (OSError, ValueError, KeyError, TypeError):

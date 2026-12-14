@@ -100,6 +100,30 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(err.getvalue(), '')
         return json.loads(out.getvalue())
 
+    def test_m1_followon_payloads_match_reviewed_layout(self):
+        plan = self.review()
+        node = plan['node']
+        payloads = LAB / 'm1_followon'
+        cli, *_, config = node['preflight']
+        service_plan = node['service_plan'][-1]
+        helper, agent = node['units']
+        control = Path(plan['control_plane']['unit']).name
+        for action in ('restart', 'installer-negative', 'revoked'):
+            body = (payloads / ('m1f-' + action + '.sh')).read_text().split("<<'PY'", 1)[1]
+            self.assertIn("PLAN = " + repr(service_plan), body.splitlines())
+            self.assertIn(repr(agent), body)
+            self.assertIn(repr(helper), body)
+            if action != 'revoked':
+                self.assertIn(repr(control), body)
+                self.assertIn("HELPER_CG = '/sys/fs/cgroup/system.slice/" + helper + "'", body.splitlines())
+            if action == 'restart':
+                self.assertIn("CA = " + repr(tool.INPUT + '/server-ca.pem'), body.splitlines())
+            if action == 'installer-negative':
+                self.assertIn("SHAPEBOX_CLI = " + repr(cli), body.splitlines())
+                self.assertIn("PREFLIGHT = " + repr(config), body.splitlines())
+                self.assertIn(repr(node['managed_forwarding_unit']), body)
+                self.assertIn(repr(node['bind_target']), body)
+
     def test_control_plane_packaging_matches_shipped_bytes_and_replay(self):
         plan = self.review()
         cp = plan['control_plane']

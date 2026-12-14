@@ -8,11 +8,11 @@
 #   LAB_CONFIRM=--lab-confirm=restart:<SIDE>:<NODE>:<RUN>   the exact confirmation
 #
 # SIDE and the one unit it restarts:
-#   cp      agents-cloud-control-plane.service. Needs a live machine (a firecracker
+#   cp      shapebox-control-plane.service. Needs a live machine (a firecracker
 #           or jailer process in a leaf of the helper's persistent cgroup).
-#   node    agents-cloud-node.service only (never the helper). Needs a live machine
+#   node    shapebox-node.service only (never the helper). Needs a live machine
 #           and this RUN's passing cp record.
-#   helper  agents-cloud-helper.service. The node unit has Requires= on it, so
+#   helper  shapebox-helper.service. The node unit has Requires= on it, so
 #           systemd restarts the agent too (helper and agent together). Refused
 #           while any VMM process, any leaf under the helper's persistent cgroup or
 #           any process under its smoke cgroup exists: the helper unit keeps
@@ -63,13 +63,13 @@ python3 -I - "$RUN" "$SIDE" "$NODE" "$BOOT_ID" <<'PY'
 import calendar, json, os, re, subprocess, sys, time
 
 run_id, side, node, boot = sys.argv[1:5]
-PLAN = '/etc/agents-cloud-input/service-plan.json'
+PLAN = '/root/service-plan.json'
 STATE = '/run/agents-cloud-lab/m1f'
-CA = '/etc/agents-cloud/server-ca.pem'
+CA = '/etc/shapebox-input/server-ca.pem'
 HEALTH = 'https://127.0.0.1:18443/healthz'
-HELPER_CG = '/sys/fs/cgroup/system.slice/agents-cloud-helper.service'
+HELPER_CG = '/sys/fs/cgroup/system.slice/shapebox-helper.service'
 PROC = '/proc'
-CP, NODE_UNIT, HELPER = 'agents-cloud-control-plane.service', 'agents-cloud-node.service', 'agents-cloud-helper.service'
+CP, NODE_UNIT, HELPER = 'shapebox-control-plane.service', 'shapebox-node.service', 'shapebox-helper.service'
 TARGET = {'cp': CP, 'node': NODE_UNIT, 'helper': HELPER}[side]
 READ = {'cp': (CP, NODE_UNIT, HELPER), 'node': (CP, NODE_UNIT, HELPER), 'helper': (CP, HELPER, NODE_UNIT)}[side]
 RESTARTED = {'cp': (CP,), 'node': (NODE_UNIT,), 'helper': (HELPER, NODE_UNIT)}[side]
@@ -190,7 +190,7 @@ def vmms():
             cg = read('%s/%s/cgroup' % (PROC, name), 4096).decode('utf-8', 'replace')
         except OSError:
             cg = ''
-        cls = 'unknown' if not cg else 'persistent' if '/agents-cloud-helper.service/persistent/' in cg else 'smoke' if '/agents-cloud-helper.service/smoke' in cg else 'other'
+        cls = 'unknown' if not cg else 'persistent' if '/shapebox-helper.service/persistent/' in cg else 'smoke' if '/shapebox-helper.service/smoke' in cg else 'other'
         out.append([int(name), comm, start, cls])
     return out[:64]
 
@@ -220,6 +220,8 @@ def health():
         r = subprocess.run(['curl', '-sS', '--max-time', '5', '--cacert', CA, '-o', '/dev/null', '-w', '%{http_code}', HEALTH],
                            capture_output=True, timeout=15)
     except Exception:
+        return 'error'
+    if r.returncode != 0:
         return 'error'
     code = r.stdout.decode('ascii', 'replace').strip()
     return code if re.fullmatch(r'[0-9]{3}', code) else 'none'
@@ -301,6 +303,8 @@ def main():
     if side == 'helper' and (vmm_before or persistent or smoke or smoke_leaves):
         refuse('a VMM, a persistent leaf, a smoke leaf or a smoke process exists: a helper restart would end it (D6), and the '
                'helper does not start with a smoke leaf left; delete and settle first')
+    if side == 'cp' and (not os.path.isfile(CA) or not os.path.getsize(CA)):
+        refuse('missing server CA for health check')
     rdir = '%s/%s' % (STATE, run_id)
     if side == 'node':
         try:

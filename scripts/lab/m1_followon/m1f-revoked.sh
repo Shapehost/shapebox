@@ -10,7 +10,7 @@
 #   LAB_CONFIRM=--lab-confirm=start-revoked:<NODE>:<RUN>
 #
 # watch: sent (in the background) just BEFORE the Mac tool's `revoke`. It reads
-#   `systemctl show` of agents-cloud-node.service every 0.25 s until the main
+#   `systemctl show` of shapebox-node.service every 0.25 s until the main
 #   process it first saw has exited, and keeps that first exit sample
 #   (ExecMainCode, ExecMainStatus, Result, NRestarts, ActiveState, SubState):
 #   systemd may unload ("collect") an inactive unit that nothing references, after
@@ -27,7 +27,7 @@
 #   the helper unit is active/running (the node unit has Requires= on it, so a
 #   start would also start a stopped helper), and no start is recorded for RUN
 #   (/run/agents-cloud-lab/m1f/<RUN>/start-revoked.json, O_EXCL, written before
-#   the start). It runs `systemctl start agents-cloud-node.service` once, takes
+#   the start). It runs `systemctl start shapebox-node.service` once, takes
 #   the exit sample as watch does (at most 30 s), observes 30 s more, and reads
 #   the journal and the marker again.
 #
@@ -71,9 +71,9 @@ python3 -I - "$RUN" "$NODE" "$MODE" "${WAIT_S:-0}" "$BOOT_ID" <<'PY'
 import json, os, re, stat, subprocess, sys, time
 
 run_id, node, mode, wait_s, boot = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
-PLAN = '/etc/agents-cloud-input/service-plan.json'
+PLAN = '/root/service-plan.json'
 STATE = '/run/agents-cloud-lab/m1f'
-NODE_UNIT, HELPER = 'agents-cloud-node.service', 'agents-cloud-helper.service'
+NODE_UNIT, HELPER = 'shapebox-node.service', 'shapebox-helper.service'
 NODE_UID = 61002
 EXIT_STATUS = '77'
 POLL_S = 0.25

@@ -122,7 +122,6 @@ var onHostAllowed = map[string]map[string]bool{
 	"docs/runbooks/lw18-two-host-lab.md":                     {"account": true, "path": true},
 	"docs/runbooks/lw7-oom-drill.md":                         {"path": true, "unit": true},
 	"docs/runbooks/m0-baseline-measurement-tools.md":         {"lab M0 cgroup root": true, "path": true},
-	"docs/runbooks/m1-follow-on-release-n.md":                {"unit": true},
 	"docs/runbooks/m3-lab02-fresh-cycle.md":                  {"account": true, "path": true, "unit": true},
 	"docs/runbooks/m3-lab02-installation.md":                 {"account": true, "path": true, "unit": true},
 	"docs/runbooks/m3-lab02-teardown.md":                     {"account": true, "path": true, "unit": true},
