@@ -453,29 +453,23 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 		}
 		// Backend cleanup succeeded or failed before launch; retain the new disk
 		// owner and record a failed, cleanly stopped boot only if resources are gone.
-		if check := persistentDeleteResourcesAbsent(spec.OperationID); check != nil {
-			return status, errors.Join(e, check)
+		terminal, err := m.failedCleanStart(journal, status, e)
+		if terminal.State == "stopped" {
+			m.active = terminal
 		}
-		now := time.Now().UTC()
-		status.State = "stopped"
-		status.StoppedAt = &now
-		status.Evidence.CleanupVerified = true
-		m.active = status
-		return status, errors.Join(e, writeExclusiveAt(journal, spec.OperationID+".stopped.json", status))
+		return terminal, err
 	}
 	m.session = session
 	m.active = status
 	evidence, e := session.Inspect(runCtx)
 	if e != nil {
-		_ = m.stopLocked()
-		return m.active, e
+		return m.failedLiveLaunchLocked(e)
 	}
 	m.active.State = "running"
 	m.active.GuestBootID = evidence.GuestBootID
 	m.active.Evidence = evidence
 	if e = writeExclusiveAt(journal, spec.OperationID+".started.json", m.active); e != nil {
-		_ = m.stopLocked()
-		return m.active, e
+		return m.failedLiveLaunchLocked(e)
 	}
 	return m.active, nil
 }

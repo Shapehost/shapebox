@@ -72,8 +72,19 @@ and eleven navigation tests passed on Node 22.22.3.
 Compared with the [earlier snapshot companion](../reports/s39-browser-cleanup-review-2026-12-14.md),
 the reviewed source through `803b55dcc` added recovery confirmation and
 desktop, mobile and CLI assertions. The shared Playwright loader was
-unchanged. Both local stagers now check companion SHA-256
+unchanged. Both local stagers then checked companion SHA-256
 `bb11cec84902d87982c5f1fc15761822754452327905a188ec9d731ea6443c40`.
 Archived packages remain unchanged. The local results leave the
 [executor checks](../../scripts/lab/m3_browser_executor/README.md),
 installed run and visual review open.
+
+The subsequent [manifest damage checks](../reports/m4-recovery-display-2026-12-14.md)
+through `8f0952b62` keep the fixture CLI open through the refresh and
+wait for both invalid manifests. The shared Playwright loader is unchanged.
+Both offline stagers now require companion SHA-256
+`f75c5ae94d0bc95f95cd89e853d5180f0e334b2023a168639bceb8c35ec9deab`.
+Two fresh cold packages matched byte for byte with staging manifest SHA-256
+`b08a2063e1f8edecb18752238b43ebefa1480c42659de192af764e0207f29d7c`.
+All seven staging tests passed on Python 3.9 and 3.12. All 28 companion,
+workflow and navigation tests passed on Node 22.22.3. Installed pins still
+require separate review after merge.

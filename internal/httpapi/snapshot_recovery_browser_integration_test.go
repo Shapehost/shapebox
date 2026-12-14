@@ -293,19 +293,20 @@ func TestSnapshotRecoveryBrowserFixture(t *testing.T) {
 			t.Fatal("browser fixture timed out")
 		case <-tick.C:
 			var completion struct {
-				Completed    bool `json:"completed"`
-				Desktop      bool `json:"desktop"`
-				Mobile       bool `json:"mobile"`
-				API          bool `json:"api"`
-				CLI          bool `json:"cli"`
-				StaleActions bool `json:"stale_actions"`
+				Completed      bool `json:"completed"`
+				Desktop        bool `json:"desktop"`
+				Mobile         bool `json:"mobile"`
+				API            bool `json:"api"`
+				CLI            bool `json:"cli"`
+				StaleActions   bool `json:"stale_actions"`
+				ManifestDamage bool `json:"manifest_damage"`
 			}
 			present, err := recoveryBrowserRead(filepath.Join(work, "completion.json"), &completion)
 			if err != nil {
 				t.Fatal("invalid completion")
 			}
 			if present {
-				if !completion.Completed || !completion.Desktop || !completion.Mobile || !completion.API || !completion.CLI || !completion.StaleActions {
+				if !completion.Completed || !completion.Desktop || !completion.Mobile || !completion.API || !completion.CLI || !completion.StaleActions || !completion.ManifestDamage {
 					t.Fatal("browser acceptance incomplete")
 				}
 				completed = true
@@ -346,6 +347,10 @@ func TestSnapshotRecoveryBrowserFixture(t *testing.T) {
 			case "verify_publication":
 				exec(`UPDATE snapshot_publications SET state='verified',dispatch_started_at=clock_timestamp() WHERE id=$1 AND project_id=$2 AND state='pending'`, ids["stale_publication"], project)
 				exec(`UPDATE operations SET status='succeeded',revision=2 WHERE id=(SELECT operation_id FROM snapshot_publications WHERE id=$1 AND project_id=$2)`, ids["stale_publication"], project)
+			case "damage_manifests":
+				// Exercise a refresh with two damaged records: one still held by
+				// a transfer, the other deleted locally but published remotely.
+				exec(`UPDATE disk_snapshots SET manifest='{"fixture":"damaged"}' WHERE project_id=$1 AND id IN ($2,$3)`, project, ids["stale_snapshot"], ids["deleted_snapshot"])
 			case "revoke_operator":
 				exec(`DELETE FROM project_memberships WHERE user_id=$1 AND project_id=$2`, login.User.ID, project)
 			default:

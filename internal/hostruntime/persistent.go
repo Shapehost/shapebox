@@ -237,15 +237,13 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	keep = true
 	evidence, e := session.Inspect(startCtx)
 	if e != nil {
-		_ = m.stopLocked()
-		return m.active, e
+		return m.failedLiveLaunchLocked(e)
 	}
 	m.active.State = "running"
 	m.active.GuestBootID = evidence.GuestBootID
 	m.active.Evidence = evidence
 	if e = writeExclusiveAt(dir, id+".started.json", m.active); e != nil {
-		_ = m.stopLocked()
-		return m.active, e
+		return m.failedLiveLaunchLocked(e)
 	}
 	return m.active, nil
 }
@@ -324,8 +322,10 @@ func (m *PersistentManager) Stop(ctx context.Context, id string) (PersistentStat
 	if id != m.active.OperationID {
 		return m.historicalLocked(id)
 	}
-	e := m.stopLocked()
-	return m.active, e
+	if e := m.stopLocked(); e != nil {
+		return PersistentStatus{}, e
+	}
+	return m.active, nil
 }
 
 // historicalLocked uses the workspace flock already held by the active owner.
@@ -378,12 +378,14 @@ func (m *PersistentManager) stopLocked() error {
 		return journalErr
 	}
 	now := time.Now().UTC()
-	m.active.State = "stopped"
-	m.active.StoppedAt = &now
-	m.active.Evidence.CleanupVerified = true
-	if e := writeExclusiveAt(dir, m.active.OperationID+".stopped.json", m.active); e != nil {
+	terminal := m.active
+	terminal.State = "stopped"
+	terminal.StoppedAt = &now
+	terminal.Evidence.CleanupVerified = true
+	if e := writeExclusiveAt(dir, terminal.OperationID+".stopped.json", terminal); e != nil {
 		return e
 	}
+	m.active = terminal
 	m.releaseLock()
 	return nil
 }
@@ -566,5 +568,17 @@ func (m *PersistentManager) failedCleanStart(dir *os.File, status PersistentStat
 	status.State = "stopped"
 	status.StoppedAt = &now
 	status.Evidence.CleanupVerified = true
-	return status, errors.Join(launchErr, writeExclusiveAt(dir, status.OperationID+".stopped.json", status))
+	if err := writeExclusiveAt(dir, status.OperationID+".stopped.json", status); err != nil {
+		return PersistentStatus{}, errors.Join(launchErr, err)
+	}
+	return status, launchErr
+}
+
+// The launch failed after the manager took ownership. Only a successful
+// stop can turn that failure into a durable terminal observation.
+func (m *PersistentManager) failedLiveLaunchLocked(launchErr error) (PersistentStatus, error) {
+	if err := m.stopLocked(); err != nil {
+		return PersistentStatus{}, errors.Join(launchErr, err)
+	}
+	return m.active, launchErr
 }

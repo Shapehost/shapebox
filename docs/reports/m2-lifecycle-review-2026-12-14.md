@@ -73,3 +73,45 @@ on Linux.
    The tail is best effort. Host power loss can discard buffered writes.
    Keep the [LW4 interruption cases](../runbooks/lw4-create-family-kills.md)
    and the separately authorized power drill distinct from this evidence.
+
+## Terminal journal publication and cleanup retry
+
+At `f2cf76d611fd96df5289c3de86af67e6131b2d00`, 11 focused tests passed
+three times on offline Colima Linux ARM64. The two
+[regression tests](../../internal/hostruntime/persistent_terminal_linux_test.go)
+use synthetic backends and Linux filesystem locks.
+
+- With an occupied `.stopped.json`, failed startup, ordinary stop,
+  authorized stop and cleanup after failed inspection all returned a
+  publication error without a valid stopped observation. The manager
+  preserved the existing file and replay required recovery.
+- When the backend could not confirm exit, the manager returned both
+  cancellation and cleanup errors, retained the session and profile lock,
+  excluded a second owner and wrote no terminal record. A successful stop
+  retry recorded a failed startup with verified cleanup and released
+  ownership. Replay returned the same stop timestamp without relaunch.
+
+These checks cover the manager's immediate result. The helper and node
+client already suppress status on error. This drill did not demonstrate
+premature compute release. A late close or directory sync failure could
+still leave a readable record. Neither failure nor power loss was injected.
+M2-03 still requires installed post-spawn cancellation and guest console
+evidence as described above.
+
+## Cancellation during launch record release
+
+Before `07e7cccde`, canceling the launch context at the end of the
+record release started a real test child. The regression test reaped it
+and failed. [The launch helper](../../internal/hostruntime/persistent_linux.go)
+now checks the context again after the filesystem work and before
+calling `Start`.
+
+On offline Linux ARM64, 16 focused hostruntime tests passed three times
+each without skips. [TestGuardedSpawnCanceledDuringCommit](../../internal/hostruntime/persistent_unspawned_linux_test.go)
+released the record, canceled the context and observed `context.Canceled`
+with no child. It then called the same restoration helper used by the
+launch error path and read back the original record.
+
+Cancellation can still arrive after the final check. This fixture does
+not measure cancellation after spawn, live VMM cleanup or client disconnect.
+The installed M2-03 requirements remain open.

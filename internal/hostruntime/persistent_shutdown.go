@@ -182,7 +182,7 @@ func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, 
 	// The backend has already observed death and cleaned resources. Stop is now
 	// idempotent; the existing durable terminal path and reservation rules remain.
 	if e = m.stopLocked(); e != nil {
-		return m.active, e
+		return PersistentStatus{}, e
 	}
 	return m.active, nil
 }
