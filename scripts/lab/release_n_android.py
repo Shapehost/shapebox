@@ -284,11 +284,18 @@ def candidate_verify(image_dir, agent_sha, validator=default_validator):
     path = Path(image_dir)
     require(str(path.parent) == IMAGE_BASE and CANDIDATE_RE.match(path.name), 'candidate must be %s/candidate-*' % IMAGE_BASE)
     require(path.name not in FORBIDDEN_CANDIDATES, 'candidate %s predates release N' % path.name)
-    rows = validator(path, agent_sha)
-    require(isinstance(rows, dict) and rows.get('guest-agent') == agent_sha, 'candidate guest agent is not release N\'s')
-    require(rows.get('busybox') == BUSYBOX_SHA, 'managed Android needs the pinned BusyBox row (build with --persistent-android)')
-    require(rows.get('android-text-ime.apk') == TEXT_IME_SHA, 'managed text IME row differs from its pin')
-    sums = sha_text((path / 'SHA256SUMS').read_bytes())
+    try:
+        rows = validator(path, agent_sha)
+        require(isinstance(rows, dict) and rows.get('guest-agent') == agent_sha, 'candidate guest agent is not release N\'s')
+        require(rows.get('busybox') == BUSYBOX_SHA, 'managed Android needs the pinned BusyBox row (build with --persistent-android)')
+        require(rows.get('android-text-ime.apk') == TEXT_IME_SHA, 'managed text IME row differs from its pin')
+        sums = sha_text((path / 'SHA256SUMS').read_bytes())
+    except (ValueError, RecursionError) as exc:
+        raise Refused('Invalid candidate metadata') from exc
+    except RuntimeError as exc:
+        raise Refused(str(exc)) from exc
+    except OSError as exc:
+        raise Refused('Cannot read Android candidate') from exc
     pins = OrderedDict([('root.ext4', rows['root.ext4']), ('data.ext4', rows['data.ext4']), ('SHA256SUMS', sums),
                         ('android-profile.json', rows['android-profile.json'])])
     require(all(isinstance(v, str) and SHA.match(v) for v in pins.values()), 'candidate pins malformed')

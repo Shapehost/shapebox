@@ -652,6 +652,22 @@ class CandidateVerify(unittest.TestCase):
         with patched(ra, IMAGE_BASE=str(self.base)):
             return ra.candidate_verify(str(directory or self.dir), agent, self.validator)
 
+    def test_candidate_validation_errors_are_json_refusals(self):
+        args = ['candidate-verify', '--image-dir', str(self.dir), '--guest-agent-sha256', AGENT]
+        for failure, reason in ((RuntimeError('Unexpected Android profile'), 'Unexpected Android profile'),
+                                (RuntimeError('Unexpected disk geometry'), 'Unexpected disk geometry'),
+                                (ValueError('bad JSON'), 'Invalid candidate metadata'),
+                                (OSError('private path'), 'Cannot read Android candidate')):
+            def reject(path, agent):
+                raise failure
+
+            out, err = io.StringIO(), io.StringIO()
+            with self.subTest(failure=failure), patched(ra, IMAGE_BASE=str(self.base)), patched(apa, validate_candidate=reject):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = ra.main(args)
+                self.assertEqual((code, out.getvalue()), (2, ''))
+                self.assertEqual(json.loads(err.getvalue()), {'command': 'candidate-verify', 'refused': reason})
+
     def test_pins_block(self):
         out = self.verify()
         self.assertEqual(self.calls, [(self.dir, AGENT)])

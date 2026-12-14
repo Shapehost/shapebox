@@ -31,6 +31,14 @@ class AcceptanceContracts(unittest.TestCase):
                         b'\n'.join(line for line in raw.splitlines() if b'android-' not in line)]:
             with self.assertRaises(RuntimeError): a.validate_manifest(invalid)
 
+    def test_candidate_profile_requires_integer_version(self):
+        a.validate_profile(a.canonical(a.PROFILE))
+        for version in (True, 1.0, '1', 2):
+            with self.subTest(version=repr(version)), self.assertRaisesRegex(RuntimeError, 'Unexpected Android profile'):
+                a.validate_profile(a.canonical(dict(a.PROFILE, version=version)))
+        with self.assertRaisesRegex(RuntimeError, 'Duplicate JSON field'):
+            a.validate_profile(b'{"version":1,' + a.canonical(a.PROFILE)[1:])
+
     def test_profile_and_observation_binding(self):
         ready, binding = self.binding()
         value = {'version': 1, 'binding': binding, 'image_id': a.IMAGE_ID,
