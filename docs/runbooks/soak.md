@@ -12,9 +12,9 @@ soak for the report to compare.
 
 This runbook covers the harness and how to run it. **No multi-day soak has
 been run yet.** The [loopback rehearsal](../reports/s35-soak-evidence-2026-12-14.md#control-plane-admissions-and-interrupted-cleanup)
-used PostgreSQL and the real control-plane handlers with simulated node
-observations. Results only count as M7-04 soak evidence once a run on
-lab hosts has been reviewed.
+used simulated node reports. The [accounting test](../reports/soak-postgres-2026-12-14.md)
+used PostgreSQL and HTTP metrics with synthetic reservation rows.
+M7-04 still requires review of an installed lab run.
 
 ## What it needs
 
@@ -478,7 +478,7 @@ Output files (all 0600):
 | --- | --- |
 | `run.json` | run ID, phase start times, configuration summary and tolerances, `drain_remaining`; with `preserve_on_failure`, also `preserve_on_failure`, `preserved_failure` and the kept labels in `preserved` |
 | `preserved.json` | only with `preserve_on_failure` after a failure: the recovery record (see [preserving a failed machine](#preserving-a-failed-machine)) |
-| `samples.jsonl` | one line per target scrape: phase, success, an error category (`unreachable`, `status`, `parse`), and values keyed by series |
+| `samples.jsonl` | one line per target scrape: phase, success, an error category (`request`, `unreachable`, `status`, `parse`, `invalid_capacity`, `invalid_holds`), and values keyed by series |
 | `events.jsonl` | one line per action: phase, worker, action, harness machine ordinal (`m00001`), outcome, error category, seconds, the opaque operation ID when the API returned one, and for canary events the lifecycle `step` |
 | `streams.jsonl` | only after a `stream` session: one line per session (see [browser stream sessions](#browser-stream-sessions-optional)) |
 | `inventory/` | optional, written by the operator: `<node>.baseline.json` and `<node>.final.json` (see [kernel-object inventory](#kernel-object-inventory)) |
@@ -681,14 +681,15 @@ integer on every successful scrape. Zero means the control plane has
 never completed a database snapshot. Check the
 [database freshness alert](alerts.md#shapeboxdatabasesnapshotstale)
 separately. A positive timestamp alone does not establish freshness.
-Older records containing only a valid machine count can support
-machine accounting but cannot establish resource headroom.
+See [accounting evidence](#accounting-evidence) for hold gauges,
+malformed scrapes and older recordings.
 
 | Check | Metric | Fails when |
 | --- | --- | --- |
 | `capacity_evidence` | Machine count, resource gauges and database snapshot time when exported | Missing or invalid measurements on a successful scrape, including for a tenant that finishes early |
 | `reserved_machines`, `reserved_{vcpu,memory_mib,disk_mib}` | `shapebox_capacity_reserved*` | final > baseline (reservation leak) |
-| `holds_<kind>` | `shapebox_storage_holds{kind}` | final > baseline (hold leak: snapshot, checkpoint, staging, cold source, resume copy) |
+| `hold_evidence` | `shapebox_storage_holds{kind}` and `shapebox_storage_holds_disk_mib{kind}` | Missing, unexpected or invalid series on a successful scrape, including for a tenant that finishes early |
+| `holds_<kind>`, `holds_disk_mib_<kind>` | Hold count and disk MiB by kind | Either value exceeds baseline after drain, even when total disk use falls |
 | `active_operations` | `shapebox_operations{status=pending\|running}` | final > baseline (stuck operations) |
 | `active_sessions`, `open_streams` | `shapebox_sessions_active`, `shapebox_http_streams_active` | final > baseline |
 | `open_fds`, `goroutines` | `shapebox_process_open_fds`, `shapebox_go_goroutines` | final > baseline + tolerance |
@@ -724,14 +725,13 @@ The report also contains:
 - **Server-side latency** uses histogram bucket deltas between the first
   successful baseline and the last successful scrape. This covers operation
   steps, HTTP route classes, helper calls and VM readiness stages. A result
-  at the last finite bucket can also indicate overflow. Use the
-  [private latency check](lab-load-test.md#private-latency-check) for HTTP
-  upper bounds and explicit overflow reporting.
-- **Capacity** includes peak reserved machines and both reserved and
-  allocatable resources from that same scrape. Missing values stay absent.
-  The report also includes peak running machines, holds and sessions,
-  minimum free bytes per node volume, peak helper cgroup pids and memory,
-  and snapshot and checkpoint bytes produced.
+  at the last finite bucket can indicate overflow. The [private latency check](lab-load-test.md#private-latency-check)
+  reports HTTP upper bounds and overflows.
+- **Capacity** pairs the peak machine count with resources from that scrape.
+  The last tie wins. Missing values stay absent. Independent maxima in
+  `max_reserved_by_resource` may come from different times. The report
+  also includes running machines, holds, sessions, volume headroom, helper
+  process and memory peaks, and snapshot and checkpoint bytes.
 - **Process trends**: baseline, max, final and the least-squares slope per
   hour across steady-phase samples of RSS, heap, goroutines, open fds and
   helper cgroup pids/memory. The slope is informational. Judge sustained
@@ -891,3 +891,23 @@ Each tenant's final scrapes must fall between its drain start and finish.
 Its drain actions must complete by its first final scrape. A passing
 `drain_complete` alone cannot establish that the run was uninterrupted
 or that no resources were preserved for recovery.
+
+## Accounting evidence
+
+A target reporting any resource gauge, database snapshot timestamp or
+storage hold gauge must include both count and disk MiB for every hold
+kind on each successful scrape, including zeros. Older records containing
+only a valid machine count support machine accounting but cannot establish
+resource headroom or rule out hold leaks.
+
+A duplicate series or nonfinite reading in the capacity gauges, database
+snapshot timestamp or storage hold gauges invalidates the entire scrape.
+The recorder saves `invalid_capacity` or `invalid_holds` without any sample
+values. The corresponding evidence check fails even within the scrape
+failure tolerance. Older recordings cannot reveal duplicates overwritten
+or nonfinite values dropped during collection.
+
+When combining runs, successful scrapes for one target and phase at the same
+instant must agree on capacity and storage hold gauges. Conflicts fail
+`combined_window` before either reading can decide whether cleanup
+succeeded. Reordering the run directories cannot resolve the conflict.

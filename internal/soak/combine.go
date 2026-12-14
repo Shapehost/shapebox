@@ -3,6 +3,7 @@ package soak
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"sort"
@@ -94,6 +95,38 @@ func windowOf(runs []recordedRun) combinedWindow {
 	return w
 }
 
+// Compare observations for one target within each phase. A baseline can
+// share the steady start timestamp, but two conflicting observations in
+// the same phase cannot be ordered by the choice of run directories.
+// Process counters do not participate in this comparison.
+func conflictingAccounting(samples []Sample) bool {
+	project := func(s *Sample) map[string]float64 {
+		values := make(map[string]float64)
+		for key, value := range s.Values {
+			name, _, _ := strings.Cut(key, "{")
+			switch name {
+			case "shapebox_capacity_reserved_machines", "shapebox_capacity_reserved",
+				"shapebox_capacity_allocatable", "shapebox_observability_snapshot_timestamp_seconds",
+				"shapebox_storage_holds", "shapebox_storage_holds_disk_mib":
+				values[key] = value
+			}
+		}
+		return values
+	}
+	last := make(map[string]*Sample)
+	for i := range samples {
+		s := &samples[i]
+		if !s.OK {
+			continue
+		}
+		if previous := last[s.Phase]; previous != nil && previous.Time.Equal(s.Time) && !maps.Equal(project(previous), project(s)) {
+			return true
+		}
+		last[s.Phase] = s
+	}
+	return false
+}
+
 // Combine evaluates several run directories as one run. The runs must have
 // distinct IDs and equal tolerances.
 func Combine(dirs []string) (Report, error) {
@@ -155,6 +188,12 @@ func Combine(dirs []string) (Report, error) {
 	sort.SliceStable(events, func(i, j int) bool { return events[i].Time.Before(events[j].Time) })
 
 	targets, phases := groupSamples(samples)
+	for _, t := range targets {
+		if conflictingAccounting(t.all) {
+			w.problems = append(w.problems, "conflicting accounting observations for one target and phase at the same time")
+			break
+		}
+	}
 	for _, t := range targets {
 		// Without a window no sample is evidence; leak_checks then fails.
 		t.lastBaseline, t.lastFinal = nil, nil

@@ -76,6 +76,10 @@ The [native Linux AMD64 replay](../../reports/merged-build-2026-12-14.md#native-
 of the retained `5319f8aec` archive matched all 17 files, both receipts
 and the normalized tree digest. Installed qualification remains open.
 
+The [teardown and upgrade rehearsals](execution.md#authority-and-restore-checks-on-14-december)
+covered mutual TLS on loopback and signed histories across fenced database
+restores. S04 and S08 still require independent authority and installed proof.
+
 ## What completion means
 
 The target is every required criterion in the [implementation tracker](../../implementation-tracker.md), with all eight milestone gates reviewed in order. Track public production readiness separately. An accepted beta exception stays visible and must be reassessed for wider release. No percentage based on code volume, merged changes or closed findings can substitute for a gate.

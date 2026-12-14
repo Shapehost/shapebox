@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Offline B.3a rehearsal with the simulated release verifier and a shell guard only."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android_disposable_builder as tool  # noqa: E402
+import test_release_n_build as fixtures  # noqa: E402
+
+
+class DisposableBuilder(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.directory = Path(stack.enter_context(tempfile.TemporaryDirectory())) / 'run'
+        self.cfg, self.host = stack.enter_context(fixtures.setup())
+        self.record = fixtures.tool.build(self.cfg, self.host)
+        self.host.argvs.clear()
+        self.pin = fixtures.sha(fixtures.tool.record_text(self.record).encode())
+
+    def invoke(self, digest=None, refused=None):
+        argv = ['prepare'] if digest is None else ['verify', '--plan-sha256', digest]
+        argv += ['--tools', str(self.cfg.tools), '--rev', self.cfg.rev, '--day', self.cfg.day,
+                 '--record-sha256', self.pin, '--directory', str(self.directory)]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = tool.main(argv, self.host)
+        if refused:
+            self.assertEqual((code, out.getvalue()), (2, ''))
+            self.assertIn(refused, json.loads(err.getvalue())['refused'])
+            return
+        self.assertEqual(code, 0, err.getvalue())
+        return json.loads(out.getvalue())
+
+    def test_round_trip_build_only(self):
+        receipt = self.invoke()
+        self.assertEqual(self.invoke(receipt['plan_sha256']), receipt)
+        self.assertEqual(len(self.host.ran('verify')), 4)
+        self.assertFalse(receipt['qualified'])
+        self.assertEqual(uuid.UUID(receipt['smbios_uuid']).version, 4)
+        plan = json.loads((self.directory / 'plan.json').read_bytes())
+        self.assertEqual(plan['release']['record_sha256'], self.pin)
+        self.assertEqual(plan['inputs'][tool.GUEST], self.record['manifest_files']['bin/guest-agent'])
+        self.assertEqual(plan['inputs'][tool.STAGE + tool.SCRIPT], receipt['builder_sha256'])
+        self.assertEqual(len(plan['inputs']), 6)
+        commands = '\n'.join(plan['build_commands'])
+        for path, digest in plan['inputs'].items():
+            self.assertIn(digest + '  ' + path, commands)
+        self.assertIn('--persistent-android', plan['build_commands'][-1])
+        self.assertIn('candidate-verify', plan['candidate_check'])
+        subprocess.run(['bash', '-n', str(self.directory / tool.SCRIPT)], check=True)
+        subprocess.run(['bash', '-n'], input=commands + '\n' + plan['candidate_check'], text=True, check=True)
+        self.invoke(refused='already exists')
+        self.directory = self.directory.parent / 'another'
+        other = self.invoke()
+        for key in ('smbios_uuid', 'builder_sha256', 'plan_sha256'):
+            self.assertNotEqual(other[key], receipt[key])
+
+    def test_only_new_kvm_guest_passes_guard(self):
+        identity = str(uuid.uuid4())
+        script = tool.builder(identity)
+        original = tool.SOURCE.read_text()
+        start = 'case "$lab_identity" in'
+        self.assertEqual(script.partition(start)[0], original.partition(start)[0])
+        self.assertEqual(script.partition('esac')[2], original.partition('esac')[2])
+        guard = script[script.index(start):script.index('esac') + 4]
+        stub = 'lab_identity=$1; virt=$2; shift 2; systemd-detect-virt() { echo "$virt"; }\n'
+        def admits(host, guest, virt='kvm', mode='--persistent-android'):
+            return subprocess.run(['bash', '-c', stub + guard, 'test', host + ':' + guest, virt, mode],
+                                  capture_output=True).returncode == 0
+
+        self.assertTrue(admits(tool.HOST, identity))
+        self.assertTrue(admits(tool.HOST, identity, mode='--worker'))
+        self.assertFalse(admits(tool.HOST, identity, mode='/guest-agent'))
+        self.assertFalse(admits(tool.HOST, identity, 'none'))
+        self.assertFalse(admits(tool.HOST, str(uuid.uuid4())))
+        self.assertFalse(admits('other', identity))
+        self.assertNotIn(tool.HOST, tool.release.BUILD_HOSTS)
+        for host, guest in tool.lab_identity.LABS.items():
+            self.assertFalse(admits(host, guest))
+            with self.assertRaises(tool.release.Refused):
+                tool.builder(guest)
+
+    def test_rejects_changed_plan_script_and_symlink(self):
+        digest = self.invoke()['plan_sha256']
+        plan = self.directory / 'plan.json'
+        script = self.directory / tool.SCRIPT
+        raw = plan.read_bytes()
+        plan.write_bytes(raw.replace(b'candidate-verify', b'other-command'))
+        self.invoke(digest, 'independently retained digest')
+        self.invoke(fixtures.sha(plan.read_bytes()), 'reviewed inputs')
+        plan.write_bytes(raw)
+        script.write_bytes(b'changed')
+        self.invoke(digest, 'generated builder differs')
+        script.unlink()
+        script.symlink_to(tool.SOURCE)
+        self.invoke(digest, 'unexpected bundle file')
+
+    def test_rejects_other_build_or_source(self):
+        with patch.object(tool, 'SOURCE', Path(__file__)):
+            self.invoke(refused='unexpected upstream builder')
+        self.assertFalse(self.directory.exists())
+        digest = self.invoke()['plan_sha256']
+        self.pin = '0' * 64
+        self.invoke(digest, 'build record differs')
+
+
+if __name__ == '__main__':
+    unittest.main()

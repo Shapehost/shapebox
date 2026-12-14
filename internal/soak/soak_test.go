@@ -373,7 +373,19 @@ func (f *fakeCluster) cpMetrics() string {
 	}
 	g("shapebox_capacity_reserved_machines", nil, nil, float64(reserved))
 	g("shapebox_machines", []string{"state"}, []string{"running"}, float64(running))
-	g("shapebox_storage_holds", []string{"kind"}, []string{"snapshot"}, float64(holds))
+	for _, name := range []string{"shapebox_storage_holds", "shapebox_storage_holds_disk_mib"} {
+		vec := r.MustGauge(metrics.Opts{Name: name, Help: "h", Labels: []string{"kind"}, MaxSeries: len(machines.HoldKinds)})
+		for _, kind := range machines.HoldKinds {
+			value := 0
+			switch kind {
+			case "machine":
+				value = reserved
+			case "snapshot":
+				value = holds
+			}
+			vec.With(kind).Set(float64(value))
+		}
+	}
 	g("shapebox_process_open_fds", nil, nil, 20+f.leakFDsPerAction*float64(f.actions.Load()))
 	g("shapebox_go_goroutines", nil, nil, 30)
 	h := r.MustHistogram(metrics.Opts{Name: "shapebox_operation_step_duration_seconds", Help: "h", Labels: []string{"op_class", "step", "outcome"}}, []float64{1, 10, 60})
