@@ -40,3 +40,27 @@ Set `SHAPEBOX_TEST_DATABASE_URL` to a disposable database for this command.
 The audit and machines unit suites also passed in a clean source export with
 the changes applied. Neither installed VMs nor external object stores were
 involved in these checks.
+
+## Quota changes during collection
+
+The [concurrency test](../../internal/machines/publication_collection_quota_integration_test.go)
+blocks the collector's final reservation write. PostgreSQL confirms via
+`pg_blocking_pids` that a request to reduce remote quota to zero and a
+replacement publication are both waiting before the write can finish.
+
+Rollback kept the original charge and both requests failed. After a commit
+with a lost acknowledgement, exactly one request succeeded. Both outcomes
+occurred in each run. Retrying the collection left the stored quota intact
+and only the successful replacement held remote space, staging space and
+a source reference. A temporary Go overlay that disabled the remote usage
+check on quota reduction made the rollback and publication-first cases fail.
+
+All three tests below passed three times without skips on Go 1.27.3,
+macOS ARM64 and disposable PostgreSQL 16.16. The collector report was
+synthetic. Installed collection remains open.
+
+```sh
+go test -p 2 -race -tags integration -count=3 \
+  -run '^TestPublicationCollection(QueuedQuotaChanges|CommitConfirmation|WaitsForLastRestoreReceipt)$' \
+  ./internal/machines
+```
