@@ -1088,6 +1088,33 @@ database URL or bootstrap token, and no value from `environment.txt` without
 reading it. The repository is public: no internal address or hostname of the
 lab either.
 
+#### Review sweep copies offline before cleanup
+
+Keep a private transcript of each command and its status. At each sweep,
+review any unfiltered journal matches privately and retain the classification
+of each name separately. The [14 December report](../reports/r8-fresh-install-drill-2026-12-14.md)
+had one such match whose text could no longer be recovered from its count.
+
+For each VM, copy only its complete `sweep-*` directories into a new private
+directory. Use mode `0700` for directories and `0600` for files, owned by
+the reviewer. Use an absolute path without symlinks. On a stationary copy run
+the [offline reviewer](../../scripts/lab/r8_sweep_review.py).
+
+```sh
+python3 -IB scripts/lab/r8_sweep_review.py standard "$SWEEP_COPY"
+```
+
+All layouts require `baseline` and `torn-down`. The `standard` layout also
+requires `running` and `rebooted`. Use `failed-install` for the additional
+step 5 failure sweep, or `stopped-before-workload` only when neither apply
+failure nor workload sweeps apply. Never drop a directory to fit a layout.
+
+Exit 0 reports seven empty result files, the unfiltered count and ordered
+mount labels from the reviewer's fixed map. Retain the original mount lists
+privately. Exit 1 requires private review, including for unexpected mounts,
+missing files or any findings. The summary cannot establish command success,
+classify journal strings, replace missing transcripts or award a drill verdict.
+
 Once the evidence is off the VM, clean the lab host: shut down and delete the
 VM with its disks, seed image, drill SSH key and any storage pool libvirt
 defined for its directory, and remove the release output, the test signing key
