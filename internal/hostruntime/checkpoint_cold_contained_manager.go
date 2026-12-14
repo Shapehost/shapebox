@@ -17,10 +17,7 @@ func coldContainedOwnershipBound(workspace, profile string, c CheckpointColdReco
 	if e := coldContainedWorkspaceInventory(workspace); e != nil {
 		return empty, launch, e
 	}
-	if e := verifyColdPreparedMetadata(workspace, c, profile); e != nil {
-		return empty, launch, e
-	}
-	prepared, e := readPersistentPrepared(workspace, c.Identity.OperationID)
+	prepared, e := coldLaunchPreparedOwner(workspace, profile, c)
 	if e != nil {
 		return empty, launch, e
 	}

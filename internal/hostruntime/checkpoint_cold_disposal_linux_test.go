@@ -12,6 +12,12 @@ import (
 
 func coldAllocatedFixture(t *testing.T, runtimeIdentity ...bool) (*PersistentFleet, CheckpointColdDisposalCommand, Profile) {
 	t.Helper()
+	f, c, p, _ := coldAllocatedWithSeals(t, runtimeIdentity...)
+	return f, c, p
+}
+
+func coldAllocatedWithSeals(t *testing.T, runtimeIdentity ...bool) (*PersistentFleet, CheckpointColdDisposalCommand, Profile, checkpointColdDisks) {
+	t.Helper()
 	f, c := coldDisposalFleetFixture(t, runtimeIdentity...)
 	cold := c.Cold
 	shape := cold.Abort.Command.Resume.Manifest.Resources
@@ -34,11 +40,12 @@ func coldAllocatedFixture(t *testing.T, runtimeIdentity ...bool) (*PersistentFle
 	if e = writeExclusive(filepath.Join(source, "persistent-checkpoints"), cold.Abort.Command.Resume.Identity.OperationID+".cold-claim.json", cold); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = prepareCheckpointColdDisks(context.Background(), p, cold, filepath.Join(source, "checkpoint-artifacts")); e != nil {
+	disks, e := prepareCheckpointColdDisks(context.Background(), p, cold, filepath.Join(source, "checkpoint-artifacts"))
+	if e != nil {
 		t.Fatal(e)
 	}
 	f.managers[v.OperationID] = &PersistentManager{p: p, ctx: context.Background()}
-	return f, c, p
+	return f, c, p, disks
 }
 func TestCheckpointColdDisposalRemovesAllocatedDisksAndReplays(t *testing.T) {
 	f, c, p := coldAllocatedFixture(t)
