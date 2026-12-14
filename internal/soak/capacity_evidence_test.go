@@ -1,8 +1,18 @@
 package soak
 
-import "testing"
+import (
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/shapehost/shapebox/internal/machines"
+)
 
 func addResourceGauges(m map[string]float64) {
+	for _, kind := range machines.HoldKinds {
+		m[`shapebox_storage_holds{kind="`+kind+`"}`] = 0
+		m[`shapebox_storage_holds_disk_mib{kind="`+kind+`"}`] = 0
+	}
 	for _, resource := range []string{"vcpu", "memory_mib", "disk_mib"} {
 		m[`shapebox_capacity_reserved{resource="`+resource+`"}`] = m["shapebox_capacity_reserved_machines"]
 		m[`shapebox_capacity_allocatable{resource="`+resource+`"}`] = 20
@@ -87,5 +97,90 @@ func TestCombinedCapacityEvidence(t *testing.T) {
 	}
 	if c := check(rep, "capacity_evidence"); c == nil || c.Status != "fail" || rep.Pass {
 		t.Fatalf("pass=%t check=%+v", rep.Pass, c)
+	}
+}
+
+func TestHoldEvidence(t *testing.T) {
+	const count = `shapebox_storage_holds{kind="snapshot"}`
+	const disk = `shapebox_storage_holds_disk_mib{kind="snapshot"}`
+	for _, tc := range []struct {
+		name    string
+		mutate  func([]Sample)
+		failure string
+	}{
+		{"complete", func([]Sample) {}, ""},
+		{"missing baseline disk", func(s []Sample) { delete(s[0].Values, disk) }, "hold_evidence"},
+		{"missing final kind", func(s []Sample) { delete(s[2].Values, count); delete(s[2].Values, disk) }, "hold_evidence"},
+		{"no holds", func(s []Sample) {
+			for _, sample := range s {
+				for key := range sample.Values {
+					if strings.HasPrefix(key, "shapebox_storage_holds") {
+						delete(sample.Values, key)
+					}
+				}
+			}
+		}, "hold_evidence"},
+		{"negative", func(s []Sample) { s[1].Values[count] = -1 }, "hold_evidence"},
+		{"fractional", func(s []Sample) { s[1].Values[disk] = 0.1 }, "hold_evidence"},
+		{"nonfinite", func(s []Sample) { s[1].Values[count] = math.NaN() }, "hold_evidence"},
+		{"extra labels", func(s []Sample) { s[1].Values[`shapebox_storage_holds{kind="snapshot",extra="x"}`] = 1 }, "hold_evidence"},
+		{"unknown kind", func(s []Sample) { s[1].Values[`shapebox_storage_holds_disk_mib{kind="other"}`] = 0 }, "hold_evidence"},
+		{"count growth", func(s []Sample) { s[2].Values[count]++ }, "holds_snapshot"},
+		{"disk growth with stable count and total", func(s []Sample) {
+			s[0].Values[`shapebox_storage_holds_disk_mib{kind="machine"}`] = 1
+			s[2].Values[disk]++
+		}, "holds_disk_mib_snapshot"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var samples []Sample
+			for i, phase := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
+				values := map[string]float64{"shapebox_capacity_reserved_machines": 2}
+				addResourceGauges(values)
+				values[count], values[disk] = 1, 1
+				samples = append(samples, Sample{Time: at(i), Phase: phase, Target: "cp", OK: true, Values: values})
+			}
+			tc.mutate(samples)
+			rep := Evaluate(RunInfo{}, samples, []Event{{Phase: PhaseSteady, Action: "create", Outcome: "success"}})
+			name := tc.failure
+			if name == "" {
+				name = "hold_evidence"
+			}
+			c := check(rep, name)
+			if c == nil || c.Target != "cp" || c.Status != statusOf(tc.failure == "") || rep.Pass != (tc.failure == "") {
+				t.Fatalf("pass=%t check=%+v", rep.Pass, c)
+			}
+		})
+	}
+}
+
+func TestCombinedHoldEvidence(t *testing.T) {
+	a, b := overlapping()
+	a.sampleValues = func(m map[string]float64) {
+		addResourceGauges(m)
+		delete(m, `shapebox_storage_holds_disk_mib{kind="restore_staging"}`)
+	}
+	b.sampleValues = addResourceGauges
+	rep, err := Combine([]string{writeRun(t, a), writeRun(t, b)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := check(rep, "hold_evidence"); c == nil || c.Status != "fail" || rep.Pass {
+		t.Fatalf("pass=%t check=%+v", rep.Pass, c)
+	}
+}
+
+func TestReservationMaximaDoNotReplacePeakScrape(t *testing.T) {
+	var samples []Sample
+	for i, phase := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
+		v := map[string]float64{"shapebox_capacity_reserved_machines": 1}
+		addResourceGauges(v)
+		v[`shapebox_capacity_reserved{resource="disk_mib"}`] = []float64{2, 11, 0}[i]
+		v[`shapebox_capacity_reserved{resource="memory_mib"}`] = []float64{15, 4, 0}[i]
+		samples = append(samples, Sample{Time: at(i), Phase: phase, Target: "cp", OK: true, Values: v})
+	}
+	r := Evaluate(RunInfo{}, samples, []Event{{Phase: PhaseSteady, Action: "create", Outcome: "success"}})
+	c := r.Capacity
+	if c.MaxReservedByResource["disk_mib"] != 11 || c.MaxReservedByResource["memory_mib"] != 15 || c.PeakReserved["disk_mib"] != 0 || c.PeakReserved["memory_mib"] != 0 || c.AllocatableAtPeak["disk_mib"] != 20 {
+		t.Fatalf("mixed observations: %+v", c)
 	}
 }

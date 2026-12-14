@@ -801,14 +801,14 @@ class SharedCheckTests(unittest.TestCase):
     def test_per_harness_checks_count_for_every_tenant(self):
         for name in ("action_failure_ratio", "drain_complete", "run_complete", "phases_recorded",
                      "scrape_failure_ratio", "control_plane_accounting", "helper_oom_kills", "host_oom_kills",
-                     "filesystem_evidence_state", "filesystem_evidence_runtime", "capacity_evidence"):
+                     "filesystem_evidence_state", "filesystem_evidence_runtime", "capacity_evidence", "hold_evidence"):
             text, have = self.ladder({1: "2026-12-10T10:30:00Z", 2: "2026-12-10T10:31:00Z"}, {1: [name]})
             self.assertFalse(have, name)
 
     def test_every_shared_name_is_recognised(self):
         # Every leak check of internal/soak/report.go Evaluate on a shared target.
         for name in ("leak_checks", "reserved_machines", "reserved_vcpu", "reserved_memory_mib", "reserved_disk_mib",
-                     "holds_checkpoint", "holds_resume_copy", "active_operations", "active_sessions", "open_streams",
+                     "holds_checkpoint", "holds_resume_copy", "holds_disk_mib_snapshot", "active_operations", "active_sessions", "open_streams",
                      "open_fds", "goroutines", "series_refused", "resident_growth_ratio", "gc_pause_p99",
                      "helper_processes", "disk_free_runtime", "disk_free_snapshot", "kernel_objects"):
             self.assertTrue(cp.shared_check(name), name)
