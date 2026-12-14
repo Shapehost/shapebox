@@ -1,0 +1,128 @@
+"""Read source-publication evidence after successful shapebox release extract.
+
+Supply the independently recorded digest of the authenticated manifest and
+the private, quiescent extraction directory. This offline reader checks the
+four files used for source comparison. Signature, archive and SPDX verification
+remain the responsibility of the release verifier.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+
+_FIELDS = ('format', 'product', 'version', 'source_commit', 'go_version', 'os', 'arch', 'key_id', 'archive', 'files')
+_LIMITS = {
+    'LICENSE': 64 << 10,
+    'NOTICE': 64 << 10,
+    'THIRD_PARTY_NOTICES': 128 << 20,
+    'sbom/control-plane.spdx.json': 4 << 20,
+}
+
+
+def _digest(value):
+    return isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value)
+
+
+def _version(value):
+    if not isinstance(value, str) or len(value) > 128:
+        return False
+    match = re.fullmatch(r'v(?:0|[1-9][0-9]*)(?:[.](?:0|[1-9][0-9]*)){2}'
+                         r'(?:-([0-9A-Za-z-]+(?:[.][0-9A-Za-z-]+)*))?'
+                         r'(?:[+][0-9A-Za-z-]+(?:[.][0-9A-Za-z-]+)*)?', value)
+    if not match:
+        return False
+    return all(not (part.isdigit() and len(part) > 1 and part.startswith('0'))
+               for part in (match.group(1) or '').split('.'))
+
+
+def _entries(files):
+    if not isinstance(files, list) or not 1 <= len(files) <= 64:
+        raise ValueError('invalid manifest file list')
+    entries = {}
+    total = 0
+    previous = ''
+    for entry in files:
+        if not isinstance(entry, dict) or tuple(entry) != ('path', 'size', 'sha256', 'mode'):
+            raise ValueError('invalid manifest entry')
+        name, size, mode = entry['path'], entry['size'], entry['mode']
+        if (not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9._+/-]{1,100}', name)
+                or name <= previous or any(part in ('', '.', '..') for part in name.split('/'))
+                or any(name.startswith(path + '/') for path in entries)
+                or type(size) is not int or not 0 <= size <= 128 << 20 or not _digest(entry['sha256'])
+                or type(mode) is not int or mode not in (0o644, 0o755)):
+            raise ValueError('invalid manifest path or metadata')
+        total += size
+        previous = name
+        entries[name] = entry
+    if total > 512 << 20 or not _LIMITS.keys() <= entries.keys():
+        raise ValueError('oversized release or missing source evidence')
+    binaries = {name[4:] for name in entries if name.startswith('bin/')}
+    sboms = {name for name in entries if name.startswith('sbom/')}
+    if (any('/' in binary for binary in binaries)
+            or sboms != {'sbom/' + binary + '.spdx.json' for binary in binaries}):
+        raise ValueError('manifest binary and SBOM entries differ')
+    for name in sboms | _LIMITS.keys():
+        if entries[name]['mode'] != 0o644 or not 1 <= entries[name]['size'] <= _LIMITS.get(name, 4 << 20):
+            raise ValueError('invalid evidence size or mode')
+    return entries
+
+
+def _read(directory, name, entry):
+    # Only caller-independent literal names from _LIMITS are opened.
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o644 or info.st_size != entry['size']):
+            raise ValueError('unexpected extracted evidence metadata')
+        data = stream.read(entry['size'] + 1)
+    if len(data) != entry['size'] or hashlib.sha256(data).hexdigest() != entry['sha256']:
+        raise ValueError('extracted evidence differs from authenticated manifest')
+    return data
+
+
+def check_manifest(manifest: bytes, manifest_sha256: str, extracted: Path) -> tuple[str, dict[str, bytes]]:
+    """Return the full source commit and four byte strings or raise ValueError."""
+    if (not isinstance(manifest, bytes) or len(manifest) > 64 << 10 or not _digest(manifest_sha256)
+            or hashlib.sha256(manifest).hexdigest() != manifest_sha256):
+        raise ValueError('invalid authenticated manifest digest or size')
+    try:
+        record = json.loads(manifest.decode('ascii'))
+        # Exact re-encoding also rejects duplicate fields and extra whitespace.
+        canonical = json.dumps(record, separators=(',', ':'), allow_nan=False).encode('ascii') + b'\n'
+    except (ValueError, RecursionError) as error:
+        raise ValueError('invalid manifest JSON') from error
+    if (not isinstance(record, dict) or tuple(record) != _FIELDS or canonical != manifest
+            or type(record['format']) is not int or record['format'] != 4 or record['product'] != 'shapebox'
+            or record['go_version'] != 'go1.27.3' or record['os'] != 'linux' or record['arch'] != 'amd64'
+            or not _digest(record['key_id']) or not isinstance(record['source_commit'], str)
+            or not re.fullmatch('[0-9a-f]{40}', record['source_commit'])):
+        raise ValueError('expected canonical format 4 shapebox manifest')
+    version, archive = record['version'], record['archive']
+    if (not _version(version)
+            or not isinstance(archive, dict) or tuple(archive) != ('name', 'size', 'sha256')
+            or len(version) + len('shapebox--linux-amd64.tar.gz') > 100
+            or archive['name'] != f'shapebox-{version}-linux-amd64.tar.gz'
+            or type(archive['size']) is not int or not 1 <= archive['size'] <= 256 << 20
+            or not _digest(archive['sha256'])):
+        raise ValueError('invalid release archive metadata')
+    entries = _entries(record['files'])
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+    try:
+        root = os.open(extracted, flags)
+        try:
+            result = {name: _read(root, name, entries[name]) for name in _LIMITS if '/' not in name}
+            sbom = os.open('sbom', flags, dir_fd=root)
+            try:
+                name = 'sbom/control-plane.spdx.json'
+                result[name] = _read(sbom, 'control-plane.spdx.json', entries[name])
+            finally:
+                os.close(sbom)
+        finally:
+            os.close(root)
+    except (OSError, TypeError) as error:
+        raise ValueError('cannot read extracted release evidence') from error
+    return record['source_commit'], result
