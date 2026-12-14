@@ -47,8 +47,20 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 	}
 	return b.Buffer.Write(p)
 }
+
+func commandContext(ctx context.Context, binary string, args ...string) (context.Context, context.CancelFunc) {
+	timeout := 20 * time.Second
+	if binary == "/usr/bin/systemctl" && len(args) == 2 && args[0] == "start" && args[1] == helperUnitName {
+		// Type=notify makes systemctl wait for helper readiness. Allow the
+		// optional forwarding unit (30s), systemd's usual start timeout
+		// (90s) and a small margin, still inside Apply's overall deadline.
+		timeout = 125 * time.Second
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
 func command(ctx context.Context, binary string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := commandContext(ctx, binary, args...)
 	defer cancel()
 	c := exec.CommandContext(ctx, binary, args...)
 	c.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C", "SYSTEMD_PAGER=cat"}
