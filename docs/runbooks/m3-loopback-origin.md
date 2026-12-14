@@ -108,10 +108,10 @@ remain separate unfinished gates.
 
 ### Executor pins for the step-3 rerun
 
-**Current pins: one live desktop attachment per machine, PR #435 (head
+Use the [current executor pins](#current-executor-pins) for new drills. Historical PR #435 covered one live desktop attachment per machine (head
 `9ddd9295`, merge `8d9d1d77`; adapter `e6c1c60d…`, `stage.py` `10c4c857…`).
 Verified from the files at the merge commit and unchanged at `811f3e57` (PR #433
-merge).**
+merge).
 [Rerun 6](../reports/m3-lab02-step3-rerun6-2026-11-18.md) failed at
 `viewer_gateway_refusal`. The control plane allows one live desktop attachment
 per machine across every session and mode (`internal/machines/desktop_ticket.go`).
@@ -443,14 +443,14 @@ Docker absence parsing accepts only exact recognized missing-container/object me
    about 3.5 minutes) under the interpreters the helpers use (`/bin/bash` 3.2,
    `/usr/bin/python3` 3.9):
    `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py`.
-2. Create a **new** `0700` rerun directory (`LOG_DIR`), stage the executor
+2. Create a **new** `0700` rerun directory (`LOG_DIR`), stage the [executor](#current-executor-pins)
    into a new `0700` `STAGE_DIR` with `stage.py`, run the staged `validate.py`,
    and write a new `0600` runner config naming `STAGE_DIR/executor.py` and the
    pinned vmctl. Never reuse a directory from an earlier rerun.
 3. Copy [`operator.conf.example`](../../scripts/lab/m3_lab02_qga/operator/operator.conf.example)
    into `LOG_DIR` as `operator.conf` (`0600`) and fill in all required keys. For a [dedicated VM](#dedicated-colima-profile) set the optional profile too.
    `WORK_DIR` must not exist yet; `RUNNER_SHA256` is the
-   [merged runner pin](#runner-pin-detached-package-install). The gate and slot
+   [merged runner pin](#current-runner-pins). The gate and slot
    values are reviewed settings: keep the example's `3 × 60 s` at
    `2048 MiB`, `some avg60 < 1.00`, and the `900 + 900 + 600 s` slot unless the review
    says otherwise. `M1_REQUEST` is new for every rerun, for example
@@ -615,7 +615,7 @@ exact-version check, no retry). The guest-exec bound itself is unchanged. See
 [the detached install](linux-user-workflow.md#executable-persistent-user-acceptance)
 for the mechanism and the new `package_install` result fields.
 
-**Hashes pinned at merge.** Verified from the merged revision (PR #409, which includes the review fix that treats only `dpkg-query` exit 1 as absent):
+Use the [current runner pins](#current-runner-pins) for new drills. Historical hashes below were verified from the merged revision (PR #409, which includes the review fix that treats only `dpkg-query` exit 1 as absent):
 
 | File | SHA-256 |
 | --- | --- |
@@ -623,14 +623,14 @@ for the mechanism and the new `package_install` result fields.
 | `scripts/lab/test_persistent_user_workflow.py` | `d46aea076cfb81e714065ac4d3093e6ea1e87fcc08bdc601e28f90a0d498f792` |
 | Merge commit | `d627f3fbdb46d3eb7338c2e47e7cc16577279f7e` |
 
-The runner's imports are unchanged: `desktop_fixture.py`
+The historical runner imported `desktop_fixture.py`
 `c827366b8145f9fcc12d8e8649d904e7cf6ee97a175664aef66d8824bb12fa27` and
 `file_stream_browser_fixture.py`
-`368a643fcaed409dfff6e3bea7e78a039aa8db3b1f83795690abd397995fa2b5`. The browser
-executor pins above are unaffected. A run's `runner_sha256` must equal the
-merged runner pin. Before a run, `python3 -B -m unittest discover -s scripts/lab
--p test_persistent_user_workflow.py` must pass (25 tests) under the interpreter
-the run uses.
+`368a643fcaed409dfff6e3bea7e78a039aa8db3b1f83795690abd397995fa2b5`. These
+hashes document the earlier run only. For a new run, verify the
+[current runner pins](#current-runner-pins) and run the test suite under
+the same interpreter that will run the workflow. Preserve previous
+receipts with their original hashes.
 
 ### Executor memory and the shared Colima VM
 
@@ -782,3 +782,40 @@ The current table updates the validator, gate, sampler, runner wrapper,
 config example and helper tests for named profiles. Historical helper
 bytes remain in their original revisions. The mock tests do not qualify
 an installed run.
+
+### Current executor pins
+
+For the next drill, use these files from PR #1123 merge
+`c7d17fc83f9d50cd6c2dce5be01371d0ba34d20d`. Check all source hashes before staging.
+Compare the seven staged files with the manifest, then repeat validation
+in a fresh directory. The staging script and memory probe run from source.
+These pins establish file identity only. They do not qualify a live session.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/m3_browser_executor/stage.py` | `e91b1c290b0377f79624f1f537cf98fae0a85fdf9e75fa3d7de5e4ce8160c5d5` |
+| `scripts/lab/m3_browser_executor/executor.py` | `88d9aa3e6bb465fef1f1d05905a42dcc12e1d556a351819d578dcb52088bcdf3` |
+| `scripts/lab/m3_browser_executor/guardian.py` | `77faf7c5b3852b430f82fbe9673f03ed63fb29a15a035521eaa8f06168709d27` |
+| `scripts/lab/m3_browser_executor/entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` |
+| `scripts/lab/m3_browser_executor/validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` |
+| `scripts/lab/m3_browser_executor/README.md` | `55a3d8908c6fd2534b07ba6ad05cdde0ad876cb76a88852c797a2619697f7097` |
+| `scripts/lab/persistent_workflow_browser.mjs` | `5704e972a6fc96500f4c4270e6a2cdb88a6b5cf553bb4901b6e20ec12a3dca7b` |
+| `scripts/lab/snapshot_recovery_browser.mjs` | `f75c5ae94d0bc95f95cd89e853d5180f0e334b2023a168639bceb8c35ec9deab` |
+| `scripts/lab/m3_browser_executor/memory_probe.py` | `f1d36bd5aa6306b4a7e685def004a70fb7c025ee7baa225e8caf129c4533fb2b` |
+| `scripts/lab/m3_browser_executor/memory_probe_fake.mjs` | `5405a7deb9f7a882da2751f6c6c95ada2f1fcf95a73e2f6d29b8f776dfed0cab` |
+
+### Current runner pins
+
+Use PR #1123 merge `c7d17fc83f9d50cd6c2dce5be01371d0ba34d20d`.
+Set `RUNNER_SHA256` to the first row and match `runner_sha256` in the
+result. Check both imports and run `python3 -B -m unittest discover -s
+scripts/lab -p test_persistent_user_workflow.py` with the run interpreter.
+Use the [current executor table](#current-executor-pins).
+Require the [lifecycle and persistence evidence](linux-user-workflow.md#executable-persistent-user-acceptance).
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/persistent_user_workflow.py` | `e80041f8ac5fd48b3d51d6d0b5cde2ed7e564509aab1480157c4a5b90a811356` |
+| `scripts/lab/test_persistent_user_workflow.py` | `8994bb27eb991b5d0ef965c399f9416b3e1afccc5638ab6bc5fe95cb1b981a76` |
+| `scripts/lab/desktop_fixture.py` | `c827366b8145f9fcc12d8e8649d904e7cf6ee97a175664aef66d8824bb12fa27` |
+| `scripts/lab/file_stream_browser_fixture.py` | `368a643fcaed409dfff6e3bea7e78a039aa8db3b1f83795690abd397995fa2b5` |
