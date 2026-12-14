@@ -114,3 +114,42 @@ frame is the record.
 - **The dashboard says "refused before it opened".** The answer was HTTP (see the
   first table). Repeat the upgrade with an HTTP client that sends the same cookie
   and `Origin` to read the status and body.
+
+## Terminal recovery after a gateway restart
+
+The beta supports **one active terminal gateway**. Direct browser terminal
+traffic and node relay connections to the same control-plane process.
+Each process keeps its own node connections in memory. A second process
+can answer HTTP requests while it has no route to a given terminal.
+Browser session affinity alone cannot put the node on that process.
+[BRW-08](../security/findings-register.md#brw-08) remains open.
+
+1. Before planned maintenance, warn users that terminal connections will
+   drop. Let pending commands finish and confirm their effects where possible.
+2. After restart, check that the node agent has reconnected its terminal
+   relay. A successful control-plane health check alone cannot establish
+   that. Look for repeated `Terminal relay unavailable; reconnecting without replay`
+   messages in the node agent journal. If they persist, confirm both sides
+   are reaching the same gateway. Silence alone does not confirm recovery.
+3. Keep the original dashboard tab open. Use **Reconnect** on the existing
+   terminal after the node returns. If the old attachment is still busy,
+   allow its lease to expire. Reconnecting can recover a live shell and
+   replay an unconfirmed input with its original sequence. A guest agent
+   restart or a cold machine restart loses the shell.
+4. Treat an unconfirmed command as possibly executed. A dropped socket
+   cannot tell the user whether input reached the node. Check application
+   state before repeating an action. Avoid retyping the command in a new
+   shell just because its reply is missing.
+
+The [local broker test](../../internal/terminalrelay/shutdown_test.go)
+checks shutdown with both a current and a draining node connection.
+A loopback node received one input before shutdown and sent no answer.
+That call returned `ErrUnknown`. An input still queued behind discovery
+returned `ErrUnavailable`, and the interrupted discovery returned
+`ErrReconnecting`. The fresh broker accepted discovery only after a new
+node registration. These are internal call outcomes. The browser may
+receive no close frame at all.
+
+The [installed crash exercise](../reports/m3-terminal-gateway-crash-2026-11-13.md)
+observed recovery of one shell with a lab client. Neither exercise qualifies
+automatic failover, simultaneous gateways or a recovery time objective.

@@ -117,14 +117,30 @@ func TestWaitingPTYTimeoutStaysUnknown(t *testing.T) {
 
 func fixturePTYRequest(t *testing.T) Request {
 	t.Helper()
+	return signedPTYRequest(t, guestpty.Request{Version: 1, Op: "inspect", Identity: fixturePTYIdentity(t)})
+}
+
+func fixturePTYIdentity(t *testing.T) guestpty.Identity {
+	t.Helper()
 	d := fixtureRequest(t).Discovery
-	q := guestpty.Request{Version: 1, Op: "inspect", Identity: guestpty.Identity{SessionID: strings.Repeat("7", 32), OpenID: strings.Repeat("8", 32), ProjectID: d.ProjectID, MachineID: d.MachineID, AssignmentID: d.AssignmentID, StartOperationID: d.StartOperationID, StartCommandSHA256: d.StartCommandSHA256, NodeID: d.NodeID, NodeGenerationSHA256: d.NodeGenerationSHA256, MachineGeneration: 1, AssignmentEpoch: 1, AgentEpoch: strings.Repeat("9", 32)}}
+	return guestpty.Identity{SessionID: strings.Repeat("7", 32), OpenID: strings.Repeat("8", 32), ProjectID: d.ProjectID, MachineID: d.MachineID, AssignmentID: d.AssignmentID, StartOperationID: d.StartOperationID, StartCommandSHA256: d.StartCommandSHA256, NodeID: d.NodeID, NodeGenerationSHA256: d.NodeGenerationSHA256, MachineGeneration: 1, AssignmentEpoch: 1, AgentEpoch: strings.Repeat("9", 32)}
+}
+
+func signedPTYRequest(t *testing.T, q guestpty.Request) Request {
+	t.Helper()
+	d := q.Identity
 	hash, e := q.SHA256()
 	if e != nil {
 		t.Fatal(e)
 	}
-	key, _ := executiongrant.GenerateKey()
-	signer, _ := executiongrant.NewSigner(key)
+	key, e := executiongrant.GenerateKey()
+	if e != nil {
+		t.Fatal(e)
+	}
+	signer, e := executiongrant.NewSigner(key)
+	if e != nil {
+		t.Fatal(e)
+	}
 	grant, e := signer.SignPTY(hash, d.NodeID, d.NodeGenerationSHA256, d.StartOperationID, q.Identity.SessionID, time.Now())
 	if e != nil {
 		t.Fatal(e)
