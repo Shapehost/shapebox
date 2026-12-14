@@ -567,3 +567,33 @@ replay returned the same receipt digest. The Linux arm64 run used an
 isolated container and synthetic files. Interruption inside store operations,
 physical power loss, generation changes and replay across the root fence
 remain outside this test.
+
+### Collection fault matrix on 14 December 2026
+
+At `edc5e03d4` the isolated Linux ARM64 run exercised
+`reboot-collection-checkpoint-deleted` after a D1 integrity abort and
+completed checkpoint deletion. The baseline covered 73 operations at 70
+points and 844 modeled power-loss states without a violation. The
+[full matrix](../../internal/hostruntime/durable_transfer_fault_linux_test.go)
+injected 228 faults and evaluated 216,605 modeled states. Every injection
+was reached. None failed, required a retry that failed closed or was
+classified as tolerated. These are modeled storage outcomes on a running
+kernel. They cannot establish actual power-loss durability.
+
+With Go 1.27.3 in the [hostruntime test environment](../testing/hostruntime-test-environment.md)
+run the complete sequence without sampling.
+
+```sh
+SHAPEBOX_HJ_SEQUENCES=reboot-collection-checkpoint-deleted SHAPEBOX_HJ_STRIDE=1 \
+  go test -count=1 -v -timeout=15m \
+  -run '^TestHostruntimeTransfer(PowerLoss|IOErrorInjection)AtEveryDurableBoundary$' \
+  ./internal/hostruntime
+```
+
+At the same revision the cleanup replay and registration lock test passed
+twice under the race detector against disposable PostgreSQL 16.16. It
+exercises the ownership reader inside a transaction. The follow-up Linux
+run at `dd9d3d9cf` added all fourteen same-boot midpoints and repeated the
+four interrupted journal creations, completed collection and cold marker
+checks. The cold fixtures used byte copies. Installed reboot and recovery
+across a new fence remain open.

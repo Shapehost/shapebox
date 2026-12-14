@@ -417,7 +417,7 @@ CKP-98,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-98,verify on 
 CKP-99,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-99,verify on impact,
 CKP-100,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-100,verify on impact,
 CKP-101,medium,open,S25,L05,G5,../../security/findings-register.md#ckp-101,pending,
-CKP-102,medium,open,S26,L13,G5,../../security/findings-register.md#ckp-102,pending,
+CKP-102,medium,open,S26,L13,G5,../../security/findings-register.md#ckp-102,Completed D1 collection passed 228 injected faults and same-boot checks. Wider recovery and fence replay pending.,../../design/reboot-checkpoint-deleted-owner.md#collection-fault-matrix-on-14-december-2026
 CKP-103,medium,open,S26,L05,G5,../../security/findings-register.md#ckp-103,S6 Q8 typed no-match and correction verified locally. Other stuck retirements remain held.,execution.md#retirement-correction-and-publication-contention
 CKP-104,low,accepted-risk,S43,,G5,../../security/findings-register.md#ckp-104,check scope,
 CKP-105,high,fixed,G5,,G5,../../security/findings-register.md#ckp-105,"S0(a,b) passed on pinned KVM. Keep abort off pending installed qualification.",../../reports/firecracker-cut-2026-12-14.md
