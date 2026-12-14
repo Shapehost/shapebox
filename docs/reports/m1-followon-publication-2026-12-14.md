@@ -10,7 +10,7 @@ No payload or published digest changed.
 
 ## Reproduction
 
-Run the three commands in the publication section above, then run
+Run the three commands in the linked publication table section, then run
 
 ```bash
 python3 -B -m unittest discover -s scripts/lab -p 'test_m1_followon*.py'

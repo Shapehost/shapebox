@@ -53,6 +53,10 @@ def rows(text):
 
 def check(text, root, awaiting=AWAITING):
     r = rows(text)
+    directory = root / 'scripts/lab/m1_followon'
+    found = sorted(p.name for p in directory.iterdir() if p.name != '__pycache__')
+    if found != sorted(Path(p).name for p in PINNED if p.startswith('scripts/lab/m1_followon/')):
+        raise AssertionError('M1 follow-on directory differs from the publication table')
     if awaiting:
         if set(r.values()) != {PLACEHOLDER}:
             raise AssertionError('AWAITING: every M1 follow-on row must be the placeholder until the pins PR')
@@ -70,10 +74,6 @@ def require_published(text, root, awaiting=AWAITING):
     if awaiting is not False:
         raise AssertionError('M1 follow-on pins still awaiting publication')
     check(text, root, awaiting=False)
-    directory = root / 'scripts/lab/m1_followon'
-    found = sorted(p.name for p in directory.iterdir() if p.name != '__pycache__')
-    if found != sorted(Path(p).name for p in PINNED if p.startswith('scripts/lab/m1_followon/')):
-        raise AssertionError('M1 follow-on directory differs from the publication table')
 
 
 class M1FollowOnPins(unittest.TestCase):
@@ -81,8 +81,9 @@ class M1FollowOnPins(unittest.TestCase):
         self.text = RUNBOOK.read_text(encoding='utf-8')
 
     def test_rows_equal_file_bytes(self):
-        check(self.text, ROOT)
-        if not AWAITING:
+        if AWAITING:
+            check(self.text, ROOT)
+        else:
             require_published(self.text, ROOT)
 
     def test_require_published_refuses_pending_pins(self):

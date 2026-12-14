@@ -5,6 +5,9 @@ now measures how long it takes to confirm a swipe across all open viewers.
 It also separates frame cadence from gesture pacing and excludes initial
 viewer setup from the runtime CPU window.
 
+The [source and fork checks](s31-android-fork-write-2026-12-14.md#final-source-readback)
+cover simulated application persistence separately.
+
 ## Regression and verification
 
 The [simulation](../../internal/androidacceptance/m604_test.go) uses a
