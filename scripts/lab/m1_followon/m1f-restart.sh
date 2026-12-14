@@ -65,7 +65,7 @@ import calendar, json, os, re, subprocess, sys, time
 run_id, side, node, boot = sys.argv[1:5]
 PLAN = '/root/service-plan.json'
 STATE = '/run/agents-cloud-lab/m1f'
-CA = '/etc/shapebox/server-ca.pem'
+CA = '/etc/shapebox-input/server-ca.pem'
 HEALTH = 'https://127.0.0.1:18443/healthz'
 HELPER_CG = '/sys/fs/cgroup/system.slice/shapebox-helper.service'
 PROC = '/proc'
@@ -221,6 +221,8 @@ def health():
                            capture_output=True, timeout=15)
     except Exception:
         return 'error'
+    if r.returncode != 0:
+        return 'error'
     code = r.stdout.decode('ascii', 'replace').strip()
     return code if re.fullmatch(r'[0-9]{3}', code) else 'none'
 
@@ -301,6 +303,8 @@ def main():
     if side == 'helper' and (vmm_before or persistent or smoke or smoke_leaves):
         refuse('a VMM, a persistent leaf, a smoke leaf or a smoke process exists: a helper restart would end it (D6), and the '
                'helper does not start with a smoke leaf left; delete and settle first')
+    if side == 'cp' and (not os.path.isfile(CA) or not os.path.getsize(CA)):
+        refuse('missing server CA for health check')
     rdir = '%s/%s' % (STATE, run_id)
     if side == 'node':
         try:

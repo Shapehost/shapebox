@@ -65,7 +65,12 @@ RUN=m1f-<YYYYMMDD>-<1..12 [a-z0-9]>     # one per follow-on; never reused
 E=$TOOLS/release-n-m1f-$DAY             # new evidence directory per sitting, 0700
 NODE=<install A's node ID>              # from the LW1 report
 CFG=$E/m1f.conf                          # owner-only, see below
-L() { /usr/bin/python3 -I "$M/m1f_live.py" "$CFG" "$@"; echo "m1f_exit=$?"; }
+L() {
+  local rc=0
+  /usr/bin/python3 -I "$M/m1f_live.py" "$CFG" "$@" || rc=$?
+  printf 'm1f_exit=%s\n' "$rc"
+  return "$rc"
+}
 ```
 
 `m1f.conf` (mode `0600`, one `KEY=VALUE` per line, every key once; the tool
@@ -266,13 +271,27 @@ account from LW1. Take each screenshot with no secret visible (no enrollment
 token, password or session). Record the CP binary SHA-256 (release N's
 `bin/control-plane`) next to the screenshots.
 
+On the Mac, set the shell variables below to the reviewed values from
+`m1f.conf` without executing the file. Set `TICKET_ID` in U4 to the ID
+of the newly created ticket. Keep the token out of the shell.
+
+```bash
+m1_followon_admin() {
+  local action=$1
+  shift
+  [[ $(shasum -a 256 "${SHAPEBOX_CLI:?}" | cut -d' ' -f1) == "${SHAPEBOX_CLI_SHA:?}" ]] || return 1
+  "$SHAPEBOX_CLI" user "$action" --origin "${ORIGIN:?}" --ca-file "${CA_FILE:?}" \
+    --state-dir "${ADMIN_STATE:?}" "$@"
+}
+```
+
 | # | Check (the 6 November [node overview report](../reports/m1-node-overview-2026-11-06.md) cases) | Pass |
 | --- | --- | --- |
-| U1 | Hosts section (`Hosts`, `#admin-nodes`) as administrator | NODE listed with pool `lab`, state `Ready — Linux microVM checks passed`, last heartbeat, sequence and certificate expiry. The expiry is not marked `(expired)`, and the heartbeat is within 2 minutes of the CP's `shapebox user nodes` |
+| U1 | Hosts section (`Hosts`, `#admin-nodes`) as administrator | NODE listed with pool `lab`, state `Ready — Linux microVM checks passed`, last heartbeat, sequence and certificate expiry. The expiry is not marked `(expired)`, and the heartbeat is within 2 minutes of `m1_followon_admin nodes` |
 | U2 | `Refresh hosts` twice, about 60 s apart | `Inventory refreshed.`, and the last heartbeat and sequence advance. Nothing else changes |
 | U3 | `Agent-reported capabilities (not verified)` | expands to JSON as text, labelled as unverified |
-| U4 | Enrollment ticket: create one (pool `lab`, lifetime 60 s), then `Dismiss ticket`, then reload | the token is shown once in `One-time enrollment token`, never in the URL or browser storage; after dismiss and reload it is gone. Then cancel it: `shapebox user enrollment-ticket-cancel --ticket <id> --reason withdrawn`. No screenshot shows the token |
-| U5 | `Revoke host access` on NODE, then **Cancel** | `Revoke host access?` names NODE and pool `lab`. Cancel sends no request: `shapebox user nodes` still shows NODE Ready. **Never press confirm here**: revocation is R4, once, at the end of install A |
+| U4 | Enrollment ticket: create one (pool `lab`, lifetime 60 s), then `Dismiss ticket`, then reload | the token is shown once in `One-time enrollment token`, never in the URL or browser storage; after dismiss and reload it is gone. Then cancel it: `m1_followon_admin enrollment-ticket-cancel --ticket "$TICKET_ID" --reason withdrawn`. No screenshot shows the token |
+| U5 | `Revoke host access` on NODE, then **Cancel** | `Revoke host access?` names NODE and pool `lab`. Cancel sends no request: `m1_followon_admin nodes` still shows NODE Ready. **Never press confirm here**: revocation is R4, once, at the end of install A |
 | U6 | Viewer account | no Hosts controls; `GET /v1/nodes`, the ticket issue and the revoke API each return 403 |
 | U7 | Desktop width and a 390×844 viewport | no horizontal overflow; screenshots of both |
 
@@ -340,12 +359,15 @@ Checked without lab access. Each payload and the Mac tool ran on a fake tree
 Go's `planHash` (`internal/serviceinstall/m1f_plan_digest_test.go`). The tools
 were mutation-tested (see the PR). Not drilled.
 
-On 14 December the format-4 adaptation passed 69 simulated cases and
+On 14 December the format-4 adaptation passed 69 initial simulated cases and
 the Go digest comparison. All 36 [offline installer tests](../../scripts/lab/test_release_n_lab02_install_v4.py)
 passed under Python 3.12. They compare the service plan path, CLI,
 preflight input, units, helper cgroup and bind target against the review
-output. Four pin tests passed in placeholder mode. Live R2–R5 remain
-unverified.
+output. Follow-up tests verified refusal before restart when the
+reviewed server CA is missing and failure when curl returns an error
+alongside HTTP 200. The Mac wrappers preserved nonzero command status
+and the explicit administrator connection arguments in Bash and Zsh.
+Four pin tests passed in placeholder mode. Live R2–R5 remain unverified.
 
 ## Unpublished candidate hashes
 

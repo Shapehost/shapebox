@@ -298,6 +298,7 @@ class Fixture:
         write(self.bin / 'id', '#!/bin/sh\necho "${FAKE_UID:-0}"\n', 0o755)
         for name, body in (('systemctl', FAKE_SYSTEMCTL), ('journalctl', FAKE_JOURNALCTL)):
             write(self.bin / name, body.replace('#!PYTHON', '#!' + PY), 0o755)
+        write(self.root / 'etc/shapebox-input/server-ca.pem', 'fixture CA')
         write(self.bin / 'curl', FAKE_CURL, 0o755)
         write(self.bin / 'lsblk', FAKE_LSBLK, 0o755)
         write(self.fake / 'lsblk.json', '{"blockdevices":[{"name":"vda"},{"name":"vdb"}]}\n')
@@ -655,6 +656,22 @@ class Restart(unittest.TestCase):
             d = doc(r)
             self.assertEqual(d['verdict'], 'fail', (beh, d))
             self.assertFalse(d['checks'][check], (beh, d['checks']))
+
+    def test_missing_server_ca_stops_before_restart(self):
+        f = self.live()
+        (f.root / 'etc/shapebox-input/server-ca.pem').unlink()
+        r = f.run('m1f-restart.sh', self.values('cp'))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('missing server CA', doc(r)['refused'])
+        self.assertFalse(any(c.startswith('systemctl restart') for c in f.calls()))
+        self.assertFalse(f.state(RUN, 'restart-cp.json').exists())
+
+    def test_failed_curl_with_200_does_not_pass(self):
+        f = self.live()
+        write(f.bin / 'curl', FAKE_CURL + 'exit 18\n', 0o755)
+        r = f.run('m1f-restart.sh', self.values('cp'))
+        self.assertEqual(r.returncode, 1)
+        self.assertFalse(doc(r)['checks']['health_200'])
 
     def test_unhealthy_cp_fails(self):
         f = self.live()

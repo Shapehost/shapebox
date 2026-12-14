@@ -116,6 +116,8 @@ class ReviewTests(unittest.TestCase):
             if action != 'revoked':
                 self.assertIn(repr(control), body)
                 self.assertIn("HELPER_CG = '/sys/fs/cgroup/system.slice/" + helper + "'", body.splitlines())
+            if action == 'restart':
+                self.assertIn("CA = " + repr(tool.INPUT + '/server-ca.pem'), body.splitlines())
             if action == 'installer-negative':
                 self.assertIn("SHAPEBOX_CLI = " + repr(cli), body.splitlines())
                 self.assertIn("PREFLIGHT = " + repr(config), body.splitlines())
