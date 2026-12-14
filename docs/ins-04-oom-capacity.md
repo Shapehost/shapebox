@@ -91,10 +91,18 @@ This follow-up implements the visibility half of option 3 below, without the sta
   - it refuses a deleted machine, and a reboot-fenced machine (`rebootUnfenced`);
   - the same class again is a replay; another class replaces the stored one.
 - **Storage and display.** Migration 0077 adds `machine_vmm_exits`: the operation, machine, node, class and times. A CHECK restricts the class to the fixed enum. The tenant machine list shows `vmm_exit {class, reported_at}` while that incarnation is current (`internal/machines/admission.go:22-29`).
+- **Dashboard.** The [machine card](../internal/httpapi/assets.go) shows the process exit reason and the time the control plane recorded the report. That time may differ from when the process exited. If the last observation is `running`, the card warns that the VM process exited even while the observation counts as current. An exit report alone leaves lifecycle actions and reservations unchanged.
 - **Retention.** Each accepted report deletes up to 64 rows whose incarnation is no longer current or whose machine is deleted.
 - **No new authority.** `observed_state`, the operation, every reservation and the node capacity are unchanged. Nothing restarts the VM. Compute is still released only by the stop proof (`internal/machines/stop.go:286`), delete or recovery.
 
-Releasing compute, or a `runtime_lost` observed state, on this report alone is left to a human. While no stop proof exists, the helper still holds the VM's leaf cgroup, disks and network claims, and they are released only by `Stop` or `RecoverStopped`. If the CP released compute on the report alone, it could admit a new runtime that the helper's fleet still charges.
+The [dashboard tests](../internal/httpapi/assets_test.mjs) reproduced the
+missing warning with a synthetic `running` observation and a reported
+memory-limit exit. They now cover fresh and stale observations, a refresh
+to a new generation without an exit report, read-only viewers and all six
+exit classes. The tests use simulated inventory responses. They provide
+no evidence of an installed OOM event.
+
+The U4 decision below rules out releasing compute or setting `runtime_lost` on this report alone. While no stop proof exists, the helper still holds the VM's leaf cgroup, disks and network claims, and they are released only by `Stop` or `RecoverStopped`. If the CP released compute on the report alone, it could admit a new runtime that the helper's fleet still charges.
 
 ## Options for a human (not decided here)
 

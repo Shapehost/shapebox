@@ -143,6 +143,54 @@ const template={id:'t1',spec:{name:'Linux',vcpus:1,memory_mib:128,network_mode:'
 const machine={id:'m1',project_id:'p1',template_id:'t1',generation:2,desired_state:'running',observed_state:'stopped',runtime_current:false};
 async function machineApp(manage=true){const a=app();await settle();a.responses.push(ok({templates:[template],can_manage:manage}),ok({machines:[{...machine}]}));await a.run("selectProject('p1')");return a;}
 const allText=element=>[element.textContent,...element.children.map(allText)].join(' ');
+test('machine inventory distinguishes a reported VM exit from the last running observation',async()=>{
+ const reported='2026-12-14T12:34:56Z';
+ for(const current of [true,false]){
+  const a=await machineApp();
+  const running={...machine,observed_state:'running',runtime_current:current};
+  const refresh=async m=>{
+   a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}));
+   await a.run('refreshMachines()');
+   const row=a.get('machine-list').children[0];
+   return {fields:allText(row.children[1]),stop:row.children.find(b=>b.textContent==='Stop machine')};
+  };
+  const before=await refresh(running);
+  assert.doesNotMatch(before.fields,/VM process exit/);
+  const after=await refresh({...running,vmm_exit:{class:'oom_killed_own_limit',reported_at:reported}});
+  assert.match(after.fields,/Observed running/);
+  assert.match(after.fields,/VM process exit reported/);
+  assert.match(after.fields,/machine reached its memory limit/);
+  assert.ok(after.fields.includes('Exit reported at '+new Date(reported).toLocaleString()));
+  assert.doesNotMatch(after.fields,/Runtime evidence Current/);
+  assert.match(after.fields,/does not restart the machine or release capacity/);
+  assert.equal(before.stop.disabled,!current);
+  assert.equal(after.stop.disabled,before.stop.disabled);
+  const next=await refresh({...running,generation:running.generation+1});
+  assert.doesNotMatch(next.fields,/VM process exit|Exit reported at/);
+  assert.match(next.fields,current?/Runtime evidence Current/:/Runtime evidence Not current/);
+  assert.equal(a.calls.some(c=>c.options.method==='POST'),false);
+ }
+});
+test('viewers see bounded exit reasons, including on stopped machines without a running warning',async()=>{
+ const a=await machineApp(false);
+ for(const [cause,reason] of [
+  ['oom_killed_ancestor','Memory pressure outside the machine'],
+  ['requested_stop','Stop requested'],
+  ['signaled','Terminated by a signal'],
+  ['exited','Process exited'],
+  ['unknown','Cause unknown'],
+  ['constructor','Cause unknown'],
+  ['unrecognized <input>','Cause unknown']
+ ]){
+  a.run(`machines[0].vmm_exit={class:${JSON.stringify(cause)},reported_at:'invalid'};renderMachines()`);
+  const row=a.get('machine-list').children[0];
+  const fields=allText(row.children[1]);
+  assert.ok(fields.includes('VM process exit '+reason));
+  assert.match(fields,/Exit reported at Unknown/);
+  assert.doesNotMatch(fields,/VM process exit reported|unrecognized|constructor/);
+  assert.equal(row.children.find(b=>b.textContent==='Stop machine').disabled,true);
+ }
+});
 test('machine lost POST reply locks selectors and retries exact body and key',async()=>{
  const a=await machineApp();a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run("beginMachine('create')");
  const original=a.calls.at(-1);assert.equal(a.get('project-select').disabled,true);assert.equal(a.get('machine-template').disabled,true);
