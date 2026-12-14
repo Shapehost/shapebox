@@ -6,6 +6,7 @@ restore, retention and bucket protection against an S3-compatible provider.
 | Test | File |
 | --- | --- |
 | `TestContractCollectionRetainsSharedChunksOnRealS3`, `TestContractMultipartCleanupOwnedOnlyOnRealS3`, `TestContractSweepCollectsCanceledUploadDebtOnRealS3` | `contract_integration_test.go` |
+| `TestContractPairedReplicaRecovery` (two loopback stores) | [paired_replica_integration_test.go](../../internal/snapshotstore/paired_replica_integration_test.go) |
 | `TestContractPairedProcessLoss` (loopback only) | [paired_process_integration_test.go](../../internal/snapshotstore/paired_process_integration_test.go) |
 | `TestContractPairedDiskRestoreWithoutSourceOnRealS3` | `contract_restore_integration_test.go` |
 | `TestContractCrossProjectObjectsIsolatedOnRealS3` | `contract_crossproject_integration_test.go` |
@@ -102,6 +103,26 @@ SHAPEBOX_TEST_S3_CA_FILE=/etc/shapebox/provider-ca.pem \
 The unit tests for parsing, refusals and redaction
 (`TestContractSettings*`, `TestContractCredentials*`,
 `TestRequireDedicatedBucket`) run without any provider.
+
+## Paired disk recovery from a second store
+
+Use two disposable loopback S3 processes with separate empty data directories,
+the same test bucket name and the same temporary test credentials. Configure
+the first as in loopback mode above. Set `SHAPEBOX_TEST_S3_REPLICA_ENDPOINT`
+to the second process's `http://127.0.0.1:<port>` address. Leave TLS mode unset.
+
+```sh
+go test -race -tags integration -count=3 -v \
+  -run '^TestContractPairedReplicaRecovery$' ./internal/snapshotstore
+```
+
+Check for three passes each of v1 and v2. Both endpoints must have separate
+bucket namespaces. The fixture copies chunks and retains the manifest for
+the final write. It removes the original disks and objects, checks that
+the destination publication is absent, then writes the manifest and
+restores both disks through a fresh client. This exercises the recovery
+reader with manually copied objects. It does not configure replication.
+Stop both disposable processes and remove their temporary data after the run.
 
 ## Paired disk restore after source removal
 

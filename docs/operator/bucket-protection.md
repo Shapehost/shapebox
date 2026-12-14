@@ -298,7 +298,8 @@ counts and logs no key names.
 
 If a listing reaches the page or inspection limit with more work pending,
 the node records a publication worker error and logs the generic
-`Publication incomplete` warning. The next eligible idle sweep starts a fresh listing after the usual six-hour interval. An
+`Publication incomplete` warning. The next eligible idle sweep starts a fresh
+listing after the usual six-hour interval. An
 unchanged backlog of skipped uploads can repeatedly fill the limit and
 leave later uploads unseen. Check provider-side stale-upload expiry if
 this persists.
