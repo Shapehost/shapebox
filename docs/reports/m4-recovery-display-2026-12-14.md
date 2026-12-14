@@ -36,6 +36,14 @@ and credential cleanup. An independent database query after each run
 found zero extra schemas. The temporary server, database, CLI state and
 screenshots were removed.
 
+During review we found that a manual refresh leaves the mutation flags
+idle while the request is in flight. The driver now waits for both damaged
+records to show `manifest_invalid` in the dashboard data before checking
+the rendered rows. Two additional Chromium runs passed with this wait,
+each with a fresh schema and confirmed schema and credential cleanup. A
+query after the second run found zero extra schemas. The disposable
+PostgreSQL cluster and browser artifacts were removed.
+
 The four focused HTTP cases and ten driver tests passed. Integration vet
 passed. Follow the [browser procedure](../snapshot-recovery-validation.md)
 for the full fixture, including its private handoff. The focused checks

@@ -173,7 +173,11 @@ export async function main(args){
  stage='manifest_damage';
  await control('damage_manifests');
  await page.locator('#refresh-recovery').click();
- await page.waitForFunction('recoveryBusy===false && recoveryRequest===null');
+ // A manual refresh does not set the mutation flags. Wait for both
+ // damaged records in the newly rendered recovery view.
+ await page.waitForFunction(ids=>ids.every(id=>
+  recoveryData?.snapshots?.some(item=>item.snapshot.id===id&&item.manifest_invalid===true)
+ ),[ids.stale_snapshot,ids.deleted_snapshot]);
  const after=(await api(base+'/snapshot-recovery')).value;
  const damagedHuman=cli('snapshot-recovery',['--project',h.project_id]);
  const damagedJSON=JSON.parse(cli('snapshot-recovery',['--project',h.project_id,'--json']));
