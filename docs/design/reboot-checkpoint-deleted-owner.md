@@ -541,6 +541,29 @@ reason:
   interrupts the D1 writer immediately before and after each journal file creation.
   Inventory refuses all four states as `unfinished_checkpoint_deletion`. Exact
   manager replay completes when creation never happened. An existing empty record
-  still requires recovery. Midpoints within pin retirement, collection and payload
-  removal, a change of boot and replay across the root fence remain unverified
-  by this test.
+  still requires recovery.
+
+### Same-boot deletion midpoints on 14 December 2026
+
+The [midpoint test](../../internal/hostruntime/reboot_inventory_checkpoint_midpoints_linux_test.go)
+uses the manager's durability hook to return an error at a chosen operation.
+A fresh manager replays the same command under the original generation.
+
+| Fixture | Points observed |
+| --- | --- |
+| D1 integrity abort | After the intent directory sync, after retirement, after collection, after unlinking each of the four capture files, after removing the capture directory and after removing the source runtime directory |
+| Two pins after a warm resume and a second suspend | After each pin collection, after unlinking each resumed backing file and after removing the resumed runtime directory |
+
+The store has its own internal hook. To construct the D1 retirement midpoint,
+the test stops the manager after the intent sync and calls `RetireDamaged`
+under the owner lock. The collection cases stop just before creation of the
+corresponding capture removal plan. They check which pins have collection
+receipts and validate each receipt against its integrity evidence.
+
+In all 14 cases the completion file was absent. Inventory reported
+`unfinished_checkpoint_deletion` without changing the protected tree.
+Exact replay completed, inventory accepted the deletion binding and another
+replay returned the same receipt digest. The Linux arm64 run used an
+isolated container and synthetic files. Interruption inside store operations,
+physical power loss, generation changes and replay across the root fence
+remain outside this test.
