@@ -123,6 +123,18 @@ agent, Firecracker, jailer, kernel and any initramfs must each fit within
 512 MiB. For a non-restore review, use a fixture without an `initrd` entry.
 Even a dangling link at that name prevents replay.
 
+If the fixture includes direct copies of `node-agent`, `shapebox` or
+`guest-bootstrap`, the reviewer checks each against the verified release
+and records its digest in `staged_binaries_sha256`. Repeat the offline
+review if you add or remove a copy or if an older review omitted a copy
+that was present. Keep the release and approval pins unchanged. Fixtures
+without copies retain their previous review digest.
+
+A top-level `.incoming-` prefix blocks review. Preserve the failed stage
+and retry in a fresh directory. Always check the receiver's successful
+exit and the source of the inputs independently. See the
+[staged binary replay checks](../reports/s05-staged-binary-replay-2026-12-14.md).
+
 ## Review the lab02 reinstall baseline offline
 
 This check covers only the existing lab02 mount identified by `LAB_DATA`

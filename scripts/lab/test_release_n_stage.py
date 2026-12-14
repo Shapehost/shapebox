@@ -320,6 +320,30 @@ class StageTests(unittest.TestCase):
             self.stage(name=path.name, source=io.BytesIO(data), size=len(data), pin=sha(data))
         self.assertEqual(case.review('--replay-sha256', expected['review_sha256']), expected)
         self.assertFalse(expected['applicable'])
+        self.assertNotIn('staged_binaries_sha256', expected)
+
+        # The receiver also accepts release binaries outside the archive.
+        # Bind the actual copies to the independent release review on replay.
+        companion = case.cfg.release / 'build-a' / (case.cfg.base + '.shapebox')
+        binaries = {'node-agent': b'bin/node-agent', 'shapebox': companion.read_bytes(),
+                    'guest-bootstrap': (case.cfg.release / 'guest-bootstrap').read_bytes()}
+        for name, data in binaries.items():
+            self.stage(name=name, source=io.BytesIO(data), size=len(data), pin=sha(data))
+        case.review('--replay-sha256', expected['review_sha256'], refused='changed on replay')
+        staged = case.review()
+        self.assertEqual(staged['staged_binaries_sha256'], {n: sha(b) for n, b in binaries.items()})
+        self.assertFalse(staged['applicable'])
+        replay = ('--replay-sha256', staged['review_sha256'])
+        self.assertEqual(case.review(*replay), staged)
+        for name, data in binaries.items():
+            with self.subTest(name=name):
+                path = self.directory / name
+                path.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+                case.review(*replay, refused='staged binary')
+                path.unlink()
+                case.review(*replay, refused='changed on replay')
+                self.stage(name=name, source=io.BytesIO(data), size=len(data), pin=sha(data))
+        self.assertEqual(case.review(*replay), staged)
 
 
 if __name__ == '__main__':

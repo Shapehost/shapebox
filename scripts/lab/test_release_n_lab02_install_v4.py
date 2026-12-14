@@ -840,6 +840,46 @@ class ReviewTests(unittest.TestCase):
                 self.assertEqual(reads, [path])
             write(path, data)
 
+    def test_staged_binary_substitutions_refuse_fresh_and_replay(self):
+        previous = self.review()['review_sha256']
+        for name in ('node-agent', 'shapebox', 'guest-bootstrap'):
+            path = self.directory / name
+            with self.subTest(name=name):
+                write(path, b'other release')
+                self.review(refused='staged binary')
+                self.review('--replay-sha256', previous, refused='staged binary')
+                self.assertEqual(path.read_bytes(), b'other release')
+                path.unlink()
+                path.symlink_to('absent')
+                self.review(refused='unsafe owner')
+                path.unlink()
+
+    def test_staged_binary_lookup_error_is_not_absence(self):
+        previous = self.review()['review_sha256']
+        lstat = Path.lstat
+
+        def failed_lookup(path):
+            if path == self.directory / 'node-agent':
+                raise OSError('staged lookup failed')
+            return lstat(path)
+
+        with patch.object(Path, 'lstat', failed_lookup):
+            self.review('--replay-sha256', previous, refused='staged lookup failed')
+
+    def test_interrupted_stage_blocks_review_before_verification(self):
+        previous = self.review()['review_sha256']
+        self.host.argvs.clear()
+        residue = self.directory / ('.incoming-' + 'a' * 32)
+        write(residue, b'interrupted')
+        self.review(refused='incomplete staging')
+        self.review('--replay-sha256', previous, refused='incomplete staging')
+        self.assertEqual(residue.read_bytes(), b'interrupted')
+        residue.unlink()
+        residue.symlink_to('absent')
+        self.review(refused='incomplete staging')
+        self.assertTrue(residue.is_symlink())
+        self.assertEqual(self.host.argvs, [])
+
     def test_wrong_guest_agent_refuses(self):
         self.approval['guest_agent_sha256'] = 'b' * 64
         self.approve()
