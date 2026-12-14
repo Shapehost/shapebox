@@ -12,6 +12,9 @@ the following files.
 | Final kernel configuration | `c5bb71425e7ec8dbeccebb85aa8caf8f393966c528749307202fd380809ae2b9` |
 | Linux 6.1.167 Android kernel | `19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f` |
 
+The subsequent [offline ELF review](android-kernel-readback-2026-12-14.md)
+checks the recovered kernel against the M0 digest and compiler record.
+
 ## Source and build comparison
 
 The Amazon Linux tag still resolved to commit
