@@ -269,6 +269,13 @@ The operator chooses the newest and older verified backups and confirms
 the newest, older, newest sequence. The evaluator checks the minimum run
 and backup counts and leaves that ordering to the operator.
 
+The schedule RPO calculation uses the last backup in the initial
+observation. Its stage list must be nonempty and every stage must report
+`duration_ms` as a nonnegative integer in the signed 64-bit range.
+Zero is valid for a step shorter than a millisecond. Missing or malformed
+durations fail the drill and withhold the schedule RPO and objective
+judgment. Valid restore measurements remain visible.
+
 The [offline timing check](../reports/s32-recovery-timing-2026-12-14.md)
 matches the selected backup's snapshot to the restore receipt and checks
 both elapsed times against the recorded instants. It allows one millisecond
@@ -305,8 +312,8 @@ it is sent or run.
 | `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
 | `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `3981e42bb95018a786e9509aa74ece527ac58f257a138fa38dcbddeb24e235ff` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
-| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `263dd63493459fd158049f3f1f09dd1b1c8f7489f87524867372a224f02862a7` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `7edac7948036aeb4ff345879fbf2a7c6cf7e9ab60c5f6d3b05dde72e3e081c7e` |
+| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `436db152caea9bde4e47dafc855af1413dd731c3252caf7e2309df525f546fef` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `e61261ba82274cf7df336d3b4a0bd78d29d9561ddc23794a85d1d38b6fac1af7` |
 
 ## Disposable local comparison
 

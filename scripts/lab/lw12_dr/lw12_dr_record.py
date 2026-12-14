@@ -142,6 +142,19 @@ def schedule_interval_s(calendar):
     return 86400.0 if m else None
 
 
+def backup_duration_s(stages):
+    """Sum the scheduled backup's Go int64 millisecond fields without coercion."""
+    if not isinstance(stages, list) or not stages:
+        return None
+    total_ms = 0
+    for stage in stages:
+        ms = stage.get('duration_ms') if isinstance(stage, dict) else None
+        if type(ms) is not int or not 0 <= ms < 2**63:
+            return None
+        total_ms += ms
+    return total_ms / 1000
+
+
 def objectives_from(args):
     if args.objectives_undecided:
         return None
@@ -382,7 +395,8 @@ def evaluate(evidence, key_custody, objectives, tool):
     timer = fields(fields(before.get('units')).get('agents-cloud-control-plane-backup.timer'))
     interval = schedule_interval_s(timer.get('TimersCalendar'))
     delay = duration_s(timer.get('RandomizedDelayUSec'))
-    backup_s = sum(int(s.get('duration_ms') or 0) for s in (st_before.get('stages') or [])) / 1000.0 if st_before.get('stages') else None
+    backup_s = backup_duration_s(st_before.get('stages'))
+    schedule_ok &= need(backup_s is not None, 'invalid scheduled backup stage durations before the window')
     worst = None
     if interval is not None and delay is not None and backup_s is not None:
         worst = round(interval + delay + backup_s, 3)

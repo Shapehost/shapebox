@@ -1221,6 +1221,37 @@ class Record(unittest.TestCase):
                 self.assertTrue(any(reason in f for f in result['failures']), result['failures'])
                 self.assertIn('not judged', result['objectives']['status'])
 
+    def test_schedule_rpo_requires_valid_stage_durations(self):
+        d = self.evidence()
+        path = d / 'observe-before.json'
+        doc = json.loads(path.read_text().splitlines()[-1])
+        objectives = {'rpo_s': 88205, 'rto_s': 60, 'decided_by': 'fixture'}
+        baseline = self.evaluate(d, objectives=objectives)
+        self.assertEqual(baseline['measured']['schedule_worst_case_rpo_s'], 88207)
+        self.assertFalse(baseline['objectives']['rpo_met'])
+        first, second = doc['status'].pop('stages')
+        malformed = [None, [], {}, 'bad', [None], [first, []], [first, {'name': 'verify'}]]
+        for bad in (None, True, False, -1, 0.1, '1000', 'bad', 2**63, 10**400):
+            malformed.append([first, dict(second, duration_ms=bad)])
+        for stages in malformed:
+            with self.subTest(stages=stages):
+                doc['status']['stages'] = stages
+                path.write_text(json.dumps(doc) + '\n')
+                result = self.evaluate(d, objectives=objectives)
+                self.assertEqual(result['drill'], 'fail')
+                self.assertIn('invalid scheduled backup stage durations before the window', result['failures'])
+                self.assertIsNone(result['measured']['schedule_worst_case_rpo_s'])
+                self.assertIsNone(result['measured']['schedule_worst_case_rpo_basis']['backup_duration_s'])
+                self.assertEqual(result['measured']['drill_rpo_s'], baseline['measured']['drill_rpo_s'])
+                self.assertEqual(result['objectives'], {'status': 'not judged: invalid backup schedule evidence'})
+
+        doc['status']['stages'] = [first, dict(second, duration_ms=0)]
+        path.write_text(json.dumps(doc) + '\n')
+        result = self.evaluate(d, objectives=objectives)
+        self.assertEqual(result['failures'], [])
+        self.assertEqual(result['measured']['schedule_worst_case_rpo_s'], 88204)
+        self.assertTrue(result['objectives']['rpo_met'])
+
     def test_schedule_finish_order_uses_instants(self):
         for first, last, expected in (
                 ('2026-12-14T05:45:09+01:00', '2026-12-14T04:45:09Z', None),
