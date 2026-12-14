@@ -116,3 +116,45 @@ using `python3 -B -m unittest discover -s scripts/lab -p 'test_m1_followon*.py'`
 The [format 4 and publication recheck](m1-followon-publication-2026-12-14.md)
 verified all five files against the merged pins. Preserve the [retained markers](release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check).
 No installed host was used for this review.
+
+## Administrator inventory through API and node client restarts
+
+At `66f50186a`, [TestNodeClientInventoryAcrossRestarts](../../internal/httpapi/nodeclient_liveness_integration_test.go)
+checked the paginated administrator route over loopback HTTPS on Linux
+ARM64 with PostgreSQL 16.16. This covers a heartbeat lost before the
+server received it. The [process death exercise](s12-enrollment-process-death-2026-12-14.md)
+covers the complementary case of a successful commit and a lost reply.
+
+| Step | Sequence visible at `GET /v1/nodes?limit=1` | Observation |
+| --- | ---: | --- |
+| Enroll and send the first heartbeat | 1 | One node at its reserved ID, with reported OS and architecture |
+| Remove the ticket, stop the TLS server, attempt a heartbeat and rebuild the API | 1 | The failed attempt was retryable. The old timestamp, certificate expiry and capabilities survived unchanged. |
+| Send another heartbeat with the original client | 3 | The missing attempt consumed sequence 2 locally. The server accepted a higher sequence and refreshed the timestamp. |
+| Close the client and start a fresh test process on its journal | 4 | The next heartbeat advanced the timestamp again. The same node ID and certificate expiry remained visible. |
+
+A single administrator session retrieved every page. The API rebuilt its
+handler, authentication service, enrollment store and TLS listener at the
+same address using the original database pool and test issuer. The fresh
+client process had no ticket and no database URL. Across the two listeners,
+the application saw one redemption and three heartbeat requests. PostgreSQL
+held one certificate for the node. It remained Validating throughout because
+no smoke qualification or artifact approval was supplied.
+
+Run on Linux with `SHAPEBOX_TEST_DATABASE_URL` selecting an isolated database.
+Verify explicit passes in verbose output because a missing URL skips the test.
+
+```sh
+go test -race -v -count=3 -tags integration -timeout=5m \
+  -run '^TestNodeClient(InventoryAcrossRestarts|EnrollmentProcessDeath|RotationRestartAndRevocation)$' ./internal/httpapi
+```
+
+All nine parent runs and twelve rotation subtests passed without skips.
+Go 1.27.3 built the Linux ARM64 race binary with SHA-256
+`89bb8a62390409ccd99349dfaa0770e0fd053f7f56333426535a429749374e1b`.
+Integration vet passed for Linux ARM64 and AMD64. The disposable test
+container ran without external networking or Linux capabilities. PostgreSQL
+used only a Unix socket. Zero test schemas remained before shutdown.
+
+This checks the API and node client journal. The handler restarted within
+the same test process. Installed service restarts, live guest rediscovery
+and an operator viewing that guest on the dashboard remain open.
