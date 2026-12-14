@@ -201,6 +201,22 @@ def main():
         self.launch(self.prepare('partial', interrupt=True))
         self.launch(self.prepare('complete'), success=True, imported=True)
 
+    def test_guest_checks_base64_inventory_before_and_after_import(self):
+        for fault in ('valid', 'altered', 'drift', 'mixed', 'bad pin'):
+            with self.subTest(fault=fault):
+                root = self.prepare(fault, drift=fault == 'drift')
+                files = json.loads((root / 'source-sha256.json').read_bytes())
+                encoded = {k: base64.b64encode(bytes.fromhex(v)).decode() for k, v in files.items()}
+                if fault == 'mixed':
+                    encoded['bin/shapebox'] = files['bin/shapebox']
+                self.write_manifest(root, {'sha256_base64': encoded})
+                if fault == 'altered':
+                    (root / 'bin/shapebox').write_bytes(b'changed')
+                if fault == 'bad pin':
+                    self.pin = 'c' * 64
+                self.launch(root, success=fault == 'valid', imported=fault in ('valid', 'drift'))
+                self.marker.unlink(missing_ok=True)
+
     def test_post_launch_inventory_drift_denies_credit(self):
         self.launch(self.prepare('changed', drift=True), imported=True)
 

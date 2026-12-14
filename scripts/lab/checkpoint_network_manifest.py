@@ -5,6 +5,7 @@ code, inspect credentials, or write to the source directory. Verify the output
 and the selected revision independently before any delivery.
 """
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -20,6 +21,20 @@ from checkpoint_network_two_cycle_launcher import network_inputs, require
 
 MIB = 1 << 20
 BINS = {name for name in network_inputs() if name.startswith('bin/')}
+
+
+def encode_inventory(files):
+    # Preserve the exact flat format whenever it fits. A full SHA-256 takes
+    # 44 bytes in padded Base64 instead of 64 in hex. Paths stay unchanged.
+    def compact(value):
+        return json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
+
+    raw = compact(files)
+    if len(raw) > MIB:
+        pins = {name: base64.b64encode(bytes.fromhex(pin)).decode('ascii') for name, pin in files.items()}
+        raw = compact({'sha256_base64': pins})
+    require(len(raw) <= MIB, 'Compact manifest exceeds 1 MiB')
+    return raw
 
 
 def render(source, binaries):
@@ -64,9 +79,7 @@ def render(source, binaries):
             require(info.st_ctime_ns == os.fstat(stream.fileno()).st_ctime_ns
                     and os.path.samestat(info, path.lstat()), 'Changed binary')
     require(required <= files.keys(), 'Missing required source')
-    raw = json.dumps(files, sort_keys=True, separators=(',', ':')).encode()
-    require(len(raw) <= MIB, 'Compact manifest exceeds 1 MiB')
-    return raw
+    return encode_inventory(files)
 
 
 if __name__ == '__main__':
