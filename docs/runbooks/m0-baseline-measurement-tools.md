@@ -214,7 +214,11 @@ bits per pixel, bytes read and update count.
 `completed` and `stage`; the origin, project, machine and session id; the Go
 version and platform; the request; `samples[]`; and `summary` (count,
 min/p50/p90/p99/max in ns, nearest rank, warmup samples excluded). It also
-holds `method` and `limitations` text. It never contains the password,
+holds `method` and `limitations` text. Desktop receipts now include
+`complete_summary` with the same ranks computed independently from
+`complete_ns`. Report these alongside the header times in `summary`.
+Divide each nanosecond value by 1,000,000 for milliseconds.
+Partial summaries cannot establish a baseline. Receipts omit the password,
 cookies, the CSRF token, tickets, terminal bytes or pixels. Exit status: 0
 when complete, 1 on a failure after configuration, 2 on a configuration
 refusal.

@@ -93,6 +93,14 @@ func TestSummaryNearestRankExcludesWarmup(t *testing.T) {
 	}
 }
 
+func TestCompleteSummaryExcludesWarmupAndRanksIndependently(t *testing.T) {
+	samples := []Sample{{Warmup: true, CompleteNS: 999}, {LatencyNS: 1, CompleteNS: 90}, {LatencyNS: 3, CompleteNS: 40}, {LatencyNS: 2, CompleteNS: 80}}
+	complete := summarizeBy(samples, func(s Sample) int64 { return s.CompleteNS })
+	if complete != (Summary{3, 40, 80, 90, 90, 90}) || summarize(samples).P50NS != 2 {
+		t.Fatal(complete)
+	}
+}
+
 // fakeShell is an echoing PTY behind the terminal frame protocol. Echoed bytes
 // become readable only after `delay` read polls.
 type fakeShell struct {
@@ -692,7 +700,7 @@ func TestEndToEndTerminalAndDesktopReceipts(t *testing.T) {
 	if code != 0 || !r.Completed || r.Stage != "done" || r.Schema != Schema || r.Mode != "terminal" || r.Session != "t1" {
 		t.Fatal(raw)
 	}
-	if r.Summary.Count != 5 || len(r.Samples) != 6 || r.Summary.P50NS <= 0 || r.Method != terminalMethod {
+	if r.CompleteSummary != nil || r.Summary.Count != 5 || len(r.Samples) != 6 || r.Summary.P50NS <= 0 || r.Method != terminalMethod {
 		t.Fatal(raw)
 	}
 	if strings.Contains(raw, "pw-secret") || strings.Contains(raw, "csrf-1") || strings.Contains(raw, "tk-") {
@@ -706,6 +714,9 @@ func TestEndToEndTerminalAndDesktopReceipts(t *testing.T) {
 		t.Fatal(raw)
 	}
 	if r.Display["bytes_read"].(float64) < 320*200*4 || r.Method != desktopMethod || r.Revoked == nil || !*r.Revoked {
+		t.Fatal(raw)
+	}
+	if r.CompleteSummary == nil || r.CompleteSummary.Count != 4 || r.CompleteSummary.P50NS < r.Summary.P50NS || r.CompleteSummary.MaxNS < r.Summary.MaxNS {
 		t.Fatal(raw)
 	}
 	g.mu.Lock()
