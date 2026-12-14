@@ -259,7 +259,7 @@ BRW-81,medium,fixed,G3,,G3,../../security/findings-register.md#brw-81,verify on 
 BRW-82,low,fixed,G3,,G3,../../security/findings-register.md#brw-82,verify on impact,
 BRW-83,medium,fixed,G3,,G3,../../security/findings-register.md#brw-83,verify on impact,
 SNP-02,high,open,S23,L09,G4,../../security/findings-register.md#snp-02,Local storage contracts passed - independent provider pending,../../reports/s23-minio-bucket-protection-2026-12-14.md
-SNP-04,high,open,S22,L18,G4,../../security/findings-register.md#snp-04,pending,
+SNP-04,high,open,S22,L18,G4,../../security/findings-register.md#snp-04,Fresh restore after 12 partial data writes passed on two local stores. Independent host and guest verification pending.,../../reports/m4-restore-process-exit-2026-12-14.md
 SNP-05,medium,fixed,G4,,G4,../../security/findings-register.md#snp-05,verify on impact,
 SNP-06,medium,open,S24,L09,G4,../../security/findings-register.md#snp-06,Paged holder inventory verified locally - installed evidence and owner policy pending,../../reports/s24-holder-inventory-2026-12-14.md
 SNP-07,medium,open,S23,L09,G4,../../security/findings-register.md#snp-07,pending,
