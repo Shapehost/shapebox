@@ -118,3 +118,42 @@ func TestCombinedSoakCounterEvidence(t *testing.T) {
 		t.Fatalf("pass=%t check=%+v", rep.Pass, c)
 	}
 }
+
+// Simultaneous runners can scrape a shared target at the same instant.
+// Directory order cannot establish which side of a reset a sample belongs to.
+func TestCombinedSoakCounterTies(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		a, b   [3]float64
+		detail string
+	}{
+		{"matching reset", [3]float64{4, 4, 0}, [3]float64{4, 4, 0}, ""},
+		{"matching increase", [3]float64{4, 5, 0}, [3]float64{4, 5, 0}, "observed counter increase"},
+		{"baseline conflict", [3]float64{4, 0, 0}, [3]float64{0, 0, 0}, "conflicting counter values at the same time"},
+		{"steady conflict", [3]float64{4, 4, 0}, [3]float64{4, 0, 0}, "conflicting counter values at the same time"},
+		{"final conflict", [3]float64{4, 4, 4}, [3]float64{4, 4, 0}, "conflicting counter values at the same time"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := func(id string, counters [3]float64) string {
+				i := 0
+				return writeRun(t, fakeRun{id: id, baseline: []int{1}, steady: 2, drain: 10, final: []int{11}, finished: 12,
+					sampleValues: func(values map[string]float64) {
+						values["shapebox_metrics_series_refused_total"] = counters[i]
+						i++
+					}})
+			}
+			a, b := record("A", tc.a), record("B", tc.b)
+			for _, dirs := range [][]string{{a, b}, {b, a}} {
+				rep, err := Combine(dirs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c := check(rep, "series_refused")
+				pass := tc.detail == ""
+				if c == nil || c.Detail != tc.detail || c.Status != statusOf(pass) || rep.Pass != pass {
+					t.Errorf("runs %v: pass=%t check=%+v", rep.Runs, rep.Pass, c)
+				}
+			}
+		})
+	}
+}

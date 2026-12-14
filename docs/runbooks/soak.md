@@ -644,7 +644,11 @@ control-plane machine count at both points.
 The refusal and OOM checks compare consecutive successful scrapes from the
 selected baseline through the final sample, using the joint endpoints for
 combined runs. Any observed increase fails, even across a run with a counter
-reset. A decrease alone passes. Once a counter appears in this interval,
+reset. A decrease alone passes. Successful scrapes at the same instant
+must agree on the value of each counter for a shared target. Conflicting
+readings fail the check because the report cannot tell which reading
+came first. This applies at both endpoints and during load, regardless
+of the order of the run directories. Once a counter appears in this interval,
 every successful scrape in the interval must include it as an unlabelled,
 nonnegative integer. A counter absent throughout is omitted. An incident
 followed by a reset between scrapes can go undetected.

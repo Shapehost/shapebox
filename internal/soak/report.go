@@ -319,6 +319,7 @@ func byLabel(values map[string]float64, name, label string) map[string]float64 {
 // this window while the first tenant is already generating load.
 func checkIncidentCounter(target string, t *targetSamples, name, metric string, add func(Check)) {
 	var previous float64
+	var previousTime time.Time
 	var seen, observed, incomplete, increased bool
 	labelPrefix := metric + "{"
 	for _, s := range t.all {
@@ -341,10 +342,17 @@ func checkIncidentCounter(target string, t *targetSamples, name, metric string, 
 			incomplete = true
 			continue
 		}
+		// Combined samples are time-sorted. A tie gives no ordering
+		// between tenants, so never infer an increase or reset from it.
+		if observed && s.Time.Equal(previousTime) && v != previous {
+			add(Check{Name: name, Target: target, Status: "fail",
+				Limit: "one counter value per timestamp", Detail: "conflicting counter values at the same time"})
+			return
+		}
 		if observed && v > previous {
 			increased = true
 		}
-		previous, observed = v, true
+		previous, previousTime, observed = v, s.Time, true
 	}
 	if !seen {
 		return
