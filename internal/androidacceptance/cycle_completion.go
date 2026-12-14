@@ -50,6 +50,12 @@ func (r *Report) checkCycleEvidence() error {
 		if c.Cycle != i+1 || c.CheckpointID == "" || seen[c.CheckpointID] || !c.Passed || len(c.Failures) != 0 || c.ClockSkewMS == nil {
 			return fmt.Errorf("incomplete or repeated evidence at cycle %d", i+1)
 		}
+		if c.ClockSample == nil || r.Identity["machine_id"] == "" || !c.ClockSample.validFor(r.Identity["machine_id"]) {
+			return fmt.Errorf("invalid clock sample at cycle %d", c.Cycle)
+		}
+		if skew, within := c.ClockSample.compare(r.ClockToleranceMS); !within || skew != *c.ClockSkewMS {
+			return fmt.Errorf("inconsistent clock evidence at cycle %d", c.Cycle)
+		}
 		seen[c.CheckpointID] = true
 		// Every warm resume creates a distinct runtime. Each must be
 		// included in the operation list echoed by the final leak scan.

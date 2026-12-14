@@ -159,7 +159,7 @@ for file in LICENSE NOTICE internal/httpapi/vendor/novnc/{LICENSE.txt,provenance
 done
 ```
 
-4. Compare the downloaded `LICENSE` and `NOTICE` digests with the signed manifest entries. Compare the patched `core/rfb.js` digest with both the noVNC provenance record and the control-plane SPDX file entry. Review the patch list for any additional modified files and repeat the comparison for each. Check the upstream notice texts and source references in `THIRD_PARTY_NOTICES`.
+4. Compare the downloaded `LICENSE` and `NOTICE` digests with the signed manifest entries. Compare the patched `core/rfb.js` digest with both the noVNC provenance record and the control-plane SPDX file entry. Review the patch list for any additional modified files and repeat the comparison for each. Check the upstream notice texts and source references in `THIRD_PARTY_NOTICES`. Compare browser versions in the notices and SPDX document with the source records described below.
 5. Retain the UTC check time, reference, manifest digest, comparison results and reviewer decision with the release evidence. Hold publication of binaries if source availability or any comparison is unresolved. Recheck availability throughout distribution.
 
 ### Automated comparison for a release on main
@@ -180,14 +180,27 @@ python3 -IB scripts/lab/release_source_check.py \
 The checker supports the current Linux AMD64 format 4 and reviewed noVNC
 1.7.0 patch set. It checks four extracted files against the pinned
 manifest before contacting GitHub. It reads the public main reference
-and downloads eight files over anonymous HTTPS with no redirects.
-It compares the five files above and three additional licence files
-for pako, xterm.js and addon-fit with Git at the release commit.
-It checks the source link, patch list, control-plane SPDX entries and
-attributed licence text in the notices.
+and downloads ten files over anonymous HTTPS with no redirects.
+It compares the five files above, three additional licence files for
+pako, xterm.js and addon-fit, and two version records with Git at the
+release commit. It checks the source link, patch list, control-plane
+SPDX entries and attributed licence text in the notices.
+
+Use `internal/httpapi/vendor/manifest.json` for the xterm.js and
+addon-fit versions and `internal/httpapi/vendor/novnc/vendor/pako/README.md`
+for pako. Each record must fit within 64 KiB. The checker requires
+one version per package across all five xterm.js and addon-fit entries,
+one pako version statement and the noVNC release in its provenance file.
+It checks the pako README digest against that provenance and compares
+the README and five manifest digests with SPDX. The two generated
+outputs can agree on an incorrect version, so both must match source.
+Each browser component must appear exactly once across all `Applies to:`
+groups, even when another heading lists a different version.
+The [earlier eight-file replay](reports/merged-build-2026-12-14.md#anonymous-source-replay)
+predates these checks.
 
 Retain the JSON output with the reviewer decision. The tool does not
 verify signatures, decide legal compliance or approve distribution.
 If main moved beyond local history, fetch the new public history and
 rerun. Use the manual checklist for a tag or another branch. Stop on
-any unresolved difference. See the [merged build replay](reports/merged-build-2026-12-14.md#anonymous-source-replay).
+any unresolved difference.

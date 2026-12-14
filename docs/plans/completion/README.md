@@ -67,7 +67,9 @@ and [profile sequence](../../reports/release-n-profile-sequence-2026-12-13.md)
 before scheduling another host action.
 
 The [merged build rehearsal](../../reports/merged-build-2026-12-14.md)
-at `5319f8aec` reproduced both builds and matched five public files.
+at `5319f8aec` reproduced both builds and initially matched five public files.
+The [later comparison](../../reports/merged-build-2026-12-14.md#public-browser-version-comparison)
+matched ten public files and checked four browser dependency versions.
 Emulated Linux extraction passed only on retry after a runtime error.
 A [native Linux AMD64 CI run](https://github.com/Shapehost/shapebox/actions/runs/49324264510/job/151775668510)
 at `e519c19d7` verified and extracted a separate format-4 build with a disposable
@@ -186,7 +188,7 @@ Use the [window plan](../../lab-evidence-plan.md), [current hardware assessment]
 | Second compute host | Confirm an independent physical failure domain, CPU compatibility, storage headroom, fencing and host identity. A sibling VM can test coordination only. |
 | Storage, witness and recovery | Prepare the agreed MinIO environment, a distinct recovery target, independent witness, disposable test credentials and wrapped off-host custody. Keep production credentials outside agent briefs. |
 | Identity and preview | Keep local sign-in available. Verify MFA after provider selection. Check [the preview base](../../runbooks/preview-domain.md), certificate and public suffix plan separately for each deployment. No external exposure during preparation. |
-| Release and governance | Confirm measured D-06 objectives, enforcement of [audit retention](../../design/audit-log.md#44-personal-data-and-gdpr-style-deletion), branch protection evidence and human security review. Track egress and encryption requirements before wider release. |
+| Release and governance | Confirm measured D-06 objectives, enforcement of [audit retention](../../design/audit-log.md#44-personal-data-and-gdpr-style-deletion), and human security review. [G1 protection](../../ci.md#enabling-required-checks-and-branch-protection-human-step) was verified on both branches on 14 December. Complete the [G2 review record](../../ci.md#integration-review-still-open) for GOV-01. Track egress and encryption requirements before wider release. |
 
 **Time planning.** Use actual throughput after the first two review batches for forecasts. Re-estimate when candidate or hardware changes. Do not set a completion date until an independent host, Android capacity and uninterrupted testing windows are available. Use the runbook durations as preliminary estimates.
 

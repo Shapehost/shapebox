@@ -111,7 +111,7 @@ retaining the requirement that both checks pass.
   match. The live comparison reproduced the count and identified frozen
   rule 2, the control-plane backup and recovery format family. No residual
   legacy name remained. The count alone cannot identify the exact string.
-- **Step 12 skipped.** The separate ARM64 Compose rehearsal of `d59f16339`
+- **Step 12 skipped.** The separate [ARM64 Compose rehearsal](r8-compose-arm64-2026-12-14.md) of `d59f16339`
   recorded in `4e696835a` reported zero legacy matches in configuration and logs,
   with two containers, three volumes and two networks in the resource
   check. The prescribed interactive AMD64 transcript remains outstanding.

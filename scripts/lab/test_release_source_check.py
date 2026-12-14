@@ -55,8 +55,8 @@ class SourceTest(unittest.TestCase):
         result = self.compare()
         self.assertEqual(result['public_tip'], self.tip)
         self.assertTrue(result['review_required'])
-        self.assertEqual(len(result['public_sha256']), 8)
-        self.assertEqual(self.fetch.call_count, 9)
+        self.assertEqual(len(result['public_sha256']), 10)
+        self.assertEqual(self.fetch.call_count, 11)
         self.notices.assert_called_once_with(self.rev, self.public, b'THIRD_PARTY_NOTICES',
                                               b'sbom/control-plane.spdx.json')
 

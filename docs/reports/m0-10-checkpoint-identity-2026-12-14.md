@@ -106,3 +106,43 @@ No Android device or installed workload ran.
 ```sh
 go test -p 1 -race -count=1 -run '^Test(ResumeSwipeMustPreserveTapState|HundredCycleReportRequiresCompleteEvidence|HundredCyclesClaimsM010AndReportsP95|PassingRunRecordsEveryAssertionAndMetrics)$' ./internal/androidacceptance
 ```
+
+## Resume clock evidence
+
+At `29e76f1c3`, replacing the last midpoint skew in a passing 100-cycle
+simulation with the largest signed 64-bit integer still produced a pass.
+The driver had discarded the underlying readings. The CLI also accepted
+negative tolerances and a millisecond value that overflowed when converted
+to a Go duration.
+
+New reports retain the effective tolerance and the node observer's clock
+sample for each verified resume. The final check rejects a missing sample,
+a different machine, inverted host times, guest seconds that overflow in
+milliseconds, inconsistent skew and a guest time outside the allowed
+interval even when the reported skew agrees. Tests also cover an asymmetric
+interval, arithmetic near the signed limit and reading older reports.
+The [runbook](../runbooks/android-managed-acceptance.md#reviewing-the-clock-readings)
+describes the calculation.
+
+These local checks still depend on the observer's host clock. They cannot
+establish the authenticity of a saved report or qualify installed Android.
+
+```sh
+go test -p 1 -race -count=1 -run 'TestResumeClockEvidence|TestHundredCycleReportRequiresCompleteEvidence|TestLoadConfigRefusesUnsafeOrUnpinnedInputs|TestInvalidResumeClockEvidence' ./internal/androidacceptance ./cmd/android-acceptance
+```
+
+### Full race test of the combined source
+
+On 14 December, both packages passed the full race test on macOS ARM64
+with Go 1.27.3. The run used a clean export of the local integration commit
+`75b6423f2a3afd5fb62940706c4dc66c599dc051`. Both package trees matched
+the clock change at `1cf1c9dce`. The run used cached dependencies and
+simulated Android observations. It did not contact the lab.
+
+From 19:18:42 to 19:22:54 UTC the command took 251.67 seconds of wall
+time, including compilation. Go reported 227.142 seconds for the acceptance
+package and 1.305 seconds for the command package.
+
+```sh
+GOPROXY=off GOMAXPROCS=3 go test -race -p 1 -count=1 ./internal/androidacceptance ./cmd/android-acceptance
+```

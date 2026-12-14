@@ -2,8 +2,8 @@
 
 `.github/workflows/ci.yml` runs the repository's source checks on GitHub-hosted
 runners. It is the source part of [GOV-01](security/findings-register.md#gov-01).
-It does not make any check required and does not protect any branch. Those are
-owner settings (see [Enabling required checks and branch protection](#enabling-required-checks-and-branch-protection-human-step)).
+The [active branch ruleset](#enabling-required-checks-and-branch-protection-human-step)
+requires five jobs on both base branches.
 CI is source evidence only. It does not replace KVM, installed-host or lab
 acceptance, and a green run is not a review of the integration branch.
 
@@ -100,7 +100,7 @@ build cache. The hosted times are wall times of the whole job on
 
 | Job | Commands | Lab (test time) | Hosted (job) |
 | --- | --- | --- | --- |
-| `lint` | `gofmt -l .` (must print nothing), `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags artifactscale` of the packages with an `artifactscale` file (today `internal/cprecovery`), `go test ./internal/docscheck`, [Linux AMD64 archive test](../scripts/ci/release-roundtrip.sh) | 17 s | 2 min 52 s |
+| `lint` | `gofmt -l .` (must print nothing), `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags artifactscale` of packages with a tracked `artifactscale` Go build constraint (currently `internal/cprecovery`, empty selection fails), `go test ./internal/docscheck`, [Linux AMD64 archive test](../scripts/ci/release-roundtrip.sh) | 17 s | 2 min 52 s |
 | `unit` | `go test` of every package except `internal/hostruntime`, `internal/checkpoint` and `internal/nodeclient`, with one skip (below) | 178 s | 10 min 44 s |
 | `checkpoint` | `go test ./internal/checkpoint`; its own job because it is the slowest package after hostruntime (`TestCheckpointIOErrorInjectionAtEveryDurableBoundary` alone took 557 s) | 767 s | 24 min 27 s |
 | `nodeclient` | `go test ./internal/nodeclient`, `-timeout 110m`; its own job because the package takes about 29 minutes on the 4-CPU lab-host runner ([TST-137](security/findings-register.md#tst-137)) | 1,714 s (4 CPUs) | 4 min 50 s (test 174 s) |
@@ -108,8 +108,8 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (httpapi) | Build `cmd/shapebox` and set `SHAPEBOX_INVENTORY_CLI` for `go test -tags integration ./internal/httpapi`. This includes the [persistent workflow lifecycle contract](runbooks/linux-user-workflow.md) and inventory pagination. | 139 s | 5 min 59 s |
 | `postgres` (migrations) | `go test -tags integration ./migrations` | 19 s | 2 min 25 s |
 | `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 4 min 45 s |
-| `postgres` (other) | `go test -tags integration` of every other package that has an integration-tagged test file or a test that reads `SHAPEBOX_TEST_DATABASE_URL`, found at run time (the job prints the list and fails if it is empty). Today: `./cmd/control-plane`, `./internal/audit`, `./internal/auth`, `./internal/cprecovery`, `./internal/m3teardown`, `./internal/operations`, `./internal/sharedlimit`, `./internal/snapshotstore` and `./scripts/lab/d03-cp-observe` | 46 s | 5 min 4 s |
-| `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step also fails if any of its four database tests did not pass | — | 2 min 15 s |
+| `postgres` (other) | `go test -tags integration` of packages found at run time by scanning `*_test.go` for the integration build tag or the literal `SHAPEBOX_TEST_DATABASE_URL`. Excludes the four named suites, `cmd/shapebox` and `internal/nodeclient`. The job prints the package list and fails on an empty selection. Even a test fixture mentioning the variable, such as `internal/docscheck`, can select a package. | 46 s | 5 min 4 s |
+| `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step requires explicit passes for the [loopback and retention checks](#why-cmdshapebox-has-its-own-job) | — | 2 min 15 s |
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
 | `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
 | `node-tests` | `bash scripts/ci/node-tests.sh`: every tracked `*_test.mjs`, `*.test.mjs` and `test_*.mjs` under `internal/httpapi` and `scripts/lab`, each run with `node:test` on Node 22.22.3 ([below](#node-tests)) | 3 s (Mac) | 22 s (run [48946513766](https://github.com/Shapehost/shapebox/actions/runs/48946513766)) |
@@ -202,7 +202,7 @@ directory.
 
 ### Why `cmd/shapebox` has its own job
 
-`cmd/shapebox`'s database tests (`TestOIDCMappingCLIActualPostgreSQL`,
+Four `cmd/shapebox` database tests (`TestOIDCMappingCLIActualPostgreSQL`,
 `TestLocalRecoveryCommandPostgreSQL`, `TestDiagnosticsPostgreSQLExcludesTenantData`,
 `TestAuditVerifyCommandPostgreSQL`)
 refuse any `SHAPEBOX_TEST_DATABASE_URL` that does not name
@@ -213,7 +213,12 @@ own `127.0.0.1` has no server. `postgres-vmctl` therefore runs on the runner:
 the service is published on the runner's loopback only (`127.0.0.1:5432:5432`),
 and the tests run in the pinned `golang:1.27.3` image with `--network host`, as
 root without `--privileged` and with the same tmpfs `/tmp`. The guard is
-unchanged. The job also runs `TestLocalRecoveryDatabaseGuardRejectsOverrides`,
+unchanged. The job requires a recorded pass for each of those four tests
+and for `TestAuditCheckRetentionPostgreSQL`. The latter creates disposable
+roles and a database on the test server. It can skip without a superuser,
+so a successful package exit alone cannot establish that it ran.
+
+The job also runs `TestLocalRecoveryDatabaseGuardRejectsOverrides`,
 which is integration-tagged and needs no database.
 
 `internal/docscheck` and `internal/metrics/rulecheck` are ordinary unit tests,
@@ -311,14 +316,18 @@ never print a secret, a credential path's contents or private evidence.
 
 ## Enabling required checks and branch protection (human step)
 
-The workflow runs as soon as it is on a base branch, but nothing requires it,
-and both base branches are unprotected. These are repository settings that only
-an owner or admin can change. The repository is public, so hosted runs use no
-Actions minutes; one run is fourteen jobs.
+**G1 is active on both base branches.** On 14 December 2026 at 20:41:12 UTC,
+`ccycv` enabled [repository ruleset 29519131](https://github.com/Shapehost/shapebox/rules/29519131)
+with the owner's authorization after the current merge queue cleared.
+The two targets were `main` at `f3b7566ea` and
+`codex/network-retention-integration` at `338161069`. No bypass was used.
 
-The owner decided on 2026-12-05 (decisions brief G1, GOV-01): the fast jobs are
-required, the long jobs stay optional, and `main` and the integration branch
-are protected with pull requests required and a recorded owner bypass.
+The GitHub API returned active enforcement and both branches reported
+`protected: true`. The effective rules for each branch matched the four
+stored rules and their source ID. This was a configuration check.
+It did not exercise a rejected push or an administrator bypass.
+
+### Earlier observations
 
 A read-only API check on 13 December 2026 at 22:28 UTC found that
 `main` at `eb20ab604` and `codex/network-retention-integration` at
@@ -326,12 +335,12 @@ A read-only API check on 13 December 2026 at 22:28 UTC found that
 The repository ruleset list, including inherited rules, was empty. Private
 vulnerability reporting was enabled and the approval policy for fork
 workflows was `all_external_contributors`. The [S39 review](plans/completion/delegation.md#s39)
-changed no repository settings. GOV-01 remains open.
+changed no repository settings.
 
 A second read-only check on 14 December at 17:29 UTC found `main`
 at `0df30501e` and the integration branch at `338161069`. Both still
 reported no protection or required checks. The ruleset list including
-inherited rules was empty. The owner settings below remain pending.
+inherited rules was empty. These observations predate activation.
 
 ### Required and optional checks
 
@@ -354,46 +363,43 @@ fails; a reviewer should not merge over a red optional check without saying why.
 
 ### Settings
 
-All pull requests come from the owner's account, and GitHub never lets an
-author approve their own pull request. A rule that requires one approval would
-therefore turn every merge into an owner bypass, and a bypass that happens on
-every merge records nothing. The recommended ruleset requires the pull request
-and the checks, not an approval; the bypass stays for the exceptional merge.
+The owner chose the five fast jobs on 5 December. The ruleset applies
+to the two exact branch names above with no exclusions.
 
-1. Merge this workflow into `codex/network-retention-integration` (and later
-   `main`), then let one run finish so that the check names exist.
-2. Settings → Rules → Rulesets → New branch ruleset, targeting `main` and
-   `codex/network-retention-integration`, enforcement Active:
-   - Restrict deletions; block force pushes.
-   - Require a pull request before merging, with **0 required approvals**
-     and conversation resolution required. Allowed merge method: merge
-     commit only (the project never squashes or rebases).
-   - Require status checks to pass, with the five required checks above.
-     Require branches to be up to date before merging.
-   - Bypass list: the owner (Repository admin role), mode "For pull requests
-     only", so a bypass is still a pull request and GitHub records it. With 0
-     required approvals a bypass is needed only to merge over a red or missing
-     required check (a hosted outage, a known flaky test).
-3. Record each bypass merge (pull request, reason) in the pull request itself,
-   and who enabled the ruleset and when in the GOV-01 row.
-4. Optionally require that actions are pinned by SHA
-   (Settings → Actions → General); this workflow already complies.
+- GitHub blocks branch deletion and force pushes.
+- Every change requires a pull request, resolved conversations and a
+  merge commit. Zero approvals are required because GitHub prevents
+  authors from approving their own changes. GitHub returned
+  `require_extra_approval_for_unattributed_changes: true`. This extra
+  Copilot review applies only with a nonzero approval count.
+- The five required checks above must come from GitHub Actions
+  (app ID `15368`). The branch must be up to date before merging.
+- Only the repository administrator role can bypass the rules, and only
+  through a pull request. Record the reason on each bypassed pull request.
 
-**Alternative: 1 required approval.** The same ruleset with 1 approval
-(dismiss stale approvals on new commits) is the stricter setting once a second
-maintainer or a review account can approve. With the owner as the only
-maintainer every merge then goes through the bypass, so the bypass log stops
-telling exceptional merges apart from ordinary ones. Switch to it when someone
-other than the author can approve.
-
-With the CLI (an admin token is needed; classic protection, example for the
-integration branch; a ruleset is the better fit because of the bypass list):
+To verify the settings again, use an account with ruleset write access
+so GitHub includes the bypass list. These requests only read settings.
+Check the stored targets, enforcement, bypass list and rules. Compare
+each branch's effective rules and source ID with the stored ruleset.
 
 ```sh
-gh api -X PUT repos/Shapehost/shapebox/branches/codex%2Fnetwork-retention-integration/protection \
-  --input protection.json   # required_status_checks.contexts = the five required checks
+repo=repos/Shapehost/shapebox
+gh api "$repo/rulesets/29519131"
+for branch in main codex%2Fnetwork-retention-integration; do
+  gh api "$repo/branches/$branch" --jq '{name,protected}'
+  gh api --paginate "$repo/rules/branches/$branch"
+done
 ```
 
-Turning this on does not by itself review the roughly one thousand commits
-already on the integration branch ([#138](https://github.com/Shapehost/shapebox/pull/138));
-that review is the other half of GOV-01.
+### Integration review still open
+
+[PR #1067](https://github.com/Shapehost/shapebox/pull/1067) merged the
+integration branch into `main` on 12 December, before enforcement began.
+Merge commit `eb20ab604` has second parent `338161069`. Both have tree
+`7692ddad0a3eff3c8832c653d0f02a6fe96f2cb6`. This establishes which
+content entered main. The [G2 plan](reports/g2-main-merge-plan-2026-12-06.md)
+and [secrets scan](reports/g2-secrets-scan-2026-12-06.md) leave the
+eight-area review against the register and the owner's sign-off to
+be evidenced. Keep [GOV-01](security/findings-register.md#gov-01)
+open until that evidence is recorded, including any review performed
+after the merge and changes since the reviewed tree.

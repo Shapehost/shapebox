@@ -96,8 +96,16 @@ jobs:
       # never run (it needs a loopback S3 store and a tier plan).
       - name: go vet -tags artifactscale (packages that use the tag)
         run: |
-          mapfile -t pkgs < <(grep -rlE --include='*.go' '^//go:build .*\bartifactscale\b' . | xargs -rn1 dirname | sort -u)
-          if [ "${#pkgs[@]}" -eq 0 ]; then echo "no artifactscale files"; exit 0; fi
+          # POSIX token boundaries work with both BSD and GNU regex engines.
+          # Capture discovery directly so a grep error cannot be lost in a subshell.
+          if ! files=$(git grep -lE '^//go:build[[:space:]](.*[^[:alnum:]_])?artifactscale([^[:alnum:]_]|$)' -- '*.go'); then
+            echo "::error::artifactscale discovery failed or found no tracked Go files"
+            exit 1
+          fi
+          dirs=$(printf '%s\n' "$files" | sed 's|^|./|; s|/[^/]*$||' | sort -u)
+          if [ -z "$dirs" ]; then echo "::error::no artifactscale packages"; exit 1; fi
+          pkgs=()
+          while IFS= read -r dir; do pkgs+=("$dir"); done <<< "$dirs"
           printf 'vetting %s\n' "${pkgs[@]}"
           go vet -tags artifactscale "${pkgs[@]}"
       - name: docscheck (register and document citations)
@@ -393,9 +401,9 @@ jobs:
               sh scripts/ci/check-cpu-only.sh
               git config --global --add safe.directory /src
               go test -tags integration -count=1 -timeout 20m -v ./cmd/shapebox 2>&1 | tee /tmp/shapebox.log
-              # The guard turns a wrong URL into a failure, but make sure the
-              # four database tests really ran instead of skipping.
-              for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData TestAuditVerifyCommandPostgreSQL; do
+              # Require the four loopback checks and the audit retention
+              # role-split fixture to pass explicitly. A skip is insufficient.
+              for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData TestAuditVerifyCommandPostgreSQL TestAuditCheckRetentionPostgreSQL; do
                 grep -q "^--- PASS: $t " /tmp/shapebox.log || { echo "$t did not pass"; exit 1; }
               done'
           # The container wrote the caches as root; let the runner user save them.
