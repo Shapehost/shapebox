@@ -3,7 +3,6 @@
 package guestfilestream
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -185,9 +184,7 @@ func readRepairEvidence(dir int, rid, action string) (RepairEvidence, error) {
 	if e != nil {
 		return out, e
 	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if d.Decode(&out) != nil || d.Decode(&struct{}{}) != io.EOF || !out.valid() || out.RepairID != rid || out.Action != action || out.RecordedAt.IsZero() {
+	if !decodeJournalObject(b, &out) || !out.valid() || out.RepairID != rid || out.Action != action || out.RecordedAt.IsZero() {
 		return out, ErrUncertain
 	}
 	return out, nil

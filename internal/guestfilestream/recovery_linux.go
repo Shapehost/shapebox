@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"golang.org/x/sys/unix"
@@ -53,8 +54,8 @@ func tornPrefix(b []byte) bool {
 	if t[0] != '{' {
 		return false
 	}
-	var v any
-	return json.NewDecoder(bytes.NewReader(t)).Decode(&v) == io.ErrUnexpectedEOF
+	_, err := jsontext.NewDecoder(bytes.NewReader(t)).ReadValue()
+	return errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // classify reads one record entry without trusting it. It returns a
@@ -87,9 +88,7 @@ func classify(dir int, id, name string) (journalEntry, error) {
 		return out, &JournalError{id, name, JournalUnreadable}
 	}
 	out.raw = b
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if d.Decode(&out.record) == nil && d.Decode(&struct{}{}) == io.EOF {
+	if decodeJournalObject(b, &out.record) {
 		out.class = entryComplete
 		return out, nil
 	}
@@ -208,9 +207,7 @@ func readEvidence(dir int, name string) (RecoveryEvidence, error) {
 	if e != nil {
 		return out, e
 	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if d.Decode(&out) != nil || d.Decode(&struct{}{}) != io.EOF || !out.valid() {
+	if !decodeJournalObject(b, &out) || !out.valid() {
 		return out, ErrUncertain
 	}
 	return out, nil
