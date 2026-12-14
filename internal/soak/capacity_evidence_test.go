@@ -168,3 +168,19 @@ func TestCombinedHoldEvidence(t *testing.T) {
 		t.Fatalf("pass=%t check=%+v", rep.Pass, c)
 	}
 }
+
+func TestReservationMaximaDoNotReplacePeakScrape(t *testing.T) {
+	var samples []Sample
+	for i, phase := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
+		v := map[string]float64{"shapebox_capacity_reserved_machines": 1}
+		addResourceGauges(v)
+		v[`shapebox_capacity_reserved{resource="disk_mib"}`] = []float64{2, 11, 0}[i]
+		v[`shapebox_capacity_reserved{resource="memory_mib"}`] = []float64{15, 4, 0}[i]
+		samples = append(samples, Sample{Time: at(i), Phase: phase, Target: "cp", OK: true, Values: v})
+	}
+	r := Evaluate(RunInfo{}, samples, []Event{{Phase: PhaseSteady, Action: "create", Outcome: "success"}})
+	c := r.Capacity
+	if c.MaxReservedByResource["disk_mib"] != 11 || c.MaxReservedByResource["memory_mib"] != 15 || c.PeakReserved["disk_mib"] != 0 || c.PeakReserved["memory_mib"] != 0 || c.AllocatableAtPeak["disk_mib"] != 20 {
+		t.Fatalf("mixed observations: %+v", c)
+	}
+}

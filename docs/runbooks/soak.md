@@ -11,8 +11,8 @@ judges leaks across several harness processes run together, and
 soak for the report to compare.
 
 This runbook covers the harness and how to run it. **No multi-day soak has
-been run yet.** The harness has only been exercised against in-memory fakes
-and fake metrics endpoints (`internal/soak`, `cmd/soak-harness`). Results only
+been run yet.** The [accounting test](../reports/soak-postgres-2026-12-14.md) uses real
+PostgreSQL and HTTP metrics with synthetic reservation rows. Results only
 count as M7-04 soak evidence once a run on lab hosts has been reviewed.
 
 ## What it needs
@@ -708,11 +708,11 @@ The report also contains:
   steps, HTTP route classes, helper calls and VM readiness stages. A result
   at the last finite bucket can indicate overflow. The [private latency check](lab-load-test.md#private-latency-check)
   reports HTTP upper bounds and overflows.
-- **Capacity** includes peak reserved machines and both reserved and
-  allocatable resources from that same scrape. Missing values stay absent.
-  The report also includes peak running machines, holds and sessions,
-  minimum free bytes per node volume, peak helper cgroup pids and memory,
-  and snapshot and checkpoint bytes produced.
+- **Capacity** pairs the peak machine count with resources from that scrape.
+  The last tie wins. Missing values stay absent. Independent maxima in
+  `max_reserved_by_resource` may come from different times. The report
+  also includes running machines, holds, sessions, volume headroom, helper
+  process and memory peaks, and snapshot and checkpoint bytes.
 - **Process trends**: baseline, max, final and the least-squares slope per
   hour across steady-phase samples of RSS, heap, goroutines, open fds and
   helper cgroup pids/memory. The slope is informational. Judge sustained
@@ -887,3 +887,8 @@ The recorder saves `invalid_capacity` or `invalid_holds` without any sample
 values. The corresponding evidence check fails even within the scrape
 failure tolerance. Older recordings cannot reveal duplicates overwritten
 or nonfinite values dropped during collection.
+
+When combining runs, successful scrapes for the same target at the same
+instant must agree on capacity and storage hold gauges. Conflicts fail
+`combined_window` before either reading can decide whether cleanup
+succeeded. Reordering the run directories cannot resolve the conflict.

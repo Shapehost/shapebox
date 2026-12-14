@@ -65,16 +65,17 @@ type Trend struct {
 
 // Capacity summarises peak reservations and headroom.
 type Capacity struct {
-	PeakReservedMachines float64            `json:"peak_reserved_machines"`
-	PeakReserved         map[string]float64 `json:"peak_reserved"`
-	AllocatableAtPeak    map[string]float64 `json:"allocatable_at_peak"`
-	PeakRunningMachines  float64            `json:"peak_running_machines"`
-	PeakHolds            map[string]float64 `json:"peak_holds"`
-	MinFilesystemFree    map[string]float64 `json:"min_filesystem_free_bytes"`
-	PeakHelperPids       map[string]float64 `json:"peak_helper_pids"`
-	PeakHelperMemory     map[string]float64 `json:"peak_helper_memory_bytes"`
-	PeakActiveSessions   map[string]float64 `json:"peak_active_sessions"`
-	ArtifactBytes        map[string]float64 `json:"artifact_bytes"`
+	MaxReservedByResource map[string]float64 `json:"max_reserved_by_resource,omitempty"`
+	PeakReservedMachines  float64            `json:"peak_reserved_machines"`
+	PeakReserved          map[string]float64 `json:"peak_reserved"`
+	AllocatableAtPeak     map[string]float64 `json:"allocatable_at_peak"`
+	PeakRunningMachines   float64            `json:"peak_running_machines"`
+	PeakHolds             map[string]float64 `json:"peak_holds"`
+	MinFilesystemFree     map[string]float64 `json:"min_filesystem_free_bytes"`
+	PeakHelperPids        map[string]float64 `json:"peak_helper_pids"`
+	PeakHelperMemory      map[string]float64 `json:"peak_helper_memory_bytes"`
+	PeakActiveSessions    map[string]float64 `json:"peak_active_sessions"`
+	ArtifactBytes         map[string]float64 `json:"artifact_bytes"`
 }
 
 // Report is the full soak result.
@@ -893,7 +894,7 @@ func slope(xs, ys []float64) float64 {
 }
 
 func capacity(names []string, targets map[string]*targetSamples) Capacity {
-	c := Capacity{PeakReserved: map[string]float64{}, AllocatableAtPeak: map[string]float64{}, PeakHolds: map[string]float64{}, MinFilesystemFree: map[string]float64{}, PeakHelperPids: map[string]float64{}, PeakHelperMemory: map[string]float64{}, PeakActiveSessions: map[string]float64{}, ArtifactBytes: map[string]float64{}}
+	c := Capacity{MaxReservedByResource: map[string]float64{}, PeakReserved: map[string]float64{}, AllocatableAtPeak: map[string]float64{}, PeakHolds: map[string]float64{}, MinFilesystemFree: map[string]float64{}, PeakHelperPids: map[string]float64{}, PeakHelperMemory: map[string]float64{}, PeakActiveSessions: map[string]float64{}, ArtifactBytes: map[string]float64{}}
 	for _, n := range names {
 		t := targets[n]
 		for _, s := range t.all {
@@ -901,6 +902,11 @@ func capacity(names []string, targets map[string]*targetSamples) Capacity {
 				continue
 			}
 			v := s.Values
+			// Ties in machine count may have different disk and compute holds.
+			// These maxima may come from different observations.
+			for k, x := range byLabel(v, "shapebox_capacity_reserved", "resource") {
+				c.MaxReservedByResource[k] = math.Max(c.MaxReservedByResource[k], x)
+			}
 			if m, ok := sum(v, "shapebox_capacity_reserved_machines", nil); ok && m >= c.PeakReservedMachines {
 				c.PeakReservedMachines = m
 				// Keep both maps from the same observation, even if incomplete.
@@ -995,7 +1001,7 @@ func Markdown(r Report) string {
 	}
 	streamMarkdown(&b, r)
 	c := r.Capacity
-	fmt.Fprintf(&b, "\n## Capacity\n\n- Peak reserved machines: %.0f\n- Peak reserved: %v (allocatable at peak: %v)\n- Peak running machines: %.0f\n- Peak holds: %v\n- Peak active sessions: %v\n- Minimum filesystem free bytes: %v\n- Peak helper cgroup pids: %v\n- Peak helper cgroup memory bytes: %v\n- Artifact bytes produced: %v\n", c.PeakReservedMachines, c.PeakReserved, c.AllocatableAtPeak, c.PeakRunningMachines, c.PeakHolds, c.PeakActiveSessions, c.MinFilesystemFree, c.PeakHelperPids, c.PeakHelperMemory, c.ArtifactBytes)
+	fmt.Fprintf(&b, "\n## Capacity\n\n- Peak reserved machines: %.0f\n- Reserved at peak machine count: %v (allocatable at peak: %v)\n- Independent reservation maxima: %v\n- Peak running machines: %.0f\n- Peak holds: %v\n- Peak active sessions: %v\n- Minimum filesystem free bytes: %v\n- Peak helper cgroup pids: %v\n- Peak helper cgroup memory bytes: %v\n- Artifact bytes produced: %v\n", c.PeakReservedMachines, c.PeakReserved, c.AllocatableAtPeak, c.MaxReservedByResource, c.PeakRunningMachines, c.PeakHolds, c.PeakActiveSessions, c.MinFilesystemFree, c.PeakHelperPids, c.PeakHelperMemory, c.ArtifactBytes)
 	b.WriteString("\n## Process trends (steady phase)\n\n| Target | Metric | Baseline | Max | Final | Slope/hour | Samples |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, t := range r.Trends {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %d |\n", t.Target, t.Metric, f3(t.Baseline), f3(t.Max), f3(t.Final), f3(t.SlopePerHour), t.SteadySamples)
