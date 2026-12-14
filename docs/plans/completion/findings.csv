@@ -118,9 +118,9 @@ INS-08,medium,fixed,G1,,G1,../../security/findings-register.md#ins-08,verify on 
 INS-09,medium,open,S04,L14,G1,../../security/findings-register.md#ins-09,pending,
 INS-10,medium,open,S07,L01,G1,../../security/findings-register.md#ins-10,inventory reviewed - retain baseline status,../../reports/hardware-admission-2026-12-13.md
 INS-11,medium,open,S07,,G1,../../security/findings-register.md#ins-11,Desk review prepared. Human decisions and two-host report pending.,../../reports/g0-gap-review-2026-12-14.md
-INS-12,medium,open,S10,L01,G1,../../security/findings-register.md#ins-12,pending,
+INS-12,medium,open,S10,L01,G1,../../security/findings-register.md#ins-12,Native amd64 development Compose passed. Emulated crashes remain unexplained.,../../reports/s10-amd64-compose-2026-12-14.md
 INS-13,medium,open,S11,L03,G1,../../security/findings-register.md#ins-13,local access review - retain baseline status,../../design/identity-access-matrix.md
-INS-14,low,open,S10,L01,G1,../../security/findings-register.md#ins-14,fixed within stated scope. Manual renewal documented and tested on ARM64. No automatic rotation or native amd64 credit.,../../reports/s10-dashboard-renewal-2026-12-14.md
+INS-14,low,open,S10,L01,G1,../../security/findings-register.md#ins-14,fixed within stated scope. Manual renewal documented and tested on ARM64 and native amd64. Automatic rotation excluded.,../../reports/s10-amd64-compose-2026-12-14.md
 INS-15,low,open,S07,,G1,../../security/findings-register.md#ins-15,Local Chromium verified. Original November browser remains unidentified.,../../reports/ins-15-compatibility-2026-12-14.md#browser-executable-verification
 INS-16,low,open,S16,L07,G1,../../security/findings-register.md#ins-16,pending,
 INS-17,high,needs-lab-evidence,S12,L01 L14,G1,../../security/findings-register.md#ins-17,pending,
