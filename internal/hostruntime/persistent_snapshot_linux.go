@@ -211,14 +211,22 @@ func publishSnapshotPairWithClone(ctx context.Context, dir string, p Profile, r 
 		// completed clone; an interrupted partial clone remains explicitly uncertain.
 		fd, e := unix.Openat(dest, n, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 		if e == unix.EEXIST {
-			old, seal, er := snapshotDisk(dest, n)
-			if er == nil {
-				seal, er = hashRetained(ctx, old, seal)
-				old.Close()
-			}
 			src.Close()
-			if er != nil || !sameDiskContents(seal, want) {
+			old, seal, er := snapshotDisk(dest, n)
+			if er != nil {
 				return ErrRecoveryRequired
+			}
+			seal, er = hashRetained(ctx, old, seal)
+			if er != nil || !sameDiskContents(seal, want) {
+				old.Close()
+				return ErrRecoveryRequired
+			}
+			// A prior clone may have completed just before its file sync.
+			// Matching cached bytes and syncing the directory are insufficient.
+			er = durableSyncFile(old, "snapshot-capture-replay:"+n)
+			old.Close()
+			if er != nil {
+				return er
 			}
 			continue
 		}
