@@ -219,3 +219,46 @@ removed. The original cached image digest was rechecked.
 | Cached QCOW2 | `fc67069636d7c8afa5b71d1497f8c6628d026a0781d7ac743ec5f25995c72ee1` |
 | Linux ARM64 test binary, independently rebuilt at `1072f7adf` | `d08887ab71d5394c9c4146ee6b2034b2abf23ed55a71cb9bda21c9818711f87b` |
 | Second run log | `9ab5c9175a71eea97bbe7fb0eed9737539aded62081b08ff34fcae2d2d01e22e` |
+
+### Paired disk growth and cleanup on 14 December
+
+A second offline Rocky VM with the same configuration ran the
+[measurement fixture](../../internal/hostruntime/checkpoint_xfs_measure_linux_test.go).
+On a disposable XFS mount with a trusted root-owned 0700 test parent,
+set `SHAPEBOX_CHECKPOINT_TEST_PARENT` to that directory. Run the Linux
+hostruntime test binary as root with `SHAPEBOX_XFS_RESTORE_MEASURE=1`,
+`-test.v -test.timeout=60s -test.run '^TestLocalCheckpointRestorePrivatePayload$/^xfs_measure$'`.
+This selects the measurement in place of the ordinary fixture. Require
+the explicit subtest pass, eight XFS_PAIR records and XFS_RESULT.
+A passing content test can still report inconclusive space recovery.
+
+Two 32 MiB synthetic disks passed through the production restore path
+up to the pre-boot cgroup refusal. Each round overwrote and synced the
+next 4 MiB on each clone. All 16 writes preserved the source files and
+dense controls. Independent reconstruction matched all 16 recorded
+disk hashes. The dense copies were a test control only.
+
+| Observation | Result |
+| --- | ---: |
+| Initial XFS available bytes | 8,361,250,816 |
+| Guarded restore time and mount growth | 102,083 µs and 53,248 bytes |
+| Dense disk copy time and additional mount growth | 64,687 µs and 67,305,472 bytes |
+| Peak sampled growth including sources and controls | 202,338,304 bytes |
+| Directory removal time | 4,056 µs |
+| First sustained return to baseline after removal | 3,269,955 µs |
+| Confirmation after removal | 5,287,774 µs across 22 post-removal samples |
+
+The first sample after removal still showed 202,317,824 bytes in use
+above baseline. Available space eventually exceeded baseline by
+1,167,360 bytes. The detector required two seconds at or above baseline
+with gaps no longer than 500 ms. Other guest writes and frees affect
+these mount-wide counters. The two timed operations perform different
+work. This single run establishes neither a performance ranking nor a
+reclamation deadline for installed workloads. No Firecracker guest ran.
+The fixture parent was removed, the VM shut down, its temporary files
+were deleted and the cached image digest still matched.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Linux ARM64 measurement binary | `0c5bd01b68158300b69dc39efa611c155ba4ad3295e25a28600999a69d9a7ea9` |
+| Guest result log without disk padding | `fdad1e9664e29e23eebbb3c44ded96854559c5f41ff9c5a0553501c6805525bb` |
