@@ -165,6 +165,7 @@ type RestartSnapshot struct {
 	Target                     Target
 	ControlPlaneUnit           Unit
 	ControlPlaneSHA256         string
+	HelperConfigSHA256         string
 	NodeConfigSHA256           string // installed configuration after the installer rewrites input paths
 	ControlPlane, Node, Helper RunningUnit
 	Persistent                 []VMM
@@ -227,13 +228,17 @@ func ReviewRestartContinuity(a Approval, p serviceinstall.Plan, operation, contr
 	if err := reviewTarget(a, p, beforeCP.Target); err != nil {
 		return err
 	}
+	helper, ok := serviceinstall.InstalledFileBytes(p, beforeCP.Target.HelperConfig)
+	if !ok || beforeCP.HelperConfigSHA256 != fmt.Sprintf("%x", sha256.Sum256(helper)) {
+		return errors.New("installed helper configuration differs from plan")
+	}
 	if !id32(operation) || !digest64(controlPlaneSHA256) || !beforeCP.valid(operation, controlPlaneSHA256) {
 		return errors.New("invalid restart baseline")
 	}
 	last := beforeCP.At
 	for _, s := range []RestartSnapshot{afterCP, beforeNode, afterNode} {
 		if !s.valid(operation, controlPlaneSHA256) || s.At <= last || s.Target != beforeCP.Target ||
-			s.NodeConfigSHA256 != beforeCP.NodeConfigSHA256 ||
+			s.NodeConfigSHA256 != beforeCP.NodeConfigSHA256 || s.HelperConfigSHA256 != beforeCP.HelperConfigSHA256 ||
 			s.Helper != beforeCP.Helper || s.Persistent[0] != beforeCP.Persistent[0] {
 			return errors.New("restart target or persistent process changed")
 		}

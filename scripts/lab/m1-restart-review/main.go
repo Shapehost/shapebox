@@ -5,12 +5,15 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
 
+	"github.com/shapehost/shapebox/internal/nodeclient"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"github.com/shapehost/shapebox/scripts/lab/m1review"
 )
@@ -23,6 +26,7 @@ const maxInput = 65536
 type request struct {
 	Approval           m1review.Approval          `json:"approval"`
 	Plan               serviceinstall.Plan        `json:"plan"`
+	NodeConfigSource   []byte                     `json:"node_config_source"`
 	Operation          string                     `json:"operation"`
 	ControlPlaneSHA256 string                     `json:"control_plane_sha256"`
 	Snapshots          []m1review.RestartSnapshot `json:"snapshots"`
@@ -49,7 +53,21 @@ func review(src io.Reader) bool {
 		return false
 	}
 	s := req.Snapshots
-	return m1review.ReviewRestartContinuity(req.Approval, req.Plan, req.Operation, req.ControlPlaneSHA256, s[0], s[1], s[2], s[3]) == nil
+	if m1review.ReviewRestartContinuity(req.Approval, req.Plan, req.Operation, req.ControlPlaneSHA256, s[0], s[1], s[2], s[3]) != nil {
+		return false
+	}
+	// The format-4 source pin covers the original bytes, including whitespace.
+	// Reject ambiguous names inside the base64 payload as well as the envelope.
+	var cfg nodeclient.Config
+	if len(req.NodeConfigSource) > 16384 || jsonv2.Unmarshal(req.NodeConfigSource, &cfg, jsonv2.RejectUnknownMembers(true)) != nil ||
+		cfg.ExpectedNodeID != req.Approval.NodeID || cfg.AutoQualification != req.Plan.AutomaticQualification ||
+		cfg.ServerCAFile != req.Plan.ServerCA.Path || cfg.NodeCAFile != req.Plan.NodeCA.Path {
+		return false
+	}
+	// Reproduce the installer's path rewrites only after checking its source
+	// pin. Continuity above binds all four node IDs and installed digests.
+	installed, err := serviceinstall.DeriveTeardownFile(req.Plan, "/etc/shapebox-services/node.json", req.NodeConfigSource)
+	return err == nil && fmt.Sprintf("%x", sha256.Sum256(installed)) == s[0].NodeConfigSHA256
 }
 
 func run(args []string, src io.Reader, dst io.Writer) bool {

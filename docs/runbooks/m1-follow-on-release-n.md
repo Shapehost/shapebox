@@ -44,14 +44,19 @@ nothing from this page.
 
 | ID | Prerequisite | Check |
 | --- | --- | --- |
-| P-LW1 | LW1 D–E passed on install A, report merged; LW1 F done or running | the LW1 report; `BOOT_A` recorded |
+| P-LW1 | LW1 D–E passed on install A, report merged; LW1 F completed before any workload or restart | the LW1 report; `BOOT_A` recorded |
 | P-LW2 | LW2 has **not** started (R2, R3, R5 only) | coordinator's window record |
 | P-PINS | the pins PR has merged, every pin row is populated, and `AWAITING = False` | Verify the merged revision and flag, then run `python3 -I scripts/lab/test_m1_followon_pins.py`. The test also passes in placeholder mode. |
 | P-TOOL | `m1f_live.py` runs under the Mac's `/usr/bin/python3 -I` from the clean checkout `K` | `git -C "$K" status --porcelain --ignored` is empty |
 | P-R4 | (R4 only) the coordinator wrote the D4 answer and the R4 slot; nothing after R4 needs install A's node | task brief |
 | P-OWN | the coordinator holds lab02 and writes this window's scope | task brief |
 
-Stop before starting if any one fails.
+Stop before starting if any one fails. **R2 remains held on install A.**
+Check the [observer prerequisites](../reports/m1-format4-2026-12-13.md#before-the-installed-run)
+before creating a machine. LW1 H-N2 requires reboot recovery, which this
+observer currently excludes. Do not remove recovery settings to fit the
+observer. Require compatible reviewed tooling, a qualified template,
+capacity and quota before scheduling the run.
 
 ## Conventions
 
@@ -60,6 +65,13 @@ The [LW1 conventions](release-n-lab02-install.md#conventions) apply unchanged:
 fresh-cycle stop conditions, and the boot-ID stop against `BOOT_A`. In addition:
 
 ```bash
+# Override the LW1 wrapper so a failed transport returns its status.
+send() {
+  local rc=0
+  /usr/bin/python3 "$Q" "$1" < "$2" || rc=$?
+  printf 'qga_exit=%s\n' "$rc"
+  return "$rc"
+}
 M=$K/scripts/lab/m1_followon
 RUN=m1f-<YYYYMMDD>-<1..12 [a-z0-9]>     # one per follow-on; never reused
 E=$TOOLS/release-n-m1f-$DAY             # new evidence directory per sitting, 0700
@@ -109,7 +121,12 @@ Tunnel open (LW1 F conventions), `m1f.conf` written. Each restart payload is
 sent once. For process continuity, use the [four R2 observations](../reports/m1-format4-2026-12-13.md#four-observations)
 around steps 3 and 5. The bounded display in the restart payload cannot
 establish the full inventory. Keep the independent review result with the
-health, journal and rediscovery evidence.
+health, journal and rediscovery evidence. For each restart use a distinct
+`restart-<side>.sh` and output prefix, with the same side in `SIDE` and
+the confirmation. Before sending, wait until the guest UTC clock has
+advanced beyond the preceding observation or restart second. Use that
+action's UTC `restart_at` for rediscovery. The observer's monotonic `At`
+has a different origin. Independently confirm a heartbeat after completion.
 
 1. `L precheck`. Pass: exit 0. It refuses unless `shapebox` is the pinned binary,
    NODE is Ready, its maintenance plan is empty, drained and without retained
@@ -117,7 +134,8 @@ health, journal and rediscovery evidence.
    no request record for `$RUN-create` or `$RUN-delete`.
 2. `L create`, then `L running --wait 600`. Pass: the create operation
    `succeeded`, and the machine is `running`/`running` with `runtime_current:
-   true` on NODE.
+   true` on NODE. Match the create operation ID with the running machine's
+   `current_operation_id`. Retain that ID independently of the cgroup.
 3. CP restart:
 
    ```bash
@@ -151,14 +169,22 @@ health, journal and rediscovery evidence.
    restart, the plan still settled. The record keeps the reported generation
    before and after. A changed generation is recorded, not failed. The report
    says whether re-qualification ran.
-9. `L result`. `$E/m1f/r2.result` is `pass` only if 1–7 (and 8, if run)
-   passed.
+9. Run `L result`. A `pass` in `$E/m1f/r2.result` covers the workstation
+   records only. Require successful transport, one action record and a
+   passing guest verdict for every attempted restart, including step 8
+   if attempted. Retain all four observations, a successful [offline
+   verdict](../reports/m1-format4-2026-12-13.md#review-on-the-workstation),
+   the independent health and rediscovery checks, deletion and settled
+   evidence. Missing evidence prevents acceptance even if the file says
+   `pass`.
 
 ## R3. Installer negatives (G2, G5)
 
 After R2 step 7 (the payload refuses while any VMM, persistent leaf or smoke
 process exists). `SHAPEBOX_CLI_SHA` is release N's `bin/shapebox`, and `PLAN_SHA` is the
 SHA-256 of the exact bytes of `/root/service-plan.json` reviewed in LW1 D.
+This file hash differs in scope from the embedded `plan_sha256` used for
+the R2 approval.
 
 1. **Changed plan digest.**
 

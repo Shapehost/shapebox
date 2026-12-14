@@ -19,7 +19,7 @@ import (
 )
 
 func TestBracketedRead(t *testing.T) {
-	for _, fault := range []string{"", "first", "last", "restart", "unit changed", "cp changed", "node config changed", "missing digest", "lost mount", "empty", "many", "first census", "last census", "ticks", "moved", "clock"} {
+	for _, fault := range []string{"", "first", "last", "restart", "unit changed", "cp changed", "node config changed", "helper config changed", "missing helper digest", "missing digest", "lost mount", "empty", "many", "first census", "last census", "ticks", "moved", "clock"} {
 		t.Run("read-"+fault, func(t *testing.T) {
 			calls, scans := 0, 0
 			read := func() (observation, error) {
@@ -30,6 +30,10 @@ func TestBracketedRead(t *testing.T) {
 				o := observation{node: m1review.RunningUnit{PID: 70}, cpUnit: m1review.Unit{Name: "shapebox-control-plane.service"}}
 				o.target.MountID = "42"
 				o.cpDigest, o.nodeDigest = strings.Repeat("a", 64), strings.Repeat("b", 64)
+				o.helperDigest = strings.Repeat("e", 64)
+				if fault == "missing helper digest" {
+					o.helperDigest = ""
+				}
 				if fault == "missing digest" {
 					o.cpDigest = ""
 				}
@@ -43,6 +47,8 @@ func TestBracketedRead(t *testing.T) {
 						o.cpDigest = strings.Repeat("c", 64)
 					case "node config changed":
 						o.nodeDigest = strings.Repeat("d", 64)
+					case "helper config changed":
+						o.helperDigest = strings.Repeat("f", 64)
 					case "lost mount":
 						o.target.MountID = ""
 					}
@@ -84,7 +90,7 @@ func TestBracketedRead(t *testing.T) {
 				return
 			}
 			if err != nil || got.ControlPlaneSHA256 != strings.Repeat("a", 64) || got.NodeConfigSHA256 != strings.Repeat("b", 64) ||
-				calls != 2 || scans != 2 || !got.Complete || got.At != 55*time.Second || got.Node.PID != 70 || got.Target.MountID != "42" || got.Persistent[0].StartTicks != 99 {
+				got.HelperConfigSHA256 != strings.Repeat("e", 64) || calls != 2 || scans != 2 || !got.Complete || got.At != 55*time.Second || got.Node.PID != 70 || got.Target.MountID != "42" || got.Persistent[0].StartTicks != 99 {
 				t.Fatal("missing snapshot evidence")
 			}
 		})
@@ -196,10 +202,10 @@ func TestInstallationBindings(t *testing.T) {
 	}
 	got, err := withBindings(o, root, data)
 	if err != nil || got.cpDigest != fmt.Sprintf("%x", sha256.Sum256(cp)) || got.nodeDigest != fmt.Sprintf("%x", sha256.Sum256(raw)) ||
-		got.target.NodeID != cfg.ExpectedNodeID || got.target.HostState != data+"/service-agent" {
+		got.helperDigest != fmt.Sprintf("%x", sha256.Sum256([]byte("{}"))) || got.target.NodeID != cfg.ExpectedNodeID || got.target.HostState != data+"/service-agent" {
 		t.Fatal("valid process binding refused")
 	}
-	for name, mode := range map[string]os.FileMode{binary: 0755, "/etc/shapebox-services/node.json": 0600} {
+	for name, mode := range map[string]os.FileMode{binary: 0755, helperConfig: 0600, "/etc/shapebox-services/node.json": 0600} {
 		if err := os.Chmod(root+name, 0644); err != nil {
 			t.Fatal(err)
 		}
@@ -209,6 +215,24 @@ func TestInstallationBindings(t *testing.T) {
 		if err := os.Chmod(root+name, mode); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for _, n := range []int{0, 65537} {
+		write(helperConfig, make([]byte, n))
+		if _, err := withBindings(o, root, data); err == nil {
+			t.Fatal("invalid helper config size accepted")
+		}
+	}
+	write(helperConfig, []byte("{}"))
+	activeHelper := root + "/proc/22/root" + helperConfig
+	if err := os.Rename(activeHelper, activeHelper+".old"); err != nil {
+		t.Fatal(err)
+	}
+	write("/proc/22/root"+helperConfig, []byte("{}"))
+	if _, err := withBindings(o, root, data); err == nil {
+		t.Fatal("different helper config inode accepted")
+	}
+	if err := os.Rename(activeHelper+".old", activeHelper); err != nil {
+		t.Fatal(err)
 	}
 	write("/proc/21/root"+nodeConfig, bytes.Replace(raw, []byte(cfg.ExpectedNodeID), []byte(strings.Repeat("b", 32)), 1))
 	if _, err := withBindings(o, root, data); err == nil {

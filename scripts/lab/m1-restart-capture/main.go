@@ -35,10 +35,10 @@ var digest = regexp.MustCompile("^[0-9a-f]{64}$")
 var id = regexp.MustCompile("^[0-9a-f]{32}$")
 
 type observation struct {
-	target               m1review.Target
-	cpDigest, nodeDigest string
-	cpUnit               m1review.Unit
-	cp, node, helper     m1review.RunningUnit
+	target                             m1review.Target
+	cpDigest, nodeDigest, helperDigest string
+	cpUnit                             m1review.Unit
+	cp, node, helper                   m1review.RunningUnit
 }
 
 func capture(read func() (observation, error), census func() ([]m1review.VMM, error), now func() time.Duration) (m1review.RestartSnapshot, error) {
@@ -57,12 +57,12 @@ func capture(read func() (observation, error), census func() ([]m1review.VMM, er
 		return empty, refused
 	}
 	b, err := read()
-	if err != nil || a != b || !digest.MatchString(a.cpDigest) || !digest.MatchString(a.nodeDigest) {
+	if err != nil || a != b || !digest.MatchString(a.cpDigest) || !digest.MatchString(a.nodeDigest) || !digest.MatchString(a.helperDigest) {
 		return empty, refused
 	}
 	return m1review.RestartSnapshot{
 		Complete: true, At: at, Target: a.target, ControlPlaneUnit: a.cpUnit,
-		ControlPlaneSHA256: a.cpDigest, NodeConfigSHA256: a.nodeDigest,
+		ControlPlaneSHA256: a.cpDigest, NodeConfigSHA256: a.nodeDigest, HelperConfigSHA256: a.helperDigest,
 		ControlPlane: a.cp, Node: a.node, Helper: a.helper, Persistent: first,
 	}, nil
 }
@@ -75,7 +75,7 @@ func installedFile(path, active string, mode os.FileMode, limit int64, dst io.Wr
 		return refused
 	}
 	defer f.Close()
-	// The procfs executable link must name this open inode on both reads.
+	// The process path, if supplied, must name this open inode on both reads.
 	// The installed path itself must never be a symlink.
 	inspect := func() (os.FileInfo, error) {
 		st, err := f.Stat()
@@ -214,8 +214,11 @@ func withBindings(o observation, root, data string) (observation, error) {
 	}
 	t.NodeConfig, t.HelperConfig = nodeConfig, helperConfig
 	t.HostState, t.BoundState = filepath.Join(data, "service-agent"), bound
-	if !same(process(o.node.PID)+"/root"+bound, root+t.HostState, true) ||
-		!same(process(o.helper.PID)+"/root"+helperConfig, root+helperConfig, false) {
+	if !same(process(o.node.PID)+"/root"+bound, root+t.HostState, true) {
+		return o, refused
+	}
+	helper := sha256.New()
+	if installedFile(root+helperConfig, process(o.helper.PID)+"/root"+helperConfig, 0600, 65536, helper) != nil {
 		return o, refused
 	}
 	// Inspect only the non-secret node configuration. Never open tickets,
@@ -233,6 +236,7 @@ func withBindings(o observation, root, data string) (observation, error) {
 	if err != nil {
 		return observation{}, refused
 	}
+	o.helperDigest = fmt.Sprintf("%x", helper.Sum(nil))
 	o.cpDigest = fmt.Sprintf("%x", cp.Sum(nil))
 	o.nodeDigest = fmt.Sprintf("%x", sha256.Sum256(raw))
 	return o, nil

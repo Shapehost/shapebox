@@ -178,9 +178,14 @@ func TestRestartContinuity(t *testing.T) {
 	cp := Unit{"shapebox-control-plane.service", fmt.Sprintf("%x", sha256.Sum256(body)), true}
 	op := strings.Repeat("c", 32)
 	a, p, o := fixture(t, "/var/lib/agents-cloud")
+	helper, ok := serviceinstall.InstalledFileBytes(p, o.Target.HelperConfig)
+	if !ok {
+		t.Fatal("missing helper fixture")
+	}
 	sample := func(at time.Duration) RestartSnapshot {
 		return RestartSnapshot{
 			Complete: true, At: at, Target: o.Target, ControlPlaneUnit: cp,
+			HelperConfigSHA256: fmt.Sprintf("%x", sha256.Sum256(helper)),
 			ControlPlaneSHA256: releasePin, NodeConfigSHA256: strings.Repeat("e", 64),
 			ControlPlane: RunningUnit{101, strings.Repeat("1", 32), 0},
 			Node:         RunningUnit{102, strings.Repeat("2", 32), 0},
@@ -204,6 +209,12 @@ func TestRestartContinuity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*sequence){
+		"helper configuration drift": func(s *sequence) { s[1].HelperConfigSHA256 = strings.Repeat("f", 64) },
+		"wrong helper throughout": func(s *sequence) {
+			for i := range s {
+				s[i].HelperConfigSHA256 = strings.Repeat("e", 64)
+			}
+		},
 		"other release throughout": func(s *sequence) {
 			for i := range s {
 				s[i].ControlPlaneSHA256 = strings.Repeat("f", 64)

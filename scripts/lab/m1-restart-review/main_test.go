@@ -14,9 +14,19 @@ import (
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/installer"
+	"github.com/shapehost/shapebox/internal/nodeclient"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"github.com/shapehost/shapebox/scripts/lab/m1review"
 )
+
+func helperHash(t *testing.T, p serviceinstall.Plan) string {
+	t.Helper()
+	raw, ok := serviceinstall.InstalledFileBytes(p, "/etc/shapebox-services/helper.json")
+	if !ok {
+		t.Fatal("missing installed helper configuration")
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
 
 func fixture(t *testing.T) request {
 	const data = "/var/lib/shapebox"
@@ -39,11 +49,29 @@ func fixture(t *testing.T) request {
 		HelperPreflightFile: p.HelperPreflight.Path, SmokeProfileFile: profile.Path,
 		Runtime: &serviceinstall.RuntimeConfig{TrustFile: trust.Path, Capacity: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072}},
 	}
+	cfg := nodeclient.Config{
+		ExpectedNodeID: strings.Repeat("b", 32), ServerURL: "https://127.0.0.1:18443",
+		ServerCAFile: p.ServerCA.Path, NodeCAFile: p.NodeCA.Path, TicketFile: "/etc/shapebox-input/ticket",
+		StateDirectory: data + "/service-agent", HelperSocket: "/run/shapebox-helper/helper.sock",
+		AutoQualification: true, RuntimeReconciliation: true, LifecycleReconciliation: true,
+		ExecReconciliation: true, FileReconciliation: true, TerminalRelay: true, DesktopRelay: true,
+		FileStreamRelay: true, RelayProjectPercent: 50,
+	}
+	source := append(encode(t, cfg), '\n')
+	p.NodeConfig.SHA256 = fmt.Sprintf("%x", sha256.Sum256(source))
 	p = serviceinstall.SealPlan(p)
 	if err := serviceinstall.ValidatePlan(p); err != nil {
 		t.Fatal(err)
 	}
-	a := m1review.Approval{Format: 4, PlanSHA256: p.Digest, NodeID: strings.Repeat("b", 32)}
+	a := m1review.Approval{Format: 4, PlanSHA256: p.Digest, NodeID: cfg.ExpectedNodeID}
+	// Construct expected installed bytes independently of the reviewer.
+	const creds = "/run/credentials/shapebox-node.service/"
+	cfg.NodeCAFile, cfg.ServerCAFile, cfg.TicketFile = creds+"node-ca.pem", creds+"server-ca.pem", creds+"ticket"
+	cfg.StateDirectory = "/var/lib/shapebox-node"
+	installed, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	unit := func(name, body string) m1review.Unit {
 		return m1review.Unit{Name: name, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(body))), NoDropIns: true}
@@ -63,13 +91,16 @@ func fixture(t *testing.T) request {
 	service := func(pid int) m1review.RunningUnit {
 		return m1review.RunningUnit{PID: pid, InvocationID: fmt.Sprintf("%032x", pid)}
 	}
-	r := request{Approval: a, Plan: p, Operation: op, ControlPlaneSHA256: strings.Repeat("d", 64)}
+	r := request{Approval: a, Plan: p, NodeConfigSource: source, Operation: op, ControlPlaneSHA256: strings.Repeat("d", 64)}
+	helperDigest := helperHash(t, p)
 	for i := range 4 {
 		s := m1review.RestartSnapshot{
 			Complete: true, At: time.Duration(i+1) * time.Second, Target: target,
 			ControlPlaneUnit:   unit("shapebox-control-plane.service", string(body)),
-			ControlPlaneSHA256: r.ControlPlaneSHA256, NodeConfigSHA256: strings.Repeat("e", 64),
-			ControlPlane: service(101), Node: service(102), Helper: service(103),
+			ControlPlaneSHA256: r.ControlPlaneSHA256,
+			HelperConfigSHA256: helperDigest,
+			NodeConfigSHA256:   fmt.Sprintf("%x", sha256.Sum256(installed)),
+			ControlPlane:       service(101), Node: service(102), Helper: service(103),
 			Persistent: []m1review.VMM{{PID: 104, StartTicks: 777, Cgroup: hostruntime.DelegatedCgroupRoot + "/persistent/" + op}},
 		}
 		if i >= 1 {
@@ -125,18 +156,21 @@ func TestReviewInput(t *testing.T) {
 	check(t, append(bytes.Clone(raw), raw...), false)
 	check(t, raw[:len(raw)-1], false)
 	for name, change := range map[string][2]string{
-		"missing release pin": {`"control_plane_sha256":"` + r.ControlPlaneSHA256 + `",`, ""},
-		"missing CP digest":   {`"ControlPlaneSHA256":"` + r.ControlPlaneSHA256 + `",`, ""},
-		"missing node digest": {`"NodeConfigSHA256":"` + r.Snapshots[0].NodeConfigSHA256 + `",`, ""},
-		"duplicate operation": {`"operation":`, `"operation":"private","operation":`},
-		"escaped duplicate":   {`"Restarts":0`, `"Re\u0073tarts":1,"Restarts":0`},
-		"alias":               {`"Restarts":0`, `"restarts":0`},
-		"missing zero":        {`,"Restarts":0`, ""},
-		"null zero":           {`"Restarts":0`, `"Restarts":null`},
-		"unknown field":       {`"Complete":true`, `"private":1,"Complete":true`},
-		"plan alias":          {`"plan_sha256":`, `"PLAN_SHA256":`},
-		"invalid unicode":     {`"Complete":true`, `"Complete":"\uD800"`},
-		"overflow":            {`"StartTicks":777`, `"StartTicks":18446744073709551616`},
+		"missing source":        {`"node_config_source":` + string(fields["node_config_source"]) + ",", ""},
+		"invalid base64":        {string(fields["node_config_source"]), `"***"`},
+		"missing release pin":   {`"control_plane_sha256":"` + r.ControlPlaneSHA256 + `",`, ""},
+		"missing CP digest":     {`"ControlPlaneSHA256":"` + r.ControlPlaneSHA256 + `",`, ""},
+		"missing node digest":   {`"NodeConfigSHA256":"` + r.Snapshots[0].NodeConfigSHA256 + `",`, ""},
+		"missing helper digest": {`"HelperConfigSHA256":"` + r.Snapshots[0].HelperConfigSHA256 + `",`, ""},
+		"duplicate operation":   {`"operation":`, `"operation":"private","operation":`},
+		"escaped duplicate":     {`"Restarts":0`, `"Re\u0073tarts":1,"Restarts":0`},
+		"alias":                 {`"Restarts":0`, `"restarts":0`},
+		"missing zero":          {`,"Restarts":0`, ""},
+		"null zero":             {`"Restarts":0`, `"Restarts":null`},
+		"unknown field":         {`"Complete":true`, `"private":1,"Complete":true`},
+		"plan alias":            {`"plan_sha256":`, `"PLAN_SHA256":`},
+		"invalid unicode":       {`"Complete":true`, `"Complete":"\uD800"`},
+		"overflow":              {`"StartTicks":777`, `"StartTicks":18446744073709551616`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mutated := bytes.Replace(raw, []byte(change[0]), []byte(change[1]), 1)
@@ -144,6 +178,70 @@ func TestReviewInput(t *testing.T) {
 				t.Fatal("fixture did not change")
 			}
 			check(t, mutated, false)
+		})
+	}
+}
+
+func TestInstalledConfigBinding(t *testing.T) {
+	for name, change := range map[string]func(*request){
+		"missing source bytes":      func(r *request) { r.NodeConfigSource = nil },
+		"same JSON different bytes": func(r *request) { r.NodeConfigSource = bytes.TrimSpace(r.NodeConfigSource) },
+		"substituted source": func(r *request) {
+			r.NodeConfigSource = bytes.Replace(r.NodeConfigSource, []byte("/ticket"), []byte("/other-ticket"), 1)
+		},
+		"source hash used as installed": func(r *request) {
+			for i := range r.Snapshots {
+				r.Snapshots[i].NodeConfigSHA256 = r.Plan.NodeConfig.SHA256
+			}
+		},
+		"consistent wrong installed hash": func(r *request) {
+			for i := range r.Snapshots {
+				r.Snapshots[i].NodeConfigSHA256 = strings.Repeat("f", 64)
+			}
+		},
+		"consistent wrong helper hash": func(r *request) {
+			for i := range r.Snapshots {
+				r.Snapshots[i].HelperConfigSHA256 = strings.Repeat("f", 64)
+			}
+		},
+		"approval and observations disagree with source": func(r *request) {
+			r.Approval.NodeID = strings.Repeat("e", 32)
+			for i := range r.Snapshots {
+				r.Snapshots[i].Target.NodeID = r.Approval.NodeID
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := fixture(t)
+			change(&r)
+			check(t, encode(t, r), false)
+		})
+	}
+}
+
+func TestPinnedSourceMustBeUnambiguous(t *testing.T) {
+	// Reseal so the digest check alone cannot account for these refusals.
+	for name, change := range map[string]func([]byte) []byte{
+		"duplicate": func(b []byte) []byte { return bytes.Replace(b, []byte("{"), []byte(`{"expected_node_id":"other",`), 1) },
+		"alias": func(b []byte) []byte {
+			return bytes.Replace(b, []byte("expected_node_id"), []byte("EXPECTED_NODE_ID"), 1)
+		},
+		"too large":       func(b []byte) []byte { return append(b, bytes.Repeat([]byte(" "), 16385-len(b))...) },
+		"wrong server CA": func(b []byte) []byte { return bytes.Replace(b, []byte("/server.pem"), []byte("/other.pem"), 1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := fixture(t)
+			r.NodeConfigSource = change(r.NodeConfigSource)
+			r.Plan.NodeConfig.SHA256 = fmt.Sprintf("%x", sha256.Sum256(r.NodeConfigSource))
+			r.Plan = serviceinstall.SealPlan(r.Plan)
+			r.Approval.PlanSHA256 = r.Plan.Digest
+			for i := range r.Snapshots {
+				r.Snapshots[i].HelperConfigSHA256 = helperHash(t, r.Plan)
+			}
+			if err := serviceinstall.ValidatePlan(r.Plan); err != nil {
+				t.Fatal(err)
+			}
+			check(t, encode(t, r), false)
 		})
 	}
 }
