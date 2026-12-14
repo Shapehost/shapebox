@@ -390,11 +390,58 @@ archive and their provenance. Use only a new isolated Ubuntu 24.04 x86-64
 KVM guest with that exact hostname and SMBIOS UUID, a dedicated
 `/var/lib/agents-cloud` mount, 24 GiB free after staging and 6 GiB available
 RAM. The build downloads Ubuntu and package inputs and requires the original
-builder's tools and trusted keyrings. Stage the reviewed copy and inputs at
-the plan's exact paths under root control. From the trusted guest checkout
-run the reviewed `build_commands` in order in one Bash process as root,
-stopping on any failure. Review the output and set `ANDROID_IMAGE_DIR` as
-described below before running the separate `candidate_check`. Retain the
+builder's tools and trusted keyrings. Only the
+original lab guests can run the checked-in kernel and archive producers.
+A fresh guest cannot substitute different bytes or establish provenance.
+
+### Check the staged disposable build guest
+
+After separate host approval, stage regular, root-owned, single-link files
+on the new guest. Keep the checkout, all inputs and their parent directories
+free of concurrent writers, symlinks and group or other write access. Use
+a fresh dedicated writable data filesystem that allows execution. Stage
+only the following files, preserving the verified bytes.
+
+| Guest path | Source |
+| --- | --- |
+| `/root/android-build/plan.json` | Reviewed plan from the Mac |
+| `/root/android-build/build-android-disposable.sh` | Copy from the same verified bundle |
+| `/root/android-build/guest-agent` | Verified B.1 release's `bin/guest-agent` |
+| `/root/android-build/redroid14.tar` | Verified ReDroid archive |
+| `/root/android-build/android-text-ime.apk` | Pinned text IME |
+| `/var/lib/agents-cloud/artifacts/vmlinux-6.1.167-android-nft-candidate` | Verified Android kernel |
+| `/usr/bin/busybox` | Pinned executable from the guest's trusted package |
+
+Keep the checkout outside both staging and data directories. Do not copy
+release signing keys or credentials. The read-only
+[guest check](../../scripts/lab/android_disposable_admit.py) requires exactly
+the five staging files. The data volume may also contain `lost+found`.
+Stop if either directory contains any other state. Never remove existing
+files to make this check pass.
+
+From the same trusted checkout on the guest as root, set `PLAN_SHA256`
+from the separately retained Mac receipt over a trusted channel. Run the
+following check before authorizing a build.
+
+```sh
+PATH=/usr/sbin:/usr/bin python3 -IB scripts/lab/android_disposable_admit.py \
+  --plan-sha256 "$PLAN_SHA256"
+```
+
+This compares the reviewed plan, generated builder, all six input hashes,
+guest identity, OS, required tools, data mount and available resources.
+Retain stdout with the Mac receipt. It records the boot ID and observed
+headroom. It cannot verify artifact provenance, reserve capacity, prove
+isolation, confirm download availability or approve building. The guest
+relies on the Mac release verification. Stop on any failure, change of
+boot or change of inputs. Use only a newly prepared plan containing this
+check. Old plans will fail verification.
+
+For the approved build, set the same `PLAN_SHA256` in a clean root Bash
+process and run the reviewed `build_commands` in order in that shell.
+They repeat the check before invoking the builder. Stop on any failure.
+Review the output and set `ANDROID_IMAGE_DIR` as described below before
+running the separate `candidate_check`. Retain the
 receipt, build log and verified candidate evidence for the separate pin
 review. Remove only the new guest and its disposable files after evidence
 and required artifacts are preserved. No installation, enrollment, policy

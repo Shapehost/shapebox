@@ -45,7 +45,10 @@ def render(record, pin, identity):
     inputs = {STAGE + SCRIPT: sha_text(script.encode()), release.KERNEL_PATH: release.KERNEL_SHA,
               GUEST: agent, ARCHIVE: release.ARCHIVE_SHA, IME: release.TEXT_IME_SHA,
               '/usr/bin/busybox': release.BUSYBOX_SHA}
-    commands = ['set -euo pipefail', 'unset ANDROID_IMAGE_DIR', f'test "$(hostname)" = {HOST}',
+    commands = ['set -euo pipefail', 'unset ANDROID_IMAGE_DIR', 'export PATH=/usr/sbin:/usr/bin',
+                'python3 -IB scripts/lab/android_disposable_admit.py '
+                '--plan-sha256 "${PLAN_SHA256:?supply the independently retained plan digest}"',
+                f'test "$(hostname)" = {HOST}',
                 f'test "$(cat /sys/class/dmi/id/product_uuid)" = {identity}',
                 'test "$(systemd-detect-virt --vm)" = kvm']
     commands += [f"echo '{digest}  {path}' | sha256sum --strict -c -" for path, digest in inputs.items()]
