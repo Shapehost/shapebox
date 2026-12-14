@@ -2005,6 +2005,24 @@ and one failure. Three device fixtures in
 All test containers were removed. Both lab nodes stayed off.
 No installed service, issuer or upgrade was exercised.
 
+### Workflow and backup observations
+
+The [snapshot reader](../../runbooks/m3-05-offline-snapshot-readback.md)
+at `f5e6e375b` checks the root and data device numbers before accepting
+either hash set. The [persistent workflow](../../runbooks/linux-user-workflow.md)
+at `3c35867f2` requires two distinct boots and installed package state.
+The CLI regression in `ba7460add` exercised four lifecycle operations
+through loopback HTTP and PostgreSQL 16.16 with simulated node reports.
+Refresh merged pins before installed tests. At `f9143d0c1` the
+[backup alert](../../runbooks/alerts.md#shapeboxbackupstatusmissing)
+detected missing status from one dedicated target while another still
+reported. Prometheus 2.55.1 and 3.7.3 passed the rule tests offline.
+
+The [boot harness](../../../scripts/lab/README.md) at `86cad7311`
+records both initial disk hashes and retains the private run directory
+on uncertain cgroup cleanup. Five offline tests passed. No new installed
+boot or cleanup was attempted.
+
 ## Next dispatch
 
 1. **L08D with S29** verified [100 cycles and settlement](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification) for `service-split-42deeea7e95b`. The [32 retained markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check) block L01. Preserve them. The isolated fixtures have settled. Require a new preflight before another host action.

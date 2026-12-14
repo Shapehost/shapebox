@@ -105,7 +105,7 @@ build cache. The hosted times are wall times of the whole job on
 | `checkpoint` | `go test ./internal/checkpoint`; its own job because it is the slowest package after hostruntime (`TestCheckpointIOErrorInjectionAtEveryDurableBoundary` alone took 557 s) | 767 s | 24 min 27 s |
 | `nodeclient` | `go test ./internal/nodeclient`, `-timeout 110m`; its own job because the package takes about 29 minutes on the 4-CPU lab-host runner ([TST-137](security/findings-register.md#tst-137)) | 1,714 s (4 CPUs) | 4 min 50 s (test 174 s) |
 | `postgres` (machines) | `go test -tags integration ./internal/machines` | 770 s | 24 min 21 s |
-| `postgres` (httpapi) | `go test -tags integration ./internal/httpapi` | 139 s | 5 min 59 s |
+| `postgres` (httpapi) | Build `cmd/shapebox` and set `SHAPEBOX_INVENTORY_CLI` for `go test -tags integration ./internal/httpapi`. This includes the [persistent workflow lifecycle contract](runbooks/linux-user-workflow.md) and inventory pagination. | 139 s | 5 min 59 s |
 | `postgres` (migrations) | `go test -tags integration ./migrations` | 19 s | 2 min 25 s |
 | `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 4 min 45 s |
 | `postgres` (other) | `go test -tags integration` of every other package that has an integration-tagged test file or a test that reads `SHAPEBOX_TEST_DATABASE_URL`, found at run time (the job prints the list and fails if it is empty). Today: `./cmd/control-plane`, `./internal/audit`, `./internal/auth`, `./internal/cprecovery`, `./internal/m3teardown`, `./internal/operations`, `./internal/sharedlimit`, `./internal/snapshotstore` and `./scripts/lab/d03-cp-observe` | 46 s | 5 min 4 s |

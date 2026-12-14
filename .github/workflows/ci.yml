@@ -333,6 +333,12 @@ jobs:
           else
             read -ra pkgs <<< "$PACKAGES"
           fi
+          if [ "$PACKAGES" = ./internal/httpapi ]; then
+            cli_dir=$(mktemp -d)
+            trap 'rm -rf -- "$cli_dir"' EXIT
+            export SHAPEBOX_INVENTORY_CLI="$cli_dir/shapebox"
+            go build -o "$SHAPEBOX_INVENTORY_CLI" ./cmd/shapebox
+          fi
           go test -tags integration -count=1 -timeout 50m "${pkgs[@]}"
 
   # cmd/shapebox's PostgreSQL tests require SHAPEBOX_TEST_DATABASE_URL to name

@@ -287,7 +287,7 @@ The terminal reading followed the last progress sample by 79.407 seconds.
 
 The previous observer checked guest process continuity and sampled host
 memory against the resumed VMM. It could still accept a source exit
-from a different process at cycle 50. At `763c081cd`, the observer
+from a different process at cycle 50. At `a47ae2df9`, the observer
 also checks the first exit against the original owner, each subsequent
 exit against the preceding VMM identity, and each new resume against
 the running machine's current operation. Node identity, node generation
