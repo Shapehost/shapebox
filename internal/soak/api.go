@@ -131,17 +131,6 @@ func NewUserAPI(ctx context.Context, cfg Config, runID string) (*UserAPI, error)
 }
 
 func (a *UserAPI) rotateLocked(ctx context.Context) error {
-	if a.client != nil {
-		if a.pins[a.client] > 0 {
-			if a.retired == nil {
-				a.retired = map[*userclient.Client]bool{}
-			}
-			a.retired[a.client] = true
-		} else {
-			a.client.Close()
-		}
-		a.client = nil
-	}
 	a.rotation++
 	dir := filepath.Join(a.cfg.StateDirectory, fmt.Sprintf("%s-%04d", a.runID, a.rotation))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -154,6 +143,18 @@ func (a *UserAPI) rotateLocked(ctx context.Context) error {
 	if err = c.Login(ctx, a.cfg.Email, a.password); err != nil {
 		c.Close()
 		return err
+	}
+	// Keep the current client and request budget until replacement succeeds.
+	// A failed rotation must not leave the next inventory poll without a client.
+	if a.client != nil {
+		if a.pins[a.client] > 0 {
+			if a.retired == nil {
+				a.retired = map[*userclient.Client]bool{}
+			}
+			a.retired[a.client] = true
+		} else {
+			a.client.Close()
+		}
 	}
 	a.client, a.requests = c, 0
 	return nil
