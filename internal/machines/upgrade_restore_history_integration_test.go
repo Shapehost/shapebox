@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -25,6 +26,20 @@ func TestUpgradeReconcileFencedBackups(t *testing.T) {
 		t.Skip("requires PostgreSQL tools and a separate disposable restore server")
 	}
 	db, ctx, actor, genesis, _, p := upgradeInstallationFixture(t, false)
+	// Different URLs or databases can still point to the same cluster.
+	// Refuse before signing a grant, taking a backup or creating a target.
+	admin := openTarget(t, restoreURL)
+	clusterID := func(conn *sql.DB) string {
+		t.Helper()
+		var id string
+		if err := conn.QueryRowContext(ctx, "SELECT system_identifier::text FROM pg_catalog.pg_control_system()").Scan(&id); err != nil {
+			t.Fatal("cannot verify PostgreSQL cluster identity", err)
+		}
+		return id
+	}
+	if clusterID(db) == clusterID(admin) {
+		t.Fatal("source and restore must use independent PostgreSQL clusters")
+	}
 	var schema string
 	if err := db.QueryRowContext(ctx, "SELECT current_schema()").Scan(&schema); err != nil {
 		t.Fatal(err)
@@ -116,7 +131,6 @@ func TestUpgradeReconcileFencedBackups(t *testing.T) {
 	}
 	p.ID = strings.Repeat("f", 32)
 	newer, _ := issue(pin, "second")
-	admin := openTarget(t, restoreURL)
 	for _, tc := range []struct {
 		name, path, digest, other string
 		want                      upgradeRestoreCounts
