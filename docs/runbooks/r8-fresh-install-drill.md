@@ -1,5 +1,10 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
+**14 December 2026 UTC** · [The fourth Paris rehearsal](../reports/r8-fresh-install-drill-2026-12-14-fourth.md)
+passed step 5 on `52ecfca9c`. Both source disk checks passed. The heartbeat
+expired before step 6 could register capacity. The node was revoked and
+the installation was torn down. The helper exited with a recovery error.
+
 **14 December 2026** · [The third Paris rehearsal](../reports/r8-fresh-install-drill-2026-12-14-third.md)
 failed at step 5 on `d59f16339`. IPv6 denial passed. The runtime could
 not verify that both source images were unchanged. Later checks matched
@@ -759,6 +764,15 @@ counters and deletes it after the deny phase). The trace does not show the
 creation: the helper passes the table text to `nft -f -` on standard input.
 
 ### 6. Workload (25 min)
+
+Read `shapebox user nodes` again before setting capacity. Verify the
+same node ID and pool, a recent heartbeat, Ready state, current Linux
+smoke and approved artifact policy. Preserve the sequence and heartbeat
+time at both checks. If readiness was lost, stop before mutation and
+record the refusal. Review the [generation metrics](../generation-measurement.md)
+before stopping the helper. Confirm zero machines and owners for the
+enrolled cleanup path in step 10. Stop both observers as in step 7.
+Do not cancel a redeemed ticket or assume a failed smoke receipt.
 
 The artifact policy is registered (step 5). Set the node capacity and project
 quota, register the template, then create one persistent Linux machine and wait
