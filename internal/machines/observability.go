@@ -419,6 +419,16 @@ type StepCursor struct {
 // this can still be missed; step histograms are approximate by design.
 const StepSettle = 10 * time.Second
 
+// One cutoff per statement lets PostgreSQL use both bounds of the cursor
+// index. A volatile clock_timestamp() here scans and filters the entire
+// unsettled tail even when there are no eligible transitions.
+const operationStepSamplesSQL = `SELECT t.created_at,t.operation_id,t.transition_key,o.action,t.target_status,COALESCE(p.target_status,'pending'),
+ EXTRACT(EPOCH FROM t.created_at-COALESCE(p.created_at,o.created_at))::float8,EXTRACT(EPOCH FROM t.created_at-o.created_at)::float8
+ FROM operation_transitions t JOIN operations o ON o.id=t.operation_id
+ LEFT JOIN operation_transitions p ON p.operation_id=t.operation_id AND p.resulting_revision=t.expected_revision
+ WHERE (t.created_at,t.operation_id,t.transition_key)>($1,$2,$3) AND t.created_at<=statement_timestamp()-make_interval(secs=>$4)
+ ORDER BY t.created_at,t.operation_id,t.transition_key LIMIT $5`
+
 // OperationStepSamples returns step durations for transitions created after
 // cursor (at most limit, 1..4096) and the advanced cursor. A zero cursor is
 // initialised to the current settled time without returning samples, so a
@@ -443,12 +453,7 @@ func (s *Store) OperationStepSamples(ctx context.Context, cursor StepCursor, lim
 		}
 		return nil, StepCursor{At: at}, nil
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT t.created_at,t.operation_id,t.transition_key,o.action,t.target_status,COALESCE(p.target_status,'pending'),
- EXTRACT(EPOCH FROM t.created_at-COALESCE(p.created_at,o.created_at))::float8,EXTRACT(EPOCH FROM t.created_at-o.created_at)::float8
- FROM operation_transitions t JOIN operations o ON o.id=t.operation_id
- LEFT JOIN operation_transitions p ON p.operation_id=t.operation_id AND p.resulting_revision=t.expected_revision
- WHERE (t.created_at,t.operation_id,t.transition_key)>($1,$2,$3) AND t.created_at<=clock_timestamp()-make_interval(secs=>$4)
- ORDER BY t.created_at,t.operation_id,t.transition_key LIMIT $5`, cursor.At, cursor.Operation, cursor.Key, StepSettle.Seconds(), limit)
+	rows, e := tx.QueryContext(ctx, operationStepSamplesSQL, cursor.At, cursor.Operation, cursor.Key, StepSettle.Seconds(), limit)
 	if e != nil {
 		return nil, cursor, e
 	}
