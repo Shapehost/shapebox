@@ -18,6 +18,9 @@ python3 -B -m unittest discover -s scripts/lab -p 'test_release_n_lab02_install_
 go test -count=1 -run '^TestM1FollowOnPlanDigestMatchesPlanHash$' ./internal/serviceinstall
 ```
 
+- Python 3.12.13 passed all 71 fake-tree cases and four pin checks
+  in 278.332 seconds. The final pin checks also passed independently
+  after the publication-mode tests were updated.
 - The [pin check](../../scripts/lab/test_m1_followon_pins.py) in publication
   mode requires the flag to be false, the exact directory inventory and
   matching bytes. An isolated copy with all five placeholders and
