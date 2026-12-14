@@ -11,6 +11,39 @@ def check(value, message):
         raise RuntimeError(message)
 
 
+class ForkQueue:
+    """A synthetic upload queue with a root index and a binary data-disk object."""
+
+    def __init__(self, progress):
+        self.run_id = secrets.token_hex(16)
+        self.observations = progress['application_queue'] = []
+
+    def observe(self, run, stage, generation, *, write=False):
+        check(generation in ('captured', 'source', 'local', 'published'), 'Unknown upload generation')
+        # The guest computes the queue index from the actual upload. Derive
+        # both expected hashes independently here, outside the restored disks.
+        label = self.run_id + '-' + generation
+        payload = hashlib.sha256(label.encode() + b'\x00\xff\n').hexdigest()
+        index = hashlib.sha256((payload + '  upload.bin\n').encode()).hexdigest()
+        script = 'umask 077; queue=/var/lib/fork-queue; uploads=/data/fork-uploads\n'
+        if write:
+            if generation == 'captured':
+                script += 'mkdir "$queue" "$uploads"\n'
+            script += rf'''cd "$uploads"
+printf '%s\000\377\n' '{label}' >upload.bin
+sha256sum upload.bin >"$queue/pending"
+'''
+        script += r'''cd "$uploads"
+sha256sum -c "$queue/pending" >/dev/null
+sha256sum <"$queue/pending"
+sha256sum <upload.bin
+'''
+        output = run(script)
+        check(output == f'{index}  -\n{payload}  -\n', 'Fork queue differs at ' + stage)
+        self.observations.append(dict(stage=stage, generation=generation, index_sha256=index,
+                                      upload_sha256=payload))
+
+
 def prepare_initrd(fixture, filename):
     path = Path(filename)
     check(path.is_absolute(), 'Initrd must be absolute')
@@ -89,6 +122,8 @@ cat /etc/hostname
 """
     source_identity = exec_(script).splitlines()
     check(len(source_identity) == 2, 'Source identity unavailable')
+    queue = ForkQueue(progress)
+    queue.observe(exec_, 'before_stop', 'captured', write=True)
     boot = exec_('cat /proc/sys/kernel/random/boot_id').strip()
     graceful = GracefulShutdownFixture(execute=execute, request=request, wait=wait, state=state,
         roots=roots, state_directory=state_directory, node_id=node_id, endpoint=endpoint,
@@ -125,11 +160,13 @@ cat /etc/hostname
     check(exec_('cat /etc/machine-id; cat /etc/hostname').splitlines() == source_identity, 'Normal cold boot changed source identity')
     exec_("printf 'source-new-root\\n' >/snapshot-root; printf 'source-new-data\\n' >/data/snapshot-data")
     check(exec_('cat /snapshot-root /data/snapshot-data')=='source-new-root\nsource-new-data\n', 'Source divergence write failed')
+    queue.observe(exec_, 'source_restarted', 'captured')
+    queue.observe(exec_, 'source_changed', 'source', write=True)
     progress['source_diverged']=True
     graceful.stop(current, exec_('cat /proc/sys/kernel/random/boot_id').strip(), True)
     # Hold the worker before restore admission: the durable reference must deny
     # snapshot deletion before any copying can release that reference.
-    command('systemctl','stop','agents-cloud-node.service')
+    command('systemctl','stop','shapebox-node.service')
     try:
         restore_key = secrets.token_hex(16)
         code, body = request(catalog+'/restore', {'key':restore_key})
@@ -139,7 +176,7 @@ cat /etc/hostname
         check(request(catalog+'/delete', {'key':secrets.token_hex(16)})[0] == 409, 'Referenced snapshot deletion accepted')
         progress['restore_reference_exclusion'] = True
     finally:
-        command('systemctl','start','agents-cloud-node.service')
+        command('systemctl','start','shapebox-node.service')
     restored = wait(lambda:state('running',rid), 'Restored machine did not run', seconds=240)
     def identity():
         instance = json.loads(exec_('cat /etc/agents-cloud/instance.json', rid))
@@ -153,6 +190,10 @@ cat /etc/hostname
         return instance, values
     instance, values = identity()
     check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Restore did not retain captured pair')
+    def fork_exec(script):
+        return exec_(script, rid)
+    queue.observe(fork_exec, 'local_restore', 'captured')
+    queue.observe(fork_exec, 'local_changed', 'local', write=True)
     verify_peer('snapshot_restore')
     progress.update(identity_before_guest_agent=True, fresh_os_and_ssh_identity=True, old_pair_restored=True, stage='restored_cold_restart')
     boot = exec_('cat /proc/sys/kernel/random/boot_id',rid).strip()
@@ -163,6 +204,7 @@ cat /etc/hostname
     source_current=wait(lambda:state('running',source), 'Source verification start failed')
     check(exec_('cat /snapshot-root /data/snapshot-data')=='source-new-root\nsource-new-data\n', 'Restore rewound source pair')
     check(exec_('cat /etc/machine-id; cat /etc/hostname').splitlines()==source_identity, 'Restore changed source identity')
+    queue.observe(exec_, 'source_after_local_write', 'source')
     graceful.stop(source_current,exec_('cat /proc/sys/kernel/random/boot_id').strip(),True)
     progress['source_divergence_preserved_after_restore']=True
     verify_peer('source_verified_after_restore')
@@ -171,6 +213,7 @@ cat /etc/hostname
     check(identity()==(instance,values), 'Restored cold start regenerated identities')
     check(exec_('cat /proc/sys/kernel/random/boot_id',rid).strip()!=boot, 'Restored cold start reused guest')
     check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Restored cold start lost pair')
+    queue.observe(fork_exec, 'local_restarted', 'local')
     progress.update(cold_restart_identity_stable=True, stage='source_delete')
     check(request(endpoint+'/'+source+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Stopped source delete rejected')
     wait(lambda:state('deleted',source), 'Source delete failed')
@@ -179,13 +222,14 @@ cat /etc/hostname
     progress['snapshot_charge_survived_source_delete']=True
     check(request(catalog+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Snapshot delete rejected after restore complete')
     wait(lambda:snapshot('deleted'), 'Snapshot deletion failed')
+    queue.observe(fork_exec, 'local_after_snapshot_delete', 'local')
     if managed_publication_restore:
         check(published is not None and published.get('state') == 'released', 'Managed restore requires completed publication')
         check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Local snapshot deletion changed restored disks')
         check(request(endpoint+'/'+rid+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Local restored machine delete rejected before managed restore')
         wait(lambda:state('deleted',rid), 'Local restored machine delete failed before managed restore')
         from publication_restore_fixture import run as run_publication_restore
-        run_publication_restore(published=published,ready=ready,request=request,wait=wait,state=state,
+        run_publication_restore(queue=queue,published=published,ready=ready,request=request,wait=wait,state=state,
             execute=execute,endpoint=endpoint,project=project,source_id=source,peer_id=peer_id,
             prior_machine_id=rid,source_identity=source_identity,prior_values=values,
             graceful=graceful,verify_peer=verify_peer,sql=sql,command=command,state_directory=state_directory,

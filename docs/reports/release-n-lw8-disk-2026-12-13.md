@@ -241,12 +241,50 @@ disk hashes. The dense copies were a test control only.
 | Observation | Result |
 | --- | ---: |
 | Initial XFS available bytes | 8,361,250,816 |
+| Lowest sampled available bytes | 8,158,912,512 |
 | Guarded restore time and mount growth | 102,083 µs and 53,248 bytes |
 | Dense disk copy time and additional mount growth | 64,687 µs and 67,305,472 bytes |
 | Peak sampled growth including sources and controls | 202,338,304 bytes |
 | Directory removal time | 4,056 µs |
 | First sustained return to baseline after removal | 3,269,955 µs |
 | Confirmation after removal | 5,287,774 µs across 22 post-removal samples |
+
+### Independent replay of the offline XFS measurement
+
+The [retained log](evidence/release-n-lw8-disk-2026-12-13/xfs-measure.txt)
+contains all 16 write observations and all 22 post-removal observations.
+The [offline replay](../../scripts/lab/test_checkpoint_xfs_measure.py)
+checks its digest and reconstructs both 32 MiB disk hashes for every
+paired round from the seed pattern and the overwritten extents. It
+compares each sample with the initial available bytes and verifies the
+copy deltas, minimum headroom, peak growth and settlement interval.
+Run `python3 -B scripts/lab/test_checkpoint_xfs_measure.py` from the
+repository root. The replay passed on macOS and in a Linux container.
+It checks the log only. The original fixture performed the writes and
+compared the source disks and dense controls after each one. M0-05
+still requires installed workload measurements on the target volumes.
+
+After both writes in each round, the mount showed the following
+cumulative growth relative to the sample just after both dense controls
+were created. The source pair and both controls already existed at
+this baseline.
+
+| Round | Written per clone (MiB) | Additional mount usage (bytes) |
+| --- | ---: | ---: |
+| 1 | 4 | 8,437,760 |
+| 2 | 8 | 17,059,840 |
+| 3 | 12 | 25,452,544 |
+| 4 | 16 | 33,841,152 |
+| 5 | 20 | 42,270,720 |
+| 6 | 24 | 50,663,424 |
+| 7 | 28 | 59,273,216 |
+| 8 | 32 | 67,854,336 |
+
+The last nine readings were at or above the initial available bytes
+for 2,017,804 µs. The widest post-removal sample gap was 254,066 µs.
+The fixture recorded its decision timestamps just after logging each
+sample. This accounts for the small difference from its reported
+2,017,819 µs confirmation interval.
 
 The first sample after removal still showed 202,317,824 bytes in use
 above baseline. Available space eventually exceeded baseline by

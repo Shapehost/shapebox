@@ -49,7 +49,7 @@ def assert_pair_absent(pair):
         raise RuntimeError('Local snapshot pair still exists')
 
 
-def run(*, published, ready, request, wait, state, execute, endpoint, project,
+def run(*, queue, published, ready, request, wait, state, execute, endpoint, project,
         source_id, peer_id, prior_machine_id, source_identity, prior_values,
         graceful, verify_peer, sql, command, state_directory, pair_directory, progress, abort_import=None, expected_import_chunk=None):
     from graceful_shutdown_fixture import private_record
@@ -70,7 +70,7 @@ def run(*, published, ready, request, wait, state, execute, endpoint, project,
         "THEN RAISE EXCEPTION 'local restore sources still present'; END IF; END $$")
     path = '/v1/projects/'+project+'/publications/'+pid+'/restore'
     key = secrets.token_hex(16)
-    command('systemctl', 'stop', 'agents-cloud-node.service')
+    command('systemctl', 'stop', 'shapebox-node.service')
     try:
         code, body = request(path, {'key': key})
         check(code == 202 and isinstance(body.get('machine'), dict), 'Managed publication restore admission rejected')
@@ -88,7 +88,7 @@ def run(*, published, ready, request, wait, state, execute, endpoint, project,
             "' AND publication_id='"+pid+"' AND staging_mib=40 AND released_at IS NULL) THEN RAISE EXCEPTION 'managed restore admission hold missing'; END IF; END $$")
         progress['initial_import_staging_and_reference_held'] = True
     finally:
-        command('systemctl', 'start', 'agents-cloud-node.service')
+        command('systemctl', 'start', 'shapebox-node.service')
     if abort_import is not None:
         check(expected_import_chunk is not None, 'Import abort lacks captured chunk evidence')
         abort_import(admitted=admitted,published=published,expected=expected_import_chunk,progress=progress)
@@ -125,6 +125,8 @@ def run(*, published, ready, request, wait, state, execute, endpoint, project,
     instance, values = identity()
     check(exec_('cat /snapshot-root /data/snapshot-data') == 'snapshot-old-root\nsnapshot-old-data\n',
           'Managed restore did not preserve captured root/data markers')
+    queue.observe(exec_, 'publication_restore', 'captured')
+    queue.observe(exec_, 'publication_changed', 'published', write=True)
     verify_peer('managed_publication_restore')
     sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM publication_restore_references WHERE operation_id='"+operation+
         "' AND publication_id='"+pid+"' AND released_at IS NOT NULL) OR NOT EXISTS(" 
@@ -152,6 +154,7 @@ def run(*, published, ready, request, wait, state, execute, endpoint, project,
           'Managed restore cold start changed identity or reused the guest')
     check(exec_('cat /snapshot-root /data/snapshot-data') == 'snapshot-old-root\nsnapshot-old-data\n',
           'Managed restore cold start lost captured markers')
+    queue.observe(exec_, 'publication_restarted', 'published')
     verify_peer('managed_publication_restore_cold_restart')
     progress.update(cold_restart_identity_stable=True, cold_restart_reimported=False, stage='delete')
     check(request(endpoint+'/'+rid+'/delete', {'key': secrets.token_hex(16)})[0] == 202,
