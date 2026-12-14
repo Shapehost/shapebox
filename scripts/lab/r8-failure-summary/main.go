@@ -20,17 +20,19 @@ var operationID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // Never embed a receipt, arbitrary strings, map keys or error details here.
 type summary struct {
-	Scope              string                      `json:"scope"`
-	StartedAt          time.Time                   `json:"started_at"`
-	CompletedAt        time.Time                   `json:"completed_at"`
-	ErrorCode          string                      `json:"error_code"`
-	GuestReady         bool                        `json:"guest_ready"`
-	BlockProbeVerified bool                        `json:"block_probe_verified"`
-	CleanupVerified    bool                        `json:"cleanup_verified"`
-	FailedStage        string                      `json:"failed_stage,omitempty"`
-	IPv6Observation    hostruntime.IPv6Observation `json:"ipv6_observation,omitempty"`
-	IPv6Denied         *bool                       `json:"ipv6_denied,omitempty"`
-	IPv6Drops          *uint64                     `json:"last_recorded_ipv6_drops,omitempty"`
+	Scope                 string                      `json:"scope"`
+	StartedAt             time.Time                   `json:"started_at"`
+	CompletedAt           time.Time                   `json:"completed_at"`
+	ErrorCode             string                      `json:"error_code"`
+	GuestReady            bool                        `json:"guest_ready"`
+	BlockProbeVerified    bool                        `json:"block_probe_verified"`
+	CleanupVerified       bool                        `json:"cleanup_verified"`
+	SourceImagesUnchanged *bool                       `json:"source_images_unchanged,omitempty"`
+	NetworkPassed         *bool                       `json:"network_passed,omitempty"`
+	FailedStage           string                      `json:"failed_stage,omitempty"`
+	IPv6Observation       hostruntime.IPv6Observation `json:"ipv6_observation,omitempty"`
+	IPv6Denied            *bool                       `json:"ipv6_denied,omitempty"`
+	IPv6Drops             *uint64                     `json:"last_recorded_ipv6_drops,omitempty"`
 }
 
 func collect(src io.Reader, dst io.Writer) bool {
@@ -56,6 +58,13 @@ func collect(src io.Reader, dst io.Writer) bool {
 		Scope: "r8_qualification_failure", StartedAt: r.StartedAt.UTC(), CompletedAt: r.CompletedAt.UTC(),
 		ErrorCode: "smoke_failed", GuestReady: e.GuestReady, BlockProbeVerified: e.BlockProbeVerified,
 		CleanupVerified: e.CleanupVerified,
+	}
+	if s := e.Storage; s != nil && s.RootImageCloned && s.DataImageCloned {
+		out.SourceImagesUnchanged = &s.SourceImagesUnchanged
+	}
+	if n := e.Network; n != nil {
+		passed := n.Passed()
+		out.NetworkPassed = &passed
 	}
 	if n := e.Network; n != nil && n.IPv6Observation != "" {
 		if n.FailedStage != "ipv6-deny" || n.IPv6Denied ||

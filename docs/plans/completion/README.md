@@ -14,7 +14,11 @@ A separate guest passed native AMD64 Compose. The rental and its
 temporary SSH key were removed. A [second Paris installation](../../reports/r8-fresh-install-drill-2026-12-14-second.md)
 on `ce6daa1ff` reproduced the failure. The completed measurement did
 not verify denial. The node was revoked and the second rental and key
-were removed. The Linux window ends on 15 December at 16:36 UTC,
+were removed. A [third Paris installation](../../reports/r8-fresh-install-drill-2026-12-14-third.md)
+at `d59f16339` verified IPv6 denial but failed source disk verification.
+Teardown and revocation passed. A separate [Android builder](../../reports/android-builder-2026-12-14.md)
+verified both candidate disks for `5319f8aec`. The two guests, rented
+server and temporary key were removed. The Linux window ends on 15 December at 16:36 UTC,
 including cleanup.
 
 ## Capability status
@@ -180,7 +184,7 @@ Use the [window plan](../../lab-evidence-plan.md), [current hardware assessment]
 |---|---|
 | New Linux windows and equipment | The dual-boot parent is shared. Confirm power, time, resource reserve, current jobs and target ownership. Preserve unrelated VMs. The previous window does not carry over. |
 | Sustained test slots | [Lab02 cannot yield an automatic soak allocation](../../reports/release-n-capacity-2026-12-13.md#soak-allocation-preflight-on-14-december) with the current ladder and reserve. Earlier estimates allow 1–2 days per cycle run and about 3.5 days for smoke, review, 72 hours of uninterrupted load and reporting. Reserve cleanup time separately. Never splice shorter tests into a full soak. |
-| Android capacity | [All ten inputs matched offline](../../reports/m6-android-plan-2026-12-14.md#recovered-inputs-for-5319f8aec) for `5319f8aec`. A separate builder and installed cycles are still required. Current contract minimum is 6 vCPU, 20.5 GiB available memory and 196.375 GiB free disk. Recalculate before allocation. The assessed lab cannot meet it. Sparse disks do not provide physical headroom. |
+| Android capacity | [All ten inputs matched offline](../../reports/m6-android-plan-2026-12-14.md#recovered-inputs-for-5319f8aec) for `5319f8aec`. The [disposable build](../../reports/android-builder-2026-12-14.md) passed. Qualifying-node initrd evidence, installation and managed cycles are still required. Current contract minimum is 6 vCPU, 20.5 GiB available memory and 196.375 GiB free disk. Recalculate before allocation. The assessed lab cannot meet it. Sparse disks do not provide physical headroom. |
 | Second compute host | Confirm an independent physical failure domain, CPU compatibility, storage headroom, fencing and host identity. A sibling VM can test coordination only. |
 | Storage, witness and recovery | Prepare the agreed MinIO environment, a distinct recovery target, independent witness, disposable test credentials and wrapped off-host custody. Keep production credentials outside agent briefs. |
 | Identity and preview | Keep local sign-in available. Verify MFA after provider selection. Check [the preview base](../../runbooks/preview-domain.md), certificate and public suffix plan separately for each deployment. No external exposure during preparation. |
