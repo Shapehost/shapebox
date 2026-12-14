@@ -48,6 +48,11 @@ func failedOnlyDNSReceipt(q qualificationChallenge, g hostruntime.GenerationObse
 	return r
 }
 
+type renewalHeartbeat struct {
+	Sequence     int64                      `json:"sequence"`
+	Capabilities map[string]json.RawMessage `json:"capabilities"`
+}
+
 // renewalCP is a fake control plane for qualification renewals: challenge,
 // result, status and retirement, with a switchable heartbeat answer.
 type renewalCP struct {
@@ -66,6 +71,7 @@ type renewalCP struct {
 	// this status (the request is still counted).
 	refuseChallenge, refuseResult int
 	challenges                    int
+	lastHeartbeat                 renewalHeartbeat
 	// revokeQualification answers only the qualification requests with the
 	// typed revocation (the heartbeat itself is still accepted).
 	revokeQualification bool
@@ -172,10 +178,13 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 		case "/v1/nodes/rotate/ack":
 			json.NewEncoder(w).Encode(map[string]bool{"acknowledged": true})
 		case "/v1/nodes/heartbeat":
-			var input struct {
-				Sequence int64 `json:"sequence"`
+			var input renewalHeartbeat
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+				t.Error(err)
+				http.Error(w, "invalid heartbeat", http.StatusBadRequest)
+				return
 			}
-			json.NewDecoder(r.Body).Decode(&input)
+			cp.lastHeartbeat = input
 			json.NewEncoder(w).Encode(map[string]any{"id": cp.node, "sequence": input.Sequence, "state": "Validating", "linux_smoke_current": false})
 		case "/v1/nodes/qualification/challenge":
 			var input map[string]string
