@@ -272,7 +272,24 @@ class Fixture:
                               env=self.env(**env), capture_output=True, text=True, timeout=120)
 
     def sh(self, script, *args, **env):
-        return subprocess.run([str(OPS / script)] + [str(a) for a in args], env=self.env(**env),
+        child = self.env(**env)
+        if script in ('gate-watch.sh', 'rotation-watch.sh'):
+            # A real second boundary between the two initial date calls can
+            # consume a one-second test window before the first reading.
+            # Advance only by the watcher's requested sleeps. Start in the
+            # recent past so a passed gate is valid for real-time validation.
+            clock = self.root / 'watch-clock'
+            clock.mkdir(exist_ok=True)
+            write(clock / 'epoch', str(int(time.time()) - 120) + '\n', 0o600)
+            write(clock / 'date', """#!/bin/sh
+if [ "$1" = +%s ]; then cat "$WATCH_EPOCH"; else exec /bin/date "$@"; fi
+""", 0o755)
+            write(clock / 'sleep', """#!/bin/sh
+read -r now < "$WATCH_EPOCH" || exit 1
+echo "$((now + $1))" > "$WATCH_EPOCH"
+""", 0o755)
+            child.update(PATH=str(clock) + os.pathsep + child['PATH'], WATCH_EPOCH=str(clock / 'epoch'))
+        return subprocess.run([str(OPS / script)] + [str(a) for a in args], env=child,
                               capture_output=True, text=True, timeout=60)
 
     def validate(self, helper, *extra):
@@ -762,10 +779,7 @@ class RunAndWatchers(Base):
                                  GATE_ALLOW_CONTAINERS=''))
         env = dict(FAKE_PROFILE='trial-1', DOCKER_CONTEXT='wrong', DOCKER_HOST='unix:///wrong',
                    FAKE_DOCKER_NAME='colima-trial-1', FAKE_VM_HOSTNAME='colima-trial-1', FAKE_DOCKER_PS='')
-        # Skip the interval between successful mock readings only.
-        sleeper = write(self.f.bin / 'sleep', '#!/bin/sh\nexit 0\n', 0o755)
-        result = self.f.sh('gate-watch.sh', self.f.config, '5', **env)
-        sleeper.unlink()
+        result = self.f.sh('gate-watch.sh', self.f.config, '31', **env)
         self.assertEqual(result.returncode, 0, result.stderr)
         passed = (self.f.logs / 'gate.passed').read_text()
         self.assertIn('docker_name=colima-trial-1', passed)
