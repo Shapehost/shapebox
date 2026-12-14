@@ -888,7 +888,7 @@ values. The corresponding evidence check fails even within the scrape
 failure tolerance. Older recordings cannot reveal duplicates overwritten
 or nonfinite values dropped during collection.
 
-When combining runs, successful scrapes for the same target at the same
+When combining runs, successful scrapes for one target and phase at the same
 instant must agree on capacity and storage hold gauges. Conflicts fail
 `combined_window` before either reading can decide whether cleanup
 succeeded. Reordering the run directories cannot resolve the conflict.
