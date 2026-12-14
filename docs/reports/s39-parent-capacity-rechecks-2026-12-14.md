@@ -214,9 +214,9 @@ the last record. Truncation, an additional hard link or changed mode
 before dispatch also prevented the callback.
 
 Keep all attempts and reconcile missing handoffs independently. These
-checks assume trusted storage and exclusive scheduling. They cannot
-detect every change between observations or an equal-length rewrite
-of the same file. A new review of the pressure command's source pins
+checks assume trusted storage and exclusive scheduling. At `21e3704dc`
+they could miss an equal-length rewrite of the same file. The next
+section covers the additional check. A new review of the pressure command's source pins
 is required before use. No new permission, host observation, deployment
 or cleanup is implied.
 
@@ -227,3 +227,32 @@ networking disabled and all capabilities dropped.
 ```sh
 python3 -B -W error -m unittest discover -s scripts/lab -p 'test_parent_*.py'
 ```
+
+## Same-size journal rewrites
+
+Three synthetic cases on `866902c00` changed a unit name in the plan
+without changing file length or identity. Rewriting it after intent,
+completion or cleanup handoff let the queue return success in all three
+cases. The [coordinator](../../scripts/lab/m5_parent_capacity/coordinator.py)
+now stops at the first observed mismatch. In the first case no callback
+ran. In the second only the first callback ran. In the third both callbacks
+had already run, but the queue refused to return a result.
+
+The queue tracks the SHA-256 of the ASCII records it synced and checks
+the whole attempt at each journal check, including after final permission
+review. It reads through a duplicate of the original descriptor in blocks
+of at most 64 KiB, up to the coordinator's own byte count. A read error,
+early end or mismatched content stops further appends and prevents success.
+Repeated scans cost more as the journal grows. Keep these queues short
+and include verification time in the cleanup budget.
+
+All 56 parent tests passed from a clean export on macOS ARM64 with
+Python 3.9.6 using the discovery command above. The 25 coordinator tests
+include short reads, a transient read failure before handoff and a rewrite
+during final permission review. No lab host was contacted.
+
+The digest lives only in the active process. It cannot detect a change
+reversed between checks, authenticate a saved journal or establish cleanup.
+Exclusive scheduling, trusted storage and independent reconciliation
+remain necessary. Review the changed source pins before any deployment.
+LAB-07 still needs installed verification.
