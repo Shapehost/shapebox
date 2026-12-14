@@ -20,7 +20,17 @@ LICENCES = {
     VENDOR + 'xterm-LICENSE': ('@xterm/xterm', 'MIT'),
     VENDOR + 'addon-fit-LICENSE': ('@xterm/addon-fit', 'MIT'),
 }
-PUBLIC_PATHS = ('LICENSE', 'NOTICE', PROVENANCE, RFB, *LICENCES)
+XTERM_MANIFEST = VENDOR + 'manifest.json'
+PAKO_README = NOVNC + 'vendor/pako/README.md'
+PUBLIC_PATHS = ('LICENSE', 'NOTICE', PROVENANCE, RFB, *LICENCES, XTERM_MANIFEST, PAKO_README)
+VERSION = r'[0-9]+\.[0-9]+\.[0-9]+'
+XTERM_FILES = {
+    'xterm.js': '@xterm/xterm',
+    'xterm.css': '@xterm/xterm',
+    'xterm-LICENSE': '@xterm/xterm',
+    'addon-fit.js': '@xterm/addon-fit',
+    'addon-fit-LICENSE': '@xterm/addon-fit',
+}
 
 
 def _unique(pairs):
@@ -77,6 +87,36 @@ def _check_patch(public, hashes):
             raise ValueError('noVNC provenance file digest mismatch')
 
 
+def _source_versions(public, hashes):
+    # The notice and SPDX document share a producer. Use the same reviewed
+    # source records it reads, independently of both generated outputs.
+    if max(len(public[XTERM_MANIFEST]), len(public[PAKO_README])) > 65536:
+        raise ValueError('oversized browser version source')
+    readme = public[PAKO_README].decode('utf-8')
+    match = re.search(r'^https://github\.com/nodeca/pako, based on pako version ('
+                      + VERSION + r')\.$', readme, re.MULTILINE)
+    if not match or readme.count('based on pako version') != 1:
+        raise ValueError('missing or ambiguous pako version')
+    versions = {'pako': match[1], 'noVNC': '1.7.0'}
+    manifest = _document(public[XTERM_MANIFEST])
+    if manifest.keys() != XTERM_FILES.keys():
+        raise ValueError('review changed xterm manifest scope')
+    for name, package in XTERM_FILES.items():
+        row = manifest[name]
+        if not isinstance(row, dict) or row.get('package') != package:
+            raise ValueError('unexpected xterm package')
+        version, digest = row.get('version'), row.get('sha256')
+        if (not isinstance(version, str) or not re.fullmatch(VERSION, version)
+                or versions.get(package, version) != version):
+            raise ValueError('missing or inconsistent xterm version')
+        if (not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest)
+                or hashes.get(VENDOR + name, digest) != digest):
+            raise ValueError('xterm manifest digest mismatch')
+        versions[package] = version
+        hashes[VENDOR + name] = digest
+    return versions
+
+
 def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: bytes) -> dict:
     """Check THIRD_PARTY_NOTICES and control-plane SPDX against public bytes."""
     if not isinstance(commit, str) or not re.fullmatch('[0-9a-f]{40}', commit):
@@ -95,7 +135,7 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
             or references != [link.encode()]):
         raise ValueError('expected one exact source commit link in THIRD_PARTY_NOTICES')
 
-    hashes = {path: hashlib.sha256(public[path]).hexdigest() for path in (RFB, *LICENCES)}
+    hashes = {path: hashlib.sha256(public[path]).hexdigest() for path in (RFB, *LICENCES, PAKO_README)}
     _check_patch(public, hashes)
     doc = _document(spdx)
     packages = _index(doc.get('packages'), 'name')
@@ -104,8 +144,10 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
     if (doc.get('spdxVersion') != 'SPDX-2.3' or not isinstance(source, str)
             or f' built from source commit {commit} with ' not in source):
         raise ValueError('control-plane SPDX source mismatch')
-    if packages.get('noVNC', {}).get('versionInfo') != '1.7.0':
-        raise ValueError('control-plane SPDX noVNC release mismatch')
+    versions = _source_versions(public, hashes)
+    for component, version in versions.items():
+        if packages.get(component, {}).get('versionInfo') != version:
+            raise ValueError('control-plane SPDX release mismatch for ' + component)
     files = _index(doc.get('files'), 'fileName')
     for path, digest in hashes.items():
         if files.get('./' + path, {}).get('checksums') != [
@@ -116,9 +158,7 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
     # appends one LF only when the original licence lacks a final LF.
     rule = b'=' * 78 + b'\n'
     for path, (component, licence) in LICENCES.items():
-        version = packages.get(component, {}).get('versionInfo')
-        if not isinstance(version, str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
-            raise ValueError('missing browser package version for ' + component)
+        version = versions[component]
         name = path.removeprefix(NOVNC) if path.startswith(NOVNC) else path.removeprefix(VENDOR)
         heading = f'  {component} {version} ({name})\nRecognized as: {licence}\n'.encode()
         text = public[path]

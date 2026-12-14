@@ -39,8 +39,9 @@ class SourceNotices(unittest.TestCase):
             self.notices += (b'\n' + RULE + b'Applies to:\n'
                              + f'  {name} {version} ({path.removeprefix("novnc/")})\n'.encode()
                              + f'Recognized as: {licence}\n'.encode() + RULE + text.removesuffix(b'\n') + b'\n')
-        for path in (check.RFB, *check.LICENCES):
-            digest = hashlib.sha256(self.public[path]).hexdigest()
+        for path in (check.RFB, *check.LICENCES, check.PAKO_README, check.VENDOR + 'xterm.js',
+                     check.VENDOR + 'xterm.css', check.VENDOR + 'addon-fit.js'):
+            digest = hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
             files.append({'fileName': './' + path,
                           'checksums': [{'algorithm': 'SHA256', 'checksumValue': digest}]})
         self.spdx = {'spdxVersion': 'SPDX-2.3', 'packages': packages, 'files': files}
@@ -81,7 +82,7 @@ class SourceNotices(unittest.TestCase):
             self.public[check.PROVENANCE] = encoded({**self.provenance, 'local_patches': patches})
             with self.subTest(patches=patches), self.assertRaises(ValueError):
                 self.verify()
-        for path in ('core/rfb.js', 'LICENSE.txt', 'vendor/pako/LICENSE'):
+        for path in ('core/rfb.js', 'LICENSE.txt', 'vendor/pako/LICENSE', 'vendor/pako/README.md'):
             files = {**self.provenance['files'], path: 'a' * 64}
             self.public[check.PROVENANCE] = encoded({**self.provenance, 'files': files})
             with self.subTest(path=path), self.assertRaises(ValueError):
@@ -106,6 +107,43 @@ class SourceNotices(unittest.TestCase):
                 self.verify(spdx=encoded({**self.spdx, 'files': rows}))
         with self.assertRaises(ValueError):
             self.verify(spdx=encoded(self.spdx).replace(COMMIT.encode(), b'0' * 40))
+
+    def test_matching_notice_and_spdx_cannot_override_source_version(self):
+        for package in self.spdx['packages'][1:]:
+            name = package['name']
+            wrong = {**package, 'versionInfo': '99.99.99'}
+            packages = [wrong if row is package else row for row in self.spdx['packages']]
+            heading = f"  {name} {package['versionInfo']} (".encode()
+            notices = self.notices.replace(heading, f'  {name} 99.99.99 ('.encode())
+            self.assertNotEqual(notices, self.notices)
+            with self.subTest(component=name), self.assertRaises(ValueError):
+                self.verify(spdx=encoded({**self.spdx, 'packages': packages}), notices=notices)
+
+    def test_xterm_sources(self):
+        manifest = json.loads(self.public[check.XTERM_MANIFEST])
+        for name in manifest:
+            for field, value in [('version', '2.0.0'), ('version', None), ('package', 'other'),
+                                 ('sha256', '0' * 64)]:
+                bad = {**manifest, name: {**manifest[name], field: value}}
+                with self.subTest(name=name, field=field), self.assertRaises(ValueError):
+                    self.verify(public={**self.public, check.XTERM_MANIFEST: encoded(bad)})
+        for bad in (b'{}', encoded({**manifest, 'extra.js': {}}),
+                    b'{"xterm.js":{},' + encoded(manifest)[1:], encoded(manifest) + b' ' * 65536):
+            with self.assertRaises(ValueError):
+                self.verify(public={**self.public, check.XTERM_MANIFEST: bad})
+
+    def test_pako_source_must_identify_one_version(self):
+        original = self.public[check.PAKO_README]
+        for bad in (original * 2, original.replace(b'1.0.3.', b'1.0.3-rc.'),
+                    original.replace(b'1.0.3.', b'1.0.4.'), original + b' ' * 65536):
+            digest = hashlib.sha256(bad).hexdigest()
+            files = {**self.provenance['files'], 'vendor/pako/README.md': digest}
+            public = {**self.public, check.PAKO_README: bad,
+                      check.PROVENANCE: encoded({**self.provenance, 'files': files})}
+            spdx = encoded(self.spdx).replace(hashlib.sha256(original).hexdigest().encode(),
+                                              digest.encode())
+            with self.assertRaises(ValueError):
+                self.verify(public=public, spdx=spdx)
 
     def test_licence_text_and_attribution(self):
         for path in check.LICENCES:
