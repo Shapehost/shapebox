@@ -396,6 +396,12 @@ for(const engine of process.env.SHAPEBOX_DESKTOP_LIFECYCLE==='1'?['chromium','fi
    // The transport can be connected before xterm has painted its first row.
    await page.locator('#terminal-screen .xterm-rows > div').first().waitFor({state:'attached'});
    await input.focus();
+   // An offscreen xterm can buffer an echo without rendering any row.
+   // Check the product's reveal behavior without scrolling from the test.
+   await page.waitForFunction(()=>{
+    const row=document.querySelector('#terminal-screen .xterm-rows > div')?.getBoundingClientRect();
+    return row&&row.height>0&&row.top>=0&&row.bottom<=innerHeight;
+   },null,{timeout:5000});
    const {update,end}=await compositionInput(page,input,engine);
    let line='';
    const sample=async(text,compose,hold=false)=>{

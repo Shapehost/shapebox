@@ -440,7 +440,12 @@ let terminalPanel=null,terminalTarget=null;
 function terminalMachineAllowed(m){return terminalEnabled&&canManage&&m.desired_state==='running'&&m.observed_state==='running'&&m.runtime_current===true;}
 function clearTerminalPanel(){if(terminalPanel)terminalPanel.dispose();terminalPanel=null;terminalTarget=null;el('terminal-panel').hidden=true;el('terminal-screen').replaceChildren();el('terminal-target').textContent='';}
 function syncTerminalPanel(){if(!terminalTarget)return;const m=machines.find(value=>value.id===terminalTarget.machine);if(terminalTarget.waking&&projectID===terminalTarget.project&&canManage&&m&&['suspended','resuming','running'].includes(m.observed_state)){if(terminalMachineAllowed(m)){terminalTarget.generation=m.generation;terminalTarget.node=m.node_id;terminalTarget.waking=false;}return;}if(projectID!==terminalTarget.project||!m||!terminalMachineAllowed(m)||m.generation!==terminalTarget.generation||m.node_id!==terminalTarget.node)clearTerminalPanel();}
-function revealTerminalPanel(){el('terminal-panel').scrollIntoView?.({block:'start',behavior:'smooth'});const reconnect=el('terminal-reconnect');(reconnect.disabled?el('terminal-new'):reconnect).focus?.();}
+function revealTerminalPanel(){
+ // Focus can interrupt an animated scroll before xterm enters the viewport.
+ el('terminal-panel').scrollIntoView?.({block:'start',behavior:'instant'});
+ const reconnect=el('terminal-reconnect');
+ (reconnect.disabled?el('terminal-new'):reconnect).focus?.({preventScroll:true});
+}
 function openTerminalPanel(m,wake=false){if(!terminalMachineAllowed(m)&&!(wake&&terminalEnabled&&canManage&&m.desired_state==='suspended'&&m.observed_state==='suspended'))return;if(terminalTarget?.machine===m.id&&terminalTarget?.generation===m.generation){el('terminal-panel').hidden=false;revealTerminalPanel();return;}clearTerminalPanel();if(typeof window.AgentsTerminalUI!=='function'){el('machine-message').textContent='Terminal components are unavailable. Reload the page.';return;}terminalTarget={project:projectID,machine:m.id,generation:m.generation,node:m.node_id,waking:wake};el('terminal-panel').hidden=false;el('terminal-target').textContent='Machine '+m.id+' · generation '+m.generation;terminalPanel=new window.AgentsTerminalUI({element:el,api,project:projectID,machine:m.id,onDismiss:clearTerminalPanel});revealTerminalPanel();}
 let fileStreamPanel=null,fileStreamTarget=null;
 let androidPanel=null,androidTarget=null;
