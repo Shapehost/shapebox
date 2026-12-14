@@ -78,6 +78,28 @@ func TestSmokeSourceRunDeadlineDoesNotCancelCleanup(t *testing.T) {
 	}
 }
 
+func TestSmokeSourceRunExpiresDuringSuccessfulTeardown(t *testing.T) {
+	p, storage := smokeSourcePair(t)
+	synctest.Test(t, func(t *testing.T) {
+		run, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+		defer cancel()
+		time.Sleep(85 * time.Second)
+		clean, err := finishSmokeChecks(run, p, storage, func(cleanup context.Context) bool {
+			if run.Err() != nil {
+				t.Fatal("run expired before teardown")
+			}
+			time.Sleep(6 * time.Second)
+			if run.Err() != context.DeadlineExceeded || cleanup.Err() != nil {
+				t.Fatalf("run=%v cleanup=%v", run.Err(), cleanup.Err())
+			}
+			return true
+		})
+		if !clean || err == nil || storage.SourceImagesUnchanged || storage.Passed() {
+			t.Fatalf("run expired during teardown: clean=%t err=%v storage=%+v", clean, err, storage)
+		}
+	})
+}
+
 func TestSmokeSourceVerificationFailsClosed(t *testing.T) {
 	for _, change := range []string{"root", "data", "missing", "symlink", "empty", "oversized"} {
 		t.Run(change, func(t *testing.T) {
