@@ -97,3 +97,21 @@ premature compute release. A late close or directory sync failure could
 still leave a readable record. Neither failure nor power loss was injected.
 M2-03 still requires installed post-spawn cancellation and guest console
 evidence as described above.
+
+## Cancellation during launch record release
+
+Before `07e7cccde`, canceling the launch context at the end of the
+record release started a real test child. The regression test reaped it
+and failed. [The launch helper](../../internal/hostruntime/persistent_linux.go)
+now checks the context again after the filesystem work and before
+calling `Start`.
+
+On offline Linux ARM64, 16 focused hostruntime tests passed three times
+each without skips. [TestGuardedSpawnCanceledDuringCommit](../../internal/hostruntime/persistent_unspawned_linux_test.go)
+released the record, canceled the context and observed `context.Canceled`
+with no child. It then called the same restoration helper used by the
+launch error path and read back the original record.
+
+Cancellation can still arrive after the final check. This fixture does
+not measure cancellation after spawn, live VMM cleanup or client disconnect.
+The installed M2-03 requirements remain open.

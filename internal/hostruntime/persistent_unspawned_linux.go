@@ -153,7 +153,7 @@ func (s *persistentSession) restoreUnspawnedAfterFailedStart() error {
 	return nil
 }
 
-// releaseUnspawned is the spawn commit: the last step before command.Start.
+// releaseUnspawned commits the spawn before the final cancellation check.
 // Once it begins, the launch is no longer provably unspawned.
 func (s *persistentSession) releaseUnspawned() error {
 	if !s.unspawned {
