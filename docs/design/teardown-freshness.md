@@ -123,3 +123,11 @@ inventory tests passed three times each using the tracked
 that file and failed three fixture setups. The corrected invocation
 preserved the expected package-relative layout. These tests use disposable
 data, a real local lock and synthetic host facts.
+
+## Loopback transport rehearsal
+
+The [mutual TLS rehearsal](../reports/teardown-witness-loopback-2026-12-14.md)
+connected the private responder to both control-plane and node checks.
+The final node observation rejected a cached response and a freshly
+signed older tip. The reviewed head still passed in memory. Independent
+delivery and live authority remain open.
