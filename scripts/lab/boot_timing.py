@@ -279,16 +279,15 @@ class Serial(threading.Thread):
                     self.error = 'serial output exceeded 2 MiB'
                     self.ready.set()
                     return
-                try:
-                    self.log.write(line)
-                except ValueError:  # log closed after a failed sample
-                    return
+                self.log.write(line)
                 for name, literal in self.marks:
                     if name not in self.seen and literal.encode() in line:
                         self.seen[name] = (now - self.t0) / 1e9
                         self.order.append(name)
                 if self.marks[-1][0] in self.seen:
                     self.ready.set()
+        except (OSError, ValueError) as exc:
+            self.error = 'serial capture failed: ' + str(exc)
         finally:
             self.ready.set()
 
@@ -355,14 +354,20 @@ def sample(host, prof, run_id, kind, report_dir, fc, jailer, into, floor=None):
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             reader = Serial(proc.stdout, log, prof['marks'], t0)
             reader.start()
-            reader.ready.wait(prof['deadline'])
-            rec['marks_seconds'] = dict(reader.seen)
-            rec['marks_in_order'] = reader.order == [n for n, _ in prof['marks'] if n in reader.seen]
+            # Process launch consumes part of the interval measured from t0.
+            remaining = prof['deadline'] - (time.monotonic_ns() - t0) / 1e9
+            signalled = reader.ready.wait(max(0, remaining))
+            marks = rec['marks_seconds'] = dict(reader.seen)
+            rec['marks_in_order'] = list(marks) == [n for n, _ in prof['marks'] if n in marks]
+            if not signalled:
+                raise RuntimeError('ready mark deadline exceeded')
             if reader.error:
                 raise RuntimeError(reader.error)
-            if prof['marks'][-1][0] not in reader.seen:
+            if prof['marks'][-1][0] not in marks:
                 raise RuntimeError('VMM exited before the ready mark' if reader.eof else 'ready mark deadline exceeded')
-            missing = [n for n, _ in prof['marks'] if n not in reader.seen]
+            if marks[prof['marks'][-1][0]] > prof['deadline']:
+                raise RuntimeError('ready mark deadline exceeded')
+            missing = [n for n, _ in prof['marks'] if n not in marks]
             if missing:
                 raise RuntimeError('marks missing before ready: ' + ','.join(missing))
             after = host.residency([p for _, p in expectations])
@@ -372,6 +377,10 @@ def sample(host, prof, run_id, kind, report_dir, fc, jailer, into, floor=None):
             proc.wait(timeout=10)
             rec['teardown_seconds'] = round(time.monotonic() - t, 6)
             reader.join(5)
+            if reader.error:
+                raise RuntimeError(reader.error)
+            if reader.is_alive() or not reader.eof:
+                raise RuntimeError('serial capture did not drain')
         rec['completed'] = True
         rec['valid'] = rec['cache_state_verified'] and rec['marks_in_order']
     except BaseException as exc:
@@ -458,9 +467,12 @@ def locked(opts, host):
     report_dir = host.base / 'reports' / run_id
     report_dir.mkdir(mode=0o700)
     facts = host.facts()
+    # Both original lab machines are nested even when CPUID hides that fact.
+    if facts['hostname'] in ('agents-cloud-m0-01', 'agents-cloud-m0-02'):
+        facts['nested'] = True
     receipt = {'schema': SCHEMA, 'run_id': run_id, 'passed': False, 'tool_sha256': digest(__file__),
                'started_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-               'host': facts, 'parent_cache_controlled': not facts['nested'],
+               'host': facts, 'parent_cache_controlled': False,
                'runtime': PINS, 'profile': {'name': prof['name'], 'path': prof['path'], 'sha256': prof['sha256'],
                'kernel_sha256': prof['kernel'][1], 'initrd_sha256': prof['initrd'][1] if prof['initrd'] else None,
                'drives': [{'id': d['id'], 'mode': d['mode'], 'root': d['root'], 'sha256': d['sha256']} for d in prof['drives']],
@@ -475,7 +487,10 @@ def locked(opts, host):
         for pair in range(opts.pairs):
             for kind in ('cold', 'cached'):
                 floor = receipt['samples'][-1].get('resident_after_ready') if kind == 'cached' else None
-                sample(host, prof, run_id, kind, report_dir, fc, jailer, receipt['samples'], floor)
+                result = sample(host, prof, run_id, kind, report_dir, fc, jailer, receipt['samples'], floor)
+                if not result['cleanup_verified']:
+                    receipt['error'] = 'sample cleanup unverified: ' + result['id']
+                    return 1
         receipt['passed'] = len(receipt['samples']) == 2 * opts.pairs and all(s['valid'] for s in receipt['samples'])
     except BaseException as exc:
         receipt['error'] = repr(exc)
