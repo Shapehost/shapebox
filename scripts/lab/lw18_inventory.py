@@ -188,6 +188,19 @@ def processors(raw):
     return rows
 
 
+def topology_rows(text):
+    # lscpu reports fields either directly or under nested sections.
+    pending = decode(text)['lscpu']
+    check(isinstance(pending, list), 'invalid topology')
+    while pending:
+        row = pending.pop()
+        check(isinstance(row, dict) and isinstance(row.get('field'), str), 'invalid topology row')
+        children = row.get('children', [])
+        check(isinstance(children, list), 'ambiguous topology section')
+        pending.extend(children)
+        yield row['field'].strip().removesuffix(':'), row
+
+
 def inspect(document):
     raw = document['raw']
     fields = set(FILES) | set(COMMANDS) | {
@@ -208,9 +221,9 @@ def inspect(document):
     identifiers = [line for line in raw['os'].splitlines() if line.startswith(('ID=', 'VERSION_ID='))]
     check(raw['arch'] == 'x86_64' and sorted(identifiers) == ['ID=ubuntu', 'VERSION_ID="24.04"']
           and raw['cgroup'].strip() == 'cgroup2', 'unsupported host profile')
-    topology = decode(raw['topology'])['lscpu']
-    check([row['data'] for row in topology if row['field'].removesuffix(':') == 'Architecture'] == [raw['arch']]
-          and not any(row['field'].removesuffix(':') == 'Hypervisor vendor' and row['data'] for row in topology)
+    topology = list(topology_rows(raw['topology']))
+    check([row['data'] for label, row in topology if label == 'Architecture'] == [raw['arch']]
+          and not any(label == 'Hypervisor vendor' and row['data'] for label, row in topology)
           and re.search(r'^MemTotal:\s+[1-9]\d* kB$', raw['memory'], re.M),
           'missing topology or memory')
     cpus = processors(raw)
@@ -288,14 +301,9 @@ def topology_counts(text):
     # never frequency counters or a product inferred from online CPUs.
     labels = {'Socket(s)': 'sockets', 'Core(s) per socket': 'cores_per_socket',
               'Thread(s) per core': 'threads_per_core', 'NUMA node(s)': 'numa_nodes'}
-    pending = decode(text)['lscpu']
     counts = {}
-    while pending:
-        row = pending.pop()
-        children = row.get('children', [])
-        check(isinstance(children, list), 'ambiguous topology section')
-        pending.extend(children)
-        key = labels.get(row['field'].strip().removesuffix(':'))
+    for label, row in topology_rows(text):
+        key = labels.get(label)
         if key is not None:
             value = row.get('data')
             check(key not in counts and type(value) in (str, int) and re.fullmatch(r'[1-9][0-9]*', str(value)),

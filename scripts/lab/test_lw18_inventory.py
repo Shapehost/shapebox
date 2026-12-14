@@ -339,6 +339,14 @@ class InventoryTest(unittest.TestCase):
         self.assertIn('kernel_modules_package', result['differences'])
         self.assertFalse(result['admission'])
 
+    def test_nested_inventory_identity(self):
+        rows = json.loads(self.raw['topology'])['lscpu']
+        for field, value in [('Hypervisor vendor:', 'KVM'), ('Architecture:', 'x86_64')]:
+            section = {'field': 'Details:', 'children': [{'field': '  ' + field, 'data': value}]}
+            raw = dict(self.raw, topology=json.dumps({'lscpu': rows + [section]}))
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'topology'):
+                self.verify(raw)
+
     def test_pair_observed_topology(self):
         first = inv.receipt(self.raw), self.pins, self.directory
         doc, pins, directory = self.pair()

@@ -30,12 +30,14 @@ and the installed compatibility and fencing evidence for those decisions.
 
 ## Topology and full package comparison
 
-The expanded offline suite passed 20 tests on CPython 3.9.6, 3.12.13
+The expanded offline suite passed 21 tests on CPython 3.9.6, 3.12.13
 and 3.13.13 with warnings treated as errors. Each of four independent
 changes to the reported socket, cores per socket, threads per core and
 NUMA node counts produced its own difference. Nested sections and
 reordered counts compared equal. Missing, repeated or ambiguous counts
-prevented comparison.
+prevented comparison. The same traversal now checks architecture and
+hypervisor observations in nested sections. Before this correction, a
+nested vendor entry or duplicate architecture could go unreported.
 
 An additional unrelated package, a change to hold status and reordered
 package rows each produced only `packages_sha256`. No package content
