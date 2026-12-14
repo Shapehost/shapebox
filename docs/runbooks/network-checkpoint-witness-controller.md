@@ -365,6 +365,12 @@ python3.12 -B -m unittest discover -s scripts/lab -p test_checkpoint_network_wit
 
 ## Render the compact inventory offline
 
+The [full inventory exceeded the limit](../reports/s29-joint-flow-2026-12-14.md#full-inventory-limit-reached)
+at `23533ebbe`. Measure again at the selected revision. If the full
+render is refused for size, keep the full archive for comparison and
+use the separate network-only procedure below in a fresh directory.
+Never use output from a failed render.
+
 Use the [renderer](../../scripts/lab/checkpoint_network_manifest.py) from a
 trusted checkout matching the reviewed source commit. Supply the exact
 uncompressed Git tar that will be extracted into the fresh bundle. Keep
