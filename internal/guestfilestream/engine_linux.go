@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"golang.org/x/sys/unix"
 	"io"
@@ -205,6 +206,15 @@ func (e *Engine) open(parent context.Context) (*session, error) {
 	}
 	return s, nil
 }
+
+// Use the same strict field matching as the wire decoder during both
+// recovery and ordinary reads. A later field must never override an earlier
+// command, receipt or quarantine decision. Reject top-level null as well.
+func decodeJournalObject(raw []byte, dst any) bool {
+	raw = bytes.Trim(raw, " \t\n\r")
+	return len(raw) != 0 && raw[0] == '{' && jsonv2.Unmarshal(raw, dst, jsonv2.RejectUnknownMembers(true)) == nil
+}
+
 func readRecord(fd int, name string) (diskRecord, error) {
 	var out diskRecord
 	rawfd, e := openat(fd, name, unix.O_RDONLY|unix.O_NONBLOCK, 0)
@@ -221,9 +231,7 @@ func readRecord(fd int, name string) (diskRecord, error) {
 	if e != nil || int64(len(b)) != size {
 		return out, ErrUncertain
 	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if d.Decode(&out) != nil || d.Decode(&struct{}{}) != io.EOF {
+	if !decodeJournalObject(b, &out) {
 		return out, ErrUncertain
 	}
 	return out, nil
