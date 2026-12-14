@@ -453,6 +453,16 @@ func (d *Driver) Run(ctx context.Context) *Report {
 		steps = append(steps, step{"graphics_profile", d.stepGraphicsProfile}, step{"concurrent_viewers", d.stepConcurrentViewers})
 	}
 	steps = append(steps, step{"checkpoint_cycles", d.stepCycles})
+	if d.Config.M604 != nil {
+		// Leave the probe in the foreground through every RAM check. Only
+		// after the final viewer closes, relaunch each app for a readback.
+		steps = append(steps, step{"resumed_app_data", func(ctx context.Context) error {
+			if !d.verifyDurable(ctx, d.source.ID, "resumed") {
+				return errStop
+			}
+			return nil
+		}})
+	}
 	var stopped error
 	for _, s := range steps {
 		if stopped != nil {
