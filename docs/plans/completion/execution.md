@@ -1978,6 +1978,33 @@ The follow-up introduced a competing quota reduction.
 For M7-05, `5319f8aec` identifies the tested source. The build report
 landed separately at `3489349b4`. Distribution remains on hold.
 
+### Native Linux journal and command checks
+
+At `32b1d1427` on 14 December, a disposable native Linux AMD64
+container ran Go 1.27.3 with networking disabled, a read-only module
+cache and temporary fixture directories. The full command packages
+passed 51 top-level node-agent tests and 95 Shapebox CLI tests with
+no skips. This includes the previously platform-dependent trust stage.
+
+The focused selection passed 72 service installer tests and three
+CLI tests, including authenticated upgrade journal replay, interruption
+and recheck. The selection matched no node-agent tests, so the node-agent
+count above comes from the separate full command run. To repeat the
+selection in an isolated Linux test environment use
+
+```sh
+go test -count=1 -timeout 8m -v -run '^Test(Upgrade|.*Interruption|.*Issuer|.*Journal|NodeTrustStage|AgentStartup)' ./internal/serviceinstall ./cmd/shapebox ./cmd/node-agent
+```
+
+The first restricted fixture setup could not write under `/run` and
+`/root` or change ownership. With private tmpfs mounts and ownership
+support, the full installer package had 202 top-level passes, 19 skips
+and one failure. Three device fixtures in
+`TestSEC65HostileRecordsRefusedByForwardingDrain` returned
+`operation not permitted` during setup. The broader suite remains open.
+All test containers were removed. Both lab nodes stayed off.
+No installed service, issuer or upgrade was exercised.
+
 ## Next dispatch
 
 1. **L08D with S29** verified [100 cycles and settlement](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification) for `service-split-42deeea7e95b`. The [32 retained markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check) block L01. Preserve them. The isolated fixtures have settled. Require a new preflight before another host action.
