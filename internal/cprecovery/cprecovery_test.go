@@ -582,6 +582,7 @@ func TestReceiptGatesStartup(t *testing.T) {
 		writeSecret(t, p, raw)
 		return p
 	}
+	t.Run("publication", func(t *testing.T) { testReceiptPublication(t, good) })
 	r, err := LoadReceipt(write(good))
 	if err != nil || r.CheckConfig(cfg) != nil || r.CheckKeys([]byte(m.NodeCACertPEM), signer.PublicKey()) != nil {
 		t.Fatal("valid receipt refused", err)

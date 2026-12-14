@@ -581,7 +581,8 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	r.Completed, r.Stages = true, clock.stages
 	r.RestoredAt = time.Now().UTC()
 	r.TotalMillis = time.Since(started).Milliseconds()
-	if err = createPrivateJSON(cfg.RecoveryReceiptFile, r); err != nil {
+	r.CleanupSyncUnconfirmed, err = publishReceipt(cfg.RecoveryReceiptFile, r, createPrivateJSON, syncDir, os.Remove)
+	if err != nil {
 		// The takeover transaction retained the source node identities.
 		// Losing the final receipt still requires the full failure fence.
 		return failed("receipt", "completion receipt publication failed")

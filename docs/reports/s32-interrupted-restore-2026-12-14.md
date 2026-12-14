@@ -49,14 +49,28 @@ managed database service, installed recovery drill and guest recovery
 remain outside this evidence. Follow the [failure procedure](../runbooks/disaster-recovery.md)
 for any uncertain outcome.
 
-## Late storage errors
+## Receipt publication
 
-By inspection, [the private file writer](../../internal/cprecovery/protect.go)
-creates the final path before writing and syncing it. A file sync, close
-or parent directory sync error can leave complete bytes there. Exclusive
-creation prevents the failure handler from replacing that file with an
-incomplete receipt. [Startup validation](../../internal/cprecovery/receipt.go)
-can accept those bytes when the configuration, keys, schema and migration
-prefix match. It has no record of the write error or subsequent cleanup
-transaction. The occupied-path test exercises failure before creation.
-It does not establish startup refusal after a late storage error.
+At `4b918a371`, a late storage error could leave complete receipt bytes at
+the configured path. The failure handler could not replace them, and
+startup could accept them. The [publication helper](../../internal/cprecovery/receipt_publish.go)
+now writes under a private staging name and syncs the file and directory
+before creating the configured name as a second hard link. Both names
+must identify the original inode after another directory sync. Removing
+the staging link commits the receipt. The existing startup check requires
+exactly one link. Receipt formats and startup reads are unchanged.
+
+[Publication tests](../../internal/cprecovery/receipt_publish_test.go) use
+real files and links with injected errors. They exercise a reported error
+after all staged bytes are visible, directory sync failure with both names
+present, unlink failure, an occupied final path, a replaced staging path
+and a successful commit. A final cleanup sync error after commit produces
+a warning. The test models a reboot restoring the second link and confirms
+startup refuses it. This models filesystem outcomes without power cycling
+a host. The procedure requires exclusive operator control of a local
+directory with durable sync and hard-link support.
+
+The six applicable non-superuser restore cases passed again under the race
+detector with this writer. The local administrator run passed all seven.
+The [runbook](../runbooks/disaster-recovery.md#interrupted-restore) covers
+retention of failed staging files and the post-commit warning.

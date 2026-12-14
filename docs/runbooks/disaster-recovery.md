@@ -548,10 +548,25 @@ covers loss of the database tool's success signal and a failure to create
 the final receipt. An occupied receipt path is never overwritten. The startup
 gate rejects missing and incomplete receipts.
 
-A process or host failure can prevent cleanup. A late file sync, close or
-directory sync error can leave a complete receipt visible. **Startup may
-accept that receipt** because it cannot observe the earlier write error.
-Treat the outcome as uncertain even if every startup check passes.
-Retain the failed installation for inspection, including any keys
-already written. Retry with a fresh database, installation directory, key
-paths and receipt path. Keep takeover fencing in place throughout.
+Use a protected directory on a local filesystem supporting hard links and
+directory sync. Keep it under one operator's control throughout restore.
+The writer syncs a private staging file and its directory, creates the
+configured receipt name as a second link, syncs the directory again, then
+removes the staging name to commit. Startup requires a single link, so a
+failure before commit leaves the configured receipt absent or blocked.
+Existing single-link receipts still work.
+
+**Preserve every `.restore-pending-*` file with the failed installation.**
+Never point startup at one, copy it into place or remove a link to force
+startup. Removing the second link can make a failed receipt appear complete.
+
+If the final directory sync after commit fails, the CLI warns on standard
+error. The committed receipt is usable, but a reboot may bring back the
+staging link and block startup. Recheck startup after reboot. If blocked,
+preserve both names and retry in a fresh installation.
+
+A process or host failure can prevent cleanup. Treat an unknown outcome as
+uncertain even if startup checks pass. Retain the failed installation for
+inspection, including any keys already written. Retry with a fresh database,
+installation directory, key paths and receipt path. Keep takeover fencing in
+place throughout.
