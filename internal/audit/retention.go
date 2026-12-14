@@ -2,7 +2,9 @@ package audit
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"time"
 )
@@ -49,16 +51,60 @@ var ErrBrokenChain = errors.New("audit: broken chain")
 // CheckRetention always verifies the entire chain with a reader role. Sequence
 // order alone cannot determine age after a clock correction or restore.
 func CheckRetention(ctx context.Context, db *sql.DB) (RetentionReport, error) {
-	var r RetentionReport
-	receipt, err := verifyDatabase(ctx, db, 1, false, &r)
+	review, err := ReviewRetention(ctx, db)
+	return review.RetentionReport, err
+}
+
+// RetentionReview adds an optional boundary for operator review. It is
+// separate from RetentionReport so strict readers keep their original schema.
+type RetentionReview struct {
+	RetentionReport
+	Candidate *CheckpointCandidate `json:"checkpoint_candidate,omitempty"`
+}
+
+// CheckpointCandidate identifies the last row in the expired prefix. It
+// is unsigned and unanchored. A zero FirstRetainedSeq means the prefix
+// covers the entire snapshot.
+type CheckpointCandidate struct {
+	Seq              int64  `json:"seq"`
+	RowHash          string `json:"row_hash"`
+	FirstRetainedSeq int64  `json:"first_retained_seq,omitempty"`
+}
+
+type retentionScan struct {
+	RetentionReport
+	prefixHash [sha256.Size]byte
+}
+
+func (s *retentionScan) add(row Row) {
+	s.observe(row.OccurredAt)
+	if s.Events == s.ExpiredPrefix {
+		// Copy the verified digest before the reader advances to another row.
+		copy(s.prefixHash[:], row.RowHash)
+	}
+}
+
+// ReviewRetention reports a candidate only after the entire chain and
+// head pass verification in the same read-only snapshot.
+func ReviewRetention(ctx context.Context, db *sql.DB) (RetentionReview, error) {
+	var s retentionScan
+	receipt, err := verifyDatabase(ctx, db, 1, false, &s)
 	if err != nil {
-		return RetentionReport{}, err
+		return RetentionReview{}, err
 	}
-	if receipt.Result != ResultPassUnanchoredTail || receipt.Events != r.Events {
-		return RetentionReport{}, ErrBrokenChain
+	if receipt.Result != ResultPassUnanchoredTail || receipt.Events != s.Events {
+		return RetentionReview{}, ErrBrokenChain
 	}
-	r.HoldStatus = "unknown"
-	r.DeletionAuthorized = false
-	r.Chain = receipt.Result
-	return r, nil
+	s.HoldStatus = "unknown"
+	s.DeletionAuthorized = false
+	s.Chain = receipt.Result
+	review := RetentionReview{RetentionReport: s.RetentionReport}
+	if s.ExpiredPrefix > 0 {
+		// A full, contiguous chain starts at sequence 1.
+		review.Candidate = &CheckpointCandidate{Seq: s.ExpiredPrefix, RowHash: hex.EncodeToString(s.prefixHash[:])}
+		if s.ExpiredPrefix < s.Events {
+			review.Candidate.FirstRetainedSeq = s.ExpiredPrefix + 1
+		}
+	}
+	return review, nil
 }

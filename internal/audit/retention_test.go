@@ -1,6 +1,8 @@
 package audit
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"testing"
 	"time"
 )
@@ -37,5 +39,28 @@ func TestRetentionPrefixStopsAtFirstNewerEvent(t *testing.T) {
 		if r.Events != 6 || r.Expired != 4 || r.ExpiredPrefix != 2 || r.BlockedExpired != 2 {
 			t.Fatal(r)
 		}
+	}
+}
+
+func TestRetentionScanKeepsOnlyExpiredPrefixDigest(t *testing.T) {
+	now := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-eventRetention)
+	newScan := func() retentionScan {
+		return retentionScan{RetentionReport: RetentionReport{CheckedAt: now, Cutoff: cutoff}}
+	}
+	digest := bytes.Repeat([]byte{1}, sha256.Size)
+	s := newScan()
+	s.add(Row{OccurredAt: cutoff, RowHash: digest})
+	digest[0] = 2
+	s.add(Row{OccurredAt: now, RowHash: digest})
+	s.add(Row{OccurredAt: cutoff.Add(-time.Hour), RowHash: digest})
+	if !bytes.Equal(s.prefixHash[:], bytes.Repeat([]byte{1}, sha256.Size)) || s.ExpiredPrefix != 1 || s.BlockedExpired != 1 {
+		t.Fatal("prefix digest changed after buffer reuse or a blocked event")
+	}
+	s = newScan()
+	s.add(Row{OccurredAt: now, RowHash: digest})
+	s.add(Row{OccurredAt: cutoff, RowHash: digest})
+	if s.prefixHash != [sha256.Size]byte{} || s.ExpiredPrefix != 0 || s.BlockedExpired != 1 {
+		t.Fatal("blocked expiry created a boundary")
 	}
 }

@@ -299,6 +299,21 @@ ends that prefix. `blocked_expired` counts expired events after that point.
 For example, ages of 401, 399 and 402 days give one event in each count.
 A prefix alone cannot cover all expired events in that case.
 
+For a review of the prefix boundary, add `--checkpoint-candidate` to the
+command above. The default JSON stays unchanged for strict readers.
+When the prefix is nonempty, the additional `checkpoint_candidate` object
+reports the last consecutive expired row's `seq` and hexadecimal SHA-256
+`row_hash`. If another row follows, `first_retained_seq` gives its sequence.
+That row's verified `prev_hash` matches the candidate digest. When the
+entire snapshot is expired the candidate names the head and omits
+`first_retained_seq`. An empty prefix yields no candidate, even if later
+rows have expired. A broken chain yields no report.
+
+This is an unsigned, unanchored observation from the same snapshot.
+Keep it private. The command creates no checkpoint and exports nothing.
+An operator still needs independent evidence before relying on any
+boundary for [retention](../design/audit-log.md#43-storage-and-retention).
+
 These counts describe age only. The report always returns `hold_status`
 as `unknown` and `deletion_authorized` as `false`. Review holds separately
 even when every event belongs to the prefix.

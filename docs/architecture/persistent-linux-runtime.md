@@ -32,4 +32,11 @@ The qualification profile's `RestrictedNetwork: true` describes its smoke qualif
 
 Explicit node commands are `runtime-start`, `runtime-inspect` and `runtime-stop`, using `--operation` with an already received operation ID. They consume the durable command inbox. Stopping retains writable disks. The control plane remains observed pending and reservations are not released in this slice; authenticated controller reconciliation is the next integration step. Do not report a control-plane Running transition from local runtime output alone.
 
+Under [decision A2](../decisions-brief.md), access to the runtime helper
+socket permits a local stop by operation ID alone. Restrict socket access
+accordingly. A process with that access and a known ID can interrupt a
+runtime on this host even without a control-plane grant. The controller's
+`authorized-stop` route still requires a valid grant. This availability
+risk is tracked in [SEC-76](../security/findings-register.md#sec-76).
+
 See the [runtime report](../reports/m2-persistent-linux-runtime-2026-11-07.md) for the evidence boundary.

@@ -83,7 +83,7 @@ SEC-73,medium,fixed,G7,,G7,../../security/findings-register.md#sec-73,verify on 
 SEC-74,medium,fixed,G7,,G7,../../security/findings-register.md#sec-74,verify on impact,
 SEC-75,medium,open,S15,L06,G7,../../security/findings-register.md#sec-75,pending,
 SEC-14,medium,fixed,G7,,G7,../../security/findings-register.md#sec-14,verify on impact,
-SEC-76,low,open,S37,,G7,../../security/findings-register.md#sec-76,pending,
+SEC-76,low,open,S37,,G7,../../security/findings-register.md#sec-76,A2 accepted local operator stop availability risk. Route boundary covered. Human review pending.,../../architecture/persistent-linux-runtime.md
 SEC-77,low,fixed,G7,,G7,../../security/findings-register.md#sec-77,verify on impact,
 SEC-78,low,fixed,G7,,G7,../../security/findings-register.md#sec-78,verify on impact,
 SEC-83,low,fixed,G7,,G7,../../security/findings-register.md#sec-83,verify on impact,
@@ -101,7 +101,7 @@ REL-08,low,open,S07,L01,G7,../../security/findings-register.md#rel-08,fixed with
 REL-09,low,open,S07,L16,G7,../../security/findings-register.md#rel-09,Reviewed inventory marker check passed synthetically. Original workaround remains unqualified.,../../runbooks/lw18-preinstall-inventory.md#review-the-historical-boot-workaround
 REL-10,low,fixed,G7,,G7,../../security/findings-register.md#rel-10,verify on impact,
 REL-11,low,open,S09,,G7,../../security/findings-register.md#rel-11,Signed binary SBOM ambiguity refused - guest and kernel coverage open,../../signed-release-archives.md#sboms-and-third-party-notices
-REL-12,low,open,S09,,G7,../../security/findings-register.md#rel-12,Four local runtime files matched unsigned inventories. Production signing and installed checks pending.,../../reports/rel12-guest-inventory-2026-12-14.md#local-runtime-comparison
+REL-12,low,open,S09,,G7,../../security/findings-register.md#rel-12,Four runtime files and 136 Android package records checked. Production signing and installed checks pending.,../../reports/rel12-android-2026-12-14.md
 REL-13,low,accepted-risk,S43,,G7,../../security/findings-register.md#rel-13,check scope,
 REL-14,high,fixed,G7,,G7,../../security/findings-register.md#rel-14,verify on impact,
 REL-15,medium,fixed,G7,,G7,../../security/findings-register.md#rel-15,verify on impact,
@@ -487,7 +487,7 @@ OPS-38,high,fixed,G7,,G7,../../security/findings-register.md#ops-38,verify on im
 OPS-39,low,fixed,G7,,G7,../../security/findings-register.md#ops-39,verify on impact,
 OPS-40,high,fixed,G7,,G7,../../security/findings-register.md#ops-40,verify on impact,
 LAB-01,medium,open,S17,L02,G0,../../security/findings-register.md#lab-01,pending,
-LAB-02,medium,open,S39,,G0,../../security/findings-register.md#lab-02,pending,
+LAB-02,medium,open,S39,,G0,../../security/findings-register.md#lab-02,946cd290a separates operator session and node recovery. Expired self-pinned server TLS remains unresolved.,../../runbooks/historical-recovery-server.md#identity-and-expiry-checks
 LAB-03,medium,open,S29,,G0,../../security/findings-register.md#lab-03,installation archived - runtime and accounting unresolved,../../retained-e604-archive-recovery.md#actual-lab-recovery
 LAB-04,medium,open,S29,,G0,../../security/findings-register.md#lab-04,network recovery command identified - original refusal and safe automatic cleanup open,execution.md#remote-delivery-cleanup-and-ci-evidence
 LAB-05,medium,open,S29,,G0,../../security/findings-register.md#lab-05,Interrupted progress diagnosis only - cause open,../../reports/s29-interrupted-progress-2026-12-14.md
