@@ -49,6 +49,11 @@ func TestRedactedFailure(t *testing.T) {
 	if out.String() != want+"\n" {
 		t.Fatalf("unexpected projection %s", out.String())
 	}
+	r.Evidence.Network.Counters["ipv6_drops"] = 73
+	out.Reset()
+	if !collect(bytes.NewReader(encode(t, r)), &out) || out.String() != strings.Replace(want, `"last_recorded_ipv6_drops":0`, `"last_recorded_ipv6_drops":73`, 1)+"\n" {
+		t.Fatal("last recorded count changed")
+	}
 	delete(r.Evidence.Network.Counters, "ipv6_drops")
 	out.Reset()
 	if !collect(bytes.NewReader(encode(t, r)), &out) || strings.Contains(out.String(), "ipv6_drops") {

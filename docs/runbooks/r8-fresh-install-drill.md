@@ -616,8 +616,9 @@ Only use the output on exit zero. The tool reads one unchanged version 2
 journal record, checks the generation and profile bindings and requires
 `smoke_failed` with verified cleanup. It reports UTC times and three
 evidence flags. The recorded stage `ipv6-deny` includes the denial flag and
-the last recorded drop count only if present. This snapshot can predate
-the failed stage. Do not treat it as a measurement during that check.
+the last recorded drop count only if present. The producer updates the saved
+counters on success. A failed check leaves the earlier count in place.
+A false denial flag means the check did not verify denial.
 Other nonempty stages become `other`.
 The summary omits identifiers, arbitrary strings and counter names.
 It cannot prove origin, explain the failure or authorize teardown.
