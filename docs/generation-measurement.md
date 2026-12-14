@@ -34,6 +34,41 @@ while validating or reading disk. The measurement's cancellation callback is joi
 before returning, without changing the existing operation cancellation, grants,
 lease/drain ordering or validation result.
 
+## Heartbeat timing
+
+The [fourth Paris rehearsal](reports/r8-fresh-install-drill-2026-12-14-fourth.md)
+recorded seven deadlines in nine generation observations. The generation
+GET now allows 45 seconds including queue time. The heartbeat client allows
+50 seconds including transport. Other generation clients retain 35 seconds.
+An earlier caller deadline still wins. A canceled or incomplete observation
+cannot supply a generation digest.
+
+The node targets 30 seconds between starts of successful heartbeat
+attempts. It counts inline qualification and reconciliation work toward
+that interval. After an overrun it skips missed ticks and pauses at least
+one second. Retryable failures keep the existing backoff. Heartbeats
+remain serialized. Qualification and lifecycle work can still delay the
+next observation beyond two minutes.
+
+Distinguish these outcomes when reading inventory.
+
+- If only the heartbeat expires, the last policy approval can remain
+  visible. A fresh report for the same generation can restore readiness
+  while qualification is still valid.
+- If the node reports no generation, the control plane invalidates the
+  current qualification. A subsequent matching digest alone cannot
+  restore it. Require a newly accepted qualification.
+- A missing stack digest on a host without a baseline does not establish
+  a change in hardware. Check the generation observations and heartbeat
+  sequence before assigning a cause.
+
+Verify the first Ready observation and at least two subsequent increasing
+sequences on the installed node. Record timestamps, smoke and policy flags
+and generation outcomes, including any intervening demotion. Repeat through
+qualification renewal under workload. Report elapsed time and grant
+refusals separately. The two-minute freshness limit, signed execution
+grant lifetimes and full-artifact verification remain unchanged.
+
 ## Coalesced validation
 
 Every request is served against a fresh, sequential, full-artifact validation

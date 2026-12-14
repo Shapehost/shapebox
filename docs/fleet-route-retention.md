@@ -59,7 +59,7 @@ Paths without a directory are in `internal/hostruntime/`.
 
 ## 1. Readers and writers of a route
 
-A route `fleet/X.json` is a `fleetEntry` (`fleet.go:28-40`). Its owner is
+A route `fleet/X.json` is a `fleetEntry` (`fleet.go:29-41`). Its owner is
 `O = route.Owner`, and its owner workspace is `fleet/O/`. An **owner route**
 has `X == O`. It carries the owner's runtime UID, and every other route of
 `O` must repeat that UID (`fleet_journal.go:168-178`). Below, a **retired** route

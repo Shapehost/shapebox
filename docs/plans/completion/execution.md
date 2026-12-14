@@ -2089,3 +2089,34 @@ and node journal were synthetic. No upgrade or rollback ran on a node.
 3. **S03 and S08** need an authenticated issuer, independently published current head and retained historical proofs. Keep apply blocked until authority, interrupted recovery and S04 prerequisites are met.
 
 The owner controls signing custody, issuer mapping, human security review, capacity and recovery targets. Keep lab01 off. Lab02 is off. Any later approved operation requires fresh identity, capacity and coordination checks. The earlier rental ended. See [resource prerequisites](README.md#lab-sequence-and-external-dependencies) before allocating another host.
+
+## Heartbeat and shutdown checks on 15 December 2026
+
+The [fourth Paris rehearsal](../../reports/r8-fresh-install-drill-2026-12-14-fourth.md)
+ran on 14 December UTC. Two qualifications succeeded, then a stale heartbeat
+blocked workload registration. The following checks target later changes.
+
+- S12 reproduced the stale and missing-generation transitions on a temporary
+  PostgreSQL 16 cluster with three race-enabled passes (`244ebfa77`).
+  The former recovered on a fresh heartbeat. The latter required a new
+  accepted qualification even after the original generation returned.
+- S12 and S17 tested [timing and full verification](../../generation-measurement.md#heartbeat-timing)
+  at `5e175dc08`. Linux AMD64 passed 25 selected agent, helper and client
+  tests and 55 selected runtime checks. One separate opt-in real-boot
+  transition test was skipped. Cross-target integration vet passed.
+- The initial broad runtime selection lacked a machine ID, protected
+  temporary paths and file ownership capabilities. A separate attempt
+  filled the compiler tmpfs. The final AMD64 runtime selection used an
+  ephemeral machine ID and separate compiler scratch. Ownership and
+  journal checks ran separately in offline Linux ARM64 Colima. The
+  extended fixture selection needed MKNOD for an inert device. All 63
+  selected checks passed with that capability, including the shutdown
+  diagnostics in `d247f3a57`. Cold fixtures used the unsupported-reflink
+  fallback. This gives no installed clone credit.
+- The macOS race selection passed agent, runtime and helper tests.
+  Node-client tests require Linux openat2 and failed on macOS. Their
+  selected Linux run passed. No support for macOS node operation is implied.
+
+Sustained installed readiness, qualification renewal under load, the
+helper shutdown cause and the remaining R8 steps are open. Remote suspend
+remains disabled. The run did not qualify two physical hosts.
