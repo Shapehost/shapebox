@@ -195,7 +195,11 @@ Known limits of the M6-04 evidence:
    `workspace`: the directory that holds `fleet/<operation>/persistent-ownership`.
    Record `sha256sum` of the staged observer script. Its `cpu` verb (used only
    by the M6-04 graphics profile) reads `cpu.stat` of the runtime's helper
-   cgroup after binding to the owned runtime.
+   cgroup after binding to the owned runtime. The node observer, ownership
+   reader and driver must agree on the exact cgroup
+   `/system.slice/shapebox-helper.service/persistent/<current-operation>`.
+   A matching operation suffix under another service does not qualify.
+   Refresh both observer and driver pins when staging this correction.
 8. **Vantage point.** The driver runs on a lab host that is *not* the node and can
    reach the CP origin and the node's addresses. Configure `external_adb_targets`
    with the node's IPv4 and IPv6 addresses on both ADB ports, for example
@@ -375,6 +379,15 @@ and the durable-screen locator has its own tests. Component tests cover the RFB 
 geometry and pixel-format refusal, input bounds), the exposure verdict (each
 violation), the strict observer envelope, and typed-result validation. None of
 these are runtime evidence.
+
+On 14 December the previous observer looked for the retired helper unit.
+With the current service name, the synthetic leak scan missed a process
+and the CPU reading used the wrong path. The Go consumer also accepted
+a different service with the expected operation suffix. All three checks
+now use the current helper path. Twenty Python observer tests passed.
+With Python 3 available, `TestPythonObserverHelperCgroup` sent synthetic
+process and CPU evidence from the Python fixtures through the Go observer
+and privilege verdict. The guest container name remains unchanged.
 
 ### Cycle completion
 
