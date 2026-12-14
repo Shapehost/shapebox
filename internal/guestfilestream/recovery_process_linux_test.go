@@ -1,0 +1,164 @@
+//go:build linux
+
+package guestfilestream
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Exit from inside recovery so neither session cleanup nor deferred file
+// closes run. The parent checks the specific exit code and on-disk boundary.
+const recoveryInterrupted = 77
+
+func TestRecoveryProcessChild(t *testing.T) {
+	point := os.Getenv("GUESTFILESTREAM_TEST_STOP")
+	if point == "" {
+		t.Skip("subprocess only")
+	}
+	var c Command
+	if err := json.NewDecoder(os.Stdin).Decode(&c); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := reopen(t, root, epochB)
+	setFault(t, func(step string, _ int) (int, error) {
+		if step == point {
+			os.Exit(recoveryInterrupted)
+		}
+		return -1, nil
+	})
+	_, err = e.Lookup(t.Context(), c)
+	t.Fatalf("did not reach %q, lookup returned %v", point, err)
+}
+
+func interruptRecovery(t *testing.T, root string, c Command, point string) {
+	t.Helper()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "-test.run=^TestRecoveryProcessChild$")
+	cmd.Dir = root
+	cmd.Env = append(cmd.Environ(), "GUESTFILESTREAM_TEST_STOP="+point)
+	cmd.Stdin = bytes.NewReader(b)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() != recoveryInterrupted {
+		t.Fatalf("child failed to stop at %q (%v, %v)\n%s", point, err, ctx.Err(), out)
+	}
+}
+
+func TestRecoveryProcessInterruptedTornCommit(t *testing.T) {
+	const torn = `{"command":`
+	base := quarantineName(RecoveryTornRecord, "commit.json", fmt.Sprintf("%x", sha256.Sum256([]byte(torn))))
+	for _, published := range []bool{false, true} {
+		for _, point := range []string{base + ".json:rename", "quarantine:move"} {
+			t.Run(fmt.Sprintf("published=%t/%s", published, point), func(t *testing.T) {
+				checkInterruptedCommit(t, published, point, base, torn)
+			})
+		}
+	}
+}
+
+func checkInterruptedCommit(t *testing.T, published bool, point, base, torn string) {
+	e, root := engineFixture(t)
+	data := []byte("process interruption")
+	c := engineCommand("1", data)
+	d := preparedPut(t, e, c, data)
+	if published {
+		setFault(t, func(s string, _ int) (int, error) {
+			if s == "committed.json:create" {
+				return -1, errStop
+			}
+			return -1, nil
+		})
+		_, err := e.Commit(t.Context(), c, d)
+		fault = nil
+		if !errors.Is(err, ErrUncertain) {
+			t.Fatal("expected interrupted receipt", err)
+		}
+	}
+	if err := e.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	dir := journalDir(root, c.TransferID)
+	if err := os.WriteFile(filepath.Join(dir, "commit.json"), []byte(torn), 0600); err != nil {
+		t.Fatal(err)
+	}
+	q := filepath.Join(root, QuarantineDirectory, c.TransferID)
+	before := tree(t, dir)
+	interruptRecovery(t, root, c, point)
+	if !reflect.DeepEqual(before, tree(t, dir)) {
+		t.Fatal("journal changed before quarantine move")
+	}
+	evidence := base + ".json"
+	if point != "quarantine:move" {
+		evidence += ".pending"
+	}
+	prior := tree(t, q)
+	if len(names(t, q)) != 1 || prior[evidence] == "" {
+		t.Fatal("unexpected evidence boundary", names(t, q))
+	}
+
+	epoch := strings.Repeat("c", 32)
+	after := reopen(t, root, epoch)
+	want := JournalDamaged
+	if published {
+		want = JournalInconsistent
+	}
+	for range 2 {
+		_, err := after.Commit(t.Context(), c, d)
+		var j *JournalError
+		if !errors.As(err, &j) || j.Kind != want || !errors.Is(err, ErrUncertain) || IsJournalRepair(err) != published {
+			t.Fatal("wrong commit refusal", err)
+		}
+	}
+	if published {
+		next := commandAt("2", "next.bin", epoch, []byte("next"))
+		nd := preparedPut(t, after, next, []byte("next"))
+		if _, err := after.Commit(t.Context(), next, nd); err != nil {
+			t.Fatal("unrelated transfer blocked", err)
+		}
+	}
+	delete(before, "commit.json")
+	if !reflect.DeepEqual(before, tree(t, dir)) {
+		t.Fatal("unexpected journal changes after recovery")
+	}
+	target := filepath.Join(root, "workspace", c.Name)
+	if published {
+		if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, data) {
+			t.Fatal("published bytes changed", err)
+		}
+	} else if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatal("unexpected publication", err)
+	}
+	got := tree(t, q)
+	kinds := evidenceKinds(t, root, c.TransferID)
+	if len(names(t, q)) != 2 || got[base] != torn || len(kinds) != 1 || kinds[0] != RecoveryTornRecord+":commit.json" {
+		t.Fatal("unexpected quarantine", names(t, q))
+	}
+	if point == "quarantine:move" && got[evidence] != prior[evidence] {
+		t.Fatal("durable evidence replaced")
+	}
+}
