@@ -48,3 +48,21 @@ It calls the shared preflight directly. It does not install services,
 exercise live placement, consult the control plane or inspect another
 workspace. A separate [handoff review](release-n-profile-sequence-2026-12-13.md)
 is still required. The 32 retained markers on lab02 remain untouched.
+
+## Native Linux installer package follow-up
+
+Revision `4a9164960` passed the full package command with Go 1.27.3 on
+native Linux AMD64. Of the top-level tests, 204 passed and 19 skipped.
+The earlier restricted run on `32b1d1427` could not create the three
+device fixtures for `TestSEC65HostileRecordsRefusedByForwardingDrain`.
+The repeat allowed creation of the test null device inside a disposable
+container with private `nodev` tmpfs mounts. All three cases passed.
+The container ran without networking, with a read-only root filesystem
+and module cache. It was removed after the run. Both lab nodes stayed off.
+
+```sh
+go test -count=1 -timeout 8m -v ./internal/serviceinstall
+```
+
+The skipped environment-specific tests, including the live systemd and
+privileged networking checks, retain their separate requirements.
