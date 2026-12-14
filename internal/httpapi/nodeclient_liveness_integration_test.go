@@ -11,11 +11,13 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -34,6 +36,9 @@ type nodeLivenessFixture struct {
 	nodes   *enrollment.Store
 	adminID string
 	cfg     nodeclient.Config
+	server  *httptest.Server
+	session string
+	restart func() *httptest.Server
 }
 
 func newNodeLiveness(t *testing.T, serve func(http.Handler, http.ResponseWriter, *http.Request)) nodeLivenessFixture {
@@ -67,7 +72,8 @@ func newNodeLiveness(t *testing.T, serve func(http.Handler, http.ResponseWriter,
 	server := httptest.NewUnstartedServer(nil)
 	t.Cleanup(server.Close)
 	addr := server.Listener.Addr().String()
-	handler, err := New(svc, config.Config{Listen: addr, ExternalOrigin: "https://" + addr, DatabaseURLFile: "/unused", TLSCertFile: "/unused", TLSKeyFile: "/unused"}, nodes)
+	apiConfig := config.Config{Listen: addr, ExternalOrigin: "https://" + addr, DatabaseURLFile: "/unused", TLSCertFile: "/unused", TLSKeyFile: "/unused"}
+	handler, err := New(svc, apiConfig, nodes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +95,24 @@ func newNodeLiveness(t *testing.T, serve func(http.Handler, http.ResponseWriter,
 	}
 	cfg := nodeclient.Config{ServerURL: server.URL, ServerCAFile: write("server.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})), NodeCAFile: write("node.pem", ca), TicketFile: write("ticket", []byte(ticket.Token)), StateDirectory: filepath.Join(dir, "state"), ExpectedNodeID: ticket.ReservedNodeID}
 
-	return nodeLivenessFixture{db: db, ctx: ctx, nodes: nodes, adminID: admin.User.ID, cfg: cfg}
+	restart := func() *httptest.Server {
+		t.Helper()
+		// The endpoint, persisted state and trust stay fixed. All handler and
+		// enrollment state is rebuilt after the first listener has closed.
+		next, err := New(auth.NewService(db), apiConfig, enrollment.NewStore(db, issuer))
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		api := &httptest.Server{Listener: l, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serve(next, w, r) })}, TLS: server.TLS.Clone()}
+		t.Cleanup(api.Close)
+		api.StartTLS()
+		return api
+	}
+	return nodeLivenessFixture{db: db, ctx: ctx, nodes: nodes, adminID: admin.User.ID, cfg: cfg, server: server, session: admin.SessionToken, restart: restart}
 }
 
 // Join the real client journal and mTLS handler to the same database. Only
@@ -309,5 +332,123 @@ func TestNodeClientEnrollmentProcessDeath(t *testing.T) {
 	check(2)
 	if redemptions.Load() != 2 || beats.Load() != 2 {
 		t.Fatal("unexpected traffic", redemptions.Load(), beats.Load())
+	}
+}
+
+// Unlike a lost reply after commit, a heartbeat during a listener outage
+// consumes a local sequence without changing the administrator's inventory.
+func TestNodeClientInventoryAcrossRestarts(t *testing.T) {
+	const child = "SHAPEBOX_TEST_INVENTORY_CHILD"
+	open := func(ctx context.Context, cfg nodeclient.Config) *nodeclient.Client {
+		t.Helper()
+		c, err := nodeclient.Open(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(c.Close)
+		if err = c.EnsureEnrolled(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if os.Getenv(child) == "1" {
+		var cfg nodeclient.Config
+		if err := json.NewDecoder(os.Stdin).Decode(&cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := open(t.Context(), cfg).Heartbeat(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	var redemptions, beats atomic.Int32
+	f := newNodeLiveness(t, func(handler http.Handler, w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/node-enrollments/redeem":
+			redemptions.Add(1)
+		case "/v1/nodes/heartbeat":
+			beats.Add(1)
+		}
+		handler.ServeHTTP(w, r)
+	})
+	api := f.server
+	inventory := func(sequence int64) enrollment.Node {
+		t.Helper()
+		req, err := http.NewRequestWithContext(f.ctx, http.MethodGet, api.URL+"/v1/nodes?limit=1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", api.URL)
+		req.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: f.session})
+		resp, err := api.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var page struct {
+			Nodes []enrollment.Node `json:"nodes"`
+			Next  string            `json:"next_after"`
+		}
+		if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&page) != nil || len(page.Nodes) != 1 || page.Next != "" {
+			t.Fatal("inventory page", resp.StatusCode)
+		}
+		n := page.Nodes[0]
+		if n.ID != f.cfg.ExpectedNodeID || n.Pool != "lab" || n.Sequence != sequence || n.LastHeartbeat == nil || n.State != "Validating" || n.LinuxSmokeCurrent || n.ArtifactPolicyApproved || n.ReadinessScope != "" {
+			t.Fatal("unexpected inventory at sequence", sequence)
+		}
+		var caps struct {
+			OS           string `json:"os"`
+			Arch         string `json:"arch"`
+			ReportedOnly bool   `json:"reported_only"`
+		}
+		if err = json.Unmarshal(n.Capabilities, &caps); err != nil || caps.OS != runtime.GOOS || caps.Arch != runtime.GOARCH || !caps.ReportedOnly {
+			t.Fatal("missing node capabilities", err)
+		}
+		return n
+	}
+	c := open(f.ctx, f.cfg)
+	if err := c.Heartbeat(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	first := inventory(1)
+	if err := os.Remove(f.cfg.TicketFile); err != nil {
+		t.Fatal(err)
+	}
+	api.Close()
+	if err := c.Heartbeat(f.ctx); !nodeclient.Retryable(err) {
+		t.Fatal("expected unavailable API", err)
+	}
+	api = f.restart()
+	old := inventory(1)
+	if !old.LastHeartbeat.Equal(*first.LastHeartbeat) || !old.ExpiresAt.Equal(first.ExpiresAt) || !bytes.Equal(old.Capabilities, first.Capabilities) {
+		t.Fatal("offline heartbeat changed inventory")
+	}
+	if err := c.Heartbeat(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	live := inventory(3)
+	if !live.LastHeartbeat.After(*first.LastHeartbeat) {
+		t.Fatal("no fresh heartbeat after API restart")
+	}
+	c.Close()
+
+	// Only the journal and public config paths cross the process boundary.
+	raw, err := json.Marshal(f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(f.ctx, os.Args[0], "-test.run=^TestNodeClientInventoryAcrossRestarts$")
+	cmd.Env = []string{child + "=1"}
+	cmd.Stdin = bytes.NewReader(raw)
+	if err = cmd.Run(); err != nil {
+		t.Fatal("ticketless node restart", err)
+	}
+	again := inventory(4)
+	if !again.LastHeartbeat.After(*live.LastHeartbeat) || !again.ExpiresAt.Equal(first.ExpiresAt) || redemptions.Load() != 1 || beats.Load() != 3 {
+		t.Fatal("unexpected heartbeat or enrollment after node restart")
+	}
+	var certs int
+	if err = f.db.QueryRowContext(f.ctx, "SELECT count(*) FROM node_certificates WHERE node_id=$1", again.ID).Scan(&certs); err != nil || certs != 1 {
+		t.Fatal("certificate continuity", err)
 	}
 }
