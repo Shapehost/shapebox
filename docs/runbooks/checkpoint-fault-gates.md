@@ -129,7 +129,10 @@ the holds stay.
 Inject: an upload whose Commit reply is lost (`scripts/lab/file-stream-fault-client`,
 which uploads, sends Commit and never reads the reply, with `--origin`,
 `--ca-file`, `--state-dir`, `--project`, `--machine`, `--request`, `--input`,
-`--name`; close its stdin after `commit_sent`). Then suspend and resume, and
+`--name`). After `commit_sent`, independently confirm the committed transfer
+as in L2, send the exact line `close\n` on stdin and require
+`closed_without_reply` for that transfer and exit 0. EOF alone fails.
+Then suspend and resume, and
 replay once with `shapebox user file-upload` and the same `--state-dir`,
 `--request`, `--input` and `--name`. Read the exact transfer with
 `shapebox user file-transfer --transfer-id <ID>`, as in

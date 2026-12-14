@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/shapehost/shapebox/internal/guestfile"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/guestfile"
 	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"github.com/shapehost/shapebox/internal/userclient"
 )
@@ -70,6 +73,15 @@ func TestFileCancelAlreadyCommittedPrintsOriginalTerminalReceipt(t *testing.T) {
 }
 
 func TestFileUploadLateCommitDuringReleaseDoesNotReportSuccess(t *testing.T) {
+	exercisePreparedUpload(t, false)
+}
+
+func TestFileUploadRecoversLostCommitReply(t *testing.T) {
+	exercisePreparedUpload(t, true)
+}
+
+func exercisePreparedUpload(t *testing.T, loseReply bool) {
+	t.Helper()
 	id := strings.Repeat("a", 32)
 	hash := guestfile.ContentHash([]byte("x"))
 	now := time.Now().UTC()
@@ -82,23 +94,44 @@ func TestFileUploadLateCommitDuringReleaseDoesNotReportSuccess(t *testing.T) {
 	dh, _ := descriptor.SHA256()
 	prepared := userclient.FileTransfer{ID: id, Input: userclient.FileTransferInput{Action: "put", Name: "sample", Size: 1, ContentSHA256: hash}, Command: &command, Descriptor: &descriptor, Phase: "prepared"}
 	prefix := "/v1/projects/" + id + "/machines/" + id + "/file-transfers"
-	commits := 0
+	completed := prepared
+	completed.Phase = "committed"
+	completed.Receipt = &fs.Receipt{Version: 2, TransferID: id, CommandSHA256: ch, DescriptorSHA256: dh, State: "committed", CompletedAt: now}
+	var mu sync.Mutex
+	var admissions [][]byte
+	prepares, commits := 0, 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/login" {
 			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "session", Path: "/", HttpOnly: true})
 			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": id}, "csrf": "csrf", "expires_at": now.Add(time.Hour)})
 			return
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		switch r.URL.Path {
 		case prefix:
-			json.NewEncoder(w).Encode(map[string]any{"transfer": prepared, "replayed": true})
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			admissions = append(admissions, body)
+			current := prepared
+			if commits > 0 && loseReply {
+				current = completed
+			}
+			json.NewEncoder(w).Encode(map[string]any{"transfer": current, "replayed": true})
 		case prefix + "/" + id + "/prepare":
+			prepares++
 			json.NewEncoder(w).Encode(prepared)
 		case prefix + "/" + id + "/commit":
 			commits++
-			late := prepared
+			if loseReply {
+				// Commit has taken effect. Drop the connection before sending any response.
+				panic(http.ErrAbortHandler)
+			}
+			late := completed
 			late.Phase = "releasing"
-			late.Receipt = &fs.Receipt{Version: 2, TransferID: id, CommandSHA256: ch, DescriptorSHA256: dh, State: "committed", CompletedAt: now}
 			json.NewEncoder(w).Encode(late)
 		default:
 			t.Error("unexpected data replay or endpoint")
@@ -121,15 +154,35 @@ func TestFileUploadLateCommitDuringReleaseDoesNotReportSuccess(t *testing.T) {
 	}
 	c.Close()
 	var output bytes.Buffer
-	e = userFileStreamCommand([]string{"file-upload", "--origin", server.URL, "--dev-loopback", "--state-dir", state, "--project", id, "--machine", id, "--request", "retry", "--name", "sample", "--input", input}, &output)
-	if e == nil || !strings.Contains(e.Error(), "commit not confirmed") {
-		t.Fatalf("pending cancel reported success: %v", e)
+	args := []string{"file-upload", "--origin", server.URL, "--dev-loopback", "--state-dir", state, "--project", id, "--machine", id, "--request", "retry", "--name", "sample", "--input", input}
+	e = userFileStreamCommand(args, &output)
+	if e == nil || (!loseReply && !strings.Contains(e.Error(), "commit not confirmed")) {
+		t.Fatalf("expected unconfirmed upload, got %v", e)
 	}
 	var admitted userclient.FileTransfer
 	if e = json.Unmarshal(output.Bytes(), &admitted); e != nil {
 		t.Fatal(e)
 	}
-	if admitted.ID != id || commits != 1 || admitted.Phase != "prepared" {
+	if !reflect.DeepEqual(admitted, prepared) {
 		t.Fatal("lost admitted identity or falsely emitted terminal success")
+	}
+	if loseReply {
+		// Reopen the saved CLI profile with the original input and request name.
+		output.Reset()
+		if err := userFileStreamCommand(args, &output); err != nil {
+			t.Fatal(err)
+		}
+		var replay userclient.FileTransfer
+		if err := json.Unmarshal(output.Bytes(), &replay); err != nil || !reflect.DeepEqual(replay, completed) {
+			t.Fatal("replay did not return the original committed receipt", err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if commits != 1 || prepares != 1 {
+		t.Fatalf("prepares %d, commits %d", prepares, commits)
+	}
+	if loseReply && (len(admissions) != 2 || len(admissions[0]) == 0 || !bytes.Equal(admissions[0], admissions[1])) {
+		t.Fatal("retry changed the saved request or sent extra admissions")
 	}
 }

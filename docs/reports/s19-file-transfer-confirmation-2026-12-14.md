@@ -62,3 +62,26 @@ go test -p 1 -race -count=3 -tags integration \
 
 These local tests use synthetic guest reports. Installed file delivery,
 guest content verification and network interruption remain separate checks.
+
+## CLI recovery after losing the Commit reply
+
+The [CLI regression](../../cmd/shapebox/user_file_stream_test.go) starts
+with a prepared upload. A loopback HTTP fixture records the commit and
+drops its connection before sending a response. The first CLI invocation
+fails and prints only the prepared transfer. Reopening the same profile
+and input with the same request name sends an identical admission body
+and returns the original committed receipt. Across both invocations the
+fixture saw one prepare, one commit and no payload requests.
+
+The focused race tests passed ten times on Go 1.27.3, macOS ARM64.
+A temporary Go overlay removing the committed-admission shortcut made
+the retry fail. The [L2 procedure](../runbooks/m3-installed-fault-matrix.md#crash-lost-response-and-unknown)
+also requires a newline-terminated close signal. EOF alone fails the
+fault client's input check.
+
+```sh
+go test -race -count=10 -run '^Test(FileUpload|AwaitClose|CommitWrites)' ./cmd/shapebox ./scripts/lab/file-stream-fault-client
+```
+
+The loopback fixture supplies the receipt. Installed L2 still needs an
+independent observation of the commit and a digest check in the guest.
