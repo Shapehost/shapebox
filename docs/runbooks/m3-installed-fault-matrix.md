@@ -48,13 +48,13 @@ window report is merged and cited in the register row.
 | LAB-21 agent+release pair | W1 (agent version check) | exists |
 | LAB-23 product relay use across restart | R1, R2 | exists for restarts; product use after restart needs a second W1 run |
 | BRW-27 cold-phase Firefox navigation | Dedicated [cold navigation review](m3-cold-navigation.md) | Capture adapter in source. **MISSING** pinned executor and reviewed loaded page after cold restart. W1 checks only a content process on `about:blank`. |
-| BRW-19 helper and browser crash | H1, B1 | H1 **MISSING**; B1 awaiting post-merge pins, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
-| BRW-21 lost response, exec/files/PTY | L1 (exec), L2 (file Commit); L3 (PTY) | L1, L2 exist; L3 awaiting post-merge pins, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
-| BRW-25 UNKNOWN branch, in-flight crash | U1 | awaiting post-merge pins, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), partial only, real pending-write crash required |
+| BRW-19 helper and browser crash | H1, B1 | H1 **MISSING**; B1 pinned, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
+| BRW-21 lost response, exec/files/PTY | L1 (exec), L2 (file Commit); L3 (PTY) | L1, L2 exist; L3 pinned, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
+| BRW-25 UNKNOWN branch, in-flight crash | U1 | pinned, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), partial only, real pending-write crash required |
 | BRW-24 relay failure and stress | S1 | source pinned, [S1](m3-fault-drivers-p1-s1-v1-n1.md#s1-terminal-relay-stress-capacity-at-the-bound-brw-24), not drilled. A source stream driver also exists (`internal/streamdriver`, the soak harness's optional `stream` action; [soak runbook](soak.md#browser-stream-sessions-optional)) |
 | BRW-26 browser absolute lifetime | T2 | exists (`scripts/lab/m3_fm_t2_browser.mjs`; pin in the T2 row) |
 | BRW-20 guest-parser adversarial rejection | P1 | source pinned, [P1](m3-fault-drivers-p1-s1-v1-n1.md#p1-guest-parser-refuses-malformed-streams-on-its-own-brw-20), not drilled |
-| BRW-18 part (crash and malformed journal; reboot cases are LW13) | J1 (node restart mid-read); J2 (malformed journal) | J1 exists; J2 awaiting post-merge pins, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
+| BRW-18 part (crash and malformed journal; reboot cases are LW13) | J1 (node restart mid-read); J2 (malformed journal) | J1 exists; J2 pinned, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
 | BRW-16 cross-project denial and live membership revocation | A1, A2 | exists |
 | BRW-22 membership removal during active file I/O | A3 | exists |
 | BRW-23 preview hostile guest and revocation | V1, V2 | V2 exists if the install enables preview; V1 source pinned, [V1](m3-fault-drivers-p1-s1-v1-n1.md#v1-hostile-preview-guest-brw-23), not drilled |
@@ -239,28 +239,23 @@ the tracker or the register; the row updates are a separate reviewed PR.
 
 ## Pins of the B1, L3, U1 and J2 drivers
 
-**Awaiting post-merge pins.** Do not run these four installed cases.
-The prior table at `eb20ab6049cd81239ccfb30542890b2256d7885f` covered
-source merge `45bd688fe7af8ee404868366d3763dd8a0e189e5`. The current
-Python driver handles flattened Chromium process titles and targets
-the inspected container ID. After merge, hash all nine merged files,
-record the source merge here and set `MERGE` and `AWAITING` in the
-pin test to the merged revision and false respectively.
+Source merge: `fec02d80751941f5ba0ff022734545b9dc7211bc`.
+
 Run `python3 -IB scripts/lab/test_lw2_stream_fault_pins.py` before use.
 These pins confer no installed evidence or authority to run. Build the client
 at LW1 and record its SHA-256 as `CLIENT_SHA256`. The gates above still apply.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/lw2_stream_faults.py` (Mac-side driver) | `<pinned at merge>` |
-| `scripts/lab/lw2-stream-fault-client/README.md` | `<pinned at merge>` |
-| `scripts/lab/lw2-stream-fault-client/api.go` | `<pinned at merge>` |
-| `scripts/lab/lw2-stream-fault-client/desktop.go` | `<pinned at merge>` |
-| `scripts/lab/lw2-stream-fault-client/files.go` | `<pinned at merge>` |
-| `scripts/lab/lw2-stream-fault-client/main.go` | `<pinned at merge>` |
-| `scripts/lab/lw2-stream-fault-client/terminal.go` | `<pinned at merge>` |
-| `scripts/lab/lw2-stream-fault-client/main_test.go` (tests) | `<pinned at merge>` |
-| `scripts/lab/test_lw2_stream_faults.py` (tests) | `<pinned at merge>` |
+| `scripts/lab/lw2_stream_faults.py` (Mac-side driver) | `a6c86ae1308197374a62070a592a5b88132169c61a6b5993cc26cc651b58fdeb` |
+| `scripts/lab/lw2-stream-fault-client/README.md` | `ba57dfc48212661b5e82fb29db62faf5acfdb0ec9be7d4317dd59b172874fad3` |
+| `scripts/lab/lw2-stream-fault-client/api.go` | `0562979c3e9295f9a03db7dd4c0c758456391356a00de01820ec0847f06ba902` |
+| `scripts/lab/lw2-stream-fault-client/desktop.go` | `275ce70c621ed2d936cd416b5100300e66de8201ff0af54e5d3d0a4027d61ee5` |
+| `scripts/lab/lw2-stream-fault-client/files.go` | `fff8b693984c7f208640d355fd6498d9f0a8d2c4f7fe69e3da3d5412b27cc1ee` |
+| `scripts/lab/lw2-stream-fault-client/main.go` | `69bd3d493a86e32035b34f5d7897712ca666622575d778702abc14aa8860be50` |
+| `scripts/lab/lw2-stream-fault-client/terminal.go` | `be23b9b694b59476dbbac3b575a9f436b148491fb206c37ba896f7585aed76dc` |
+| `scripts/lab/lw2-stream-fault-client/main_test.go` (tests) | `30b5f7e7108c5a22a119539adafdbb2df2371a8de7974931489c5dcbd87f4183` |
+| `scripts/lab/test_lw2_stream_faults.py` (tests) | `ae6ab3edc22a7f6e8edfa720c8ffb7724259b291fb2f74b90c58d41b4a4c0f42` |
 
 Owner decisions for these drivers, 14 December 2026
 

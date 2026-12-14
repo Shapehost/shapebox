@@ -135,8 +135,9 @@ Wait for `deleted`, then run `observe-settled.sh`.
 
 ## Pins
 
-**Pending merge.** Do not run this revision in the lab until the merged
-files are pinned and this runbook leaves the pending set. The earlier
+Source merge: `fec02d80751941f5ba0ff022734545b9dc7211bc`.
+
+The earlier
 [December receipts](../reports/s22-snapshot-browser-2026-12-14.md#historical-durability-and-local-availability)
 used the previous driver.
 
@@ -145,8 +146,8 @@ rule as the [P1/S1/V1/N1 pins](m3-fault-drivers-p1-s1-v1-n1.md#pins).
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m3_05_snapshot_readback.py` (M3-05) | `<pinned at merge>` |
-| `scripts/lab/test_m3_05_snapshot_readback.py` (tests) | `<pinned at merge>` |
+| `scripts/lab/m3_05_snapshot_readback.py` (M3-05) | `fad4564d032abec3567ccf526c037fa81414d68679636dc58da31a1fa8640d4d` |
+| `scripts/lab/test_m3_05_snapshot_readback.py` (tests) | `fb5e3d97b73bc63a11d138de4fb72f95449c641bdbd9c693703d88185c3d01c7` |
 
 ## What this page does not establish
 
