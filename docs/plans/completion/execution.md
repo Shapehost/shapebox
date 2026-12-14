@@ -2047,6 +2047,22 @@ boot or cleanup was attempted.
   at `a707ee77f` refused nine inconsistent summaries. The installed
   capacity ladder, owner review and uninterrupted 72-hour soak remain open.
 
+## Evidence checks on 14 December
+
+- S31 retained [clock observations](../../reports/m0-10-checkpoint-identity-2026-12-14.md#resume-clock-evidence)
+  at `1cf1c9dce`. The simulation now rejects a changed final skew and
+  invalid tolerances. The Android command and acceptance suites passed
+  under the race detector in a combined local export. Installed M0-10
+  evidence is still required.
+- S39 verified [journal content](../../reports/s39-parent-capacity-rechecks-2026-12-14.md#linux-journal-verification)
+  at `9a5910ef0` using synthetic callbacks. Both Linux and macOS passed
+  all 56 parent tests. A 220-unit Linux run rejected a same-size change
+  in the second block. Preserve the existing lab archives.
+- S09 compared the [four browser versions](../../reports/merged-build-2026-12-14.md#public-browser-version-comparison)
+  with the public source at `5319f8aec` using `4fc0e2b0d`. All 17
+  extracted files matched the signed manifest. Repeat with the selected
+  distribution build before approving delivery.
+
 ## Next dispatch
 
 1. **L08D with S29** verified [100 cycles and settlement](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification) for `service-split-42deeea7e95b`. The [32 retained markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check) block L01. Preserve them. The isolated fixtures have settled. Require a new preflight before another host action.
