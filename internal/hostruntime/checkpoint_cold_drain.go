@@ -124,17 +124,26 @@ func VerifyDeletedCheckpointColdHistory(ctx context.Context, workspace string) e
 	return ctx.Err()
 }
 
+// Once a launch marker or containment record establishes an attempt,
+// missing ownership evidence must keep that attempt unresolved.
+func coldOwnershipReadError(err error) error {
+	if os.IsNotExist(err) {
+		return ErrRecoveryRequired
+	}
+	return err
+}
+
 func verifyColdPreparedMetadata(workspace string, c CheckpointColdRecoveryCommand, profile string) error {
 	if _, err := os.Lstat(filepath.Join(workspace, "persistent-ownership", c.Identity.OperationID+".containment.json")); err == nil {
 		prepared, err := readPersistentPrepared(workspace, c.Identity.OperationID)
 		if err != nil {
-			return err
+			return coldOwnershipReadError(err)
 		}
 		if prepared.ProfileSHA256 != profile || prepared.CommandSHA256 != c.SHA256() {
 			return ErrRecoveryRequired
 		}
 		if _, err = readPersistentContainment(workspace, prepared); err != nil {
-			return err
+			return coldOwnershipReadError(err)
 		}
 	} else if !os.IsNotExist(err) {
 		return err

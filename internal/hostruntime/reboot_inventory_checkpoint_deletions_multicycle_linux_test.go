@@ -31,6 +31,13 @@ type checkpointDeletedMultiCycle struct {
 
 func newCheckpointDeletedMultiCycle(t *testing.T, collected bool) checkpointDeletedMultiCycle {
 	t.Helper()
+	f, fleet := prepareCheckpointDeletedMultiCycle(t, collected)
+	f.result = runCheckpointDelete(t, fleet, f.command)
+	return f
+}
+
+func prepareCheckpointDeletedMultiCycle(t *testing.T, collected bool) (checkpointDeletedMultiCycle, *PersistentFleet) {
+	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("the checkpoint delete removes root-owned captures")
 	}
@@ -53,8 +60,7 @@ func newCheckpointDeletedMultiCycle(t *testing.T, collected bool) checkpointDele
 	// successor's suspend ended.
 	f.command = CheckpointCleanupCommand{Version: 1, OperationID: strings.Repeat("7", 32), MachineID: src.MachineID, NodeID: q.NodeID, NodeGenerationSHA256: q.OldGeneration.hash(), StartOperationID: resumed.Command.Identity.OperationID, StartCommandSHA256: resumed.Command.SHA256(), DiskOwnerOperationID: src.DiskOwnerOperationID, ProfileSHA256: src.ProfileSHA256, Checkpoints: pins}
 	fleet := &PersistentFleet{ctx: context.Background(), p: q.FleetProfile, dir: filepath.Join(q.FleetProfile.Workspace, "fleet"), limits: q.FleetLimits, managers: map[string]*PersistentManager{}}
-	f.result = runCheckpointDelete(t, fleet, f.command)
-	return f
+	return f, fleet
 }
 
 // TestRebootInventoryAcceptsMultiCycleCheckpointDeletedOwner: both shapes

@@ -247,3 +247,52 @@ real process writing through the serial bound, survival of a SIGKILLed helper,
 size caps, rotation, escaping, pruning and refusal of symlinks and non-private
 directories. Manager refusal tests preserve cancellation/profile fences without
 invoking a backend. These tests do not boot a microVM or qualify a lab workload.
+
+## Export a bounded resume summary
+
+Use the [offline reducer](../../scripts/lab/resume-failure-summary/main.go)
+while the journal is still available. Build it from the reviewed checkout
+matching the helper. It is a lab tool outside the signed release. Keep
+the original journal selection with boot, unit, time zone and collection
+interval in protected evidence storage off the affected host. The helper
+clock in default logs has no UTC offset. Check it against journal timestamps.
+
+Use the protected intent to set `CHECKPOINT`, `OPERATION` and `DIGEST`
+to the checkpoint ID, attempt operation ID and command SHA-256. Set
+`KIND` to `ordinary` or `transition`. Confirm the exact helper unit,
+boot ID and narrow start and end times independently. On the authorized
+host, in Bash with a fresh private output directory and verified binary,
+run the following. Choose a new output name for every invocation.
+
+```bash
+set -euo pipefail
+umask 077
+set -C
+[[ $OPERATION =~ ^[0-9a-f]{32}$ ]]
+journalctl --quiet --no-pager -o cat --boot="$BOOT" --unit="$HELPER_UNIT" \
+  --since="$SINCE" --until="$UNTIL" \
+  --grep="checkpoint_(transition_)?resume_failure.*$OPERATION" |
+  "$REDUCER" "$KIND" "$CHECKPOINT" "$OPERATION" "$DIGEST" > "$PRIVATE/summary.json"
+```
+
+Check the entire pipeline status before retaining the output. Alternatively
+feed the reducer an exact private copy of that command's stdout on the
+review host. Never treat a partial export as success. Check collection
+bounds and journal availability on refusal. Preserve every interval if
+splitting a large selection.
+
+The reducer accepts 1–64 newline-terminated helper events, at most
+1,024 bytes each before the newline, in the default, JSON or text logger
+format. It rejects mixed identities, malformed records and unknown fields.
+The summary keeps event order, helper clock, attempt kind, transition
+phase where present, stage, class, optional probe and numeric errno.
+It omits identifiers, command digest, message and symbolic errno. Review
+even this summary before sharing. Only the original records can establish
+the journal source. Compare them with the node and control-plane records.
+
+On 14 December 2026 the [reducer tests](../../scripts/lab/resume-failure-summary/main_test.go)
+passed five runs under the Go race detector. A local test overlay also
+passed output from the actual helper logging functions through the built
+binary for ordinary, transition preparation and transition launch failures
+in all three logging formats. Commands and causes were synthetic. No
+installed journal or host loss was exercised. CKP-23 remains open.

@@ -527,10 +527,73 @@ reason:
 - **CD2 (§5)**: the version 2 `CheckpointDeletedOwner` collection variant, the
   `checkpoint_cleanup_operation_id` authority column with the four-column one-authority
   CHECK and the `reboot_checkpoint_deleted_collection_authority` trigger, and admission,
-  grant and completion re-running the class `FOR UPDATE`. It releases nothing. The I/O
-  fault-matrix sequence of §7.3 is not added.
-- **Not done**: seam-driven crash rows of §7.2 (the unfinished shapes are covered by
-  removing or tearing the records), the lock-order test of §7.3, and docs for
-  `docs/operator/upgrade.md` (CP first, as for D1 and D2: an older CP refuses the unheld
-  owner through `rebootCleanedOwner`).
+  grant and completion re-running the class `FOR UPDATE`. It releases nothing.
+  The `reboot-collection-checkpoint-deleted` sequence runs the power-loss and
+  I/O matrices on a completed D1 integrity abort and checkpoint delete. See
+  the [operator upgrade order](../operator/upgrade.md) for migration 0098.
+- **Lock order (§7.3)** is exercised by
+  `TestRebootRegistrationCheckpointDeletedOwnerLockOrderWithCleanupReplay`. It
+  blocks a real cleanup replay on the anchor, observes the registration ownership
+  reader waiting on the replay's machine lock, then releases the anchor. Both must
+  finish and the reader must return the original cleanup binding.
+- **Interrupted delete (§7.2)** is covered in part by
+  `TestRebootInventoryCheckpointDeletionInterruptedCreates`. It
+  interrupts the D1 writer immediately before and after each journal file creation.
+  Inventory refuses all four states as `unfinished_checkpoint_deletion`. Exact
+  manager replay completes when creation never happened. An existing empty record
+  still requires recovery.
 
+### Same-boot deletion midpoints on 14 December 2026
+
+The [midpoint test](../../internal/hostruntime/reboot_inventory_checkpoint_midpoints_linux_test.go)
+uses the manager's durability hook to return an error at a chosen operation.
+A fresh manager replays the same command under the original generation.
+
+| Fixture | Points observed |
+| --- | --- |
+| D1 integrity abort | After the intent directory sync, after retirement, after collection, after unlinking each of the four capture files, after removing the capture directory and after removing the source runtime directory |
+| Two pins after a warm resume and a second suspend | After each pin collection, after unlinking each resumed backing file and after removing the resumed runtime directory |
+
+The store has its own internal hook. To construct the D1 retirement midpoint,
+the test stops the manager after the intent sync and calls `RetireDamaged`
+under the owner lock. The collection cases stop just before creation of the
+corresponding capture removal plan. They check which pins have collection
+receipts and validate each receipt against its integrity evidence.
+
+In all 14 cases the completion file was absent. Inventory reported
+`unfinished_checkpoint_deletion` without changing the protected tree.
+Exact replay completed, inventory accepted the deletion binding and another
+replay returned the same receipt digest. The Linux arm64 run used an
+isolated container and synthetic files. Interruption inside store operations,
+physical power loss, generation changes and replay across the root fence
+remain outside this test.
+
+### Collection fault matrix on 14 December 2026
+
+At `edc5e03d4` the isolated Linux ARM64 run exercised
+`reboot-collection-checkpoint-deleted` after a D1 integrity abort and
+completed checkpoint deletion. The baseline covered 73 operations at 70
+points and 844 modeled power-loss states without a violation. The
+[full matrix](../../internal/hostruntime/durable_transfer_fault_linux_test.go)
+injected 228 faults and evaluated 216,605 modeled states. Every injection
+was reached. None failed, required a retry that failed closed or was
+classified as tolerated. These are modeled storage outcomes on a running
+kernel. They cannot establish actual power-loss durability.
+
+With Go 1.27.3 in the [hostruntime test environment](../testing/hostruntime-test-environment.md)
+run the complete sequence without sampling.
+
+```sh
+SHAPEBOX_HJ_SEQUENCES=reboot-collection-checkpoint-deleted SHAPEBOX_HJ_STRIDE=1 \
+  go test -count=1 -v -timeout=15m \
+  -run '^TestHostruntimeTransfer(PowerLoss|IOErrorInjection)AtEveryDurableBoundary$' \
+  ./internal/hostruntime
+```
+
+At the same revision the cleanup replay and registration lock test passed
+twice under the race detector against disposable PostgreSQL 16.16. It
+exercises the ownership reader inside a transaction. The follow-up Linux
+run at `dd9d3d9cf` added all fourteen same-boot midpoints and repeated the
+four interrupted journal creations, completed collection and cold marker
+checks. The cold fixtures used byte copies. Installed reboot and recovery
+across a new fence remain open.

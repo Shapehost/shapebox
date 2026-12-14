@@ -1505,8 +1505,9 @@ M5-06 and L18R remain open.
 ## Checkpoint hardware and rehearsal evidence
 
 The [installed disk campaign](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification)
-passed 100 cycles and cleanup. The earlier d03d resume 13 failure remains
-unexplained. The [capacity checks](../../reports/s29-joint-capacity-2026-12-14.md)
+passed 100 cycles and cleanup. The [earlier d03d network run](../../reports/network-hundred-cycle-d03d-failure-2026-11-17.md#observed-boundary)
+completed 12 cycles. The [witness archive receipt](../../reports/failed-d03-witness-retirement-phase3-retry-2026-11-17.md#archive-receipt)
+confirms retirement. The cause of the failure at resume 13 remains unknown. The [capacity checks](../../reports/s29-joint-capacity-2026-12-14.md)
 and [joint replay](../../reports/s29-joint-flow-2026-12-14.md) cover synthetic
 two-cycle and 100-cycle flows. The [six-binary rehearsal](../../reports/s29-joint-flow-2026-12-14.md#six-binary-rehearsal)
 at `47b436e89` left 8,786 bytes of manifest space. Require a fresh export,

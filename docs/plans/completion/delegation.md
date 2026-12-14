@@ -543,7 +543,7 @@ All these roles are held. One operator owns each mutable lab environment. The co
 
 - **Requires** — L07 S29 · Independent witness and approved long slot, 1–2 days
 - **Procedure** — [release-n-linux-100-cycle](../../runbooks/release-n-linux-100-cycle.md)
-- **Evidence routes** — CKP-04 CKP-34
+- **Evidence routes** — CKP-01 CKP-04 CKP-34
 - **Assignment** — Run the network half with a pinned external witness, bounded traffic and data checks per cycle. Keep the witness outside the workload failure domain.
 - **Return** — 100 cycles with continuous evidence, expected connectivity, clock and state, no unexplained loss and verified cleanup.
 

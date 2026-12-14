@@ -737,3 +737,79 @@ func checkpointDeletedFixture(t *testing.T, variant, name string) []byte {
 	}
 	return raw
 }
+
+// Hold only the anchor so the real completion replay parks after locking the
+// machine. Exercise the registration ownership reader directly because the
+// outer RegisterRebootRoot also serializes on the node. Observe both lock
+// waits in PostgreSQL before letting the replay finish (CKP-102 §7.3).
+func TestRebootRegistrationCheckpointDeletedOwnerLockOrderWithCleanupReplay(t *testing.T) {
+	f := newRebootCheckpointDeletedCP(t, "integrity", nil)
+	in := f.reg(t, strings.Repeat("2", 32), f.graph)
+	gate, err := f.db.BeginTx(f.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Rollback()
+	var gatePID int
+	if err := gate.QueryRowContext(f.ctx, `SELECT pg_backend_pid() FROM machine_checkpoints WHERE id=$1 FOR UPDATE`, f.anchor).Scan(&gatePID); err != nil {
+		t.Fatal(err)
+	}
+
+	waiter := func(blocker int, relation string, done <-chan error) int {
+		t.Helper()
+		for {
+			var pid int
+			err := f.db.QueryRowContext(f.ctx, `SELECT COALESCE(max(pid),0) FROM pg_stat_activity
+ WHERE application_name=current_setting('application_name') AND wait_event_type='Lock'
+ AND $1=ANY(pg_blocking_pids(pid)) AND EXISTS (
+ SELECT 1 FROM pg_locks l WHERE l.pid=pg_stat_activity.pid AND l.locktype='tuple' AND l.relation=$2::regclass)`, blocker, relation).Scan(&pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pid != 0 {
+				return pid
+			}
+			select {
+			case err := <-done:
+				t.Fatal("did not wait for blocking backend", blocker, err)
+			case <-f.ctx.Done():
+				t.Fatal("lock wait never observed", blocker)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	replay := make(chan error, 1)
+	go func() {
+		result, repeated, err := f.s.CompleteCheckpointCleanup(f.ctx, f.cert, f.result)
+		if err == nil && (!repeated || result.ID != f.anchor) {
+			err = errors.New("cleanup did not replay the completed anchor")
+		}
+		replay <- err
+	}()
+	replayPID := waiter(gatePID, "machine_checkpoints", replay)
+
+	registered := make(chan error, 1)
+	go func() {
+		tx, err := f.db.BeginTx(f.ctx, nil)
+		if err != nil {
+			registered <- err
+			return
+		}
+		defer tx.Rollback()
+		closure, err := validateRebootOwnership(f.ctx, tx, in.Registration, in.Graph)
+		if err == nil && (len(closure.CheckpointDeleted) != 1 || closure.CheckpointDeleted[0].Binding != f.binding()) {
+			err = errors.New("registration lost the checkpoint deletion binding")
+		}
+		registered <- err
+	}()
+	waiter(replayPID, "machines", registered)
+	if err := gate.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-replay; err != nil {
+		t.Fatal("cleanup replay", err)
+	}
+	if err := <-registered; err != nil {
+		t.Fatal("registration after cleanup replay", err)
+	}
+}

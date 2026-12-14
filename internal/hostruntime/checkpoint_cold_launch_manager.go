@@ -18,6 +18,20 @@ type coldLaunchDrained struct {
 	DrainedAt     time.Time           `json:"drained_at"`
 }
 
+// A verified launch marker rules out no-launch disposal. Without a prepared
+// owner neither recovery path can prove what ran, even if the entire
+// ownership directory is absent. The launch must remain unresolved.
+func coldLaunchPreparedOwner(workspace, profile string, c CheckpointColdRecoveryCommand) (PersistentOwnership, error) {
+	if err := verifyColdPreparedMetadata(workspace, c, profile); err != nil {
+		return PersistentOwnership{}, err
+	}
+	prepared, err := readPersistentPrepared(workspace, c.Identity.OperationID)
+	if err != nil {
+		return PersistentOwnership{}, coldOwnershipReadError(err)
+	}
+	return prepared, nil
+}
+
 func coldLaunchOwnership(p Profile, c CheckpointColdRecoveryCommand) (PersistentOwnership, LaunchedOwnership, error) {
 	return coldLaunchOwnershipBound(p.Workspace, profileHash(p), c)
 }
@@ -27,10 +41,7 @@ func coldLaunchOwnershipBound(workspace, profile string, c CheckpointColdRecover
 	if e := coldLaunchWorkspaceInventory(workspace); e != nil {
 		return empty, launch, e
 	}
-	if e := verifyColdPreparedMetadata(workspace, c, profile); e != nil {
-		return empty, launch, e
-	}
-	prepared, e := readPersistentPrepared(workspace, c.Identity.OperationID)
+	prepared, e := coldLaunchPreparedOwner(workspace, profile, c)
 	if e != nil {
 		return empty, launch, e
 	}

@@ -222,11 +222,11 @@ Limits:
 - Rows are read once they are 10s old (`machines.StepSettle`). A transaction
   that commits more than 10s after its rows' `created_at` can be missed, so
   the histograms are approximate, not an audit record.
-- The read follows the `operation_transitions_created` index (migration
-  `0080`) from the cursor, so a 30s step reads only the new rows: 0.3 ms at
-  5M transitions on the lab host, against 137 ms for a full scan without the
-  index. The table itself still grows without bound; retention is decision
-  D-06 (OPS-17).
+- The `operation_transitions_created` index (migration `0080`) supports
+  [both bounds](reports/operation-step-cutoff-2026-12-14.md) from the cursor
+  through the cutoff fixed at statement start. The earlier lab measurement
+  at 5M transitions was 0.3 ms with the index and 137 ms without it.
+  Table growth remains unbounded pending retention decision D-06 (OPS-17).
 - Some paths bump an operation's revision without a transition row. In that
   case the step falls back to admission time and overstates the step.
 

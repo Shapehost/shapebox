@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -52,6 +53,13 @@ var checkpointDeletedVariants = []string{"suspended", "incompatible", checkpoint
 // newCheckpointDeletedInventory builds the variant and runs the real delete.
 func newCheckpointDeletedInventory(t *testing.T, variant string) checkpointDeletedInventory {
 	t.Helper()
+	f, fleet := prepareCheckpointDeleteInventory(t, variant)
+	f.result = runCheckpointDelete(t, fleet, f.command)
+	return f
+}
+
+func prepareCheckpointDeleteInventory(t *testing.T, variant string) (checkpointDeletedInventory, *PersistentFleet) {
+	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("the checkpoint delete removes root-owned captures")
 	}
@@ -90,8 +98,7 @@ func newCheckpointDeletedInventory(t *testing.T, variant string) checkpointDelet
 	}
 	src := suspended.Command.Source
 	f.command = CheckpointCleanupCommand{Version: 1, OperationID: strings.Repeat("7", 32), MachineID: src.MachineID, NodeID: q.NodeID, NodeGenerationSHA256: q.OldGeneration.hash(), StartOperationID: src.StartOperationID, StartCommandSHA256: src.StartCommandSHA256, DiskOwnerOperationID: src.DiskOwnerOperationID, ProfileSHA256: src.ProfileSHA256, Checkpoints: []CheckpointPin{{CheckpointID: manifest.CheckpointID, ManifestSHA256: manifest.SHA256()}}, Abort: abort}
-	f.result = runCheckpointDelete(t, fleet, f.command)
-	return f
+	return f, fleet
 }
 
 // stageCheckpointCapture writes the capture staging a suspend leaves beside
@@ -120,6 +127,15 @@ func stageCheckpointCapture(t *testing.T, base string, manifest checkpoint.Manif
 // builds it.
 func runCheckpointDelete(t *testing.T, fleet *PersistentFleet, c CheckpointCleanupCommand) CheckpointCleanupResult {
 	t.Helper()
+	result, e := attemptCheckpointDelete(t, fleet, c)
+	if e != nil || !result.ValidFor(c) {
+		t.Fatal("checkpoint delete", e)
+	}
+	return result
+}
+
+func attemptCheckpointDelete(t *testing.T, fleet *PersistentFleet, c CheckpointCleanupCommand) (CheckpointCleanupResult, error) {
+	t.Helper()
 	if !c.Valid() {
 		t.Fatal("invalid checkpoint delete command")
 	}
@@ -144,10 +160,47 @@ func runCheckpointDelete(t *testing.T, fleet *PersistentFleet, c CheckpointClean
 		m.lock.Close()
 		m.lock = nil
 	}
-	if e != nil || !result.ValidFor(c) {
-		t.Fatal("checkpoint delete", e)
+	return result, e
+}
+
+// Interrupt the real D1 delete at both journal creates. Missing records can
+// be written on exact replay. An empty exclusive record requires recovery.
+func TestRebootInventoryCheckpointDeletionInterruptedCreates(t *testing.T) {
+	for _, name := range []string{"intent.json", "completed.json"} {
+		for _, after := range []bool{false, true} {
+			stage := "before-"
+			if after {
+				stage = "after-"
+			}
+			t.Run(stage+name, func(t *testing.T) {
+				f, fleet := prepareCheckpointDeleteInventory(t, checkpoint.MemoryFileName)
+				interrupted := errors.New("interrupted checkpoint delete")
+				setDurableHook(t, func(op durableOp) error {
+					if op.Kind == "create" && op.Label == "exclusive:"+name && op.Done == after && op.Err == nil {
+						return interrupted
+					}
+					return nil
+				})
+				_, err := attemptCheckpointDelete(t, fleet, f.command)
+				durableHook = nil
+				if !errors.Is(err, interrupted) {
+					t.Fatal("missed create", err)
+				}
+				requireAbortInventoryRefusal(t, f.q, RecoveryRefusalUnfinishedCheckpointDeletion)
+				if after {
+					if _, err := attemptCheckpointDelete(t, fleet, f.command); err == nil {
+						t.Fatal("replay accepted an empty record")
+					}
+					requireAbortInventoryRefusal(t, f.q, RecoveryRefusalUnfinishedCheckpointDeletion)
+					return
+				}
+				runCheckpointDelete(t, fleet, f.command)
+				if _, err := InspectRecoveryInventory(context.Background(), f.q); err != nil {
+					t.Fatal("completed replay refused", err)
+				}
+			})
+		}
 	}
-	return result
 }
 
 // TestRebootInventoryAcceptsCheckpointDeletedOwner is the CKP-102 CD1 case:
@@ -415,13 +468,10 @@ func TestRebootInventoryRefusesCheckpointDeletedOwnerShapes(t *testing.T) {
 	}
 }
 
-// TestRebootCollectionRemovesCheckpointDeletedOwner registers a root holding
-// a checkpoint-deleted owner (the D1 integrity case, owner decision Q1 (a))
-// and runs the real typed collection executor with CheckpointDeletedOwner
-// authority (design §5, CD2): it creates the root fence, removes exactly the
-// owner's records, routes and directory, and replays its receipt.
-func TestRebootCollectionRemovesCheckpointDeletedOwner(t *testing.T) {
-	f := newCheckpointDeletedInventory(t, checkpoint.MemoryFileName)
+// Build the signed V2 execution once per attempt, before installing any
+// durability hooks. Only collection of the completed D1 owner is under test.
+func rebootCheckpointDeletedCollectionFixture(t *testing.T, f checkpointDeletedInventory) rebootCollectionFixture {
+	t.Helper()
 	q := f.q
 	if f.owner() != collectionOwner {
 		t.Fatal("fixture owner differs from the collection selection")
@@ -459,6 +509,34 @@ func TestRebootCollectionRemovesCheckpointDeletedOwner(t *testing.T) {
 	if !c.ValidFor(g) {
 		t.Fatal("invalid checkpoint-deleted collection command")
 	}
+	authority := RebootCollectionAuthority{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256For(g)}
+	grant, e := signer.SignCheckpoint(executiongrant.RebootCollectionScope, authority.SHA256(), q.NodeID, current.hash(), c.OperationID, now, now.Add(executiongrant.RebootCollectionMaxLifetime))
+	if e != nil {
+		t.Fatal(e)
+	}
+	in := RebootCollectionExecution{Command: c, Graph: g, Authority: authority, Grant: grant}
+	if !in.Valid() {
+		t.Fatal("invalid checkpoint-deleted execution")
+	}
+	return rebootCollectionFixture{Policy: policy, Execution: in, Observation: observation, Request: q, Proc: "/proc", PrivateKey: key}
+}
+
+func hjRebootCollectionCheckpointDeleted(t *testing.T) *hjFixture {
+	f := newCheckpointDeletedInventory(t, checkpoint.MemoryFileName)
+	return hjRebootCollectionFrom(t, rebootCheckpointDeletedCollectionFixture(t, f))
+}
+
+// TestRebootCollectionRemovesCheckpointDeletedOwner registers a root holding
+// a checkpoint-deleted owner (the D1 integrity case, owner decision Q1 (a))
+// and runs the real typed collection executor with CheckpointDeletedOwner
+// authority (design §5, CD2): it creates the root fence, removes exactly the
+// owner's records, routes and directory, and replays its receipt.
+func TestRebootCollectionRemovesCheckpointDeletedOwner(t *testing.T) {
+	f := newCheckpointDeletedInventory(t, checkpoint.MemoryFileName)
+	run := rebootCheckpointDeletedCollectionFixture(t, f)
+	q, policy := run.Request, run.Policy
+	c, g := run.Execution.Command, run.Execution.Graph
+	binding := f.binding()
 	// Exactly one variant, never a hold, never a version 1 or 3 carrier.
 	for name, change := range map[string]func(*RebootCollectionCommand){
 		"second variant": func(c *RebootCollectionCommand) {
@@ -480,16 +558,6 @@ func TestRebootCollectionRemovesCheckpointDeletedOwner(t *testing.T) {
 			t.Fatal("collection command accepted:", name)
 		}
 	}
-	authority := RebootCollectionAuthority{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256For(g)}
-	grant, e := signer.SignCheckpoint(executiongrant.RebootCollectionScope, authority.SHA256(), q.NodeID, current.hash(), c.OperationID, now, now.Add(executiongrant.RebootCollectionMaxLifetime))
-	if e != nil {
-		t.Fatal(e)
-	}
-	in := RebootCollectionExecution{Command: c, Graph: g, Authority: authority, Grant: grant}
-	if !in.Valid() {
-		t.Fatal("invalid checkpoint-deleted execution")
-	}
-	run := rebootCollectionFixture{Policy: policy, Execution: in, Observation: observation, Request: q, Proc: "/proc", PrivateKey: key}
 	result, e := run.run(nil)
 	if e != nil {
 		t.Fatal("collect", e)
