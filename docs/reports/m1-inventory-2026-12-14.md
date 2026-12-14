@@ -113,6 +113,6 @@ exercise that entire runner.
 
 All 73 synthetic follow-on and pin checks passed with Python 3.12
 using `python3 -B -m unittest discover -s scripts/lab -p 'test_m1_followon*.py'`.
-The pin tests currently expect placeholders. The scripts need review against the format 4 layout
-and merged pins. Preserve the [retained markers](release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check).
+The [format 4 and publication recheck](m1-followon-publication-2026-12-14.md)
+verified all five files against the merged pins. Preserve the [retained markers](release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check).
 No installed host was used for this review.
