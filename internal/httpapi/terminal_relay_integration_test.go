@@ -93,7 +93,10 @@ func terminalRuntimeReport(c machines.Command, state string, proof bool) machine
 }
 func terminalRunningFixture(t *testing.T) (*eventFixture, string, *terminalrelay.Broker) {
 	t.Helper()
-	f := newEventFixture(t)
+	return terminalRunningOn(t, newEventFixture(t))
+}
+func terminalRunningOn(t *testing.T, f *eventFixture) (*eventFixture, string, *terminalrelay.Broker) {
+	t.Helper()
 	p, e := f.service.Authenticate(f.ctx, f.token)
 	if e != nil {
 		t.Fatal(e)
