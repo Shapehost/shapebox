@@ -128,7 +128,7 @@ func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
 		var page []multipartUpload
 		truncated := false
 		sorted := append([]multipartUpload(nil), f.uploads...)
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i].key < sorted[j].key })
+		sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].key < sorted[j].key })
 		if f.minioUploads {
 			sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].initiated.Before(sorted[j].initiated) })
 		}
