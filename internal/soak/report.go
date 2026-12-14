@@ -313,6 +313,60 @@ func byLabel(values map[string]float64, name, label string) map[string]float64 {
 	return out
 }
 
+// A process, helper cgroup or host restart can reset an incident counter.
+// Keep observed increases even if the final value is back below baseline.
+// Combine selects joint endpoints, so another run's baseline can fall inside
+// this window while the first tenant is already generating load.
+func checkIncidentCounter(target string, t *targetSamples, name, metric string, add func(Check)) {
+	var previous float64
+	var previousTime time.Time
+	var seen, observed, incomplete, increased bool
+	labelPrefix := metric + "{"
+	for _, s := range t.all {
+		if !s.OK || s.Time.Before(t.lastBaseline.Time) || s.Time.After(t.lastFinal.Time) {
+			continue
+		}
+		for k := range s.Values {
+			if strings.HasPrefix(k, labelPrefix) {
+				seen, incomplete = true, true
+				break
+			}
+		}
+		v, ok := s.Values[metric]
+		if !ok {
+			incomplete = true
+			continue
+		}
+		seen = true
+		if v < 0 || math.IsInf(v, 0) || math.Trunc(v) != v {
+			incomplete = true
+			continue
+		}
+		// Combined samples are time-sorted. A tie gives no ordering
+		// between tenants, so never infer an increase or reset from it.
+		if observed && s.Time.Equal(previousTime) && v != previous {
+			add(Check{Name: name, Target: target, Status: "fail",
+				Limit: "one counter value per timestamp", Detail: "conflicting counter values at the same time"})
+			return
+		}
+		if observed && v > previous {
+			increased = true
+		}
+		previous, previousTime, observed = v, s.Time, true
+	}
+	if !seen {
+		return
+	}
+	c := Check{Name: name, Target: target, Baseline: t.lastBaseline.Values[metric], Final: t.lastFinal.Values[metric],
+		Status: statusOf(!incomplete && !increased), Limit: "no increase across successful scrapes"}
+	if increased {
+		c.Detail = "observed counter increase"
+	} else if incomplete {
+		c.Detail = "missing or invalid counter on a successful scrape"
+	}
+	add(c)
+}
+
 // Unlike operation counts, the control plane emits all resource gauges
 // even when idle. A missing value cannot establish a zero reservation.
 func checkCapacityEvidence(target string, t *targetSamples, add func(Check)) {
@@ -561,7 +615,7 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 		// Process leaks (every target).
 		notAbove("open_fds", "shapebox_process_open_fds", nil, tol.OpenFDs)
 		notAbove("goroutines", "shapebox_go_goroutines", nil, tol.Goroutines)
-		notAbove("series_refused", "shapebox_metrics_series_refused_total", nil, 0)
+		checkIncidentCounter(n, t, "series_refused", "shapebox_metrics_series_refused_total", add)
 		if b, okB := sum(base, "shapebox_process_resident_memory_bytes", nil); okB && b > 0 {
 			if f, okF := sum(final, "shapebox_process_resident_memory_bytes", nil); okF {
 				add(ratioCheck("resident_growth_ratio", n, f/b-1, tol.ResidentGrowth, true, ""))
@@ -572,8 +626,8 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 		}
 		// Node leaks.
 		notAbove("helper_processes", "shapebox_node_helper_cgroup_pids", nil, tol.HelperPids)
-		notAbove("helper_oom_kills", "shapebox_node_helper_cgroup_oom_kills_total", nil, 0)
-		notAbove("host_oom_kills", "shapebox_node_host_oom_kills_total", nil, 0)
+		checkIncidentCounter(n, t, "helper_oom_kills", "shapebox_node_helper_cgroup_oom_kills_total", add)
+		checkIncidentCounter(n, t, "host_oom_kills", "shapebox_node_host_oom_kills_total", add)
 		checkFilesystems(n, t, tol.DiskFreeBytes, add)
 	}
 	// Reservation and hold leak checks exist only for a target exporting the

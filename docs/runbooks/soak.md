@@ -626,7 +626,7 @@ silently unreadable.
 
 ## Report and leak checks
 
-Leak checks compare each target's **last baseline** sample with its **final**
+Endpoint leak checks compare each target's **last baseline** sample with its **final**
 sample. The cluster is drained at both points, so anything that grew is a leak.
 For sparse counters and gauges, a missing series counts as zero.
 `shapebox_operations` exports only non-zero type/status counts, and
@@ -640,6 +640,18 @@ whose metric is absent from both samples is omitted for that target, but a
 target without a successful baseline and final sample fails `leak_checks`,
 and the run fails `control_plane_accounting` unless some target exports the
 control-plane machine count at both points.
+
+The refusal and OOM checks compare consecutive successful scrapes from the
+selected baseline through the final sample, using the joint endpoints for
+combined runs. Any observed increase fails, even across a run with a counter
+reset. A decrease alone passes. Successful scrapes at the same instant
+must agree on the value of each counter for a shared target. Conflicting
+readings fail the check because the report cannot tell which reading
+came first. This applies at both endpoints and during load, regardless
+of the order of the run directories. Once a counter appears in this interval,
+every successful scrape in the interval must include it as an unlabelled,
+nonnegative integer. A counter absent throughout is omitted. An incident
+followed by a reset between scrapes can go undetected.
 
 The control plane exports reserved and allocatable vCPU, memory MiB and
 disk MiB even when idle. Once a target reports any resource gauge or
