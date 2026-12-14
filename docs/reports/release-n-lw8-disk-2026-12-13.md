@@ -262,3 +262,43 @@ were deleted and the cached image digest still matched.
 | --- | --- |
 | Linux ARM64 measurement binary | `0c5bd01b68158300b69dc39efa611c155ba4ad3295e25a28600999a69d9a7ea9` |
 | Guest result log without disk padding | `fdad1e9664e29e23eebbb3c44ded96854559c5f41ff9c5a0553501c6805525bb` |
+
+## Offline review of Linux process continuity on 14 December
+
+The [interrupted-run reader](../../scripts/lab/checkpoint_interrupted_progress.py)
+found 17 observations of the failed attempt. Its last sample was at
+`suspend_21` with 20 verified cycles. The separate successful run's
+[history check](../../scripts/lab/checkpoint_disk_progress.py) returned
+108 progress samples and a peak of 389 CLI requests. The terminal
+observation recorded 100 verified cycles. The launch summary for the
+same run confirmed cleanup and reservation release.
+
+All eight columns in all 108 [published samples](evidence/release-n-lw8-disk-2026-12-13/full2-counts.csv)
+matched the retained history. Sampled helper capacity never fell below
+880 on the primary or 941 on the peer. The progress samples skipped
+from 16 verified cycles to 18. Cycle 17 is present in the
+[cycle records](evidence/release-n-lw8-disk-2026-12-13/full2-rows.csv).
+The terminal reading followed the last progress sample by 79.407 seconds.
+
+| Retained input | SHA-256 |
+| --- | --- |
+| Successful progress and terminal history | `a061e6448c261f55e537345e6bb7ad516482579b7e990eb9b12a17856d98ffca` |
+| Launcher summary | `15b898594387247447f42cf95930270c54c47bfb6893c601aa7137811f24784d` |
+
+The previous observer checked guest process continuity and sampled host
+memory against the resumed VMM. It could still accept a source exit
+from a different process at cycle 50. At `763c081cd`, the observer
+also checks the first exit against the original owner, each subsequent
+exit against the preceding VMM identity, and each new resume against
+the running machine's current operation. Node identity, node generation
+and host boot must stay fixed. A reused PID is allowed with new start
+ticks. These checks apply to progress and terminal reports.
+
+All 35 disk observer, launcher, interrupted-run and cleanup tests passed
+in a local Linux container with networking disabled. The
+[100-cycle regression](../../scripts/lab/test_checkpoint_disk_progress.py)
+covers eleven inconsistent synthetic histories. The retained local
+measurements omit the VMM records required for this stronger comparison.
+The installed result remains scoped to the original harness. M0-09 still
+requires dedicated-host evidence and the network campaign has its own
+witness requirement.
