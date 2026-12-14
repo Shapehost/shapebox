@@ -1921,7 +1921,11 @@ through both Go reviewers with and without recovery. No host was installed,
 restarted or rebooted for these checks.
 
 Keep L01 held. The [Paris qualification failure](../../reports/r8-fresh-install-drill-2026-12-14.md)
-still needs investigation on a new authorized installation. Preserve the
+recurred on [public main after #1092](../../reports/r8-fresh-install-drill-2026-12-14-second.md).
+The same-revision summary confirmed `unverified` at `ipv6-deny`.
+The measurement completed. Its cause is still open. Teardown verified
+19 checks and the control plane confirmed revocation. Both the second
+server and temporary key were removed before the deadline. Preserve the
 retained lab02 archives. Require the complete passive LW1 observation
 before any R2 workload. The [R4 recovery reviewer](../../reports/m1-format4-2026-12-13.md#recovery-observations-for-r4)
 and [private polling workflow](../../reports/m1-format4-2026-12-13.md#private-r4-collection-and-review)

@@ -11,7 +11,10 @@ The CI guest remained running and the gate reopened. The separate [Paris install
 confirmed the helper fix in #1069. Qualification failed at `ipv6-deny`.
 The enrolled node was revoked and the R8 guests were removed.
 A separate guest passed native AMD64 Compose. The rental and its
-temporary SSH key were removed. The Linux window ends on 15 December at 16:36 UTC,
+temporary SSH key were removed. A [second Paris installation](../../reports/r8-fresh-install-drill-2026-12-14-second.md)
+on `ce6daa1ff` reproduced the failure. The completed measurement did
+not verify denial. The node was revoked and the second rental and key
+were removed. The Linux window ends on 15 December at 16:36 UTC,
 including cleanup.
 
 ## Capability status

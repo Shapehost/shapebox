@@ -1,5 +1,9 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
+**14 December 2026** · [The second Paris rehearsal](../reports/r8-fresh-install-drill-2026-12-14-second.md)
+failed at step 5 on `ce6daa1ff`. The IPv6 measurement completed without
+verifying denial. Teardown and revocation passed. Steps 6–9 did not run.
+
 **14 December 2026** · [The Paris rehearsal](../reports/r8-fresh-install-drill-2026-12-14.md)
 confirmed the helper readiness fix. Step 5 failed during qualification
 after enrollment. No workload ran.
