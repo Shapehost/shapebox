@@ -80,3 +80,53 @@ All nine executions passed in 37.961 seconds. Each retained copy restored
 127 tables and 108 rows. A final catalog query found zero scratch databases
 before the disposable cluster stopped. This local run leaves the installed
 timer, independent recovery target and operator recovery objectives open.
+
+## Scheduled takeover after a signing key rotation
+
+At `dcc088bff`, the [scheduled takeover rehearsal](../../internal/cprecovery/schedule_takeover_integration_test.go)
+restored **127 tables and 110 rows** on a second PostgreSQL cluster after
+removal of the source database and source installation directory. The old
+and current custody bundles used the same origin, node CA and wrapping
+key. Only the current bundle held the rotated execution signing key.
+
+1. Export both generations around the rotation. Update a project marker
+   and run the scheduler with the current custody identity and a separate
+   backup encryption key. A non-superuser with database creation rights
+   verifies the scratch restore. Check scratch cleanup and preserve the
+   sealed entry with its verification record in a private local directory.
+2. Confirm source removal. Match the retained manifest digest, snapshot
+   time and current bundle digest against the schedule result. Open the
+   archive and prepare a fresh target owned by a non-superuser without
+   database creation rights.
+3. Attempt takeover without an attestation, then with a fixture attestation
+   and the stale bundle. Each attempt must leave the target schema empty,
+   write no authority keys or receipt and fail the startup receipt check.
+   Only this isolated fixture can attest to the absence of subsequent writes
+   by construction. Real takeover requires independent fencing evidence.
+4. Retry with the current bundle. Check the persisted receipt against the
+   database, configuration, manifest, attestation, snapshot time and key
+   identity. Load the installed authority keys and read the updated marker.
+
+| Run | Snapshot age at confirmed source removal | Removal through final checks, including both refusals |
+| --- | ---: | ---: |
+| 1 | 1.410 s | 0.876 s |
+| 2 | 1.376 s | 0.899 s |
+| 3 | 1.379 s | 0.984 s |
+
+Both PostgreSQL 16.16 servers ran on one macOS ARM64 host with distinct
+system identifiers and private Unix sockets. TCP was disabled. The tests
+used Go 1.27.3. To reproduce, set the three environment variables in the
+[two-cluster procedure](s32-sealed-metadata-2026-12-14.md#reproduction).
+
+```sh
+go vet -tags integration ./internal/cprecovery
+go test -p 1 -race -v -count=3 -tags integration -timeout=10m \
+  -run '^(TestScheduledTakeoverAcrossClusters|TestSealedMetadataAcrossClusters)$' ./internal/cprecovery
+```
+
+All six parent runs and their subtests passed. The separate fenced restore
+checked 20,000 project memberships each time. Catalog checks found no
+fixture databases or roles on either cluster. Both servers stopped and
+temporary files were removed. The intervals exclude host provisioning,
+timer activation, object storage, service startup and guest recovery.
+Installed recovery and operator RPO and RTO acceptance remain open.

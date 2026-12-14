@@ -134,10 +134,14 @@ func percentile(sorted []int64, p int) int64 {
 }
 
 func summarize(samples []Sample) Summary {
+	return summarizeBy(samples, func(s Sample) int64 { return s.LatencyNS })
+}
+
+func summarizeBy(samples []Sample, value func(Sample) int64) Summary {
 	var v []int64
 	for _, s := range samples {
 		if !s.Warmup {
-			v = append(v, s.LatencyNS)
+			v = append(v, value(s))
 		}
 	}
 	sort.Slice(v, func(i, j int) bool { return v[i] < v[j] })
@@ -148,27 +152,28 @@ func summarize(samples []Sample) Summary {
 }
 
 type Receipt struct {
-	Schema      string         `json:"schema"`
-	Mode        string         `json:"mode"`
-	Completed   bool           `json:"completed"`
-	Stage       string         `json:"stage"`
-	Error       string         `json:"error,omitempty"`
-	Origin      string         `json:"origin"`
-	Project     string         `json:"project"`
-	Machine     string         `json:"machine"`
-	Session     string         `json:"session,omitempty"`
-	Revoked     *bool          `json:"session_revoked,omitempty"`
-	Client      map[string]any `json:"client"`
-	Requested   int            `json:"samples_requested"`
-	Warmup      int            `json:"warmup"`
-	IntervalMS  int            `json:"interval_ms"`
-	StartedAt   string         `json:"started_at"`
-	FinishedAt  string         `json:"finished_at,omitempty"`
-	Samples     []Sample       `json:"samples"`
-	Summary     Summary        `json:"summary"`
-	Display     map[string]any `json:"display,omitempty"`
-	Method      string         `json:"method"`
-	Limitations []string       `json:"limitations"`
+	CompleteSummary *Summary       `json:"complete_summary,omitempty"`
+	Schema          string         `json:"schema"`
+	Mode            string         `json:"mode"`
+	Completed       bool           `json:"completed"`
+	Stage           string         `json:"stage"`
+	Error           string         `json:"error,omitempty"`
+	Origin          string         `json:"origin"`
+	Project         string         `json:"project"`
+	Machine         string         `json:"machine"`
+	Session         string         `json:"session,omitempty"`
+	Revoked         *bool          `json:"session_revoked,omitempty"`
+	Client          map[string]any `json:"client"`
+	Requested       int            `json:"samples_requested"`
+	Warmup          int            `json:"warmup"`
+	IntervalMS      int            `json:"interval_ms"`
+	StartedAt       string         `json:"started_at"`
+	FinishedAt      string         `json:"finished_at,omitempty"`
+	Samples         []Sample       `json:"samples"`
+	Summary         Summary        `json:"summary"`
+	Display         map[string]any `json:"display,omitempty"`
+	Method          string         `json:"method"`
+	Limitations     []string       `json:"limitations"`
 }
 
 var terminalMethod = "Each sample sends one printable byte as a terminal input frame and then polls read frames back to back until that byte appears in the output. latency_ns runs from just before the input frame is written to the read response that contains the echo; ack_ns is the input frame round trip; last_poll_ns is the final read round trip, which bounds the polling resolution."
@@ -234,6 +239,10 @@ func run(stdin io.Reader, stdout io.Writer) int {
 		r.Samples = samples
 	}
 	r.Summary = summarize(r.Samples)
+	if cfg.Mode == "desktop" {
+		complete := summarizeBy(r.Samples, func(s Sample) int64 { return s.CompleteNS })
+		r.CompleteSummary = &complete
+	}
 	if e == nil && r.Revoked != nil && !*r.Revoked {
 		r.Stage, e = "revoke", errors.New("desktop session revocation failed")
 	}

@@ -203,7 +203,9 @@
     }
     resize(rows, cols) {
       if (this.status !== "connected" || this.closing || !Number.isInteger(rows) || !Number.isInteger(cols) || rows < 1 || cols < 1 || rows > 512 || cols > 512) return false;
-      this.queue = this.queue.filter(item => item.op !== "resize");
+      // Input is interpreted at the geometry ahead of it. Only consecutive
+      // unsent resizes are interchangeable, even while a read is stalled.
+      if (this.queue.at(-1)?.op === "resize") this.queue.pop();
       if (this.queue.length >= 128) { this.render.state({status:this.status,terminalID:this.terminalID,message:"Input queue is full; resize was not sent."}); return false; }
       this.queue.push({op:"resize", rows, cols, bytes:0}); this.pump(); return true;
     }
