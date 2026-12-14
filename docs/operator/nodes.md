@@ -436,9 +436,9 @@ exclusive state-directory lock.
    `journalctl -u shapebox-node.service | grep 'Qualification awaiting explicit recovery'`.
    For a failed smoke, read the receipt's failing evidence first, for example
    with `node-agent smoke-inspect` (the operation ID is the challenge ID). A
-   real fault, such as a broken guest network, broken storage or a cgroup
-   mismatch, makes the next renewal fail the same way. Fix it before you
-   recover.
+   real fault can make the next renewal fail the same way. Fix it before
+   recovery. For `ipv6-deny`, check the
+   [IPv6 diagnostic and reader compatibility](upgrade.md#rollback-limits).
    When `failed_stage` is `dns-allow`, `http-allow` or `tcp443-allow` on an
    opted-in install, also read the helper's `qualification_probe_retry` event
    for that operation ID: a `counters_changed` refusal means inspect the host
