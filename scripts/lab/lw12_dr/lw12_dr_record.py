@@ -180,6 +180,26 @@ def milliseconds(value):
     return int(ms)
 
 
+def verified_before(entries, name, entry):
+    """Match the restore to exactly one verified entry observed at O.1."""
+    if not isinstance(entries, list) or not isinstance(name, str) or not re.fullmatch(r'cp-[0-9]{8}T[0-9]{6}Z', name):
+        return False
+    matches = [e for e in entries if isinstance(e, dict) and e.get('name') == name]
+    if len(matches) != 1:
+        return False
+    observed = matches[0]
+    digest = observed.get('manifest_sha256')
+    try:
+        return (observed.get('verified') is True
+                and isinstance(digest, str) and HEX64.fullmatch(digest) is not None
+                and entry.get('manifest_sha256') == digest
+                and isinstance(observed.get('encrypted'), bool)
+                and entry.get('encrypted') is observed['encrypted']
+                and instant_ns(observed['snapshot_at']) == instant_ns(entry['snapshot_at']))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def consistent_timing(run, key_custody):
     try:
         snapshot = instant_ns(run['entry_record']['snapshot_at'])
@@ -234,7 +254,38 @@ def evaluate(evidence, key_custody, objectives, tool):
     runs = [(n, get(name)) for n, name in run_files]
     window = before.get('run')
 
-    need(before.get('observation') == 'complete', 'observe-before is not complete')
+    def fields(value):
+        return value if isinstance(value, dict) else {}
+
+    def check_schedule(observation, when):
+        units = fields(observation.get('units'))
+        cp = fields(units.get('agents-cloud-control-plane.service'))
+        timer = fields(units.get('agents-cloud-control-plane-backup.timer'))
+        status = fields(observation.get('status'))
+        healthy = need(cp.get('ActiveState') == 'active', 'original control plane not active ' + when)
+        healthy &= need(timer.get('ActiveState') == 'active', 'backup timer not active ' + when)
+        healthy &= need(status.get('success') is True, 'last scheduled backup did not succeed ' + when)
+        try:
+            finished = instant_ns(status.get('finished_at'))
+        except (ValueError, TypeError):
+            failures.append('invalid status.json finished_at ' + when)
+            finished = None
+        return healthy and finished is not None, finished
+
+    before_ok, first_finish = check_schedule(before, 'before the window')
+    final_ok, last_finish = check_schedule(final, 'after the window')
+    schedule_ok = before_ok and final_ok
+    if first_finish is not None and last_finish is not None:
+        schedule_ok &= need(last_finish >= first_finish, 'status.json went backwards')
+
+    schedule_ok &= need(isinstance(window, str) and re.fullmatch(r'lw12-20[0-9]{6}-[a-z0-9]{1,12}', window),
+                        'observe-before has an invalid RUN')
+    schedule_ok &= need(final.get('run') == window, 'observe-final has a missing or different RUN')
+    schedule_ok &= need(before.get('observation') == 'complete', 'observe-before is not complete')
+    schedule_ok &= need(final.get('observation') == 'complete', 'observe-final is not complete')
+    schedule_ok &= need('scratch_cluster' in final and final['scratch_cluster'] is None,
+                        'scratch cluster still listed or missing observation after the window')
+
     need(before.get('release_sha256', {}).get('control-plane') == pins['bin/control-plane']
          and before.get('release_sha256', {}).get('control-plane-recovery') == pins['bin/control-plane-recovery'],
          'installed release is not release N (observe-before)')
@@ -269,7 +320,10 @@ def evaluate(evidence, key_custody, objectives, tool):
         entry = r.get('entry_record') if isinstance(r.get('entry_record'), dict) else {}
         times = r.get('times_utc') if isinstance(r.get('times_utc'), dict) else {}
         manifest = entry.get('manifest_sha256')
-        ok &= need(receipt.get('backup_manifest_sha256') == manifest, '%s: receipt names another backup' % tag)
+        backup_ok = need(verified_before(before.get('entries'), r.get('entry'), entry),
+                         '%s: expected one matching verified entry in observe-before' % tag)
+        backup_ok &= need(receipt.get('backup_manifest_sha256') == manifest, '%s: receipt names another backup' % tag)
+        ok &= backup_ok
         if key_custody == 'offhost':
             try:
                 kb = get('key-bundle-r%d.json' % n)
@@ -295,6 +349,8 @@ def evaluate(evidence, key_custody, objectives, tool):
             ok &= need(False, '%s: %s' % (tag, e))
         timing_ok = consistent_timing(r, key_custody)
         ok &= need(timing_ok, '%s: missing or inconsistent recovery timing' % tag)
+        # A duration without a verified source cannot support a recovery objective.
+        timing_ok &= backup_ok
         d = r.get('durations_s') if timing_ok else {}
         rec.update({'pass': bool(ok), 'manifest_sha256': manifest, 'snapshot_at': entry.get('snapshot_at'),
                     't0': times.get('t0'), 't_serving': times.get('t_serving'),
@@ -310,15 +366,6 @@ def evaluate(evidence, key_custody, objectives, tool):
     need(len(passed) >= MIN_RUNS, 'only %d passing runs; at least %d are required' % (len(passed), MIN_RUNS))
     need(len(entries) >= MIN_ENTRIES, 'passing runs used %d distinct entries; at least %d are required' % (len(entries), MIN_ENTRIES))
     need(destroy.get('verdict') == 'destroyed' and destroy.get('run') == window, 'scratch cluster not destroyed')
-    need(final.get('observation') == 'complete', 'observe-final is not complete')
-    need(final.get('scratch_cluster') is None, 'scratch cluster still listed after the window')
-    units = final.get('units') or {}
-    need((units.get('agents-cloud-control-plane.service') or {}).get('ActiveState') == 'active', 'original control plane not active after the window')
-    need((units.get('agents-cloud-control-plane-backup.timer') or {}).get('ActiveState') == 'active', 'backup timer not active after the window')
-    st_before, st_final = before.get('status') or {}, final.get('status') or {}
-    need(st_final.get('success') is True, 'the schedule\'s last run did not succeed (status.json)')
-    need(str(st_final.get('finished_at') or '') >= str(st_before.get('finished_at') or ''), 'status.json went backwards')
-
     for p in sorted(ev.rglob('*')):
         rel = p.relative_to(ev).as_posix()
         if p.is_file() and rel not in texts:
@@ -331,7 +378,8 @@ def evaluate(evidence, key_custody, objectives, tool):
             if rx.search(text):
                 failures.append('%s: matches the no-secrets pattern %s' % (name, rx.pattern))
 
-    timer = (before.get('units') or {}).get('agents-cloud-control-plane-backup.timer') or {}
+    st_before = fields(before.get('status'))
+    timer = fields(fields(before.get('units')).get('agents-cloud-control-plane-backup.timer'))
     interval = schedule_interval_s(timer.get('TimersCalendar'))
     delay = duration_s(timer.get('RandomizedDelayUSec'))
     backup_s = sum(int(s.get('duration_ms') or 0) for s in (st_before.get('stages') or [])) / 1000.0 if st_before.get('stages') else None
@@ -347,6 +395,8 @@ def evaluate(evidence, key_custody, objectives, tool):
                 'rto_s': {'min': min(rtos), 'max': max(rtos)} if rtos else None}
     if objectives is None:
         judged = {'status': 'not judged: RPO and RTO objectives are owner decisions (D-05/D-06, brief #3 and #7)'}
+    elif not schedule_ok:
+        judged = {'status': 'not judged: invalid backup schedule evidence'}
     elif not per_run or any(r['rto_s'] is None for r in per_run):
         judged = {'status': 'not judged: incomplete recovery timing'}
     else:
