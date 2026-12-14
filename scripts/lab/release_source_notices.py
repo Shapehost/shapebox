@@ -157,6 +157,18 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
     # Match the attribution and the verbatim text as one block. The producer
     # appends one LF only when the original licence lacks a final LF.
     rule = b'=' * 78 + b'\n'
+    # A second heading can contradict the correct block, including in a
+    # group shared with unrelated packages. Inspect only attribution rows,
+    # leaving verbatim licence text and the component inventory alone.
+    browser_names = {name.encode() for name in versions}
+    attributed = set()
+    for group in notices.split(rule + b'Applies to:\n')[1:]:
+        for row in group.partition(rule)[0].splitlines():
+            fields = row.split(None, 1)
+            if fields and fields[0] in browser_names:
+                if fields[0] in attributed:
+                    raise ValueError('duplicate browser licence attribution')
+                attributed.add(fields[0])
     for path, (component, licence) in LICENCES.items():
         version = versions[component]
         name = path.removeprefix(NOVNC) if path.startswith(NOVNC) else path.removeprefix(VENDOR)

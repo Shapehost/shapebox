@@ -148,3 +148,19 @@ and pako README let the checker compare the four browser versions with
 source records independently of the notice headings and SPDX versions.
 This covers the earlier lab archive only. Repeat for the distribution
 candidate with independently authenticated signing material.
+
+## Offline follow-up on duplicate browser attributions
+
+At `8191f63f8` the checker accepted a conflicting licence heading before
+or after the correct block for each of the four browser components.
+It also accepted a second pako heading in a group shared with another
+package. The checker now rejects all nine cases. A different package
+named `pako-helper` remains distinct.
+
+The source test command above passed all 28 checks on macOS ARM64 with
+Python 3.9.6, 3.11.15, 3.12.13 and 3.13.13. A separate offline replay
+matched the retained archive and manifest digests, checked the notices
+and control-plane SPDX file against the manifest, and compared the ten
+local Git blobs with the earlier public digests. The notice result
+matched the earlier comparison. This replay made no public requests
+and did not repeat signature verification.
