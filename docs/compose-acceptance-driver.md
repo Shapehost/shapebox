@@ -104,8 +104,7 @@ The baseline comparison checks only preservation of running container ID/name
 pairs. Concurrent additions are reported; this is not an application health,
 configuration, firewall or data-integrity audit. The driver performs no node enrollment, KVM execution, installer/upgrade/rollback qualification,
 registry publication, image-signature validation or production HA acceptance.
-Those remain separate M1 and product gates. Native amd64 needs its own actual
-execution on an amd64 Docker host.
+Those remain separate M1 and product gates.
 
 ## Optional browser setup
 
@@ -133,4 +132,12 @@ resources, existing/private-state refusal before Docker, stopped-container
 inventory, secret-free curl arguments, changed Compose-file refusal, unchanged
 certificate exports and stale served certificates. The renewal tests simulate
 Compose and the Python TLS connection. The [native ARM64 run](reports/s10-compose-arm64-2026-12-14.md) passed renewal and restart. The [ARM64 readiness rerun](reports/s10-compose-readiness-2026-12-14.md#native-arm64-rerun)
-passed both readiness checks. Native AMD64 remains open.
+passed both readiness checks.
+
+The [native AMD64 run](reports/s10-amd64-compose-2026-12-14.md) at
+`fec02d807` passed with `--browser --destroy-on-success`. It verified
+administrator forms in Chromium 151.0.7922.34, API login, readiness,
+certificate reload and session and project persistence. The initializer
+refused a second run on populated volumes. Final teardown removed all
+three project volumes. The separate R8 Compose sweep used the same
+images in a fresh project.

@@ -242,5 +242,6 @@ serve as a complete step 13 record.
 After shutdown the parent had 877 GiB free. Removing the two
 uninstalled guest directories returned it to 883 GiB, the original
 reading. No R8 VM process or forwarded listener remained. Neither
-guest used a libvirt pool or persistent virtual network. Compose
-requires a separate guest and a separate result.
+guest used a libvirt pool or persistent virtual network. [Step 12](s10-amd64-compose-2026-12-14.md#runtime-results)
+passed on a separate guest using the control-plane image built from
+`fec02d807`. This does not change the step 5 result.
