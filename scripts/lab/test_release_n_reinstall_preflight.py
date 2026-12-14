@@ -3,6 +3,7 @@ import ast
 import copy
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -25,6 +26,11 @@ def baseline():
                 teardown=dict(archive_anchor_present=False, journal_present=False, verification=None))
 
 
+def baseline_v2(system=0, data=0, journal=False, rc=0):
+    markers = dict(system_anchors=system, data_anchors=data, teardown_journal_present=journal)
+    return dict(baseline(), version=2, teardown=dict(marker_rc=rc, markers=markers, verification=None))
+
+
 def retained():
     doc = baseline()
     doc['account'].update(shapebox_user=check.USER.copy(), uid_61002=check.USER.copy(),
@@ -37,6 +43,78 @@ def retained():
 
 def assess(doc):
     return check.assess(json.dumps(doc).encode())
+
+
+class MarkerTests(unittest.TestCase):
+    def test_wire_fields_and_limits_match_go_observer(self):
+        package = LAB.parents[1] / 'internal/nodeteardown'
+        source = (package / 'markers.go').read_text()
+        fields = source.split('type RetainedMarkers struct {', 1)[1].split('}', 1)[0]
+        self.assertEqual(set(re.findall(r'json:"(\w+)"', fields)), baseline_v2()['teardown']['markers'].keys())
+        self.assertIn('return []string{"/etc", "/opt", "/var/lib"}', source)
+        self.assertRegex((package / 'planner_linux.go').read_text(), rf'\bmaxListing\s*=\s*{check.MAX_LISTING}\b')
+        self.assertIn('dirNames(fd, maxListing)', (package / 'markers_linux.go').read_text())
+        observer = (LAB / 'teardown-baseline/main_linux.go').read_text()
+        self.assertIn(f'ObserveRetainedMarkers("{check.DATA}")', observer)
+
+    def test_any_marker_blocks_including_observed_lab02_counts(self):
+        self.assertEqual(assess(baseline_v2()), assess(baseline()))
+        for counts in [(24, 8, False), (1, 0, False), (0, 1, False), (0, 0, True),
+                       (196607, 65536, False), (196607, 65535, True)]:
+            with self.subTest(counts=counts):
+                result = assess(baseline_v2(*counts, rc=1))
+                self.assertIn('previous_teardown_requires_review', result['blockers'])
+                self.assertIn('missing_verification', result['blockers'])
+                self.assertFalse(result['applicable'])
+
+    def test_verification_never_clears_markers(self):
+        doc = baseline_v2(3, 1, True, 1)
+        doc['teardown']['verification'] = retained()['teardown']['verification']
+        self.assertEqual(assess(doc)['blockers'], ['previous_teardown_requires_review'])
+        doc['teardown']['verification']['status'] = 'failed'
+        self.assertIn('failed_verification', assess(doc)['blockers'])
+        doc = baseline_v2()
+        doc['teardown']['verification'] = retained()['teardown']['verification']
+        self.assertIn('incomplete_teardown_evidence', assess(doc)['blockers'])
+
+    def test_invalid_or_inconsistent_marker_evidence_refused(self):
+        for bad in (baseline_v2(rc=1), baseline_v2(rc=2), baseline_v2(rc=False), baseline_v2(rc=0.0),
+                    baseline_v2(1), baseline_v2(data=1), baseline_v2(journal=True), baseline_v2(1, rc=2),
+                    baseline_v2(196608, rc=1), baseline_v2(0, 65537, rc=1), baseline_v2(0, 65536, True, 1),
+                    baseline_v2(journal=0), dict(baseline(), version=2), dict(baseline_v2(), version=1)):
+            with self.subTest(teardown=bad['teardown']), self.assertRaises(ValueError):
+                assess(bad)
+        for key in ('system_anchors', 'data_anchors'):
+            for value in (False, None, '0', 0.0, -1):
+                doc = baseline_v2()
+                doc['teardown']['markers'][key] = value
+                with self.assertRaises(ValueError):
+                    assess(doc)
+        for nested in (False, True):
+            doc = baseline_v2()
+            section = doc['teardown']['markers'] if nested else doc['teardown']
+            for key in list(section):
+                saved = section.pop(key)
+                with self.assertRaises(ValueError):
+                    assess(doc)
+                section[key] = saved
+            section['extra'] = 1
+            with self.assertRaises(ValueError):
+                assess(doc)
+        duplicate = json.dumps(baseline_v2()).replace('"system_anchors": 0', '"system_anchors": 24, "system_anchors": 0')
+        with self.assertRaises(ValueError):
+            check.assess(duplicate.encode())
+
+    def test_strict_cli_rejects_v1_or_failed_observer(self):
+        for doc, rc, valid in ((baseline_v2(), 0, True), (baseline_v2(24, 8, False, 1), 2, True),
+                               (baseline(), 2, False), (baseline_v2(rc=2), 2, False)):
+            proc = subprocess.run([sys.executable, '-I', '-B', check.__file__, '--require-v2'],
+                                  input=json.dumps(doc).encode(), capture_output=True, timeout=5)
+            self.assertEqual(proc.returncode, rc)
+            if valid:
+                self.assertFalse(json.loads(proc.stdout)['applicable'])
+            else:
+                self.assertEqual(proc.stdout, b'')
 
 
 class ReinstallTests(unittest.TestCase):

@@ -4,13 +4,16 @@ Read one sanitized JSON observation on stdin (64 KiB maximum). See the adjacent
 tests for the schema. No host probes, commands, account changes or apply mode.
 A zero exit covers only the observed baseline subset. The caller must separately
 validate host identity, evidence provenance, storage, issuer and current holds.
+For new reviews use --require-v2 with teardown-baseline stdout and exit status.
+The default also accepts historical v1 flags without checking marker counts.
 
 Use only results of completed probes. For paths, absent means lstat returned
 ENOENT. protected_data_reports_runs means root:root 0700 DATA, reports and
 runs with root:root non-writable-by-others directory ancestors. Check full NSS
 records match by name and number before sanitizing them for this input.
 verification is the output of teardown-verify for that exact receipt, or null
-for a clean baseline with no prior archive or journal. Never supply secrets.
+if unavailable. Any retained marker still blocks the baseline, even with
+a verified report. Never supply secrets.
 
 matches_preprovisioned covers account shape only. T3 retains this account and
 the installer verifies it. The fresh lab harness requires absence and creates
@@ -22,6 +25,8 @@ import sys
 
 
 LIMIT = 64 << 10
+# internal/nodeteardown scans three fixed system roots and DATA independently.
+MAX_LISTING = 65536
 DATA = '/var/lib/agents-cloud'
 PRODUCTS = ('shapebox', 'agents-cloud')
 UNITS = {f'{product}-{role}.service' for product in PRODUCTS for role in ('node', 'helper', 'network')}
@@ -81,11 +86,35 @@ def account(observed):
     return 'matches_preprovisioned'
 
 
-def assess(raw):
+def marker_flags(prior, version):
+    if version == 1:
+        keys(prior, {'archive_anchor_present', 'journal_present', 'verification'})
+        for field in ('archive_anchor_present', 'journal_present'):
+            require(type(prior[field]) is bool)
+        return prior['archive_anchor_present'], prior['journal_present']
+
+    keys(prior, {'marker_rc', 'markers', 'verification'})
+    markers = prior['markers']
+    keys(markers, {'system_anchors', 'data_anchors', 'teardown_journal_present'})
+    system = markers['system_anchors']
+    data = markers['data_anchors']
+    journal = markers['teardown_journal_present']
+    require(type(journal) is bool)
+    # The required DATA mount point occupies one non-anchor slot under /var/lib.
+    require(type(system) is int and 0 <= system < 3 * MAX_LISTING)
+    # The journal also consumes one entry from DATA's directory listing.
+    require(type(data) is int and 0 <= data <= MAX_LISTING - int(journal))
+    anchors = system > 0 or data > 0
+    require(type(prior['marker_rc']) is int and prior['marker_rc'] == int(anchors or journal))
+    return anchors, journal
+
+
+def assess(raw, *, require_v2=False):
     require(type(raw) is bytes and 0 < len(raw) <= LIMIT)
     o = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
     keys(o, {'version', 'account', 'paths', 'units', 'storage', 'teardown'})
-    require(type(o['version']) is int and o['version'] == 1)
+    require(type(o['version']) is int and o['version'] in (1, 2))
+    require(not require_v2 or o['version'] == 2)
     identity = account(o['account'])
     keys(o['paths'], PATHS)
     keys(o['units'], UNITS)
@@ -106,15 +135,12 @@ def assess(raw):
         blocked.append('storage')
 
     prior = o['teardown']
-    keys(prior, {'archive_anchor_present', 'journal_present', 'verification'})
-    for field in ('archive_anchor_present', 'journal_present'):
-        require(type(prior[field]) is bool)
+    anchors, journal = marker_flags(prior, o['version'])
     report = prior['verification']
-    retained = prior['archive_anchor_present'] or prior['journal_present'] or report is not None
-    if retained:
+    if anchors or journal or report is not None:
         # A previous archive can be perfectly verified while preventing future
         # teardown. Never authorize moving anchors or removing the old account.
-        if not (prior['archive_anchor_present'] and prior['journal_present']):
+        if not (anchors and journal):
             blocked.append('incomplete_teardown_evidence')
         if report is None:
             blocked.append('missing_verification')
@@ -132,8 +158,8 @@ def assess(raw):
 
 def main():
     try:
-        require(len(sys.argv) == 1)
-        result = assess(sys.stdin.buffer.read(LIMIT + 1))
+        require(sys.argv[1:] in ([], ['--require-v2']))
+        result = assess(sys.stdin.buffer.read(LIMIT + 1), require_v2=len(sys.argv) == 2)
     except (OSError, ValueError, RecursionError):
         print('invalid baseline observation', file=sys.stderr)
         return 2
