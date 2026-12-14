@@ -123,6 +123,17 @@ workspace identities. Both reads must produce the generation digest in the
 signed claims. Missing or pruned history blocks the preview. This verifies
 one historical acceptance and cannot establish current authority.
 
+On 14 December the [locked fixture](../../internal/nodeteardown/inventory_checkpoint_review_linux_test.go)
+used [synthetic qualification records](../../internal/nodeteardown/inventory_checkpoint_qualification_linux_test.go)
+bound to its actual temporary workspace and lane. Both walks checked the
+historical generation through the pinned descriptor. Replacing the lane
+receipt after the first walk caused refusal on the second. The stable
+case retained the blocked plan and released the DATA lock. All 16 cases
+passed three times in a disposable Linux ARM64 container with networking
+disabled and temporary storage. The positive case supplies a test reader
+for the snapshot index. The installed comparator continues to refuse the
+fixture. This provides no installed authority or L14 credit.
+
 On each locked read, before graph construction, the
 [terminal reader](../../internal/hostruntime/teardown_terminal_linux.go)
 uses only the ordered owner IDs to locate journals below the pinned workspace.
@@ -367,7 +378,13 @@ digest using the existing deleted-owner binding.
 The [restart tests](../../internal/machines/teardown_inventory_restart_integration_test.go)
 exercise missing and corrupted evidence. The [snapshot walk](../../internal/machines/teardown_inventory_snapshot.go) checks the source, capture and deletion receipts, released reservations and outstanding references. Each [local fork](../../internal/machines/teardown_inventory_restore.go) must appear exactly once as a deleted owner. Restarts preserve the restore identity. The [mixed test](../../internal/machines/teardown_inventory_mixed_integration_test.go) checks concurrent changes under repeatable read.
 
-The [checkpoint verifier](../../internal/machines/teardown_inventory_checkpoint.go) covers a separate owner with a linear warm resume history ending in a completed stop and checkpoint deletion. It checks each suspend, resume, attempt, acknowledgment, released hold and terminal observation. A stop observation alone leaves the stop operation pending. Reboot registration still refuses this terminal case. Combining captures and checkpoints on one owner, retry or cold recovery, and reboot retirement remain outside this query. It returns owner candidates only and has no production caller. The same transaction now rejects unreleased machine, snapshot, checkpoint, cold source, retry copy, staging and remote publication holds, outstanding transfers, imports and unfinished collector assignments. Connecting this query to the offline comparison and establishing export freshness remain open. The offline preview uses independent fixtures.
+The [checkpoint verifier](../../internal/machines/teardown_inventory_checkpoint.go) covers a separate owner with a linear warm resume history ending in a completed stop and checkpoint deletion. It checks each suspend, resume, attempt, acknowledgment, released hold and terminal observation. A stop observation alone leaves the stop operation pending. Reboot registration still refuses this terminal case. Combining captures and checkpoints on one owner, retry or cold recovery, and reboot retirement remain outside this query. It returns owner candidates only and has no production caller. The same transaction now rejects unreleased machine, snapshot, checkpoint, cold source, retry copy, staging and remote publication holds, outstanding transfers, imports and unfinished collector assignments.
+
+The private [assignment review](../../internal/machines/teardown_inventory_assignment_review.go)
+combines the signed database review with a separate reader that refreshes
+the witnessed assignment head. The node preview still uses independent
+fixtures. Live transfer, independent custody and freshness through apply
+remain open.
 
 Authorize a non-disabled platform administrator before disclosing cross-project
 data. Use a single read-only, repeatable-read snapshot. Implement plain SELECTs

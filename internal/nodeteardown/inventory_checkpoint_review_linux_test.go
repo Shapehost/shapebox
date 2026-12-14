@@ -11,7 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
-	"strings"
+
 	"testing"
 	"time"
 
@@ -95,8 +95,8 @@ func checkpointReviewInstall(t *testing.T, g hostruntime.HostGeneration) *fixtur
 }
 
 // Exercise the offline comparison under the planner's exclusive DATA lock.
-// An installed preview still requires independently verified snapshot and
-// qualification records and must refuse this prefixed fixture.
+// Both walks verify signed qualification records. The installed comparator
+// must still refuse this prefixed fixture with synthetic snapshot evidence.
 func TestInventoryCheckpointLockedReview(t *testing.T) {
 	requireRoot(t)
 	t.Setenv("TMPDIR", "/dev/shm")
@@ -110,13 +110,14 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 	if err := json.Unmarshal(raw, &golden); err != nil {
 		t.Fatal(err)
 	}
-	g := golden.Registration.OldGeneration
+	baseGeneration := golden.Registration.OldGeneration
 	id := func(n int) string { return fmt.Sprintf("%032x", n) }
 	for _, tc := range []struct {
 		name                                            string
 		reads, authorities, challenges, walks, rechecks int
 	}{
 		{"stable", 4, 3, 3, 2, 1},
+		{"change qualification receipt", 2, 2, 2, 2, 0},
 		{"hold during final walk", 3, 3, 3, 2, 0},
 		{"advanced tip during final walk", 3, 3, 3, 2, 0},
 		{"replace checkpoint during recheck", 4, 3, 3, 2, 1},
@@ -141,7 +142,12 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			f := checkpointReviewInstall(t, g)
+			f := checkpointReviewInstall(t, baseGeneration)
+			var profile hostruntime.Profile
+			must(json.Unmarshal(f.profile, &profile))
+			challenge := id(90)
+			capture, executionKey := checkpointReviewQualification(t, f, baseGeneration, profile, challenge)
+			g := capture.Lane
 			decision := Decision{Version: DecisionVersion, Kind: DecisionKind, Use: UseLabDrill, Hostname: "td-host", MachineIDHash: g.MachineIDHash,
 				InstallPlanDigest: f.ip.Digest, Enrollment: EnrollmentEnrolled, NodeID: fxNodeID, WorkloadTeardown: WorkloadTeardownCompleted,
 				Reason: "disposable fixture", DecidedBy: "reviewer", Reference: "test"}
@@ -153,6 +159,7 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 			set, head := assignmenttest.Mixed()
 			set.NodeID, set.InstallPlanSHA256 = fxNodeID, f.ip.Digest
 			head.Anchor.NodeID, head.Anchor.InstallPlanSHA256 = fxNodeID, f.ip.Digest
+			set.GenerationSHA256, head.Anchor.GenerationSHA256 = g.SHA256(), g.SHA256()
 			head.AssignmentsSHA256 = set.SHA256()
 			const file = "/authority/assignments"
 			checkpoint := dvJSON(t, head)
@@ -177,7 +184,7 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 					ManifestSHA256: b.ManifestSHA256, CommandSHA256: fork.CommandSHA256, SpecSHA256: sha([]byte("spec"))}}}
 			now := time.Now().Unix()
 			claims := inventoryClaims{Kind: inventoryExportKind, Actor: "admin", NodeID: fxNodeID, InstallPlanSHA256: f.ip.Digest,
-				Challenge: sha([]byte("review")), QualificationChallengeID: id(90), QualificationReceiptSHA256: sha([]byte("qualified")),
+				Challenge: sha([]byte("review")), QualificationChallengeID: challenge, QualificationReceiptSHA256: capture.ReceiptSHA256,
 				Snapshot: 7, IssuedAt: now, ExpiresAt: now + 120, Generation: g, Paired: &paired}
 			for _, e := range local.Owners {
 				claims.Machines = append(claims.Machines, inventoryMachine{NodeID: fxNodeID, InstallPlanSHA256: f.ip.Digest, Evidence: e, Deleted: true, ReservationReleased: true})
@@ -186,7 +193,7 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 			witness := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32))
 			body := dvJSON(t, claims)
 			signed := inventoryExport{Body: body, Signature: ed25519.Sign(key, body)}
-			current := inventoryAuthority{Qualification: inventoryQualification{QualificationChallengeID: id(90), ExecutionPublicKey: strings.Repeat("A", 42) + "E"},
+			current := inventoryAuthority{Qualification: inventoryQualification{QualificationChallengeID: challenge, ExecutionPublicKey: executionKey},
 				OrdinaryAssignments: head, PublicKey: key.Public().(ed25519.PublicKey), Actor: "admin", PlatformAdmin: true,
 				NodeID: fxNodeID, InstallPlanSHA256: f.ip.Digest, Challenge: claims.Challenge, Snapshot: 7, ExportSHA256: sha(body)}
 			before, err := Build(ctx, f.env, in)
@@ -252,12 +259,12 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 					return current, nil
 				}}
 				if tc.name == "installed comparator" || tc.name == "authority unavailable" || tc.name == "witness unavailable" {
-					// The production-root and qualification requirements must
+					// The production-root and runtime trust requirements must
 					// still refuse this synthetic installation.
 					result, err = p.comparePairedInventoryLocked(signed, review, local, host, revalidate)
 					return err
 				}
-				result, err = review.verify(ctx, signed, local, func(v inventoryPreview, observed []hostruntime.RecoveryOwnerClaim, _ inventoryQualification, digest string) (inventoryPairedIndex, bool) {
+				result, err = review.verify(ctx, signed, local, func(v inventoryPreview, observed []hostruntime.RecoveryOwnerClaim, qualification inventoryQualification, digest string) (inventoryPairedIndex, bool) {
 					assertLocked()
 					walks++
 					next, err := p.pinPairedRoot(host, laneWS)
@@ -270,6 +277,13 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 					must(err)
 					workspace := os.NewFile(uintptr(fd), laneWS)
 					defer workspace.Close()
+					generation, err := hostruntime.VerifyAcceptedQualificationGenerationAt(ctx, workspace, profile, v.NodeID, qualification.ExecutionPublicKey, qualification.QualificationChallengeID, v.QualificationReceiptSHA256)
+					if err != nil || generation != v.OldGeneration.SHA256() {
+						if tc.name != "change qualification receipt" || walks != 2 {
+							t.Fatalf("qualification mismatch: %v", err)
+						}
+						return inventoryPairedIndex{}, false
+					}
 					var ids []string
 					for _, o := range v.Owners {
 						ids = append(ids, o.OwnerOperationID)
@@ -285,6 +299,8 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 						t.Fatal("missing local deletion proof")
 					}
 					switch {
+					case walks == 1 && tc.name == "change qualification receipt":
+						f.write(laneDir+"/operations/"+challenge+".receipt.json", []byte("{}"), 0600, 0, 0)
 					case walks == 1 && tc.name == "replace identical checkpoint":
 						f.write(file+".new", checkpoint, 0400, 0, 0)
 						must(os.Rename(f.host(file+".new"), f.host(file)))
