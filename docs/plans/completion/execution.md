@@ -1919,7 +1919,9 @@ restarted or rebooted for these checks.
 Keep L01 held. The [Paris qualification failure](../../reports/r8-fresh-install-drill-2026-12-14.md)
 still needs investigation on a new authorized installation. Preserve the
 retained lab02 archives. Require the complete passive LW1 observation
-before any R2 workload. The R4 reviewer still excludes reboot recovery.
+before any R2 workload. The [R4 recovery reviewer](../../reports/m1-format4-2026-12-13.md#recovery-observations-for-r4)
+passed synthetic tests. A complete installed watch and one-shot receipt
+are still outstanding.
 
 ## Next dispatch
 
