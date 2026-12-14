@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/shapehost/shapebox/internal/streamdriver"
+	"github.com/shapehost/shapebox/internal/userclient"
 	mathrand "math/rand/v2"
 	"os"
 	"path/filepath"
@@ -73,10 +74,11 @@ type fleet struct {
 	snapshots map[string]string // snapshot ID -> machine ID
 	// snapCanary holds, per tracked snapshot, the canary record its machine
 	// had when it was taken (only with state_canary).
-	snapCanary  map[string]*machineCanary
-	pending     int
-	unconfirmed int // unresolved publication admissions, still charged until operator review
-	ordinal     int
+	snapCanary           map[string]*machineCanary
+	pending              int
+	unconfirmed          int // unresolved machine admissions, still charged until operator review
+	unconfirmedSnapshots int // count against drain, never against max_machines
+	ordinal              int
 }
 
 func (f *fleet) reserveCreate(max int) bool {
@@ -530,6 +532,45 @@ func (r *Runner) worker(runCtx, steady context.Context, w int) {
 	}
 }
 
+// admit retains the reservation for a machine whose admission may have
+// committed before the response was lost. Snapshots need no machine slot.
+// Without a confirmed ID the drain cannot safely identify either resource.
+func (r *Runner) admit(ctx context.Context, machine bool, submit func() (string, string, error)) (string, string, error) {
+	if err := ctx.Err(); err != nil {
+		if machine {
+			r.fleet.cancelCreate()
+		}
+		return "", "", err
+	}
+	id, op, err := submit()
+	if err == nil {
+		return id, op, nil
+	}
+	var refusal *userclient.APIError
+	if errors.As(err, &refusal) && refusal.Status >= 400 && refusal.Status < 500 && refusal.Status != 408 {
+		if machine {
+			r.fleet.cancelCreate()
+		}
+		return "", op, err
+	}
+	r.fleet.mu.Lock()
+	if machine {
+		r.fleet.pending--
+		r.fleet.unconfirmed++
+	} else {
+		r.fleet.unconfirmedSnapshots++
+	}
+	r.fleet.mu.Unlock()
+	r.keepMu.Lock()
+	if r.stopSteady != nil {
+		r.stopSteady()
+	}
+	r.keepMu.Unlock()
+	// The HTTP client can replace a cancellation with a transport error.
+	// Keep the signal visible to preserve_on_failure for known resources.
+	return "", op, errors.Join(err, ctx.Err())
+}
+
 // runAction returns false when no machine met the action's precondition.
 func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 	switch action {
@@ -538,9 +579,8 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 			return false
 		}
 		start := time.Now()
-		id, op, err := r.API.Create(ctx)
+		id, op, err := r.admit(ctx, true, func() (string, string, error) { return r.API.Create(ctx) })
 		if err != nil {
-			r.fleet.cancelCreate()
 			r.record(w, "create", nil, op, start, err)
 			return true
 		}
@@ -650,8 +690,7 @@ func (r *Runner) snapshotRestore(ctx context.Context, w int) bool {
 	if err == nil && !r.fleet.isKept(m) {
 		start := time.Now()
 		var nid, op string
-		if nid, op, err = r.API.RestoreSnapshot(ctx, id); err != nil {
-			r.fleet.cancelCreate()
+		if nid, op, err = r.admit(ctx, true, func() (string, string, error) { return r.API.RestoreSnapshot(ctx, id) }); err != nil {
 			r.record(w, "snapshot_restore", m, op, start, err)
 		} else {
 			n := r.fleet.addCreated(nid)
@@ -709,7 +748,7 @@ func (r *Runner) snapshotCycle(ctx context.Context, w int, m *fleetMachine) {
 func (r *Runner) createSnapshot(ctx context.Context, w int, m *fleetMachine) (string, error) {
 	start := time.Now()
 	captured := r.captureSnapshot(m)
-	id, op, err := r.API.CreateSnapshot(ctx, m.id)
+	id, op, err := r.admit(ctx, false, func() (string, string, error) { return r.API.CreateSnapshot(ctx, m.id) })
 	if err == nil {
 		r.fleet.mu.Lock()
 		r.fleet.snapshots[id] = m.id
@@ -728,7 +767,8 @@ func (r *Runner) createSnapshot(ctx context.Context, w int, m *fleetMachine) (st
 
 // deleteSnapshot deletes a harness snapshot unless its machine is kept.
 func (r *Runner) deleteSnapshot(ctx context.Context, w int, m *fleetMachine, id string) {
-	if r.fleet.isKept(m) {
+	// Leave tracked snapshots to the drain once the action has ended.
+	if r.fleet.isKept(m) || ctx.Err() != nil {
 		return
 	}
 	start := time.Now()
@@ -775,9 +815,9 @@ func (r *Runner) drain(ctx context.Context) int {
 	for id, owner := range r.fleet.snapshots {
 		snapshots = append(snapshots, tracked{id, r.fleet.machines[owner]})
 	}
-	// No machine ID is available for these admissions. Do not guess which
-	// machine belongs to this run or claim a clean drain.
-	remaining := r.fleet.unconfirmed
+	// No ID is available for these admissions. Do not guess which
+	// resource belongs to this run or claim a clean drain.
+	remaining := r.fleet.unconfirmed + r.fleet.unconfirmedSnapshots
 	r.fleet.mu.Unlock()
 	sort.Slice(snapshots, func(i, j int) bool { return snapshots[i].id < snapshots[j].id })
 	for _, s := range snapshots {
