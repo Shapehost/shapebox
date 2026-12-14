@@ -1,6 +1,6 @@
 # Completion work, 13 December 2026
 
-**Batch four is underway in the renewed Linux window.** See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 5 completed tasks, 42 tasks in progress and 3 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. There was no new rental or publication.
+**Batch four is underway in the renewed Linux window.** See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 5 completed tasks, 42 tasks in progress and 3 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
 
 ## Batch one
 
