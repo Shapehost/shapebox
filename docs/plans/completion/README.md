@@ -62,7 +62,9 @@ at `6b365654c` reproduced the signed archive and matched public sources.
 Both network inventories passed offline. That full inventory had
 558 bytes left. A [later full export](../../reports/network-manifest-5319f8aec-2026-12-14.md#inventory-comparison)
 at `5319f8aec` retained all 8,168 entries using Base64 with 161,747
-bytes to spare. Recheck the selected build before delivery. The [earlier lab build](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build)
+bytes to spare. The [15 December comparison](../../reports/network-manifest-d80d31278-2026-12-15.md)
+on `d80d31278` kept all 8,322 files with 146,837 bytes remaining. Both
+inventories rejected a modified file. Recheck the selected build before delivery. The [earlier lab build](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build)
 at `1072f7adf` remains separate. Both used disposable keys and neither
 was installed. Distribution remains on hold. The [execution log](execution.md#batch-four) separates
 the earlier 20-cycle failure, subsequent recovery and independent rerun.
