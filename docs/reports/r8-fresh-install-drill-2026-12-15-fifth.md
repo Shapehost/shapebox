@@ -146,3 +146,27 @@ The watchdog confirmed the server and key absent after 45 minutes
 5 seconds. Independent inventory found no servers across six zones
 and no project SSH keys. The matching local key pair and disposable
 build and transfer directories were removed.
+
+## Follow-up checks
+
+At `8a0ddb66b` the [node client](../../internal/nodeclient/heartbeat_timing.go)
+reports the time spent in four phases of a slow pair of acknowledged
+heartbeats. On Linux ARM64 the three spacing tests passed three shuffled
+runs, including the invalid acknowledgement case. The first container
+setup failed while preserving archive ownership. The successful run
+streamed the binary into a temporary filesystem with the same restricted
+capabilities.
+
+At `5093c444e` the [smoke runner](../../internal/hostruntime/runner_linux.go)
+checks two disposable destinations concurrently. The kernel copy still
+comes first. Both workers must finish before the optional initrd, launch
+or cleanup. Persistent boot remains sequential. Fourteen focused Linux
+tests passed, including three shuffled race runs. The source guards
+reported 65 passes and one privileged boot skip. The staging test
+substitutes the clone operation. Neither real XFS timing nor a smaller
+heartbeat interval has been established on this revision.
+
+The next installation must retain the first Ready sample and the
+two-minute limit. Compare [client intervals](../generation-measurement.md)
+with actual heartbeat timestamps and the helper journal. Never infer
+continuous readiness from call durations alone.
