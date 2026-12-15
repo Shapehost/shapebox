@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -333,6 +334,41 @@ func TestUpgradePlanJournalWitnessWindow(t *testing.T) {
 			} else if name != "first replacement" && reads != 2 {
 				t.Fatal("did not reach second challenge")
 			}
+		})
+	}
+}
+
+func TestUpgradePlanJournalElapsed(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		certificate bool
+		elapsed     time.Duration
+		want        error
+	}{
+		{"before grant expiry", false, time.Second - time.Nanosecond, nil},
+		{"at grant expiry", false, time.Second, ErrRecoveryRequired},
+		{"at certificate margin", true, time.Second, nil},
+		{"below certificate margin", true, time.Second + time.Nanosecond, ErrRecoveryRequired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newLockedCatalogFixture(t, "after rollback")
+			if tc.certificate {
+				c.f.e.CertificateExpires = c.f.now.Add(30*time.Minute + time.Second)
+			} else {
+				c.f.a.ExpiresAt = c.f.now.Add(time.Second)
+			}
+			next := nextUpgradeFixture(t, c.f)
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				next.Clock = func() time.Time {
+					calls++
+					time.Sleep(tc.elapsed)
+					return c.f.now
+				}
+				if err := c.s.checkNext(t.Context(), c.j.data, next); err != tc.want || calls != 1 {
+					t.Fatalf("clock calls=%d err=%v, want one call and %v", calls, err, tc.want)
+				}
+			})
 		})
 	}
 }

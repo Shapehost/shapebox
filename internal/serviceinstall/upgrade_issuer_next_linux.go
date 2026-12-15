@@ -33,20 +33,8 @@ func (w upgradeIssuerWitness) checkLockedNext(ctx context.Context, path string, 
 	if err != nil || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
-	// Include elapsed time through the final walk without making another
-	// callback after comparing the journal. Start before sampling so the
-	// duration conservatively includes any delay inside the clock.
-	clock := next.Clock
-	var sampled, wall time.Time
-	next.Clock = func() time.Time {
-		sampled = time.Now()
-		now := clock().Round(0)
-		if now.Before(wall) {
-			return time.Time{}
-		}
-		wall = now
-		return wall
-	}
+	timer := upgradeReviewClock{clock: next.Clock}
+	next.Clock = timer.sample
 	// A historical observation can be internally consistent but stale.
 	// Recheck the running helper and enrolled node between both pairs of
 	// challenges. Consume buffers before the next callback can reuse them.
@@ -83,9 +71,5 @@ func (w upgradeIssuerWitness) checkLockedNext(ctx context.Context, path string, 
 	if err != nil || statErr != nil || root != final || !reflect.DeepEqual(before, after) || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
-	finish := wall.Add(time.Since(sampled))
-	if !finish.Before(plan.Authorization.Payload.ExpiresAt) || evidence.CertificateExpires.Before(finish.Add(30*time.Minute)) || upgradeReviewExpired(ctx) {
-		return ErrRecoveryRequired
-	}
-	return nil
+	return timer.check(ctx, plan.Authorization.Payload.ExpiresAt, evidence.CertificateExpires)
 }

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -17,8 +18,48 @@ import (
 // The caller must retain the DATA pin and installation lock throughout.
 // Checking the next proposal grants no permission to mutate the journal.
 func (s upgradeCurrentSource) checkNext(ctx context.Context, data *os.File, next upgradeProposal) error {
-	_, err := s.verifyJournal(ctx, data, &next)
-	return err
+	if next.Clock == nil {
+		return ErrRecoveryRequired
+	}
+	timer := upgradeReviewClock{clock: next.Clock}
+	next.Clock = timer.sample
+	if _, err := s.verifyJournal(ctx, data, &next); err != nil {
+		return err
+	}
+	// Both immutable records have passed size, canonical and authority
+	// checks. Recover their deadlines without invoking the proposal again.
+	var plan upgradeJournalPlan
+	var evidence upgradePlanEvidence
+	if decode([]byte(next.Plan), &plan) != nil || decode([]byte(next.Observation), &evidence) != nil {
+		return ErrRecoveryRequired
+	}
+	return timer.check(ctx, plan.Authorization.Payload.ExpiresAt, evidence.CertificateExpires)
+}
+
+// Include elapsed time through the final walk without making another
+// callback after comparing the journal. Start before sampling so the
+// duration conservatively includes any delay inside the clock.
+type upgradeReviewClock struct {
+	clock         func() time.Time
+	sampled, wall time.Time
+}
+
+func (c *upgradeReviewClock) sample() time.Time {
+	c.sampled = time.Now()
+	now := c.clock().Round(0)
+	if now.Before(c.wall) {
+		return time.Time{}
+	}
+	c.wall = now
+	return now
+}
+
+func (c *upgradeReviewClock) check(ctx context.Context, grant, certificate time.Time) error {
+	finish := c.wall.Add(time.Since(c.sampled))
+	if c.sampled.IsZero() || !finish.Before(grant) || certificate.Before(finish.Add(30*time.Minute)) || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	return nil
 }
 
 func (s upgradeCurrentSource) readJournal(ctx context.Context, data *os.File) (upgradeConsumption, error) {

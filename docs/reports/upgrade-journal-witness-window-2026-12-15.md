@@ -25,12 +25,30 @@ one consumed authorization. The caller must still hold the installer
 lock continuously. The observations cannot prove that a lock was never
 released and reacquired between checks.
 
+## Proposal deadlines through the final scan
+
+At `98f114c62`, `TestUpgradePlanJournalElapsed` reproduced two accepts
+that should have failed. The grant had reached expiry in one case. In the
+other the certificate had one nanosecond less than 30 minutes remaining.
+The fixture uses Go's synthetic clock to delay the single proposal clock
+call while it returns the original valid timestamp. This models elapsed
+review time without simulating slow disk I/O.
+
+The journal and locked issuer reviews now share the same elapsed-time
+check. They add the monotonic duration from just before the last clock
+sample through the final journal comparison to the sampled wall time.
+Neither invokes the proposal clock after that comparison. Both failing
+cases now return `ErrRecoveryRequired`. A grant with one nanosecond
+remaining and a certificate with exactly 30 minutes remaining still pass.
+All four journal cases assert a single clock call.
+
 ## Local verification
 
 Go 1.27.3 built the Linux ARM64 test binary. The earlier reader was
-selected with a Go test overlay to reproduce the failures. The updated
-suite passed 195 top-level executions across three repetitions with no
-skips. Linux AMD64 vet passed.
+selected with a Go test overlay to reproduce the failures. The initial fix
+passed 195 top-level executions across three repetitions. With the proposal
+deadline regression included, three repetitions passed 198 top-level
+executions with no skips. Linux AMD64 vet passed.
 
 ```sh
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet ./internal/serviceinstall
