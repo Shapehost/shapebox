@@ -130,7 +130,7 @@ func desktopTestBrowser(t *testing.T, c net.Conn) {
 	c.SetDeadline(time.Time{})
 }
 func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
-	for _, mode := range []string{"view", "control", "control_delete", "control_busy", "control_expiry", "view_membership", "control_demotion"} {
+	for _, mode := range []string{"view", "control", "control_delete", "control_busy", "control_expiry", "view_membership", "view_removed_before_ticket", "control_demotion"} {
 		t.Run(mode, func(t *testing.T) {
 			deleteMode := mode == "control_delete"
 			busyMode := mode == "control_busy"
@@ -207,7 +207,8 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 			}()
 			defer func() { cancel(); node.CloseNow(); <-workerDone }()
 			token := f.token
-			membership := mode == "view_membership"
+			beforeTicket := mode == "view_removed_before_ticket"
+			membership := mode == "view_membership" || beforeTicket
 			demotion := mode == "control_demotion"
 			var revoke func()
 			if membership {
@@ -239,7 +240,7 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 				t.Fatal("unexpected desktop admission")
 			}
 			path := base + "/" + created.Desktop.ID
-			if membership {
+			if membership && !beforeTicket {
 				checkForeignGateway(t, f, path, "{}", "/attach", desktoprelay.BrowserProtocol, "desktop_denied")
 			}
 			get, _ := http.NewRequest(http.MethodGet, f.server.URL+path, nil)
@@ -262,6 +263,14 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 				Ticket string `json:"ticket"`
 			}
 			terminalPOST(t, f, path+"/tickets", token, `{}`, 201, &ticket)
+			if beforeTicket {
+				checkRemovalBeforeTicket(t, f, path, token, ticket.Ticket, desktoprelay.BrowserProtocol, "{}", revoke)
+				var attached bool
+				if err := f.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM desktop_attachments WHERE desktop_id=$1)`, session.ID).Scan(&attached); err != nil || attached {
+					t.Fatal("expected no desktop attachment", err)
+				}
+				return
+			}
 			headers := http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{"shapebox-dev=" + token}}
 			browser, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.server.URL, "http")+path+"/attach", &websocket.DialOptions{HTTPHeader: headers, Subprotocols: []string{desktoprelay.BrowserProtocol}})
 			if e != nil {

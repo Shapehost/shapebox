@@ -119,7 +119,42 @@ func checkIdleRevocation(t *testing.T, f *eventFixture, c *websocket.Conn, revok
 	t.Logf("permission loss to 4401 unauthorized in %s, next ticket HTTP 403", elapsed)
 }
 
+// A successful upgrade must not freeze membership until the first frame.
+// Both gateway protocols take a text JSON ticket as their first message.
+func checkRemovalBeforeTicket(t *testing.T, f *eventFixture, path, token, ticket, protocol, body string, remove func()) {
+	t.Helper()
+	if ticket == "" {
+		t.Fatal("expected an issued ticket")
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	headers := http.Header{"Origin": {f.server.URL}, "Cookie": {"shapebox-dev=" + token}}
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.server.URL, "http")+path+"/attach", &websocket.DialOptions{HTTPHeader: headers, Subprotocols: []string{protocol}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	remove()
+	if err := terminalWrite(ctx, c, map[string]string{"ticket": ticket}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = c.Read(ctx)
+	var closed websocket.CloseError
+	if !errors.As(err, &closed) || closed.Code != 4401 || closed.Reason != "unauthorized" {
+		t.Fatalf("expected 4401 unauthorized before any stream data, got %v", err)
+	}
+	if _, err := f.service.Authenticate(ctx, token); err != nil {
+		t.Fatal("expected login to remain valid", err)
+	}
+	checkTicketDenied(t, f, path, token, body)
+}
+
 func TestTerminalGatewayMembershipRemoval(t *testing.T) {
+	t.Run("before_ticket", func(t *testing.T) { testTerminalMembershipRemoval(t, true) })
+	t.Run("active", func(t *testing.T) { testTerminalMembershipRemoval(t, false) })
+}
+
+func testTerminalMembershipRemoval(t *testing.T, beforeTicket bool) {
 	f, machine, ctx, exchanges, _ := terminalGatewayFixture(t)
 	token, remove := gatewayMember(t, f, f.project, "operator")
 	base := "/v1/projects/" + f.project + "/machines/" + machine + "/terminals"
@@ -129,11 +164,21 @@ func TestTerminalGatewayMembershipRemoval(t *testing.T) {
 	terminalPOST(t, f, base, token, `{"key":"gateway","open_spec":{"rows":24,"cols":80,"idle_timeout_ms":60000,"max_lifetime_ms":120000}}`, 202, &created)
 	path := base + "/" + created.Terminal.ID
 	const body = `{"mode":"control"}`
-	checkForeignGateway(t, f, path, body, "/attach", terminalProtocol, "terminal_denied")
+	if !beforeTicket {
+		checkForeignGateway(t, f, path, body, "/attach", terminalProtocol, "terminal_denied")
+	}
 	var ticket struct {
 		Ticket string `json:"ticket"`
 	}
 	terminalPOST(t, f, path+"/tickets", token, body, 201, &ticket)
+	if beforeTicket {
+		before := exchanges.Load()
+		checkRemovalBeforeTicket(t, f, path, token, ticket.Ticket, terminalProtocol, body, remove)
+		if exchanges.Load() != before {
+			t.Fatal("revoked ticket dispatched a node request")
+		}
+		return
+	}
 	c := terminalBrowser(t, f, path, token, ticket.Ticket)
 	var opened guestpty.Result
 	if err := terminalRead(ctx, c, &opened); err != nil || opened.Status != "running" {
