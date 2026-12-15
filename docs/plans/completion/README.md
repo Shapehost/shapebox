@@ -175,7 +175,7 @@ Of the 170 actionable findings, 9 have proposed blocker severity, 38 high, 89 me
 |---|---|---|
 | SEC-01 | S41 and G7 | Named human threat-model review and decision. The owner previously selected self-review. Record that limitation. |
 | SEC-02, SEC-25 | S15 and L06 | Real guest network boundaries and measured limits |
-| REL-02 | S09 | Evidence of approved signing custody and independent verification. Disposable signing proves the tooling only. |
+| REL-02 | S09 | On 15 December the owner confirmed that the offline Ed25519 signing key and sealed backup are not set up. Keep release signing blocked until custody and independent verification are documented. Disposable signing proves the tooling only. |
 | INS-01 | S03 and S08 | Installed interruption, rollback and compatible upgrade evidence |
 | BRW-16 | S20, S11 and L03 | Installed project isolation and active revocation |
 | OPS-01, OPS-02 | S35, S34, L07, L11 and L18 | Representative measurements and a complete 72-hour soak |
