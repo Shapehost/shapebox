@@ -1,5 +1,10 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
+**15 December 2026 UTC** · The [third Paris run](../reports/r8-fresh-install-drill-2026-12-15-third.md)
+on `208a27134` passed the backup check. Image preparation exited 100.
+All three Ubuntu snapshot indexes subsequently returned HTTP 503.
+The node was never enrolled. Guest, server and key removal passed.
+
 **15 December 2026 UTC** · The [first Paris run](../reports/r8-fresh-install-drill-2026-12-15.md)
 reached Running and renewed qualification. Stop stayed pending after VMM exit.
 The [second run](../reports/r8-fresh-install-drill-2026-12-15-second.md)
@@ -128,6 +133,22 @@ of the drill. **Never change, move or delete workspace content**
 Only this page's sweeps and content checks read it.
 
 ## Inputs to prepare before the window
+
+For the pinned December Ubuntu builder, check the three InRelease files
+from the operator host before renting hardware. Run from the checkout root
+with Python 3 and curl 8.4 or newer.
+
+```sh
+python3 -B scripts/lab/r8_snapshot_check.py
+```
+
+Expect three `matched` values and exit zero. The [check](../../scripts/lab/r8_snapshot_check.py)
+uses bounded HTTPS requests without redirects and compares sizes and
+SHA-256 against the reviewed snapshot pins. Defer a paid run on failure.
+A match only establishes index availability from this host at check time.
+Keep the guest's signed APT verification and package checks. During the
+build, use the [stage reporter](../reports/r8-guest-build-stage-2026-12-15.md)
+before the temporary filesystem disappears. Preserve the original status.
 
 | Input | Source | Note |
 |---|---|---|
