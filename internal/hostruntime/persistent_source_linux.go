@@ -6,9 +6,9 @@ import (
 	"time"
 )
 
-// Keep the final reads inside the helper's 25s handler drain and the
-// manager's 35s close wait. These are cooperative deadlines. A blocked
-// syscall can still delay cleanup. Leave room for the terminal journal.
+// Budget from Stop entry. The helper’s 25s drain and manager’s 35s close
+// wait may already be running. Earlier guest shutdown and blocking calls
+// can still delay cleanup beyond those limits.
 const (
 	persistentStopBudget   = 23 * time.Second
 	persistentSourceBudget = 20 * time.Second
