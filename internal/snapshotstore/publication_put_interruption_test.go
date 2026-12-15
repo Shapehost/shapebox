@@ -37,7 +37,17 @@ func TestSDKPublicationInterruptedPUTBodies(t *testing.T) {
 						} else if _, err := io.CopyN(io.Discard, r.Body, r.ContentLength/2); err != nil {
 							t.Errorf("reading PUT %d prefix: %v", n, err)
 						}
-						panic(http.ErrAbortHandler)
+						// Take over the HTTP/1 socket so net/http cannot drain
+						// the rest of the small request body during cleanup.
+						conn, _, err := w.(http.Hijacker).Hijack()
+						if err != nil {
+							t.Errorf("hijacking PUT %d: %v", n, err)
+							return
+						}
+						if err := conn.Close(); err != nil {
+							t.Errorf("closing PUT %d: %v", n, err)
+						}
+						return
 					}
 				}
 				f.serve(w, r)
