@@ -644,7 +644,7 @@ export class FileStreamController {
         }
         this.finishDownload(a, r, e);
         this.check(e);
-        this.emit("complete");
+        this.emit("complete", { recoveredDownload: true });
         this.active = null;
         return;
       }
@@ -736,13 +736,17 @@ export class FileStreamController {
     const record = await this.call(a.path, undefined, e, true);
     this.check(e);
     const terminal = ["released", "canceled", "committed"].includes(record.phase);
+    const heldDownload = !!a.download;
     if (!terminal) this.validatePending(record);
-    else if (a.download) {
+    else if (heldDownload) {
       this.finishDownload(a, record, e);
       this.check(e);
     } else this.validateTerminal(record);
     a.record = record;
-    this.emit(a.record.phase);
+    this.emit(a.record.phase, {
+      recoveredDownload: terminal && heldDownload,
+      pendingDownload: !terminal && heldDownload,
+    });
     if (terminal) this.active = null;
     return a.record;
   }

@@ -16,6 +16,7 @@ const terminalPhases = new Set([
   "canceled",
   "target_exists",
 ]);
+const downloadReadyMessage = "Download verified. Choose Save verified file.";
 const names = {
   idle: "Choose a file to upload, or enter a workspace filename to download.",
   preparing: "Preparing transfer…",
@@ -33,7 +34,7 @@ const names = {
   ready: "Guest ready. Retry the same transfer to prepare the file.",
   allocated: "Upload reserved; bytes are not verified yet.",
   prepared: "Bytes prepared. Use Retry same transfer to finish.",
-  releasing: "Cancellation is pending. Check status again.",
+  releasing: "Release is pending. Check status again.",
   needs_attention:
     "Transfer outcome needs checking. Check status or retry the same transfer; do not create a replacement.",
 };
@@ -96,8 +97,12 @@ export class FileStreamUI {
             : ""
         : "";
     this.el("file-transfer-status").textContent =
-      (cause ? cause + " " : "") +
-      (names[s.phase] || "Transfer status: " + String(s.phase));
+      s.recoveredDownload && this.saved
+        ? downloadReadyMessage
+        : s.phase === "releasing" && s.pendingDownload
+          ? "Release is pending. Check status again or retry the same transfer."
+          : (cause ? cause + " " : "") +
+            (names[s.phase] || "Transfer status: " + String(s.phase));
     this.el("file-transfer-id").textContent = this.transferId
       ? "Transfer " + this.transferId
       : "";
@@ -199,8 +204,7 @@ export class FileStreamUI {
     this.clearDownload();
     this.saved = { blob, name, url: URL.createObjectURL(blob) };
     this.el("file-transfer-save").disabled = false;
-    this.el("file-transfer-status").textContent =
-      "Download verified. Choose Save verified file.";
+    this.el("file-transfer-status").textContent = downloadReadyMessage;
   }
   save() {
     if (this.dead || !this.saved) return;
