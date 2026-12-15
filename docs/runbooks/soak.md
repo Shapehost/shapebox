@@ -827,7 +827,8 @@ without qualifying for this check. See the [synthetic rehearsal](../reports/s35-
 
 With `mix.checkpoint_cycle` positive, `run_checkpoint_cycles` requires
 a successful steady suspend followed by a successful resume on the
-same machine and worker. If canaries are enabled, that worker must
+same machine and worker. Both steps must record nonempty, distinct
+operation IDs. If canaries are enabled, that worker must
 then record a successful `canary_verify` for `checkpoint_cycle` on
 the same machine. Timestamps must be in order. Other workers can run
 on other machines between these events. A separate restart verification

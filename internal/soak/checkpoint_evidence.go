@@ -23,8 +23,9 @@ func runCheckpointCheck(info RunInfo, events []Event) Check {
 		}
 		follows := ok && last.Machine == e.Machine && !e.Time.Before(last.Time)
 		switch {
-		case e.Action == "suspend" && e.Step == "":
-		case follows && last.Action == "suspend" && e.Action == "resume" && e.Step == "":
+		case e.Action == "suspend" && e.Step == "" && e.Operation != "":
+		case follows && last.Action == "suspend" && e.Action == "resume" && e.Step == "" &&
+			e.Operation != "" && e.Operation != last.Operation:
 			if !info.StateCanary {
 				n++
 				continue

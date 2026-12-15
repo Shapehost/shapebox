@@ -385,3 +385,27 @@ pressure or checkpoint work begins. Both clean drain tests passed eight
 times each under race detection with a temporary in-memory metrics
 transport in place of loopback HTTP. This evidence establishes report
 behavior only. The installed 72-hour workload remains open.
+
+### Loopback and operation IDs
+
+At `796d914ae` the two clean drain tests each passed 100 times with
+a loopback HTTP metrics server and race detection. A separate single-core
+run passed both tests and three canary tests eight times each. No random
+workload failure reproduced. Three shuffled race runs of the soak package
+and harness on macOS recorded 420 top-level passes. The two Linux guest
+script tests skipped in each run.
+
+Three additional recording cases exposed a different problem at that
+revision. Single and combined reports credited cycles missing either
+operation ID or using one ID for both actions. The checker now requires
+distinct, nonempty IDs. The fake cluster returns a separate handle per
+admitted action. These comparisons use private event records. No operation
+ID goes into the report.
+
+After the correction, the three operation and cycle tests and both clean
+drain tests each passed 20 times with race detection. The full command
+below again recorded 420 top-level passes with the same six skips.
+
+```sh
+go test -race -shuffle=on -count=3 ./internal/soak ./cmd/soak-harness
+```
