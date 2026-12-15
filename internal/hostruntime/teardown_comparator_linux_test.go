@@ -1,0 +1,107 @@
+package hostruntime
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
+)
+
+// Run only in a disposable offline Linux container. Build hostruntime.test and
+// nodeteardown.test side by side. Mount an empty private tmpfs at
+// /etc/shapebox-services. The child reads the original workspace while this
+// package's test writers and their cleanup functions are still in scope.
+func TestTeardownPreviewFixture(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
+		t.Skip("requires isolated teardown fixture")
+	}
+	if os.Geteuid() != 0 {
+		t.Fatal("requires disposable Linux root")
+	}
+	q, add := inventoryFixture(t)
+	profile := q.FleetProfile
+	lane, err := laneWorkspace(profile)
+	deletedPairCheck(t, err)
+	deletedPairCheck(t, os.Mkdir(filepath.Join(lane.Workspace, "runs"), 0700))
+	base := q.OldGeneration
+	base.RuntimeProfile, base.RuntimeProfileSHA256 = profile.RuntimeProfile, profile.RuntimeProfileSHA256
+	base.CgroupDevice, base.CgroupInode = 1, 2
+	envelope := envelopeFixture()
+	envelope.NodeExecutableSHA256 = base.HelperSHA256
+	base.ResourceEnvelope = &envelope
+	base.PreflightPolicySHA256 = profileHash(profile)
+	base.Artifacts = &RuntimeArtifacts{Architecture: base.Architecture, Helper: base.HelperSHA256, Firecracker: profile.Firecracker.SHA256, Jailer: profile.Jailer.SHA256, Kernel: profile.Kernel.SHA256, RootFS: profile.RootFS.SHA256, DataDisk: profile.DataDisk.SHA256, Initrd: profile.Initrd.SHA256}
+	generation := base
+	generation.WorkspaceInode = inventoryObject(t, lane.Workspace).Inode
+	generation.ProfileSHA256 = profileHash(lane)
+	q.Version, q.GenerationWorkspaceRole, q.OldGeneration, q.FleetLimits = 2, RecoveryQualificationLane, generation, envelope.Fleet
+
+	// Synthetic smoke evidence bound to both workspace inodes and the actual
+	// base and lane profiles. No VMM, systemd or installed signing key is used.
+	r := qualificationReceipt(t)
+	r.HostGeneration, r.GenerationSHA256, r.ProfileSHA256 = &generation, generation.SHA256(), generation.ProfileSHA256
+	r.Evidence.CgroupLimits = runtimeCgroupLimits(profile.RuntimeShape())
+	_, ev := transitionFixture()
+	comp := ev.Source.Compatibility
+	comp.HostID, comp.HostBootID, comp.HostKernel, comp.CPUFingerprintSHA256 = base.MachineIDHash, base.BootID, base.Kernel, base.CPUIdentitySHA256
+	capture := QualificationProvenance{Version: 1, Root: base, Lane: generation, RootCompatibility: comp, LaneCompatibility: comp, Receipt: r, ReceiptSHA256: snapshotHash(r), StartedAt: r.StartedAt, CompletedAt: r.CompletedAt}
+	if !capture.Valid() {
+		t.Fatal("qualification fixture")
+	}
+	now := time.Now().UTC()
+	a := QualificationProvenanceAcceptance{Version: 1, NodeID: q.NodeID, ChallengeID: testID, Epoch: 1, GenerationSHA256: generation.SHA256(), ReceiptSHA256: capture.ReceiptSHA256, ProvenanceSHA256: capture.SHA256(), AcceptedAt: now, ValidUntil: now.Add(15 * time.Minute)}
+	key, err := executiongrant.GenerateKey()
+	deletedPairCheck(t, err)
+	signer, err := executiongrant.NewSigner(key)
+	deletedPairCheck(t, err)
+	grant, err := signer.SignCheckpoint(executiongrant.QualificationProvenanceAcceptScope, a.SHA256(), q.NodeID, generation.SHA256(), testID, now, now.Add(30*time.Second))
+	deletedPairCheck(t, err)
+	accepted := AcceptedQualificationProvenance{Version: 1, Acceptance: a, Grant: grant}
+	if !accepted.ValidFor(capture, signer.PublicKey()) {
+		t.Fatal("historical acceptance")
+	}
+	inventoryJSON(t, lane.Workspace, "operations/"+testID+".intent.json", intent{OperationID: testID, GenerationSHA256: r.GenerationSHA256, ProfileSHA256: r.ProfileSHA256, StartedAt: r.StartedAt})
+	inventoryJSON(t, lane.Workspace, "operations/"+testID+".receipt.json", r)
+	inventoryJSON(t, profile.Workspace, "qualification-provenance/"+testID+".capture.json", capture)
+	inventoryJSON(t, profile.Workspace, "qualification-provenance/"+testID+".accepted.json", accepted)
+	addOrdinaryTeardownPair(t, &q, add)
+	before := deletedOwnerTree(t, profile.Workspace)
+	raw, err := json.Marshal(struct {
+		Request                    RecoveryInventoryRequest
+		Public, Challenge, Receipt string
+	}{q, signer.PublicKey(), testID, capture.ReceiptSHA256})
+	deletedPairCheck(t, err)
+	bin, err := os.Executable()
+	deletedPairCheck(t, err)
+	child := exec.CommandContext(t.Context(), filepath.Join(filepath.Dir(bin), "nodeteardown.test"), "-test.v", "-test.run=^TestTeardownPreviewComparator$")
+	// Only these two existing files in our disposable workspace are writable
+	// by the mutation probes. The child never reopens an input path for writing.
+	root, err := os.Open(profile.Workspace)
+	deletedPairCheck(t, err)
+	defer root.Close()
+	history, err := VerifyDeletedSnapshotHistoryAt(t.Context(), root)
+	deletedPairCheck(t, err)
+	if len(history) != 1 {
+		t.Fatal("expected one closed pair")
+	}
+	for _, name := range []string{"qualification/operations/" + testID + ".receipt.json", history[0].Records[4].Path} {
+		f, err := os.OpenFile(filepath.Join(profile.Workspace, name), os.O_RDWR, 0)
+		deletedPairCheck(t, err)
+		defer f.Close()
+		child.ExtraFiles = append(child.ExtraFiles, f)
+	}
+	child.Stdin = bytes.NewReader(raw)
+	out, err := child.CombinedOutput()
+	t.Logf("%s", out)
+	if err != nil || !bytes.Contains(out, []byte("--- PASS: TestTeardownPreviewComparator (")) {
+		t.Fatal("missing comparator pass", err)
+	}
+	if before != deletedOwnerTree(t, profile.Workspace) {
+		t.Fatal("comparator modified retained history")
+	}
+}

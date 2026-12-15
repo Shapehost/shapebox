@@ -96,11 +96,27 @@ func validRecoveryPoint(snapshot, restored time.Time) bool {
 	return !snapshot.IsZero() && !restored.IsZero() && !snapshot.After(restored.Add(maxSnapshotSkew))
 }
 
-// LoadReceipt reads a protected receipt for control-plane startup.
+// LoadConfiguredReceipt checks the protected receipt against installation
+// settings. Callers must still check database and loaded key identities.
+func LoadConfiguredReceipt(cfg config.Config) (Receipt, error) {
+	r, err := loadReceipt(cfg.RecoveryReceiptFile, cfg.RecoveryReceiptSHA256)
+	if err != nil || r.CheckConfig(cfg) != nil {
+		return Receipt{}, errStartup
+	}
+	return r, nil
+}
+
+// LoadReceipt inspects a protected receipt without installation settings.
+// Use LoadConfiguredReceipt for startup and upgrade review.
 func LoadReceipt(path string) (Receipt, error) {
+	return loadReceipt(path, "")
+}
+
+func loadReceipt(path, pin string) (Receipt, error) {
 	var r Receipt
+	// Hash the same bytes we decode, including any terminal newline.
 	raw, err := readProtected(path, 1<<20)
-	if err != nil {
+	if err != nil || (pin != "" && sha256Hex(raw) != pin) {
 		return r, errStartup
 	}
 	if decodeRestoreEvidence(raw, &r) != nil || (r.Format != receiptFormat && r.Format != receiptFormatV2) || !r.Completed || r.FailedStage != "" || (r.Mode != ModeFenced && r.Mode != ModeTakeover) || !schemaPattern.MatchString(r.Schema) || !hex64.MatchString(r.Migrations.PlanSHA256) || r.Migrations.Version < 1 {

@@ -21,11 +21,11 @@ const auditVerifyUsage = "usage: shapebox audit verify (--config FILE | --databa
 // broken. shapebox exits 4 for it (design §3.6); usage and I/O errors exit 1.
 var errAuditVerifyFailed = errors.New("audit chain verification failed")
 
-// auditCommand runs `shapebox audit verify`: a hash-only check of the audit
-// chain in the database (SEC-07). It prints a JSON receipt with its SHA-256.
-// There is no MAC, checkpoint, signature or anchor check yet (design Q1, Q2,
-// Q4), and the receipt says so.
+// The original verify command remains hash-only. Detached evidence uses a separate report.
 func auditCommand(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "verify-checkpoints" {
+		return auditVerifyCheckpoints(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "check-retention" {
 		return auditCheckRetention(args[1:], out)
 	}
@@ -118,6 +118,9 @@ func auditDB(path string) (*sql.DB, error) {
 	}
 	dsn := strings.TrimSpace(string(secret))
 	clear(secret)
+	if dsn == "" {
+		return nil, errors.New("empty database URL")
+	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, errors.New("invalid database URL")

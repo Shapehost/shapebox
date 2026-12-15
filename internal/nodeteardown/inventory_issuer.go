@@ -63,10 +63,10 @@ var (
 )
 
 func composeInventoryPreview(signed inventoryExport, current inventoryAuthority, local inventoryObservation, now time.Time) (inventoryPreview, error) {
-	return verifyInventoryPreview(signed, func() (inventoryAuthority, error) { return current, nil }, local, func() time.Time { return now }, nil, nil)
+	return verifyInventoryPreview(signed, func() (inventoryAuthority, error) { return current, nil }, local, func() time.Time { return now }, nil, nil, nil)
 }
 
-func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySource, local inventoryObservation, clock func() time.Time, read inventoryPairedReader, recheck func() bool) (inventoryPreview, error) {
+func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySource, local inventoryObservation, clock func() time.Time, read inventoryPairedReader, recheck, confirmCheckpoint func() bool) (inventoryPreview, error) {
 	if source == nil || clock == nil || len(local.Decision) > MaxDecisionBytes || len(local.Owners) > 1024 {
 		return inventoryPreview{}, errInventoryPreview
 	}
@@ -148,7 +148,7 @@ func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySou
 		NodeID: c.NodeID, InstallPlanSHA256: c.InstallPlanSHA256, ExportSHA256: current.ExportSHA256,
 		OldGeneration: c.Generation, Owners: owners, QualificationReceiptSHA256: c.QualificationReceiptSHA256,
 	}
-	if (read == nil) != (c.Paired == nil) || (read == nil) != (recheck == nil) {
+	if (read == nil) != (c.Paired == nil) || (read == nil) != (recheck == nil) || read == nil && confirmCheckpoint != nil {
 		return inventoryPreview{}, errInventoryPreview
 	}
 	// Keep the full witnessed tip in the value compared on refresh. Its
@@ -204,7 +204,14 @@ func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySou
 				return inventoryPreview{}, errInventoryPreview
 			}
 		}
-		if !recheck() || !fresh() {
+		// The last authority challenge and the installation rebuild can
+		// outlive the evidence in the second walk. Re-read the complete
+		// graph against the same signed scope before checking the pinned
+		// checkpoint one last time.
+		if !recheck() || !fresh() || !matchesLocal() || !fresh() {
+			return inventoryPreview{}, errInventoryPreview
+		}
+		if confirmCheckpoint != nil && (!confirmCheckpoint() || !fresh()) {
 			return inventoryPreview{}, errInventoryPreview
 		}
 	}

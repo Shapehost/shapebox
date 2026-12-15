@@ -3,7 +3,7 @@
 **Offline experiment for S04 and INS-46.** A stale authority can return the
 same assignment head on every read in the [paired comparison](teardown-inventory-issuer.md#offline-paired-comparison).
 The [node witness adapter](../../internal/nodeteardown/inventory_freshness.go)
-requires a separate challenge at each walk boundary when ordinary owners
+requires a separate challenge before each walk when ordinary owners
 need independent assignments. No production path calls the adapter.
 
 ## Inputs and sequence
@@ -25,21 +25,28 @@ need independent assignments. No production path calls the adapter.
    [locked comparison](../../internal/nodeteardown/inventory_paired_linux.go).
    It constructs the challenged source internally. Without a witness it
    rejects any assignment head and requires the journal and warm manifests
-   to identify every owner on both walks.
+   to identify every owner on all three walks.
    Each witnessed read requires the pinned assignment head
    and checks that the witness key differs from the inventory and selected
    execution keys. It then sends only the pinned node ID and a new 32-byte
    nonce to the witness. The verifier checks the [v1 signature](teardown-inventory-issuer.md#challenged-assignment-head)
    and exact node, plan, generation, sequence and row hash.
 4. The [paired verifier](../../internal/nodeteardown/inventory_issuer.go)
-   reads authority before, between and after the two local walks. A change
-   to the audit tip requires a new chain review even when the ordinary
-   owners are unchanged. The final local checks compare the installation,
-   stopped services, root and terminal records again, then recheck the
-   checkpoint file through the pinned descriptors. A witnessed success
+   reads authority before each of three local walks. A change to the audit tip
+   requires a new chain review even when the ordinary owners are unchanged.
+   After the third authority observation the planner rebuilds the blocked
+   installation plan under the original DATA lock. A matching plan digest
+   alone cannot detect a changed qualification receipt. The third walk
+   therefore compares the entire local graph again, including qualification,
+   ownership and paired snapshot evidence. It checks the workspace identity
+   and terminal records again at the end of the walk. The verifier then
+   rereads the checkpoint file through the pinned descriptors. A witnessed success
    requires three fresh challenges and four checkpoint reads under the
    original deadline. The [locked rehearsal](../reports/teardown-final-refresh-2026-12-14.md)
-   covers changes during the second walk and final callbacks.
+   covers changes during the second walk and final callbacks. The additional
+   comparison cannot detect changes entirely between samples or changes to
+   a record after its last read. A new authority observation after the last
+   local walk would leave another interval for local changes.
 
 The [read-only control-plane comparison](../../internal/machines/teardown_assignment_read.go)
 uses two repeatable-read snapshots around independent challenges. The

@@ -1,0 +1,139 @@
+//go:build integration
+
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/rolesplittest"
+	"github.com/shapehost/shapebox/migrations"
+)
+
+func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
+	if raw := os.Getenv("SHAPEBOX_TEST_DATABASE_URL"); raw != "" && !guardedRecoveryTestDSN(raw) {
+		t.Fatal("requires effective loopback shapebox_test database")
+	}
+	f := rolesplittest.New(t)
+	ctx := t.Context()
+	if _, err := migrations.ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	url, input := filepath.Join(dir, "db.url"), filepath.Join(dir, "checkpoints.ndjson")
+	if err := os.WriteFile(url, []byte(f.RuntimeURL+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	add := func(target string) []byte {
+		t.Helper()
+		tx, err := f.Owner.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		event := audit.Admin("fixture-private", "node.revoke", audit.OutcomeSucceeded).Target("", target).With("previous_state", "Ready")
+		if err := audit.RecordAndCommit(ctx, tx, event); err != nil {
+			t.Fatal(err)
+		}
+		var digest []byte
+		if err := f.Owner.QueryRowContext(ctx, "SELECT row_hash FROM audit_chain_head").Scan(&digest); err != nil {
+			t.Fatal(err)
+		}
+		return digest
+	}
+
+	// Encode the signed fields independently of the verifier. These disposable
+	// fixtures have no successor key, so all three successor fields are empty.
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installation := sha256.Sum256([]byte("test installation"))
+	macID := sha256.Sum256([]byte("test MAC identifier"))
+	keyID := sha256.Sum256(pub)
+	sign := func(seq uint64, hash []byte) string {
+		created := uint64(1797296000123456) + seq
+		message := []byte("shapebox/audit-checkpoint/v1\x00")
+		for _, field := range [][]byte{installation[:], binary.BigEndian.AppendUint64(nil, seq), hash, binary.BigEndian.AppendUint64(nil, created), keyID[:], macID[:], nil, nil, nil} {
+			message = binary.BigEndian.AppendUint32(message, uint32(len(field)))
+			message = append(message, field...)
+		}
+		return fmt.Sprintf(`{"seq":%d,"installation_id":"%x","created_micros":%d,"mac_key_id":"%x","row_hash":"%x","key_id":"%x","signature":"%x"}`+"\n", seq, installation, created, macID, hash, keyID, ed25519.Sign(key, message))
+	}
+	check := func(raw string, code int, result string, last, tail int64, failure *audit.Failure) {
+		t.Helper()
+		if err := os.WriteFile(input, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256([]byte(raw))
+		var out bytes.Buffer
+		err := run([]string{"audit", "verify-checkpoints", "--database-url-file", url,
+			"--installation-id", hex.EncodeToString(installation[:]), "--public-key", hex.EncodeToString(pub),
+			"--checkpoints", input, "--sha256", hex.EncodeToString(digest[:])}, &out)
+		if code == 0 && err != nil || code != 0 && (err == nil || commandFailure(err, io.Discard) != code) {
+			t.Fatalf("expected exit %d, got %v", code, err)
+		}
+		if code == 1 {
+			if err.Error() != "checkpoint verification requires a read-only audit role" {
+				t.Fatal("unexpected refusal", err)
+			}
+			if out.Len() != 0 {
+				t.Fatal("writer refusal printed a report")
+			}
+			return
+		}
+		var got struct {
+			Result  string         `json:"result"`
+			Last    *int64         `json:"last_signed_seq"`
+			Tail    *int64         `json:"unsigned_events"`
+			MAC     *bool          `json:"mac_checked"`
+			Failure *audit.Failure `json:"failure"`
+		}
+		if json.Unmarshal(out.Bytes(), &got) != nil || got.Result != result || got.MAC == nil || *got.MAC || bytes.Contains(out.Bytes(), []byte("fixture-private")) {
+			t.Fatal("invalid checkpoint report or private actor disclosed")
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(out.Bytes(), &fields) != nil {
+			t.Fatal("invalid report")
+		}
+		for name, value := range map[string][32]byte{"installation_id": installation, "initial_key_id": keyID, "checkpoints_sha256": digest} {
+			if string(fields[name]) != fmt.Sprintf("\"%x\"", value) {
+				t.Fatalf("incorrect %s", name)
+			}
+		}
+		if failure != nil {
+			if fields["last_signed_seq"] != nil || fields["unsigned_events"] != nil {
+				t.Fatal("reported coverage on failure")
+			}
+			if got.Last != nil || got.Tail != nil || got.Failure == nil || *got.Failure != *failure {
+				t.Fatalf("expected failure %+v, got %+v", failure, got.Failure)
+			}
+		} else if got.Failure != nil || got.Last == nil || *got.Last != last || got.Tail == nil || *got.Tail != tail {
+			t.Fatalf("expected signed coverage through %d with %d unsigned events", last, tail)
+		}
+	}
+
+	first := sign(1, add("node-a"))
+	check(first, 1, "", 0, 0, nil)
+	for _, q := range []string{"REVOKE INSERT ON audit_events FROM ", "REVOKE UPDATE ON audit_chain_head FROM "} {
+		if _, err := f.Owner.ExecContext(ctx, q+f.RuntimeRole); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(first, 0, audit.ResultPass, 1, 0, nil)
+	second := add("node-b")
+	check(first, 0, audit.ResultPassUnanchoredTail, 1, 1, nil)
+	check(first+sign(2, second), 0, audit.ResultPass, 2, 0, nil)
+	// A valid signature for a different history must fail at the signed row.
+	second[0] ^= 1
+	check(first+sign(2, second), 4, audit.ResultFail, 0, 0, &audit.Failure{Seq: 2, Kind: "anchor_mismatch"})
+}

@@ -37,6 +37,7 @@ type Driver struct {
 	binding                androidops.Binding
 	display                string
 	expected               ProbeScreen
+	initialButtonSHA256    string
 	operations             []string
 	checkpoint             hostruntime.CheckpointPin
 	cycle                  int
@@ -351,8 +352,12 @@ func (d *Driver) openViewer(ctx context.Context, machine, orientation string, w,
 // establishState taps the button and swipes right, recording the expected
 // probe state that later RAM restores must preserve.
 func (d *Driver) establishState(ctx context.Context, v Viewer, prefix string) bool {
-	initial, frame, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == SwipeNone })
-	if !d.check(prefix+".probe_visible", "M6-02 probe visible", "probe activity with swipe area 'none'", e == nil, errText(e, "swipe "+initial.Swipe)) {
+	// On the second launch the cold restart must reproduce both settled
+	// button images. A cleared swipe alone can hide a retained tap count.
+	initial, frame, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool {
+		return s.Swipe == SwipeNone && (d.initialButtonSHA256 == "" || s.ButtonSHA256 == d.initialButtonSHA256)
+	})
+	if !d.check(prefix+".probe_visible", "M6-02 probe visible", "probe activity with swipe area 'none' and original button state", e == nil, errText(e, "swipe "+initial.Swipe+" button "+initial.ButtonSHA256)) {
 		return false
 	}
 	if _, e = d.screenshot(prefix+"-initial", frame); e != nil {
@@ -361,8 +366,11 @@ func (d *Driver) establishState(ctx context.Context, v Viewer, prefix string) bo
 	if e = v.Tap(ctx, initial.TapX, initial.TapY); e != nil {
 		return d.fail(prefix+".tap", "M6-02 tap", e)
 	}
-	tapped, _, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.ButtonSHA256 != initial.ButtonSHA256 })
-	if !d.check(prefix+".tap", "M6-02 tap", "button text changes after one tap", e == nil, errText(e, "button "+tapped.ButtonSHA256)) {
+	tapped, _, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool {
+		return s.Swipe == SwipeNone && s.ButtonSHA256 != initial.ButtonSHA256 &&
+			(d.initialButtonSHA256 == "" || s.ButtonSHA256 == d.expected.ButtonSHA256)
+	})
+	if !d.check(prefix+".tap", "M6-02 tap", "one tap changes the button to the same state on both launches", e == nil, errText(e, "button "+tapped.ButtonSHA256)) {
 		return false
 	}
 	mid := (initial.SwipeTop + initial.SwipeBottom) / 2
@@ -385,6 +393,7 @@ func (d *Driver) establishState(ctx context.Context, v Viewer, prefix string) bo
 		return false
 	}
 	d.check(prefix+".button_retained", "M6-02 input", "swipes do not change the tapped button state", right.ButtonSHA256 == tapped.ButtonSHA256, right.ButtonSHA256)
+	d.initialButtonSHA256 = initial.ButtonSHA256
 	d.expected = right
 	return right.ButtonSHA256 == tapped.ButtonSHA256
 }
@@ -1078,11 +1087,11 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	r, e := d.Observer.Readiness(ctx, refOf(m))
 	d.check("M0-10.binder_display_ready", "Binder/display", "node staged readiness 'ready' (Binder, ADB, display) on the same guest boot and container", e == nil && r.Stage == "ready" && r.MachineID == m.ID && r.GuestBootID == before.GuestBootID && r.ContainerID == before.ContainerID, errText(e, r.Stage+" "+r.GuestBootID))
 	res, e := d.describe(ctx, d.source.ID)
-	if !d.check("M0-10.same_incarnation", "RAM restore", "same guest boot, container and container epoch after resume", e == nil && res.Binding.GuestBootID == before.GuestBootID && res.Binding.ContainerID == before.ContainerID && res.Binding.ContainerEpoch == before.ContainerEpoch, errText(e, func() string {
+	if !d.check("M0-10.same_incarnation", "RAM restore", "same guest boot, agent epoch, profile, container and container epoch after resume", e == nil && before.Valid() && res.Binding == before, errText(e, func() string {
 		if res == nil {
 			return ""
 		}
-		return res.Binding.GuestBootID + " " + res.Binding.ContainerEpoch
+		return fmt.Sprintf("boot %s container_epoch %s agent_match=%t profile_match=%t", res.Binding.GuestBootID, res.Binding.ContainerEpoch, res.Binding.AgentEpoch == before.AgentEpoch, res.Binding.ProfileSHA256 == before.ProfileSHA256)
 	}())) {
 		return errStop
 	}
@@ -1106,7 +1115,7 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	defer v.Close()
 	want := d.expected
 	got, f, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == want.Swipe && s.ButtonSHA256 == want.ButtonSHA256 })
-	if !d.check("M0-10.app_state", "app state", "probe RAM state (tap count, swipe "+want.Swipe+") preserved across resume", e == nil, errText(e, "swipe "+got.Swipe)) {
+	if !d.check("M0-10.app_state", "app state", "probe RAM state (tap count, swipe "+want.Swipe+") preserved across resume", e == nil, errText(e, "swipe "+got.Swipe+" button "+got.ButtonSHA256)) {
 		return errStop
 	}
 	d.r.sample("checkpoint_resume_to_frame", f.ReceivedAt.Sub(t).Seconds())

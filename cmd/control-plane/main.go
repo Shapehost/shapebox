@@ -84,10 +84,7 @@ func run() error {
 	db.SetConnMaxLifetime(30 * time.Minute)
 	var restored *cprecovery.Receipt
 	if cfg.RecoveryReceiptFile != "" {
-		receipt, e := cprecovery.LoadReceipt(cfg.RecoveryReceiptFile)
-		if e == nil {
-			e = receipt.CheckConfig(cfg)
-		}
+		receipt, e := cprecovery.LoadConfiguredReceipt(cfg)
 		if e != nil {
 			return errors.New("restored installation receipt is missing, incomplete or does not match configuration")
 		}

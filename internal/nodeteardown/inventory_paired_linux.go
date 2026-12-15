@@ -160,19 +160,18 @@ func (p *planner) comparePairedInventoryLocked(signed inventoryExport, review in
 		for _, item := range history {
 			actual.snapshots[item.Binding.SnapshotID] = inventorySnapshotProof{Binding: item.Binding, CaptureSHA256: item.Capture.SHA256(), DeleteSHA256: item.Delete.SHA256()}
 		}
-		return actual, len(actual.snapshots) == len(history) && p.ctx.Err() == nil
-	}, func() bool {
-		if revalidate == nil || !revalidate() || !p.pairedServicesStopped() {
-			return false
+		if len(actual.snapshots) != len(history) || p.ctx.Err() != nil {
+			return empty, false
 		}
-		root := pin.descriptor
-		after, err := p.pinPairedRoot(host, root.Components[len(root.Components)-1].Path)
+		// Check the workspace name and terminal records again after the
+		// graph walk, including the walk following the plan rebuild.
+		after, err := p.pinPairedRoot(host, ws.Path)
 		if err != nil {
-			return false
+			return empty, false
 		}
 		defer after.close()
-		return after.mount == pin.mount && after.descriptor.SHA256() == root.SHA256() && pin.terminalsUnchanged(p.ctx, original)
-	})
+		return actual, after.mount == pin.mount && after.descriptor.SHA256() == root.SHA256() && pin.terminalsUnchanged(p.ctx, original)
+	}, revalidate)
 	if err != nil || p.ctx.Err() != nil {
 		return inventoryPreview{}, errInventoryPreview
 	}

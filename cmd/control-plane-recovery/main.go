@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -63,17 +64,42 @@ func main() {
 		// Errors are constructed from fixed, non-secret reasons only.
 		fmt.Fprintln(os.Stderr, "control-plane-recovery:", err)
 		if result != nil {
-			emit(result)
+			_ = emit(os.Stdout, result)
 		}
 		os.Exit(1)
 	}
-	emit(result)
+	if os.Args[1] != "restore" {
+		_ = emit(os.Stdout, result)
+		return
+	}
+	emitCommittedRestore(result)
 }
 
-func emit(v any) {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	enc.Encode(v)
+func emitCommittedRestore(result any) {
+	// On stdout Go normally exits on SIGPIPE before Write returns EPIPE.
+	// Only change signal handling once the restore has already committed.
+	signal.Ignore(syscall.SIGPIPE)
+	if err := emit(os.Stdout, result); err != nil {
+		// The operation may already have committed. A failed output is
+		// never a reason to run a restore or another mutation again.
+		fmt.Fprintln(os.Stderr, "control-plane-recovery: restore committed but receipt output failed. Keep the target offline and follow the interrupted restore procedure.")
+		os.Exit(1)
+	}
+}
+
+// Restore output must match the exact bytes published by createPrivateJSON.
+// Keep encoding and writer errors out of the public diagnostic.
+func emit(out io.Writer, v any) error {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	n, err := out.Write(raw)
+	if err == nil && n != len(raw) {
+		return io.ErrShortWrite
+	}
+	return err
 }
 
 func run(ctx context.Context, command string, args []string) (any, error) {

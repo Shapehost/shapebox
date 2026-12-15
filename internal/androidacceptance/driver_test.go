@@ -216,9 +216,12 @@ func (a fakeAPI) Lifecycle(ctx context.Context, name, action, id string) error {
 		if a.w.on("cold_data_lost") {
 			f.data = map[string]int{}
 		}
-		if a.w.on("cold_keeps_ram") {
+		if a.w.on("cold_keeps_ram") || a.w.on("cold_keeps_taps") {
 			f.app = keep
 			f.app.launched = true
+			if a.w.on("cold_keeps_taps") {
+				f.app.swipe = SwipeNone
+			}
 		}
 	case "delete":
 		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "deleted", "deleted", false
@@ -462,6 +465,12 @@ func (a fakeAPI) Android(ctx context.Context, id string, q AndroidRequest) (Andr
 	case "describe":
 		if a.w.hit("binding_mismatch") {
 			b.ContainerID = hexN(3, 64)
+		}
+		if f.phase == "resume" && a.w.hit("resume_agent_changed") {
+			b.AgentEpoch = hexN(65535, 32)
+		}
+		if f.phase == "resume" && a.w.hit("resume_profile_changed") {
+			b.ProfileSHA256 = hexN(65535, 64)
 		}
 		epoch := f.display
 		if a.w.hit("describe_empty_epoch") {
@@ -746,6 +755,9 @@ func (v *fakeViewer) Tap(ctx context.Context, x, y int) error {
 	}
 	if y >= swipeTop-buttonBand && y < swipeTop {
 		v.f.app.taps++
+		if v.f.phase == "restart" && v.w.on("cold_double_tap") {
+			v.f.app.taps++
+		}
 	}
 	return nil
 }
@@ -1140,6 +1152,31 @@ var failureCases = []struct {
 	{"teardown.deleted", map[string]int{"delete_hangs": -1, "upload": 1}},
 	{"teardown.leaks", map[string]int{"leak": -1}},
 	{"teardown.leaks", map[string]int{"leak_runtime": -1}},
+}
+
+// Confine each change to one dimension. The unchanged swipe colour or
+// container identity must not conceal a failed lifecycle transition.
+func TestProbeLifecycleContinuity(t *testing.T) {
+	for _, tc := range []struct {
+		fault, assertion string
+		cycles           int
+	}{
+		{"cold_keeps_taps", "M0-10.cold.probe_visible", 0},
+		{"cold_double_tap", "M0-10.cold.tap", 0},
+		{"resume_agent_changed", "M0-10.same_incarnation", 2},
+		{"resume_profile_changed", "M0-10.same_incarnation", 2},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			at := -1
+			if tc.cycles > 0 {
+				at = tc.cycles
+			}
+			r := run(t, map[string]int{tc.fault: at}, 2)
+			if r.Passed || !failedIDs(r)[tc.assertion] || len(r.Cycles) != tc.cycles || r.Teardown["passed"] != true {
+				t.Fatalf("passed=%t cycles=%d failures=%v teardown=%v", r.Passed, len(r.Cycles), r.Failures, r.Teardown["passed"])
+			}
+		})
+	}
 }
 
 func TestEveryAssertionFailsClosed(t *testing.T) {

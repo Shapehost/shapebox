@@ -2082,6 +2082,15 @@ and node journal were synthetic. No upgrade or rollback ran on a node.
   extracted files matched the signed manifest. Repeat with the selected
   distribution build before approving delivery.
 
+## Pinned recovery receipts on 15 December
+
+S32 repeated the [local recovery drill](../../reports/s32-pinned-recovery-2026-12-15.md)
+three times after removing the source. All six refusal probes passed each
+time, including a whitespace-only change to the installed receipt. A
+separate test at `27ee5370d` confirmed that a closed output pipe reports
+the committed restore and returns failure. L12 still needs independent
+custody, source fencing and installed recovery evidence.
+
 ## Next dispatch
 
 1. **L08D with S29** verified [100 cycles and settlement](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification) for `service-split-42deeea7e95b`. The [32 retained markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check) block L01. Preserve them. The isolated fixtures have settled. Require a new preflight before another host action.
@@ -2194,3 +2203,41 @@ also passed.
 - S32 rejected conflicting field names and completed an encrypted
   [two-cluster takeover rehearsal](../../reports/s32-restore-evidence-2026-12-15.md).
   The independent installed target and guest checks remain open.
+
+## Detached checkpoint comparison on 15 December
+
+S37 ran seven focused audit CLI tests under the race detector at
+`c84adc833` with a disposable PostgreSQL 16 cluster. The
+[split-role test](../../../cmd/shapebox/audit_checkpoints_integration_test.go)
+refused a writer, verified both fully covered and unsigned-tail histories,
+then reported a signed mismatch at sequence two without claiming coverage.
+Three repeated tests also checked invalid signatures and blank database URLs.
+The [operator procedure](../../operator/audit.md#compare-detached-checkpoints)
+requires independent custody of the current file digest and initial trust
+inputs. At `abf5b012a` the [cadence test](../../../internal/audit/checkpoint_input_test.go)
+verified 115,200 synthetic signatures in 59,216,895 bytes, equivalent to
+400 days at five-minute intervals. It did not process real events or
+exercise database comparison at that volume.
+Production signing, export, freshness and retention enforcement remain open.
+
+## Locked teardown comparison on 15 December
+
+S01 and S04 reproduced stale previews during the final authority call.
+The [full comparator rehearsal](../../design/teardown-inventory-issuer.md#full-paired-comparator-rehearsal-on-15-december-2026)
+passed 15 cases after the fix, alongside 54 separate locked review cases.
+The synthetic plan retained both blockers. INS-46 and L14 remain open.
+
+## Timing, lifecycle and restore retries on 15 December
+
+- S12 measured [two heartbeat gaps](../../reports/heartbeat-spacing-2026-12-15.md).
+  The longer case exceeded freshness by 4.030 seconds. Both scripted
+  helper operations succeeded. Keep installed workload acceptance open.
+- S31 reproduced four false passes at `0ce493132`. The updated
+  [Android driver](../../../internal/androidacceptance/driver.go)
+  rejects retained taps and duplicate taps across cold restart, and
+  changed agent epoch or profile after warm resume. A simulated
+  100-cycle run passed. Installed M0-10 remains outstanding.
+- S23 repeated the [offline restore](../../reports/m4-02-offline-restore-2026-12-14.md)
+  with a changed upload source and a lost cleanup response. Both formats
+  passed five focused race-enabled runs on an in-memory backend.
+  Independent storage and second-host recovery remain unverified.

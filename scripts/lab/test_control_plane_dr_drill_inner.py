@@ -7,6 +7,7 @@ cases supply synthetic role observations and check SQL and startup ordering.
 
   python3 -B -m unittest discover -s scripts/lab -p 'test_control_plane_dr_drill_inner.py'
 """
+import hashlib
 import json
 import os
 import shutil
@@ -116,7 +117,7 @@ class InnerCollationTest(unittest.TestCase):
                                           "LC_COLLATE 'C.UTF-8' LC_CTYPE 'C.UTF-8'"])
 
     def managed(self, identity='t', after='t', target=None, role='managed',
-                prefix='postgres://drill:private-test-only@127.0.0.1:5433'):
+                prefix='postgres://drill:private-test-only@127.0.0.1:5433', installed=b'{}\n'):
         self.inventory({'encoding': 'UTF8', 'collation': 'C', 'ctype': 'C'})
         destination = prefix + '/shapebox_restored?search_path=agents_cloud&sslmode=disable'
         (self.d / 'target/database-url').write_text(target or destination)
@@ -133,6 +134,8 @@ case "$*" in
   *) exit 31 ;;
 esac
 """)
+        (self.d / 'target/server.json').write_text('{"recovery_receipt_file":"restore-receipt.json"}')
+        (self.d / 'target/restore-receipt.json').write_bytes(installed)
         self.fake(self.bin / 'control-plane-recovery', 'echo "{}"\n')
         self.fake(self.bin / 'control-plane', 'touch "$LOG.started"\nexit 9\n')
         r = self.run_inner(SHAPEBOX_DR_ROLE=role, LOG=str(self.log), BEFORE=identity, AFTER=after,
@@ -145,12 +148,23 @@ esac
         r = self.managed()
         self.assertNotEqual(r.returncode, 0)  # fake control plane stops before serving
         self.assertTrue(Path(str(self.log) + '.started').exists(), r.stderr)
+        pinned = json.loads((self.d / 'target/server-pinned.json').read_text())
+        self.assertEqual(pinned['recovery_receipt_sha256'], hashlib.sha256(b'{}\n').hexdigest())
+        self.assertEqual(pinned['recovery_receipt_file'], 'restore-receipt.json')
         sql = self.log.read_text()
         self.assertEqual(sql.count('FROM pg_roles'), 2)
         self.assertIn('rolcreatedb AND NOT rolsuper', sql)
         self.assertIn('pg_auth_members', sql)
         self.assertIn('SELECT datdba', sql)
         self.assertEqual(len(self.created()), 1)
+
+    @unittest.skipUnless(BASH, 'bash required')
+    def test_different_installed_receipt_stops_before_startup(self):
+        r = self.managed(installed=b'{} ')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('restore receipt differs from CLI output', r.stderr)
+        self.assertFalse(Path(str(self.log) + '.started').exists())
+        self.assertFalse((self.d / 'target/server-pinned.json').exists())
 
     @unittest.skipUnless(BASH, 'bash required')
     def test_managed_role_requires_one_positive_result(self):

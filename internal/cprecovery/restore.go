@@ -224,6 +224,9 @@ func (o RestoreOptions) targetConfig(v VerifiedBackup) (config.Config, error) {
 	if err != nil {
 		return cfg, errors.New("target configuration is invalid")
 	}
+	if cfg.RecoveryReceiptSHA256 != "" {
+		return cfg, errors.New("set recovery_receipt_sha256 only after a successful restore")
+	}
 	if cfg.RecoveryReceiptFile == "" {
 		return cfg, errors.New("target configuration must set recovery_receipt_file")
 	}

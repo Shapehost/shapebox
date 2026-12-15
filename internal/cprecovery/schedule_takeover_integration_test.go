@@ -1,6 +1,7 @@
 package cprecovery
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -133,6 +134,15 @@ func TestScheduledTakeoverAcrossClusters(t *testing.T) {
 	writeSecret(t, opts.AttestationPath, append([]byte(`{"no_writes_after_backup":false,`), evidence[1:]...))
 	refuseUntouched("identity")
 	writeSecret(t, opts.AttestationPath, evidence)
+	premature := fresh.cfg
+	premature.RecoveryReceiptSHA256 = strings.Repeat("a", 64)
+	pinned, err := json.Marshal(premature)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeSecret(t, fresh.configPath, pinned)
+	refuseUntouched("target_configuration")
+	writeSecret(t, fresh.configPath, raw)
 	opts.KeyBundle = stale
 	refuseUntouched("keys")
 	opts.KeyBundle = current
@@ -141,10 +151,22 @@ func TestScheduledTakeoverAcrossClusters(t *testing.T) {
 		t.Fatal("restore", err)
 	}
 	db := target.open(dsn)
-	receipt, err := LoadReceipt(fresh.cfg.RecoveryReceiptFile)
+	// Derive the pin from Restore's successful result, independently of
+	// the bytes found on disk, including createPrivateJSON's final LF.
+	expectedReceipt, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedReceipt = append(expectedReceipt, '\n')
+	fresh.cfg.RecoveryReceiptSHA256 = sha256Hex(expectedReceipt)
+	installed, err := os.ReadFile(fresh.cfg.RecoveryReceiptFile)
+	if err != nil || !bytes.Equal(installed, expectedReceipt) {
+		t.Fatal("installed receipt differs from successful restore result", err)
+	}
+	receipt, err := LoadConfiguredReceipt(fresh.cfg)
 	if err != nil || !receipt.Completed || receipt.Mode != ModeTakeover || receipt.BackupManifestSHA256 != status.ManifestSHA256 ||
 		!receipt.SourceSnapshotAt.Equal(*status.SnapshotAt) || receipt.AttestationSHA256 != sha256Hex(evidence) || receipt.Keys != expected ||
-		receipt.CheckConfig(fresh.cfg) != nil || receipt.CheckDatabase(t.Context(), db) != nil {
+		receipt.CheckDatabase(t.Context(), db) != nil {
 		t.Fatal("takeover receipt", err)
 	}
 	_, keys, err := loadInstallationKeys(fresh.cfg)
