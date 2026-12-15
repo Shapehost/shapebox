@@ -332,6 +332,10 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 	missing.Seq++
 	signFixture(&missing, key)
 	review(f.Runtime, ErrCheckpointMismatch, boundary, missing)
+	retained(f.Runtime, missing.Seq, missing.Seq, ErrBrokenChain, boundary, missing)
+	if _, err := VerifyDatabase(ctx, f.Runtime, missing.Seq+1, false); !errors.Is(err, ErrFromSeqBeyondHead) {
+		t.Fatalf("unsigned start beyond head: %v", err)
+	}
 	// A concurrent append cannot change the signed head in the current
 	// review. The next review must require a signature for the new head.
 	var concurrent SignedCheckpoint
