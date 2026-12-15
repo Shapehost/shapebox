@@ -44,7 +44,8 @@ func TestRunWithPolicyArtifactReads(t *testing.T) {
 	})
 }
 
-func testPolicyArtifactReads(t *testing.T, invoke func(context.Context, Profile, PolicyObserver) (GenerationObservation, error)) {
+func syntheticArtifactProfile(t *testing.T) (Profile, []string, []int, []Artifact) {
+	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("requires root-owned protected scratch")
 	}
@@ -69,6 +70,12 @@ func testPolicyArtifactReads(t *testing.T, invoke func(context.Context, Profile,
 	shape := runtimeprofile.Legacy()
 	profile := Profile{Version: 1, Workspace: base, UID: 61001, GID: 61001, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(),
 		Firecracker: artifacts[0], Jailer: artifacts[1], Kernel: artifacts[2], RootFS: artifacts[3], DataDisk: artifacts[4], Initrd: &artifacts[5]}
+	return profile, files, sizes, artifacts
+}
+
+func testPolicyArtifactReads(t *testing.T, invoke func(context.Context, Profile, PolicyObserver) (GenerationObservation, error)) {
+	profile, files, sizes, artifacts := syntheticArtifactProfile(t)
+	base, shape := profile.Workspace, *profile.RuntimeProfile
 
 	// These synthetic executables cannot pass the final release pin check.
 	// Reaching exactly that refusal after hashing every input is our control.

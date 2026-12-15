@@ -321,3 +321,59 @@ func TestQualificationSmokeCallIncludesPreReceiptTime(t *testing.T) {
 		t.Fatal("unexpected qualification timing or exposed challenge")
 	}
 }
+
+func TestHeartbeatHelperTiming(t *testing.T) {
+	var logs bytes.Buffer
+	prior := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer slog.SetDefault(prior)
+	m, err := newNodeMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const secret = "/private/heartbeat/probe.sock"
+	failure := errors.New(secret)
+	synctest.Test(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			call    string
+			delay   time.Duration
+			err     error
+			outcome string
+		}{
+			{"heartbeat_preflight", 9 * time.Second, nil, "success"},
+			{"heartbeat_generation", 28 * time.Second, nil, "success"},
+			{"heartbeat_preflight", time.Second, failure, "failure"},
+			{"heartbeat_generation", time.Second, context.DeadlineExceeded, "canceled"},
+		} {
+			logs.Reset()
+			ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+			deadline, _ := ctx.Deadline()
+			value, _, elapsed, got := helperCall(m, ctx, tc.call, telemetry.Correlation{}, func(ctx context.Context) (string, error) {
+				if d, ok := ctx.Deadline(); !ok || !deadline.Equal(d) || telemetry.Operation(ctx) != "" {
+					t.Fatal("altered deadline or unexpected operation")
+				}
+				time.Sleep(tc.delay)
+				return secret, tc.err
+			})
+			cancel()
+			if got != tc.err || value != secret || elapsed != tc.delay {
+				t.Fatal("altered result or duration")
+			}
+			var event map[string]any
+			if json.Unmarshal(logs.Bytes(), &event) != nil || event["call"] != tc.call || event["outcome"] != tc.outcome || event["duration_ms"] != float64(tc.delay.Milliseconds()) || strings.Contains(logs.String(), secret) {
+				t.Fatal("wrong helper event or leaked value")
+			}
+		}
+	})
+	out := scrapeNode(t, m)
+	for _, series := range []string{
+		`{call="heartbeat_preflight",outcome="success"} 9`,
+		`{call="heartbeat_generation",outcome="success"} 28`,
+		`{call="heartbeat_preflight",outcome="failure"} 1`,
+		`{call="heartbeat_generation",outcome="canceled"} 1`,
+	} {
+		if !strings.Contains(out, "shapebox_node_helper_call_duration_seconds_sum"+series) || strings.Contains(out, secret) {
+			t.Fatalf("missing or unsafe series %s", series)
+		}
+	}
+}

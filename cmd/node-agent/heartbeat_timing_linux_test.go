@@ -21,11 +21,15 @@ import (
 // Opt-in timing experiment. Exercise the real run loop and mTLS with a local
 // test control plane. Only the helper operations use scripted durations.
 func TestSerializedHeartbeatTiming(t *testing.T) {
-	var delay, beforeReceipt time.Duration
+	var delay, beforeReceipt, preflightDelay time.Duration
 	measuredSeq := int64(1)
 	switch os.Getenv("SHAPEBOX_TEST_HEARTBEAT_TIMING") {
 	case "28s":
 		delay = 28 * time.Second
+	case "preflight":
+		// Isolate the preflight cost relative to the 28s control. Even with
+		// both probes within their budgets the combined interval exceeds 2m.
+		preflightDelay, delay = 9*time.Second, 28*time.Second
 	case "40s":
 		delay = 40 * time.Second
 	case "renewal":
@@ -57,12 +61,26 @@ func TestSerializedHeartbeatTiming(t *testing.T) {
 		beats <- beat{seq, now}
 	}
 	cp.mu.Unlock()
-	var probes, smokes atomic.Int64
+	var preflights, probes, smokes atomic.Int64
+	var startPreflight, endPreflight time.Time
 	var startSmoke, startReceipt, endSmoke, startProbe, endProbe time.Time
 	original := overrideQualificationHelpers
 	t.Cleanup(func() { overrideQualificationHelpers = original })
 	overrideQualificationHelpers = func(c *nodeclient.Client) {
-		c.SetHelperProbe(func(context.Context, string) (string, error) { return "PreflightPassed", nil })
+		c.SetHelperProbe(func(ctx context.Context, _ string) (string, error) {
+			if preflights.Add(1) == measuredSeq+1 {
+				startPreflight = time.Now()
+				if preflightDelay > 0 {
+					select {
+					case <-ctx.Done():
+						return "", ctx.Err()
+					case <-time.After(preflightDelay):
+					}
+				}
+				endPreflight = time.Now()
+			}
+			return "PreflightPassed", nil
+		})
 		c.SetQualificationHelpers(func(ctx context.Context, _ string) (hostruntime.GenerationObservation, error) {
 			if probes.Add(1) == measuredSeq+1 {
 				startProbe = time.Now()
@@ -143,13 +161,16 @@ func TestSerializedHeartbeatTiming(t *testing.T) {
 		t.Fatal("run did not stop")
 	}
 	raw, err := os.ReadFile(filepath.Join(cp.state, "identity.json"))
-	if err != nil || !bytes.Contains(raw, []byte(`"accepted"`)) || cp.challenges.Load() != measuredSeq || cp.results.Load() != measuredSeq || probes.Load() != measuredSeq+1 || smokes.Load() != measuredSeq {
+	if err != nil || !bytes.Contains(raw, []byte(`"accepted"`)) || cp.challenges.Load() != measuredSeq || cp.results.Load() != measuredSeq || preflights.Load() != measuredSeq+1 || probes.Load() != measuredSeq+1 || smokes.Load() != measuredSeq {
 		t.Fatal("unexpected acceptance, challenge, result or probe count", err)
 	}
 	gap := second.Sub(first)
-	t.Logf("smoke reply after %v, next probe started %v later, probe took %v, gap %v, freshness remaining %v", endSmoke.Sub(first), startProbe.Sub(endSmoke), endProbe.Sub(startProbe), gap, 2*time.Minute-gap)
+	t.Logf("smoke reply after %v, preflight started %v later and took %v, generation took %v, gap %v, freshness remaining %v", endSmoke.Sub(first), startPreflight.Sub(endSmoke), endPreflight.Sub(startPreflight), endProbe.Sub(startProbe), gap, 2*time.Minute-gap)
+	if startPreflight.Before(endSmoke) || endPreflight.Sub(startPreflight) < preflightDelay || startProbe.Before(endPreflight) {
+		t.Fatal("preflight timing or ordering changed")
+	}
 	t.Logf("helper before receipt %v, receipt interval %v", startReceipt.Sub(startSmoke), endSmoke.Sub(startReceipt))
-	if endProbe.Sub(startProbe) < delay || startReceipt.Sub(startSmoke) < beforeReceipt || endSmoke.Sub(startReceipt) < 83*time.Second || startSmoke.Before(first) || startProbe.Before(endSmoke) || second.Before(endProbe) {
+	if endProbe.Sub(startProbe) < delay || startReceipt.Sub(startSmoke) < beforeReceipt || endSmoke.Sub(startReceipt) < 83*time.Second || startSmoke.Before(first) || second.Before(endProbe) {
 		t.Fatal("scripted duration missed")
 	}
 }

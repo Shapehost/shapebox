@@ -199,7 +199,7 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	}
 	startCtx, cancel := context.WithDeadline(m.ctx, deadline)
 	defer cancel()
-	if e = validateProfile(startCtx, m.p); e != nil {
+	if e = validateProfileWith(startCtx, m.p, profileWorkspace); e != nil {
 		return PersistentStatus{}, e
 	}
 	retained, e := m.retainedCountAt(root, history)

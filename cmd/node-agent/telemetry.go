@@ -13,13 +13,13 @@ import (
 )
 
 // Helper calls are a closed enumeration of the privileged helper operations
-// the node agent times. Lookups and probes are deliberately excluded: they
-// run every reconciliation tick and would swamp the step distributions.
+// the node agent times. Keep the two serialized heartbeat observations
+// separate from smoke. Reconciliation lookups and probes stay excluded.
 var helperCalls = []string{
 	"runtime_start", "runtime_stop", "runtime_delete", "snapshot",
 	"checkpoint_suspend", "checkpoint_resume", "checkpoint_collect", "checkpoint_cleanup",
 	"publication_export_begin", "publication_export_release", "publication_restore_begin", "publication_restore_seal",
-	"exec", "exec_job", "file", "qualification_smoke",
+	"exec", "exec_job", "file", "heartbeat_preflight", "heartbeat_generation", "qualification_smoke",
 }
 
 var callOutcomes = []string{"success", "failure", "canceled"}
