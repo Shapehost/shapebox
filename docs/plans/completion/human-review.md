@@ -1,10 +1,10 @@
 # S41 · Owner review for capped beta
 
-**Prepared 13 December 2026. [SEC-01](../../security/findings-register.md#sec-01) remains open.** The [owner chose self-review](../../decisions-brief.md#process-and-governance) on 5 December. Record the lack of independence. This handoff grants no approval, exception or lab access.
+**Updated 15 December 2026. [SEC-01](../../security/findings-register.md#sec-01) remains open.** The [owner chose self-review](../../decisions-brief.md#process-and-governance) on 5 December. Record the lack of independence. This handoff grants no approval, exception or lab access.
 
 ## What the owner needs to decide
 
-Use the [reviewer packet](../../security/reviewer-packet.md) for methods and its §8 report template. Its November base predates the [December installation evidence](../../reports/r8-fresh-install-drill-2026-12-13.md). Pin the candidate branch, commit and artifacts, then reconcile changes since the packet against the [current register](../../security/findings-register.md#register). Identify any tests run on different builds.
+Use the [reviewer packet](../../security/reviewer-packet.md) for methods and its §8 report template. Its November base predates the [December installation evidence](../../runbooks/r8-fresh-install-drill.md). Pin the candidate branch, commit and artifacts, then reconcile changes since the packet against the [current register](../../security/findings-register.md#register). Identify any tests run on different builds.
 
 | Decision | Evidence, residual impact and next action |
 |---|---|
@@ -13,10 +13,25 @@ Use the [reviewer packet](../../security/reviewer-packet.md) for methods and its
 | Audit retention | Check the [K8 decisions](../../decisions-brief.md#keys-and-custody) against [audit implementation](../../design/audit-log.md#8-implementation-status). On 14 December 2026 the owner confirmed [Q3b legal approval](../../design/audit-log.md#44-personal-data-and-gdpr-style-deletion) only for pseudonymous audit events after account deletion, up to 400 days from each event. Verify expiry and erasure before claiming enforcement. Review other data separately. |
 | Beta scope | [N4 and N5](../../decisions-brief.md#networking) include previews and exclude a direct SSH gateway. For [L17](delegation.md#l17), each operator enabling previews needs a separate browser site and a public suffix plan. For [L03](delegation.md#l03), confirm MFA claims after choosing a login provider. Local accounts remain available. Evaluate each [conditional blocker](../../security/findings-register.md#conditional-blockers-depend-on-beta-scope) against actual promises. Review [optional client delegation](consumer-contract.md) separately if enabled. |
 
+## Changes to review on 15 December
+
+The two new A1 findings bring the [G2 selection](../../reports/g2-lnx25-2026-12-15.md#register-comparison)
+to **227 dispositions** at `fbaa0087b`. This includes the 55 accepted risks
+and the proposed exception below. Both new findings are open and high
+severity. The earlier review of 225 dispositions remains specific to
+its own revision.
+
+| Review owner | Evidence and consequence | Next action |
+| --- | --- | --- |
+| S13 and owner | [LNX-24](../../reports/g2-lnx24-2026-12-15.md) left a stop unresolved after the VMM exited. The [outbox checks](../../design/authorized-stop-retry.md#existing-stop-checks-verified-offline) reject conflicting shutdown evidence. They cannot recover the missing terminal. | Verify a normal installed stop and deletion. Review retry authority before a separate controlled interruption. |
+| S13 and owner | [LNX-25](../../reports/g2-lnx25-2026-12-15.md) failed before launch on a qualified node. Cleanup of that failed create cannot prove a running shutdown. | Verify guest readiness under the existing deadline and compare the watch, helper and node results. Retain the failure even if the next run passes. |
+| S09 and owner | [REL-02](README.md#proposed-blocker-routing) remains a blocker. The owner confirmed the offline key and sealed backup are not set up. | Keep release signing blocked. Record custody and independent verification without disclosing any key material. |
+| S23, S29 and owner | [Disk capture](../../design/snapshot-portability.md#capture-and-restore-boundaries) is limited to both disks together after a clean stop on the source host. It provides no memory or application consistency guarantee. | Keep [remote suspend](../../design/m5-06-durable-suspend-fenced-recovery.md) disabled. Require encryption before real memory upload and verify each deployment’s key manager separately from storage. |
+
 ## Evidence still owed to the owner
 
 - **Severity and scope.** Use the [current severity counts](README.md#proposed-blocker-routing) for open findings, pending lab evidence and proposed exceptions. The [working inventory](findings.csv) preserves the baseline status of each finding. Confirm severity, resolve each [outstanding blocker](README.md#proposed-blocker-routing) against candidate evidence and record any changes with reasons. Require signing custody evidence under K1 and measured capacity, retention and recovery targets for [D-06](../../decisions-brief.md#still-open-after-5-december).
-- **Integration review.** Recheck the [G1 ruleset](../../ci.md#enabling-required-checks-and-branch-protection-human-step) verified on 15 December against the release branches. For [GOV-01](../../security/findings-register.md#gov-01), verify the recorded tree that entered main through [#1067](../../ci.md#integration-review-still-open), check the [225 dispositions](../../reports/g2-integration-delta-2026-12-15.md#dispositions-at-the-same-revision) and regression evidence across all eight G2 areas, and document subsequent changes and the owner’s decision. Use the [15 December inventory](../../reports/g2-integration-delta-2026-12-15.md) as a starting point and date any retrospective review explicitly.
+- **Integration review.** Recheck the [G1 ruleset](../../ci.md#enabling-required-checks-and-branch-protection-human-step) verified on 15 December against the release branches. For [GOV-01](../../security/findings-register.md#gov-01), verify the recorded tree that entered main through [#1067](../../ci.md#integration-review-still-open), check the [original 225 dispositions](../../reports/g2-integration-delta-2026-12-15.md#dispositions-at-the-same-revision) and regression evidence across all eight G2 areas, and document subsequent changes and the owner’s decision. Use the [15 December inventory](../../reports/g2-integration-delta-2026-12-15.md) as a starting point and date any retrospective review explicitly.
 - **Accepted risks.** Reassess all 55 `accepted-risk` rows with [S43](delegation.md#s43). Record confirmations or reopenings by ID, including any exceptions to group decisions. Revisit [SEC-87](../../security/findings-register.md#sec-87) and [SEC-88](../../security/findings-register.md#sec-88) before running multiple control-plane processes. The [beta limitations](../../operator/known-gaps.md#accepted-beta-limitations) require an egress allowlist proxy before open beta and client-side snapshot publication encryption before GA.
 - **[CKP-37](../../security/findings-register.md#ckp-37)** is the sole remaining `accepted-risk-proposed` row. It needs installed evidence for [G5](delegation.md#g5). Keep [13345](../../reports/retained-13345-transition-gate-2026-11-16.md) ineligible. A fresh qualification must prove root and lane resource envelopes, protected provenance, upgrade continuity of RAM and processes, cleanup and accounting. Owner approval cannot supply missing history.
 
