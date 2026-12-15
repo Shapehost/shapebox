@@ -187,6 +187,32 @@ networking disabled. Linux AMD64 vet passed. These checks cover process
 interruption and cancellation. [CKP-21](../security/findings-register.md#ckp-21)
 remains open for recovery of unattributed stages and hardware power loss.
 
+### Interrupted artifact writes on 15 December
+
+The [writer interruption test](../../internal/checkpoint/store_crash_test.go)
+now kills a separate child after it writes 1,024 bytes of each synthetic
+artifact in turn. The parent confirmed SIGKILL during root, data, memory
+and VM state writes. The last case left a complete 128 MiB memory fixture
+beside the partial state file.
+
+Verification refused the incomplete checkpoint. Both the original request
+and a later generation returned `ErrRecoveryRequired` before reading input.
+Only the original stage remained. Its incomplete file and all previously
+written files retained their inode identities, lengths and SHA-256 digests.
+These cases extend CKP-21 refusal coverage. Recovery of unattributed stages
+and hardware power loss remain open.
+
+On macOS ARM64 with Go 1.27.3, the four cases and eight publication
+boundaries passed three times under the race detector without skips.
+Linux AMD64 vet passed. The test used the store at `93401c9a3`.
+
+```sh
+go test -race -v -count=3 \
+  -run '^Test(StoreKilledWriterRetainsUncertainStage|PublicationTraceAtEveryPublishBoundary)$' \
+  ./internal/checkpoint
+GOOS=linux GOARCH=amd64 go vet ./internal/checkpoint
+```
+
 ## Synthetic encryption and key recovery
 
 **Remote suspend remains disabled.** The following experiments live
