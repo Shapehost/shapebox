@@ -164,17 +164,23 @@ func teardownWarmCaptures(ctx context.Context, tx *sql.Tx, owner hostruntime.Rec
 }
 
 func teardownResumeStop(ctx context.Context, tx *sql.Tx, owner hostruntime.RecoveryOwnerClaim, head hostruntime.ResumeResult, cleanup hostruntime.CheckpointCleanupResult, terminal *hostruntime.PersistentStatus) error {
+	// Even without a snapshot, the resumed shutdown must follow the exact
+	// machine.stop admission. Compare only database times for this ordering.
+	stopRequest := sha256.Sum256(stopRequestBytes(owner.MachineID))
 	var raw, digest, observation, requestHash []byte
 	var stop, key string
 	var receipt []byte
 	var received sql.NullTime
 	err := tx.QueryRowContext(ctx, `SELECT s.operation_id,s.runtime_receipt,s.receipt_sha256,v.report,v.request_sha256,v.report_key,v.receipt,v.received_at
  FROM machine_stops s JOIN operations o ON o.id=s.operation_id AND o.project_id=$1 AND o.action='machine.stop'
- AND o.desired_state->>'machine_id'=$2 AND o.status='succeeded' AND o.observed_state=s.runtime_receipt
+ AND o.desired_state=jsonb_build_object('machine_id',s.machine_id) AND o.request_sha256=$5
+ AND o.created_at<=s.requested_at AND o.status='succeeded' AND o.observed_state=s.runtime_receipt
  JOIN machines m ON m.id=s.machine_id AND m.node_id=s.node_id
  JOIN machine_runtime_observations v ON v.machine_id=m.id AND v.operation_id=s.create_operation_id
- AND v.node_id=m.node_id AND v.applied_revision=m.observed_revision-1 AND v.received_at<=s.completed_at
- WHERE s.machine_id=$2 AND s.create_operation_id=$3 AND s.command_sha256=$4 AND s.completed_at IS NOT NULL`, owner.ProjectID, owner.MachineID, head.Status.OperationID, head.Status.CommandSHA256).Scan(&stop, &raw, &digest, &observation, &requestHash, &key, &receipt, &received)
+ AND v.node_id=m.node_id AND v.applied_revision=m.observed_revision-1
+ AND s.requested_at<=v.received_at AND v.received_at<=s.completed_at
+ WHERE s.machine_id=$2 AND s.create_operation_id=$3 AND s.command_sha256=$4 AND s.completed_at IS NOT NULL`,
+		owner.ProjectID, owner.MachineID, head.Status.OperationID, head.Status.CommandSHA256, stopRequest[:]).Scan(&stop, &raw, &digest, &observation, &requestHash, &key, &receipt, &received)
 	if err == sql.ErrNoRows {
 		return ErrConflict
 	}
