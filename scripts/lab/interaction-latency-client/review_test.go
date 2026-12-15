@@ -84,3 +84,34 @@ func TestReviewTerminalRanksAndEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewTerminalLifetime(t *testing.T) {
+	// The receipt starts before login. Its wall window may exceed an hour
+	// even though every sample and sleep fits inside the terminal session.
+	r := Receipt{Schema: Schema, Mode: "terminal", Completed: true, Stage: "done", Origin: "https://cp.example", Project: "p", Machine: "m", Session: "s",
+		Client:    map[string]any{"clock": "monotonic", "go": "go1.27.3", "os": "linux", "arch": "amd64"},
+		Requested: 359, Warmup: 1, StartedAt: "2026-12-15T00:00:00Z", FinishedAt: "2026-12-15T01:00:05Z",
+		Method: terminalMethod, Limitations: slices.Concat(commonLimits, terminalLimits)}
+	for i := range 360 {
+		r.Samples = append(r.Samples, Sample{Index: i, Warmup: i == 0, LatencyNS: 5_000_000, AckNS: 1_000_000, LastPollNS: 3_000_000, Polls: 1})
+	}
+	r.Summary = summarize(r.Samples)
+	// Including the warmup and the final sleep gives minimum elapsed times
+	// of 3598.2, 3600 and 3601.8 seconds respectively.
+	for _, interval := range []int{9990, 9995, 10000} {
+		r.IntervalMS = interval
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		code := invoke([]string{"--check-terminal-receipt", "359"}, bytes.NewReader(data), &out)
+		if interval == 9990 {
+			if code != 0 || out.Len() == 0 {
+				t.Fatal("long setup invalidated an in-budget session")
+			}
+		} else if code != 1 || out.Len() != 0 {
+			t.Errorf("interval %d ms: expected lifetime refusal without ranks, got exit %d", interval, code)
+		}
+	}
+}

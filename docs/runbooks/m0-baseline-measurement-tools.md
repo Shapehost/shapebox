@@ -269,7 +269,10 @@ require the current method and limitations, the expected count and warmup
 sequence, positive acknowledgement and final poll timings within each
 five-second sample, consistent summary ranks and enough elapsed time for
 all samples and intervals. A backwards wall clock correction can invalidate
-this last check even with valid monotonic samples.
+this last check even with valid monotonic samples. Echo times plus the sleep
+after each sample, including warmups and the last sample, must total less
+than the requested one-hour terminal lifetime. The full receipt window
+can exceed an hour because it includes login before terminal creation.
 
 Compare the origin, machine, client path, interval and warmup settings
 with the run plan separately. Confirm provenance and the captured client
