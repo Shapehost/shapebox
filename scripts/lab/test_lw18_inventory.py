@@ -46,7 +46,8 @@ class InventoryTest(unittest.TestCase):
                             {'field': 'Thread(s) per core:', 'data': '1'},
                             {'field': 'NUMA node(s):', 'data': '1'}]}),
                         cpu='processor: 0\nvendor_id: GenuineIntel\ncpu family: 6\nmodel: 1\nmodel name: Xeon\n'
-                            'stepping: 2\nmicrocode: 0x49\nflags: vmx sse',
+                            'stepping: 2\nmicrocode: 0x49\nflags: vmx sse\nbugs: bug_a bug_b\n'
+                            'address sizes: 46 bits physical, 48 bits virtual',
                         packages=''.join(f'{name}\t1.0\tamd64\tinstall ok installed\n' for name in self.packages),
                         blocks=json.dumps(dict(blockdevices=[self.osdisk, self.disk])))
 
@@ -122,7 +123,8 @@ class InventoryTest(unittest.TestCase):
 
     def test_drift(self):
         for key, value in [('arch', 'arm64'), ('transport', 'tcp'), ('serial', 'other'), ('cgroup', 'v1'),
-                           ('os', 'ID=ubuntu'), ('cpu', self.raw['cpu'] + ' hypervisor'), ('microcode', '0x48'),
+                           ('os', 'ID=ubuntu'), ('microcode', '0x48'),
+                           ('cpu', self.raw['cpu'].replace('vmx sse', 'vmx sse hypervisor')),
                            ('packages', self.raw['packages'].replace('1.0', '2.0')),
                            ('packages', self.raw['packages'].replace('installed', 'config-files')),
                            ('boot', self.raw['uuid']), ('kernel_sha256', '3'*64), ('bios_version', '3'),
@@ -265,7 +267,8 @@ class InventoryTest(unittest.TestCase):
         changed = dict(hostname='second', uuid='01234567-aaaa-bbbb-cccc-123456789abe',
                        boot='01234567-aaaa-bbbb-cccc-123456789abf', serial='other')
         inv.lab_identity.LABS['second'] = changed['uuid']
-        blocks = json.dumps(dict(blockdevices=[self.osdisk, self.disk | dict(serial=changed['serial'])]))
+        blocks = json.dumps(dict(blockdevices=[self.osdisk | dict(serial='other-os'),
+                                               self.disk | dict(serial=changed['serial'])]))
         pins = copy.deepcopy(self.pins)
         pins['host'].update(changed)
         other = self.directory / 'second'
@@ -317,6 +320,46 @@ class InventoryTest(unittest.TestCase):
             with (self.subTest(key=key), patch.dict(inv.lab_identity.LABS, {raw['hostname']: raw['uuid']}),
                   self.assertRaisesRegex(ValueError, 'repeated host')):
                 inv.compare(first, (inv.receipt(raw), updated, other))
+
+    def test_pair_rejects_shared_controller_in_any_role(self):
+        first = inv.receipt(self.raw), self.pins, self.directory
+        doc, pins, other = self.pair()
+        for os_serial, data_serial in [('OS ', 'other'), ('SERIAL', 'other'), ('other-os', 'OS')]:
+            blocks = json.dumps(dict(blockdevices=[self.osdisk | dict(serial=os_serial),
+                                                   self.disk | dict(serial=data_serial)]))
+            raw = dict(doc['raw'], serial=data_serial, blocks=blocks)
+            reviewed = pins | dict(host=dict(pins['host'], serial=data_serial))
+            second = inv.receipt(raw), reviewed, other
+            with self.subTest(os_serial=os_serial, data_serial=data_serial):
+                inv.verify(*second)
+                for pair in [(first, second), (second, first)]:
+                    with self.assertRaisesRegex(ValueError, 'repeated host'):
+                        inv.compare(*pair)
+
+    def test_pair_checks_per_processor_address_width_and_bugs(self):
+        doc, pins, other = self.pair()
+        cpu = self.raw['cpu']
+        # A change on the second processor must not be hidden by the first.
+        sibling = cpu.replace('processor: 0', 'processor: 1')
+        first = inv.receipt(dict(self.raw, cpu=cpu + '\n\n' + sibling)), self.pins, self.directory
+
+        def compare(value):
+            raw = dict(doc['raw'], cpu=value + '\n\n' + cpu)
+            return inv.compare(first, (inv.receipt(raw), pins, other))
+
+        self.assertEqual(compare(sibling.replace('bug_a bug_b', 'bug_b bug_a'))['differences'], [])
+        for change in (sibling.replace('46 bits', '45 bits'), sibling.replace('48 bits', '57 bits'),
+                       sibling.replace('bug_a bug_b', 'private_bug'), sibling.replace('bug_a bug_b', '')):
+            with self.subTest(change=change):
+                result = compare(change)
+                self.assertEqual(result['differences'], ['processors'])
+                self.assertNotIn('private_bug', json.dumps(result))
+                self.assertFalse(result['checkpoint_class_verified'])
+        for bad in (sibling.replace('bugs:', 'omitted:'), sibling.replace('address sizes:', 'omitted:'),
+                    sibling.replace('46 bits', '0 bits'), sibling.replace('48 bits', '65 bits'),
+                    sibling.replace('46 bits physical', '46'), sibling.replace('bug_a bug_b', 'bug_a bug_a')):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                compare(bad)
 
     def test_pair_distinguishes_kernel_packages_from_cpu_and_boot(self):
         first = inv.receipt(self.raw), self.pins, self.directory

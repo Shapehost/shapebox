@@ -172,7 +172,7 @@ def storage(data):
           'inconsistent or shared device identity')
     check(not disk.get('children') and disk['mountpoints'] == [None]
           and disk['fstype'] is None and disk['pttype'] is None, 'data device already in use')
-    return disk
+    return disk, {os_serial.casefold(), serial.casefold()}
 
 
 def processors(raw):
@@ -236,7 +236,7 @@ def inspect(document):
               and int(cpu['microcode'], 16) == int(raw['microcode'], 16) > 0
               and all(cpu[k] for k in ('cpu family', 'model', 'model name', 'stepping', 'processor')),
               'inconsistent CPU or microcode')
-    disk = storage(raw)
+    disk, serials = storage(raw)
     wanted = {'linux-image-' + raw['release'], 'linux-modules-' + raw['release'], 'linux-firmware', microcode}
     packages = {}
     for line in raw['packages'].splitlines():
@@ -246,11 +246,11 @@ def inspect(document):
                   and (arch == 'amd64' or (name == 'linux-firmware' and arch == 'all')), 'ambiguous package')
             packages[name] = [version, arch]
     check(packages.keys() == wanted, 'missing installed package')
-    return disk, packages
+    return disk, packages, serials
 
 
-def verify(document, pins, directory):
-    disk, packages = inspect(document)
+def verified_inventory(document, pins, directory):
+    disk, packages, serials = inspect(document)
     raw = document['raw']
     expected = {key: raw[key].strip() for key in ('hostname', 'uuid', 'boot', 'serial', 'release',
                 'kernel_sha256', 'cmdline_sha256', 'bios_vendor', 'bios_version', 'firmware_rev', 'microcode',
@@ -264,7 +264,12 @@ def verify(document, pins, directory):
         check(re.fullmatch(r'[a-z0-9.+_-]+', name) and file_hash(directory / name) == hashes[name],
               'artifact digest mismatch')
     return dict(scope='inventory-only', bytes=disk['size'], kernel=raw['release'],
-                packages_sha256=document['sha256']['packages'], admission=False)
+                packages_sha256=document['sha256']['packages'], admission=False), serials
+
+
+def verify(document, pins, directory):
+    summary, _ = verified_inventory(document, pins, directory)
+    return summary
 
 
 def pinned(path, digest):
@@ -313,13 +318,25 @@ def topology_counts(text):
     return counts
 
 
+def processor_fields(cpu):
+    # Keep these observations attached to their own processor even when
+    # enumeration changes. An empty bugs line is distinct from a missing one.
+    widths = re.fullmatch(r'([1-9][0-9]?) bits physical, ([1-9][0-9]?) bits virtual',
+                          cpu.get('address sizes', ''))
+    check(widths and max(map(int, widths.groups())) <= 64 and 'bugs' in cpu,
+          'missing or malformed processor observations')
+    bugs = cpu['bugs'].split()
+    check(len(bugs) == len(set(bugs)), 'ambiguous processor bugs')
+    return (cpu['vendor_id'], cpu['cpu family'], cpu['model'], cpu['model name'], cpu['stepping'],
+            sorted(cpu['flags'].split()), widths.groups(), sorted(bugs))
+
+
 def comparison_fields(document, pins, directory):
-    summary = verify(document, pins, directory)
+    summary, serials = verified_inventory(document, pins, directory)
     raw = document['raw']
     # Compare stable fields with flags attached to their own processor.
     # Ignore the enumeration order and changing counters such as CPU MHz.
-    cpus = sorted((c['vendor_id'], c['cpu family'], c['model'], c['model name'], c['stepping'],
-                   sorted(c['flags'].split())) for c in processors(raw))
+    cpus = sorted(processor_fields(c) for c in processors(raw))
     fields = {k: raw[k].strip() for k in ('release', 'build', 'kernel_sha256', 'cmdline_sha256',
               'bios_vendor', 'bios_version', 'bios_date', 'model', 'firmware_rev', 'pci_vendor', 'sectors')}
     totals = re.findall(r'^MemTotal:\s+([1-9][0-9]*) kB$', raw['memory'], re.M)
@@ -333,14 +350,16 @@ def comparison_fields(document, pins, directory):
                  'kernel_modules' if name.startswith('linux-modules-') else
                  'firmware' if name == 'linux-firmware' else 'microcode')
         fields[label + '_package'] = (name, metadata, pins['artifacts'][name + '.deb'])
-    return fields
+    return fields, serials
 
 
 def compare(first, second):
-    a, b = comparison_fields(*first), comparison_fields(*second)
+    a, first_disks = comparison_fields(*first)
+    b, second_disks = comparison_fields(*second)
+    check(first_disks.isdisjoint(second_disks), 'repeated host storage identity')
     left, right = first[0]['raw'], second[0]['raw']
-    for key in ('hostname', 'uuid', 'boot', 'serial'):
-        check(left[key].strip().casefold() != right[key].strip().casefold(), 'repeated host or data device')
+    for key in ('hostname', 'uuid', 'boot'):
+        check(left[key].strip().casefold() != right[key].strip().casefold(), 'repeated host identity')
     differences = sorted(key for key in a if a[key] != b[key])
     return dict(scope='inventory-comparison-only', differences=differences,
                 kernel_packages_match=not {'kernel_image_package', 'kernel_modules_package'}.intersection(differences),

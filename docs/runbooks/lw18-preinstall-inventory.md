@@ -153,7 +153,9 @@ python3.12 -IB "$TOOLS/lw18_inventory.py" compare \
 ```
 
 The command verifies each input set and refuses a repeated hostname, SMBIOS
-UUID, boot ID or data controller serial. Processor numbers must be unique
+UUID or boot ID. The root disk and selected data controller serials from
+one host must both differ from both serials on the other host. The check
+ignores surrounding whitespace and case. Processor numbers must be unique
 within a host and each processor record must have unambiguous fields.
 The output contains only field names and status flags.
 
@@ -166,8 +168,13 @@ line is reported separately. A false flag fails the
 
 The comparison also covers processor identity and feature sets, microcode,
 total memory, the OS image, BIOS, firmware packages and the selected NVMe
-model, firmware, vendor and size. It ignores processor order, flag order
-and transient CPU speeds. For topology, compare the reported socket,
+model, firmware, vendor and size. Each processor record must include
+physical and virtual bit widths in `address sizes` and an explicit `bugs`
+line. The list can be empty. Duplicate bug names invalidate the comparison.
+A change to either observation appears under `processors`. The comparison
+ignores processor order, flag and bug order, and transient CPU speeds.
+
+For topology, compare the reported socket,
 core-per-socket, thread-per-core and NUMA node counts. Each count must
 appear exactly once as a positive integer. Review CPU placement and
 offline CPUs separately. A `packages_sha256` difference means that the
@@ -198,3 +205,9 @@ and kernel change on 3.12.13, and three tests errored on 3.9.6 because
 The [expanded suite](../reports/s07-paired-inventory-2026-12-14.md)
 passed 14 tests on CPython 3.9.6, 3.12.13 and 3.13.13, including the
 paired comparison and processor checks.
+
+On 15 December 2026 all 23 offline fixtures passed with warnings treated
+as errors on the same three Python versions. They included reuse of a root
+disk serial as a data controller serial and changes to address widths or
+bugs on just one processor. These results grant no host admission or
+checkpoint compatibility credit.
