@@ -288,7 +288,24 @@ func TestTeardownPreviewComparator(t *testing.T) {
 			p := planner{ctx: ctx, fs: fs, env: env, ip: ip, shape: ShapeComplete, unattributed: slices.Clone(blockers), workload: decision.WorkloadTeardown,
 				cp: CP{Binding: BindingDecisionRecord, Verification: VerificationCPUnverified, Use: UseLabDrill, Enrollment: EnrollmentEnrolled, NodeID: q.NodeID, DecisionSHA256: sum(local.Decision)}}
 			p.layout.DataDir = data.Path
-			got, err := p.comparePairedInventoryLocked(signed, review, local, host, func() bool { assertLocked(t); checks++; return !tc.planChanged })
+			// Construct the node observation independently under the DATA
+			// lock. The synthetic authority above keeps its own claims.
+			initial, err := p.pinPairedRoot(host, q.FleetProfile.Workspace)
+			must(err)
+			defer initial.close()
+			selection := inventoryQualification{QualificationChallengeID: input.Challenge, ExecutionPublicKey: input.Public}
+			if tc.name == "stable" {
+				if records, e := initial.journalEvidence(ctx, q.FleetProfile, q.NodeID, selection, sum([]byte("other receipt"))); e == nil || records != nil {
+					t.Fatal("accepted wrong receipt")
+				}
+			}
+			observed := local
+			observed.Owners, err = initial.journalEvidence(ctx, q.FleetProfile, q.NodeID, selection, input.Receipt)
+			must(err)
+			if !slices.Equal(observed.Owners, local.Owners) {
+				t.Fatal("independent owner evidence differs")
+			}
+			got, err := p.comparePairedInventoryLocked(signed, review, observed, host, func() bool { assertLocked(t); checks++; return !tc.planChanged })
 			assertLocked(t)
 			if !slices.Equal(p.unattributed, blockers) {
 				t.Fatal("changed planner blockers")
