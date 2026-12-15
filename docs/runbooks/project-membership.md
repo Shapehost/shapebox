@@ -69,10 +69,40 @@ historical receipt after checking current administrator and session authority;
 it does **not** reapply access changed/removed by a later command. Inspect current
 membership separately. A receipt proves the transaction, not continuing access.
 
-Inventory returns at most 256 rows with `truncated:true` when more exist. This
-initial bounded inventory has no pagination; do not treat a truncated response
-as a complete account/project inventory. Member inventory includes disabled
-status. All inventory and changes require current platform-admin authority.
+## Inventory and dashboard editing
+
+Each inventory page contains at most 256 entries in ascending ID order. When
+`truncated` is true, pass the **last returned ID** as `--after` to the same
+command. Repeat until `truncated` is false. Use the same project throughout
+a member listing. The API accepts a single `?after=ID` on these GET routes.
+The cursor is exclusive and uses 32 lowercase hexadecimal characters.
+
+```sh
+shapebox user admin-users --after LAST_USER_ID
+shapebox user admin-projects --after LAST_PROJECT_ID
+shapebox user project-members --project PROJECT_ID --after LAST_MEMBER_ID
+```
+
+Every page checks current platform administrator authority. Concurrent updates
+can change the view between pages. For example, a new ID below the cursor will
+only appear after restarting the listing. Member entries include disabled status.
+
+In the dashboard, sign in as a platform administrator and choose **Manage
+memberships**. Select a project and an existing account. Check the current
+role, then choose a role and **Review role**, or choose **Review removal**.
+Verify the project and user IDs and the proposed change. **Cancel** sends
+no change. **Confirm change** submits once and refreshes the member list.
+The editor sends the reviewed role in `spec.expected_role` or `"absent"`
+for an addition. A different role at confirmation returns HTTP 409. Refresh
+and review the new state before acting. API callers can include the same
+precondition. Omitting it preserves the original unconditional behavior.
+If the outcome is uncertain, use **Refresh inventory** and check access before
+trying again. The editor stops if any listing exceeds 200 pages or cannot
+be loaded completely. Use the paginated CLI to inspect larger inventories.
+
+Project ownership alone does not grant administrator access. Opening the editor
+does not enroll the administrator in a project. Disabled members can be removed
+but cannot receive a role. Keep at least one enabled owner.
 
 ## API and durable authorization
 
@@ -103,9 +133,9 @@ use canonical migrations and normal bootstrap/provision/login APIs to cover
 ordinary-user isolation, last-owner concurrency, historical replay after removal,
 admin demotion/session revocation and a real PostgreSQL lock-wait revocation race.
 A separate HTTP integration test covers CSRF/origin, unknown admin injection,
-one-shot conflict and normal project discovery. Direct SQL appears only to
+one-shot conflict and normal project discovery. Those tests use direct SQL to
 simulate administrator authority changes and hold a session lock in adversarial
-tests; it is not the provisioning workflow.
+tests. The browser fixture also seeds synthetic rows to exercise pagination.
 
 Actual PostgreSQL execution, installed API acceptance and browser/device behavior
 must be recorded separately. No M1/M3 or whole-project completion is implied by
@@ -131,3 +161,30 @@ in 2.475s; the HTTP lifecycle/guard test passed in 1.001s. The private execution
 log is `$HOME/.local/share/agents-cloud-tools/provisioning-pg-2d8a3e6.log`.
 No installed service, guest, browser, separate-user transport or full M1/M3
 acceptance is credited by this database run.
+
+### Local dashboard and CLI verification
+
+On 15 December 2026 UTC, revision `d7b5739a6fce661a3800cee39c672c53c17f756f`
+passed the following race-enabled selection on macOS ARM64 with Go 1.27.3,
+disposable PostgreSQL 16.16 over a private Unix socket, and Chromium
+151.0.7922.34. All ten top-level tests ran without skips. Set
+`SHAPEBOX_TEST_DATABASE_URL` to a disposable PostgreSQL superuser URL and
+`SHAPEBOX_PLAYWRIGHT_MODULE` to the installed Playwright module before running.
+
+```sh
+SHAPEBOX_STANDALONE_BROWSER=1 go test -tags integration -race -count=1 -v \
+  -run '^Test(Standalone(Membership|Administrator)Browser|AdminInventoryPages|Provisioning.*)$' \
+  ./internal/auth ./internal/httpapi ./cmd/shapebox
+```
+
+The membership test used a loopback HTTPS server with distinct administrator
+sessions for Chromium and the CLI. The project, account and members spanned
+multiple pages. The CLI observed no role after cancellation, then viewer,
+operator and no role after three confirmed browser edits. A separate CLI grant during
+an open addition review caused HTTP 409 on confirmation. The CLI then
+verified that its operator grant was unchanged. Chromium checked
+last-owner and disabled-account controls and signed back in as a project
+owner without platform privileges. The editor was hidden and the inventory
+request returned HTTP 401. The database tests separately exercised lock
+contention and authority changes. Installed acceptance, real provider mapping
+and active transport revocation remain separate checks.

@@ -3,10 +3,20 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/shapehost/shapebox/internal/auth"
 )
+
+var adminInventoryPath = regexp.MustCompile(`^/v1/admin/(users|projects|projects/[0-9a-f]{32}/members)$`)
+var adminInventoryCursor = regexp.MustCompile(`^after=[0-9a-f]{32}$`)
+
+// Check the wire spelling before decoding can normalize aliases or duplicates.
+func adminInventoryQuery(r *http.Request) bool {
+	return r.Method == http.MethodGet && !r.URL.ForceQuery && r.URL.RawPath == "" &&
+		adminInventoryPath.MatchString(r.URL.Path) && adminInventoryCursor.MatchString(r.URL.RawQuery)
+}
 
 // Called only after the common origin, session, and CSRF gates. The service
 // independently locks and rechecks current administrator authority on every call.
@@ -38,7 +48,7 @@ func (h *Handler) provisioningRequest(w http.ResponseWriter, r *http.Request, to
 		action = "member.remove"
 	}
 	if r.Method == http.MethodGet && kind != "" {
-		result, e := h.service.AdminInventory(r.Context(), token, kind, project)
+		result, e := h.service.AdminInventoryPage(r.Context(), token, kind, project, strings.TrimPrefix(r.URL.RawQuery, "after="))
 		if e != nil {
 			authError(w, e)
 		} else {

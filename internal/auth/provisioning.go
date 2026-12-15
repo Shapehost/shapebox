@@ -18,15 +18,29 @@ import (
 
 var ErrProvisionConflict = errors.New("provisioning request conflicts with current state")
 
+// ExpectedRole is optional for legacy callers. An explicit precondition must
+// name a role or "absent", never silently disable the check with null or "".
+type ExpectedRole string
+
+func (r *ExpectedRole) UnmarshalJSON(data []byte) error {
+	var role string
+	if err := json.Unmarshal(data, &role); err != nil || role == "" {
+		return ErrInvalidInput
+	}
+	*r = ExpectedRole(role)
+	return nil
+}
+
 // ProvisionSpec contains only non-secret metadata. Passwords are separate,
 // one-shot inputs and must never enter durable request or audit records.
 type ProvisionSpec struct {
-	Email     string `json:"email,omitempty"`
-	Name      string `json:"name,omitempty"`
-	OwnerID   string `json:"owner_id,omitempty"`
-	ProjectID string `json:"project_id,omitempty"`
-	UserID    string `json:"user_id,omitempty"`
-	Role      string `json:"role,omitempty"`
+	Email        string       `json:"email,omitempty"`
+	Name         string       `json:"name,omitempty"`
+	OwnerID      string       `json:"owner_id,omitempty"`
+	ProjectID    string       `json:"project_id,omitempty"`
+	UserID       string       `json:"user_id,omitempty"`
+	Role         string       `json:"role,omitempty"`
+	ExpectedRole ExpectedRole `json:"expected_role,omitempty"`
 }
 type ProvisionReceipt struct {
 	ID        string    `json:"id"`
@@ -45,6 +59,14 @@ func provisionRole(s string) bool {
 	return s == "owner" || s == "admin" || s == "operator" || s == "viewer"
 }
 func validProvision(action string, p ProvisionSpec) bool {
+	if p.ExpectedRole != "" {
+		if action != "member.set" && action != "member.remove" {
+			return false
+		}
+		if p.ExpectedRole != "absent" && !provisionRole(string(p.ExpectedRole)) {
+			return false
+		}
+	}
 	switch action {
 	case "user.create":
 		email, ok := emailAddress(p.Email)
@@ -230,6 +252,17 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 		if e = tx.QueryRowContext(ctx, `SELECT role FROM project_memberships WHERE project_id=$1 AND user_id=$2 FOR UPDATE`, p.ProjectID, p.UserID).Scan(&previousRole); e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return zero, e
 		}
+		// Compare only new writes. Exact replays already returned their
+		// historical receipt, even if a later request changed the role.
+		if p.ExpectedRole != "" {
+			current := previousRole
+			if current == "" {
+				current = "absent"
+			}
+			if string(p.ExpectedRole) != current {
+				return zero, ErrProvisionConflict
+			}
+		}
 		if action == "member.set" {
 			_, e = tx.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,$2,$3) ON CONFLICT(project_id,user_id) DO UPDATE SET role=EXCLUDED.role`, p.ProjectID, p.UserID, p.Role)
 		} else {
@@ -342,7 +375,16 @@ type ProvisionInventory struct {
 // AdminInventory bounds results to 256 rows, reports truncation, and never reads
 // password hashes or session data. IDs allow independent normal-user login tests.
 func (s *Service) AdminInventory(ctx context.Context, token, kind, project string) (ProvisionInventory, error) {
+	return s.AdminInventoryPage(ctx, token, kind, project, "")
+}
+
+// AdminInventoryPage rechecks administrator authority for each page. The cursor
+// is exclusive and remains usable even if the corresponding row was removed.
+func (s *Service) AdminInventoryPage(ctx context.Context, token, kind, project, after string) (ProvisionInventory, error) {
 	result := ProvisionInventory{Entries: []ProvisionEntry{}}
+	if after != "" && (len(after) != 32 || !provisionID(after)) {
+		return result, ErrInvalidInput
+	}
 	if kind != "users" && kind != "projects" && kind != "members" || kind == "members" && !provisionID(project) || kind != "members" && project != "" {
 		return result, ErrInvalidInput
 	}
@@ -356,14 +398,14 @@ func (s *Service) AdminInventory(ctx context.Context, token, kind, project strin
 	if _, e = s.lockProvisionAdmin(ctx, tx, token); e != nil {
 		return result, e
 	}
-	query := `SELECT id,email,'','',platform_admin,disabled_at IS NOT NULL FROM auth_users ORDER BY id LIMIT 257`
-	var args []any
+	query := `SELECT id,email,'','',platform_admin,disabled_at IS NOT NULL FROM auth_users WHERE id>$1 ORDER BY id LIMIT 257`
+	args := []any{after}
 	if kind == "projects" {
-		query = `SELECT id,'',name,'',false,false FROM projects ORDER BY id LIMIT 257`
+		query = `SELECT id,'',name,'',false,false FROM projects WHERE id>$1 ORDER BY id LIMIT 257`
 	}
 	if kind == "members" {
-		query = `SELECT u.id,u.email,'',m.role,u.platform_admin,u.disabled_at IS NOT NULL FROM project_memberships m JOIN auth_users u ON u.id=m.user_id WHERE m.project_id=$1 ORDER BY u.id LIMIT 257`
-		args = []any{project}
+		query = `SELECT u.id,u.email,'',m.role,u.platform_admin,u.disabled_at IS NOT NULL FROM project_memberships m JOIN auth_users u ON u.id=m.user_id WHERE m.project_id=$1 AND m.user_id>$2 ORDER BY m.user_id LIMIT 257`
+		args = []any{project, after}
 	}
 	rows, e := tx.QueryContext(ctx, query, args...)
 	if e != nil {

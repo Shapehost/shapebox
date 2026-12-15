@@ -32,10 +32,20 @@ func userProvisioningCommand(args []string, input io.Reader, out io.Writer) erro
 	project := f.String("project", "", "project ID")
 	user := f.String("user", "", "user ID")
 	stdin := f.Bool("spec-stdin", false, "bounded JSON; user-create includes one-shot password")
+	read := action == "admin-users" || action == "admin-projects" || action == "project-members"
+	var after string
+	if read {
+		f.Func("after", "exclusive last entry ID from a truncated inventory", func(value string) error {
+			if after != "" || !userclient.ValidProvisionCursor(value) {
+				return errors.New("invalid inventory cursor")
+			}
+			after = value
+			return nil
+		})
+	}
 	if f.Parse(args[1:]) != nil || f.NArg() != 0 {
 		return errors.New("invalid provisioning flags")
 	}
-	read := action == "admin-users" || action == "admin-projects" || action == "project-members"
 	member := action == "member-set" || action == "member-remove"
 	if read && (*stdin || *name != "" || *user != "") || !read && (!*stdin || *name == "") {
 		return errors.New("inventory accepts connection flags; mutations require --request and --spec-stdin")
@@ -60,7 +70,7 @@ func userProvisioningCommand(args []string, input io.Reader, out io.Writer) erro
 	defer c.Close()
 	var result json.RawMessage
 	if read {
-		result, e = c.ProvisionInventory(ctx, action, *project)
+		result, e = c.ProvisionInventoryPage(ctx, action, *project, after)
 	} else {
 		result, e = c.Provision(ctx, *name, action, *project, *user, raw)
 	}

@@ -144,3 +144,40 @@ func TestProvisionUserDisableRouteAndTarget(t *testing.T) {
 		t.Fatal("invalid input reached server", paths)
 	}
 }
+
+func TestProvisionInventoryPages(t *testing.T) {
+	id := strings.Repeat("12ab", 8)
+	const page = `{"entries":[],"truncated":false}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.RequestURI {
+		case "POST /v1/login":
+			loginResponse(w)
+		case "GET /v1/admin/users":
+			w.Write([]byte(page))
+		default:
+			t.Error("unexpected request", r.RequestURI)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	if err := c.Login(t.Context(), "admin@example.test", "password"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.ProvisionInventory(t.Context(), "admin-users", ""); err != nil || string(got) != page {
+		t.Fatal("legacy first page", string(got), err)
+	}
+	for _, after := range []string{id[:31], id + "0", strings.ToUpper(id), id + "\n", id + "&limit=1", strings.Repeat("z", 32)} {
+		if _, err := c.ProvisionInventoryPage(t.Context(), "admin-users", "", after); err == nil {
+			t.Errorf("accepted invalid cursor %q", after)
+		}
+	}
+	for _, target := range []struct{ action, project string }{
+		{"admin-projects", id}, {"project-members", ""}, {"project-members", id + "?"}, {"member-remove", id},
+	} {
+		if _, err := c.ProvisionInventoryPage(t.Context(), target.action, target.project, id); err == nil {
+			t.Errorf("accepted invalid target %+v", target)
+		}
+	}
+}

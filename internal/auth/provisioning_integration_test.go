@@ -275,3 +275,78 @@ func TestProvisioningRevocationWhileWaitingCannotReplay(t *testing.T) {
 		t.Fatal("revoked waiting replay", e)
 	}
 }
+
+func TestProvisioningExpectedRoleConcurrentEdits(t *testing.T) {
+	s, db, ctx, _, admin := setup(t)
+	const email, password = "second@example.test", "second admin password"
+	user, err := s.Provision(ctx, admin.SessionToken, provisionKey(t), "user.create", ProvisionSpec{Email: email}, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE auth_users SET platform_admin=true WHERE id=$1`, user.UserID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.Login(ctx, email, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects, err := s.Projects(ctx, admin.SessionToken)
+	if err != nil || len(projects) != 1 {
+		t.Fatal("initial project", err)
+	}
+	add := ProvisionSpec{ProjectID: projects[0].ID, UserID: user.UserID, Role: "viewer", ExpectedRole: "absent"}
+	key := provisionKey(t)
+	receipt, err := s.Provision(ctx, admin.SessionToken, key, "member.set", add, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflict := func(key, action string, spec ProvisionSpec) {
+		t.Helper()
+		if _, err := s.Provision(ctx, admin.SessionToken, key, action, spec, ""); !errors.Is(err, ErrProvisionConflict) {
+			t.Fatalf("expected conflict for %s %+v, got %v", action, spec, err)
+		}
+	}
+	conflict(provisionKey(t), "member.set", add)
+	changed := add
+	changed.ExpectedRole = "viewer"
+	conflict(key, "member.set", changed) // Same key and desired role, different precondition.
+
+	// Both administrators reviewed viewer access. Only one edit may commit.
+	edit := changed
+	edit.Role = "operator"
+	remove := changed
+	remove.Role = ""
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	for _, op := range []struct {
+		token, key, action string
+		spec               ProvisionSpec
+	}{
+		{admin.SessionToken, provisionKey(t), "member.remove", remove},
+		{second.SessionToken, provisionKey(t), "member.set", edit},
+	} {
+		go func() {
+			<-start
+			_, err := s.Provision(ctx, op.token, op.key, op.action, op.spec, "")
+			done <- err
+		}()
+	}
+	close(start)
+	a, b := <-done, <-done
+	if a == nil {
+		a, b = b, a
+	}
+	if !errors.Is(a, ErrProvisionConflict) || b != nil {
+		t.Fatalf("expected one commit and one conflict, got %v and %v", a, b)
+	}
+	conflict(provisionKey(t), "member.set", edit)
+	conflict(provisionKey(t), "member.remove", remove)
+	replay, err := s.Provision(ctx, admin.SessionToken, key, "member.set", add, "")
+	if err != nil || replay.ID != receipt.ID {
+		t.Fatal("historical replay", err)
+	}
+	projects, err = s.Projects(ctx, second.SessionToken)
+	if err != nil || len(projects) > 1 || len(projects) == 1 && projects[0].Role != "operator" {
+		t.Fatal("stale edit or replay restored access", projects, err)
+	}
+}

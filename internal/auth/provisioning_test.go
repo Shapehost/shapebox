@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -24,5 +25,23 @@ func TestProvisioningStrictMetadata(t *testing.T) {
 		if validProvision(v.action, v.spec) {
 			t.Fatal("accepted", v.action, v.spec)
 		}
+	}
+}
+
+func TestProvisioningExpectedRoleValidation(t *testing.T) {
+	for _, raw := range []string{`""`, `null`, `true`, `{}`} {
+		var spec ProvisionSpec
+		if err := json.Unmarshal([]byte(`{"expected_role":`+raw+`}`), &spec); err == nil {
+			t.Fatal("accepted explicit invalid precondition", raw)
+		}
+	}
+	id := strings.Repeat("a", 32)
+	if validProvision("user.disable", ProvisionSpec{UserID: id, ExpectedRole: "viewer"}) ||
+		validProvision("member.remove", ProvisionSpec{ProjectID: id, UserID: id, ExpectedRole: "unknown"}) {
+		t.Fatal("accepted inappropriate role precondition")
+	}
+	raw, err := json.Marshal(ProvisionSpec{Role: "viewer"})
+	if err != nil || string(raw) != `{"role":"viewer"}` {
+		t.Fatal("legacy digest input changed", string(raw), err)
 	}
 }
