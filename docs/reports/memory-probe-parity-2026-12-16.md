@@ -116,3 +116,30 @@ Bind the runner to the new staged path and its manifest's `executor.py`
 digest. [Cold navigation](../runbooks/m3-cold-navigation.md#offline-packaging)
 needs separate validation and installed review. The earlier synthetic
 measurements do not qualify either merged package or a live workflow.
+
+## Archive reload and package validation
+
+A second disposable ARM64 Colima VM loaded both images from the
+verified archive. The UID 501 image ID matched the candidate above.
+At `55b3704b7613d49112ac67015a62e5f90db2d4ee`, the unmodified candidate
+sources produced two packages. Both passed all seven wrapper checks
+independently, including guardian cleanup. Neither package had a live
+configuration.
+
+| Package | Staging manifest SHA-256 |
+| --- | --- |
+| Standard | `cad9b78d526acf72e44c576ada3b84bd2792e9564c78808b08143cc1c7e45e4b` |
+| Cold navigation | `e08e7904d11cdfabf0a6f29ebcd6a710a0cf0c3a5fbaaf97327de7fa950a04e8` |
+
+The standard memory probe used `--temp-parent` on a dedicated private
+mount. The workflow acknowledged all three phases. It peaked at 498.5 MiB
+total and 476.8 MiB non-reclaimable. The deliberately terminated renderer
+case peaked at 331.8 and 328.9 MiB respectively. It recorded failure in
+0.14 seconds. Neither case had an OOM event or kill. The guardian cleaned
+up both cases and the fixture directory was removed. The operator verified
+that the VM held no containers, then removed the VM and its Docker context.
+The default context stayed unchanged.
+
+These measurements cover synthetic traffic and candidate packaging.
+The cold wrapper check does not exercise navigation on an installed guest.
+The current drill pins still refer to the earlier reviewed merge.

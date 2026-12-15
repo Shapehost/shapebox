@@ -2678,3 +2678,15 @@ now reject ambiguous request fields and recheck session expiry after
 waiting for locks. The audit guard also tracks the offline administrator
 fixture at `f79d540bf`. The warm-source checks at `2a7965989` and
 `5f64865c5` reject inconsistent request digests and database timelines.
+
+### Follow-up on local recovery
+
+- The [archive reload](../../reports/memory-probe-parity-2026-12-16.md#archive-reload-and-package-validation)
+  at `55b3704b7` passed both wrapper suites and both memory scenarios.
+  Separate review of the merged sources is still necessary.
+- At `9cb845476`, the file transfer panel preserves a confirmed filename
+  conflict after losing the commit reply. The surfaced refusal requires
+  a verified upload receipt. The guest protocol remains unchanged.
+- At `ec66d63d7`, both offline publication formats reject a shared cache
+  without an explicit backend scope before writing the disk pair.
+  Recovery with a physically unavailable source host remains open.
