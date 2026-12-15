@@ -72,14 +72,34 @@ func checkSignedRetentionBoundary(t *testing.T, database string, boundary audit.
 			t.Fatal(err)
 		}
 		var out bytes.Buffer
-		err := run([]string{"audit", "verify-checkpoints", "--retention-boundary", "--database-url-file", database,
+		args := []string{"audit", "verify-checkpoints", "--database-url-file", database,
 			"--installation-id", hex.EncodeToString(installation[:]), "--public-key", hex.EncodeToString(pub),
-			"--checkpoints", input, "--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(raw)))}, &out)
+			"--checkpoints", input, "--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(raw)))}
+		err := run(append(args, "--retention-boundary"), &out)
 		var got checkpointReport
 		if err != nil || json.Unmarshal(out.Bytes(), &got) != nil || got.Result != audit.ResultPass ||
 			got.Retention == nil || got.Retention.Candidate == nil || *got.Retention.Candidate != boundary ||
 			got.Retention.ExactBoundary != exact || got.Retention.DeletionAuthorized || got.Retention.HoldStatus != "unknown" {
 			t.Fatal("incorrect signed retention boundary", exact, err)
+		}
+		for _, seq := range []int64{0, boundary.Seq, boundary.FirstRetainedSeq} {
+			out.Reset()
+			err = run(append(args, fmt.Sprintf("--proposed-cut=%d", seq)), &out)
+			var report checkpointReport
+			if json.Unmarshal(out.Bytes(), &report) != nil || report.Retention != nil {
+				t.Fatal("unexpected cut output")
+			}
+			if seq == boundary.Seq && !exact {
+				if err == nil || report.Result != audit.ResultFail || report.ProposedCut != nil || report.LastSignedSeq != nil {
+					t.Fatal("unsigned cut accepted")
+				}
+				continue
+			}
+			cut := report.ProposedCut
+			if err != nil || report.Result != audit.ResultPass || report.LastSignedSeq == nil || *report.LastSignedSeq != boundary.FirstRetainedSeq || report.UnsignedEvents == nil || *report.UnsignedEvents != 0 ||
+				cut == nil || cut.Boundary != seq || cut.Events != boundary.FirstRetainedSeq || cut.WouldRemoveYounger != max(0, seq-boundary.Seq) || cut.WouldKeepExpired != max(0, boundary.Seq-seq) || cut.DeletionAuthorized || cut.HoldStatus != "unknown" {
+				t.Fatal("incorrect cut report", seq, err)
+			}
 		}
 	}
 }
