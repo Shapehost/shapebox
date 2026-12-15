@@ -2,7 +2,7 @@
 
 Pipe one or more newline-delimited JSON observations to stdin. Use only
 coherent snapshots for the same ordinary persistent start, authorized stop
-and boot, before delete or reboot. Match identities and verify receipts
+and boot, before delete or reboot, without concurrent manager close. Match identities and verify receipts
 privately before reducing the evidence. Never send IDs or journal contents.
 Use a direct operation read after timeout, not the last watch event.
 Time is milliseconds since watch start. Count all failed runtime_stop calls
@@ -63,7 +63,9 @@ def parse(line):
             in (('pending', 0), ('succeeded', 2)))
     for earlier, later in zip(RECORDS, RECORDS[1:]):
         require(not row[later] or row[earlier])
-    if row['stopped_receipt']:
+    # Ordinary StopAuthorized runs backend.Shutdown to completion before
+    # stopLocked writes the lifecycle intent. Generic close is out of scope.
+    if row['stop_intent']:
         require(not any(row[k] for k in RESOURCES))
     if row['observed'] == 'stopped':
         require(row['node_status'])

@@ -58,6 +58,7 @@ class Review(unittest.TestCase):
     def test_contradictory_evidence(self):
         for field in check.RESOURCES:
             self.invoke(samples(dict(COMPLETE, **{field: True})), 1)
+            self.invoke(samples(dict(PENDING, stop_intent=True, **{field: True})), 1)
         for field in ('stop_intent', 'stopped_receipt', 'node_status'):
             self.invoke(samples(dict(COMPLETE, **{field: False})), 1)
         for changes in (dict(status='succeeded', revision=2), dict(node_status=True),
