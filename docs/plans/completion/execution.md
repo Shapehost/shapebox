@@ -2763,3 +2763,33 @@ source. All passed, including the combined four-owner case. This remains
 a private review with synthetic trust and no teardown authority.
 The [nine compression measurements](../../compressed-publications-memory.md)
 used separate macOS processes. They leave the installed memory gate open.
+
+### Local release and restore evidence on 16 December 2026
+
+At `8423abe48aabe1c81ff2aa2249bdeebedb4e7e3f`, the macOS ARM64 builder
+produced two identical Linux AMD64 format 4 packages for
+`v0.0.0-drill.1` with Go 1.27.3. Both builds used the same checkout,
+cache and disposable Ed25519 key. This checks repeatability on one
+builder. The key and temporary build trees were removed.
+
+| [Build-side comparison](../../runbooks/r8-fresh-install-drill.md#compare-the-transfer-before-installation) | SHA-256 |
+| --- | --- |
+| Archive | `f5577df7e9c217957f0769059eedd6a785bf1ea52ef8248e43b7a3997765a294` |
+| Authenticated manifest | `202385db1c59587442e9b3dcddcd2a3f7073760f5caa106f084c2f541389603e` |
+
+The native CLI verified and extracted the archive. The received-tree
+check verified 17 files without executing the Linux companion. Five
+[extraction replays](../../../internal/release/drill_replay_test.go)
+passed. All 19 Python bootstrap checks passed with the real test build.
+Both implementations refused printable backslash-x-zero-zero in place
+of the raw NUL. The offline settings test rebuilt five binaries and
+identified 29 distinct components. The guest agent digest matched the
+15 December Android disks. No release was published. Owner key custody,
+separate Linux transfer verification and installed acceptance remain open.
+
+[Read-ahead measurements](../../compressed-publications-memory.md)
+covered six additional cases without a cache. Independently, the
+[offline restore test](../../../internal/snapshotpublication/offline_restore_test.go)
+at `a6e7514c5` rejected a changed whole-disk digest with every chunk
+already cached. Both manifest formats passed the original replay.
+These checks do not qualify installed memory or independent storage.

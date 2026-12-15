@@ -99,7 +99,9 @@ and 151,407,192 bytes for gzip.
 Each run used nine 8 MiB root chunks and one 8 MiB data chunk.
 The raw fixture stored 83,886,080 bytes. For gzip, the test cleared
 the last 128 KiB of each pseudorandom chunk and stored 82,583,968 bytes.
-The first fetches waited until every slot was occupied.
+The first fetches waited until the requested number of distinct fetches
+had entered. The reported slot count describes the configured window.
+The barrier cannot measure excess concurrency or simultaneous decodes.
 `ReconstructV2With` fetched ten distinct in-memory objects with caching
 disabled and verified both disk digests. The test also compared every
 write with the original bytes and checked the final length of each disk.
