@@ -88,6 +88,60 @@ verified-chunk cache. These single runs cannot isolate the effect of the
 pipeline change or establish a limit for parallel reads, the SDK or an
 installed service.
 
+## Reconstruction with read-ahead on 16 December 2026
+
+At `7af4d8f7cf8ebddc57bc6cf796b553d9ea50406b`, the [reconstruction test](../internal/snapshotexport/reconstruction_memory_test.go)
+passed all six cases on macOS ARM64 with Go 1.27.3. Each case ran once
+in a fresh process using the same binary. With nine occupied slots,
+sampled peak HeapAlloc exceeded baseline by 75,537,560 bytes for raw
+and 151,407,192 bytes for gzip.
+
+Each run used nine 8 MiB root chunks and one 8 MiB data chunk.
+The raw fixture stored 83,886,080 bytes. For gzip, the test cleared
+the last 128 KiB of each pseudorandom chunk and stored 82,583,968 bytes.
+The first fetches waited until every slot was occupied.
+`ReconstructV2With` fetched ten distinct in-memory objects with caching
+disabled and verified both disk digests. The test also compared every
+write with the original bytes and checked the final length of each disk.
+
+All memory values are bytes. The heap baseline includes the source and
+copied objects after scanning and garbage collection. The 1 ms samples
+give lower bounds on heap peaks during reconstruction. TotalAlloc delta
+counts cumulative allocations after baseline. Process maximum RSS
+includes fixture preparation. These single observations cannot establish
+a memory ceiling or predict usage with a cache, concurrent reconstructions
+or a remote store.
+
+| Encoding | ReadAhead | Slots | Baseline HeapAlloc | Sampled peak HeapAlloc | Sampled peak HeapInuse | TotalAlloc delta | Process max RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| raw | 0 | 1 | 168225208 | 176629712 | 177348608 | 8404504 | 249479168 |
+| raw | 2 | 3 | 168225096 | 193415560 | 194101248 | 25190464 | 249069568 |
+| raw | 8 | 9 | 168230416 | 243767976 | 244572160 | 75537560 | 258228224 |
+| gzip | 0 | 1 | 167006672 | 183841256 | 184541184 | 16834584 | 247873536 |
+| gzip | 2 | 3 | 167001032 | 217482648 | 218234880 | 50481616 | 248233984 |
+| gzip | 8 | 9 | 167006464 | 318413656 | 319660032 | 151407192 | 331743232 |
+
+To repeat on macOS from that revision with cached dependencies, run
+the following in a shell with Go 1.27.3 on the path.
+
+```sh
+set -eu
+umask 077
+export GOPROXY=off GOTOOLCHAIN=local
+export SHAPEBOX_CODEC_MEMORY_SOURCE="$(git rev-parse HEAD)"
+d=$(mktemp -d)
+echo "$d"
+go test -c -o "$d/codec.test" ./internal/snapshotexport
+for kind in raw gzip; do
+  for n in 0 2 8; do
+    SHAPEBOX_RECONSTRUCTION_MEMORY_CASE="$kind/$n" \
+      /usr/bin/time -l "$d/codec.test" \
+      -test.run '^TestReconstructionMemoryMeasurement$' -test.v \
+      >"$d/$kind-$n.log" 2>&1
+  done
+done
+```
+
 ## Buffer accounting and remaining gate
 
 The codec's gzip candidate has capacity `logical_length-1` even when its encoded
