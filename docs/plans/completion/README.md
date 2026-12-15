@@ -45,6 +45,9 @@ A later preflight at `bd25d670c` verified the build, public sources
 and all three snapshot indexes. A provider quota prevented allocation.
 Independent inventory checks confirmed no server or temporary key
 remained. This adds no installed evidence.
+The [fifth installation](../../reports/r8-fresh-install-drill-2026-12-15-fifth.md)
+at `c6b5bf1e0` captured the next heartbeat, 14.929 milliseconds over
+the two-minute limit. Step 6 refused registration. Cleanup passed.
 The Linux window ends on 15 December at 16:36 UTC,
 including cleanup.
 
