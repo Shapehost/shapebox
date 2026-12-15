@@ -100,6 +100,14 @@ func rebootFixtureParent() string {
 
 func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryRequest, func(string, string, uint32) PersistentOwnership) {
 	t.Helper()
+	q, add := inventoryFixtureForCommand(t, restricted...)
+	return q, func(owner, id string, uid uint32) PersistentOwnership {
+		return add(owner, id, uid, strings.Repeat("b", 64), time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC))
+	}
+}
+
+func inventoryFixtureForCommand(t *testing.T, restricted ...bool) (RecoveryInventoryRequest, func(string, string, uint32, string, time.Time) PersistentOwnership) {
+	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("requires Linux root protected filesystem")
 	}
@@ -135,13 +143,12 @@ func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryReques
 	old.FilesystemType = int64(fs.Type)
 	q := RecoveryInventoryRequest{NodeID: "lab", Root: RecoveryRootDescriptor{Version: 1, AllowedParent: inventoryComponent(t, parent), Components: []RecoveryRootComponent{inventoryComponent(t, root)}, FilesystemType: int64(fs.Type)}, FleetProfile: profile, FleetLimits: FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 8192}, OldGeneration: old}
 	inventoryJSON(t, root, "runtime-base-profile.json", workspaceProfileBinding{1, profileHash(profile)})
-	add := func(owner, id string, uid uint32) PersistentOwnership {
+	add := func(owner, id string, uid uint32, hash string, at time.Time) PersistentOwnership {
 		derived := profile
 		derived.Workspace = filepath.Join(root, "fleet", owner)
 		derived.UID = uid
 		derived.GID = uid
 		derived.PersistentNetworkMode = inventoryFixtureNetworkMode()
-		hash := strings.Repeat("b", 64)
 		route := fleetEntry{RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), Version: 1, Owner: owner, OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(profile), NetworkMode: inventoryFixtureNetworkMode(), RuntimeUID: uid, RuntimeGID: uid}
 		inventoryJSON(t, root, "fleet/"+id+".json", route)
 		relative := "fleet/" + owner + "/persistent-disks/" + id
@@ -180,7 +187,6 @@ func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryReques
 		if e := os.Chown(filepath.Join(jail, "vmlinux"), int(uid), int(uid)); e != nil {
 			t.Fatal(e)
 		}
-		at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
 		prepared := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(derived), RuntimeProfileSHA256: derived.RuntimeShape().SHA256(), RuntimeUID: uid, RuntimeGID: uid, NetworkMode: inventoryFixtureNetworkMode(), BootID: old.BootID, Helper: ProcessIdentity{2000000100, 1000}, Work: inventoryObject(t, work), Jail: inventoryObject(t, jail), RootDisk: inventoryObject(t, filepath.Join(jail, "root.ext4")), DataDisk: inventoryObject(t, filepath.Join(jail, "data.ext4")), RootSize: 13, DataSize: 13, Cgroup: ObjectIdentity{1, 900}, Namespace: ObjectIdentity{1, 901}, PreparedAtUTC: at}
 		if inventoryFixtureRestricted && id == owner {
 			// The owner's own start: the ordinary set Setup leaves,
