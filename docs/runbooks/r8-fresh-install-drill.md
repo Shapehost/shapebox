@@ -1,5 +1,12 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
+**15 December 2026 UTC** · The [first Paris run](../reports/r8-fresh-install-drill-2026-12-15.md)
+reached Running and renewed qualification. Stop stayed pending after VMM exit.
+The [second run](../reports/r8-fresh-install-drill-2026-12-15-second.md)
+failed during artifact preparation before launch. Stop of the already
+stopped machine, deletion, teardown and revocation passed. Both rentals
+and temporary keys were removed. Running stop and reboot remain open.
+
 **14 December 2026 UTC** · [The fourth Paris rehearsal](../reports/r8-fresh-install-drill-2026-12-14-fourth.md)
 passed step 5 on `52ecfca9c`. Both source disk checks passed. The heartbeat
 expired before step 6 could register capacity. The node was revoked and

@@ -26,6 +26,10 @@ passed in a local database fixture. The [15 December Paris installation](../../r
 ran a persistent machine through one qualification renewal. Only 2.596
 seconds remained before expiry. Stop stayed pending after VMM exit.
 Deletion and reboot remain unverified. The guest, server and key were removed.
+The [next installation](../../reports/r8-fresh-install-drill-2026-12-15-second.md)
+on `fd7cd103d` failed before VMM launch. Explicit stop and deletion
+cleared the failed create. Teardown, revocation and removal of the
+guest, server and key passed. Neither run verified a running stop.
 The Linux window ends on 15 December at 16:36 UTC,
 including cleanup.
 

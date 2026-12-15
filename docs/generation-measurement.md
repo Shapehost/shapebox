@@ -129,7 +129,10 @@ The generation counters do not include the separate smoke validation.
 After both path and digest format checks, two workers each verify one full
 disk against its pinned SHA-256. No metadata can replace a content check.
 Other artifacts remain sequential. Profile loading, initial validation
-in plain `Run` and fleet construction retain serial disk reads.
+in plain `Run` and initial fleet validation retain serial disk reads.
+Persistent manager construction and `Start` each launch a fresh pair
+of root and data checks. Neither pass reuses the other’s results or
+a generation observation. Destination cloning remains sequential.
 
 After successful smoke teardown, if both source disks were cloned, the
 Linux runner checks both sources again with a fresh pair of workers.
