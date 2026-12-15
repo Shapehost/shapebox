@@ -153,7 +153,7 @@ first account also owns a second project. The second account receives
 
 | Change | First account | Second account |
 |---|---|---|
-| Remove the first viewer from the shared project | Its shared stream closes before the next revision. Reconnect returns 404. The same session receives revision 1 in its own project. | The original shared stream receives revision 1. |
+| Remove the first viewer from the shared project | Its shared stream closes without delivering revision 1. Reconnect returns 404. The same session receives revision 1 in its own project. | The original shared stream receives revision 1. |
 | Change the first account's password | Its remaining stream closes without revision 2. Reconnect with the old session returns 401. | The original shared stream receives revision 2. |
 | Sign in again with the replacement password | The owned project replays revisions 0 through 2. The shared project still returns 404. | No further action. |
 
