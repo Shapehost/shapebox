@@ -132,3 +132,30 @@ passed under the race detector on macOS ARM64 with disposable
 PostgreSQL 16.16. The preview used synthetic TLS metadata and a
 loopback HTTP guest. These are sample times, not an installed latency
 guarantee. V2 and L03 remain open.
+
+## A1 · Comparing one identifier at a time, 15 December 2026
+
+The [local workflow comparison](../../internal/httpapi/authz_foreign_resource_integration_test.go)
+uses the authorization matrix's in-process HTTP handler and disposable
+PostgreSQL. For each of seven reads, the target owner received 200 for
+the fixture and 403 for an unknown ID. The foreign account then made
+paired requests with just that ID changed. Child resource comparisons
+kept both the project and the machine fixed.
+
+| Route | Pairs | Response to both requests |
+|---|---:|---|
+| Machine listing, idle policy, terminal, desktop, file, file transfer and preview reads | 7 | 403 `unauthorized` |
+| Terminal, desktop, file transfer and preview bootstrap ticket requests | 4 | 403 `unauthorized` |
+| Terminal, desktop and file transfer upgrades | 3 | 403 `terminal_denied`, `desktop_denied` or `file_transfer_denied` for the corresponding route |
+
+The comparison checked status and trimmed response body. Database
+fingerprints matched across refusals, excluding request-limit counters.
+All three runs passed with Go 1.27.3 and PostgreSQL 16.16 on a private
+Unix socket. With the disposable database configured, reproduce using
+
+```sh
+go test -tags=integration -race -v -count=3 -shuffle=on -run '^Test(ForeignAndUnknownWorkflowResources|AuthzMatrixCoversEveryDispatcherRoute)$' ./internal/httpapi
+```
+
+No browser, live gateway or installed guest participated. W1 and
+installed A1 remain separate.
