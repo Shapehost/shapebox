@@ -20,13 +20,44 @@ have current Linux smoke evidence before artifact policy approval. The
 [control-plane view](../../migrations/0008_qualification_retirement.sql)
 also needs that approval for Ready. This comparison checks the former.
 
-Have the authorized database reader execute the [single SELECT](../../scripts/lab/android-qualification-review/capture.sql)
-against the correct control plane using a read-only session. Use psql with
-startup files disabled, unaligned tuples only and stop on error. Supply
-the reserved node ID through the private psql variable `node`. Keep
-credentials and identifiers out of command arguments and shell history.
-Save only the query output in a fresh private 0600 file outside the fixture.
-Empty output, multiple rows or a query error invalidate the observation.
+Run the [capture tool](../../scripts/lab/android_qualification_capture.py)
+on the control plane as the authorized database reader. Use a trusted
+absolute path to the PostgreSQL client and an independently confirmed
+local socket directory, database, schema and read-only role. The connection
+must already support local authentication without a password. Do not change
+authentication settings for this tool. Use a trusted copy of the tool and
+the adjacent [pinned SELECT](../../scripts/lab/android-qualification-review/capture.sql).
+
+Prepare a private 0600 request file with exactly these JSON fields.
+Replace the examples using the approved reservation and CP configuration.
+Keep identifiers out of command arguments and shell history.
+
+| Field | Example value |
+| --- | --- |
+| `socket` | `"/run/postgresql"` |
+| `port` | `5432` |
+| `database` | `"shapebox"` |
+| `user` | `"qualification_reader"` |
+| `schema` | `"public"` |
+| `node` | `"0123456789abcdef0123456789abcdef"` |
+
+Use absolute paths under private 0700 directories owned by the reader
+with no concurrent writers. Choose a new capture path outside the fixture.
+
+```bash
+umask 077
+python3 -IB scripts/lab/android_qualification_capture.py \
+  --psql "$PSQL" --request "$REQUEST" --capture "$CAPTURE"
+```
+
+The tool passes the reserved node through stdin, clears inherited libpq
+settings, disables psql startup files and runs a read-only transaction.
+It requires one current, active row in `lab-android` with the reserved
+node as owner, an accepted receipt and a fresh heartbeat by the database
+clock. It saves the exact query output in a new 0600 file and prints only
+a JSON object containing `capture_sha256`. On failure retain any partial
+file privately and do not use it as evidence. This step cannot independently
+establish the identity of the database or verify the receipt contents.
 
 Record the file SHA-256 independently at capture. Retain the approved
 window boundaries as UTC Unix microseconds and check the database clock.
@@ -92,6 +123,7 @@ the host's installed files.
 ## Local verification
 
 ```bash
+python3 -IB scripts/lab/test_android_qualification_capture.py
 python3 -IB scripts/lab/test_android_qualification_review.py
 go test -race -count=1 ./scripts/lab/android-qualification-review
 ```

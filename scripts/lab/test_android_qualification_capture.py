@@ -1,0 +1,141 @@
+"""Private temporary files and a mocked psql process. No database or listener."""
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android_qualification_capture as tool
+
+
+def line(record):
+    return json.dumps(record).encode() + b'\n'
+
+
+class Capture(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir='/tmp')
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name).resolve()
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.addCleanup(self.sock.close)
+        self.sock.bind(str(home / '.s.PGSQL.5432'))
+        self.request = home / 'request.json'
+        self.capture = home / 'capture.json'
+        self.args = ['--request', str(self.request), '--capture', str(self.capture), '--psql', '/usr/bin/psql']
+        self.cfg = dict(socket=str(home), port=5432, database='private_db', user='private_user',
+                        schema='private_schema', node='b'*32)
+        self.request.write_bytes(line(self.cfg))
+        self.request.chmod(0o600)
+        self.row = dict(node='b'*32, owner='b'*32, pool='lab-android', active=True, current=True,
+                        observed=150000000, accepted=149999000, heartbeat=30000001,
+                        deadline=180000000, valid_until=180000000, receipt_sha256='e'*64,
+                        receipt={'secret': 'private_receipt'})
+
+    def invoke(self, raw=None, code=0, success=False, effect=None):
+        out, err = io.StringIO(), io.StringIO()
+        if raw is None:
+            raw = line(self.row)
+        with patch.object(tool.subprocess, 'run', side_effect=effect,
+                          return_value=subprocess.CompletedProcess([], code, raw)) as proc, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = tool.main(self.args)
+        if success:
+            self.assertEqual((status, err.getvalue()), (0, ''))
+            self.assertEqual(json.loads(out.getvalue()), {'capture_sha256': hashlib.sha256(raw).hexdigest()})
+            self.assertEqual(self.capture.read_bytes(), raw)
+            self.assertEqual(stat.S_IMODE(self.capture.stat().st_mode), 0o600)
+        else:
+            self.assertEqual((status, out.getvalue(), err.getvalue()),
+                             (2, '', 'Android qualification capture refused\n'))
+        return proc
+
+    def test_one_private_row_and_clean_session(self):
+        with patch.dict(os.environ, {'PGHOSTADDR': '192.0.2.1', 'PGSERVICE': 'foreign',
+                                     'PGPASSWORD': 'foreign', 'PGOPTIONS': 'foreign'}):
+            proc = self.invoke(success=True)
+        proc.assert_called_once()
+        self.assertEqual(proc.call_args.args[0],
+                         [Path('/usr/bin/psql'), '-X', '-q', '-A', '-t', '-w', '-v', 'ON_ERROR_STOP=1'])
+        opts = proc.call_args.kwargs
+        env = opts['env']
+        for k in ('PGHOSTADDR', 'PGSERVICE', 'PGPASSWORD'):
+            self.assertNotIn(k, env)
+        self.assertEqual(env['PGHOST'], self.cfg['socket'])
+        self.assertEqual(env['PGDATABASE'], self.cfg['database'])
+        self.assertEqual(env['PGUSER'], self.cfg['user'])
+        self.assertIn('default_transaction_read_only=on', env['PGOPTIONS'])
+        self.assertEqual(env['PGPASSFILE'], '/dev/null')
+        self.assertNotIn(self.cfg['node'], str(env))
+        self.assertEqual(opts['stderr'], subprocess.DEVNULL)
+        self.assertEqual(opts['input'], (r'\set node ' + self.cfg['node'] + '\nBEGIN READ ONLY;\n'
+                                        'SET LOCAL search_path TO pg_catalog, "private_schema", pg_temp;\n'
+                                        ).encode() + tool.QUERY.read_bytes() + b'\nROLLBACK;\n')
+
+    def test_connection_overrides_and_invalid_private_requests(self):
+        for key, value in [('socket', '127.0.0.1'), ('socket', self.cfg['socket'] + ',host'),
+                           ('port', 5433), ('port', True), ('port', 65536), ('user', 'x\ny'),
+                           ('schema', 'x";SELECT 1'), ('schema', 'pg_temp'), ('database', 'host=x'),
+                           ('database', 'postgres://example.org/db'), ('password', 'secret'),
+                           ('node', 'a'*32 + '\n\\q'), ('node', 'a'*31)]:
+            with self.subTest(key=key, value=value):
+                self.request.write_bytes(line({**self.cfg, key: value}))
+                self.invoke().assert_not_called()
+        self.request.write_bytes(b'{"port":5432,' + line(self.cfg)[1:])
+        self.invoke().assert_not_called()
+
+    def test_protected_files_and_exclusive_output(self):
+        self.request.chmod(0o640)
+        self.invoke().assert_not_called()
+        self.request.chmod(0o600)
+        os.link(self.request, self.request.with_suffix('.copy'))
+        self.invoke().assert_not_called()
+        self.request.with_suffix('.copy').unlink()
+        self.request.parent.chmod(0o750)
+        self.invoke().assert_not_called()
+        self.request.parent.chmod(0o700)
+        self.capture.symlink_to(self.request)
+        self.invoke().assert_not_called()
+        self.capture.unlink()
+
+        def race(*args, **kwargs):
+            self.capture.write_bytes(b'earlier evidence')
+            return subprocess.CompletedProcess([], 0, line(self.row))
+
+        self.invoke(effect=race).assert_called_once()
+        self.invoke().assert_not_called()
+        self.assertEqual(self.capture.read_bytes(), b'earlier evidence')
+
+    def test_psql_error_timeout_or_wrong_framing(self):
+        raw = line(self.row)
+        for data in (b'', raw+raw, raw.rstrip(), b'\xff\n', b'[]\n', b' '*65536+raw,
+                     b'{"active":true,'+raw[1:], raw.replace(b'"secret":', b'"secret":1,"secret":')):
+            self.invoke(raw=data)
+        self.invoke(code=1)
+        self.invoke(effect=subprocess.TimeoutExpired('private_command', 20))
+        with patch.object(tool, 'QUERY_SHA256', 'a'*64):
+            self.invoke().assert_not_called()
+        self.assertFalse(self.capture.exists())
+
+    def test_stale_foreign_or_unaccepted(self):
+        for key, value in [('node', 'c'*32), ('owner', 'd'*32), ('pool', 'other'), ('active', 1),
+                           ('current', False), ('receipt', None), ('receipt_sha256', 'missing'),
+                           ('accepted', None), ('accepted', 150000001), ('heartbeat', 30000000),
+                           ('heartbeat', 150000001), ('valid_until', 180000001), ('observed', True)]:
+            with self.subTest(key=key):
+                self.invoke(raw=line({**self.row, key: value}))
+        self.invoke(raw=line(dict(self.row, deadline=150000000, valid_until=150000000)))
+        self.assertFalse(self.capture.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
