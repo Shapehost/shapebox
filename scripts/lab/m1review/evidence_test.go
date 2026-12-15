@@ -29,16 +29,19 @@ func revocationEvidence(t *testing.T, recovery bool) Evidence {
 `, boot, at-1, pid, boot, at)
 		return Phase{PollStream: PollStream{BootID: o.Target.BootID, Reads: reads}, Journal: []byte(raw), After: meta(time.Duration(at+31) * time.Second)}
 	}
+	// Exit at 2 s, finish watching at 32 s, leave 120 s for the two
+	// controller reads before starting the second poll stream at 152 s.
 	start := historyFixture()[2:]
+	start[0].Raw = strings.NewReplacer("100000000", "500000", "120000000", "2000000").Replace(start[0].Raw)
 	r.Start = phase(start, 163, 104)
 	r.Before = meta(152500 * time.Millisecond)
 	r.Helper = ShowRead{Raw: strings.NewReplacer("shapebox-node", "shapebox-helper", "153000000", "91000000", "=104", "=105").Replace(start[1].Raw), At: 152400 * time.Millisecond}
 	r.StartAttempts = 1
-	watch := []ShowRead{{Raw: strings.NewReplacer("153000000", "100000000", "=104", "=100").Replace(start[1].Raw), At: 119 * time.Second}}
-	for i := 120; i <= 150; i++ {
+	watch := []ShowRead{{Raw: strings.NewReplacer("153000000", "500000", "=104", "=100").Replace(start[1].Raw), At: time.Second}}
+	for i := 2; i <= 32; i++ {
 		watch = append(watch, ShowRead{Raw: start[0].Raw, At: time.Duration(i) * time.Second})
 	}
-	r.Watch = phase(watch, 120, 100)
+	r.Watch = phase(watch, 2, 100)
 	return r
 }
 
@@ -87,15 +90,20 @@ func TestRevocationEvidence(t *testing.T) {
 		"missing journal":     func(r *Evidence) { r.Start.Journal = nil },
 		"short settlement":    func(r *Evidence) { r.Start.Reads = r.Start.Reads[:30] },
 		"early marker":        func(r *Evidence) { r.Start.After.At = r.Before.At },
-		"overlap":             func(r *Evidence) { r.Watch.After.At = r.Before.At },
-		"early helper":        func(r *Evidence) { r.Helper.At -= time.Second },
-		"late marker":         func(r *Evidence) { r.Before.At = 153 * time.Second },
-		"helper stopped":      func(r *Evidence) { r.Helper.RC = 1 },
-		"other target":        func(r *Evidence) { r.Watch.After.Target.DataDevice++ },
-		"marker drift":        func(r *Evidence) { r.Start.After.Marker.Inode++ },
-		"recovery drift":      func(r *Evidence) { r.Before.Recovery.WorkspaceInode++ },
+		"short controller window": func(r *Evidence) {
+			earlier := r.Start.Reads[0]
+			earlier.At -= 250 * time.Millisecond
+			r.Start.Reads = append([]ShowRead{earlier}, r.Start.Reads...)
+		},
+		"overlap":        func(r *Evidence) { r.Watch.After.At = r.Before.At },
+		"early helper":   func(r *Evidence) { r.Helper.At -= time.Second },
+		"late marker":    func(r *Evidence) { r.Before.At = 153 * time.Second },
+		"helper stopped": func(r *Evidence) { r.Helper.RC = 1 },
+		"other target":   func(r *Evidence) { r.Watch.After.Target.DataDevice++ },
+		"marker drift":   func(r *Evidence) { r.Start.After.Marker.Inode++ },
+		"recovery drift": func(r *Evidence) { r.Before.Recovery.WorkspaceInode++ },
 		"prior PID reused": func(r *Evidence) {
-			r.Start.Reads[0].Raw = strings.Replace(r.Start.Reads[0].Raw, "100000000", "101000000", 1)
+			r.Start.Reads[0].Raw = strings.Replace(r.Start.Reads[0].Raw, "500000", "510000", 1)
 		},
 		"collected prior revived": func(r *Evidence) { r.Watch.Reads[len(r.Watch.Reads)-1].Raw = collectedShow() },
 	} {

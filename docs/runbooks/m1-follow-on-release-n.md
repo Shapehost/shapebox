@@ -270,7 +270,9 @@ action receipts and control-plane evidence.
    exit status was lost (the watch started late). Record it as **not read**:
    it is not a failure of the product, and not evidence either.
 5. `L revoked --wait 120`. Pass: NODE `Revoked` in both reads, and its
-   `last_heartbeat` unchanged across 120 s.
+   `last_heartbeat` unchanged across 120 s. Keep the original three records
+   together for [offline receipt review](../reports/m1-format4-2026-12-13.md#checking-the-r4-controller-records-offline).
+   Use the same approved node ID for both reviews.
 6. One start of the revoked agent:
 
    ```bash

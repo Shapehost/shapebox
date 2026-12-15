@@ -67,7 +67,10 @@ func (r Evidence) valid() bool {
 		return false
 	}
 	s, sn, ok := r.Start.review(false, w.ExecPID)
-	if !ok || r.Start.Reads[0].At <= r.Watch.After.At {
+	// R4 step 5 must fit between settlement and the start observer. A
+	// sufficient interval cannot prove either controller read happened.
+	settled := r.Watch.Reads[len(r.Watch.Reads)-1].At
+	if !ok || r.Start.Reads[0].At <= r.Watch.After.At || r.Start.Reads[0].At-settled < 120*time.Second {
 		return false
 	}
 	// A retained baseline must describe the watched process. Once it
