@@ -443,6 +443,66 @@ class ReviewTests(unittest.TestCase):
             cfg['installer'][key] += 1
             self.approval['preflight'][key] += 1
 
+    def test_android_service_review_replays_for_registration(self):
+        import android_persistent_acceptance as candidate
+        import release_n_android as registration
+
+        self.android_services()
+        verifier = self.cfg.tools / 'test-verifier'
+        pins = dict(file_sha256=write(self.directory / 'service-plan.json', b'plan'),
+                    plan_sha256='1'*64, server_ca_sha256='2'*64, node_ca_sha256='3'*64,
+                    verifier_sha256=write(verifier, b'fake verifier'))
+        verifier.chmod(0o700)
+        self.approval['service_plan'] = pins
+        self.approve()
+        run = self.enterContext(patch.object(tool.subprocess, 'run'))
+        run.return_value.returncode = 0
+        run.return_value.stdout = (pins['plan_sha256'] + '\n').encode()
+        plan = self.review('--plan-verifier', str(verifier))
+
+        metadata = self.cfg.tools / 'candidate-12345678'
+        metadata.mkdir(mode=0o700)
+        artifacts = self.approval['artifacts']
+        rows = dict.fromkeys(candidate.FILES | candidate.PROFILE_FILES, '8'*64)
+        rows.update({'guest-agent': plan['guest_agent_sha256'], 'busybox': registration.BUSYBOX_SHA,
+                     'android-text-ime.apk': registration.TEXT_IME_SHA, 'root.ext4': artifacts['rootfs'],
+                     'data.ext4': artifacts['data_disk'],
+                     'android-profile.json': write(metadata / 'android-profile.json',
+                                                   candidate.canonical(candidate.PROFILE) + b'\n')})
+        sums = ''.join(f'{v}  {k}\n' for k, v in sorted(rows.items())).encode()
+        rows['SHA256SUMS'] = write(metadata / 'SHA256SUMS', sums)
+        self.enterContext(patch.multiple(registration, ANDROID_CANDIDATE_NAME=metadata.name,
+                                         ANDROID_CANDIDATE_PINS={k: rows[k] for k in registration.ANDROID_PIN_NAMES},
+                                         ANDROID_INITRD_SHA=artifacts['initrd'], KERNEL_SHA=artifacts['kernel']))
+        self.enterContext(patch.object(registration.install, 'FIRECRACKER_PINS',
+                                      {k: artifacts[k.split('-')[0]] for k in registration.install.FIRECRACKER_PINS}))
+        node = plan['node']['expected_node_id']
+        nodes = self.cfg.tools / 'nodes'
+        write(nodes, json.dumps({'nodes': [dict(id=node, pool=registration.ANDROID_POOL)]}).encode())
+        common = ['--fixture', str(self.directory), '--approval-sha256', self.pin,
+                  '--replay-sha256', plan['review_sha256'], '--tools', str(self.cfg.tools),
+                  '--plan-verifier', str(verifier), '--candidate-metadata', str(metadata)]
+
+        def invoke(command, *args):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(registration.main([command, *common, *args], runner=self.host), 0)
+            result = json.loads(out.getvalue())
+            self.assertFalse(result['applicable'])
+            self.assertEqual(result['review_sha256'], plan['review_sha256'])
+            return result
+
+        path = self.cfg.tools / 'specs'
+        result = invoke('specs-v4', '--nodes', str(nodes), '--android-node', node,
+                        '--android-project', 'project', '--standalone-install', '--out', str(path))
+        spec = registration.read_json(path / 'artifact-policy.json')
+        receipt = self.cfg.tools / 'receipt'
+        write(receipt, json.dumps(dict(spec, id='policy', manifest_sha256=result['manifest_sha256'])).encode())
+        template = self.cfg.tools / 'template'
+        invoke('template-v4', '--policy-receipt', str(receipt), '--out', str(template))
+        self.assertEqual(registration.read_json(template / 'android-template.json'),
+                         registration.template_spec('policy'))
+
     def test_service_plan_requires_independent_evidence(self):
         path = self.directory / 'service-plan.json'
         path.symlink_to('missing')
