@@ -7,6 +7,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,25 +24,44 @@ import (
 
 // The process fixture below bypasses jail and network setup. Keep its serial
 // binding tied to the production boot sequence, before exec starts copying.
-func TestPersistentConsoleBindingBeforeSpawn(t *testing.T) {
-	raw, err := os.ReadFile("persistent_linux.go")
+func TestPersistentConsoleBindingGuardBeforeSpawn(t *testing.T) {
+	files := token.NewFileSet()
+	src, err := parser.ParseFile(files, "persistent_linux.go", nil, parser.SkipObjectResolution)
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := string(raw)
-	for _, step := range []string{
-		"func startPersistentSessionGuardedBoot(",
+	want := []string{
 		"s.command.Stdout = s.serial",
 		"s.command.Stderr = s.serial",
 		"s.serial.tail = openConsoleTail(p.Workspace, id)",
-		"startGuardedPersistentCommand(ctx, s.command, beforeSpawn, s.releaseUnspawned)",
-	} {
-		_, rest, ok := strings.Cut(src, step)
-		if !ok {
-			t.Fatalf("missing or reordered %s", step)
-		}
-		src = rest
+		"e = startGuardedPersistentCommand(ctx, s.command, beforeSpawn, s.releaseUnspawned)",
 	}
+	// Only top-level assignments in the production function count. Comments,
+	// unrelated functions and assignments inside conditionals cannot satisfy it.
+	for _, decl := range src.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != "startPersistentSessionGuardedBoot" {
+			continue
+		}
+		for _, stmt := range fn.Body.List {
+			assign, ok := stmt.(*ast.AssignStmt)
+			if !ok {
+				continue
+			}
+			var line strings.Builder
+			if err := format.Node(&line, files, assign); err != nil {
+				t.Fatal(err)
+			}
+			if line.String() == want[0] {
+				want = want[1:]
+				if len(want) == 0 {
+					return
+				}
+			}
+		}
+		break
+	}
+	t.Fatalf("missing or reordered %s", want[0])
 }
 
 // Exercise the post-spawn cancellation path with an owned shell child.
@@ -86,7 +109,8 @@ func TestPersistentConsoleAfterCanceledLaunch(t *testing.T) {
 		cg: filepath.Join(work, "absent-cgroup"), ns: filepath.Join(work, "absent-netns"),
 		serial: &serialBound{},
 	}
-	s.command = exec.Command("/bin/sh", "-c", `printf 'M2-start\n'; printf 'M2-end\033\001\\\n' >&2; exec sleep 60`)
+	s.command = exec.Command("/bin/sh", "-c", `printf 'M2-start\n'; printf 'M2-end\033\001\\\n' >&2; exec /bin/sleep 60`)
+	s.command.Env = []string{}
 	s.command.Stdout, s.command.Stderr = s.serial, s.serial
 	s.command.WaitDelay = time.Second
 	s.serial.tail = openConsoleTail(s.p.Workspace, s.id)
