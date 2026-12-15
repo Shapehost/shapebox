@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -26,10 +27,14 @@ func TestNodeAgentRotationCrashAndRevocation(t *testing.T) {
 	pending := make(chan [32]byte, 1)
 	release := make(chan struct{})
 	var requests, rotations, acknowledgements atomic.Int32
+	var lastHeartbeat atomic.Pointer[time.Time]
 	f := newRotationAgent(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			requests.Add(1)
 			switch r.URL.Path {
+			case "/v1/nodes/heartbeat":
+				received := time.Now()
+				lastHeartbeat.Store(&received)
 			case "/v1/nodes/rotate":
 				rotations.Add(1)
 			case "/v1/nodes/rotate/ack":
@@ -52,9 +57,9 @@ func TestNodeAgentRotationCrashAndRevocation(t *testing.T) {
 	})
 	defer close(release)
 	node := f.cfg.ExpectedNodeID
-	run := func(verb string, want int) {
+	run := func(verb string, want int, args ...string) {
 		t.Helper()
-		cmd := f.command(t, verb)
+		cmd := f.command(t, verb, args...)
 		var stderr bytes.Buffer
 		if want == nodeclient.RevokedExitStatus {
 			cmd.Stderr = &stderr
@@ -137,14 +142,57 @@ func TestNodeAgentRotationCrashAndRevocation(t *testing.T) {
 	}
 	run("heartbeat", 0)
 	sequence(2, false)
+
+	// Use the installed command flags and the production heartbeat interval.
+	// Wait for this process to accept a heartbeat before revoking its identity.
+	agent := f.command(t, "run", "--ensure-enrolled")
+	var stderr bytes.Buffer
+	agent.Stderr = &stderr
+	stdout, err := agent.StdoutPipe()
+	if err != nil || agent.Start() != nil {
+		t.Fatal("could not start the running agent")
+	}
+	defer func() {
+		if agent.ProcessState == nil {
+			_ = agent.Process.Kill()
+			_ = agent.Wait()
+		}
+	}()
+	output := bufio.NewScanner(stdout)
+	if !output.Scan() || output.Text() != "Heartbeat accepted" {
+		t.Fatal("running agent did not accept a heartbeat")
+	}
+	sequence(3, false)
+	before := requests.Load()
+	started := time.Now()
 	if err := f.nodes.Revoke(f.ctx, f.adminID, node); err != nil {
 		t.Fatal("revocation failed")
 	}
-	before := requests.Load()
+	returned := time.Now()
+	if output.Scan() || output.Err() != nil {
+		t.Fatal("unexpected output after revocation")
+	}
+	err = agent.Wait()
+	waited := time.Now()
+	if err == nil || agent.ProcessState == nil || agent.ProcessState.ExitCode() != nodeclient.RevokedExitStatus ||
+		bytes.Count(stderr.Bytes(), []byte(nodeclient.RevokedMessage+"\n")) != 1 {
+		t.Fatal("running agent did not exit 77 with one revocation message")
+	}
+	// Commit falls inside Revoke. The agent must still be alive when its
+	// refused heartbeat reaches the handler and must have exited by Wait.
+	// All four timestamps use this test process's monotonic clock.
+	received := lastHeartbeat.Load()
+	if received == nil || received.Before(started) || received.After(waited) || requests.Load() != before+1 {
+		t.Fatal("expected one heartbeat during revocation")
+	}
+	t.Logf("isolated revocation commit to process exit: lower=%s upper=%s",
+		max(0, received.Sub(returned)), waited.Sub(started))
 	var previous []byte
-	for i := range 2 {
-		run("run", nodeclient.RevokedExitStatus)
-		sequence(2, true)
+	for i := range 3 {
+		if i > 0 {
+			run("run", nodeclient.RevokedExitStatus, "--ensure-enrolled")
+		}
+		sequence(3, true)
 		if requests.Load() != before+1 {
 			t.Fatal("expected one refusal and no further network requests")
 		}
