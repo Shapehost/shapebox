@@ -157,12 +157,50 @@ class MonitoringDelivery(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         am.verify_delivery(smtp, push, am.NAME, "resolved")
 
+    def test_webhook_requires_complete_critical_delivery(self):
+        def receive(payload):
+            body = json.dumps(payload).encode()
+            server = SimpleNamespace(receipts=[])
+            handler = SimpleNamespace(server=server, path="/alertmanager", rfile=BytesIO(body),
+                                      headers={"Content-Length": str(len(body))},
+                                      send_response=lambda status: self.assertEqual(status, 200),
+                                      end_headers=lambda: None)
+            am.Push.do_POST(handler)
+            self.assertEqual(len(server.receipts), 1)
+            return server
+
+        smtp = SimpleNamespace(receipts=[(b"FROM:<alerts@example.invalid>", (b"TO:<owner@example.invalid>",),
+                                          f"[FIRING:1] {am.NAME}")])
+        labels = {"alertname": am.NAME, "severity": "critical", "instance": "fixture"}
+        alert = {"labels": labels, "status": "firing"}
+        payload = {"receiver": "beta-owner", "status": "firing", "truncatedAlerts": 0, "alerts": [alert]}
+        am.verify_delivery(smtp, receive(payload), am.NAME, "firing")
+        for changed in (
+            dict(payload, truncatedAlerts=1),
+            dict(payload, truncatedAlerts=False),
+            {k: v for k, v in payload.items() if k != "truncatedAlerts"},
+            dict(payload, alerts=[dict(alert, labels=dict(labels, severity="warning"))]),
+            dict(payload, alerts=[dict(alert, labels={"alertname": am.NAME})]),
+            dict(payload, alerts=[alert, alert]),
+            dict(payload, alerts=[dict(alert, status="resolved")]),
+        ):
+            with self.subTest(payload=changed), self.assertRaises(RuntimeError):
+                am.verify_delivery(smtp, receive(changed), am.NAME, "firing")
+
+        resolved = dict(payload, status="resolved", alerts=[dict(alert, status="resolved")])
+        both = receive(payload)
+        both.receipts.extend(receive(resolved).receipts)
+        smtp.receipts.append((*smtp.receipts[0][:2], f"[RESOLVED] {am.NAME}"))
+        with patch.object(am.time, "sleep"):
+            am.verify_delivery(smtp, both, am.NAME, "resolved")
+
     def test_local_receivers_require_both_channels_and_no_warning_page(self):
         self.assertEqual(am.HOST, "127.0.0.1")
         with am.sink(socketserver.TCPServer, am.Mail) as smtp, am.sink(HTTPServer, am.Push) as push:
             def webhook(name, state):
-                payload = {"receiver": "beta-owner", "status": state,
-                           "alerts": [{"labels": {"alertname": name}, "status": state}]}
+                severity = "critical" if name == prom.CRITICAL else "warning"
+                payload = {"receiver": "beta-owner", "status": state, "truncatedAlerts": 0,
+                           "alerts": [{"labels": {"alertname": name, "severity": severity}, "status": state}]}
                 conn = HTTPConnection(am.HOST, push.server_port, timeout=3)
                 try:
                     conn.request("POST", "/alertmanager", json.dumps(payload))

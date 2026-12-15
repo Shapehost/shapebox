@@ -31,9 +31,21 @@ class Push(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        self.server.receipts.append((self.path, data["receiver"], data["status"],
-                                     [(a["labels"]["alertname"], a["status"]) for a in data["alerts"]]))
+        # Record even an invalid page so a later valid notification cannot
+        # hide it. The reviewed webhook must contain the entire critical group.
+        receipt = None
+        try:
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            truncated = data["truncatedAlerts"]
+            alerts = data["alerts"]
+            if (type(truncated) is int and truncated == 0 and isinstance(alerts, list)
+                    and len(alerts) == 1 and alerts[0]["labels"]["severity"] == "critical"):
+                alert = alerts[0]
+                receipt = (self.path, data["receiver"], data["status"],
+                           [(alert["labels"]["alertname"], alert["status"])])
+        except (KeyError, TypeError, ValueError):
+            pass
+        self.server.receipts.append(receipt)
         self.send_response(200)
         self.end_headers()
 
