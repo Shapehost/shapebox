@@ -2410,3 +2410,10 @@ milestone or owner decision changes on this evidence.
 | Recovery | [Fencing evidence](../../reports/s32-restore-evidence-2026-12-15.md) rejected incomplete counts. [Audit replay](../../operator/audit.md) checked retained and restored histories. | Independent recovery, backup binding and automatic expiry |
 | Capacity | [Terminal samples](../../reports/m0-interaction-deadlines-2026-12-14.md) require continuous offsets. [Concurrent restore waits](../../reports/s35-soak-evidence-2026-12-14.md) overlapped simulated pressure. | Installed workloads, 72-hour soak and D-06 decisions |
 | Release | [Five unsigned programs](../../reports/s09-build-settings-2026-12-15.md) matched across two builds. The [owner packet](human-review.md) records both December lifecycle failures. | Signing custody and owner review |
+
+Further checks on 15 December used local fixtures.
+
+- At `44dc0b01e`, PostgreSQL returned the same shutdown receipts after simulated lost acknowledgements. Compute was released only at completion. The machine reservation remained. The [node replay test](../../design/authorized-stop-retry.md) at `9ecc9297a` exercised three restarts separately.
+- At `a454431b0`, [demotion during upload](../../runbooks/m3-installed-fault-matrix.md) closed the stream and blocked commit. The user retained viewer access.
+- At `e331e2612`, the [400-day audit review](../../operator/audit.md) rejected a conflicting signed boundary across key rotation. It does not delete events.
+- The [S29 inventory](../../reports/network-manifest-208a27134-2026-12-15.md) covers `208a27134`. After the [collection checks](../../reports/s29-network-cycle-evidence-2026-12-14.md) at `e56a2ccd8`, a new offline build at `e060b6458` verified 8,456 full and 5,913 filtered entries. Both included all 42 required inputs and rejected a changed source. Regenerate pins for the installed candidate. The joint 100-cycle run remains open.
