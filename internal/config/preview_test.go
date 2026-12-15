@@ -31,3 +31,36 @@ func TestPreviewConfigurationExplicitIsolatedAndLegacyOmitted(t *testing.T) {
 		})
 	}
 }
+
+func TestListenerPortsComparedNumerically(t *testing.T) {
+	for _, tt := range []struct {
+		name, dashboard, preview, metrics, wantErr string
+	}{
+		{"distinct", "08443", "+9443", "9464", ""},
+		{"preview padded", "8443", "08443", "9464", "preview requires a distinct valid listener port"},
+		{"dashboard signed", "+9443", "9443", "9464", "preview requires a distinct valid listener port"},
+		{"dashboard padded", "09464", "9443", "9464", "metrics requires a distinct listener port"},
+		{"preview signed", "8443", "+9464", "9464", "metrics requires a distinct listener port"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{
+				Listen: "127.0.0.1:" + tt.dashboard, ExternalOrigin: "https://console.control.test",
+				DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key",
+				NodeCACertFile: "/private/nodecert", NodeCAKeyFile: "/private/nodekey", ExecutionSigningKeyFile: "/private/exec",
+				Preview: &PreviewConfig{
+					Listen: "[::1]:" + tt.preview, BaseOrigin: "https://apps.preview.test",
+					TLSCertFile: "/private/previewcert", TLSKeyFile: "/private/previewkey",
+				},
+				Metrics: &MetricsConfig{Listen: "127.0.0.2:" + tt.metrics},
+			}
+			err := cfg.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || err.Error() != tt.wantErr {
+				t.Fatalf("got %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}

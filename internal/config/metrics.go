@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"net"
 
 	"github.com/shapehost/shapebox/internal/metrics"
 )
@@ -23,14 +22,9 @@ func (c Config) validateMetrics() error {
 	if err := metrics.ValidateListen(c.Metrics.Listen, c.Metrics.AllowNonLoopback); err != nil {
 		return err
 	}
-	_, port, _ := net.SplitHostPort(c.Metrics.Listen)
-	if _, main, err := net.SplitHostPort(c.Listen); err == nil && main == port {
+	port := listenerPort(c.Metrics.Listen)
+	if port == listenerPort(c.Listen) || (c.Preview != nil && port == listenerPort(c.Preview.Listen)) {
 		return errors.New("metrics requires a distinct listener port")
-	}
-	if c.Preview != nil {
-		if _, preview, err := net.SplitHostPort(c.Preview.Listen); err == nil && preview == port {
-			return errors.New("metrics requires a distinct listener port")
-		}
 	}
 	return nil
 }

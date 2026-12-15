@@ -2,9 +2,7 @@ package config
 
 import (
 	"errors"
-	"net"
 	"path/filepath"
-	"strconv"
 
 	"github.com/shapehost/shapebox/internal/previeworigin"
 )
@@ -25,13 +23,11 @@ func (c Config) validatePreview() error {
 	if c.DevLoopback || c.ExecutionSigningKeyFile == "" || c.NodeCACertFile == "" || c.NodeCAKeyFile == "" {
 		return errors.New("preview requires enrolled node TLS and execution signing")
 	}
-	_, port, e := net.SplitHostPort(p.Listen)
-	_, dashboardPort, de := net.SplitHostPort(c.Listen)
-	n, ne := strconv.Atoi(port)
-	if e != nil || de != nil || ne != nil || n < 1 || n > 65535 || port == dashboardPort {
+	port := listenerPort(p.Listen)
+	if port == 0 || port == listenerPort(c.Listen) {
 		return errors.New("preview requires a distinct valid listener port")
 	}
-	if _, e = previeworigin.New(c.ExternalOrigin, p.BaseOrigin); e != nil {
+	if _, e := previeworigin.New(c.ExternalOrigin, p.BaseOrigin); e != nil {
 		return &previewOriginError{reason: e}
 	}
 	for _, path := range []string{p.TLSCertFile, p.TLSKeyFile} {
