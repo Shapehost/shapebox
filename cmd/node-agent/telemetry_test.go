@@ -298,7 +298,13 @@ func TestQualificationSmokeCallIncludesPreReceiptTime(t *testing.T) {
 	}
 	const challenge = "0123456789abcdef0123456789abcdef"
 	synctest.Test(t, func(t *testing.T) {
-		receipt, _, elapsed, err := helperCall(m, t.Context(), "qualification_smoke", telemetry.Correlation{}, func(context.Context) (hostruntime.Receipt, error) {
+		receipt, _, elapsed, err := helperCall(m, t.Context(), "qualification_smoke", telemetry.Correlation{}, func(ctx context.Context) (hostruntime.Receipt, error) {
+			headers := http.Header{}
+			telemetry.SetHeader(ctx, headers)
+			trace, _, ok := telemetry.ParseTraceparent(headers.Get(telemetry.TraceparentHeader))
+			if !ok || trace == challenge || headers.Get(telemetry.OperationHeader) != "" {
+				t.Fatal("expected an independent trace without an operation ID")
+			}
 			time.Sleep(29 * time.Second)
 			start := time.Now()
 			time.Sleep(83 * time.Second)
