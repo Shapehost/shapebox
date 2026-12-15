@@ -154,6 +154,13 @@ func TestInventoryIssuerPreview(t *testing.T) {
 				return f
 			}
 
+			t.Run("one use", func(t *testing.T) {
+				f := mixed()
+				signed := sign(&f, encode(f.c))
+				witness := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+				testOneUseInventory(t, f.a, signed, f.l, witness.Public().(ed25519.PublicKey), now)
+			})
+
 			for _, name := range []string{
 				"stable", "replayed final challenge", "late final challenge", "changed final scope", "journal hold during second walk",
 				"missing checkpoint", "wrong checkpoint pin", "different assignment digest", "different audit tip",
