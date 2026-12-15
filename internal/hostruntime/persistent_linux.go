@@ -181,6 +181,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	}
 	defer func() {
 		if err != nil {
+			launch.beforeCleanup()
 			if restore != nil {
 				err = checkpointResumeFailure(stage, err)
 			}

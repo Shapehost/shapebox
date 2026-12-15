@@ -1,9 +1,12 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"regexp"
 	"testing"
@@ -104,6 +107,9 @@ func TestPersistentBootEntersEveryLaunchStage(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(b)
+	if !regexp.MustCompile(`defer func\(\) \{\n\t\tif err != nil \{\n\t\t\tlaunch\.beforeCleanup\(\)\n`).MatchString(src) {
+		t.Fatal("failed launch timing must be captured at cleanup entry")
+	}
 	enters := regexp.MustCompile(`\n\tstage :?= launch\.enter\("([a-z_]+)"\)`).FindAllStringSubmatch(src, -1)
 	if len(enters) != len(LaunchStages) {
 		t.Fatalf("%d timed stages, want %d", len(enters), len(LaunchStages))
@@ -118,5 +124,60 @@ func TestPersistentBootEntersEveryLaunchStage(t *testing.T) {
 	}
 	if !regexp.MustCompile(`launch := DefaultLaunchStageMetrics\.begin\(restore != nil, nil\)\n(?:\t//[^\n]*\n)*\tdefer func\(\) \{ launch\.finish\(err\) \}\(\)\n`).MatchString(src) {
 		t.Fatal("launch timer is not finished by the first deferred call")
+	}
+}
+
+func TestLaunchStageArtifactFailureTiming(t *testing.T) {
+	for _, test := range []struct {
+		name, stage string
+		restore     bool
+		err         error
+		elapsed     time.Duration
+		wantPath    string
+		wantMS      float64
+	}{
+		{"deadline", "runtime_artifacts", false, fmt.Errorf("private path: %w", context.DeadlineExceeded), 20876543 * time.Microsecond, "start", 20876},
+		{"restore", "runtime_artifacts", true, errors.New("private guest data"), -time.Second, "resume", 0},
+		{"cancel", "runtime_artifacts", false, fmt.Errorf("private: %w", context.Canceled), time.Second, "", 0},
+		{"later failure", "runtime_network", false, errors.New("private"), time.Second, "", 0},
+		{"success", "runtime_artifacts", false, nil, time.Second, "", 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			c := &fakeClock{t: time.Unix(1000, 0)}
+			m := &LaunchStageMetrics{}
+			launch := m.begin(test.restore, c.now)
+			launch.logger = slog.New(slog.NewJSONHandler(&buf, nil))
+			launch.enter(test.stage)
+			c.advance(test.elapsed)
+			if test.err != nil {
+				launch.beforeCleanup()
+				c.advance(15 * time.Second)
+			}
+			if buf.Len() != 0 {
+				t.Fatal("logged before cleanup")
+			}
+			launch.finish(test.err)
+			launch.finish(test.err)
+			if test.wantPath == "" {
+				if buf.Len() != 0 {
+					t.Fatalf("unexpected log %q", buf.String())
+				}
+				return
+			}
+			var event map[string]any
+			if err := json.Unmarshal(buf.Bytes(), &event); err != nil {
+				t.Fatal(err)
+			}
+			delete(event, "time")
+			delete(event, "level")
+			if len(event) != 3 || event["msg"] != "runtime_artifacts_failed" || event["path"] != test.wantPath || event["elapsed_ms"] != test.wantMS {
+				t.Fatalf("unexpected fields %v", event)
+			}
+			got := m.Snapshot().Stages[launch.path][launch.stage]
+			if got != (LaunchStageMetric{Failures: 1}) {
+				t.Fatalf("partial stage polluted completed timings %+v", got)
+			}
+		})
 	}
 }
