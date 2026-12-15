@@ -556,6 +556,8 @@ export class FileStreamController {
     )
       fail();
   }
+  // Return the UI outcome separately from the durable phase. A lost commit
+  // reply can leave the release receipt as the only evidence of a refusal.
   validateTerminal(record) {
     const active = this.active;
     const expectedID = active?.record?.id || active?.path?.split("/").at(-1);
@@ -564,7 +566,7 @@ export class FileStreamController {
       fail();
     if (record.phase === "canceled") {
       if (record.command || record.receipt || record.descriptor) fail();
-      return;
+      return record.phase;
     }
     const command = record.command,
       descriptor = record.descriptor,
@@ -613,6 +615,18 @@ export class FileStreamController {
         fail();
       receipt(proof, descriptor, record.phase);
     } else if (record.phase !== "released" || proof.descriptor_sha256) fail();
+    if (proof.failure !== undefined && proof.failure !== "") {
+      if (
+        proof.failure !== "target_exists" ||
+        record.phase !== "released" ||
+        command.action !== "put" ||
+        active.q?.action !== "put" ||
+        !descriptor
+      )
+        fail();
+      return "target_exists";
+    }
+    return record.phase;
   }
   finishDownload(a, record, e) {
     this.check(e);
@@ -657,10 +671,11 @@ export class FileStreamController {
         return;
       }
       if (["released", "canceled", "releasing"].includes(r.phase)) {
-        if (r.phase !== "releasing") this.validateTerminal(r);
-        else this.validatePending(r);
+        let outcome = r.phase;
+        if (r.phase === "releasing") this.validatePending(r);
+        else outcome = this.validateTerminal(r);
         a.record = r;
-        this.emit(r.phase);
+        this.emit(outcome);
         if (r.phase !== "releasing") this.active = null;
         return;
       }
@@ -716,8 +731,7 @@ export class FileStreamController {
       const r = await this.call(a.path + "/release", {}, e);
       if (!["released", "canceled", "committed"].includes(r.phase))
         throw new Error("Release pending");
-      this.validateTerminal(r);
-      this.emit(r.phase);
+      this.emit(this.validateTerminal(r));
       this.active = null;
     } catch (error) {
       if (e === this.epoch)
@@ -737,13 +751,14 @@ export class FileStreamController {
     this.check(e);
     const terminal = ["released", "canceled", "committed"].includes(record.phase);
     const heldDownload = !!a.download;
+    let outcome = record.phase;
     if (!terminal) this.validatePending(record);
     else if (heldDownload) {
       this.finishDownload(a, record, e);
       this.check(e);
-    } else this.validateTerminal(record);
+    } else outcome = this.validateTerminal(record);
     a.record = record;
-    this.emit(a.record.phase, {
+    this.emit(outcome, {
       recoveredDownload: terminal && heldDownload,
       pendingDownload: !terminal && heldDownload,
     });
