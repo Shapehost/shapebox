@@ -14,6 +14,10 @@ const (
 	persistentSourceBudget = 20 * time.Second
 )
 
+// Distinguish the local verification deadline without returning paths,
+// digests or a caller timeout that could be mistaken for a lost request.
+var errPersistentSourceTimeout = errors.New("persistent source image verification timed out")
+
 func persistentSourceContext(parent context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(parent, persistentSourceBudget)
 }
@@ -24,6 +28,9 @@ func verifyPersistentSources(ctx context.Context, p Profile) error {
 	ctx, cancel := persistentSourceContext(ctx)
 	defer cancel()
 	if err := verifyObservationDisks(ctx, p); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return errPersistentSourceTimeout
+		}
 		return errors.New("persistent source image changed or verification failed")
 	}
 	return nil
