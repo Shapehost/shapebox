@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
+	"slices"
 )
 
 // SignedCheckpoint is a detached checkpoint from the initial, unpruned
@@ -63,6 +64,8 @@ type CheckpointReview struct {
 // checkpoint cannot be discovered from the database. Callers must establish
 // completeness and freshness outside this function.
 func VerifyCheckpoints(ctx context.Context, db *sql.DB, installation, firstKey [32]byte, checkpoints []SignedCheckpoint) (CheckpointReview, error) {
+	// The authorized hashes must not change during database I/O.
+	checkpoints = slices.Clone(checkpoints)
 	if err := verifySignatures(ctx, installation, firstKey, checkpoints); err != nil {
 		return CheckpointReview{}, err
 	}

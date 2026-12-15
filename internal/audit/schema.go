@@ -58,3 +58,19 @@ func tablesIn(schema string) tables {
 	s := quoteIdent(schema) + "."
 	return tables{events: s + "audit_events", head: s + "audit_chain_head", insert: strings.Replace(insertEventSQL, "audit_schema.", s, 1)}
 }
+
+// Require complete reads of both permanent tables. This also excludes
+// owner-defined views that could substitute a shorter history.
+func durableAuditTables(ctx context.Context, tx *sql.Tx, t tables) (bool, error) {
+	// PostgreSQL raises an error instead of silently filtering any rows.
+	if _, err := tx.ExecContext(ctx, "SET LOCAL row_security = off"); err != nil {
+		return false, err
+	}
+	var durable bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.count(*)=2
+ FROM pg_catalog.pg_class WHERE oid IN (pg_catalog.to_regclass($1),pg_catalog.to_regclass($2))
+ AND relkind='r' AND relpersistence='p'`, t.events, t.head).Scan(&durable); err != nil {
+		return false, err
+	}
+	return durable, nil
+}

@@ -219,15 +219,18 @@ func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 	// The audit tables are named in the session's current schema, never
 	// through the search path, so a temporary table cannot stand in for
 	// them (SEC-91).
-	var schema string
-	var temp bool
-	switch err = tx.QueryRowContext(ctx, schemaQuery).Scan(&schema, &temp); {
-	case errors.Is(err, sql.ErrNoRows), err == nil && temp:
-		return Receipt{}, ErrSchema
-	case err != nil:
+	schema, err := sessionSchema(ctx, tx)
+	if err != nil {
 		return Receipt{}, err
 	}
 	t := tablesIn(schema)
+	durable, err := durableAuditTables(ctx, tx, t)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if !durable {
+		return Receipt{}, ErrSchema
+	}
 	var writer bool
 	if err = tx.QueryRowContext(ctx, verifierWriterQuery, t.events, t.head).Scan(&writer); err != nil {
 		return Receipt{}, err

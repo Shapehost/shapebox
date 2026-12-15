@@ -24,7 +24,7 @@ func TestDetachedCheckpointsPostgreSQL(t *testing.T) {
 	// The verifier only receives SELECT on the audit tables.
 	for _, q := range []string{"REVOKE INSERT ON audit_events FROM " + f.RuntimeRole,
 		"REVOKE UPDATE ON audit_chain_head FROM " + f.RuntimeRole,
-		"ALTER TABLE audit_events DISABLE TRIGGER USER"} {
+		"ALTER TABLE audit_events DISABLE TRIGGER USER", "ALTER TABLE audit_chain_head DISABLE TRIGGER USER"} {
 		if _, err := f.Owner.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -85,6 +85,27 @@ func TestDetachedCheckpointsPostgreSQL(t *testing.T) {
 		}
 	}
 	check(f.Owner, ErrWriterRole, 0)
+	check(f.Runtime, nil, 2)
+	// The table owner can project a shorter, internally consistent history.
+	// Even an all-visible policy must not silently change the reader's scope.
+	exec := func(q string) {
+		t.Helper()
+		if _, err := f.Owner.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("ALTER TABLE audit_events ENABLE ROW LEVEL SECURITY")
+	exec("CREATE POLICY visible ON audit_events FOR SELECT USING (true)")
+	if r, err := VerifyCheckpoints(ctx, f.Runtime, checkpointBytes(1), pin, []SignedCheckpoint{a, b}); err == nil || r != (CheckpointReview{}) {
+		t.Fatal("row security was not refused", r, err)
+	}
+	exec("ALTER TABLE audit_events DISABLE ROW LEVEL SECURITY")
+	exec("ALTER TABLE audit_chain_head RENAME TO original_head")
+	exec("CREATE VIEW audit_chain_head AS SELECT * FROM original_head")
+	exec("GRANT SELECT ON audit_chain_head TO " + f.RuntimeRole)
+	check(f.Runtime, ErrSchema, 0)
+	exec("DROP VIEW audit_chain_head")
+	exec("ALTER TABLE original_head RENAME TO audit_chain_head")
 	check(f.Runtime, nil, 2)
 	// Supplying a different successor and signing later rows with it cannot
 	// authorize that key without a signature by the original pinned key.

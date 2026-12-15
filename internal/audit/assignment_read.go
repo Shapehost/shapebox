@@ -44,15 +44,9 @@ func ReadAssignmentRows(ctx context.Context, tx *sql.Tx, expectedSchema string, 
 	if schema != expectedSchema || assignmentReadExpired(ctx) {
 		return nil, errAssignmentHistory
 	}
-	// PostgreSQL raises an error instead of silently filtering any rows.
-	if _, err := tx.ExecContext(ctx, "SET LOCAL row_security = off"); err != nil {
-		return nil, err
-	}
 	t := tablesIn(schema)
-	var durable bool
-	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.count(*)=2
- FROM pg_catalog.pg_class WHERE oid IN (pg_catalog.to_regclass($1),pg_catalog.to_regclass($2))
- AND relkind='r' AND relpersistence='p'`, t.events, t.head).Scan(&durable); err != nil {
+	durable, err := durableAuditTables(ctx, tx, t)
+	if err != nil {
 		return nil, err
 	}
 	if !durable || assignmentReadExpired(ctx) {
