@@ -2,6 +2,8 @@
 
 Researched: 6 November 2026. Status: **proposal, no resources created**. Complements the [live host assessment](reports/m0-host-assessment-2026-11-06.md), [prerequisites](prerequisites.md) and [tracker](implementation-tracker.md). Provider availability, quota, pricing and exact VM configuration must be checked at provisioning time.
 
+For dedicated hosts, see the [15 December NVMe prices and Ubuntu layout checks](reports/lw18-provider-check-2026-12-15.md). The nested VM estimates below cover development only.
+
 ## Recommendation
 
 Yes, develop and test the primitives on nested-virtualization-capable Linux VMs before dedicated hardware. Firecracker's [development setup](https://github.com/firecracker-microvm/firecracker/blob/main/docs/dev-machine-setup.md) permits either hardware virtualization on bare metal or a VM with nested virtualization. Provider support for KVM is a prerequisite, not proof that our guest images, Android or checkpoint protocol work.

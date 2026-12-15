@@ -930,7 +930,9 @@ def main():
                     preview_profile.chmod(0o600)
                 if options.paired_snapshots or options.managed_checkpoint:
                     from paired_snapshot_fixture import prepare_initrd
-                    candidate_provenance['initrd']=prepare_initrd(runtime_fixture,options.snapshot_initrd)
+                    candidate_provenance['initrd']=prepare_initrd(
+                        runtime_fixture, options.snapshot_initrd,
+                        expected_sha256=android_config['initrd_sha256'] if android_config is not None else None)
         if options.runtime_install_policy:
             import base64
             from runtime_install_fixture import runtime_contract

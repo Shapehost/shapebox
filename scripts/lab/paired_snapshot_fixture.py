@@ -44,7 +44,7 @@ sha256sum <upload.bin
                                       upload_sha256=payload))
 
 
-def prepare_initrd(fixture, filename):
+def prepare_initrd(fixture, filename, *, expected_sha256=None):
     path = Path(filename)
     check(path.is_absolute(), 'Initrd must be absolute')
     for parent in (path, *path.parents):
@@ -54,6 +54,8 @@ def prepare_initrd(fixture, filename):
     check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= 64*1024*1024, 'Invalid initrd source')
     with path.open('rb') as stream:
         sha = hashlib.file_digest(stream, 'sha256').hexdigest()
+    if expected_sha256 is not None:
+        check(sha == expected_sha256, 'Initrd pin mismatch before profile write')
     fixture.profile['initrd'] = {'path': str(path), 'sha256': sha}
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return {'path': str(path), 'sha256': sha, 'bytes': info.st_size}

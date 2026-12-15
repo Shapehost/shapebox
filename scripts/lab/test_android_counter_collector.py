@@ -72,17 +72,19 @@ class CollectorTests(unittest.TestCase):
                     v=dict(version=1,**identity,input_sequence=n)
                     if self.mode=='canary' and n:v['canary']='c'*64
                     if self.mode=='restart' and n:v['pid']=43
+                    if self.mode=='prior_float_pid' and not n:v['pid']=42.0
+                    if self.mode=='float_ticks' and n:v['start_ticks']=100.0
                     component='foreign/.MainActivity' if self.mode=='foreign' else PACKAGE+'/.MainActivity'
                     return dict(exit_code=0,stdout='ACTIVITY '+component+' h pid=42\n AC_INPUT_V1 '+json.dumps(v),timed_out=False,truncated=False)
                 return super().command(*args)
         good=InputGuest('good')
         self.assertEqual(input_probe(good.command,identity=identity,expected_sequence=1,sleep=lambda _:None)['input_sequence'],1)
         self.assertEqual(good.inputs,1)
-        for mode in ('missing','prior','extra','canary','restart','foreign'):
+        for mode in ('missing','prior','extra','canary','restart','foreign','prior_float_pid','float_ticks'):
             with self.subTest(mode=mode):
                 guest=InputGuest(mode)
                 with self.assertRaises(ValueError):input_probe(guest.command,identity=identity,expected_sequence=1,sleep=lambda _:None)
-                self.assertEqual(guest.inputs,0 if mode in ('prior','foreign') else 1)
+                self.assertEqual(guest.inputs,0 if mode in ('prior','foreign','prior_float_pid') else 1)
         for count in (0,101,True):
             with self.assertRaises(ValueError):input_probe(good.command,identity=identity,expected_sequence=count)
 
