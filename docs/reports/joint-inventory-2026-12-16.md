@@ -1,5 +1,8 @@
 # Joint SQL and Linux inventory review, 16 December 2026
 
+**Three runs at `b7061bc71` passed the full suite**, including a single
+signed review of four disk owners across two snapshot histories.
+
 **Three combined ARM64 runs passed** at
 `233904529f9bacbd08770ba98683b31c1942bcca`. Each ran the initial boot,
 restart and ordinary snapshot with a restored fork. The Linux reviewer
@@ -15,7 +18,7 @@ create operation still owns the disks after the resume.
 
 ## Reproduce
 
-Use revision `1fe56a829` for the warm case or `233904529` for the earlier
+Use `b7061bc71` for the full suite, `1fe56a829` for the warm case or `233904529` for the earlier
 three-case suite. Run as a non-root user from the checkout.
 The [runner](../../scripts/lab/teardown-joint-test.sh) needs Bash, Git,
 tar, Go 1.27.3 with dependencies available and a working host race detector,
@@ -31,8 +34,9 @@ scripts/lab/teardown-joint-test.sh colima
 
 Check for `PASS` on `TestTeardownJointOrdinaryInventory/single`,
 `TestTeardownJointOrdinaryInventory/restart`, their parent and
-`TestTeardownJointPairedInventory`. At `1fe56a829`, also require a pass for
-`TestTeardownJointWarmInventory`. The host runs the SQL test with
+`TestTeardownJointPairedInventory`. For the warm case also require
+`TestTeardownJointWarmInventory`. The full suite must also pass
+`TestTeardownJointFourOwnerInventory`. The host runs the SQL test with
 race detection. The two Linux binaries are
 cross-compiled with the integration tag and CGO disabled.
 
@@ -172,6 +176,20 @@ comparison walk or planner rebuild. Each returns an empty plan and empty
 review evidence. The test verifies lock release, unchanged planner blockers,
 unchanged signed bytes and an unchanged workspace.
 
+## Four owners in one review
+
+The same qualified fixture hosted a stopped source and its restored fork,
+then a checkpoint-resumed source and its restored fork. PostgreSQL signed
+one export for both deleted snapshot histories. Linux verified the two
+pairs under one DATA lock. All four owners had journal evidence, so this
+case did not need an assignment witness. Exchanging stop or deletion
+evidence between owners failed, as did loss of administrator authority.
+Both planner blockers remained in place.
+
+Each of the three runs used byte copies for four disks because the
+temporary filesystem lacked writable clone support. These runs cover
+the comparison path only. Standard CI skips the opt-in joint tests.
+
 ## Limits
 
 The store, audit rows, journal writers, filesystem inspection, installer
@@ -183,8 +201,7 @@ For the two single-owner cases it also derives the audit anchor and tip
 from its own database and controls the witness key. Independent key
 custody and production transport remain untested.
 
-Each reported paired case covers one source and one fork. The warm case
-covers one simulated resume. These runs do not establish guest memory
-restoration, multiple restarts or multiple pairs in a single review.
+The warm history covers one simulated resume. These runs do not
+establish guest memory restoration or multiple restarts.
 No guest boot, installed systemd workflow, destructive teardown or purge
 was exercised. A successful preview grants no deletion authority.

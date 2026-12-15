@@ -791,4 +791,9 @@ A single ordinary owner retained the same disk identity with either its
 original start or one authorized restart. The signed export and the
 filesystem walks covered the same history. A replayed witness signature
 and a changed local deletion digest both failed without returning review
-evidence. The mixed paired history and independent custody remain open.
+evidence.
+
+A [later joint run](../reports/joint-inventory-2026-12-16.md#four-owners-in-one-review)
+at `b7061bc71` compared both paired histories in a single review three
+times. The fixture supplied trust and simulated qualification. Independent
+custody and installed comparison remain open.

@@ -6,7 +6,9 @@ closing CKP-30 and CKP-31. The [other 20 installed roles](assignments.csv)
 remain held. No release gate has closed. The next installation on lab02 cannot
 proceed while [32 retained markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check)
 lack the original evidence needed for safe teardown. Preserve the archives
-and keep lab01 off. [Lab02 returned to its original off state](../../reports/desktop-rebuild-2026-12-15.md#lab-handback).
+and keep lab01 off. The [four-owner inventory review](../../reports/joint-inventory-2026-12-16.md#four-owners-in-one-review)
+passed three times in a disposable fixture. It grants no permission to
+remove retained records. [Lab02 returned to its original off state](../../reports/desktop-rebuild-2026-12-15.md#lab-handback).
 The CI guest remained running and the gate reopened. The separate [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md)
 confirmed the helper fix in #1069. Qualification failed at `ipv6-deny`.
 The enrolled node was revoked and the R8 guests were removed.
