@@ -800,6 +800,11 @@ until it runs, with the commands of the
 **Leave the machine running for step 7.** Track heartbeat times and
 qualification renewal under workload. Check that the accepted qualification
 advanced, rather than relying on repeated reads of the same receipt.
+Record the node agent's `qualification_smoke` helper call duration
+alongside receipt times when available. It includes validation before
+the journal intent and may include work after receipt completion.
+A successful helper request alone does not establish a successful
+smoke. Exclude replays from fresh duration comparisons.
 Record any demotion or missed interval, including during renewal. If
 renewal is unobserved, leave sustained readiness open. Preserve time
 for workload deletion and teardown.

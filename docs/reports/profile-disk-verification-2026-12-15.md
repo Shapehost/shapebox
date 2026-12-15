@@ -111,3 +111,38 @@ Physical I/O, CPU contention, smoke, reconciliation and scheduling can
 change the result. Artifact durations overlap and cannot be summed as
 wall time. Measure heartbeat spacing through an installed renewal under
 load before judging the [observed freshness risk](heartbeat-spacing-2026-12-15.md).
+
+## Qualification and final source checks
+
+At `4f30d296e`, [policy-backed qualification](../../internal/hostruntime/policy.go)
+also checks root and data concurrently before locking the journal.
+After successful teardown of a smoke that cloned both images, the
+[Linux runner](../../internal/hostruntime/runner_linux.go) checks the
+source disks again. Neither phase reuses the other phase or a prior
+generation observation. Each pair joins before proceeding. A concurrent
+runtime observation can bring the total to four disk reads.
+
+A [new test](../../internal/hostruntime/smoke_source_linux_test.go)
+changed the data image during teardown and restored its timestamp.
+The original serial loop rejected the changed image but did not report
+both role counters in the test collector. The paired implementation
+rejected the change and reported complete reads for both roles. Production
+smoke checks do not publish those test counters.
+
+The initial Linux ARM64 race build was killed during compilation in a
+2304 MiB container. A retry used the pinned Go 1.27.3 image, two CPUs,
+3 GiB memory, a 1450 MiB Go memory target and one compiler worker for the
+package. All 13 selected tests passed three times with no skips, fixture
+warnings or cgroup OOM events. This was an offline container with no
+capabilities, a private tmpfs and an init process.
+
+```sh
+go test -race -p 1 -count=3 -timeout 8m \
+  -run '^Test(SmokeSource.*|RunWithPolicyArtifactReads|ObserveGenerationPolicyArtifactReads|JoinDiskChecks|VerifyObservationDisksMetrics|QualificationCloseAfterTwoSmokes)$' \
+  ./internal/hostruntime
+```
+
+These checks do not measure installed performance. The
+[renewal experiment](heartbeat-spacing-2026-12-15.md#renewal-with-work-before-the-receipt)
+used scripted delays. Measure a fresh qualification and renewal under
+load before drawing conclusions about the two-minute freshness limit.
