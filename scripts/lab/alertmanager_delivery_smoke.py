@@ -43,16 +43,18 @@ class Mail(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(5)
         self.wfile.write(b"220 localhost\r\n")
-        sender = recipient = None
+        sender, recipients = None, []
         for line in self.rfile:
             command = line.split()[0].upper()
             if command == b"QUIT":
                 self.wfile.write(b"221 bye\r\n")
                 return
             if command == b"MAIL":
-                sender = line.split()[1]
+                sender, recipients = line.split()[1], []
+            elif command == b"RSET":
+                sender, recipients = None, []
             elif command == b"RCPT":
-                recipient = line.split()[1]
+                recipients.append(line.split()[1])
             elif command == b"DATA":
                 self.wfile.write(b"354 end with dot\r\n")
                 headers = bytearray()
@@ -67,8 +69,11 @@ class Mail(socketserver.StreamRequestHandler):
                 else:
                     return
                 message = BytesParser(policy=policy.default).parsebytes(bytes(headers), headersonly=True)
-                self.server.receipts.append((sender, recipient, str(message["Subject"])))
-            elif command not in (b"EHLO", b"HELO", b"RSET"):
+                subjects = message.get_all("Subject", [])
+                subject = str(subjects[0]) if len(subjects) == 1 else ""
+                self.server.receipts.append((sender, tuple(recipients), subject))
+                sender, recipients = None, []
+            elif command not in (b"EHLO", b"HELO"):
                 self.wfile.write(b"502 unsupported\r\n")
                 return
             self.wfile.write(b"250 localhost\r\n")
@@ -149,9 +154,11 @@ def verify_delivery(smtp, push, name, state):
         time.sleep(2)  # Two more group intervals for unexpected deliveries.
     if push.receipts != expected_push or len(smtp.receipts) != len(subjects):
         raise RuntimeError(f"{state}: unexpected webhook or SMTP delivery count or status")
-    for (sender, recipient, subject), prefix in zip(smtp.receipts, subjects):
-        if (sender != b"FROM:<alerts@example.invalid>" or recipient != b"TO:<owner@example.invalid>"
-                or not subject.startswith(prefix) or name not in subject):
+    # The reviewed template starts with the notification state and
+    # alertname. Later grouping labels cannot identify the alert.
+    for (sender, recipients, subject), prefix in zip(smtp.receipts, subjects):
+        if (sender != b"FROM:<alerts@example.invalid>" or recipients != (b"TO:<owner@example.invalid>",)
+                or subject.split()[:2] != [prefix, name]):
             raise RuntimeError(f"{state}: unexpected email envelope or subject")
     print(f"{state} verified on loopback SMTP and webhook")
 
