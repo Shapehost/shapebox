@@ -14,7 +14,7 @@
     "SPDXRef-jailer",
     "SPDXRef-guest-agent"
   ],
-  "documentNamespace": "https://spdx.org/spdxdocs/shapebox-runtime-a3adb2042a0959af41caa2565959b182ddbc95b451cd7e070e7662f86077c0e0",
+  "documentNamespace": "https://spdx.org/spdxdocs/shapebox-runtime-2bf9a361b56a35c04995fb8cd0f84cb421f21a26e0738d64cb688eccae5e0587",
   "name": "shapebox-checked-linux-amd64-runtime",
   "packages": [
     {
@@ -82,7 +82,7 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "name": "guest-agent",
-      "sourceInfo": "Local file SHA256 matched desktop inventory only: 3c9cb1f32701d9bcc07381a61ec240f7aa9843221d03115e52b40cf77de7ab2b"
+      "sourceInfo": "Local file SHA256 matched minimal and desktop inventories: a9bc0a58114f59d532e75fdabf55ec39666ad5079bbb897ec6dec856102b83ec, 3c9cb1f32701d9bcc07381a61ec240f7aa9843221d03115e52b40cf77de7ab2b"
     }
   ],
   "spdxVersion": "SPDX-2.3"
