@@ -8,9 +8,15 @@ against the journals of the same disposable workspace. The earlier three
 runs at `9f308b018cb622bb7e9a76a58cacbb915251755a` covered only the initial
 boot and restart.
 
+**The warm checkpoint case passed** at
+`1fe56a8296b1c13dbb3343519b9d166b092402c7`. This later case covers a
+resumed source and its restored fork in one signed review. The original
+create operation still owns the disks after the resume.
+
 ## Reproduce
 
-Use revision `233904529` and run as a non-root user from the checkout.
+Use revision `1fe56a829` for the warm case or `233904529` for the earlier
+three-case suite. Run as a non-root user from the checkout.
 The [runner](../../scripts/lab/teardown-joint-test.sh) needs Bash, Git,
 tar, Go 1.27.3 with dependencies available and a working host race detector,
 and PostgreSQL 16 tools (`initdb`, `pg_ctl`, `createdb`) on PATH.
@@ -25,7 +31,8 @@ scripts/lab/teardown-joint-test.sh colima
 
 Check for `PASS` on `TestTeardownJointOrdinaryInventory/single`,
 `TestTeardownJointOrdinaryInventory/restart`, their parent and
-`TestTeardownJointPairedInventory`. The host runs the SQL test with
+`TestTeardownJointPairedInventory`. At `1fe56a829`, also require a pass for
+`TestTeardownJointWarmInventory`. The host runs the SQL test with
 race detection. The two Linux binaries are
 cross-compiled with the integration tag and CGO disabled.
 
@@ -52,6 +59,7 @@ SQL records those same observations and receipts.
 | `single` | Original create | The original boot stops and is deleted. |
 | `restart` | Original create | SQL admits generation two after the first stop. Linux hands off both retained disks, reports a distinct boot, stops again and deletes the restarted head. |
 | Paired snapshot | Original create and distinct restored fork | Linux stops the source, captures root and data, restores and stops the fork, deletes fork and source, then deletes the snapshot. |
+| Warm capture | Original create and distinct restored fork | Linux records a suspend and resume, stops the resumed head, captures its disks, restores and deletes the fork, completes checkpoint cleanup and deletes the snapshot. |
 
 The restart uses the [disk handoff](../../internal/hostruntime/teardown_restart_linux_test.go)
 with a test copy function and two 32 KiB fixture disks. The SQL test checks
@@ -122,6 +130,48 @@ releases the lock. A separate planner run confirms the original blockers
 for `paired-snapshots` and `snapshot-restores` remain in place. The fixture
 checks the retained workspace and signed bytes for changes.
 
+## Warm checkpoint, capture and restored fork
+
+The [SQL test](../../internal/machines/teardown_inventory_joint_warm_integration_test.go)
+authorizes discovery, suspend and resume. The
+[Linux fixture](../../internal/hostruntime/teardown_joint_warm_linux_test.go)
+checks discovery against the original running observation and qualified
+artifacts. It publishes a full local checkpoint with zero-filled root,
+data, memory and state files. The checkpoint store records the transitions
+using simulated guest observations and exit evidence. SQL checks that the
+generation-two resume has a new assignment and retains the original
+machine, node generation, predecessor command and disk owner.
+
+Linux captures the stopped resume’s root and data disks. The fork uses
+this offline snapshot, separate from the retained execution checkpoint.
+An earlier run correctly refused restore under a 3072 MiB fleet disk
+limit. The two machine reservations of 768 MiB each and the
+1728 MiB checkpoint already exceed that limit before counting the snapshot.
+For the passing run, Linux qualified a synthetic 4096 MiB fleet disk
+limit and SQL configured capacity from that same envelope. These figures
+describe admission reservations. The fixture still uses 32 KiB disks.
+
+After the fork stops and is deleted, SQL authorizes cleanup with the
+checkpoint ID and manifest digest. Linux checks that the cleanup command
+names the original disk owner and the resumed operation and command.
+The comparator verifies the graph edge from the owner’s completed cleanup
+to the resume’s stopped record. The signed source terminal binds the
+**full stopped status** and the **full checkpoint cleanup result**.
+
+The warm case repeats the stable comparison, exchanged deletion digests
+and administrator revocation checks above, with no assignment witness.
+It also changes one local source field at a time while keeping the SQL
+export intact.
+
+- Substitute the shutdown evidence digest for the stopped status digest.
+- Substitute the inner deletion receipt digest for the cleanup result digest.
+- Substitute the original disk owner operation ID for the resumed head ID.
+
+Each substitution fails after one authority observation and before any
+comparison walk or planner rebuild. Each returns an empty plan and empty
+review evidence. The test verifies lock release, unchanged planner blockers,
+unchanged signed bytes and an unchanged workspace.
+
 ## Limits
 
 The store, audit rows, journal writers, filesystem inspection, installer
@@ -133,7 +183,8 @@ For the two single-owner cases it also derives the audit anchor and tip
 from its own database and controls the witness key. Independent key
 custody and production transport remain untested.
 
-The three combined runs cover one ordinary capture and one fork per
-paired case. Warm checkpoint resumes and multiple restarts remain outside
-the measured scope. No guest boot, installed systemd workflow, destructive
-teardown or purge was exercised. A successful preview grants no deletion authority.
+Each reported paired case covers one source and one fork. The warm case
+covers one simulated resume. These runs do not establish guest memory
+restoration, multiple restarts or multiple pairs in a single review.
+No guest boot, installed systemd workflow, destructive teardown or purge
+was exercised. A successful preview grants no deletion authority.
