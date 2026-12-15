@@ -14,7 +14,15 @@ a file from the historical directory for the derived bytes.
 | L07 memory | `lw7-observe.sh` | `26cb149359aa17c2c0a9a12d2546fb84586f0acc498343ff7fc0dd27b4d5705e` |
 | L07 control plane | `lw7-cp-vmm-exit.sh` | `f09315011d5b0fe342a3744ddeb38cc7bcdc121da457a0e5288267339afd2564` |
 
-## Review before publication
+## Source and independent review
+
+[PR #1165](https://github.com/Shapehost/shapebox/pull/1165) merged the
+generators at `52062511f`. The two generators and the historical payload
+directory matched the reviewed candidate byte for byte. Independent review
+matched the four digests on Python 3.9 and 3.12. The comparison test
+also checks the order, labels and exact set of entries.
+
+## Recheck before any publication
 
 Confirm the candidate changes have merged. Review the four derived
 observers independently against the [compatibility findings](../reports/format4-lab-payloads-2026-12-15.md).
