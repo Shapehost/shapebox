@@ -130,8 +130,7 @@ func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, com
 }
 func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool, beforeSpawn func(context.Context) error) (result persistentBackend, err error) {
 	launch := DefaultLaunchStageMetrics.begin(restore != nil, nil)
-	// Registered first, so it runs last and sees the error the other defers
-	// settle (OPS-10).
+	// Registered first so the timer sees the final error after cleanup (OPS-10).
 	defer func() { launch.finish(err) }()
 	stage := launch.enter("runtime_cgroup")
 	defer func() {

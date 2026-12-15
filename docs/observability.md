@@ -329,21 +329,11 @@ project or other identifier.
   it until entering the next one; the last one (`runtime_inspect`) ends when
   the launch succeeds. A failed launch counts one
   `…_launch_stage_failures_total` in the stage it failed in, and that partial
-  stage is not added to the histogram. A canceled launch counts only
+  stage stays out of the histogram. See [artifact failures](#artifact-failures). A canceled launch counts only
   `outcome="canceled"`. On the start path, `snapshot_load` covers VM
   configuration and `InstanceStart`, and `clock_sync` and `network_rebind`
   are no-ops. `guest_ready` is the host waiting for the guest agent's ready
   reply over vsock; nothing is measured inside the guest.
-- **Artifact failures.** The helper logs one local `runtime_artifacts_failed`
-  event for a failure in `runtime_artifacts`, including a deadline, excluding
-  cancellations. The fields are `path` (`start` or `resume`) and `elapsed_ms`
-  (whole milliseconds). The timer starts on stage entry and stops before
-  session cleanup. The log is written after cleanup returns, even if cleanup
-  failed. This covers all preparation work attempted in the stage, which
-  can include executable copies, disk cloning and verification, directory
-  syncs and the create intent. It cannot identify a slow disk or measure
-  earlier source validation. The event carries no identifiers or error text.
-  With concurrent launches, avoid assigning it to an individual machine.
 - **Deltas.** The node keeps the last helper reply. The first reply after the
   node agent starts only sets the baseline, so the helper's history does not
   show up as one burst. When the helper's start time changes (a helper
@@ -768,3 +758,16 @@ A lost commit acknowledgement can leave the counter below the actual
 number removed. Check `loop="outbox_prune"` duration and failure metrics.
 No work runs when the retention setting is absent or zero or during
 historical recovery. A flat counter can also mean no rows are eligible.
+
+### Artifact failures
+
+The helper logs one local `runtime_artifacts_failed`
+event for a failure in `runtime_artifacts`, including a deadline, excluding
+cancellations. The fields are `path` (`start` or `resume`) and `elapsed_ms`
+(whole milliseconds). The timer starts on stage entry and stops before
+session cleanup. The log is written after cleanup returns, even if cleanup
+failed. This covers all preparation work attempted in the stage, which
+can include executable copies, disk cloning and verification, directory
+syncs and the create intent. It cannot identify a slow disk or measure
+earlier source validation. The event carries no identifiers or error text.
+With concurrent launches, avoid assigning it to an individual machine.
