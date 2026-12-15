@@ -63,6 +63,7 @@ func TestTeardownJointOrdinaryFixture(t *testing.T) {
 	var start struct {
 		Owner         RecoveryOwnerClaim
 		CommandSHA256 string
+		Restart       bool
 	}
 	receive(&start)
 	id := start.Owner.OwnerOperationID
@@ -71,22 +72,47 @@ func TestTeardownJointOrdinaryFixture(t *testing.T) {
 	}
 	q.Owners = []RecoveryOwnerClaim{start.Owner}
 	add(id, id, 65536, start.CommandSHA256, time.Now().UTC().Add(-2*time.Second))
+	if start.Restart {
+		// Match the clean filesystem sizes reported by teardownShutdown.
+		resizeTeardownDisks(t, q, id, id)
+	}
 	m := teardownMachine(t, q, id)
-	if !m.active.ValidObservation() || m.active.State != "running" {
-		t.Fatal("invalid fixture start")
+	run := func(head, digest string) {
+		t.Helper()
+		if !m.active.ValidObservation() || m.active.State != "running" || m.active.OperationID != head || m.active.CommandSHA256 != digest {
+			t.Fatal("invalid fixture start")
+		}
+		send(m.active)
+		var stop struct{ OperationID string }
+		receive(&stop)
+		stopped, err := m.StopAuthorized(t.Context(), head, digest, stop.OperationID)
+		deletedPairCheck(t, err)
+		if !stopped.ValidObservation() || stopped.State != "stopped" {
+			t.Fatal("invalid fixture stop", stopped.StartedAt, stopped.StoppedAt)
+		}
+		send(stopped)
 	}
-	send(m.active)
-	var stop, remove struct{ OperationID string }
-	receive(&stop)
-	stopped, err := m.StopAuthorized(t.Context(), id, start.CommandSHA256, stop.OperationID)
-	deletedPairCheck(t, err)
-	if !stopped.ValidObservation() || stopped.State != "stopped" {
-		t.Fatal("invalid fixture stop", stopped.StartedAt, stopped.StoppedAt)
+	head, digest := id, start.CommandSHA256
+	run(head, digest)
+	if start.Restart {
+		var spec RestartSpec
+		receive(&spec)
+		if !spec.valid() || spec.ColdOrigin != nil || spec.Generation != 2 || spec.DiskOwnerOperationID != id ||
+			spec.PreviousOperationID != id || spec.PreviousCommandSHA256 != digest || spec.CommandSHA256 == digest {
+			t.Fatal("unexpected restart lineage")
+		}
+		head, digest = spec.OperationID, spec.CommandSHA256
+		prepared := add(id, head, m.p.UID, digest, time.Now().UTC().Add(-2*time.Second))
+		launchTeardownRestart(t, m, prepared, spec, "fedcba98-7654-3210-fedc-ba9876543210")
+		run(head, digest)
 	}
-	send(stopped)
+	var remove struct{ OperationID string }
 	receive(&remove)
-	deleted, err := m.Delete(t.Context(), id, start.CommandSHA256, remove.OperationID)
+	deleted, err := m.Delete(t.Context(), head, digest, remove.OperationID)
 	deletedPairCheck(t, err)
+	if !deleted.Valid() || deleted.OriginalOperationID != head || deleted.CommandSHA256 != digest {
+		t.Fatal("deletion does not match final command")
+	}
 	send(deleted)
 
 	// Pass only the fixture's independent observations to the node. Its stdin
