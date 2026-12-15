@@ -1525,6 +1525,11 @@ Use a synchronized observer clock. Do not mix boots or substitute a new
 baseline after a refusal. Stop collecting on command failure and preserve
 the error separately. Never publish raw node capabilities.
 
+A **heartbeat sequence gap** means two observed sequences advanced by
+more than one. This can happen during a pause between commands even when
+both reads show Ready. Preserve the entire series, including the final
+read. Follow the step 6 cleanup path without registering capacity.
+
 On the Linux observer, create a new private file on protected storage.
 Use the same file for the whole series. Set `NODE_ID` independently from
 the enrollment record. In Bash, with the existing connection arguments,

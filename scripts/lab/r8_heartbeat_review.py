@@ -11,6 +11,10 @@ MAX_LINE = 128 * 1024
 MAX_SAMPLES = 4096
 
 
+class SequenceGap(ValueError):
+    """A later sample skipped one or more heartbeat sequences."""
+
+
 def require(condition):
     if not condition:
         raise ValueError('incomplete heartbeat evidence')
@@ -106,6 +110,8 @@ def review(stream, node):
             if seq == prior_seq:
                 require(beat == prior_beat)
             else:
+                if seq > prior_seq + 1:
+                    raise SequenceGap
                 require(seq == prior_seq + 1 and 0 < beat - prior_beat < FRESH)
                 max_spacing = max(max_spacing, beat - prior_beat)
                 advances += 1
@@ -122,6 +128,10 @@ def main(argv, stream):
         else:
             require(len(argv) == 1)
             report = review(stream, argv[0])
+    except SequenceGap:
+        print('R8 heartbeat sequence gap. Preserve the full series and stop before registration.',
+              file=sys.stderr)
+        return 1
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError, OSError):
         print('Incomplete R8 heartbeat evidence. Preserve and review the private samples.', file=sys.stderr)
         return 1
