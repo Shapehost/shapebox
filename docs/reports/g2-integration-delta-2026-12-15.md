@@ -23,8 +23,36 @@ Counts use the [plan's area assignments](g2-main-merge-plan-2026-12-06.md#3-revi
 | A7 CLI and documentation 3 → 3 | None | Review [audit commands](../../cmd/shapebox/audit.go) for authority and disclosure. Reconcile tracker and register with final evidence, including [G1 timing](../ci.md#enabling-required-checks-and-branch-protection-human-step). |
 | A8 lab and reports 212 → 212 | LAB-12/17/57 and TST-005/017/019/020/140 became fixed. | [Offline rehearsal](completion-integration-2026-12-14.md) covered a different tree. Check lab imports, script pins, cleanup and evidence redaction again. |
 
+## Follow-up secrets scan
+
+The [December scan](g2-secrets-scan-2026-12-06.md) ended at `cfa584ab`, 711 commits before the second parent by `git rev-list --count cfa584ab..338161069`. The repeat used the same digest-pinned Gitleaks 8.30.1 image, redacted
+JSON output, the checked-out configuration and the four commands in §3
+of that report. A verified full-history bundle of HEAD was cloned into
+temporary storage in an unprivileged, network-disabled container. The
+range began after `cfa584ab`. The tree pass used a fresh Git archive.
+
+| Revision | New commits | Merges in range | Reachable commits | Range / merge resolutions / tree / full findings |
+| --- | ---: | ---: | ---: | --- |
+| `552a700af` | 1,207 | 320 | 6,513 | 1 / 0 / 1 / 1 |
+| `f025679d0` | 1,208 | 320 | 6,514 | 0 / 0 / 0 / 0 |
+
+All three reports on the first revision identified the same
+`generic-api-key` match in [the desktop comparator](../../scripts/lab/compare_desktop.py#L47),
+added in `1ec2d6154`. The [image builder](../../scripts/lab/build-desktop-rootfs.sh#L214)
+downloads the public Firefox key file and checks that exact SHA-256
+digest. The [exception](../../.gitleaks.toml) matches only that rule,
+path and digest. All reported secret fields were redacted.
+
+In isolated negative controls, changing eight hex digits in that value
+triggered the tree scanner. Introducing the same change only while
+resolving a synthetic merge produced no ordinary commit-patch finding
+and triggered the merge-resolution scan. The tests used no credentials.
+
 ## Evidence still required
 
-The [December scan](g2-secrets-scan-2026-12-06.md) ended at `cfa584ab`, 711 commits before the second parent by `git rev-list --count cfa584ab..338161069`. Supply redacted history, merge-resolution and tree results for the uncovered range and subsequent release changes. Keep results tied to their tested commits.
+Repeat at release freeze for changes after `f025679d0`, including
+subsequent merge resolutions and the final delivered tree. These scans
+cover Git history and tracked source. They cannot establish signing
+custody, inspect untracked files or replace the human review.
 
 For **each area**, record the boundary reads, every fixed blocker and high finding with its regression test, a sample of at least one fifth of other fixes, and a disposition for every remaining row. Attach matching test runs, explain failures and classify new findings. Record subsequent changes separately. The [owner handoff](../plans/completion/human-review.md#evidence-still-owed-to-the-owner) still requires a dated decision disclosing the limits of self-review.
