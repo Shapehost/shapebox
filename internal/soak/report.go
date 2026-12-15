@@ -526,15 +526,38 @@ func checkFilesystems(target string, t *targetSamples, tolerance float64, add fu
 func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 	targets, phases := groupSamples(samples)
 	rep := evaluate(info, targets, phases, events)
+	rep.addWorkloadChecks(info, events)
+	rep.Pass = passOf(rep.Checks)
+	return rep
+}
+
+// Workload evidence belongs to the individual runner even when control
+// plane metrics are pooled across tenants.
+func (rep *Report) addWorkloadChecks(info RunInfo, events []Event) {
 	if info.Mix.PublicationRestore > 0 {
 		rep.Checks = append(rep.Checks, runPublicationCheck(info, events))
-		rep.Pass = passOf(rep.Checks)
 	}
 	if info.StateCanary {
 		rep.Checks = append(rep.Checks, runCanaryCheck(info, events))
-		rep.Pass = passOf(rep.Checks)
 	}
-	return rep
+	if info.Mix.StoragePressure > 0 {
+		rep.Checks = append(rep.Checks, runPressureCheck(info, events))
+	}
+}
+
+// Runner.exec records a successful guest command only on exit zero. The
+// configured argv may differ from the default, so this cannot attest bytes.
+func runPressureCheck(info RunInfo, events []Event) Check {
+	n := 0
+	for _, e := range events {
+		if e.Action == "storage_pressure" && e.Outcome == "success" && e.Error == "" &&
+			info.duringSteady(e.Phase, e.Time) && e.Worker > 0 && e.Worker <= info.Workers &&
+			validMachineLabel(e.Machine) && e.Step == "" && e.Operation == "" {
+			n++
+		}
+	}
+	return Check{Name: "run_storage_pressure", Target: info.RunID, Status: statusOf(n > 0),
+		Final: float64(n), Limit: "> 0 successful steady storage pressure commands when mix.storage_pressure > 0"}
 }
 
 func validMachineLabel(label string) bool {
