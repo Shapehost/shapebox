@@ -118,6 +118,9 @@ func auditDB(path string) (*sql.DB, error) {
 	}
 	dsn := strings.TrimSpace(string(secret))
 	clear(secret)
+	if dsn == "" {
+		return nil, errors.New("empty database URL")
+	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, errors.New("invalid database URL")

@@ -53,3 +53,14 @@ func TestCheckpointCLITrustInputs(t *testing.T) {
 type checkpointOutputFailure struct{}
 
 func (checkpointOutputFailure) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestAuditRejectsBlankURL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "url")
+	if err := os.WriteFile(path, []byte("  \n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if db, err := auditDB(path); err == nil {
+		db.Close()
+		t.Fatal("blank URL used database defaults")
+	}
+}

@@ -21,8 +21,8 @@ type checkpointReport struct {
 	InitialKeyID   string         `json:"initial_key_id"`
 	Digest         string         `json:"checkpoints_sha256"`
 	MACChecked     bool           `json:"mac_checked"`
-	LastSignedSeq  int64          `json:"last_signed_seq"`
-	UnsignedEvents int64          `json:"unsigned_events"`
+	LastSignedSeq  *int64         `json:"last_signed_seq,omitempty"`
+	UnsignedEvents *int64         `json:"unsigned_events,omitempty"`
 	Failure        *audit.Failure `json:"failure,omitempty"`
 }
 
@@ -76,18 +76,21 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 	defer cancel()
 	review, err := audit.VerifyCheckpoints(ctx, db, id, first, records)
 	fingerprint := sha256.Sum256(first[:])
-	report := checkpointReport{Result: "pass", Installation: installation, InitialKeyID: hex.EncodeToString(fingerprint[:]), Digest: digest, LastSignedSeq: review.LastSignedSeq, UnsignedEvents: review.UnsignedEvents}
+	report := checkpointReport{Result: audit.ResultPass, Installation: installation, InitialKeyID: hex.EncodeToString(fingerprint[:]), Digest: digest}
 	var rejected *audit.CheckpointError
 	switch {
 	case errors.As(err, &rejected):
-		report.Result = "fail"
+		report.Result = audit.ResultFail
 		report.Failure = &rejected.Failure
 	case errors.Is(err, audit.ErrWriterRole):
 		return errors.New("checkpoint verification requires a read-only audit role")
 	case err != nil:
 		return errors.New("checkpoint verification could not read the chain")
-	case review.UnsignedEvents > 0:
-		report.Result = "pass_unanchored_tail"
+	default:
+		report.LastSignedSeq, report.UnsignedEvents = &review.LastSignedSeq, &review.UnsignedEvents
+		if review.UnsignedEvents > 0 {
+			report.Result = audit.ResultPassUnanchoredTail
+		}
 	}
 	if err := json.NewEncoder(out).Encode(report); err != nil {
 		return err

@@ -99,7 +99,7 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 			t.Fatal("invalid checkpoint report or private actor disclosed")
 		}
 		if failure != nil {
-			if got.Failure == nil || *got.Failure != *failure {
+			if got.Last != nil || got.Tail != nil || got.Failure == nil || *got.Failure != *failure {
 				t.Fatalf("expected failure %+v, got %+v", failure, got.Failure)
 			}
 		} else if got.Failure != nil || got.Last == nil || *got.Last != last || got.Tail == nil || *got.Tail != tail {
