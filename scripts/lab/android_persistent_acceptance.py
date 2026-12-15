@@ -296,6 +296,15 @@ def prepare_runtime(runtime, disks, move=False, expected=None):
     return identities, hashlib.sha256(raw).hexdigest()
 
 
+def require_cold_capacity():
+    from android_managed_contract import measure_local
+
+    observed = measure_local(BASE/'runs')
+    require(observed['available_memory_bytes'] >= 8*GIB, 'Android requires 8 GiB available RAM')
+    require(observed['free_bytes'] >= 16*GIB, 'Android requires 16 GiB free run space')
+    require(observed['vcpus'] >= 2, 'Android requires two available CPUs')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image-dir', type=Path, required=True)
@@ -304,8 +313,7 @@ def main():
     require(re.fullmatch(r'[0-9a-f]{64}', args.guest_agent_sha256), 'Explicit guest agent pin required')
     require_lab()
     require(run('findmnt', '-n', '-o', 'FSTYPE', '--target', str(BASE)).strip() == 'xfs', 'XFS required')
-    available = next(int(v.split()[1])*1024 for v in Path('/proc/meminfo').read_text().splitlines() if v.startswith('MemAvailable:'))
-    require(available >= 8*GIB and shutil.disk_usage(BASE).free >= 16*GIB, 'Require 8 GiB RAM and 16 GiB free data space')
+    require_cold_capacity()
     locks = []
     for name in ('checkpoint-cycles.lock', 'boot-smoke.lock'):
         lock = open(BASE/name, 'a'); fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB); locks.append(lock)
@@ -313,6 +321,7 @@ def main():
         require(digest(RUNTIME/name) == pin, 'Runtime pin mismatch')
     require(digest(KERNEL) == KERNEL_SHA, 'Kernel pin mismatch')
     images = validate_candidate(args.image_dir, args.guest_agent_sha256)
+    require_cold_capacity()
     ident = 'android-persistent-'+uuid.uuid4().hex[:12]
     work, report = BASE/'runs'/ident, BASE/'reports'/ident
     work.mkdir(mode=0o700); report.mkdir(mode=0o700)
@@ -324,7 +333,8 @@ def main():
         raise RuntimeError('Interrupted Android acceptance')
     signal.signal(signal.SIGTERM, interrupted)
     try:
-        for name in ('android_persistent_acceptance.py', 'android_smoke.py', 'checkpoint_smoke.py', 'boot_smoke.py', 'network.py'):
+        for name in ('android_persistent_acceptance.py', 'android_smoke.py', 'checkpoint_smoke.py', 'boot_smoke.py',
+                     'network.py', 'lab_identity.py', 'android_managed_contract.py'):
             shutil.copyfile(Path(__file__).with_name(name), report/name)
         first = PersistentRuntime(ident+'-a', work, report); runtimes.append(first)
         result['disks_before'], config_sha = prepare_runtime(first, args.image_dir, expected=images)

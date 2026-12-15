@@ -68,3 +68,18 @@ on each of Python 3.9, 3.11, 3.12 and 3.13. These checks cover path
 spellings only. They cannot establish inode identity, physical storage
 capacity or installed readiness. Preserve old bundle pins. Compute new
 fixture digests for a future candidate. Android installation stays on hold.
+
+## Cold drill admission on 15 December
+
+The [cold adapter](../../scripts/lab/android_persistent_acceptance.py) now
+samples the runs filesystem, memory and CPU affinity before taking locks and
+again after pin and image verification. The synthetic main-path tests reached
+directory creation on the old adapter with one CPU, a one-byte shortfall on
+the runs filesystem or a one-KiB memory shortfall after image verification.
+The revised adapter refuses these cases and malformed or duplicate memory
+readings at either sample. Exact thresholds reach the allocation boundary.
+
+All 98 Android tests and 39 release Android tests passed on Python 3.12.
+The ten cold adapter tests also passed on Python 3.9, 3.11 and 3.13.
+The tests intercepted allocation and used no lab or guest. Installed cold
+reopen and physical capacity remain unverified by this change.
