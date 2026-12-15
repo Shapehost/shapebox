@@ -191,3 +191,33 @@ and control-plane SPDX file against the manifest, and compared the ten
 local Git blobs with the earlier public digests. The notice result
 matched the earlier comparison. This replay made no public requests
 and did not repeat signature verification.
+
+## Paired observation candidate on 15 December
+
+The public [#1145 merge](https://github.com/Shapehost/shapebox/pull/1145)
+`4b4fd2469c6d896c8b33319b070bdc7647214b33` passed the source checks
+and two offline Linux AMD64 builds of `v0.0.0-drill.1` with Go 1.27.3.
+The format-4 outputs matched. The disposable public key, wrong-version
+refusal, 102 migrations and all 17 extracted files were checked. The Mac
+verifier and emulated Linux AMD64 companion agreed on the signed release.
+The scan of installed names and text under share and the licence files
+found no legacy naming.
+
+| Item | SHA-256 |
+| --- | --- |
+| Archive | `d48294c1db98447b25729aefb9d5b08e966a4238e1b534fdc2cbd59d1e0132a2` |
+| Manifest | `d25b0a2dc310a7d209d82370dac028d3c3c11eb6314bf99cce75e796e7614578` |
+| Build record | `66fa78543d384ff982ef3883665b4ab6f9458485e60cc28a5c8b23b34d128fd2` |
+| Disposable public key file | `96b1c746a17d0b3b2d2759ba88151bbd0950109466ec6f83eca69b33cc6b31e5` |
+
+At 04:08 UTC, [ten anonymous downloads](evidence/public-source-4b4fd2469-2026-12-15.json)
+matched the source commit while it was the tip of public main. The
+comparison checked four browser licences and the reviewed RFB patch.
+The [offline checker](../../scripts/lab/release_n_build.py) at
+`c9719fcdf` reproduced the pinned build stdout byte for byte for this
+candidate and the earlier `d80d31278` rehearsal. The new tests refuse
+ambiguous records even when their supplied digest matches.
+
+This build used disposable credentials. No distribution or production
+signing was authorized. The result does not establish bare-metal
+performance or heartbeat freshness through an installed renewal.

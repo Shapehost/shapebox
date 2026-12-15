@@ -2253,3 +2253,13 @@ The synthetic plan retained both blockers. INS-46 and L14 remain open.
 - S16 used the [filesystem sample times](../../reports/release-n-lw8-disk-2026-12-13.md)
   for XFS recovery. Existing observations still satisfy the timing rules.
   No new volume or installed campaign ran.
+
+## Merged build and governance review on 15 December
+
+The [#1145 rehearsal](../../reports/merged-build-2026-12-14.md#paired-observation-candidate-on-15-december)
+verified both builds, the exact record and ten public downloads.
+The [G2 inventory](../../reports/g2-integration-delta-2026-12-15.md)
+records the comparison across all eight areas and the redacted history
+scan. A fresh GitHub readback at 04:05 UTC confirmed G1 ruleset 29519131
+on both branches. The owner review, production signing and formal release
+decision remain open.
