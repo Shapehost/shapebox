@@ -17,12 +17,39 @@ import (
 // The caller must retain the DATA pin and installation lock throughout.
 // Checking the next proposal grants no permission to mutate the journal.
 func (s upgradeCurrentSource) checkNext(ctx context.Context, data *os.File, next upgradeProposal) error {
-	_, err := s.verifyHistory(ctx, upgradeJournalScanner(data), &next)
+	_, err := s.verifyJournal(ctx, data, &next)
 	return err
 }
 
 func (s upgradeCurrentSource) readJournal(ctx context.Context, data *os.File) (upgradeConsumption, error) {
-	return s.verifyScan(ctx, upgradeJournalScanner(data))
+	return s.verifyJournal(ctx, data, nil)
+}
+
+// The scanner's two walks bracket record authentication only. Also check
+// the locked DATA name and the entire journal across both witness reads
+// and the proposal clock. Never reacquire a lock the caller has lost.
+func (s upgradeCurrentSource) verifyJournal(ctx context.Context, data *os.File, next *upgradeProposal) (upgradeConsumption, error) {
+	if data == nil || upgradeReviewExpired(ctx) {
+		return nil, ErrRecoveryRequired
+	}
+	root, err := lockedUpgradeDataStamp(data)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	before, err := scanUpgradeJournal(data, nil)
+	if err != nil || upgradeReviewExpired(ctx) {
+		return nil, ErrRecoveryRequired
+	}
+	used, err := s.verifyHistory(ctx, upgradeJournalScanner(data), next)
+	if err != nil {
+		return nil, err
+	}
+	after, err := scanUpgradeJournal(data, nil)
+	final, statErr := lockedUpgradeDataStamp(data)
+	if err != nil || statErr != nil || root != final || !reflect.DeepEqual(before, after) || upgradeReviewExpired(ctx) {
+		return nil, ErrRecoveryRequired
+	}
+	return used, nil
 }
 
 func upgradeJournalScanner(data *os.File) upgradeScanner {
