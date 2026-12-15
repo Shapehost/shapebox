@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -106,6 +107,7 @@ func TestTeardownJointOrdinaryComparator(t *testing.T) {
 	}
 	reads, checkpoints, locks, builds, drains := 0, 0, 0, 0, 0
 	challenges := map[[32]byte]bool{}
+	var last jointtest.Response
 	review := inventoryReview{
 		observe: func(context.Context) (inventoryAuthority, error) { locked(); reads++; return authority, nil },
 		witness: &inventoryWitness{key: supplied.Witness, checkpointSHA256: sum(checkpoint),
@@ -123,6 +125,7 @@ func TestTeardownJointOrdinaryComparator(t *testing.T) {
 				send(jointtest.Challenge{Nonce: nonce})
 				var response jointtest.Response
 				receive(&response)
+				last = jointtest.Response{Tip: response.Tip, Signature: bytes.Clone(response.Signature)}
 				return response.Tip, response.Signature, nil
 			},
 		},
@@ -150,5 +153,24 @@ func TestTeardownJointOrdinaryComparator(t *testing.T) {
 		got.requestSHA256 != sum(dvJSON(t, q)) || got.graphSHA256 != graph.SHA256() {
 		t.Fatal("joint evidence mismatch")
 	}
+	// Replay the last genuine witness response against a new challenge.
+	// Keep the accepted SQL body, authority, checkpoint and journals intact.
+	stale := *review.witness
+	attempts := 0
+	stale.fetch = func(_ context.Context, node string, nonce [32]byte) (teardownproof.AssignmentAnchor, []byte, error) {
+		locked()
+		attempts++
+		if attempts != 1 || nonce == [32]byte{} || challenges[nonce] || node != q.NodeID || last.Tip != supplied.Head.Anchor {
+			t.Fatal("expected one fresh replay challenge")
+		}
+		return last.Tip, last.Signature, nil
+	}
+	rejected, err := previewOrdinaryInventoryIn(ctx, env, in, signed, inventoryReview{observe: review.observe, witness: &stale}, local, q.OldGeneration, input.Receipt)
+	if err != errInventoryPreview || !reflect.DeepEqual(rejected, pairedInventoryReview{}) || attempts != 1 || ctx.Err() != nil ||
+		locks != 2 || builds != 3 || drains != 6 || reads != 4 || checkpoints != 5 {
+		t.Fatal("replay did not refuse before the first local comparison", err, attempts, locks, builds, drains, reads, checkpoints)
+	}
+	must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+	must(unix.Flock(int(other.Fd()), unix.LOCK_UN))
 	send(jointtest.Done{ExportSHA256: got.preview.ExportSHA256})
 }
