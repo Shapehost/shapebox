@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -135,19 +136,75 @@ func TestOIDCBrowserFixture(t *testing.T) {
 	if e != nil {
 		t.Fatal("bootstrap failed")
 	}
-	key, e := rsa.GenerateKey(rand.Reader, 2048)
-	if e != nil {
-		t.Fatal("issuer key failed")
-	}
 	cp := httptest.NewUnstartedServer(nil)
 	defer cp.Close()
 	defer cp.Listener.Close()
 	origin := "https://" + cp.Listener.Addr().String()
 	redirect := origin + "/v1/oidc/callback"
+	idp, _ := oidcFixtureIssuer(t, redirect, secret, random)
+	defer idp.Close()
+	issuer := idp.URL
+	ca := filepath.Join(work, "ca.pem")
+	if e = os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: idp.Certificate().Raw}), 0600); e != nil {
+		t.Fatal("CA write failed")
+	}
+	t.Setenv("SSL_CERT_FILE", ca)
+	if e = os.WriteFile(filepath.Join(work, "client-secret"), []byte(secret), 0600); e != nil {
+		t.Fatal("secret write failed")
+	}
+	if e = os.WriteFile(filepath.Join(work, "password"), []byte(password), 0600); e != nil {
+		t.Fatal("password write failed")
+	}
+	if e = svc.BindOIDC(ctx, issuer, "fixture-subject", login.User.Email); e != nil {
+		t.Fatal("bind failed")
+	}
+	c := recoveryBrowserConfig(t, cp.Listener.Addr().String(), origin)
+	c.OIDC = &config.OIDCConfig{Issuer: issuer, ClientID: "fixture-client", ClientSecretFile: filepath.Join(work, "client-secret")}
+	handler, e := NewWithMachines(svc, c, enrollment.NewStore(db, nil), machines.NewStore(db))
+	if e != nil {
+		t.Fatal("handler failed")
+	}
+	cp.Config.Handler = handler
+	cp.StartTLS()
+	if e = recoveryBrowserWrite(filepath.Join(work, "handoff.json"), map[string]any{"origin": origin, "issuer": issuer, "ca_file": ca, "email": login.User.Email, "password_file": filepath.Join(work, "password"), "stop_file": filepath.Join(work, "stop.json")}); e != nil {
+		t.Fatal("handoff failed")
+	}
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatal("browser fixture deadline")
+		case <-ticker.C:
+			var stop struct {
+				Completed bool `json:"completed"`
+			}
+			ok, e := recoveryBrowserRead(filepath.Join(work, "stop.json"), &stop)
+			if e != nil {
+				t.Fatal("invalid stop receipt")
+			}
+			if ok {
+				completed = stop.Completed
+				if !completed {
+					t.Error("browser reported failure")
+				}
+				return
+			}
+		}
+	}
+}
+
+func oidcFixtureIssuer(t *testing.T, redirect, secret string, random func() string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var exchanges atomic.Int32
+	key, e := rsa.GenerateKey(rand.Reader, 2048)
+	if e != nil {
+		t.Fatal("issuer key failed")
+	}
 	var issuer string
 	var mu sync.Mutex
 	codes := map[string]url.Values{}
-	idp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	idp := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		// Consent is a same-origin POST; suppressing all referrers can serialize
 		// its browser Origin as null. Preserve origin without exposing URL queries.
@@ -198,6 +255,7 @@ func TestOIDCBrowserFixture(t *testing.T) {
 			}
 			http.Redirect(w, r, redirect+"?"+url.Values{"code": {code}, "state": {q.Get("state")}}.Encode(), 303)
 		case "/token":
+			exchanges.Add(1)
 			if r.Method != "POST" {
 				http.Error(w, "method", 405)
 				return
@@ -235,54 +293,7 @@ func TestOIDCBrowserFixture(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer idp.Close()
-	issuer = idp.URL
-	ca := filepath.Join(work, "ca.pem")
-	if e = os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: idp.Certificate().Raw}), 0600); e != nil {
-		t.Fatal("CA write failed")
-	}
-	t.Setenv("SSL_CERT_FILE", ca)
-	if e = os.WriteFile(filepath.Join(work, "client-secret"), []byte(secret), 0600); e != nil {
-		t.Fatal("secret write failed")
-	}
-	if e = os.WriteFile(filepath.Join(work, "password"), []byte(password), 0600); e != nil {
-		t.Fatal("password write failed")
-	}
-	if e = svc.BindOIDC(ctx, issuer, "fixture-subject", login.User.Email); e != nil {
-		t.Fatal("bind failed")
-	}
-	c := recoveryBrowserConfig(t, cp.Listener.Addr().String(), origin)
-	c.OIDC = &config.OIDCConfig{Issuer: issuer, ClientID: "fixture-client", ClientSecretFile: filepath.Join(work, "client-secret")}
-	handler, e := NewWithMachines(svc, c, enrollment.NewStore(db, nil), machines.NewStore(db))
-	if e != nil {
-		t.Fatal("handler failed")
-	}
-	cp.Config.Handler = handler
-	cp.StartTLS()
-	if e = recoveryBrowserWrite(filepath.Join(work, "handoff.json"), map[string]any{"origin": origin, "issuer": issuer, "ca_file": ca, "email": login.User.Email, "password_file": filepath.Join(work, "password"), "stop_file": filepath.Join(work, "stop.json")}); e != nil {
-		t.Fatal("handoff failed")
-	}
-	ticker := time.NewTicker(200 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			t.Fatal("browser fixture deadline")
-		case <-ticker.C:
-			var stop struct {
-				Completed bool `json:"completed"`
-			}
-			ok, e := recoveryBrowserRead(filepath.Join(work, "stop.json"), &stop)
-			if e != nil {
-				t.Fatal("invalid stop receipt")
-			}
-			if ok {
-				completed = stop.Completed
-				if !completed {
-					t.Error("browser reported failure")
-				}
-				return
-			}
-		}
-	}
+	issuer = "https://" + idp.Listener.Addr().String()
+	idp.StartTLS()
+	return idp, &exchanges
 }
