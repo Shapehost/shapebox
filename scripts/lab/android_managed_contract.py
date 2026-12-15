@@ -73,6 +73,9 @@ def validate_input_paths(*paths):
     for path in paths:
         if not isinstance(path, str) or '\x00' in path:
             raise ValueError('Noncanonical Android input')
+        # JSON may carry isolated surrogate escapes that Linux would
+        # map back to the bytes of another UTF-8 name via surrogateescape.
+        path.encode('utf-8', errors='strict')
         p = PurePosixPath(path)
         # PurePosixPath preserves exactly two leading slashes. On Linux
         # that spelling aliases the same file under a single slash.
