@@ -57,6 +57,32 @@ func checkSignedRetentionBoundary(t *testing.T, database string, boundary audit.
 			got.Retention.ExactBoundary != exact || got.Retention.DeletionAuthorized || got.Retention.HoldStatus != "unknown" {
 			t.Fatal("incorrect signed retention boundary", exact, err)
 		}
+		// Keep the full database intact while rehearsing a second cut.
+		// The signed head is the first younger event after the expired prefix.
+		for _, pair := range [][2]int64{{boundary.Seq, boundary.Seq}, {boundary.Seq, boundary.FirstRetainedSeq}, {boundary.FirstRetainedSeq, boundary.FirstRetainedSeq}} {
+			previous, proposed := pair[0], pair[1]
+			out.Reset()
+			err = run(append(args, fmt.Sprintf("--previous-boundary=%d", previous), fmt.Sprintf("--proposed-cut=%d", proposed)), &out)
+			var report checkpointReport
+			if json.Unmarshal(out.Bytes(), &report) != nil || report.Retention != nil || report.MACChecked || bytes.Contains(out.Bytes(), []byte("fixture-private")) {
+				t.Fatal("invalid retained cut output")
+			}
+			if !exact && previous == boundary.Seq {
+				if err == nil || commandFailure(err, io.Discard) != 4 || report.Result != audit.ResultFail || report.Failure == nil ||
+					report.Failure.Seq != previous || report.Failure.Kind != "anchor_mismatch" ||
+					report.ProposedCut != nil || report.LastSignedSeq != nil || report.UnsignedEvents != nil {
+					t.Fatal("missing previous signature did not fail closed")
+				}
+				continue
+			}
+			cut := report.ProposedCut
+			if err != nil || report.Result != audit.ResultPass || report.LastSignedSeq == nil || *report.LastSignedSeq != boundary.FirstRetainedSeq ||
+				report.UnsignedEvents == nil || *report.UnsignedEvents != 0 || cut == nil || cut.PreviousBoundary != previous ||
+				cut.Boundary != proposed || cut.Events != boundary.FirstRetainedSeq-previous || cut.Expired != 0 ||
+				cut.WouldRemoveYounger != proposed-previous || cut.WouldKeepExpired != 0 || cut.DeletionAuthorized || cut.HoldStatus != "unknown" {
+				t.Fatal("incorrect retained cut report", previous, proposed, err)
+			}
+		}
 		for _, seq := range []int64{0, boundary.Seq, boundary.FirstRetainedSeq} {
 			out.Reset()
 			err = run(append(args, fmt.Sprintf("--proposed-cut=%d", seq)), &out)
@@ -113,7 +139,7 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 	pub, installation, sign := checkpointTestSigner(t)
 	keyID := sha256.Sum256(pub)
 	includeBoundary := false
-	check := func(raw string, code int, result string, last, tail int64, failure *audit.Failure) {
+	check := func(raw string, code int, result string, last, tail int64, failure *audit.Failure, options ...string) {
 		t.Helper()
 		if err := os.WriteFile(input, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
@@ -126,7 +152,7 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 		if includeBoundary {
 			args = append(args, "--retention-boundary")
 		}
-		err := run(args, &out)
+		err := run(append(args, options...), &out)
 		if code == 0 && err != nil || code != 0 && (err == nil || commandFailure(err, io.Discard) != code) {
 			t.Fatalf("expected exit %d, got %v", code, err)
 		}
@@ -175,7 +201,7 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 			}
 		}
 		if failure != nil {
-			if fields["last_signed_seq"] != nil || fields["unsigned_events"] != nil {
+			if fields["last_signed_seq"] != nil || fields["unsigned_events"] != nil || fields["proposed_cut"] != nil {
 				t.Fatal("reported coverage on failure")
 			}
 			if got.Last != nil || got.Tail != nil || got.Failure == nil || *got.Failure != *failure {
@@ -188,6 +214,7 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 
 	first := sign(1, add("node-a"))
 	check(first, 1, "", 0, 0, nil)
+	check(first, 1, "", 0, 0, nil, "--previous-boundary=1", "--proposed-cut=1")
 	for _, q := range []string{"REVOKE INSERT ON audit_events FROM ", "REVOKE UPDATE ON audit_chain_head FROM "} {
 		if _, err := f.Owner.ExecContext(ctx, q+f.RuntimeRole); err != nil {
 			t.Fatal(err)
@@ -195,6 +222,8 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 	}
 	check(first, 0, audit.ResultPass, 1, 0, nil)
 	second := add("node-b")
+	// The signed predecessor alone cannot cover the new unsigned head.
+	check(first, 4, audit.ResultFail, 0, 0, &audit.Failure{Seq: 2, Kind: "anchor_mismatch"}, "--previous-boundary=1", "--proposed-cut=1")
 	check(first, 0, audit.ResultPassUnanchoredTail, 1, 1, nil)
 	check(first+sign(2, second), 0, audit.ResultPass, 2, 0, nil)
 	includeBoundary = true
