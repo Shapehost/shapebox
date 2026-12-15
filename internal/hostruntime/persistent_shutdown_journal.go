@@ -136,3 +136,20 @@ func checkShutdownDrainDirectory(d *os.File) error {
 	}
 	return nil
 }
+
+// Owner-loss recovery cannot bind a stop grant or reproduce shutdown
+// evidence. Any phase for this start, even a partial write or the legacy
+// complete marker, excludes that path. Other starts share this workspace.
+func requireNoShutdownForRecovery(lock *os.File, id string) error {
+	dir, err := openPersistentJournalIfExists(lock, persistentShutdownFamily)
+	if err != nil || dir == nil {
+		return err
+	}
+	defer dir.Close()
+	for _, phase := range []string{"intent", "request", "fallback", "complete"} {
+		if _, err := lstatJournalAt(dir, id+"."+phase+".json"); !os.IsNotExist(err) {
+			return ErrRecoveryRequired
+		}
+	}
+	return nil
+}

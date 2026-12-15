@@ -1,0 +1,161 @@
+# Retrying source verification after an authorized stop
+
+**Proposal for [LNX-24](../security/findings-register.md#lnx-24), 15 December 2026.**
+The current implementation refuses this retry. This proposal grants no
+authority, changes no wire format and closes no finding. It covers one
+ordinary persistent guest whose original helper still owns the session.
+It excludes checkpoint paths, helper replacement and reboot.
+
+## Why ordinary redelivery cannot settle this case
+
+The [Paris drill](../reports/r8-fresh-install-drill-2026-12-15.md#step-7-failed-during-stop)
+observed a requested VMM exit, shutdown intent and request, no terminal
+and a pending stop. The cause of the first failure remains unknown.
+
+1. With no saved status, the [node](../../internal/nodeclient/lifecycle_stop.go)
+   requests another signed grant for the same stop. The
+   [helper](../../internal/localhelper/runtime_stop.go) verifies it, calls
+   `Inspect`, then verifies the grant again before dispatch. Ordinary
+   [session inspection](../../internal/hostruntime/persistent_linux.go)
+   requires a live pidfd and a running VMM. Cleanup closes the pidfd before
+   checking the two source images. An inspection error can therefore end
+   a retry at HTTP 409 before the manager sees it. Keep this check for
+   ordinary inspection. Never return the saved running observation as live.
+2. The [manager](../../internal/hostruntime/persistent_shutdown.go) fences
+   publication before writing shutdown intent. When the backend fails,
+   the manager discards its returned evidence and retains the fence. A
+   [same-process test](../../internal/hostruntime/persistent_shutdown_fence_linux_test.go)
+   exercises exact redelivery, another stop ID and repeated close after
+   post-exit failure. Even successful physical cleanup cannot supply the
+   missing authorized terminal.
+3. A deadline log cannot identify a safe retry. The
+   [paired verifier](../../internal/hostruntime/generation_disks.go)
+   preserves both worker results after joining them. Generation and
+   smoke checks still report abnormal exits first, then root before data.
+   The [persistent stop check](../../internal/hostruntime/persistent_source_linux.go)
+   reports a source timeout only when its shared budget expired and each
+   worker either succeeded or returned the exact context deadline error.
+   A mismatch, read error, cancellation or abnormal exit on either disk
+   excludes that classification. A wrapped or joined worker error also
+   excludes it. The [Linux tests](../../internal/hostruntime/persistent_source_linux_test.go)
+   cover both disk orders.
+
+   The [backend](../../internal/hostruntime/persistent_shutdown_linux.go)
+   can still join a failed journal write with a source timeout. Checking
+   only `errors.Is(err, ErrPersistentSourceTimeout)` therefore cannot
+   establish that the timeout was the sole shutdown failure.
+
+## Proposed protocol
+
+### Retain one eligible result
+
+Only the original backend can mark a failure eligible, under the manager
+mutex. Require a completed request journal barrier, guest acceptance,
+drain and sync, an observed zero exit of the owned child, no forced signal
+or fallback, verified network and cgroup removal and successful sync of
+both retained disks. Require a valid `guest_shutdown_observed` result
+bound to this start, command, guest boot and stop. Preserve the exact
+original filesystem evidence, including absence. Guest sync alone cannot
+earn a filesystem proof.
+
+Require separate outcomes for both source reads after both workers join.
+The only permitted failure is expiry of the local verification budget.
+Disallow unresolved cancellation, panic, read error, digest mismatch,
+failed provenance write and any other cleanup error. If a worker stopped
+before completing, require proof that its only interruption was that
+budget. Missing attribution leaves the operation fenced.
+
+Retain a private, immutable copy of the result, the original manager and
+session identity, workspace lock and pinned jail identity, owner route,
+profile and prepared and launched ownership bindings. Bind the exact
+shutdown intent and request, including agent epoch and request digest.
+Keep the active observation unchanged. This state must never be recreated
+from a journal, PID, path, log line, timeout string or client input.
+
+### Admit one bounded attempt
+
+Use the existing authorized-stop endpoint. Before ordinary live inspection,
+allow a dedicated manager operation to check for a retained candidate.
+An explicit absence of any unfinished stop selects the existing flow.
+An ineligible unfinished stop or any lookup error refuses the request.
+Never fall through from a refused retry to generic stop or guest shutdown.
+
+- Require a newly authorized delivery through
+  [AuthorizeStop](../../internal/machines/stop.go). Apply
+  [VerifyStopFor](../../internal/executiongrant/grant.go) with current
+  helper trust, stop scope, exact node ID, command's original generation,
+  start operation, command digest and original stop ID. A new signature
+  or expiry gives no permission to change these fields. Preserve stop
+  availability across readiness drift. Do not substitute a newer generation.
+- Hold fleet then manager locks across selection, validation and commit.
+  Recheck authority after waiting for locks and immediately before the
+  first terminal write using the helper's verifier and current time.
+  The original authorization cannot extend the new grant's deadline.
+  Bound the attempt by the caller, grant expiry and cleanup budgets.
+- Require the same open manager, uncancelled service, original session,
+  unreleased lock, pinned workspace and jail, unchanged route and
+  matching durable start history. Exclude checkpoint activity, successor
+  launches, deletion, ownership recovery, reboot fences, guest operations,
+  and any conflicting or partial terminal. A close or generic cleanup
+  attempt invalidates eligibility before touching resources.
+- Under the pinned directories, reread and match the exact shutdown phases
+  using [inventory rules](../../internal/hostruntime/reboot_inventory_shutdown_linux.go).
+  Recheck resource absence without signaling, deleting or adopting any
+  object. Verify both retained disks against prepared identity, size,
+  ownership, mode and link count, then sync both. Verify both complete
+  source digests afresh and join both workers. Sync the workspace.
+  Do not repeat the guest RPC, wait, signal, network removal or cgroup
+  removal. Refuse on identity changes or unexpected resource reuse.
+
+### Publish once
+
+Keep the fence until the bound terminal is durable. Use the existing
+exclusive lifecycle writes and file and directory barriers under the
+owner lock. Write the ordinary stop intent without shutdown evidence and
+a single stopped record carrying the original evidence. Once publication
+starts, finish its durability barriers even on caller disconnect. On
+ambiguous write or sync failure retain ownership, refuse further automatic
+attempts and preserve all records. Never overwrite an existing terminal.
+Only after success release the session and lock and return the exact
+durable status. A lost response must replay that status with its original
+timestamp. No cleanup path may produce a second outcome.
+
+The node must reject a mismatched shutdown stop ID on initial receipt and
+outbox replay. Require nonempty bound shutdown evidence for this recovery
+path. Preserve compatibility for unrelated historical terminal records.
+Save status, report it, submit the identical status to `CompleteStop`,
+then persist the completion. Require matching operation and machine,
+held reservations and replay of the same receipt. Deletion remains a
+separate operation.
+
+## Limits and decisions still open
+
+- Decide whether the existing stop scope may authorize this continuation
+  or a separate signed scope is needed. A valid grant can be replayed
+  during its lifetime. Requiring a distinct issuance on the helper needs
+  an enforceable freshness rule beyond signature and expiry checks.
+- The proposed limit is one additional attempt per retained session.
+  Select the retry delay and deadline from installed measurements. The
+  [current budgets](../../internal/hostruntime/persistent_source_linux.go)
+  allow 20 seconds for both reads within 23 seconds from backend Stop
+  entry. They do not bound every blocking syscall. Retain the fence on
+  exhaustion. Avoid repeated hashing on every delivery.
+- A restarted helper lacks the original session and exit evidence.
+  [RecoverStopped](../../internal/hostruntime/persistent_recovery.go)
+  constructs an owner-loss receipt from the started status. It cannot
+  reconstruct the authorized shutdown phases. Require a separate design
+  for durable recovery, including exclusion of conflicting owner-loss
+  publication, before permitting any restart repair. Preserve both disks
+  and all journals meanwhile.
+
+## Verification required before enabling recovery
+
+| Exercise | Required result |
+| --- | --- |
+| Inject only a local source timeout after a confirmed exit, then redeliver through the helper | Ordinary Inspect still fails. Exactly one guest request, two fresh source reads on retry, one bound durable terminal and an accepted reboot inventory. |
+| Combine a root deadline with a data mismatch, panic, cancellation, journal failure or failed sync | Refusal even when the outward error includes the timeout sentinel. No terminal or lock release. |
+| Change each signed field, use an expired or untrusted grant, expire it while queued or during verification | No new publication. An exact authorized delivery alone can proceed. |
+| Race concurrent deliveries, close, route replacement, session replacement or helper loss | One serialized outcome at most. Stale sessions cannot act. Generic cleanup cannot settle an unfinished stop. |
+| Swap either disk, directory or journal, introduce a link, reuse a network resource or add a successor | Refuse without touching the replacement. Keep original ownership and evidence. |
+| Interrupt every lifecycle publication barrier, lose the helper reply, restart the node before and after each outbox write | Ambiguous publication stays fenced. A proven terminal replays unchanged. The control plane commits once with reservations held. |
+| Run a disposable installed drill with a controlled interruption and a separate normal [R8 run](../runbooks/r8-fresh-install-drill.md) | Record sanitized stage timing, attempt counts, stop watch, durable records, exact completion, authorized delete and independent cleanup. A normal stop alone cannot prove recovery. |

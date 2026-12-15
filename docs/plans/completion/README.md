@@ -108,9 +108,9 @@ The planning baseline is local commit `b2451d8c31d976fb1fc10512e52e651671520a81`
 |---|---|---|
 | Required tasks | 50 total, 5 done, 42 in progress, 3 TODO | Require reviewed evidence for every criterion. [M1-01](../../reports/m1-component-review-2026-12-14.md) and [M4-05](../../reports/s22-snapshot-browser-2026-12-14.md#source-disk-size-and-retention) join the bounded M0-03, M0-06 and M5-04 results. |
 | Milestone gates | 0 of 8 formally closed | Named review, precise candidate, evidence, residual risks and decision for each gate |
-| Findings requiring action | 119 open, 50 needing lab proof, 1 proposed exception | Every row has an explicit supported disposition. No confirmed blocker remains unresolved. |
+| Findings requiring action | 120 open, 50 needing lab proof, 1 proposed exception | Every row has an explicit supported disposition. No confirmed blocker remains unresolved. |
 | Other findings | 475 fixed and 55 accepted risks | Verify affected fixes and confirm that each exception still applies to the target release. |
-| December findings | INS-46 open, SNP-59 and SNP-60 need lab proof | Verify teardown and reinstall, queue recovery and restore admission on the installed candidate |
+| December findings | INS-46 and LNX-24 open, SNP-59 and SNP-60 need lab proof | Verify stop, teardown and reinstall, queue recovery and restore admission on the installed candidate |
 
 The [G0 review](../../reports/g0-gap-review-2026-12-14.md) maps all twelve
 M0 tasks to their evidence and outstanding decisions. It recommends
@@ -124,7 +124,7 @@ holding the gate. The human reviewer still needs the two-host report.
 | [Integration queue](integrations.csv) | 13 proposed roles for optional integrations. Use their [briefs](integrations.md) and the original handoff. Keep these separate from formal milestone counts. |
 | [Delegation briefs](delegation.md) | Copy the common handoff plus the card matching the assignment ID. Each card defines scope, expected work and observable results. |
 | [Milestone ledger](milestones.csv) | One row per required task with the original acceptance text, primary owner, collaborators, lab routes and gate reviewer. |
-| [Findings ledger](findings.csv) | 697 original IDs and three added during execution with severity and status, primary owner, lab routes and review lead. Register anchors resolve relative to this directory. Use the register for current status. The ledger preserves baseline status and links subsequent evidence. |
+| [Findings ledger](findings.csv) | 697 original IDs and four added during execution with severity and status, primary owner, lab routes and review lead. Register anchors resolve relative to this directory. Use the register for current status. The ledger preserves baseline status and links subsequent evidence. |
 
 The [ledger check](../../../internal/docscheck/completion_test.go) checks assignment references and register coverage. A verified assignment covers only the work in its result column. The [findings register](../../security/findings-register.md), tracker and [owner decisions](../../decisions-brief.md) remain authoritative. A mapped ID is a responsibility to investigate and verify. It does not declare the original diagnosis current. Preserve historic evidence, link superseding results and do not silently change the denominator.
 
@@ -167,12 +167,14 @@ Refill a slot as soon as it frees up. Pick the earliest eligible row by candidat
 
 ### December findings
 
+- **[LNX-24](../../security/findings-register.md#lnx-24)** remains open. [Paris step 7](../../reports/r8-fresh-install-drill-2026-12-15.md#step-7-failed-during-stop) lost the stop terminal after VMM exit. Require a successful installed stop and deletion, then verify recovery from interrupted verification separately.
+
 - **[INS-46](../../security/findings-register.md#ins-46)** remains open. The [December refusal](../../reports/r8-fresh-install-drill-2026-12-13.md#final-cleanup-and-open-finding) led to a [mixed teardown fixture](execution.md#mixed-teardown) and [ownership checks](execution.md#teardown-scope). L14 still needs an authenticated inventory, plan, check, apply, receipt verification and reinstall with all history retained.
 - **[SNP-59](../../security/findings-register.md#snp-59) and [SNP-60](../../security/findings-register.md#snp-60)** need installed evidence. The [queue and restore tests](execution.md#snapshots) cover independent progress and a missing immutable initramfs. L02 and L09 must verify the relevant installed paths. The original 47 repeated calls remain unexplained.
 
 ### Proposed blocker routing
 
-Of the 170 actionable findings, 9 have proposed blocker severity, 38 high, 89 medium and 34 low. The original 11 proposed blockers include SEC-03 under a beta exception and REL-01 marked fixed. Revalidate both at release review. Prioritize actual unresolved risk, using the full register descriptions.
+Of the 171 actionable findings, 9 have proposed blocker severity, 39 high, 89 medium and 34 low. The original 11 proposed blockers include SEC-03 under a beta exception and REL-01 marked fixed. Revalidate both at release review. Prioritize actual unresolved risk, using the full register descriptions.
 
 | Proposed blockers still requiring action | Primary work | Proof or decision |
 |---|---|---|

@@ -2,10 +2,16 @@ package hostruntime
 
 import (
 	"context"
+	"errors"
 	"github.com/shapehost/shapebox/internal/guestprotocol"
 	"os"
 	"reflect"
 )
+
+// ErrPersistentSourceTimeout identifies a deadline during post-exit disk
+// verification. It says nothing about the integrity of either source or
+// whether cleanup completed. It is distinct from a caller timeout.
+var ErrPersistentSourceTimeout = errors.New("persistent source image verification timed out")
 
 // ShutdownEvidence distinguishes a guest poweroff from host resource cleanup.
 // Guest acknowledgement and process exit never establish filesystem cleanliness
@@ -119,6 +125,9 @@ func (m *PersistentManager) recordShutdown(phase string, evidence ShutdownEviden
 func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, stopID string) (PersistentStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.unfinishedShutdown {
+		return PersistentStatus{}, ErrRecoveryRequired
+	}
 	// Only the fence's checkpoint ownership selects the checkpoint stop
 	// (CKP-121). Any other refusal fails closed with the fence's error, as
 	// Start, Stop and Restart do.
@@ -164,6 +173,10 @@ func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, 
 		return m.active, e
 	}
 	evidence := ShutdownEvidence{Version: 1, StopOperationID: stopID, StartOperationID: id, StartCommandSHA256: commandSHA, GuestBootID: m.active.GuestBootID}
+	// The intent can be visible even when its write or sync fails.
+	// Fence generic cleanup before publication starts. Only a verified
+	// shutdown result can release the fence.
+	m.unfinishedShutdown = true
 	if e := m.recordShutdown("intent", evidence); e != nil {
 		return m.active, e
 	}
@@ -175,10 +188,11 @@ func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, 
 	if e != nil {
 		return m.active, e
 	}
-	if !result.validFor(m.active) {
+	if result.StopOperationID != stopID || !result.validFor(m.active) {
 		return m.active, ErrRecoveryRequired
 	}
 	m.active.Shutdown = &result
+	m.unfinishedShutdown = false
 	// The backend has already observed death and cleaned resources. Stop is now
 	// idempotent; the existing durable terminal path and reservation rules remain.
 	if e = m.stopLocked(); e != nil {

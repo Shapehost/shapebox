@@ -699,3 +699,4 @@ GOV-03,low,fixed,G7,,G7,../../security/findings-register.md#gov-03,verify on imp
 INS-46,high,open,S01,L14,G1,../../security/findings-register.md#ins-46,Two-fork offline comparator passed. Trusted issuer and installed L14 remain open.,../../design/teardown-inventory-issuer.md#ordinary-and-warm-forks-under-the-same-lock
 SNP-59,high,open,S22,L02 L09,G4,../../security/findings-register.md#snp-59,needs-lab-evidence,execution.md#snapshots
 SNP-60,medium,open,S22,L02,G4,../../security/findings-register.md#snp-60,needs-lab-evidence,execution.md#snapshots
+LNX-24,high,open,S13,L04,G2,../../security/findings-register.md#lnx-24,Pending after VMM exit. Verify installed stop and safe post-exit recovery.,../../reports/r8-fresh-install-drill-2026-12-15.md#step-7-failed-during-stop

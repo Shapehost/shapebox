@@ -134,3 +134,37 @@ waiting 133 seconds. It does not show uninterrupted readiness or identify
 the cause of the Paris shutdown. The separate [R8 reboot check](../runbooks/r8-fresh-install-drill.md#offline-reboot-review)
 checks sampled evidence only. All five synthetic reviewer tests passed
 with Python 3.9, 3.11, 3.12 and 3.13 at `fe9edf8fa`.
+
+## Accounting for time outside the receipt
+
+The [Paris workload](r8-fresh-install-drill-2026-12-15.md#renewal-under-load)
+renewed with 2.596 seconds of validity remaining. The initial receipt
+covered 54.476 seconds, but issuance to acceptance took 64.658 seconds.
+The original schedule added 45 seconds to the receipt alone. That left
+out preparation and reporting time.
+
+The [node schedule](../../internal/nodeclient/qualification.go) now takes
+the longer of two durations. Receipt start and finish come from the node.
+Challenge issuance and acceptance come from the control plane. Each
+difference uses a single clock. The same 45-second allowance covers a
+30-second heartbeat interval and 15 seconds of additional work. The
+lead stays between one and three minutes. A slow replay may therefore
+trigger earlier work on the next cycle. The server still determines
+acceptance, freshness and expiry.
+
+For those initial measurements the lead changes from 99.476 to 109.658
+seconds. That is a scheduling threshold. The next eligible heartbeat
+determines when the request actually starts. No improvement in installed
+renewal margin has been measured yet. The change does not prevent a long
+serialized smoke from delaying the next heartbeat.
+
+The duration tests passed five times with Go race instrumentation.
+Five isolated Linux ARM64 runs also covered persisted restart, including
+a 54-second receipt, 65-second issuance-to-acceptance interval and 105
+seconds until expiry. The test required renewal with unchanged validity.
+
+The Linux ARM64 history test at `2a63bba0c` passed 1,150 simulated
+cycles at a 720-second interval, covering the 180-second maximum lead.
+The historical 867.5-second control also passed. Both tests include
+restarts, generation changes and a refusal interval. This verifies
+retention under simulated time, independent of installed uptime.

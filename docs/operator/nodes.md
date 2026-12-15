@@ -1402,15 +1402,15 @@ older binary still needs host root.
 
 The control plane accepts a successful smoke result for 15 minutes.
 For a current acceptance the agent checks the remaining time on each
-heartbeat. It starts renewal when that time falls to the duration of
-the last accepted smoke plus 45 seconds, bounded between 60 and 180
-seconds. That margin allows one target heartbeat interval and 15 seconds
-of overhead. The duration comes from the validated receipt and survives
-an agent restart.
+heartbeat. It uses the longer of the last accepted smoke duration
+and the time from challenge issuance to acceptance. Both measurements
+survive restart. The agent adds 45 seconds for one heartbeat interval
+and 15 seconds of overhead, then limits the result to 60–180 seconds.
 
-For example, after an 83-second smoke the agent targets renewal with
-128 seconds left. With a 15-second smoke it keeps the original 60-second
-window. The check can run late during long generation probes or lifecycle
+For example, if the smoke took 83 seconds and issuance to acceptance
+took 95 seconds, renewal starts at the first check with 140 seconds
+or less remaining. If both took at most 15 seconds the lead stays
+at 60 seconds. The check can run late during long generation probes or lifecycle
 operations. Track [heartbeat timing and generation outcomes](../generation-measurement.md#heartbeat-timing)
 separately. A missing generation or expired heartbeat can still remove
 readiness. Earlier scheduling gives no extra validity to existing
