@@ -2218,6 +2218,29 @@ inputs. At `abf5b012a` the [cadence test](../../../internal/audit/checkpoint_inp
 verified 115,200 synthetic signatures in 59,216,895 bytes, equivalent to
 400 days at five-minute intervals. It did not process real events or
 exercise database comparison at that volume.
+
+At `323bad2d22bf19ac3badc5bd7a6f87f50ca11dfd`, the
+[PostgreSQL comparison](../../../internal/audit/checkpoint_cadence_integration_test.go)
+passed in 19.50 seconds on macOS ARM64 with Go 1.27.3. The recorder wrote
+115,200 synthetic events to a disposable PostgreSQL 16.16 cluster on
+loopback with the append-only triggers enabled. After revoking audit write
+access, the test signed one checkpoint per event with a fixture key.
+The parser accepted 58,756,095 bytes. The verifier covered every event
+without an unsigned tail. Changing the final checkpoint hash and signing
+it again returned `anchor_mismatch` at sequence 115,200 with no coverage.
+The temporary cluster was stopped and removed.
+
+To repeat on a disposable superuser test database, set
+`SHAPEBOX_TEST_DATABASE_URL` and require an explicit pass.
+
+```sh
+SHAPEBOX_TEST_AUDIT_CADENCE=1 go test -tags integration -count=1 -v -timeout=5m \
+  -run '^TestCheckpointCadencePostgreSQL$' ./internal/audit
+```
+
+Only checkpoint timestamps simulated five-minute intervals. The database
+clock supplied event times during the run. This checks record count and
+comparison behavior, with no evidence of sustained load or 400-day expiry.
 Production signing, export, freshness and retention enforcement remain open.
 
 ## Locked teardown comparison on 15 December
