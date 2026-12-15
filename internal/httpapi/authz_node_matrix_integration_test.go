@@ -310,6 +310,9 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 	}
 
 	before := f.digest(t)
+	if before["audit_events"] == "" {
+		t.Fatal("cross-node digest omitted the audit log")
+	}
 	t.Run("other-node-names-victim-records", func(t *testing.T) {
 		for _, r := range authzNodeRoutes {
 			if r.Resource == "" {
@@ -397,9 +400,14 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 	x.markers = append(x.markers, challenge)
 
 	// Certificate-scoped routes answer the caller's own state, which may
-	// write the caller's own rows (heartbeat, challenge); only the leak check
-	// applies.
+	// write the caller's own rows (heartbeat, challenge); check for both leaks and incorrect audit attribution.
 	t.Run("other-node-certificate-scoped", func(t *testing.T) {
+		// SEC-07: these routes may write legitimate caller events. A new
+		// success must never identify the victim as actor, certificate or target.
+		var boundary int64
+		if err := f.db.QueryRowContext(f.ctx, "SELECT coalesce(max(seq),0) FROM audit_events").Scan(&boundary); err != nil {
+			t.Fatal(err)
+		}
 		for _, r := range authzNodeRoutes {
 			if r.Resource != "" || r.Reach == reachToken {
 				continue
@@ -415,6 +423,16 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 			if m := x.leak(got); m != "" {
 				t.Errorf("%s: other node's answer names victim identifier %s: %s", r.Path, m, got)
 			}
+		}
+		fingerprint := sha256.Sum256(f.nodeCert.Raw)
+		var attributed bool
+		if err := f.db.QueryRowContext(f.ctx, `SELECT EXISTS (
+ SELECT 1 FROM audit_events WHERE seq > $1 AND outcome IN ('succeeded','accepted')
+ AND (actor_id='node-a' OR node_cert_fingerprint=$2 OR target_id='node-a'))`, boundary, fingerprint[:]).Scan(&attributed); err != nil {
+			t.Fatal(err)
+		}
+		if attributed {
+			t.Error("another node caused a successful audit event naming the victim")
 		}
 	})
 
