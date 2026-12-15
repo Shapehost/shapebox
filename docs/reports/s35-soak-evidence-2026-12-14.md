@@ -339,3 +339,27 @@ starting drain. The independent canary verdict remains separate.
 
 The soak package and harness passed three times with Go race detection
 at `a78017aba`. No installed time accrued toward the 72-hour requirement.
+
+## Storage pressure evidence on 15 December
+
+At `211c7e015` a runner configured for storage pressure passed with
+only a successful create. It also passed with a failed pressure command
+at the allowed action failure ratio. In both cases its combined report
+passed when a second tenant completed a pressure command.
+
+At `9b6b97615` the [per-run check](../../internal/soak/report.go)
+requires a successful command in the configured runner’s own steady
+interval. The [offline tests](../../internal/soak/pressure_evidence_test.go)
+exercise the runner with simulated guest exit codes 0 and 1, then replay
+single and overlapping recordings. They cover missing, failed, malformed
+and mistimed events, valid evidence and a tenant with pressure disabled.
+
+```sh
+go test -race -shuffle=on -count=3 ./internal/soak -run '^TestStoragePressure'
+```
+
+All three tests passed in three shuffled race-enabled runs on macOS
+alongside 36 related reporting tests. Go vet passed for the soak package
+and harness on macOS ARM64 and for Linux AMD64 with cgo disabled.
+No guest data was written. Sustained disk pressure, concurrent snapshots
+and the 72-hour installed run remain open for M7-04.

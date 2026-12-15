@@ -87,7 +87,13 @@ Strict JSON: unknown fields are rejected. Durations are strings.
 - Optional `session_argv` and `storage_pressure_argv` replace the guest
   commands. By default, storage pressure overwrites one fixed 256 MiB file per
   machine with `dd ... conv=fsync`, so the pressure is bounded and is released
-  when the machine is deleted.
+  when the machine is deleted. With a positive `mix.storage_pressure`,
+  each run must record at least one successful pressure command during
+  its own steady interval. The event must identify a configured workload
+  worker and a harness machine, with no error, lifecycle step or operation
+  ID. A successful command establishes exit zero. Check the actual command
+  and filesystem measurements separately to assess bytes written and
+  sustained pressure.
 - Optional `"preserve_on_failure": true` keeps a failed machine for typed
   recovery instead of draining it. See
   [preserving a failed machine](#preserving-a-failed-machine). It is off by
@@ -714,6 +720,7 @@ malformed scrapes and older recordings.
 | `leak_checks` | samples per target | no successful baseline or final sample for that target |
 | `state_loss` | canary events (only with `state_canary`; otherwise `skipped`) | any typed marker mismatch, or no verification completed ([canaries](#state-loss-canaries)) |
 | `kernel_objects` | `inventory/` per node (otherwise `skipped`) | an object only in the final inventory, or an incomplete pair ([inventory](#kernel-object-inventory)) |
+| `run_storage_pressure` | each run with positive `mix.storage_pressure`, alone or combined | no qualifying successful steady pressure command in that run |
 | `run_canary_verifications` | each run with canaries, alone or combined | no qualifying [steady lifecycle verification](#per-run-canary-evidence) in that run |
 | `run_stream_sessions` | `combine` per run with stream weight | no successful session with verified traffic during that run’s steady interval |
 | `combined_window` | `combine` only | a missing steady start or final sample, or no steady time shared by all runs |
