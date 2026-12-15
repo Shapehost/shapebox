@@ -112,6 +112,8 @@ func TestTeardownOwnerRestart(t *testing.T) {
 		{"wrong observation node", `UPDATE machine_runtime_observations SET node_id='node-b' WHERE operation_id=$1`, head.OperationID},
 		{"missing ack", `DELETE FROM machine_command_receipts WHERE operation_id=$1`, head.OperationID},
 		{"missing predecessor stop", `DELETE FROM machine_stops WHERE operation_id=$1`, stop.OperationID},
+		{"predecessor stop request digest", `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE id=$1`, stop.OperationID},
+		{"predecessor stop extra field", `UPDATE operations SET desired_state=desired_state || '{"extra":true}'::jsonb WHERE id=$1`, stop.OperationID},
 		{"stop digest", `UPDATE machine_stops SET receipt_sha256=decode(repeat('00',32),'hex') WHERE operation_id=$1`, stop.OperationID},
 		{"missing head observation", `DELETE FROM machine_runtime_observations WHERE operation_id=$1`, head.OperationID},
 		{"observation digest", `UPDATE machine_runtime_observations SET request_sha256=decode(repeat('00',32),'hex') WHERE operation_id=$1`, head.OperationID},
