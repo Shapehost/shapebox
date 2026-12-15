@@ -4,9 +4,7 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -30,29 +28,6 @@ func auditReaderDSN(t *testing.T, f rolesplittest.Fixture) string {
 	name := stdlib.RegisterConnConfig(f.RuntimeConfig())
 	t.Cleanup(func() { stdlib.UnregisterConnConfig(name) })
 	return name
-}
-
-func checkpointTestSigner(t *testing.T) (ed25519.PublicKey, [32]byte, func(uint64, []byte) string) {
-	t.Helper()
-	// Encode the signed fields independently of the verifier. These disposable
-	// fixtures have no successor key, so all three successor fields are empty.
-	pub, key, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	installation := sha256.Sum256([]byte("test installation"))
-	macID := sha256.Sum256([]byte("test MAC identifier"))
-	keyID := sha256.Sum256(pub)
-	sign := func(seq uint64, hash []byte) string {
-		created := uint64(1797296000123456) + seq
-		message := []byte("shapebox/audit-checkpoint/v1\x00")
-		for _, field := range [][]byte{installation[:], binary.BigEndian.AppendUint64(nil, seq), hash, binary.BigEndian.AppendUint64(nil, created), keyID[:], macID[:], nil, nil, nil} {
-			message = binary.BigEndian.AppendUint32(message, uint32(len(field)))
-			message = append(message, field...)
-		}
-		return fmt.Sprintf(`{"seq":%d,"installation_id":"%x","created_micros":%d,"mac_key_id":"%x","row_hash":"%x","key_id":"%x","signature":"%x"}`+"\n", seq, installation, created, macID, hash, keyID, ed25519.Sign(key, message))
-	}
-	return pub, installation, sign
 }
 
 func checkSignedRetentionBoundary(t *testing.T, database string, boundary audit.CheckpointCandidate, head []byte) {

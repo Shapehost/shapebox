@@ -21,6 +21,11 @@ func readResumeRetirementInput(path string) ([]byte, error) {
 // readOwnedFile reads one absolute, caller-owned, single-link regular file
 // that no other user can write, of 1..limit bytes, without following links.
 func readOwnedFile(path string, limit int64, fail error) ([]byte, error) {
+	return readOwnedFileBounds(path, 1, limit, 0022, fail)
+}
+
+// Apply size and permission checks to the same descriptor used for the read.
+func readOwnedFileBounds(path string, minimum, limit int64, forbidden os.FileMode, fail error) ([]byte, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, fail
 	}
@@ -31,7 +36,7 @@ func readOwnedFile(path string, limit int64, fail error) ([]byte, error) {
 	f := os.NewFile(uintptr(fd), "retirement-input")
 	defer f.Close()
 	var before, after unix.Stat_t
-	if unix.Fstat(fd, &before) != nil || before.Mode&unix.S_IFMT != unix.S_IFREG || before.Uid != uint32(os.Geteuid()) || before.Nlink != 1 || before.Mode&0022 != 0 || before.Size < 1 || before.Size > limit {
+	if unix.Fstat(fd, &before) != nil || before.Mode&unix.S_IFMT != unix.S_IFREG || before.Uid != uint32(os.Geteuid()) || before.Nlink != 1 || os.FileMode(before.Mode)&forbidden != 0 || before.Size < minimum || before.Size > limit {
 		return nil, fail
 	}
 	raw, e := io.ReadAll(io.LimitReader(f, limit+1))
