@@ -80,6 +80,11 @@ control](reports/heartbeat-spacing-2026-12-15.md) used a different
 revision. Neither synthetic run establishes the cause of an installed
 delay.
 
+To reproduce the local test revision in a fresh checkout, apply
+`git cherry-pick --no-commit 4b9394c34` on `1035d18f0`. Verify that
+`git write-tree` returns `cbc479286e532b838bd8a5d7143f887f035aa5e8`
+before running the fixture.
+
 Distinguish these outcomes when reading inventory.
 
 - If only the heartbeat expires, the last policy approval can remain
