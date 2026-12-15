@@ -157,7 +157,8 @@ func TestSnapshotPortabilityNoLiveCaptureAfterRestart(t *testing.T) {
 	if _, err := s.AckCommand(ctx, cert, c.OperationID, c.SHA256()); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.ObserveRuntime(ctx, cert, runtimeReport(*c, "running", true)); err != nil {
+	running := runtimeReport(*c, "running", true)
+	if _, _, err := s.ObserveRuntime(ctx, cert, running); err != nil {
 		t.Fatal(err)
 	}
 	if got, replay, err := s.CreateSnapshot(ctx, "operator", "project", source.MachineID, "before-restart"); err != nil || !replay || got.ID != prior.ID || got.ManifestSHA256 != prior.ManifestSHA256 {
@@ -169,5 +170,36 @@ func TestSnapshotPortabilityNoLiveCaptureAfterRestart(t *testing.T) {
 	var single bool
 	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM disk_snapshots)=1 AND (SELECT count(*) FROM snapshot_operations)=1 AND (SELECT count(*) FROM snapshot_reservations WHERE released_at IS NULL)=1`).Scan(&single); err != nil || !single {
 		t.Fatal("unexpected capture or hold", err)
+	}
+
+	// Replaying the original stop cannot stop the new incarnation. A fresh
+	// request must bind the second stop and its shutdown evidence to this start.
+	stop := func(key string, wantReplay bool) StopRequest {
+		t.Helper()
+		got, replay, err := s.Stop(ctx, "operator", "project", c.MachineID, key)
+		if err != nil || replay != wantReplay {
+			t.Fatalf("stop %q replay=%t: %v", key, replay, err)
+		}
+		return got
+	}
+	if old := stop("stop-"+source.MachineID, true); old.OperationID != prior.Command.StopOperationID || old.CreateOperationID != source.OperationID {
+		t.Fatal("historical stop changed identity")
+	}
+	second := stop("after-restart", false)
+	if second.CreateOperationID != c.OperationID || second.OperationID == prior.Command.StopOperationID {
+		t.Fatal("second stop reused prior incarnation")
+	}
+	result := completeSnapshotStop(t, s, ctx, cert, c, running, second, true)
+	if stop("after-restart", true) != second {
+		t.Fatal("completed stop retry changed identity")
+	}
+	if receipt, replay, err := s.CompleteStop(ctx, cert, result); err != nil || !replay || receipt.OperationID != second.OperationID {
+		t.Fatal("second stop completion retry", replay, err)
+	}
+	fresh := snapshotReady(t, s, ctx, cert, *c, "after-restart")
+	if fresh.ID == prior.ID || fresh.Command.StopOperationID != second.OperationID ||
+		fresh.Command.SourceStartOperationID != c.OperationID || fresh.Command.SourceGeneration != m.Generation ||
+		fresh.Command.ShutdownEvidenceSHA256 != hostruntime.ShutdownEvidenceSHA256(*result.Status.Shutdown) {
+		t.Fatal("snapshot did not use the restarted machine's clean stop")
 	}
 }
