@@ -69,10 +69,36 @@ historical receipt after checking current administrator and session authority;
 it does **not** reapply access changed/removed by a later command. Inspect current
 membership separately. A receipt proves the transaction, not continuing access.
 
-Inventory returns at most 256 rows with `truncated:true` when more exist. This
-initial bounded inventory has no pagination; do not treat a truncated response
-as a complete account/project inventory. Member inventory includes disabled
-status. All inventory and changes require current platform-admin authority.
+## Inventory and dashboard editing
+
+Each inventory page contains at most 256 entries in ascending ID order. When
+`truncated` is true, pass the **last returned ID** as `--after` to the same
+command. Repeat until `truncated` is false. Use the same project throughout
+a member listing. The API accepts a single `?after=ID` on these GET routes.
+The cursor is exclusive and uses 32 lowercase hexadecimal characters.
+
+```sh
+shapebox user admin-users --after LAST_USER_ID
+shapebox user admin-projects --after LAST_PROJECT_ID
+shapebox user project-members --project PROJECT_ID --after LAST_MEMBER_ID
+```
+
+Every page checks current platform administrator authority. Concurrent updates
+can change the view between pages. For example, a new ID below the cursor will
+only appear after restarting the listing. Member entries include disabled status.
+
+In the dashboard, sign in as a platform administrator and choose **Manage
+memberships**. Select a project and an existing account. Check the current
+role, then choose a role and **Review role**, or choose **Review removal**.
+Verify the project and user IDs and the proposed change. **Cancel** sends
+no change. **Confirm change** submits once and refreshes the member list.
+If the outcome is uncertain, use **Refresh inventory** and check access before
+trying again. The editor stops if any listing exceeds 200 pages or cannot
+be loaded completely. Use the paginated CLI to inspect larger inventories.
+
+Project ownership alone does not grant administrator access. Opening the editor
+does not enroll the administrator in a project. Disabled members can be removed
+but cannot receive a role. Keep at least one enabled owner.
 
 ## API and durable authorization
 
@@ -103,9 +129,9 @@ use canonical migrations and normal bootstrap/provision/login APIs to cover
 ordinary-user isolation, last-owner concurrency, historical replay after removal,
 admin demotion/session revocation and a real PostgreSQL lock-wait revocation race.
 A separate HTTP integration test covers CSRF/origin, unknown admin injection,
-one-shot conflict and normal project discovery. Direct SQL appears only to
+one-shot conflict and normal project discovery. Those tests use direct SQL to
 simulate administrator authority changes and hold a session lock in adversarial
-tests; it is not the provisioning workflow.
+tests. The browser fixture also seeds synthetic rows to exercise pagination.
 
 Actual PostgreSQL execution, installed API acceptance and browser/device behavior
 must be recorded separately. No M1/M3 or whole-project completion is implied by
