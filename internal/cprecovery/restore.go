@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
@@ -173,6 +174,13 @@ func (o RestoreOptions) CheckKeyInputs() error {
 	return err
 }
 
+// Restore attestations and startup receipts must give a single answer for
+// each field. Reject duplicate names at every depth and require exact JSON
+// tags so a case variant cannot override a refusal.
+func decodeRestoreEvidence(raw []byte, out any) error {
+	return jsonv2.Unmarshal(raw, out, jsonv2.RejectUnknownMembers(true))
+}
+
 func (o RestoreOptions) attestation(v VerifiedBackup) (string, error) {
 	if o.Mode == ModeFenced {
 		if o.AttestationPath != "" {
@@ -188,7 +196,7 @@ func (o RestoreOptions) attestation(v VerifiedBackup) (string, error) {
 		return "", errors.New("attestation must be a protected private file")
 	}
 	var a Attestation
-	if strictJSON(raw, &a) != nil || a.Version != 1 {
+	if decodeRestoreEvidence(raw, &a) != nil || a.Version != 1 {
 		return "", errors.New("attestation is malformed")
 	}
 	switch {

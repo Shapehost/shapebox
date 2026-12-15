@@ -128,6 +128,10 @@ func TestScheduledTakeoverAcrossClusters(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts.AttestationPath = filepath.Join(privateDir(t), "attestation.json")
+	// A second, affirmative assertion cannot supersede a contradictory
+	// history. Refuse before installing even the matching key bundle.
+	writeSecret(t, opts.AttestationPath, append([]byte(`{"no_writes_after_backup":false,`), evidence[1:]...))
+	refuseUntouched("identity")
 	writeSecret(t, opts.AttestationPath, evidence)
 	opts.KeyBundle = stale
 	refuseUntouched("keys")
