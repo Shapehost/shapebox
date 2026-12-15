@@ -170,4 +170,11 @@ SELECT on the two tables and inventory view captured the synthetic
 accepted qualification. The verifier reproduced the receipt digest
 after the JSONB round trip and checked the lane profile. The collector
 refused both pending and retired qualifications without creating output.
-Each cluster was removed. Installed Android qualification remains open.
+Each cluster was removed.
+
+The integration test also checks that changing the node epoch or generation
+makes the inventory stale. It then uses separate synthetic challenges with
+a mismatched receipt operation ID or generation and a recomputed digest.
+The inventory still reports current smoke in both cases. The collector
+must refuse both without writing a file. Installed Android qualification
+remains open.
