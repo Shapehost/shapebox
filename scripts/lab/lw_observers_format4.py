@@ -35,6 +35,10 @@ def derive(name, source):
 
     if name == OPS:
         replace(old[HELPER], HELPER, 2)
+        replace('    filesystems.append((name, path))', """    if any(key == name for key, _ in filesystems):
+        print('refused: duplicate filesystem label')
+        sys.exit(2)
+    filesystems.append((name, path))""")
         # Keep both scrapes on the literal loopback origin, including on 3xx.
         replace('    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))',
                 '''    class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -59,6 +63,41 @@ def derive(name, source):
         replace('json.dumps(doc, sort_keys=True', 'json.dumps(doc, allow_nan=False, sort_keys=True')
     elif name == NET:
         replace(old[CONFIG], CONFIG)
+        replace('import hashlib, json, os', 'import hashlib, ipaddress, json, os')
+        replace('def run_json(argv, label):', """def check_ip_rows(argv, rows):
+    if 'neigh' in argv:
+        for row in rows:
+            address = row.get('dst')
+            if not isinstance(address, str):
+                raise ValueError('missing neighbour address')
+            parsed = ipaddress.ip_address(address)
+            if (('-6' in argv and parsed.version != 6)
+                    or ('dev' in argv and row.get('dev', 'tap0') != 'tap0')
+                    or not isinstance(row.get('state', []), list)):
+                raise ValueError('invalid neighbour')
+    if 'addr' in argv and rows:
+        if len(rows) != 1 or rows[0].get('ifname') != 'tap0' or not isinstance(rows[0].get('addr_info'), list):
+            raise ValueError('invalid address interface')
+        for row in rows[0]['addr_info']:
+            if (not isinstance(row, dict) or row.get('family') != 'inet6'
+                    or not isinstance(row.get('local'), str) or ipaddress.ip_address(row['local']).version != 6
+                    or type(row.get('prefixlen')) is not int or not 0 <= row['prefixlen'] <= 128):
+                raise ValueError('invalid IPv6 address')
+
+
+def run_json(argv, label):""")
+        replace("doc['host'] = host", """def conntrack(value, label):
+    if value is None or not re.fullmatch(r'[0-9]{1,10}', value) or int(value) >= 1 << 32:
+        problems.append(label + ': invalid conntrack reading')
+        return None
+    return value
+
+
+for key in ('nf_conntrack_count', 'nf_conntrack_max'):
+    host[key] = conntrack(host[key], key)
+doc['host'] = host""")
+        replace('clean(count.strip()) if count is not None else None',
+                'conntrack(count.strip(), ns) if count is not None else None')
         # Empty lists can be valid. Missing output or an object instead of
         # an ip list cannot establish absence. nft has its own schema.
         replace('        return json.loads(out) if out.strip() else []', """        data = json.loads(out)
@@ -67,6 +106,7 @@ def derive(name, source):
                 raise ValueError('invalid ip list')
             if 'route' in argv and not all(isinstance(item.get('dst'), str) and item['dst'] for item in data):
                 raise ValueError('invalid route')
+            check_ip_rows(argv, data)
         return data""")
         replace("    c['tap0'] = {", """    if (t.get('ifname') != 'tap0' or type(t.get('ifindex')) is not int or t['ifindex'] <= 0
             or not re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', str(t.get('address', '')), re.I)):
@@ -94,6 +134,10 @@ def derive(name, source):
     elif name == MEM:
         replace(old[HELPER], HELPER, 3)
         replace(old[NODE], NODE)
+        replace("    doc['boot_id'] = read('/proc/sys/kernel/random/boot_id').strip()", """    doc['boot_id'] = read('/proc/sys/kernel/random/boot_id').strip()
+    if not re.fullmatch(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', doc['boot_id']):
+        problems.append('invalid boot_id')
+        doc['boot_id'] = None""")
         # A failed or restarting service is observable. A missing unit is not.
         replace('def show(unit, props):', """def show(unit, props):
     props = ('LoadState',) + props""")
@@ -107,7 +151,7 @@ def derive(name, source):
             raise OSError('reading exceeds limit')
         return raw.decode('utf-8', 'replace')""")
         replace("    return v if re.fullmatch(r'max|[0-9]{1,20}', v) else clean(v)",
-                """    if not re.fullmatch(r'max|[0-9]{1,20}', v):
+                """    if not re.fullmatch(r'[0-9]{1,20}', v) and not (v == 'max' and path.endswith('.max')):
         problems.append(label + ': invalid value')
         return None
     return v""")

@@ -29,6 +29,18 @@ if [ -n "${DB+set}" ]; then''', 1)
     start = text.index('lines = [l for l in rows')
     end = text.index("doc['problems'] = problems")
     text = text[:start] + '''
+import datetime, re
+
+
+def timestamp(value):
+    if not isinstance(value, str) or not value.endswith(('Z', '+00:00')):
+        raise ValueError('expected UTC timestamp')
+    # PostgreSQL trims trailing fractional zeros. Python 3.9 fromisoformat
+    # accepts only three or six fractional digits.
+    fmt = '%Y-%m-%dT%H:%M:%S' + ('.%f' if '.' in value else '') + '%z'
+    return datetime.datetime.strptime(value, fmt)
+
+
 def unique_object(items):
     obj = dict(items)
     if len(obj) != len(items):
@@ -43,6 +55,7 @@ else:
     try:
         with open(3, 'r', encoding='utf-8') as stream:
             got = json.load(stream, object_pairs_hook=unique_object)
+        timestamp(got['now'])
         rows = got['machines']
         if (not isinstance(rows, list) or len(rows) != len(machines)
                 or {row['id'] for row in rows} != set(machines)):
@@ -51,6 +64,12 @@ else:
             exits = row['vmm_exits']
             if not isinstance(exits, list):
                 raise ValueError('invalid exits')
+            for event in exits:
+                if (not isinstance(event, dict) or not re.fullmatch('[a-f0-9]{32}', event['operation_id'])
+                        or event['class'] not in ('oom_killed_own_limit', 'oom_killed_ancestor', 'requested_stop',
+                                                  'signaled', 'exited', 'unknown')
+                        or timestamp(event['recorded_at']) < timestamp(event['first_recorded_at'])):
+                    raise ValueError('invalid exit record')
             row['vmm_exits'], row['vmm_exits_count'] = exits[-16:], len(exits)
         doc['now'], doc['machines'] = got['now'], rows
     except (ValueError, KeyError, TypeError, RecursionError, OSError):

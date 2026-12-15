@@ -120,15 +120,17 @@ only comparison digests. It does not derive fault actions.
 
 | Observer | Candidate SHA-256 for comparison only |
 | --- | --- |
-| L04 OPS-10 | `0547772995d7ffdfeda2da815a35d0a0304b9eccd3e0a0c99561ecce3bdaf2e6` |
-| L06 network | `c1fcc0846e63bb26e738b504ae106a08003e40843c09bd92bd156348e55912ca` |
-| L07 memory | `67c12bdffd9de78e204b5820817ca03abf2e6d6efff2d2c1d642a04ece5619b6` |
+| L04 OPS-10 | `8d5575c6a1be99173fd59f93a19104b9ef9dbe195a98184087612d25b2000f2e` |
+| L06 network | `460debe64b91ab64b387c941af72b8b878371186c840415fc342de4ba3430a29` |
+| L07 memory | `26cb149359aa17c2c0a9a12d2546fb84586f0acc498343ff7fc0dd27b4d5705e` |
 
 - L04 samples the current helper unit and delegated cgroup. It refuses
   redirects and differing helper PIDs across samples. Nonfinite metrics
   appear as JSON `null` and cannot satisfy a comparison. A repeated
   metric with the same label text in either scrape causes refusal, even
-  if the second reading would have satisfied the check. At `60346d2b1` the fresh
+  if the second reading would have satisfied the check. Each filesystem
+  label must occur only once so that one path cannot mask another.
+  At `60346d2b1` the fresh
   [installer](../../scripts/lab/release_n_lab02_install_v4.py) excludes
   `metrics_listen` from its exact node input fields. The [node](../../cmd/node-agent/main.go)
   only starts the listener when configured. Record **not configured** for
@@ -141,7 +143,10 @@ only comparison digests. It does not derive fault actions.
   and require complete regular files of 1 byte to 64 KiB before hashing.
   Empty command output and malformed IP lists cause refusal. An empty
   route list is valid. The observer requires a single tap0 link with a
-  positive interface index and a MAC address.
+  positive interface index and a MAC address. It checks host and namespace
+  conntrack readings as unsigned integers. It validates neighbour addresses
+  and checks that any IPv6 address rows belong to tap0, with well-formed
+  addresses and prefix lengths. Empty filtered address lists remain valid.
   The runtime still uses the existing namespace, nftables and veth prefixes.
 - L07 reads the current helper cgroup and both units and journals. It
   requires loaded units with all requested properties present and nonempty.
@@ -151,8 +156,9 @@ only comparison digests. It does not derive fault actions.
   and duplicate counters cause refusal. The observer reads through EOF
   within each file limit. An empty or malformed swap inventory yields
   `unknown` and a refusal. A header with no device rows is a valid read.
-  A complete sample alone cannot prove
-  service health or OOM recovery.
+  Boot IDs must have the Linux UUID format. Only limit files can report
+  `max`. Current and peak usage require numeric values. A complete sample
+  alone cannot prove service health or OOM recovery.
 
 Reproduce from a trusted checkout.
 
@@ -164,7 +170,7 @@ python3 -IB scripts/lab/lw_observers_format4.py
 go test -count=1 ./cmd/node-agent -run '^Test(HelperPollDeltas|HelperPollLoop|RelayTrafficMetrics|CgroupAndFilesystemObservation)$'
 ```
 
-All twelve [fixture tests](../../scripts/lab/test_lw_observers_format4.py)
+All fifteen [fixture tests](../../scripts/lab/test_lw_observers_format4.py)
 passed on Python 3.9.6 and 3.12.13 with identical candidate digests.
 They used relocated files, fake commands and a loopback HTTP server.
 The three historical pin tests, two inventory tests and selected node
@@ -178,12 +184,15 @@ injection took place.
 The [separate offline derivation](../../scripts/lab/lw7_cp_format4.py) checks
 the historical SHA-256 of `lw7-cp-vmm-exit.sh`. This observer was outside
 the eleven layout conflicts. Its comparison digest is
-`a9c527f03b2bb706e2bd62e4e8e3063da740dd0956e072368d01c3c8cbfbc1e5`.
+`f09315011d5b0fe342a3744ddeb38cc7bcdc121da457a0e5288267339afd2564`.
 
 The candidate rejects repeated fixture IDs before querying PostgreSQL.
 It keeps the host checks, database selection and read-only transaction.
 It reports machine rows only when each requested ID occurs exactly once
-and no other machine appears. Results pass through a pipe, and failures
+and no other machine appears. The observer requires a UTC query timestamp
+and checks every exit for a valid operation ID, a class from migration
+0077 and ordered UTC timestamps before limiting the output to 16 rows.
+Results pass through a pipe, and failures
 omit raw database diagnostics. Keep successful observations private.
 They include machine identities, reservation data, exit counts and up to
 16 recent exits per machine. An exit record alone cannot prove recovery.
@@ -196,7 +205,7 @@ python3 -IB scripts/lab/test_lw7_cp_format4.py
 python3 -IB scripts/lab/lw7_cp_format4.py
 ```
 
-The five [fixture tests](../../scripts/lab/test_lw7_cp_format4.py) used a
+The six [fixture tests](../../scripts/lab/test_lw7_cp_format4.py) used a
 relocated filesystem and fake database commands. They passed alongside
 the historical pin tests on Python 3.9.6 and 3.12.13. No live database
 or lab was contacted. Independent review, a separate pin after merge

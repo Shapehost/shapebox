@@ -84,6 +84,12 @@ class Observers(unittest.TestCase):
         self.assertIn('duplicate metric', doc['failure'])
         self.assertNotIn('all_match', doc)
 
+    def test_duplicate_filesystem_labels(self):
+        f = self.ops_fixture()
+        for volumes in (f'state={f.rt},state={f.state}', f'{f.fs()},runtime={f.rt}'):
+            with self.subTest(volumes=volumes):
+                self.assertIn('duplicate filesystem', f.observe(code=2, FILESYSTEMS=volumes))
+
     def test_loopback_metrics(self):
         f = self.ops_fixture()
         self.assertTrue(f.observe()['all_match'])
@@ -160,6 +166,30 @@ if [ -f "$FAKE/once" ]; then echo 778; else echo 777; touch "$FAKE/once"; fi
         (ns / 'ip_6_route_show.json').write_text('[]')
         self.assertEqual(old.LW6Run.observe(self, f, (old.ID1,))['observation'], 'complete')
 
+    def test_conntrack_and_network_rows(self):
+        f, _, _ = self.network_fixture()
+        ns = f.fake / 'ns' / ('ac-persistent-' + old.ID1)
+        host = f.root / 'proc/sys/net/netfilter'
+        for path, raw in [(ns / 'nf_conntrack_count', ''), (host / 'nf_conntrack_max', '-1'),
+                          (host / 'nf_conntrack_count', 'unavailable'),
+                          (ns / 'ip_6_addr_show_dev_tap0.json', '[{"ifname":"elsewhere","addr_info":[]}]'),
+                          (ns / 'ip_6_addr_show_dev_tap0.json', '[{"ifname":"tap0","addr_info":"invalid"}]'),
+                          (ns / 'ip_6_addr_show_dev_tap0.json', '[{"ifname":"tap0","addr_info":[{}]}]'),
+                          (ns / 'ip_neigh_show_dev_tap0.json', '[{}]'),
+                          (ns / 'ip_neigh_show_dev_tap0.json', '[{"dst":"10.0.0.1","dev":"elsewhere"}]')]:
+            with self.subTest(name=path.name, raw=raw):
+                before = path.read_bytes()
+                try:
+                    path.write_text(raw)
+                    self.assertEqual(old.LW6Run.observe(self, f, (old.ID1,), code=3)['observation'], 'refused')
+                finally:
+                    path.write_bytes(before)
+        # A filtered ip command can omit dev or return an empty list.
+        (ns / 'nf_conntrack_count').write_text('0')
+        (ns / 'ip_6_addr_show_dev_tap0.json').write_text('[]')
+        (ns / 'ip_neigh_show_dev_tap0.json').write_text('[{"dst":"10.0.0.1","state":["FAILED"]}]')
+        self.assertEqual(old.LW6Run.observe(self, f, (old.ID1,))['observation'], 'complete')
+
     def memory_fixture(self):
         f = old.LW7Fixture(self)
         f.h.rename(f.slice / current.HELPER)
@@ -190,6 +220,19 @@ if '-k' in sys.argv:
 """, 0o755)
         refused = old.LW7Observe.observe(self, f, code=3)
         self.assertIn('kernel journal: TimeoutExpired', refused['problems']['items'])
+
+    def test_boot_and_current_readings(self):
+        f = self.memory_fixture()
+        for path, raw in [(f.root / 'proc/sys/kernel/random/boot_id', ''),
+                          (f.root / 'proc/sys/kernel/random/boot_id', 'invalid'),
+                          (f.slice / current.HELPER / 'memory.current', 'max')]:
+            with self.subTest(name=path.name, raw=raw):
+                before = path.read_bytes()
+                try:
+                    path.write_text(raw)
+                    self.assertEqual(old.LW7Observe.observe(self, f, code=3)['observation'], 'refused')
+                finally:
+                    path.write_bytes(before)
 
     def test_required_memory_counters(self):
         f = self.memory_fixture()
