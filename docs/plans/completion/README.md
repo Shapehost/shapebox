@@ -26,6 +26,10 @@ passed in a local database fixture. The [15 December Paris installation](../../r
 ran a persistent machine through one qualification renewal. Only 2.596
 seconds remained before expiry. Stop stayed pending after VMM exit.
 Deletion and reboot remain unverified. The guest, server and key were removed.
+The [next installation](../../reports/r8-fresh-install-drill-2026-12-15-second.md)
+on `fd7cd103d` failed before VMM launch. Explicit stop and deletion
+cleared the failed create. Teardown, revocation and removal of the
+guest, server and key passed. Neither run verified a running stop.
 The Linux window ends on 15 December at 16:36 UTC,
 including cleanup.
 
@@ -69,7 +73,7 @@ at `5319f8aec` retained all 8,168 entries using Base64 with 161,747
 bytes to spare. The [15 December comparison](../../reports/network-manifest-d80d31278-2026-12-15.md)
 on `d80d31278` kept all 8,322 files with 146,837 bytes remaining. Both
 inventories rejected a modified file. At `31dcfb7b2` the [full G2 export](../../reports/network-manifest-g2-2026-12-15.md)
-kept 8,401 files with 138,856 bytes remaining. The [two-build check](execution.md#release-and-integration-evidence-on-15-december)
+kept 8,401 files with 138,856 bytes remaining. The [Paris candidate](../../reports/network-manifest-fd7cd103d-2026-12-15.md) retained 8,424 files with 136,610 bytes remaining. The [two-build check](execution.md#release-and-integration-evidence-on-15-december)
 also passed at `85a22a873`. Recheck the selected build before delivery. The [earlier lab build](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build)
 at `1072f7adf` remains separate. Both used disposable keys and neither
 was installed. Distribution remains on hold. The [execution log](execution.md#batch-four) separates
@@ -108,9 +112,9 @@ The planning baseline is local commit `b2451d8c31d976fb1fc10512e52e651671520a81`
 |---|---|---|
 | Required tasks | 50 total, 5 done, 42 in progress, 3 TODO | Require reviewed evidence for every criterion. [M1-01](../../reports/m1-component-review-2026-12-14.md) and [M4-05](../../reports/s22-snapshot-browser-2026-12-14.md#source-disk-size-and-retention) join the bounded M0-03, M0-06 and M5-04 results. |
 | Milestone gates | 0 of 8 formally closed | Named review, precise candidate, evidence, residual risks and decision for each gate |
-| Findings requiring action | 120 open, 50 needing lab proof, 1 proposed exception | Every row has an explicit supported disposition. No confirmed blocker remains unresolved. |
+| Findings requiring action | 121 open, 50 needing lab proof, 1 proposed exception | Every row has an explicit supported disposition. No confirmed blocker remains unresolved. |
 | Other findings | 475 fixed and 55 accepted risks | Verify affected fixes and confirm that each exception still applies to the target release. |
-| December findings | INS-46 and LNX-24 open, SNP-59 and SNP-60 need lab proof | Verify stop, teardown and reinstall, queue recovery and restore admission on the installed candidate |
+| December findings | INS-46, LNX-24 and LNX-25 open, SNP-59 and SNP-60 need lab proof | Verify creation, stop, teardown and reinstall, queue recovery and restore admission on the installed candidate |
 
 The [G0 review](../../reports/g0-gap-review-2026-12-14.md) maps all twelve
 M0 tasks to their evidence and outstanding decisions. It recommends
@@ -124,7 +128,7 @@ holding the gate. The human reviewer still needs the two-host report.
 | [Integration queue](integrations.csv) | 13 proposed roles for optional integrations. Use their [briefs](integrations.md) and the original handoff. Keep these separate from formal milestone counts. |
 | [Delegation briefs](delegation.md) | Copy the common handoff plus the card matching the assignment ID. Each card defines scope, expected work and observable results. |
 | [Milestone ledger](milestones.csv) | One row per required task with the original acceptance text, primary owner, collaborators, lab routes and gate reviewer. |
-| [Findings ledger](findings.csv) | 697 original IDs and four added during execution with severity and status, primary owner, lab routes and review lead. Register anchors resolve relative to this directory. Use the register for current status. The ledger preserves baseline status and links subsequent evidence. |
+| [Findings ledger](findings.csv) | 697 original IDs and five added during execution with severity and status, primary owner, lab routes and review lead. Register anchors resolve relative to this directory. Use the register for current status. The ledger preserves baseline status and links subsequent evidence. |
 
 The [ledger check](../../../internal/docscheck/completion_test.go) checks assignment references and register coverage. A verified assignment covers only the work in its result column. The [findings register](../../security/findings-register.md), tracker and [owner decisions](../../decisions-brief.md) remain authoritative. A mapped ID is a responsibility to investigate and verify. It does not declare the original diagnosis current. Preserve historic evidence, link superseding results and do not silently change the denominator.
 
@@ -167,6 +171,7 @@ Refill a slot as soon as it frees up. Pick the earliest eligible row by candidat
 
 ### December findings
 
+- **[LNX-25](../../security/findings-register.md#lnx-25)** remains open. [Paris step 6](../../reports/r8-fresh-install-drill-2026-12-15-second.md#step-6-failed-during-creation) failed during artifact preparation. Verify an installed start within the existing deadline and account for resources after a canceled create.
 - **[LNX-24](../../security/findings-register.md#lnx-24)** remains open. [Paris step 7](../../reports/r8-fresh-install-drill-2026-12-15.md#step-7-failed-during-stop) lost the stop terminal after VMM exit. Require a successful installed stop and deletion, then verify recovery from interrupted verification separately.
 
 - **[INS-46](../../security/findings-register.md#ins-46)** remains open. The [December refusal](../../reports/r8-fresh-install-drill-2026-12-13.md#final-cleanup-and-open-finding) led to a [mixed teardown fixture](execution.md#mixed-teardown) and [ownership checks](execution.md#teardown-scope). L14 still needs an authenticated inventory, plan, check, apply, receipt verification and reinstall with all history retained.
@@ -174,7 +179,7 @@ Refill a slot as soon as it frees up. Pick the earliest eligible row by candidat
 
 ### Proposed blocker routing
 
-Of the 171 actionable findings, 9 have proposed blocker severity, 39 high, 89 medium and 34 low. The original 11 proposed blockers include SEC-03 under a beta exception and REL-01 marked fixed. Revalidate both at release review. Prioritize actual unresolved risk, using the full register descriptions.
+Of the 172 actionable findings, 9 have proposed blocker severity, 40 high, 89 medium and 34 low. The original 11 proposed blockers include SEC-03 under a beta exception and REL-01 marked fixed. Revalidate both at release review. Prioritize actual unresolved risk, using the full register descriptions.
 
 | Proposed blockers still requiring action | Primary work | Proof or decision |
 |---|---|---|
@@ -202,7 +207,7 @@ Use the [window plan](../../lab-evidence-plan.md), [current hardware assessment]
 | Second compute host | Confirm an independent physical failure domain, CPU compatibility, storage headroom, fencing and host identity. A sibling VM can test coordination only. |
 | Storage, witness and recovery | Prepare the agreed MinIO environment, a distinct recovery target, independent witness, disposable test credentials and wrapped off-host custody. Keep production credentials outside agent briefs. |
 | Identity and preview | Keep local sign-in available. Verify MFA after provider selection. Check [the preview base](../../runbooks/preview-domain.md), certificate and public suffix plan separately for each deployment. No external exposure during preparation. |
-| Release and governance | Confirm measured D-06 objectives, enforcement of [audit retention](../../design/audit-log.md#44-personal-data-and-gdpr-style-deletion), and human security review. [G1 protection](../../ci.md#enabling-required-checks-and-branch-protection-human-step) was verified on both branches on 15 December. The [G2 source review](../../reports/g2-integration-delta-2026-12-15.md#review-selection-at-the-qualification-change) maps 39 mandatory and 90 sampled fixes. [Seven reports](../../reports/g2-integration-delta-2026-12-15.md#dispositions-at-the-same-revision) cover all 225 non-fixed entries without changing their status. Complete the [G2 review record](../../ci.md#integration-review-still-open) for GOV-01. Track egress and encryption requirements before wider release. |
+| Release and governance | Confirm measured D-06 objectives, enforcement of [audit retention](../../design/audit-log.md#44-personal-data-and-gdpr-style-deletion), and human security review. [G1 protection](../../ci.md#enabling-required-checks-and-branch-protection-human-step) was verified on both branches on 15 December. The [G2 source review](../../reports/g2-integration-delta-2026-12-15.md#review-selection-at-the-qualification-change) maps 39 mandatory and 90 sampled fixes. [Seven reports](../../reports/g2-integration-delta-2026-12-15.md#dispositions-at-the-same-revision) cover the 225 non-fixed entries at `d11f934e6`. The [LNX-24 review](../../reports/g2-lnx24-2026-12-15.md) covers the additional open entry at `07de4a3a5`. The [LNX-25 review](../../reports/g2-lnx25-2026-12-15.md) covers the failed launch and brings the total to 227 non-fixed entries. Complete the [G2 review record](../../ci.md#integration-review-still-open) for GOV-01. Track egress and encryption requirements before wider release. |
 
 **Time planning.** Use actual throughput after the first two review batches for forecasts. Re-estimate when candidate or hardware changes. Do not set a completion date until an independent host, Android capacity and uninterrupted testing windows are available. Use the runbook durations as preliminary estimates.
 

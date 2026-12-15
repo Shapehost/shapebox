@@ -67,7 +67,7 @@ Every fixed blocker or high finding is mandatory. For the other fixes
 the coordinator ranked each area's IDs by SHA-256 of their exact ASCII
 bytes, lowest first, and took one fifth rounded up within that area.
 The selection includes all 225 non-fixed entries for disposition,
-including 54 accepted risks and one proposed acceptance. No selection
+including 55 accepted risks and one proposed acceptance. No selection
 or automated check approves a risk.
 
 | Area | Rows | Mandatory fixes | Sampled fixes | Other fixes | Need disposition |
@@ -112,8 +112,9 @@ See [control plane](g2-open-control-2026-12-15.md) for A3,
 [browser and Android](g2-open-browser-2026-12-15.md) for A6 and
 [lab and governance](g2-open-lab-2026-12-15.md) for A7 and A8.
 
-The reports preserve 170 actionable entries, 54 existing acceptances
-and one proposed exception. They flag outdated descriptions alongside
+The reports preserve 170 actionable entries, including one proposed
+exception, and 55 existing acceptances. The [LNX-24 review](g2-lnx24-2026-12-15.md)
+reconciles the counts against both registers. They flag outdated descriptions alongside
 the evidence still needed. For example, installed rediscovery ran on
 an earlier release and both Linux image pairs have since reproduced.
 Neither observation qualifies the selected release. Matching IDs checks

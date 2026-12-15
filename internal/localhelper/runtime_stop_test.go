@@ -160,3 +160,62 @@ func stopEvidenceFixture(s hostruntime.PersistentStatus, stopID string) hostrunt
 	s.Shutdown = &hostruntime.ShutdownEvidence{Version: 1, StopOperationID: stopID, StartOperationID: s.OperationID, StartCommandSHA256: s.CommandSHA256, GuestBootID: boot, ProcessExited: true, Outcome: "forced_termination", Forced: true}
 	return s
 }
+
+// After process exit the manager can return the original, still matching
+// running status alongside an inspection error. It is not proof of ownership.
+type postExitStopFake struct {
+	stopRuntimeFake
+	inspections int
+	deadline    time.Time
+}
+
+func (f *postExitStopFake) Inspect(ctx context.Context, id string) (hostruntime.PersistentStatus, error) {
+	f.inspections++
+	f.inspected = id
+	f.deadline, _ = ctx.Deadline()
+	if f.calls > 0 {
+		return f.owned, hostruntime.ErrRecoveryRequired
+	}
+	return f.owned, nil
+}
+
+func TestRuntimeAuthorizedStopRetryAfterExitRequiresLiveInspection(t *testing.T) {
+	c := runtimeCreateCommand(t, runtimeObservation())
+	signer := sec15Signer(t)
+	stopID := strings.Repeat("d", 32)
+	now := time.Now().UTC()
+	running := stopEvidenceFixture(hostruntime.PersistentStatus{
+		Version: 1, Scope: "persistent_linux_runtime", NetworkMode: "isolated_no_nic",
+		OperationID: c.OperationID, CommandSHA256: c.SHA256(), ProfileSHA256: strings.Repeat("a", 64),
+		State: "running", StartedAt: now.Add(-time.Minute),
+	}, stopID)
+	running.Shutdown = nil
+	running.Evidence.CleanupVerified = false
+	if !running.ValidObservation() {
+		t.Fatal("invalid running fixture")
+	}
+	f := &postExitStopFake{}
+	f.owned = running
+	f.stopErr = hostruntime.ErrPersistentSourceTimeout
+	h := runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: signer.PublicKey()}}
+	post := func(issued time.Time, code int, refusal string, inspections int) {
+		t.Helper()
+		grant, err := signer.SignStop(c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, stopID, issued)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := sec15Post(&h, "/v1/linux-runtime/authorized-stop", RuntimeStopRequest{Command: c, Grant: grant, StopOperationID: stopID})
+		if w.Code != code || w.Body.String() != refusal+"\n" || f.inspections != inspections || f.inspected != c.OperationID || f.calls != 1 || f.stopID != stopID {
+			t.Fatalf("status=%d body=%q inspections=%d stops=%d", w.Code, w.Body.String(), f.inspections, f.calls)
+		}
+		if code != 403 && !f.deadline.Equal(grant.Payload.ExpiresAt) {
+			t.Fatal("inspection did not use this grant's deadline")
+		}
+	}
+	post(now.Add(-time.Second), 409, "stop unavailable; inspect owned journal", 1)
+	// Expired authority must not reach Inspect. A fresh grant permits
+	// inspection but cannot turn stale identity into another stop call.
+	f.stopErr = nil
+	post(now.Add(-2*executiongrant.MaxLifetime), 403, "invalid stop authority", 1)
+	post(now, 409, "runtime ownership unavailable", 2)
+}

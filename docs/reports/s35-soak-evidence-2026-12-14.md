@@ -339,3 +339,103 @@ starting drain. The independent canary verdict remains separate.
 
 The soak package and harness passed three times with Go race detection
 at `a78017aba`. No installed time accrued toward the 72-hour requirement.
+
+## Storage pressure evidence on 15 December
+
+At `211c7e015` a runner configured for storage pressure passed with
+only a successful create. It also passed with a failed pressure command
+at the allowed action failure ratio. In both cases its combined report
+passed when a second tenant completed a pressure command.
+
+At `9b6b97615` the [per-run check](../../internal/soak/report.go)
+requires a successful command in the configured runner’s own steady
+interval. The [offline tests](../../internal/soak/pressure_evidence_test.go)
+exercise the runner with simulated guest exit codes 0 and 1, then replay
+single and overlapping recordings. They cover missing, failed, malformed
+and mistimed events, valid evidence and a tenant with pressure disabled.
+
+```sh
+go test -race -shuffle=on -count=3 ./internal/soak -run '^TestStoragePressure'
+```
+
+All three tests passed in three shuffled race-enabled runs on macOS
+alongside 36 related reporting tests. Go vet passed for the soak package
+and harness on macOS ARM64 and for Linux AMD64 with cgo disabled.
+No guest data was written. Sustained disk pressure, concurrent snapshots
+and the 72-hour installed run remain open for M7-04.
+
+## Checkpoint cycle evidence on 15 December
+
+At `a7792440e` a successful stop/start canary could satisfy a runner
+configured for checkpoint cycles even when only another tenant completed
+a suspend and resume. Both the single and combined reports passed.
+The [new check](../../internal/soak/checkpoint_evidence.go) follows
+the worker and machine across the cycle. It accepts unrelated concurrent
+traffic and rejects split, failed, out-of-order or incomplete sequences.
+
+The [offline regression](../../internal/soak/checkpoint_evidence_test.go)
+exercised 12 recording cases and two repeated simulated cycles with
+canaries on and off. All 43 selected tests passed in three shuffled
+race-enabled runs on macOS. Go vet passed for the soak package and
+harness on macOS ARM64 and Linux AMD64 with cgo disabled.
+
+The drain fixture without steady deletes now leaves snapshots to the
+mixed workload. Otherwise all slots can end up stopped before either
+pressure or checkpoint work begins. Both clean drain tests passed eight
+times each under race detection with a temporary in-memory metrics
+transport in place of loopback HTTP. This evidence establishes report
+behavior only. The installed 72-hour workload remains open.
+
+### Loopback and operation IDs
+
+At `796d914ae` the two clean drain tests each passed 100 times with
+a loopback HTTP metrics server and race detection. A separate single-core
+run passed both tests and three canary tests eight times each. No random
+workload failure reproduced. Three shuffled race runs of the soak package
+and harness on macOS recorded 420 top-level passes. The two Linux guest
+script tests skipped in each run.
+
+Three additional recording cases exposed a different problem at that
+revision. Single and combined reports credited cycles missing either
+operation ID or using one ID for both actions. The checker now requires
+distinct, nonempty IDs. The fake cluster returns a separate handle per
+admitted action. These comparisons use private event records. No operation
+ID goes into the report.
+
+After the correction, the three operation and cycle tests and both clean
+drain tests each passed 20 times with race detection. The full command
+below again recorded 420 top-level passes with the same six skips.
+
+```sh
+go test -race -shuffle=on -count=3 ./internal/soak ./cmd/soak-harness
+```
+
+## Overlapping snapshot waits under simulated pressure
+
+The [S35 rehearsal](../../internal/soak/snapshot_overlap_test.go) uses the
+runner from `526443147` with an in-memory cluster. Two workers stop
+distinct machines and reserve slots for restored machines. The fixture
+holds both snapshot readiness responses until a third worker attempts
+another create at the five-machine limit and runs a simulated pressure
+command on the remaining running machine. The runner refuses the extra
+create and records one successful pressure command.
+
+When both workers finish, the recording contains two restores, two
+successful disk marker verifications and two snapshot deletions. Drain
+deletes five machines. Canceling one worker after snapshot admission
+instead records one canceled capture wait and one verified restore.
+The canceled worker releases its fork reservation. Drain removes its
+tracked snapshot and all four machines. Neither case leaves a tracked
+snapshot or saved canary record.
+
+```sh
+go test -race -count=100 -shuffle=on -run '^TestSnapshotRestoreOverlapWithPressure$' ./internal/soak
+GOMAXPROCS=1 go test -race -count=20 -run '^TestSnapshotRestoreOverlapWithPressure$' ./internal/soak
+```
+
+Both commands passed on macOS ARM64. Go vet passed for that platform
+and Linux AMD64 with cgo disabled. An isolated Go overlay that omitted
+the reservation release in the failed capture path caused the cancellation
+case to fail. The fixture overlaps client waits only. It simulates the
+guest write and does not measure storage contention or concurrent disk
+copies. Installed overlap and the uninterrupted 72-hour run remain open.

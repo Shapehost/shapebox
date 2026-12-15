@@ -74,20 +74,17 @@ func LoadProfile(path string) (Profile, error) {
 	return p, validateProfile(context.Background(), p)
 }
 func validateProfile(ctx context.Context, p Profile) error {
-	return validateProfileWith(ctx, p, profileWorkspace)
+	return validateProfileArtifacts(ctx, p, profileWorkspace, false)
 }
 
-// validateProfileWith is validateProfile with its check of the workspace
-// given: profileWorkspace (by path) for every caller except the fleet's
-// manager build, which checks the owner workspace it created on descriptors
-// below the fleet directory it pinned (SEC-90 slice 5g, ownerWorkspaceAt).
-// The check is made at the same point of the validation as before.
+// Manager construction and Start each re-read both disks in parallel.
+// The fleet supplies a descriptor-based workspace check during construction
+// (SEC-90 slice 5g). Start and standalone construction check by path.
 func validateProfileWith(ctx context.Context, p Profile, workspace func(Profile) error) error {
-	return validateProfileArtifacts(ctx, p, workspace, false)
+	return validateProfileArtifacts(ctx, p, workspace, true)
 }
 
-// Only policy-backed generation observations and qualification runs pair disk
-// checks. Profile loading, plain Run and fleet construction stay serial.
+// Profile loading, plain Run and initial fleet construction stay serial.
 func validateProfileArtifacts(ctx context.Context, p Profile, workspace func(Profile) error, pairDisks bool) error {
 	if !validAndroidBootProfile(p) {
 		return ErrInvalid
