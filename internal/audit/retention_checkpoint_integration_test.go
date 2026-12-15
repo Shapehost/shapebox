@@ -36,7 +36,8 @@ func (tr *retentionPageTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, 
 }
 func (*retentionPageTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
+func retentionCheckpointReader(t *testing.T) rolesplittest.Fixture {
+	t.Helper()
 	f := rolesplittest.New(t)
 	ctx := t.Context()
 	if _, err := migrations.ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
@@ -47,6 +48,34 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return f
+}
+
+func TestRetentionWithCheckpointsNoExpiredPrefix(t *testing.T) {
+	f := retentionCheckpointReader(t)
+	ctx := t.Context()
+	tx, err := f.Owner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (Recorder{Schema: f.Schema}).RecordAndCommit(ctx, tx, revokeEvent(1)); err != nil {
+		t.Fatal(err)
+	}
+	seq, hash := head(t, ctx, f.Runtime)
+	key := fixtureKey(2)
+	c := SignedCheckpoint{Seq: seq, RowHash: [32]byte(hash), CreatedMicros: time.Now().UnixMicro(), MACKeyID: checkpointBytes(4)}
+	signFixture(&c, key)
+	pin := [32]byte(key.Public().(ed25519.PublicKey))
+	r, err := ReviewRetentionWithCheckpoints(ctx, f.Runtime, checkpointBytes(1), pin, []SignedCheckpoint{c})
+	if err != nil || r.Events != 1 || r.ExpiredPrefix != 0 || r.Candidate != nil || r.ExactBoundary ||
+		r.LastSignedSeq != 1 || r.UnsignedEvents != 0 || r.DeletionAuthorized || r.HoldStatus != "unknown" {
+		t.Fatal(r, err)
+	}
+}
+
+func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
+	f := retentionCheckpointReader(t)
+	ctx := t.Context()
 	key := fixtureKey(2)
 	id, pin := checkpointBytes(1), [32]byte(key.Public().(ed25519.PublicKey))
 	var now time.Time
@@ -99,7 +128,9 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 			}
 			return r
 		}
-		if r.HoldStatus != "unknown" || r.DeletionAuthorized || r.Chain != ResultPassUnanchoredTail || r.LastSignedSeq != cs[len(cs)-1].Seq || r.UnsignedEvents != r.Events-r.LastSignedSeq || !r.Cutoff.Equal(r.CheckedAt.Add(-eventRetention)) {
+		if r.HoldStatus != "unknown" || r.DeletionAuthorized || r.Chain != ResultPassUnanchoredTail ||
+			r.LastSignedSeq != cs[len(cs)-1].Seq || r.UnsignedEvents != r.Events-r.LastSignedSeq ||
+			!r.Cutoff.Equal(r.CheckedAt.Add(-eventRetention)) {
 			t.Fatal(r)
 		}
 		return r
@@ -120,7 +151,8 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 	defer traced.Close()
 	r := review(traced, nil, boundary)
 	want := CheckpointCandidate{Seq: PageSize, RowHash: fmt.Sprintf("%x", boundary.RowHash)}
-	if trace.pages != 2 || later.Seq != PageSize+1 || r.Events != PageSize || r.ExpiredPrefix != PageSize || !r.ExactBoundary || r.Candidate == nil || *r.Candidate != want {
+	if trace.pages != 2 || later.Seq != PageSize+1 || r.Events != PageSize || r.ExpiredPrefix != PageSize ||
+		!r.ExactBoundary || r.Candidate == nil || *r.Candidate != want {
 		t.Fatal("review crossed snapshots", trace.pages, r)
 	}
 	// A later old event cannot extend the prefix across a fresh row.
@@ -137,10 +169,15 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 		{[]SignedCheckpoint{first, boundary, blocked}, true},
 	} {
 		r := review(f.Runtime, nil, tc.cs...)
-		if r.Events != PageSize+2 || r.ExpiredPrefix != PageSize || r.BlockedExpired != 1 || r.Expired != PageSize+1 || r.ExactBoundary != tc.exact || r.Candidate == nil || *r.Candidate != want {
+		if r.Events != PageSize+2 || r.ExpiredPrefix != PageSize || r.BlockedExpired != 1 || r.Expired != PageSize+1 ||
+			r.ExactBoundary != tc.exact || r.Candidate == nil || *r.Candidate != want {
 			t.Fatal(r)
 		}
 	}
+	badBoundary := boundary
+	badBoundary.RowHash[0] ^= 1
+	signFixture(&badBoundary, key)
+	review(f.Runtime, ErrCheckpointMismatch, badBoundary, blocked)
 	bad := blocked
 	bad.RowHash[0] ^= 1
 	review(f.Runtime, ErrCheckpointSignature, boundary, bad)
