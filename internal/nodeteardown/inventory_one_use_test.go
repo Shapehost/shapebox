@@ -36,7 +36,7 @@ func bindReview(a inventoryAuthority, signed inventoryExport, local inventoryObs
 		!hexDigest.MatchString(head.AssignmentsSHA256) || anchor.NodeID != local.NodeID ||
 		anchor.InstallPlanSHA256 != local.InstallPlanSHA256 || anchor.GenerationSHA256 != local.AcceptedGenerationSHA256 ||
 		!a.PlatformAdmin || a.Disabled || !a.independentKeys() ||
-		len(witness) != ed25519.PublicKeySize || bytes.Equal(a.PublicKey, witness) ||
+		!inventoryKeyPresent(witness) || bytes.Equal(a.PublicKey, witness) ||
 		a.Qualification.ExecutionPublicKey == base64.RawURLEncoding.EncodeToString(witness) ||
 		FileSHA256(signed.Body) != a.ExportSHA256 || !ed25519.Verify(a.PublicKey, signed.Body, signed.Signature) ||
 		json.Unmarshal(signed.Body, &c) != nil || c.Kind != inventoryExportKind || c.NodeID != a.NodeID || c.NodeID != local.NodeID ||

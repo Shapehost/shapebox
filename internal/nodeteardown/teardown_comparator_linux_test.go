@@ -1,6 +1,7 @@
 package nodeteardown
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -260,6 +261,12 @@ func TestTeardownPreviewComparator(t *testing.T) {
 			review := inventoryReview{observe: func(context.Context) (inventoryAuthority, error) {
 				assertLocked(t)
 				reads++
+				// The caller can reuse both transport buffers as soon as
+				// the first observation starts.
+				if reads == 1 {
+					clear(signed.Body)
+					clear(signed.Signature)
+				}
 				if reads == tc.capacityChangeAt {
 					runtime.Capacity.DiskMiB++
 				}
@@ -305,13 +312,13 @@ func TestTeardownPreviewComparator(t *testing.T) {
 			if !slices.Equal(observed.Owners, local.Owners) {
 				t.Fatal("independent owner evidence differs")
 			}
-			got, err := p.comparePairedInventoryLocked(signed, review, observed, host, func() bool { assertLocked(t); checks++; return !tc.planChanged })
+			got, err := p.reviewPairedInventoryLocked(signed, review, observed, host, func() bool { assertLocked(t); checks++; return !tc.planChanged })
 			assertLocked(t)
 			if !slices.Equal(p.unattributed, blockers) {
 				t.Fatal("changed planner blockers")
 			}
 			if tc.substitute != nil || tc.omitFork || tc.record != nil || tc.planChanged || tc.capacityChangeAt != 0 {
-				if err == nil || !reflect.DeepEqual(got, inventoryPreview{}) {
+				if err == nil || !reflect.DeepEqual(got, pairedInventoryReview{}) {
 					t.Fatal("expected refusal with empty preview")
 				}
 				if tc.substitute != nil || tc.omitFork {
@@ -329,8 +336,15 @@ func TestTeardownPreviewComparator(t *testing.T) {
 				} else if !changed || reads != 3 || drains != 3 || checks != 1 {
 					t.Fatal("wrong final authority boundary", reads, drains, checks)
 				}
-			} else if err != nil || got.Version != 2 || !slices.Equal(got.Owners, owners) || reads != 3 || drains != 3 || checks != 1 {
+			} else if err != nil || got.preview.Version != 2 || !slices.Equal(got.preview.Owners, owners) || reads != 3 || drains != 3 || checks != 1 {
 				t.Fatal("real paired preview", err, reads, drains, checks)
+			} else {
+				want := dvJSON(t, candidate)
+				if !bytes.Equal(got.signed.Body, want) || !bytes.Equal(got.signed.Signature, ed25519.Sign(key, want)) ||
+					got.preview.ExportSHA256 != FileSHA256(want) || got.checkpointSHA256 != "" ||
+					got.requestSHA256 != FileSHA256(dvJSON(t, q)) || got.graphSHA256 != graph.SHA256() {
+					t.Fatal("wrong signed review, checkpoint or local digests")
+				}
 			}
 		})
 	}

@@ -14,6 +14,9 @@ type teardownInventoryEvidence struct {
 	QualificationReceiptSHA256 string
 	Owners                     []teardownTerminalProof
 	Paired                     *teardownPairedProofs
+	// Derived from the validated terminal commands in owner operation order.
+	// Never included in the signed inventory.
+	ordinary []teardownproof.Assignment
 }
 
 type teardownTerminalProof = teardownproof.Terminal

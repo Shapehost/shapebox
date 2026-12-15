@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/shapehost/shapebox/internal/audit"
@@ -21,7 +20,8 @@ import (
 	"github.com/shapehost/shapebox/migrations"
 )
 
-func TestTeardownAssignmentRead(t *testing.T) {
+func assignmentReaderFixture(t *testing.T) (rolesplittest.Fixture, string, *sql.DB) {
+	t.Helper()
 	// A separate login with no grants in the installation. Register its
 	// cleanup first so the installation database drops before this role.
 	login := rolesplittest.New(t)
@@ -30,6 +30,30 @@ func TestTeardownAssignmentRead(t *testing.T) {
 	if _, err := migrations.ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
 		t.Fatal(err)
 	}
+
+	exec := func(q string) {
+		t.Helper()
+		if _, err := f.Owner.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	role := login.RuntimeRole
+	exec("GRANT USAGE ON SCHEMA " + f.Schema + " TO " + role)
+	exec("GRANT SELECT ON audit_events, audit_chain_head, outbox_events, machine_deletions TO " + role)
+	exec("GRANT SELECT (id, platform_admin, disabled_at) ON auth_users TO " + role)
+	exec("GRANT SELECT (node_id, maintenance, drain_only) ON node_capacities TO " + role)
+	cfg := login.RuntimeConfig()
+	cfg.Database = f.Database
+	cfg.RuntimeParams["search_path"] = f.Schema
+	pool := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { pool.Close() })
+	pool.SetMaxOpenConns(1)
+	return f, role, pool
+}
+
+func TestTeardownAssignmentRead(t *testing.T) {
+	f, role, pool := assignmentReaderFixture(t)
+	ctx := t.Context()
 	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, ctx }
 	defer func() { machinesDatabase = superuserMachinesDatabase }()
 	s, db, _, cert, first, _ := teardownStoreFixture(t)
@@ -92,30 +116,6 @@ func TestTeardownAssignmentRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	role := login.RuntimeRole
-	exec("GRANT USAGE ON SCHEMA " + f.Schema + " TO " + role)
-	exec("GRANT SELECT ON audit_events, audit_chain_head, outbox_events, machine_deletions TO " + role)
-	exec("GRANT SELECT (id, platform_admin, disabled_at) ON auth_users TO " + role)
-	exec("GRANT SELECT (node_id, maintenance, drain_only) ON node_capacities TO " + role)
-	// Use the login's configured driver for URL and keyword test DSNs.
-	conn, err := login.Runtime.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cfg *pgx.ConnConfig
-	err = conn.Raw(func(raw any) error {
-		cfg = raw.(*stdlib.Conn).Conn().Config()
-		return nil
-	})
-	conn.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Database = f.Database
-	cfg.RuntimeParams["search_path"] = f.Schema
-	pool := stdlib.OpenDB(*cfg)
-	t.Cleanup(func() { pool.Close() })
-	pool.SetMaxOpenConns(1)
 	reader := NewStore(pool)
 	// Switching to an identical installation must fail even though all
 	// history, preimages, administrative status and hashes would still match.

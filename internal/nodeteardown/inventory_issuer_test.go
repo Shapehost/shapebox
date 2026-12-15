@@ -73,7 +73,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 	sign := func(f *fixture, body []byte) inventoryExport {
 		f.l.Decision = encode(f.d)
 		f.a.ExportSHA256 = FileSHA256(body)
-		return inventoryExport{body, ed25519.Sign(key, body)}
+		return inventoryExport{Body: body, Signature: ed25519.Sign(key, body)}
 	}
 	f := setup()
 	signed := sign(&f, encode(f.c))
@@ -191,6 +191,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 							if name == "stable" && checkpointReads == 1 {
 								// Only the pinned copy may reach subsequent walks.
 								clear(w.key)
+								w.checkpointSHA256 = digest("reused")
 							}
 							if _, ok := ctx.Deadline(); !ok {
 								t.Fatal("unbounded checkpoint read")
@@ -325,11 +326,15 @@ func TestInventoryIssuerPreview(t *testing.T) {
 							t.Fatalf("walks %d, challenges %d, observations %d, err %v", reads, challenges, observationsMade, err)
 						}
 						if name == "stable" || name == "journal only" {
-							if err != nil || len(got.Owners) != len(f.l.Owners) {
-								t.Fatal("valid review refused", err)
+							expectedCheckpoint := ""
+							if review.witness != nil {
+								expectedCheckpoint = FileSHA256(checkpoint)
 							}
-						} else if err != errInventoryPreview || !reflect.DeepEqual(got, inventoryPreview{}) {
-							t.Fatal("wanted refusal without claims")
+							if err != nil || len(got.preview.Owners) != len(f.l.Owners) || got.checkpointSHA256 != expectedCheckpoint || !reflect.DeepEqual(got.signed, signed) {
+								t.Fatal("wrong retained review", err)
+							}
+						} else if err != errInventoryPreview || !reflect.DeepEqual(got, verifiedInventory{}) {
+							t.Fatal("wanted refusal without signed evidence")
 						}
 					})
 				})
