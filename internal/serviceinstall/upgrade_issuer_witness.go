@@ -62,7 +62,7 @@ func (w upgradeIssuerWitness) verify(ctx context.Context, s upgradeCurrentSource
 // verifyNext requires a separately reviewed digest of the exact proposal.
 // This offline projection neither consumes a grant nor writes an intent.
 func (w upgradeIssuerWitness) verifyNext(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string) (upgradeIssuerHead, error) {
-	if upgradeReviewExpired(ctx) || next.Clock == nil || len(next.Plan) > maxJSON || len(next.Observation) > 128<<10 || hash([]byte(next.Plan)) != reviewed {
+	if upgradeReviewExpired(ctx) || next.Review != "" || next.Clock == nil || len(next.Plan) > maxJSON || len(next.Observation) > 128<<10 || hash([]byte(next.Plan)) != reviewed {
 		return upgradeIssuerHead{}, ErrRecoveryRequired
 	}
 	return w.review(ctx, s, scan, prior, rows, &next)
