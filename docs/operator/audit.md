@@ -360,11 +360,12 @@ shapebox audit verify-checkpoints \
 
 Use a read-only role and an absolute path to a caller-owned regular file
 with a single link, protected against group and other writes. The command
-reads at most 16 MiB and 32,768 records. Each line contains one JSON object
+reads at most 80 MiB and 131,072 records. Each line contains one JSON object
 of at most 4,096 bytes. Use LF or CRLF and an optional final newline.
-The digest covers every byte, including line endings. At five-minute
-intervals the record cap covers less than 114 days. This tool cannot
-check a 400-day history at that cadence. If the set exceeds either
+The digest covers every byte, including line endings. A compact file with
+115,200 records passed the 400-day five-minute cadence test. Additional
+event-triggered checkpoints may exceed capacity. Allow memory for the
+file and two decoded copies of the records. If the set exceeds either
 limit, stop and retain it intact. Do not truncate or split it.
 
 - Supply positive integer `seq` and `created_micros` (Unix microseconds).

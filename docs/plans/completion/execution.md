@@ -2205,5 +2205,8 @@ then reported a signed mismatch at sequence two without claiming coverage.
 Three repeated tests also checked invalid signatures and blank database URLs.
 The [operator procedure](../../operator/audit.md#compare-detached-checkpoints)
 requires independent custody of the current file digest and initial trust
-inputs. The bounded reader does not cover 400 days of five-minute checkpoints.
+inputs. At `abf5b012a` the [cadence test](../../../internal/audit/checkpoint_input_test.go)
+verified 115,200 synthetic signatures in 59,216,895 bytes, equivalent to
+400 days at five-minute intervals. It did not process real events or
+exercise database comparison at that volume.
 Production signing, export, freshness and retention enforcement remain open.

@@ -132,6 +132,14 @@ func TestParseCheckpointBounds(t *testing.T) {
 	}
 }
 
+func TestCheckpointCadenceBudget(t *testing.T) {
+	const count = 400 * 24 * 12
+	c := SignedCheckpoint{Seq: count * 10000, CreatedMicros: 1797296000123456 + count*300000000}
+	if maxCheckpoints < count || MaxCheckpointBytes < count*(len(checkpointLine(c))+1) {
+		t.Fatal("input budget below proposed five-minute cadence")
+	}
+}
+
 // Exercise the actual production limits without making ordinary unit runs
 // generate four hundred days of disposable signatures.
 func TestCheckpointCadenceCapacity(t *testing.T) {
