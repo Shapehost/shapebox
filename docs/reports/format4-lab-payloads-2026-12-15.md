@@ -120,13 +120,15 @@ only comparison digests. It does not derive fault actions.
 
 | Observer | Candidate SHA-256 for comparison only |
 | --- | --- |
-| L04 OPS-10 | `46d9fcd215621753528f1a8967ca8b95768ce2cd6df36f1bcfa73a7ee496edfb` |
-| L06 network | `f0d9003a2679ec206280f7f83f5ba48461de1ef30531a4373ed0bdea481040bc` |
-| L07 memory | `4739314419910852dd23a3a2d168c0a41145761cbac49d3dc7a50c4d952475f1` |
+| L04 OPS-10 | `0547772995d7ffdfeda2da815a35d0a0304b9eccd3e0a0c99561ecce3bdaf2e6` |
+| L06 network | `c1fcc0846e63bb26e738b504ae106a08003e40843c09bd92bd156348e55912ca` |
+| L07 memory | `67c12bdffd9de78e204b5820817ca03abf2e6d6efff2d2c1d642a04ece5619b6` |
 
 - L04 samples the current helper unit and delegated cgroup. It refuses
   redirects and differing helper PIDs across samples. Nonfinite metrics
-  appear as JSON `null` and cannot satisfy a comparison. At `60346d2b1` the fresh
+  appear as JSON `null` and cannot satisfy a comparison. A repeated
+  metric with the same label text in either scrape causes refusal, even
+  if the second reading would have satisfied the check. At `60346d2b1` the fresh
   [installer](../../scripts/lab/release_n_lab02_install_v4.py) excludes
   `metrics_listen` from its exact node input fields. The [node](../../cmd/node-agent/main.go)
   only starts the listener when configured. Record **not configured** for
@@ -137,12 +139,19 @@ only comparison digests. It does not derive fault actions.
 - L06 reads the current smoke profile, rejecting a final symlink and
   requiring a regular file of 1 byte to 1 MiB. Claim reads are nonblocking
   and require complete regular files of 1 byte to 64 KiB before hashing.
+  Empty command output and malformed IP lists cause refusal. An empty
+  route list is valid. The observer requires a single tap0 link with a
+  positive interface index and a MAC address.
   The runtime still uses the existing namespace, nftables and veth prefixes.
 - L07 reads the current helper cgroup and both units and journals. It
   requires loaded units with all requested properties present and nonempty.
   It refuses command output over 8 MiB while reading and applies a single
   20-second deadline per command to both output and exit. On overflow or
-  timeout it stops only its own command. A complete sample alone cannot prove
+  timeout it stops only its own command. Missing OOM or memory statistics
+  and duplicate counters cause refusal. The observer reads through EOF
+  within each file limit. An empty or malformed swap inventory yields
+  `unknown` and a refusal. A header with no device rows is a valid read.
+  A complete sample alone cannot prove
   service health or OOM recovery.
 
 Reproduce from a trusted checkout.
@@ -155,7 +164,7 @@ python3 -IB scripts/lab/lw_observers_format4.py
 go test -count=1 ./cmd/node-agent -run '^Test(HelperPollDeltas|HelperPollLoop|RelayTrafficMetrics|CgroupAndFilesystemObservation)$'
 ```
 
-All eight [fixture tests](../../scripts/lab/test_lw_observers_format4.py)
+All twelve [fixture tests](../../scripts/lab/test_lw_observers_format4.py)
 passed on Python 3.9.6 and 3.12.13 with identical candidate digests.
 They used relocated files, fake commands and a loopback HTTP server.
 The three historical pin tests, two inventory tests and selected node
@@ -163,3 +172,67 @@ tests passed. The eleven original findings remain. Independent review,
 separate pin publication after merge and an approved matching installation
 are still required. No live observation, configuration change or fault
 injection took place.
+
+## L07 control-plane exit observer
+
+The [separate offline derivation](../../scripts/lab/lw7_cp_format4.py) checks
+the historical SHA-256 of `lw7-cp-vmm-exit.sh`. This observer was outside
+the eleven layout conflicts. Its comparison digest is
+`a9c527f03b2bb706e2bd62e4e8e3063da740dd0956e072368d01c3c8cbfbc1e5`.
+
+The candidate rejects repeated fixture IDs before querying PostgreSQL.
+It keeps the host checks, database selection and read-only transaction.
+It reports machine rows only when each requested ID occurs exactly once
+and no other machine appears. Results pass through a pipe, and failures
+omit raw database diagnostics. Keep successful observations private.
+They include machine identities, reservation data, exit counts and up to
+16 recent exits per machine. An exit record alone cannot prove recovery.
+
+Reproduce in a trusted checkout.
+
+```sh
+python3 -IB scripts/lab/test_lw_lab02_pins.py
+python3 -IB scripts/lab/test_lw7_cp_format4.py
+python3 -IB scripts/lab/lw7_cp_format4.py
+```
+
+The five [fixture tests](../../scripts/lab/test_lw7_cp_format4.py) used a
+relocated filesystem and fake database commands. They passed alongside
+the historical pin tests on Python 3.9.6 and 3.12.13. No live database
+or lab was contacted. Independent review, a separate pin after merge
+and an approved matching installation remain necessary before use.
+
+## Export private L04, L06 and L07 copies for offline review
+
+The [exporter](../../scripts/lab/export_lw_observers_format4.py) accepts
+the three expected digests on standard input. Prepare the comparison file
+independently from the reviewed table above. Use one ASCII line per row in
+table order, with the original filename, one space, the lowercase SHA-256
+and a final LF on every line. The filenames in order are
+`lw4-ops10-observe.sh`, `lw6-net-observe.sh` and `lw7-observe.sh`.
+Do not pipe generator output into the check. That would compare the
+candidate with itself.
+
+From the trusted checkout, set `REVIEW_PARENT` to an existing, exclusively
+controlled directory outside the checkout, owned by the reviewer with mode
+0700. Use an absolute path for it and for `EXPECTED`, the retained comparison
+file. Run as the reviewer.
+
+```sh
+python3 -IB scripts/lab/test_export_lw_observers_format4.py
+exporter="$PWD/scripts/lab/export_lw_observers_format4.py"
+(
+  cd "$REVIEW_PARENT" && python3 -IB "$exporter" < "$EXPECTED"
+)
+```
+
+All three hashes must match before creation. Only a fresh
+`lw-format4-review` directory is accepted. The exporter checks its mode
+0700 and verifies the exact three regular, single-link, mode 0600 copies
+by reading them back before echoing the digest list. Accept only exit zero.
+After a failure, disregard any partial output and retry in a fresh private
+parent. The exporter never removes or replaces a destination.
+
+These are non-executable review copies. This step neither publishes
+dispatch pins nor changes the runbook sources. Keep the existing hold
+until independent review and separate post-merge pin publication.
