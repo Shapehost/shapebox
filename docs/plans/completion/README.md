@@ -32,7 +32,8 @@ cleared the failed create. Teardown, revocation and removal of the
 guest, server and key passed. Neither run verified a running stop.
 A [third installation](../../reports/r8-fresh-install-drill-2026-12-15-third.md)
 at `208a27134` stopped before enrollment during guest image preparation.
-Three Ubuntu indexes returned 503 on follow-up checks. The guest,
+Three Ubuntu indexes returned 503 on follow-up checks. All three
+matched the pinned contents on the workstation at 10:41 UTC. The guest,
 server and temporary key were removed. Check [snapshot availability](../../runbooks/r8-fresh-install-drill.md#inputs-to-prepare-before-the-window)
 before another rental.
 The Linux window ends on 15 December at 16:36 UTC,

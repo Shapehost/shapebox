@@ -2417,3 +2417,39 @@ Further checks on 15 December used local fixtures.
 - At `a454431b0`, [demotion during upload](../../runbooks/m3-installed-fault-matrix.md) closed the stream and blocked commit. The user retained viewer access.
 - At `e331e2612`, the [400-day audit review](../../operator/audit.md) rejected a conflicting signed boundary across key rotation. It does not delete events.
 - The [S29 inventory](../../reports/network-manifest-208a27134-2026-12-15.md) covers `208a27134`. After the [collection checks](../../reports/s29-network-cycle-evidence-2026-12-14.md) at `e56a2ccd8`, a new offline build at `e060b6458` verified 8,456 full and 5,913 filtered entries. Both included all 42 required inputs and rejected a changed source. Regenerate pins for the installed candidate. The joint 100-cycle run remains open.
+
+## Integrated verification on 15 December
+
+At `4be8e8afb` the fresh Node checkout passed 382 tests in 26 files.
+The Python runner accepted 3,293 tests with 87 skips and two expected
+failures in the historical M3 and M5 installation records. Seven archived
+files and the root-only local APT fixture did not run. Both vet targets
+passed. The Linux guards passed with serial compilation after memory
+pressure interrupted the initial run. Six top-level hostruntime fixtures
+skipped. The host path inventory check passed.
+
+At `9b98ffe10` the isolated Linux ARM64 teardown fixture and paired
+request checks passed three times with strict profile decoding. Both
+installed inventory blockers remain. At `9837bcc57` the citation scan
+found no structural errors among 5,692 citations. This check does not
+establish the meaning of every cited line.
+
+At `1bc60d0cb` the Linux node client and inventory codec passed 471
+top-level tests with one child-process entry skipped on direct invocation.
+The parent invokes that entry during crash testing. The Mac node suite
+failed on Linux journal requirements. The first Linux container lacked
+ownership and device permissions and its race run timed out at 15 minutes.
+The ownership-only retry still refused six device fixtures. For the passing
+run, use the [isolated storage setup](../../reports/s39-storage-memory-2026-12-15.md#reproduce-the-package-check)
+with the candidate revision, add CHOWN, DAC_OVERRIDE, FOWNER and MKNOD
+to the container after dropping all capabilities, keep the temporary
+filesystem nodev and run the following command inside it.
+
+```sh
+go test -p 1 -v -count=1 -shuffle=1797326526356680956 -timeout 110m \
+  ./internal/nodeclient ./internal/inventorycodec
+```
+
+The same revision's offline network inventories covered 8,467 full and
+5,924 filtered entries with all 42 required inputs. The full manifest
+used 916,070 bytes. Use fresh pins for any later build.
