@@ -49,6 +49,11 @@ type PersistentManager struct {
 	closed         bool
 	closeErr       error
 	done           chan struct{}
+	// An ordinary authorized shutdown published its intent but has not
+	// supplied valid bound evidence. Only the original attempt may clear
+	// this flag, under mu. A restarted manager still needs durable proof.
+	unfinishedShutdown bool
+
 	// suspendFailure is the typed cause of this process's last suspend that
 	// failed after its intent (CKP-105 follow-up S1). It is diagnostic only:
 	// LookupSuspendUnsettled reports its stage and class, and nothing reads
@@ -74,19 +79,22 @@ func newPersistentManagerWith(serviceCtx context.Context, p Profile, workspace f
 	ctx, cancel := context.WithCancel(serviceCtx)
 	m := &PersistentManager{ctx: ctx, cancel: cancel, p: p, done: make(chan struct{})}
 	go m.guestExecSweep()
-	go func() {
-		<-ctx.Done()
-		m.mu.Lock()
-		m.closed = true
-		m.closeErr = m.stopLocked()
-		if m.session == nil {
-			m.releaseLock()
-		}
-		m.mu.Unlock()
-		close(m.done)
-	}()
+	go m.closeOnCancel()
 	return m, nil
 }
+
+func (m *PersistentManager) closeOnCancel() {
+	<-m.ctx.Done()
+	m.mu.Lock()
+	m.closed = true
+	m.closeErr = m.stopLocked()
+	if m.session == nil {
+		m.releaseLock()
+	}
+	m.mu.Unlock()
+	close(m.done)
+}
+
 func (m *PersistentManager) Close() error {
 	m.cancel()
 	select {
@@ -346,6 +354,14 @@ func (m *PersistentManager) historicalLocked(id string) (PersistentStatus, error
 func (m *PersistentManager) stopLocked() error {
 	if e := m.cancelGuestExec(); e != nil {
 		return e
+	}
+	if m.unfinishedShutdown {
+		// Closing must still fence the child. Even successful physical
+		// cleanup cannot replace missing shutdown evidence or free the lock.
+		if m.session != nil {
+			return errors.Join(ErrRecoveryRequired, m.session.Stop())
+		}
+		return ErrRecoveryRequired
 	}
 	if handled, err := m.stopCheckpointLocked(); handled {
 		return err

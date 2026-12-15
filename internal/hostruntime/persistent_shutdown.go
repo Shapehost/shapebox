@@ -125,6 +125,9 @@ func (m *PersistentManager) recordShutdown(phase string, evidence ShutdownEviden
 func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, stopID string) (PersistentStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.unfinishedShutdown {
+		return PersistentStatus{}, ErrRecoveryRequired
+	}
 	// Only the fence's checkpoint ownership selects the checkpoint stop
 	// (CKP-121). Any other refusal fails closed with the fence's error, as
 	// Start, Stop and Restart do.
@@ -173,6 +176,9 @@ func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, 
 	if e := m.recordShutdown("intent", evidence); e != nil {
 		return m.active, e
 	}
+	// An exited guest cannot reproduce the original request evidence.
+	// Do not turn a failed shutdown into an unrelated early-exit stop.
+	m.unfinishedShutdown = true
 	backend, ok := m.session.(shutdownBackend)
 	if !ok {
 		return m.active, ErrRecoveryRequired
@@ -181,10 +187,11 @@ func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, 
 	if e != nil {
 		return m.active, e
 	}
-	if !result.validFor(m.active) {
+	if result.StopOperationID != stopID || !result.validFor(m.active) {
 		return m.active, ErrRecoveryRequired
 	}
 	m.active.Shutdown = &result
+	m.unfinishedShutdown = false
 	// The backend has already observed death and cleaned resources. Stop is now
 	// idempotent; the existing durable terminal path and reservation rules remain.
 	if e = m.stopLocked(); e != nil {
