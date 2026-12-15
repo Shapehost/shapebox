@@ -18,7 +18,9 @@ type upgradeAcknowledgements struct {
 	Stopped   bool
 }
 
-// projectNext constructs only the private class (ii) journal projection.
+// projectNext constructs a private class (ii) journal projection and
+// a separate operator review. Only Plan participates in the existing
+// journal protocol. Review cannot authorize an upgrade.
 // The caller supplies canonical, independently collected evidence and the
 // operator's target pin outside the grant. Keep archives protected across
 // review. This does not fetch a witness, approve the proposal, or advance
@@ -60,9 +62,9 @@ func (w upgradeIssuerWitness) projectNext(ctx context.Context, s upgradeCurrentS
 	if err != nil || a.ManifestSHA256 != pin.ManifestSHA256 || e.Host.ObservedAt.After(start) || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
-	m, compat, err := release.VerifyWithCompat(ctx, archive.Manifest, archive.Signature, archive.Archive, archive.Key,
+	m, compat, digests, err := release.VerifyWithDigests(ctx, archive.Manifest, archive.Signature, archive.Archive, archive.Key,
 		release.Expectation{Version: pin.Version, OS: "linux", Arch: "amd64", MinSecurityEpoch: *e.SecurityFloor})
-	if err != nil || compat == nil || !reflect.DeepEqual(m, e.Manifest) || !reflect.DeepEqual(compat, e.Compat) || upgradeReviewExpired(ctx) {
+	if err != nil || digests.ManifestSHA256 != pin.ManifestSHA256 || compat == nil || !reflect.DeepEqual(m, e.Manifest) || !reflect.DeepEqual(compat, e.Compat) || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
 	b := upgradePlanBinding{
@@ -84,12 +86,134 @@ func (w upgradeIssuerWitness) projectNext(ctx context.Context, s upgradeCurrentS
 	if err != nil || len(plan) > maxJSON || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
+	if validateUpgradePlanAuthority(b, raw, e, start) != nil {
+		return zero, ErrRecoveryRequired
+	}
+	review, err := projectUpgradeReview(e, b, a, digests, s.Initial, start.UTC())
+	if err != nil || upgradeReviewExpired(ctx) {
+		return zero, ErrRecoveryRequired
+	}
 	end := clock().Round(0)
 	if end.Before(start) || upgradeReviewExpired(ctx) || validateUpgradePlanAuthority(b, raw, e, end) != nil {
 		return zero, ErrRecoveryRequired
 	}
-	if _, ok := upgradedPlan(e.Installed, m); !ok || upgradeReviewExpired(ctx) {
-		return zero, ErrRecoveryRequired
+	return upgradeProposal{Plan: string(plan), Observation: observation, Clock: clock, Review: review}, nil
+}
+
+const maxUpgradeReview = 128 << 10
+
+// The operator's class (ii) review is a projection of the authenticated
+// inputs in §3.3 of docs/design/node-service-upgrade.md. It has no stack
+// transition, ticket, or execution credentials.
+type upgradeReviewProjection struct {
+	Version   int       `json:"version"`
+	CreatedAt time.Time `json:"created_at"`
+	Class     string    `json:"class"`
+	From      struct {
+		PlanSHA256       string `json:"plan_sha256"`
+		ReceiptSHA256    string `json:"receipt_sha256"`
+		Release          string `json:"release"`
+		HelperSHA256     string `json:"helper_sha256"`
+		GenerationSHA256 string `json:"generation_sha256"`
+	} `json:"from"`
+	Target  Plan `json:"target"`
+	Release struct {
+		ManifestSHA256  string `json:"manifest_sha256"`
+		SignatureSHA256 string `json:"signature_sha256"`
+		KeyID           string `json:"key_id"`
+		Version         string `json:"version"`
+		OS              string `json:"os"`
+		Arch            string `json:"arch"`
+		NodeAgent       struct {
+			Size   int64  `json:"size"`
+			SHA256 string `json:"sha256"`
+		} `json:"node_agent"`
+		CompatSHA256 string         `json:"compat_sha256"`
+		Compat       release.Compat `json:"compat"`
+	} `json:"release"`
+	Authorization struct {
+		SHA256          string    `json:"sha256"`
+		NodeID          string    `json:"node_id"`
+		Class           string    `json:"class"`
+		ExpiresAt       time.Time `json:"expires_at"`
+		CPSchemaVersion int       `json:"cp_schema_version"`
+	} `json:"authorization"`
+	Stack            *struct{}           `json:"stack"`
+	Acknowledgements []string            `json:"acknowledgements"`
+	Changes          []upgradeFileChange `json:"changes"`
+	Digest           string              `json:"plan_sha256"`
+}
+
+type upgradeFileChange struct {
+	Path       string `json:"path"`
+	FromSHA256 string `json:"from_sha256"`
+	ToSHA256   string `json:"to_sha256"`
+	Kind       string `json:"kind"`
+}
+
+// Build the complete diff by construction. The only caller has verified
+// the class, grant, release and starting plan. No caller-supplied target,
+// path list or replacement file can expand the class (ii) allowlist.
+func projectUpgradeReview(e upgradePlanEvidence, b upgradePlanBinding, a upgradeAuthorizationPayload, digests release.Digests, initial upgradeInitialInstall, created time.Time) (string, error) {
+	p, m := e.Installed, e.Manifest
+	target, ok := upgradedPlan(p, m)
+	if !ok {
+		return "", ErrRecoveryRequired
 	}
-	return upgradeProposal{Plan: string(plan), Observation: observation, Clock: clock}, nil
+	// An ordinary target must still fit the WritePlan encoding.
+	enc, err := json.MarshalIndent(target, "", "  ")
+	if err != nil || len(enc)+1 > maxJSON {
+		return "", ErrRecoveryRequired
+	}
+	before, after, ok := upgradedPreflights(p, target, initial)
+	if !ok || bytes.Equal(before, after) {
+		return "", ErrRecoveryRequired
+	}
+	r := upgradeReviewProjection{Version: 1, CreatedAt: created, Class: "ii", Target: target, Acknowledgements: []string{}}
+	r.From.PlanSHA256, r.From.ReceiptSHA256 = b.FromPlanSHA256, b.FromReceiptSHA256
+	r.From.Release, r.From.HelperSHA256, r.From.GenerationSHA256 = e.InstalledRelease, p.Agent.SHA256, b.GenerationSHA256
+	r.Release.ManifestSHA256, r.Release.SignatureSHA256 = digests.ManifestSHA256, digests.SignatureSHA256
+	r.Release.KeyID, r.Release.Version, r.Release.OS, r.Release.Arch = m.KeyID, m.Version, m.OS, m.Arch
+	r.Release.NodeAgent.Size, r.Release.NodeAgent.SHA256 = b.TargetAgentSize, b.TargetAgentSHA256
+	r.Release.CompatSHA256, r.Release.Compat = e.Compat.SHA256, e.Compat.Record
+	r.Authorization.SHA256, r.Authorization.NodeID, r.Authorization.Class = b.AuthorizationSHA256, a.NodeID, a.Class
+	r.Authorization.ExpiresAt, r.Authorization.CPSchemaVersion = a.ExpiresAt, a.CPSchemaVersion
+	if b.AcknowledgeStopped {
+		r.Acknowledgements = append(r.Acknowledgements, "stopped_restart_refused")
+	}
+	if b.AcknowledgeDowngrade {
+		r.Acknowledgements = append(r.Acknowledgements, "downgrade")
+	}
+
+	// Stage 3 creates a new digest path exclusively. Empty from_sha256
+	// means the destination must be absent. The old release stays intact.
+	r.Changes = []upgradeFileChange{{
+		Path:     releaseRoot + "/releases/" + target.Agent.SHA256 + "/node-agent",
+		ToSHA256: target.Agent.SHA256, Kind: "release",
+	}}
+	// Stage 8 replaces units and installed preflight only. In particular,
+	// the existing network.json retains its fresh installation binding
+	// (§3.8) even when the forwarding unit points to the new executable.
+	for _, unit := range installationUnits(p) {
+		path := unitPath(unit)
+		from, oldOK := InstalledFileBytes(p, path)
+		to, newOK := InstalledFileBytes(target, path)
+		if !oldOK || !newOK || bytes.Equal(from, to) {
+			return "", ErrRecoveryRequired
+		}
+		r.Changes = append(r.Changes, upgradeFileChange{path, hash(from), hash(to), "unit"})
+	}
+	r.Changes = append(r.Changes, upgradeFileChange{configRoot + "/preflight.json", hash(before), hash(after), "preflight"})
+
+	// Like planHash, hash canonical JSON with only the outer digest empty.
+	body, err := json.Marshal(r)
+	if err != nil {
+		return "", ErrRecoveryRequired
+	}
+	r.Digest = hash(body)
+	sealed, err := json.Marshal(r)
+	if err != nil || len(sealed) > maxUpgradeReview {
+		return "", ErrRecoveryRequired
+	}
+	return string(sealed), nil
 }
