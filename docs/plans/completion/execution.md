@@ -2711,3 +2711,16 @@ The [R4 controller rehearsal](../../reports/m1-format4-2026-12-13.md#offline-reh
 at `82409e5c1` separated two simulated inventory reads by 120.004492334
 seconds on a monotonic clock. Strict review rejected a one-nanosecond
 shortfall and altered evidence. Installed revocation remains open.
+
+### Locked review follow-up on 16 December 2026
+
+- S04 compared [separate planner evidence](../../reports/joint-inventory-2026-12-16.md#separate-candidate-plan-comparison)
+  in three complete joint runs. The [output parent tests](../../../internal/nodeteardown/inventory_output_linux_test.go)
+  at `59ab41775` passed three times on isolated Linux ARM64 using tmpfs.
+  No request was issued or file reserved. Independent authority, transfer
+  and installed teardown remain open.
+- S08 exercised the [release destination check](../../../internal/serviceinstall/upgrade_destination_linux.go)
+  at `4535dc69d` on isolated Linux ARM64. Both locked review suites passed
+  three times with 47 subtests per run. These fixtures used temporary
+  directories and synthetic observations. Installed staging, interruption
+  and rollback remain open.

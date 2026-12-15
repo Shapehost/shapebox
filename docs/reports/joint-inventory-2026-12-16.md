@@ -190,6 +190,21 @@ Each of the three runs used byte copies for four disks because the
 temporary filesystem lacked writable clone support. These runs cover
 the comparison path only. Standard CI skips the opt-in joint tests.
 
+## Separate candidate plan comparison
+
+The full suite passed three more times with [the plan comparison](../../internal/nodeteardown/inventory_plan_binding.go)
+from `44daf623f`. Each stable paired case supplied the synthetic request
+independently to the planner under a new lock. The resulting candidate
+matched the workspace identity, both digests and the rest of the blocked
+plan. The original preview remained blocked. The fixture establishes
+agreement across the two reads. It cannot guarantee that authority
+remains current between them or at apply.
+
+In a separate PostgreSQL 16 race test at `335dea143`, restoring a live
+reference for either fork during signing withheld the result. A second
+review refused each changed history before calling the signer. After
+restoration the original four-owner history passed again.
+
 ## Limits
 
 The store, audit rows, journal writers, filesystem inspection, installer

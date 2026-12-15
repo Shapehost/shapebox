@@ -508,8 +508,20 @@ The [private paired preview](../../internal/nodeteardown/inventory_paired_linux.
 composes compact v2 JSON with operation-sorted owners on each of three
 walks. It compares the SHA-256 of those exact bytes across walks, uses
 the teardown decoder and requires a lossless round trip before inspecting
-the decoded request. The graph digest is checked separately. Neither
-the request nor its digest leaves this comparison.
+the decoded request. The graph digest is checked separately. The private
+[plan comparison](../../internal/nodeteardown/inventory_plan_binding.go)
+retains the two digests, workspace identity, blockers and original plan
+digest. It compares a separately built candidate with the exact request
+and graph evidence. Removing only its workspace object and retention row
+on a copy and restoring the blockers must reproduce the original digest.
+The preview emits no request and never clears its blockers.
+
+A [Linux parent check](../../internal/nodeteardown/inventory_output_linux.go)
+tests an unused name outside the installation and workspace. It pins the
+root and each protected directory, then rechecks identities and absence.
+It requires a trusted root descriptor, authenticated exclusion paths,
+`openat2`, mount IDs and a single writable ext4, XFS, Btrfs or tmpfs mount.
+A successful lookup cannot reserve a name or authorize a write.
 
 Output remains future work. Emit only the deterministic request, at most
 4 MiB, via [exclusive protected output](../../internal/nodeteardown/output_linux.go)
