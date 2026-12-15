@@ -36,17 +36,22 @@ func TestTeardownJointWarmComparator(t *testing.T) {
 	jointComparator(t, jointWarm)
 }
 
+func TestTeardownJointMixedComparator(t *testing.T) {
+	jointComparator(t, jointMixed)
+}
+
 type jointHistory int
 
 const (
 	jointOrdinary jointHistory = iota
 	jointPaired
 	jointWarm
+	jointMixed
 )
 
 func jointComparator(t *testing.T, history jointHistory) {
 	t.Helper()
-	paired, warm := history != jointOrdinary, history == jointWarm
+	paired, warm := history != jointOrdinary, history == jointWarm || history == jointMixed
 	raw := os.Getenv("SHAPEBOX_TEST_JOINT_LOCAL")
 	if raw == "" || os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires joint fixture")
@@ -64,7 +69,14 @@ func jointComparator(t *testing.T, history jointHistory) {
 	}
 	must(json.Unmarshal([]byte(raw), &input))
 	q := input.Request
-	if (!paired && len(q.Owners) != 1) || (paired && len(q.Owners) != 2) {
+	wantOwners := 1
+	if paired {
+		wantOwners = 2
+	}
+	if history == jointMixed {
+		wantOwners = 4
+	}
+	if len(q.Owners) != wantOwners {
 		t.Fatal("unexpected joint owner count")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -162,7 +174,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 		if supplied.Head != (teardownproof.AssignmentHead{}) || len(supplied.Witness) != 0 {
 			t.Fatal("paired source and fork must be attributable from journals alone")
 		}
-		capture := checkJointPair(t, ctx, root, graph, signed, warm)
+		capture, forkPositions := checkJointPairs(t, ctx, root, graph, q.Owners, signed, warm)
 		blockers := []Unattributed{{Object: ws + "/paired-snapshots", Reason: ReasonInventoryRequired}, {Object: ws + "/snapshot-restores", Reason: ReasonInventoryRequired}}
 		if before.Applicable || !slices.Equal(before.Unattributed, blockers) {
 			t.Fatal("unexpected paired baseline", before.Unattributed)
@@ -183,6 +195,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 				comparison{"shutdown evidence only", 1, 0, 0},
 				comparison{"inner deletion only", 1, 0, 0},
 				comparison{"owner substituted for resume", 1, 0, 0})
+		}
+		if history == jointMixed {
+			cases = append(cases, comparison{"crossed fork terminals", 1, 0, 0})
 		}
 		for _, tc := range cases {
 			name := tc.name
@@ -222,6 +237,14 @@ func jointComparator(t *testing.T, history jointHistory) {
 					if a.DeleteSHA256 == b.DeleteSHA256 {
 						t.Fatal("expected distinct deletion receipts")
 					}
+					a.DeleteSHA256, b.DeleteSHA256 = b.DeleteSHA256, a.DeleteSHA256
+				}
+				if name == "crossed fork terminals" {
+					a, b := &observed.Owners[forkPositions[0]], &observed.Owners[forkPositions[1]]
+					if a.StopSHA256 == b.StopSHA256 || a.DeleteSHA256 == b.DeleteSHA256 {
+						t.Fatal("expected distinct fork terminals")
+					}
+					a.StopSHA256, b.StopSHA256 = b.StopSHA256, a.StopSHA256
 					a.DeleteSHA256, b.DeleteSHA256 = b.DeleteSHA256, a.DeleteSHA256
 				}
 				result, err = p.reviewPairedInventoryLocked(signed, review, observed, host, func() bool {
@@ -335,31 +358,74 @@ func jointComparator(t *testing.T, history jointHistory) {
 	send(jointtest.Done{ExportSHA256: got.preview.ExportSHA256})
 }
 
-// Verify the exact one-capture and one-fork fixture shape independently of
-// the SQL projection. The locked review still authenticates the signed bytes.
-func checkJointPair(t *testing.T, ctx context.Context, root *os.File, graph hostruntime.RecoveryGraph, signed inventoryExport, warm bool) hostruntime.SnapshotCommand {
+// Require one distinct source and one local fork per snapshot, regardless
+// of the order in which the journals and SQL enumerate them. The locked
+// review still authenticates the signed bytes.
+func checkJointPairs(t *testing.T, ctx context.Context, root *os.File, graph hostruntime.RecoveryGraph, owners []hostruntime.RecoveryOwnerClaim, signed inventoryExport, warm bool) (hostruntime.SnapshotCommand, []int) {
 	t.Helper()
 	history, err := hostruntime.VerifyDeletedSnapshotHistoryAt(ctx, root)
 	forks := hostruntime.RebootRestoreBindings(graph)
-	if err != nil || len(history) != 1 || len(forks) != 1 {
-		t.Fatal("expected one capture and one fork", err)
-	}
-	item := history[0]
-	if (item.Capture.SourceStartOperationID != item.Capture.DiskOwnerOperationID) != warm {
-		t.Fatal("unexpected capture incarnation")
+	if err != nil || len(history) != len(owners)/2 || len(forks) != len(history) {
+		t.Fatal("unexpected capture or fork count", err)
 	}
 	var claims inventoryClaims
-	if json.Unmarshal(signed.Body, &claims) != nil || claims.Paired == nil || len(claims.Paired.Snapshots) != 1 || len(claims.Paired.Restores) != 1 {
+	if json.Unmarshal(signed.Body, &claims) != nil || claims.Paired == nil {
+		t.Fatal("missing SQL paired evidence")
+	}
+	index, ok := pairedIndex(*claims.Paired, owners)
+	if !ok || len(index.snapshots) != len(history) || len(index.restores) != len(forks) {
 		t.Fatal("wrong SQL paired evidence shape")
 	}
-	snapshot := inventorySnapshotProof{Binding: item.Binding, CaptureSHA256: item.Capture.SHA256(), DeleteSHA256: item.Delete.SHA256()}
-	restore := claims.Paired.Restores[0]
-	if claims.Paired.Snapshots[0] != snapshot || restore.Import() || restore.SnapshotID != item.Binding.SnapshotID ||
-		restore.ManifestSHA256 != item.Binding.ManifestSHA256 || restore.OperationID == item.Capture.DiskOwnerOperationID ||
-		forks[restore.OperationID] != restore {
-		t.Fatal("SQL evidence differs from local capture or fork")
+	var forkPositions []int
+	sources := map[string]hostruntime.RecoveryOwnerClaim{}
+	for i, owner := range owners {
+		id := owner.OwnerOperationID
+		if restore, found := forks[id]; found {
+			if restore.Import() || restore.OperationID != id || index.restores[id] != restore {
+				t.Fatal("SQL evidence differs from local fork")
+			}
+			forkPositions = append(forkPositions, i)
+			delete(index.restores, id)
+		} else {
+			sources[id] = owner
+		}
 	}
-	return item.Capture
+	if len(index.restores) != 0 || len(sources) != len(history) {
+		t.Fatal("missing distinct source or fork")
+	}
+	var resumed hostruntime.SnapshotCommand
+	for _, item := range history {
+		c := item.Capture
+		source, found := sources[c.DiskOwnerOperationID]
+		if !found || source.MachineID != c.SourceMachineID || source.ProjectID != c.ProjectID {
+			t.Fatal("unexpected capture source")
+		}
+		delete(sources, c.DiskOwnerOperationID)
+		if c.SourceStartOperationID != c.DiskOwnerOperationID {
+			if resumed.DiskOwnerOperationID != "" {
+				t.Fatal("multiple resumed sources")
+			}
+			resumed = c
+		}
+		snapshot := inventorySnapshotProof{Binding: item.Binding, CaptureSHA256: c.SHA256(), DeleteSHA256: item.Delete.SHA256()}
+		if index.snapshots[c.SnapshotID] != snapshot {
+			t.Fatal("SQL evidence differs from local capture")
+		}
+		delete(index.snapshots, c.SnapshotID)
+		matches := 0
+		for _, fork := range forks {
+			if fork.SnapshotID == c.SnapshotID && fork.ManifestSHA256 == item.Binding.ManifestSHA256 {
+				matches++
+			}
+		}
+		if matches != 1 {
+			t.Fatal("expected exactly one fork of each captured manifest")
+		}
+	}
+	if (resumed.DiskOwnerOperationID != "") != warm {
+		t.Fatal("unexpected capture incarnation")
+	}
+	return resumed, forkPositions
 }
 
 // Read the source and fork from the planner's pinned workspace. Do not
@@ -372,7 +438,7 @@ func jointPairedTerminals(t *testing.T, p *planner, host Host, q hostruntime.Rec
 	}
 	defer pin.close()
 	owners, err := pin.journalEvidence(p.ctx, q.FleetProfile, q.NodeID, selection, receipt)
-	if err != nil || len(owners) != 2 || !pairedOwnerResultsMatch(owners, graph) {
+	if err != nil || len(owners) != len(q.Owners) || !pairedOwnerResultsMatch(owners, graph) {
 		t.Fatal("local terminals do not match the paired graph", err)
 	}
 	for i, item := range owners {
