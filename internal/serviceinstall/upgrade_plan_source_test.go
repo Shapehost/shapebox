@@ -336,17 +336,21 @@ func nextUpgradeFixture(t *testing.T, f *upgradeFixture) upgradeProposal {
 	return upgradeProposal{Plan: string(upgradeJSON(t, plan)), Observation: string(upgradeJSON(t, f.e)), Clock: func() time.Time { return f.now }}
 }
 
+func pinUpgradeHelperPolicy(f *upgradeFixture) {
+	p := f.e.Installed
+	policy := retirementFixture().Config.ResumeRetirementPolicy
+	policy.HistoricalHelperSHA256, policy.HistoricalHelperPath = p.Agent.SHA256, installedAgentPath(p)
+	p.Config.ResumeRetirementPolicy = policy
+	f.e.Installed = sealFixture(p)
+	f.b.FromPlanSHA256 = f.e.Installed.Digest
+}
+
 func TestUpgradePlanNextProposal(t *testing.T) {
 	for _, name := range []string{"initial", "disconnected empty head", "helper bound policy", "foreign receipt", "foreign plan", "security floor", "invented consumption", "wrong publisher", "missing archive", "changed head", "expired during refresh", "ambiguous plan", "ambiguous observation", "missing clock"} {
 		t.Run(name, func(t *testing.T) {
 			f, catalog := archivedUpgradeFixture(t)
 			if name == "helper bound policy" {
-				p := f.e.Installed
-				policy := retirementFixture().Config.ResumeRetirementPolicy
-				policy.HistoricalHelperSHA256, policy.HistoricalHelperPath = p.Agent.SHA256, installedAgentPath(p)
-				p.Config.ResumeRetirementPolicy = policy
-				f.e.Installed = sealFixture(p)
-				f.b.FromPlanSHA256 = f.e.Installed.Digest
+				pinUpgradeHelperPolicy(f)
 				initialUpgradeFixture(t, f, catalog)
 			}
 			pub, key, err := ed25519.GenerateKey(nil)

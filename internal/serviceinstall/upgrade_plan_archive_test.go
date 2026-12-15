@@ -171,7 +171,7 @@ func TestUpgradePlanIndependentReleaseArchive(t *testing.T) {
 // must come from the relationship between attempts or rollback policy.
 func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 	for _, name := range []string{
-		"rollback before swap", "rollback after helper start", "interrupted helper start", "rollback with state writes", "rollback below data floor",
+		"rollback with helper bound policy", "rollback before swap", "rollback after helper start", "interrupted helper start", "rollback with state writes", "rollback below data floor",
 		"state writes before quiescence", "state writes after quiescence", "state writes after recorded stop",
 		"lost helper floor", "lower security floor", "lower data floor", "changed installed release", "stale source after completion",
 		"reissued consumed ID", "changed CP trust", "completed successor", "lost completed epoch", "stale agent",
@@ -184,6 +184,9 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			first := upgradeReplayFixture().Attempts[0]
 			first.Stages = upgradeReplayFixture().Attempts[1].Stages[:8]
 			switch name {
+			case "rollback with helper bound policy":
+				pinUpgradeHelperPolicy(f)
+				first.Stages = first.Stages[:1]
 			case "rollback before swap":
 				first.Stages = first.Stages[:6]
 				f.e.Compat.Record.NodeRollbackFloor = f.e.Manifest.Version
@@ -328,6 +331,17 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 					h.Attempts = append(h.Attempts, a)
 				}
 				return consumedUpgradeAuthorizations(h, s.HeadSHA256)
+			}
+			// Inspect the rollback alone. A later proposal targeting the same
+			// pinned helper would fail independently and mask a bad receipt.
+			if name == "rollback with helper bound policy" {
+				if _, ok := upgradedPlan(f.e.Installed, f.e.Manifest); ok {
+					t.Fatal("fixture unexpectedly permits replacing the helper")
+				}
+				if got, err := source.verifyScan(t.Context(), scan); got != nil || !errors.Is(err, ErrRecoveryRequired) {
+					t.Fatalf("accepted rollback of an invalid transition: %v, %v", got, err)
+				}
+				return
 			}
 			// Validate the second attempt against the first receipt before
 			// it becomes part of the journal or the signed witness history.
