@@ -426,7 +426,11 @@ node ID, export and [reviewed decision](../../internal/nodeteardown/decision.go)
 Require `typed_teardown_completed` for this proof.
 
 - Read `FleetProfile` from the exact `SmokeProfile` pin using the planner's
-  `profileBytes`. Take `FleetLimits` from `Plan.Config.Runtime.Capacity`, checked
+  `profileBytes`. The private comparator [checks the original profile bytes](../../internal/inventorycodec/decode.go)
+  before constructing the request. It rejects duplicate names, case aliases
+  and invalid UTF-8, including inside nested artifacts. Re-encoding a decoded
+  profile would lose evidence of repeated fields.
+  Take `FleetLimits` from `Plan.Config.Runtime.Capacity`, checked
   against installed `helper.json`. Exclude the qualification reserve.
 - Propose verified DATA as `Root.AllowedParent` for this teardown only.
   Capture a [version 1 descriptor](../../internal/hostruntime/reboot_retirement.go)

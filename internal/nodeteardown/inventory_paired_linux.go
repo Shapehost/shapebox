@@ -1,10 +1,8 @@
 package nodeteardown
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"reflect"
 	"slices"
@@ -112,10 +110,8 @@ func (p *planner) comparePairedInventoryLocked(signed inventoryExport, review in
 			return empty, false
 		}
 		raw := p.profileBytes(serviceinstall.TeardownConfigRoot+"/smoke-profile.json", *p.ip.SmokeProfile)
-		var profile hostruntime.Profile
-		d := json.NewDecoder(bytes.NewReader(raw))
-		d.DisallowUnknownFields()
-		if d.Decode(&profile) != nil || d.Decode(&struct{}{}) != io.EOF {
+		profile, err := inventorycodec.DecodeTeardownProfile(raw, maxConfigFile)
+		if err != nil {
 			return empty, false
 		}
 		current, err := p.pinPairedRoot(host, profile.Workspace)

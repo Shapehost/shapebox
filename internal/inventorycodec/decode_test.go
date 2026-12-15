@@ -80,3 +80,32 @@ func TestInputLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestTeardownProfile(t *testing.T) {
+	const limit = 16 << 10
+	for name, raw := range map[string]string{
+		"duplicate":        `{"workspace":"/other","workspace":"/fixture"}`,
+		"alias":            `{"Workspace":"/other","workspace":"/fixture"}`,
+		"escaped":          `{"workspace":"/other","work\u0073pace":"/fixture"}`,
+		"nested":           `{"initrd":{"path":"a"},"initrd":{"sha256":"b"}}`,
+		"nested duplicate": `{"initrd":{"path":"a","path":"b"}}`,
+		"invalid UTF-8":    `{"workspace":"` + "\xff" + `"}`,
+		"null":             "null",
+		"oversize":         "{}" + strings.Repeat(" ", limit-1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := DecodeTeardownProfile([]byte(raw), limit); err == nil || !reflect.DeepEqual(got, hostruntime.Profile{}) {
+				t.Fatal("accepted or returned a partial teardown profile")
+			}
+		})
+	}
+	want := hostruntime.Profile{Workspace: "/fixture", Initrd: &hostruntime.Artifact{Path: "a", SHA256: "b"}, PreviewPorts: []uint16{443}}
+	raw, err := json.MarshalIndent(want, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = append(raw, bytes.Repeat([]byte(" "), limit-len(raw))...)
+	if got, err := DecodeTeardownProfile(raw, limit); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal("valid pinned profile did not round-trip", err)
+	}
+}
