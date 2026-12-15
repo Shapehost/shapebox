@@ -831,6 +831,42 @@ operational.
 
 ## 8. Implementation status
 
+### Detached checkpoint verification on 15 December 2026
+
+The [internal verifier](../../internal/audit/checkpoint.go) accepts a
+separately trusted installation identifier, the pinned initial Ed25519
+public key and an independently retained sequence of signed checkpoints.
+It verifies the signatures before opening the database, follows signed
+changes of key, and compares each signed digest with the corresponding
+verified event in one read-only repeatable snapshot. It requires a reader
+role. The existing CLI remains hash-only. All database verification paths
+now require permanent base tables and refuse reads subject to row filtering.
+
+This implementation covers the initial unpruned epoch. Sequence numbers
+start at one, so the sequence determines the event count. The internal
+framing follows §3.1 with the §2.4 length prefixes. The installation ID
+is 32 bytes. Sequence and creation time in Unix microseconds use eight
+big-endian bytes each. Row hashes, public keys and key fingerprints are
+32 raw bytes each. Missing successor fields have length zero. Signing
+and MAC key changes may occur independently. A new signing key is checked
+against its SHA-256 fingerprint under the prior signature. A subsequent
+signature demonstrates use of that key. The MAC key ID records lineage
+only. The library never receives a MAC secret.
+
+The [PostgreSQL test](../../internal/audit/checkpoint_integration_test.go)
+uses disposable keys and 1,003 rows. It rejects a substituted successor,
+a missing signed row, and rewritten histories that pass ordinary hash
+verification. Rewriting and shortening the unsigned tail still passes.
+The caller must establish the freshness and completeness of the retained
+set independently. A missing final checkpoint cannot be inferred from
+the remaining signatures. The verifier grants no deletion authority.
+
+S2 remains open for production signing and custody, per-row MACs, storage
+and comparison of database checkpoints, off-host export, restore epochs
+and operator integration.
+
+### Original implementation
+
 Built by [#715](https://github.com/Shapehost/shapebox/pull/715) (base
 `codex/network-retention-integration`). These parts need no answer to §7:
 

@@ -7,9 +7,8 @@ import (
 	"strings"
 )
 
-// ErrSchema is a session whose current schema is missing or temporary, so
-// the audit tables cannot be named by a schema that a session setting or a
-// temporary table cannot redirect (SEC-91).
+// ErrSchema indicates a missing or temporary current schema, or a verifier
+// unable to resolve both permanent audit tables there (SEC-91).
 var ErrSchema = errors.New("audit: session has no permanent current schema for the audit tables")
 
 // schemaQuery resolves the session's current schema and whether it is a

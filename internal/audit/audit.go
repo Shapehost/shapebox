@@ -6,12 +6,10 @@
 // and then commits. If the action rolls back, its events roll back; if an
 // event cannot be written, the action does not commit.
 //
-// This is slice S1 of the design plus the hash-only verifier. The per-row MAC,
-// signed checkpoints, off-host anchors and the subject side table are not
-// built: they wait on human questions Q1 (key custody), Q2 (anchor target),
-// Q3 (retention) and Q4 (cadence). Until they exist the chain detects an
-// edit, deletion, insertion or reorder by a writer who does not re-hash every
-// later row; a writer who does is not detected.
+// The CLI verifier is hash-only. VerifyCheckpoints additionally compares
+// independently retained, signed checkpoints in the initial epoch. No
+// production checkpoint writer, MAC or anchor exporter is installed. A
+// rewrite beyond the last independently verified checkpoint can pass.
 package audit
 
 import (
