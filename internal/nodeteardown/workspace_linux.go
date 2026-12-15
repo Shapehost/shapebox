@@ -161,7 +161,7 @@ func (p *planner) classifyWorkspace() {
 			}
 		}
 	}
-	retained := Retained{Object: ws, Reason: "runtime workspace retained until the data-retention decision (Q1)"}
+	retained := Retained{Object: ws, Reason: inventoryRetentionReason}
 	obj := Object{Path: ws, Class: ClassRuntime, Evidence: "drain verifier passed; every path in a family the inventory reader accepts; no owners", State: "present", Disposition: DispositionRetain, Identity: id}
 	if len(owners) > 0 || provenance != nil || lane != nil && lane.Attribution != "" {
 		deleted, loss, ok := p.ownersRetained(ws, owners)
@@ -237,9 +237,9 @@ func (p *planner) inventoryAttribution(ws string, id *Identity, q hostruntime.Re
 		p.refuse(ws+"/paired-snapshots", ReasonInventoryRefused, "")
 		return
 	}
-	evidence := "drain verifier passed; inventory reader accepted the root: request sha256 " + p.env.InventoryRequestSHA256 + ", graph sha256 " + graphSHA
+	evidence := inventoryWorkspaceEvidence(p.env.InventoryRequestSHA256, graphSHA)
 	p.objects[ws] = Object{Path: ws, Class: ClassRuntime, Evidence: evidence, State: "present", Disposition: DispositionRetain, Identity: id}
-	p.retained = append(p.retained, Retained{Object: ws, Reason: "runtime workspace retained until the data-retention decision (Q1)"})
+	p.retained = append(p.retained, Retained{Object: ws, Reason: inventoryRetentionReason})
 }
 
 // Match the complete inventory to an independent read of the deleted
