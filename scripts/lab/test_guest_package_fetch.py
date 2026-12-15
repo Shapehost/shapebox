@@ -200,6 +200,47 @@ class FixtureWiringTests(unittest.TestCase):
         self.assertNotIn('apt-get',stage)
         self.assertEqual(source.count('completed_result=True'),1)
 
+    def test_candidate_package_absence_requires_a_definite_result_on_both_guests(self):
+        from linux_product_fixture import install_candidate_package
+
+        with tempfile.TemporaryDirectory() as directory:
+            query=Path(directory)/'dpkg-query'
+            query.write_text('#!/bin/sh\n[ "$*" = "-W hello" ] || exit 2\nprintf "%s" "$RECORD"\nexit "$STATUS"\n')
+            query.chmod(0o755)
+            for guest in ('primary','peer'):
+                for status,record in ((1,''),(0,'hello 2.10'),(1,'hello 2.10'),(2,''),(126,''),(None,'')):
+                    with self.subTest(guest=guest,status=status,record=record):
+                        progress={}
+                        calls=[]
+                        def execute(argv,machine_id='primary',package_diagnostics=False,completed_result=False):
+                            # Never execute an apt command, even when testing the peer.
+                            if completed_result:
+                                return ok()
+                            if package_diagnostics:
+                                self.assertEqual(argv,gpf.install_argv('hello'))
+                                calls.append('install')
+                                return '2.10'
+                            calls.append(machine_id)
+                            code,output=(status,record) if machine_id==guest else (1,'')
+                            path=directory if code is not None else str(Path(directory)/'missing')
+                            result=subprocess.run(argv,env=dict(PATH=path,STATUS=str(code),RECORD=output),
+                                                  capture_output=True,text=True,timeout=5)
+                            if result.returncode:
+                                raise RuntimeError('guest command failed')
+                            return result.stdout
+
+                        deadline=time.monotonic()+600
+                        if status==1 and not record:
+                            self.assertEqual(install_candidate_package(execute,'peer',progress,deadline),'2.10')
+                            self.assertEqual(calls,['primary','install','peer'])
+                            self.assertTrue(progress['peer_package_unchanged'])
+                        else:
+                            with self.assertRaisesRegex(RuntimeError,'guest command failed'):
+                                install_candidate_package(execute,'peer',progress,deadline)
+                            self.assertEqual(calls,['primary'] if guest=='primary' else ['primary','install','peer'])
+                            self.assertNotIn('peer_package_unchanged',progress)
+                            self.assertNotIn('package_installed',progress)
+
     def execute_scope(self,rows,budget=None):
         tree=ast.parse(self.source())
         execute=next(node for node in ast.walk(tree) if isinstance(node,ast.FunctionDef) and node.name=='execute')
