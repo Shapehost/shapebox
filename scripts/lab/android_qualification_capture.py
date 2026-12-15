@@ -82,6 +82,15 @@ def read_row(psql, cfg):
             and isinstance(row.get('receipt'), dict) and row['receipt']
             and isinstance(row.get('receipt_sha256'), str)
             and re.fullmatch('[0-9a-f]{64}', row['receipt_sha256']))
+    # Reject mismatched observations before saving the capture. The offline
+    # Go review still verifies the receipt, its digest and installed profile.
+    challenge, generation = row.get('challenge'), row.get('generation')
+    require(isinstance(challenge, str) and re.fullmatch('[0-9a-f]{32}', challenge)
+            and challenge == row.get('qualification') == row['receipt'].get('operation_id'))
+    require(type(row.get('epoch')) is int and type(row.get('challenge_epoch')) is int
+            and 0 < row['epoch'] == row['challenge_epoch'] < 2**63)
+    require(isinstance(generation, str) and re.fullmatch('[0-9a-f]{64}', generation)
+            and generation == row.get('challenge_generation') == row['receipt'].get('generation_sha256'))
     require(all(type(row.get(k)) is int and 0 < row[k] <= 253402300799999999
                 for k in ('issued', 'expires', 'heartbeat', 'observed', 'accepted', 'deadline', 'valid_until')))
     # Each pair uses separate clock_timestamp() calls. The one-second

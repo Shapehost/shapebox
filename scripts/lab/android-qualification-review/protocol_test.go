@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// Use real capture and approval files and the actual Go executable. Only the
-// preceding release review is stubbed here, with synthetic expected artifacts.
+// Exercise the Python capture checks and actual Go verifier with synthetic
+// artifacts. Stub the database response and preceding release review.
 func TestPythonReceiptReview(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
@@ -30,6 +30,7 @@ from unittest.mock import patch
 from types import SimpleNamespace
 sys.path.insert(0,str(Path.cwd().parent))
 import android_qualification_review as tool
+import android_qualification_capture as collector
 data=json.load(sys.stdin)
 expected=data['expected']
 verifier=Path(sys.argv[1])
@@ -50,9 +51,16 @@ plan=dict(review_sha256='1'*64,restore=True,service_plan={},
           artifacts={k:dict(sha256=v,path=tool.v4.DATA+'/inputs/'+k) for k,v in artifacts.items()})
 profile=tool.v4.smoke_profile(plan)
 plan['service_inputs']=dict(smoke_profile_sha256=write(fixture/'smoke-profile.json',profile))
+# Feed the Go fixture through the real collector checks before review.
+raw=(json.dumps(data['capture'])+'\n').encode()
+cfg=dict(node=expected['node'],schema='public',socket='/unused',port=5432,database='db',user='reader')
+with patch.object(collector.subprocess,'run',return_value=SimpleNamespace(stdout=raw,returncode=0)):
+    captured=collector.read_row('/unused/psql',cfg)
 capture=verifier.parent/'capture.json'
+capture.write_bytes(captured)
+capture.chmod(0o600)
 args=SimpleNamespace(fixture=fixture,approval_sha256=write(fixture/'approval.json',dict(target=target)),
-                     replay_sha256=plan['review_sha256'],capture=capture,capture_sha256=write(capture,data['capture']),
+                     replay_sha256=plan['review_sha256'],capture=capture,capture_sha256=tool.v4.build.sha_file(capture),
                      receipt_verifier=verifier,receipt_verifier_sha256=tool.v4.build.sha_file(verifier),
                      start_us=expected['from'],end_us=expected['until'])
 with patch.object(tool.v4,'review',return_value=plan):
