@@ -35,6 +35,26 @@ covers the concurrent prebuild with live synthetic writers. This
 additional run checks the two migrations together on one connection
 pool per schema.
 
+## Interruption after committing schema 101, 15 December 2026
+
+The [placement test](../../migrations/machine_node_write_once_integration_test.go)
+now interrupts 102 after its enabled trigger and ledger entry are visible
+in the transaction. The database already holds a machine, its incarnation
+and its reservation. Rollback removes the trigger and its function, and
+a temporary placement change still passes deferred checks at 101.
+The test rolls back that change, retries 102 and confirms that the
+same placement change fails. The original index identity, first 101
+ledger rows and three placement records survive both rollback and retry.
+
+On `af3ec5a60` with this test, all four subtests passed three times
+on disposable PostgreSQL 16.16 in 5.886 seconds. Integration vet passed.
+The private socket-only cluster was stopped and removed.
+
+```sh
+go test -tags integration ./migrations -race -count=3 -v \
+  -run 'Test(MachineNodeWriteOnce|PopulatedUpgrade100Through102)$'
+```
+
 ## Verification
 
 Go 1.27.3 on macOS ARM64 used disposable PostgreSQL 16.16 clusters
