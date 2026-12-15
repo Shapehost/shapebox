@@ -33,12 +33,18 @@ func BenchmarkProfileDiskVerification(b *testing.B) {
 		return Artifact{Path: f.Name(), SHA256: hex.EncodeToString(h.Sum(nil))}
 	}
 	p := Profile{RootFS: disk("root", 2*unit), DataDisk: disk("data", unit)}
-	for _, mode := range []string{"serial", "two"} {
+	for _, mode := range []string{"serial", "two", "observation"} {
 		b.Run(mode, func(b *testing.B) {
 			ctx := b.Context()
 			check := func(a Artifact) error { return verifyArtifact(ctx, a, artifactLimit(p, a)) }
 			b.SetBytes(3 * unit)
 			for b.Loop() {
+				if mode == "observation" {
+					if err := verifyObservationDisks(ctx, p); err != nil {
+						b.Fatal(err)
+					}
+					continue
+				}
 				var rootErr, dataErr error
 				if mode == "two" {
 					done := make(chan error, 1)
