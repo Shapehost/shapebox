@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"math/big"
@@ -20,6 +21,7 @@ import (
 	"github.com/shapehost/shapebox/internal/guestfile"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/transitiontest"
 )
 
@@ -88,6 +90,49 @@ func otherQualifiedNode(t *testing.T, f *authzFixture) *x509.Certificate {
 	manifestRaw, _ := json.Marshal(manifest)
 	qualifiedNodeAt(t, db, ctx, "node-x", strings.Repeat("b", 32), "bb", string(manifestRaw), transitiontest.QualificationGeneration(), strings.Repeat("e", 64))
 	return terminalNodeCert(t, db, ctx, "node-x")
+}
+
+// The matrix's empty CSR cannot produce a rotation event. Exercise a real
+// rotation after the probes so the overlap cannot change their answers.
+func (x *authzNodeMatrix) checkRotationAttribution(t *testing.T, boundary int64) {
+	t.Helper()
+	key, csr, err := nodepki.GenerateKeyCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]string{"rotation_key": authzHex(t), "csr_pem": string(csr)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := authzRequest{method: "POST", path: "/v1/nodes/rotate", body: string(body), contentType: "application/json", clientCert: x.attacker}
+	presented := sha256.Sum256(x.attacker.Raw)
+	var firstSeq int64
+	for _, replay := range []bool{false, true} {
+		got := x.f.do(t, req)
+		var reply struct {
+			Node string `json:"node_id"`
+			PEM  string `json:"certificate_pem"`
+		}
+		if got.status != 200 || json.Unmarshal([]byte(got.body), &reply) != nil || reply.Node != "node-x" {
+			t.Fatalf("caller rotation replay=%t: status %d or wrong identity", replay, got.status)
+		}
+		pair, err := tls.X509KeyPair([]byte(reply.PEM), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		issued := sha256.Sum256(pair.Certificate[0])
+		var count int
+		var seq int64
+		err = x.f.db.QueryRowContext(x.f.ctx, `SELECT count(*), coalesce(max(seq) FILTER (WHERE
+ actor_kind='node' AND actor_id='node-x' AND target_kind='node' AND target_id='node-x'
+ AND authn_method='node_mtls' AND outcome='succeeded' AND node_cert_fingerprint=$2
+ AND details->>'fingerprint'=encode($3,'hex')),0)
+ FROM audit_events WHERE seq>$1 AND action='certificate.rotate'`, boundary, presented[:], issued[:]).Scan(&count, &seq)
+		if err != nil || count != 1 || seq == 0 || (replay && seq != firstSeq) {
+			t.Fatalf("caller rotation audit replay=%t: count=%d seq=%d first=%d err=%v", replay, count, seq, firstSeq, err)
+		}
+		firstSeq = seq
+	}
 }
 
 func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
@@ -424,6 +469,7 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 				t.Errorf("%s: other node's answer names victim identifier %s: %s", r.Path, m, got)
 			}
 		}
+		x.checkRotationAttribution(t, boundary)
 		fingerprint := sha256.Sum256(f.nodeCert.Raw)
 		var attributed bool
 		if err := f.db.QueryRowContext(f.ctx, `SELECT EXISTS (
