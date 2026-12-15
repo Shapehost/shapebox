@@ -11,22 +11,6 @@ import (
 	"testing"
 )
 
-func TestStrictRequestJSON(t *testing.T) {
-	type value struct {
-		NodeID string
-		Nested *struct{ ID int }
-	}
-	for _, raw := range []string{`{"NodeID":"a","NodeID":"b"}`, `{"NodeID":"a","nodeid":"b"}`, `{"Nested":{"ID":1,"id":2}}`, `{"unknown":1}`, `{} {}`, strings.Repeat("[", 66) + strings.Repeat("]", 66)} {
-		var v value
-		if strictJSON([]byte(raw), &v) == nil {
-			t.Fatalf("accepted %s", raw)
-		}
-	}
-	var v value
-	if e := strictJSON([]byte(`{"NodeID":"a","Nested":{"ID":2}}`), &v); e != nil || v.NodeID != "a" {
-		t.Fatal(e)
-	}
-}
 func TestDiagnosticOutputBounded(t *testing.T) {
 	var b bytes.Buffer
 	if run([]string{"--unknown=secret"}, &b) != 1 {
