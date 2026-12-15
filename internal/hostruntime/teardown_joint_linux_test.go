@@ -72,11 +72,17 @@ func TestTeardownJointOrdinaryFixture(t *testing.T) {
 	q.Owners = []RecoveryOwnerClaim{start.Owner}
 	add(id, id, 65536, start.CommandSHA256, time.Now().UTC().Add(-2*time.Second))
 	m := teardownMachine(t, q, id)
+	if !m.active.ValidObservation() || m.active.State != "running" {
+		t.Fatal("invalid fixture start")
+	}
 	send(m.active)
 	var stop, remove struct{ OperationID string }
 	receive(&stop)
 	stopped, err := m.StopAuthorized(t.Context(), id, start.CommandSHA256, stop.OperationID)
 	deletedPairCheck(t, err)
+	if !stopped.ValidObservation() || stopped.State != "stopped" {
+		t.Fatal("invalid fixture stop", stopped.StartedAt, stopped.StoppedAt)
+	}
 	send(stopped)
 	receive(&remove)
 	deleted, err := m.Delete(t.Context(), id, start.CommandSHA256, remove.OperationID)
