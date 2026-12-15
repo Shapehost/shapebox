@@ -48,6 +48,7 @@ cd "$(dirname "$0")"
 case "${1-}" in
   "") fixture=TestTeardownJointOrdinaryFixture;;
   paired) fixture=TestTeardownJointPairedFixture;;
+  warm) fixture=TestTeardownJointWarmFixture;;
   *) exit 2;;
 esac
 engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
@@ -70,10 +71,11 @@ pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k $tmp" -w start
 createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
-go test -tags integration -race -count=1 -v -run '^TestTeardownJoint(Ordinary|Paired)Inventory$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^TestTeardownJoint(Ordinary|Paired|Warm)Inventory$' ./internal/machines |
   tee "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointOrdinaryInventory (' "$tmp/result"
 for scenario in single restart; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointOrdinaryInventory/$scenario [(]" "$tmp/result"
 done
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
+grep -q '^--- PASS: TestTeardownJointWarmInventory (' "$tmp/result"
