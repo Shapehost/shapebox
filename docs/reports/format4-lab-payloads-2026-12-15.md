@@ -125,12 +125,14 @@ only comparison digests. It does not derive fault actions.
 | L07 memory | `fd2c7c95bf15fd00febfc41aed7bc8f6fc49354098509548e2d8ca87e3172a78` |
 
 - L04 samples the current helper unit and delegated cgroup. It refuses
-  redirects and differing helper PIDs across samples. The fresh
+  redirects and differing helper PIDs across samples. At `adb5036be` the fresh
   [installer](../../scripts/lab/release_n_lab02_install_v4.py) excludes
   `metrics_listen` from its exact node input fields. The [node](../../cmd/node-agent/main.go)
   only starts the listener when configured. Record **not configured** for
   OPS-10 on that input. Enabling metrics requires separate configuration
-  review before the window, as specified in the L04 runbook.
+  review before the window, as specified in the L04 runbook. The
+  [subsequent offline opt-in](../runbooks/release-n-format4.md#optional-ops-10-node-metrics)
+  requires matching approval and node settings. The default stays off.
 - L06 reads the current smoke profile, rejecting a final symlink and
   requiring a regular file of 1 byte to 1 MiB. The runtime still uses
   the existing namespace, nftables and veth prefixes.
