@@ -676,3 +676,30 @@ retains copies of the signed bytes, checkpoint digest when applicable,
 request digest and graph digest only after three matching walks. The
 comparator fixture used byte copies. No writable clone, production
 adoption, destructive teardown or reinstall is credited.
+
+## Ordinary inventory under the installation lock
+
+When no paired history exists, the ordinary review requires an unblocked
+plan and an independent workload decision. The [planner](../../internal/nodeteardown/planner_linux.go)
+holds the original DATA lock and requires a matching rebuild. The
+[comparator](../../internal/nodeteardown/inventory_ordinary_linux.go) enumerates
+local owners independently of the signed list. It checks for paired history
+and compares terminal records with witnessed assignments across three walks.
+Generation and receipt pins must come from independent custody.
+
+At `7116e6368`, the isolated Linux ARM64 tests ran three times. The
+[planner fixture](../../internal/nodeteardown/inventory_ordinary_planner_linux_test.go)
+checked lock exclusion, cancellation, missing revalidation, changed unit
+state and new blockers. Only the stable case succeeded. Neither callback
+can return an actionable plan. The ordinary and paired paths retain
+different blocker requirements.
+
+The SQL witness is simulated. The filesystem, planner and SQL fixtures
+are separate. The private review has no installed caller and grants no
+permission to remove archives, adopt an inventory or reinstall a node.
+
+For this offline comparison, retain the exact compact bytes produced by
+Go `json.Marshal` on the typed decision, without a trailing newline.
+The formatted R8 decision example illustrates the fields only. Changing
+whitespace after the plan is pinned changes its decision digest. Never
+rewrite a previously reviewed decision to satisfy this comparison.

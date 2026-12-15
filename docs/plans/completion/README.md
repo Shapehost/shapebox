@@ -1,6 +1,6 @@
 # Shapebox completion plan
 
-**15 December 2026 · Execution continues.** The installed disk test
+**16 December 2026 · Execution continues.** The installed disk test
 passed [100 cycles and cleanup](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification),
 closing CKP-30 and CKP-31. The [other 20 installed roles](assignments.csv)
 remain held. No release gate has closed. The next installation on lab02 cannot
@@ -70,6 +70,11 @@ enrollment. The second server and key were also removed. Managed Android
 has not booted in either drill.
 
 ## Capability status
+
+[Local verification on 16 December](execution.md#local-verification-on-16-december)
+covers guarded membership changes, retained audit review, Android upload
+recovery and the ordinary teardown planner. The shared lab remains off
+limits pending a new window. The 32 archive markers are still protected.
 
 The [native ARM64 browser run](../../reports/s10-compose-arm64-2026-12-15.md)
 at `9ef971478` passed setup, session invalidation, certificate renewal

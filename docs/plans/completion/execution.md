@@ -1,6 +1,6 @@
 # Completion work, 13 December 2026
 
-**Batch four is underway in the renewed Linux window.** See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 5 completed tasks, 42 tasks in progress and 3 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
+**The shared Linux window ended on 15 December.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 5 completed tasks, 42 tasks in progress and 3 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
 
 ## Batch one
 
@@ -2593,3 +2593,23 @@ upgrade, rollback and interruption recovery remain open.
 - S22 at `89f25b338` refused [contradictory stop records](../../design/snapshot-portability.md#clean-stop-evidence-at-capture).
 - [Retained audit review](../../design/audit-log.md#reviewing-a-later-expiry-boundary)
   at `02deac9eb` checks the next proposed boundary. Automatic expiry remains open.
+
+## Local verification on 16 December
+
+- [Membership changes](../../runbooks/project-membership.md) accept an
+  optional expected role in the CLI at `24f55fd16`. A changed condition
+  requires a fresh request name. Legacy requests keep their original digest.
+- The [ordinary teardown review](../../design/teardown-inventory-issuer.md#ordinary-inventory-under-the-installation-lock)
+  at `7116e6368` passed three isolated Linux runs. An unblocked plan and a
+  successful comparison still grant no cleanup authority. INS-46 remains open.
+- [Audit review](../../operator/audit.md) at `252676b8d` checks the retained
+  suffix offline against independent pins. Eight CLI tests passed with a
+  disposable database. This command cannot prune events.
+- At `880bb258a`, the Android panel retries the same APK admission while
+  the panel stays open. Cancellation suppresses installation. Changing
+  runtimes clears the selected package, draft text and file. A missing
+  display disables rotation and text delivery. Managed boot remains open.
+- [S29 inventory](../../reports/network-manifest-7116e6368-2026-12-16.md)
+  had 123,708 bytes free in the full manifest at `7116e6368`. All six
+  binary pairs matched. The same source passed 69 top-level snapshot,
+  stop and teardown tests under the race detector with PostgreSQL 16.16.
