@@ -2669,3 +2669,12 @@ reproduced the seven files twice. The account bundle in the memory probe
 now matches the application. Review the new probe digest separately
 before adopting it for a drill. Recovery of a verified download at
 `30de797ea` also retains the Save prompt after release confirmation.
+
+The [isolated browser follow-up](../../reports/memory-probe-parity-2026-12-16.md#isolated-runtime-follow-up)
+passed seven wrapper checks and both synthetic memory scenarios with
+rebuilt images. The disposable VM was removed. Neither original
+executor pin changed. The [membership controls](../../runbooks/project-membership.md)
+now reject ambiguous request fields and recheck session expiry after
+waiting for locks. The audit guard also tracks the offline administrator
+fixture at `f79d540bf`. The warm-source checks at `2a7965989` and
+`5f64865c5` reject inconsistent request digests and database timelines.

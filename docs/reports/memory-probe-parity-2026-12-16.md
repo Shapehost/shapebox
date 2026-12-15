@@ -36,3 +36,36 @@ Both directories were owner-only mode 0700. Every output was an owned, single-li
 The fake runs from source outside the staged package. A drill using this change needs a reviewed source revision and corresponding fake digest in the executor table. The adapter pins remain valid for the measured bytes. Recheck all ten hashes against the selected revision and verify the seven staged files in a fresh directory.
 
 The offline checks establish file identity only. The separate [wrapper validator](../../scripts/lab/m3_browser_executor/validate.py) starts containers, Chromium and a TLS listener. Its seven runtime checks remain outstanding for this candidate. No memory scenario, live session, guest or installed workflow was exercised.
+
+## Isolated runtime follow-up
+
+A separate run used source `cbd931610` and a temporary ARM64 Colima VM
+with four CPUs, 6 GiB RAM and the dedicated work directory mounted.
+The two November images were unavailable. The [pinned Playwright base](m3-browser-trust-preparation-2026-11-17.md#observed-dependencies-and-scope)
+was fetched by digest. The rebuild used the two verified archived NSS
+packages and npm cache entries checked against the lock. Both builds
+ran without network access. The second used the first as its verified
+parent. Chromium trust checks for both users matched the November results.
+
+| Candidate | SHA-256 |
+| --- | --- |
+| UID 10001 image | `2efe530bfe70c7e7013ddcc434aa301c77102b3c4e738eaa3c99dc44963f8600` |
+| UID 501 image | `5f2150c2ee9f28aff40b0e85a3fa2d9555fd2bccf31677ea69ac947e74011b07` |
+| Private executor copy referencing the UID 501 image | `2b8dbde3efc1c257afce42518a82467d199c3407b1550deecad1730064918a99` |
+
+The private copy passed all seven wrapper checks, including TLS, process
+group termination and cleanup. The probe used a private temporary parent
+inside the dedicated mount. Its dashboard and fake were unchanged from
+the cited source. The container cap was 768 MiB. Both scenarios passed.
+
+| Scenario | Peak MiB | Non-reclaimable peak MiB | Outcome |
+| --- | ---: | ---: | --- |
+| Workflow | 523.9 | 503.7 | All three receipts returned within the 600 MiB non-reclaimable budget |
+| Renderer termination | 410.6 | 408.8 | The desktop control phase remained unacknowledged and failure was recorded after 0.27 seconds |
+
+Neither run had an OOM event or kill. The guardian verified cleanup,
+the probe removed its fixtures, and the VM and its Docker context were
+removed after verifying a private image archive. The default context
+was unchanged. These are synthetic browser results. Adoption still
+requires a separate review of the new image, executor and source pins.
+The installed workflow and its resource measurements remain open.
