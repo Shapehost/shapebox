@@ -2343,3 +2343,12 @@ evidence and the dated human decision.
   passed 196 Linux journal checks. [SEC-82](../../reports/sec82-journal-readers-2026-12-15.md)
   passed seven Linux checks including the privileged case. Remaining
   readers, full policy execution and installed fleet coverage stay open.
+- [S29](../../reports/network-manifest-g2-2026-12-15.md) verified both
+  inventories at `31dcfb7b2`. The full manifest had 138,856 bytes
+  remaining. Repeat on the selected build.
+- The [LNX-15 follow-up](../../reports/g2-sample-runtime-2026-12-15.md#lnx-15-follow-up)
+  covers query failures and reservation state. The historical M5 release
+  root assertion still fails outside its [CI exception](../../../scripts/ci/python-tests.sh).
+  At `6ec0b3898` the four new Go unit tests and the two PostgreSQL
+  machine tests passed under the race detector. All 36 Python inventory
+  tests passed including the retained runtime document digest.

@@ -13,7 +13,7 @@ no independent approval or release qualification.
 | --- | --- | --- |
 | [LNX-09](../security/findings-register.md#lnx-09) | [ensureJournalBelow](../../internal/nodeclient/journal_write.go) accepts an existing journal and syncs the pinned parent after opening the child on every call. | [TestSEC90NodeWriterBarriers](../../internal/nodeclient/sec90_slice2_linux_test.go) checks the state directory barrier before publication. [TestExistingCommandInboxStillRequiresDurableParent](../../internal/nodeclient/commands_test.go) alone cannot prove this because its missing parent fails the [test adapter](../../internal/nodeclient/journal_paths_test.go) path check before sync. No crash replay performed. |
 | [LNX-12](../security/findings-register.md#lnx-12) | The opt-in [Firecracker shutdown path](../../internal/guestprotocol/shutdown_linux.go) invokes systemctl with a fixed nonblocking reboot after guest preparation. | [TestFirecrackerShutdownUsesFixedGracefulReboot](../../internal/guestprotocol/shutdown_linux_test.go) checks the command. An acknowledgment alone cannot establish VMM exit or clean disk provenance. |
-| [LNX-15](../security/findings-register.md#lnx-15) | The [receipt producer](../../internal/hostruntime/journal.go) evaluates observed cgroup limits against the effective generation profile and requires verified cleanup before persistence. [Fleet equality](../../internal/hostruntime/fleet_resources.go) compares profile values while preserving absence. | [TestCandidateRunProducesQualifiedDurableReceipt](../../internal/hostruntime/qualified_base_test.go) covers production and replay. [TestRuntimeProfileLegacyEncodingAndExactBinding](../../internal/hostruntime/fleet_resources_test.go) distinguishes nil from explicit legacy values. The [fixture](../../scripts/lab/linux_product_fixture.py) checks reservation SQL and rejects an already installed hello package on both guests. No separate regression identified for those two fixture assertions. |
+| [LNX-15](../security/findings-register.md#lnx-15) | The [receipt producer](../../internal/hostruntime/journal.go) evaluates observed cgroup limits against the effective generation profile and requires verified cleanup before persistence. [Fleet equality](../../internal/hostruntime/fleet_resources.go) compares profile values while preserving absence. | [TestCandidateRunProducesQualifiedDurableReceipt](../../internal/hostruntime/qualified_base_test.go) covers production and replay. [TestRuntimeProfileLegacyEncodingAndExactBinding](../../internal/hostruntime/fleet_resources_test.go) distinguishes nil from explicit legacy values. The [fixture](../../scripts/lab/linux_product_fixture.py) checks reservation SQL and rejects an already installed hello package on both guests. See the subsequent package and SQL checks below. |
 
 ## A6 Android, browser and relay paths
 
@@ -41,3 +41,20 @@ the check before adding a Linux amd64 file importing guestprotocol from
 checkpoint. The check then failed on that edge as expected on macOS.
 The full offline Go tests passed with `-count=1` for networkprofile,
 checkpoint, androidops and guestprotocol on macOS arm64.
+
+## LNX-15 follow-up
+
+At `6ec0b3898` the [package tests](../../scripts/lab/test_guest_package_fetch.py)
+require an absent package on both guests. A missing query tool, failed
+query, installed package or partial output stops the stage. Before
+`566b9ec11`, shell substitution hid newline-only output in both test cases.
+Appending the exit status inside the substitution preserved the output.
+All 19 tests passed after the change. Regenerate the fixture digest for
+new bundles and preserve historical pins.
+
+Both [reservation tests](../../scripts/lab/test_linux_candidate_reservations.py)
+passed, including all five assertions using the smoke callback against
+temporary PostgreSQL 16.16 over a private Unix socket. The test uses
+minimal tables to distinguish held, compute-released and fully released
+reservations. A conflicting public table cannot substitute for a missing
+fixture table. These checks do not install a guest or run the allocator.
