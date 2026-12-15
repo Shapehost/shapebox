@@ -15,7 +15,7 @@ SEC-13,medium,open,S37,L06,G7,../../security/findings-register.md#sec-13,pending
 SEC-15,medium,open,S33,L13,G7,../../security/findings-register.md#sec-15,pending,
 SEC-16,medium,fixed,G7,,G7,../../security/findings-register.md#sec-16,verify on impact,
 SEC-65,low,fixed,G7,,G7,../../security/findings-register.md#sec-65,verify on impact,
-SEC-82,low,open,S38,,G7,../../security/findings-register.md#sec-82,Direct readers plus retired routes and settled suspend tested. Full policy entry remains open.,../../reports/sec82-route-suspend-2026-12-15.md
+SEC-82,low,open,S38,,G7,../../security/findings-register.md#sec-82,Direct reads and repair tested. Policy reached workspace lock. Post-lock checks remain open.,../../reports/sec82-route-suspend-2026-12-15.md
 SEC-86,low,fixed,G7,,G7,../../security/findings-register.md#sec-86,verify on impact,
 SEC-90,low,open,S38,,G7,../../security/findings-register.md#sec-90,196 Linux journal checks passed. Remaining descriptor work and installed fleet coverage open.,../../reports/s38-sec90-journal-coverage-2026-12-15.md
 SEC-87,low,accepted-risk,S43,,G7,../../security/findings-register.md#sec-87,check scope,
@@ -191,7 +191,7 @@ BRW-12,low,open,S12,L02,G3,../../security/findings-register.md#brw-12,Fresh qual
 BRW-13,low,open,S20,L02,G3,../../security/findings-register.md#brw-13,Loopback terminal echo measured. Native input methods and installed targets pending.,../../reports/brw-13-terminal-echo-2026-12-14.md
 BRW-14,low,fixed,G3,,G3,../../security/findings-register.md#brw-14,verify on impact,
 BRW-15,low,open,S21,L17,G3,../../security/findings-register.md#brw-15,fixed for installed private warm wake only at 21481528e,execution.md#private-preview-and-release-evidence
-BRW-16,blocker,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-16,Gateway isolation and idle membership removal verified locally - installed L03 pending,../../reports/s20-membership-revocation-2026-12-14.md
+BRW-16,blocker,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-16,Pre-issued tickets and active sessions rejected locally after removal. Installed L03 pending.,../../reports/s20-membership-revocation-2026-12-14.md
 BRW-17,high,needs-lab-evidence,S20,L02,G3,../../security/findings-register.md#brw-17,pending,
 BRW-18,medium,needs-lab-evidence,S19,L02 L13,G3,../../security/findings-register.md#brw-18,pending,
 BRW-19,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-19,Separate B1 run approved. Immediate recovery counts. Prove expiry independently.,../../reports/s20-browser-lifecycle-2026-12-14.md#browser-closure-and-lease-expiry
@@ -494,7 +494,7 @@ LAB-05,medium,open,S29,,G0,../../security/findings-register.md#lab-05,Interrupte
 LAB-06,medium,open,S29,,G0,../../security/findings-register.md#lab-06,Archived stall observations separated - cause open,../../reports/s29-interrupted-progress-2026-12-14.md
 LAB-07,medium,open,S39,,G0,../../security/findings-register.md#lab-07,Short jobs recheck parent state - installed verification open,../../reports/s39-parent-capacity-rechecks-2026-12-14.md
 LAB-08,medium,open,S39,,G0,../../security/findings-register.md#lab-08,Intermediate sample comparison passed. Original attribution remains open.,../../reports/s39-parent-drift-2026-12-14.md
-LAB-09,medium,open,S05,L01,G0,../../security/findings-register.md#lab-09,49691007d requires before and after forwarding evidence on the same boot. Installed restoration pending.,../../runbooks/r8-fresh-install-drill.md#8-node-reboot-10-min
+LAB-09,medium,open,S05,L01,G0,../../security/findings-register.md#lab-09,Paired boot and heartbeat evidence reviewer tested offline. Installed restoration pending.,../../runbooks/r8-fresh-install-drill.md#offline-reboot-review
 LAB-10,low,fixed,G0,,G0,../../security/findings-register.md#lab-10,verify on impact,
 LAB-11,low,fixed,G0,,G0,../../security/findings-register.md#lab-11,verify on impact,
 LAB-12,low,open,S06,L01,G0,../../security/findings-register.md#lab-12,fixed within stated scope. 19 November lab02 effective configuration verified. Repeat on the L01 candidate.,../../reports/lab-transport-2026-12-13.md#lab02-evidence-reconciliation-on-14-december
