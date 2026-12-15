@@ -198,3 +198,68 @@ func TestAuthorizedShutdownPrecheckAllowsValidRetry(t *testing.T) {
 		t.Fatal("valid retry refused", err)
 	}
 }
+
+// Match persistentSession.Shutdown's post-exit path. The guest has replied
+// and exited, but the backend's final Stop can still fail verification.
+type postExitStopBackend struct{ authorizedShutdownFake }
+
+func (b *postExitStopBackend) Shutdown(ctx context.Context, e ShutdownEvidence, record func(string, ShutdownEvidence) error) (ShutdownEvidence, error) {
+	result, err := b.authorizedShutdownFake.Shutdown(ctx, e, record)
+	if err != nil {
+		return result, err
+	}
+	return result, b.Stop()
+}
+
+func TestAuthorizedStopRetryAfterPostExitFailure(t *testing.T) {
+	m, _ := activeShutdownFixture(t)
+	running, lock := m.active, m.lock
+	backend := &postExitStopBackend{}
+	backend.err = ErrPersistentSourceTimeout
+	m.session = backend
+	stopID := strings.Repeat("d", 32)
+	stop := func(id string) (PersistentStatus, error) {
+		return m.StopAuthorized(t.Context(), running.OperationID, running.CommandSHA256, id)
+	}
+	got, err := stop(stopID)
+	if !errors.Is(err, ErrPersistentSourceTimeout) || got.Shutdown != nil || got.StoppedAt != nil || got.Evidence.CleanupVerified || backend.calls != 1 || backend.stops != 1 {
+		t.Fatal("expected unresolved post-exit cleanup", err, backend.calls, backend.stops)
+	}
+	intent := readShutdownRecord(t, m.p.Workspace, running.OperationID, "intent")
+	request := readShutdownRecord(t, m.p.Workspace, running.OperationID, "request")
+	if intent.Evidence.StopOperationID != stopID || request.Evidence.StopOperationID != stopID || request.Evidence.RequestSHA256 == "" {
+		t.Fatal("missing bound shutdown records")
+	}
+
+	// A second attempt would now succeed in the backend. Neither an exact
+	// delivery retry nor a different grant may reissue the guest request.
+	backend.err = nil
+	for _, id := range []string{stopID, strings.Repeat("f", 32), stopID} {
+		got, err = stop(id)
+		if !errors.Is(err, ErrRecoveryRequired) || got.ValidObservation() || backend.calls != 1 || backend.stops != 1 || m.session != backend || m.lock != lock {
+			t.Fatal("authorized retry changed unfinished shutdown", err, backend.calls, backend.stops)
+		}
+	}
+	m.ctx, m.cancel = context.WithCancel(t.Context())
+	m.done = make(chan struct{})
+	go m.closeOnCancel()
+	for range 2 {
+		if err = m.Close(); !errors.Is(err, ErrRecoveryRequired) || backend.calls != 1 || backend.stops != 2 || m.session != backend || m.lock != lock {
+			t.Fatal("close did not preserve uncertain ownership", err, backend.calls, backend.stops)
+		}
+	}
+	if other, err := persistentProfileLock(m.p); !errors.Is(err, ErrBusy) {
+		if other != nil {
+			other.Close()
+		}
+		t.Fatal("workspace no longer locked", err)
+	}
+	if readShutdownRecord(t, m.p.Workspace, running.OperationID, "intent") != intent || readShutdownRecord(t, m.p.Workspace, running.OperationID, "request") != request {
+		t.Fatal("retry or close changed shutdown evidence")
+	}
+	for _, suffix := range []string{"stop-intent", "stopped"} {
+		if _, err := os.Lstat(filepath.Join(m.p.Workspace, "persistent", running.OperationID+"."+suffix+".json")); !os.IsNotExist(err) {
+			t.Fatal("unexpected lifecycle publication", suffix, err)
+		}
+	}
+}
