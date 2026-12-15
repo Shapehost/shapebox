@@ -179,7 +179,7 @@ func newLockedCatalogFixture(t *testing.T, name string) lockedCatalogFixture {
 }
 
 func TestUpgradeCatalogLockedReview(t *testing.T) {
-	for _, name := range []string{"initial", "after rollback", "changed approval", "archive drift", "rollback receipt drift", "late pending", "omitted consumption", "missing issuance"} {
+	for _, name := range []string{"initial", "after rollback", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "omitted consumption", "missing issuance"} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newLockedCatalogFixture(t, name)
 			j, f, s, pin, prior, rows, w, raw := fixture.j, fixture.f, fixture.s, fixture.pin, fixture.prior, fixture.rows, fixture.w, fixture.raw
@@ -191,8 +191,23 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 			next, err := w.projectNext(t.Context(), s, pin, string(raw), string(upgradeJSON(t, f.e)), upgradeAcknowledgements{}, func() time.Time { return f.now })
 			journalOK(t, err)
 			reviewed := hash([]byte(nextUpgradeFixture(t, f).Plan))
-			if name == "changed approval" {
+			// Simulate a separate review before any substitution. Recompute
+			// the approved digest independently of the embedded value.
+			var doc upgradeReviewProjection
+			journalOK(t, json.Unmarshal([]byte(next.Review), &doc))
+			doc.Digest = ""
+			approval := upgradeProjectionApproval{Release: pin, DocumentSHA256: hash(upgradeJSON(t, doc))}
+			switch name {
+			case "changed approval":
 				reviewed = hash(nil)
+			case "changed document pin":
+				approval.DocumentSHA256 = reviewed
+			case "changed release pin":
+				approval.Release.PublisherID = hash(nil)
+			case "changed acknowledgement":
+				approval.Acknowledgements.Stopped = true
+			case "missing document":
+				next.Review = ""
 			}
 			observe := func(context.Context) (upgradeGenesisObservation, error) {
 				probes++
@@ -201,7 +216,11 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 				}
 				return upgradeGenesisObservation{NodeID: node, RuntimeTrustSHA256: hash(f.e.RuntimeTrust), CertificateExpires: f.e.CertificateExpires, Host: f.e.Host, Helper: hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: f.e.Generation, SHA256: f.e.Generation.SHA256()}}, nil
 			}
-			err = w.checkLockedNext(t.Context(), root, s, prior, rows, next, reviewed, observe)
+			if name == "journal only" {
+				err = w.checkLockedNext(t.Context(), root, s, prior, rows, next, reviewed, observe)
+			} else {
+				err = w.checkLockedProjectedNext(t.Context(), root, s, prior, rows, next, reviewed, approval, observe)
+			}
 			wantReads, wantProbes := 4, 1
 			switch name {
 			case "initial", "after rollback":
@@ -211,7 +230,7 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 					t.Fatal("accepted inconsistent review", err)
 				}
 				switch name {
-				case "changed approval":
+				case "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only":
 					wantReads, wantProbes = 0, 0
 				case "archive drift":
 					wantReads, wantProbes = 2, 0
