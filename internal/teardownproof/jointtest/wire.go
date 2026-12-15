@@ -19,9 +19,11 @@ type Start struct {
 	Owner         hostruntime.RecoveryOwnerClaim
 	CommandSHA256 string
 	Restart       bool
-	// Fork runs a snapshot capture and restore after the initial stop.
+	// Fork runs a snapshot capture and restore after the source stops.
 	// Delete the fork, then its source, then the snapshot.
 	Fork bool
+	// Warm inserts discovery, suspend and resume before the source stop.
+	Warm bool
 }
 type Stop struct{ OperationID string }
 type Delete struct{ OperationID string }
