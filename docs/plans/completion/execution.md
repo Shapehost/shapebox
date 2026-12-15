@@ -2747,3 +2747,19 @@ returned no coverage. The separate input capacity test verified 115,200
 synthetic signatures. The [zero timestamp test](../../../internal/audit/retention_time_integration_test.go)
 at `d67f9fa88` refused retention evidence. These tests left every row in
 place. Automatic expiry, erasure and independent custody remain open.
+
+### Stop and deletion evidence on 16 December 2026
+
+At `ea4b2f01b`, 26 PostgreSQL teardown tests passed with race detection.
+The [delete-triggered stop test](../../../internal/machines/teardown_inventory_implicit_integration_test.go)
+used the normal writer and rejected a different deletion ID even when
+the body, idempotency key and digest agreed with each other. A wrong
+key, wrong digest and extra field also failed. Explicit stop checks
+covered restarted owners, restored forks and a resumed source without
+a snapshot. Spontaneous stops retained their separate treatment.
+
+The four opt-in joint tests ran separately three times with the same
+source. All passed, including the combined four-owner case. This remains
+a private review with synthetic trust and no teardown authority.
+The [nine compression measurements](../../compressed-publications-memory.md)
+used separate macOS processes. They leave the installed memory gate open.
