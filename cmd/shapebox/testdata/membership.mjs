@@ -81,6 +81,19 @@ try{
   await checkpoint();
   assert.equal(writes,index+1);
  }
+ stage='concurrent role change';
+ await select(target);
+ await field('save').click();
+ await field('confirmation').waitFor();
+ // The CLI grants operator after the browser has reviewed an absent account.
+ await checkpoint();
+ const conflict=page.waitForResponse(r=>new URL(r.url()).pathname==='/v1/admin/projects/'+project+'/members/'+target);
+ await field('confirm').click();
+ assert.equal((await conflict).status(),409);
+ await field('status').getByText(/Membership conflict/).waitFor();
+ assert(await field('save').isDisabled());
+ await checkpoint();
+ assert.equal(writes,4);
  stage='ordinary login';
  await Promise.all([page.waitForNavigation(),page.locator('#logout').click()]);
  await page.locator('#email').fill('owner@example.test');

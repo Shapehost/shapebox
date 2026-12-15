@@ -195,7 +195,7 @@ export class MembershipUI {
 
   async submit() {
     if (!this.pending || this.saving || !this.actor) return;
-    const {user, role, remove, project} = this.pending;
+    const {user, previous, role, remove, project} = this.pending;
     const current = this.selection();
     if (user !== current.user || role !== current.role || project.id !== this.el('project').value ||
         !(remove ? current.canRemove : current.canSet)) return this.cancel();
@@ -208,14 +208,16 @@ export class MembershipUI {
       const key = crypto.randomUUID().replaceAll('-', '');
       if (!validID(key)) throw Error();
       const path = '/v1/admin/projects/' + project.id + '/members/' + user.id + (remove ? '/remove' : '');
-      const receipt = await this.request(path, 'POST', {key, spec: remove ? {} : {role}});
+      const spec = {expected_role: previous || 'absent'};
+      if (!remove) spec.role = role;
+      const receipt = await this.request(path, 'POST', {key, spec});
       if (!validID(receipt.id) || receipt.action !== (remove ? 'member.remove' : 'member.set') ||
           receipt.project_id !== project.id || receipt.user_id !== user.id ||
           receipt.role !== (remove ? undefined : role)) throw Error();
       result = remove ? 'Membership removed.' : 'Membership saved.';
     } catch (error) {
       if (revision !== this.revision) return;
-      this.clearInventory(error?.status === 409 ? 'Membership conflict. Refresh and check the enabled owners.' :
+      this.clearInventory(error?.status === 409 ? 'Membership conflict. Refresh and check the current role and enabled owners.' :
         'Change could not be confirmed. Refresh and check membership before trying again.');
     }
     if (revision !== this.revision) return;

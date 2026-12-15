@@ -114,9 +114,13 @@ SELECT $1,id,CASE WHEN id=$2 THEN 'owner' ELSE 'viewer' END FROM auth_users WHER
 	send := json.NewEncoder(stdin)
 	scan := bufio.NewScanner(stdout)
 	check(send.Encode(map[string]string{"origin": server.URL, "pin": base64.StdEncoding.EncodeToString(pin[:]), "email": email, "password": password, "project": project, "owner": owner, "target": target, "disabled": disabled}))
-	for _, want := range []string{"", "viewer", "operator", ""} {
+	for step, want := range []string{"", "viewer", "operator", "", "operator", "operator"} {
 		if !scan.Scan() || scan.Text() != "checked" {
 			t.Fatal("browser failed at", scan.Text())
+		}
+		if step == 4 {
+			args := []string{"member-set", "--project", project, "--user", target, "--request", "parallel-grant", "--spec-stdin"}
+			check(userCommandInput(append(args, conn...), strings.NewReader(`{"role":"operator"}`), io.Discard))
 		}
 		var after, role string
 		for page := 0; page < 2; page++ {

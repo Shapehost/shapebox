@@ -107,7 +107,7 @@ test('one confirmed add generates a key and refreshes the selected project',asyn
   assert.equal(path,membersPath+'/'+other.id);
   assert.equal(method,'POST');
   assert.match(body.key,/^[a-f0-9]{32}$/);
-  assert.deepEqual(body.spec,{role:'viewer'});
+  assert.deepEqual(body.spec,{role:'viewer',expected_role:'absent'});
   deferred.resolve({id:'5'.repeat(32),project_id:project.id,user_id:other.id,action:'member.set',role:'viewer'});
   await pending;
   assert.equal(h.calls[4].path,membersPath);
@@ -149,7 +149,7 @@ test('self removal with another owner refreshes personal access',async()=>{
   h.get('remove').click();
   h.queue.push({id:'5'.repeat(32),action:'member.remove',user_id:owner.id,project_id:project.id},page([{...other,role:'owner'}]));
   await h.get('confirm').click();
-  assert.deepEqual(h.calls[3].body.spec,{});
+  assert.deepEqual(h.calls[3].body.spec,{expected_role:'owner'});
   assert.equal(h.calls[3].path,membersPath+'/'+owner.id+'/remove');
   assert.equal(h.refreshed(),1);
   assert.match(h.get('status').textContent,/removed/);

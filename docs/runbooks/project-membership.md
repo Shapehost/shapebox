@@ -92,6 +92,10 @@ memberships**. Select a project and an existing account. Check the current
 role, then choose a role and **Review role**, or choose **Review removal**.
 Verify the project and user IDs and the proposed change. **Cancel** sends
 no change. **Confirm change** submits once and refreshes the member list.
+The editor sends the reviewed role in `spec.expected_role` or `"absent"`
+for an addition. A different role at confirmation returns HTTP 409. Refresh
+and review the new state before acting. API callers can include the same
+precondition. Omitting it preserves the original unconditional behavior.
 If the outcome is uncertain, use **Refresh inventory** and check access before
 trying again. The editor stops if any listing exceeds 200 pages or cannot
 be loaded completely. Use the paginated CLI to inspect larger inventories.
