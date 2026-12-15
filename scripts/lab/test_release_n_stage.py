@@ -51,6 +51,35 @@ class StageTests(unittest.TestCase):
         with self.assertRaises((tool.Refused, FileExistsError)):
             self.stage(name=name)
 
+    def test_lab18_private_modes_and_no_replace_across_umasks(self):
+        names = set(tool.INPUTS)
+        names.update('shapebox-v0.0.0-lab+m5.0123abcd-linux-amd64.' + suffix
+                     for suffix in ('tar.gz', 'manifest.json', 'manifest.sig', 'shapebox'))
+        replacement = b'different fixture'
+        for mask in (0o000, 0o022, 0o077):
+            directory = self.base / f'stage-{mask:03o}'
+            directory.mkdir(mode=0o700)
+            previous = os.umask(mask)
+            try:
+                for name in sorted(names):
+                    with self.subTest(mask=oct(mask), name=name):
+                        dest = directory / name
+                        self.stage(path=str(directory), name=name)
+                        before = dest.lstat()
+                        self.assertTrue(stat.S_ISREG(before.st_mode))
+                        self.assertEqual((before.st_uid, before.st_nlink, stat.S_IMODE(before.st_mode)),
+                                         (os.geteuid(), 1, 0o600))
+                        with dest.open('rb') as original:
+                            with self.assertRaisesRegex(tool.Refused, 'destination exists'):
+                                self.stage(path=str(directory), name=name, source=io.BytesIO(replacement),
+                                           size=len(replacement), pin=sha(replacement))
+                            self.assertTrue(os.path.samestat(os.fstat(original.fileno()), dest.lstat()))
+                            self.assertEqual(original.read(), DATA)
+            finally:
+                os.umask(previous)
+            self.assertEqual(stat.S_IMODE(directory.lstat().st_mode), 0o700)
+            self.assertEqual({entry.name for entry in directory.iterdir()}, names)
+
     def test_large_cli_stream_and_exclusive_publication(self):
         data = bytes(range(256)) * 32769
         name = 'shapebox-v0.0.0-lab+m5.0123abcd-linux-amd64.tar.gz'
