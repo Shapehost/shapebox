@@ -46,6 +46,9 @@ for unit in UNITS:
                          '/sys/fs/cgroup/system.slice/' + unit))
 
 PATHS = SHARED_PATHS | {DATA + '/' + name for name in DATA_NAMES}
+DEFAULT_DATA = '/var/lib/shapebox'
+DEFAULT_NAMES = DATA_NAMES + ('service-upgrade', 'workspace', 'recovery-registry', 'release-n-runtime')
+DEFAULT_PATHS = SHARED_PATHS | {DATA} | {DEFAULT_DATA + '/' + name for name in DEFAULT_NAMES}
 
 # Sanitized projections of independent name and numeric lookups. A null result
 # means authoritative absence, never an unavailable NSS source or lookup error.
@@ -142,8 +145,8 @@ def default_mount(o, approval_path, approval_pin):
     except v4.Refused as exc:
         raise ValueError('invalid target evidence') from exc
 
-    names = DATA_NAMES + ('service-upgrade', 'workspace', 'recovery-registry', 'release-n-runtime')
-    return SHARED_PATHS | {DATA} | {v4.DATA + '/' + name for name in names}
+    require(DEFAULT_DATA == v4.DATA)
+    return DEFAULT_PATHS
 
 
 def assess(raw, *, require_v2=False, default_approval=None):
