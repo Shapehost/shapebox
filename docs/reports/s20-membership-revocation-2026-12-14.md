@@ -115,3 +115,20 @@ was removed. Installed L03 remains open.
 SHAPEBOX_DESKTOP_LEASE_EXPIRY=1 go test -tags integration -race -p 1 -v -count=1 \
   -run '^Test(TerminalGatewayMembershipRemoval|DesktopGatewayOneUseModeAndIndependentRevocation)$' ./internal/httpapi
 ```
+
+## Active preview and terminal lease on 15 December
+
+At `ff42bb33d` the [preview regression](../../internal/httpapi/preview_sec60_integration_test.go)
+opened a streaming HTTP response and read the first guest bytes before
+removing membership. The next request returned HTTP 409 in 4.021 ms.
+The existing response ended unexpectedly and the guest disconnected
+5.003 seconds after removal. The client context was still live. The
+database had no remaining live attachment, no new node open occurred
+and the owner could still use the preview.
+
+The terminal case also verified that neither attachment ID nor expiry
+was set on the terminal session after a refused ticket. Both tests
+passed under the race detector on macOS ARM64 with disposable
+PostgreSQL 16.16. The preview used synthetic TLS metadata and a
+loopback HTTP guest. These are sample times, not an installed latency
+guarantee. V2 and L03 remain open.

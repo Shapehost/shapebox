@@ -53,3 +53,18 @@ No live capacity was measured or reserved. Filesystem readings inside
 a VM cannot establish physical space for sparse disk growth. L15 remains
 held for separate host and guest qualification under the
 [managed contract](../architecture/android-managed-checkpoints.md).
+
+## Input paths before admission on 15 December
+
+The [shared path check](../../scripts/lab/android_managed_contract.py)
+now rejects repeated input names, the filesystem root, NUL, non-string
+values and the double leading slash that Linux treats as a single slash.
+Before the change both fixture loaders and the profile binder accepted
+ambiguous names in the synthetic tests. A follow-up rejected unpaired
+Unicode surrogates that could map to another UTF-8 name on Linux.
+
+At `c01bed181`, all 96 Android tests and 39 release Android tests passed
+on each of Python 3.9, 3.11, 3.12 and 3.13. These checks cover path
+spellings only. They cannot establish inode identity, physical storage
+capacity or installed readiness. Preserve old bundle pins. Compute new
+fixture digests for a future candidate. Android installation stays on hold.

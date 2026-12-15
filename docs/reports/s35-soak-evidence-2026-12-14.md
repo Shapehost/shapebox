@@ -326,3 +326,16 @@ All three HTTP tests passed three times with race detection. No test
 schemas remained. The local metrics fixture supplies no capacity or
 latency baseline. Installed storage pressure, concurrent snapshots and
 the uninterrupted 72-hour workload remain open.
+
+## Workload timing on 15 December
+
+At `d0140b131` the [workload check](../../internal/soak/report.go)
+requires every non-drain event to belong to that tenant's steady interval.
+Previously a valid failure followed by a success after drain could pass
+the run check. A success with an error could also count as valid. Both
+[regressions](../../internal/soak/drain_evidence_test.go) now refuse
+the single and combined run evidence. The runner joins workers before
+starting drain. The independent canary verdict remains separate.
+
+The soak package and harness passed three times with Go race detection
+at `a78017aba`. No installed time accrued toward the 72-hour requirement.

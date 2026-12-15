@@ -59,3 +59,18 @@ bind an otherwise valid receipt to a particular restore. The timings
 describe the local fixture. [L12](../plans/completion/delegation.md#l12)
 still needs independent installation, artifact and key recovery, a working
 guest and deployment recovery measurements.
+
+## Rechecking a shared external chunk
+
+The [repeated artifact check](../../internal/cprecovery/artifacts_verify_test.go)
+at `dfc4eac2d` kept the sealed backup unchanged while two publications
+shared a chunk in a synthetic object store. The first verification passed.
+A same-length content change produced two digest failures and removing
+the chunk produced two missing-object failures. Restoring the original
+bytes allowed both references to verify again. Each run opened the object
+and independently checked the same backup manifest digest.
+
+The regression passed with race detection in three macOS ARM64 runs and
+again at `de0d584ef`. No database or object store was restored by this test.
+For an independently pinned takeover receipt, see the [separate startup
+check](s32-pinned-recovery-2026-12-15.md). Installed recovery stays open.
