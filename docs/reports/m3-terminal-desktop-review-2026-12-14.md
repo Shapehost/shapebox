@@ -94,6 +94,32 @@ BRW-25 still needs the [installed drill](../runbooks/m3-installed-fault-matrix.m
 with an identified service, real guest PTY, pending-write proof, close
 code, reattachment and guest continuity.
 
+### 15 December follow-up with a raw Linux PTY
+
+At `3127e5242` the [broker test](../../internal/guestprotocol/pty_broker_crash_linux_test.go)
+also accepts `SHAPEBOX_TEST_PTY_BROKER_CRASH=pty`. The test fills a
+private raw PTY and observes the manager waiting in the write before
+and after the disposable broker exits by SIGKILL. A synthetic node
+bridge observes the WebSocket disconnect, confirms the write is still
+pending and cancels its context. The manager must report
+`unknown/outcome_unknown` before the one-second write timeout.
+
+The terminal received zero bytes of the interrupted frame in some runs
+and 3,584 of 4,096 bytes in one race-enabled run. After draining the PTY,
+the replacement broker inspected the same session at sequence two and
+retried the exact frame. It received the same UNKNOWN result. Markers
+sent before and after the retry arrived without intervening input.
+
+Five ordinary and three race-enabled runs passed for each mode on
+Linux ARM64 with Go 1.27.3 in disposable containers with external
+networking disabled. Linux ARM64 and AMD64 vet and the AMD64 test build
+passed. Separate test mutations that added duplicate bytes or omitted
+cancellation failed at their respective checks.
+
+The test starts no guest, shell or installed service. BRW-25 remains
+open for the installed crash drill, including the browser close code,
+reattachment and guest continuity.
+
 ## Resize ordering across input and reconnect
 
 At `32b1d1427` a delayed terminal read exposed an ordering error in the
