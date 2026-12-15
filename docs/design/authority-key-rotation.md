@@ -658,7 +658,7 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
   and only for revoked nodes. The startup gate's role is unchanged: refuse to start on keys
   other than those the receipt names. Receipt v2 adds "and not the source's".
 - **Receipt v2.** It records `source_keys` (from the manifest) and `target_keys` (fresh).
-  The startup gate (`internal/cprecovery/receipt.go:226-246`) checks the loaded keys against `target_keys` and
+  The startup gate (`internal/cprecovery/receipt.go:282-302`) checks the loaded keys against `target_keys` and
   refuses if they equal `source_keys`. A v1 receipt (takeover, or an older release) keeps
   today's check.
 - **Proving the bundle still opens.** A fenced drill today proves, in passing, that the

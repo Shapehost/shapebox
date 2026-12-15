@@ -74,3 +74,31 @@ The regression passed with race detection in three macOS ARM64 runs and
 again at `de0d584ef`. No database or object store was restored by this test.
 For an independently pinned takeover receipt, see the [separate startup
 check](s32-pinned-recovery-2026-12-15.md). Installed recovery stays open.
+
+## Checking fencing counts before startup
+
+Before the fix, the [startup test](../../internal/cprecovery/cprecovery_test.go)
+accepted six impossible or incomplete receipts. Three had a missing, null
+or negative count. Two claimed successful takeover with revoked nodes or
+retired certificates. One included a takeover attestation digest on a
+fenced restore. All six now fail the receipt check. A takeover that
+revokes sessions and discards OIDC flows still passes. The original v1
+writer at `bb759be56` predates the bootstrap count added in `658ee0f9e`.
+The reader accepts that omission only for v1.
+
+The [scheduled takeover test](../../internal/cprecovery/schedule_takeover_integration_test.go)
+also checked a contradictory copy of an actual completed receipt with a
+matching SHA-256 pin. Startup verification refused the copy and accepted
+the unchanged original. The takeover, startup and managed-role restore
+tests passed three shuffled runs with race detection on two disposable
+PostgreSQL 16.16 clusters on the same Mac. Each scheduled backup checked
+127 tables and 110 synthetic rows. Both temporary servers stopped after
+the tests.
+
+```sh
+go test -race -v -shuffle=on -count=3 ./internal/cprecovery \
+  -run '^Test(ScheduledTakeoverAcrossClusters|ReceiptGatesStartup|ManagedRolePublicSchemaVariants)$'
+```
+
+These checks establish internal consistency only. Independent fencing
+evidence and the installed recovery drill remain required.
