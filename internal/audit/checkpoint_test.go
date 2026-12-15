@@ -186,3 +186,16 @@ func TestVerifierAfterCheckpointSequenceLimit(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestZeroValueVerifierRequiresGenesis(t *testing.T) {
+	row := chain(1)[0]
+	row.PrevHash[0] = 1
+	row.RowHash = Hash(row, row.PrevHash)
+	var zero Verifier
+	for _, v := range []*Verifier{&zero, NewVerifier(1)} {
+		v.Add(row)
+		if r := v.Finish(1, row.RowHash); r.Failure == nil || r.Failure.Kind != KindChainBreak {
+			t.Fatal(r)
+		}
+	}
+}

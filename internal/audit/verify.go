@@ -64,6 +64,7 @@ var Limits = []string{
 }
 
 // Verifier checks a chain row by row, in seq order.
+// Its zero value verifies from genesis, like NewVerifier(1).
 type Verifier struct {
 	receipt Receipt
 	prev    []byte
@@ -77,11 +78,7 @@ func NewVerifier(fromSeq int64) *Verifier {
 	if fromSeq < 1 {
 		fromSeq = 1
 	}
-	v := &Verifier{last: fromSeq - 1}
-	if fromSeq == 1 {
-		v.prev = make([]byte, 32)
-	}
-	return v
+	return &Verifier{last: fromSeq - 1}
 }
 
 func (v *Verifier) fail(seq int64, kind string) {
@@ -100,6 +97,9 @@ func (v *Verifier) Add(r Row) {
 		return
 	}
 	if !v.started {
+		if v.last == 0 {
+			v.prev = make([]byte, sha256.Size)
+		}
 		v.receipt.FirstSeq = r.Seq
 		v.started = true
 	}
