@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // The clock is synthetic. A peer can provide shared leak observations,
@@ -134,4 +135,30 @@ func checkDrainReports(t *testing.T, a, b fakeRun, pass bool) {
 			t.Error("interruption and drain must be independent")
 		}
 	}
+}
+
+// A real action followed by a contradictory row used to pass recorded_run.
+// The extra success could dilute the failure ratio even after cleanup began.
+func TestWorkloadEvidenceChecksEveryEvent(t *testing.T) {
+	a, b := soakPair()
+	real := Event{Time: at(a.steady), Phase: PhaseSteady, Action: "create", Outcome: "failure", Error: "timeout"}
+	valid := Event{Time: at(a.drain), Phase: PhaseSteady, Action: "exec", Outcome: "success"}
+	for name, edit := range map[string]func(*Event){
+		"before steady":       func(e *Event) { e.Time = at(a.steady).Add(-time.Nanosecond) },
+		"after drain":         func(e *Event) { e.Time = at(a.drain).Add(time.Nanosecond) },
+		"cleanup phase":       func(e *Event) { e.Phase = PhaseDrain },
+		"conflicting success": func(e *Event) { e.Error = "timeout" },
+		"missing action":      func(e *Event) { e.Action = "" },
+		"missing outcome":     func(e *Event) { e.Outcome = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := a
+			extra := valid
+			edit(&extra)
+			run.events = []Event{real, extra}
+			checkDrainReports(t, run, b, false)
+		})
+	}
+	a.events = []Event{real, valid}
+	checkDrainReports(t, a, b, true)
 }
