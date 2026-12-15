@@ -128,10 +128,11 @@ must ship in the same release (§3).
   890 s (10.55 d).
 
 The control plane accepts at most 120 seconds of smoke duration.
-Adding the 45-second scheduling margin gives at most 165 seconds of
-lead for these receipts. Even ignoring execution time this leaves
-735 seconds between ordinary successful renewals, about 118 per day
-at the fastest steady rate. Count additional challenges due to failed
+The time from challenge issuance to acceptance can be longer. The
+agent adds 45 seconds to the longer duration and caps the lead at
+180 seconds. With stable clocks and a current 15-minute acceptance,
+even ignoring execution time this leaves 720 seconds between ordinary
+successful renewals, about 120 per day at the fastest steady rate. Count additional challenges due to failed
 attempts or generation changes separately against the 256 per 24 hours
 limit. The historical estimate above uses the earlier fixed lead.
 
