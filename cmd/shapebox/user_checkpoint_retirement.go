@@ -19,7 +19,8 @@ func readResumeRetirementInput(path string) ([]byte, error) {
 }
 
 // readOwnedFile reads one absolute, caller-owned, single-link regular file
-// that no other user can write, of 1..limit bytes, without following links.
+// that no other user can write, of 1..limit bytes. The final component cannot
+// be a symlink. The caller must trust the directory path.
 func readOwnedFile(path string, limit int64, fail error) ([]byte, error) {
 	return readOwnedFileBounds(path, 1, limit, 0022, fail)
 }

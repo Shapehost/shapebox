@@ -516,7 +516,8 @@ Supply a trusted UTC observation time in Go RFC3339Nano format, for example
 
 Use absolute, clean paths to caller-owned single-link regular files with
 no group or other permissions (mode 0600). Keep the containing directories
-private. Use the checkpoint format and limits above, including the full
+private. The file check refuses a symlink at the final component only.
+Use the checkpoint format and limits above, including the full
 history before the previous cut. Both files must fit in memory.
 
 The row file is limited to 64 MiB with at most 64 KiB per JSON object.
@@ -533,7 +534,8 @@ Use positive decimal sequences without leading zeros. The previous last
 removed event, proposed last removed event and head must all be signed,
 in that order. Equal boundaries keep the entire suffix. Supply every row
 after the previous boundary through the head in sequence, or a zero-byte
-row file when that boundary equals the head.
+row file when that boundary equals the head. The previous boundary must
+be less than 9223372036854775807 so the next sequence is representable.
 
 A pass verifies the supplied suffix against the signed history. Inspect
 `proposed_cut.would_remove_younger`, `would_keep_expired` and `future_dated`
