@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"testing/synctest"
 )
@@ -73,6 +74,18 @@ func TestJoinDiskChecks(t *testing.T) {
 			}
 		})
 	})
+	t.Run("two abnormal exits", func(t *testing.T) {
+		err := joinDiskChecks(t.Context(), func(ctx context.Context, r int) error {
+			if r == rootDiskRole {
+				runtime.Goexit()
+			}
+			panic("private")
+		})
+		var failure *GenerationDiskFailure
+		if !errors.As(err, &failure) || failure.Data || failure.Panicked {
+			t.Fatal(err)
+		}
+	})
 	for _, role := range []int{rootDiskRole, dataDiskRole} {
 		for name, abort := range map[string]func(){"panic": func() { panic("private") }, "goexit": runtime.Goexit} {
 			t.Run(name, func(t *testing.T) {
@@ -84,10 +97,15 @@ func TestJoinDiskChecks(t *testing.T) {
 						if r == dataDiskRole {
 							<-ctx.Done()
 						}
-						return ctx.Err()
+						return errors.New("ordinary sibling failure")
 					})
-					if err != errDiskCheckAborted {
+					var failure *GenerationDiskFailure
+					if !errors.As(err, &failure) || failure.Data != (role == dataDiskRole) || failure.Panicked != (name == "panic") {
 						t.Fatal(err)
+					}
+					stack := string(failure.Stack)
+					if !strings.Contains(stack, "TestJoinDiskChecks") || strings.Contains(stack, "private") || strings.Contains(stack, "0x") || err.Error() != errDiskCheckAborted.Error() {
+						t.Fatalf("unexpected worker diagnostic %q", stack)
 					}
 				})
 			})

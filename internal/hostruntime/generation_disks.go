@@ -1,8 +1,12 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
+	"runtime"
 	"sync"
 )
 
@@ -14,6 +18,32 @@ const (
 
 var errDiskCheckAborted = errors.New("artifact verification did not return")
 
+// GenerationDiskFailure carries a worker stack to the generation coalescer.
+// The panic value is never retained. The generic error omits diagnostics.
+type GenerationDiskFailure struct {
+	Data     bool
+	Panicked bool
+	Stack    []byte
+}
+
+func (*GenerationDiskFailure) Error() string { return errDiskCheckAborted.Error() }
+
+// Capture only function names and source locations. Raw stack dumps can
+// include arguments, and formatting the recovered value can invoke user code.
+func diskWorkerStack() []byte {
+	var pcs [64]uintptr
+	n := runtime.Callers(2, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	var buf bytes.Buffer
+	for {
+		frame, more := frames.Next()
+		fmt.Fprintf(&buf, "%s\n\t%s:%d\n", frame.Function, filepath.Base(frame.File), frame.Line)
+		if !more {
+			return buf.Bytes()
+		}
+	}
+}
+
 func verifyObservationDisks(ctx context.Context, p Profile) error {
 	return joinDiskChecks(ctx, func(ctx context.Context, role int) error {
 		a := p.RootFS
@@ -24,28 +54,36 @@ func verifyObservationDisks(ctx context.Context, p Profile) error {
 	})
 }
 
-// Root has priority, regardless of completion order. Its failure can
-// cancel data, but a data failure must never mask a root failure. Wait
+// Abnormal exits take priority, then root before data. Root failure can
+// cancel data, but ordinary data errors never mask root failures. Wait
 // for both workers before returning, even when the caller has canceled.
 func joinDiskChecks(ctx context.Context, check func(context.Context, int) error) error {
 	dataCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
-	results := [2]error{errDiskCheckAborted, errDiskCheckAborted}
+	var results [2]error
 	for i, workerCtx := range []context.Context{ctx, dataCtx} {
 		wg.Go(func() {
-			// A panic or Goexit leaves the default error. The helper's
-			// coalescer cannot recover a panic on a worker goroutine.
+			// Only this worker can capture its stack before unwinding.
+			returned := false
 			defer func() {
-				_ = recover()
+				if p := recover(); p != nil || !returned {
+					results[i] = &GenerationDiskFailure{Data: i == 1, Panicked: p != nil, Stack: diskWorkerStack()}
+				}
 				if i == 0 && results[i] != nil {
 					cancel()
 				}
 			}()
 			results[i] = check(workerCtx, rootDiskRole+i)
+			returned = true
 		})
 	}
 	wg.Wait()
+	for _, err := range results {
+		if _, abnormal := err.(*GenerationDiskFailure); abnormal {
+			return err
+		}
+	}
 	for _, err := range results {
 		if err != nil {
 			return err

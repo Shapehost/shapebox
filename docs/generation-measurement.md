@@ -98,10 +98,17 @@ Other artifacts remain sequential. Smoke and other profile validators
 retain serial disk reads.
 
 Both workers finish before the validation returns, even on cancellation.
-If both reads fail, the root error takes priority. A root failure can cancel
-the data read. A worker panic or abnormal exit fails validation. A valid
-result still requires all checks, including the disk budget where configured,
-the release pins, host generation and policy observation.
+A root failure can cancel the data read. A panic or `runtime.Goexit`
+in either worker takes priority over an ordinary read error. The root
+error wins ties. A valid result still requires all checks, including the
+disk budget where configured, the release pins, host generation and policy
+observation.
+
+On an abnormal worker exit, the coalescer returns the existing generic
+validation failure and no observation to waiting callers. After releasing
+callers and starting any pending run, it logs one diagnostic with the
+disk role, exit kind and worker stack. The stack contains function names,
+source file names and line numbers. Panic values and arguments are omitted.
 
 Effect on the counters (field names and schema unchanged, `version` 1):
 
