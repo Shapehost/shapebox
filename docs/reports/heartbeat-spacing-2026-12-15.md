@@ -168,3 +168,49 @@ cycles at a 720-second interval, covering the 180-second maximum lead.
 The historical 867.5-second control also passed. Both tests include
 restarts, generation changes and a refusal interval. This verifies
 retention under simulated time, independent of installed uptime.
+
+## Offline paired disk staging on 15 December
+
+The fifth Paris installation exceeded the first heartbeat limit by
+14.929 ms. [PR #1162](https://github.com/Shapehost/shapebox/pull/1162)
+changed disposable staging and added timing observations. No installed
+interval has been measured with these changes.
+
+At `f68727809`, the [Linux fixture](../../internal/hostruntime/smoke_xfs_linux_test.go)
+passed in a disposable two-CPU, 2 GiB ARM64 VM with no network or shared
+folders. Rocky Linux 9.7 ran kernel `5.14.0-611.5.1.el9_7.aarch64` with
+XFS reflink enabled. The test binary SHA-256 was
+`55f562e2f7911549dbb059ad18e1f80917eb839f98c155cc45e092a6947331ee`.
+
+- With each incorrect disk hash in turn, staging failed before initrd copy.
+- With correct hashes, the kernel, initrd and two 8192-byte synthetic
+  disks matched the source digests. All four were regular files with
+  mode 0600, UID and GID 65534 and one link.
+- Both disks used the real clone ioctl. Each accepted a two-byte write
+  at offset 4095 and retained the change on reopen. Both sources kept
+  their original hashes. The empty parent was removed, the guest shut
+  down and the temporary VM files were deleted.
+
+To reproduce, build the test with Go 1.27.3 for Linux ARM64 and provide
+it on read-only media to an isolated disposable VM. Verify its digest
+against the local build before executing it as root. The parent must be
+new and private on reflink-enabled XFS with trusted ancestors.
+
+```sh
+mkdir -m 700 /root/payload
+SHAPEBOX_SMOKE_XFS_PARENT=/root/payload ./check -test.count=1 -test.run '^TestSmokeBootXFS$' -test.v -test.timeout=45s
+rmdir /root/payload
+```
+
+Require passes for root, data and writable. A skip supplies no evidence.
+These small files cannot establish bootability, persistent disk behaviour,
+installed performance or heartbeat acceptance.
+
+## Candidate extraction
+
+On `9545c0926`, the initial emulated Linux AMD64 verification succeeded
+but extraction reported an invalid release artifact. Three fresh isolated
+containers then verified and extracted the same signed input with matching
+results. A native Linux ARM64 verifier built from the same source agreed
+on all 17 files. The first extraction failure remains unexplained. This
+is separate from the [prior process crash](r8-fresh-install-drill-2026-12-15-fifth.md#candidate).

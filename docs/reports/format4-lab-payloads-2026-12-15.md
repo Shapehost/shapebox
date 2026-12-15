@@ -113,7 +113,7 @@ are still required. No live inspection, stack change or sanction occurred.
 
 ## L04, L06 and L07 read-only observer candidates
 
-At `adb5036be`, the [offline generator](../../scripts/lab/lw_observers_format4.py)
+At `60346d2b1`, the [offline generator](../../scripts/lab/lw_observers_format4.py)
 accepts exactly three original observer names and SHA-256 values. It checks
 the service contract, retains the lab02 hostname and SMBIOS gates and prints
 only comparison digests. It does not derive fault actions.
