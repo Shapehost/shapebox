@@ -50,7 +50,10 @@ On Linux, use a fresh, disposable loopback PostgreSQL database named
 `shapebox_test`. Set `SHAPEBOX_TEST_DATABASE_URL` to its URL with explicit user, literal
 `127.0.0.1` or `[::1]`, port and database. The only optional query is
 `sslmode=disable`. The test creates and drops its own schema. Confirm an explicit PASS for
-each repetition. A skipped opt-in test supplies no evidence.
+each repetition. A skipped opt-in test supplies no evidence. Give each
+repetition its own timeout. Run the entire drill inside a disposable
+environment and remove it even on timeout, since a forced test exit can
+skip cleanup of children, credentials and database schemas.
 
 ```sh
 (
@@ -61,8 +64,10 @@ each repetition. A skipped opt-in test supplies no evidence.
   go build -trimpath -o "$work/control-plane" ./cmd/control-plane
   go test -tags integration -trimpath -c -o "$work/http.test" ./internal/httpapi
   export SHAPEBOX_TEST_OIDC_CONTROL_PLANE="$work/control-plane"
-  "$work/http.test" -test.v -test.count=5 -test.timeout=120s \
-    -test.run='^TestOIDC(RestartDatabaseGuard|PendingProcessRestart|BrowserDatabaseGuard|HTTPBrowserBindingReplayAndLocalFallback)$'
+  for attempt in 1 2 3 4 5; do
+    "$work/http.test" -test.v -test.count=1 -test.timeout=120s \
+      -test.run='^TestOIDC(RestartDatabaseGuard|PendingProcessRestart|BrowserDatabaseGuard|HTTPBrowserBindingReplayAndLocalFallback)$'
+  done
 )
 ```
 
