@@ -600,7 +600,7 @@ func TestChunkCacheEvicts(t *testing.T) {
 // that object (as a hostile or broken publisher could write them).
 func TestReconstructV2RefusesTrailingDataAndSecondMember(t *testing.T) {
 	for name, opts := range optionMatrix(t) {
-		for _, kind := range []string{"trailing", "member", "truncated"} {
+		for _, kind := range []string{"trailing", "member", "truncated", "checksum"} {
 			t.Run(name+"/"+kind, func(t *testing.T) {
 				f := newV2Fixture(t)
 				i := -1
@@ -620,6 +620,8 @@ func TestReconstructV2RefusesTrailingDataAndSecondMember(t *testing.T) {
 					z := gzip.NewWriter(&second)
 					z.Close() // an empty member decodes to no bytes
 					object = append(object, second.Bytes()...)
+				case "checksum":
+					object[len(object)-8] ^= 1 // corrupt the gzip CRC
 				case "truncated":
 					object = object[:len(object)-4] // drops the ISIZE trailer
 				}
@@ -629,13 +631,13 @@ func TestReconstructV2RefusesTrailingDataAndSecondMember(t *testing.T) {
 				x.StoredBytes, x.StoredSHA256 = int64(len(object)), byteDigest(object)
 				f.m.Root.Extents[i] = x
 				f.objects[x.StoredSHA256] = object
-				// A truncated member fails with io.ErrUnexpectedEOF, as
-				// DecodeChunkV2 does; the others are integrity failures.
+				// All encoded bytes arrived. A malformed member is an
+				// integrity failure, even if the decoder sees a short read.
 				e := ReconstructV2With(context.Background(), f.m, discardOutput{}, discardOutput{}, f.fetch(nil), opts())
-				if !errors.Is(e, ErrIntegrity) && !(kind == "truncated" && errors.Is(e, io.ErrUnexpectedEOF)) {
+				if !errors.Is(e, ErrIntegrity) {
 					t.Fatal("accepted", kind, e)
 				}
-				if _, e := DecodeChunkV2(context.Background(), x, bytes.NewReader(object)); e == nil {
+				if _, e := DecodeChunkV2(context.Background(), x, bytes.NewReader(object)); !errors.Is(e, ErrIntegrity) {
 					t.Fatal("DecodeChunkV2 accepted", kind)
 				}
 			})

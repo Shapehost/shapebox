@@ -157,3 +157,60 @@ Independent storage, an installed second host and guest boot remain open.
 go test -race -count=5 -run '^TestOfflineRestoreAfterChangedSourceAndInterruptedSweep$' ./internal/snapshotpublication
 go test -race -count=1 ./internal/snapshotpublication
 ```
+
+## Interrupted data responses on 15 December 2026
+
+The [SDK restore test](../../internal/snapshotstore/publication_read_interruption_test.go)
+published a pair to a loopback HTTP fixture. It closed that endpoint,
+copied the objects into a separate fixture and cleared the original
+objects and both source disks. Each pinned restore used fresh scratch
+outputs. Version 1 used raw data and version 2 used gzip.
+
+For the first five attempts the replica advertised the full data chunk
+length, flushed half of the bytes and aborted the connection. Before the
+fix, both versions reported an integrity mismatch on the first attempt.
+That class counts toward the [five failures that trigger an abort](../publication-managed-restore.md).
+The [chunk reader](../../internal/snapshotexport/stream.go) now preserves
+the store error so a broken transfer can be retried.
+
+| Data GET | Result in both versions |
+| --- | --- |
+| Attempts 1–5, aborted response | `ErrUnavailable` each time |
+| Attempt 6, complete response advertising half the expected object length | `ErrIntegrity` |
+| Attempt 7, complete original object | Both disk digests, publication ID, version and manifest pin matched |
+
+All seven attempts made exactly three GETs each and no writes to the
+replica. The root digest matched every time. Failed attempts returned
+no publication and left the prefilled data output unchanged. Separate
+[decoder tests](../../internal/snapshotexport/pipeline_test.go) required
+integrity failures for a damaged gzip checksum, a truncated trailer,
+extra bytes and a second gzip member after a complete object transfer.
+
+The SDK test passed ten race-enabled runs on macOS ARM64 with Go 1.27.3.
+All three storage packages passed with the race detector. These fixtures
+do not establish installed recovery, provider behavior or guest boot.
+
+```sh
+go test -race -count=10 -run '^TestSDKRestoreAfterInterruptedDataGET$' ./internal/snapshotstore
+go test -race -count=1 ./internal/snapshotstore ./internal/snapshotexport ./internal/snapshotpublication
+```
+
+### Node retry and abort threshold
+
+At `42dc8f20e` the [node test](../../internal/nodeclient/publication_restore_failure_test.go)
+returned a single byte before the store reported unavailability. This
+exercise uses a simulated control plane and helper. With the original
+readers from `fbaa0087b`, the first attempt reported
+`integrity_mismatch` on both manifest versions. With the corrected
+readers, five successive attempts each reported `store_unreadable`.
+The simulated control plane counted zero failures toward abort.
+Neither disk received partial bytes. After the backoff, restoring
+normal reads produced one seal of the expected disk pair and no abort.
+
+Ten shuffled race runs on isolated Linux ARM64 with Go 1.27.3 also
+checked the terminal threshold for missing and corrupt data, mixed
+failure classes and recovery after repairing a second disk.
+
+```sh
+go test -race -count=10 -shuffle=on -run '^TestPublicationRestore(InterruptedChunk|LateDataFailure|TerminalAtFifth|MixedClasses)' ./internal/nodeclient
+```
