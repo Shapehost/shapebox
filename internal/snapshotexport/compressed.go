@@ -257,15 +257,9 @@ func DecodeChunkV2(ctx context.Context, e ExtentV2, r io.Reader) ([]byte, error)
 		if err != nil {
 			return nil, ErrIntegrity
 		}
-		z.Multistream(false)
 		out = make([]byte, e.Length)
-		err = readExactChunk(ctx, z, out)
-		closeErr := z.Close()
-		if err != nil {
+		if err = readGzipChunk(ctx, z, source, out); err != nil {
 			return nil, err
-		}
-		if closeErr != nil || source.Len() != 0 {
-			return nil, ErrIntegrity
 		}
 	}
 	if checksum(out) != e.SHA256 {
@@ -474,13 +468,19 @@ func loadV2(ctx context.Context, v ExtentV2, r io.Reader, part []byte, s *slotSc
 	if err != nil {
 		return ErrIntegrity
 	}
-	s.gzip.Multistream(false)
-	err = readExactChunk(ctx, s.gzip, part)
-	closeErr := s.gzip.Close()
-	if err != nil {
-		return err
+	return readGzipChunk(ctx, s.gzip, &s.source, part)
+}
+
+// Once the stored bytes have been fully read and verified, any decoder
+// failure concerns the object itself. No transport reads remain.
+func readGzipChunk(ctx context.Context, z *gzip.Reader, source *bytes.Reader, part []byte) error {
+	z.Multistream(false)
+	err := readExactChunk(ctx, z, part)
+	closeErr := z.Close()
+	if canceled := ctx.Err(); canceled != nil {
+		return canceled
 	}
-	if closeErr != nil || s.source.Len() != 0 {
+	if err != nil || closeErr != nil || source.Len() != 0 {
 		return ErrIntegrity
 	}
 	return nil

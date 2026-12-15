@@ -235,3 +235,30 @@ func TestChunkReaderPreservesCancellationDuringRead(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+// A reader may deliver bytes and the terminal error in the same call.
+type finalChunkRead struct {
+	n   int
+	err error
+}
+
+func (r finalChunkRead) Read(p []byte) (int, error) {
+	return copy(p, []byte{1, 2, 3}[:r.n]), r.err
+}
+
+func TestChunkReaderDistinguishesReadFailureFromShortObject(t *testing.T) {
+	for _, tc := range []struct {
+		reader finalChunkRead
+		want   error
+	}{
+		{finalChunkRead{2, io.EOF}, ErrIntegrity},
+		{finalChunkRead{3, io.EOF}, nil},
+		{finalChunkRead{2, io.ErrUnexpectedEOF}, io.ErrUnexpectedEOF},
+		{finalChunkRead{3, io.ErrUnexpectedEOF}, io.ErrUnexpectedEOF},
+		{finalChunkRead{2, context.DeadlineExceeded}, context.DeadlineExceeded},
+	} {
+		if got := readExactChunk(t.Context(), tc.reader, make([]byte, 3)); !errors.Is(got, tc.want) {
+			t.Fatalf("read %d bytes with %v: got %v, want %v", tc.reader.n, tc.reader.err, got, tc.want)
+		}
+	}
+}
