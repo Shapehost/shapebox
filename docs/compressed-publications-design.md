@@ -1,10 +1,9 @@
 # Bounded compressed publications: proposed contract
 
-Status: design only, awaiting root review. Isolated worktree
-`/tmp/agents-cloud-compressed-publications`, branch `codex/compressed-publications`,
-based on `f08c0fd`. No production code or runtime qualification is included.
-This addresses the compression portion of M4-01. It does not reduce fresh
-artifact-validation work, change grants, or qualify independent-host durability.
+The original proposal below describes the M4-01 compression contract.
+[Format dispatch](publication-format-dispatch.md) now supports historical
+v2 commands. [Fresh compressed admission](reports/s23-compressed-admission-2026-12-15.md)
+remains disabled for both storage scopes.
 
 ## Existing contracts that must survive
 
@@ -137,13 +136,13 @@ Implementation should proceed in reviewed slices: format/codec and compatibility
 vectors; engine/S3 integrity; CP command binding and worker rollout; then fixture
 qualification. Do not combine automatic retention or remote GC into this increment.
 
-## First slice source status
+## Implementation status on 15 December 2026
 
-Explicit opt-in ManifestV2/ScanV2/ReconstructV2/DecodeV2 and chunk codec APIs are
-implemented in snapshotexport only. Legacy APIs remain unchanged. Encoding requires
-runtime.Version exactly go1.27.3 and the exact profile constant; decode is not tied
-to that compiler. The golden encoded vector is executed under Go1.27.3. No engine,
-S3, CP, worker or admission path enables v2 yet. ReconstructV2 holds at most three
-8 MiB payload buffers plus gzip state and bounded metadata; future engine readback
-buffers must be added to a separate node-process memory/concurrency model. The
-existing disk staging reservation neither accounts for nor enforces heap usage.
+The [codec](../internal/snapshotexport/compressed.go) uses an explicit
+encoder profile with Go 1.27.3. Decoding remains independent of that build
+toolchain. The [publication engine](../internal/snapshotpublication/versioned.go)
+supports versioned reads and writes. The [local S3 measurements](reports/s23-engine-memory-2026-12-14.md)
+include engine readback, and [worker reconciliation](reports/s23-compressed-worker-recovery-2026-12-14.md)
+covers a damaged gzip object in a simulated store. The staging disk
+reservation does not enforce a node memory limit. See the [admission
+review](reports/s23-compressed-admission-2026-12-15.md) for the remaining gates.

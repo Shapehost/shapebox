@@ -270,7 +270,7 @@ SNP-11,medium,open,S22,L09,G4,../../security/findings-register.md#snp-11,Replay 
 SNP-12,medium,open,S23,L09,G4,../../security/findings-register.md#snp-12,72 local engine RSS observations - node memory enforcement and qualification pending,../../reports/s23-engine-memory-2026-12-14.md
 SNP-13,medium,open,S24,L09,G4,../../security/findings-register.md#snp-13,Paged holder inventory verified locally - installed evidence and owner policy pending,../../reports/s24-holder-inventory-2026-12-14.md
 SNP-14,medium,open,S23,L09,G4,../../security/findings-register.md#snp-14,SeaweedFS recovery and HTTP 507 node counter tested - control-plane visibility and qualified provider pending,execution.md#publication-capacity-and-retry-evidence
-SNP-15,medium,open,S23,L09,G4,../../security/findings-register.md#snp-15,Compressed node reconciliation tested with simulated storage. Independent provider and managed enablement pending.,../../reports/s23-compressed-worker-recovery-2026-12-14.md
+SNP-15,medium,open,S23,L09,G4,../../security/findings-register.md#snp-15,Fresh v2 refusals verified on PostgreSQL for both storage scopes. Managed enablement and provider qualification pending.,../../reports/s23-compressed-admission-2026-12-15.md
 SNP-16,medium,open,S23,L09,G4,../../security/findings-register.md#snp-16,pending,
 SNP-17,medium,open,S24,L09,G4,../../security/findings-register.md#snp-17,Two full retention intervals passed locally after engine reopen. Installed coverage remains partial.,../../reports/natural-spool-retention-2026-12-14.md
 SNP-18,medium,open,S24,L09,G4,../../security/findings-register.md#snp-18,pending,
