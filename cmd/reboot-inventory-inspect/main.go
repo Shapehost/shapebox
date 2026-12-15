@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,9 +16,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/inventorycodec"
 	"github.com/shapehost/shapebox/internal/machines"
 	"golang.org/x/sys/unix"
 )
@@ -77,8 +76,8 @@ func run(args []string, out io.Writer) int {
 		return code
 	}
 	r.RequestSHA256 = *pin
-	var q hostruntime.RecoveryInventoryRequest
-	if strictJSON(raw, &q) != nil {
+	q, e := inventorycodec.DecodeDiagnosticRequest(raw)
+	if e != nil {
 		r.Reason = "invalid_request_schema"
 		return code
 	}
@@ -120,8 +119,12 @@ func run(args []string, out io.Writer) int {
 				return code
 			}
 			pin := sha256.Sum256(currentRaw)
-			var current hostruntime.GenerationObservation
-			if hex.EncodeToString(pin[:]) != *currentPin || strictJSON(currentRaw, &current) != nil || !current.Valid() {
+			if hex.EncodeToString(pin[:]) != *currentPin {
+				r.Reason = "invalid_current_observation"
+				return code
+			}
+			current, e := inventorycodec.DecodeObservation(currentRaw)
+			if e != nil || !current.Valid() {
 				r.Reason = "invalid_current_observation"
 				return code
 			}
@@ -208,62 +211,4 @@ func readRequest(name string) ([]byte, error) {
 		return nil, fmt.Errorf("changed")
 	}
 	return raw, nil
-}
-func strictJSON(raw []byte, out any) error {
-	if !utf8.Valid(raw) {
-		return fmt.Errorf("utf8")
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if e := uniqueValue(d); e != nil {
-		return e
-	}
-	if _, e := d.Token(); e != io.EOF {
-		return fmt.Errorf("trailing")
-	}
-	d = json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	return d.Decode(out)
-}
-func uniqueValue(d *json.Decoder) error { return uniqueDepth(d, 0) }
-func uniqueDepth(d *json.Decoder, depth int) error {
-	if depth > 64 {
-		return fmt.Errorf("depth")
-	}
-	t, e := d.Token()
-	if e != nil {
-		return e
-	}
-	delim, ok := t.(json.Delim)
-	if !ok {
-		return nil
-	}
-	switch delim {
-	case '{':
-		seen := map[string]bool{}
-		for d.More() {
-			key, e := d.Token()
-			if e != nil {
-				return e
-			}
-			s, ok := key.(string)
-			s = strings.ToLower(s)
-			if !ok || seen[s] {
-				return fmt.Errorf("duplicate")
-			}
-			seen[s] = true
-			if e = uniqueDepth(d, depth+1); e != nil {
-				return e
-			}
-		}
-	case '[':
-		for d.More() {
-			if e = uniqueDepth(d, depth+1); e != nil {
-				return e
-			}
-		}
-	default:
-		return fmt.Errorf("delimiter")
-	}
-	_, e = d.Token()
-	return e
 }

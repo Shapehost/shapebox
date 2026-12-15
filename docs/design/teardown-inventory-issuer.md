@@ -446,8 +446,17 @@ Require `typed_teardown_completed` for this proof.
   This path covers paired teardown only. The issuer must keep the original
   descriptor open until the read finishes.
 
-Share the diagnostic's duplicate-key, UTF-8, depth and schema checks with the
-composer and teardown decoder. Emit only the deterministic request, at most
+The diagnostic and both teardown commands now use a
+[shared decoder](../../internal/inventorycodec/decode.go). Teardown accepts
+at most 4 MiB. The diagnostic retains its 8 MiB limit for each request and
+current observation. Each file must contain one UTF-8 JSON object with
+exact, case-sensitive field names and no repeated members at any level.
+The decoder rejects unknown names, case aliases, duplicates spelled with
+JSON escapes and nesting deeper than 64 levels below the root. Both paths
+check the SHA-256 of the original bytes before decoding. The reader still
+decides version support and returns typed refusals for version 3.
+
+Use the teardown decoder for composition. Emit only the deterministic request, at most
 4 MiB, via [exclusive protected output](../../internal/nodeteardown/output_linux.go)
 under trusted parents outside installation and workspace trees, root-owned
 `0600`. Report counts and exact-byte SHA-256 only. Supply identical
