@@ -151,10 +151,16 @@ accounts. Both accounts have viewer access to a shared project. The
 first account also owns a second project. The second account receives
 404 for that project. A separate administrator manages membership.
 
+At the two-stream session limit, another authorized request receives
+429 with session scope and a Retry-After header. Pairing the shared
+operation with the owned project returns only a generic 404, even
+though the account can read both operations in their correct projects.
+
 | Change | First account | Second account |
 |---|---|---|
 | Remove the first viewer from the shared project | Its shared stream closes without delivering revision 1. Reconnect returns 404. The same session receives revision 1 in its own project. | The original shared stream receives revision 1. |
-| Change the first account's password | Its remaining stream closes without revision 2. Reconnect with the old session returns 401. | The original shared stream receives revision 2. |
+| Reuse the freed slot in the first session | A second stream in the owned project replays revisions 0 and 1. At capacity, another owned stream returns 429 and the removed membership still returns 404. | The shared stream stays open. |
+| Change the first account's password | Both owned streams close without revision 2. Reconnect with the old session returns 401. | The original shared stream receives revision 2. |
 | Sign in again with the replacement password | The owned project replays revisions 0 through 2. The shared project still returns 404. | No further action. |
 
 All stream slots returned to the pool. Three shuffled race runs passed on

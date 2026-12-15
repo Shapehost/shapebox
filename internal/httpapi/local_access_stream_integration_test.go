@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"bufio"
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -55,8 +56,29 @@ func TestLocalAccessStreamRevocationScope(t *testing.T) {
 		if res.StatusCode != want {
 			t.Fatalf("stream status %d, want %d", res.StatusCode, want)
 		}
+		if want != 200 {
+			body, err := io.ReadAll(res.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var refusal map[string]string
+			if err := json.Unmarshal(body, &refusal); err != nil {
+				t.Fatal(err)
+			}
+			switch want {
+			case 429:
+				if len(refusal) != 2 || refusal["error"] != "too_many_streams" || refusal["scope"] != "session" || res.Header.Get("Retry-After") == "" {
+					t.Fatal("expected a session limit with retry guidance")
+				}
+			case 404:
+				if len(refusal) != 1 || refusal["error"] != "not_found" {
+					t.Fatal("expected only a generic not_found response")
+				}
+			}
+			return nil
+		}
 		reader := bufio.NewReader(res.Body)
-		if want == 200 && !strings.Contains(readEvent(t, reader), eventCursor(target.project, target.operation, 0)) {
+		if !strings.Contains(readEvent(t, reader), eventCursor(target.project, target.operation, 0)) {
 			t.Fatal("wrong initial revision")
 		}
 		return reader
@@ -76,6 +98,12 @@ func TestLocalAccessStreamRevocationScope(t *testing.T) {
 
 	shared := open(f, a, 200)
 	own := open(&other, a, 200)
+	// At the session limit, authorize the project and operation pair before
+	// disclosing the limit. Alice can access both operations under their own projects.
+	mixed := other
+	mixed.operation = f.operation
+	open(&mixed, a, 404)
+	open(&other, a, 429)
 	peer := open(f, b, 200)
 	open(&other, b, 404)
 	provision("6", "member.remove", auth.ProvisionSpec{ProjectID: f.project, UserID: alice}, "")
@@ -88,6 +116,16 @@ func TestLocalAccessStreamRevocationScope(t *testing.T) {
 	}
 	waitStreamSlots(t, f.handler, 2)
 
+	// The revoked stream freed a slot on this same session. Fill it again
+	// and verify a removed membership stays hidden even at capacity.
+	replay := open(&other, a, 200)
+	if !strings.Contains(readEvent(t, replay), eventCursor(other.project, other.operation, 1)) {
+		t.Fatal("missing replay in the reclaimed session slot")
+	}
+	open(&other, a, 429)
+	open(f, a, 404)
+	waitStreamSlots(t, f.handler, 3)
+
 	const replacement = "replacement events password"
 	if _, err := f.service.ChangePassword(f.ctx, a, eventsPassword, replacement); err != nil {
 		t.Fatal(err)
@@ -95,6 +133,7 @@ func TestLocalAccessStreamRevocationScope(t *testing.T) {
 	advance(&other, 1, "succeeded")
 	advance(f, 1, "succeeded")
 	closed(own)
+	closed(replay)
 	open(&other, a, 401)
 	if !strings.Contains(readEvent(t, peer), eventCursor(f.project, f.operation, 2)) {
 		t.Fatal("password change disturbed another account")
