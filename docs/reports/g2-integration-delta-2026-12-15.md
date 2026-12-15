@@ -98,8 +98,26 @@ The 90 sampled IDs occur in the [runtime](g2-sample-runtime-2026-12-15.md),
 [control and release](g2-sample-control-2026-12-15.md) and
 [lab](g2-sample-lab-2026-12-15.md) reviews. These are source comparisons
 and selected test results. Several entries have indirect coverage or
-only historical evidence. Recheck those gaps, the non-fixed dispositions
-and any change since the selected revision before human sign-off.
+only historical evidence. Recheck those gaps before human sign-off.
+
+## Dispositions at the same revision
+
+The 225 distinct finding IDs in the seven disposition reports exactly
+match the non-fixed selection. The [runtime review](g2-open-runtime-2026-12-15.md)
+covers A1. The [checkpoint](g2-open-checkpoints-2026-12-15.md) and
+[snapshot and storage](g2-open-snapshots-2026-12-15.md) reviews split A2.
+See [control plane](g2-open-control-2026-12-15.md) for A3,
+[node and release](g2-open-node-release-2026-12-15.md) for A4 and A5,
+[browser and Android](g2-open-browser-2026-12-15.md) for A6 and
+[lab and governance](g2-open-lab-2026-12-15.md) for A7 and A8.
+
+The reports preserve 170 actionable entries, 54 existing acceptances
+and one proposed exception. They flag outdated descriptions alongside
+the evidence still needed. For example, installed rediscovery ran on
+an earlier release and both Linux image pairs have since reproduced.
+Neither observation qualifies the selected release. Matching IDs checks
+coverage only. It cannot establish the adequacy of a regression, authorize
+an exception or supply the human decision.
 
 ## Evidence still required
 

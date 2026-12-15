@@ -2324,3 +2324,22 @@ The [shutdown regression](../../reports/r8-fresh-install-drill-2026-12-14-fourth
 distinguished a canceled third admission from an idle shutdown after two
 successful receipts. The actual shutdown cause and installed renewal
 timing remain open. No change to execution grants or inventory freshness.
+
+## Register and image evidence on 15 December
+
+At 05:31 UTC GitHub confirmed G1 ruleset 29519131 on both branches and
+private vulnerability reporting enabled. The [G2 review](../../reports/g2-integration-delta-2026-12-15.md#dispositions-at-the-same-revision)
+at `d11f934e6` accounts for 39 mandatory fixes, 90 sampled fixes and
+225 dispositions across eight areas. The remaining 346 fixes fell
+outside the sample. GOV-01 still needs final changes, matched test
+evidence and the dated human decision.
+
+- The [metadata readback](../../reports/desktop-rebuild-2026-12-15.md#lab-handback)
+  ended with lab02 shut down and both inventory checks complete.
+  [Unsigned inventories](../../reports/desktop-rebuild-2026-12-15.md#offline-software-inventories)
+  cover 126 minimal and 332 desktop packages. Verify the signed release
+  and selected images together before installation.
+- [SEC-90](../../reports/s38-sec90-journal-coverage-2026-12-15.md)
+  passed 196 Linux journal checks. [SEC-82](../../reports/sec82-journal-readers-2026-12-15.md)
+  passed seven Linux checks including the privileged case. Remaining
+  readers, full policy execution and installed fleet coverage stay open.
