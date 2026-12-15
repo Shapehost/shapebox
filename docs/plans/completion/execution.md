@@ -2620,3 +2620,11 @@ tests used Chromium 151.0.7922.34. The separate [Android browser test](../../../
 at `8c12d4184` used synthetic responses. It verified that a lost admission
 reuses the original request and bytes, and that only one install follows
 commit. It also checked cancellation after a failed local file read.
+
+The [combined teardown fixture](../../reports/ordinary-teardown-2026-12-16.md)
+passed 18 cases with the real DATA lock and disposable installation files.
+The [running agent measurements](../../reports/s12-rotation-process-2026-12-15.md#revocation-timing-on-16-december)
+all exceeded 30 seconds. Three [Android collector runs](../../runbooks/android-qualification-review.md)
+rejected inconsistent synthetic database records. At `5601b2853`, an
+Android panel without display information also invalidates a desktop
+opened independently. A focused rerun passed 99 tests including Chromium.

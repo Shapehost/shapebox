@@ -51,3 +51,26 @@ sequence was still 2 and 3 respectively.
 The process exercise does not establish a maximum enforcement interval,
 systemd restart behavior, installed relay shutdown, or revocation of
 independent storage credentials. Installed M1-05 acceptance remains open.
+
+## Revocation timing on 16 December
+
+The same race command at `3f989fb594f6c845114051ffa31d7fd5757dc23d`
+kept a process running with `run --ensure-enrolled` after rotation.
+The test waited for heartbeat 3, then revoked the node. In all three
+Linux ARM64 runs, the next heartbeat was refused and the process exited
+77 with one revocation message. Two restarts each exited 77 without
+further requests. The marker and accepted sequence stayed unchanged.
+
+| Run | Lower bound in seconds | Upper bound in seconds |
+| --- | ---: | ---: |
+| 1 | 30.027003541 | 30.036340640 |
+| 2 | 30.037352558 | 30.047179075 |
+| 3 | 30.001557945 | 30.008802320 |
+
+The test used one monotonic clock. The commit falls between invocation
+and return of the revoke call. The process was still running when the
+refused heartbeat reached the handler and had exited when the wait
+returned. Subtracting the inner timestamps gives the lower bound and
+subtracting the outer timestamps gives the upper bound. Each observed
+interval exceeded 30 seconds. None establishes a worst-case limit.
+The installed service and relay checks remain open.

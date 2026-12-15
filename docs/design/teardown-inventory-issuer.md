@@ -703,3 +703,7 @@ Go `json.Marshal` on the typed decision, without a trailing newline.
 The formatted R8 decision example illustrates the fields only. Changing
 whitespace after the plan is pinned changes its decision digest. Never
 rewrite a previously reviewed decision to satisfy this comparison.
+
+At `05a855ed0`, a [combined fixture](../reports/ordinary-teardown-2026-12-16.md)
+also exercised the planner and local history together. All 18 cases passed
+on isolated Linux ARM64. The SQL handoff remains separate.
