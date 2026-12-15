@@ -134,12 +134,17 @@ func TestPreviewPendingOpensDoNotStarveOtherTenant(t *testing.T) {
 	// The node: A's opens are never accepted (answered refused only at the
 	// end); B's are paired with a guest that answers "guest-b".
 	guestClosed := make(chan struct{})
+	stopGuest := make(chan struct{})
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "guest-b")
 		if r.URL.Path == "/stream" {
 			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-			close(guestClosed)
+			select {
+			case <-r.Context().Done():
+				close(guestClosed)
+			case <-stopGuest:
+				// Test teardown must also finish if the upstream leaked.
+			}
 		}
 	}))
 	defer guest.Close()
@@ -291,6 +296,7 @@ func TestPreviewPendingOpensDoNotStarveOtherTenant(t *testing.T) {
 			g.ServeHTTP(w, r)
 		}))
 		defer listener.Close()
+		defer close(stopGuest)
 		streamCtx, stop := context.WithTimeout(ctx, 15*time.Second)
 		defer stop()
 		req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, listener.URL+"/stream", nil)
