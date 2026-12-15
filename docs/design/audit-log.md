@@ -1355,7 +1355,12 @@ blocker:
   corrections, failed checkpoint export and restored data. Verify that
   pruning preserves chain verification and account deletion never extends
   retention. The [append-only tests](../../internal/audit/record_integration_test.go)
-  cover the existing guards only.
+  cover the existing guards only. The [actor removal fixture](../../internal/audit/retention_account_integration_test.go)
+  removes an isolated user row in PostgreSQL. Before and after removal,
+  the 401-day event remains in the expired prefix and the 390-day event
+  remains inside the retention window. Both timestamps, pseudonymous
+  IDs and the chain boundary stay unchanged. The review authorizes no
+  deletion. This fixture has no memberships, sessions or subject rows.
 - **Q12 (decided yes, K8):** built (the role split above). Development Compose still runs
   the CP as the server superuser without the split and logs `audit_role_split: off`.
 - **Q11 (decided closed, K8):** fail closed is the only mode built; no fail-open mode will
