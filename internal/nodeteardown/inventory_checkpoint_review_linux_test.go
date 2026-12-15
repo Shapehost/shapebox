@@ -120,8 +120,8 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 		{"change qualification during final challenge", 3, 3, 3, 3, 1},
 		{"change qualification during recheck", 3, 3, 3, 3, 1},
 		{"change qualification receipt", 2, 2, 2, 2, 0},
-		{"hold during final walk", 3, 3, 3, 2, 0},
-		{"advanced tip during final walk", 3, 3, 3, 2, 0},
+		{"hold during second walk", 3, 3, 3, 2, 0},
+		{"advanced tip during second walk", 3, 3, 3, 2, 0},
 		{"replace checkpoint during recheck", 4, 3, 3, 3, 1},
 		{"change terminal during final challenge", 3, 3, 3, 2, 1},
 		{"authority unavailable", 1, 1, 0, 0, 0},
@@ -250,7 +250,7 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 						f.write(laneWS+"/fleet/"+source.OwnerOperationID+"/persistent/"+source.HeadOperationID+".stopped.json", []byte("{}"), 0600, 0, 0)
 					}
 					tip := head.Anchor
-					if walks == 2 && tc.name == "advanced tip during final walk" {
+					if walks == 2 && tc.name == "advanced tip during second walk" {
 						tip.Seq++
 					}
 					return tip, ed25519.Sign(witness, append(msg, dvJSON(t, tip)...)), nil
@@ -315,7 +315,7 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 						f.write(file, []byte("{}"), 0600, 0, 0)
 					case walks == 1 && tc.name == "change terminal":
 						f.write(laneWS+"/fleet/"+source.OwnerOperationID+"/persistent/"+source.HeadOperationID+".stopped.json", []byte("{}"), 0600, 0, 0)
-					case walks == 2 && tc.name == "hold during final walk":
+					case walks == 2 && tc.name == "hold during second walk":
 						current.Snapshot++
 					case walks == 2 && tc.name == "replace workspace":
 						must(os.Rename(f.host(laneWS), f.host(laneWS+".old")))

@@ -155,7 +155,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 			}
 
 			for _, name := range []string{
-				"stable", "replayed final challenge", "late final challenge", "changed final scope", "journal hold during final walk",
+				"stable", "replayed final challenge", "late final challenge", "changed final scope", "journal hold during second walk",
 				"missing checkpoint", "wrong checkpoint pin", "different assignment digest", "different audit tip",
 				"replace checkpoint during refresh", "replace checkpoint after walks", "late checkpoint", "changed decision during checkpoint",
 				"journal only", "no witness", "stale refresh", "deadline after export", "oversized review window", "late local recheck",
@@ -232,7 +232,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						}}
 						window := 30 * time.Second
 						switch name {
-						case "journal only", "journal hold during final walk":
+						case "journal only", "journal hold during second walk":
 							f.l.Owners = f.l.Owners[:2]
 							f.c.Machines = f.c.Machines[:2]
 							f.a.OrdinaryAssignments = teardownproof.AssignmentHead{}
@@ -258,7 +258,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 							if reads == 3 && name == "replace checkpoint on last walk" {
 								checkpoint[0] ^= 1
 							}
-							if reads == 2 && (name == "changed final scope" || name == "journal hold during final walk") {
+							if reads == 2 && (name == "changed final scope" || name == "journal hold during second walk") {
 								f.a.Snapshot++
 							}
 							if !pairedAssignmentsMatch(v, journal, observations(v, f.l.Owners), pin) {
@@ -287,7 +287,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 							wantReads, wantChallenges, wantObservations = 0, 1, 1
 						case "journal only":
 							wantReads, wantChallenges, wantObservations = 3, 0, 3
-						case "journal hold during final walk":
+						case "journal hold during second walk":
 							wantChallenges, wantObservations = 0, 3
 						case "no witness":
 							wantReads, wantChallenges, wantObservations = 0, 0, 1
