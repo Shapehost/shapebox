@@ -88,9 +88,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **77** · medium: **281** · low: **331**
-- Status: open: **119** · needs-lab-evidence: **50** · accepted-risk-proposed: **1** · accepted-risk: **55** · fixed: **475**
-- Category: security: **162** · reliability: **275** · operability: **104** · test-infra: **159**
+- Severity (proposed): blocker: **11** · high: **78** · medium: **281** · low: **331**
+- Status: open: **120** · needs-lab-evidence: **50** · accepted-risk-proposed: **1** · accepted-risk: **55** · fixed: **475**
+- Category: security: **162** · reliability: **276** · operability: **104** · test-infra: **159**
 - Found by review and fixed: **180**. Found by review and not yet fixed: **12**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | accepted-risk | fixed |
@@ -98,7 +98,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 91 | 4 | 11 | 31 | 45 | 13 | 6 | 0 | 18 | 54 |
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 17 | 2 | 1 | 6 | 8 | 5 | 0 | 0 | 1 | 11 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 46 | 1 | 9 | 23 | 13 | 16 | 2 | 0 | 4 | 24 |
-| [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 23 | 0 | 4 | 15 | 4 | 2 | 6 | 0 | 3 | 12 |
+| [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 24 | 0 | 5 | 15 | 4 | 3 | 6 | 0 | 3 | 12 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 83 | 1 | 3 | 42 | 37 | 10 | 12 | 0 | 11 | 50 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 60 | 0 | 7 | 38 | 15 | 16 | 9 | 0 | 6 | 29 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 121 | 0 | 27 | 65 | 29 | 22 | 5 | 1 | 4 | 89 |
@@ -107,9 +107,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 57 | 0 | 0 | 22 | 35 | 14 | 4 | 0 | 4 | 35 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 150 | 0 | 0 | 19 | 131 | 4 | 1 | 0 | 0 | 145 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 1 | 0 | 0 | 0 | 2 |
-| **Total** | **700** | **11** | **77** | **281** | **331** | **119** | **50** | **1** | **55** | **475** |
+| **Total** | **701** | **11** | **78** | **281** | **331** | **120** | **50** | **1** | **55** | **475** |
 
-The counts above are generated from the rows at `4d0713b3` by `python3 scripts/ci/register_counts.py --fix`; rows added or changed since then are not counted yet. So are each section's "N findings." line and the two counts under [Findings fixed during review](#findings-fixed-during-review). A PR that adds or changes rows never edits a generated count: the coordinator refreshes them in its own PRs ([scripts/ci/README.md](../../scripts/ci/README.md#register_countspy)).
+The counts above are generated from the rows at `1035d18f` by `python3 scripts/ci/register_counts.py --fix`; rows added or changed since then are not counted yet. So are each section's "N findings." line and the two counts under [Findings fixed during review](#findings-fixed-during-review). A PR that adds or changes rows never edits a generated count: the coordinator refreshes them in its own PRs ([scripts/ci/README.md](../../scripts/ci/README.md#register_countspy)).
 
 Most `fixed` rows are fixed in source with local tests only. The open security and reliability work is concentrated in installed-host evidence, durability and the human decisions below.
 
@@ -712,7 +712,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### LNX — M2 Linux runtime, images and networking
 
-23 findings.
+24 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
