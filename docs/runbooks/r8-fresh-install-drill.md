@@ -4,7 +4,9 @@
 on `9545c0926` passed the installed sequence through step 11, including
 running renewal, stop, deletion, automatic reboot recovery, teardown and
 reinstall. Four sweeps had no residual matches. One running journal match
-was classified only to the frozen backup family. Step 12 remains open.
+was classified only to the frozen backup family. The [automated step 12
+check](../reports/r8-fresh-install-drill-2026-12-15-sixth.md#native-compose-evidence)
+passed separately on the same source revision.
 
 **15 December 2026 UTC** · The [fifth Paris run](../reports/r8-fresh-install-drill-2026-12-15-fifth.md)
 on `c6b5bf1e0` captured consecutive heartbeats 120.014929 seconds apart.

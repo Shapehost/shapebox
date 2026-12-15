@@ -2479,8 +2479,9 @@ At `9545c0926` the [installed run](../../reports/r8-fresh-install-drill-2026-12-
 passed the two-increment heartbeat check, running renewal, orderly stop,
 deletion, reboot, diagnostics, reinstall and revocation. Keep L01 and L04
 held. This disposable installation did not exercise the retained lab02
-history, interrupted launch or shutdown. The separate Compose step and
-exact subtype of one frozen backup journal match remain unverified.
+history, interrupted launch or shutdown. The [separate native Compose check](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md#native-compose-evidence)
+passed on the same build revision. The exact subtype of one frozen
+backup journal match remains unverified.
 
 The shared lab window expired. A future dispatch requires new access and
 a fresh capacity check. The rental and its temporary key were removed.

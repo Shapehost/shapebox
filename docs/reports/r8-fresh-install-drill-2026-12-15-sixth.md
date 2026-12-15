@@ -3,8 +3,8 @@
 **The installed R8 sequence passed through step 11.** One machine reached
 Running, remained running through a fresh qualification, stopped and was
 deleted. The node recovered automatically after reboot. Teardown, reinstall
-and revocation passed. All four sweeps had zero residual lines. Step 12
-needs a separate native AMD64 Compose host. No release gate changes.
+and revocation passed. All four sweeps had zero residual lines. The separate
+native AMD64 Compose check passed on the same candidate. No release gate changes.
 
 ## Candidate and environment
 
@@ -52,7 +52,31 @@ qualify independent NVMe hosts or establish representative performance.
 | 9 | Both diagnostic formats and two console files passed the name checks. |
 | 10 | Cordon and service stops passed. The plan retained one owner with one completed deletion, no accepted loss and no unattributed entries. Check, apply, receipt verification, four archive anchors and unchanged workspace passed. The separate lab decision remained `cp_unverified`. A new identity reached Ready with approved policy and current smoke before the old one was revoked. Final inventory showed Ready and Revoked. |
 | 11 | Node and helper stopped. The control plane and backup timer were disabled and inactive. No residual archive names were found. |
-| 12 | Skipped. The [previous Compose result](s10-amd64-compose-2026-12-14.md) belongs to a different build. |
+| 12 | Skipped during the rental. The automated equivalent passed separately on a fresh native AMD64 host. |
+
+## Native Compose evidence
+
+[Hosted run 49594177999](https://github.com/Shapehost/shapebox/actions/runs/49594177999)
+on 15 December used the [automated procedure](../runbooks/r8-fresh-install-drill.md#automated-native-compose-check)
+from `42cf0dda2` and a separate checkout of the installed `9545c0926`
+candidate. Compose 2.38.2 ran on Linux AMD64 with the CI PostgreSQL
+16.16 image. The scratch image matched all three independently compiled
+Linux AMD64 binaries before any service started.
+
+| Executable | SHA-256 |
+| --- | --- |
+| control-plane | `4aa329f3b64a5cce1e55e9951f843bd3ae753d5fa4963a60a34639db3a7a6990` |
+| shapebox | `4577d19800cbeb9654a51ea1b8278103c0145a01ca8fe22abbd89a2410260239` |
+| dev-compose-init | `495cc4ca5320d6f56f09ad441a45d289a6650a9973568c2818c0fd720d04b59a` |
+
+The runner found no old environment names. Rendered configuration and
+service logs each had zero matches. Both services ran with three volumes
+and two networks using the expected project names. Both the database
+and user were `shapebox`. HTTPS returned 200 using the copied certificate.
+Cleanup left no containers, volumes or custom networks. The job closed
+stdin separately for each command. The rental transcript below remains
+unchanged. The [earlier browser result](s10-amd64-compose-2026-12-14.md)
+belongs to a different build.
 
 ## Heartbeat evidence
 
