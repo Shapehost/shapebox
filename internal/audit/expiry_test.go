@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"slices"
@@ -89,4 +90,71 @@ func TestReviewExpiryBoundary(t *testing.T) {
 	// Hashing truncates to microseconds. The signed digest still matches.
 	rows[1].OccurredAt = cutoff.Add(time.Nanosecond)
 	check(history, rows, 2, 0, 0, 0, nil, ErrBrokenChain)
+}
+
+func TestReviewExpiryBoundarySparseRotation(t *testing.T) {
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	rows := chain(6)
+	for i := range rows {
+		r := &rows[i]
+		r.OccurredAt = now.AddDate(0, 0, -404+int(r.Seq)) // Row four is exactly 400 days old.
+		if i > 0 {
+			r.PrevHash = rows[i-1].RowHash
+		}
+		r.RowHash = Hash(*r, r.PrevHash)
+	}
+	stream := func(yield func(Row, error) bool) {
+		for _, row := range rows {
+			if !yield(row, nil) {
+				return
+			}
+		}
+	}
+	old, next := fixtureKey(2), fixtureKey(3)
+	id, pin := checkpointBytes(1), [32]byte(old.Public().(ed25519.PublicKey))
+	anchor := func(seq int64, mac byte) SignedCheckpoint {
+		row := rows[seq-1]
+		return SignedCheckpoint{Seq: seq, RowHash: [32]byte(row.RowHash), CreatedMicros: row.OccurredAt.UnixMicro() + 1, MACKeyID: checkpointBytes(mac)}
+	}
+	first, cut, head := anchor(2, 4), anchor(4, 5), anchor(6, 5)
+	first.NextPublicKey = [32]byte(next.Public().(ed25519.PublicKey))
+	first.NextKeyID = sha256.Sum256(first.NextPublicKey[:])
+	first.NextMACKeyID = cut.MACKeyID
+	signFixture(&first, old)
+	signFixture(&cut, next)
+	signFixture(&head, next)
+	review := func(middle SignedCheckpoint, boundary int64) (ExpiryReview, error) {
+		t.Helper()
+		raw := checkpointLine(first) + "\n" + checkpointLine(middle) + "\n" + checkpointLine(head) + "\n"
+		history, err := ParseCheckpoints([]byte(raw), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ReviewExpiryBoundary(t.Context(), id, pin, history, now, boundary, stream)
+	}
+	got, err := review(cut, 4)
+	if err != nil || got.Events != 6 || got.Expired != 4 || got.ExpiredPrefix != 4 || got.Boundary != 4 ||
+		got.WouldKeepExpired != 0 || got.WouldRemoveYounger != 0 || got.DeletionAuthorized || got.HoldStatus != "unknown" {
+		t.Fatal(got, err)
+	}
+	refuse := func(middle SignedCheckpoint, boundary int64, want error) {
+		t.Helper()
+		report, err := review(middle, boundary)
+		var failure *CheckpointError
+		if report != (ExpiryReview{}) || !errors.Is(err, want) || !errors.As(err, &failure) || failure.Seq != boundary {
+			t.Fatalf("boundary %d: report %+v, error %v, want %v", boundary, report, err, want)
+		}
+	}
+	refuse(cut, 3, ErrCheckpointMismatch) // No signature on the proposed cut.
+	// A valid head cannot repair a conflicting boundary signed by the correct successor.
+	bad := cut
+	bad.RowHash[0] ^= 1
+	signFixture(&bad, next)
+	refuse(bad, 4, ErrCheckpointMismatch)
+	bad = cut
+	signFixture(&bad, old)
+	refuse(bad, 4, ErrCheckpointSignature)
+	bad.MACKeyID = first.MACKeyID
+	signFixture(&bad, next)
+	refuse(bad, 4, ErrCheckpointSignature)
 }

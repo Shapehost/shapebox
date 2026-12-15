@@ -424,12 +424,18 @@ Other personal data needs separate review. Automatic expiry remains open.
 
 ### Rehearse a proposed expiry boundary offline
 
-Run `go test ./internal/audit -run '^TestReviewExpiryBoundary$' -count=1`
+Run `go test ./internal/audit -run '^TestReviewExpiryBoundary' -count=1`
 against synthetic events. This exercises the 400-day cutoff, a clock
 correction and a future event. For example, cutting after the third
 event in a sequence aged 401, 400, 399 and 402 days would remove one
 younger event and leave one overdue. A signature on that boundary
 does not resolve the age conflict.
+
+A second rehearsal parses signed checkpoints at sequences 2, 4 and 6.
+The first rotates the signing key and MAC key ID. The cut at 4 matches
+the 400-day prefix. An unsigned cut at 3, a conflicting hash signed at
+4 or reuse of either retired key identifier yields no report, even
+with a matching signed head at 6.
 
 The [library review](../../internal/audit/expiry.go) needs the entire
 initial epoch from genesis, an independently trusted observation time
