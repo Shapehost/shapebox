@@ -64,7 +64,10 @@ Independent host qualification remains open.
 The [15 December Android rebuild](../../reports/android-builder-2026-12-15.md)
 verified both disks with the guest agent from `eb0a239a3`. Both filesystems
 passed offline checks. The disposable guest, Paris server and temporary
-SSH key were removed. Managed Android has not booted in this drill.
+SSH key were removed. A [separate Paris qualification preflight](../../reports/android-qualification-2026-12-15.md)
+verified all six artifact hashes and stopped on staging time before
+enrollment. The second server and key were also removed. Managed Android
+has not booted in either drill.
 
 ## Capability status
 
