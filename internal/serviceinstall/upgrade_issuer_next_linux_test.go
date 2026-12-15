@@ -13,7 +13,7 @@ import (
 )
 
 func TestUpgradeIssuerLockedNext(t *testing.T) {
-	for _, name := range []string{"stable", "wrong DATA", "competing owner", "pending", "first refresh", "last refresh", "last clock", "short grant", "short certificate", "unreviewed", "stale", "future", "different trust", "different helper", "certificate changed", "different node", "different boot", "probe failure", "probe mutation", "probe rollback", "missing probe"} {
+	for _, name := range []string{"stable", "stable policy only", "policy only memory drift", "wrong DATA", "competing owner", "pending", "first refresh", "last refresh", "last clock", "short grant", "short certificate", "unreviewed", "stale", "future", "different trust", "different helper", "certificate changed", "different node", "different boot", "probe failure", "probe mutation", "probe rollback", "missing probe"} {
 		t.Run(name, func(t *testing.T) {
 			j := newUpgradeJournal(t, 0)
 			root := j.data.Name()
@@ -23,6 +23,14 @@ func TestUpgradeIssuerLockedNext(t *testing.T) {
 			journalOK(t, j.data.Close())
 			f := newUpgradeFixture(t)
 			p := &f.e.Installed
+			if name == "stable policy only" || name == "policy only memory drift" {
+				// Bind the grant to a valid generation without a memory
+				// envelope. MemTotal then appears only in the host evidence.
+				p.Config.ResourceEnvelope = false
+				f.e.Generation.ResourceEnvelope = nil
+				f.b.GenerationSHA256 = f.e.Generation.SHA256()
+				f.a.GenerationSHA256 = f.b.GenerationSHA256
+			}
 			p.Config.Installer.DataDir, p.Snapshot.DataDir = root, root
 			p.Snapshot.DataDevice, p.Snapshot.DataInode = uint64(st.Dev), st.Ino
 			if name == "wrong DATA" {
@@ -123,6 +131,9 @@ func TestUpgradeIssuerLockedNext(t *testing.T) {
 				}
 				o := upgradeGenesisObservation{NodeID: node, RuntimeTrustSHA256: hash(f.e.RuntimeTrust), CertificateExpires: f.e.CertificateExpires, Host: f.e.Host, Helper: hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: f.e.Generation, SHA256: f.e.Generation.SHA256()}}
 				switch name {
+				case "policy only memory drift":
+					// Only the second, under-lock observation changes.
+					o.Host.MemoryTotalBytes += 1 << 30
 				case "stale":
 					o.Host.ObservedAt = f.now.Add(-time.Nanosecond)
 				case "future":
@@ -154,7 +165,10 @@ func TestUpgradeIssuerLockedNext(t *testing.T) {
 			if name != "unreviewed" && name != "wrong DATA" && name != "missing probe" && name != "competing owner" && probes != 1 {
 				t.Fatal("missing probe", probes)
 			}
-			if name == "stable" {
+			if name == "policy only memory drift" && calls != 1 {
+				t.Fatal("memory drift must stop review before the issuer refresh", calls)
+			}
+			if name == "stable" || name == "stable policy only" {
 				journalOK(t, err)
 				if calls != 2 {
 					t.Fatal("missing refresh")
