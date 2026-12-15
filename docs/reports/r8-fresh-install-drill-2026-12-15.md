@@ -189,3 +189,26 @@ The in-memory guard does not provide recovery after helper loss.
 [LNX-24](../security/findings-register.md#lnx-24) still requires proof
 of a safe recovery path and installed evidence. Keep the original
 shutdown request, intent, retained disks and ownership records intact.
+
+### Recovery after helper loss
+
+A fresh manager has no in-memory shutdown guard. In a Linux fixture
+with successful resource proof callbacks, ordinary owner-loss recovery
+accepted a shutdown intent and wrote a valid recovery receipt. That
+receipt cannot bind the original stop operation or supply its shutdown
+evidence. The reboot reader would refuse the combined history. This
+was a local reproduction. The Paris drill never requested owner-loss
+recovery.
+
+The [recovery guard](../../internal/hostruntime/persistent_shutdown_journal.go)
+now checks the target start under the workspace lock before any repair
+or cleanup. Intent, request, fallback and legacy completion entries
+block owner-loss recovery, including partial files and dangling links.
+An unsafe shutdown directory also blocks recovery. The
+[regression tests](../../internal/hostruntime/persistent_recovery_shutdown_linux_test.go)
+cover refusal before proof, preservation of a zero-length stopped file
+after receipt publication and a separate start in the same workspace.
+
+This guard preserves evidence. It cannot settle an interrupted
+authorized stop. Keep the reservation and both disks until a bound
+recovery path has been verified.
