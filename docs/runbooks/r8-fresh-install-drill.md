@@ -962,23 +962,39 @@ The machine identity, XFS UUID and data directory inode must still match.
 Linux may assign a different mount ID or device number on a new boot.
 Both must match within one boot. Legacy plans without a filesystem UUID
 still require the original mount ID and device number across boots.
+The check below requires a current plan from step 5. Stop on any error
+and keep the original plan intact.
 
 ```sh
-findmnt -rn -M /var/lib/shapebox -o ID,UUID,MAJ:MIN
-stat -c 'data_device=%d data_inode=%i' /var/lib/shapebox
 python3 - <<'PYTHON'
-import json
-with open('/root/service-plan.json') as plan:
-    snapshot = json.load(plan)['snapshot']
-for field in ('boot_id', 'mount_id', 'filesystem_uuid', 'data_device', 'data_inode'):
-    print(field, snapshot[field])
+import hashlib, json, os, re, subprocess
+from pathlib import Path
+
+snapshot = json.loads(Path('/root/service-plan.json').read_bytes())['snapshot']
+machine = Path('/etc/machine-id').read_bytes().strip()
+if (not re.fullmatch(rb'[0-9a-fA-F]{32}', machine) or
+        hashlib.sha256(machine).hexdigest() != snapshot['machine_id_hash']):
+    raise SystemExit('machine identity mismatch')
+boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+if not boot or not snapshot.get('boot_id') or boot == snapshot['boot_id']:
+    raise SystemExit('new boot not established')
+data = '/var/lib/shapebox'
+if snapshot['data_dir'] != data:
+    raise SystemExit('unexpected data directory')
+mount, filesystem, kind = subprocess.check_output(
+    ['findmnt', '-rn', '-M', data, '-o', 'ID,UUID,FSTYPE'], text=True).split()
+info = os.stat(data, follow_symlinks=False)
+if (kind != 'xfs' or filesystem != snapshot.get('filesystem_uuid') or
+        info.st_ino != snapshot['data_inode']):
+    raise SystemExit('data filesystem or inode mismatch')
+print('machine, filesystem and inode matched across boots')
+print('mount ID', snapshot['mount_id'], mount)
+print('device number', snapshot['data_device'], info.st_dev)
 PYTHON
 ```
 
-Compare the decimal device number from `stat` with `data_device`.
-Record any renumbering alongside the boot change. Stop if the UUID or
-inode differs, if any required observation fails or if this is still the
-original boot. Step 10 needs a fresh teardown plan for the current boot.
+Record any renumbering alongside the boot change. Step 10 needs a fresh
+teardown plan for the current boot.
 
 ### 9. Diagnostics and the console tail (5 min)
 
