@@ -117,7 +117,7 @@ test("retry prepared upload commits exact stage without reopening byte stream", 
   assert.deepEqual(calls, ["/owned", "/owned/prepare", "/owned/commit"]);
   assert.equal(c.active, null);
 });
-for (const corrupt of [null, "streamed", "released", "release-id", "lost-check", "lost-retry", "lost-pending", "lost-cancel", "lost-reset", "lost-bad"]) {
+for (const corrupt of [null, "streamed", "released", "release-id", "lost-check", "lost-retry", "lost-pending", "lost-releasing", "lost-cancel", "lost-reset", "lost-bad"]) {
   test(`download verifies both receipts before Blob offer: ${corrupt || "valid"}`, async () => {
     const bytes = Uint8Array.of(4, 5, 6),
       id = "c".repeat(32),
@@ -138,16 +138,20 @@ for (const corrupt of [null, "streamed", "released", "release-id", "lost-check",
       state,
       completed_at: "2026-11-14T00:00:00Z",
     });
+    const events = [], releaseCalls = [];
     let streams = 0, offered = 0,
       released = false;
     const c = new FileStreamController({
       request: async (path, body) => {
         if (path.endsWith("/tickets")) return { ticket: "private" };
         if (path.endsWith("/release") || (released && path.endsWith(id))) {
+          releaseCalls.push(body === undefined ? "status" : "release");
           if (!released && corrupt?.startsWith("lost-")) {
             released = true;
             throw Error("reply lost");
           }
+          if (corrupt === "lost-releasing" && path.endsWith(id))
+            return { id, phase: "releasing", command, descriptor: d };
           if (corrupt === "lost-pending" && path.endsWith(id))
             return { id, phase: "prepared", command, descriptor: d };
           released = true;
@@ -192,7 +196,8 @@ for (const corrupt of [null, "streamed", "released", "release-id", "lost-check",
         queueMicrotask(() => ws.onopen());
         return ws;
       },
-      onDownload: async (blob) => {
+      onChange: (event) => events.push(event),
+      onDownload: (blob) => {
         assert.equal(released, true);
         assert.equal(blob.size, 3);
         offered++;
@@ -218,7 +223,15 @@ for (const corrupt of [null, "streamed", "released", "release-id", "lost-check",
         if (corrupt === "lost-reset") c.reset();
         else if (corrupt === "lost-cancel") await c.cancel();
         else if (corrupt === "lost-check") await c.recover();
-        else await c.retry();
+        else if (corrupt === "lost-releasing") {
+          await c.recover();
+          assert.equal(events.at(-1).phase, "releasing");
+          assert.equal(offered, 0);
+          assert.deepEqual(releaseCalls, ["release", "status"]);
+          await c.retry();
+          assert.deepEqual(releaseCalls, ["release", "status", "status", "release"]);
+        } else await c.retry();
+        assert.equal(!!events.at(-1).recoveredDownload, offered === 1);
         assert.equal(c.active, null);
         await assert.rejects(c.recover());
         await assert.rejects(c.retry());

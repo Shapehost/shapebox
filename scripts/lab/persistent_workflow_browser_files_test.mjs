@@ -28,6 +28,13 @@ function server(stored,fault){
   if(step==='prepare'){const size=r.input.action==='put'?r.input.size:r.content.length,digest=r.input.action==='put'?r.input.content_sha256:sha(r.content);r.command={version:2,transfer_id:id,action:r.input.action,name:r.input.name,size:r.input.size,max_bytes:r.input.max_bytes,content_sha256:r.input.content_sha256};r.descriptor={version:2,transfer_id:id,command_sha256:'d'.repeat(64),size,content_sha256:digest};return {id,phase:'prepared',descriptor:r.descriptor,command:r.command};}
   if(step==='tickets')return {ticket:'ticket-'+id};
   if(step==='commit'){if(fault==='commit')throw Error('commit lost');const bytes=uploads.get(id);assert.equal(sha(bytes),r.descriptor.content_sha256);stored.set(r.input.name,bytes);return {id,phase:'committed',descriptor:r.descriptor,command:r.command,receipt:receipt(r,'committed')};}
+  if(fault==='released'||fault==='releasing'){
+   if(step==='release'&&!r.releaseLost){r.releaseLost=true;throw Error('release reply lost');}
+   if(!step&&method==='GET'&&r.releaseLost){
+    if(fault==='releasing')return {id,phase:'releasing',descriptor:r.descriptor,command:r.command};
+    return {id,phase:'released',descriptor:r.descriptor,command:r.command,receipt:receipt(r,'released')};
+   }
+  }
   if(step==='release')return {id,phase:'released',descriptor:r.descriptor,command:r.command,receipt:receipt(r,'released')};
   throw Error('unexpected '+method+' '+path);
  }
@@ -80,6 +87,39 @@ test('file_browser passes on the shipped dashboard upload/download success path'
   assert.equal(stored.get('browser-'+q.receipt_id).length,65536);assert.equal(d.saves.length,2);
  }finally{await d.close();}
 });
+
+for(const phase of ['released','releasing']){
+ test('recovered download offers explicit Save after '+phase+' status',async()=>{
+  const {q,stored}=request(),d=await dashboard(stored,phase);
+  try{
+   const checks={};
+   await assert.rejects(d.adapter.files(d.page,q,checks),/did not verify/);
+   assert.deepEqual(checks,{});
+   const status=d.el('file-transfer-status'),id=d.el('file-transfer-id').textContent;
+   const click=async action=>{
+    await d.page.locator('#file-transfer-'+action).click();
+    await new Promise(resolve=>setImmediate(resolve));
+   };
+   assert.equal(d.el('file-transfer-save').disabled,true);
+   await click('status-check');
+   if(phase==='releasing'){
+    assert.match(status.textContent,/^Release is pending.*retry the same transfer/);
+    assert.equal(d.el('file-transfer-save').disabled,true);
+    assert.equal(d.el('file-transfer-download').disabled,true);
+    await click('retry');
+   }
+   assert.equal(status.textContent,'Download verified. Choose Save verified file.');
+   assert.equal(d.el('file-transfer-id').textContent,id);
+   assert.equal(d.el('file-transfer-retry').disabled,true);
+   assert.equal(d.el('file-transfer-status-check').disabled,true);
+   assert.equal(d.saves.length,0);
+   const saved=d.page.waitForEvent('download');
+   await click('save');
+   assert.equal(sha(readFileSync(await (await saved).path())),q.file_sha256);
+   assert.equal(d.saves.length,1);
+  }finally{await d.close();}
+ });
+}
 
 test('file_browser fails fast, not on timeout, when the upload commit is lost',async()=>{
  const {q,stored}=request();const d=await dashboard(stored,'commit');
