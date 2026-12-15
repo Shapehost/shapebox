@@ -140,9 +140,7 @@ func reviewExpiryBoundary(ctx context.Context, installation, firstKey [32]byte, 
 		if err := ctx.Err(); err != nil {
 			return ExpiryReview{}, err
 		}
-		// The signed hash covers Unix microseconds only. An unauthenticated
-		// fraction of a microsecond could move an event past the cutoff.
-		if row.Seq > head.Seq || row.OccurredAt.IsZero() || !row.OccurredAt.Equal(time.UnixMicro(row.OccurredAt.UnixMicro())) {
+		if row.Seq > head.Seq || !validRetentionTime(row.OccurredAt) {
 			return ExpiryReview{}, checkpointError(row.Seq, KindRowInvalid, ErrBrokenChain)
 		}
 		v.Add(row)

@@ -277,6 +277,10 @@ func verifyDatabaseFrom(ctx context.Context, db *sql.DB, v *Verifier, allowWrite
 				rows.Close()
 				return Receipt{}, err
 			}
+			if retention != nil && !v.Failed() && !validRetentionTime(r.OccurredAt) {
+				rows.Close()
+				return Receipt{}, checkpointError(r.Seq, KindRowInvalid, ErrBrokenChain)
+			}
 			v.Add(r)
 			if retention != nil && !v.Failed() {
 				retention.add(r)
