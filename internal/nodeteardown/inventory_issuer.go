@@ -79,7 +79,7 @@ func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySou
 	current, err := source()
 	now := clock()
 	if err != nil || !unchanged() || !current.PlatformAdmin || current.Disabled || !nodeID.MatchString(current.Actor) ||
-		len(current.PublicKey) != ed25519.PublicKeySize || len(signed.Body) > 4<<20 ||
+		!inventoryKeyPresent(current.PublicKey) || len(signed.Body) > 4<<20 ||
 		FileSHA256(signed.Body) != current.ExportSHA256 || !ed25519.Verify(current.PublicKey, signed.Body, signed.Signature) {
 		return inventoryPreview{}, errInventoryPreview
 	}

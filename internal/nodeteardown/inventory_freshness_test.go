@@ -41,6 +41,34 @@ func TestInventoryWitnessSource(t *testing.T) {
 			Qualification: inventoryQualification{strings.Repeat("a", 32), encode(key(3).Public().(ed25519.PublicKey))},
 		}
 	}
+	for _, field := range []string{"witness", "inventory", "execution"} {
+		t.Run("zero "+field, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			a := freshAuthority()
+			w := inventoryWitness{key: bytes.Clone(public), fetch: func(context.Context, string, [32]byte) (teardownproof.AssignmentAnchor, []byte, error) {
+				t.Fatal("challenged witness with missing key")
+				return teardownproof.AssignmentAnchor{}, nil, errInventoryPreview
+			}}
+			switch field {
+			case "witness":
+				clear(w.key)
+			case "inventory":
+				clear(a.PublicKey)
+			case "execution":
+				a.Qualification.ExecutionPublicKey = encode(make([]byte, ed25519.PublicKeySize))
+			}
+			got, err := w.source(ctx, func(context.Context) (inventoryAuthority, error) {
+				if field == "witness" {
+					t.Fatal("observed authority with missing witness key")
+				}
+				return a, nil
+			}, pin)()
+			if err != errInventoryPreview || !reflect.DeepEqual(got, inventoryAuthority{}) {
+				t.Fatal("accepted missing key")
+			}
+		})
+	}
 	for _, late := range []string{"authority", "witness"} {
 		t.Run("deadline during "+late, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

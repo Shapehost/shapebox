@@ -72,7 +72,7 @@ func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, loc
 		// Snapshot the callbacks and key before any observation can reuse them.
 		w := *r.witness
 		checkpointSHA256 = w.checkpointSHA256
-		if len(w.key) != ed25519.PublicKeySize {
+		if !inventoryKeyPresent(w.key) {
 			return verifiedInventory{}, errInventoryPreview
 		}
 		w.key = bytes.Clone(w.key)
@@ -127,7 +127,7 @@ func (w inventoryWitness) source(ctx context.Context, observe func(context.Conte
 	return func() (inventoryAuthority, error) {
 		var zero inventoryAuthority
 		a := head.Anchor
-		if ctx == nil || observe == nil || w.fetch == nil || len(w.key) != ed25519.PublicKeySize ||
+		if ctx == nil || observe == nil || w.fetch == nil || !inventoryKeyPresent(w.key) ||
 			!nodeID.MatchString(a.NodeID) || !hexDigest.MatchString(a.InstallPlanSHA256) || !hexDigest.MatchString(a.GenerationSHA256) ||
 			!a.WithinReviewLimit() || a.Hash == [32]byte{} || !hexDigest.MatchString(head.AssignmentsSHA256) {
 			return zero, errInventoryPreview

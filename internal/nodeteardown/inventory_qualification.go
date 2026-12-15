@@ -15,9 +15,13 @@ type inventoryQualification struct {
 	QualificationChallengeID, ExecutionPublicKey string
 }
 
+func inventoryKeyPresent(key ed25519.PublicKey) bool {
+	return len(key) == ed25519.PublicKeySize && [ed25519.PublicKeySize]byte(key) != [ed25519.PublicKeySize]byte{}
+}
+
 func inventoryPublicKeyValid(key string) bool {
 	b, err := base64.RawURLEncoding.Strict().DecodeString(key)
-	return err == nil && len(b) == ed25519.PublicKeySize && base64.RawURLEncoding.EncodeToString(b) == key
+	return err == nil && inventoryKeyPresent(b) && base64.RawURLEncoding.EncodeToString(b) == key
 }
 
 func (q inventoryQualification) valid() bool {
@@ -27,7 +31,7 @@ func (q inventoryQualification) valid() bool {
 // Match the one-use review binding even when every owner is identified
 // by journals and there is no witness to challenge.
 func (a inventoryAuthority) independentKeys() bool {
-	return a.Qualification.valid() && len(a.PublicKey) == ed25519.PublicKeySize &&
+	return a.Qualification.valid() && inventoryKeyPresent(a.PublicKey) &&
 		a.Qualification.ExecutionPublicKey != base64.RawURLEncoding.EncodeToString(a.PublicKey)
 }
 

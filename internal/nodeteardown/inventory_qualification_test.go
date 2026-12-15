@@ -19,6 +19,8 @@ func TestPairedQualificationTrust(t *testing.T) {
 		}
 	}
 	for name, doc := range map[string]string{
+		"zero active":       strings.Replace(retired, key(2), key(0), 1),
+		"zero retired":      strings.Replace(retired, key(1), key(0), 1),
 		"wrong node":        strings.Replace(active, `"node"`, `"other"`, 1),
 		"unknown key":       strings.Replace(active, key(1), key(2), 1),
 		"duplicated active": strings.Replace(retired, key(2), key(1), 1),
@@ -41,6 +43,8 @@ func TestPairedQualificationTrust(t *testing.T) {
 		accept                   bool
 	}{
 		{"separate keys", key(3), key(5), true},
+		{"zero signer", key(0), key(5), false},
+		{"zero witness", key(3), key(0), false},
 		{"missing signer", "", key(5), false},
 		{"inventory active", key(2), "", false},
 		{"inventory other retired", key(4), key(5), false},
