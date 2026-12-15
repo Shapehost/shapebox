@@ -15,7 +15,7 @@ MODULES = (BASE, SNAPSHOT, COLD)
 # Build inputs only. Installed runs require a separate post-merge pin review.
 SOURCES = {
     'entry.mjs': '4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9',
-    'executor.py': '88d9aa3e6bb465fef1f1d05905a42dcc12e1d556a351819d578dcb52088bcdf3',
+    'executor.py': '2b8dbde3efc1c257afce42518a82467d199c3407b1550deecad1730064918a99',
     'guardian.py': '77faf7c5b3852b430f82fbe9673f03ed63fb29a15a035521eaa8f06168709d27',
     'validate.py': 'bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a',
     BASE: '5704e972a6fc96500f4c4270e6a2cdb88a6b5cf553bb4901b6e20ec12a3dca7b',
