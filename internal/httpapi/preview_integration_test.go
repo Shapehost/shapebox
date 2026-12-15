@@ -293,7 +293,7 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	broker := previewrelay.New(ctx)
-	policy, e := previeworigin.New("https://console.control.test", "https://apps.preview.test")
+	policy, e := previeworigin.New("https://console.control.test", "https://apps.preview.test:8443")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -349,8 +349,13 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 		Replayed bool                  `json:"replayed"`
 	}
 	terminalPOST(t, f, base, f.token, `{"key":"first","port":8080}`, 202, &created)
-	if created.Preview.Result == nil || created.Origin == "" {
-		t.Fatal("missingdiscovery")
+	route := created.Preview
+	if route.Result == nil || route.Phase != "ready" || route.ExpectedHost == "" ||
+		created.Origin != "https://"+route.ExpectedHost+":8443" ||
+		route.Discovery.RouteID != route.ID || route.Discovery.MachineID != machine ||
+		route.Discovery.ProjectID != f.project || route.Discovery.Port != 8080 ||
+		route.Discovery.Protocol != "http-v1" {
+		t.Fatal("preview route does not match admission")
 	}
 	var replay struct {
 		Preview  machines.PreviewRoute `json:"preview"`
@@ -361,11 +366,12 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 		t.Fatal("unstablereplay")
 	}
 	var ticket struct {
-		Token string `json:"ticket"`
-		URL   string `json:"bootstrap_url"`
+		Origin string `json:"origin"`
+		Token  string `json:"ticket"`
+		URL    string `json:"bootstrap_url"`
 	}
 	terminalPOST(t, f, base+"/"+created.Preview.ID+"/bootstrap-tickets", f.token, `{}`, 201, &ticket)
-	if ticket.Token == "" || ticket.URL != created.Origin+"/_agents/bootstrap" || strings.Contains(ticket.URL, ticket.Token) {
+	if ticket.Token == "" || ticket.Origin != created.Origin || ticket.URL != created.Origin+"/_agents/bootstrap" || strings.Contains(ticket.URL, ticket.Token) {
 		t.Fatal("unsafebootstrap")
 	}
 	terminalPOST(t, f, base+"/"+created.Preview.ID+"/revoke", f.token, `{}`, 200, nil)

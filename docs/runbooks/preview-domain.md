@@ -38,6 +38,14 @@ are disabled.
 
 ## What the source enforces
 
+The dashboard uses the HTTPS origin returned when the route is admitted.
+Its hostname must match `preview.expected_host`. A custom gateway port
+belongs to that origin and is independent of the guest application port.
+On refresh the route must still identify the same host, user and discovery
+target. The dashboard enables **Open preview** only when the ticket names
+that exact origin and its `/_agents/bootstrap` URL. A mismatch clears the
+form and leaves it disabled.
+
 | Concern | Rule in source | Where | Tests |
 |---|---|---|---|
 | Hostname format and entropy | A route host is one label under the preview base: the first 128 bits of SHA-256 over `["agents-cloud-preview-origin-v1", project, machine, request key]`, as 32 lowercase hex characters. It is derived and stable, not secret: authorization comes from the bootstrap ticket and the preview cookie, never from knowing the name. The project and machine IDs are random 128-bit IDs, so another project cannot derive a colliding host | `internal/previeworigin/policy.go` (`RouteHost`, `IsRouteHost`) | `TestSeparateRegistrableOriginsAndCanonicalHosts`, `TestSEC08IsRouteHost` |

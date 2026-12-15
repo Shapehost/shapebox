@@ -7,7 +7,18 @@ const source = readFileSync(
   "utf8",
 ).replace("export class PreviewUI", "class PreviewUI");
 const id = "a".repeat(32),
-  origin = "https://route.preview.example";
+  host = "b".repeat(32) + ".preview.example",
+  origin = "https://" + host;
+const admission = (address = origin) => ({
+  origin: address,
+  preview: {
+    id, expected_host: host, phase: "ready", user_id: "user",
+    discovery: {
+      route_id: id, project_id: "p", machine_id: "m", port: 8080,
+      protocol: "http-v1", machine_generation: 1,
+    },
+  },
+});
 function harness(api) {
   const elements = new Map(),
     timers = [];
@@ -52,15 +63,15 @@ function harness(api) {
     timers,
   };
 }
-const ticket = () => ({
+const ticket = (address = origin) => ({
   ticket: "secret",
-  origin,
-  bootstrap_url: origin + "/_agents/bootstrap",
+  origin: address,
+  bootstrap_url: address + "/_agents/bootstrap",
   expires_at: new Date(Date.now() + 29000).toISOString(),
 });
 test("two-step form contains ticket only in POST body and expires", async () => {
   const h = harness(async (path) =>
-    path.endsWith("/previews") ? { preview: { id } } : ticket(),
+    path.endsWith("/previews") ? admission() : ticket(),
   );
   await h.ui.prepare();
   assert.equal(h.el("preview-open-form").action, origin + "/_agents/bootstrap");
@@ -77,7 +88,7 @@ test("lost admission retries same key and port", async () => {
     if (path.endsWith("/previews")) {
       calls.push({ ...body });
       if (calls.length === 1) throw Error();
-      return { preview: { id } };
+      return admission();
     }
     return ticket();
   });
@@ -93,7 +104,7 @@ test("disposed request cannot reveal late ticket", async () => {
   const h = harness(() => new Promise((r) => (resolve = r)));
   const p = h.ui.prepare();
   h.ui.dispose();
-  resolve({ preview: { id } });
+  resolve(admission());
   await p;
   assert.equal(h.el("preview-ticket").value, "");
   assert.equal(h.el("preview-open").disabled, true);
@@ -106,7 +117,7 @@ test("reject untrusted bootstrap path, origin mismatch and expired ticket", asyn
   ]) {
     const h = harness(async (path) =>
       path.endsWith("/previews")
-        ? { preview: { id } }
+        ? admission()
         : { ...ticket(), ...change },
     );
     await h.ui.prepare();
@@ -115,12 +126,92 @@ test("reject untrusted bootstrap path, origin mismatch and expired ticket", asyn
     h.ui.dispose();
   }
 });
+function assertClosed(h) {
+  assert.equal(h.ui.ticket, null);
+  assert.equal(h.el("preview-ticket").value, "");
+  assert.equal(h.el("preview-open-form").action, undefined);
+  assert.equal(h.el("preview-open").disabled, true);
+  let prevented = false;
+  h.el("preview-open-form").listeners.submit({preventDefault() { prevented = true; }});
+  assert.equal(prevented, true);
+}
+test("admission requires a canonical HTTPS origin for the expected host and target", async () => {
+  for (const change of [
+    {origin: undefined}, {origin: "http://" + host}, {origin: origin + ":0"},
+    {origin: "https://other.example"}, {origin: origin + "/"},
+    {origin: "https://user@" + host}, {origin: origin + "?"},
+    {preview: {...admission().preview, expected_host: undefined}},
+    {preview: {...admission().preview, phase: "pending_discovery"}},
+    {preview: {...admission().preview, user_id: undefined}},
+    {preview: {...admission().preview, discovery: {...admission().preview.discovery, port: 8081}}},
+  ]) {
+    let calls = 0;
+    const h = harness(async () => { calls++; return {...admission(), ...change}; });
+    await h.ui.prepare();
+    assert.equal(calls, 1);
+    assert.equal(h.ui.route, null);
+    assertClosed(h);
+    h.ui.dispose();
+  }
+});
+test("matching ticket URL and origin cannot replace the admitted host or port", async () => {
+  for (const other of ["https://other.example", origin + ":8443"]) {
+    const h = harness(async path => path.endsWith("/previews") ? admission() : ticket(other));
+    await h.ui.prepare();
+    assert.equal(h.ui.route.id, id);
+    assertClosed(h);
+    h.ui.dispose();
+  }
+});
+test("changed route metadata clears the old ticket and prevents renewal", async () => {
+  const {preview} = admission();
+  for (const change of [
+    {id: "c".repeat(32)}, {expected_host: "other.example"}, {expected_host: undefined},
+    {origin: origin + ":8443"}, {user_id: "other"}, {phase: "revoked"},
+    {discovery: {...preview.discovery, machine_generation: 2}},
+    {discovery: {...preview.discovery, port: 8081}},
+  ]) {
+    let tickets = 0;
+    const h = harness(async path => {
+      if (path.endsWith("/previews")) return admission();
+      if (path.endsWith("/bootstrap-tickets")) { tickets++; return ticket(); }
+      return {...preview, ...change};
+    });
+    await h.ui.prepare();
+    assert.equal(h.el("preview-open").disabled, false);
+    await h.ui.refresh();
+    assert.equal(tickets, 1);
+    assertClosed(h);
+    h.ui.dispose();
+  }
+});
+test("HTTPS gateway port survives refresh and a refused renewal", async () => {
+  const address = origin + ":8443";
+  let tickets = 0;
+  const h = harness(async path => {
+    if (path.endsWith("/previews")) return admission(address);
+    if (path.endsWith("/bootstrap-tickets")) {
+      tickets++;
+      return tickets === 2 ? ticket() : {...ticket(address), ticket: "ticket-" + tickets};
+    }
+    return admission(address).preview;
+  });
+  await h.ui.prepare();
+  assert.equal(h.el("preview-ticket").value, "ticket-1");
+  await h.ui.refresh();
+  assertClosed(h);
+  await h.ui.refresh();
+  assert.equal(h.el("preview-ticket").value, "ticket-3");
+  assert.equal(h.el("preview-open-form").action, address + "/_agents/bootstrap");
+  assert.equal(h.el("preview-open").disabled, false);
+  h.ui.dispose();
+});
 test("revoke clears ticket and waits for explicit revoked response", async () => {
   const h = harness(async (path) =>
     path.endsWith("/previews")
-      ? { preview: { id } }
+      ? admission()
       : path.endsWith("/revoke")
-        ? { id, phase: "revoked" }
+        ? { ...admission().preview, phase: "revoked" }
         : ticket(),
   );
   await h.ui.prepare();
@@ -182,7 +273,7 @@ test("late bootstrap reply after dismissal never populates native form", async (
   const entered = new Promise((r) => (notify = r));
   const h = harness(async (path) =>
     path.endsWith("/previews")
-      ? { preview: { id } }
+      ? admission()
       : new Promise((r) => {
           resolve = r;
           notify();
@@ -216,7 +307,7 @@ test("preview admission wake retries exact spec only after current runtime",asyn
  const calls=[];let creates=0;
  const h=harness(async(path,method,body)=>{
   calls.push({path,method,body});
-  if(path.endsWith('/previews'))return ++creates===1?{status:'resuming'}:{preview:{id}};
+  if(path.endsWith('/previews'))return ++creates===1?{status:'resuming'}:admission();
   if(path.endsWith('/machines?id=m'))return {machines:[{id:'m',runtime_current:true,desired_state:'running',observed_state:'running'}]};
   return {bootstrap_url:origin+'/_agents/bootstrap',origin,ticket:'one-use',expires_at:new Date(Date.now()+20000).toISOString()};
  });

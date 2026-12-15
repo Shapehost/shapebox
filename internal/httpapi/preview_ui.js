@@ -88,8 +88,21 @@ export class PreviewUI {
       }
       if(r.status&&!r.preview)throw Error(r.status);
       if (!this.current(s)) return;
-      if (!/^[a-f0-9]{32}$/.test(r.preview?.id)) throw Error("route");
-      this.route = r.preview;
+      const route = r.preview, origin = new URL(r.origin);
+      const d = route?.discovery;
+      if (
+        typeof route?.id !== "string" || !/^[a-f0-9]{32}$/.test(route.id) ||
+        !["ready", "revoked"].includes(route.phase) ||
+        typeof route.user_id !== "string" || !route.user_id ||
+        origin.protocol !== "https:" || origin.origin !== r.origin ||
+        origin.hostname !== route.expected_host || origin.port === "0" ||
+        d?.route_id !== route.id || d.project_id !== this.project ||
+        d.machine_id !== this.machine || d.port !== this.pending.port ||
+        d.protocol !== "http-v1"
+      ) throw Error("route");
+      // Admission supplies the HTTPS origin, including any gateway port.
+      // Status and ticket responses must never replace that destination.
+      this.route = { ...route, discovery: { ...d }, origin: r.origin };
       await this.issue(s);
     });
   }
@@ -105,28 +118,30 @@ export class PreviewUI {
     }
     throw Error("wake_pending");
   }
+  checkRoute(r) {
+    const route = this.route;
+    if (
+      r.id !== route.id || r.expected_host !== route.expected_host ||
+      r.user_id !== route.user_id ||
+      (Object.hasOwn(r, "origin") && r.origin !== route.origin) ||
+      Object.keys(route.discovery).some(k => r.discovery?.[k] !== route.discovery[k])
+    ) throw Error("route");
+  }
   async issue(s) {
+    if (this.route.phase === "revoked") {
+      this.el("preview-status").textContent = "Preview revoked.";
+      return;
+    }
     const r = await this.api(
       this.base + "/" + this.route.id + "/bootstrap-tickets",
       "POST",
       {},
     );
     if (!this.current(s)) return;
-    const u = new URL(r.bootstrap_url),
-      o = new URL(r.origin);
+    const destination = this.route.origin + "/_agents/bootstrap";
     if (
-      u.protocol !== "https:" ||
-      u.origin !== o.origin ||
-      o.pathname !== "/" ||
-      u.pathname !== "/_agents/bootstrap" ||
-      u.search ||
-      u.hash ||
-      u.username ||
-      u.password ||
-      o.search ||
-      o.hash ||
-      o.username ||
-      o.password ||
+      r.origin !== this.route.origin ||
+      r.bootstrap_url !== destination ||
       typeof r.ticket !== "string" ||
       r.ticket.length < 1 ||
       r.ticket.length > 512
@@ -141,7 +156,7 @@ export class PreviewUI {
       throw Error("expiry");
     this.ticket = r.ticket;
     this.expires = expiry;
-    this.el("preview-open-form").action = u.href;
+    this.el("preview-open-form").action = destination;
     this.el("preview-ticket").value = r.ticket;
     this.el("preview-open").disabled = false;
     this.el("preview-status").textContent =
@@ -157,12 +172,9 @@ export class PreviewUI {
     return this.act(async (s) => {
       const r = await this.api(this.base + "/" + this.route.id);
       if (!this.current(s)) return;
-      if (r.id !== this.route.id) throw Error("route");
-      this.route = r;
-      if (r.phase === "revoked") {
-        this.el("preview-status").textContent = "Preview revoked.";
-        return;
-      }
+      this.checkRoute(r);
+      if (r.phase === "revoked") this.route.phase = "revoked";
+      else if (r.phase !== "ready") throw Error("route");
       await this.issue(s);
     });
   }
@@ -174,9 +186,9 @@ export class PreviewUI {
         {},
       );
       if (!this.current(s)) return;
-      if (r.id !== this.route.id || r.phase !== "revoked")
-        throw Error("revoke");
-      this.route = r;
+      this.checkRoute(r);
+      if (r.phase !== "revoked") throw Error("revoke");
+      this.route.phase = "revoked";
       this.el("preview-status").textContent = "Preview revoked.";
     });
   }
