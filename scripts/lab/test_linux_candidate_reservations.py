@@ -61,11 +61,13 @@ class CandidateSQLTests(unittest.TestCase):
             def tool(*args):
                 subprocess.run(args, env=pg, check=True, capture_output=True, timeout=45)
             tool('initdb', '-D', data, '-U', 'candidate', '--auth-local=trust', '--auth-host=reject', '--no-sync')
-            tool('pg_ctl', '-D', data, '-l', root+'/server.log', '-o', "-h '' -k "+root, '-w', '-t', '20', 'start')
             try:
+                tool('pg_ctl', '-D', data, '-l', root+'/server.log', '-o', "-h '' -k "+root, '-w', '-t', '20', 'start')
                 self.check_reservations(candidate_sql('node_smoke_0123456789ab', pg))
             finally:
-                tool('pg_ctl', '-D', data, '-m', 'fast', '-w', '-t', '20', 'stop')
+                # A failed startup wait can leave a running server behind.
+                if (Path(data) / 'postmaster.pid').exists():
+                    tool('pg_ctl', '-D', data, '-m', 'fast', '-w', '-t', '20', 'stop')
 
     def check_reservations(self, sql):
         statements = list(reservation_statements())
