@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import android_persistent_acceptance as acceptance
 import android_api_fixture as api
 import android_managed_fixture as managed
 from android_managed_contract import resources
@@ -90,6 +91,7 @@ class AndroidCapacityObservation(unittest.TestCase):
                 patch.object(module, 'validate_candidate', side_effect=validate), \
                 patch.object(module, 'private_read', return_value=b'kernel'), \
                 patch.object(module, 'KERNEL_SHA', hashlib.sha256(b'kernel').hexdigest()), \
+                patch.object(module, 'candidate_profile_digest', return_value='a'*64), \
                 patch.object(module, 'bind_profile', return_value=fixture.profile) as bind:
             try:
                 return module.prepare(fixture, config)
@@ -97,6 +99,42 @@ class AndroidCapacityObservation(unittest.TestCase):
                 bind.assert_not_called()
                 self.assertFalse((fixture.root / 'profile.json').exists())
                 raise
+
+    def test_builder_profile_binds_guest_digest_in_both_modes(self):
+        builder = Path(__file__).with_name('build-android-rootfs.sh').read_bytes()
+        marker = b"""android-profile.json" <<'JSON'\n"""
+        _, suffix = builder.split(marker)
+        raw = suffix.split(b'\nJSON\n', 1)[0] + b'\n'
+        acceptance.validate_profile(raw)
+        expected = hashlib.sha256(acceptance.canonical(acceptance.PROFILE)).hexdigest()
+        artifact = hashlib.sha256(raw).hexdigest()
+        self.assertNotEqual(artifact, expected)
+        for module, contract in ((api, api.resources()), (managed, resources(2))):
+            with self.subTest(module=module.__name__), tempfile.TemporaryDirectory() as root:
+                self.set_capacity(contract)
+                workspace = Path(root) / 'work'
+                workspace.mkdir()
+                fixture = SimpleNamespace(root=Path(root), guest='/guest', profile={'workspace': str(workspace)})
+                rows = {'busybox': 'a'*64, 'root.ext4': 'b'*64, 'data.ext4': 'c'*64,
+                        'android-profile.json': artifact}
+                config = dict(candidate='/candidate', kernel='/kernel', cycles=contract.get('cycles'))
+                with patch.object(Path, 'read_bytes', return_value=b'fixture'), \
+                        patch.object(module, 'validate_candidate', return_value=rows), \
+                        patch.object(module, 'private_read', return_value=b'kernel'), \
+                        patch.object(module, 'KERNEL_SHA', hashlib.sha256(b'kernel').hexdigest()), \
+                        patch.object(acceptance, 'private_read', return_value=raw), \
+                        patch.object(acceptance, 'KERNEL_SHA', module.KERNEL_SHA):
+                    module.prepare(fixture, config)
+                self.assertEqual(fixture.profile['android_boot']['guest_profile_sha256'], expected)
+                self.assertEqual(rows['android-profile.json'], artifact)
+
+    def test_profile_requires_both_exact_bytes_and_valid_guest_configuration(self):
+        canonical = acceptance.canonical(acceptance.PROFILE)
+        foreign = acceptance.canonical(dict(acceptance.PROFILE, version=True))
+        for raw, pinned in ((canonical, canonical+b'\n'), (foreign, foreign)):
+            with patch.object(acceptance, 'private_read', return_value=raw):
+                with self.assertRaises((ValueError, RuntimeError)):
+                    acceptance.candidate_profile_digest(Path('/candidate'), hashlib.sha256(pinned).hexdigest())
 
     def test_capacity_loss_while_hashing_stops_profile_binding(self):
         for module, contract in ((api, api.resources()), (managed, resources(2)), (managed, resources(100))):

@@ -6,7 +6,7 @@ import re
 import secrets
 import time
 from android_managed_contract import validate_input_paths, measure_local, local_headroom, SHAPE, SHAPE_SHA, MIB, bind_profile
-from android_persistent_acceptance import validate_candidate, private_read, unique_object, KERNEL_SHA, TEXT_IME_SHA
+from android_persistent_acceptance import candidate_profile_digest, validate_candidate, private_read, unique_object, KERNEL_SHA, TEXT_IME_SHA
 
 
 def resources():
@@ -60,7 +60,7 @@ def prepare(fixture,config):
     if any(Path(fixture.profile['workspace']).iterdir()):raise ValueError('Android workspace must be fresh')
     # Hashing the 12 GiB disk pair can outlast the initial capacity reading.
     observed = preflight(Path(fixture.profile['workspace']))
-    fixture.profile=bind_profile(fixture.profile,kernel_path=config['kernel'],kernel_sha256=KERNEL_SHA,root_path=str(candidate/'root.ext4'),root_sha256=rows['root.ext4'],data_path=str(candidate/'data.ext4'),data_sha256=rows['data.ext4'],guest_profile_sha256=rows['android-profile.json'])
+    fixture.profile=bind_profile(fixture.profile,kernel_path=config['kernel'],kernel_sha256=KERNEL_SHA,root_path=str(candidate/'root.ext4'),root_sha256=rows['root.ext4'],data_path=str(candidate/'data.ext4'),data_sha256=rows['data.ext4'],guest_profile_sha256=candidate_profile_digest(candidate, rows['android-profile.json']))
     (fixture.root/'profile.json').write_text(json.dumps(fixture.profile))
     return dict(directory=str(candidate),manifest_sha256=hashlib.sha256((candidate/'SHA256SUMS').read_bytes()).hexdigest(),root_sha256=rows['root.ext4'],data_sha256=rows['data.ext4'],shape=r['shape'],shape_sha256=r['shape_sha256'],android_api_resources=r,
                 resource_observation=observed, resource_headroom=local_headroom(observed, r))
