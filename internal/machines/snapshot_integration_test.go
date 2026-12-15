@@ -70,6 +70,11 @@ func snapshotStopFixture(t *testing.T, s *Store, ctx context.Context, cert *x509
 	if e != nil {
 		t.Fatal(e)
 	}
+	completeSnapshotStop(t, s, ctx, cert, c, running, stop, clean)
+}
+
+func completeSnapshotStop(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, c *Command, running RuntimeObservation, stop StopRequest, clean bool) StopResult {
+	t.Helper()
 	stopped := running
 	stopped.ReportKey = strings.Repeat("4", 32)
 	stopped.ObservedAt = time.Now().UTC()
@@ -84,12 +89,14 @@ func snapshotStopFixture(t *testing.T, s *Store, ctx context.Context, cert *x509
 		other.UUID = strings.Repeat("c", 32)
 		stopped.Status.Shutdown = &hostruntime.ShutdownEvidence{Version: 1, StopOperationID: q.StopOperationID, StartOperationID: q.StartOperationID, StartCommandSHA256: q.StartCommandSHA256, GuestBootID: q.GuestBootID, AgentEpoch: q.AgentEpoch, RequestSHA256: q.SHA256(), GuestAccepted: true, GuestDrained: true, GuestSynced: true, ProcessExited: true, ExitCode: &exit, Outcome: "guest_shutdown_observed", RootFilesystem: &fs, DataFilesystem: &other}
 	}
-	if _, _, e = s.ObserveRuntime(ctx, cert, stopped); e != nil {
+	if _, _, e := s.ObserveRuntime(ctx, cert, stopped); e != nil {
 		t.Fatal(e)
 	}
-	if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}); e != nil {
-		t.Fatal(e)
+	result := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}
+	if _, replay, e := s.CompleteStop(ctx, cert, result); e != nil || replay {
+		t.Fatal("complete snapshot source stop", replay, e)
 	}
+	return result
 }
 func snapshotReady(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, c Command, key string) Snapshot {
 	t.Helper()
