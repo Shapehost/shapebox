@@ -21,13 +21,13 @@ import (
 // Expected evidence comes from delivered commands and the Linux responses,
 // independently of the SQL review's reconstruction of those same records.
 type jointPairEvidence struct {
-	sourceDelete hostruntime.DeleteReceipt
-	fork         teardownproof.Terminal
-	capture      teardownproof.Snapshot
-	restore      hostruntime.RecoveryRestoreBinding
+	sourceDeleteSHA256 string
+	fork               teardownproof.Terminal
+	capture            teardownproof.Snapshot
+	restore            hostruntime.RecoveryRestoreBinding
 }
 
-func jointSnapshotFork(t *testing.T, ctx context.Context, s *Store, cert *x509.Certificate, source Command, send, receive func(any), runToStop func(Command) hostruntime.PersistentStatus, remove func(Command) hostruntime.DeleteReceipt) jointPairEvidence {
+func jointSnapshotFork(t *testing.T, ctx context.Context, s *Store, cert *x509.Certificate, source Command, send, receive func(any), runToStop func(Command) hostruntime.PersistentStatus, remove func(Command) string) jointPairEvidence {
 	t.Helper()
 	snapshot := func(c hostruntime.SnapshotCommand) hostruntime.SnapshotResult {
 		t.Helper()
@@ -82,11 +82,11 @@ func jointSnapshotFork(t *testing.T, ctx context.Context, s *Store, cert *x509.C
 		t.Fatal("snapshot changed during restore")
 	}
 	return jointPairEvidence{
-		sourceDelete: sourceDelete,
+		sourceDeleteSHA256: sourceDelete,
 		fork: teardownproof.Terminal{
 			Owner:           hostruntime.RecoveryOwnerClaim{OwnerOperationID: fork.OperationID, MachineID: fork.MachineID, ProjectID: execProject},
 			HeadOperationID: fork.OperationID, GenerationSHA256: fork.NodeGeneration,
-			StopSHA256: checkpointDeletedDigest(stopped), DeleteSHA256: checkpointDeletedDigest(deleted),
+			StopSHA256: checkpointDeletedDigest(stopped), DeleteSHA256: deleted,
 		},
 		capture: teardownproof.Snapshot{
 			Binding: hostruntime.RecoverySnapshotBinding{SnapshotID: snap.ID, ProjectID: execProject, SourceMachineID: source.MachineID,
