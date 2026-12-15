@@ -3,6 +3,7 @@ package nodeteardown
 import (
 	"context"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -20,7 +21,7 @@ type inventoryOutputParent struct {
 	path            string
 	mount           uint64
 	data, workspace string
-	excluded        []int
+	excluded        []inventoryOutputExclusion
 }
 
 func inventoryOutputName(path, data, workspace string) bool {
@@ -66,10 +67,8 @@ func (p *inventoryOutputParent) close() {
 		unix.Close(fd)
 	}
 	p.dirs = nil
-	for _, fd := range p.excluded {
-		if fd >= 0 {
-			unix.Close(fd)
-		}
+	for _, tree := range p.excluded {
+		unix.Close(tree.fd)
 	}
 	p.excluded = nil
 }
@@ -105,6 +104,43 @@ func inventoryOutputSeparate(tree int, ancestors []int, mounts []string) bool {
 	return true
 }
 
+// If an optional root is missing, pin its deepest existing ancestor.
+// An unused name directly in that directory could be the missing component
+// through a bind alias or filesystem case folding. Refuse all such siblings
+// without trying to infer the filesystem's filename equivalence rules.
+type inventoryOutputExclusion struct {
+	fd     int
+	prefix string
+}
+
+func missingOutputSeparate(ancestor, outputParent int) bool {
+	var a, b unix.Stat_t
+	return unix.Fstat(ancestor, &a) == nil && unix.Fstat(outputParent, &b) == nil &&
+		(a.Dev != b.Dev || a.Ino != b.Ino)
+}
+
+func openOutputExclusion(fs *fsys, tree string, required bool) (inventoryOutputExclusion, bool) {
+	prefix, missing := tree, ""
+	for {
+		fd, err := fs.openDir(prefix)
+		if err == errAbsent && !required && prefix != "/" {
+			missing, prefix = path.Base(prefix), path.Dir(prefix)
+			continue
+		}
+		if err != nil {
+			return inventoryOutputExclusion{}, false
+		}
+		if missing != "" {
+			var st unix.Stat_t
+			if unix.Fstatat(fd, missing, &st, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT) != unix.ENOENT {
+				unix.Close(fd)
+				return inventoryOutputExclusion{}, false
+			}
+		}
+		return inventoryOutputExclusion{fd, prefix}, true
+	}
+}
+
 // DATA and the workspace must exist. Optional installation roots can be
 // absent, but their presence and identity must remain stable across walks.
 func (p *inventoryOutputParent) exclusions(ctx context.Context, pin bool) bool {
@@ -118,34 +154,28 @@ func (p *inventoryOutputParent) exclusions(ctx context.Context, pin bool) bool {
 		if !checkpointLive(ctx) {
 			return false
 		}
-		fd, err := fs.openDir(tree)
-		if err == errAbsent && tree != p.data && tree != p.workspace {
-			fd = -1
-		} else if err != nil {
+		current, ok := openOutputExclusion(&fs, tree, tree == p.data || tree == p.workspace)
+		if !ok {
 			return false
 		}
 		if pin {
-			p.excluded = append(p.excluded, fd)
-		} else if fd >= 0 {
-			defer unix.Close(fd)
-		}
-		held := p.excluded[i]
-		if fd < 0 || held < 0 {
-			if fd != held {
-				return false
-			}
-			continue
-		}
-		if !pin {
-			original, ok := pairedRootComponent(held, tree)
-			live, found := pairedRootComponent(fd, tree)
-			heldMount, heldErr := statxMountID(held, "")
-			currentMount, currentErr := statxMountID(fd, "")
+			p.excluded = append(p.excluded, current)
+		} else {
+			defer unix.Close(current.fd)
+			held := p.excluded[i]
+			original, ok := pairedRootComponent(held.fd, held.prefix)
+			live, found := pairedRootComponent(current.fd, current.prefix)
+			heldMount, heldErr := statxMountID(held.fd, "")
+			currentMount, currentErr := statxMountID(current.fd, "")
 			if !ok || !found || original != live || heldErr != nil || currentErr != nil || heldMount != currentMount {
 				return false
 			}
 		}
-		if !inventoryOutputSeparate(fd, p.dirs, mounts) {
+		if current.prefix != tree {
+			if !missingOutputSeparate(current.fd, p.dirs[len(p.dirs)-1]) {
+				return false
+			}
+		} else if !inventoryOutputSeparate(current.fd, p.dirs, mounts) {
 			return false
 		}
 	}

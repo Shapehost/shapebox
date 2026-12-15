@@ -33,7 +33,7 @@ func TestInventoryOutputName(t *testing.T) {
 func TestInventoryOutputParent(t *testing.T) {
 	requireRoot(t)
 	const path = "/trusted/out/request"
-	for _, tc := range []string{"stable", "no deadline", "expired", "missing", "symlink", "unsafe root", "unsafe ancestor", "unsafe parent", "service owned", "existing", "directory", "dangling", "fifo", "replace parent", "replace ancestor", "chmod", "new entry", "mount", "missing data", "missing workspace", "linked exclusion", "changed workspace", "new exclusion", "cancel", "close"} {
+	for _, tc := range []string{"stable", "no deadline", "expired", "missing", "symlink", "unsafe root", "unsafe ancestor", "unsafe parent", "service owned", "existing", "directory", "dangling", "fifo", "replace parent", "replace ancestor", "chmod", "new entry", "mount", "missing data", "missing workspace", "linked exclusion", "changed workspace", "new exclusion", "changed missing parent", "new intermediate", "cancel", "close"} {
 		t.Run(tc, func(t *testing.T) {
 			must := func(err error) {
 				t.Helper()
@@ -58,6 +58,12 @@ func TestInventoryOutputParent(t *testing.T) {
 				ctx = context.Background()
 			case "expired":
 				cancel()
+			case "changed missing parent":
+				must(os.Mkdir(root+"/opt", 0755))
+				refuse = false
+			case "new intermediate":
+				must(os.Mkdir(root+"/var", 0755))
+				refuse = false
 			case "missing data":
 				must(os.RemoveAll(root + "/data"))
 			case "missing workspace":
@@ -130,6 +136,11 @@ func TestInventoryOutputParent(t *testing.T) {
 			case "changed workspace":
 				must(os.Rename(root+"/data/workspace", root+"/data/old"))
 				must(os.Mkdir(root+"/data/workspace", 0700))
+			case "changed missing parent":
+				must(os.Rename(root+"/opt", root+"/old-opt"))
+				must(os.Mkdir(root+"/opt", 0755))
+			case "new intermediate":
+				must(os.Mkdir(root+"/var/lib", 0755))
 			case "new exclusion":
 				must(os.MkdirAll(root+"/etc/systemd", 0755))
 			case "mount":
@@ -170,11 +181,63 @@ func TestInventoryOutputAlias(t *testing.T) {
 			t.Fatalf("accepted alias of %s", path)
 		}
 	}
+	// A missing optional root has no inode of its own. Model a bind of
+	// its parent by opening the same inode through independent descriptors.
 	protected := open(source)
+	if missingOutputSeparate(protected, open(source)) || !missingOutputSeparate(protected, open(source+"/runtime")) ||
+		missingOutputSeparate(-1, open(source)) || missingOutputSeparate(protected, -1) {
+		t.Fatal("wrong missing-tree parent comparison")
+	}
 	if !inventoryOutputSeparate(protected, ancestors[:2], []string{source, source + ".backup/nested"}) {
 		t.Fatal("independent output refused")
 	}
 	if inventoryOutputSeparate(protected, ancestors[:2], []string{source + "/nested"}) {
 		t.Fatal("nested mount accepted")
+	}
+}
+
+func TestInventoryOutputAbsentRoot(t *testing.T) {
+	requireRoot(t)
+	root, err := os.MkdirTemp("/dev/shm", "inventory-output-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, dir := range []string{"/opt/review", "/var", "/data/workspace"} {
+		if err := os.MkdirAll(root+dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fs, err := openFS(root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	for _, name := range []string{"/opt/SHAPEBOX-SERVICES", "/opt/other", "/var/lib", "/etc"} {
+		if !inventoryOutputName(name, "/data", "/data/workspace") {
+			t.Fatal("expected to reach descriptor checks", name)
+		}
+		pin, err := pinInventoryOutputParent(ctx, fs, name, "/data", "/data/workspace")
+		if pin != nil || err != errInventoryPreview {
+			t.Fatal("accepted possible alias of missing component", name, err)
+		}
+		if _, err := os.Lstat(root + name); !os.IsNotExist(err) {
+			t.Fatal("created output", name, err)
+		}
+	}
+	// A separate existing subdirectory of /opt remains eligible.
+	pin, err := pinInventoryOutputParent(ctx, fs, "/opt/review/request", "/data", "/data/workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pin.close()
+	if !pin.matches(ctx) {
+		t.Fatal("independent directory refused")
 	}
 }
