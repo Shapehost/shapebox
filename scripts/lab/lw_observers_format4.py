@@ -44,6 +44,14 @@ def derive(name, source):
         replace('    h2 = host()', """    h2 = host()
     if h1['helper_pid'] != h2['helper_pid']:
         raise OSError('helper changed between samples')""")
+        # Prometheus permits NaN and infinities. Preserve unknown readings as
+        # JSON null and never let positive infinity satisfy a positive gauge.
+        replace("            out[m.group(1) + (m.group(2) or '')] = float(m.group(3))",
+                """            value = float(m.group(3))
+            out[m.group(1) + (m.group(2) or '')] = value if math.isfinite(value) else None""")
+        replace('        if x is None:', '        if series not in b:')
+        replace('        elif math.isnan(x):', '        elif x is None:')
+        replace('json.dumps(doc, sort_keys=True', 'json.dumps(doc, allow_nan=False, sort_keys=True')
     elif name == NET:
         replace(old[CONFIG], CONFIG)
         # Refuse a link back to a profile from another installation.
@@ -53,6 +61,18 @@ def derive(name, source):
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 1 << 20:
             raise ValueError('invalid profile')""")
+        # Bound reads on the opened descriptor. A prefix cannot attest a claim.
+        replace('os.open(path, os.O_RDONLY | os.O_NOFOLLOW)',
+                'os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)')
+        replace('            raw = os.read(fd, 1 << 16)', """            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 1 << 16:
+                raise ValueError('invalid claim')
+            raw = os.read(fd, (1 << 16) + 1)
+            if len(raw) != info.st_size:
+                raise ValueError('incomplete claim')
+        except (OSError, ValueError) as e:
+            problems.append('claim %s%s: %s' % (cid, suffix, type(e).__name__))
+            return None""")
     elif name == MEM:
         replace(old[HELPER], HELPER, 3)
         replace(old[NODE], NODE)
@@ -62,6 +82,33 @@ def derive(name, source):
         replace('    return got', """    if got.get('LoadState') != 'loaded' or any(not got.get(k) for k in props):
         problems.append('incomplete unit observation: ' + unit)
     return got""")
+        # Avoid buffering unbounded journals during a memory-pressure drill.
+        # Apply one deadline to the pipe reads and child exit, and reap only
+        # the observer's own command on overflow or timeout.
+        replace('        r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT_S)',
+                """        import select
+        limit = 8 << 20
+        data = bytearray()
+        deadline = time.monotonic() + TIMEOUT_S
+        with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as r:
+            try:
+                while True:
+                    left = deadline - time.monotonic()
+                    if left <= 0 or not select.select([r.stdout], [], [], left)[0]:
+                        raise TimeoutError()
+                    chunk = os.read(r.stdout.fileno(), min(65536, limit + 1 - len(data)))
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                    if len(data) > limit:
+                        problems.append(label + ': output over 8 MiB')
+                        return None
+                r.wait(timeout=max(0, deadline - time.monotonic()))
+            finally:
+                if r.poll() is None:
+                    r.kill()""")
+        replace('return r.stdout[:8 << 20].decode', 'return data.decode')
     return text.encode('utf-8')
 
 
