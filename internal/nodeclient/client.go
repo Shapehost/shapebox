@@ -190,9 +190,8 @@ type Client struct {
 	//   identityMu       serializes identity changes: enrollment, certificate
 	//                    rotation, certificate recovery. Held across their
 	//                    control-plane calls.
-	//   heartbeatMu      serializes heartbeats, so sequence numbers reach the
-	//                    control plane in order. Held across the whole
-	//                    heartbeat, including qualification.
+	//   heartbeatMu      keeps heartbeat sequences in order across the
+	//                    whole heartbeat, including qualification.
 	//   qualificationMu  serializes qualification renewal and explicit
 	//                    recovery, so two renewals never overlap. Held across
 	//                    the smoke microVM (up to 150 s).
@@ -218,6 +217,7 @@ type Client struct {
 	lifecycleMu     sync.Mutex
 	identityMu      sync.Mutex
 	heartbeatMu     sync.Mutex
+	lastHeartbeat   heartbeatTiming // guarded by heartbeatMu
 	qualificationMu sync.Mutex
 	mu              sync.Mutex
 	// epochOverride replaces securityepoch.Current in tests only. It is set before
@@ -799,6 +799,10 @@ func (c *Client) enroll(ctx context.Context) error {
 func (c *Client) Heartbeat(ctx context.Context) error {
 	c.heartbeatMu.Lock()
 	defer c.heartbeatMu.Unlock()
+	start := time.Now()
+	previous := c.lastHeartbeat
+	// A failed or unacknowledged attempt breaks the timing pair.
+	c.lastHeartbeat = heartbeatTiming{}
 	c.mu.Lock()
 	if c.revoked {
 		c.mu.Unlock()
@@ -896,12 +900,18 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	}
 	// Each attempt carries a new, already persisted sequence, so a heartbeat
 	// whose reply was not read is repeated like a lost one.
+	post := time.Now()
 	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": sequence, "capabilities": caps}, &result, true); err != nil {
 		return oversizedRetry("heartbeat", err)
 	}
 	if result.ID != node || result.Sequence != sequence || (result.State != "Validating" && result.State != "Ready") {
 		return errors.New("unexpected heartbeat acknowledgement")
 	}
+	ack := time.Now()
+	defer func() {
+		previous.logSpacing(start, post)
+		c.lastHeartbeat = heartbeatTiming{post: post, ack: ack, end: time.Now()}
+	}()
 	if c.cfg.AutoQualification {
 		if generationErr != nil {
 			return qualificationHeartbeatError(&RequestError{Retryable: true})

@@ -62,6 +62,25 @@ the probes and any inline qualification. Certificate work, reconciliation
 and the loop delay can also contribute to spacing. A missing event gives
 no timing evidence.
 
+For two consecutive acknowledged heartbeat POSTs whose local start times
+are at least one minute apart, the node logs one `heartbeat_spacing`
+event after the second attempt finishes inline qualification. An attempt
+without a valid acknowledgement breaks the pair. Acknowledged attempts
+with deferred qualification still count. Compare `spacing_us` with these
+four consecutive intervals, each rounded down to whole microseconds.
+
+- `previous_post_us` covers the first POST through acknowledgement validation.
+- `previous_after_ack_us` covers the rest of that call, including inline
+  qualification and any spacing log.
+- `between_attempts_us` includes reconciliation, loop delay, identity
+  checks and any wait to enter the next serialized heartbeat.
+- `before_post_us` includes sequence persistence, preflight and generation
+  before the second POST.
+
+The local monotonic clock measures request starts. The control plane
+records receipt separately, so the two gaps can differ. The one-minute
+logging threshold has no effect on readiness or scheduling.
+
 The opt-in [timing test](../cmd/node-agent/heartbeat_timing_linux_test.go)
 has a `preflight` mode. On isolated Linux, run
 `SHAPEBOX_TEST_HEARTBEAT_TIMING=preflight go test -count=1 -v -timeout=175s -run '^TestSerializedHeartbeatTiming$' ./cmd/node-agent`.
