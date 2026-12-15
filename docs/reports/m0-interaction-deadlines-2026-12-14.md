@@ -52,3 +52,27 @@ These synthetic clocks, pipes and loopback sessions verify the measurement
 code. The [installed measurements](../runbooks/m0-baseline-measurement-tools.md#interaction-latency-interaction-latency-client)
 still need a qualified guest and a recorded client path. No hardware
 latency or SLO follows from this test.
+
+## Terminal cursor checks on 15 December
+
+At `fbaa0087b`, a loopback TLS gateway returned the expected echo byte
+with a stale, skipped, fractional or duplicate next offset, a missing
+first offset or a first offset beyond the requested cursor. All six
+cases counted one sample. Five runs reported completion. The skipped
+offset led to a later read failure after counting the sample.
+
+The [interaction client](../../scripts/lab/interaction-latency-client/main.go)
+now checks the [PTY read contract](../../internal/guestpty/contract.go)
+before advancing the cursor. The same six replies produce incomplete
+receipts at the measurement stage, each with zero samples and no echoed
+payload in the receipt. At the retained boundary a 4096-byte read passes.
+One extra byte fails without moving the cursor.
+
+These checks use synthetic terminal replies only. A matching byte can
+still come from unrelated shell output. Use an otherwise idle terminal.
+Installed latency distributions and D-06 targets remain open.
+
+```sh
+go vet ./scripts/lab/interaction-latency-client
+go test -count=3 -race -shuffle=on ./scripts/lab/interaction-latency-client
+```

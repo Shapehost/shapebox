@@ -185,7 +185,10 @@ control ticket. It attaches with `shapebox-terminal-v1`, clears the line
 turn) as an `input` frame. It then polls `read` frames back to back until
 that byte comes back. The input acknowledgement and echo polls share
 a five-second deadline. A separate drain has five seconds to confirm
-quiet output. The receipt includes these fields.
+quiet output. Each read must start within retained output and advance the
+cursor by exactly the number of decoded bytes, at most 4096. A missing
+offset or a gap ends measurement without counting that read as an echo
+or as quiet output. The receipt includes these fields.
 
 - `latency_ns`: from just before the input frame to the read response that
   holds the echo;
