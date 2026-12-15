@@ -202,7 +202,7 @@ the historical pin tests on Python 3.9.6 and 3.12.13. No live database
 or lab was contacted. Independent review, a separate pin after merge
 and an approved matching installation remain necessary before use.
 
-### Export private copies for offline review
+## Export private L04, L06 and L07 copies for offline review
 
 The [exporter](../../scripts/lab/export_lw_observers_format4.py) accepts
 the three expected digests on standard input. Prepare the comparison file
