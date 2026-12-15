@@ -56,11 +56,15 @@ def absent(path):
 
 
 def snapshot():
-    for path in ('/', '/etc', '/usr', '/usr/lib', '/run'):
+    for path in ('/', '/etc', '/usr', '/usr/lib', '/var', '/run'):
         st = os.lstat(path)
         protected(st)
         require(stat.S_ISDIR(st.st_mode))
     # Refuse even a stale socket directory. Cached misses are not evidence.
+    # glibc can reach nscd through /var/run. Require Ubuntu's standard alias.
+    alias = os.lstat('/var/run')
+    require(stat.S_ISLNK(alias.st_mode) and alias.st_uid == alias.st_gid == 0
+            and os.readlink('/var/run') in ('/run', '../run'))
     absent('/run/nscd')
     absent('/nonexistent')
     return {path: read(path) for path in ('/usr/lib/os-release', '/etc/nsswitch.conf',

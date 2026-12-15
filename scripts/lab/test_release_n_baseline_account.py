@@ -37,6 +37,8 @@ class AccountTests(unittest.TestCase):
             return 1, self.files[path]
 
         def lstat(path):
+            if path == '/var/run':
+                return metadata(st_mode=stat.S_IFLNK | 0o777)
             if path in ('/run/nscd', '/nonexistent'):
                 raise FileNotFoundError
             return metadata(st_mode=stat.S_IFDIR | 0o755)
@@ -50,6 +52,7 @@ class AccountTests(unittest.TestCase):
         self.os.geteuid.return_value = 0
         self.os.uname.return_value.machine = 'x86_64'
         self.os.lstat.side_effect = lstat
+        self.os.readlink.return_value = '/run'
         stack.enter_context(patch.object(check.sys, 'platform', 'linux'))
         stack.enter_context(patch.object(check.sys, 'argv', ['observer']))
         self.read = stack.enter_context(patch.object(check, 'read', side_effect=read))
@@ -67,6 +70,14 @@ class AccountTests(unittest.TestCase):
         else:
             self.assertEqual(err.getvalue(), '')
             return json.loads(out.getvalue())
+
+    def test_nscd_alias(self):
+        for target in ('../run', '/run'):
+            self.os.readlink.return_value = target
+            self.run_observation(0)
+        for target in ('/tmp/run', 'run', '../other'):
+            self.os.readlink.return_value = target
+            self.run_observation()
 
     def test_exact_absence_schema_and_queries(self):
         for suffix in ('', 'initgroups: files\n'):

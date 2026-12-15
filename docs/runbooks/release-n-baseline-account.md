@@ -21,6 +21,9 @@ A failed lookup cannot distinguish an absent identity from an unavailable
 dynamic account provider. Stop on that configuration. Do not edit the
 switch, disable a provider or clear caches to obtain a passing observation.
 
+The root-owned `/var/run` link must point to `/run` or `../run` so that
+the cache check covers both spellings of the nscd socket path.
+
 ## Capture
 
 Run as root from the trusted staging directory with an external timeout
