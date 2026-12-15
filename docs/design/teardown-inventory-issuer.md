@@ -383,21 +383,27 @@ must have a completed stop and checkpoint deletion. A stop observation alone
 leaves the stop operation pending. Reboot registration still refuses this
 terminal case.
 
-The [warm snapshot test](../../internal/machines/teardown_inventory_warm_snapshot_integration_test.go)
-exercises the same owner as a capture source. Every snapshot must appear in
-the verified deleted pairs and name the original disk owner and final resume
-command. The verifier checks the stop request digest, completion, shutdown
-evidence and both checkpoint disk sizes. Capture admission follows stop
-completion on the database clock. On the node clock the manifest must fall
-between the stop and cleanup. The signed comparison uses the stopped status
-and full checkpoint cleanup result. The test uses synthetic node receipts
-and a temporary signing key.
+At `9f452aea8`, a deleted capture from a stopped warm resume passed
+the snapshot and checkpoint checks separately. The combined owner walk
+refused it because the capture selected ordinary deletion, while the
+checkpoint query excluded all snapshot sources.
 
-A checkpoint owner that is itself a restored fork, retry or cold recovery,
-and reboot retirement remain outside this private review. It has no production
-caller. The same transaction rejects unreleased machine, snapshot, checkpoint,
-cold source, retry copy, staging and remote publication holds, outstanding
-transfers, imports and unfinished collector assignments.
+At `85671f6f6`, the private SQL review sends a checkpoint owner through
+the checkpoint verifier even when it supplied a snapshot. Every source
+row must have a verified deleted pair. Each capture must name the original
+disk owner and the final warm resume, including its command, generation
+and assignment. The verifier checks the stop request digest, completion,
+shutdown evidence and both checkpoint disk sizes. On the database clock
+the capture command cannot precede stop completion. On the node clock
+the manifest must fall between the stop and cleanup.
+
+This path rejects a checkpoint owner that is itself a restored fork,
+captures from earlier incarnations, retry and cold recovery histories,
+and reboot retirement. The transaction also rejects unreleased machine,
+snapshot, checkpoint, cold source, retry copy, staging and remote publication
+holds, outstanding transfers, imports and unfinished collector assignments.
+The [16 December test](#warm-snapshot-sql-review-on-16-december-2026)
+covers one capture from one warm resume.
 
 The private [assignment review](../../internal/machines/teardown_inventory_assignment_review.go)
 combines the signed database review with a separate reader that refreshes
@@ -432,7 +438,8 @@ during composition. The request has no fields for these proofs.
   local exit proof and released `machine_checkpoint_reservations`. Require
   retired checkpoints. The [registration rule](../../internal/machines/reboot_checkpoint_deleted_owner.go)
   requires another suspend after resume and rejects a stopped successor.
-  Implement that terminal case separately for teardown.
+  The private SQL verifier handles that terminal case for teardown only.
+  The installed path still needs independent confirmation of the local records.
 - Match [disk_snapshots and snapshot_operations](../../internal/machines/snapshot_delivery.go)
   to source owner, start command, project, manifest, disk size and completed
   capture and deletion results. Require released snapshot reservations and
@@ -697,6 +704,35 @@ retains copies of the signed bytes, checkpoint digest when applicable,
 request digest and graph digest only after three matching walks. The
 comparator fixture used byte copies. No writable clone, production
 adoption, destructive teardown or reinstall is credited.
+
+## Warm snapshot SQL review on 16 December 2026
+
+At `85671f6f6`, the [PostgreSQL fixture](../../internal/machines/teardown_inventory_warm_snapshot_integration_test.go)
+created one machine, suspended and resumed it, completed a clean stop,
+captured and deleted a disk pair, and completed checkpoint cleanup.
+The store processed synthetic node receipts. This history had no fork
+or ordinary assignment. The [signing test](../../internal/machines/teardown_inventory_signed_integration_test.go)
+used a temporary Ed25519 key and a simulated review scope. It verified
+the signature, canonical body and paired index against the SQL projection.
+The terminal digests covered the stopped status and full checkpoint cleanup
+result. Separate digests covered the capture and deletion commands.
+
+Seven changes to the projected capture and seven database mutations failed
+review. Omitting the verified capture also failed. All 24 top-level tests
+passed without skips on macOS ARM64 with disposable PostgreSQL 16.16,
+including the unchanged reboot-registration refusal.
+
+```sh
+go test -tags integration -race -count=1 -v   -run '^Test(Teardown|RebootRegistrationRefusesStoppedAfterResumeCheckpointDeletedOwner)' ./internal/machines
+```
+
+The [locked Linux fixture](#ordinary-and-warm-forks-under-the-same-lock)
+used separate journals. The warm SQL export still needs comparison with
+the same physical node's independently observed routes, disk identities,
+checkpoint stop, cleanup result and deleted snapshot journal under the DATA
+lock. No installed caller, independent signer or live authority supplied
+that evidence. INS-46 and L14 remain open. The test grants no authority to
+adopt inventory, remove records or reinstall a node.
 
 ## Ordinary inventory under the installation lock
 
