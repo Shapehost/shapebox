@@ -417,6 +417,31 @@ Other personal data needs separate review. Automatic expiry remains open.
 | Does removing an account restart the clock? | [PostgreSQL test](../../internal/audit/retention_account_integration_test.go) kept the original ages of 401 and 390 days. | The fixture removes one account row. Full erasure still needs testing. |
 | Can restore hide an overdue event? | [Restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go) counted the 402-day event behind a 390-day event as blocked. | Escalate any blocked expiry. Removing an entire range could discard a younger event. |
 | Is the exact boundary signed? | Check `exact_boundary` in the comparison above. | A signature on the head alone can leave this boundary unverified. |
+| Would a proposed cut respect every event’s age? | The [offline rehearsal](../../internal/audit/expiry_test.go) checks the entire signed export and counts younger events in the proposed cut and overdue events left behind. | Any nonzero count or future event needs review. This library check cannot authorize deletion. |
 | Would the retained events still verify? | [Offline tests](../../internal/audit/checkpoint_test.go) detected a rewritten chain at the next signed checkpoint and rejected loss of signed events. | This is a library test. An unsigned tail may change undetected. |
 | Are later source checkpoints missing from a backup? | The [restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go) checks sequences four and six separately after restoring through three. | This library review needs a trusted backup checkpoint. Never shorten the supplied checkpoint history to make ordinary verification pass. |
 | Is deletion permitted? | Every current retention report returns `deletion_authorized: false`. | Do not remove rows. Independent export, hold review, restored epoch isolation and enforced expiry are still outstanding. |
+
+### Rehearse a proposed expiry boundary offline
+
+Run `go test ./internal/audit -run '^TestReviewExpiryBoundary$' -count=1`
+against synthetic events. This exercises the 400-day cutoff, a clock
+correction and a future event. For example, cutting after the third
+event in a sequence aged 401, 400, 399 and 402 days would remove one
+younger event and leave one overdue. A signature on that boundary
+does not resolve the age conflict.
+
+The [library review](../../internal/audit/expiry.go) needs the entire
+initial epoch from genesis, an independently trusted observation time
+and complete, fresh checkpoint history pinned to the installation and
+initial public key. Both the proposed last removed sequence and the
+export head must be signed. Boundary zero models keeping everything.
+The verifier streams rows once, with the same checkpoint count limit
+as the detached file reader. A successful replay can still report
+age violations. The `chain` field covers hashes alone.
+
+For acceptance, establish the export’s provenance and clock accuracy,
+resolve holds separately, and test expiry across mixed-age partitions
+and restores in an isolated environment. Verify the retained suffix and
+account erasure independently. This rehearsal changes no data and gives
+no evidence of scheduled expiry or production key custody.
