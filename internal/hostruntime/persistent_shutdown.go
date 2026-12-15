@@ -173,12 +173,13 @@ func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, 
 		return m.active, e
 	}
 	evidence := ShutdownEvidence{Version: 1, StopOperationID: stopID, StartOperationID: id, StartCommandSHA256: commandSHA, GuestBootID: m.active.GuestBootID}
+	// The intent can be visible even when its write or sync fails.
+	// Fence generic cleanup before publication starts. Only a verified
+	// shutdown result can release the fence.
+	m.unfinishedShutdown = true
 	if e := m.recordShutdown("intent", evidence); e != nil {
 		return m.active, e
 	}
-	// An exited guest cannot reproduce the original request evidence.
-	// Do not turn a failed shutdown into an unrelated early-exit stop.
-	m.unfinishedShutdown = true
 	backend, ok := m.session.(shutdownBackend)
 	if !ok {
 		return m.active, ErrRecoveryRequired

@@ -49,7 +49,7 @@ type PersistentManager struct {
 	closed         bool
 	closeErr       error
 	done           chan struct{}
-	// An ordinary authorized shutdown published its intent but has not
+	// An ordinary authorized shutdown began publishing its intent but has not
 	// supplied valid bound evidence. Only the original attempt may clear
 	// this flag, under mu. A restarted manager still needs durable proof.
 	unfinishedShutdown bool

@@ -116,7 +116,8 @@ func TestIncompleteAuthorizedShutdownFencesGenericStop(t *testing.T) {
 	}
 }
 
-func TestAuthorizedShutdownPrecheckAllowsValidRetry(t *testing.T) {
+func activeShutdownFixture(t *testing.T) (*PersistentManager, *authorizedShutdownFake) {
+	t.Helper()
 	m := persistentFixture(t)
 	running := observationFixture()
 	running.ProfileSHA256 = profileHash(m.p)
@@ -130,8 +131,64 @@ func TestAuthorizedShutdownPrecheckAllowsValidRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Close()
+	t.Cleanup(func() { lock.Close() })
 	m.lock = lock
+	return m, backend
+}
+
+func TestAuthorizedShutdownIntentFailureFencesClose(t *testing.T) {
+	for _, kind := range []string{"write", "fsync", "dirfsync"} {
+		t.Run(kind, func(t *testing.T) {
+			m, backend := activeShutdownFixture(t)
+			running, lock := m.active, m.lock
+			stopID := strings.Repeat("d", 32)
+			label := "exclusive:" + running.OperationID + ".intent.json"
+			if kind == "dirfsync" {
+				label = "dir:" + persistentShutdownFamily
+			}
+			fault := errors.New("shutdown intent publication failed")
+			durableHook = func(op durableOp) error {
+				if op.Kind == kind && op.Label == label && !op.Done {
+					return fault
+				}
+				return nil
+			}
+			defer func() { durableHook = nil }()
+			_, err := m.StopAuthorized(t.Context(), running.OperationID, running.CommandSHA256, stopID)
+			durableHook = nil
+			if !errors.Is(err, fault) || backend.calls != 0 {
+				t.Fatal("intent failure", err, backend.calls)
+			}
+			if kind == "dirfsync" {
+				// The record is already visible despite the failed barrier.
+				if r := readShutdownRecord(t, m.p.Workspace, running.OperationID, "intent"); r.Evidence.StopOperationID != stopID {
+					t.Fatal("expected original intent")
+				}
+			}
+			m.ctx, m.cancel = context.WithCancel(t.Context())
+			m.done = make(chan struct{})
+			go m.closeOnCancel()
+			if err = m.Close(); !errors.Is(err, ErrRecoveryRequired) || backend.stops != 1 || m.session != backend || m.lock != lock {
+				t.Fatal("close released uncertain ownership", err, backend.stops)
+			}
+			if other, err := persistentProfileLock(m.p); !errors.Is(err, ErrBusy) {
+				if other != nil {
+					other.Close()
+				}
+				t.Fatal("workspace no longer locked", err)
+			}
+			for _, suffix := range []string{"stop-intent", "stopped"} {
+				if _, err := os.Lstat(filepath.Join(m.p.Workspace, "persistent", running.OperationID+"."+suffix+".json")); !os.IsNotExist(err) {
+					t.Fatal("unexpected lifecycle publication", suffix, err)
+				}
+			}
+		})
+	}
+}
+
+func TestAuthorizedShutdownPrecheckAllowsValidRetry(t *testing.T) {
+	m, backend := activeShutdownFixture(t)
+	running := m.active
 	stopID := strings.Repeat("d", 32)
 	if _, err := m.StopAuthorized(t.Context(), running.OperationID, "", stopID); !errors.Is(err, ErrInvalid) || backend.calls != 0 {
 		t.Fatal("precheck", err)
