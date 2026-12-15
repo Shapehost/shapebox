@@ -2721,6 +2721,8 @@ shortfall and altered evidence. Installed revocation remains open.
   and installed teardown remain open.
 - S08 exercised the [release destination check](../../../internal/serviceinstall/upgrade_destination_linux.go)
   at `4535dc69d` on isolated Linux ARM64. Both locked review suites passed
-  three times with 47 subtests per run. These fixtures used temporary
+  three times with 47 subtests per run. A second set at `7048e0c59`
+  passed three times with 49 subtests per run, including an installed
+  agent and a retained older release. These fixtures used temporary
   directories and synthetic observations. Installed staging, interruption
   and rollback remain open.

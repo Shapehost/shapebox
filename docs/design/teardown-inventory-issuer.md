@@ -238,6 +238,15 @@ reader is connected. Earlier actions have no audit backfill. Missing owners,
 including those predating the chain, cannot pass the node's exact comparison.
 The producer alone establishes neither completeness nor freshness.
 
+The [assignment reader](../../internal/machines/teardown_assignment_read.go)
+pins the four tables used for authorization, node state and command
+evidence in each repeatable-read transaction. A zero-row query takes
+reader locks with the existing column grants. The reader then compares
+each resolved table identity with the permanent table in the expected
+schema. The [PostgreSQL check](../../internal/machines/teardown_assignment_tables_integration_test.go)
+confirmed all four locks, release at commit and refusal of a temporary
+table with the same name. The reader holds no lock across witness calls.
+
 ### Challenged assignment head
 
 The [private verifier](../../internal/machines/teardown_assignment_authority.go)
