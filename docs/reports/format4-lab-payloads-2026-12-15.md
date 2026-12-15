@@ -66,7 +66,7 @@ installed assignment retains its own prerequisites and approval scope.
 ## L01H observer preparation
 
 The [offline derivation](../../scripts/lab/ckp22_format4.py) at
-`70b250d20` checks the original observer's full SHA-256 before applying
+`a4dc92da9` checks the original observer's full SHA-256 before applying
 single-occurrence substitutions. It derives one read-only candidate per
 [format 4 data layout](../runbooks/release-n-format4.md#bind-the-lab-data-mount).
 Each candidate admits exactly one state directory. Both use the installed
