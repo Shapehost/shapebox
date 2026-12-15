@@ -123,7 +123,7 @@ func (f *fakeCluster) Act(ctx context.Context, action, machine string) (string, 
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.actions.Add(1)
+	op := fmt.Sprintf("op-%d", f.actions.Add(1))
 	f.actLog = append(f.actLog, action+":"+machine)
 	m := f.machines[machine]
 	if m == nil {
@@ -131,7 +131,7 @@ func (f *fakeCluster) Act(ctx context.Context, action, machine string) (string, 
 	}
 	if f.failAct != nil && f.failAct(f, action, machine) {
 		m.Observed = "recovery_required"
-		return "", nil
+		return op, nil
 	}
 	switch action {
 	case "start", "resume":
@@ -158,7 +158,7 @@ func (f *fakeCluster) Act(ctx context.Context, action, machine string) (string, 
 	if g := f.guests[machine]; g != nil && f.onTransition != nil {
 		f.onTransition(action, g)
 	}
-	return "", nil
+	return op, nil
 }
 
 func (f *fakeCluster) RestoreSnapshot(ctx context.Context, snapshot string) (string, string, error) {
@@ -502,7 +502,9 @@ func TestCleanRunPassesAndDrains(t *testing.T) {
 func TestCleanRunDrainsLeftMachines(t *testing.T) {
 	f := newFakeCluster()
 	rep := runFake(t, f, func(c *Config) {
-		c.Mix = Mix{Create: 3, StopStart: 2, Snapshot: 1, CheckpointCycle: 1, StoragePressure: 1}
+		// Without steady deletes, snapshots can strand every slot in
+		// stopped before pressure or checkpoint work gets a turn.
+		c.Mix = Mix{Create: 3, StopStart: 2, CheckpointCycle: 1, StoragePressure: 1}
 	})
 	if !rep.Pass {
 		t.Fatalf("clean run failed:\n%s", Markdown(rep))

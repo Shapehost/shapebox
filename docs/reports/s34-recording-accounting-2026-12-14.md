@@ -109,3 +109,50 @@ interval. Installed workload measurements and owner approval remain open.
 (cd scripts/lab && python3 -B -W error -m unittest capacity_proposal_test)
 go test -p 1 -race -count=1 -run '^TestCombineRequiresConcurrentSteadyPhases$' ./internal/soak
 ```
+
+## Workload verdicts on 15 December
+
+At `3605bee8a` the [proposal generator](../../scripts/lab/capacity_proposal.py)
+accepted a version 1 run with checkpoint cycles and storage pressure enabled,
+no pressure actions and neither workload verdict. The loader now checks
+the tenant ID, verdict and count for both configured workloads. It rejects
+duplicate JSON members before a repeated zero weight can hide a workload.
+A failed recording still ends the ladder and preserves earlier valid steps.
+
+The [proposal suite](../../scripts/lab/capacity_proposal_test.py) passed
+94 tests each with warnings as errors on Python 3.9.6, 3.11.15, 3.12.13
+and 3.13.13. The private latency tests passed under the Go race detector.
+
+A temporary Go fixture used the [recorder](../../internal/soak/record.go),
+`BuildReport` and `Combine` with synthetic events. It varied checkpoint
+cycles, storage pressure and state canaries independently, then repeated
+all eight combinations with the first tenant omitting the pressure and
+checkpoint actions. The Python loader imported 32 individual version 1
+reports. All 16 two-tenant ladder decisions matched the combined harness
+verdict. Six failed because the first tenant lacked required work.
+
+Only the Go harness checked private event order and operation identities.
+The summary checks establish count bounds. Installed load measurements,
+storage pressure and guest recovery remain open.
+
+### Canary and publication verdicts
+
+At `2463c2f1e` the reader accepted five checkpoint cycles with canaries
+enabled when only one verification qualified or the verification verdict
+was absent. It also accepted a passing publication verdict for four of
+five attempts. The updated reader rejects those reports. A report that
+correctly fails with four verified restores and one failed attempt still
+ends the ladder normally.
+
+A temporary fixture generated twelve version 1 recordings using the Go
+[recorder](../../internal/soak/record.go) and [BuildReport](../../internal/soak/report.go).
+With canaries on and off, it covered disabled publication, success,
+missing attempts, invalid operation identity, a failed attempt and mixed
+success and failure. The Python step decisions agreed with all twelve
+reports, including eight failures. This comparison used synthetic events
+and single-tenant steps only.
+
+All 98 proposal tests passed with warnings as errors on Python 3.9.6,
+3.11.15, 3.12.13 and 3.13.13. Four focused Go tests passed with the race
+detector. Historical unversioned receipts keep their previous treatment.
+Installed workload evidence remains outstanding.
