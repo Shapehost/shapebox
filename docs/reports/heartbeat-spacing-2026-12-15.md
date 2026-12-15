@@ -66,3 +66,52 @@ heartbeat without generation, which [invalidates the previous
 qualification](../../internal/enrollment/store.go). Any scheduling change
 should preserve ordered sequences and fresh evidence and test helper
 contention, generation changes, cancellation and revocation.
+
+## Renewal with work before the receipt
+
+The two initial experiments used the 83-second receipt interval as the
+entire helper delay. The [smoke entry point](../../internal/hostruntime/policy.go)
+first validates the profile, including both source disks. The
+[journal](../../internal/hostruntime/journal.go) then observes the host
+generation before recording the intent that supplies `Receipt.StartedAt`.
+The [qualification lane](../../internal/hostruntime/qualification_provenance.go)
+can also perform checks outside the receipt interval.
+
+The `renewal` mode of the [timing test](../../cmd/node-agent/heartbeat_timing_linux_test.go)
+gives the first accepted qualification an artificial 75-second lifetime.
+The test server reports the previous qualification as current at heartbeat
+2. The normal renewal lead then triggers a distinct challenge. The test
+delays the helper for 29 seconds before starting its 83-second receipt.
+It delays the next generation observation by another 20 seconds. The
+29 and 20 seconds are assumptions informed by the earlier aggregate
+timings. No individual request was timed that way on the Paris host.
+
+The test server accepts synthetic receipts and does not enforce freshness
+or real qualification expiry. The test measures spacing between requests
+2 and 3. It omits actual disk reads, helper contention, provenance,
+reconciliation and execution grants. Only an installed workload can
+establish whether readiness survives a renewal.
+
+On an isolated Linux host with loopback and an empty private temporary
+directory, run each case in its own test process.
+
+```sh
+for timing in 28s 40s renewal; do
+  SHAPEBOX_TEST_HEARTBEAT_TIMING="$timing" go test -race -v -count=1 \
+    -timeout=230s -run '^TestSerializedHeartbeatTiming$' ./cmd/node-agent
+done
+```
+
+With the agent at `5a56c6901`, the renewal gap was **133.113 seconds**,
+13.113 seconds over the inventory limit. The helper spent 29.030 seconds
+before the receipt and 83.005 seconds inside it. The next probe began
+1.022 seconds after the smoke reply and took 20.026 seconds. Two
+challenges, two accepted smokes and three generation probes completed.
+The two earlier controls measured 112.088 and 124.065 seconds respectively.
+
+All three processes passed with Go 1.27.3 race instrumentation in one
+network-disabled Linux ARM64 container with three CPUs, private tmpfs
+and no capabilities. The accepted delay, accepted retry and retained
+failure tests passed three times each. Linux ARM64 and AMD64 vet passed.
+The container was removed. These results show that a successful probe
+well within its own deadline can still follow an expired heartbeat.
