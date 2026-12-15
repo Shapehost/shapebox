@@ -2082,6 +2082,15 @@ and node journal were synthetic. No upgrade or rollback ran on a node.
   extracted files matched the signed manifest. Repeat with the selected
   distribution build before approving delivery.
 
+## Pinned recovery receipts on 15 December
+
+S32 repeated the [local recovery drill](../../reports/s32-pinned-recovery-2026-12-15.md)
+three times after removing the source. All six refusal probes passed each
+time, including a whitespace-only change to the installed receipt. A
+separate test at `27ee5370d` confirmed that a closed output pipe reports
+the committed restore and returns failure. L12 still needs independent
+custody, source fencing and installed recovery evidence.
+
 ## Next dispatch
 
 1. **L08D with S29** verified [100 cycles and settlement](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification) for `service-split-42deeea7e95b`. The [32 retained markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check) block L01. Preserve them. The isolated fixtures have settled. Require a new preflight before another host action.
