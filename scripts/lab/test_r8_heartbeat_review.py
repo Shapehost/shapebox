@@ -2,9 +2,12 @@
 import contextlib
 import io
 import json
+from pathlib import Path
+import sys
 import unittest
 
-import r8_heartbeat_review as check
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import r8_heartbeat_review as check  # noqa: E402
 
 
 NODE = 'a' * 32
@@ -60,7 +63,13 @@ class Review(unittest.TestCase):
 
     def test_ambiguous_or_incomplete(self):
         for bad in (self.all[:-1], self.all + b'\n', self.all + b'1 ' + b' '*check.MAX_LINE,
+                    self.all.replace(b'"state":', b'"State": "Revoked", "state":'),
+                    self.all.replace(b'"capabilities": {', b'"capabilities": {"HOST_GENERATION_SHA256": 0, '),
                     self.all.replace(b'"sequence":', b'"sequence": 1, "sequence":'),
                     self.all.replace(b'"nodes":', b'"next_after": "more", "nodes":'),
                     self.all.replace(b'"state":', b'"x": NaN, "state":')):
             self.reject(bad)
+
+
+if __name__ == '__main__':
+    unittest.main()

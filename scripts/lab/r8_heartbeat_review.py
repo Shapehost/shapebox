@@ -52,10 +52,15 @@ def review(stream, node):
         nodes = result['nodes']
         require(type(nodes) is list and len(nodes) == 1 and isinstance(nodes[0], dict))
         n = nodes[0]
+        require(set(n) == {'id', 'pool', 'state', 'sequence', 'last_heartbeat', 'capabilities',
+                           'readiness_scope', 'certificate_expires_at', 'linux_smoke_current',
+                           'artifact_policy_approved'})
+        caps = n['capabilities']
+        require(type(caps) is dict and sum(k.casefold() == 'host_generation_sha256' for k in caps) == 1)
         require(n['id'] == node and n['pool'] == 'lab' and n['state'] == 'Ready')
         require(n['readiness_scope'] == 'linux_microvm' and n['linux_smoke_current'] is True
                 and n['artifact_policy_approved'] is True)
-        generation = n['capabilities']['host_generation_sha256']
+        generation = caps['host_generation_sha256']
         require(re.fullmatch('[a-f0-9]{64}', generation))
         seq = n['sequence']
         require(type(seq) is int and 0 < seq < 2**63)
