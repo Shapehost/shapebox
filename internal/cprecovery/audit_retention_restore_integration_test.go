@@ -1,7 +1,11 @@
 package cprecovery
 
 import (
+	"crypto/ed25519"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,8 +60,16 @@ func TestRestoreAuditEventAges(t *testing.T) {
 
 	// Source cleanup runs at the subtest boundary. Only its backup and
 	// expected values survive into the restore.
-	var sourceName string
+	var sourceName, manifest string
+	var history []audit.SignedCheckpoint
+	id := sha256.Sum256([]byte("disposable source installation"))
+	var pin [32]byte
 	if !t.Run("source", func(t *testing.T) {
+		public, key, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin = [32]byte(public)
 		s := testServer(t)
 		role, pw := s.role(managedRestoreRole)
 		server, name := publicSourceDB(t, s)
@@ -65,12 +77,29 @@ func TestRestoreAuditEventAges(t *testing.T) {
 		db := s.open(s.url(name, "", "", ""))
 		times, boundary = seedAuditEventAges(t, db)
 		review(t, s, db, name, role, pw)
+		history = append(history, signAuditHead(t, db, id, key))
 		cfg, err := config.Load(server)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := Backup(t.Context(), BackupOptions{Config: cfg, Output: backup, PostgresBin: pgBin, Timeout: 5 * time.Minute}); err != nil {
 			t.Fatal("backup", err)
+		}
+		verified, err := VerifyBackup(backup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest = verified.ManifestSHA256
+		// Record three events on the source after the backup. Only two
+		// later checkpoints will survive source removal.
+		recordEvents(t, t.Context(), db, 4, 1)
+		history = append(history, signAuditHead(t, db, id, key))
+		recordEvents(t, t.Context(), db, 5, 2)
+		history = append(history, signAuditHead(t, db, id, key))
+		srcReader := s.open(s.url(name, role, pw, "public"))
+		got, err := audit.VerifyCheckpoints(t.Context(), srcReader, id, pin, history)
+		if err != nil || got.LastSignedSeq != 6 || got.UnsignedEvents != 0 {
+			t.Fatal("source coverage", got, err)
 		}
 	}) {
 		return
@@ -86,7 +115,7 @@ func TestRestoreAuditEventAges(t *testing.T) {
 	fresh := newRestoreTarget(t, name, dsn)
 	receipt, err := Restore(t.Context(), RestoreOptions{Backup: backup, TargetConfigPath: fresh.configPath, PostgresBin: pgBin,
 		Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, Timeout: 5 * time.Minute})
-	if err != nil || !receipt.Completed {
+	if err != nil || !receipt.Completed || receipt.BackupManifestSHA256 != manifest {
 		t.Fatal("fenced restore", err)
 	}
 	db := target.open(dsn)
@@ -94,6 +123,32 @@ func TestRestoreAuditEventAges(t *testing.T) {
 		t.Fatal(err)
 	}
 	review(t, target, db, name, reader, readerPW)
+	restored := target.open(target.url(name, reader, readerPW, "public"))
+	if _, err := audit.VerifyCheckpoints(t.Context(), restored, id, pin, history); !errors.Is(err, audit.ErrCheckpointMismatch) {
+		t.Fatal("ordinary verification must reject the missing source tail", err)
+	}
+	got, err := audit.ReviewRestoredSource(t.Context(), restored, id, pin, history, history[0])
+	if err != nil || got.BackupSeq != 3 || got.LostWithSource.Count != 2 || got.LostWithSource.FirstSeq != 4 || got.LostWithSource.LastSeq != 6 {
+		t.Fatal("restored source coverage", got, err)
+	}
+}
+
+// Independently frame a non-rotating checkpoint for this test only.
+func signAuditHead(t *testing.T, db *sql.DB, installation [32]byte, key ed25519.PrivateKey) audit.SignedCheckpoint {
+	t.Helper()
+	c := audit.SignedCheckpoint{KeyID: sha256.Sum256(key.Public().(ed25519.PublicKey)), MACKeyID: sha256.Sum256([]byte("test MAC key ID")), CreatedMicros: time.Now().UnixMicro()}
+	var hash []byte
+	if err := db.QueryRowContext(t.Context(), "SELECT seq,row_hash FROM audit_chain_head").Scan(&c.Seq, &hash); err != nil || len(hash) != 32 {
+		t.Fatal("source audit head", err)
+	}
+	c.RowHash = [32]byte(hash)
+	msg := []byte("shapebox/audit-checkpoint/v1\x00")
+	for _, field := range [][]byte{installation[:], binary.BigEndian.AppendUint64(nil, uint64(c.Seq)), hash, binary.BigEndian.AppendUint64(nil, uint64(c.CreatedMicros)), c.KeyID[:], c.MACKeyID[:], nil, nil, nil} {
+		msg = binary.BigEndian.AppendUint32(msg, uint32(len(field)))
+		msg = append(msg, field...)
+	}
+	c.Signature = [64]byte(ed25519.Sign(key, msg))
+	return c
 }
 
 // Insert historical events with the same hashes the recorder would produce.

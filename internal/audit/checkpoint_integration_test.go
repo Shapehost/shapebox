@@ -150,3 +150,70 @@ func TestDetachedCheckpointsPostgreSQL(t *testing.T) {
 	replace(last+2, last)
 	check(f.Runtime, ErrCheckpointMismatch, 0)
 }
+
+func TestReviewRestoredSourcePostgreSQL(t *testing.T) {
+	f := retentionCheckpointReader(t)
+	ctx := t.Context()
+	old, next := fixtureKey(2), fixtureKey(3)
+	id, pin := checkpointBytes(1), [32]byte(old.Public().(ed25519.PublicKey))
+	appendEvent := func(i int) SignedCheckpoint {
+		t.Helper()
+		tx, err := f.Owner.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := (Recorder{Schema: f.Schema}).RecordAndCommit(ctx, tx, revokeEvent(i)); err != nil {
+			t.Fatal(err)
+		}
+		seq, hash := head(t, ctx, f.Runtime)
+		return SignedCheckpoint{Seq: seq, RowHash: [32]byte(hash), CreatedMicros: seq, MACKeyID: checkpointBytes(4)}
+	}
+	first := appendEvent(1)
+	signFixture(&first, old)
+	backup := appendEvent(2)
+	backup.NextPublicKey = [32]byte(next.Public().(ed25519.PublicKey))
+	backup.NextKeyID = sha256.Sum256(backup.NextPublicKey[:])
+	signFixture(&backup, old)
+	later := SignedCheckpoint{Seq: 4, RowHash: checkpointBytes(6), CreatedMicros: 4, MACKeyID: backup.MACKeyID}
+	signFixture(&later, next)
+	history := []SignedCheckpoint{first, backup, later}
+	refuse := func(db *sql.DB, cs []SignedCheckpoint, anchor SignedCheckpoint, want error) {
+		t.Helper()
+		got, err := ReviewRestoredSource(ctx, db, id, pin, cs, anchor)
+		if !errors.Is(err, want) || got != (RestoredSourceReview{}) {
+			t.Fatalf("got %+v %v, want refusal %v", got, err, want)
+		}
+	}
+	got, err := ReviewRestoredSource(ctx, f.Runtime, id, pin, history[:2], backup)
+	if err != nil || got != (RestoredSourceReview{BackupSeq: 2}) {
+		t.Fatal(got, err)
+	}
+	got, err = ReviewRestoredSource(ctx, f.Runtime, id, pin, history, backup)
+	if err != nil || got.BackupSeq != 2 || got.LostWithSource.Count != 1 || got.LostWithSource.FirstSeq != 4 || got.LostWithSource.LastSeq != 4 {
+		t.Fatal(got, err)
+	}
+	if got, err := ReviewRestoredSource(ctx, f.Runtime, checkpointBytes(9), pin, history, backup); !errors.Is(err, ErrCheckpointSignature) || got != (RestoredSourceReview{}) {
+		t.Fatal("foreign source accepted", got, err)
+	}
+	refuse(f.Owner, history, backup, ErrWriterRole)
+	refuse(f.Runtime, history, first, ErrCheckpointMismatch)
+	refuse(f.Runtime, history, later, ErrCheckpointMismatch)
+	refuse(f.Runtime, history[:1], backup, ErrCheckpointMismatch)
+	wrong := backup
+	wrong.CreatedMicros++
+	signFixture(&wrong, old)
+	refuse(f.Runtime, history, wrong, ErrCheckpointMismatch)
+	wrong = backup
+	wrong.RowHash[0] ^= 1
+	signFixture(&wrong, old)
+	refuse(f.Runtime, []SignedCheckpoint{first, wrong, later}, wrong, ErrCheckpointMismatch)
+	wrong = first
+	wrong.RowHash[0] ^= 1
+	signFixture(&wrong, old)
+	refuse(f.Runtime, []SignedCheckpoint{wrong, backup, later}, backup, ErrCheckpointMismatch)
+	wrong = later
+	signFixture(&wrong, old)
+	refuse(f.Runtime, []SignedCheckpoint{first, backup, wrong}, backup, ErrCheckpointSignature)
+	appendEvent(3)
+	refuse(f.Runtime, history, backup, ErrCheckpointMismatch)
+}

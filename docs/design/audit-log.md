@@ -879,6 +879,28 @@ no coverage. The PostgreSQL paging test streams both retained events with
 and without a signature on the final event. This library check does not
 establish export freshness, select the correct cutoff or authorize removal.
 
+[ReviewRestoredSource](../../internal/audit/checkpoint_restore.go) checks the
+initial source epoch immediately after restore, before any new append.
+The caller supplies the complete detached source history and independently
+identifies the exact signed checkpoint associated with the verified backup
+manifest. Every signature must verify, including rotations after the
+backup. Every checkpoint through the backup must match a row in one
+read-only snapshot. The restored chain must end at the backup checkpoint.
+A mismatched checkpoint, missing row or extra event fails the review.
+
+Only this explicit review reports later signed checkpoints as
+`LostWithSource`. The count and sequence range refer to checkpoints.
+The review cannot verify the omitted rows, establish that the source
+was destroyed or detect an omitted final checkpoint. The ordinary
+verifier still refuses a missing tail covered by a signature.
+The [restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go)
+pins a checkpoint at sequence three and the manifest digest before the
+source is removed. Three more events lead to checkpoints at four and six.
+After fenced restore the source review reports those two checkpoints
+separately. The verifier uses the source public key. Production backup
+binding, fresh signing and MAC keys for the restored epoch and its first
+linked event remain open.
+
 The database implementation covers the initial unpruned epoch. Sequence numbers
 start at one, so the sequence determines the event count. The internal
 framing follows §3.1 with the §2.4 length prefixes. The installation ID
