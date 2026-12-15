@@ -2572,3 +2572,11 @@ also check the bounds of all seven timestamps and both database
 lifetimes. A one-second tolerance covers separately sampled clocks
 in this drill. Three synthetic PostgreSQL runs passed. A current
 installed Android receipt is still required.
+
+### S08 offline upgrade review, 15 December 2026 UTC
+
+At `ca254b73f`, the [class (ii) review](../../design/node-service-upgrade.md#offline-review-before-intent)
+reconstructs the target and file changes under the Linux installer lock.
+Nine Linux tests passed, including rejection of a return to a retained
+release path. The exercise used disposable fixtures. Installed drain,
+upgrade, rollback and interruption recovery remain open.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/release"
 )
 
@@ -112,6 +113,8 @@ type upgradeHistoryPins struct {
 	securityFloor            int
 	artifacts                hostruntime.RuntimeArtifacts
 	preflight                string
+	installedPreflightSHA256 string
+	retainedAgents           []string
 }
 
 // A completed binary-only transition changes the installed self pin and
@@ -142,7 +145,74 @@ func upgradedPlan(p Plan, manifest release.Manifest) (Plan, bool) {
 	}
 	p.Agent.SHA256 = agent.SHA256
 	p = SealPlan(p)
-	return p, ValidatePlan(p) == nil
+	// Both historical replay and a fresh projection must fit WritePlan,
+	// including indentation and the trailing newline.
+	enc, err := json.MarshalIndent(p, "", "  ")
+	return p, err == nil && len(enc)+1 <= maxJSON && ValidatePlan(p) == nil
+}
+
+// HelperPreflight pins the original operator input throughout the history.
+// Derive each installed preflight independently from those bytes, which may
+// differ from Config.Installer. Only the helper self pin and its installed
+// path follow the release. Never reopen or change a historical input file.
+func upgradedPreflights(p, target Plan, initial upgradeInitialInstall) (from, to []byte, ok bool) {
+	if len(initial.Plan) > maxJSON || len(initial.HelperPreflight) > maxJSON {
+		return nil, nil, false
+	}
+	original, err := ParsePlan([]byte(initial.Plan))
+	if err != nil || p.HelperPreflight != original.HelperPreflight || target.HelperPreflight != original.HelperPreflight {
+		return nil, nil, false
+	}
+	raw := []byte(initial.HelperPreflight)
+	var cfg installer.Config
+	if hash(raw) != original.HelperPreflight.SHA256 || decode(raw, &cfg) != nil {
+		return nil, nil, false
+	}
+	self := -1
+	for i, a := range cfg.Artifacts {
+		if a.Kind == "node-agent" {
+			if self >= 0 || a.SHA256 != original.Agent.SHA256 {
+				return nil, nil, false
+			}
+			self = i
+		}
+	}
+	if self < 0 {
+		return nil, nil, false
+	}
+	render := func(plan Plan) ([]byte, error) {
+		c := cfg
+		c.Artifacts = slices.Clone(cfg.Artifacts)
+		c.Artifacts[self].SHA256 = plan.Agent.SHA256
+		return installedPreflight(plan, c)
+	}
+	from, err = render(p)
+	if err != nil || len(from) > maxJSON {
+		return nil, nil, false
+	}
+	to, err = render(target)
+	if err != nil || len(to) > maxJSON {
+		return nil, nil, false
+	}
+	return from, to, true
+}
+
+// The first attempt starts at the completion checked by initialPins.
+// After that, require the exact installed bytes left by the preceding attempt.
+func (pins upgradeHistoryPins) target(e upgradePlanEvidence, initial upgradeInitialInstall) (Plan, string, bool) {
+	target, ok := upgradedPlan(e.Installed, e.Manifest)
+	// The installed plan digest identifies the current agent. A later
+	// staged rollback can also occupy a release directory (§§3.4, 3.6).
+	// Live staging must check for unrecorded leftovers as well.
+	if !ok || !slices.Contains(pins.retainedAgents, e.Installed.Agent.SHA256) ||
+		slices.Contains(pins.retainedAgents, target.Agent.SHA256) {
+		return Plan{}, "", false
+	}
+	from, to, ok := upgradedPreflights(e.Installed, target, initial)
+	if !ok || hash(from) != pins.installedPreflightSHA256 {
+		return Plan{}, "", false
+	}
+	return target, hash(to), true
 }
 
 // A current proposal must continue exactly the same installation as a
@@ -159,14 +229,14 @@ func (pins upgradeHistoryPins) matches(e upgradePlanEvidence) bool {
 // advance follows a verified terminal receipt and its authenticated target.
 // The first proof starts from the independent install. Each later proof must
 // continue the full expected plan, including after a rollback.
-func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeReplayAttempt) bool {
+func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeReplayAttempt, initial upgradeInitialInstall) bool {
 	if !pins.matches(proof.upgradePlanEvidence) {
 		return false
 	}
 	// A rollback preserves the old installation, but its intent still
 	// required a valid target plan. Apply the same check as proposal
 	// and interruption review before accepting either outcome.
-	target, ok := upgradedPlan(proof.Installed, proof.Manifest)
+	target, to, ok := pins.target(proof.upgradePlanEvidence, initial)
 	if !ok {
 		return false
 	}
@@ -193,10 +263,15 @@ func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeR
 			next.dataFloor = c.NodeRollbackFloor
 		}
 	}
+	// A staged release survives rollback, even when no swap followed.
+	if slices.Contains(a.Stages, "staged") {
+		next.retainedAgents = append(slices.Clip(pins.retainedAgents), target.Agent.SHA256)
+	}
 	if a.Outcome == "completed" {
 		next.release = proof.Manifest.Version
 		next.securityFloor = c.Epoch()
 		next.plan = target.Digest
+		next.installedPreflightSHA256 = to
 		next.artifacts.Helper = target.Agent.SHA256
 	} else if order, err := release.CompareVersions(next.release, next.dataFloor); err != nil || order < 0 {
 		return false
@@ -215,6 +290,7 @@ type upgradeProposal struct {
 	Plan        string
 	Observation string
 	Clock       func() time.Time
+	Review      string // Canonical offline class (ii) review. Separate from the journal Plan.
 }
 
 // verifyScan requires an exhaustive scanner operating under the installation
@@ -224,7 +300,9 @@ func (s upgradeCurrentSource) verifyScan(ctx context.Context, scan upgradeScanne
 }
 
 func (s upgradeCurrentSource) verifyHistory(ctx context.Context, scan upgradeScanner, next *upgradeProposal) (upgradeConsumption, error) {
-	if upgradeReviewExpired(ctx) || s.Fetch == nil || scan == nil || !upgradeID.MatchString(s.NodeID) || len(s.Witness) != ed25519.PublicKeySize {
+	// This journal-only layer has no independent operator review pins.
+	// Only verifyProjectedNext can remove Review after reconstructing it.
+	if (next != nil && next.Review != "") || upgradeReviewExpired(ctx) || s.Fetch == nil || scan == nil || !upgradeID.MatchString(s.NodeID) || len(s.Witness) != ed25519.PublicKeySize {
 		return nil, ErrRecoveryRequired
 	}
 	s.Witness = slices.Clone(s.Witness)
@@ -279,7 +357,7 @@ func (s upgradeCurrentSource) verifyHistory(ctx context.Context, scan upgradeSca
 		// authorization. Require the exact independently authenticated outputs.
 		manifest, err := release.Canonical(proof.Manifest)
 		archive := s.Releases[hash(manifest)]
-		if err != nil || !archive.independent(pins.nonPublishers) || !archive.matches(ctx, proof.upgradePlanEvidence) || !pins.advance(proof, a) {
+		if err != nil || !archive.independent(pins.nonPublishers) || !archive.matches(ctx, proof.upgradePlanEvidence) || !pins.advance(proof, a, s.Initial) {
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
 		used[a.Intent.AuthorizationSHA256] = a.AuthorizationID
@@ -327,7 +405,7 @@ func (s upgradeCurrentSource) verifyHistory(ctx context.Context, scan upgradeSca
 		}
 		// Refuse a transition whose completed plan would be invalid.
 		// For example, a retirement policy can pin the old helper path.
-		if _, ok := upgradedPlan(observed.Installed, observed.Manifest); !ok {
+		if _, _, ok := pins.target(observed, s.Initial); !ok {
 			return nil, errUpgradeTarget
 		}
 		// The final authorization check and plan reconstruction can also

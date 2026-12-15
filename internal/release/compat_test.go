@@ -347,3 +347,25 @@ func TestExtractPublishesNothingOnInvalidCompat(t *testing.T) {
 		t.Fatal("extracted record bytes", e)
 	}
 }
+
+func TestVerifiedDigests(t *testing.T) {
+	f := compatRelease(t, []byte(compatGolden), 0644)
+	want := Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"}
+	read := func(path string) string {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return digest(b)
+	}
+	_, record, got, err := VerifyWithDigests(t.Context(), f.mp, f.sp, f.ap, f.pub, want)
+	if err != nil || record == nil || got.ManifestSHA256 != read(f.mp) || got.SignatureSHA256 != read(f.sp) {
+		t.Fatal("verified metadata mismatch", err)
+	}
+	// A policy failure occurs after authenticating the signature and archive.
+	want.MinSecurityEpoch = 1
+	if _, record, got, err = VerifyWithDigests(t.Context(), f.mp, f.sp, f.ap, f.pub, want); !errors.Is(err, ErrBelowSecurityFloor) || record != nil || got != (Digests{}) {
+		t.Fatal("failed verification returned evidence", err)
+	}
+}

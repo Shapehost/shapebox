@@ -171,10 +171,10 @@ func TestUpgradePlanIndependentReleaseArchive(t *testing.T) {
 // must come from the relationship between attempts or rollback policy.
 func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 	for _, name := range []string{
-		"rollback with helper bound policy", "rollback before swap", "rollback after helper start", "interrupted helper start", "rollback with state writes", "rollback below data floor",
+		"rollback with helper bound policy", "retry staged release", "rollback before swap", "rollback after helper start", "interrupted helper start", "rollback with state writes", "rollback below data floor",
 		"state writes before quiescence", "state writes after quiescence", "state writes after recorded stop",
 		"lost helper floor", "lower security floor", "lower data floor", "changed installed release", "stale source after completion",
-		"reissued consumed ID", "changed CP trust", "completed successor", "lost completed epoch", "stale agent",
+		"reissued consumed ID", "changed CP trust", "completed successor", "return to original", "lost completed epoch", "stale agent",
 		"changed CA after rollback", "changed smoke after completion", "changed size after completion",
 		"changed preflight after rollback", "changed kernel after rollback",
 		"observation before rollback intent", "regressed intent clock",
@@ -187,6 +187,8 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			case "rollback with helper bound policy":
 				pinUpgradeHelperPolicy(f)
 				first.Stages = first.Stages[:1]
+			case "retry staged release":
+				first.Stages = first.Stages[:2]
 			case "rollback before swap":
 				first.Stages = first.Stages[:6]
 				f.e.Compat.Record.NodeRollbackFloor = f.e.Manifest.Version
@@ -202,11 +204,16 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 				f.e.Compat.Record.HelperStartWritesState = true
 			case "rollback below data floor":
 				f.e.Compat.Record.NodeRollbackFloor = f.e.Manifest.Version
-			case "stale source after completion", "completed successor", "lost completed epoch", "stale agent", "changed smoke after completion", "changed size after completion":
+			case "stale source after completion", "completed successor", "return to original", "lost completed epoch", "stale agent", "changed smoke after completion", "changed size after completion":
 				*f.e.SecurityFloor = 1
 				first = upgradeReplayFixture().Attempts[1]
 			}
 			agent := "new"
+			if name == "return to original" {
+				// The initial A and completed B both admit epoch 1. A remains
+				// inside the rollback floor and the CP predecessor window.
+				*f.e.Compat.Record.SecurityEpoch = 1
+			}
 			if name == "completed successor" {
 				agent = "larger-agent"
 				f.b.TargetAgentSHA256 = hash([]byte(agent))
@@ -236,6 +243,14 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 				snapshot.HeadSHA256 = hash([]byte(records["receipt.json"]))
 			}
 			add(first)
+			if first.Outcome == "rolled_back" && name != "retry staged release" {
+				// A distinct signed binary avoids masking the policy under test
+				// with a collision at the retained staging directory.
+				f.b.TargetAgentSHA256 = hash([]byte("two"))
+				f.a.Artifacts.Helper = f.b.TargetAgentSHA256
+				_, second := archiveUpgrade(t, f, "two")
+				releases[f.b.ManifestSHA256] = second[f.b.ManifestSHA256]
+			}
 			if name != "rollback before swap" {
 				f.e.DataFloor = f.e.Compat.Record.NodeRollbackFloor
 			}
@@ -266,7 +281,7 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 				f.e.Installed = sealFixture(f.e.Installed)
 				f.b.FromPlanSHA256 = f.e.Installed.Digest
 				f.a.KeyID, f.key = other.a.KeyID, other.key
-			case "completed successor", "lost completed epoch", "stale agent", "changed smoke after completion", "changed size after completion":
+			case "completed successor", "return to original", "lost completed epoch", "stale agent", "changed smoke after completion", "changed size after completion":
 				// Build another independently signed target. The two
 				// observations are each valid even in the stale cases.
 				f.e.InstalledRelease = f.e.Manifest.Version
@@ -291,6 +306,19 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 					g.HelperSHA256, g.Artifacts.Helper, g.ResourceEnvelope.NodeExecutableSHA256 = p.Agent.SHA256, p.Agent.SHA256, p.Agent.SHA256
 					f.b.GenerationSHA256 = g.SHA256()
 					f.a.GenerationSHA256 = f.b.GenerationSHA256
+				}
+				if name == "return to original" {
+					a := releases[f.initial.ManifestSHA256]
+					f.e.Manifest, f.e.Compat, err = release.VerifyWithCompat(t.Context(), a.Manifest, a.Signature, a.Archive, a.Key,
+						release.Expectation{Version: f.initial.Version, OS: "linux", Arch: "amd64", MinSecurityEpoch: *f.e.SecurityFloor})
+					if err != nil {
+						t.Fatal(err)
+					}
+					f.a.ManifestSHA256, f.b.ManifestSHA256 = f.initial.ManifestSHA256, f.initial.ManifestSHA256
+					f.b.AcknowledgeDowngrade = true
+					f.b.TargetAgentSHA256 = hash([]byte("old"))
+					f.a.Artifacts.Helper = f.b.TargetAgentSHA256
+					break
 				}
 				f.e.Manifest.Version, f.e.Compat.Record.Release = "v1.5.0", "v1.5.0"
 				f.a.PreviousRelease, f.a.CPRelease = f.e.InstalledRelease, f.e.Manifest.Version
@@ -355,6 +383,9 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 				}
 			} else if used != nil || err == nil {
 				t.Error("accepted inconsistent successor")
+			}
+			if (name == "return to original" || name == "retry staged release") && !errors.Is(err, errUpgradeTarget) {
+				t.Fatal("expected a retained release directory refusal", err)
 			}
 			if name == "reissued consumed ID" && !errors.Is(err, errUpgradeReplay) {
 				t.Fatal("missing replay refusal", err)

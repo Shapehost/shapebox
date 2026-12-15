@@ -291,7 +291,7 @@ func TestUpgradePlanCurrentSourceHistoryOrder(t *testing.T) {
 		}
 	}
 	check()
-	for i, attempt := range upgradeReplayFixture().Attempts {
+	for i, attempt := range upgradeRetryFixture() {
 		f.b.FromReceiptSHA256, f.e.HeadReceiptSHA256 = snapshot.HeadSHA256, snapshot.HeadSHA256
 		f.a.ID = fmt.Sprintf("%032x", i+1)
 		records := upgradeRecords(t, f, attempt)
@@ -326,6 +326,14 @@ func TestUpgradePlanCurrentSourceBounds(t *testing.T) {
 	}
 }
 
+// A same-target retry can pass offline review only if the previous
+// rollback has no durable staging record.
+func upgradeRetryFixture() []upgradeReplayAttempt {
+	attempts := upgradeReplayFixture().Attempts
+	attempts[0].Stages = []string{"intent"}
+	return attempts
+}
+
 func nextUpgradeFixture(t *testing.T, f *upgradeFixture) upgradeProposal {
 	t.Helper()
 	var auth upgradeAuthorization
@@ -346,7 +354,7 @@ func pinUpgradeHelperPolicy(f *upgradeFixture) {
 }
 
 func TestUpgradePlanNextProposal(t *testing.T) {
-	for _, name := range []string{"initial", "disconnected empty head", "helper bound policy", "foreign receipt", "foreign plan", "security floor", "invented consumption", "wrong publisher", "missing archive", "changed head", "expired during refresh", "ambiguous plan", "ambiguous observation", "missing clock"} {
+	for _, name := range []string{"initial", "disconnected empty head", "helper bound policy", "foreign receipt", "foreign plan", "security floor", "invented consumption", "wrong publisher", "missing archive", "changed head", "expired during refresh", "ambiguous plan", "ambiguous observation", "unverified review", "missing clock"} {
 		t.Run(name, func(t *testing.T) {
 			f, catalog := archivedUpgradeFixture(t)
 			if name == "helper bound policy" {
@@ -391,6 +399,8 @@ func TestUpgradePlanNextProposal(t *testing.T) {
 				next.Plan += " "
 			case "ambiguous observation":
 				next.Observation += " "
+			case "unverified review":
+				next.Review = "{}"
 			case "missing clock":
 				next.Clock = nil
 			}

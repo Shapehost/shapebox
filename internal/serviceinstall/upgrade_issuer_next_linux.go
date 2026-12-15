@@ -10,6 +10,30 @@ import (
 // DATA path independently of the proposal. The lock ends with this review,
 // so a successful result cannot be reused as authorization for a later write.
 func (w upgradeIssuerWitness) checkLockedNext(ctx context.Context, path string, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, observe func(context.Context) (upgradeGenesisObservation, error)) error {
+	if next.Review != "" {
+		return ErrRecoveryRequired
+	}
+	return w.checkLockedProposal(ctx, path, s, prior, rows, next, reviewed, nil, observe)
+}
+
+// The operator supplies these separately from the proposal. DocumentSHA256
+// is the reviewed outer plan_sha256, distinct from the private journal pin.
+type upgradeProjectionApproval struct {
+	Release          upgradeReleasePin
+	Acknowledgements upgradeAcknowledgements
+	DocumentSHA256   string
+}
+
+func (w upgradeIssuerWitness) checkLockedProjectedNext(ctx context.Context, path string, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval upgradeProjectionApproval, observe func(context.Context) (upgradeGenesisObservation, error)) error {
+	if next.Review == "" || len(next.Review) > maxUpgradeReview {
+		return ErrRecoveryRequired
+	}
+	return w.checkLockedProposal(ctx, path, s, prior, rows, next, reviewed, &approval, observe)
+}
+
+// Keep the same DATA lock across projection reconstruction, both witness
+// challenges, the live probe and the final journal comparison.
+func (w upgradeIssuerWitness) checkLockedProposal(ctx context.Context, path string, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval *upgradeProjectionApproval, observe func(context.Context) (upgradeGenesisObservation, error)) error {
 	if upgradeReviewExpired(ctx) || observe == nil || next.Clock == nil || len(next.Observation) > 128<<10 || len(next.Plan) > maxJSON {
 		return ErrRecoveryRequired
 	}
@@ -61,7 +85,12 @@ func (w upgradeIssuerWitness) checkLockedNext(ctx context.Context, path string, 
 		}
 		return used, nil
 	}
-	if _, err = w.verifyNext(ctx, s, scan, prior, rows, next, reviewed); err != nil {
+	if approval == nil {
+		_, err = w.verifyNext(ctx, s, scan, prior, rows, next, reviewed)
+	} else {
+		_, err = w.verifyProjectedNext(ctx, s, scan, prior, rows, next, approval.Release, approval.Acknowledgements, reviewed, approval.DocumentSHA256)
+	}
+	if err != nil {
 		return ErrRecoveryRequired
 	}
 	// The issuer, journal and clock callbacks span more than the scanner's
