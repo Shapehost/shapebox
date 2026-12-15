@@ -2580,3 +2580,16 @@ reconstructs the target and file changes under the Linux installer lock.
 Nine Linux tests passed, including rejection of a return to a retained
 release path. The exercise used disposable fixtures. Installed drain,
 upgrade, rollback and interruption recovery remain open.
+
+### Follow-up checks on 15 December 2026 UTC
+
+- S08 at `9df3590df` passed 14 Linux ARM64 tests, including journal
+  replay, locked review and refusal to reuse a staged release after rollback.
+  Fresh targets and historical replay share the protected plan size limit.
+- S04 at `84b9c9335` passed the [mixed inventory handoff](../../design/teardown-inventory-issuer.md#mixed-postgresql-history-and-node-comparison).
+  The SQL and filesystem fixtures remain separate.
+- S12 at `0ad42a45f` passed [rotation after process death](../../reports/s12-rotation-process-2026-12-15.md).
+  The running-process observation leaves installed enforcement open.
+- S22 at `89f25b338` refused [contradictory stop records](../../design/snapshot-portability.md#clean-stop-evidence-at-capture).
+- [Retained audit review](../../design/audit-log.md#reviewing-a-later-expiry-boundary)
+  at `02deac9eb` checks the next proposed boundary. Automatic expiry remains open.

@@ -380,9 +380,11 @@ The [checkpoint verifier](../../internal/machines/teardown_inventory_checkpoint.
 
 The private [assignment review](../../internal/machines/teardown_inventory_assignment_review.go)
 combines the signed database review with a separate reader that refreshes
-the witnessed assignment head. The node preview still uses independent
-fixtures. Live transfer, independent custody and freshness through apply
-remain open.
+the witnessed assignment head. The issuer compares ordinary assignments
+from the inventory transaction with that head before signing and again
+before returning the original bytes. Journal-only review requires a paired
+history with no ordinary assignments. Live transfer, independent custody
+and freshness through apply remain open.
 
 Authorize a non-disabled platform administrator before disclosing cross-project
 data. Use a single read-only, repeatable-read snapshot. Implement plain SELECTs
@@ -647,3 +649,30 @@ The claim produces no preview or request. It cannot replace current
 authority checks, witness challenges or the locked local comparison.
 The planner remains disconnected. Independent persistent custody,
 installed teardown and reinstall are still open.
+
+## Mixed PostgreSQL history and node comparison
+
+At `84b9c93359671e39212fdd13cbadda77ad4c06e7`, the [integration
+fixture](../../internal/machines/teardown_inventory_bridge_integration_test.go)
+passed the exact body and detached signature to the portable node verifier.
+The issuer used the restricted audit reader. One simulated witness answered
+four issuer and three node challenges against the PostgreSQL tip. Twelve
+negative cases rejected changed evidence, changed scope and zero keys.
+All 21 top-level tests selected by the command below passed without skips
+on macOS ARM64 with a disposable PostgreSQL 16.16 superuser URL.
+
+```sh
+go test -tags integration -race -count=1 -v -run '^TestTeardown' ./internal/machines
+```
+
+The fixture takes a second SQL projection for simulated local observations.
+It derives the export hash and checkpoint from the test handoff. This
+checks interoperability only. The test does not provide independent
+checkpoint custody, a live signer or a physical workspace for those SQL rows.
+
+Separate isolated Linux ARM64 fixtures ran three times. Each run passed
+26 comparator, 18 checkpoint and 11 request cases. The locked comparator
+retains copies of the signed bytes, checkpoint digest when applicable,
+request digest and graph digest only after three matching walks. The
+comparator fixture used byte copies. No writable clone, production
+adoption, destructive teardown or reinstall is credited.

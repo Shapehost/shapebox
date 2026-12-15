@@ -117,3 +117,23 @@ identity, source hashes and guest markers, fresh identity, cold restart with
 storage disconnected, interrupted import cleanup and final capacity against
 real receipts. Exercise dependency-protected deletion, collection replay and
 safe teardown before advertising this capability.
+
+## Clean stop evidence at capture
+
+A PostgreSQL regression at `92d3bdfa9` admitted a new snapshot when the
+recorded stop receipt digest was zeroed. At `89f25b338` the [control
+plane](../../internal/machines/snapshot.go) checks the current incarnation,
+node, stop request, receipt, completion, applied observation and reservation
+state together. Admission, delivery, authorization and completion use the
+same check. Twelve inconsistent records each refused fresh capture without
+creating work or a reservation. Evidence drift after admission prevented
+dispatch and completion while preserving the original receipt and disk hold.
+
+The [regressions](../../internal/machines/snapshot_stop_evidence_integration_test.go)
+ran with disposable PostgreSQL 16.16 on macOS ARM64. All 47 top-level
+tests selected by the following command passed without skips. Installed
+guest persistence and paired-disk readback remain separate acceptance work.
+
+```sh
+go test -tags integration -race -count=1 -v -run '^Test(Snapshot|Stop)' ./internal/machines
+```

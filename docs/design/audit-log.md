@@ -1402,3 +1402,17 @@ blocker:
   the CP as the server superuser without the split and logs `audit_role_split: off`.
 - **Q11 (decided closed, K8):** fail closed is the only mode built; no fail-open mode will
   be added.
+
+### Reviewing a later expiry boundary
+
+At `02deac9eb`, [offline expiry review](../../internal/audit/expiry.go)
+also accepts an initial-epoch suffix after an independently supplied
+previous boundary. Supply the entire fresh signed checkpoint history,
+including both boundaries and the head, and all rows after the previous
+boundary. Counts cover only the supplied suffix. Setting the proposed
+boundary equal to the previous one retains every supplied event.
+The [fixture](../../internal/audit/expiry_retained_test.go) checks the
+400-day event clock to the microsecond across key succession and missing
+actor lookup. The audit package passed native race tests. This review
+cannot authenticate omitted events, establish freshness on its own,
+resolve holds, erase accounts or authorize deletion.
