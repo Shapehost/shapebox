@@ -29,3 +29,33 @@ go test -count=2 -run 'TestCollectedCheckpoint|TestColdOrigin|TestCheckpointCold
 ```
 
 Installed proof for the ordinary mixed histories remains open. A dedicated run must observe a new boot at each ordinary restart, retained disk markers, the same boot and live process state through warm resumes, and complete final cleanup. Direct suspend of a recovered owner without the tested Stop/Start sequence, arbitrary interleavings, interrupted helpers, active I/O and off-host durability receive no new credit. The [bounded M5-04 result](m5-private-preview-idle-wake-2026-11-15.md) is unchanged.
+
+## Source collection receipt after restart, 15 December
+
+The [recovered owner test](../../internal/machines/checkpoint_cold_lifecycle_integration_test.go)
+changed the collection completion time by one microsecond after the
+ordinary restart and again after the first warm resume. The replacement
+receipt still passed the origin validator with its own digest. Each
+running command pinned the original digest.
+
+Both Suspend requests returned a conflict. Neither allocated an operation
+or changed the set of held checkpoint IDs. Restoring the original receipt
+allowed the same request key to complete each cycle. Both manifests kept
+the restart's new synthetic boot ID and the recovered disk owner while
+naming their immediate source command. Final cleanup released all holds.
+
+A temporary Go overlay removed the origin digest comparison in
+[admission](../../internal/machines/checkpoint_cold_origin.go). The test
+caught the first incorrect acceptance. With the production code at
+`ee08169f8`, both tests below passed three times without skips on macOS
+ARM64 with Go 1.27.3 and disposable PostgreSQL 16.16 over a private Unix
+socket. Each temporary server stopped and its directory was removed.
+Set `SHAPEBOX_TEST_DATABASE_URL` to an isolated test database to repeat.
+
+```sh
+go test -race -tags integration -count=3 -v \
+  -run '^Test(CheckpointColdOwnerLifecycle|CheckpointAfterStoppedDiskRestarts)$' ./internal/machines
+```
+
+CKP-26 still needs installed mixed-history evidence. The test uses
+synthetic observations and makes no guest boot or disk reclamation claim.
