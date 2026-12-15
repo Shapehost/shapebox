@@ -82,7 +82,7 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 	valid := func() map[string]any {
 		return map[string]any{"iss": issuer, "sub": "subject", "aud": "client", "exp": time.Now().Add(time.Minute).Unix(), "iat": time.Now().Unix(), "nonce": nonce}
 	}
-	for _, tc := range []struct {
+	tokenCases := []struct {
 		name   string
 		mutate func(map[string]any)
 	}{
@@ -93,15 +93,26 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 		{"nonce", func(c map[string]any) { c["nonce"] = "other" }},
 		{"algorithm", func(c map[string]any) { algorithm = jose.RS512 }},
 		{"azp", func(c map[string]any) { c["azp"] = "other" }},
+		{"empty azp", func(c map[string]any) { c["azp"] = "" }},
+		{"null azp", func(c map[string]any) { c["azp"] = nil }},
+		{"multi audience with case variant", func(c map[string]any) {
+			c["aud"] = []string{"client", "other"}
+			c["AZP"] = "client"
+		}},
+		{"multi audience with azp", func(c map[string]any) {
+			c["aud"] = []string{"client", "other"}
+			c["azp"] = "client"
+		}},
 		{"multi audience without azp", func(c map[string]any) { c["aud"] = []string{"client", "other"} }},
 		{"subject", func(c map[string]any) { c["sub"] = "bad\nsubject" }},
-	} {
+	}
+	for _, tc := range tokenCases {
 		t.Run(tc.name, func(t *testing.T) {
 			algorithm = jose.RS256
 			claims = valid()
 			tc.mutate(claims)
 			sub, e := p.VerifyCode(context.Background(), "code", nonce, verifier)
-			if tc.name == "valid" {
+			if tc.name == "valid" || tc.name == "multi audience with azp" {
 				if e != nil || sub != "subject" {
 					t.Fatal(sub, e)
 				}
@@ -110,7 +121,7 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 			}
 		})
 	}
-	if tokenRequests != 9 {
+	if tokenRequests != len(tokenCases) {
 		t.Fatal(tokenRequests)
 	}
 	secondKey, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -151,6 +162,23 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 		}},
 		{"well formed", map[string]any{"acr": "urn:example:mfa", "amr": []string{"pwd", "mfa"}, "auth_time": authTime}, func(c authpolicy.Claims) bool {
 			return c.ACRPresent && c.ACRValid && c.ACR == "urn:example:mfa" && c.AMRPresent && c.AMRValid && len(c.AMR) == 2 && c.AMR[1] == "mfa" && c.AuthTimePresent && c.AuthTimeValid && c.AuthTime.Unix() == authTime
+		}},
+		{"case variants are separate claims", map[string]any{"ACR": "urn:example:mfa", "AMR": []string{"mfa"}, "AUTH_TIME": authTime}, func(c authpolicy.Claims) bool {
+			policy := authpolicy.New(&config.AuthenticationPolicyConfig{
+				AuthenticationStrength: config.AuthenticationStrength{RequiredAMR: []string{"mfa"}},
+				PlatformAdmin:          &config.AuthenticationStrength{AcceptedACR: []string{"urn:example:mfa"}},
+				PasswordSessions:       config.PasswordSessionsRefusePlatformAdmin,
+			})
+			return !c.ACRPresent && !c.AMRPresent && !c.AuthTimePresent &&
+				policy.CheckOIDC(c) == authpolicy.AMRMissing &&
+				policy.CheckPlatformAdmin(c) == authpolicy.PlatformAdminPrefix+authpolicy.ACRMissing
+		}},
+		{"case variants cannot override strength", map[string]any{
+			"acr": "urn:example:password", "amr": []string{"pwd"}, "auth_time": authTime,
+			"acR": "urn:example:mfa", "amR": []string{"mfa"}, "auth_timE": authTime + 1,
+		}, func(c authpolicy.Claims) bool {
+			return c.ACRValid && c.ACR == "urn:example:password" && c.AMRValid &&
+				reflect.DeepEqual(c.AMR, []string{"pwd"}) && c.AuthTimeValid && c.AuthTime.Unix() == authTime
 		}},
 		{"json null is absent", map[string]any{"acr": nil, "amr": nil, "auth_time": nil}, func(c authpolicy.Claims) bool {
 			return !c.ACRPresent && !c.AMRPresent && !c.AuthTimePresent
