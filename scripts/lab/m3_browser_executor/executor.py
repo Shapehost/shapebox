@@ -3,7 +3,7 @@
 import hashlib,json,os,selectors,signal,stat,subprocess,sys,time,uuid
 from pathlib import Path
 BASE=Path(__file__).resolve().parent
-IMAGE='sha256:75e9e26c80354094356df1fb7495b87f50e2d5c62faeb9604b0d4e5174906fbf'
+IMAGE='sha256:5f2150c2ee9f28aff40b0e85a3fa2d9555fd2bccf31677ea69ac947e74011b07'
 DOCKER='/Users/cristian/.local/bin/docker'
 def require(v):
  if not v:raise ValueError('executor admission refused')

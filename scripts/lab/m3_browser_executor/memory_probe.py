@@ -2,7 +2,7 @@
 """Opt-in memory regression probe for the Mac UID501/Colima browser executor.
 
 Runs the repository's executor.py, guardian.py, entry.mjs and browser adapter,
-unmodified, in a new private directory under HOME (Colima mounts only HOME).
+unmodified, in a new private directory under HOME (select a shared subtree with --temp-parent).
 The adapter runs against memory_probe_fake.mjs, a loopback synthetic control
 plane that serves the shipped dashboard. While it runs, the probe samples the
 executor container's cgroup. Two scenarios run:
@@ -29,7 +29,7 @@ outcome: either the adapter's memory admission refused the run, or the VM's
 global OOM killer took executor processes (the 18 November failure mode).
 Free VM memory and rerun.
 """
-import argparse, hashlib, json, os, secrets, select, shutil, socket, subprocess, sys, tempfile, threading, time
+import argparse, hashlib, json, os, secrets, select, shutil, socket, stat, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -250,15 +250,30 @@ def verify(result):
             ('guardian cleanup proven', clean)]
 
 
+def private_parent(value):
+    path = Path(value)
+    try:
+        info = path.lstat()
+        if (path.is_absolute() and path == path.resolve() and Path.home() in path.parents
+                and not any(c in value for c in ',\n\r') and stat.S_ISDIR(info.st_mode)
+                and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700):
+            return path
+    except (OSError, RuntimeError):
+        pass
+    raise argparse.ArgumentTypeError('expected a canonical absolute, owned 0700 directory below HOME')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--output', type=Path, help='new file for the full JSON result')
+    parser.add_argument('--temp-parent', type=private_parent, help='existing private 0700 directory below HOME shared with Colima')
     parser.add_argument('--scenario', choices=['all', 'workflow', 'renderer_kill'], default='all')
     args = parser.parse_args()
     if os.getuid() != 501 or not Path(DOCKER).exists():
         sys.exit('memory_probe.py runs only on the supported Mac (UID 501, Colima Docker)')
-    parent = Path.home() / '.cache'
-    root = Path(tempfile.mkdtemp(prefix='m3-memory-probe-', dir=parent if parent.is_dir() else Path.home())).resolve()
+    cache = Path.home() / '.cache'
+    parent = args.temp_parent or (cache if cache.is_dir() else Path.home())
+    root = Path(tempfile.mkdtemp(prefix='m3-memory-probe-', dir=parent)).resolve()
     results = []
     try:
         if args.scenario in ('all', 'workflow'):
