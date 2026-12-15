@@ -2394,3 +2394,19 @@ evidence and the dated human decision.
 - [Local alert delivery](../../reports/s34-alertmanager-delivery-2026-12-14.md#envelope-and-webhook-checks-on-15-december)
   passed with stricter envelope and webhook checks. Installed monitoring
   and owner receipt remain open.
+
+## Local acceptance checks on 15 December
+
+These checks use separate source revisions. No installed requirement,
+milestone or owner decision changes on this evidence.
+
+| Area | Verified result | Evidence still needed |
+| --- | --- | --- |
+| Lifecycle | [Stop replay](../../design/authorized-stop-retry.md#existing-stop-checks-verified-offline) refused mismatched evidence. [Console attribution](../../reports/m2-lifecycle-review-2026-12-14.md) survived an injected cancellation. | Running shutdown, interrupted shutdown recovery and launch within the installed deadline |
+| Access | [Local password streams](../../design/identity-access-matrix.md) respected membership and password changes. [HTTP/2 preview retry](../../runbooks/preview-domain.md#reproduce-the-http2-route-retry-on-loopback) required a fresh connection. | Installed browser isolation, real provider and public TLS |
+| Storage | [Interrupted transfers](../../reports/m4-02-offline-restore-2026-12-14.md#node-retry-and-abort-threshold) did not trigger a corruption abort. [Linux storage tests](../../reports/s39-storage-memory-2026-12-15.md) passed after an observed memory kill. | Independent provider and host restore with guest boot |
+| Suspend | [Synthetic encrypted retries](../../reports/checkpoint-publication-2026-12-14.md#encrypted-object-retry-on-15-december) required the exact staged ciphertext. [Guest probes](../../reports/s28-clock-replies-2026-12-14.md) rejected mixed replies. | Keep remote suspend disabled pending protected transfer, external key management and fencing. Verify installed network resume separately. |
+| Android | [Cold preflight](../../runbooks/android-persistent-acceptance.md#cold-admission-before-allocation) checks affinity, RAM and run space twice. | Managed cold reopen, two cycles and 100 installed cycles |
+| Recovery | [Fencing evidence](../../reports/s32-restore-evidence-2026-12-15.md) rejected incomplete counts. [Audit replay](../../operator/audit.md) checked retained and restored histories. | Independent recovery, backup binding and automatic expiry |
+| Capacity | [Terminal samples](../../reports/m0-interaction-deadlines-2026-12-14.md) require continuous offsets. [Concurrent restore waits](../../reports/s35-soak-evidence-2026-12-14.md) overlapped simulated pressure. | Installed workloads, 72-hour soak and D-06 decisions |
+| Release | [Five unsigned programs](../../reports/s09-build-settings-2026-12-15.md) matched across two builds. The [owner packet](human-review.md) records both December lifecycle failures. | Signing custody and owner review |
