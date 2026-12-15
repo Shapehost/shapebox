@@ -53,13 +53,19 @@ func sbomEntries(m Manifest) (map[string]Entry, bool) {
 	return covered, true
 }
 
+type spdxElement struct {
+	SPDXID string `json:"SPDXID"`
+}
+
 // spdxDescribed is the part of an SPDX 2.3 document the verifier binds: which
-// packages the document describes, and their names, versions and checksums. Other
-// SPDX fields are not interpreted.
+// package the document describes, the package name, version and checksums,
+// and any other element claiming either endpoint of the DESCRIBES edge.
 type spdxDescribed struct {
-	DocumentDescribes []string `json:"documentDescribes"`
-	SPDXVersion       string   `json:"spdxVersion"`
-	SPDXID            string   `json:"SPDXID"`
+	DocumentDescribes []string      `json:"documentDescribes"`
+	SPDXVersion       string        `json:"spdxVersion"`
+	SPDXID            string        `json:"SPDXID"`
+	Files             []spdxElement `json:"files"`
+	Snippets          []spdxElement `json:"snippets"`
 	Packages          []struct {
 		Name        string `json:"name"`
 		SPDXID      string `json:"SPDXID"`
@@ -108,8 +114,20 @@ func checkSBOM(m Manifest, entry, bin Entry, b []byte) bool {
 			return false
 		}
 	}
+	// SPDX IDs share a namespace across packages, files and snippets.
+	// Keep both endpoints unambiguous without interpreting unrelated metadata.
+	for _, elements := range [][]spdxElement{d.Files, d.Snippets} {
+		for _, e := range elements {
+			if e.SPDXID == d.SPDXID || e.SPDXID == described {
+				return false
+			}
+		}
+	}
 	found := false
 	for _, p := range d.Packages {
+		if p.SPDXID == d.SPDXID {
+			return false
+		}
 		if p.SPDXID != described {
 			// Only the described package may claim a shipped binary's name.
 			if strings.HasPrefix(p.Name, "bin/") {
