@@ -156,16 +156,55 @@ func snapshotRequest(ctx context.Context, tx *sql.Tx, project, action, key, targ
 }
 func snapshotStopped(ctx context.Context, tx *sql.Tx, m Machine, c Command) (StopResult, error) {
 	var result StopResult
-	var raw []byte
-	e := tx.QueryRowContext(ctx, `SELECT s.runtime_receipt FROM machine_stops s JOIN operations o ON o.id=s.operation_id JOIN machine_reservations r ON r.machine_id=s.machine_id WHERE s.machine_id=$1 AND s.create_operation_id=$2 AND s.completed_at IS NOT NULL AND o.status='succeeded' AND r.compute_released_at IS NOT NULL AND r.released_at IS NULL`, m.ID, c.OperationID).Scan(&raw)
+	if c.MachineID != m.ID || c.OperationID != m.CurrentOperationID || c.NodeID != m.NodeID ||
+		c.NodeGeneration != m.NodeGenerationSHA256 || c.Generation != m.Generation ||
+		c.AssignmentID != m.AssignmentID || c.Epoch != m.AssignmentEpoch {
+		return result, ErrConflict
+	}
+	// The caller holds the machine lock. Rebuild the same stop binding as
+	// CompleteStop against the current applied observation on each admission,
+	// dispatch and completion. A clean-looking receipt alone cannot authorize
+	// a capture or reserve the pair.
+	var raw, digest, completion, report, reportDigest, receipt []byte
+	var stopID string
+	var completed time.Time
+	var received sql.NullTime
+	command := c.SHA256()
+	e := tx.QueryRowContext(ctx, `
+ SELECT s.operation_id,s.runtime_receipt,s.receipt_sha256,s.completion,s.completed_at,
+        v.report,v.request_sha256,v.receipt,v.received_at
+ FROM machine_stops s
+ JOIN operations o ON o.id=s.operation_id AND o.project_id=$3 AND o.action='machine.stop'
+   AND o.status='succeeded' AND o.desired_state=jsonb_build_object('machine_id',s.machine_id)
+   AND o.observed_state=s.runtime_receipt
+ JOIN machine_reservations r ON r.machine_id=s.machine_id AND r.node_id=s.node_id
+   AND r.project_id=$3 AND r.compute_released_at IS NOT NULL AND r.released_at IS NULL
+ JOIN machine_runtime_observations v ON v.machine_id=s.machine_id AND v.node_id=s.node_id
+   AND v.operation_id=s.create_operation_id AND v.applied_revision=$4
+   AND v.report_key=v.report->>'report_key' AND v.report->'status'=s.runtime_receipt->'status'
+ WHERE s.machine_id=$1 AND s.create_operation_id=$2 AND s.node_id=$5
+   AND s.command_sha256=$6 AND s.completed_at IS NOT NULL`,
+		m.ID, c.OperationID, m.ProjectID, m.ObservedRevision, m.NodeID, command).Scan(
+		&stopID, &raw, &digest, &completion, &completed, &report, &reportDigest, &receipt, &received)
 	if errors.Is(e, sql.ErrNoRows) {
 		return result, ErrConflict
 	}
 	if e != nil {
 		return result, e
 	}
-	if len(raw) > 65536 || json.Unmarshal(raw, &result) != nil || !result.Status.ValidObservation() || result.Status.State != "stopped" || result.CommandSHA256 != c.SHA256() || result.Status.OperationID != c.OperationID || result.Status.CommandSHA256 != c.SHA256() {
-		return result, ErrConflict
+	var observation RuntimeObservation
+	var done StopCompletion
+	if !teardownHashedJSON(raw, digest, &result) || result.StopOperationID != stopID ||
+		!result.Status.ValidObservation() || result.Status.State != "stopped" || !commandRuntimeProfileMatches(c, result.Status) ||
+		result.CommandSHA256 != command || result.Status.OperationID != c.OperationID || result.Status.CommandSHA256 != command ||
+		!teardownHashedJSON(report, reportDigest, &observation) || observation.OperationID != c.OperationID || observation.CommandSHA256 != command ||
+		!teardownAppliedReceipt(receipt, received, m.ID, m.NodeID, observation) {
+		return StopResult{}, ErrConflict
+	}
+	want := StopCompletion{ComputeReleased: true, MachineID: m.ID, OperationID: stopID, CreateOperationID: c.OperationID,
+		NodeID: m.NodeID, CommandSHA256: command, ObservedState: "stopped", ReservationsHeld: true, CompletedAt: completed.UTC()}
+	if len(completion) > 65536 || decodeStrictJSON(completion, &done) != nil || done != want {
+		return StopResult{}, ErrConflict
 	}
 	proof := result.Status.Shutdown
 	if proof == nil || proof.StopOperationID != result.StopOperationID || proof.Outcome != "guest_shutdown_observed" || proof.Forced || proof.RootFilesystem == nil || proof.DataFilesystem == nil || !proof.RootFilesystem.Valid() || !proof.DataFilesystem.Valid() {
