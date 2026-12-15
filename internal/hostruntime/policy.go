@@ -52,7 +52,7 @@ func ObserveGenerationWithPolicy(ctx context.Context, p Profile, observe PolicyO
 	if observe == nil {
 		return GenerationObservation{}, ErrInvalid
 	}
-	if e := validateProfile(ctx, p); e != nil {
+	if e := validateProfileArtifacts(ctx, p, profileWorkspace, true); e != nil {
 		return GenerationObservation{}, e
 	}
 	g, e := policyGeneration(observe)(ctx, p)

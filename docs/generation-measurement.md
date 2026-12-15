@@ -72,7 +72,7 @@ grant lifetimes and full-artifact verification remain unchanged.
 
 ## Coalesced validation
 
-Every request is served against a fresh, sequential, full-artifact validation
+Every request is served against a fresh full-artifact validation
 that **started at or after the request arrived**. Concurrent requests may share
 one such validation (`internal/localhelper/generation_coalesce.go`):
 
@@ -89,9 +89,19 @@ one such validation (`internal/localhelper/generation_coalesce.go`):
   canceled, and that request returns once the run stops. A pending run whose
   requests all left never starts.
 
-There is no metadata (inode, mtime, size) shortcut, and no parallel hashing.
-The public observation, runtime requests and reboot preparation all share this
-one coalescer.
+The public observation, runtime requests and reboot preparation share this
+one coalescer. In the paired verification experiment, only
+`ObserveGenerationWithPolicy` checks the root and data disks concurrently.
+After both path and digest format checks, two workers each verify one full
+disk against its pinned SHA-256. No metadata can replace a content check.
+Other artifacts remain sequential. Smoke and other profile validators
+retain serial disk reads.
+
+Both workers finish before the validation returns, even on cancellation.
+If both reads fail, the root error takes priority. A root failure can cancel
+the data read. A worker panic or abnormal exit fails validation. A valid
+result still requires all checks, including the disk budget where configured,
+the release pins, host generation and policy observation.
 
 Effect on the counters (field names and schema unchanged, `version` 1):
 
@@ -108,7 +118,9 @@ Effect on the counters (field names and schema unchanged, `version` 1):
   Reboot preparation is not measured (its manager holds the generation
   callback from before the metrics wrapper, as before coalescing), so a run it
   registers first counts no artifacts, while measured requests that share that
-  run still count their operations.
+  run still count their operations. Root and data durations can overlap.
+  Use operation duration for elapsed time. A root failure may now also
+  record data bytes and a data outcome.
 - **Active/max-active** count requests in the generation callback, including
   those waiting for a shared run, not concurrent validation runs. Validation
   runs no longer overlap.
