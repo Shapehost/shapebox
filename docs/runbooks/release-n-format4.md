@@ -239,7 +239,7 @@ marker count conventions above, then make these changes.
   the approved machine ID hash, boot ID, filesystem UUID, mount ID, device
   and inode. The approval can omit `data_dir` to select the default.
 - In `paths`, keep the system paths for both names. Check the five DATA
-  children under the default root, plus `workspace`, `recovery-registry`
+  children under the default root, plus `service-upgrade`, `workspace`, `recovery-registry`
   and `release-n-runtime`. Require independent absence of the legacy root
   itself. Even an empty directory or a dangling link blocks the comparison.
 

@@ -141,7 +141,7 @@ def default_mount(o, approval_path, approval_pin):
     except v4.Refused as exc:
         raise ValueError('invalid target evidence') from exc
 
-    names = DATA_NAMES + ('workspace', 'recovery-registry', 'release-n-runtime')
+    names = DATA_NAMES + ('service-upgrade', 'workspace', 'recovery-registry', 'release-n-runtime')
     return SHARED_PATHS | {DATA} | {v4.DATA + '/' + name for name in names}
 
 

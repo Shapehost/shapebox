@@ -68,7 +68,7 @@ class DefaultMountTests(unittest.TestCase):
         data = '/var/lib/shapebox'
         o['version'] = 3
         o['paths'] = {path.replace(check.DATA + '/', data + '/'): 'absent' for path in check.PATHS}
-        for path in (check.DATA, data + '/workspace', data + '/recovery-registry', data + '/release-n-runtime'):
+        for path in (check.DATA, data + '/service-upgrade', data + '/workspace', data + '/recovery-registry', data + '/release-n-runtime'):
             o['paths'][path] = 'absent'
         o['storage'].update(data_dir=data, target=self.target.copy())
         prior = o['teardown']
@@ -111,11 +111,12 @@ class DefaultMountTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.review(self.observation())
         self.approve(target=self.target)
-        for path in (check.DATA, '/var/lib/shapebox/service-agent', '/var/lib/shapebox/recovery-registry',
+        for path in (check.DATA, '/var/lib/shapebox/service-upgrade', '/var/lib/shapebox/service-agent', '/var/lib/shapebox/recovery-registry',
                      '/var/lib/shapebox/release-n-runtime', '/var/lib/shapebox/workspace'):
             o = self.observation()
-            o['paths'][path] = 'dangling_link'
-            self.assertEqual(self.review(o)['blockers'], [path])
+            for state in ('present', 'dangling_link'):
+                o['paths'][path] = state
+                self.assertEqual(self.review(o)['blockers'], [path])
             del o['paths'][path]
             with self.assertRaises(ValueError):
                 self.review(o)
