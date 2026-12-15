@@ -92,6 +92,22 @@ func TestTeardownJointOrdinaryComparator(t *testing.T) {
 	receive(&supplied)
 	signed := supplied.Signed
 	originalBody, originalSignature := bytes.Clone(signed.Body), bytes.Clone(signed.Signature)
+	// The SQL signer may already be in the next Unix second. This unverified
+	// timestamp can only delay the fixture before it acquires DATA. The real
+	// verifier still checks the exact signed bytes against the Linux clock.
+	var stamp struct{ IssuedAt int64 }
+	must(json.Unmarshal(signed.Body, &stamp))
+	if delay := time.Until(time.Unix(stamp.IssuedAt, 0)); delay > 0 {
+		if delay > 5*time.Second {
+			t.Fatalf("SQL signing clock leads by %v", delay)
+		}
+		t.Logf("waiting %v for SQL issuance", delay)
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
 	checkpoint := dvJSON(t, supplied.Head)
 	authority := inventoryAuthority{Qualification: inventoryQualification{QualificationChallengeID: input.Challenge, ExecutionPublicKey: input.Public},
 		PublicKey: supplied.Key[:], Actor: supplied.Actor, PlatformAdmin: true, NodeID: q.NodeID, InstallPlanSHA256: ip.Digest,
