@@ -122,8 +122,8 @@ func (w inventoryWitness) source(ctx context.Context, observe func(context.Conte
 		current, err := observe(ctx)
 		if err != nil || expired() || current.OrdinaryAssignments != head ||
 			current.NodeID != a.NodeID || current.InstallPlanSHA256 != a.InstallPlanSHA256 ||
-			!current.PlatformAdmin || current.Disabled || !current.Qualification.valid() ||
-			len(current.PublicKey) != ed25519.PublicKeySize || bytes.Equal(current.PublicKey, w.key) ||
+			!current.PlatformAdmin || current.Disabled || !current.independentKeys() ||
+			bytes.Equal(current.PublicKey, w.key) ||
 			current.Qualification.ExecutionPublicKey == base64.RawURLEncoding.EncodeToString(w.key) {
 			return zero, errInventoryPreview
 		}

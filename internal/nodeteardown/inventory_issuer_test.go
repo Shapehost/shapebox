@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -165,7 +166,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 				"stable", "replayed final challenge", "late final challenge", "changed final scope", "journal hold during second walk",
 				"missing checkpoint", "wrong checkpoint pin", "different assignment digest", "different audit tip",
 				"replace checkpoint during refresh", "replace checkpoint after walks", "late checkpoint", "changed decision during checkpoint",
-				"journal only", "no witness", "stale refresh", "deadline after export", "oversized review window", "late local recheck",
+				"journal only", "shared key journal", "shared key witnessed", "no witness", "stale refresh", "deadline after export", "oversized review window", "late local recheck",
 				"replace initial receipt", "replace initial decision", "replace checkpoint on last walk", "change receipt on final checkpoint",
 			} {
 				t.Run("locked review "+name, func(t *testing.T) {
@@ -239,7 +240,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						}}
 						window := 30 * time.Second
 						switch name {
-						case "journal only", "journal hold during second walk":
+						case "journal only", "journal hold during second walk", "shared key journal":
 							f.l.Owners = f.l.Owners[:2]
 							f.c.Machines = f.c.Machines[:2]
 							f.a.OrdinaryAssignments = teardownproof.AssignmentHead{}
@@ -251,6 +252,9 @@ func TestInventoryIssuerPreview(t *testing.T) {
 							f.c.ExpiresAt = f.c.IssuedAt + 360
 						case "deadline after export":
 							window = 61 * time.Second
+						}
+						if name == "shared key witnessed" || name == "shared key journal" {
+							f.a.Qualification.ExecutionPublicKey = base64.RawURLEncoding.EncodeToString(f.a.PublicKey)
 						}
 						signed := sign(&f, encode(f.c))
 						switch name {
@@ -286,7 +290,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 							wantChallenges, wantObservations = 3, 3
 						case "missing checkpoint", "wrong checkpoint pin", "late checkpoint":
 							wantReads, wantChallenges, wantObservations = 0, 0, 0
-						case "different audit tip", "different assignment digest":
+						case "different audit tip", "different assignment digest", "shared key witnessed", "shared key journal":
 							wantReads, wantChallenges, wantObservations = 0, 0, 1
 						case "replace checkpoint during refresh":
 							wantReads, wantChallenges, wantObservations = 1, 1, 1

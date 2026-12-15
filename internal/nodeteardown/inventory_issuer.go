@@ -162,7 +162,7 @@ func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySou
 		}
 	}
 	if read != nil {
-		if !current.Qualification.valid() {
+		if !current.independentKeys() {
 			return inventoryPreview{}, errInventoryPreview
 		}
 		expected, ok := pairedIndex(*c.Paired, owners)

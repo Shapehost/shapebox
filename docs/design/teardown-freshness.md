@@ -26,6 +26,10 @@ need independent assignments. No production path calls the adapter.
    It constructs the challenged source internally. Without a witness it
    rejects any assignment head and requires the journal and warm manifests
    to identify every owner on all three walks.
+   Both paths require distinct inventory signing and selected execution
+   keys, matching the [one-use review binding](teardown-inventory-issuer.md#one-use-review-rehearsal).
+   A shared key stops the comparison before the first local walk. The
+   witnessed path also refuses it before sending a challenge.
    Each witnessed read requires the pinned assignment head
    and checks that the witness key differs from the inventory and selected
    execution keys. It then sends only the pinned node ID and a new 32-byte
