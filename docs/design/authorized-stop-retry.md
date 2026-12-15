@@ -143,6 +143,24 @@ including the original timestamp. It observes one helper call, one
 report and two identical completion submissions to a simulated control
 plane. It leaves absent filesystem evidence absent.
 
+The [runtime observation outbox](../../internal/nodeclient/runtime_reports.go)
+can survive a restart independently of the stop outbox. The control
+plane keeps the first applied stopped status and requires that exact
+status at completion. Before saving or submitting a pending stopped
+observation, the node checks the corresponding stop under the existing
+lifecycle lock. A shutdown must name the same stop when an intent exists.
+If the stop already has a terminal, the entire serialized status must
+match, including its timestamp and any optional shutdown evidence.
+
+The [Linux replay tests](../../internal/nodeclient/runtime_report_stop_linux_test.go)
+reproduced eleven conflicts across stop redelivery, pending observation
+drain and fresh lookup. Each previously reached the simulated control
+plane. All now fail before submission, preserving existing records.
+Queued running observations, matching historical terminals without
+shutdown evidence, exact shutdowns and observations without a stop
+intent still replay once. An observation already accepted by the control
+plane cannot be corrected by this check.
+
 The [helper tests](../../internal/localhelper/runtime_stop_boundary_test.go)
 reject an untrusted signer and separately signed changes of node,
 generation or start before inspection. With a simulated clock and a
