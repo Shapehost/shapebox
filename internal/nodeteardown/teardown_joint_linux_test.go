@@ -25,15 +25,28 @@ import (
 // Unlike the local comparator fixture, this child has neither a signing
 // key nor a witness key. The only terminal digests come from the workspace.
 func TestTeardownJointOrdinaryComparator(t *testing.T) {
-	jointComparator(t, false)
+	jointComparator(t, jointOrdinary)
 }
 
 func TestTeardownJointPairedComparator(t *testing.T) {
-	jointComparator(t, true)
+	jointComparator(t, jointPaired)
 }
 
-func jointComparator(t *testing.T, paired bool) {
+func TestTeardownJointWarmComparator(t *testing.T) {
+	jointComparator(t, jointWarm)
+}
+
+type jointHistory int
+
+const (
+	jointOrdinary jointHistory = iota
+	jointPaired
+	jointWarm
+)
+
+func jointComparator(t *testing.T, history jointHistory) {
 	t.Helper()
+	paired, warm := history != jointOrdinary, history == jointWarm
 	raw := os.Getenv("SHAPEBOX_TEST_JOINT_LOCAL")
 	if raw == "" || os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires joint fixture")
@@ -56,7 +69,7 @@ func jointComparator(t *testing.T, paired bool) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	f := composedInstall(t, q, input.Public, false)
+	f := composedInstall(t, q, input.Public, warm)
 	ip := f.ip
 	ws := q.FleetProfile.Workspace
 	graph, err := hostruntime.InspectTeardownInventory(ctx, q)
@@ -149,21 +162,29 @@ func jointComparator(t *testing.T, paired bool) {
 		if supplied.Head != (teardownproof.AssignmentHead{}) || len(supplied.Witness) != 0 {
 			t.Fatal("paired source and fork must be attributable from journals alone")
 		}
-		checkJointPair(t, ctx, root, graph, signed)
+		capture := checkJointPair(t, ctx, root, graph, signed, warm)
 		blockers := []Unattributed{{Object: ws + "/paired-snapshots", Reason: ReasonInventoryRequired}, {Object: ws + "/snapshot-restores", Reason: ReasonInventoryRequired}}
 		if before.Applicable || !slices.Equal(before.Unattributed, blockers) {
 			t.Fatal("unexpected paired baseline", before.Unattributed)
 		}
 		// Exercise the same signed SQL history in every case. Only the
 		// independently observed terminals or the authority refresh vary.
-		for _, tc := range []struct {
+		type comparison struct {
 			name                 string
 			reads, checks, walks int
-		}{
+		}
+		cases := []comparison{
 			{"stable", 3, 1, 3},
 			{"crossed deletion receipts", 1, 0, 0},
 			{"authority drift", 3, 0, 2},
-		} {
+		}
+		if warm {
+			cases = append(cases,
+				comparison{"shutdown evidence only", 1, 0, 0},
+				comparison{"inner deletion only", 1, 0, 0},
+				comparison{"owner substituted for resume", 1, 0, 0})
+		}
+		for _, tc := range cases {
 			name := tc.name
 			locks, builds, drains, reads = 0, 0, 0, 0
 			checks := 0
@@ -183,7 +204,18 @@ func jointComparator(t *testing.T, paired bool) {
 					t.Fatal("wrong locked plan")
 				}
 				observed := local
-				observed.Owners = jointPairedTerminals(t, p, host, q, graph, authority.Qualification, input.Receipt)
+				observed.Owners = jointPairedTerminals(t, p, host, q, graph, authority.Qualification, input.Receipt, capture)
+				if warm {
+					source, inner := jointWarmSource(t, p, ws, graph, capture, observed.Owners)
+					switch name {
+					case "shutdown evidence only":
+						source.StopSHA256 = capture.ShutdownEvidenceSHA256
+					case "inner deletion only":
+						source.DeleteSHA256 = inner
+					case "owner substituted for resume":
+						source.HeadOperationID = source.Owner.OwnerOperationID
+					}
+				}
 				var err error
 				if name == "crossed deletion receipts" {
 					a, b := &observed.Owners[0], &observed.Owners[1]
@@ -305,7 +337,7 @@ func jointComparator(t *testing.T, paired bool) {
 
 // Verify the exact one-capture and one-fork fixture shape independently of
 // the SQL projection. The locked review still authenticates the signed bytes.
-func checkJointPair(t *testing.T, ctx context.Context, root *os.File, graph hostruntime.RecoveryGraph, signed inventoryExport) {
+func checkJointPair(t *testing.T, ctx context.Context, root *os.File, graph hostruntime.RecoveryGraph, signed inventoryExport, warm bool) hostruntime.SnapshotCommand {
 	t.Helper()
 	history, err := hostruntime.VerifyDeletedSnapshotHistoryAt(ctx, root)
 	forks := hostruntime.RebootRestoreBindings(graph)
@@ -313,8 +345,8 @@ func checkJointPair(t *testing.T, ctx context.Context, root *os.File, graph host
 		t.Fatal("expected one capture and one fork", err)
 	}
 	item := history[0]
-	if item.Capture.SourceStartOperationID != item.Capture.DiskOwnerOperationID {
-		t.Fatal("expected ordinary capture")
+	if (item.Capture.SourceStartOperationID != item.Capture.DiskOwnerOperationID) != warm {
+		t.Fatal("unexpected capture incarnation")
 	}
 	var claims inventoryClaims
 	if json.Unmarshal(signed.Body, &claims) != nil || claims.Paired == nil || len(claims.Paired.Snapshots) != 1 || len(claims.Paired.Restores) != 1 {
@@ -322,14 +354,17 @@ func checkJointPair(t *testing.T, ctx context.Context, root *os.File, graph host
 	}
 	snapshot := inventorySnapshotProof{Binding: item.Binding, CaptureSHA256: item.Capture.SHA256(), DeleteSHA256: item.Delete.SHA256()}
 	restore := claims.Paired.Restores[0]
-	if claims.Paired.Snapshots[0] != snapshot || restore.Import() || restore.SnapshotID != item.Binding.SnapshotID || forks[restore.OperationID] != restore {
+	if claims.Paired.Snapshots[0] != snapshot || restore.Import() || restore.SnapshotID != item.Binding.SnapshotID ||
+		restore.ManifestSHA256 != item.Binding.ManifestSHA256 || restore.OperationID == item.Capture.DiskOwnerOperationID ||
+		forks[restore.OperationID] != restore {
 		t.Fatal("SQL evidence differs from local capture or fork")
 	}
+	return item.Capture
 }
 
 // Read the source and fork from the planner's pinned workspace. Do not
 // select terminal records using identities from the SQL review.
-func jointPairedTerminals(t *testing.T, p *planner, host Host, q hostruntime.RecoveryInventoryRequest, graph hostruntime.RecoveryGraph, selection inventoryQualification, receipt string) []inventoryOwnerEvidence {
+func jointPairedTerminals(t *testing.T, p *planner, host Host, q hostruntime.RecoveryInventoryRequest, graph hostruntime.RecoveryGraph, selection inventoryQualification, receipt string, capture hostruntime.SnapshotCommand) []inventoryOwnerEvidence {
 	t.Helper()
 	pin, err := p.pinPairedRoot(host, q.FleetProfile.Workspace)
 	if err != nil {
@@ -341,9 +376,49 @@ func jointPairedTerminals(t *testing.T, p *planner, host Host, q hostruntime.Rec
 		t.Fatal("local terminals do not match the paired graph", err)
 	}
 	for i, item := range owners {
-		if item.Owner != q.Owners[i] || item.HeadOperationID != item.Owner.OwnerOperationID {
-			t.Fatal("expected original source and restored fork")
+		head := item.Owner.OwnerOperationID
+		if head == capture.DiskOwnerOperationID {
+			head = capture.SourceStartOperationID
+		}
+		if item.Owner != q.Owners[i] || item.HeadOperationID != head {
+			t.Fatal("expected captured source head and original restored fork")
 		}
 	}
 	return owners
+}
+
+// The resumed operation supplies the stop, but its original disk owner
+// retains the cleanup. Only the complete cleanup result can attest deletion.
+func jointWarmSource(t *testing.T, p *planner, ws string, graph hostruntime.RecoveryGraph, capture hostruntime.SnapshotCommand, owners []inventoryOwnerEvidence) (*inventoryOwnerEvidence, string) {
+	t.Helper()
+	owner, head := capture.DiskOwnerOperationID, capture.SourceStartOperationID
+	var source *inventoryOwnerEvidence
+	for i := range owners {
+		if owners[i].Owner.OwnerOperationID == owner {
+			source = &owners[i]
+		}
+	}
+	if source == nil || source.HeadOperationID != head || head == owner || source.Owner.MachineID != capture.SourceMachineID {
+		t.Fatal("missing warm capture source")
+	}
+	completed := hostruntime.RebootCheckpointDeletedOwnerRecordPath(owner, "completed.json")
+	stopped := "fleet/" + owner + "/persistent-checkpoints/" + head + ".checkpoint-stopped.json"
+	if !slices.Contains(graph.Edges, hostruntime.RecoveryGraphEdge{Kind: "command_parent", From: completed, To: stopped}) {
+		t.Fatal("cleanup not linked to the checkpoint stop")
+	}
+	raw, ok := p.rootRecord(ws+"/"+completed, 512<<10, 0600)
+	var cleanup hostruntime.CheckpointCleanupResult
+	if !ok || sum(raw) != source.DeleteSHA256 || json.Unmarshal(raw, &cleanup) != nil || !cleanup.ValidFor(cleanup.Command) {
+		t.Fatal("invalid source cleanup")
+	}
+	c := cleanup.Command
+	if c.DiskOwnerOperationID != owner || c.StartOperationID != head || c.StartCommandSHA256 != capture.SourceStartCommandSHA256 ||
+		c.MachineID != capture.SourceMachineID || len(c.Checkpoints) != 1 {
+		t.Fatal("cleanup does not cover the single resumed source")
+	}
+	inner := sum(dvJSON(t, cleanup.Deleted))
+	if inner == source.DeleteSHA256 || source.StopSHA256 == capture.ShutdownEvidenceSHA256 {
+		t.Fatal("expected full cleanup result and stopped status")
+	}
+	return source, inner
 }
