@@ -1972,8 +1972,29 @@ requires a separately pinned SHA-256 digest of the canonical index and
 protected roots for publisher keys and archives. It authenticates every
 entry before returning a source. The [constructor](../../internal/serviceinstall/upgrade_plan_projection.go)
 checks the independently selected release, signed grant, observed installation
-and explicit stop and downgrade acknowledgements. Its output is a projection
-for review. Constructing it provides no approval.
+and explicit stop and downgrade acknowledgements. It produces the original
+private journal bytes and a separate canonical §3.3 document (maximum 128 KiB).
+The latter includes the complete target plan, both verified release metadata
+digests, compatibility, the authorization summary and per-path changes.
+The release has an empty source hash because its destination must be absent.
+The changed units include the forwarding unit when configured. The original
+network configuration remains bound to the initial installation (§3.8).
+
+Only the installed preflight's agent self pin changes. Replay starts from the
+original completion's installed preflight digest and verifies the exact old
+bytes on every attempt. Completion advances that digest and rollback preserves
+it. The input file stays pinned to its original bytes. Witnessed replay and
+proposal review reject destinations retained from the initial installation
+or any successful upgrade, even for an acknowledged downgrade. Live staging
+still has to check for other leftovers, including failed attempts.
+
+The [combined verifier](../../internal/serviceinstall/upgrade_projected_review.go)
+requires independent approval of both the private journal SHA-256 and the
+outer `plan_sha256`. Compute the outer digest with only its own field empty.
+The verifier regenerates the sealed document at its recorded creation time
+and compares every byte, then requires a fresh clock and witnessed review.
+Journal-only callers reject an attached operator document. Constructing a
+projection provides no approval.
 
 The [proposal verifier](../../internal/serviceinstall/upgrade_issuer_witness.go)
 requires a separate SHA-256 pin for the canonical plan. It challenges the
@@ -1994,7 +2015,15 @@ A separate probe must observe the host and running helper under lock
 between both challenge pairs. The [integration test](../../internal/serviceinstall/upgrade_catalog_review_linux_test.go)
 compares synthetic observations after a rollback and rejects changed
 archives, approval, issuance or journal evidence. It does not implement a
-production probe, inspect every installed file or complete the §3.3 plan.
+production probe or inspect every installed file.
+
+At `ca254b73f19a10c2a12bd60c6f37fa4962a3d094`, nine focused tests passed
+without skips in an isolated Linux ARM64 container with disposable storage.
+The selection covered locked catalog and issuer review, historical transitions,
+the class (ii) diff, preflight projection and receipt continuity, proposal
+construction and separate review, and the fleet preflight profile. Both
+`internal/release` and `internal/serviceinstall` passed native race tests
+and vet on macOS ARM64. These tests use synthetic keys and observations.
 
 The [interruption classifier](upgrade-interruption-review.md) identifies
 which evidence to inspect for an exact unfinished prefix. It grants no
