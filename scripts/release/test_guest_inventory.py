@@ -146,7 +146,9 @@ class Inventory(unittest.TestCase):
         parts = {p['name']: p for p in inv.decode(disks)['packages']}
         self.assertEqual(parts['linux-desktop-root.ext4']['checksums'], packages['SPDXRef-Desktop']['checksums'])
         self.assertNotIn('relationships', inv.decode(disks))
-        runtime = inv.decode((EVIDENCE / 'rel12-runtime-2026-12-15.spdx.json').read_bytes())
+        runtime_raw = (EVIDENCE / 'rel12-runtime-2026-12-15.spdx.json').read_bytes()
+        self.assertEqual(inv.sha(runtime_raw), '210cbeb845e535bccd07f987bcd900ca374f5baa636510beaeb0e46cebd7abec')
+        runtime = inv.decode(runtime_raw)
         checked = {p['name']: p for p in runtime['packages']}
         self.assertEqual(set(checked), {'kernel', 'firecracker', 'jailer', 'guest-agent'})
         for name in ('kernel', 'firecracker', 'jailer'):

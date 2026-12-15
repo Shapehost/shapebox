@@ -127,7 +127,9 @@ def install_candidate_package(execute, peer_id, progress, deadline):
     from guest_package_fetch import download_argv, fetch_with_retries, index_update_argv, install_argv
     # LNX-15: only dpkg-query status 1 with no matching record means absent.
     # Fail on missing tools, database errors and partial results on either guest.
-    absent=['/bin/sh','-c','rc=0; record=$(dpkg-query -W hello) || rc=$?; test "$rc" -eq 1 && test -z "$record"']
+    # Append the status inside the substitution so the shell preserves
+    # trailing newlines in the package record.
+    absent=['/bin/sh','-c','record=$(dpkg-query -W hello; printf ":%s" "$?"); test "$record" = ":1"']
     execute(absent)
     package_fetches=progress.setdefault('package_fetches',[])
     def package_fetch(argv):

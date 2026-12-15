@@ -208,7 +208,7 @@ class FixtureWiringTests(unittest.TestCase):
             query.write_text('#!/bin/sh\n[ "$*" = "-W hello" ] || exit 2\nprintf "%s" "$RECORD"\nexit "$STATUS"\n')
             query.chmod(0o755)
             for guest in ('primary','peer'):
-                for status,record in ((1,''),(0,'hello 2.10'),(1,'hello 2.10'),(2,''),(126,''),(None,'')):
+                for status,record in ((1,''),(1,'\n'),(0,'hello 2.10'),(1,'hello 2.10'),(2,''),(126,''),(None,'')):
                     with self.subTest(guest=guest,status=status,record=record):
                         progress={}
                         calls=[]
