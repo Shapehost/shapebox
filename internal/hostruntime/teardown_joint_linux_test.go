@@ -67,7 +67,11 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 	}
 	q, add := inventoryFixtureForCommand(t)
 	q.NodeID = "node-a"
-	public, receipt := teardownComparatorQualification(t, &q)
+	// Admission accounts for the retained checkpoint alongside both
+	// machines and their offline snapshot during local restore.
+	envelope := envelopeFixture()
+	envelope.Fleet.DiskMiB = 4096
+	public, receipt := teardownQualificationWithEnvelope(t, &q, envelope)
 	lane, err := laneWorkspace(q.FleetProfile)
 	deletedPairCheck(t, err)
 	var qualification Receipt
