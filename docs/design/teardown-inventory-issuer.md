@@ -520,8 +520,14 @@ A [Linux parent check](../../internal/nodeteardown/inventory_output_linux.go)
 tests an unused name outside the installation and workspace. It pins the
 root and each protected directory, then rechecks identities and absence.
 It requires a trusted root descriptor, authenticated exclusion paths,
-`openat2`, mount IDs and a single writable ext4, XFS, Btrfs or tmpfs mount.
-A successful lookup cannot reserve a name or authorize a write.
+`openat2`, mount IDs, procfs and a single writable ext4, XFS, Btrfs or
+tmpfs mount for the output path. DATA and the workspace must exist. The
+check compares each protected tree’s device and inode with every output
+ancestor, including a bind mount’s original directory under another name.
+It refuses nested mounts under protected trees and checks that optional
+installation roots stay present or absent across both walks. The alias
+test uses independently opened directory descriptors and simulated mount
+paths. A successful lookup cannot reserve a name or authorize a write.
 
 Output remains future work. Emit only the deterministic request, at most
 4 MiB, via [exclusive protected output](../../internal/nodeteardown/output_linux.go)
