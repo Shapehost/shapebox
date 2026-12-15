@@ -2726,3 +2726,24 @@ shortfall and altered evidence. Installed revocation remains open.
   agent and a retained older release. These fixtures used temporary
   directories and synthetic observations. Installed staging, interruption
   and rollback remain open.
+
+The [alias checks](../../../internal/nodeteardown/inventory_output_linux_test.go)
+at `2811cb895` passed three times on Linux ARM64. They covered existing
+and missing protected roots using directory descriptors and simulated
+mount paths. No bind mount was created. The [artifact timing changes](../../observability.md)
+at `afd9f0727` passed ten focused Linux tests three times. The source
+order test required the complete Go source fixture. This did not exercise
+a live launch or identify the earlier interruption. LNX-25 stays open.
+
+### Audit retention rehearsal on 16 December 2026
+
+At `2ae1efeb6`, the opt-in PostgreSQL 16 [cadence test](../../../internal/audit/checkpoint_cadence_integration_test.go)
+verified 115,200 events against 58,756,095 bytes of signed checkpoints.
+The simulated five-minute schedule covered 400 days of checkpoint times.
+Event ages came from the database clock. Starting after sequence 57,601
+left 57,599 events. The [proposed cut](../../operator/audit.md#rehearse-a-later-cut-in-postgresql)
+through 57,701 flagged all 100 younger events. A conflicting signed head
+returned no coverage. The separate input capacity test verified 115,200
+synthetic signatures. The [zero timestamp test](../../../internal/audit/retention_time_integration_test.go)
+at `d67f9fa88` refused retention evidence. These tests left every row in
+place. Automatic expiry, erasure and independent custody remain open.

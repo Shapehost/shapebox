@@ -534,7 +534,10 @@ tmpfs mount for the output path. DATA and the workspace must exist. The
 check compares each protected tree’s device and inode with every output
 ancestor, including a bind mount’s original directory under another name.
 It refuses nested mounts under protected trees and checks that optional
-installation roots stay present or absent across both walks. The alias
+installation roots stay present or absent across both walks. For an
+absent root it pins the nearest existing ancestor. It rejects every
+direct output in that directory, including unrelated sibling names.
+Use a separate protected directory for proposed output. The alias
 test uses independently opened directory descriptors and simulated mount
 paths. The fixture uses a private tmpfs directory as its filesystem root.
 With the production root descriptor, `/` must itself be writable and the
