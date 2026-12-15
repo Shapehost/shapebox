@@ -24,6 +24,13 @@ func (q inventoryQualification) valid() bool {
 	return inventoryID.MatchString(q.QualificationChallengeID) && executionKeyValid(q.ExecutionPublicKey)
 }
 
+// Match the one-use review binding even when every owner is identified
+// by journals and there is no witness to challenge.
+func (a inventoryAuthority) independentKeys() bool {
+	return a.Qualification.valid() && len(a.PublicKey) == ed25519.PublicKeySize &&
+		a.Qualification.ExecutionPublicKey != base64.RawURLEncoding.EncodeToString(a.PublicKey)
+}
+
 // Check the independently selected execution key against the installed trust
 // file. Either the active key or one retained verifier may have signed the
 // historical grant. Reject ambiguous fields, including duplicate JSON names.

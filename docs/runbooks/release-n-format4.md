@@ -258,7 +258,7 @@ each. Use a protected directory without other writers. The staging
 allowlist is unchanged. This check needs no ticket, private key or CA file.
 
 Add a `service_inputs` object to the independently pinned `approval.json`.
-Supply the first five fields. The last two are optional.
+Supply the first five fields. The last three are optional.
 
 | Field | Reviewed source |
 | --- | --- |
@@ -269,6 +269,7 @@ Supply the first five fields. The last two are optional.
 | `enable_service` | Explicit boolean matching the reviewed boot choice. The reboot drill requires `true`. |
 | `services_sha256` | Optional SHA-256 of the exact `services.json` bytes. The file and this pin must appear together. |
 | `smoke_profile_sha256` | Optional SHA-256 of the exact `smoke-profile.json` bytes. Requires `services_sha256`. |
+| `metrics_listen` | Optional OPS-10 approval. Only `127.0.0.1:9465` is accepted, with the same setting in `node.json`. |
 
 Use lowercase hexadecimal digests. The reviewer checks the single node agent,
 its source path, both resource floors, the chosen data mount and
@@ -279,6 +280,34 @@ profile enables automatic qualification, runtime, lifecycle, exec and file
 reconciliation, terminal, desktop and file-stream relays, with an explicit
 project percentage from 1 through 100. See the [synthetic configuration](../../scripts/lab/test_release_n_lab02_install_v4.py)
 for the exact keys. A different profile requires separate review.
+
+### Optional OPS-10 node metrics
+
+Omit `metrics_listen` from both files by default. Record **not configured**
+for [LW4 section O](lw4-create-family-kills.md) in that case. To prepare
+for a reviewed metrics observation before a fresh install, first verify
+that port 9465 is available and the local trust boundary allows an
+unauthenticated listener. Keep it on loopback with no external forwarding.
+
+1. Add `"metrics_listen": "127.0.0.1:9465"` at the top level of the
+   private `node.json` and inside `approval.json` under `service_inputs`.
+   This profile rejects `metrics_filesystems`. The node includes its state
+   filesystem automatically.
+2. Update `service_inputs.node_sha256` for the exact new bytes. Regenerate
+   any dependent service plan and pins, independently approve the new
+   approval digest and repeat offline review and replay. The reviewed
+   `service_inputs` must include the listener. Review alone never installs
+   or starts a service. Do not edit an installed configuration in place.
+3. For an independently approved observer, verify the running node owns
+   the listener before using `METRICS=127.0.0.1:9465`. For `FILESYSTEMS`,
+   use `state=` followed by the reviewed host `node.state_directory`
+   ending in `/service-agent`. The [unit](../../internal/serviceinstall/units.go)
+   binds it to `/var/lib/shapebox-node` inside the service. Outside that
+   namespace the bind target can measure a different filesystem.
+
+This option does not approve any [observer candidate](../reports/format4-lab-payloads-2026-12-15.md)
+or change dispatch pins. Reproduce the offline configuration checks on Python 3.12 with
+`python3 -IB scripts/lab/test_release_n_lab02_install_v4.py`.
 
 ### Optional desktop services configuration
 

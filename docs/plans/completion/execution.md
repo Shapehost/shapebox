@@ -2416,6 +2416,7 @@ milestone or owner decision changes on this evidence.
 
 | Area | Verified result | Evidence still needed |
 | --- | --- | --- |
+| Installation | [XFS paired staging](../../reports/heartbeat-spacing-2026-12-15.md#offline-paired-disk-staging-on-15-december) passed. Three [read-only observers](../../reports/format4-lab-payloads-2026-12-15.md) passed fixture checks. | Installed heartbeat, reviewed observer pins and configured metrics |
 | Lifecycle | [Stop replay](../../design/authorized-stop-retry.md#existing-stop-checks-verified-offline) refused mismatched evidence. [Console attribution](../../reports/m2-lifecycle-review-2026-12-14.md) survived an injected cancellation. | Running shutdown, interrupted shutdown recovery and launch within the installed deadline |
 | Access | [Local password streams](../../design/identity-access-matrix.md) respected membership and password changes. [HTTP/2 preview retry](../../runbooks/preview-domain.md#reproduce-the-http2-route-retry-on-loopback) required a fresh connection. | Installed browser isolation, real provider and public TLS |
 | Storage | [Interrupted transfers](../../reports/m4-02-offline-restore-2026-12-14.md#node-retry-and-abort-threshold) did not trigger a corruption abort. [Linux storage tests](../../reports/s39-storage-memory-2026-12-15.md) passed after an observed memory kill. | Independent provider and host restore with guest boot |

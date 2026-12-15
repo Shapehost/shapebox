@@ -183,6 +183,11 @@ before restarting the service.
 shapebox diagnostics --offline --config "$CONTROL_PLANE_CONFIG"
 ```
 
+Choose distinct local TCP ports for `listen`, `preview.listen` and optional
+`metrics.listen`, even on different bind addresses. Configuration validation
+treats `08443` and `8443` as the same port. Both public HTTPS origins may still
+use port 443 on separate sites.
+
 The dashboard uses `external_origin`. The optional preview gateway uses
 `preview.base_origin`. Both this command and control-plane startup explain
 a shared browser site, nested hosts, an unsupported suffix or an invalid

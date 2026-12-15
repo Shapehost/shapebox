@@ -48,6 +48,8 @@ remained. This adds no installed evidence.
 The [fifth installation](../../reports/r8-fresh-install-drill-2026-12-15-fifth.md)
 at `c6b5bf1e0` captured the next heartbeat, 14.929 milliseconds over
 the two-minute limit. Step 6 refused registration. Cleanup passed.
+[Paired disk staging](../../reports/heartbeat-spacing-2026-12-15.md#offline-paired-disk-staging-on-15-december)
+passed on isolated ARM64 XFS. The new installed interval remains unknown.
 The Linux window ends on 15 December at 16:36 UTC,
 including cleanup.
 

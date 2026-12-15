@@ -35,10 +35,9 @@ func bindReview(a inventoryAuthority, signed inventoryExport, local inventoryObs
 	if err != nil || !bytes.Equal(expected, checkpoint) || !anchor.WithinReviewLimit() || anchor.Hash == [32]byte{} ||
 		!hexDigest.MatchString(head.AssignmentsSHA256) || anchor.NodeID != local.NodeID ||
 		anchor.InstallPlanSHA256 != local.InstallPlanSHA256 || anchor.GenerationSHA256 != local.AcceptedGenerationSHA256 ||
-		!a.PlatformAdmin || a.Disabled || !a.Qualification.valid() ||
-		len(a.PublicKey) != ed25519.PublicKeySize || len(witness) != ed25519.PublicKeySize || bytes.Equal(a.PublicKey, witness) ||
+		!a.PlatformAdmin || a.Disabled || !a.independentKeys() ||
+		len(witness) != ed25519.PublicKeySize || bytes.Equal(a.PublicKey, witness) ||
 		a.Qualification.ExecutionPublicKey == base64.RawURLEncoding.EncodeToString(witness) ||
-		a.Qualification.ExecutionPublicKey == base64.RawURLEncoding.EncodeToString(a.PublicKey) ||
 		FileSHA256(signed.Body) != a.ExportSHA256 || !ed25519.Verify(a.PublicKey, signed.Body, signed.Signature) ||
 		json.Unmarshal(signed.Body, &c) != nil || c.Kind != inventoryExportKind || c.NodeID != a.NodeID || c.NodeID != local.NodeID ||
 		c.InstallPlanSHA256 != a.InstallPlanSHA256 || c.InstallPlanSHA256 != local.InstallPlanSHA256 ||
@@ -178,6 +177,9 @@ func testOneUseInventory(t *testing.T, a inventoryAuthority, signed inventoryExp
 		ordinary := a
 		ordinary.PlatformAdmin = false
 		refuse(ordinary, signed, witness, checkpoint)
+		shared := a
+		shared.Qualification.ExecutionPublicKey = base64.RawURLEncoding.EncodeToString(a.PublicKey)
+		refuse(shared, signed, witness, checkpoint)
 		refuse(a, signed, a.PublicKey, checkpoint)
 		refuse(a, inventoryExport{Body: signed.Body}, witness, checkpoint)
 		refuse(a, signed, witness, append(checkpoint, '\n'))

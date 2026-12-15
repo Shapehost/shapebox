@@ -400,8 +400,12 @@ def check_service_inputs(directory, approval, plan, snapshot):
     require('smoke_profile_sha256' not in policy or 'services_sha256' in policy,
             'smoke profile requires services pin')
     inputs = SERVICE_INPUTS | {name: key for name, key in OPTIONAL_SERVICE_INPUTS.items() if key in policy}
-    fields(policy, set(inputs.values()) | {'execution_public_key_sha256', 'enable_service'},
-           'service input pins')
+    keys = set(inputs.values()) | {'execution_public_key_sha256', 'enable_service'}
+    if 'metrics_listen' in policy:
+        # The unauthenticated OPS-10 listener needs approval independent of the node pin.
+        require(policy['metrics_listen'] == '127.0.0.1:9465', 'invalid OPS-10 listener')
+        keys.add('metrics_listen')
+    fields(policy, keys, 'service input pins')
     require(type(policy['enable_service']) is bool, 'explicit service enablement required')
     docs = {}
     for name, key in inputs.items():
@@ -427,6 +431,8 @@ def check_service_inputs(directory, approval, plan, snapshot):
                     helper_socket='/run/shapebox-helper/helper.sock', auto_qualification=True,
                     runtime_reconciliation=True, lifecycle_reconciliation=True, exec_reconciliation=True,
                     file_reconciliation=True, terminal_relay=True, desktop_relay=True, file_stream_relay=True)
+    if 'metrics_listen' in policy:
+        expected['metrics_listen'] = policy['metrics_listen']
     fields(cfg, expected.keys() | {'relay_project_percent'}, 'fresh node configuration')
     percent = cfg['relay_project_percent']
     require(type(percent) is int and 1 <= percent <= 100

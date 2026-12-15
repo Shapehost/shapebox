@@ -532,6 +532,41 @@ class ReviewTests(unittest.TestCase):
         self.pin_service_input('node.json', json.dumps(docs['node.json'], indent=2).encode())
         self.review('--replay-sha256', plan['review_sha256'], refused='changed on replay')
 
+    def test_ops10_requires_matching_explicit_approval(self):
+        node = self.service_inputs()['node.json']
+        default = self.review()
+        self.assertNotIn('metrics_listen', default['service_inputs'])
+        policy = self.approval['service_inputs']
+        listener = '127.0.0.1:9465'
+        policy['metrics_listen'] = listener
+        self.approve()
+        self.review(refused='invalid fields')
+        del policy['metrics_listen']
+        raw = json.dumps(dict(node, metrics_listen=listener)).encode()
+        self.pin_service_input('node.json', raw)
+        self.review(refused='invalid fields')
+        policy['metrics_listen'] = listener
+        self.approve()
+        plan = self.review()
+        self.assertFalse(plan['applicable'])
+        self.assertEqual(plan['service_inputs']['metrics_listen'], listener)
+        self.assertEqual(self.review('--replay-sha256', plan['review_sha256']), plan)
+        self.review('--replay-sha256', default['review_sha256'], refused='changed on replay')
+        write(self.directory / 'node.json', json.dumps(node).encode())
+        self.review(refused='independent pin')
+        for bad in (None, False, '', 'localhost:9465', '0.0.0.0:9465', '127.0.0.1:18443', '[::1]:9465'):
+            with self.subTest(listener=bad):
+                policy['metrics_listen'] = listener
+                self.pin_service_input('node.json', json.dumps(dict(node, metrics_listen=bad)).encode())
+                self.review(refused='node identity')
+                policy['metrics_listen'] = bad
+                self.approve()
+                self.review(refused='invalid OPS-10 listener')
+        policy['metrics_listen'] = listener
+        extra = dict(node, metrics_listen=listener, metrics_filesystems={'runtime': '/var'})
+        self.pin_service_input('node.json', json.dumps(extra).encode())
+        self.review(refused='invalid fields')
+
     def test_service_inputs_refuse_reapproved_substitutions(self):
         docs = self.service_inputs()
         for name, damage, reason in [

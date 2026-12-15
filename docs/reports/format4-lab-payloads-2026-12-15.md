@@ -110,3 +110,56 @@ no published dispatch pins. Independent review, separate pin publication,
 a matching approved installation, and the missing G2 and G3 tooling
 in the [CKP-22 runbook](../runbooks/ckp22-host-stack-drill.md#gaps-before-this-drill-can-run)
 are still required. No live inspection, stack change or sanction occurred.
+
+## L04, L06 and L07 read-only observer candidates
+
+The [offline generator](../../scripts/lab/lw_observers_format4.py)
+accepts exactly three original observer names and SHA-256 values. It checks
+the service contract, retains the lab02 hostname and SMBIOS gates and prints
+only comparison digests. It does not derive fault actions.
+
+| Observer | Candidate SHA-256 for comparison only |
+| --- | --- |
+| L04 OPS-10 | `46d9fcd215621753528f1a8967ca8b95768ce2cd6df36f1bcfa73a7ee496edfb` |
+| L06 network | `f0d9003a2679ec206280f7f83f5ba48461de1ef30531a4373ed0bdea481040bc` |
+| L07 memory | `4739314419910852dd23a3a2d168c0a41145761cbac49d3dc7a50c4d952475f1` |
+
+- L04 samples the current helper unit and delegated cgroup. It refuses
+  redirects and differing helper PIDs across samples. Nonfinite metrics
+  appear as JSON `null` and cannot satisfy a comparison. At `60346d2b1` the fresh
+  [installer](../../scripts/lab/release_n_lab02_install_v4.py) excludes
+  `metrics_listen` from its exact node input fields. The [node](../../cmd/node-agent/main.go)
+  only starts the listener when configured. Record **not configured** for
+  OPS-10 on that input. Enabling metrics requires separate configuration
+  review before the window, as specified in the L04 runbook. The
+  [subsequent offline opt-in](../runbooks/release-n-format4.md#optional-ops-10-node-metrics)
+  requires matching approval and node settings. The default stays off.
+- L06 reads the current smoke profile, rejecting a final symlink and
+  requiring a regular file of 1 byte to 1 MiB. Claim reads are nonblocking
+  and require complete regular files of 1 byte to 64 KiB before hashing.
+  The runtime still uses the existing namespace, nftables and veth prefixes.
+- L07 reads the current helper cgroup and both units and journals. It
+  requires loaded units with all requested properties present and nonempty.
+  It refuses command output over 8 MiB while reading and applies a single
+  20-second deadline per command to both output and exit. On overflow or
+  timeout it stops only its own command. A complete sample alone cannot prove
+  service health or OOM recovery.
+
+Reproduce from a trusted checkout.
+
+```sh
+python3 -IB scripts/lab/test_lw_lab02_pins.py
+python3 -IB scripts/lab/test_review_format4_payloads.py
+python3 -IB scripts/lab/test_lw_observers_format4.py
+python3 -IB scripts/lab/lw_observers_format4.py
+go test -count=1 ./cmd/node-agent -run '^Test(HelperPollDeltas|HelperPollLoop|RelayTrafficMetrics|CgroupAndFilesystemObservation)$'
+```
+
+All eight [fixture tests](../../scripts/lab/test_lw_observers_format4.py)
+passed on Python 3.9.6 and 3.12.13 with identical candidate digests.
+They used relocated files, fake commands and a loopback HTTP server.
+The three historical pin tests, two inventory tests and selected node
+tests passed. The eleven original findings remain. Independent review,
+separate pin publication after merge and an approved matching installation
+are still required. No live observation, configuration change or fault
+injection took place.

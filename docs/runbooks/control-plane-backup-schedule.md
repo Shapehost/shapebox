@@ -361,6 +361,13 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
      --encryption-key /CUSTODY/backup.key --output /PROTECTED/restore/cp-…
    ```
 
+   Decryption writes `manifest.json` only after authenticating the final
+   frame and checking the archive and member digests. A failed or interrupted
+   attempt can leave sensitive plaintext in the private output directory.
+   Require a successful exit before using it. Keep failed output protected,
+   dispose of it under your recovery policy and retry in a new directory.
+   Never copy a manifest into a failed extraction.
+
    A plaintext entry is used directly.
 3. Optionally prove it restores before touching the target:
 

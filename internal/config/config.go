@@ -408,3 +408,17 @@ type CheckpointDamageConfig struct {
 	D5Diagnoses                   int   `json:"d5_diagnoses,omitempty"`
 	D5SpacingSeconds              int64 `json:"d5_spacing_seconds,omitempty"`
 }
+
+// listenerPort compares bind ports by value even when an operator writes
+// leading zeros or a plus sign. Zero denotes an invalid listener.
+func listenerPort(addr string) int {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return 0
+	}
+	return n
+}
