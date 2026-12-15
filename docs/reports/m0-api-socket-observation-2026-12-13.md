@@ -1,6 +1,6 @@
 # M0-04 Firecracker API socket observation, 13 December 2026
 
-**Synthetic checks only.** The [evidence map](m0-evidence-map-2026-11-30.md)
+**The 13 December checks used synthetic metadata.** The [15 December Linux test](#disposable-linux-sockets-on-15-december-2026) used real scratch listeners. The [evidence map](m0-evidence-map-2026-11-30.md)
 requires socket ownership, mode and a refused connection from another
 runtime UID. The [observer](../../scripts/lab/firecracker_socket_observer.py)
 covers the metadata part for a future approved two-guest run. No installed
