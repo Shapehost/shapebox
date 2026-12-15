@@ -33,8 +33,12 @@ func TestSyntheticProtectedRetryUsesStagedCiphertext(t *testing.T) {
 	for _, cut := range []string{"before-put", "open", "read", "close"} {
 		t.Run(cut, func(t *testing.T) {
 			first := &publicationCut{fixtureStore: fixtureStore{loseAck: true}, key: name, stage: cut}
-			if err := retry(first, key, sealed); err == nil {
-				t.Fatal("unverified write acknowledged")
+			want := map[string]error{"before-put": io.ErrShortWrite, "open": io.ErrClosedPipe, "read": io.ErrUnexpectedEOF, "close": io.ErrClosedPipe}
+			if err := retry(first, key, sealed); !errors.Is(err, want[cut]) {
+				t.Fatal("wrong interruption", err)
+			}
+			if len(first.puts) != 1 || first.puts[0] != name || len(first.opens) != 1 || first.opens[0] != name || first.closed != (cut == "read" || cut == "close") {
+				t.Fatal("unexpected object access or close")
 			}
 			stored, present := first.objects[name]
 			if present != (cut != "before-put") || (present && !bytes.Equal(stored, sealed)) {
@@ -52,6 +56,9 @@ func TestSyntheticProtectedRetryUsesStagedCiphertext(t *testing.T) {
 			}
 			if err := retry(next, nil, sealed); !errors.Is(err, ErrProtectionUnsupported) {
 				t.Fatal("missing grant", err)
+			}
+			if err := retry(next, ephemeralCheckpointKey(t), sealed); err == nil {
+				t.Fatal("unrelated key accepted")
 			}
 			if len(next.puts) != 0 || len(next.opens) != 0 {
 				t.Fatal("invalid staging accessed the store")
@@ -74,11 +81,12 @@ func TestSyntheticProtectedRetryUsesStagedCiphertext(t *testing.T) {
 			t.Fatal("expected lost acknowledgement", err)
 		}
 		first.objects[name][0] ^= 1
+		conflict := bytes.Clone(first.objects[name])
 		next := &publicationCut{fixtureStore: fixtureStore{objects: first.objects}}
 		if err := retry(next, key, sealed); !errors.Is(err, snapshotpublication.ErrConflict) {
 			t.Fatal("expected conflict", err)
 		}
-		if len(next.objects) != 1 || bytes.Equal(next.objects[name], sealed) {
+		if len(next.objects) != 1 || !bytes.Equal(next.objects[name], conflict) {
 			t.Fatal("conflict overwritten")
 		}
 	})
