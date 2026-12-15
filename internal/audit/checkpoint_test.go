@@ -7,7 +7,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -196,6 +198,99 @@ func TestZeroValueVerifierRequiresGenesis(t *testing.T) {
 		v.Add(row)
 		if r := v.Finish(1, row.RowHash); r.Failure == nil || r.Failure.Kind != KindChainBreak {
 			t.Fatal(r)
+		}
+	}
+}
+
+func TestVerifyRetainedExport(t *testing.T) {
+	rows := chain(6)
+	key, next := fixtureKey(2), fixtureKey(3)
+	id, pin := checkpointBytes(1), [32]byte(key.Public().(ed25519.PublicKey))
+	var history []SignedCheckpoint
+	for _, seq := range []int64{1, 2, 4, 5} {
+		c := SignedCheckpoint{Seq: seq, RowHash: [32]byte(rows[seq-1].RowHash), CreatedMicros: seq, MACKeyID: checkpointBytes(4)}
+		if seq == 2 {
+			c.NextPublicKey = [32]byte(next.Public().(ed25519.PublicKey))
+			c.NextKeyID = sha256.Sum256(c.NextPublicKey[:])
+		}
+		signFixture(&c, key)
+		if seq == 2 {
+			key = next
+		}
+		history = append(history, c)
+	}
+	check := func(cs []SignedCheckpoint, boundary int64, suffix []Row, head Row, want CheckpointReview, cause error, seq int64) {
+		t.Helper()
+		stream := func(yield func(Row, error) bool) {
+			for _, row := range suffix {
+				if !yield(row, nil) {
+					return
+				}
+			}
+		}
+		got, err := VerifyRetainedExport(t.Context(), id, pin, cs, boundary, head.Seq, [32]byte(head.RowHash), stream)
+		if got != want || !errors.Is(err, cause) {
+			t.Fatalf("got %+v %v, want %+v %v", got, err, want, cause)
+		}
+		if cause != nil {
+			var failure *CheckpointError
+			if !errors.As(err, &failure) || failure.Seq != seq {
+				t.Fatalf("expected failure at %d, got %v", seq, err)
+			}
+		}
+	}
+	none := CheckpointReview{}
+	check(history, 2, rows[2:], rows[5], CheckpointReview{5, 1}, nil, 0)
+	check(history, 2, rows[2:5], rows[4], CheckpointReview{5, 0}, nil, 0)
+	check(history, 5, nil, rows[4], CheckpointReview{5, 0}, nil, 0)
+	check(history, 3, rows[3:], rows[5], none, ErrCheckpointMismatch, 3)
+	check(history, 2, rows[3:], rows[5], none, ErrBrokenChain, 3)
+	check(history, 2, rows[2:4], rows[3], none, ErrCheckpointMismatch, 5)
+	check(history, 2, nil, rows[1], none, ErrCheckpointMismatch, 4)
+	check(history, 2, rows[2:], rows[4], none, ErrBrokenChain, 6)
+
+	// A later matching signature must not mask a conflicting earlier one.
+	bad := slices.Clone(history)
+	bad[2].RowHash[0] ^= 1
+	check(bad, 2, rows[2:], rows[5], none, ErrCheckpointSignature, 4)
+	signFixture(&bad[2], next)
+	check(bad, 2, rows[2:], rows[5], none, ErrCheckpointMismatch, 4)
+
+	// Rewrite the first retained event and recompute every subsequent link.
+	// Hash-only replay still passes. The first later checkpoint disagrees.
+	rows[2].TargetID = "changed"
+	for i := 2; i < len(rows); i++ {
+		rows[i].PrevHash = rows[i-1].RowHash
+		rows[i].RowHash = Hash(rows[i], rows[i].PrevHash)
+	}
+	check(history[:2], 2, rows[2:], rows[5], CheckpointReview{2, 4}, nil, 0)
+	check(history, 2, rows[2:], rows[5], none, ErrCheckpointMismatch, 4)
+}
+
+func TestVerifyRetainedExportInterrupted(t *testing.T) {
+	rows := chain(2)
+	key := fixtureKey(2)
+	id, pin := checkpointBytes(1), [32]byte(key.Public().(ed25519.PublicKey))
+	c := SignedCheckpoint{Seq: 1, RowHash: [32]byte(rows[0].RowHash), CreatedMicros: 1, MACKeyID: checkpointBytes(4)}
+	signFixture(&c, key)
+	if got, err := VerifyRetainedExport(t.Context(), id, pin, []SignedCheckpoint{c}, 1, 1, c.RowHash, nil); err == nil || got != (CheckpointReview{}) {
+		t.Fatal("missing stream treated as empty suffix", got, err)
+	}
+	for _, want := range []error{context.Canceled, io.ErrUnexpectedEOF} {
+		ctx, cancel := context.WithCancel(t.Context())
+		stream := func(yield func(Row, error) bool) {
+			if yield(rows[1], nil) {
+				if want == context.Canceled {
+					cancel()
+				} else {
+					yield(Row{}, want)
+				}
+			}
+		}
+		got, err := VerifyRetainedExport(ctx, id, pin, []SignedCheckpoint{c}, 1, 2, [32]byte(rows[1].RowHash), stream)
+		cancel()
+		if got != (CheckpointReview{}) || !errors.Is(err, want) {
+			t.Fatal(got, err)
 		}
 	}
 }

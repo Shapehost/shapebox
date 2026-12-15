@@ -869,6 +869,38 @@ rotation, sequence exhaustion and the genesis hash. The verifier rejects
 a checkpoint with no representable successor. A final event at the
 largest signed 64-bit sequence cannot wrap back to a negative sequence.
 
+When later checkpoints are available, [VerifyRetainedExport](../../internal/audit/checkpoint.go)
+checks each one during offline replay. It requires a signature exactly
+at the supplied boundary and reports the number of unsigned events after
+the last signed sequence. [Tests](../../internal/audit/checkpoint_test.go)
+cover rotation at the boundary, truncation through a signed row and a
+rewrite that still passes hash-only replay. An interrupted stream returns
+no coverage. The PostgreSQL paging test streams both retained events with
+and without a signature on the final event. This library check does not
+establish export freshness, select the correct cutoff or authorize removal.
+
+[ReviewRestoredSource](../../internal/audit/checkpoint_restore.go) checks the
+initial source epoch immediately after restore, before any new append.
+The caller supplies the complete detached source history and independently
+identifies the exact signed checkpoint associated with the verified backup
+manifest. Every signature must verify, including rotations after the
+backup. Every checkpoint through the backup must match a row in one
+read-only snapshot. The restored chain must end at the backup checkpoint.
+A mismatched checkpoint, missing row or extra event fails the review.
+
+Only this explicit review reports later signed checkpoints as
+`LostWithSource`. The count and sequence range refer to checkpoints.
+The review cannot verify the omitted rows, establish that the source
+was destroyed or detect an omitted final checkpoint. The ordinary
+verifier still refuses a missing tail covered by a signature.
+The [restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go)
+pins a checkpoint at sequence three and the manifest digest before the
+source is removed. Three more events lead to checkpoints at four and six.
+After fenced restore the source review reports those two checkpoints
+separately. The verifier uses the source public key. Production backup
+binding, fresh signing and MAC keys for the restored epoch and its first
+linked event remain open.
+
 The database implementation covers the initial unpruned epoch. Sequence numbers
 start at one, so the sequence determines the event count. The internal
 framing follows §3.1 with the §2.4 length prefixes. The installation ID
@@ -1355,7 +1387,17 @@ blocker:
   corrections, failed checkpoint export and restored data. Verify that
   pruning preserves chain verification and account deletion never extends
   retention. The [append-only tests](../../internal/audit/record_integration_test.go)
-  cover the existing guards only.
+  cover the existing guards only. The [actor removal fixture](../../internal/audit/retention_account_integration_test.go)
+  removes an isolated user row in PostgreSQL. Before and after removal,
+  the 401-day event remains in the expired prefix and the 390-day event
+  remains inside the retention window. Both timestamps, pseudonymous
+  IDs and the chain boundary stay unchanged. The review authorizes no
+  deletion. This fixture has no memberships, sessions or subject rows.
+  A separate [fenced restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go)
+  removes the source database before restoring its backup. Events aged
+  401, 390 and 402 days keep their timestamps and sequence order.
+  Only the first event belongs to the expired prefix. The third remains
+  blocked by the younger event at sequence two.
 - **Q12 (decided yes, K8):** built (the role split above). Development Compose still runs
   the CP as the server superuser without the split and logs `audit_role_split: off`.
 - **Q11 (decided closed, K8):** fail closed is the only mode built; no fail-open mode will
