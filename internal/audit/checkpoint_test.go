@@ -16,7 +16,7 @@ func TestCheckpointFraming(t *testing.T) {
 	// Cross-check against a separate Python struct.pack(">I", len(field))
 	// encoder with big-endian uint64 sequence and timestamp.
 	c := SignedCheckpoint{Seq: 257, CreatedMicros: 1797296000123456, RowHash: checkpointBytes(2), KeyID: checkpointBytes(3), MACKeyID: checkpointBytes(4)}
-	if got := fmt.Sprintf("%x", sha256.Sum256(c.signingBytes(checkpointBytes(1)))); got != "666306961ada1c83dea14a6db00a664939b3ef1bb3f021aa2816e2c54e830dda" {
+	if got := fmt.Sprintf("%x", sha256.Sum256(c.signingBytes(checkpointBytes(1)))); got != "36642e3ddd0673799230304f5a5afdedd7761df64d7d5b3585de1d818326870b" {
 		t.Fatal(got)
 	}
 }

@@ -123,7 +123,7 @@ func TestTeardownAssignmentAuthority(t *testing.T) {
 				}
 				switch name {
 				case "other domain":
-					domain = "agents-cloud/audit-checkpoint/v1\x00"
+					domain = "shapebox/audit-checkpoint/v1\x00"
 				case "old challenge":
 					challenge = [32]byte{}
 				case "other node":

@@ -48,7 +48,7 @@ func checkpointError(seq int64, kind string, cause error) error {
 // signingBytes follows audit-log §3.1 and the field framing of Canonical.
 // Zero successor fields encode as empty, not 32 bytes of padding.
 func (c SignedCheckpoint) signingBytes(installation [32]byte) []byte {
-	b := []byte("agents-cloud/audit-checkpoint/v1\x00")
+	b := []byte("shapebox/audit-checkpoint/v1\x00")
 	field := func(p []byte) {
 		b = binary.BigEndian.AppendUint32(b, uint32(len(p)))
 		b = append(b, p...)

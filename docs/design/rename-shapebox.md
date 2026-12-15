@@ -177,7 +177,7 @@ product and keep the old domain string forever in the public verifier.
 121 more `agents-cloud/<name>/vN` constants (122 with the release manifest): the 119 counted at `47b6e082` and the two checkpoint damage fence separators #995 added. They prefix the
 bytes that are hashed or signed for execution grants, terminal, desktop and file-stream tickets,
 CSRF tokens, enrollment, node certificate recovery, node teardown plans and receipts, the audit
-hash chain (`internal/audit/audit.go:30`; the chain is described in `migrations/0078_audit_events.sql:5`),
+hash chain (`internal/audit/audit.go:29`; the chain is described in `migrations/0078_audit_events.sql:5`),
 every checkpoint transition, disposal, retirement and recovery command, result and fence, and
 qualification provenance. Most live in `internal/hostruntime` and `internal/checkpoint`; others
 are in `internal/auth/auth.go:95`, `internal/enrollment`, `internal/executiongrant`,

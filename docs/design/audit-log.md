@@ -361,7 +361,7 @@ role.
 
 A **checkpoint** is a row in `audit_checkpoints(seq, row_hash, event_count, created_at,
 key_id, mac_key_id, next_key_id, next_public_key, next_mac_key_id, signature)`. It signs
-`"agents-cloud/audit-checkpoint/v1\x00" || installation_id || seq || row_hash || created_at
+`"shapebox/audit-checkpoint/v1\x00" || installation_id || seq || row_hash || created_at
 || key_id || mac_key_id || next_key_id || next_public_key || next_mac_key_id` with Ed25519.
 Each field is length-prefixed, and the three `next_*` fields are empty except on a rotation
 checkpoint. The successor key is therefore inside the old key's signature: a database
