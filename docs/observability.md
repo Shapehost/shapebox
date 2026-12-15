@@ -253,7 +253,7 @@ override. If the listener stops later, node work continues.
 | `shapebox_node_certificate_expiry_seconds` | gauge | seconds until the node certificate expires (NaN until first read) |
 | `shapebox_node_certificate_not_after_timestamp_seconds` | gauge | — |
 | `shapebox_build_info` | gauge | `component="node-agent"`, … |
-| `shapebox_node_helper_call_duration_seconds` | histogram | `call` (runtime_start, runtime_stop, runtime_delete, snapshot, checkpoint_suspend, checkpoint_resume, checkpoint_collect, checkpoint_cleanup, publication_export_begin, publication_export_release, publication_restore_begin, publication_restore_seal, exec, exec_job, file, qualification_smoke), `outcome` (success, failure, canceled) |
+| `shapebox_node_helper_call_duration_seconds` | histogram | `call` (runtime_start, runtime_stop, runtime_delete, snapshot, checkpoint_suspend, checkpoint_resume, checkpoint_collect, checkpoint_cleanup, publication_export_begin, publication_export_release, publication_restore_begin, publication_restore_seal, exec, exec_job, file, heartbeat_preflight, heartbeat_generation, qualification_smoke), `outcome` (success, failure, canceled) |
 | `shapebox_node_vm_readiness_seconds` | histogram | `path` (start, resume), `stage` (helper_admission, boot_to_ready, restore_to_running, total) |
 | `shapebox_node_vmm_exits_total` | counter | `outcome` (guest_shutdown_observed, forced_termination, unconfirmed_exit, canceled, verified, other), one per distinct stop receipt |
 | `shapebox_node_vmm_exit_observations_total` | counter | `class` (oom_killed_own_limit, oom_killed_ancestor, requested_stop, signaled, exited, unknown), one per new helper lookup classification while the operation stays in the node inbox. Delivery retries do not count. A node restart resets this history. A stop receipt can overlap an observation. See the [verification report](reports/node-exit-observations-2026-12-14.md). |
@@ -282,8 +282,9 @@ that volume and sets `shapebox_node_filesystem_readable` to 0 until success (1).
 Notes on the node metrics:
 
 - **Helper calls** are timed in the node agent around each privileged helper
-  call. Lookups and probes are excluded because they run on every tick and
-  would dominate the distributions.
+  call. The heartbeat preflight and generation probes have separate labels
+  so operators can distinguish them from lifecycle work. Reconciliation
+  lookups and probes stay excluded.
 - **Readiness stages** use the helper's recorded start time.
   `helper_admission` runs from node call start to helper start;
   `boot_to_ready` (start path) and `restore_to_running` (resume path) run from
@@ -328,7 +329,7 @@ project or other identifier.
   it until entering the next one; the last one (`runtime_inspect`) ends when
   the launch succeeds. A failed launch counts one
   `…_launch_stage_failures_total` in the stage it failed in, and that partial
-  stage is not added to the histogram. A canceled launch counts only
+  stage stays out of the histogram. See [artifact failures](#artifact-failures). A canceled launch counts only
   `outcome="canceled"`. On the start path, `snapshot_load` covers VM
   configuration and `InstanceStart`, and `clock_sync` and `network_rebind`
   are no-ops. `guest_ready` is the host waiting for the guest agent's ready
@@ -396,6 +397,10 @@ paths, payloads, tickets and credentials are never added. The package is
   cookies.
 - **Node agent:** each timed helper call logs one `helper_call` event with the
   correlation, call, outcome and duration. Error text is not logged.
+  `heartbeat_preflight` times the local helper probe. A successful response
+  can still report Blocked or NeedsReboot. `heartbeat_generation` times the
+  fresh generation request for automatic qualification after preflight
+  passes. Neither event includes the socket path or generation digest.
   For `qualification_smoke`, the duration covers the entire helper request,
   including profile validation before the journal intent. The event omits
   the challenge identifier and socket path. A successful call means a
@@ -435,8 +440,10 @@ control-plane, node-agent and helper logs (journal) alone.
 - **node → CP, node → helper.** Requests made inside an assignment send
   `traceparent` next to `X-Shapebox-Operation`. Each timed helper call
   has its own span: the `helper_call` event's `span_id` is the
-  `parent_span_id` of the helper's records. Node requests outside an
-  assignment (heartbeats, polling) carry no trace context.
+  `parent_span_id` of the helper's records. Heartbeat preflight,
+  generation and smoke helper calls start separate traces without an
+  operation ID. The heartbeat POST to the control plane carries no
+  assignment context.
 - **Where it is logged.** Every `telemetry.Event` (`api_request`,
   `helper_call`) adds `trace_id`, `span_id` and `parent_span_id`. The helper's
   plain-text runtime failure lines append
@@ -751,3 +758,16 @@ A lost commit acknowledgement can leave the counter below the actual
 number removed. Check `loop="outbox_prune"` duration and failure metrics.
 No work runs when the retention setting is absent or zero or during
 historical recovery. A flat counter can also mean no rows are eligible.
+
+### Artifact failures
+
+The helper logs one local `runtime_artifacts_failed`
+event for a failure in `runtime_artifacts`, including a deadline, excluding
+cancellations. The fields are `path` (`start` or `resume`) and `elapsed_ms`
+(whole milliseconds). The timer starts on stage entry and stops before
+session cleanup. The log is written after cleanup returns, even if cleanup
+failed. This covers all preparation work attempted in the stage, which
+can include executable copies, disk cloning and verification, directory
+syncs and the create intent. It cannot identify a slow disk or measure
+earlier source validation. The event carries no identifiers or error text.
+With concurrent launches, avoid assigning it to an individual machine.

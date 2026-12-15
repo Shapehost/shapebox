@@ -51,6 +51,40 @@ one second. Retryable failures keep the existing backoff. Heartbeats
 remain serialized. Qualification and lifecycle work can still delay the
 next observation beyond two minutes.
 
+To investigate a long gap, compare consecutive control-plane heartbeat
+timestamps with the node's [helper call events](observability.md#trace-context).
+The earlier heartbeat can be followed by `qualification_smoke`. The next
+heartbeat starts with `heartbeat_preflight` and, on a passing preflight
+with automatic qualification enabled, `heartbeat_generation`. Both run
+before the next POST. These durations include local transport and waiting.
+Do not add them to the node heartbeat duration, which already includes
+the probes and any inline qualification. Certificate work, reconciliation
+and the loop delay can also contribute to spacing. A missing event gives
+no timing evidence.
+
+The opt-in [timing test](../cmd/node-agent/heartbeat_timing_linux_test.go)
+has a `preflight` mode. On isolated Linux, run
+`SHAPEBOX_TEST_HEARTBEAT_TIMING=preflight go test -count=1 -v -timeout=175s -run '^TestSerializedHeartbeatTiming$' ./cmd/node-agent`.
+Compare with `28s` in a separate process. Both script 83 seconds of smoke
+and 28 seconds for generation. The first adds nine seconds of preflight.
+The test checks ordering and reports the observed interval. Its fixture
+does not enforce the control plane's freshness rule.
+
+On 15 December 2026 the `preflight` case at `05975d3f6` ran under Go
+1.27.3 on Linux ARM64 in a one-CPU container with loopback only. The
+smoke reply arrived 83.087 seconds after the first heartbeat. Preflight
+started 1.016 seconds later and took 9.009 seconds. Generation took
+28.004 seconds. The second heartbeat arrived **121.122 seconds** after
+the first, 1.122 seconds beyond the limit. The earlier [28-second
+control](reports/heartbeat-spacing-2026-12-15.md) used a different
+revision. Neither synthetic run establishes the cause of an installed
+delay.
+
+To reproduce the local test revision in a fresh checkout, apply
+`git cherry-pick --no-commit 4b9394c34` on `1035d18f0`. Verify that
+`git write-tree` returns `cbc479286e532b838bd8a5d7143f887f035aa5e8`
+before running the fixture.
+
 Distinguish these outcomes when reading inventory.
 
 - If only the heartbeat expires, the last policy approval can remain
@@ -100,7 +134,10 @@ The generation counters do not include the separate smoke validation.
 After both path and digest format checks, two workers each verify one full
 disk against its pinned SHA-256. No metadata can replace a content check.
 Other artifacts remain sequential. Profile loading, initial validation
-in plain `Run` and fleet construction retain serial disk reads.
+in plain `Run` and initial fleet validation retain serial disk reads.
+Persistent manager construction and `Start` each launch a fresh pair
+of root and data checks. Neither pass reuses the other’s results or
+a generation observation. Destination cloning remains sequential.
 
 After successful smoke teardown, if both source disks were cloned, the
 Linux runner checks both sources again with a fresh pair of workers.

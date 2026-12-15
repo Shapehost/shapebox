@@ -159,13 +159,20 @@ func run(args []string) error {
 	// it at call time and every nodeMetrics method is nil-safe.
 	var observability *nodeMetrics
 	client.SetHelperProbe(func(ctx context.Context, path string) (string, error) {
-		response, err := localhelper.Probe(ctx, path)
+		response, _, _, err := helperCall(observability, ctx, "heartbeat_preflight", telemetry.Correlation{}, func(ctx context.Context) (localhelper.ProbeResponse, error) {
+			return localhelper.Probe(ctx, path)
+		})
 		if err != nil {
 			return "", err
 		}
 		return string(response.Snapshot.Status), nil
 	})
-	client.SetQualificationHelpers(localhelper.GenerationForHeartbeat, func(ctx context.Context, path, id string) (hostruntime.Receipt, error) {
+	client.SetQualificationHelpers(func(ctx context.Context, path string) (hostruntime.GenerationObservation, error) {
+		g, _, _, err := helperCall(observability, ctx, "heartbeat_generation", telemetry.Correlation{}, func(ctx context.Context) (hostruntime.GenerationObservation, error) {
+			return localhelper.GenerationForHeartbeat(ctx, path)
+		})
+		return g, err
+	}, func(ctx context.Context, path, id string) (hostruntime.Receipt, error) {
 		// Include validation before the journal intent and checks after the
 		// receipt. The challenge ID and socket path stay out of telemetry.
 		r, _, _, err := helperCall(observability, ctx, "qualification_smoke", telemetry.Correlation{}, func(ctx context.Context) (localhelper.SmokeResponse, error) {

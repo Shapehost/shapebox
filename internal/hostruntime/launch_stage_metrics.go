@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -79,12 +80,14 @@ func launchStageIndex(stage string) int {
 
 // launchStageTimer times one launch. A nil timer does nothing.
 type launchStageTimer struct {
-	m     *LaunchStageMetrics
-	path  int
-	stage int
-	at    time.Time
-	now   func() time.Time
-	done  bool
+	m                *LaunchStageMetrics
+	path             int
+	stage            int
+	at               time.Time
+	now              func() time.Time
+	done             bool
+	artifactFailedAt time.Time
+	logger           *slog.Logger
 }
 
 func (m *LaunchStageMetrics) begin(restore bool, now func() time.Time) *launchStageTimer {
@@ -94,7 +97,7 @@ func (m *LaunchStageMetrics) begin(restore bool, now func() time.Time) *launchSt
 	if now == nil {
 		now = time.Now
 	}
-	t := &launchStageTimer{m: m, stage: -1, now: now}
+	t := &launchStageTimer{m: m, stage: -1, now: now, logger: slog.Default()}
 	if restore {
 		t.path = 1
 	}
@@ -139,28 +142,41 @@ func (t *launchStageTimer) completeLocked(now time.Time) {
 	s.Nanoseconds += uint64(d)
 }
 
+// beforeCleanup samples the failed artifact stage before unwinding the
+// session. Delay logging until cleanup has run and the outcome is known.
+func (t *launchStageTimer) beforeCleanup() {
+	if t != nil && t.stage == launchStageIndex("runtime_artifacts") {
+		t.artifactFailedAt = t.now()
+	}
+}
+
 // finish records the launch outcome. On success the current (last) stage is
 // completed; on failure the stage the launch was in counts one failure and
-// its partial duration is not recorded. A canceled launch counts no stage
-// failure.
+// its partial duration stays out of the histogram. A canceled launch
+// counts no stage failure.
 func (t *launchStageTimer) finish(err error) {
 	if t == nil || t.done {
 		return
 	}
 	t.done = true
 	now := t.now()
+	canceled := errors.Is(err, context.Canceled)
 	t.m.mu.Lock()
-	defer t.m.mu.Unlock()
 	switch {
 	case err == nil:
 		t.completeLocked(now)
 		t.m.snap.Launches[t.path][0]++
-	case errors.Is(err, context.Canceled):
+	case canceled:
 		t.m.snap.Launches[t.path][2]++
 	default:
 		if t.stage >= 0 {
 			t.m.snap.Stages[t.path][t.stage].Failures++
 		}
 		t.m.snap.Launches[t.path][1]++
+	}
+	t.m.mu.Unlock()
+	if err != nil && !canceled && !t.artifactFailedAt.IsZero() {
+		elapsed := max(0, t.artifactFailedAt.Sub(t.at))
+		t.logger.Info("runtime_artifacts_failed", "path", LaunchPaths[t.path], "elapsed_ms", elapsed.Milliseconds())
 	}
 }

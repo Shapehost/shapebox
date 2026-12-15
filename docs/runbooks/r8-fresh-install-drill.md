@@ -1,5 +1,12 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
+**15 December 2026 UTC** · The [first Paris run](../reports/r8-fresh-install-drill-2026-12-15.md)
+reached Running and renewed qualification. Stop stayed pending after VMM exit.
+The [second run](../reports/r8-fresh-install-drill-2026-12-15-second.md)
+failed during artifact preparation before launch. Stop of the already
+stopped machine, deletion, teardown and revocation passed. Both rentals
+and temporary keys were removed. Running stop and reboot remain open.
+
 **14 December 2026 UTC** · [The fourth Paris rehearsal](../reports/r8-fresh-install-drill-2026-12-14-fourth.md)
 passed step 5 on `52ecfca9c`. Both source disk checks passed. The heartbeat
 expired before step 6 could register capacity. The node was revoked and
@@ -797,9 +804,23 @@ until it runs, with the commands of the
 (`shapebox user node-capacity-set`, `project-quota-set`, `template-register`,
 `create`, `watch` on the create operation, `machines`).
 
+If creation fails, preserve the original watch and direct operation,
+machine state, reservation, helper journal and node call timings. Check
+for the [local artifact failure event](../observability.md) with
+`path=start`. Its `elapsed_ms` covers the failed stage before cleanup.
+It cannot identify a disk or prove cleanup. A missing event gives no
+duration. Reconcile the terminal and ownership before any cleanup.
+Do not retry creation or count a stop of an already stopped machine
+as a running shutdown. The [failed create report](../reports/r8-fresh-install-drill-2026-12-15-second.md#step-7-cleanup-only)
+records the evidence for one such cleanup.
+
 **Leave the machine running for step 7.** Track heartbeat times and
 qualification renewal under workload. Check that the accepted qualification
 advanced, rather than relying on repeated reads of the same receipt.
+Keep the node agent's `heartbeat_preflight` and `heartbeat_generation`
+helper call durations separately when available. They precede each
+corresponding heartbeat submission. Compare them with the [observed
+spacing](../generation-measurement.md#heartbeat-timing).
 Record the node agent's `qualification_smoke` helper call duration
 alongside receipt times when available. It includes validation before
 the journal intent and may include work after receipt completion.
