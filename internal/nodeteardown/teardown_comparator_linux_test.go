@@ -185,13 +185,16 @@ func TestTeardownPreviewComparator(t *testing.T) {
 	// capture and fork or it would be rejected before the first walk.
 	wrong := sum([]byte("different fixture evidence"))
 	for _, tc := range []struct {
-		name        string
-		record      *os.File
-		substitute  func(*inventorySnapshotProof, *hostruntime.RecoveryRestoreBinding)
-		planChanged bool
-		omitFork    bool
+		name             string
+		record           *os.File
+		substitute       func(*inventorySnapshotProof, *hostruntime.RecoveryRestoreBinding)
+		planChanged      bool
+		capacityChangeAt int
+		omitFork         bool
 	}{
 		{name: "stable"},
+		{name: "capacity changed before second walk", capacityChangeAt: 2},
+		{name: "capacity changed before final walk", capacityChangeAt: 3},
 		{name: "signed fork omitted", omitFork: true},
 		{name: "signed deletion substitution", substitute: func(s *inventorySnapshotProof, _ *hostruntime.RecoveryRestoreBinding) { s.DeleteSHA256 = wrong }},
 		{name: "signed capture substitution", substitute: func(s *inventorySnapshotProof, _ *hostruntime.RecoveryRestoreBinding) { s.CaptureSHA256 = wrong }},
@@ -251,9 +254,15 @@ func TestTeardownPreviewComparator(t *testing.T) {
 					}
 				}
 			}()
+			ip := ip
+			runtime := *ip.Config.Runtime
+			ip.Config.Runtime = &runtime
 			review := inventoryReview{observe: func(context.Context) (inventoryAuthority, error) {
 				assertLocked(t)
 				reads++
+				if reads == tc.capacityChangeAt {
+					runtime.Capacity.DiskMiB++
+				}
 				if reads == 3 && tc.record != nil {
 					var b [1]byte
 					_, err := tc.record.ReadAt(b[:], 0)
@@ -284,13 +293,17 @@ func TestTeardownPreviewComparator(t *testing.T) {
 			if !slices.Equal(p.unattributed, blockers) {
 				t.Fatal("changed planner blockers")
 			}
-			if tc.substitute != nil || tc.omitFork || tc.record != nil || tc.planChanged {
+			if tc.substitute != nil || tc.omitFork || tc.record != nil || tc.planChanged || tc.capacityChangeAt != 0 {
 				if err == nil || !reflect.DeepEqual(got, inventoryPreview{}) {
 					t.Fatal("expected refusal with empty preview")
 				}
 				if tc.substitute != nil || tc.omitFork {
 					if reads != 1 || drains != 1 || checks != 0 {
 						t.Fatal("wrong signed mismatch boundary", reads, drains, checks)
+					}
+				} else if tc.capacityChangeAt != 0 {
+					if reads != tc.capacityChangeAt || drains != tc.capacityChangeAt || checks != tc.capacityChangeAt-2 {
+						t.Fatal("wrong request change boundary", reads, drains, checks)
 					}
 				} else if tc.planChanged {
 					if reads != 3 || drains != 2 || checks != 1 {
