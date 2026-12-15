@@ -1,4 +1,5 @@
 """Offline B.3a inventory tests, synthetic transfer only."""
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -12,6 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import android_guest_inventory as reader
 
 
+OLD = '2026-12-14'
+NEW = '2026-12-15'
+
+
 class AndroidInventory(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -21,8 +26,9 @@ class AndroidInventory(unittest.TestCase):
         self.rows.update(reader.PINS)
         self.tsv = ''.join(f'{name}\t{version}\n' for name, version in sorted(self.rows.items())).encode()
 
-    def fixture(self, *, root=reader.ROOT, data=None, symlink=False, name='packages.tsv'):
-        pins = {'root.ext4': root, 'packages.tsv': reader.sha(self.tsv)}
+    def fixture(self, *, date=OLD, root=None, data=None, symlink=False, name='packages.tsv'):
+        expected = reader.TRANSFERS[date]
+        pins = {'root.ext4': root or expected.root, 'packages.tsv': reader.sha(self.tsv)}
         pins.update({f'file-{i}': '0' * 64 for i in range(12)})
         manifest = ''.join(f'{digest}  {key}\n' for key, digest in pins.items()).encode()
         with tarfile.open(self.path, mode='w:gz') as archive:
@@ -34,8 +40,9 @@ class AndroidInventory(unittest.TestCase):
                     entry.linkname = 'private'
                 entry.size = len(raw)
                 archive.addfile(entry, io.BytesIO(raw))
-        return patch.multiple(reader, SIZE=self.path.stat().st_size, TRANSFER=reader.sha(self.path.read_bytes()),
-                              MANIFEST=reader.sha(manifest))
+        synthetic = expected._replace(size=self.path.stat().st_size, digest=reader.sha(self.path.read_bytes()),
+                                      manifest=reader.sha(manifest))
+        return patch.dict(reader.TRANSFERS, {date: synthetic})
 
     def test_inventory(self):
         with self.fixture():
@@ -43,18 +50,50 @@ class AndroidInventory(unittest.TestCase):
             self.assertEqual(doc, reader.inventory(self.path))
         root, *packages = doc['packages']
         self.assertEqual(doc['documentDescribes'], [root['SPDXID']])
-        self.assertEqual(root['checksums'][0]['checksumValue'], reader.ROOT)
+        self.assertEqual(root['checksums'][0]['checksumValue'], reader.TRANSFERS[OLD].root)
         self.assertEqual({p['name']: p['versionInfo'] for p in packages}, self.rows)
         self.assertEqual({p['name'] for p in packages if 'explicit' in p['sourceInfo']}, set(reader.PINS))
         self.assertEqual([r['relatedSpdxElement'] for r in doc['relationships']], [p['SPDXID'] for p in packages])
         self.assertEqual({r['relationshipType'] for r in doc['relationships']}, {'OTHER'})
         self.assertNotIn(str(self.path), json.dumps(doc))
 
+    def test_cli_build_selection(self):
+        for date in (OLD, NEW):
+            with self.subTest(date=date), self.fixture(date=date):
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    reader.main(['--build-date', date, str(self.path)])
+                doc = json.loads(output.getvalue())
+                expected = reader.TRANSFERS[date]
+                self.assertTrue(doc['documentNamespace'].endswith(expected.digest))
+                root = doc['packages'][0]
+                self.assertEqual(root['checksums'][0]['checksumValue'], expected.root)
+                self.assertIn(expected.manifest, root['sourceInfo'])
+                if date == OLD:
+                    default = io.StringIO()
+                    with redirect_stdout(default):
+                        reader.main([str(self.path)])
+                    self.assertEqual(default.getvalue(), output.getvalue())
+                else:
+                    with self.assertRaises(ValueError):
+                        reader.inventory(self.path)
+                with self.assertRaises(ValueError):
+                    reader.inventory(self.path, OLD if date == NEW else NEW)
+
+    def test_cli_unknown_or_ambiguous_build(self):
+        with patch.object(reader, 'inventory') as read, redirect_stderr(io.StringIO()):
+            for args in (['--build-date', '2026-12-16'], ['--build-date', OLD, '--build-date', NEW]):
+                with self.assertRaises(SystemExit) as exc:
+                    reader.main([str(self.path)] + args)
+                self.assertEqual(exc.exception.code, 2)
+            read.assert_not_called()
+
     def test_pins_match_published_inputs(self):
         repo = Path(__file__).resolve().parents[2]
-        report = (repo / 'docs/reports/android-builder-2026-12-14.md').read_text()
-        for pin in (reader.TRANSFER, reader.ROOT, reader.MANIFEST, f'{reader.SIZE:,}'):
-            self.assertIn(pin, report)
+        for date, transfer in reader.TRANSFERS.items():
+            report = (repo / f'docs/reports/android-builder-{date}.md').read_text()
+            for pin in (transfer.digest, transfer.root, transfer.manifest, f'{transfer.size:,}'):
+                self.assertIn(pin, report)
         builder = (repo / 'scripts/lab/build-android-rootfs.sh').read_text()
         for field, name in [('docker_version', 'docker-ce'), ('containerd_version', 'containerd.io')]:
             self.assertIn(f"{field}='{reader.PINS[name]}'", builder)
@@ -74,8 +113,10 @@ class AndroidInventory(unittest.TestCase):
             parse.assert_not_called()
 
     def test_manifest_and_table_binding(self):
-        with self.fixture(), patch.object(reader, 'MANIFEST', 'f' * 64), self.assertRaises(ValueError):
-            reader.inventory(self.path)
+        for date in (OLD, NEW):
+            with self.fixture(date=date), self.assertRaises(ValueError):
+                reader.TRANSFERS[date] = reader.TRANSFERS[date]._replace(manifest='f' * 64)
+                reader.inventory(self.path, date)
         for kwargs in [dict(root='f' * 64), dict(data=self.tsv + b'extra\t1\n'), dict(symlink=True),
                        dict(name='../packages.tsv'), dict(name='docker.asc')]:
             with self.subTest(kwargs=kwargs), self.fixture(**kwargs), self.assertRaises(ValueError):
