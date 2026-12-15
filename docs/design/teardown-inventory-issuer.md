@@ -536,7 +536,13 @@ ancestor, including a bind mount’s original directory under another name.
 It refuses nested mounts under protected trees and checks that optional
 installation roots stay present or absent across both walks. The alias
 test uses independently opened directory descriptors and simulated mount
-paths. A successful lookup cannot reserve a name or authorize a write.
+paths. The fixture uses a private tmpfs directory as its filesystem root.
+With the production root descriptor, `/` must itself be writable and the
+output must share its mount. Exclusions cover DATA, the workspace and
+the fixed [installation paths](../../internal/nodeteardown/output_linux.go).
+Before enabling a writer, authenticate and exclude any separately
+configured recovery directories or external inputs. A successful lookup
+cannot reserve a name or authorize a write.
 
 Output remains future work. Emit only the deterministic request, at most
 4 MiB, via [exclusive protected output](../../internal/nodeteardown/output_linux.go)
