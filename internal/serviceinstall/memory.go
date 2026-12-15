@@ -196,6 +196,15 @@ func validateHostMemory(p Plan) error {
 	if e != nil {
 		return e
 	}
+	return validateObservedHostMemory(p, total)
+}
+
+// validateObservedHostMemory also checks offline observations without reading
+// the reviewing machine's /proc. The policy belongs to the reviewed host total.
+func validateObservedHostMemory(p Plan, total uint64) error {
+	if p.Config.ResourcePolicy == nil {
+		return nil
+	}
 	if total != p.Snapshot.MemoryTotalBytes {
 		return errors.New("host total changed since plan")
 	}

@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import secrets
 import time
-from android_managed_contract import measure_local, local_headroom, SHAPE, SHAPE_SHA, MIB, bind_profile
+from android_managed_contract import validate_input_paths, measure_local, local_headroom, SHAPE, SHAPE_SHA, MIB, bind_profile
 from android_persistent_acceptance import validate_candidate, private_read, unique_object, KERNEL_SHA, TEXT_IME_SHA
 
 
@@ -40,9 +40,7 @@ def load(path,binary_directory):
     if not isinstance(pins,dict) or set(pins)!={'control-plane','node-agent','guest-agent','vmctl'}:raise ValueError('Four binary pins required')
     for name,pin in pins.items():
         if not isinstance(pin,str) or not re.fullmatch('[0-9a-f]{64}',pin) or hashlib.sha256(private_read(Path(binary_directory)/name,128<<20)).hexdigest()!=pin:raise ValueError('Binary pin mismatch')
-    for name in ('candidate','apk','kernel'):
-        p=Path(value[name])
-        if not p.is_absolute() or str(p)!=value[name] or '..' in p.parts:raise ValueError('Noncanonical Android input')
+    validate_input_paths(value['candidate'], value['apk'], value['kernel'])
     if not isinstance(value['apk_sha256'],str) or not re.fullmatch('[0-9a-f]{64}',value['apk_sha256']) or hashlib.sha256(private_read(Path(value['apk']),64<<20)).hexdigest()!=value['apk_sha256']:raise ValueError('APK pin mismatch')
     return dict(value,api_only=True)
 

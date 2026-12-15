@@ -94,6 +94,14 @@ class ManagedAndroidTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'available_memory_bytes'):
                     load('/config','/bins')
             memory.return_value = available
+            for name, bad in [('candidate', '/'), ('kernel', '//kernel'), ('apk', '/initrd'),
+                              ('snapshot_initrd', '/initrd\x00'), ('kernel', None), ('apk_sha256', None),
+                              ('kernel', '/inputs/caf\udcc3\udca9')]:
+                original = value[name]
+                value[name] = bad
+                with self.subTest(field=name), self.assertRaises(ValueError):
+                    load('/config','/bins')
+                value[name] = original
             value['cycles']=3
             with self.assertRaises(ValueError):load('/config','/bins')
             value['cycles']=100;value['binary_sha256']['vmctl']='0'*64

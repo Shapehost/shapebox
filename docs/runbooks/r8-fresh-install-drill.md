@@ -886,7 +886,8 @@ Expected: no `ac-persistent-` namespace, `0`, and no output from `find`.
 After step 7 drains the workload, record the boot ID and the installed node's
 ID, sequence and last heartbeat immediately before reboot. Use the
 administrator session for the node query and the guest root session for
-the boot ID and reboot.
+the boot ID and reboot. Record the [paired observations](#offline-reboot-review)
+before and after this step.
 
 ```sh
 cat /proc/sys/kernel/random/boot_id
@@ -1459,3 +1460,43 @@ It accepts up to 4,096 lines of at most 128 KiB each. Preserve the private
 input when it refuses. The output summarizes sampled times only. It cannot
 establish completeness, continuous readiness, authentic collection, or
 successful renewal under workload. Recheck live readiness before mutation.
+
+## Offline reboot review
+
+At step 8 collect one sample immediately before reboot and one after
+the node returns to Ready. Keep any intermediate failures and journal
+observations separately. In the administrator session **on the Linux
+guest**, create a new private file on persistent storage for this pair
+only. Use the same file after reboot. Restore the connection arguments,
+file path and function in the new session. Keep clocks synchronized.
+
+```bash
+record_r8_boot() {
+  local boot started inventory observed
+  boot=$(cat /proc/sys/kernel/random/boot_id) || return 1
+  started=$(awk '$1 == "btime" {print $2}' /proc/stat) || return 1
+  inventory=$(shapebox user nodes "${connection[@]}") || return 1
+  observed=$(date -u +%s%N) || return 1
+  printf '%s %s %s %s\n' "$boot" "$started" "$observed" "$inventory" >> "${R8_BOOT_SAMPLES:?}"
+}
+```
+
+Check the result of each call and stop on failure. Review the two lines
+offline against the independently enrolled ID, using the drill checkout.
+
+```sh
+python3 -IB scripts/lab/r8_heartbeat_review.py --reboot "${NODE_ID:?}" < "${R8_BOOT_SAMPLES:?}"
+```
+
+Both observations must pass the single-node checks from step 6. Boot ID
+and generation must change. The generation digest includes the boot ID.
+The reboot must follow the first observation and the new heartbeat must
+follow boot. Linux reports boot time in whole seconds. A heartbeat in
+that same second is inconclusive, as is a reboot in the second of the
+first observation. The reviewer refuses either case. The sequence must
+advance but can skip values while the observer reconnects.
+
+The report omits identifiers. It cannot authenticate the samples, prove
+prompt collection, establish when qualification ran or verify startup
+without manual intervention. Check units, networking, credentials,
+journal and sweep results separately. Preserve the private records.

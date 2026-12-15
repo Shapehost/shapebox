@@ -34,10 +34,17 @@ func TestCanaryMustBelongToItsOwnSteadyWorkload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// Timing and contradictory outcomes also invalidate the run.
+			// Machine and lifecycle semantics remain canary-specific.
+			wantRecorded := "fail"
+			switch name {
+			case "unknown step", "invalid machine", "missing machine":
+				wantRecorded = "pass"
+			}
 			for _, rep := range []Report{single, both} {
 				c := check(rep, "run_canary_verifications")
-				if rep.Pass || c == nil || c.Target != "A" || c.Status != "fail" || c.Final != 0 || check(rep, "recorded_run").Status != "pass" {
-					t.Errorf("unqualified verification accepted: pass=%v check=%+v", rep.Pass, c)
+				if rep.Pass || c == nil || c.Target != "A" || c.Status != "fail" || c.Final != 0 || check(rep, "recorded_run").Status != wantRecorded {
+					t.Errorf("unexpected verification verdict: pass=%v check=%+v recorded=%+v", rep.Pass, c, check(rep, "recorded_run"))
 				}
 			}
 			a.events[1] = valid

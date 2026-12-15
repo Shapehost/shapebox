@@ -35,6 +35,26 @@ covers the concurrent prebuild with live synthetic writers. This
 additional run checks the two migrations together on one connection
 pool per schema.
 
+## Interruption after committing schema 101, 15 December 2026
+
+The [placement test](../../migrations/machine_node_write_once_integration_test.go)
+now interrupts 102 after its enabled trigger and ledger entry are visible
+in the transaction. The database already holds a machine, its incarnation
+and its reservation. Rollback removes the trigger and its function, and
+a temporary placement change still passes deferred checks at 101.
+The test rolls back that change, retries 102 and confirms that the
+same placement change fails. The original index identity, first 101
+ledger rows and three placement records survive both rollback and retry.
+
+On `af3ec5a60` with this test, all four subtests passed three times
+on disposable PostgreSQL 16.16 in 5.886 seconds. Integration vet passed.
+The private socket-only cluster was stopped and removed.
+
+```sh
+go test -tags integration ./migrations -race -count=3 -v \
+  -run 'Test(MachineNodeWriteOnce|PopulatedUpgrade100Through102)$'
+```
+
 ## Verification
 
 Go 1.27.3 on macOS ARM64 used disposable PostgreSQL 16.16 clusters
@@ -69,4 +89,26 @@ go test -p 1 -race -v -count=3 -tags integration \
 go test -p 1 -race -v -count=1 -tags integration -timeout=15m ./migrations
 go vet -p 1 ./migrations
 go vet -p 1 -tags integration ./migrations
+```
+
+## Populated migration 0099 to 0100 follow-up, 2026-12-15
+
+On `af3ec5a60` with the accompanying test, PostgreSQL 16.16 held one
+open grant and one each voided, expired and reported. The test stopped
+the migration after the new index and ledger entry became visible in
+the transaction. Rollback removed both. Retry installed the index,
+the 0099 plan refused the newer schema, and reapplying 0100 preserved
+the index identity. The upgrade head, grants, outcomes and prior
+migration rows matched the original fixture throughout.
+
+All five selected tests passed three times with race detection in
+8.293 seconds. Integration vet passed. The private socket-only
+cluster was stopped and removed. This covers transactional database
+recovery with synthetic grants. Installed service interruption and
+rollback still require their own drill.
+
+```sh
+go test -tags integration ./migrations -race -count=3 -v \
+  -run 'Test(NodeUpgradeHistory|UpgradeIssuerMigrationFrom98|UpgradeUnresolvedIndexFrom99|PopulatedUpgrade)'
+go vet -tags integration ./migrations
 ```

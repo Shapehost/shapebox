@@ -3,6 +3,8 @@
 package migrations
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -68,6 +70,48 @@ func TestMachineNodeWriteOnce(t *testing.T) {
  INSERT INTO machine_reservations(machine_id,node_id,project_id,vcpus,memory_mib,disk_mib) VALUES('a','b','p',1,320,1024);
  SET CONSTRAINTS ALL IMMEDIATE;`
 			if upgrade {
+				// Unlike the paired migration from 100, the index and its
+				// ledger entry are already committed when 102 starts.
+				snapshot := func() string {
+					t.Helper()
+					var data string
+					if err := db.QueryRowContext(ctx, `SELECT jsonb_build_array(
+ 'outbox_runtime_age'::regclass::oid,
+ (SELECT jsonb_agg(s ORDER BY version) FROM schema_migrations s WHERE version<=101),
+ (SELECT to_jsonb(m) FROM machines m),
+ (SELECT to_jsonb(i) FROM machine_incarnations i),
+ (SELECT to_jsonb(r) FROM machine_reservations r))::text`).Scan(&data); err != nil {
+						t.Fatal(err)
+					}
+					return data
+				}
+				before := snapshot()
+				interrupted := errors.New("stop before placement migration commit")
+				err := applyWith(ctx, db, migrationPlan()[:102], func(ctx context.Context, tx *sql.Tx) error {
+					var ready bool
+					if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM schema_migrations WHERE version=102)
+ AND EXISTS(SELECT FROM pg_trigger WHERE tgrelid='machines'::regclass
+ AND tgname='machines_node_write_once' AND tgenabled='O'
+ AND tgfoid='reject_machine_node_change()'::regprocedure)`).Scan(&ready); err != nil {
+						return err
+					}
+					if !ready {
+						return errors.New("placement migration incomplete before interruption")
+					}
+					return interrupted
+				})
+				if !errors.Is(err, interrupted) {
+					t.Fatal("unexpected placement migration outcome", err)
+				}
+				var clean bool
+				if err := db.QueryRowContext(ctx, `SELECT to_regprocedure('reject_machine_node_change()') IS NULL
+ AND NOT EXISTS(SELECT FROM pg_trigger WHERE tgrelid='machines'::regclass AND tgname='machines_node_write_once')`).Scan(&clean); err != nil || !clean {
+					t.Fatal("placement migration residue", err)
+				}
+				if ledgerCount(t, ctx, db) != 101 || snapshot() != before {
+					t.Fatal("rollback changed schema 101 or machine placement")
+				}
+				// Exercise the old placement behavior after rollback.
 				tx, err := db.BeginTx(ctx, nil)
 				if err != nil {
 					t.Fatal(err)
@@ -83,8 +127,11 @@ func TestMachineNodeWriteOnce(t *testing.T) {
 				if err := tx.Rollback(); err != nil {
 					t.Fatal(err)
 				}
-				if err := Apply(ctx, db); err != nil {
+				if err := apply(ctx, db, migrationPlan()[:102]); err != nil {
 					t.Fatal(err)
+				}
+				if ledgerCount(t, ctx, db) != 102 || snapshot() != before {
+					t.Fatal("retry changed committed index, prior ledger or machine placement")
 				}
 			}
 			if err := Apply(ctx, db); err != nil {

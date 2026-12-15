@@ -88,3 +88,47 @@ still require the release under test, ordinary accounts in distinct projects,
 denial across all route classes and membership removal through the installed
 CLI during active terminal and desktop sessions. This run used no browser,
 real VM, node transport certificate exchange or installed service.
+
+## Revocation before ticket use on 15 December
+
+At `2457eb7b9` both [terminal](../../internal/httpapi/gateway_membership_integration_test.go)
+and [desktop](../../internal/httpapi/desktop_integration_test.go) gateways
+accepted a WebSocket upgrade before membership removal. The user had
+already obtained a one-use ticket. Submitting it after removal closed
+the connection with 4401 before stream data. The login still worked.
+A new ticket request failed. The only existing ticket for each session
+remained unconsumed with no attachment ID. The terminal sent no node
+request and the desktop created no attachment.
+
+The initial run at `5de8ac8fa` skipped the opt-in desktop expiry case.
+The repeat included the new database assertions and enabled natural
+lease expiry. Control reconnection was busy with 29.979 seconds remaining
+on the original lease and succeeded after expiry. This case is distinct
+from permission loss.
+
+Go 1.27.3 ran the two gateway tests with race detection on macOS ARM64
+against disposable PostgreSQL 16.16 over loopback. All eight desktop
+and both terminal cases passed without skips. The cluster stopped and
+was removed. Installed L03 remains open.
+
+```sh
+SHAPEBOX_DESKTOP_LEASE_EXPIRY=1 go test -tags integration -race -p 1 -v -count=1 \
+  -run '^Test(TerminalGatewayMembershipRemoval|DesktopGatewayOneUseModeAndIndependentRevocation)$' ./internal/httpapi
+```
+
+## Active preview and terminal lease on 15 December
+
+At `ff42bb33d` the [preview regression](../../internal/httpapi/preview_sec60_integration_test.go)
+opened a streaming HTTP response and read the first guest bytes before
+removing membership. The next request returned HTTP 409 in 4.021 ms.
+The existing response ended unexpectedly and the guest disconnected
+5.003 seconds after removal. The client context was still live. The
+database had no remaining live attachment, no new node open occurred
+and the owner could still use the preview.
+
+The terminal case also verified that neither attachment ID nor expiry
+was set on the terminal session after a refused ticket. Both tests
+passed under the race detector on macOS ARM64 with disposable
+PostgreSQL 16.16. The preview used synthetic TLS metadata and a
+loopback HTTP guest. These are sample times, not an installed latency
+guarantee. V2 and L03 remain open.

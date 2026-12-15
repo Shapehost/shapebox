@@ -850,7 +850,26 @@ and an older event behind it. The candidate stays at sequence 1,000.
 A signature on a later event alone cannot establish the exact boundary.
 No comparison checks legal holds, creates a checkpoint or removes events.
 
-This implementation covers the initial unpruned epoch. Sequence numbers
+The [offline replay constructor](../../internal/audit/checkpoint.go)
+accepts independently retained signed checkpoints ending at the chosen
+boundary. It verifies key succession and signatures, then requires the
+first retained event to follow that sequence and name the signed hash.
+With no retained events, the head must equal the signed sequence and
+digest. The receipt counts only replayed events. Its hash-only result
+leaves the suffix unanchored. This check cannot prove the omitted events,
+the selection of the boundary, completeness of the supplied checkpoints
+or the export's freshness.
+
+The [database regression](../../internal/audit/retention_checkpoint_integration_test.go)
+simulates an export by selecting only events after the boundary. All rows
+remain present. Dropping the first retained row produces `seq_gap`.
+Supplying a differently signed predecessor hash produces `chain_break`.
+[Unit tests](../../internal/audit/checkpoint_test.go) also cover key
+rotation, sequence exhaustion and the genesis hash. The verifier rejects
+a checkpoint with no representable successor. A final event at the
+largest signed 64-bit sequence cannot wrap back to a negative sequence.
+
+The database implementation covers the initial unpruned epoch. Sequence numbers
 start at one, so the sequence determines the event count. The internal
 framing follows §3.1 with the §2.4 length prefixes. The installation ID
 is 32 bytes. Sequence and creation time in Unix microseconds use eight

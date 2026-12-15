@@ -38,6 +38,7 @@ range began after `cfa584ab`. The tree pass used a fresh Git archive.
 | `93401c9a3` | 1,212 | 322 | 6,518 | 0 / 0 / 0 / 0 |
 | `5a56c6901` | 1,241 | 331 | 6,547 | 0 / 0 / 0 / 0 |
 | `d11f934e6` | 1,255 | 336 | 6,561 | 0 / 0 / 0 / 0 |
+| `85a22a873` | 1,312 | 360 | 6,618 | 0 / 0 / 0 / 0 |
 
 All three reports on the first revision identified the same
 `generic-api-key` match in [the desktop comparator](../../scripts/lab/compare_desktop.py#L47),

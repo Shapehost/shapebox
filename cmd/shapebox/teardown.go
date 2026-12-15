@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +10,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/inventorycodec"
 	"github.com/shapehost/shapebox/internal/nodeteardown"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
@@ -128,15 +127,13 @@ func teardownInputs(planPath, requestPath, requestPin, decisionPath string, env 
 			*reason = "invalid_arguments"
 			return in, errors.New("inventory request pin must be 64 lowercase hex characters")
 		}
-		b, err := nodeteardown.ReadProtectedFile(requestPath, 4<<20)
+		b, err := nodeteardown.ReadProtectedFile(requestPath, inventorycodec.MaxRequestBytes)
 		if err != nil || nodeteardown.FileSHA256(b) != requestPin {
 			*reason, *path = nodeteardown.RefusalInventoryRequestShape, requestPath
 			return in, errors.New("inventory request unreadable or pin mismatch")
 		}
-		var q hostruntime.RecoveryInventoryRequest
-		d := json.NewDecoder(bytes.NewReader(b))
-		d.DisallowUnknownFields()
-		if d.Decode(&q) != nil || d.Decode(&struct{}{}) != io.EOF {
+		q, err := inventorycodec.DecodeRequest(b)
+		if err != nil {
 			*reason, *path = nodeteardown.RefusalInventoryRequestShape, requestPath
 			return in, errors.New("invalid inventory request")
 		}

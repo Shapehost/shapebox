@@ -3,14 +3,13 @@
 package nodeteardown
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/inventorycodec"
 )
 
 // rebootV3Request builds the version 3 inventory request that a v3-capable
@@ -42,20 +41,15 @@ func rebootV3Request(t *testing.T, workspace string) hostruntime.RecoveryInvento
 	}
 }
 
-// strictRequest round-trips a request through the exact decoding shapebox
-// teardown applies to the operator's request file (cmd/shapebox/teardown.go:
-// DisallowUnknownFields and a single value), so the planner sees what a
-// request file from another tool version decodes to.
+// strictRequest uses the same decoder as teardown-plan and teardown-apply.
 func strictRequest(t *testing.T, q hostruntime.RecoveryInventoryRequest) hostruntime.RecoveryInventoryRequest {
 	t.Helper()
 	raw, err := json.Marshal(q)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out hostruntime.RecoveryInventoryRequest
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&out) != nil || d.Decode(&struct{}{}) != io.EOF {
+	out, err := inventorycodec.DecodeRequest(raw)
+	if err != nil {
 		t.Fatal("request file does not decode strictly")
 	}
 	return out

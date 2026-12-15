@@ -156,18 +156,32 @@ func (rep *Report) recordedRunCheck(info RunInfo, samples []Sample, events []Eve
 			c.Detail = problem
 			return c
 		}
+		// All non-drain events contribute to the failure ratio. A valid
+		// first event cannot excuse later successes outside this run.
+		workload := false
 		for _, e := range events {
-			if info.duringSteady(e.Phase, e.Time) && e.Action != "" && !strings.HasPrefix(e.Action, "drain_") && (e.Outcome == "success" || e.Outcome == "failure") {
-				// Compare cleanup with this run's own final observations.
-				// Shared leak checks can use a later tenant's final scrape.
-				if c.Detail = info.drainProblem(samples, events); c.Detail != "" {
-					return c
-				}
-				c.Status = "pass"
+			if strings.HasPrefix(e.Action, "drain_") {
+				continue
+			}
+			if !info.duringSteady(e.Phase, e.Time) {
+				c.Detail = "workload action outside steady interval"
 				return c
 			}
+			if e.Action == "" || (e.Outcome != "failure" && (e.Outcome != "success" || e.Error != "")) {
+				c.Detail = "missing workload action or invalid outcome"
+				return c
+			}
+			workload = true
 		}
-		c.Detail = "no completed steady workload action"
+		if !workload {
+			c.Detail = "no completed steady workload action"
+			return c
+		}
+		// Compare cleanup with this run's own final observations.
+		// Shared leak checks can use a later tenant's final scrape.
+		if c.Detail = info.drainProblem(samples, events); c.Detail == "" {
+			c.Status = "pass"
+		}
 	}
 	return c
 }

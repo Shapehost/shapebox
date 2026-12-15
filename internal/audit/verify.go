@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 )
 
 // Verification results (design §3.6). With no signed checkpoints and no
@@ -63,10 +64,11 @@ var Limits = []string{
 }
 
 // Verifier checks a chain row by row, in seq order.
+// Its zero value verifies from genesis, like NewVerifier(1).
 type Verifier struct {
 	receipt Receipt
 	prev    []byte
-	next    int64
+	last    int64
 	started bool
 }
 
@@ -76,11 +78,7 @@ func NewVerifier(fromSeq int64) *Verifier {
 	if fromSeq < 1 {
 		fromSeq = 1
 	}
-	v := &Verifier{next: fromSeq}
-	if fromSeq == 1 {
-		v.prev = make([]byte, 32)
-	}
-	return v
+	return &Verifier{last: fromSeq - 1}
 }
 
 func (v *Verifier) fail(seq int64, kind string) {
@@ -99,16 +97,23 @@ func (v *Verifier) Add(r Row) {
 		return
 	}
 	if !v.started {
+		if v.last == 0 {
+			v.prev = make([]byte, sha256.Size)
+		}
 		v.receipt.FirstSeq = r.Seq
 		v.started = true
 	}
 	v.receipt.LastSeq = r.Seq
 	v.receipt.Events++
-	if r.Seq != v.next {
-		v.fail(v.next, KindSeqGap)
+	if v.last == math.MaxInt64 {
+		v.fail(v.last, KindSeqGap)
 		return
 	}
-	v.next++
+	if r.Seq != v.last+1 {
+		v.fail(v.last+1, KindSeqGap)
+		return
+	}
+	v.last = r.Seq
 	if r.Schema != Schema {
 		v.fail(r.Seq, KindSchemaUnknown)
 		return
@@ -144,7 +149,7 @@ func (v *Verifier) Finish(headSeq int64, headHash []byte) Receipt {
 	v.receipt.MAC, v.receipt.Signatures, v.receipt.Anchor = "unchecked", "none", "none"
 	v.receipt.Limits = append([]string(nil), Limits...)
 	if !v.Failed() {
-		last := v.next - 1
+		last := v.last
 		switch {
 		case headSeq != last:
 			v.fail(min(headSeq, last)+1, KindHeadMismatch)
@@ -289,7 +294,7 @@ func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 			break
 		}
 	}
-	if fromSeq > headSeq+1 && v.receipt.Events == 0 {
+	if headSeq < math.MaxInt64 && fromSeq > headSeq+1 && v.receipt.Events == 0 {
 		return Receipt{}, &FromSeqBeyondHeadError{FromSeq: fromSeq, HeadSeq: headSeq}
 	}
 	receipt := v.Finish(headSeq, headHash)

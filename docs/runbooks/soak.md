@@ -493,7 +493,11 @@ If the harness cannot record a sample, action, stream session or phase
 update, it stops scheduling work and returns an error. Work already in
 progress can finish. Normal drain and preservation rules still apply. The
 runner syncs and closes its records before publishing a finish time.
-The [`recorded_run` check](#drain-evidence) requires each run to finish and record at least one non-drain action outcome within its own steady interval.
+The [`recorded_run` check](#drain-evidence) requires each run to finish
+and record at least one workload action. Every non-drain event must name
+an action and record success or failure during that run’s steady interval.
+A success with an error category fails the check. These rules also apply
+to each tenant in a combined report.
 Preserve incomplete evidence and inspect any remaining resources before
 starting another run.
 

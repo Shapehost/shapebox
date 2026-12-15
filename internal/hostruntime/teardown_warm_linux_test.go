@@ -23,6 +23,11 @@ func teardownWarmFixture(t *testing.T, mixed bool) (RecoveryInventoryRequest, fu
 	if mixed {
 		configure = func(q *RecoveryInventoryRequest) { configureInventoryLane(t, q) }
 	}
+	return teardownWarmConfigured(t, mixed, configure)
+}
+
+func teardownWarmConfigured(t *testing.T, mixed bool, configure func(*RecoveryInventoryRequest)) (RecoveryInventoryRequest, func(string, string, uint32) PersistentOwnership, PersistentStatus) {
+	t.Helper()
 	q, suspended, resumed, _, add := inventoryCheckpointFixtureWithDiskSize(t, configure, true, true, teardownDiskBytes)
 	root := q.FleetProfile.Workspace
 	owner := q.Owners[0].OwnerOperationID

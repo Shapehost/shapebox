@@ -135,9 +135,50 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 		}
 		return r
 	}
+	// Replay a simulated retained export. Only the SELECT lower bound
+	// changes. The original rows and head stay intact in PostgreSQL.
+	replay := func(c SignedCheckpoint, after int64) Receipt {
+		t.Helper()
+		v, err := NewVerifierAfterCheckpoint(ctx, id, pin, []SignedCheckpoint{c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := f.Runtime.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		tables := tablesIn(f.Schema)
+		var headSeq int64
+		var headHash []byte
+		if err := tx.QueryRowContext(ctx, "SELECT seq,row_hash FROM "+tables.head).Scan(&headSeq, &headHash); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT "+rowColumns+" FROM "+tables.events+" WHERE seq>$1 ORDER BY seq", after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			row, err := scanRow(rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v.Add(row)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return v.Finish(headSeq, headHash)
+	}
 	const old = eventRetention + 24*time.Hour
 	first := appendRows(1, old, false)
 	boundary := appendRows(PageSize-1, old, false)
+	// Before the concurrent append the signed prefix covers every row.
+	if got := replay(boundary, boundary.Seq); got.Result != ResultPassUnanchoredTail || got.Failure != nil ||
+		got.Events != 0 || got.FirstSeq != 0 || got.LastSeq != 0 || got.HeadSeq != boundary.Seq || got.Anchor != "none" {
+		t.Fatal("empty suffix at expired head", got)
+	}
 	review(f.Owner, ErrWriterRole, boundary)
 	review(f.Runtime, ErrCheckpointSignature)
 	cfg := f.RuntimeConfig()
@@ -171,9 +212,23 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
+	if got := replay(boundary, want.Seq); got.Result != ResultPassUnanchoredTail || got.Failure != nil ||
+		got.Events != 2 || got.FirstSeq != want.FirstRetainedSeq || got.LastSeq != blocked.Seq || got.HeadSeq != blocked.Seq ||
+		got.Anchor != "none" || got.Signatures != "none" || got.MAC != "unchecked" {
+		t.Fatal("expected the fresh row and the older row behind it", got)
+	}
+	if got := replay(boundary, want.FirstRetainedSeq); got.Result != ResultFail || got.Failure == nil ||
+		got.Failure.Kind != KindSeqGap || got.Failure.Seq != want.FirstRetainedSeq {
+		t.Fatal("missing first retained row", got)
+	}
 	badBoundary := boundary
 	badBoundary.RowHash[0] ^= 1
 	signFixture(&badBoundary, key)
+	// Keep the export valid but give it a different signed predecessor.
+	if got := replay(badBoundary, want.Seq); got.Result != ResultFail || got.Failure == nil ||
+		got.Failure.Kind != KindChainBreak || got.Failure.Seq != want.FirstRetainedSeq {
+		t.Fatal("wrong signed predecessor", got)
+	}
 	review(f.Runtime, ErrCheckpointMismatch, badBoundary, blocked)
 	bad := blocked
 	bad.RowHash[0] ^= 1

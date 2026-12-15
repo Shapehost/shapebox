@@ -446,8 +446,24 @@ Require `typed_teardown_completed` for this proof.
   This path covers paired teardown only. The issuer must keep the original
   descriptor open until the read finishes.
 
-Share the diagnostic's duplicate-key, UTF-8, depth and schema checks with the
-composer and teardown decoder. Emit only the deterministic request, at most
+The diagnostic and both teardown commands now use a
+[shared decoder](../../internal/inventorycodec/decode.go). Teardown accepts
+at most 4 MiB. The diagnostic retains its 8 MiB limit for each request and
+current observation. Each file must contain one UTF-8 JSON object with
+exact, case-sensitive field names and no repeated members at any level.
+The decoder rejects unknown names, case aliases, duplicates spelled with
+JSON escapes and nesting deeper than 64 levels below the root. Both paths
+check the SHA-256 of the original bytes before decoding. The reader still
+decides version support and returns typed refusals for version 3.
+
+The [private paired preview](../../internal/nodeteardown/inventory_paired_linux.go)
+composes compact v2 JSON with operation-sorted owners on each of three
+walks. It compares the SHA-256 of those exact bytes across walks, uses
+the teardown decoder and requires a lossless round trip before inspecting
+the decoded request. The graph digest is checked separately. Neither
+the request nor its digest leaves this comparison.
+
+Output remains future work. Emit only the deterministic request, at most
 4 MiB, via [exclusive protected output](../../internal/nodeteardown/output_linux.go)
 under trusted parents outside installation and workspace trees, root-owned
 `0600`. Report counts and exact-byte SHA-256 only. Supply identical
@@ -509,3 +525,86 @@ Host identity, service state, plan, plan revalidation, authority and keys
 were synthetic. No independent witness participated in the full comparator
 test. Changes between observations or after the last check remain possible.
 This exercise grants no installed teardown or apply authority.
+
+### Signed capture and fork comparison
+
+The [offline comparator test](../../internal/nodeteardown/teardown_comparator_linux_test.go)
+on `d11f934e6` plus this test change adds four independently re-signed
+substitutions. Each changes the capture receipt digest, fork command
+digest, fork specification digest or the manifest digest shared by both
+records. The last case preserves agreement between the signed records.
+All four reached the first local drain under lock and returned an error
+with no preview before another authority observation. A fifth case returned
+false from the final plan check after three authority observations and
+two walks. The comparator stopped before a third walk. Both planner
+blockers remained in every case.
+
+Go 1.27.3 built the two Linux ARM64 test binaries with cgo disabled.
+The isolated Alpine fixture above passed all ten cases three times
+without skips. Linux ARM64 vet passed for `internal/nodeteardown`.
+The container had no machine ID and used byte copies. This fixture has
+one source and one fork. It does not cover the full two-fork mixed
+installation, independent signing custody or real service and plan
+changes. INS-46 still requires a trusted issuer and installed L14 evidence.
+
+### Ordinary and warm forks under the same lock
+
+The [paired fixture](../../internal/hostruntime/teardown_comparator_linux_test.go)
+now exercises both the single-fork control and the retained history shape
+from the [December incident](../reports/r8-fresh-install-drill-2026-12-13.md#final-cleanup-and-open-finding).
+One source stopped without a resume. The other stopped after one warm
+resume. Their two deleted snapshots, two local forks and four terminal
+owners share a qualification generation. The comparator matches each
+fork to its snapshot ID and reads the warm checkpoint cleanup history.
+
+In the mixed case the signed omission removes only the warm fork proof.
+The other substitutions target the warm pair while preserving the first.
+Every omission and digest substitution returned an error and empty preview
+on the first walk. Stable controls before and after the probes completed
+all three walks. Both inventory blockers remained in every case.
+
+This is still an offline fixture. The store and journals are local, but
+guest execution, service state, host identity and signing authority are
+synthetic. The test removes no installed records, enables no applicable
+plan and provides no L14 receipt or reinstall evidence.
+
+Go 1.27.3 built the Linux ARM64 tests on `55ab6896f` with these fixture
+changes. In the isolated Alpine environment above, 11 comparator cases
+per history passed three times each (66 executions). `TestTeardownWarmStop`
+and `TestTeardownWarmMixed` each passed three times, including the refusal
+of recovery registration. Nothing skipped. Linux ARM64 vet passed for
+hostruntime and nodeteardown. The workspace used byte copies and lacked
+a machine ID.
+
+## Private request comparison on 15 December 2026
+
+On the shared decoder at `f31abb6bd` with these changes, the
+[request pin fixture](../../internal/nodeteardown/inventory_paired_request_linux_test.go)
+checked the exact digest, detached nested fields, three-walk limit and
+11 rejection cases. The full comparator also changed the pinned runtime
+capacity before walk two or three. Each substitution returned an error
+and an empty preview at the affected walk. Stable controls finished all
+three walks. Both inventory blockers remained.
+
+The isolated Linux ARM64 setup above ran the pin test and both comparator
+histories three times. All 33 rejection cases and 78 comparator cases
+passed without skips. Linux ARM64 vet passed for nodeteardown. The
+workspace used byte copies. Service state, installation authority and
+keys remained synthetic. No installed plan, output file or apply
+authorization was produced.
+
+## Independent journal observations on 15 December 2026
+
+The [Linux fixture](../../internal/nodeteardown/inventory_journal_linux_test.go)
+now derives the local owner list from deleted snapshots and their forks
+under the DATA lock. It reads the accepted generation and terminal
+receipts through a duplicate of the pinned workspace descriptor. The
+signed export supplies no owner IDs to that read. A substituted
+qualification receipt returned no records. The comparator still checks
+installed trust and repeats its own journal reads during each walk.
+
+Both fixture histories passed three times with Go 1.27.3 on isolated
+Linux ARM64 (78 comparator cases). The six protected CLI input cases
+also passed on `6f7926553`. These checks used private temporary files
+and synthetic authority. The journal reader is test-only. Installed
+teardown and reinstall still need independent evidence.

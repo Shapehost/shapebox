@@ -2352,3 +2352,45 @@ evidence and the dated human decision.
   At `6ec0b3898` the four new Go unit tests and the two PostgreSQL
   machine tests passed under the race detector. All 36 Python inventory
   tests passed including the retained runtime document digest.
+
+## Offline upgrade, teardown and audit checks on 15 December
+
+- [INS-01](../../design/node-service-upgrade.md) now checks the installed
+  memory budget and observed total even with policy alone. Four invalid
+  observations passed before the fix. Linux rejected drift under the
+  review lock. The installed interruption and rollback drill remains open.
+- [INS-46](../../design/teardown-inventory-issuer.md#ordinary-and-warm-forks-under-the-same-lock)
+  exercised two histories, including two forks and one warm source.
+  All 66 offline cases preserved the blockers. No installed plan was issued.
+- [SEC-82](../../reports/sec82-route-suspend-2026-12-15.md) exercised
+  retired routes and settled suspend history. Six Linux runs passed.
+- [SEC-07](../../design/audit-log.md#8-implementation-status) now has
+  offline replay from a signed predecessor. Before `67846971c` the
+  verifier accepted a sequence wrapping from the largest to the smallest
+  signed 64-bit value in a synthetic chain. The regression now refuses it.
+  The PostgreSQL fixture left all events intact. Hold authority, export
+  custody and enforced expiry are still outstanding.
+
+## Release and integration evidence on 15 December
+
+- The [real two-build test](../../../scripts/lab/test_release_n_build.py)
+  at `85a22a8734a5595e19eb4eda53ebc5c81c9cd1f4` reproduced the archive
+  with SHA-256 `917711034ab26abd1fe60f3d9b0f6e7da33e4f5b872aec8ad5b181c3b8f708a2`.
+  Matching changes to the product, toolchain, format and archive in
+  both builds failed verification. Substituting the disposable public
+  key also failed. Restoring the inputs reproduced the original record.
+  The test removed the private output and checkout. Production signing,
+  delivery and installed qualification remain open.
+- At `a1e72b6bd` the audit race suite passed 58 top-level tests and
+  skipped two opt-in cadence cases. With `SHAPEBOX_TEST_AUDIT_CADENCE=1`
+  all 60 passed on disposable PostgreSQL 16.16. The five-minute cadence
+  model used 115,200 events and 58,756,095 checkpoint bytes with no
+  unsigned tail. Simulated timestamps do not demonstrate 400 days of
+  operation or automated expiry.
+- At `1efb03563` six [migration checks](../../reports/s36-migration-confirmation-2026-12-14.md)
+  and five audit tests passed with race detection. They included retry
+  with populated history across 0099 to 0100, interrupted 0102 with
+  0101 committed, and read-only suffix replay from a signed checkpoint.
+- [Local alert delivery](../../reports/s34-alertmanager-delivery-2026-12-14.md#envelope-and-webhook-checks-on-15-december)
+  passed with stricter envelope and webhook checks. Installed monitoring
+  and owner receipt remain open.

@@ -4,7 +4,7 @@ SEC-03,blocker,accepted-risk,S43,,G7,../../security/findings-register.md#sec-03,
 SEC-04,high,open,S23,L09,G7,../../security/findings-register.md#sec-04,Excluded prefixes refused locally - installed versioning pending,../../reports/s23-minio-bucket-protection-2026-12-14.md
 SEC-63,medium,fixed,G7,,G7,../../security/findings-register.md#sec-63,verify on impact,
 SEC-06,high,accepted-risk,S43,,G7,../../security/findings-register.md#sec-06,check scope,
-SEC-07,high,open,S37,,G7,../../security/findings-register.md#sec-07,Audit buffer reuse fixed - anchoring and retention open,execution.md#release-and-audit-verification
+SEC-07,high,open,S37,,G7,../../security/findings-register.md#sec-07,Signed predecessor replay tested. Independent export and retention enforcement remain open.,../../design/audit-log.md#8-implementation-status
 SEC-91,medium,fixed,G7,,G7,../../security/findings-register.md#sec-91,verify on impact,
 SEC-08,high,open,S21,L17,G7,../../security/findings-register.md#sec-08,offline origin diagnostic passed - public qualification pending,../../runbooks/preview-domain.md#check-two-proposed-origins-offline
 SEC-09,medium,fixed,G7,,G7,../../security/findings-register.md#sec-09,verify on impact,
@@ -15,7 +15,7 @@ SEC-13,medium,open,S37,L06,G7,../../security/findings-register.md#sec-13,pending
 SEC-15,medium,open,S33,L13,G7,../../security/findings-register.md#sec-15,pending,
 SEC-16,medium,fixed,G7,,G7,../../security/findings-register.md#sec-16,verify on impact,
 SEC-65,low,fixed,G7,,G7,../../security/findings-register.md#sec-65,verify on impact,
-SEC-82,low,open,S38,,G7,../../security/findings-register.md#sec-82,Three direct journal readers checked. Remaining paths and full policy entry still open.,../../reports/sec82-journal-readers-2026-12-15.md
+SEC-82,low,open,S38,,G7,../../security/findings-register.md#sec-82,Direct reads and repair tested. Policy reached workspace lock. Post-lock checks remain open.,../../reports/sec82-route-suspend-2026-12-15.md
 SEC-86,low,fixed,G7,,G7,../../security/findings-register.md#sec-86,verify on impact,
 SEC-90,low,open,S38,,G7,../../security/findings-register.md#sec-90,196 Linux journal checks passed. Remaining descriptor work and installed fleet coverage open.,../../reports/s38-sec90-journal-coverage-2026-12-15.md
 SEC-87,low,accepted-risk,S43,,G7,../../security/findings-register.md#sec-87,check scope,
@@ -107,7 +107,7 @@ REL-14,high,fixed,G7,,G7,../../security/findings-register.md#rel-14,verify on im
 REL-15,medium,fixed,G7,,G7,../../security/findings-register.md#rel-15,verify on impact,
 REL-16,low,fixed,G7,,G7,../../security/findings-register.md#rel-16,verify on impact,
 REL-17,low,fixed,G7,,G7,../../security/findings-register.md#rel-17,verify on impact,
-INS-01,blocker,open,S03,L10,G1,../../security/findings-register.md#ins-01,signed head and canonical records tested - installed upgrade outstanding,execution.md#source-verification
+INS-01,blocker,open,S03,L10,G1,../../security/findings-register.md#ins-01,Signed plan and locked memory observations checked. Installed upgrade outstanding.,../../design/node-service-upgrade.md
 INS-02,high,open,S11,L03,G1,../../security/findings-register.md#ins-02,local access review - retain baseline status,../../design/identity-access-matrix.md
 INS-03,high,open,S07,L18,G1,../../security/findings-register.md#ins-03,inventory reviewed - retain baseline status,../../reports/hardware-admission-2026-12-13.md
 INS-04,high,open,S16,L07,G1,../../security/findings-register.md#ins-04,pending,
@@ -191,7 +191,7 @@ BRW-12,low,open,S12,L02,G3,../../security/findings-register.md#brw-12,Fresh qual
 BRW-13,low,open,S20,L02,G3,../../security/findings-register.md#brw-13,Loopback terminal echo measured. Native input methods and installed targets pending.,../../reports/brw-13-terminal-echo-2026-12-14.md
 BRW-14,low,fixed,G3,,G3,../../security/findings-register.md#brw-14,verify on impact,
 BRW-15,low,open,S21,L17,G3,../../security/findings-register.md#brw-15,fixed for installed private warm wake only at 21481528e,execution.md#private-preview-and-release-evidence
-BRW-16,blocker,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-16,Gateway isolation and idle membership removal verified locally - installed L03 pending,../../reports/s20-membership-revocation-2026-12-14.md
+BRW-16,blocker,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-16,Pre-issued tickets and active sessions rejected locally after removal. Installed L03 pending.,../../reports/s20-membership-revocation-2026-12-14.md
 BRW-17,high,needs-lab-evidence,S20,L02,G3,../../security/findings-register.md#brw-17,pending,
 BRW-18,medium,needs-lab-evidence,S19,L02 L13,G3,../../security/findings-register.md#brw-18,pending,
 BRW-19,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-19,Separate B1 run approved. Immediate recovery counts. Prove expiry independently.,../../reports/s20-browser-lifecycle-2026-12-14.md#browser-closure-and-lease-expiry
@@ -494,7 +494,7 @@ LAB-05,medium,open,S29,,G0,../../security/findings-register.md#lab-05,Interrupte
 LAB-06,medium,open,S29,,G0,../../security/findings-register.md#lab-06,Archived stall observations separated - cause open,../../reports/s29-interrupted-progress-2026-12-14.md
 LAB-07,medium,open,S39,,G0,../../security/findings-register.md#lab-07,Short jobs recheck parent state - installed verification open,../../reports/s39-parent-capacity-rechecks-2026-12-14.md
 LAB-08,medium,open,S39,,G0,../../security/findings-register.md#lab-08,Intermediate sample comparison passed. Original attribution remains open.,../../reports/s39-parent-drift-2026-12-14.md
-LAB-09,medium,open,S05,L01,G0,../../security/findings-register.md#lab-09,49691007d requires before and after forwarding evidence on the same boot. Installed restoration pending.,../../runbooks/r8-fresh-install-drill.md#8-node-reboot-10-min
+LAB-09,medium,open,S05,L01,G0,../../security/findings-register.md#lab-09,Paired boot and heartbeat evidence reviewer tested offline. Installed restoration pending.,../../runbooks/r8-fresh-install-drill.md#offline-reboot-review
 LAB-10,low,fixed,G0,,G0,../../security/findings-register.md#lab-10,verify on impact,
 LAB-11,low,fixed,G0,,G0,../../security/findings-register.md#lab-11,verify on impact,
 LAB-12,low,open,S06,L01,G0,../../security/findings-register.md#lab-12,fixed within stated scope. 19 November lab02 effective configuration verified. Repeat on the L01 candidate.,../../reports/lab-transport-2026-12-13.md#lab02-evidence-reconciliation-on-14-december
@@ -696,6 +696,6 @@ TST-150,low,fixed,G7,,G7,../../security/findings-register.md#tst-150,verify on i
 GOV-01,high,open,S39,,G7,../../security/findings-register.md#gov-01,G1 active on both branches. G2 review inventory prepared. Owner review remains open.,../../reports/g2-integration-delta-2026-12-15.md
 GOV-02,low,fixed,G7,,G7,../../security/findings-register.md#gov-02,verify on impact,
 GOV-03,low,fixed,G7,,G7,../../security/findings-register.md#gov-03,verify on impact,
-INS-46,high,open,S01,L14,G1,../../security/findings-register.md#ins-46,mixed histories and restricted assignment review passed - installed issuer and L14 open,../../design/teardown-freshness.md
+INS-46,high,open,S01,L14,G1,../../security/findings-register.md#ins-46,Two-fork offline comparator passed. Trusted issuer and installed L14 remain open.,../../design/teardown-inventory-issuer.md#ordinary-and-warm-forks-under-the-same-lock
 SNP-59,high,open,S22,L02 L09,G4,../../security/findings-register.md#snp-59,needs-lab-evidence,execution.md#snapshots
 SNP-60,medium,open,S22,L02,G4,../../security/findings-register.md#snp-60,needs-lab-evidence,execution.md#snapshots

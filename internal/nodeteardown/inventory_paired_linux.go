@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"reflect"
 	"slices"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/inventorycodec"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
@@ -47,12 +49,55 @@ func (pin *pairedRootPin) terminalsUnchanged(ctx context.Context, expected []hos
 	return err == nil && slices.Equal(current, expected) && checkpointLive(ctx)
 }
 
+// Keep only the exact request digest between walks. The graph is a
+// projection of the request and its digest cannot substitute for this pin.
+type pairedRequestPin struct {
+	digest string
+	walks  int
+}
+
+func (pin *pairedRequestPin) compose(v inventoryPreview, root hostruntime.RecoveryRootDescriptor, profile hostruntime.Profile, limits hostruntime.FleetLimits) (hostruntime.RecoveryInventoryRequest, bool) {
+	var zero hostruntime.RecoveryInventoryRequest
+	if pin.walks >= 3 || v.Version != 2 || v.GenerationWorkspaceRole != hostruntime.RecoveryQualificationLane || len(v.Owners) == 0 || len(v.Owners) > 1024 {
+		return zero, false
+	}
+	// The signed preview has already sorted the authenticated claims.
+	// Refuse a different order instead of changing it during composition.
+	for i := 1; i < len(v.Owners); i++ {
+		if v.Owners[i-1].OwnerOperationID >= v.Owners[i].OwnerOperationID {
+			return zero, false
+		}
+	}
+	q := hostruntime.RecoveryInventoryRequest{
+		Version: v.Version, GenerationWorkspaceRole: v.GenerationWorkspaceRole, NodeID: v.NodeID, Root: root,
+		FleetProfile: profile, FleetLimits: limits, OldGeneration: v.OldGeneration, Owners: v.Owners,
+	}
+	raw, err := json.Marshal(q)
+	if err != nil || len(raw) > inventorycodec.MaxRequestBytes {
+		return zero, false
+	}
+	digest := FileSHA256(raw)
+	if pin.walks != 0 && digest != pin.digest {
+		return zero, false
+	}
+	// Inspect the exact decoded bytes. Reject any lossy encoding and keep
+	// nested slices and pointers independent of the authenticated inputs.
+	decoded, err := inventorycodec.DecodeRequest(raw)
+	if err != nil || !reflect.DeepEqual(decoded, q) {
+		return zero, false
+	}
+	pin.digest = digest
+	pin.walks++
+	return decoded, true
+}
+
 // Offline experiment only. Requires a verified installation, bound decision,
 // and independently observed owner receipts. The planner keeps its DATA lock
 // for the entire comparison. Never emit the request.
 func (p *planner) comparePairedInventoryLocked(signed inventoryExport, review inventoryReview, local inventoryObservation, host Host, revalidate func() bool) (inventoryPreview, error) {
 	var pin *pairedRootPin
 	var graphDigest string
+	var request pairedRequestPin
 	var original []hostruntime.TeardownTerminal
 	defer func() {
 		if pin != nil {
@@ -128,9 +173,9 @@ func (p *planner) comparePairedInventoryLocked(signed inventoryExport, review in
 		} else if !slices.Equal(original, terminals) {
 			return empty, false
 		}
-		q := hostruntime.RecoveryInventoryRequest{
-			Version: v.Version, GenerationWorkspaceRole: v.GenerationWorkspaceRole, NodeID: v.NodeID, Root: root,
-			FleetProfile: profile, FleetLimits: p.ip.Config.Runtime.Capacity, OldGeneration: v.OldGeneration, Owners: v.Owners,
+		q, ok := request.compose(v, root, profile, p.ip.Config.Runtime.Capacity)
+		if !ok {
+			return empty, false
 		}
 		graph, err := hostruntime.InspectTeardownPreviewLocked(p.ctx, q, p.env.heldData)
 		if err != nil || !pairedOwnerResultsMatch(local.Owners, graph) {
@@ -172,7 +217,7 @@ func (p *planner) comparePairedInventoryLocked(signed inventoryExport, review in
 		defer after.close()
 		return actual, after.mount == pin.mount && after.descriptor.SHA256() == root.SHA256() && pin.terminalsUnchanged(p.ctx, original)
 	}, revalidate)
-	if err != nil || p.ctx.Err() != nil {
+	if err != nil || p.ctx.Err() != nil || request.walks != 3 {
 		return inventoryPreview{}, errInventoryPreview
 	}
 	return preview, nil

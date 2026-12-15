@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,7 +25,19 @@ func TestTeardownPreviewFixture(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Fatal("requires disposable Linux root")
 	}
-	q, add := inventoryFixture(t)
+	for _, mixed := range []bool{false, true} {
+		name := "ordinary"
+		if mixed {
+			name = "ordinary and warm"
+		}
+		t.Run(name, func(t *testing.T) { teardownComparatorFixture(t, mixed) })
+	}
+}
+
+// Install synthetic lane evidence before the warm fixture binds the
+// checkpoint, its source and the resumed runtime to this generation.
+func teardownComparatorQualification(t *testing.T, q *RecoveryInventoryRequest) (string, string) {
+	t.Helper()
 	profile := q.FleetProfile
 	lane, err := laneWorkspace(profile)
 	deletedPairCheck(t, err)
@@ -69,12 +83,36 @@ func TestTeardownPreviewFixture(t *testing.T) {
 	inventoryJSON(t, lane.Workspace, "operations/"+testID+".receipt.json", r)
 	inventoryJSON(t, profile.Workspace, "qualification-provenance/"+testID+".capture.json", capture)
 	inventoryJSON(t, profile.Workspace, "qualification-provenance/"+testID+".accepted.json", accepted)
+	return signer.PublicKey(), capture.ReceiptSHA256
+}
+
+func teardownComparatorFixture(t *testing.T, mixed bool) {
+	t.Helper()
+	var public, receipt string
+	configure := func(q *RecoveryInventoryRequest) {
+		public, receipt = teardownComparatorQualification(t, q)
+	}
+	var q RecoveryInventoryRequest
+	var add func(string, string, uint32) PersistentOwnership
+	if mixed {
+		q, add, _ = teardownWarmConfigured(t, true, configure)
+	} else {
+		q, add = inventoryFixture(t)
+		configure(&q)
+	}
+	profile := q.FleetProfile
 	addOrdinaryTeardownPair(t, &q, add)
+	slices.SortFunc(q.Owners, func(a, b RecoveryOwnerClaim) int { return strings.Compare(a.OwnerOperationID, b.OwnerOperationID) })
 	before := deletedOwnerTree(t, profile.Workspace)
+	pairs := 1
+	if mixed {
+		pairs = 2
+	}
 	raw, err := json.Marshal(struct {
 		Request                    RecoveryInventoryRequest
 		Public, Challenge, Receipt string
-	}{q, signer.PublicKey(), testID, capture.ReceiptSHA256})
+		Pairs                      int
+	}{q, public, testID, receipt, pairs})
 	deletedPairCheck(t, err)
 	bin, err := os.Executable()
 	deletedPairCheck(t, err)
@@ -86,10 +124,10 @@ func TestTeardownPreviewFixture(t *testing.T) {
 	defer root.Close()
 	history, err := VerifyDeletedSnapshotHistoryAt(t.Context(), root)
 	deletedPairCheck(t, err)
-	if len(history) != 1 {
-		t.Fatal("expected one closed pair")
+	if len(history) != pairs {
+		t.Fatal("wrong number of closed pairs")
 	}
-	for _, name := range []string{"qualification/operations/" + testID + ".receipt.json", history[0].Records[4].Path} {
+	for _, name := range []string{"qualification/operations/" + testID + ".receipt.json", history[pairs-1].Records[4].Path} {
 		f, err := os.OpenFile(filepath.Join(profile.Workspace, name), os.O_RDWR, 0)
 		deletedPairCheck(t, err)
 		defer f.Close()

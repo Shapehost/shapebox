@@ -115,3 +115,22 @@ and no capabilities. The accepted delay, accepted retry and retained
 failure tests passed three times each. Linux ARM64 and AMD64 vet passed.
 The container was removed. These results show that a successful probe
 well within its own deadline can still follow an expired heartbeat.
+
+## Pending renewal at the control plane
+
+The [PostgreSQL regression](../../internal/enrollment/renewal_delay_integration_test.go)
+at `780f4dc8e` simulated a 133-second gap with an expired prior
+qualification and a pending challenge still within its lifetime.
+The control plane refused the pending result while the heartbeat was
+stale. A fresh heartbeat with the same generation allowed acceptance.
+An intervening heartbeat without a generation invalidated the pending
+challenge even after the original digest returned. In that case the
+test required a new challenge in a higher epoch. Both paths checked
+replay and exactly two qualification acceptance events, initial and recovered.
+
+The regression passed three times with Go race instrumentation and
+disposable PostgreSQL 16.16. It shifted fixture timestamps without
+waiting 133 seconds. It does not show uninterrupted readiness or identify
+the cause of the Paris shutdown. The separate [R8 reboot check](../runbooks/r8-fresh-install-drill.md#offline-reboot-review)
+checks sampled evidence only. All five synthetic reviewer tests passed
+with Python 3.9, 3.11, 3.12 and 3.13 at `fe9edf8fa`.

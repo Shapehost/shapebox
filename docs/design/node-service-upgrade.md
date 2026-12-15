@@ -1656,8 +1656,9 @@ must agree. Supply each consumed envelope digest and its signed authorization ID
 including rolled-back attempts. A nil map, an interrupted journal or a different receipt head
 requires recovery. S08 must refuse missing, forked or unreadable records
 before constructing evidence. A successful return only passes this one check.
-Memory, file ownership, drain, exclusive runtime ownership, credential and
-trust-format compatibility still need their own checks. The current v2
+Live process identity and cgroup enforcement, file ownership, drain,
+exclusive runtime ownership, credential and trust-format compatibility
+still need their own checks. The current v2
 compatibility record adds only the epoch. The trust fields proposed in §7.6
 are absent.
 
@@ -1671,9 +1672,17 @@ The [K7 decision](../decisions-brief.md#keys-and-custody) allows a separate
 typed, recorded host-local security override. This slice implements no
 override, changes no floor and leaves fleet reporting unchanged.
 
-The pre-intent check requires the live helper cgroup device and inode. When
-the installation enables a resource envelope, the running node must also
-match the policy, host memory, capacity and qualification reserve. The
+For installations with a resource policy, the [offline host check](../../internal/serviceinstall/upgrade_plan_authority.go)
+requires the observed `MemTotal` to equal the installed plan's recorded
+total and [validates the memory budget](../../internal/serviceinstall/memory.go)
+against it, even without a resource envelope. The [locked review](../../internal/serviceinstall/upgrade_issuer_next_linux.go)
+checks the fresh host observation as well as the earlier proposal evidence.
+These checks use supplied observations and cannot establish that the node
+and helper processes are running under the intended cgroup limits.
+
+The pre-intent check requires the helper cgroup device and inode. With
+a resource envelope, the observed generation must also match the policy,
+host memory, capacity and qualification reserve. The
 [envelope probe](../../internal/hostruntime/resource_envelope_linux.go)
 needs the running node process. Stages 5 and 10 therefore need a separate
 reviewed continuity check while the node is stopped. Repeat the full probe

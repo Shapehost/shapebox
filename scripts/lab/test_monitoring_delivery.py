@@ -1,6 +1,7 @@
 """CI coverage for the loopback fixtures, without installing monitoring services."""
 from http.client import HTTPConnection
 from http.server import HTTPServer
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -103,12 +104,133 @@ class MonitoringDelivery(unittest.TestCase):
                 patch.object(prom.time, "sleep"), self.assertRaises(RuntimeError):
             prom.wait_for(1234, expected, "firing", 15)
 
+    @staticmethod
+    def receive_mail(smtp, wire):
+        # Feed SMTP bytes directly to the sink. No listener or mail server.
+        handler = SimpleNamespace(server=smtp, connection=SimpleNamespace(settimeout=lambda _: None),
+                                  rfile=BytesIO(wire.encode()), wfile=BytesIO())
+        am.Mail.handle(handler)
+
+    def test_smtp_requires_one_owner_and_the_exact_critical_alert(self):
+        owner = "RCPT TO:<owner@example.invalid>"
+        other = "RCPT TO:<other@example.invalid>"
+        subject = f"Subject: [FIRING:1] {prom.CRITICAL} fixture shapebox-control-plane (critical)"
+        push = SimpleNamespace(receipts=[("/alertmanager", "beta-owner", "firing",
+                                          [(prom.CRITICAL, "firing")])])
+
+        def deliver(commands, headers=subject):
+            lines = ["MAIL FROM:<alerts@example.invalid>", *commands,
+                     "DATA", headers, "", "fixture", ".", "QUIT", ""]
+            smtp = SimpleNamespace(receipts=[])
+            self.receive_mail(smtp, "\r\n".join(lines))
+            self.assertEqual(len(smtp.receipts), 1)
+            am.verify_delivery(smtp, push, prom.CRITICAL, "firing")
+
+        deliver([owner])
+        deliver([other, "RSET", "MAIL FROM:<alerts@example.invalid>", owner])
+        for commands, headers in (
+            ([other, owner], subject),
+            ([owner, owner], subject),
+            ([owner, "RSET"], subject),
+            ([owner], subject.replace(prom.CRITICAL, prom.CRITICAL + "Extra")),
+            ([owner], f"Subject: [FIRING:1] {prom.WARNING} {prom.CRITICAL}"),
+            ([owner], subject + "\r\nSubject: second"),
+        ):
+            with self.subTest(commands=commands, headers=headers), self.assertRaises(RuntimeError):
+                deliver(commands, headers)
+
+    def test_smtp_resolution_cannot_reuse_firing_envelope(self):
+        smtp = SimpleNamespace(receipts=[])
+        push = SimpleNamespace(receipts=[("/alertmanager", "beta-owner", state, [(am.NAME, state)])
+                                         for state in ("firing", "resolved")])
+        envelope = "MAIL FROM:<alerts@example.invalid>\r\nRCPT TO:<owner@example.invalid>\r\n"
+        for second in ("", envelope):
+            smtp.receipts.clear()
+            wire = (f"{envelope}DATA\r\nSubject: [FIRING:1] {am.NAME}\r\n\r\n.\r\n"
+                    f"{second}DATA\r\nSubject: [RESOLVED] {am.NAME}\r\n\r\n.\r\nQUIT\r\n")
+            with self.subTest(fresh_envelope=bool(second)), patch.object(am.time, "sleep"):
+                self.receive_mail(smtp, wire)
+                self.assertEqual(len(smtp.receipts), 2)
+                if second:
+                    am.verify_delivery(smtp, push, am.NAME, "resolved")
+                else:
+                    with self.assertRaises(RuntimeError):
+                        am.verify_delivery(smtp, push, am.NAME, "resolved")
+
+    def test_webhook_requires_complete_critical_delivery(self):
+        def receive(payload):
+            body = json.dumps(payload).encode()
+            server = SimpleNamespace(receipts=[])
+            handler = SimpleNamespace(server=server, path="/alertmanager", rfile=BytesIO(body),
+                                      headers={"Content-Length": str(len(body))},
+                                      send_response=lambda status: self.assertEqual(status, 200),
+                                      end_headers=lambda: None)
+            am.Push.do_POST(handler)
+            self.assertEqual(len(server.receipts), 1)
+            return server
+
+        smtp = SimpleNamespace(receipts=[(b"FROM:<alerts@example.invalid>", (b"TO:<owner@example.invalid>",),
+                                          f"[FIRING:1] {am.NAME}")])
+        labels = {"alertname": am.NAME, "severity": "critical", "instance": "fixture"}
+        alert = {"labels": labels, "status": "firing"}
+        payload = {"receiver": "beta-owner", "status": "firing", "truncatedAlerts": 0, "alerts": [alert]}
+        am.verify_delivery(smtp, receive(payload), am.NAME, "firing")
+        for changed in (
+            dict(payload, truncatedAlerts=1),
+            dict(payload, truncatedAlerts=False),
+            {k: v for k, v in payload.items() if k != "truncatedAlerts"},
+            dict(payload, alerts=[dict(alert, labels=dict(labels, severity="warning"))]),
+            dict(payload, alerts=[dict(alert, labels={"alertname": am.NAME})]),
+            dict(payload, alerts=[alert, alert]),
+            dict(payload, alerts=[dict(alert, status="resolved")]),
+        ):
+            with self.subTest(payload=changed), self.assertRaises(RuntimeError):
+                am.verify_delivery(smtp, receive(changed), am.NAME, "firing")
+
+        resolved = dict(payload, status="resolved", alerts=[dict(alert, status="resolved")])
+        both = receive(payload)
+        both.receipts.extend(receive(resolved).receipts)
+        smtp.receipts.append((*smtp.receipts[0][:2], f"[RESOLVED] {am.NAME}"))
+        with patch.object(am.time, "sleep"):
+            am.verify_delivery(smtp, both, am.NAME, "resolved")
+
+    def test_failed_webhook_read_cannot_be_hidden_by_retry(self):
+        alert = {"labels": {"alertname": am.NAME, "severity": "critical"}, "status": "firing"}
+        body = json.dumps({"receiver": "beta-owner", "status": "firing",
+                           "truncatedAlerts": 0, "alerts": [alert]}).encode()
+        smtp = SimpleNamespace(receipts=[(b"FROM:<alerts@example.invalid>", (b"TO:<owner@example.invalid>",),
+                                          f"[FIRING:1] {am.NAME}")])
+        for failure in (None, TimeoutError, ConnectionResetError):
+            with self.subTest(failure=failure):
+                push = SimpleNamespace(receipts=[])
+
+                def read(size):
+                    self.assertEqual(push.receipts, [], "published an unfinished receipt")
+                    if failure:
+                        raise failure()
+                    # Complete JSON, but one byte short of the declared length.
+                    return body
+
+                handler = SimpleNamespace(server=push, path="/alertmanager", rfile=SimpleNamespace(read=read),
+                                          headers={"Content-Length": str(len(body) + 1)},
+                                          send_response=lambda status: None, end_headers=lambda: None)
+                am.Push.do_POST(handler)
+                self.assertEqual(push.receipts, [None])
+                handler.rfile = BytesIO(body)
+                handler.headers["Content-Length"] = str(len(body))
+                am.Push.do_POST(handler)
+                self.assertEqual(len(push.receipts), 2)
+                self.assertIsNotNone(push.receipts[1])
+                with self.assertRaises(RuntimeError):
+                    am.verify_delivery(smtp, push, am.NAME, "firing")
+
     def test_local_receivers_require_both_channels_and_no_warning_page(self):
         self.assertEqual(am.HOST, "127.0.0.1")
         with am.sink(socketserver.TCPServer, am.Mail) as smtp, am.sink(HTTPServer, am.Push) as push:
             def webhook(name, state):
-                payload = {"receiver": "beta-owner", "status": state,
-                           "alerts": [{"labels": {"alertname": name}, "status": state}]}
+                severity = "critical" if name == prom.CRITICAL else "warning"
+                payload = {"receiver": "beta-owner", "status": state, "truncatedAlerts": 0,
+                           "alerts": [{"labels": {"alertname": name, "severity": severity}, "status": state}]}
                 conn = HTTPConnection(am.HOST, push.server_port, timeout=3)
                 try:
                     conn.request("POST", "/alertmanager", json.dumps(payload))
