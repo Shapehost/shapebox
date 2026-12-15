@@ -1,6 +1,7 @@
 """Review the controller's existing R4 records offline. No guest input or actions."""
 
 import datetime
+import hashlib
 import json
 import re
 import sys
@@ -21,8 +22,23 @@ def utc(value):
     return datetime.datetime.fromisoformat(match[1]), (match[2] or '').ljust(9, '0')
 
 
-def review(raw, run, node):
-    """Input is revoke.sent followed by revoke.json and revoked.json."""
+def valid_timing(timing, revoke, revoked):
+    if set(timing) != {'clock', 'records_sha256', 'first', 'second'} or timing['clock'] != 'monotonic_ns':
+        return False
+    records = json.dumps([revoke, revoked], sort_keys=True, separators=(',', ':'), allow_nan=False).encode('ascii')
+    if timing['records_sha256'] != hashlib.sha256(records).hexdigest():
+        return False
+    for interval in (timing['first'], timing['second']):
+        if set(interval) != {'start_ns', 'end_ns'} or any(type(v) is not int for v in interval.values()):
+            return False
+        if not 0 < interval['start_ns'] < interval['end_ns'] < 2**63:
+            return False
+    # Slow inventory calls cannot contribute to the required wait.
+    return timing['second']['start_ns'] - timing['first']['end_ns'] >= 120_000_000_000
+
+
+def review(raw, run, node, *, timed=False):
+    """Read the three legacy files, plus revoked-timing.json only in timed mode."""
     if len(raw) > 65536 or not re.fullmatch(r'm1f-20[0-9]{6}-[a-z0-9]{1,12}', run) or not re.fullmatch(r'[0-9a-f]{32}', node):
         return False
     try:
@@ -31,6 +47,11 @@ def review(raw, run, node):
         revoke, end = decoder.raw_decode(body)
         rest = body[end:].lstrip(' \r\n\t')
         revoked, end = decoder.raw_decode(rest)
+        if timed:
+            rest = rest[end:].lstrip(' \r\n\t')
+            timing, end = decoder.raw_decode(rest)
+            if not valid_timing(timing, revoke, revoked):
+                return False
         if rest[end:].strip(' \r\n\t'):
             return False
         for record, step in ((revoke, 'revoke'), (revoked, 'revoked')):
@@ -83,6 +104,9 @@ def reject_constant(_):
 
 
 if __name__ == '__main__':
-    passed = len(sys.argv) == 3 and review(sys.stdin.buffer.read(65537), *sys.argv[1:])
-    print(json.dumps({'scope': 'r4_controller_records', 'passed': passed}, separators=(',', ':')))
+    timed = sys.argv[1:2] == ['--timed']
+    args = sys.argv[2:] if timed else sys.argv[1:]
+    passed = len(args) == 2 and review(sys.stdin.buffer.read(65537), *args, timed=timed)
+    scope = 'r4_timed_controller_records' if timed else 'r4_controller_records'
+    print(json.dumps({'scope': scope, 'passed': passed}, separators=(',', ':')))
     sys.exit(0 if passed else 1)

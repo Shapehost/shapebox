@@ -25,13 +25,17 @@ def load(filename):
 
 
 live = load('m1_followon/m1f_live.py')
+observer = load('m1_revocation_observer.py')
 review = load('m1_revocation_receipts.py').review
+TIMES = (1_000_000_000, 31_000_000_000, 151_000_000_000, 161_000_000_000)
 
 
 class Receipts(unittest.TestCase):
-    def records(self, second='2026-12-16T00:00:00.123456Z'):
+    def records(self, second='2026-12-16T00:00:00.123456Z', *, timing=None):
         first = {'state': 'Revoked', 'sequence': 7, 'last_heartbeat': '2026-12-16T00:00:00.123456Z'}
         times = ['2026-12-16T00:00:01Z', '2026-12-16T00:00:02Z', '2026-12-16T00:02:02Z']
+        if timing:
+            times[2] = '2026-12-16T00:02:42Z'
         with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(io.StringIO()):
             s = live.Session({'RUN': RUN, 'NODE': NODE, 'LOG_DIR': root})
             s.node = iter([dict(first, state='Ready'), first, dict(first, last_heartbeat=second)]).__next__
@@ -40,9 +44,69 @@ class Receipts(unittest.TestCase):
             s.vm = lambda *args: {'node_id': NODE, 'revoked': True, 'reason': 'decommission'}
             with patch.object(live, 'utc_now', side_effect=times), patch.object(live.time, 'sleep') as sleep:
                 self.assertEqual(live.step_revoke(s, NODE, NODE, True), 0)
-                self.assertEqual(live.step_revoked(s, 120), 0)
+                names = ['revoke.sent', 'revoke.json', 'revoked.json']
+                if timing:
+                    order = []
+                    ticks = iter(timing)
+
+                    def sample():
+                        order.append('clock')
+                        return next(ticks)
+
+                    original_read = s.node
+
+                    def read():
+                        order.append('read')
+                        return original_read()
+
+                    s.node = read
+                    sleep.side_effect = lambda _: order.append('wait')
+                    with patch.object(observer.time, 'monotonic_ns', side_effect=sample):
+                        self.assertEqual(observer.observe_revoked(live, s), 0)
+                    self.assertEqual(order, ['clock', 'read', 'clock', 'wait', 'clock', 'read', 'clock'])
+                    self.assertEqual(Path(s.record_path('revoked-timing')).stat().st_mode & 0o777, 0o600)
+                    names.append('revoked-timing.json')
+                else:
+                    self.assertEqual(live.step_revoked(s, 120), 0)
                 sleep.assert_called_once_with(120)
-            return b''.join((Path(s.dir) / name).read_bytes() for name in ('revoke.sent', 'revoke.json', 'revoked.json'))
+            return b''.join((Path(s.dir) / name).read_bytes() for name in names)
+
+    def test_timing(self):
+        raw = self.records(timing=TIMES)
+        self.assertTrue(review(raw, RUN, NODE, timed=True))
+        self.assertFalse(review(raw, RUN, NODE))
+        legacy = self.records()
+        self.assertFalse(review(legacy, RUN, NODE, timed=True))
+        for bad in (raw.replace(b'151000000000', b'150999999999'),  # one ns short despite a 160 s total
+                    raw.replace(b'31000000000', b'999999999'),
+                    raw.replace(b'161000000000', b'151000000000'),
+                    raw.replace(b'151000000000', b'9223372036854775808'),
+                    raw.replace(b'31000000000', b'true'),
+                    raw.replace(b'monotonic_ns', b'time_ns'),
+                    raw.replace(b'"start_ns":', b'"start_ns": 1, "start_ns":'),
+                    raw.replace(b'"end_ns":', b'"End_ns":'),
+                    raw.replace(b'00:02:42Z', b'00:02:43Z'),  # stale timing for a different receipt
+                    raw + b'{}'):
+            self.assertFalse(review(bad, RUN, NODE, timed=True))
+        for value, passed in ((raw, True), (legacy, False)):
+            p = subprocess.run([sys.executable, '-I', str(HERE / 'm1_revocation_receipts.py'), '--timed', RUN, NODE],
+                               input=value, capture_output=True, timeout=10)
+            self.assertEqual(p.returncode, 0 if passed else 1)
+            self.assertEqual(p.stderr, b'')
+            self.assertEqual(json.loads(p.stdout), {'scope': 'r4_timed_controller_records', 'passed': passed})
+
+    def test_timing_interruption(self):
+        with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(io.StringIO()):
+            s = live.Session({'RUN': RUN, 'NODE': NODE, 'LOG_DIR': root})
+            Path(s.dir).mkdir(mode=0o700)
+            s.write('revoke', {'outcome': 'pass'})
+            with patch.object(s, 'node', side_effect=[{}, live.VmError('unavailable')]) as reads, \
+                    patch.object(live.time, 'sleep'), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(observer.observe_revoked(live, s), 1)
+                self.assertEqual(Path(s.record_path('revoked-timing')).read_bytes(), b'')
+                with self.assertRaises(FileExistsError):
+                    observer.observe_revoked(live, s)
+                self.assertEqual(reads.call_count, 2)
 
     def test_command(self):
         raw = self.records()
