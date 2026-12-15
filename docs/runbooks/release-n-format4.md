@@ -209,17 +209,58 @@ provenance, workspace ownership, released holds or an authorized
 [teardown inventory](../design/teardown-inventory-issuer.md). INS-46
 and the installed teardown and reinstall drill remain open.
 
-## Review a synthetic default-mount baseline
+## Review a default-mount baseline
 
 Version 3 models an empty replacement environment on `/var/lib/shapebox`.
-It has **no live collector**. The pinned lab02 executable only checks
-the retained `LAB_DATA` mount. Its stdout cannot supply the version 3 observation.
 Keep the existing lab02 archives intact and the L01 and L14 holds in place.
+The pinned lab02 executable only checks the retained `LAB_DATA` mount.
+Its stdout cannot supply the version 3 observation.
 
-From a trusted checkout, use a protected, writer-exclusive fixture with
+The [replacement baseline collector](../../scripts/lab/default-mount-markers/main_linux.go)
+has separate marker and storage modes. Both have synthetic
+test coverage. A live result still requires a separately approved, quiescent
+Ubuntu 24.04 amd64 host, exclusive custody and independent target verification.
+Never run it on lab02. Build from a trusted checkout for Linux amd64 with
+`GOOS=linux GOARCH=amd64 go build -o default-mount-markers ./scripts/lab/default-mount-markers`.
+Verify the binary digest on the replacement host. Run each mode as root,
+using the approved lowercase SHA-256 of the staged
+`/opt/shapebox-input/node-agent` as `AGENT_SHA256`. Capture each stdout
+privately with its exact exit status.
+
+- Run `./default-mount-markers "$AGENT_SHA256"` for `teardown.markers`
+  and `teardown.marker_rc`. Exit 0 means no markers. Exit 1 means retained
+  evidence blocks the baseline.
+- Run `./default-mount-markers --storage-only "$AGENT_SHA256"` separately
+  for `storage`. Exit 0 meets the 64 GiB baseline floor. Exit 1 reports
+  insufficient space. The [storage check](../../scripts/lab/default-mount-markers/default_storage_linux.go)
+  walks from the filesystem root without following links. Ancestors must
+  be root:root without group or other write permission. DATA and its
+  immediate children `reports` and `runs` must be root:root mode 0700 on the
+  same XFS mount. Available bytes come from `fstatfs` on the checked DATA
+  descriptor. Physical backing, workload capacity and quotas still require
+  separate verification.
+
+Each invocation repeats installer preflight before and after its read-only
+observation. Both preflights must pass and agree on the six identity fields
+below. The collector requires `lstat` to report ENOENT on the legacy root
+before and after. These checks cannot rule out intervening changes. They use
+minimal memory and disk thresholds solely to observe identity.
+Keep the original stdout object for either exit 0 or 1. On any other status,
+transport failure or incomplete output, stop and reject the result.
+
+Collect the remaining fields in the same quiescent window. Use the
+[account observer](release-n-baseline-account.md) for `account` only on
+systems where local files are authoritative. It refuses configurations
+such as `files systemd`. Leave name service settings unchanged. Use the
+[path and unit observer](release-n-baseline-units.md) for `paths` and
+`units`. Keep both successful outputs and exit statuses privately.
+If either check refuses, stop. Do not infer absence from a failed lookup.
+
+On the review machine, use a protected, writer-exclusive fixture with
 the independently retained SHA-256 of its private format 4 `approval.json`.
-Set `BASELINE` to a separate private synthetic observation. Run on the
-review machine only.
+Set `BASELINE` to the complete private observation, including independent
+account, path, unit and storage observations. Keep synthetic inputs separate
+from host evidence.
 
 ```sh
 python3 -IB scripts/lab/release_n_reinstall_preflight.py \

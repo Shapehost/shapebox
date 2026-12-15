@@ -6,7 +6,8 @@ A zero exit covers only the observed baseline subset. The caller must separately
 validate host identity, evidence provenance, storage, issuer and current holds.
 For lab02 use --require-v2 with teardown-baseline stdout and exit status.
 For offline format 4 default-mount fixtures use --require-v3 APPROVAL SHA256.
-Only the approved target and mount are checked here. No live v3 collector.
+Only the approved target and mount are checked from the approval here.
+Use default-mount-markers for the v3 marker portion of a host observation.
 The default also accepts historical v1 flags without checking marker counts.
 
 Use only results of completed probes. For paths, absent means lstat returned
@@ -45,6 +46,9 @@ for unit in UNITS:
                          '/sys/fs/cgroup/system.slice/' + unit))
 
 PATHS = SHARED_PATHS | {DATA + '/' + name for name in DATA_NAMES}
+DEFAULT_DATA = '/var/lib/shapebox'
+DEFAULT_NAMES = DATA_NAMES + ('service-upgrade', 'workspace', 'recovery-registry', 'release-n-runtime')
+DEFAULT_PATHS = SHARED_PATHS | {DATA} | {DEFAULT_DATA + '/' + name for name in DEFAULT_NAMES}
 
 # Sanitized projections of independent name and numeric lookups. A null result
 # means authoritative absence, never an unavailable NSS source or lookup error.
@@ -141,8 +145,8 @@ def default_mount(o, approval_path, approval_pin):
     except v4.Refused as exc:
         raise ValueError('invalid target evidence') from exc
 
-    names = DATA_NAMES + ('service-upgrade', 'workspace', 'recovery-registry', 'release-n-runtime')
-    return SHARED_PATHS | {DATA} | {v4.DATA + '/' + name for name in names}
+    require(DEFAULT_DATA == v4.DATA)
+    return DEFAULT_PATHS
 
 
 def assess(raw, *, require_v2=False, default_approval=None):

@@ -1,0 +1,135 @@
+//go:build integration && (darwin || linux)
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/internal/pgtestcluster"
+	"github.com/shapehost/shapebox/migrations"
+)
+
+// Exercise psql, the actual inventory view and the verifier against a private
+// database. Only the fixture writer can change the synthetic qualification.
+func TestCaptureThroughPostgres(t *testing.T) {
+	cluster := pgtestcluster.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	conn, err := cluster.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := conn.Config()
+	if err := conn.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	db := stdlib.OpenDB(*cfg)
+	defer db.Close()
+	if err := migrations.Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("CREATE ROLE capture_reader LOGIN")
+	run("GRANT SELECT ON nodes,node_inventory,node_qualifications TO capture_reader")
+	in := fixture(t)
+	c := in.Capture
+	issued := time.Now().UTC().Truncate(time.Microsecond).Add(-10 * time.Second)
+	in.Expected.From = issued.UnixMicro()
+	in.Expected.Until = issued.Add(5 * time.Minute).UnixMicro()
+	c.Receipt.StartedAt = issued.Add(time.Second)
+	c.Receipt.CompletedAt = issued.Add(2 * time.Second)
+	receipt, err := json.Marshal(c.Receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := marshaledDigest(t, c.Receipt)
+	run(`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after,last_heartbeat_at,reported_generation,qualification_epoch)
+ VALUES($1,'lab-android','1',decode(repeat('ab',32),'hex'),now()-interval '1 hour',now()+interval '1 day',now(),$2,1)`, c.Node, c.Generation)
+	run(`INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at)
+ VALUES($1,$2,md5('request'),1,$3,$4,$5)`, c.Challenge, c.Node, c.Generation, issued, issued.Add(5*time.Minute))
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "request.json")
+	req, err := json.Marshal(map[string]any{"socket": cfg.Host, "port": cfg.Port, "database": cfg.Database, "schema": "public", "user": "capture_reader", "node": c.Node})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, req, 0600); err != nil {
+		t.Fatal(err)
+	}
+	psql, err := filepath.EvalSymlinks(filepath.Join(os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN"), "psql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureRow := func(name string, want bool) {
+		t.Helper()
+		dst := filepath.Join(dir, name)
+		cmd := exec.CommandContext(ctx, "python3", "-IB", "../android_qualification_capture.py", "--request", path, "--psql", psql, "--capture", dst)
+		stdout, err := cmd.Output()
+		if !want {
+			if e, ok := err.(*exec.ExitError); !ok || e.ExitCode() != 2 || len(stdout) != 0 {
+				t.Fatalf("%s expected refusal, got %v", name, err)
+			}
+			if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+				t.Fatal("unexpected capture")
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			SHA string `json:"capture_sha256"`
+		}
+		if json.Unmarshal(stdout, &result) != nil || result.SHA != fmt.Sprintf("%x", sha256.Sum256(raw)) {
+			t.Fatal("wrong capture digest")
+		}
+		// Match Python's sorted JSON without dropping extra fields or
+		// rounding 64-bit values through a floating-point representation.
+		wire, err := json.Marshal(map[string]any{"expected": in.Expected, "capture": json.RawMessage(raw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoder := json.NewDecoder(bytes.NewReader(wire))
+		decoder.UseNumber()
+		var fields any
+		if err := decoder.Decode(&fields); err != nil {
+			t.Fatal(err)
+		}
+		sorted, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if !verify(bytes.NewReader(sorted), &out) || out.String() != digest+"\n" {
+			t.Fatal("verifier rejected captured qualification")
+		}
+	}
+	captureRow("pending", false)
+	run(`UPDATE node_qualifications SET receipt=$1,receipt_sha256=$2,accepted_at=clock_timestamp(),valid_until=now()+interval '15 minutes'`, string(receipt), digest)
+	run(`UPDATE nodes SET qualification_id=q.id,qualification_valid_until=q.valid_until FROM node_qualifications q WHERE nodes.id=q.node_id`)
+	captureRow("accepted", true)
+	run(`UPDATE node_qualifications SET retired_at=clock_timestamp(),retirement_key=md5('retire')`)
+	captureRow("retired", false)
+}

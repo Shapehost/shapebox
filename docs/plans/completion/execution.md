@@ -2484,11 +2484,23 @@ data mount. It rejects a remaining upgrade journal or legacy tree.
 Sixteen offline tests passed. No live collector or replacement host was
 approved. Keep the 32 markers intact.
 
+The [replacement collectors](../../runbooks/release-n-format4.md#review-a-default-mount-baseline)
+now cover private marker counts, XFS identity and capacity, files-only
+account absence, 46 paths and six systemd units with synthetic tests.
+Dynamic account sources remain unsupported by the account collector.
+No current host observation or installation authority follows.
+The [Android service rehearsal](../../reports/android-builder-2026-12-15.md#offline-service-plan-rehearsal)
+used the rebuilt disks and a synthetic target. It verified the service
+plan offline and repeated the review with the same digest.
+
 The [Android qualification comparison](../../runbooks/android-qualification-review.md)
 at `78bdf68fe` checks the accepted receipt against the reviewed smoke
 profile, including the qualification workspace, network mode, runtime UID
-and retry setting. The PostgreSQL fixture tested the capture query before
-the stronger profile comparison. The [release comparison](../../reports/android-initrd-2026-12-15.md#comparison-with-public-main-on-15-december)
+and retry setting. The [private capture tool](../../../scripts/lab/android_qualification_capture.py)
+and verifier then passed three PostgreSQL 16.16 integration runs at
+`d03db2e67` with that comparison enabled. A read-only role obtained
+the accepted fixture and the tool refused pending and retired states.
+No live node was involved. The [release comparison](../../reports/android-initrd-2026-12-15.md#comparison-with-public-main-on-15-december)
 found a changed guest agent on public main. Keep the older Android image
 pair with its original build.
 
