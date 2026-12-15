@@ -502,7 +502,9 @@ func TestCleanRunPassesAndDrains(t *testing.T) {
 func TestCleanRunDrainsLeftMachines(t *testing.T) {
 	f := newFakeCluster()
 	rep := runFake(t, f, func(c *Config) {
-		c.Mix = Mix{Create: 3, StopStart: 2, Snapshot: 1, CheckpointCycle: 1, StoragePressure: 1}
+		// Without steady deletes, snapshots can strand every slot in
+		// stopped before pressure or checkpoint work gets a turn.
+		c.Mix = Mix{Create: 3, StopStart: 2, CheckpointCycle: 1, StoragePressure: 1}
 	})
 	if !rep.Pass {
 		t.Fatalf("clean run failed:\n%s", Markdown(rep))

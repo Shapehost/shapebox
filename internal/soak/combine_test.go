@@ -28,7 +28,7 @@ type fakeRun struct {
 	streams                 []StreamRecord // nil when the mix did not request streams
 	canary                  bool
 	publication             bool
-	pressure                bool
+	pressure, checkpoint    bool
 	finished                int
 	failedFinal, noFinished bool
 	// badFinal marks final samples (by minute) whose scrape failed.
@@ -78,8 +78,13 @@ func writeRun(t *testing.T, r fakeRun) string {
 	}
 	info := RunInfo{RunID: r.id, Duration: Duration{at(r.drain).Sub(at(r.steady))}, Targets: []string{"cp"}, Started: at(r.started), SteadyStart: at(r.steady), DrainStart: at(r.drain), Tolerances: tol, Interrupted: r.interrupted, DrainRemaining: r.drainRemaining}
 	info.StateCanary = r.canary
-	if r.pressure {
+	if r.checkpoint || r.pressure {
 		info.Workers = 2
+	}
+	if r.checkpoint {
+		info.Mix.CheckpointCycle = 1
+	}
+	if r.pressure {
 		info.Mix.StoragePressure = 1
 	}
 	if r.publication {

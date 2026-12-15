@@ -543,6 +543,9 @@ func (rep *Report) addWorkloadChecks(info RunInfo, events []Event) {
 	if info.Mix.StoragePressure > 0 {
 		rep.Checks = append(rep.Checks, runPressureCheck(info, events))
 	}
+	if info.Mix.CheckpointCycle > 0 {
+		rep.Checks = append(rep.Checks, runCheckpointCheck(info, events))
+	}
 }
 
 // Runner.exec records a successful guest command only on exit zero. The

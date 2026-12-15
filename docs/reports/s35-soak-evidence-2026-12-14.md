@@ -363,3 +363,25 @@ alongside 36 related reporting tests. Go vet passed for the soak package
 and harness on macOS ARM64 and for Linux AMD64 with cgo disabled.
 No guest data was written. Sustained disk pressure, concurrent snapshots
 and the 72-hour installed run remain open for M7-04.
+
+## Checkpoint cycle evidence on 15 December
+
+At `a7792440e` a successful stop/start canary could satisfy a runner
+configured for checkpoint cycles even when only another tenant completed
+a suspend and resume. Both the single and combined reports passed.
+The [new check](../../internal/soak/checkpoint_evidence.go) follows
+the worker and machine across the cycle. It accepts unrelated concurrent
+traffic and rejects split, failed, out-of-order or incomplete sequences.
+
+The [offline regression](../../internal/soak/checkpoint_evidence_test.go)
+exercised 12 recording cases and two repeated simulated cycles with
+canaries on and off. All 43 selected tests passed in three shuffled
+race-enabled runs on macOS. Go vet passed for the soak package and
+harness on macOS ARM64 and Linux AMD64 with cgo disabled.
+
+The drain fixture without steady deletes now leaves snapshots to the
+mixed workload. Otherwise all slots can end up stopped before either
+pressure or checkpoint work begins. Both clean drain tests passed eight
+times each under race detection with a temporary in-memory metrics
+transport in place of loopback HTTP. This evidence establishes report
+behavior only. The installed 72-hour workload remains open.

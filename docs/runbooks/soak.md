@@ -720,6 +720,7 @@ malformed scrapes and older recordings.
 | `leak_checks` | samples per target | no successful baseline or final sample for that target |
 | `state_loss` | canary events (only with `state_canary`; otherwise `skipped`) | any typed marker mismatch, or no verification completed ([canaries](#state-loss-canaries)) |
 | `kernel_objects` | `inventory/` per node (otherwise `skipped`) | an object only in the final inventory, or an incomplete pair ([inventory](#kernel-object-inventory)) |
+| `run_checkpoint_cycles` | each run with positive `mix.checkpoint_cycle`, alone or combined | no [completed steady checkpoint cycle](#per-run-canary-evidence) in that run |
 | `run_storage_pressure` | each run with positive `mix.storage_pressure`, alone or combined | no qualifying successful steady pressure command in that run |
 | `run_canary_verifications` | each run with canaries, alone or combined | no qualifying [steady lifecycle verification](#per-run-canary-evidence) in that run |
 | `run_stream_sessions` | `combine` per run with stream weight | no successful session with verified traffic during that run’s steady interval |
@@ -823,6 +824,15 @@ error-free success during that run's steady interval, with the steady
 phase, a harness machine label and a `stop_start`, `checkpoint_cycle` or
 `snapshot_restore` step. A recorded success can appear in the raw aggregate
 without qualifying for this check. See the [synthetic rehearsal](../reports/s35-soak-evidence-2026-12-14.md).
+
+With `mix.checkpoint_cycle` positive, `run_checkpoint_cycles` requires
+a successful steady suspend followed by a successful resume on the
+same machine and worker. If canaries are enabled, that worker must
+then record a successful `canary_verify` for `checkpoint_cycle` on
+the same machine. Timestamps must be in order. Other workers can run
+on other machines between these events. A separate restart verification
+or a peer’s cycle cannot fill the gap. Check RAM marker availability
+and planting failures separately before drawing conclusions about RAM.
 
 ## Storage path comparison
 
