@@ -68,3 +68,6 @@ export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 go test -tags integration -race -count=1 -v -run '^TestTeardownJointOrdinaryInventory$' ./internal/machines |
   tee "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointOrdinaryInventory (' "$tmp/result"
+for scenario in single restart; do
+  grep -q "^    --- PASS: TestTeardownJointOrdinaryInventory/$scenario (" "$tmp/result"
+done
