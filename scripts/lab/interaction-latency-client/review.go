@@ -93,7 +93,9 @@ func reviewTerminal(src io.Reader, requested int) (terminalRanks, bool) {
 			latencies = append(latencies, s.LatencyNS)
 		}
 	}
-	if finish.Sub(start) < minimum || summarize(r.Samples) != r.Summary {
+	// Even the minimum must leave time for a final drain and close.
+	// Only the wall window includes login before terminal creation.
+	if minimum >= terminalLifetime || finish.Sub(start) < minimum || summarize(r.Samples) != r.Summary {
 		return none, false
 	}
 	slices.Sort(latencies)

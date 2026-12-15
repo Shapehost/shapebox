@@ -38,6 +38,7 @@ const (
 	maxSamples       = 2000
 	maxWarmup        = 100
 	clearEvery       = 40
+	terminalLifetime = time.Hour
 	pointerBox       = 32
 	pointerOffset    = 120
 	maxDesktopWidth  = 1280
@@ -393,7 +394,7 @@ func (c *client) terminal(ctx context.Context, r *Receipt) ([]Sample, error) {
 			ID string `json:"id"`
 		} `json:"terminal"`
 	}
-	spec := map[string]int{"rows": 24, "cols": 80, "idle_timeout_ms": 120000, "max_lifetime_ms": 3600000}
+	spec := map[string]int{"rows": 24, "cols": 80, "idle_timeout_ms": 120000, "max_lifetime_ms": int(terminalLifetime.Milliseconds())}
 	if e := c.request(ctx, base, map[string]any{"key": nonce(), "open_spec": spec}, 202, &created); e != nil {
 		return nil, e
 	}
