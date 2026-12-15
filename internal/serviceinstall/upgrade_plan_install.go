@@ -79,6 +79,7 @@ func (s upgradeCurrentSource) initialPins(ctx context.Context, snapshot upgradeS
 		!ticketRecordsCoherent("", done.Files, done.State, done.MountTarget) {
 		return zero, ErrRecoveryRequired
 	}
+	var installedPreflightSHA256 string
 	for _, r := range done.Files {
 		if r.Device == 0 {
 			return zero, ErrRecoveryRequired
@@ -87,6 +88,7 @@ func (s upgradeCurrentSource) initialPins(ctx context.Context, snapshot upgradeS
 			source := i.NodeConfig
 			if r.Path == configRoot+"/preflight.json" {
 				source = i.HelperPreflight
+				installedPreflightSHA256 = r.SHA256
 			}
 			installed, err := DeriveTeardownFile(p, r.Path, []byte(source))
 			if err != nil || hash(installed) != r.SHA256 {
@@ -101,7 +103,7 @@ func (s upgradeCurrentSource) initialPins(ctx context.Context, snapshot upgradeS
 		}
 	}
 	raw, err := json.Marshal(done)
-	if err != nil || string(raw) != i.Completion {
+	if err != nil || string(raw) != i.Completion || installedPreflightSHA256 == "" {
 		return zero, ErrRecoveryRequired
 	}
 
@@ -129,7 +131,8 @@ func (s upgradeCurrentSource) initialPins(ctx context.Context, snapshot upgradeS
 	}
 	for _, entry := range m.Files {
 		if entry.Path == "bin/node-agent" && entry.Mode == 0755 && size > 0 && entry.Size == size && entry.SHA256 == p.Agent.SHA256 {
-			return upgradeHistoryPins{release: m.Version, dataFloor: c.Record.NodeRollbackFloor, securityFloor: c.Epoch(), plan: p.Digest, nonPublishers: nonPublishers}, nil
+			return upgradeHistoryPins{release: m.Version, dataFloor: c.Record.NodeRollbackFloor, securityFloor: c.Epoch(), plan: p.Digest,
+				installedPreflightSHA256: installedPreflightSHA256, nonPublishers: nonPublishers}, nil
 		}
 	}
 	return zero, ErrRecoveryRequired
