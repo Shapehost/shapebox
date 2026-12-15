@@ -67,3 +67,35 @@ func TestRecoverStoppedAllowsAnotherStartsShutdown(t *testing.T) {
 		t.Fatal("unrelated start prevented recovery", err)
 	}
 }
+
+func TestRecoverStoppedRefusesRepairAcrossShutdown(t *testing.T) {
+	m, r := recoveryFixture(t)
+	if _, err := m.recoverStopped(t.Context(), r, recoveryOK, recoveryOK); err != nil {
+		t.Fatal(err)
+	}
+	// Model an interrupted terminal publication after receipt sync, then
+	// supply conflicting shutdown evidence before a fresh recovery attempt.
+	terminal := filepath.Join(m.p.Workspace, "persistent", r.OperationID+".stopped.json")
+	if err := os.Truncate(terminal, 0); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Lstat(terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence := ShutdownEvidence{Version: 1, StartOperationID: r.OperationID, StartCommandSHA256: r.CommandSHA256, StopOperationID: strings.Repeat("d", 32), GuestBootID: observationFixture().GuestBootID}
+	if err := m.recordShutdown("intent", evidence); err != nil {
+		t.Fatal(err)
+	}
+	deny := func(context.Context, Profile, PersistentOwnership, LaunchedOwnership) error {
+		t.Fatal("unexpected proof")
+		return ErrRecoveryRequired
+	}
+	if _, err := m.recoverStopped(t.Context(), r, deny, deny); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("recovery repair accepted", err)
+	}
+	after, err := os.Lstat(terminal)
+	if err != nil || !os.SameFile(before, after) || after.Size() != 0 {
+		t.Fatal("changed interrupted terminal", err)
+	}
+}
