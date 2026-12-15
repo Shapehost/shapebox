@@ -21,6 +21,7 @@ const (
 )
 
 type probes struct {
+	storage storageProbe
 	observe func(context.Context, installer.Config) (installer.Snapshot, error)
 	lstat   func(string) (os.FileInfo, error)
 	markers func(string) (nodeteardown.RetainedMarkers, error)
@@ -69,6 +70,10 @@ func (p probes) legacyAbsent() bool {
 }
 
 func collect(args []string, uid int, out io.Writer, p probes) int {
+	storageOnly := len(args) == 2 && args[0] == "--storage-only"
+	if storageOnly {
+		args = args[1:]
+	}
 	if uid != 0 || len(args) != 1 || !digest.MatchString(args[0]) || !p.legacyAbsent() {
 		return 2
 	}
@@ -76,9 +81,26 @@ func collect(args []string, uid int, out io.Writer, p probes) int {
 	if !ok {
 		return 2
 	}
-	counts, err := p.markers(data)
-	if err != nil {
-		return 2
+	var result any
+	rc := 0
+	if storageOnly {
+		free, ok := p.storage.measure(before)
+		if !ok {
+			return 2
+		}
+		result = storageObservation{DataDir: data, Target: target(before), Protected: true, FreeBytes: free}
+		if free < 64<<30 {
+			rc = 1
+		}
+	} else {
+		counts, err := p.markers(data)
+		if err != nil {
+			return 2
+		}
+		result = observation{Version: 3, DataDir: data, Target: target(before), LegacyRootAbsent: true, Counts: counts}
+		if counts != (nodeteardown.RetainedMarkers{}) {
+			rc = 1
+		}
 	}
 	after, ok := p.identity(args[0])
 	// This observation must belong to one boot and one mount, even when the
@@ -86,12 +108,8 @@ func collect(args []string, uid int, out io.Writer, p probes) int {
 	if !ok || before != after || !p.legacyAbsent() {
 		return 2
 	}
-	result := observation{Version: 3, DataDir: data, Target: target(before), LegacyRootAbsent: true, Counts: counts}
 	if json.NewEncoder(out).Encode(result) != nil {
 		return 2
 	}
-	if counts != (nodeteardown.RetainedMarkers{}) {
-		return 1
-	}
-	return 0
+	return rc
 }
