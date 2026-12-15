@@ -14,10 +14,6 @@ const (
 	persistentSourceBudget = 20 * time.Second
 )
 
-// Distinguish the local verification deadline without returning paths,
-// digests or a caller timeout that could be mistaken for a lost request.
-var errPersistentSourceTimeout = errors.New("persistent source image verification timed out")
-
 func persistentSourceContext(parent context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(parent, persistentSourceBudget)
 }
@@ -27,11 +23,22 @@ func persistentSourceContext(parent context.Context) (context.Context, context.C
 func verifyPersistentSources(ctx context.Context, p Profile) error {
 	ctx, cancel := persistentSourceContext(ctx)
 	defer cancel()
-	if err := verifyObservationDisks(ctx, p); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return errPersistentSourceTimeout
-		}
-		return errors.New("persistent source image changed or verification failed")
+	results := collectDiskChecks(ctx, profileDiskCheck(p))
+	return persistentSourceResult(ctx.Err(), results)
+}
+
+// verifyArtifact returns the exact context error when it stops reading.
+// Require the shared budget to have expired too. A wrapped or joined
+// deadline can hide a separate failure, as can looking only at root.
+func persistentSourceResult(budgetErr error, results [2]error) error {
+	if budgetErr == nil && results[0] == nil && results[1] == nil {
+		return nil
 	}
-	return nil
+	if budgetErr == context.DeadlineExceeded {
+		onlyDeadline := func(err error) bool { return err == nil || err == context.DeadlineExceeded }
+		if onlyDeadline(results[0]) && onlyDeadline(results[1]) {
+			return ErrPersistentSourceTimeout
+		}
+	}
+	return errors.New("persistent source image changed or verification failed")
 }

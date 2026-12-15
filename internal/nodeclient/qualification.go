@@ -687,13 +687,13 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 	return c.bindQualificationProvenance(ctx, p)
 }
 
-// qualificationRenewalLead schedules another attempt using the last validated
-// accepted receipt. Allow one 30s heartbeat interval plus 15s for overhead.
+// qualificationRenewalLead schedules another attempt from validated progress. Use the longer
+// of the receipt and control-plane intervals, never subtract across hosts.
 // Cap before adding so even widely separated wall times cannot overflow.
 // This only schedules the request. The control plane still owns validity.
-func qualificationRenewalLead(r *hostruntime.Receipt) time.Duration {
+func qualificationRenewalLead(p *qualificationProgress) time.Duration {
 	const margin = 45 * time.Second
-	elapsed := r.CompletedAt.Sub(r.StartedAt)
+	elapsed := max(p.Receipt.CompletedAt.Sub(p.Receipt.StartedAt), p.Accepted.AcceptedAt.Sub(p.Challenge.IssuedAt))
 	return max(time.Minute, min(elapsed, 3*time.Minute-margin)+margin)
 }
 
@@ -726,7 +726,7 @@ func (c *Client) prepareQualificationLocked(generation string, current bool) (*q
 			}
 			p = nil
 		} else if p.Accepted != nil {
-			if current && time.Now().Add(qualificationRenewalLead(p.Receipt)).Before(p.Accepted.ValidUntil) {
+			if current && time.Now().Add(qualificationRenewalLead(p)).Before(p.Accepted.ValidUntil) {
 				return p, true, nil
 			}
 			if e := c.archiveQualification(p, "accepted_renewal"); e != nil {

@@ -133,6 +133,11 @@ func (m *PersistentManager) recoverStoppedWith(ctx context.Context, r RecoveryRe
 		return zero, e
 	}
 	defer lock.Close()
+	// A new helper has lost the in-memory authorized shutdown fence. Check
+	// before repairing even an empty intent or unpublished recovery record.
+	if e = requireNoShutdownForRecovery(lock, r.OperationID); e != nil {
+		return zero, e
+	}
 	// N3, LNX-19: a zero-length start intent fences history for every owner
 	// on the host; the rule discards it before history is read.
 	if interrupted != nil {

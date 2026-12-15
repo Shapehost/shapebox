@@ -464,13 +464,9 @@ func TestRebootInventoryAuthorizedStopOfRestartedStart(t *testing.T) {
 	requireShutdownRefusal(t, q, "", "")
 }
 
-// TestRebootInventoryRefusesAuthorizedStopRetriedAfterCleanupFailure pins a
-// reachable writer path whose records the final evidence does not cover. A
-// first StopAuthorized journals the request, the guest exits, and host cleanup
-// fails, so no stop is written. A retry on the same session sees the process
-// already exited and completes with early-exit evidence S that has no request
-// hash. The stop is terminal, but the request record is not derivable from S,
-// so the inventory refuses it rather than accept provenance S does not bind.
+// A failed authorized shutdown stays unfinished even if a subsequent
+// backend call would report an early exit. Also check the inconsistent
+// terminal that older writers could produce on such a retry.
 func TestRebootInventoryRefusesAuthorizedStopRetriedAfterCleanupFailure(t *testing.T) {
 	q, workspace, owner := shutdownInventoryFixture(t)
 	var started PersistentStatus
@@ -485,10 +481,19 @@ func TestRebootInventoryRefusesAuthorizedStopRetriedAfterCleanupFailure(t *testi
 	}
 	requireShutdownRefusal(t, q, RecoveryRefusalUnfinishedShutdown, "fleet/"+owner+"/"+persistentShutdownFamily+"/"+owner+".intent.json")
 	backend.script = "early-exit"
-	stopped, e := m.StopAuthorized(context.Background(), owner, started.CommandSHA256, shutdownStopID)
-	if e != nil || stopped.Shutdown == nil || stopped.Shutdown.RequestSHA256 != "" {
-		t.Fatal("retry", e)
+	if _, e = m.StopAuthorized(context.Background(), owner, started.CommandSHA256, shutdownStopID); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("uncertain shutdown retried", e)
 	}
+	requireShutdownRefusal(t, q, RecoveryRefusalUnfinishedShutdown, "fleet/"+owner+"/"+persistentShutdownFamily+"/"+owner+".intent.json")
+
+	// Reconstruct the historical mismatch independently of the live writer.
+	request := readShutdownRecord(t, workspace, owner, "request")
+	q, workspace, owner = shutdownInventoryFixture(t)
+	stopped, e := stopAuthorizedInFixture(t, workspace, owner, "early-exit")
+	if e != nil || stopped.Shutdown == nil || stopped.Shutdown.RequestSHA256 != "" {
+		t.Fatal("historical early exit", e)
+	}
+	shutdownRecordJSON(t, workspace, owner, "request", request)
 	requireShutdownRefusal(t, q, RecoveryRefusalShutdownRecord, "fleet/"+owner+"/"+persistentShutdownFamily+"/"+owner+".request.json")
 }
 

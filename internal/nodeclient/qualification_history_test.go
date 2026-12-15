@@ -560,10 +560,10 @@ func TestQualificationHistoryLongRun(t *testing.T) {
 	checkQualificationHistoryCadence(t, 867500*time.Millisecond, 120)
 }
 
-// A 120s accepted smoke can advance the next renewal by 165s. Assume
+// The issuance-to-acceptance interval can trigger the 180s cap. Assume
 // instantaneous completion to stress the fastest steady archive rate.
 func TestQualificationHistoryEarlyRenewal(t *testing.T) {
-	checkQualificationHistoryCadence(t, 735*time.Second, 138)
+	checkQualificationHistoryCadence(t, 720*time.Second, 138)
 }
 
 func checkQualificationHistoryCadence(t *testing.T, cycle time.Duration, limit int) {

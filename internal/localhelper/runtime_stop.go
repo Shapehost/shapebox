@@ -9,6 +9,7 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"time"
@@ -59,6 +60,11 @@ func (h *runtimeHandler) serveAuthorizedStop(w http.ResponseWriter, r *http.Requ
 		receipt, e = authorized.StopAuthorized(ctx, c.OperationID, c.SHA256(), in.StopOperationID)
 	} else {
 		receipt, e = h.manager.Stop(ctx, c.OperationID)
+	}
+	// Only log the fixed stage. Neither joined errors nor command fields
+	// belong in this diagnostic. The wire refusal and retry policy stay unchanged.
+	if errors.Is(e, hostruntime.ErrPersistentSourceTimeout) {
+		log.Print("runtime_stop stage=source_verification outcome=deadline")
 	}
 	if e != nil || receipt.OperationID != c.OperationID || receipt.CommandSHA256 != c.SHA256() || receipt.State != "stopped" || !receipt.ValidObservation() || (receipt.Shutdown != nil && receipt.Shutdown.StopOperationID != in.StopOperationID) {
 		http.Error(w, "stop unavailable; inspect owned journal", 409)

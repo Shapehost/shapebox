@@ -13,7 +13,7 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
   died after its start intent and before its started record had no recovery
   path. `RecoverStopped` refused it for good, the owner stayed fenced and its
   capacity stayed charged. Explicit operator recovery
-  (`internal/hostruntime/persistent_recovery.go:178` →
+  (`internal/hostruntime/persistent_recovery.go:183` →
   `recoverInterruptedStart`, `persistent_recovery_interrupted.go:40`) now
   retires it under the started-owner rules:
   - the identity matches exactly and the preparing helper is dead;

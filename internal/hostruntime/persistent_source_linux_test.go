@@ -5,6 +5,7 @@ package hostruntime
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -37,7 +38,7 @@ func TestPersistentSourceBudget(t *testing.T) {
 				if elapsed := time.Since(start); elapsed != tc.remaining || check.Err() != context.DeadlineExceeded {
 					t.Fatalf("source budget = %s (%v), want %s", elapsed, check.Err(), tc.remaining)
 				}
-				if err := verifyPersistentSources(check, p); err != errPersistentSourceTimeout {
+				if err := verifyPersistentSources(check, p); err != ErrPersistentSourceTimeout {
 					t.Fatalf("expired source check returned %v", err)
 				}
 			})
@@ -135,6 +136,65 @@ func TestPersistentSourceStopAfterExit(t *testing.T) {
 			}
 			if err == nil || err.Error() != "persistent source image changed or verification failed" || s.stopped {
 				t.Fatalf("invalid stop: stopped=%t err=%v", s.stopped, err)
+			}
+		})
+	}
+}
+
+// A missing source fails on open even after the other source has hit its
+// deadline. The generation verifier still reports the root failure first.
+func TestPersistentSourceExpiredWithMissingDisk(t *testing.T) {
+	for _, missing := range []string{"root", "data"} {
+		t.Run(missing, func(t *testing.T) {
+			p, _ := smokeSourcePair(t)
+			path := p.RootFS.Path
+			if missing == "data" {
+				path = p.DataDisk.Path
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 0)
+			defer cancel()
+			if err := verifyPersistentSources(ctx, p); err == nil || err.Error() != "persistent source image changed or verification failed" {
+				t.Fatalf("mixed failure misclassified: %v", err)
+			}
+			err := verifyObservationDisks(ctx, p)
+			if missing == "data" && err != context.DeadlineExceeded || missing == "root" && !os.IsNotExist(err) {
+				t.Fatalf("generation priority changed: %v", err)
+			}
+		})
+	}
+}
+
+func TestPersistentSourceDeadlineClassification(t *testing.T) {
+	deadline := context.DeadlineExceeded
+	mismatch := errors.New("private mismatch")
+	for _, tc := range []struct {
+		name                  string
+		budget, first, second error
+		timeout               bool
+	}{
+		{"both finished late", deadline, nil, nil, true},
+		{"one timeout", deadline, deadline, nil, true},
+		{"two timeouts", deadline, deadline, deadline, true},
+		{"unconfirmed deadline", nil, deadline, nil, false},
+		{"canceled budget", context.Canceled, deadline, nil, false},
+		{"canceled worker", deadline, deadline, context.Canceled, false},
+		{"mismatch", deadline, deadline, mismatch, false},
+		{"joined", deadline, deadline, errors.Join(deadline, mismatch), false},
+		{"abnormal", deadline, deadline, &GenerationDiskFailure{Panicked: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, pair := range [][2]error{{tc.first, tc.second}, {tc.second, tc.first}} {
+				err := persistentSourceResult(tc.budget, pair)
+				if tc.timeout {
+					if err != ErrPersistentSourceTimeout {
+						t.Fatalf("expected source deadline, got %v", err)
+					}
+				} else if err == nil || errors.Is(err, ErrPersistentSourceTimeout) || err.Error() != "persistent source image changed or verification failed" {
+					t.Fatalf("mixed failure misclassified: %v", err)
+				}
 			}
 		})
 	}
