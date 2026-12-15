@@ -83,6 +83,12 @@ func validateProfile(ctx context.Context, p Profile) error {
 // below the fleet directory it pinned (SEC-90 slice 5g, ownerWorkspaceAt).
 // The check is made at the same point of the validation as before.
 func validateProfileWith(ctx context.Context, p Profile, workspace func(Profile) error) error {
+	return validateProfileArtifacts(ctx, p, workspace, false)
+}
+
+// Only policy-backed generation observations pair disk checks. Profile loading,
+// smoke runs and fleet construction retain serial validation.
+func validateProfileArtifacts(ctx context.Context, p Profile, workspace func(Profile) error, pairDisks bool) error {
 	if !validAndroidBootProfile(p) {
 		return ErrInvalid
 	}
@@ -123,13 +129,27 @@ func validateProfileWith(ctx context.Context, p Profile, workspace func(Profile)
 		return e
 	}
 	seen := map[string]bool{}
-	for role, a := range profileArtifacts(p) {
+	artifacts := profileArtifacts(p)
+	if pairDisks && (len(artifacts) <= dataDiskRole || artifacts[rootDiskRole] != p.RootFS || artifacts[dataDiskRole] != p.DataDisk) {
+		return ErrInvalid
+	}
+	for role, a := range artifacts {
 		if !digestPattern.MatchString(a.SHA256) || seen[a.Path] {
 			return errors.New("distinct pinned artifact paths required")
 		}
 		seen[a.Path] = true
 		if e := trusted(a.Path, false); e != nil {
 			return e
+		}
+		if pairDisks && role == rootDiskRole {
+			// Check both paths and digest formats before either worker starts.
+			continue
+		}
+		if pairDisks && role == dataDiskRole {
+			if e := verifyObservationDisks(ctx, p); e != nil {
+				return e
+			}
+			continue
 		}
 		if e := verifyArtifact(generationArtifactContext(ctx, role), a, artifactLimit(p, a)); e != nil {
 			return e
@@ -172,6 +192,8 @@ const jailerSHA = "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8f
 
 func verifyArtifact(ctx context.Context, a Artifact, limits ...int64) (resultErr error) {
 	var total int64
+	// An abnormal exit must not count as a successful verification.
+	resultErr = errDiskCheckAborted
 	finish := beginGenerationArtifact(ctx)
 	defer func() { finish(total, resultErr) }()
 	maximum, e := artifactBound(limits)

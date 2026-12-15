@@ -133,6 +133,7 @@ func (c *generationCoalescer) leave(run *generationRun) bool {
 func (c *generationCoalescer) execute(run *generationRun) {
 	result, err := hostruntime.GenerationObservation{}, errGenerationValidationPanicked
 	returned := false
+	var worker *hostruntime.GenerationDiskFailure
 	defer func() {
 		p := recover() // a panic keeps the default error
 		var stack []byte
@@ -145,9 +146,24 @@ func (c *generationCoalescer) execute(run *generationRun) {
 			c.logAbnormalEnd(run, "panicked: "+boundedPanicValue(p), stack)
 		case !returned:
 			c.logAbnormalEnd(run, "ended by runtime.Goexit", stack)
+		case worker != nil:
+			disk := "root"
+			if worker.Data {
+				disk = "data"
+			}
+			what := " ended by runtime.Goexit"
+			if worker.Panicked {
+				what = " panicked"
+			}
+			c.logAbnormalEnd(run, disk+" disk worker"+what, worker.Stack)
 		}
 	}()
-	result, err = c.observe(run.ctx)
+	obs, observeErr := c.observe(run.ctx)
+	// Keep the generic failure and empty observation for all waiters.
+	// Only the logger receives the worker's pre-unwind diagnostic.
+	if !errors.As(observeErr, &worker) || worker == nil {
+		result, err = obs, observeErr
+	}
 	returned = true
 }
 

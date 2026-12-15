@@ -397,6 +397,8 @@ func TestGenerationCoalescingLogsAbnormalEndOnceAndReleasesEveryWaiter(t *testin
 		outcome validationOutcome
 		want    []string
 	}{
+		{"disk panic", validationOutcome{err: &hostruntime.GenerationDiskFailure{Data: true, Panicked: true, Stack: []byte("data worker frames")}}, []string{"generation validation data disk worker panicked", "operation_id=" + operation, "data worker frames"}},
+		{"disk goexit", validationOutcome{err: &hostruntime.GenerationDiskFailure{Stack: []byte("root worker frames")}}, []string{"generation validation root disk worker ended by runtime.Goexit", "operation_id=" + operation, "root worker frames"}},
 		{"panic", validationOutcome{panic: true}, []string{`generation validation panicked: "injected validation fault"`, "operation_id=" + operation, "panic(", "(*validationScript).observe"}},
 		{"goexit", validationOutcome{goexit: true}, []string{"generation validation ended by runtime.Goexit", "operation_id=" + operation, "runtime.Goexit(", "(*validationScript).observe"}},
 	} {
