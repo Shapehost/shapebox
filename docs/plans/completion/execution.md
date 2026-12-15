@@ -2194,3 +2194,16 @@ also passed.
 - S32 rejected conflicting field names and completed an encrypted
   [two-cluster takeover rehearsal](../../reports/s32-restore-evidence-2026-12-15.md).
   The independent installed target and guest checks remain open.
+
+## Detached checkpoint comparison on 15 December
+
+S37 ran seven focused audit CLI tests under the race detector at
+`c84adc833` with a disposable PostgreSQL 16 cluster. The
+[split-role test](../../../cmd/shapebox/audit_checkpoints_integration_test.go)
+refused a writer, verified both fully covered and unsigned-tail histories,
+then reported a signed mismatch at sequence two without claiming coverage.
+Three repeated tests also checked invalid signatures and blank database URLs.
+The [operator procedure](../../operator/audit.md#compare-detached-checkpoints)
+requires independent custody of the current file digest and initial trust
+inputs. The bounded reader does not cover 400 days of five-minute checkpoints.
+Production signing, export, freshness and retention enforcement remain open.
