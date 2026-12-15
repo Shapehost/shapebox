@@ -3,6 +3,7 @@ package cprecovery
 import (
 	"context"
 	"database/sql"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"time"
 
@@ -84,6 +85,31 @@ type FencingResult struct {
 	ExpiredCertRecovery   int64 `json:"expired_certificate_recoveries"`
 }
 
+// The strict typed decode already rejected unknown and duplicate names.
+// Check presence separately because a missing or null count decodes to zero.
+// Early v1 receipts predate the bootstrap expiration statement.
+func validFencingCounts(raw []byte, format string) bool {
+	var fields struct {
+		Fencing map[string]*int64 `json:"fencing"`
+	}
+	if jsonv2.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	expected := 8
+	if _, ok := fields.Fencing["expired_bootstrap_tokens"]; !ok && format == receiptFormat {
+		expected--
+	}
+	if len(fields.Fencing) != expected {
+		return false
+	}
+	for _, n := range fields.Fencing {
+		if n == nil || *n < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // maxRetiredExecutionKeys equals machines.MaxRetiredExecutionKeys and the
 // configuration bound on execution_retired_public_keys.
 const maxRetiredExecutionKeys = 4
@@ -119,16 +145,26 @@ func loadReceipt(path, pin string) (Receipt, error) {
 	if err != nil || (pin != "" && sha256Hex(raw) != pin) {
 		return r, errStartup
 	}
-	if decodeRestoreEvidence(raw, &r) != nil || (r.Format != receiptFormat && r.Format != receiptFormatV2) || !r.Completed || r.FailedStage != "" || (r.Mode != ModeFenced && r.Mode != ModeTakeover) || !schemaPattern.MatchString(r.Schema) || !hex64.MatchString(r.Migrations.PlanSHA256) || r.Migrations.Version < 1 {
+	if decodeRestoreEvidence(raw, &r) != nil {
+		return Receipt{}, errStartup
+	}
+	if (r.Format != receiptFormat && r.Format != receiptFormatV2) || !r.Completed || r.FailedStage != "" || (r.Mode != ModeFenced && r.Mode != ModeTakeover) || !schemaPattern.MatchString(r.Schema) || !hex64.MatchString(r.Migrations.PlanSHA256) || r.Migrations.Version < 1 {
 		return Receipt{}, errStartup
 	}
 	if !hex64.MatchString(r.BackupManifestSHA256) || r.SourceOrigin == "" || r.TargetOrigin == "" || !validRecoveryPoint(r.SourceSnapshotAt, r.RestoredAt) {
 		return Receipt{}, errStartup
 	}
-	if r.Mode == ModeTakeover && !hex64.MatchString(r.AttestationSHA256) {
+	if r.Fencing == nil || !validFencingCounts(raw, r.Format) {
 		return Receipt{}, errStartup
 	}
-	if r.Fencing == nil || r.Artifacts == nil || len(r.Artifacts.Failures) != 0 || r.Artifacts.References < 0 || r.Artifacts.References > maxArtifactReferences || r.Artifacts.Verified != r.Artifacts.References {
+	if r.Mode == ModeTakeover {
+		if !hex64.MatchString(r.AttestationSHA256) || r.Fencing.RevokedNodes != 0 || r.Fencing.RetiredCertificates != 0 {
+			return Receipt{}, errStartup
+		}
+	} else if r.AttestationSHA256 != "" {
+		return Receipt{}, errStartup
+	}
+	if r.Artifacts == nil || len(r.Artifacts.Failures) != 0 || r.Artifacts.References < 0 || r.Artifacts.References > maxArtifactReferences || r.Artifacts.Verified != r.Artifacts.References {
 		return Receipt{}, errStartup
 	}
 	if !r.Keys.spkiWellFormed() || (r.SourceKeys != nil && !r.SourceKeys.spkiWellFormed()) {

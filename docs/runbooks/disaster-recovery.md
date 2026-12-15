@@ -318,7 +318,7 @@ the database is current or authenticate the operator's attestation.
 ## Startup gate
 
 When `recovery_receipt_file` is set, the control plane refuses to start unless
-the protected receipt is complete (all artifacts verified, fencing recorded,
+the protected receipt is complete (all artifacts verified, [fencing recorded](#fencing-counts-in-the-startup-receipt),
 attestation present for takeover), its target origin equals the configured
 `external_origin` (and a fenced restore differs from the original origin), the
 selected schema and the leading `schema_migrations` rows match the restored
@@ -616,3 +616,13 @@ uncertain even if startup checks pass. Retain the failed installation for
 inspection, including any keys already written. Retry with a fresh database,
 installation directory, key paths and receipt path. Keep takeover fencing in
 place throughout.
+
+## Fencing counts in the startup receipt
+
+The receipt must record all eight fencing counts, including explicit
+zeros. Early v1 receipts may omit `expired_bootstrap_tokens`, which was
+added later. Missing required counts, nulls and negative values prevent
+startup even with a matching receipt hash. A completed takeover preserves
+node identities, so it must report zero revoked nodes and zero retired
+certificates. It can still revoke sessions and expire temporary
+credentials. Only a takeover may carry an attestation digest.
