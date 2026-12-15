@@ -192,3 +192,38 @@ relocated filesystem and fake database commands. They passed alongside
 the historical pin tests on Python 3.9.6 and 3.12.13. No live database
 or lab was contacted. Independent review, a separate pin after merge
 and an approved matching installation remain necessary before use.
+
+### Export private copies for offline review
+
+The [exporter](../../scripts/lab/export_lw_observers_format4.py) accepts
+the three expected digests on standard input. Prepare the comparison file
+independently from the reviewed table above. Use one ASCII line per row in
+table order, with the original filename, one space, the lowercase SHA-256
+and a final LF on every line. The filenames in order are
+`lw4-ops10-observe.sh`, `lw6-net-observe.sh` and `lw7-observe.sh`.
+Do not pipe generator output into the check. That would compare the
+candidate with itself.
+
+From the trusted checkout, set `REVIEW_PARENT` to an existing, exclusively
+controlled directory outside the checkout, owned by the reviewer with mode
+0700. Use an absolute path for it and for `EXPECTED`, the retained comparison
+file. Run as the reviewer.
+
+```sh
+python3 -IB scripts/lab/test_export_lw_observers_format4.py
+exporter="$PWD/scripts/lab/export_lw_observers_format4.py"
+(
+  cd "$REVIEW_PARENT" && python3 -IB "$exporter" < "$EXPECTED"
+)
+```
+
+All three hashes must match before creation. Only a fresh
+`lw-format4-review` directory is accepted. The exporter checks its mode
+0700 and verifies the exact three regular, single-link, mode 0600 copies
+by reading them back before echoing the digest list. Accept only exit zero.
+After a failure, disregard any partial output and retry in a fresh private
+parent. The exporter never removes or replaces a destination.
+
+These are non-executable review copies. This step neither publishes
+dispatch pins nor changes the runbook sources. Keep the existing hold
+until independent review and separate post-merge pin publication.
