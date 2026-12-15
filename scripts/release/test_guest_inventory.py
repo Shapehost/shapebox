@@ -124,6 +124,45 @@ class Inventory(unittest.TestCase):
                     guest_spdx.checked_runtime(self.root, self.root, agent)
                 files[-1].write_bytes(original)
 
+    def test_rebuild_keeps_minimal_package_coverage_separate(self):
+        builds = EVIDENCE / 'desktop-rebuild-2026-12-15'
+        raw = subprocess.check_output([sys.executable, '-IB', HERE / 'desktop_guest_inventory.py',
+                                       builds, EVIDENCE / 'm3-desktop-integration'], timeout=10)
+        self.assertEqual(raw, (EVIDENCE / 'rel12-desktop-4b4fd2469-2026-12-15.spdx.json').read_bytes())
+        self.assertEqual(inv.sha(raw), guest_spdx.REBUILD_DESKTOP)
+        packages = {p['SPDXID']: p for p in inv.decode(raw)['packages']}
+        self.assertEqual(sum(key.startswith('SPDXRef-deb-') for key in packages), 332)
+        disks = subprocess.check_output([sys.executable, '-IB', HERE / 'guest_spdx.py',
+                                         '--companion', EVIDENCE, '--rebuild-4b4fd2469'], timeout=10)
+        self.assertEqual(inv.sha(disks), '6094871fc0a2f7eedfebadd1a4361ba209a54890d4a1a11d0010715d5556aaaf')
+        parts = {p['name']: p for p in inv.decode(disks)['packages']}
+        self.assertEqual(parts['linux-desktop-root.ext4']['checksums'], packages['SPDXRef-Desktop']['checksums'])
+        self.assertNotIn('relationships', inv.decode(disks))
+        runtime = inv.decode((EVIDENCE / 'rel12-runtime-2026-12-15.spdx.json').read_bytes())
+        checked = {p['name']: p for p in runtime['packages']}
+        self.assertEqual(set(checked), {'kernel', 'firecracker', 'jailer', 'guest-agent'})
+        for name in ('kernel', 'firecracker', 'jailer'):
+            self.assertEqual(checked[name]['checksums'], parts[name]['checksums'])
+        agent = checked['guest-agent']
+        self.assertEqual(agent['checksums'], packages['SPDXRef-guest-agent']['checksums'])
+        self.assertEqual(agent['sourceInfo'], 'Local file SHA256 matched desktop inventory only: ' + inv.sha(raw))
+
+    def test_rebuild_rejects_mixed_verifier_records(self):
+        builds = self.root / 'desktop-rebuild-2026-12-15'
+        builds.mkdir()
+        for label in 'abmn':
+            name = 'check-' + label + '.txt'
+            shutil.copyfile(EVIDENCE / builds.name / name, builds / name)
+        record = 'rel12-guest-inventory-2026-12-14.json'
+        shutil.copyfile(EVIDENCE / record, self.root / record)
+        self.assertEqual(guest_spdx.companion(self.root, True), guest_spdx.companion(EVIDENCE, True))
+        for label in 'abmn':
+            name = 'check-' + label + '.txt'
+            shutil.copyfile(EVIDENCE / 'desktop-rebuild-2026-12-14' / name, builds / name)
+            with self.subTest(label=label), self.assertRaises(inv.EvidenceError):
+                guest_spdx.companion(self.root, True)
+            shutil.copyfile(EVIDENCE / builds.name / name, builds / name)
+
     def test_check_runtime_cli_never_falls_back_to_record_only(self):
         (self.root / 'vmlinux').write_bytes(b'wrong')
         result = subprocess.run([sys.executable, '-I', '-B', HERE / 'guest_spdx.py',
