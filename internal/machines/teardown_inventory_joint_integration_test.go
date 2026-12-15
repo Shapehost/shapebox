@@ -40,6 +40,10 @@ func TestTeardownJointPairedInventory(t *testing.T) {
 	jointInventory(t, jointInventoryChild(t), jointtest.Start{Fork: true})
 }
 
+func TestTeardownJointWarmInventory(t *testing.T) {
+	jointInventory(t, jointInventoryChild(t), jointtest.Start{Fork: true, Warm: true})
+}
+
 func jointInventoryChild(t *testing.T) string {
 	t.Helper()
 	child := os.Getenv("SHAPEBOX_TEST_INVENTORY_CHILD")
@@ -58,7 +62,10 @@ func jointInventory(t *testing.T, child string, start jointtest.Start) {
 	defer cancel()
 	fixture := "TestTeardownJointOrdinaryFixture"
 	var args []string
-	if start.Fork {
+	if start.Warm {
+		fixture = "TestTeardownJointWarmFixture"
+		args = []string{"warm"}
+	} else if start.Fork {
 		fixture = "TestTeardownJointPairedFixture"
 		args = []string{"paired"}
 	}
@@ -171,7 +178,10 @@ func jointInventory(t *testing.T, child string, start jointtest.Start) {
 	}
 	runToStop := func(c Command) hostruntime.PersistentStatus {
 		t.Helper()
-		observe(c, "running", "3")
+		// CompleteResume already applied the running observation.
+		if c.CheckpointResume == nil {
+			observe(c, "running", "3")
+		}
 		stop, replayed, err := s.Stop(ctx, "operator", execProject, c.MachineID, "stop-"+c.OperationID)
 		if err != nil || replayed || stop.CreateOperationID != c.OperationID {
 			t.Fatal("request stop", err)
@@ -193,7 +203,11 @@ func jointInventory(t *testing.T, child string, start jointtest.Start) {
 	// A restart changes the assignment and terminal operation, but the
 	// retained disk pair still belongs to the original create operation.
 	head := first
-	stopped := runToStop(first)
+	if start.Warm {
+		observe(first, "running", "3")
+		head = jointWarmResume(t, ctx, s, cert, first, send, receive)
+	}
+	stopped := runToStop(head)
 	if start.Restart {
 		m, replayed, err := s.Start(ctx, "operator", execProject, first.MachineID, "restart")
 		if err != nil || replayed {
@@ -221,8 +235,11 @@ func jointInventory(t *testing.T, child string, start jointtest.Start) {
 		})
 		stopped = runToStop(head)
 	}
-	remove := func(c Command) hostruntime.DeleteReceipt {
+	remove := func(c Command) string {
 		t.Helper()
+		if c.CheckpointResume != nil {
+			return jointWarmCleanupDigest(t, ctx, s, cert, c, send, receive)
+		}
 		d, _, err := s.Delete(ctx, "operator", execProject, c.MachineID, "delete-"+c.OperationID)
 		if err != nil {
 			t.Fatal(err)
@@ -237,13 +254,13 @@ func jointInventory(t *testing.T, child string, start jointtest.Start) {
 		if done, replayed, err := s.CompleteDelete(ctx, cert, receipt); err != nil || replayed || !done.ResourcesReleased {
 			t.Fatal("complete delete", done, err)
 		}
-		return receipt
+		return checkpointDeletedDigest(receipt)
 	}
 	var pair jointPairEvidence
 	if start.Fork {
 		pair = jointSnapshotFork(t, ctx, s, cert, head, send, receive, runToStop, remove)
 	} else {
-		pair.sourceDelete = remove(head)
+		pair.sourceDeleteSHA256 = remove(head)
 	}
 	if _, err = s.SetNodeMaintenanceMode(ctx, "admin", head.NodeID, NodeMaintenanceTransition{From: NodeModeActive, To: NodeModeCordoned}); err != nil {
 		t.Fatal(err)
@@ -259,7 +276,7 @@ func jointInventory(t *testing.T, child string, start jointtest.Start) {
 	rand.Read(nonce[:])
 	scope := teardownReviewScope{Schema: f.Schema, Actor: "admin", NodeID: head.NodeID, GenerationSHA256: head.NodeGeneration, QualificationChallengeID: q.Receipt.OperationID, InstallPlanSHA256: plan.Digest, Challenge: fmt.Sprintf("%x", nonce), Snapshot: 1, Key: [32]byte(pub)}
 	want := teardownproof.Terminal{Owner: owner, HeadOperationID: head.OperationID, GenerationSHA256: head.NodeGeneration,
-		StopSHA256: checkpointDeletedDigest(stopped), DeleteSHA256: checkpointDeletedDigest(pair.sourceDelete)}
+		StopSHA256: checkpointDeletedDigest(stopped), DeleteSHA256: pair.sourceDeleteSHA256}
 	var exportSHA string
 	if start.Fork {
 		review := pair.sign(t, ctx, s, scope, key, want)
