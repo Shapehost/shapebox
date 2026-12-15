@@ -62,6 +62,25 @@ the probes and any inline qualification. Certificate work, reconciliation
 and the loop delay can also contribute to spacing. A missing event gives
 no timing evidence.
 
+For two consecutive acknowledged heartbeat POSTs whose local start times
+are at least one minute apart, the node logs one `heartbeat_spacing`
+event after the second attempt finishes inline qualification. An attempt
+without a valid acknowledgement breaks the pair. Acknowledged attempts
+with deferred qualification still count. Compare `spacing_us` with these
+four consecutive intervals, each rounded down to whole microseconds.
+
+- `previous_post_us` covers the first POST through acknowledgement validation.
+- `previous_after_ack_us` covers the rest of that call, including inline
+  qualification and any spacing log.
+- `between_attempts_us` includes reconciliation, loop delay, identity
+  checks and any wait to enter the next serialized heartbeat.
+- `before_post_us` includes sequence persistence, preflight and generation
+  before the second POST.
+
+The local monotonic clock measures request starts. The control plane
+records receipt separately, so the two gaps can differ. The one-minute
+logging threshold has no effect on readiness or scheduling.
+
 The opt-in [timing test](../cmd/node-agent/heartbeat_timing_linux_test.go)
 has a `preflight` mode. On isolated Linux, run
 `SHAPEBOX_TEST_HEARTBEAT_TIMING=preflight go test -count=1 -v -timeout=175s -run '^TestSerializedHeartbeatTiming$' ./cmd/node-agent`.
@@ -137,7 +156,25 @@ Other artifacts remain sequential. Profile loading, initial validation
 in plain `Run` and initial fleet validation retain serial disk reads.
 Persistent manager construction and `Start` each launch a fresh pair
 of root and data checks. Neither pass reuses the other’s results or
-a generation observation. Destination cloning remains sequential.
+a generation observation. Persistent destination cloning remains sequential.
+
+The [Linux smoke runner](../internal/hostruntime/runner_linux.go)
+copies the kernel first. Two workers then clone the root and data images
+into separate files inside the disposable jail. Each worker uses the
+existing [reflink checks](../internal/hostruntime/storage_linux.go),
+including exclusive creation, a full SHA-256 check of the destination,
+ownership, mode and syncs. There is no copy fallback. Both workers finish
+before the optional initrd copy, either clone flag, network setup or
+cleanup. A failure can leave both destinations for the existing disposable
+jail cleanup. The 90-second run budget and heartbeat freshness requirement
+are unchanged.
+
+The [staging test](../internal/hostruntime/smoke_boot_linux_test.go)
+substitutes the clone ioctl while exercising the file checks. It covers
+overlap, ordering, cancellation, a worker exit, clone refusal and wrong
+digests. Run `go test -race -count=3 -run '^TestSmokeBootPair$' ./internal/hostruntime`
+on Linux. Timing and actual XFS clone behavior still require an installed
+qualification run. Generation counters exclude this staging work.
 
 After successful smoke teardown, if both source disks were cloned, the
 Linux runner checks both sources again with a fresh pair of workers.

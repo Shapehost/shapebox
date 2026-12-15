@@ -1,5 +1,9 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
+**15 December 2026 UTC** · The [fifth Paris run](../reports/r8-fresh-install-drill-2026-12-15-fifth.md)
+on `c6b5bf1e0` captured consecutive heartbeats 120.014929 seconds apart.
+Step 6 stopped before registration. Teardown, revocation and cleanup passed.
+
 **15 December 2026 UTC** · The [fourth Paris run](../reports/r8-fresh-install-drill-2026-12-15-fourth.md)
 on `24b2f59b5` passed image preparation and enrollment. A missed
 heartbeat sequence stopped step 6 before capacity registration.
