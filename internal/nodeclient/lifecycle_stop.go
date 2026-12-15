@@ -33,6 +33,11 @@ func validStopState(s stopState, c machines.Command) bool {
 	if s.Status != nil && (!s.Status.ValidObservation() || s.Status.State != "stopped" || s.Status.OperationID != c.OperationID || s.Status.CommandSHA256 != c.SHA256()) {
 		return false
 	}
+	// ValidObservation binds shutdown evidence to the start. Bind it to
+	// this stop as well, including on replay of an already completed stop.
+	if s.Status != nil && s.Status.Shutdown != nil && s.Status.Shutdown.StopOperationID != s.StopOperationID {
+		return false
+	}
 	return s.Completion == nil || (s.Status != nil && validStopCompletion(*s.Completion, s, c))
 }
 func (c *Client) saveStop(s stopState) error {
