@@ -57,9 +57,12 @@ func TestTeardownJointOrdinaryInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		cancel()
+		// On early failure let the Linux child observe EOF and run its
+		// cleanup before terminating a stuck wrapper.
 		stdin.Close()
 		if cmd.ProcessState == nil {
+			force := time.AfterFunc(5*time.Second, cancel)
+			defer force.Stop()
 			cmd.Wait()
 		}
 	}()
@@ -126,13 +129,31 @@ func TestTeardownJointOrdinaryInventory(t *testing.T) {
 		t.Helper()
 		var status hostruntime.PersistentStatus
 		receive(&status)
-		if status.State != state {
-			t.Fatalf("expected %s status", state)
+		if status.State != state || !status.ValidObservation() || status.OperationID != c.OperationID || status.CommandSHA256 != c.SHA256() {
+			t.Fatalf("invalid or unbound %s status from Linux", state)
+		}
+		// PostgreSQL requires ObservedAt to follow both helper timestamps.
+		// The wrapper can run in a VM a few milliseconds ahead of this
+		// process. Wait for the clock rather than adjusting journal evidence.
+		at := status.StartedAt
+		if status.StoppedAt != nil {
+			at = *status.StoppedAt
+		}
+		if delay := time.Until(at); delay > 0 {
+			if delay > 5*time.Second {
+				t.Fatalf("Linux %s clock leads by %v", state, delay)
+			}
+			t.Logf("waiting %v for Linux %s timestamp", delay, state)
+			select {
+			case <-time.After(delay):
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
 		}
 		report := RuntimeObservation{ReportKey: strings.Repeat(key, 32), OperationID: c.OperationID, CommandSHA256: c.SHA256(), ObservedAt: time.Now().UTC(), Status: status}
 		got, replayed, err := s.ObserveRuntime(ctx, cert, report)
 		if err != nil || replayed || !got.Applied || got.ObservedState != state {
-			t.Fatalf("observe %s: %+v %v", state, got, err)
+			t.Fatalf("observe %s at %s (Linux %s): %+v %v", state, report.ObservedAt, at, got, err)
 		}
 		return status
 	}
