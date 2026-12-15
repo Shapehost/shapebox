@@ -763,11 +763,25 @@ historical recovery. A flat counter can also mean no rows are eligible.
 
 The helper logs one local `runtime_artifacts_failed`
 event for a failure in `runtime_artifacts`, including a deadline, excluding
-cancellations. The fields are `path` (`start` or `resume`) and `elapsed_ms`
-(whole milliseconds). The timer starts on stage entry and stops before
-session cleanup. The log is written after cleanup returns, even if cleanup
-failed. This covers all preparation work attempted in the stage, which
-can include executable copies, disk cloning and verification, directory
-syncs and the create intent. It cannot identify a slow disk or measure
-earlier source validation. The event carries no identifiers or error text.
+cancellations. The fields include `path` (`start` or `resume`), `elapsed_ms`
+for the entire stage and `step` for the work in progress when it failed.
+The timer starts on stage entry and stops before session cleanup. The log
+is written after cleanup returns, even if cleanup failed.
+
+Each step accumulates time across all its calls during this launch.
+The event reports whole milliseconds, so rounding down the individual
+values can leave their sum below `elapsed_ms`.
+
+| Step | Field | Work measured |
+| --- | --- | --- |
+| `copy` | `copy_ms` | Executable and boot file copies, including checksum and file sync |
+| `clone` | `clone_ms` | Disk clone calls for both disks |
+| `root_verify` | `root_verify_ms` | Verification of the cloned root disk |
+| `data_verify` | `data_verify_ms` | Verification of the cloned data disk |
+| `sync` | `sync_ms` | Cloned disk and directory syncs |
+| `setup` | `setup_ms` | Remaining work, including directory creation, file setup and create intent |
+
+A zero can mean skipped work or less than a millisecond. The last step
+does not identify the cause of a deadline. Earlier source validation is
+outside the stage. The event carries no identifiers or error text.
 With concurrent launches, avoid assigning it to an individual machine.
