@@ -325,7 +325,11 @@ sweep() {  # sweep <label>
     cat "$PRIVATE_MATCHES.counts" || exit 1
     printf 'find errors: '
     wc -l <"$out/find-errors.txt" || exit 1
-    grep -cE '^(/|/run|/sys/fs/cgroup|/var/lib/shapebox)$' "$out/mounts.txt" || exit 1
+    for required in / /run /sys/fs/cgroup /var/lib/shapebox; do
+      hits=$(grep -Fxc "$required" "$out/mounts.txt") || exit 1
+      [[ "$hits" == 1 ]] || exit 1
+    done
+    echo 4
     mv "$out" "$target"
   )
 }

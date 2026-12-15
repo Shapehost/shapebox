@@ -93,6 +93,15 @@ class Collection(unittest.TestCase):
                 self.collect(fail=command, expected=False)
                 self.assertFalse((self.root / 'sweep-baseline').exists())
 
+    def test_missing_mount_cannot_be_replaced_by_a_duplicate(self):
+        for replacement in ('', '/run tmpfs\\n'):
+            with self.subTest(replacement=replacement):
+                original = self.script
+                self.script = original.replace('/var/lib/shapebox xfs\\n', replacement)
+                self.collect(expected=False)
+                self.assertFalse((self.root / 'sweep-baseline').exists())
+                self.script = original
+
     def test_failed_summary_never_publishes_sweep(self):
         (self.bin / 'sort').unlink()
         self.collect(journal=f'private-example {OLD}', expected=False)
