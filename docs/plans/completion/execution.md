@@ -2299,3 +2299,17 @@ decision remain open.
 - [CKP-21](../../reports/checkpoint-publication-2026-12-14.md#interrupted-artifact-writes-on-15-december)
   exercised four interrupted artifact writes. The combined branch passed
   three race-enabled repetitions. Installed recovery remains open.
+
+## Audit boundaries and recovery admission on 15 December
+
+- [S37](../../operator/audit.md#compare-the-retention-boundary) now compares
+  a signed checkpoint with the final event in the continuous expired prefix.
+  The [database test](../../../internal/audit/retention_checkpoint_integration_test.go)
+  includes a concurrent commit between pages. Hold status remains unknown.
+  Real checkpoint export, custody and expiry enforcement remain open.
+- [CKP-26](../../reports/s28-restart-ancestry-2026-12-14.md) refused a
+  substituted collection receipt after restart and warm resume. Restoring
+  the original receipt permitted retry. Installed histories remain open.
+- [SNP-15](../../reports/s23-compressed-admission-2026-12-15.md) verified
+  refusal and accounting with a simulated independent backend. Compressed
+  admission stays disabled and independent durability remains unqualified.

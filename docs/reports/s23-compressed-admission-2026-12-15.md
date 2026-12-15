@@ -2,7 +2,7 @@
 
 **SNP-15 remains open.** The independent storage label does not enable
 compressed work or prove off-host durability. The [PostgreSQL test](../../internal/machines/publication_independent_format_integration_test.go)
-at `0e2130612d01c11c6702b4e045d8696e32f05d65` uses simulated nodes and
+at `5dc9bf7ca2d64131b638dad9df7cdabb75a193ea` uses simulated nodes and
 backend metadata. No provider receives a request.
 
 ## What the control plane checked
