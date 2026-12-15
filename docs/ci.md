@@ -402,4 +402,6 @@ and [secrets scan](reports/g2-secrets-scan-2026-12-06.md) leave the
 eight-area review against the register and the owner's sign-off to
 be evidenced. Keep [GOV-01](security/findings-register.md#gov-01)
 open until that evidence is recorded, including any review performed
-after the merge and changes since the reviewed tree.
+after the merge and changes since the reviewed tree. The
+[15 December inventory](reports/g2-integration-delta-2026-12-15.md)
+maps register changes and unresolved checks across all eight areas.
