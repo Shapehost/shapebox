@@ -164,7 +164,7 @@ func teardownResumeStop(ctx context.Context, tx *sql.Tx, owner hostruntime.Recov
  AND o.desired_state->>'machine_id'=$2 AND o.status='succeeded' AND o.observed_state=s.runtime_receipt
  JOIN machines m ON m.id=s.machine_id AND m.node_id=s.node_id
  JOIN machine_runtime_observations v ON v.machine_id=m.id AND v.operation_id=s.create_operation_id
- AND v.node_id=m.node_id AND v.applied_revision=m.observed_revision-1
+ AND v.node_id=m.node_id AND v.applied_revision=m.observed_revision-1 AND v.received_at<=s.completed_at
  WHERE s.machine_id=$2 AND s.create_operation_id=$3 AND s.command_sha256=$4 AND s.completed_at IS NOT NULL`, owner.ProjectID, owner.MachineID, head.Status.OperationID, head.Status.CommandSHA256).Scan(&stop, &raw, &digest, &observation, &requestHash, &key, &receipt, &received)
 	if err == sql.ErrNoRows {
 		return ErrConflict
@@ -206,6 +206,11 @@ func teardownResumeStop(ctx context.Context, tx *sql.Tx, owner hostruntime.Recov
 // Cross-check the independently stored operation, assignment and attempt
 // records. No attempt may be omitted by selecting only a successful head.
 func teardownCheckpointOperations(ctx context.Context, tx *sql.Tx, owner hostruntime.RecoveryOwnerClaim, node, deletion string, count, captures int) error {
+	// DeleteCheckpointMachine hashes the same machine_id body as Stop.
+	// Capture completion holds a shared lock on the stopped machine. The
+	// exclusive cleanup admission changes its desired state to deleted.
+	// The separate snapshot delete can happen on either side of cleanup.
+	request := sha256.Sum256(stopRequestBytes(owner.MachineID))
 	var ok bool
 	err := tx.QueryRowContext(ctx, `
  SELECT (SELECT count(*) FROM checkpoint_resume_attempts WHERE machine_id=$1)=$5
@@ -225,7 +230,9 @@ func teardownCheckpointOperations(ctx context.Context, tx *sql.Tx, owner hostrun
  AND EXISTS(SELECT FROM operations o JOIN machine_checkpoints c ON c.cleanup_operation_id=o.id
   WHERE o.id=$4 AND c.machine_id=$1 AND o.project_id=$3 AND o.status='succeeded'
     AND o.action='machine.checkpoint.delete' AND o.desired_state=jsonb_build_object('machine_id',$1::text)
-    AND o.observed_state=c.cleanup_receipt)
+    AND o.observed_state=c.cleanup_receipt AND o.request_sha256=$7
+    AND NOT EXISTS(SELECT FROM disk_snapshots d WHERE d.source_machine_id=$1
+      AND (d.ready_at IS NULL OR d.ready_at>o.created_at)))
  AND (SELECT count(*) FROM machine_checkpoints c
   JOIN machine_command_receipts source ON source.operation_id=c.source_operation_id
     AND source.command_sha256=c.suspend_command->'source'->>'start_command_sha256'
@@ -242,7 +249,7 @@ func teardownCheckpointOperations(ctx context.Context, tx *sql.Tx, owner hostrun
   WHERE c.machine_id=$1 AND c.source_operation_id=c.suspend_command->'source'->>'start_operation_id'
     AND s.id=c.suspend_command->'source'->>'suspend_operation_id' AND r.id=c.resume_command->>'operation_id'
     AND ((c.collect_operation_id IS NULL AND c.collect_receipt IS NULL) OR h.id IS NOT NULL))=$5`,
-		owner.MachineID, node, owner.ProjectID, deletion, count, captures).Scan(&ok)
+		owner.MachineID, node, owner.ProjectID, deletion, count, captures, request[:]).Scan(&ok)
 	if err != nil {
 		return err
 	}

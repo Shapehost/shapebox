@@ -2,7 +2,9 @@ package machines
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -145,16 +147,22 @@ func teardownSnapshotSource(ctx context.Context, tx *sql.Tx, e *teardownSnapshot
 }
 
 func teardownSnapshotOperations(ctx context.Context, tx *sql.Tx, e *teardownSnapshotEvidence, ready, deleted time.Time) error {
+	// snapshotRequest hashes the compact JSON target, not the JSONB
+	// rendering. Create targets the machine and delete targets the pair.
+	create, _ := json.Marshal(map[string]string{"target": e.Binding.SourceMachineID})
+	remove, _ := json.Marshal(map[string]string{"target": e.Binding.SnapshotID})
+	createHash, deleteHash := sha256.Sum256(create), sha256.Sum256(remove)
 	rows, err := tx.QueryContext(ctx, `
- SELECT s.action,s.operation_id,s.command,s.command_sha256,s.result,s.result_sha256,s.completion,s.completed_at
+ SELECT s.action,s.operation_id,s.command,s.command_sha256,s.result,s.result_sha256,s.completion,s.completed_at,o.created_at
  FROM snapshot_operations s
  JOIN operations o ON o.id=s.operation_id AND o.project_id=$3 AND o.status='succeeded' AND o.action='snapshot.'||s.action
- AND o.observed_state=s.result
+ AND o.observed_state=s.result AND o.created_at<=s.completed_at
+ AND o.request_sha256=CASE WHEN s.action='create' THEN $5::bytea ELSE $6::bytea END
  AND o.desired_state=jsonb_build_object('target',CASE WHEN s.action='create' THEN $4::text ELSE $1::text END)
  JOIN outbox_events ev ON ev.operation_id=s.operation_id AND ev.event_type='operation.requested' AND ev.operation_revision=0 AND ev.payload=s.command
  WHERE s.snapshot_id=$1 AND s.node_id=$2 AND s.completed_at IS NOT NULL
  AND s.completion->'disk_reservation_held'=to_jsonb(s.action='create')
- ORDER BY s.action COLLATE "C"`, e.Binding.SnapshotID, e.Capture.SourceNodeID, e.Binding.ProjectID, e.Binding.SourceMachineID)
+ ORDER BY s.action COLLATE "C"`, e.Binding.SnapshotID, e.Capture.SourceNodeID, e.Binding.ProjectID, e.Binding.SourceMachineID, createHash[:], deleteHash[:])
 	if err != nil {
 		return err
 	}
@@ -163,14 +171,14 @@ func teardownSnapshotOperations(ctx context.Context, tx *sql.Tx, e *teardownSnap
 	for rows.Next() {
 		var action, id, digest string
 		var command, result, hash, completion []byte
-		var at time.Time
-		if err := rows.Scan(&action, &id, &command, &digest, &result, &hash, &completion, &at); err != nil {
+		var at, admitted time.Time
+		if err := rows.Scan(&action, &id, &command, &digest, &result, &hash, &completion, &at, &admitted); err != nil {
 			return err
 		}
 		var c hostruntime.SnapshotCommand
 		var r hostruntime.SnapshotResult
 		var done SnapshotCompletion
-		if len(command) > 65536 || decodeStrictJSON(command, &c) != nil || c.OperationID != id || c.Action != action || c.SHA256() != digest ||
+		if len(command) > 65536 || decodeStrictJSON(command, &c) != nil || c.OperationID != id || c.Action != action || c.SHA256() != digest || c.IssuedAt.After(admitted) ||
 			!teardownHashedJSON(result, hash, &r) || r.ValidateFor(c) != nil || r.ManifestSHA256 != e.Binding.ManifestSHA256 ||
 			len(completion) > 65536 || decodeStrictJSON(completion, &done) != nil || done.OperationID != id || done.SnapshotID != e.Binding.SnapshotID ||
 			done.CommandSHA256 != digest || done.ManifestSHA256 != r.ManifestSHA256 || done.State != r.State || done.DiskReservationHeld != (action == "create") || !done.CompletedAt.Equal(at) {
@@ -178,7 +186,7 @@ func teardownSnapshotOperations(ctx context.Context, tx *sql.Tx, e *teardownSnap
 		}
 		if count == 0 && action == "create" && digest == e.Capture.SHA256() && at.Equal(ready) {
 			count++
-		} else if count == 1 && action == "delete" && at.Equal(deleted) && !c.IssuedAt.Before(r.Manifest.CreatedAt) {
+		} else if count == 1 && action == "delete" && at.Equal(deleted) && !c.IssuedAt.Before(ready) && !c.IssuedAt.Before(r.Manifest.CreatedAt) {
 			e.Delete = c
 			count++
 		} else {
