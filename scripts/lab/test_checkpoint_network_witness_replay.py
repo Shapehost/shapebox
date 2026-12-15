@@ -85,10 +85,17 @@ class ReplayTests(unittest.TestCase):
     def test_replay_refuses_resealed_missing_collection(self):
         self.check_resealed_omission(1, 'previous_collection', 'checkpoint collection')
 
+    def test_replay_refuses_resealed_missing_collection_result(self):
+        self.check_resealed_omission(1, 'previous_collection.collection', 'checkpoint collection')
+
     def check_resealed_omission(self, index, field, reason):
         # Recompute the public digests as an older controller would have done.
         report = json.loads((self.directory/'lab-result.json').read_bytes())
-        del report['linux_product_candidate']['managed_checkpoint']['cycles'][index][field]
+        row = report['linux_product_candidate']['managed_checkpoint']['cycles'][index]
+        *parents, key = field.split('.')
+        for parent in parents:
+            row = row[parent]
+        del row[key]
         raw = replay.wire(report)
         (self.directory/'lab-result.json').write_bytes(raw)
         acceptance, terminal = self.directory/'acceptance.json', self.directory/'terminal-client.json'

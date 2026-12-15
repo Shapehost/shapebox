@@ -137,6 +137,35 @@ def _collection_evidence(managed):
                   and resume['command']['manifest_sha256'] == hashes[prior['checkpoint_id']]
                   and _same(resume['runtime'], prior['resume_runtime'])
                   and _same(successor['source_exit'], current['source_exit']))
+            _collection_result(receipt, prior)
             previous_successor = successor['manifest']
     except (Gap, KeyError, TypeError, OverflowError, RecursionError, ValueError) as exc:
         raise ValueError('Incomplete or inconsistent checkpoint collection evidence') from exc
+
+
+def _collection_result(receipt, prior):
+    # Compare the stored result with the command as in CheckpointCollectResult.ValidFor.
+    # This checks duplicate evidence, without deriving Go's canonical hashes.
+    from checkpoint_disk_progress import check, number
+
+    command, collection = receipt['command'], receipt['collection']
+    owner, resume = collection['ownership'], command['resume']
+    identity, runtime = resume['command']['identity'], resume['runtime']
+    version = number(command['version'])
+    disposals = command.get('resume_disposals', [])
+    check(number(receipt['version']) == 1 and version in (1, 2)
+          and version == number(collection['version']) == number(owner['version'])
+          and collection.get('integrity') is None
+          and type(disposals) is list and bool(disposals) == (version == 2)
+          and _same(collection.get('resume_disposals', []), disposals)
+          and _same(collection['manifest'], command['target']['manifest'])
+          and owner['phase'] == 'retired' and owner['checkpoint_id'] == prior['checkpoint_id']
+          and owner['manifest_sha256'] == resume['command']['manifest_sha256']
+          and _same(command['target']['source_exit'], prior['source_exit'])
+          and _same(owner['source_exit'], prior['source_exit'])
+          and _same(owner['runtime'], runtime)
+          and _same(owner['resume_exit'], command['successor']['source_exit']))
+    # ResumeCommand.ResumeIdentity fills the initially empty digest from the
+    # command hash. The same digest appears on the running process.
+    check(identity['command_sha256'] == '' and identity['operation_id'] == runtime['operation_id']
+          and _same(owner['resume'], dict(identity, command_sha256=runtime['command_sha256'])))
