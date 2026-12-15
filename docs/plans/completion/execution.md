@@ -2241,3 +2241,15 @@ The synthetic plan retained both blockers. INS-46 and L14 remain open.
   with a changed upload source and a lost cleanup response. Both formats
   passed five focused race-enabled runs on an in-memory backend.
   Independent storage and second-host recovery remain unverified.
+
+## Host observation checks on 15 December
+
+- S12 measured [paired disk verification](../../reports/profile-disk-verification-2026-12-15.md#policy-observation-implementation)
+  in Linux temporary storage. The [R8 sample review](../../runbooks/r8-fresh-install-drill.md#offline-heartbeat-review)
+  checks pre-workload observations separately. Neither establishes sustained
+  installed readiness.
+- S17 checked [real Unix socket permissions](../../reports/m0-api-socket-observation-2026-12-13.md)
+  in five isolated Linux runs. Installed Firecracker checks remain open.
+- S16 used the [filesystem sample times](../../reports/release-n-lw8-disk-2026-12-13.md)
+  for XFS recovery. Existing observations still satisfy the timing rules.
+  No new volume or installed campaign ran.

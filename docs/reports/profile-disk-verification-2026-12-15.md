@@ -2,7 +2,7 @@
 
 On Darwin ARM64 with an Apple M5 Max, two simultaneous full SHA-256
 checks reduced median elapsed time by 32.2% on warm scratch files.
-Production validation remains sequential. This experiment measures the
+Validation was sequential at the benchmark baseline. This experiment measures the
 disk checks alone. It provides no installed Linux timing or readiness evidence.
 
 The [benchmark](../../internal/hostruntime/profile_disk_benchmark_test.go)
@@ -74,19 +74,40 @@ Reproduce with a local ARM64 Alpine 3 image.
 )
 ```
 
-## Production constraints
+## Policy observation implementation
 
-The [generation contract](../generation-measurement.md#coalesced-validation)
-specifies sequential hashing. A change to the shared profile validator
-would also affect fleet creation, journal operations and cold launches.
-A narrower experiment in `ObserveGenerationWithPolicy` would still affect
-runtime and reboot requests that share the helper's observation.
+At `9f5997e9d` only the
+[policy-backed generation observation](../generation-measurement.md#coalesced-validation)
+pairs the two disk checks. Profile loading, fleet construction and smoke
+still use serial checks. The public observation, runtime and reboot
+consumers share one validation at a time. Both workers must finish
+before a result is available. The worker stack reaches the helper log
+after release on panic or abnormal exit. No digest is cached.
 
-Before adopting concurrent disk checks, preserve trusted path and pin
-checks, role accounting, size limits, deterministic error handling and
-the single fresh validation per coalesced run. Each worker needs panic
-containment because the coalescer recovers only in its own goroutine.
-Join both workers even on cancellation or failure. Verify corruption
-refusals for each disk and remeasure on Linux through qualification renewal
-under workload. Overlapping artifact durations would no longer add up to
-elapsed time, and shared storage or CPU contention could erase the gain.
+At `d7410d8cd` the same Linux ARM64 setup measured the actual
+[paired disk function](../../internal/hostruntime/generation_disks.go)
+alongside the two controls. The median for this function was 32.4%
+lower than the serial control. Peak container memory was 458,891,264
+bytes and the temporary directory was empty afterward.
+
+| Mode | Five samples in ms per pair, five iterations each | Median ms |
+| --- | --- | ---: |
+| Serial | 141.627, 142.563, 141.045, 141.674, 149.520 | 141.674 |
+| Two-worker control | 98.631, 97.094, 98.675, 97.031, 96.170 | 97.094 |
+| Observation disk function | 95.731, 95.066, 96.337, 95.155, 95.717 | 95.717 |
+
+At `9f5997e9d` the [protected fixture](../../internal/hostruntime/generation_policy_artifacts_linux_test.go)
+and selected worker, measurement and recovery checks passed ten repeats
+on Linux ARM64 and ten with an AMD64 test binary under emulation.
+The fixture changes final bytes without changing inode, size or mtime,
+tests cancellation during a read and verifies the combined size limit.
+It deliberately stops at the synthetic executable pin refusal. No real
+host generation was accepted. Both containers lacked a machine ID.
+Five native race-enabled repetitions covered worker and coalescer
+failures. The 24 native hostruntime source guards and the host path
+inventory guard passed.
+
+Physical I/O, CPU contention, smoke, reconciliation and scheduling can
+change the result. Artifact durations overlap and cannot be summed as
+wall time. Measure heartbeat spacing through an installed renewal under
+load before judging the [observed freshness risk](heartbeat-spacing-2026-12-15.md).
