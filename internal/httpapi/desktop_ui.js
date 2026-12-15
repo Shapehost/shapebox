@@ -147,6 +147,8 @@ export class DesktopUI {
  }
  disconnect(){this.frame=null;++this.serial;clearTimeout(this.timer);clearTimeout(this.retryTimer);this.retryTimer=null;const socket=this.socket,rfb=this.rfb;this.socket=null;this.rfb=null;this.busy=false;if(rfb){rfb.disconnect();}else if(socket){socket.onopen=socket.onclose=socket.onerror=null;socket.close();}this.el('desktop-screen').replaceChildren();this.state('Disconnected. Reconnect checks this session again.');}
  async orientationChange(value,{selection=false}={}){
+  // A missing Android display has no orientation. Retain the viewer's selection while blocked.
+  if(!selection&&value.ready===false&&value.orientation===undefined)value={...value,orientation:this.orientation};
   if(this.dead||!["portrait","landscape"].includes(value.orientation))throw Error('Display unavailable');
   if(this.busy||this.orientationChanging||(selection&&this.rotationPending)){
    this.el('desktop-orientation').value=this.orientation;

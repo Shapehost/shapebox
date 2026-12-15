@@ -141,8 +141,9 @@ export class AndroidUI {
       if (this.dead) return;
       this.display = d;
     } else if (this.pending.action === "orientation") throw Error("Missing rotation result");
-    else if (describing && this.display) {
-      await this.onDisplayChange?.({...this.display, ready:false});
+    else if (describing) {
+      // A desktop can outlive this panel. Invalidate it even on the first describe.
+      await this.onDisplayChange?.({ready:false});
       if (this.dead) return;
       this.display = null;
     }

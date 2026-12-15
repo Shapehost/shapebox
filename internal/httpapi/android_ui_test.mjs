@@ -220,3 +220,22 @@ test("reconnect clears old runtime selections and invalidates a missing display 
   assert.equal(ui.list.disabled,false);
   for (const b of [ui.uninstall,ui.launch,ui.sendText,ui.landscape,ui.portrait]) assert.equal(b.disabled,true);
 });
+
+test("first describe without a display invalidates an independent desktop before connecting", async t => {
+  const operation_id = "b".repeat(32), binding = {version:2, container_epoch:"c".repeat(64)};
+  const stdout = Buffer.from(JSON.stringify({operation_id, action:"describe", device_id:"a".repeat(32), binding})).toString("base64");
+  const changes = [];
+  const ui = connectedPanel(t, async (path, method) => method === "POST"
+    ? {operation:{id:operation_id}} : {status:"completed",result:{exit_code:0,stdout}},
+    async d => {changes.push(d); if (changes.length === 1) throw Error("viewer busy");});
+  ui.binding = null;
+  ui.render();
+  await ui.connect.onclick();
+  assert.equal(ui.binding,null);
+  assert.equal(ui.install.disabled,true);
+  assert.equal(ui.operationID,operation_id);
+  await ui.check.onclick();
+  assert.deepEqual(changes,[{ready:false},{ready:false}]);
+  assert.deepEqual(ui.binding,binding);
+  assert.equal(ui.sendText.disabled,true);
+});

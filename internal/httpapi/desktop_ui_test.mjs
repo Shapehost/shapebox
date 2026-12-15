@@ -321,3 +321,27 @@ test('failed viewer load leaves no session or ticket and enables retry',async()=
  assert.equal(h.sockets.length,0);
  assert.equal(h.element('desktop-connect').disabled,false);
 });
+
+test('missing Android display closes an independent landscape viewer and blocks reconnect',async()=>{
+ const options={orientation:'landscape',mode:'control'};
+ const h=harness(async(path,method)=>{
+  if(method==='DELETE')return revoked(options);
+  return path.endsWith('/tickets')?{ticket:'t'}:admission(options);
+ },{mode:'control'});
+ await h.ui.orientationChange({orientation:'landscape',ready:true},{selection:true});
+ h.element('desktop-screen').querySelector=()=>({width:1280,height:720});
+ await h.ui.connect();
+ h.sockets[0].onopen();
+ h.rfbs[0].events.completeframe({detail:{width:1280,height:720}});
+ assert.ok(h.ui.frame);
+ await h.ui.orientationChange({ready:false});
+ assert.equal(h.rfbs[0].disconnected,true);
+ assert.equal(h.ui.id,null);
+ assert.equal(h.ui.frame,null);
+ assert.equal(h.element('desktop-screenshot').disabled,true);
+ assert.equal(h.element('desktop-connect').disabled,true);
+ assert.equal(h.element('desktop-orientation').value,'landscape');
+ await assert.rejects(h.ui.orientationChange({ready:true}),/Display unavailable/);
+ await h.ui.orientationChange({orientation:'portrait',ready:true});
+ assert.equal(h.element('desktop-connect').disabled,false);
+});
