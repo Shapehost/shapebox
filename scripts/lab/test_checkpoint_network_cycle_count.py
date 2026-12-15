@@ -156,6 +156,56 @@ class CycleCountTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validate_cycle_count(report, 2)
 
+    def test_historical_collection_and_cleanup_cover_the_same_chain(self):
+        values = fixture(100)
+        raw = values['report_raw']
+        for fault in ('missing', 'artifacts', 'backing', 'machine', 'target', 'successor', 'source',
+                      'runtime', 'manifest', 'pin', 'missing-pin', 'duplicate', 'extra', 'malformed', 'order', 'chain'):
+            report = json.loads(raw)
+            managed = report['linux_product_candidate']['managed_checkpoint']
+            row = managed['cycles'][49]
+            receipt = row['previous_collection']
+            command = receipt['command']
+            pins = managed['cleanup_receipt']['command']['checkpoints']
+            if fault == 'missing':
+                del row['previous_collection']
+            elif fault == 'artifacts':
+                receipt['artifacts_removed'] = 1
+            elif fault == 'backing':
+                receipt['backing_removed'] = False
+            elif fault == 'machine':
+                command['machine_id'] = 'f' * 32
+            elif fault == 'target':
+                command['target']['manifest']['checkpoint_id'] = row['checkpoint_id']
+            elif fault == 'successor':
+                command['successor']['manifest']['checkpoint_id'] = pins[0]['checkpoint_id']
+            elif fault == 'source':
+                command['successor']['source_exit']['runtime']['pid'] += 1
+            elif fault == 'runtime':
+                command['resume']['runtime']['start_ticks'] += 1
+            elif fault == 'manifest':
+                command['resume']['command']['manifest']['checkpoint_id'] = row['checkpoint_id']
+            elif fault == 'pin':
+                pins[-49]['manifest_sha256'] = 'e' * 64
+            elif fault == 'missing-pin':
+                del pins[48]
+            elif fault == 'duplicate':
+                pins[48] = pins[47]
+            elif fault == 'extra':
+                pins.append(dict(checkpoint_id='f'*32, manifest_sha256='e'*64))
+            elif fault == 'malformed':
+                pins[0]['manifest_sha256'] = 'not a digest'
+            elif fault == 'order':
+                pins.reverse()
+            elif fault == 'chain':
+                command['successor']['manifest']['version'] = 999
+            values['report_raw'] = json.dumps(report).encode()
+            with self.subTest(fault=fault):
+                with self.assertRaisesRegex(ValueError, 'checkpoint collection'):
+                    validate_cycle_count(report, 100)
+                with self.assertRaisesRegex(ValueError, 'checkpoint collection'):
+                    validate_acceptance(**values, expected_cycles=100)
+
     def test_padding_cannot_supply_a_hundred_cycles(self):
         values = fixture()
         report = json.loads(values['report_raw'])
