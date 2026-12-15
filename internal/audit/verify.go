@@ -207,10 +207,10 @@ SELECT EXISTS (
 // REPEATABLE READ snapshot, so concurrent appends do not move the head under
 // it. It refuses a role that can write the audit tables unless allowWriter.
 func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter bool) (Receipt, error) {
-	return verifyDatabase(ctx, db, fromSeq, allowWriter, nil)
+	return verifyDatabase(ctx, db, fromSeq, allowWriter, nil, nil)
 }
 
-func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter bool, retention *retentionScan) (Receipt, error) {
+func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter bool, retention *retentionScan, check func(Row) error) (Receipt, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return Receipt{}, err
@@ -266,6 +266,12 @@ func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 			v.Add(r)
 			if retention != nil && !v.Failed() {
 				retention.add(r)
+			}
+			if check != nil && !v.Failed() {
+				if err := check(r); err != nil {
+					rows.Close()
+					return Receipt{}, err
+				}
 			}
 			after = r.Seq
 			n++

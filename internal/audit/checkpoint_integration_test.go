@@ -1,0 +1,106 @@
+//go:build integration
+
+package audit
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"database/sql"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/rolesplittest"
+	"github.com/shapehost/shapebox/migrations"
+)
+
+func TestDetachedCheckpointsPostgreSQL(t *testing.T) {
+	f := rolesplittest.New(t)
+	ctx := t.Context()
+	if err := migrations.ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
+		t.Fatal(err)
+	}
+	// Model a table owner replacing the entire chain, including the head.
+	// The verifier only receives SELECT on the audit tables.
+	for _, q := range []string{"REVOKE INSERT ON audit_events FROM " + f.RuntimeRole,
+		"REVOKE UPDATE ON audit_chain_head FROM " + f.RuntimeRole,
+		"ALTER TABLE audit_events DISABLE TRIGGER USER"} {
+		if _, err := f.Owner.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace := func(n int, change int) [][32]byte {
+		t.Helper()
+		tx, err := f.Owner.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err = tx.ExecContext(ctx, "DELETE FROM audit_events"); err != nil {
+			t.Fatal(err)
+		}
+		hashes := make([][32]byte, n+1)
+		for i := 1; i <= n; i++ {
+			r := Row{Seq: int64(i), EventID: fmt.Sprintf("%032x", i), Schema: Schema, OccurredAt: time.Unix(int64(i), 0).UTC(), ActorKind: "user", ActorID: "original", AuthnMethod: "session", Action: "node.revoke", Outcome: "succeeded", TargetKind: "node", TargetID: "sample", Details: []byte("{}")}
+			if i == change {
+				r.ActorID = "changed"
+			}
+			hashes[i] = [32]byte(Hash(r, hashes[i-1][:]))
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_events(seq,event_id,schema,occurred_at,actor_kind,actor_id,authn_method,
+ auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,project_id,target_kind,target_id,
+ operation_id,request_id,details,prev_hash,row_hash) VALUES ($1,$2,$3,$4,'user',$5,'session','','',false,'node.revoke','succeeded','','','node','sample','','','{}',$6,$7)`,
+				r.Seq, r.EventID, r.Schema, r.OccurredAt, r.ActorID, hashes[i-1][:], hashes[i][:]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE audit_chain_head SET seq=$1,row_hash=$2", n, hashes[n][:]); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if r, err := VerifyDatabase(ctx, f.Runtime, 1, false); err != nil || r.Result != ResultPassUnanchoredTail || r.Events != int64(n) {
+			t.Fatalf("expected self-consistent history: %+v %v", r, err)
+		}
+		return hashes
+	}
+	const last = PageSize + 1
+	hashes := replace(last+2, 0)
+	old, next := fixtureKey(2), fixtureKey(3)
+	pin := [32]byte(old.Public().(ed25519.PublicKey))
+	a := SignedCheckpoint{Seq: 500, RowHash: hashes[500], CreatedMicros: 500000001, MACKeyID: checkpointBytes(6), NextPublicKey: [32]byte(next.Public().(ed25519.PublicKey))}
+	a.NextKeyID = sha256.Sum256(a.NextPublicKey[:])
+	signFixture(&a, old)
+	b := SignedCheckpoint{Seq: last, RowHash: hashes[last], CreatedMicros: last*1000000 + 1, MACKeyID: a.MACKeyID}
+	signFixture(&b, next)
+	check := func(db *sql.DB, want error, tail int64) {
+		t.Helper()
+		got, err := VerifyCheckpoints(ctx, db, checkpointBytes(1), pin, []SignedCheckpoint{a, b})
+		var expected CheckpointReview
+		if want == nil {
+			expected = CheckpointReview{LastSignedSeq: last, UnsignedEvents: tail}
+		}
+		if err != want || got != expected {
+			t.Fatalf("got %+v %v, want %+v %v", got, err, expected, want)
+		}
+	}
+	check(f.Owner, ErrWriterRole, 0)
+	check(f.Runtime, nil, 2)
+	// Supplying a different successor and signing later rows with it cannot
+	// authorize that key without a signature by the original pinned key.
+	originalA, originalB := a, b
+	other := fixtureKey(9)
+	a.NextPublicKey = [32]byte(other.Public().(ed25519.PublicKey))
+	a.NextKeyID = sha256.Sum256(a.NextPublicKey[:])
+	signFixture(&b, other)
+	check(f.Runtime, ErrCheckpointSignature, 0)
+	a, b = originalA, originalB
+	replace(last+1, last+1) // A shorter, rewritten unsigned tail remains undetectable.
+	check(f.Runtime, nil, 1)
+	replace(last-1, 0)
+	check(f.Runtime, ErrCheckpointMismatch, 0)
+	replace(last+2, 1)
+	check(f.Runtime, ErrCheckpointMismatch, 0)
+	replace(last+2, last)
+	check(f.Runtime, ErrCheckpointMismatch, 0)
+}
