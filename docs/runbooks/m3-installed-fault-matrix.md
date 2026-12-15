@@ -174,10 +174,23 @@ The window gates still apply and installed results remain outstanding.
 | ID | Surface | Inject | Expected | Evidence |
 | --- | --- | --- | --- | --- |
 | **A1** | all routes (BRW-16) | the foreign account requests the target project's machine, terminal, desktop, file and preview routes (W1's `foreign` profile) | HTTP 403/404 from every route class, indistinguishable for foreign and unknown resources; no stream opens | status code per route class |
-| **A2** | terminal and desktop (BRW-16) | `vmctl user member-remove` of the viewer while its stream is open, as in [project membership](project-membership.md) | the open stream closes 4401 `unauthorized`; the next ticket request is refused | close code, refusal status, time from removal to close |
-| **A3** | active file transfer (BRW-22) | `vmctl user member-remove` (or a role demotion with `member-set`) during a large `vmctl user file-upload` | the transfer ends refused; no partial file is committed; the revocation latency is recorded | CLI output, guest file absence, latency |
+| **A2** | terminal and desktop (BRW-16) | use `shapebox user member-remove` on the terminal operator during control and on the desktop viewer during view, in separate cases, as in [project membership](project-membership.md) | the open stream closes 4401 `unauthorized`; the next ticket request is refused | close code, refusal status, time from removal to close |
+| **A3** | active file transfer (BRW-22) | remove the uploading operator with `shapebox user member-remove` or demote that operator to viewer with `member-set` during a large `shapebox user file-upload` | the transfer ends refused; no partial file is committed; the revocation latency is recorded | CLI output, guest file absence, latency |
 | **V1** | preview (BRW-23 hostile guest) | `scripts/lab/preview-hostile-fixture` in the guest and `scripts/lab/preview-hostile-client` (source pinned, [V1](m3-fault-drivers-p1-s1-v1-n1.md#v1-hostile-preview-guest-brw-23)) | each case's gateway answer, as defined on that page | client receipt, fixture hit counters |
 | **V2** | preview (BRW-23 revocation) | member removal during an open preview, on an install with the preview listener ([loopback origin](m3-loopback-origin.md)) | the preview gateway refuses the next request with an HTTP status; no guest content after removal | status codes, times |
+
+W1 checks the foreign machine listing and terminal and desktop denials.
+It does not compare every A1 route with an unknown resource. Record
+both responses for each route. W1's desktop session deletion also
+does not exercise the A2 membership change. Use a separate administrator
+for membership changes and restore the target roles before the next case.
+
+For A3, confirm that data reached staging before changing the role and
+that commit had not started. The [loopback demotion test](../../internal/httpapi/file_stream_integration_test.go)
+checks that an idle upload closes with 4401, the next ticket and commit
+return 403, and the same login retains viewer access. Its simulated
+receiver cannot verify the guest filesystem. Check the destination in
+the installed guest even when the CLI reports failure.
 
 ## Procedure
 
