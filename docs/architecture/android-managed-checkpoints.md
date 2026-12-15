@@ -9,9 +9,11 @@ dependencies of PR #123's stack. That stack has since landed (#123 closed as con
 ## Boot compatibility
 
 `Profile.android_boot` is optional and omitted for every legacy/Linux profile.
-Its version1 fields bind the exact guest Android profile hash, pinned Android
-kernel, root and data hashes. The guest profile hash is the canonical typed JSON
-hash advertised by the agent, not the newline-bearing profile file hash. The host requires the full2vCPU/4096MiB memory,
+Its version 1 fields bind the guest Android profile, pinned Android kernel,
+root and data hashes. Both the API and managed fixtures check the complete
+profile file against its manifest, including the builder’s trailing newline.
+They validate the typed fields before binding the SHA-256 of canonical JSON
+advertised by the agent. The host requires the full 2 vCPU/4096 MiB memory,
 2048MiB overhead,12288MiB disk+12288MiB snapshot and2048PID shape. Root/data physical
 sizes remain4GiB/8GiB. The initial external network mode stays isolated/no NIC;
 Android's internal bridge is guest device state, not a host virtual NIC.

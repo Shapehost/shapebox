@@ -390,8 +390,8 @@ This report is separate from the hash-only receipt. All comparisons leave
 ### Compare the retention boundary
 
 Add `--retention-boundary` to the command above to inspect event ages and
-signed coverage in one read-only database snapshot. Without this option,
-the JSON stays unchanged. A failed verification omits the retention report.
+signed coverage in one read-only database snapshot. With neither retention
+option the JSON stays unchanged. A failed verification omits the retention report.
 
 Read `retention.expired_prefix` as the count of consecutive events starting
 at sequence 1 that are at least 400 days old. Events past the cutoff after a
@@ -405,6 +405,27 @@ top-level `pass` while the boundary remains unsigned.
 The nested `chain` field describes the hash-only scan. Use the top-level
 result and unsigned event count for signature coverage. Hold status remains
 unknown and `deletion_authorized` stays false in every case.
+
+### Test a proposed retention cut
+
+Use `--proposed-cut SEQ` on `audit verify-checkpoints` to model removing
+events through sequence SEQ, inclusive. Supply a decimal sequence without
+signs or leading zeros. Use `0` to keep every event. Choose one review
+mode per invocation. The command refuses to combine a proposed cut with
+`--retention-boundary`.
+
+The database snapshot must have a signed head. A nonzero cut also needs
+a signature at the exact proposed sequence. An unsigned tail or missing
+signature fails verification and omits the proposed cut report. Use the
+complete independently retained history. Never shorten it to obtain a pass.
+
+In the `proposed_cut` object, check both `would_remove_younger` and
+`would_keep_expired`. For example, with event ages of 401, 390 and 402
+days in sequence order, a cut through sequence 2 would remove one younger
+event and leave one expired event. Both counts can be positive even when
+the signatures pass. Escalate either count and any `future_dated` events.
+The database clock determines ages at the snapshot. Hold status remains
+unknown. This command never deletes events or authorizes deletion.
 
 ### Review evidence before expiry
 
