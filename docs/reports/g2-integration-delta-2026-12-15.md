@@ -35,6 +35,9 @@ range began after `cfa584ab`. The tree pass used a fresh Git archive.
 | --- | ---: | ---: | ---: | --- |
 | `552a700af` | 1,207 | 320 | 6,513 | 1 / 0 / 1 / 1 |
 | `f025679d0` | 1,208 | 320 | 6,514 | 0 / 0 / 0 / 0 |
+| `93401c9a3` | 1,212 | 322 | 6,518 | 0 / 0 / 0 / 0 |
+| `5a56c6901` | 1,241 | 331 | 6,547 | 0 / 0 / 0 / 0 |
+| `d11f934e6` | 1,255 | 336 | 6,561 | 0 / 0 / 0 / 0 |
 
 All three reports on the first revision identified the same
 `generic-api-key` match in [the desktop comparator](../../scripts/lab/compare_desktop.py#L47),
@@ -48,9 +51,59 @@ triggered the tree scanner. Introducing the same change only while
 resolving a synthetic merge produced no ordinary commit-patch finding
 and triggered the merge-resolution scan. The tests used no credentials.
 
+## Review selection at the qualification change
+
+The [selector](../../scripts/ci/g2_review.py) applies the eight area
+assignments in the December plan. On the original `4b79667b` register
+it reproduced the area sizes of 42, 163, 108, 29, 30, 97, 3 and 203.
+For the [qualification change](https://github.com/Shapehost/shapebox/pull/1148),
+the input is `d11f934e688c4ebd7ac2db595e93398d75bc7a4d`. All 700 IDs
+matched the [baseline ledger](../plans/completion/findings.csv). Use
+the selected register for current status. The ledger deliberately
+retains the earlier status, which differs on 18 rows.
+
+Every fixed blocker or high finding is mandatory. For the other fixes
+the coordinator ranked each area's IDs by SHA-256 of their exact ASCII
+bytes, lowest first, and took one fifth rounded up within that area.
+The selection includes all 225 non-fixed entries for disposition,
+including 54 accepted risks and one proposed acceptance. No selection
+or automated check approves a risk.
+
+| Area | Rows | Mandatory fixes | Sampled fixes | Other fixes | Need disposition |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A1 | 44 | 1 | 3 | 9 | 31 |
+| A2 | 171 | 22 | 20 | 76 | 53 |
+| A3 | 109 | 9 | 13 | 50 | 37 |
+| A4 | 34 | 2 | 4 | 16 | 12 |
+| A5 | 30 | 2 | 2 | 8 | 18 |
+| A6 | 97 | 3 | 11 | 42 | 41 |
+| A7 | 3 | 0 | 1 | 1 | 1 |
+| A8 | 212 | 0 | 36 | 144 | 32 |
+| Total | 700 | 39 | 90 | 346 | 225 |
+
+Generate the review inventory from the repository root. The CSV digest
+for this input is `3d58778b49843a0c442261a162b2b9f81b294fb6104abe35a0df7ebae0ceff89`.
+
+```sh
+git show d11f934e688c4ebd7ac2db595e93398d75bc7a4d:docs/security/findings-register.md |
+  python3 -IB scripts/ci/g2_review.py
+```
+
+All 39 mandatory IDs occur in the [runtime, node, release and browser](g2-fixed-a1-a4-a5-a6-2026-12-15.md),
+[checkpoint](g2-fixed-a2-checkpoints-2026-12-15.md),
+[recovery](g2-fixed-a2-recovery-2026-12-15.md) and
+[control-plane](g2-fixed-a3-2026-12-15.md) reviews.
+The 90 sampled IDs occur in the [runtime](g2-sample-runtime-2026-12-15.md),
+[recovery](g2-sample-recovery-2026-12-15.md),
+[control and release](g2-sample-control-2026-12-15.md) and
+[lab](g2-sample-lab-2026-12-15.md) reviews. These are source comparisons
+and selected test results. Several entries have indirect coverage or
+only historical evidence. Recheck those gaps, the non-fixed dispositions
+and any change since the selected revision before human sign-off.
+
 ## Evidence still required
 
-Repeat at release freeze for changes after `f025679d0`, including
+Repeat at release freeze for changes after `d11f934e6`, including
 subsequent merge resolutions and the final delivered tree. These scans
 cover Git history and tracked source. They cannot establish signing
 custody, inspect untracked files or replace the human review.
