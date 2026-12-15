@@ -279,9 +279,15 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   incomplete-entry rules.
 - **Foreign entries** are never touched: a `cp-…` path that is a symlink,
   not `0700`, owned by another user, holds any file other than the
-  backup's own, or whose `verification.json` is present but no longer a
-  private single-link file (for example hard-linked into a staging
-  directory by an off-site hook: copy, don't link). An unreadable or
+  backup's own, or holds a file that fails the restore reader's protection
+  checks. Every file, including `backup.sealed` and `verification.json`,
+  must be readable by the job, owned by its user, private, regular and
+  single-link. Copy files to off-site staging instead of hard-linking
+  them. Retention checks these properties before ranking entries and
+  checks again before deleting an entry. A failed check during ranking
+  keeps the affected entry from displacing the newest usable recovery
+  point. A failed check before deletion preserves the entry for review.
+  An unreadable or
   [inconsistent verification record](../reports/s32-retention-records-2026-12-14.md)
   also makes the entry foreign. Check that the scratch database was dropped,
   the restored row and table counts match the inventory, and the record

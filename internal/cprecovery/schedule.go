@@ -624,7 +624,8 @@ type entryFile struct {
 }
 
 // entryListing returns the entry's files; it fails for anything but a
-// private directory of the job's user holding only known regular files.
+// private directory of the job's user holding only known protected files.
+// Run the same protection check during ranking and before deletion.
 func entryListing(path string) ([]entryFile, error) {
 	st, err := os.Lstat(path)
 	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0o077 != 0 {
@@ -656,6 +657,17 @@ func entryListing(path string) ([]entryFile, error) {
 		out = append(out, entryFile{n, fi.Size()})
 		if !entryFiles[n] || !fi.Mode().IsRegular() {
 			bad = errors.New("entry holds an unexpected file")
+			continue
+		}
+		// A size match alone can rank a file that restore refuses ahead
+		// of the last usable backup. Check metadata without reading content.
+		file, opened, err := openProtected(filepath.Join(path, n))
+		if err != nil {
+			bad = errors.New("entry holds an unprotected or unreadable file")
+			continue
+		}
+		if file.Close() != nil || !os.SameFile(fi, opened) || fi.Size() != opened.Size() {
+			bad = errors.New("entry file changed during listing")
 		}
 	}
 	return out, bad

@@ -995,3 +995,61 @@ func TestBackupMetricTimestampRange(t *testing.T) {
 		t.Fatal("missing metrics", want)
 	}
 }
+
+// Retention must not replace the last usable recovery point with a newer
+// sealed file that the restore reader will refuse before decryption.
+func TestRetentionProtectsRecoveryPointAfterPayloadChange(t *testing.T) {
+	for name, change := range map[string]func(string) error{
+		"hard link": func(path string) error {
+			return os.Link(path, filepath.Join(filepath.Dir(filepath.Dir(path)), "staged.sealed"))
+		},
+		"group readable": func(path string) error { return os.Chmod(path, 0o640) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := privateDir(t)
+			good := fakeEntry(t, root, day0, day0, true, 1<<20)
+			newer := day0.Add(time.Hour)
+			bad := fakeEntry(t, root, newer, newer, true, 1<<20)
+			path := filepath.Join(root, bad.Name, sealedFile)
+			if err := change(path); err != nil {
+				t.Fatal(err)
+			}
+			if file, _, err := openProtected(path); err == nil {
+				file.Close()
+				t.Fatal("expected restore reader to refuse changed protection")
+			}
+			run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root,
+				Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 20, MaxDeletionsPerRun: 1}}}
+			st := run.prune(true, bad.Name)
+			if st.Foreign != 1 || st.NewestVerified != good.Name || st.Verified != 1 || len(st.Deleted) != 0 || !st.OverBound {
+				t.Fatalf("unsafe retention: %+v", st)
+			}
+			for _, entry := range []backupEntry{good, bad} {
+				for _, file := range []string{sealedFile, recordFile} {
+					if _, err := os.Stat(filepath.Join(root, entry.Name, file)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRetentionRechecksPayloadBeforeDeletion(t *testing.T) {
+	root := privateDir(t)
+	old := fakeEntry(t, root, day0, day0, true, 1024)
+	entries, err := scanEntries(root)
+	if err != nil || len(entries) != 1 || !entries[0].Verified {
+		t.Fatal("missing verified fixture", err)
+	}
+	dir := filepath.Join(root, old.Name)
+	if err := os.Chmod(filepath.Join(dir, sealedFile), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteEntry(entries[0]); err == nil {
+		t.Fatal("deleted an entry after its payload became foreign")
+	}
+	if _, err := os.Stat(filepath.Join(dir, recordFile)); err != nil {
+		t.Fatal("deleted the verification record before checking the payload", err)
+	}
+}
