@@ -32,9 +32,7 @@ type inventoryAuthority struct {
 // call, including after the locked comparison. The export never selects it.
 type inventoryAuthoritySource func() (inventoryAuthority, error)
 
-type inventoryExport struct {
-	Body, Signature []byte
-}
+type inventoryExport = teardownproof.SignedReview
 
 type inventoryClaims = teardownproof.Claims
 type inventoryMachine = teardownproof.Machine
