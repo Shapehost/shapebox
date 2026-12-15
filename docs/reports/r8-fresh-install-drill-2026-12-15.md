@@ -147,3 +147,45 @@ watchdog confirmed deletion of the server and temporary key. An
 independent check before 07:19 UTC found no servers across six zones
 and no project SSH keys. The local temporary key pair was removed.
 This closes the rental only. Installed lifecycle acceptance remains open.
+
+## Stop evidence review and follow-up
+
+Three direct reads after the expired watch returned the same pending
+stop at revision zero. The machine’s lifecycle operation matched that
+stop. Its current operation matched the original start. Both shutdown
+records named those operations and the same command digest as the node
+outbox. The outbox held the binding only. It contained neither a verified
+status nor a completion. There was no durable stop terminal waiting for
+delivery. The reads were separate observations, so they cannot establish
+a single atomic sample.
+
+The [watch timeout procedure](../runbooks/r8-fresh-install-drill.md#stop-watch-timeout)
+separates that state from delayed delivery. The subsequent diagnostic
+at `abbadbb1b` logs a fixed message for the local source deadline while
+keeping the helper response generic. The original guest did not have
+this diagnostic. The authorized stop handler tests passed five times
+with race instrumentation, including rejection of an unrelated deadline
+and an error with identical text.
+
+### Incomplete shutdown during close
+
+A separate Linux fixture reproduced a writer problem. After an authorized
+shutdown failed, a later generic close could write a stopped record that
+did not cover the shutdown request. A second authorized attempt could
+also replace the original evidence with an early exit. Reboot inventory
+correctly refused the incompatible history. These are fixture results.
+No such later terminal was observed before the Paris guest was removed.
+
+The [manager tests](../../internal/hostruntime/persistent_shutdown_fence_linux_test.go)
+at `493da9385` cover failures writing the intent, syncing the file and
+syncing its directory. Once publication starts, generic cleanup can
+still stop the child but cannot manufacture a terminal or release the
+owner lock after ambiguous failure. A failed precheck before publication
+permits a valid request. The historical incompatible record still fails
+inventory review. Seven Linux ARM64 tests passed 25 shuffled runs each,
+and four journal guard tests and Linux AMD64 vet passed.
+
+The in-memory guard does not provide recovery after helper loss.
+[LNX-24](../security/findings-register.md#lnx-24) still requires proof
+of a safe recovery path and installed evidence. Keep the original
+shutdown request, intent, retained disks and ownership records intact.

@@ -162,3 +162,9 @@ The duration tests passed five times with Go race instrumentation.
 Five isolated Linux ARM64 runs also covered persisted restart, including
 a 54-second receipt, 65-second issuance-to-acceptance interval and 105
 seconds until expiry. The test required renewal with unchanged validity.
+
+The Linux ARM64 history test at `2a63bba0c` passed 1,150 simulated
+cycles at a 720-second interval, covering the 180-second maximum lead.
+The historical 867.5-second control also passed. Both tests include
+restarts, generation changes and a refusal interval. This verifies
+retention under simulated time, independent of installed uptime.
