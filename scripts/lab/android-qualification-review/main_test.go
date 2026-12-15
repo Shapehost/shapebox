@@ -141,6 +141,39 @@ func payload(t *testing.T, in request) []byte {
 	return b
 }
 
+func TestReviewDatabaseTimestampRange(t *testing.T) {
+	// All intervals still agree when the entire observation is shifted.
+	for _, extra := range []int64{0, 1} {
+		c := fixture(t).Capture
+		shift := 253402300799999999 + extra - c.ValidUntil
+		for _, instant := range []*int64{&c.Issued, &c.Expires, &c.Heartbeat, &c.Observed, &c.Accepted, &c.Deadline, &c.ValidUntil} {
+			*instant += shift
+		}
+		if validClockSamples(c) != (extra == 0) {
+			t.Errorf("wrong result for valid_until %d", c.ValidUntil)
+		}
+	}
+}
+
+func TestReviewClockSamples(t *testing.T) {
+	for _, delta := range []int64{-1_000_001, -1_000_000, 1_000_000, 1_000_001, 1 << 60} {
+		for _, field := range []string{"challenge", "qualification"} {
+			in := fixture(t)
+			c := &in.Capture
+			if field == "challenge" {
+				c.Expires += delta
+			} else {
+				c.Deadline += delta
+				c.ValidUntil += delta
+			}
+			want := delta >= -1_000_000 && delta <= 1_000_000
+			if valid(in.Expected, *c) != want {
+				t.Errorf("%s offset %d us: want valid=%t", field, delta, want)
+			}
+		}
+	}
+}
+
 func TestReview(t *testing.T) {
 	good := fixture(t)
 	var out bytes.Buffer

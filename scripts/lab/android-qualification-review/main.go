@@ -61,6 +61,21 @@ type request struct {
 
 var identifier = regexp.MustCompile("^[0-9a-f]{32}$")
 
+// Each pair comes from two clock_timestamp() calls in the same SQL
+// statement. Allow one second of variation in this drill only. Bound
+// every timestamp before subtraction, including the two future deadlines.
+func validClockSamples(c capture) bool {
+	for _, us := range []int64{c.Issued, c.Expires, c.Heartbeat, c.Observed, c.Accepted, c.Deadline, c.ValidUntil} {
+		if us <= 0 || us > 253402300799999999 {
+			return false
+		}
+	}
+	challenge := c.Expires - c.Issued - 300_000_000
+	qualification := c.ValidUntil - c.Accepted - 900_000_000
+	return -1_000_000 <= challenge && challenge <= 1_000_000 &&
+		-1_000_000 <= qualification && qualification <= 1_000_000
+}
+
 func valid(p expected, c capture) bool {
 	r := c.Receipt
 	if !identifier.MatchString(p.Node) || c.Node != p.Node || c.Owner != p.Node || c.Pool != "lab-android" || !c.Current || !c.Active ||
@@ -70,7 +85,7 @@ func valid(p expected, c capture) bool {
 	}
 	// Check the CP's two-minute heartbeat, challenge and smoke windows at
 	// capture time. Database timestamps are UTC Unix microseconds.
-	if p.From <= 0 || p.Until > 253402300799999999 || p.From > c.Issued || c.Issued >= c.Accepted || c.Accepted >= c.Expires ||
+	if !validClockSamples(c) || p.From <= 0 || p.Until > 253402300799999999 || p.From > c.Issued || c.Issued >= c.Accepted || c.Accepted >= c.Expires ||
 		c.Accepted-c.Issued >= 300_000_000 || c.Accepted > c.Observed || c.Observed > p.Until || c.Heartbeat > c.Observed || c.Heartbeat <= c.Observed-120_000_000 ||
 		c.Deadline != c.ValidUntil || c.ValidUntil <= c.Observed || c.Observed-c.Accepted >= 900_000_000 ||
 		r.StartedAt.Before(time.UnixMicro(c.Issued)) || r.CompletedAt.After(time.UnixMicro(c.Expires)) ||

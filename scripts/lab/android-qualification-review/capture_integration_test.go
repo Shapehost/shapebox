@@ -48,20 +48,23 @@ func TestCaptureThroughPostgres(t *testing.T) {
 	run("GRANT SELECT ON nodes,node_inventory,node_qualifications TO capture_reader")
 	in := fixture(t)
 	c := in.Capture
-	issued := time.Now().UTC().Truncate(time.Microsecond).Add(-10 * time.Second)
+	run(`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after,last_heartbeat_at,reported_generation,qualification_epoch)
+ VALUES($1,'lab-android','1',decode(repeat('ab',32),'hex'),now()-interval '1 hour',now()+interval '1 day',now(),$2,1)`, c.Node, c.Generation)
+	var issued time.Time
+	if err := db.QueryRowContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256)
+ VALUES($1,$2,md5('request'),1,$3) RETURNING issued_at`, c.Challenge, c.Node, c.Generation).Scan(&issued); err != nil {
+		t.Fatal(err)
+	}
+	issued = issued.UTC()
 	in.Expected.From = issued.UnixMicro()
 	in.Expected.Until = issued.Add(5 * time.Minute).UnixMicro()
-	c.Receipt.StartedAt = issued.Add(time.Second)
-	c.Receipt.CompletedAt = issued.Add(2 * time.Second)
+	c.Receipt.StartedAt = issued.Add(time.Microsecond)
+	c.Receipt.CompletedAt = issued.Add(2 * time.Microsecond)
 	receipt, err := json.Marshal(c.Receipt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	digest := marshaledDigest(t, c.Receipt)
-	run(`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after,last_heartbeat_at,reported_generation,qualification_epoch)
- VALUES($1,'lab-android','1',decode(repeat('ab',32),'hex'),now()-interval '1 hour',now()+interval '1 day',now(),$2,1)`, c.Node, c.Generation)
-	run(`INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at)
- VALUES($1,$2,md5('request'),1,$3,$4,$5)`, c.Challenge, c.Node, c.Generation, issued, issued.Add(5*time.Minute))
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -127,7 +130,7 @@ func TestCaptureThroughPostgres(t *testing.T) {
 		}
 	}
 	captureRow("pending", false)
-	run(`UPDATE node_qualifications SET receipt=$1,receipt_sha256=$2,accepted_at=clock_timestamp(),valid_until=now()+interval '15 minutes'`, string(receipt), digest)
+	run(`UPDATE node_qualifications SET receipt=$1,receipt_sha256=$2,accepted_at=clock_timestamp(),valid_until=clock_timestamp()+interval '15 minutes'`, string(receipt), digest)
 	run(`UPDATE nodes SET qualification_id=q.id,qualification_valid_until=q.valid_until FROM node_qualifications q WHERE nodes.id=q.node_id`)
 	captureRow("accepted", true)
 	run(`UPDATE node_qualifications SET retired_at=clock_timestamp(),retirement_key=md5('retire')`)

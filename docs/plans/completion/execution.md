@@ -2556,3 +2556,19 @@ backup journal match remains unverified.
 
 The shared lab window expired. A future dispatch requires new access and
 a fresh capacity check. The rental and its temporary key were removed.
+
+## Android staging and receipt checks on 15 December
+
+The [Paris qualification preflight](../../reports/android-qualification-2026-12-15.md)
+stopped before enrollment. All six staged digests matched. The paired
+diagnostic took 40.907 seconds. The guest, server and key were removed.
+No pin or readiness change follows. The [Go timing test](../../runbooks/android-source-timing.md)
+at `8f1989a0b` now records full serial and paired validation, including
+a changed disk refusal. Both passes succeeded on the original files
+in a separate ARM64 container.
+
+At `36451b807`, the [capture and offline comparison](../../runbooks/android-qualification-review.md)
+also check the bounds of all seven timestamps and both database
+lifetimes. A one-second tolerance covers separately sampled clocks
+in this drill. Three synthetic PostgreSQL runs passed. A current
+installed Android receipt is still required.
