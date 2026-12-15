@@ -2416,8 +2416,8 @@ milestone or owner decision changes on this evidence.
 
 | Area | Verified result | Evidence still needed |
 | --- | --- | --- |
-| Installation | [XFS paired staging](../../reports/heartbeat-spacing-2026-12-15.md#offline-paired-disk-staging-on-15-december) passed. Three [read-only observers](../../reports/format4-lab-payloads-2026-12-15.md) passed fixture checks. | Installed heartbeat, reviewed observer pins and configured metrics |
-| Lifecycle | [Stop replay](../../design/authorized-stop-retry.md#existing-stop-checks-verified-offline) refused mismatched evidence. [Console attribution](../../reports/m2-lifecycle-review-2026-12-14.md) survived an injected cancellation. | Running shutdown, interrupted shutdown recovery and launch within the installed deadline |
+| Installation | [XFS paired staging](../../reports/heartbeat-spacing-2026-12-15.md#offline-paired-disk-staging-on-15-december) passed. Three [read-only observers](../../reports/format4-lab-payloads-2026-12-15.md) passed fixture checks. | Reviewed observer pins and configured metrics |
+| Lifecycle | [Stop replay](../../design/authorized-stop-retry.md#existing-stop-checks-verified-offline) refused mismatched evidence. [Console attribution](../../reports/m2-lifecycle-review-2026-12-14.md) survived an injected cancellation. | Interrupted shutdown recovery and bounded launch cancellation |
 | Access | [Local password streams](../../design/identity-access-matrix.md) respected membership and password changes. [HTTP/2 preview retry](../../runbooks/preview-domain.md#reproduce-the-http2-route-retry-on-loopback) required a fresh connection. | Installed browser isolation, real provider and public TLS |
 | Storage | [Interrupted transfers](../../reports/m4-02-offline-restore-2026-12-14.md#node-retry-and-abort-threshold) did not trigger a corruption abort. [Linux storage tests](../../reports/s39-storage-memory-2026-12-15.md) passed after an observed memory kill. | Independent provider and host restore with guest boot |
 | Suspend | [Synthetic encrypted retries](../../reports/checkpoint-publication-2026-12-14.md#encrypted-object-retry-on-15-december) required the exact staged ciphertext. [Guest probes](../../reports/s28-clock-replies-2026-12-14.md) rejected mixed replies. | Keep remote suspend disabled pending protected transfer, external key management and fencing. Verify installed network resume separately. |
@@ -2472,3 +2472,15 @@ used 916,070 bytes. Use fresh pins for any later build.
 Repeating the same two packages with `-race` passed the same 471
 top-level tests and skipped the same child entry. The container peaked
 at 1,959,190,528 bytes with no out-of-memory events.
+
+## Sixth Paris run on 15 December
+
+At `9545c0926` the [installed run](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md)
+passed the two-increment heartbeat check, running renewal, orderly stop,
+deletion, reboot, diagnostics, reinstall and revocation. Keep L01 and L04
+held. This disposable installation did not exercise the retained lab02
+history, interrupted launch or shutdown. The separate Compose step and
+exact subtype of one frozen backup journal match remain unverified.
+
+The shared lab window expired. A future dispatch requires new access and
+a fresh capacity check. The rental and its temporary key were removed.

@@ -49,9 +49,12 @@ The [fifth installation](../../reports/r8-fresh-install-drill-2026-12-15-fifth.m
 at `c6b5bf1e0` captured the next heartbeat, 14.929 milliseconds over
 the two-minute limit. Step 6 refused registration. Cleanup passed.
 [Paired disk staging](../../reports/heartbeat-spacing-2026-12-15.md#offline-paired-disk-staging-on-15-december)
-passed on isolated ARM64 XFS. The new installed interval remains unknown.
-The Linux window ends on 15 December at 16:36 UTC,
-including cleanup.
+passed on isolated ARM64 XFS. The [sixth installation](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md)
+on `9545c0926` measured 73.203439 seconds between the first two heartbeats.
+The workload renewed qualification, stopped and was deleted. Automatic
+node recovery, teardown, reinstall and revocation passed. The guest,
+server and key were removed. The shared Linux window ended at 16:36 UTC
+on 15 December. A new window is required for further shared lab work.
 
 ## Capability status
 
@@ -67,9 +70,9 @@ last column. No single installed build has passed this combined scope.
 
 | Area | Verified scope | Outstanding acceptance |
 | --- | --- | --- |
-| Installation | [AMD64 Compose](../../reports/s10-amd64-compose-2026-12-14.md) and [ARM64 Compose](../../reports/s10-browser-compose-2026-12-14.md) passed browser setup, dashboard-only renewal, recreation and session persistence. [Both image pairs](../../reports/desktop-rebuild-2026-12-15.md) reproduced byte for byte with the staged `4b4fd2469` guest agent. | Verify the selected release and both templates together in an installed workflow. Repeat renewal under load, verify durable stop and check clean helper shutdown. |
+| Installation | [AMD64 Compose](../../reports/s10-amd64-compose-2026-12-14.md) and [ARM64 Compose](../../reports/s10-browser-compose-2026-12-14.md) passed browser setup, dashboard-only renewal, recreation and session persistence. [Both image pairs](../../reports/desktop-rebuild-2026-12-15.md) reproduced byte for byte with the staged `4b4fd2469` guest agent. | Verify the selected release and both templates together in an installed workflow. Check interrupted shutdown recovery and repeat Compose on the same release. |
 | Sign-in and previews | [Local sign-in and mobile recovery](../../reports/s39-dashboard-suite-2026-12-14.md) passed with synthetic accounts. [OIDC process restart](../../reports/oidc-process-restart-2026-12-15.md) passed with a test provider. [Local preview TLS](../../reports/s21-preview-root-rotation-2026-12-14.md) covered overlapping roots. | Each deployment chooses its own login, dashboard and preview settings. Public previews need a separate browser site and trusted TLS. Provider MFA is unverified. |
-| Machine lifecycle | [Placement, retries and cleanup](execution.md#browser-suite-and-history-checks) tested against disposable PostgreSQL. [CLI watch survived a control-plane restart](../../reports/s42-machine-replay-2026-12-14.md#local-control-plane-restart-and-cli-precision) with a synthetic operation. [Reboot checks](../../reports/reboot-readiness-2026-12-13.md) include cross-boot restart refusal. | [Installed launch cancellation and serial evidence](../../reports/m2-lifecycle-review-2026-12-14.md), physical cleanup and a qualified second host. |
+| Machine lifecycle | [Installed create, renewal, stop, deletion and reboot](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md) passed for one Linux guest. [Placement, retries and cleanup](execution.md#browser-suite-and-history-checks) tested against disposable PostgreSQL. [CLI watch survived a control-plane restart](../../reports/s42-machine-replay-2026-12-14.md#local-control-plane-restart-and-cli-precision) with a synthetic operation. [Reboot checks](../../reports/reboot-readiness-2026-12-13.md) include cross-boot restart refusal. | [Installed launch cancellation and serial evidence](../../reports/m2-lifecycle-review-2026-12-14.md), physical cleanup and a qualified second host. |
 | Desktop, terminal and files | [Desktop retry timing](../../reports/s20-desktop-busy-2026-12-14.md), [browser lifecycle](../../reports/s20-browser-lifecycle-2026-12-14.md) and [Linux file transfers](../../design/scoped-file-access.md#local-recheck-on-14-december-2026) passed in fixtures. | Installed real-guest workflows, active revocation and cleanup. Delegated file access stays disabled. |
 | Snapshots and recovery | [Firecracker snapshot interruption and resume](../../reports/firecracker-cut-2026-12-14.md) passed on lab02. [Local restore of 340,609 rows](../../reports/s32-sealed-history-2026-12-14.md), [schema 102](execution.md#source-collection-and-placement), [three pinned recovery drills](../../reports/s32-pinned-recovery-2026-12-15.md) and [snapshot replay checks](execution.md#independent-recovery-checks) passed. | Grant expiry, installed abort recovery, independent storage, source fencing, approved recovery targets and installed recovery. Remote suspend stays off until key management is ready. [Encrypt real guest memory before any upload](execution.md#remote-suspend-decision). |
 | Upgrade and release | [Schema 99 and 100 rehearsals](../../reports/upgrade-storage-2026-12-13.md) and [issuer retry tests](../../design/upgrade-issuer-storage.md) used disposable databases. | Independent current head, retained proofs, custody and human review. Live issuance and apply stay disabled. |

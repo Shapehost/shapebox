@@ -1,5 +1,11 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
+**15 December 2026 UTC** · The [sixth Paris run](../reports/r8-fresh-install-drill-2026-12-15-sixth.md)
+on `9545c0926` passed the installed sequence through step 11, including
+running renewal, stop, deletion, automatic reboot recovery, teardown and
+reinstall. Four sweeps had no residual matches. One running journal match
+was classified only to the frozen backup family. Step 12 remains open.
+
 **15 December 2026 UTC** · The [fifth Paris run](../reports/r8-fresh-install-drill-2026-12-15-fifth.md)
 on `c6b5bf1e0` captured consecutive heartbeats 120.014929 seconds apart.
 Step 6 stopped before registration. Teardown, revocation and cleanup passed.
@@ -20,7 +26,7 @@ reached Running and renewed qualification. Stop stayed pending after VMM exit.
 The [second run](../reports/r8-fresh-install-drill-2026-12-15-second.md)
 failed during artifact preparation before launch. Stop of the already
 stopped machine, deletion, teardown and revocation passed. Both rentals
-and temporary keys were removed. Running stop and reboot remain open.
+and temporary keys were removed. Those runs left running stop and reboot open.
 
 **14 December 2026 UTC** · [The fourth Paris rehearsal](../reports/r8-fresh-install-drill-2026-12-14-fourth.md)
 passed step 5 on `52ecfca9c`. Both source disk checks passed. The heartbeat
@@ -1477,6 +1483,18 @@ Keep a private transcript of each command and its status. At each sweep,
 review any unfiltered journal matches privately and retain the classification
 of each name separately. The [14 December report](../reports/r8-fresh-install-drill-2026-12-14.md)
 had one such match whose text could no longer be recovered from its count.
+Before leaving each boot, check the exact frozen identifiers in the
+original private classification input. For backup matches, use this
+restricted summary on the protected file already collected for that sweep.
+
+```sh
+LC_ALL=C grep -Eo 'agents-cloud-control-plane-(backup-sealed|backup-verification|backup-status|backup|keys|restore-receipt|custody-identity)-v[0-9]+' "$PRIVATE_MATCHES" | LC_ALL=C sort | uniq -c
+```
+
+Record the identifier and count separately from the sweep directory.
+Review each remaining line privately against the frozen list. Several
+identifiers can occur on one line. The filtered journal and the raw line
+count cannot recover the original subtype after guest removal.
 
 For each VM, copy only its complete `sweep-*` directories into a new private
 directory. Use mode `0700` for directories and `0600` for files, owned by
