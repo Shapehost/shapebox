@@ -59,3 +59,56 @@ continuous stability or the outcome of another runtime's access attempt.
 The result always reports `connection_attempted=false`. M0-04 still needs
 installed observations, a separately reviewed peer connection refusal
 and the outstanding network cases.
+
+## Disposable Linux sockets on 15 December 2026
+
+The [opt-in Linux test](../../scripts/lab/test_firecracker_socket_linux.py)
+at `2c3548ea2` passed five runs on Linux ARM64 with Python 3.12. The
+eight original synthetic tests also passed. Two Python listeners ran
+in separate temporary chroots with matching UID and GID pairs 200001
+and 200002. Each socket was bound by the test child before changing its
+credentials. The child assigned the intended owner and dropped its groups
+and all real, effective and saved IDs before listening.
+
+The unmodified observer sampled the two real Unix sockets, their
+mode `0700`, process start times, executable, chroot and credentials.
+Both listener queues were empty after observation. A separate client
+in each chroot connected as the socket owner. The listener verified the
+client UID and GID with `SO_PEERCRED`. The client using the other runtime
+identity could stat the same socket and received `EACCES` from connect.
+Neither client sent application data. The observer returned the same
+metadata after these checks. It rejected both a swap of the two socket
+names and a missing socket.
+
+Use a disposable local container with a private PID namespace. The
+following command needs only the already cached image. It passes four
+reviewed files on stdin with no host mounts. The observed image ID was
+`sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`.
+
+```sh
+git archive 2c3548ea2:scripts/lab firecracker_socket_observer.py \
+  runtime_ownership_fixture.py test_firecracker_socket_linux.py \
+  test_firecracker_socket_observer.py |
+docker run --rm --pull=never -i --network=none --read-only \
+  --memory=128m --pids-limit=16 --cpus=1 --cap-drop=ALL \
+  --cap-add=SYS_CHROOT --cap-add=SETUID --cap-add=SETGID \
+  --cap-add=CHOWN --cap-add=SYS_PTRACE --security-opt=no-new-privileges \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,mode=0700 \
+  -e SHAPEBOX_TEST_ISOLATED_SOCKET=1 python:3.12-slim sh -ec '
+cd /tmp
+tar --no-same-owner -xf -
+python3 -IB test_firecracker_socket_observer.py
+for i in 1 2 3 4 5; do python3 -IB test_firecracker_socket_linux.py -v; done
+test -z "$(find /tmp -type s -print)"'
+```
+
+The observer needs access to process metadata across UIDs in this
+container. Repeating without `SYS_PTRACE` produced `Unverified` as
+expected. The child listeners and temporary directories were gone after
+this refusal. An earlier setup attempt failed when tar tried to preserve
+source ownership. The final command extracts under the container UID.
+
+These are scratch sockets and synthetic ownership records. The test did
+not run Firecracker, create a guest, verify launch journals or exercise
+a live API. M0-04 still needs the two installed runtime identities,
+verified ownership and a separately reviewed access check.
