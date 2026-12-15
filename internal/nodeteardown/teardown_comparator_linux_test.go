@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -141,6 +142,23 @@ func TestTeardownPreviewComparator(t *testing.T) {
 	snapshot := os.NewFile(4, "deletion")
 	defer qualification.Close()
 	defer snapshot.Close()
+	for file, relative := range map[*os.File]string{
+		qualification: "qualification/operations/" + input.Challenge + ".receipt.json",
+		snapshot:      item.Records[4].Path,
+	} {
+		if !filepath.IsLocal(relative) {
+			t.Fatal("expected a workspace-relative record")
+		}
+		expected, err := os.Lstat(filepath.Join(ws, relative))
+		must(err)
+		actual, err := file.Stat()
+		must(err)
+		var st unix.Stat_t
+		must(unix.Fstat(int(file.Fd()), &st))
+		if !expected.Mode().IsRegular() || !os.SameFile(actual, expected) || st.Nlink != 1 {
+			t.Fatal("unexpected mutation descriptor")
+		}
+	}
 	for _, tc := range []struct {
 		name     string
 		record   *os.File
