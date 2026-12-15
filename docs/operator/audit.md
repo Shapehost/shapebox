@@ -79,7 +79,7 @@ retrying. Do not treat a failed read as an empty audit log.
 
 ## What it cannot detect yet
 
-The result is never plain `pass`. There is no per-row MAC, no signed checkpoint and no
+The hash-only result is never plain `pass`. Its checks include no per-row MAC, signed checkpoint or
 off-host anchor yet (design questions Q1, Q2 and Q4), so the receipt reports
 `mac: unchecked`, `signatures: none` and `anchor: none`. Until those exist:
 
@@ -335,3 +335,54 @@ apply to `chain`. Automatic expiry and account erasure remain unimplemented.
 The [400-day policy](../design/audit-log.md#44-personal-data-and-gdpr-style-deletion)
 covers pseudonymous audit events after account deletion. Review other stored
 data separately. Never disable database guards or edit rows to clear an alert.
+
+## Compare detached checkpoints
+
+Use this comparison only if you already have a complete, current set of
+independently retained signed checkpoints for the initial unpruned epoch.
+Shapebox does not yet issue these in production. Without that evidence,
+use the hash-only check above and record the missing proof.
+
+Obtain the installation ID, initial Ed25519 public key and SHA-256 digest
+of the **entire current file** from trusted custody outside the database.
+Compare the SHA-256 fingerprint of the raw public key with the independently
+retained initial fingerprint before use. Supply the raw public key, not
+its fingerprint. Each of these three values uses 64 lowercase hexadecimal digits.
+Never compute the expected digest from the copy under examination. An
+older matching file and digest can conceal a missing final checkpoint.
+
+```sh
+shapebox audit verify-checkpoints \
+  --database-url-file /protected/audit-reader.url \
+  --installation-id "${installation_id:?}" --public-key "${initial_public_key:?}" \
+  --checkpoints /protected/checkpoints.ndjson --sha256 "${current_set_sha256:?}"
+```
+
+Use a read-only role and an absolute path to a caller-owned regular file
+with a single link, protected against group and other writes. The command
+reads at most 80 MiB and 131,072 records. Each line contains one JSON object
+of at most 4,096 bytes. Use LF or CRLF and an optional final newline.
+The digest covers every byte, including line endings. A compact file with
+115,200 records passed the 400-day five-minute cadence test. Additional
+event-triggered checkpoints may exceed capacity. Allow memory for the
+file and two decoded copies of the records. If the set exceeds either
+limit, stop and retain it intact. Do not truncate or split it.
+
+- Supply positive integer `seq` and `created_micros` (Unix microseconds).
+  Sequence numbers must increase.
+- Supply nonzero lowercase hex `installation_id`, `row_hash`, `key_id`,
+  `mac_key_id` and `signature`. Each encodes 32 bytes except the 64-byte
+  signature. The [signing format](../design/audit-log.md#detached-checkpoint-verification-on-15-december-2026)
+  binds the installation to each checkpoint.
+- Include `next_key_id` and `next_public_key` together for a signing key
+  change. Include `next_mac_key_id` for a MAC key change. Omit unused fields.
+
+| Output | Exit | Operator action |
+| --- | --- | --- |
+| `pass` | 0 | Record the signed sequence and the independently checked file digest. |
+| `pass_unanchored_tail` | 0 | Investigate the unsigned event count. A rewritten or shortened tail may pass. |
+| `fail` | 4 | Preserve evidence and investigate the reported sequence and failure kind. Coverage is unknown. |
+| Input, role, database or output error | 1 | Correct the error and repeat. Discard incomplete output. |
+
+This report is separate from the hash-only receipt. All comparisons leave
+`mac_checked` false. No result authorizes pruning or proves freshness.

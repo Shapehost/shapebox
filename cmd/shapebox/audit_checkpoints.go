@@ -1,0 +1,102 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/audit"
+)
+
+const checkpointUsage = "usage: shapebox audit verify-checkpoints --database-url-file FILE --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX [--timeout D]"
+
+type checkpointReport struct {
+	Result         string         `json:"result"`
+	Installation   string         `json:"installation_id"`
+	InitialKeyID   string         `json:"initial_key_id"`
+	Digest         string         `json:"checkpoints_sha256"`
+	MACChecked     bool           `json:"mac_checked"`
+	LastSignedSeq  *int64         `json:"last_signed_seq,omitempty"`
+	UnsignedEvents *int64         `json:"unsigned_events,omitempty"`
+	Failure        *audit.Failure `json:"failure,omitempty"`
+}
+
+func auditVerifyCheckpoints(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("audit verify-checkpoints", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	// A second value must never silently override a trust input.
+	var database, path, installation, key, digest string
+	for name, target := range map[string]*string{"database-url-file": &database, "checkpoints": &path, "installation-id": &installation, "public-key": &key, "sha256": &digest} {
+		flags.Func(name, "", func(value string) error {
+			if value == "" || *target != "" {
+				return errors.New(checkpointUsage)
+			}
+			*target = value
+			return nil
+		})
+	}
+	timeout := flags.Duration("timeout", 10*time.Minute, "database verification timeout")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *timeout <= 0 || database == "" || path == "" {
+		return errors.New(checkpointUsage)
+	}
+	var id, first, pin [32]byte
+	for _, v := range []struct {
+		s    string
+		dest *[32]byte
+	}{{installation, &id}, {key, &first}, {digest, &pin}} {
+		if len(v.s) != 64 {
+			return errors.New(checkpointUsage)
+		}
+		if _, err := hex.Decode(v.dest[:], []byte(v.s)); err != nil || *v.dest == [32]byte{} || hex.EncodeToString(v.dest[:]) != v.s {
+			return errors.New(checkpointUsage)
+		}
+	}
+	raw, err := readOwnedFile(path, audit.MaxCheckpointBytes, errors.New("checkpoint file unreadable or invalid"))
+	if err != nil {
+		return err
+	}
+	if sha256.Sum256(raw) != pin {
+		return errors.New("checkpoint file does not match retained digest")
+	}
+	records, err := audit.ParseCheckpoints(raw, id)
+	if err != nil {
+		return errors.New("invalid checkpoints for this installation")
+	}
+	db, err := auditDB(database)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+	review, err := audit.VerifyCheckpoints(ctx, db, id, first, records)
+	fingerprint := sha256.Sum256(first[:])
+	report := checkpointReport{Result: audit.ResultPass, Installation: installation, InitialKeyID: hex.EncodeToString(fingerprint[:]), Digest: digest}
+	var rejected *audit.CheckpointError
+	switch {
+	case errors.As(err, &rejected):
+		report.Result = audit.ResultFail
+		report.Failure = &rejected.Failure
+	case errors.Is(err, audit.ErrWriterRole):
+		return errors.New("checkpoint verification requires a read-only audit role")
+	case err != nil:
+		return errors.New("checkpoint verification could not read the chain")
+	default:
+		report.LastSignedSeq, report.UnsignedEvents = &review.LastSignedSeq, &review.UnsignedEvents
+		if review.UnsignedEvents > 0 {
+			report.Result = audit.ResultPassUnanchoredTail
+		}
+	}
+	if err := json.NewEncoder(out).Encode(report); err != nil {
+		return err
+	}
+	if report.Failure != nil {
+		return errAuditVerifyFailed
+	}
+	return nil
+}

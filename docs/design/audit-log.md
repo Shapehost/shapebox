@@ -839,7 +839,7 @@ public key and an independently retained sequence of signed checkpoints.
 It verifies the signatures before opening the database, follows signed
 changes of key, and compares each signed digest with the corresponding
 verified event in one read-only repeatable snapshot. It requires a reader
-role. The existing CLI remains hash-only. All database verification paths
+role. The [detached comparison](../operator/audit.md#compare-detached-checkpoints) has its own report. The original CLI receipt remains hash-only. All database verification paths
 now require permanent base tables and refuse reads subject to row filtering.
 
 This implementation covers the initial unpruned epoch. Sequence numbers
