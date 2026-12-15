@@ -34,8 +34,21 @@ func teardownWarmConfigured(t *testing.T, mixed bool, configure func(*RecoveryIn
 	base := filepath.Join(root, "fleet", owner)
 	id := resumed.Runtime.OperationID
 	stopID := strings.Repeat("8", 32)
+	st := stopTeardownWarm(t, base, suspended, resumed, stopID, resumed.CompletedAt.Add(time.Second))
+	if mixed {
+		addDeletedTeardownFork(t, &q, add, st)
+	}
+	fleet := &PersistentFleet{ctx: context.Background(), p: q.FleetProfile, dir: filepath.Join(root, "fleet"), limits: q.FleetLimits, managers: map[string]*PersistentManager{}}
+	src := suspended.Command.Source
+	c := CheckpointCleanupCommand{Version: 1, OperationID: strings.Repeat("7", 32), MachineID: src.MachineID, NodeID: q.NodeID, NodeGenerationSHA256: q.OldGeneration.hash(), StartOperationID: id, StartCommandSHA256: st.CommandSHA256, DiskOwnerOperationID: owner, ProfileSHA256: src.ProfileSHA256, Checkpoints: []CheckpointPin{{CheckpointID: suspended.Manifest.CheckpointID, ManifestSHA256: suspended.Manifest.SHA256()}}}
+	runCheckpointDelete(t, fleet, c)
+	return q, add, st
+}
+
+func stopTeardownWarm(t *testing.T, base string, suspended SuspendResult, resumed ResumeResult, stopID string, exitAt time.Time) PersistentStatus {
+	t.Helper()
+	id := resumed.Runtime.OperationID
 	stageCheckpointCapture(t, base, suspended.Manifest)
-	exitAt := resumed.CompletedAt.Add(time.Second)
 	proof := checkpoint.ExitProof{Runtime: resumed.Runtime, ExitedAt: exitAt}
 	proof.ReceiptSHA256 = snapshotHash(struct {
 		Manifest string
@@ -73,14 +86,7 @@ func teardownWarmConfigured(t *testing.T, mixed bool, configure func(*RecoveryIn
 	inventoryJSON(t, base, prefix+".resume-exited.json", proof)
 	inventoryJSON(t, base, prefix+".checkpoint-stop-intent.json", checkpointStopIntent{Version: 1, StopOperationID: stopID, Runtime: resumed.Runtime})
 	inventoryJSON(t, base, prefix+".checkpoint-stopped.json", st)
-	if mixed {
-		addDeletedTeardownFork(t, &q, add, st)
-	}
-	fleet := &PersistentFleet{ctx: context.Background(), p: q.FleetProfile, dir: filepath.Join(root, "fleet"), limits: q.FleetLimits, managers: map[string]*PersistentManager{}}
-	src := suspended.Command.Source
-	c := CheckpointCleanupCommand{Version: 1, OperationID: strings.Repeat("7", 32), MachineID: src.MachineID, NodeID: q.NodeID, NodeGenerationSHA256: q.OldGeneration.hash(), StartOperationID: id, StartCommandSHA256: st.CommandSHA256, DiskOwnerOperationID: owner, ProfileSHA256: src.ProfileSHA256, Checkpoints: []CheckpointPin{{CheckpointID: suspended.Manifest.CheckpointID, ManifestSHA256: suspended.Manifest.SHA256()}}}
-	runCheckpointDelete(t, fleet, c)
-	return q, add, st
+	return st
 }
 
 func TestTeardownWarmStop(t *testing.T) {
