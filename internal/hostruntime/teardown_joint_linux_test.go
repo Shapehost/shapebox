@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +22,15 @@ import (
 // workspace alive from qualification through the locked node comparison.
 // Local message types avoid a hostruntime -> teardownproof import cycle.
 func TestTeardownJointOrdinaryFixture(t *testing.T) {
+	jointInventoryFixture(t, false)
+}
+
+func TestTeardownJointPairedFixture(t *testing.T) {
+	jointInventoryFixture(t, true)
+}
+
+func jointInventoryFixture(t *testing.T, paired bool) {
+	t.Helper()
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires isolated teardown fixture")
 	}
@@ -62,20 +73,24 @@ func TestTeardownJointOrdinaryFixture(t *testing.T) {
 		Owner         RecoveryOwnerClaim
 		CommandSHA256 string
 		Restart       bool
+		Fork          bool
 	}
 	receive(&start)
+	if start.Fork != paired || paired && start.Restart {
+		t.Fatal("unexpected inventory case")
+	}
 	id := start.Owner.OwnerOperationID
 	if !operationPattern.MatchString(id) || !digestPattern.MatchString(start.CommandSHA256) || !operationPattern.MatchString(start.Owner.MachineID) || start.Owner.ProjectID == "" {
 		t.Fatal("invalid admission")
 	}
 	q.Owners = []RecoveryOwnerClaim{start.Owner}
 	add(id, id, 65536, start.CommandSHA256, time.Now().UTC().Add(-2*time.Second))
-	if start.Restart {
+	if start.Restart || paired {
 		// Match the clean filesystem sizes reported by teardownShutdown.
 		resizeTeardownDisks(t, q, id, id)
 	}
 	m := teardownMachine(t, q, id)
-	run := func(head, digest string) {
+	run := func(m *PersistentManager, head, digest string) {
 		t.Helper()
 		if !m.active.ValidObservation() || m.active.State != "running" || m.active.OperationID != head || m.active.CommandSHA256 != digest {
 			t.Fatal("invalid fixture start")
@@ -91,7 +106,7 @@ func TestTeardownJointOrdinaryFixture(t *testing.T) {
 		send(stopped)
 	}
 	head, digest := id, start.CommandSHA256
-	run(head, digest)
+	run(m, head, digest)
 	if start.Restart {
 		var spec RestartSpec
 		receive(&spec)
@@ -102,16 +117,58 @@ func TestTeardownJointOrdinaryFixture(t *testing.T) {
 		head, digest = spec.OperationID, spec.CommandSHA256
 		prepared := add(id, head, m.p.UID, digest, time.Now().UTC().Add(-2*time.Second))
 		launchTeardownRestart(t, m, prepared, spec, "fedcba98-7654-3210-fedc-ba9876543210")
-		run(head, digest)
+		run(m, head, digest)
 	}
-	var remove struct{ OperationID string }
-	receive(&remove)
-	deleted, err := m.Delete(t.Context(), head, digest, remove.OperationID)
-	deletedPairCheck(t, err)
-	if !deleted.Valid() || deleted.OriginalOperationID != head || deleted.CommandSHA256 != digest {
-		t.Fatal("deletion does not match final command")
+	removeOwner := func(m *PersistentManager, head, digest string) {
+		t.Helper()
+		var remove struct{ OperationID string }
+		receive(&remove)
+		deleted, err := m.Delete(t.Context(), head, digest, remove.OperationID)
+		deletedPairCheck(t, err)
+		if !deleted.Valid() || deleted.OriginalOperationID != head || deleted.CommandSHA256 != digest {
+			t.Fatal("deletion does not match final command")
+		}
+		send(deleted)
 	}
-	send(deleted)
+	childName := "TestTeardownJointOrdinaryComparator"
+	var capture SnapshotCommand
+	if paired {
+		childName = "TestTeardownJointPairedComparator"
+		receive(&capture)
+		record := jointStoppedCapture(t, q, m, capture)
+		ready, err := (&PersistentFleet{p: q.FleetProfile}).Snapshot(t.Context(), capture)
+		deletedPairCheck(t, err)
+		deletedPairCheck(t, ready.ValidateFor(capture))
+		if ready.ManifestSHA256 != record.Manifest.SHA256() {
+			t.Fatal("wrong published manifest")
+		}
+		send(ready)
+		var spec SnapshotRestoreSpec
+		receive(&spec)
+		restore := snapshotRestoreRecord{Spec: spec, Manifest: record.Manifest}
+		if !restore.valid() || spec.NetworkMode != m.p.PersistentNetworkMode || spec.OperationID == id || spec.Identity.MachineID == start.Owner.MachineID {
+			t.Fatal("invalid local snapshot restore")
+		}
+		forkID := spec.OperationID
+		q.Owners = append(q.Owners, RecoveryOwnerClaim{OwnerOperationID: forkID, ProjectID: spec.ProjectID, MachineID: spec.Identity.MachineID})
+		slices.SortFunc(q.Owners, func(a, b RecoveryOwnerClaim) int { return strings.Compare(a.OwnerOperationID, b.OwnerOperationID) })
+		prep := add(forkID, forkID, 65537, spec.CommandSHA256, time.Now().UTC().Add(-2*time.Second))
+		fork := launchTeardownFork(t, q, prep, spec, record)
+		run(fork, forkID, spec.CommandSHA256)
+		removeOwner(fork, forkID, spec.CommandSHA256)
+	}
+	removeOwner(m, head, digest)
+	if paired {
+		var command SnapshotCommand
+		receive(&command)
+		if !command.Valid() || command.Action != "delete" || !sameSnapshotSource(capture, command) {
+			t.Fatal("unexpected snapshot deletion")
+		}
+		result, err := (&PersistentFleet{p: q.FleetProfile}).Snapshot(t.Context(), command)
+		deletedPairCheck(t, err)
+		deletedPairCheck(t, result.ValidateFor(command))
+		send(result)
+	}
 
 	// Pass only the fixture's independent observations to the node. Its stdin
 	// remains connected directly to SQL for the signed export and challenges.
@@ -125,14 +182,49 @@ func TestTeardownJointOrdinaryFixture(t *testing.T) {
 	deletedPairCheck(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	child := exec.CommandContext(ctx, filepath.Join(filepath.Dir(binary), "nodeteardown.test"), "-test.v", "-test.run=^TestTeardownJointOrdinaryComparator$")
+	child := exec.CommandContext(ctx, filepath.Join(filepath.Dir(binary), "nodeteardown.test"), "-test.v", "-test.run=^"+childName+"$")
 	child.Env = append(os.Environ(), "SHAPEBOX_TEST_JOINT_LOCAL="+string(raw))
 	child.Stdin = os.Stdin
 	var out bytes.Buffer
 	child.Stdout = io.MultiWriter(os.Stdout, &out)
 	child.Stderr = os.Stderr
 	deletedPairCheck(t, child.Run())
-	if !bytes.Contains(out.Bytes(), []byte("--- PASS: TestTeardownJointOrdinaryComparator (")) || before != deletedOwnerTree(t, q.FleetProfile.Workspace) {
+	if !bytes.Contains(out.Bytes(), []byte("--- PASS: "+childName+" (")) || before != deletedOwnerTree(t, q.FleetProfile.Workspace) {
 		t.Fatal("missing node review or changed workspace")
 	}
+}
+
+// Validate the SQL command against the local stop journal before publishing
+// the fixture pair. The disk files and filesystem clean evidence are synthetic.
+func jointStoppedCapture(t *testing.T, q RecoveryInventoryRequest, m *PersistentManager, c SnapshotCommand) snapshotRecord {
+	t.Helper()
+	owner := q.Owners[0]
+	p := q.FleetProfile
+	if !c.Valid() || c.Action != "create" || c.SourceGeneration != 1 || c.SourceMachineID != owner.MachineID || c.ProjectID != owner.ProjectID ||
+		c.DiskOwnerOperationID != owner.OwnerOperationID || c.SourceStartOperationID != owner.OwnerOperationID ||
+		c.SourceNodeID != q.NodeID || c.SourceNodeGenerationSHA256 != q.OldGeneration.SHA256() || c.QualifiedProfileSHA256 != q.OldGeneration.ProfileSHA256 ||
+		!sameRuntimeProfile(c.RuntimeProfile, p.RuntimeProfile) || c.RuntimeProfileSHA256 != p.RuntimeProfileSHA256 ||
+		c.InitrdSHA256 != profileInitrdHash(p) || c.KernelSHA256 != p.Kernel.SHA256 || c.RootFSSHA256 != p.RootFS.SHA256 || c.DataDiskSHA256 != p.DataDisk.SHA256 {
+		t.Fatal("capture does not match local qualification or owner")
+	}
+	if delay := time.Until(c.IssuedAt); delay > 0 {
+		if delay > 5*time.Second {
+			t.Fatal("SQL capture clock too far ahead", delay)
+		}
+		select {
+		case <-time.After(delay):
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		}
+	}
+	lock, err := m.snapshotLock()
+	deletedPairCheck(t, err)
+	defer lock.Close()
+	status, err := m.snapshotStopped(t.Context(), lock, c)
+	deletedPairCheck(t, err)
+	record := captureTeardownPair(t, p.Workspace, m.p, c)
+	if record.Root.Bytes != status.Shutdown.RootFilesystem.FilesystemBytes || record.Data.Bytes != status.Shutdown.DataFilesystem.FilesystemBytes {
+		t.Fatal("capture size differs from shutdown")
+	}
+	return record
 }
