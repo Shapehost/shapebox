@@ -50,11 +50,12 @@ func measureXFSRestore(t *testing.T) {
 		t.Fatal("XFS required")
 	}
 	var baseline, low int64
-	sample := func(label string) int64 {
+	sample := func(label string) xfsSpaceSample {
 		t.Helper()
 		check(ctx.Err())
 		var fs unix.Statfs_t
 		check(unix.Statfs(parent, &fs))
+		elapsed := time.Since(started)
 		if fs.Fsid != initial.Fsid || fs.Type != initial.Type || fs.Bsize != initial.Bsize || fs.Bavail > fs.Bfree ||
 			fs.Bfree > math.MaxInt64/uint64(fs.Bsize) {
 			t.Fatal("inconsistent XFS counters")
@@ -65,13 +66,13 @@ func measureXFSRestore(t *testing.T) {
 		}
 		low = min(low, available)
 		t.Logf("XFS_SAMPLE phase=%s elapsed_us=%d available_bytes=%d free_bytes=%d free_inodes=%d delta_used_bytes=%d",
-			label, time.Since(started).Microseconds(), available, int64(fs.Bfree)*int64(fs.Bsize), fs.Ffree, baseline-available)
+			label, elapsed.Microseconds(), available, int64(fs.Bfree)*int64(fs.Bsize), fs.Ffree, baseline-available)
 		if available < 256<<20 || fs.Ffree < 128 {
 			t.Fatal("insufficient remaining XFS headroom")
 		}
-		return available
+		return xfsSpaceSample{elapsed: elapsed, available: available}
 	}
-	if sample("baseline") < 512<<20 {
+	if sample("baseline").available < 512<<20 {
 		t.Fatal("requires at least 512 MiB available")
 	}
 	work, err := os.MkdirTemp(parent, ".restore-measure-")
@@ -131,7 +132,7 @@ func measureXFSRestore(t *testing.T) {
 		check(err)
 	}
 	check(syncDir(work))
-	before := sample("before_clone")
+	before := sample("before_clone").available
 	begin := time.Now()
 	// Empty CgroupRoot refuses in verifyDelegatedCgroups. A second explicit
 	// refusal before spawn is a backstop, never a substitute for that stage.
@@ -140,7 +141,7 @@ func measureXFSRestore(t *testing.T) {
 	if stage, _, _ := CheckpointResumeDiagnostic(err); backend != nil || stage != "runtime_cgroup" {
 		t.Fatalf("expected runtime_cgroup after payload copy, got %s: %v", stage, err)
 	}
-	after := sample("after_clone")
+	after := sample("after_clone").available
 	scratch := make([]byte, disk)
 	verify := func(path string, expected []byte, dense bool) {
 		t.Helper()
@@ -176,7 +177,7 @@ func measureXFSRestore(t *testing.T) {
 	}
 	check(syncDir(work))
 	fullTime := time.Since(begin)
-	copied := sample("after_full_copy")
+	copied := sample("after_full_copy").available
 	t.Logf("XFS_COPY guarded_restore_us=%d clone_delta_bytes=%d dense_control_us=%d dense_delta_bytes=%d", cloneTime.Microseconds(), before-after, fullTime.Microseconds(), after-copied)
 	verifyPair := func() {
 		t.Helper()
@@ -206,7 +207,7 @@ func measureXFSRestore(t *testing.T) {
 		check(f.Close())
 		files[i] = nil
 	}
-	pre := sample("before_cleanup")
+	pre := sample("before_cleanup").available
 	cleanup := time.Now()
 	check(os.RemoveAll(work))
 	removed = true
@@ -217,34 +218,25 @@ func measureXFSRestore(t *testing.T) {
 	check(syncDir(parent))
 	// A flat trace below baseline is not recovery. Require at least two
 	// seconds of consecutive observations back at or above the baseline.
-	var first, previous time.Time
-	var count int
+	var observations []xfsSpaceSample
+	cleanupEnd := deleted.Sub(started)
 	status := "inconclusive"
 	var remaining int64
 	for i := 0; ; i++ {
-		available := sample(fmt.Sprintf("post_cleanup_%d", i))
-		now := time.Now()
-		count++
-		if !previous.IsZero() && now.Sub(previous) > 500*time.Millisecond {
-			first = time.Time{}
-		}
-		previous = now
-		remaining = baseline - available
-		if remaining > 0 {
-			first = time.Time{}
-		} else if first.IsZero() {
-			first = now
-		} else if now.Sub(first) >= 2*time.Second && pre < baseline && now.Sub(deleted) <= 15*time.Second {
+		current := sample(fmt.Sprintf("post_cleanup_%d", i))
+		observations = append(observations, current)
+		remaining = baseline - current.available
+		if first, ok := xfsReclaimWindow(observations, baseline, pre, cleanupEnd); ok {
 			status = "observed"
-			t.Logf("XFS_RECLAIM first_return_us=%d confirmed_us=%d", first.Sub(deleted).Microseconds(), now.Sub(deleted).Microseconds())
+			t.Logf("XFS_RECLAIM first_return_us=%d confirmed_us=%d", first.Microseconds(), (current.elapsed - cleanupEnd).Microseconds())
 			break
 		}
-		if now.Sub(deleted) >= 15*time.Second || now.Sub(started) >= 48*time.Second {
+		if time.Since(deleted) >= 15*time.Second || time.Since(started) >= 48*time.Second {
 			break
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	t.Logf("XFS_SETTLEMENT cleanup_end_us=%d sampled_us=%d samples=%d", deleted.Sub(started).Microseconds(), previous.Sub(deleted).Microseconds(), count)
+	t.Logf("XFS_SETTLEMENT cleanup_end_us=%d sampled_us=%d samples=%d", cleanupEnd.Microseconds(), (observations[len(observations)-1].elapsed - cleanupEnd).Microseconds(), len(observations))
 	t.Logf("XFS_RESULT pairs=%d cleanup_us=%d min_available_bytes=%d peak_sampled_growth_bytes=%d final_delta_bytes=%d reclaim=%s elapsed_ms=%d",
 		disk/step, deleted.Sub(cleanup).Microseconds(), low, baseline-low, remaining, status, time.Since(started).Milliseconds())
 }
