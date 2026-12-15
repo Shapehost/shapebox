@@ -114,6 +114,7 @@ type upgradeHistoryPins struct {
 	artifacts                hostruntime.RuntimeArtifacts
 	preflight                string
 	installedPreflightSHA256 string
+	retainedAgents           []string
 }
 
 // A completed binary-only transition changes the installed self pin and
@@ -197,7 +198,12 @@ func upgradedPreflights(p, target Plan, initial upgradeInitialInstall) (from, to
 // After that, require the exact installed bytes left by the preceding attempt.
 func (pins upgradeHistoryPins) target(e upgradePlanEvidence, initial upgradeInitialInstall) (Plan, string, bool) {
 	target, ok := upgradedPlan(e.Installed, e.Manifest)
-	if !ok {
+	// Stage 3 creates a digest directory exclusively. No completed upgrade
+	// removes its predecessor. Even an approved downgrade cannot stage
+	// over an original or previously completed release. Live staging must
+	// also check for other leftovers, including after failed attempts.
+	if !ok || len(pins.retainedAgents) == 0 || pins.retainedAgents[len(pins.retainedAgents)-1] != e.Installed.Agent.SHA256 ||
+		slices.Contains(pins.retainedAgents, target.Agent.SHA256) {
 		return Plan{}, "", false
 	}
 	from, to, ok := upgradedPreflights(e.Installed, target, initial)
@@ -259,6 +265,7 @@ func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeR
 		next.release = proof.Manifest.Version
 		next.securityFloor = c.Epoch()
 		next.plan = target.Digest
+		next.retainedAgents = append(slices.Clip(pins.retainedAgents), target.Agent.SHA256)
 		next.installedPreflightSHA256 = to
 		next.artifacts.Helper = target.Agent.SHA256
 	} else if order, err := release.CompareVersions(next.release, next.dataFloor); err != nil || order < 0 {
@@ -288,7 +295,9 @@ func (s upgradeCurrentSource) verifyScan(ctx context.Context, scan upgradeScanne
 }
 
 func (s upgradeCurrentSource) verifyHistory(ctx context.Context, scan upgradeScanner, next *upgradeProposal) (upgradeConsumption, error) {
-	if upgradeReviewExpired(ctx) || s.Fetch == nil || scan == nil || !upgradeID.MatchString(s.NodeID) || len(s.Witness) != ed25519.PublicKeySize {
+	// This journal-only layer has no independent operator review pins.
+	// Only verifyProjectedNext can remove Review after reconstructing it.
+	if (next != nil && next.Review != "") || upgradeReviewExpired(ctx) || s.Fetch == nil || scan == nil || !upgradeID.MatchString(s.NodeID) || len(s.Witness) != ed25519.PublicKeySize {
 		return nil, ErrRecoveryRequired
 	}
 	s.Witness = slices.Clone(s.Witness)

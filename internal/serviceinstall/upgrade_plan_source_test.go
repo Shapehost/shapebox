@@ -346,7 +346,7 @@ func pinUpgradeHelperPolicy(f *upgradeFixture) {
 }
 
 func TestUpgradePlanNextProposal(t *testing.T) {
-	for _, name := range []string{"initial", "disconnected empty head", "helper bound policy", "foreign receipt", "foreign plan", "security floor", "invented consumption", "wrong publisher", "missing archive", "changed head", "expired during refresh", "ambiguous plan", "ambiguous observation", "missing clock"} {
+	for _, name := range []string{"initial", "disconnected empty head", "helper bound policy", "foreign receipt", "foreign plan", "security floor", "invented consumption", "wrong publisher", "missing archive", "changed head", "expired during refresh", "ambiguous plan", "ambiguous observation", "unverified review", "missing clock"} {
 		t.Run(name, func(t *testing.T) {
 			f, catalog := archivedUpgradeFixture(t)
 			if name == "helper bound policy" {
@@ -391,6 +391,8 @@ func TestUpgradePlanNextProposal(t *testing.T) {
 				next.Plan += " "
 			case "ambiguous observation":
 				next.Observation += " "
+			case "unverified review":
+				next.Review = "{}"
 			case "missing clock":
 				next.Clock = nil
 			}

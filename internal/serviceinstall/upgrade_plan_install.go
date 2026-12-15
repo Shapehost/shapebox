@@ -132,7 +132,7 @@ func (s upgradeCurrentSource) initialPins(ctx context.Context, snapshot upgradeS
 	for _, entry := range m.Files {
 		if entry.Path == "bin/node-agent" && entry.Mode == 0755 && size > 0 && entry.Size == size && entry.SHA256 == p.Agent.SHA256 {
 			return upgradeHistoryPins{release: m.Version, dataFloor: c.Record.NodeRollbackFloor, securityFloor: c.Epoch(), plan: p.Digest,
-				installedPreflightSHA256: installedPreflightSHA256, nonPublishers: nonPublishers}, nil
+				retainedAgents: []string{p.Agent.SHA256}, installedPreflightSHA256: installedPreflightSHA256, nonPublishers: nonPublishers}, nil
 		}
 	}
 	return zero, ErrRecoveryRequired
