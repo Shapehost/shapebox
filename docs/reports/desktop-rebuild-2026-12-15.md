@@ -166,3 +166,27 @@ No disk bytes were read during these
 offline comparisons. [REL-11](../security/findings-register.md#rel-11)
 and [REL-12](../security/findings-register.md#rel-12) remain open.
 These documents establish neither a joint installation nor a signature.
+
+### Optional disk verification for a retained build
+
+When both original, unmounted image pairs are available, keep them
+unchanged throughout the check. Set `MINIMAL` and `DESKTOP` to their
+respective directories. Each must contain regular files named
+`root.ext4` and `data.ext4`. Use the same evidence directory, runtime
+and guest agent as above.
+
+```sh
+python3 -IB scripts/release/guest_spdx.py --companion "$d" --rebuild-4b4fd2469 \
+  --check-runtime "$RUNTIME" "$AGENT" --check-disks "$MINIMAL" "$DESKTOP"
+```
+
+The check streams 8 GiB across the four files and compares their sizes
+and SHA-256 values with the selected build's expected sizes and paired
+verifier records. It emits one unsigned SPDX document for all eight
+files only after every check succeeds. Omitting `--rebuild-4b4fd2469`
+selects the 14 December records. Keep each run's inputs together.
+
+[Fixture tests](../../scripts/release/test_guest_inventory.py) cover both
+record sets with small synthetic files, including a change in the last
+byte of a second chunk. The original disk bytes still require a separate
+check. A match does not establish signing or installed qualification.

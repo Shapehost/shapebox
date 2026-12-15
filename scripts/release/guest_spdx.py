@@ -1,6 +1,9 @@
-"""Render unsigned SPDX 2.3 inventories. Optionally compare four local runtime files."""
+"""Render unsigned SPDX 2.3 inventories. Optionally compare local runtime files and offline disk pairs."""
 import argparse
+import hashlib
 import json
+import os
+import stat
 from pathlib import Path
 import sys
 
@@ -118,7 +121,32 @@ def companion(evidence, rebuild=False):
                 documentDescribes=[p['SPDXID'] for p in packages], packages=packages)
 
 
-def checked_runtime(evidence, runtime_dir, agent, rebuild=False):
+# Both retained builds use the same fixed image sizes. Read only the
+# expected bytes plus one EOF check, even if a file grows during hashing.
+DISK_BYTES = {'minimal': {'root.ext4': 2 << 30, 'data.ext4': 1 << 30},
+              'desktop': {'root.ext4': 4 << 30, 'data.ext4': 1 << 30}}
+
+
+def check_disk(directory_fd, filename, size, expected):
+    fd = os.open(filename, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory_fd)
+    with os.fdopen(fd, 'rb', buffering=0) as stream:
+        before = os.fstat(fd)
+        require(stat.S_ISREG(before.st_mode) and before.st_size == size, 'invalid disk file')
+        digest = hashlib.sha256()
+        remaining = size
+        while remaining:
+            chunk = stream.read(min(remaining, 1 << 20))
+            require(chunk, 'truncated disk')
+            digest.update(chunk)
+            remaining -= len(chunk)
+        require(not stream.read(1), 'disk grew')
+        after = os.fstat(fd)
+        require(after.st_size == size and before.st_ctime_ns == after.st_ctime_ns and
+                before.st_mtime_ns == after.st_mtime_ns and digest.hexdigest() == expected,
+                'disk bytes differ or changed')
+
+
+def checked_runtime(evidence, runtime_dir, agent, rebuild=False, disks=None):
     """Emit only the packages whose bytes were read. Never infer a disk match."""
     require(not runtime_dir.is_symlink(), 'invalid runtime directory')
     retained = {p['name']: p for p in companion(evidence, rebuild)['packages']}
@@ -151,12 +179,26 @@ def checked_runtime(evidence, runtime_dir, agent, rebuild=False):
     embedded['sourceInfo'] = ('Local file SHA256 matched minimal and desktop inventories: ' +
                               ', '.join(documents.values()))
     packages.append(embedded)
+    comment = 'Unsigned local SHA256 comparison only. No disk bytes, signatures or installation verified.'
+    if disks is not None:
+        minimal, desktop = disks
+        for template, directory in [('minimal', minimal), ('desktop', desktop)]:
+            directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                for filename, size in DISK_BYTES[template].items():
+                    item = retained['linux-' + template + '-' + filename]
+                    check_disk(directory_fd, filename, size, item['checksums'][0]['checksumValue'])
+                    item['sourceInfo'] += '. Local file SHA256 matched.'
+                    packages.append(item)
+            finally:
+                os.close(directory_fd)
+        comment = 'Unsigned local SHA256 comparison of runtime and both disk pairs. No signatures or installation verified.'
     namespace = sha(json.dumps(packages, sort_keys=True, separators=(',', ':')).encode())
     return dict(spdxVersion='SPDX-2.3', dataLicense='CC0-1.0', SPDXID='SPDXRef-DOCUMENT',
                 name='shapebox-checked-linux-amd64-runtime',
                 documentNamespace='https://spdx.org/spdxdocs/shapebox-runtime-' + namespace,
                 creationInfo=dict(created='1970-01-01T00:00:00Z', creators=['Tool: guest_spdx.py']),
-                comment='Unsigned local SHA256 comparison only. No disk bytes, signatures or installation verified.',
+                comment=comment,
                 documentDescribes=[p['SPDXID'] for p in packages], packages=packages)
 
 
@@ -164,12 +206,16 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--companion', type=Path, required=True, metavar='EVIDENCE_DIRECTORY')
     parser.add_argument('--check-runtime', nargs=2, type=Path, metavar=('RUNTIME_DIRECTORY', 'GUEST_AGENT'),
-                        help='read vmlinux, firecracker, jailer and the guest agent, and emit only these four packages')
+                        help='verify vmlinux, firecracker, jailer and the guest agent')
+    parser.add_argument('--check-disks', nargs=2, type=Path, metavar=('MINIMAL_DIRECTORY', 'DESKTOP_DIRECTORY'),
+                        help='also read root.ext4 and data.ext4 in each directory with --check-runtime')
     parser.add_argument('--rebuild-4b4fd2469', dest='rebuild', action='store_true',
                         help='use the 15 December disk pairs and both guest inventories')
     args = parser.parse_args()
+    if args.check_disks and not args.check_runtime:
+        parser.error('--check-disks requires --check-runtime')
     try:
-        result = (checked_runtime(args.companion, *args.check_runtime, rebuild=args.rebuild)
+        result = (checked_runtime(args.companion, *args.check_runtime, rebuild=args.rebuild, disks=args.check_disks)
                   if args.check_runtime else companion(args.companion, args.rebuild))
     except (OSError, ValueError, KeyError, TypeError):
         parser.error('unreadable or inconsistent artifact records')
