@@ -304,7 +304,11 @@ func verifyDatabaseFrom(ctx context.Context, db *sql.DB, v *Verifier, allowWrite
 			break
 		}
 	}
-	if headSeq < math.MaxInt64 && fromSeq > headSeq+1 && v.receipt.Events == 0 {
+	// A retained cut starts after a verified signed predecessor. A head
+	// behind it is evidence of a mismatch, so let Finish report the first
+	// missing sequence. An unsigned --from-seq can simply be a typo.
+	signedPrevious := retention != nil && retention.previousBoundary > 0
+	if !signedPrevious && headSeq < math.MaxInt64 && fromSeq > headSeq+1 && v.receipt.Events == 0 {
 		return Receipt{}, &FromSeqBeyondHeadError{FromSeq: fromSeq, HeadSeq: headSeq}
 	}
 	receipt := v.Finish(headSeq, headHash)

@@ -436,6 +436,12 @@ decimal N and choose M at or after N. Set M equal to N to keep all
 remaining events. Supply the entire fresh checkpoint history, including
 signatures at N, M and the database head.
 
+If no rows follow N and the database head precedes that signed boundary,
+verification fails with `head_mismatch` at the first missing sequence
+(exit 4). Preserve the evidence and investigate the discrepancy. A head
+at N can pass with zero remaining events if its hash matches the signed
+checkpoint.
+
 The read-only transaction starts with the signed hash at N and checks
 the next event against it. Counts cover only rows after N, even if the
 database still contains earlier rows. For example, with signed boundaries

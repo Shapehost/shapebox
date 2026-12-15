@@ -221,6 +221,10 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 		}
 	}
 	check(first, 0, audit.ResultPass, 1, 0, nil)
+	// The signed predecessor is two events ahead. Report the first
+	// missing sequence, even though no rows follow the requested cut.
+	ahead := sha256.Sum256([]byte("later signed head"))
+	check(first+sign(3, ahead[:]), 4, audit.ResultFail, 0, 0, &audit.Failure{Seq: 2, Kind: audit.KindHeadMismatch}, "--previous-boundary=3", "--proposed-cut=3")
 	second := add("node-b")
 	// The signed predecessor alone cannot cover the new unsigned head.
 	check(first, 4, audit.ResultFail, 0, 0, &audit.Failure{Seq: 2, Kind: "anchor_mismatch"}, "--previous-boundary=1", "--proposed-cut=1")
