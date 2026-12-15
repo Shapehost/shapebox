@@ -200,7 +200,7 @@ BRW-21,medium,needs-lab-evidence,S19,L02,G3,../../security/findings-register.md#
 BRW-22,medium,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-22,Interrupted upload refused locally - installed file transfers pending,../../reports/s20-membership-revocation-2026-12-14.md
 BRW-23,medium,needs-lab-evidence,S21,L03 L17,G3,../../security/findings-register.md#brw-23,pending,
 BRW-24,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-24,pending,
-BRW-25,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-25,Broker process killed during pending synthetic write. Real installed service and guest drill still required.,../../reports/m3-terminal-desktop-review-2026-12-14.md#pending-write-and-broker-exit
+BRW-25,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-25,Broker killed during blocked pipe and raw Linux PTY writes. Partial delivery reproduced. No duplicate on retry. Installed service and guest drill remains open.,../../reports/m3-terminal-desktop-review-2026-12-14.md#pending-write-and-broker-exit
 BRW-26,low,needs-lab-evidence,S18,L03,G3,../../security/findings-register.md#brw-26,pending,
 BRW-27,low,needs-lab-evidence,S20,L02,G3,../../security/findings-register.md#brw-27,Separate capture and staging verified offline. Installed navigation and page review outstanding.,../../runbooks/m3-cold-navigation.md
 BRW-28,medium,accepted-risk,S43,,G3,../../security/findings-register.md#brw-28,check scope,
