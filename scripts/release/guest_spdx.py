@@ -63,15 +63,17 @@ IMAGE_DOCUMENTS = {
 }
 
 
-# The new minimal verifier records bind the disk hashes, but do not
-# include a digest for the package table or embedded guest agent.
+# Both December 15 image inventories are pinned to this verifier set.
 REBUILD_PAIRS = {
     'minimal': {'m': '384140157e471b9419275c94900600c88271100e8d492504b7d256967ebf018f',
                 'n': '047de2904876497a645d6ddf701899e2a8e5b20c882fc6d6ec41dadd75f929e5'},
     'desktop': {'a': '44253c10a3cbab740593dc4559ce2e9995c3b06e7398567e8aa5e563a70e80f9',
                 'b': 'c63c8d81fe802555276ed4e879e24af718a9a020e89baeae83f459b6dcf719b0'},
 }
-REBUILD_DESKTOP = '3c9cb1f32701d9bcc07381a61ec240f7aa9843221d03115e52b40cf77de7ab2b'
+REBUILD_DOCUMENTS = {
+    'minimal': 'a9bc0a58114f59d532e75fdabf55ec39666ad5079bbb897ec6dec856102b83ec',
+    'desktop': '3c9cb1f32701d9bcc07381a61ec240f7aa9843221d03115e52b40cf77de7ab2b',
+}
 
 
 def companion(evidence, rebuild=False):
@@ -131,7 +133,7 @@ def checked_runtime(evidence, runtime_dir, agent, rebuild=False):
 
     agent_hash = sha(read(agent, 32 << 20))
     agents = {}
-    documents = {'desktop': REBUILD_DESKTOP} if rebuild else IMAGE_DOCUMENTS
+    documents = REBUILD_DOCUMENTS if rebuild else IMAGE_DOCUMENTS
     suffix = '-4b4fd2469-2026-12-15.spdx.json' if rebuild else '-5c2bfd537-2026-12-14.spdx.json'
     for template, pin in documents.items():
         raw = read(evidence / ('rel12-' + template + suffix))
@@ -145,12 +147,9 @@ def checked_runtime(evidence, runtime_dir, agent, rebuild=False):
                 'inconsistent image or guest agent')
         agents[template] = embedded
     embedded = agents['desktop']
-    if rebuild:
-        embedded['sourceInfo'] = 'Local file SHA256 matched desktop inventory only: ' + REBUILD_DESKTOP
-    else:
-        require(agents['minimal'] == embedded, 'inconsistent guest agent metadata')
-        embedded['sourceInfo'] = ('Local file SHA256 matched minimal and desktop inventories: ' +
-                                  ', '.join(IMAGE_DOCUMENTS.values()))
+    require(agents['minimal'] == embedded, 'inconsistent guest agent metadata')
+    embedded['sourceInfo'] = ('Local file SHA256 matched minimal and desktop inventories: ' +
+                              ', '.join(documents.values()))
     packages.append(embedded)
     namespace = sha(json.dumps(packages, sort_keys=True, separators=(',', ':')).encode())
     return dict(spdxVersion='SPDX-2.3', dataLicense='CC0-1.0', SPDXID='SPDXRef-DOCUMENT',
@@ -167,7 +166,7 @@ if __name__ == '__main__':
     parser.add_argument('--check-runtime', nargs=2, type=Path, metavar=('RUNTIME_DIRECTORY', 'GUEST_AGENT'),
                         help='read vmlinux, firecracker, jailer and the guest agent, and emit only these four packages')
     parser.add_argument('--rebuild-4b4fd2469', dest='rebuild', action='store_true',
-                        help='use the 15 December disk pairs and desktop-only guest agent evidence')
+                        help='use the 15 December disk pairs and both guest inventories')
     args = parser.parse_args()
     try:
         result = (checked_runtime(args.companion, *args.check_runtime, rebuild=args.rebuild)

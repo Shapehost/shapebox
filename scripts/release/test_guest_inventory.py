@@ -75,8 +75,15 @@ class Inventory(unittest.TestCase):
                 shutil.copyfile(EVIDENCE / path, self.root / path)
 
     def test_runtime_checks_all_four_files_and_both_image_documents(self):
+        self.check_runtime_files(False)
+
+    def test_rebuild_runtime_checks_all_four_files_and_both_image_documents(self):
+        self.check_runtime_files(True)
+
+    def check_runtime_files(self, rebuild):
         # Pin small synthetic files instead of shipping binaries to CI.
-        builds = 'desktop-rebuild-2026-12-14'
+        builds = 'desktop-rebuild-2026-12-15' if rebuild else 'desktop-rebuild-2026-12-14'
+        suffix = '-4b4fd2469-2026-12-15.spdx.json' if rebuild else '-5c2bfd537-2026-12-14.spdx.json'
         (self.root / builds).mkdir()
         for label in 'abmn':
             relative = Path(builds) / ('check-' + label + '.txt')
@@ -94,15 +101,16 @@ class Inventory(unittest.TestCase):
         pins = {}
         files = [self.root / name for name in ('vmlinux', 'firecracker', 'jailer')] + [agent]
         for template in ('minimal', 'desktop'):
-            name = 'rel12-' + template + '-5c2bfd537-2026-12-14.spdx.json'
+            name = 'rel12-' + template + suffix
             doc = inv.decode((EVIDENCE / name).read_bytes())
             doc['packages'][1]['checksums'][0]['checksumValue'] = inv.sha(agent.read_bytes())
             payload = json.dumps(doc).encode()
             (self.root / name).write_bytes(payload)
             pins[template] = inv.sha(payload)
             files.append(self.root / name)
-        with patch.object(guest_spdx, 'HISTORICAL', inv.sha(raw)), patch.object(guest_spdx, 'IMAGE_DOCUMENTS', pins):
-            result = guest_spdx.checked_runtime(self.root, self.root, agent)
+        key = 'REBUILD_DOCUMENTS' if rebuild else 'IMAGE_DOCUMENTS'
+        with patch.object(guest_spdx, 'HISTORICAL', inv.sha(raw)), patch.object(guest_spdx, key, pins):
+            result = guest_spdx.checked_runtime(self.root, self.root, agent, rebuild)
             self.assertEqual([p['name'] for p in result['packages']], ['kernel', 'firecracker', 'jailer', 'guest-agent'])
             self.assertNotIn('relationships', result)
             for path in files:
@@ -110,7 +118,7 @@ class Inventory(unittest.TestCase):
                     original = path.read_bytes()
                     path.write_bytes(original + b' ')
                     with self.assertRaises(inv.EvidenceError):
-                        guest_spdx.checked_runtime(self.root, self.root, agent)
+                        guest_spdx.checked_runtime(self.root, self.root, agent, rebuild)
                     path.write_bytes(original)
             # Even newly pinned inventories must agree on agent and disk.
             original = files[-1].read_bytes()
@@ -121,15 +129,15 @@ class Inventory(unittest.TestCase):
                 files[-1].write_bytes(payload)
                 pins['desktop'] = inv.sha(payload)
                 with self.assertRaises(inv.EvidenceError):
-                    guest_spdx.checked_runtime(self.root, self.root, agent)
+                    guest_spdx.checked_runtime(self.root, self.root, agent, rebuild)
                 files[-1].write_bytes(original)
 
-    def test_rebuild_keeps_minimal_package_coverage_separate(self):
+    def test_rebuild_binds_both_package_inventories(self):
         builds = EVIDENCE / 'desktop-rebuild-2026-12-15'
         raw = subprocess.check_output([sys.executable, '-IB', HERE / 'desktop_guest_inventory.py',
                                        builds, EVIDENCE / 'm3-desktop-integration'], timeout=10)
         self.assertEqual(raw, (EVIDENCE / 'rel12-desktop-4b4fd2469-2026-12-15.spdx.json').read_bytes())
-        self.assertEqual(inv.sha(raw), guest_spdx.REBUILD_DESKTOP)
+        self.assertEqual(inv.sha(raw), guest_spdx.REBUILD_DOCUMENTS['desktop'])
         packages = {p['SPDXID']: p for p in inv.decode(raw)['packages']}
         self.assertEqual(sum(key.startswith('SPDXRef-deb-') for key in packages), 332)
         disks = subprocess.check_output([sys.executable, '-IB', HERE / 'guest_spdx.py',
@@ -145,7 +153,21 @@ class Inventory(unittest.TestCase):
             self.assertEqual(checked[name]['checksums'], parts[name]['checksums'])
         agent = checked['guest-agent']
         self.assertEqual(agent['checksums'], packages['SPDXRef-guest-agent']['checksums'])
-        self.assertEqual(agent['sourceInfo'], 'Local file SHA256 matched desktop inventory only: ' + inv.sha(raw))
+        minimal = subprocess.check_output([
+            sys.executable, '-IB', HERE / 'minimal_guest_inventory.py', builds / 'check-m.txt',
+            builds / 'check-n.txt', '--pins', *guest_spdx.REBUILD_PAIRS['minimal'].values(),
+            '--records', builds / 'm', builds / 'n', '--spdx'], timeout=10)
+        self.assertEqual(minimal, (EVIDENCE / 'rel12-minimal-4b4fd2469-2026-12-15.spdx.json').read_bytes())
+        self.assertEqual(inv.sha(minimal), guest_spdx.REBUILD_DOCUMENTS['minimal'])
+        rows = {p['SPDXID']: p for p in inv.decode(minimal)['packages']}
+        self.assertEqual(parts['linux-minimal-root.ext4']['checksums'], rows['SPDXRef-Minimal']['checksums'])
+        self.assertEqual(rows['SPDXRef-guest-agent'], packages['SPDXRef-guest-agent'])
+        debs = [row for key, row in rows.items() if key.startswith('SPDXRef-deb-')]
+        self.assertEqual(len(debs), 126)
+        self.assertEqual(sum('explicit builder pin' in row['sourceInfo'] for row in debs), 9)
+        self.assertEqual(sum('recorded source archive SHA256' in row['sourceInfo'] for row in debs), 40)
+        self.assertEqual(agent['sourceInfo'], 'Local file SHA256 matched minimal and desktop inventories: ' +
+                         inv.sha(minimal) + ', ' + inv.sha(raw))
 
     def test_rebuild_rejects_mixed_verifier_records(self):
         builds = self.root / 'desktop-rebuild-2026-12-15'

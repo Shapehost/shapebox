@@ -104,19 +104,25 @@ from the November kernel, Firecracker and jailer records. The
 [runtime comparison](evidence/rel12-runtime-2026-12-15.spdx.json) checked
 local copies of Linux guest kernel 6.1.155, Firecracker and jailer 1.16.0
 against those historical hashes. It matched the local guest agent against
-the new desktop inventory. The previous guest agent was rejected.
+both new image inventories. The previous guest agent was rejected.
 
 | SPDX output | SHA-256 |
 | --- | --- |
+| Minimal | `a9bc0a58114f59d532e75fdabf55ec39666ad5079bbb897ec6dec856102b83ec` |
 | Desktop | `3c9cb1f32701d9bcc07381a61ec240f7aa9843221d03115e52b40cf77de7ab2b` |
 | Companion | `6094871fc0a2f7eedfebadd1a4361ba209a54890d4a1a11d0010715d5556aaaf` |
-| Runtime | `8862e899ae080f7d9b5ddcb5f5c2a30458c73a6dbadf1f924c1d93e3495691c5` |
+| Runtime | `210cbeb845e535bccd07f987bcd900ca374f5baa636510beaeb0e46cebd7abec` |
 
 Set `RUNTIME` to the directory containing `vmlinux`, `firecracker` and
 `jailer`, and `AGENT` to the staged Linux AMD64 guest agent.
 
 ```sh
 d=docs/reports/evidence
+b="$d/desktop-rebuild-2026-12-15"
+python3 -IB scripts/release/minimal_guest_inventory.py "$b/check-m.txt" "$b/check-n.txt" \
+  --pins 384140157e471b9419275c94900600c88271100e8d492504b7d256967ebf018f \
+  047de2904876497a645d6ddf701899e2a8e5b20c882fc6d6ec41dadd75f929e5 \
+  --records "$b/m" "$b/n" --spdx | cmp - "$d/rel12-minimal-4b4fd2469-2026-12-15.spdx.json"
 python3 -IB scripts/release/desktop_guest_inventory.py \
   "$d/desktop-rebuild-2026-12-15" "$d/m3-desktop-integration" |
   cmp - "$d/rel12-desktop-4b4fd2469-2026-12-15.spdx.json"
@@ -125,17 +131,22 @@ python3 -IB scripts/release/guest_spdx.py --companion "$d" --rebuild-4b4fd2469 \
   --check-runtime "$RUNTIME" "$AGENT" | cmp - "$d/rel12-runtime-2026-12-15.spdx.json"
 ```
 
-All three outputs passed SPDX 2.3 schema validation. The shared, minimal,
-desktop, Android and Compose PostgreSQL inventory suites passed 35 tests
+All four outputs passed SPDX 2.3 schema validation. The shared, minimal,
+desktop, Android and Compose PostgreSQL inventory suites passed 36 tests
 on each of Python 3.9, 3.11, 3.12 and 3.13. The checks reject replacing
 any of the four verifier records with its 14 December counterpart.
 
 The [minimal reader](../../scripts/release/minimal_guest_inventory.py)
-verified the paired disk records only. For each of `candidate-BQskcx6Y`
-and `candidate-yZxuNcVl`, retain `SHA256SUMS`, `build-manifest.json`,
-`packages.tsv`, `requested-package-pins.txt` and `apt-inputs.sha256`
-to compare with the verifier pins. The readback count of 126 alone
-cannot identify package versions. No disk bytes were read during these
+matched the recovered [first](evidence/desktop-rebuild-2026-12-15/m/SHA256SUMS)
+and [second](evidence/desktop-rebuild-2026-12-15/n/SHA256SUMS) checksum lists
+and build manifests to their respective verifier pins. Both records agreed
+on the package table, requested pins, APT inputs and guest agent. The
+[unsigned minimal SPDX document](evidence/rel12-minimal-4b4fd2469-2026-12-15.spdx.json)
+covers 126 installed Ubuntu packages, including nine explicit pins.
+APT records supply archive hashes for 40 packages. The other 86 have
+name, architecture and version evidence only.
+
+No disk bytes were read during these
 offline comparisons. [REL-11](../security/findings-register.md#rel-11)
 and [REL-12](../security/findings-register.md#rel-12) remain open.
 These documents establish neither a joint installation nor a signature.
