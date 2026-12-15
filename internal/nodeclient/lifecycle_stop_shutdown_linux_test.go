@@ -161,3 +161,86 @@ func TestAuthorizedStopReplaysExactShutdownAfterLostCompletion(t *testing.T) {
 		t.Fatal(calls, authorizations.Load(), reports.Load(), completions.Load())
 	}
 }
+
+// The observation can commit while both local outboxes still lack receipts.
+// Let reconciliation recover its ACK, then restart again before completion.
+func TestAuthorizedStopLostObservationAcrossRestarts(t *testing.T) {
+	command := testAssignedCommand()
+	stopID := strings.Repeat("d", 32)
+	want := observedShutdown(t, command, stopID)
+	completion := stopCompletion(command, stopID)
+	var applied atomic.Pointer[runtimeReportState]
+	var auth, reports, completions atomic.Int32
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/nodes/commands/authorize-stop":
+			auth.Add(1)
+			json.NewEncoder(w).Encode(stopAuthorization(command, stopID))
+		case "/v1/nodes/commands/observe":
+			var in machines.RuntimeObservation
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil || !reflect.DeepEqual(in.Status, want) {
+				t.Error("unexpected observation", err)
+			}
+			reports.Add(1)
+			receipt := reportReceipt(in, command)
+			if applied.CompareAndSwap(nil, &runtimeReportState{Version: 1, Report: in, Receipt: &receipt}) {
+				http.Error(w, "lost observation reply", 500)
+				return
+			}
+			if !reflect.DeepEqual(in, applied.Load().Report) {
+				t.Error("observation changed on replay")
+			}
+			json.NewEncoder(w).Encode(map[string]any{"receipt": applied.Load().Receipt, "replayed": true})
+		case "/v1/nodes/commands/stopped":
+			var in machines.StopResult
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil || reports.Load() != 2 || in.StopOperationID != stopID || in.CommandSHA256 != command.SHA256() || !reflect.DeepEqual(in.Status, want) {
+				t.Error("premature or changed completion", err)
+			}
+			completions.Add(1)
+			json.NewEncoder(w).Encode(map[string]any{"receipt": completion})
+		default:
+			t.Error("unexpected request", r.URL.Path)
+			http.Error(w, "unexpected", 500)
+		}
+	}))
+	calls := 0
+	for phase := range 4 {
+		c := open()
+		if phase == 0 {
+			seedRuntimeInbox(t, c, command)
+		}
+		configureLifecycle(c, func(context.Context, string, string) (*hostruntime.PersistentStatus, error) { return nil, nil }, nil, func(context.Context, string, machines.Command, executiongrant.Grant, string) (hostruntime.PersistentStatus, error) {
+			calls++
+			return want, nil
+		})
+		var err error
+		if phase == 1 {
+			err = c.ReconcileRuntimes(t.Context())
+		} else {
+			var got hostruntime.PersistentStatus
+			got, err = c.StopRuntime(t.Context(), command.OperationID)
+			if !reflect.DeepEqual(got, want) {
+				t.Error("shutdown changed", phase)
+			}
+		}
+		state, exists, stopErr := c.readStop(command)
+		records, reportErr := c.readRuntimeReports(map[string]machines.Command{command.OperationID: command})
+		c.Close()
+		if (err != nil) != (phase == 0) || stopErr != nil || reportErr != nil || !exists || !reflect.DeepEqual(state.Status, &want) || applied.Load() == nil {
+			t.Fatal("invalid outboxes", phase, err, stopErr, reportErr)
+		}
+		expected := *applied.Load()
+		if phase == 0 {
+			expected.Receipt = nil
+		}
+		if !reflect.DeepEqual(records[command.OperationID], expected) {
+			t.Fatal("unexpected saved observation", phase)
+		}
+		if phase < 2 && (state.Completion != nil || completions.Load() != 0) || phase >= 2 && !reflect.DeepEqual(state.Completion, &completion) {
+			t.Fatal("unexpected saved completion", phase)
+		}
+	}
+	if calls != 1 || auth.Load() != 1 || reports.Load() != 2 || completions.Load() != 1 {
+		t.Fatal(calls, auth.Load(), reports.Load(), completions.Load())
+	}
+}
