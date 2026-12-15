@@ -438,6 +438,9 @@ optional service plan comparison. Require the full comparison and replay
 before considering registration. Separately verify the candidate manifest,
 agent and actual qualifying initrd, CPU affinity of at least six, physical
 disk headroom, project quota, historical collection and exec retirement.
+After a separately authorized installation, compare the [current Android
+qualification receipt](android-qualification-review.md) with the full replay
+before submitting any initrd pin change.
 These offline checks grant no host approval, registration or run authority.
 
 ### Optional XFS recovery layout
