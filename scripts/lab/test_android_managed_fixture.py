@@ -42,6 +42,38 @@ class ManagedAndroidTests(unittest.TestCase):
                 self.assertEqual({key for key in keys if env['node_cfg'].get(key) is True},expected)
                 self.assertEqual(argv[0],'/fixture/bin/control-plane')
 
+    @unittest.skipUnless(hasattr(hashlib,'file_digest'),'Initrd preparation requires Python 3.11+')
+    def test_profile_rechecks_managed_initrd_after_candidate_preparation(self):
+        from paired_snapshot_fixture import prepare_initrd
+        source=Path(__file__).with_name('service_split_smoke.py')
+        tree=ast.parse(source.read_text())
+        call,=[n for n in ast.walk(tree) if isinstance(n,ast.Call)
+               and isinstance(n.func,ast.Name) and n.func.id=='prepare_initrd']
+        code=compile(ast.Expression(call),str(source),'eval')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            path=root/'initrd'
+            pin=hashlib.sha256(b'approved').hexdigest()
+            fixture=SimpleNamespace(root=root,profile={'kernel':'unchanged'})
+            profile=root/'profile.json'
+            profile.write_text(json.dumps(fixture.profile))
+            env=dict(prepare_initrd=prepare_initrd,runtime_fixture=fixture,
+                     options=SimpleNamespace(snapshot_initrd=path),android_config={'initrd_sha256':pin})
+            # Simulate trusted ownership on an unprivileged test runner.
+            info=SimpleNamespace(st_mode=0o100600,st_uid=0,st_nlink=1,st_size=8)
+            with patch.object(Path,'lstat',return_value=info):
+                path.write_bytes(b'replaced')
+                with self.assertRaisesRegex(RuntimeError,'Initrd pin'):
+                    eval(code,env)
+                self.assertEqual(fixture.profile,{'kernel':'unchanged'})
+                self.assertEqual(json.loads(profile.read_text()),fixture.profile)
+                path.write_bytes(b'approved')
+                self.assertEqual(eval(code,env)['sha256'],pin)
+                self.assertEqual(json.loads(profile.read_text())['initrd']['sha256'],pin)
+                env['android_config']=None
+                path.write_bytes(b'ordinary')
+                self.assertEqual(eval(code,env)['sha256'],hashlib.sha256(b'ordinary').hexdigest())
+
     def test_exclusive_upload_preserves_existing_file_and_symlink(self):
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory)/'fixture.apk';p.write_bytes(b'preserve')

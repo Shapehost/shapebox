@@ -107,7 +107,9 @@ def input_probe(command, *, identity, expected_sequence, sleep=time.sleep):
         value=json.loads(raw,object_pairs_hook=unique)
         if not isinstance(value,dict) or set(value)!={'version',*IDENTITY,'input_sequence'} or type(value['version']) is not int or value['version']!=1:
             raise ValueError('input receipt schema')
-        if any(value[k]!=identity[k] for k in IDENTITY) or type(value['input_sequence']) is not int:
+        if any(type(value[k]) is not int for k in ('pid','start_ticks','input_sequence')):
+            raise ValueError('input receipt number')
+        if any(value[k]!=identity[k] for k in IDENTITY):
             raise ValueError('input receipt identity differs')
         if process_identity(command,identity['boot_id'])!=process:raise ValueError('input process changed during sample')
         return value
