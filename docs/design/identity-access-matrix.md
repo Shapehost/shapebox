@@ -142,3 +142,28 @@ Use a [disposable database](../development.md) via
 go test -p 1 -parallel 1 -count=1 -tags integration ./internal/auth ./internal/oidclogin ./internal/authpolicy
 go test -p 1 -parallel 1 -count=1 -tags integration -run '^Test(OIDCAccessMatrix|AuthenticationPolicy|AccountDisableOverHTTP|OIDCHTTP|OperationSSEAuthorizationRevocation|LoginThrottleKeyed|LogoutForgetsSessionHint|OIDCReserve|OIDCStartReserve)' ./internal/httpapi
 ```
+
+## Local operation streams across two projects, 15 December 2026
+
+The [local stream test](../../internal/httpapi/local_access_stream_integration_test.go)
+opens three simultaneous HTTP event streams for two ordinary password
+accounts. Both accounts have viewer access to a shared project. The
+first account also owns a second project. The second account receives
+404 for that project. A separate administrator manages membership.
+
+| Change | First account | Second account |
+|---|---|---|
+| Remove the first viewer from the shared project | Its shared stream closes before the next revision. Reconnect returns 404. The same session receives revision 1 in its own project. | The original shared stream receives revision 1. |
+| Change the first account's password | Its remaining stream closes without revision 2. Reconnect with the old session returns 401. | The original shared stream receives revision 2. |
+| Sign in again with the replacement password | The owned project replays revisions 0 through 2. The shared project still returns 404. | No further action. |
+
+All stream slots returned to the pool. Three shuffled race runs passed on
+Go 1.27.3 with a disposable PostgreSQL 16.16 cluster on a private Unix
+socket. Set `SHAPEBOX_TEST_DATABASE_URL` as above and check for skips.
+
+```sh
+go test -tags=integration -race -v -count=3 -shuffle=on -run '^Test(LocalAccessStreamRevocationScope|PortableAccountsLocalMembershipAndDisable|AccountPasswordHTTPAuthorityAndRevocation)$' ./internal/httpapi
+```
+
+The test uses loopback HTTP and service calls for membership and password
+changes. Installed L03 checks and provider sign-in remain separate.
