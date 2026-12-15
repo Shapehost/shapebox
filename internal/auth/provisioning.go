@@ -18,15 +18,29 @@ import (
 
 var ErrProvisionConflict = errors.New("provisioning request conflicts with current state")
 
+// ExpectedRole is optional for legacy callers. An explicit precondition must
+// name a role or "absent", never silently disable the check with null or "".
+type ExpectedRole string
+
+func (r *ExpectedRole) UnmarshalJSON(data []byte) error {
+	var role string
+	if err := json.Unmarshal(data, &role); err != nil || role == "" {
+		return ErrInvalidInput
+	}
+	*r = ExpectedRole(role)
+	return nil
+}
+
 // ProvisionSpec contains only non-secret metadata. Passwords are separate,
 // one-shot inputs and must never enter durable request or audit records.
 type ProvisionSpec struct {
-	Email     string `json:"email,omitempty"`
-	Name      string `json:"name,omitempty"`
-	OwnerID   string `json:"owner_id,omitempty"`
-	ProjectID string `json:"project_id,omitempty"`
-	UserID    string `json:"user_id,omitempty"`
-	Role      string `json:"role,omitempty"`
+	Email        string       `json:"email,omitempty"`
+	Name         string       `json:"name,omitempty"`
+	OwnerID      string       `json:"owner_id,omitempty"`
+	ProjectID    string       `json:"project_id,omitempty"`
+	UserID       string       `json:"user_id,omitempty"`
+	Role         string       `json:"role,omitempty"`
+	ExpectedRole ExpectedRole `json:"expected_role,omitempty"`
 }
 type ProvisionReceipt struct {
 	ID        string    `json:"id"`
@@ -45,6 +59,14 @@ func provisionRole(s string) bool {
 	return s == "owner" || s == "admin" || s == "operator" || s == "viewer"
 }
 func validProvision(action string, p ProvisionSpec) bool {
+	if p.ExpectedRole != "" {
+		if action != "member.set" && action != "member.remove" {
+			return false
+		}
+		if p.ExpectedRole != "absent" && !provisionRole(string(p.ExpectedRole)) {
+			return false
+		}
+	}
 	switch action {
 	case "user.create":
 		email, ok := emailAddress(p.Email)
@@ -229,6 +251,17 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 		// which every membership mutation takes first.
 		if e = tx.QueryRowContext(ctx, `SELECT role FROM project_memberships WHERE project_id=$1 AND user_id=$2 FOR UPDATE`, p.ProjectID, p.UserID).Scan(&previousRole); e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return zero, e
+		}
+		// Compare only new writes. Exact replays already returned their
+		// historical receipt, even if a later request changed the role.
+		if p.ExpectedRole != "" {
+			current := previousRole
+			if current == "" {
+				current = "absent"
+			}
+			if string(p.ExpectedRole) != current {
+				return zero, ErrProvisionConflict
+			}
 		}
 		if action == "member.set" {
 			_, e = tx.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,$2,$3) ON CONFLICT(project_id,user_id) DO UPDATE SET role=EXCLUDED.role`, p.ProjectID, p.UserID, p.Role)
