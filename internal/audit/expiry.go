@@ -9,10 +9,13 @@ import (
 	"time"
 )
 
-// ExpiryReview describes a hypothetical cut after Boundary. Zero keeps
-// every event. Both counts can be positive after a clock correction.
+// ExpiryReview describes a hypothetical cut after Boundary. Counts cover
+// only events after PreviousBoundary (zero for a full chain). Setting both
+// to the same sequence keeps every supplied event. Both counts of age
+// conflicts can be positive after a clock correction.
 type ExpiryReview struct {
 	RetentionReport
+	PreviousBoundary   int64 `json:"previous_boundary,omitempty"`
 	Boundary           int64 `json:"boundary"`
 	WouldRemoveYounger int64 `json:"would_remove_younger"`
 	WouldKeepExpired   int64 `json:"would_keep_expired"`
@@ -44,13 +47,15 @@ func (s *retentionScan) requireBoundary(checkpoints []SignedCheckpoint) error {
 }
 
 func (s *retentionScan) expiry(report RetentionReport, coverage CheckpointReview) (ExpiryReview, error) {
-	if coverage.UnsignedEvents != 0 || coverage.LastSignedSeq != report.Events {
-		return ExpiryReview{}, checkpointError(report.Events, "anchor_mismatch", ErrCheckpointMismatch)
+	head := s.previousBoundary + report.Events
+	if coverage.UnsignedEvents != 0 || coverage.LastSignedSeq != head {
+		return ExpiryReview{}, checkpointError(head, "anchor_mismatch", ErrCheckpointMismatch)
 	}
 	return ExpiryReview{
 		RetentionReport:    report,
+		PreviousBoundary:   s.previousBoundary,
 		Boundary:           s.boundary,
-		WouldRemoveYounger: s.boundary - s.expiredThroughBoundary,
+		WouldRemoveYounger: s.boundary - s.previousBoundary - s.expiredThroughBoundary,
 		WouldKeepExpired:   report.Expired - s.expiredThroughBoundary,
 	}, nil
 }
@@ -62,6 +67,23 @@ func (s *retentionScan) expiry(report RetentionReport, coverage CheckpointReview
 // integrity only: inspect both counts and Future. Holds remain unknown.
 // This function performs no storage operations and never authorizes deletion.
 func ReviewExpiryBoundary(ctx context.Context, installation, firstKey [32]byte, checkpoints []SignedCheckpoint, checkedAt time.Time, boundary int64, rows iter.Seq2[Row, error]) (ExpiryReview, error) {
+	return reviewExpiryBoundary(ctx, installation, firstKey, checkpoints, checkedAt, 0, boundary, rows)
+}
+
+// ReviewRetainedExpiryBoundary models a second cut in a retained initial-epoch
+// export. Supply the previous last removed sequence independently, the entire
+// fresh checkpoint history through the signed head, and all subsequent rows.
+// The prior boundary, proposed boundary and head must each be signed. Earlier
+// checkpoints establish key succession only. This cannot verify removed rows,
+// resolve holds, prove erasure or authorize deletion.
+func ReviewRetainedExpiryBoundary(ctx context.Context, installation, firstKey [32]byte, checkpoints []SignedCheckpoint, checkedAt time.Time, previous, boundary int64, rows iter.Seq2[Row, error]) (ExpiryReview, error) {
+	if previous <= 0 || boundary < previous {
+		return ExpiryReview{}, errors.New("audit: invalid retained expiry range")
+	}
+	return reviewExpiryBoundary(ctx, installation, firstKey, checkpoints, checkedAt, previous, boundary, rows)
+}
+
+func reviewExpiryBoundary(ctx context.Context, installation, firstKey [32]byte, checkpoints []SignedCheckpoint, checkedAt time.Time, previous, boundary int64, rows iter.Seq2[Row, error]) (ExpiryReview, error) {
 	if rows == nil || checkedAt.IsZero() || len(checkpoints) > maxCheckpoints {
 		return ExpiryReview{}, errors.New("audit: invalid expiry review inputs")
 	}
@@ -69,13 +91,25 @@ func ReviewExpiryBoundary(ctx context.Context, installation, firstKey [32]byte, 
 	if err := verifySignatures(ctx, installation, firstKey, checkpoints); err != nil {
 		return ExpiryReview{}, err
 	}
-	scan := retentionScan{boundary: boundary}
+	scan := retentionScan{previousBoundary: previous, boundary: boundary}
 	if err := scan.requireBoundary(checkpoints); err != nil {
 		return ExpiryReview{}, err
 	}
 	head := checkpoints[len(checkpoints)-1]
 	remaining := checkpointCursor(checkpoints)
 	v := NewVerifier(1)
+	if previous != 0 {
+		i := slices.IndexFunc(checkpoints, func(c SignedCheckpoint) bool { return c.Seq == previous })
+		if i < 0 {
+			return ExpiryReview{}, checkpointError(previous, "anchor_mismatch", ErrCheckpointMismatch)
+		}
+		var err error
+		v, err = verifierAfter(checkpoints[i])
+		if err != nil {
+			return ExpiryReview{}, err
+		}
+		remaining = remaining[i+1:]
+	}
 	scan.CheckedAt = checkedAt.UTC()
 	scan.Cutoff = scan.CheckedAt.Add(-eventRetention)
 	for row, err := range rows {
