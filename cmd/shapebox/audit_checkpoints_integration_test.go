@@ -69,6 +69,7 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 		}
 		return fmt.Sprintf(`{"seq":%d,"installation_id":"%x","created_micros":%d,"mac_key_id":"%x","row_hash":"%x","key_id":"%x","signature":"%x"}`+"\n", seq, installation, created, macID, hash, keyID, ed25519.Sign(key, message))
 	}
+	includeBoundary := false
 	check := func(raw string, code int, result string, last, tail int64, failure *audit.Failure) {
 		t.Helper()
 		if err := os.WriteFile(input, []byte(raw), 0600); err != nil {
@@ -76,9 +77,13 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 		}
 		digest := sha256.Sum256([]byte(raw))
 		var out bytes.Buffer
-		err := run([]string{"audit", "verify-checkpoints", "--database-url-file", url,
+		args := []string{"audit", "verify-checkpoints", "--database-url-file", url,
 			"--installation-id", hex.EncodeToString(installation[:]), "--public-key", hex.EncodeToString(pub),
-			"--checkpoints", input, "--sha256", hex.EncodeToString(digest[:])}, &out)
+			"--checkpoints", input, "--sha256", hex.EncodeToString(digest[:])}
+		if includeBoundary {
+			args = append(args, "--retention-boundary")
+		}
+		err := run(args, &out)
 		if code == 0 && err != nil || code != 0 && (err == nil || commandFailure(err, io.Discard) != code) {
 			t.Fatalf("expected exit %d, got %v", code, err)
 		}
@@ -104,6 +109,22 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(out.Bytes(), &fields) != nil {
 			t.Fatal("invalid report")
+		}
+		if includeBoundary && failure == nil {
+			var retention struct {
+				Events     int64           `json:"events"`
+				Exact      *bool           `json:"exact_boundary"`
+				Authorized *bool           `json:"deletion_authorized"`
+				Hold       string          `json:"hold_status"`
+				Candidate  json.RawMessage `json:"checkpoint_candidate"`
+			}
+			if json.Unmarshal(fields["retention"], &retention) != nil || retention.Events != last+tail ||
+				retention.Exact == nil || *retention.Exact || retention.Authorized == nil || *retention.Authorized ||
+				retention.Hold != "unknown" || retention.Candidate != nil {
+				t.Fatal("incorrect retention review for unexpired events")
+			}
+		} else if fields["retention"] != nil {
+			t.Fatal("unexpected retention report")
 		}
 		for name, value := range map[string][32]byte{"installation_id": installation, "initial_key_id": keyID, "checkpoints_sha256": digest} {
 			if string(fields[name]) != fmt.Sprintf("\"%x\"", value) {
@@ -131,6 +152,9 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 	}
 	check(first, 0, audit.ResultPass, 1, 0, nil)
 	second := add("node-b")
+	check(first, 0, audit.ResultPassUnanchoredTail, 1, 1, nil)
+	check(first+sign(2, second), 0, audit.ResultPass, 2, 0, nil)
+	includeBoundary = true
 	check(first, 0, audit.ResultPassUnanchoredTail, 1, 1, nil)
 	check(first+sign(2, second), 0, audit.ResultPass, 2, 0, nil)
 	// A valid signature for a different history must fail at the signed row.

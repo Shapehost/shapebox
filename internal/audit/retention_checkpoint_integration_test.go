@@ -1,0 +1,192 @@
+//go:build integration
+
+package audit
+
+import (
+	"context"
+	"crypto/ed25519"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/shapehost/shapebox/internal/rolesplittest"
+	"github.com/shapehost/shapebox/migrations"
+)
+
+// Run the append synchronously on another connection before the second
+// page, after PostgreSQL has fixed the reader's snapshot.
+type retentionPageTrace struct {
+	pages       int
+	appendEvent func()
+}
+
+func (tr *retentionPageTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(q.SQL, "SELECT "+rowColumns+" FROM ") {
+		tr.pages++
+		if tr.pages == 2 {
+			tr.appendEvent()
+		}
+	}
+	return ctx
+}
+func (*retentionPageTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func retentionCheckpointReader(t *testing.T) rolesplittest.Fixture {
+	t.Helper()
+	f := rolesplittest.New(t)
+	ctx := t.Context()
+	if _, err := migrations.ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"REVOKE INSERT ON audit_events FROM ", "REVOKE UPDATE ON audit_chain_head FROM "} {
+		if _, err := f.Owner.ExecContext(ctx, q+f.RuntimeRole); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f
+}
+
+func TestRetentionWithCheckpointsNoExpiredPrefix(t *testing.T) {
+	f := retentionCheckpointReader(t)
+	ctx := t.Context()
+	tx, err := f.Owner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (Recorder{Schema: f.Schema}).RecordAndCommit(ctx, tx, revokeEvent(1)); err != nil {
+		t.Fatal(err)
+	}
+	seq, hash := head(t, ctx, f.Runtime)
+	key := fixtureKey(2)
+	c := SignedCheckpoint{Seq: seq, RowHash: [32]byte(hash), CreatedMicros: time.Now().UnixMicro(), MACKeyID: checkpointBytes(4)}
+	signFixture(&c, key)
+	pin := [32]byte(key.Public().(ed25519.PublicKey))
+	r, err := ReviewRetentionWithCheckpoints(ctx, f.Runtime, checkpointBytes(1), pin, []SignedCheckpoint{c})
+	if err != nil || r.Events != 1 || r.ExpiredPrefix != 0 || r.Candidate != nil || r.ExactBoundary ||
+		r.LastSignedSeq != 1 || r.UnsignedEvents != 0 || r.DeletionAuthorized || r.HoldStatus != "unknown" {
+		t.Fatal(r, err)
+	}
+}
+
+func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
+	f := retentionCheckpointReader(t)
+	ctx := t.Context()
+	key := fixtureKey(2)
+	id, pin := checkpointBytes(1), [32]byte(key.Public().(ed25519.PublicKey))
+	var now time.Time
+	if err := f.Owner.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	// Insert known event ages without disabling append-only or link triggers.
+	var seq int64
+	var prev [32]byte
+	appendRows := func(n int, age time.Duration, corrupt bool) SignedCheckpoint {
+		t.Helper()
+		tx, err := f.Owner.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		for range n {
+			seq++
+			row := Row{Seq: seq, EventID: fmt.Sprintf("%032x", seq), Schema: Schema, OccurredAt: now.Add(-age),
+				ActorKind: "user", ActorID: "fixture", AuthnMethod: "session", Action: "node.revoke", Outcome: "succeeded", TargetKind: "node", TargetID: "sample", Details: []byte("{}")}
+			hash := [32]byte(Hash(row, prev[:]))
+			if corrupt {
+				hash[0] ^= 1
+			}
+			if _, err = tx.ExecContext(ctx, tablesIn(f.Schema).insert, row.Seq, row.EventID, row.Schema, row.OccurredAt,
+				row.ActorKind, row.ActorID, row.AuthnMethod, "", []byte{}, false, row.Action, row.Outcome, "", "", row.TargetKind, row.TargetID, "", "", "{}", prev[:], hash[:]); err != nil {
+				t.Fatal(err)
+			}
+			prev = hash
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE audit_chain_head SET seq=$1,row_hash=$2", seq, prev[:]); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		c := SignedCheckpoint{Seq: seq, RowHash: prev, CreatedMicros: now.UnixMicro() + seq, MACKeyID: checkpointBytes(4)}
+		signFixture(&c, key)
+		return c
+	}
+	review := func(db *sql.DB, want error, cs ...SignedCheckpoint) RetentionCheckpointReview {
+		t.Helper()
+		r, err := ReviewRetentionWithCheckpoints(ctx, db, id, pin, cs)
+		if !errors.Is(err, want) {
+			t.Fatalf("expected %v, got %v", want, err)
+		}
+		if err != nil {
+			if r != (RetentionCheckpointReview{}) {
+				t.Fatal("failed review returned evidence", r)
+			}
+			return r
+		}
+		if r.HoldStatus != "unknown" || r.DeletionAuthorized || r.Chain != ResultPassUnanchoredTail ||
+			r.LastSignedSeq != cs[len(cs)-1].Seq || r.UnsignedEvents != r.Events-r.LastSignedSeq ||
+			!r.Cutoff.Equal(r.CheckedAt.Add(-eventRetention)) {
+			t.Fatal(r)
+		}
+		return r
+	}
+	const old = eventRetention + 24*time.Hour
+	first := appendRows(1, old, false)
+	boundary := appendRows(PageSize-1, old, false)
+	review(f.Owner, ErrWriterRole, boundary)
+	review(f.Runtime, ErrCheckpointSignature)
+	cfg, err := pgx.ParseConfig(f.RuntimeURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var later SignedCheckpoint
+	trace := &retentionPageTrace{appendEvent: func() { later = appendRows(1, time.Hour, false) }}
+	cfg.Tracer = trace
+	traced := stdlib.OpenDB(*cfg)
+	defer traced.Close()
+	r := review(traced, nil, boundary)
+	want := CheckpointCandidate{Seq: PageSize, RowHash: fmt.Sprintf("%x", boundary.RowHash)}
+	if trace.pages != 2 || later.Seq != PageSize+1 || r.Events != PageSize || r.ExpiredPrefix != PageSize ||
+		!r.ExactBoundary || r.Candidate == nil || *r.Candidate != want {
+		t.Fatal("review crossed snapshots", trace.pages, r)
+	}
+	// A later old event cannot extend the prefix across a fresh row.
+	blocked := appendRows(1, old, false)
+	want.FirstRetainedSeq = PageSize + 1
+	for _, tc := range []struct {
+		cs    []SignedCheckpoint
+		exact bool
+	}{
+		{[]SignedCheckpoint{first}, false},
+		{[]SignedCheckpoint{later}, false},
+		{[]SignedCheckpoint{first, blocked}, false},
+		{[]SignedCheckpoint{boundary}, true},
+		{[]SignedCheckpoint{first, boundary, blocked}, true},
+	} {
+		r := review(f.Runtime, nil, tc.cs...)
+		if r.Events != PageSize+2 || r.ExpiredPrefix != PageSize || r.BlockedExpired != 1 || r.Expired != PageSize+1 ||
+			r.ExactBoundary != tc.exact || r.Candidate == nil || *r.Candidate != want {
+			t.Fatal(r)
+		}
+	}
+	badBoundary := boundary
+	badBoundary.RowHash[0] ^= 1
+	signFixture(&badBoundary, key)
+	review(f.Runtime, ErrCheckpointMismatch, badBoundary, blocked)
+	bad := blocked
+	bad.RowHash[0] ^= 1
+	review(f.Runtime, ErrCheckpointSignature, boundary, bad)
+	signFixture(&bad, key)
+	review(f.Runtime, ErrCheckpointMismatch, boundary, bad)
+	missing := blocked
+	missing.Seq++
+	signFixture(&missing, key)
+	review(f.Runtime, ErrCheckpointMismatch, boundary, missing)
+	appendRows(1, time.Hour, true)
+	review(f.Runtime, ErrBrokenChain, boundary)
+}
