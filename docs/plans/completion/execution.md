@@ -2613,3 +2613,10 @@ upgrade, rollback and interruption recovery remain open.
   had 123,708 bytes free in the full manifest at `7116e6368`. All six
   binary pairs matched. The same source passed 69 top-level snapshot,
   stop and teardown tests under the race detector with PostgreSQL 16.16.
+
+At `a236c6d94`, ten provisioning, administration and membership tests
+passed under the race detector with PostgreSQL 16.16. Both dashboard
+tests used Chromium 151.0.7922.34. The separate [Android browser test](../../../scripts/lab/android_recovery_browser_test.mjs)
+at `8c12d4184` used synthetic responses. It verified that a lost admission
+reuses the original request and bytes, and that only one install follows
+commit. It also checked cancellation after a failed local file read.
