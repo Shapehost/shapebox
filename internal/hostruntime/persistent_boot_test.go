@@ -61,6 +61,7 @@ func TestRestartInodesFromDurableLineage(t *testing.T) {
 		{id + ".prepared.json", 4},
 		{previous + ".successor.json", 4},
 		{previous + ".retired.json", 4},
+		{id + ".launch.json", 4},
 	} {
 		if err := writeRestartPhase(workspace, step.name, r); err != nil {
 			t.Fatal(err)
@@ -70,6 +71,9 @@ func TestRestartInodesFromDurableLineage(t *testing.T) {
 			t.Fatal(err)
 		}
 		phase, ok := lineage.Records[id]
+		if phase.Launch != (step.name == id+".launch.json") || lineage.Successors[previous] != id {
+			t.Fatalf("%s lost restart lineage or launch state", step.name)
+		}
 		if !ok || phase.Record.PreparedAt.IsZero() || restartInodes(Profile{Initrd: &Artifact{}}, phase) != step.need {
 			t.Fatalf("%s expected %d payload inodes from persisted phase", step.name, step.need)
 		}

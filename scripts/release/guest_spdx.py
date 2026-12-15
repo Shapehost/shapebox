@@ -63,7 +63,20 @@ IMAGE_DOCUMENTS = {
 }
 
 
-def companion(evidence):
+# Both December 15 image inventories are pinned to this verifier set.
+REBUILD_PAIRS = {
+    'minimal': {'m': '384140157e471b9419275c94900600c88271100e8d492504b7d256967ebf018f',
+                'n': '047de2904876497a645d6ddf701899e2a8e5b20c882fc6d6ec41dadd75f929e5'},
+    'desktop': {'a': '44253c10a3cbab740593dc4559ce2e9995c3b06e7398567e8aa5e563a70e80f9',
+                'b': 'c63c8d81fe802555276ed4e879e24af718a9a020e89baeae83f459b6dcf719b0'},
+}
+REBUILD_DOCUMENTS = {
+    'minimal': 'a9bc0a58114f59d532e75fdabf55ec39666ad5079bbb897ec6dec856102b83ec',
+    'desktop': '3c9cb1f32701d9bcc07381a61ec240f7aa9843221d03115e52b40cf77de7ab2b',
+}
+
+
+def companion(evidence, rebuild=False):
     packages = []
 
     def add(name, digest, source, **extra):
@@ -72,9 +85,10 @@ def companion(evidence):
                              filesAnalyzed=False, downloadLocation='NOASSERTION', copyrightText='NOASSERTION',
                              licenseDeclared='NOASSERTION', licenseConcluded='NOASSERTION', **extra))
 
-    builds = evidence / 'desktop-rebuild-2026-12-14'
+    builds = evidence / ('desktop-rebuild-2026-12-15' if rebuild else 'desktop-rebuild-2026-12-14')
+    revision = '4b4fd2469' if rebuild else '5c2bfd537'
     require(not builds.is_symlink() and not evidence.is_symlink(), 'invalid evidence directory')
-    for template, pins in PAIRS.items():
+    for template, pins in (REBUILD_PAIRS if rebuild else PAIRS).items():
         pairs = set()
         for label, digest in pins.items():
             raw = read(builds / ('check-' + label + '.txt'), 8192)
@@ -84,7 +98,7 @@ def companion(evidence):
             pairs.add((hashes['root.ext4'], hashes['data.ext4']))
         require(len(pairs) == 1, 'different disk pairs')
         root, data = pairs.pop()
-        source = '5c2bfd537 rebuild, paired verifier SHA256: ' + ', '.join(pins.values())
+        source = revision + ' rebuild, paired verifier SHA256: ' + ', '.join(pins.values())
         add('linux-' + template + '-root.ext4', root, source)
         add('linux-' + template + '-data.ext4', data, source)
 
@@ -104,10 +118,10 @@ def companion(evidence):
                 documentDescribes=[p['SPDXID'] for p in packages], packages=packages)
 
 
-def checked_runtime(evidence, runtime_dir, agent):
+def checked_runtime(evidence, runtime_dir, agent, rebuild=False):
     """Emit only the packages whose bytes were read. Never infer a disk match."""
     require(not runtime_dir.is_symlink(), 'invalid runtime directory')
-    retained = {p['name']: p for p in companion(evidence)['packages']}
+    retained = {p['name']: p for p in companion(evidence, rebuild)['packages']}
     packages = []
     for name in ('kernel', 'firecracker', 'jailer'):
         item = retained[name]
@@ -119,8 +133,10 @@ def checked_runtime(evidence, runtime_dir, agent):
 
     agent_hash = sha(read(agent, 32 << 20))
     agents = {}
-    for template, pin in IMAGE_DOCUMENTS.items():
-        raw = read(evidence / ('rel12-' + template + '-5c2bfd537-2026-12-14.spdx.json'))
+    documents = REBUILD_DOCUMENTS if rebuild else IMAGE_DOCUMENTS
+    suffix = '-4b4fd2469-2026-12-15.spdx.json' if rebuild else '-5c2bfd537-2026-12-14.spdx.json'
+    for template, pin in documents.items():
+        raw = read(evidence / ('rel12-' + template + suffix))
         require(sha(raw) == pin, 'unexpected image inventory')
         doc = decode(raw)
         name = 'linux-' + template + '-root.ext4'
@@ -130,10 +146,10 @@ def checked_runtime(evidence, runtime_dir, agent):
                 embedded['checksums'] == [dict(algorithm='SHA256', checksumValue=agent_hash)],
                 'inconsistent image or guest agent')
         agents[template] = embedded
-    require(agents['minimal'] == agents['desktop'], 'inconsistent guest agent metadata')
-    embedded = agents['minimal']
+    embedded = agents['desktop']
+    require(agents['minimal'] == embedded, 'inconsistent guest agent metadata')
     embedded['sourceInfo'] = ('Local file SHA256 matched minimal and desktop inventories: ' +
-                              ', '.join(IMAGE_DOCUMENTS.values()))
+                              ', '.join(documents.values()))
     packages.append(embedded)
     namespace = sha(json.dumps(packages, sort_keys=True, separators=(',', ':')).encode())
     return dict(spdxVersion='SPDX-2.3', dataLicense='CC0-1.0', SPDXID='SPDXRef-DOCUMENT',
@@ -149,10 +165,12 @@ if __name__ == '__main__':
     parser.add_argument('--companion', type=Path, required=True, metavar='EVIDENCE_DIRECTORY')
     parser.add_argument('--check-runtime', nargs=2, type=Path, metavar=('RUNTIME_DIRECTORY', 'GUEST_AGENT'),
                         help='read vmlinux, firecracker, jailer and the guest agent, and emit only these four packages')
+    parser.add_argument('--rebuild-4b4fd2469', dest='rebuild', action='store_true',
+                        help='use the 15 December disk pairs and both guest inventories')
     args = parser.parse_args()
     try:
-        result = (checked_runtime(args.companion, *args.check_runtime)
-                  if args.check_runtime else companion(args.companion))
+        result = (checked_runtime(args.companion, *args.check_runtime, rebuild=args.rebuild)
+                  if args.check_runtime else companion(args.companion, args.rebuild))
     except (OSError, ValueError, KeyError, TypeError):
         parser.error('unreadable or inconsistent artifact records')
     print(json.dumps(result, sort_keys=True, indent=2))
