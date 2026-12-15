@@ -251,7 +251,8 @@ s#(^|[<[:space:]])agents-cloud-linux([>[:space:]]|$)#\1\2#g
 s#Agents[[:space:]]Cloud[[:space:]]Linux[[:space:]]guest[[:space:]]control##g
 s#Agents[[:space:]]Cloud[[:space:]]guest[[:space:]]file[[:space:]]streaming##g
 EOF
-old_names() { sed -E -f "$D/frozen.sed" | grep -iE 'agents[-_ ]?cloud' || true; }
+r8_matches() { grep -aiE 'agents[-_ ]?cloud' || [[ $? == 1 ]]; }
+old_names() ( set -o pipefail; sed -E -f "$D/frozen.sed" | r8_matches )
 ```
 
 The hostname line removes `agents-cloud-linux` only as a whole word: at the
@@ -275,47 +276,70 @@ running, after the reboot and after the teardown. `find / -xdev` alone is not en
 product creates most of its names. The loop below walks every mounted
 filesystem except the kernel's own pseudo-filesystems.
 
-```sh
+```bash
 sweep() {  # sweep <label>
-  out="$D/sweep-$1"; install -d -m 0700 "$out"
-  findmnt -rn -o TARGET,FSTYPE | awk '$2 !~ /^(proc|sysfs|devpts|debugfs|tracefs|securityfs|pstore|bpf|configfs|fusectl|mqueue|hugetlbfs|autofs|binfmt_misc|efivarfs|nsfs)$/ {print $1}' > "$out/mounts.txt"
-  while read -r m; do
-    find "$m" -xdev \( -iname '*agents[-_]cloud*' -o -iname '*agentscloud*' \) -print
-  done < "$out/mounts.txt" > "$out/names.txt" 2>"$out/find-errors.txt"
-  {
-    systemctl list-units --all --no-legend --no-pager
-    systemctl list-unit-files --no-legend --no-pager
-  } | grep -iE 'agents[-_ ]?cloud' > "$out/units.txt" || true
-  {
-    getent passwd; getent group
-    ip -d link show
-    ip netns list
-    nft list ruleset
-    ps -eo pid,user,cgroup:80,args
-    ss -Hxl
-  } 2>&1 | grep -iE 'agents[-_ ]?cloud' > "$out/kernel-objects.txt" || true
-  for p in $(pgrep -f 'shapebox|node-agent|control-plane|firecracker|jailer'); do
-    tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -iE '^agents_|agents[-_ ]?cloud' | sed "s/^/pid $p: /"
-  done > "$out/environment.txt"
-  # Preserve only matching lines, separately from the fixed sweep layout.
+  case "$1" in baseline|running|rebooted|failed-install|torn-down) ;; *) return 1 ;; esac
+  local target="$D/sweep-$1"
+  [[ ! -e "$target" && ! -L "$target" ]] || return 1
   PRIVATE_MATCHES=$(mktemp "$D/.journal-matches-$1.XXXXXXXX") || return 1
   (
+    umask 077
     set -o pipefail
-    journalctl -b --no-pager -o cat |
-      { grep -iE 'agents[-_ ]?cloud' || [[ $? == 1 ]]; } >"$PRIVATE_MATCHES" || exit 1
-    wc -l <"$PRIVATE_MATCHES" >"$out/journal-unfiltered-count.txt" || exit 1
-    sed -E -f "$D/frozen.sed" "$PRIVATE_MATCHES" |
-      { grep -iE 'agents[-_ ]?cloud' || [[ $? == 1 ]]; } >"$out/journal.txt"
-  ) || return 1
-  for ns in $(ip netns list | awk '{print $1}'); do
-    ip netns exec "$ns" sh -c 'ip -d link show; nft list ruleset' 2>&1 | sed "s/^/$ns: /"
-  done | grep -iE 'agents[-_ ]?cloud' > "$out/netns-objects.txt" || true
-  wc -l "$out"/names.txt "$out"/units.txt "$out"/kernel-objects.txt "$out"/environment.txt "$out"/journal.txt "$out"/netns-objects.txt
-  echo "journal unfiltered count: $(cat "$out/journal-unfiltered-count.txt")"
-  echo "find errors: $(grep -vc 'No such file or directory' "$out/find-errors.txt")"
-  grep -cE '^(/|/run|/sys/fs/cgroup|/var/lib/shapebox)$' "$out/mounts.txt"
+    export LC_ALL=C
+    out=$(mktemp -d "$D/.collect-$1.XXXXXXXX") || exit 1
+    findmnt -rn -o TARGET,FSTYPE | awk '$2 !~ /^(proc|sysfs|devpts|debugfs|tracefs|securityfs|pstore|bpf|configfs|fusectl|mqueue|hugetlbfs|autofs|binfmt_misc|efivarfs|nsfs)$/ {print $1}' > "$out/mounts.txt" || exit 1
+    while read -r m; do
+      find "$m" -xdev \( -iname '*agents[-_]cloud*' -o -iname '*agentscloud*' \) -print || exit 1
+    done < "$out/mounts.txt" > "$out/names.txt" 2>"$out/find-errors.txt" || exit 1
+    {
+      systemctl list-units --all --no-legend --no-pager &&
+      systemctl list-unit-files --no-legend --no-pager
+    } | r8_matches > "$out/units.txt" || exit 1
+    {
+      getent passwd && getent group &&
+      ip -d link show &&
+      ip netns list &&
+      nft list ruleset &&
+      ps -eo pid,user,cgroup:80,args &&
+      ss -Hxl
+    } | r8_matches > "$out/kernel-objects.txt" || exit 1
+    pids=$(pgrep -f 'shapebox|node-agent|control-plane|firecracker|jailer' || [[ $? == 1 ]]) || exit 1
+    for p in $pids; do
+      tr '\0' '\n' < "/proc/$p/environ" |
+        { grep -aiE '^agents_|agents[-_ ]?cloud' || [[ $? == 1 ]]; } |
+        sed "s/^/pid $p: /" || exit 1
+    done > "$out/environment.txt" || exit 1
+    journalctl -b --no-pager -o cat | r8_matches >"$PRIVATE_MATCHES" || exit 1
+    awk 'END {print NR}' <"$PRIVATE_MATCHES" >"$out/journal-unfiltered-count.txt" || exit 1
+    sed -E -f "$D/frozen.sed" "$PRIVATE_MATCHES" | r8_matches >"$out/journal.txt" || exit 1
+    # Keep only the rule 2 identifiers and multiplicities in the summary.
+    { grep -aEo 'agents-cloud-control-plane-(backup-sealed|backup-verification|backup-status|backup|keys|restore-receipt|custody-identity)-v[0-9]+' "$PRIVATE_MATCHES" || [[ $? == 1 ]]; } |
+      sort | uniq -c >"$PRIVATE_MATCHES.counts" || exit 1
+    ip netns list | while read -r ns rest; do
+      ip netns exec "$ns" sh -c 'ip -d link show && nft list ruleset' |
+        sed "s/^/$ns: /" || exit 1
+    done | r8_matches > "$out/netns-objects.txt" || exit 1
+    wc -l "$out"/names.txt "$out"/units.txt "$out"/kernel-objects.txt "$out"/environment.txt "$out"/journal.txt "$out"/netns-objects.txt || exit 1
+    printf 'journal unfiltered count: '
+    cat "$out/journal-unfiltered-count.txt" || exit 1
+    cat "$PRIVATE_MATCHES.counts" || exit 1
+    printf 'find errors: '
+    wc -l <"$out/find-errors.txt" || exit 1
+    for required in / /run /sys/fs/cgroup /var/lib/shapebox; do
+      hits=$(grep -Fxc "$required" "$out/mounts.txt") || exit 1
+      [[ "$hits" == 1 ]] || exit 1
+    done
+    echo 4
+    mv "$out" "$target"
+  )
 }
 ```
+
+Use Bash in an exclusively controlled drill directory. Check the return
+status before reading the counts. Stop on any failure, including a process
+that disappeared during environment capture. Only a completed collection
+moves into `sweep-<label>`. Preserve partial evidence privately. A successful
+collection can still contain findings.
 
 Expected: every `wc` count is 0, no `find` error, and the last line is `4`:
 `mounts.txt` lists `/`, `/run`, `/sys/fs/cgroup` and the data mount. If the data
@@ -328,7 +352,7 @@ report only: it counts frozen tags too (in the first drill, the backup job's
 status line with `agents-cloud-control-plane-backup-status-v1`). The check is
 `journal.txt`, which must be empty.
 
-Keep `D=/root/drill`, the `frozen.sed` block, `old_names` and `sweep` in one
+Keep `D=/root/drill`, the `frozen.sed` block, `r8_matches`, `old_names` and `sweep` in one
 file, `/root/drill/lib.sh`, and run `. /root/drill/lib.sh` after every login and
 after the reboot of step 8 (the first drill's
 [`lib.sh`](../reports/evidence/r8-fresh-install-drill-2026-12-10/lib.sh) is that
@@ -1517,14 +1541,12 @@ had one such match whose text could no longer be recovered from its count.
 Before leaving each boot, check the exact frozen identifiers in the
 original private classification input. The sweep sets `PRIVATE_MATCHES`
 in the calling shell. Review that file before the next sweep or reboot.
-Do not include it in the transferred sweep directory. For backup matches, use this
-restricted summary on the protected file already collected for that sweep.
-
-```sh
-LC_ALL=C grep -Eo 'agents-cloud-control-plane-(backup-sealed|backup-verification|backup-status|backup|keys|restore-receipt|custody-identity)-v[0-9]+' "$PRIVATE_MATCHES" | LC_ALL=C sort | uniq -c
-```
-
-Record the identifier and count separately from the sweep directory.
+Do not include it in the transferred sweep directory. For rule 2 the sweep also
+writes `"$PRIVATE_MATCHES.counts"` and prints only identifier counts
+to the private transcript. Keep this summary with the sweep label outside
+the transferred directory. Check it against the original before reboot.
+The [offline tests](../../scripts/lab/test_r8_sweep_collection.py) cover
+the published Bash blocks with simulated command output.
 Review each remaining line privately against the frozen list. Several
 identifiers can occur on one line. The filtered journal and the raw line
 count cannot recover the original subtype after guest removal.

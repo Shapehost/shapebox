@@ -163,6 +163,13 @@ func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeR
 	if !pins.matches(proof.upgradePlanEvidence) {
 		return false
 	}
+	// A rollback preserves the old installation, but its intent still
+	// required a valid target plan. Apply the same check as proposal
+	// and interruption review before accepting either outcome.
+	target, ok := upgradedPlan(proof.Installed, proof.Manifest)
+	if !ok {
+		return false
+	}
 	g := proof.Generation
 	next := *pins
 	next.lastIntent = proof.IntentTime
@@ -189,10 +196,6 @@ func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeR
 	if a.Outcome == "completed" {
 		next.release = proof.Manifest.Version
 		next.securityFloor = c.Epoch()
-		target, ok := upgradedPlan(proof.Installed, proof.Manifest)
-		if !ok {
-			return false
-		}
 		next.plan = target.Digest
 		next.artifacts.Helper = target.Agent.SHA256
 	} else if order, err := release.CompareVersions(next.release, next.dataFloor); err != nil || order < 0 {

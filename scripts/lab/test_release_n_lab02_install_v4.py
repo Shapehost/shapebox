@@ -12,6 +12,7 @@ import runpy
 import struct
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 LAB = Path(__file__).resolve().parent
@@ -340,6 +341,167 @@ class ReviewTests(unittest.TestCase):
         for role in sizes:
             with self.subTest(role=role), self.assertRaisesRegex(tool.Refused, 'size outside bounds'):
                 tool.check_smoke_profile(p, plan, sizes | {role: sizes[role] + 1})
+
+    def android_services(self):
+        from android_persistent_acceptance import PROFILE, canonical
+        # The synthetic disks contain only the role names. Keep the actual file
+        # reads and hash checks, substituting only their logical sizes.
+        sizes = {'rootfs': 4 << 30, 'data_disk': 8 << 30}
+        original = tool.private
+
+        def sized(path, **kwargs):
+            st = original(path, **kwargs)
+            if path.parent == self.directory and path.name in sizes:
+                return SimpleNamespace(st_size=sizes[path.name])
+            return st
+
+        self.enterContext(patch.object(tool, 'private', sized))
+        self.enterContext(patch('android_persistent_acceptance.KERNEL_SHA', self.approval['artifacts']['kernel']))
+        profile = self.smoke_profile()
+        cfg = json.loads((self.directory / 'services.json').read_text())
+        self.pin_snapshot(dict(self.snapshot(), memory_total_bytes=32 << 30,
+                               memory_available_bytes=20992 << 20, disk_available_bytes=201088 << 20))
+        floors = dict(min_memory_bytes=20992 << 20, min_disk_bytes=201088 << 20)
+        self.approval['preflight'].update(floors)
+        cfg['installer'].update(floors)
+        self.pin_service_input('preflight.json', json.dumps(cfg['installer']).encode())
+        cfg['runtime']['capacity'].update(vcpus=4, memory_mib=12288, disk_mib=147840)
+        cfg['runtime']['qualification_reserve'].update(vcpus=2, memory_mib=6144, disk_mib=24576)
+        cfg['resource_policy']['host']['runtime_budget_bytes'] = 18 << 30
+        self.pin_services(json.dumps(cfg).encode())
+        guest = fixtures.sha(canonical(PROFILE))
+        self.approval['android'] = dict(cycles=2, guest_profile_sha256=guest)
+        profile.update(runtime_profile=tool.android.SHAPE, runtime_profile_sha256=tool.android.SHAPE_SHA,
+                       android_boot=dict(version=1, guest_profile_sha256=guest,
+                                         kernel_sha256=profile['kernel']['sha256'],
+                                         rootfs_sha256=profile['rootfs']['sha256'],
+                                         data_disk_sha256=profile['data_disk']['sha256']))
+        self.pin_smoke(json.dumps(profile).encode())
+        return cfg, profile, sizes
+
+    def test_android_review_binds_cycles_and_requires_pinned_inputs(self):
+        self.android_services()
+        plan = self.review()
+        self.assertFalse(plan['applicable'])
+        self.assertEqual(plan['android'], self.approval['android'])
+        replay = ('--replay-sha256', plan['review_sha256'])
+        self.assertEqual(self.review(*replay), plan)
+        for cycles in (True, 2.0, 3):
+            self.approval['android']['cycles'] = cycles
+            self.approve()
+            self.review(refused='malformed fixture')
+        self.approval['android']['cycles'] = 100
+        self.approve()
+        self.review()
+        self.review(*replay, refused='changed on replay')
+        android = self.approval.pop('android')
+        self.approve()
+        self.review(refused='qualification reserve')
+        self.approval['android'] = android
+        pin = self.approval['service_inputs'].pop('smoke_profile_sha256')
+        self.approve()
+        self.review(refused='Android review requires')
+        self.approval['service_inputs']['smoke_profile_sha256'] = pin
+        self.approval['restore'] = False
+        del self.approval['artifacts']['initrd']
+        (self.directory / 'initrd').unlink()
+        self.approve()
+        self.review(refused='Android review requires')
+
+    def test_android_review_rejects_reapproved_profile_changes(self):
+        from android_persistent_acceptance import PROFILE, canonical
+        _, profile, sizes = self.android_services()
+        for role in sizes:
+            sizes[role] -= 1
+            self.review(refused='Android artifact size')
+            sizes[role] += 1
+        for changes in (dict(runtime_profile=tool.DESKTOP_SHAPE), dict(preview_ports=[80]),
+                        dict(persistent_network_mode='restricted_ipv4_egress'),
+                        dict(android_boot=dict(profile['android_boot'], data_disk_sha256='0' * 64))):
+            self.pin_smoke(json.dumps(profile | changes).encode())
+            self.review(refused='smoke profile differs')
+        raw = fixtures.sha(canonical(PROFILE) + b'\n')
+        self.approval['android']['guest_profile_sha256'] = raw
+        profile['android_boot']['guest_profile_sha256'] = raw
+        self.pin_smoke(json.dumps(profile).encode())
+        self.review(refused='malformed fixture')
+
+    def test_android_review_rejects_reapproved_resource_changes(self):
+        cfg, _, _ = self.android_services()
+        for section in ('capacity', 'qualification_reserve'):
+            for key in ('disk_mib', 'vcpus', 'memory_mib'):
+                cfg['runtime'][section][key] += 1
+                self.pin_services(json.dumps(cfg).encode())
+                self.review(refused='fleet capacity' if section == 'capacity' else 'qualification reserve')
+                cfg['runtime'][section][key] -= 1
+        for key in ('min_memory_bytes', 'min_disk_bytes'):
+            cfg['installer'][key] -= 1
+            self.approval['preflight'][key] -= 1
+            self.pin_service_input('preflight.json', json.dumps(cfg['installer']).encode())
+            self.pin_services(json.dumps(cfg).encode())
+            self.review(refused='preflight floors')
+            cfg['installer'][key] += 1
+            self.approval['preflight'][key] += 1
+
+    def test_android_service_review_replays_for_registration(self):
+        import android_persistent_acceptance as candidate
+        import release_n_android as registration
+
+        self.android_services()
+        verifier = self.cfg.tools / 'test-verifier'
+        pins = dict(file_sha256=write(self.directory / 'service-plan.json', b'plan'),
+                    plan_sha256='1'*64, server_ca_sha256='2'*64, node_ca_sha256='3'*64,
+                    verifier_sha256=write(verifier, b'fake verifier'))
+        verifier.chmod(0o700)
+        self.approval['service_plan'] = pins
+        self.approve()
+        run = self.enterContext(patch.object(tool.subprocess, 'run'))
+        run.return_value.returncode = 0
+        run.return_value.stdout = (pins['plan_sha256'] + '\n').encode()
+        plan = self.review('--plan-verifier', str(verifier))
+
+        metadata = self.cfg.tools / 'candidate-12345678'
+        metadata.mkdir(mode=0o700)
+        artifacts = self.approval['artifacts']
+        rows = dict.fromkeys(candidate.FILES | candidate.PROFILE_FILES, '8'*64)
+        rows.update({'guest-agent': plan['guest_agent_sha256'], 'busybox': registration.BUSYBOX_SHA,
+                     'android-text-ime.apk': registration.TEXT_IME_SHA, 'root.ext4': artifacts['rootfs'],
+                     'data.ext4': artifacts['data_disk'],
+                     'android-profile.json': write(metadata / 'android-profile.json',
+                                                   candidate.canonical(candidate.PROFILE) + b'\n')})
+        sums = ''.join(f'{v}  {k}\n' for k, v in sorted(rows.items())).encode()
+        rows['SHA256SUMS'] = write(metadata / 'SHA256SUMS', sums)
+        self.enterContext(patch.multiple(registration, ANDROID_CANDIDATE_NAME=metadata.name,
+                                         ANDROID_CANDIDATE_PINS={k: rows[k] for k in registration.ANDROID_PIN_NAMES},
+                                         ANDROID_INITRD_SHA=artifacts['initrd'], KERNEL_SHA=artifacts['kernel']))
+        self.enterContext(patch.object(registration.install, 'FIRECRACKER_PINS',
+                                      {k: artifacts[k.split('-')[0]] for k in registration.install.FIRECRACKER_PINS}))
+        node = plan['node']['expected_node_id']
+        nodes = self.cfg.tools / 'nodes'
+        write(nodes, json.dumps({'nodes': [dict(id=node, pool=registration.ANDROID_POOL)]}).encode())
+        common = ['--fixture', str(self.directory), '--approval-sha256', self.pin,
+                  '--replay-sha256', plan['review_sha256'], '--tools', str(self.cfg.tools),
+                  '--plan-verifier', str(verifier), '--candidate-metadata', str(metadata)]
+
+        def invoke(command, *args):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(registration.main([command, *common, *args], runner=self.host), 0)
+            result = json.loads(out.getvalue())
+            self.assertFalse(result['applicable'])
+            self.assertEqual(result['review_sha256'], plan['review_sha256'])
+            return result
+
+        path = self.cfg.tools / 'specs'
+        result = invoke('specs-v4', '--nodes', str(nodes), '--android-node', node,
+                        '--android-project', 'project', '--standalone-install', '--out', str(path))
+        spec = registration.read_json(path / 'artifact-policy.json')
+        receipt = self.cfg.tools / 'receipt'
+        write(receipt, json.dumps(dict(spec, id='policy', manifest_sha256=result['manifest_sha256'])).encode())
+        template = self.cfg.tools / 'template'
+        invoke('template-v4', '--policy-receipt', str(receipt), '--out', str(template))
+        self.assertEqual(registration.read_json(template / 'android-template.json'),
+                         registration.template_spec('policy'))
 
     def test_service_plan_requires_independent_evidence(self):
         path = self.directory / 'service-plan.json'

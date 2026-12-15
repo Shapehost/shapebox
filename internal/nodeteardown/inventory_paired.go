@@ -10,7 +10,7 @@ import (
 type inventoryPairedProofs = teardownproof.Paired
 type inventorySnapshotProof = teardownproof.Snapshot
 
-type inventoryPairedReader func(inventoryPreview, []hostruntime.RecoveryOwnerClaim, inventoryQualification, string) (inventoryPairedIndex, bool)
+type inventoryPairedReader func(inventoryPreview, []hostruntime.RecoveryOwnerClaim, inventoryWalkKeys, string) (inventoryPairedIndex, bool)
 
 type inventoryPairedIndex struct {
 	snapshots map[string]inventorySnapshotProof

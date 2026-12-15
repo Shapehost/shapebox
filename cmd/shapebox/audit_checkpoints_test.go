@@ -41,6 +41,19 @@ func TestCheckpointCLITrustInputs(t *testing.T) {
 			t.Errorf("accepted %v: %v", extra, err)
 		}
 	}
+	for _, extra := range [][]string{
+		{"--proposed-cut", "0", "--proposed-cut", "1"}, {"--retention-boundary", "--proposed-cut=1"},
+		{"--proposed-cut=-1"}, {"--proposed-cut=01"}, {"--proposed-cut=+1"}, {"--proposed-cut="}, {"--proposed-cut=9223372036854775808"},
+	} {
+		out.Reset()
+		if err := auditCommand(append(args, extra...), &out); err == nil || err.Error() != checkpointUsage || out.Len() != 0 {
+			t.Fatalf("unexpected proposed cut handling %v: %v", extra, err)
+		}
+	}
+	out.Reset()
+	if err := auditCommand(append(args, "--proposed-cut=0"), &out); !errors.Is(err, errAuditVerifyFailed) || bytes.Contains(out.Bytes(), []byte("proposed_cut")) {
+		t.Fatalf("invalid signature exposed cut: %v", err)
+	}
 	for _, bad := range []string{strings.ToUpper(pin), strings.Repeat("0", 64), pin[:60], key} {
 		args[len(args)-1] = bad
 		out.Reset()

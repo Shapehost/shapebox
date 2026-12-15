@@ -56,6 +56,11 @@ node recovery, teardown, reinstall and revocation passed. The guest,
 server and key were removed. The separate [native AMD64 Compose check](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md#native-compose-evidence) passed on the same source. The shared Linux window ended at 16:36 UTC
 on 15 December. A new window is required for further shared lab work.
 
+The [Amsterdam inventory attempt](../../reports/lw18-provider-check-2026-12-15.md#amsterdam-order-and-cleanup)
+stopped when the provider rejected the second NVMe server for lack of
+stock. The first server and both temporary SSH keys were removed.
+Independent host qualification remains open.
+
 ## Capability status
 
 The [native ARM64 browser run](../../reports/s10-compose-arm64-2026-12-15.md)

@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"iter"
 	"slices"
@@ -15,6 +16,43 @@ type ExpiryReview struct {
 	Boundary           int64 `json:"boundary"`
 	WouldRemoveYounger int64 `json:"would_remove_younger"`
 	WouldKeepExpired   int64 `json:"would_keep_expired"`
+}
+
+// ReviewDatabaseExpiryBoundary models a proposed cut through boundary in a
+// single read-only PostgreSQL snapshot from genesis. Use a reader role and
+// the complete, fresh independent history required by VerifyCheckpoints.
+// Both the head and the proposed last removed event must be signed. Zero
+// keeps all events. Inspect both age counts and Future even on success.
+// The database clock determines ages. This never authorizes deletion.
+func ReviewDatabaseExpiryBoundary(ctx context.Context, db *sql.DB, installation, firstKey [32]byte, checkpoints []SignedCheckpoint, boundary int64) (ExpiryReview, error) {
+	if len(checkpoints) > maxCheckpoints {
+		return ExpiryReview{}, errors.New("audit: invalid expiry review inputs")
+	}
+	scan := retentionScan{boundary: boundary}
+	review, err := verifyCheckpoints(ctx, db, installation, firstKey, checkpoints, &scan)
+	if err != nil {
+		return ExpiryReview{}, err
+	}
+	return scan.expiry(review.RetentionReport, review.CheckpointReview)
+}
+
+func (s *retentionScan) requireBoundary(checkpoints []SignedCheckpoint) error {
+	if s.boundary != 0 && !slices.ContainsFunc(checkpoints, func(c SignedCheckpoint) bool { return c.Seq == s.boundary }) {
+		return checkpointError(s.boundary, "anchor_mismatch", ErrCheckpointMismatch)
+	}
+	return nil
+}
+
+func (s *retentionScan) expiry(report RetentionReport, coverage CheckpointReview) (ExpiryReview, error) {
+	if coverage.UnsignedEvents != 0 || coverage.LastSignedSeq != report.Events {
+		return ExpiryReview{}, checkpointError(report.Events, "anchor_mismatch", ErrCheckpointMismatch)
+	}
+	return ExpiryReview{
+		RetentionReport:    report,
+		Boundary:           s.boundary,
+		WouldRemoveYounger: s.boundary - s.expiredThroughBoundary,
+		WouldKeepExpired:   report.Expired - s.expiredThroughBoundary,
+	}, nil
 }
 
 // ReviewExpiryBoundary streams a complete initial-epoch export from genesis.
@@ -31,16 +69,15 @@ func ReviewExpiryBoundary(ctx context.Context, installation, firstKey [32]byte, 
 	if err := verifySignatures(ctx, installation, firstKey, checkpoints); err != nil {
 		return ExpiryReview{}, err
 	}
-	if boundary != 0 && !slices.ContainsFunc(checkpoints, func(c SignedCheckpoint) bool { return c.Seq == boundary }) {
-		return ExpiryReview{}, checkpointError(boundary, "anchor_mismatch", ErrCheckpointMismatch)
+	scan := retentionScan{boundary: boundary}
+	if err := scan.requireBoundary(checkpoints); err != nil {
+		return ExpiryReview{}, err
 	}
 	head := checkpoints[len(checkpoints)-1]
 	remaining := checkpointCursor(checkpoints)
 	v := NewVerifier(1)
-	var scan retentionScan
 	scan.CheckedAt = checkedAt.UTC()
 	scan.Cutoff = scan.CheckedAt.Add(-eventRetention)
-	var expiredThroughBoundary int64
 	for row, err := range rows {
 		if err != nil {
 			return ExpiryReview{}, err
@@ -61,25 +98,18 @@ func ReviewExpiryBoundary(ctx context.Context, installation, firstKey [32]byte, 
 			return ExpiryReview{}, err
 		}
 		scan.add(row)
-		if row.Seq == boundary {
-			expiredThroughBoundary = scan.Expired
-		}
 	}
 	if err := ctx.Err(); err != nil {
 		return ExpiryReview{}, err
 	}
 	receipt := v.Finish(head.Seq, head.RowHash[:])
-	if _, err := remaining.finish(receipt, head.Seq); err != nil {
+	coverage, err := remaining.finish(receipt, head.Seq)
+	if err != nil {
 		return ExpiryReview{}, err
 	}
 	review, err := scan.review(receipt)
 	if err != nil {
 		return ExpiryReview{}, err
 	}
-	return ExpiryReview{
-		RetentionReport:    review.RetentionReport,
-		Boundary:           boundary,
-		WouldRemoveYounger: boundary - expiredThroughBoundary,
-		WouldKeepExpired:   scan.Expired - expiredThroughBoundary,
-	}, nil
+	return scan.expiry(review.RetentionReport, coverage)
 }

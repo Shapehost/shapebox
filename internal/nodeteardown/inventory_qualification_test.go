@@ -10,7 +10,7 @@ import (
 
 func TestPairedQualificationTrust(t *testing.T) {
 	key := func(b byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
-	q := inventoryQualification{QualificationChallengeID: strings.Repeat("a", 32), ExecutionPublicKey: key(1)}
+	q := inventoryWalkKeys{inventoryQualification: inventoryQualification{QualificationChallengeID: strings.Repeat("a", 32), ExecutionPublicKey: key(1)}, inventoryKey: key(3)}
 	active := fmt.Sprintf(`{"node_id":"node","public_key":%q}`, key(1))
 	retired := fmt.Sprintf(`{"node_id":"node","public_key":%q,"retired_public_keys":[%q]}`, key(2), key(1))
 	for name, doc := range map[string]string{"active": active, "retired": retired} {
@@ -33,6 +33,25 @@ func TestPairedQualificationTrust(t *testing.T) {
 	} {
 		if q.trustedBy([]byte(doc), "node") {
 			t.Fatal(name)
+		}
+	}
+	rotated := fmt.Sprintf(`{"node_id":"node","public_key":%q,"retired_public_keys":[%q,%q]}`, key(2), key(1), key(4))
+	for _, tc := range []struct {
+		name, inventory, witness string
+		accept                   bool
+	}{
+		{"separate keys", key(3), key(5), true},
+		{"missing signer", "", key(5), false},
+		{"inventory active", key(2), "", false},
+		{"inventory other retired", key(4), key(5), false},
+		{"witness active", key(3), key(2), false},
+		{"witness other retired", key(3), key(4), false},
+		{"shared reviewer", key(3), key(3), false},
+	} {
+		k := q
+		k.inventoryKey, k.witnessKey = tc.inventory, tc.witness
+		if k.trustedBy([]byte(rotated), "node") != tc.accept {
+			t.Fatal(tc.name)
 		}
 	}
 	q.QualificationChallengeID = ""

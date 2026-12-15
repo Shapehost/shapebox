@@ -356,6 +356,50 @@ reviewed fixture bytes. Include `initrd` exactly when `restore` is true.
 The combined logical size of `rootfs` and `data_disk` must fit 6144 MiB.
 Firecracker, jailer, kernel and any initrd are each limited to 512 MiB.
 
+### Managed Android service inputs
+
+For an offline [managed Android](android-managed-acceptance.md) review,
+add the following top-level member to the independently pinned approval.
+Omitting it keeps the desktop rules above.
+
+```json
+"android": {
+  "cycles": 2,
+  "guest_profile_sha256": "1e93d09886ebf031f91b873678c937f5ee547319b6801e57d4d2e64c94cfcb93"
+}
+```
+
+The digest covers the canonical guest profile used by
+[hostruntime](../../internal/hostruntime/android_profile.go). Keep the
+separate SHA-256 of the exact candidate file, including its final newline,
+for candidate verification. The two hashes differ. Use 100 only for a
+separate review after the two-cycle run passes. The reviewer binds this
+choice into the replay digest.
+
+* Set `restore` to true. Supply the verified release bootstrap initrd,
+  pinned Android kernel, 4 GiB root and 8 GiB data images. Include the
+  preflight observation, service inputs, services configuration and smoke
+  profile with all their pins. Use the same paths, UID, GID and cgroup
+  as above. The smoke profile must contain the managed Android shape
+  and `android_boot` binding to the kernel, both disks and canonical guest
+  profile. Omit persistent networking and preview ports.
+* Use the [managed contract](../../scripts/lab/android_managed_contract.py)
+  for both cycle counts. The fleet requires exactly 4 vCPU, 12288 MiB RAM
+  and 147840 MiB disk. The qualification reserve separately requires
+  2 vCPU, 6144 MiB RAM and 24576 MiB disk. Allow at least 18 GiB for
+  the runtime budget before system, helper and node reserves.
+* Set the installer minimums to at least 20992 MiB available RAM and
+  201088 MiB free data space, expressed in bytes. Capture after staging
+  the immutable images. The Go service plan comparison checks these
+  same minimums again against its later observation.
+
+The reviewer checks the smoke profile and configuration before any
+optional service plan comparison. Require the full comparison and replay
+before considering registration. Separately verify the candidate manifest,
+agent and actual qualifying initrd, CPU affinity of at least six, physical
+disk headroom, project quota, historical collection and exec retirement.
+These offline checks grant no host approval, registration or run authority.
+
 ### Optional XFS recovery layout
 
 For a fresh desktop rehearsal requiring reboot recovery, use the following

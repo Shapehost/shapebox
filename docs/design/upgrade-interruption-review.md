@@ -29,6 +29,12 @@ reopening evidence even when malformed. A terminal receipt belongs to
 [settled replay](../../internal/serviceinstall/upgrade_plan_replay.go).
 A rollback already in progress needs a separate verifier.
 
+Settled replay reconstructs the target installation for both completed
+and rolled-back attempts. Even a rollback immediately after intent must
+describe a change that could have passed proposal review. For example, a
+retirement policy that pins the old helper can prevent replacement. Replay
+keeps the original installation pins after a valid rollback.
+
 For a target with `helper_start_writes_state: true`, settled replay also
 refuses a `rolled_back` receipt from `helper_quiescent` onward. The helper
 stop may already have completed even if the stop record is missing. A

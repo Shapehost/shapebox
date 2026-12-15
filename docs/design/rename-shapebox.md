@@ -359,7 +359,7 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
 | R5 | Release format 4: product `shapebox`, archive and SBOM names, `share/shapebox/`, domain (Q6), `verify-bootstrap-v4.py` | Q6, R4 | ~250 | release and releasebuild tests, a test-key build and verify dry run |
 | R6 | Wire identifiers: subprotocols, cookies, headers, SPIFFE URI, the audit setting | Q3 | ~300 incl. tests and JS | httpapi, userclient, nodeclient, enrollment, localhelper, noderelay suites, PG suites |
 | R7 | Metrics, alerts, dashboards, alert runbook anchors | Q2 | ~900 (packaging heavy) | promtool tests, unit |
-| R8 | On-host surface: units and their `Description=` lines, paths, accounts and the sysusers GECOS, cgroup root, locks, operator env vars, compose defaults, host-path inventory, guard tables | Q2, Q3, Q4, R1, R7 | ~2,000 incl. tests | full unit, all 18 hostruntime groups, privileged guard, PG suites, serviceinstall root tests, nodeteardown; **a fresh install drill on a lab host** (owner slot). The drill ran on 10 and 11 December 2026 at `1ca5ee0e8` ([report](../reports/r8-fresh-install-drill-2026-12-10.md)): **no old on-host name found** in any sweep (clean host, failed install, after teardown, machine running, after reboot, Compose), only the expected document kinds, frozen tags and guest-side console text. The drill's verdict is still FAIL, for a reason outside the rename: the node agent cannot start under its installed unit (`openat2` under `RestrictSUIDSGID=yes`), so the machine steps ran only with an operator drop-in. Repeat the node steps once that is fixed |
+| R8 | On-host surface: units and their `Description=` lines, paths, accounts and the sysusers GECOS, cgroup root, locks, operator env vars, compose defaults, host-path inventory, guard tables | Q2, Q3, Q4, R1, R7 | ~2,000 incl. tests | full unit, all 18 hostruntime groups, privileged guard, PG suites, serviceinstall root tests, nodeteardown; **a fresh install drill on a lab host** (owner slot). The drill ran on 10 and 11 December 2026 at `1ca5ee0e8` ([report](../reports/r8-fresh-install-drill-2026-12-10.md)): **no old on-host name found** in any sweep (clean host, failed install, after teardown, machine running, after reboot, Compose), only the expected document kinds, frozen tags and guest-side console text. The drill's verdict is still FAIL, for a reason outside the rename: the node agent cannot start under its installed unit (`openat2` under `RestrictSUIDSGID=yes`), so the machine steps ran only with an operator drop-in. The [15 December repeat](../reports/r8-fresh-install-drill-2026-12-15-sixth.md) passed the installed steps on a later candidate. See the R8 notes below. |
 | R9 | Guest-side names and image builders, new image pins | Q8, an image rebuild | ~150 + new pins | guestprotocol suites, image build and boot qualification on the lab host |
 | R10 | Test env vars and `agents_cloud_test` | #1001 (landed, `a6dd094b`); the coordinator agrees the `.github/` change | ~400 | full CI on the new names; labci runner update. **Done** (R10) |
 | R11 | Live-doc links and `SECURITY.md` URL to the new repository, the Dockerfile source label; the product-name guard refuses the old URL. **Done** (10 Dec 2026) | transfer done | ~500 | docscheck |
@@ -386,8 +386,14 @@ its class, and each lists the labci runs it needs. Sizes are lines changed.
   **Follow-up:** rename the root together with those lab scripts in a later lab-tooling slice.
   The frozen layout (`internal/legacylayout`) keeps all three constants.
 - **Fresh install drill.** The checklist is
-  [R8 fresh install drill](../runbooks/r8-fresh-install-drill.md), **not drilled**: it needs an
-  owner window on the dual-boot lab host (about 3 h hands-on, Linux up for about 4 h).
+  [R8 fresh install drill](../runbooks/r8-fresh-install-drill.md). On 15 December
+  the [sixth Paris run](../reports/r8-fresh-install-drill-2026-12-15-sixth.md)
+  at `9545c0926` passed through step 11, including workload renewal,
+  stop, deletion, automatic reboot recovery, teardown and reinstall.
+  The four sweeps had no residual matches. One journal line matched the
+  frozen backup family, but the exact subtype was lost. Native AMD64
+  Compose passed separately at the same revision. The run did not
+  test migration from an earlier installation layout.
 - **Pinned lab tests that now fail by design.** Two pinned lab tests read the working tree and
   cannot be edited without moving pinned rows. No CI job and no docscheck test runs either.
   - `scripts/lab/test_m5_lab02_install.py` (G3) fails one test on the renamed service release

@@ -31,6 +31,7 @@ import uuid
 LAB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LAB))
 import release_n_build as build  # noqa: E402
+import android_managed_contract as android  # noqa: E402
 from release_n_build import Refused, require  # noqa: E402
 
 DATA = '/var/lib/shapebox'
@@ -306,25 +307,38 @@ def recovery_config(plan):
     return dict(state_directory=data + '/recovery-registry', allowed_parents=[data + '/release-n-runtime'])
 
 
-def desktop_smoke_profile(plan):
+def smoke_profile(plan):
     parent = recovery_config(plan)['allowed_parents'][0] if 'recovery' in plan else plan['node']['data_dir']
     # This profile's 61001 is below the fleet UID/GID minimum of 65536.
-    return dict(version=1, uid=61001, gid=61001, restricted_network=True,
+    base = dict(version=1, uid=61001, gid=61001, restricted_network=True,
                 workspace=parent + '/workspace',
                 cgroup_root='/sys/fs/cgroup/system.slice/shapebox-helper.service',
-                runtime_profile=DESKTOP_SHAPE, runtime_profile_sha256=DESKTOP_SHA,
                 **plan['artifacts'])
+    if 'android' not in plan:
+        return dict(base, runtime_profile=DESKTOP_SHAPE, runtime_profile_sha256=DESKTOP_SHA)
+    # Reuse the managed fixture's exact kernel, shape and canonical guest binding.
+    return android.bind_profile(
+        base, kernel_path=base['kernel']['path'], kernel_sha256=base['kernel']['sha256'],
+        root_path=base['rootfs']['path'], root_sha256=base['rootfs']['sha256'],
+        data_path=base['data_disk']['path'], data_sha256=base['data_disk']['sha256'],
+        guest_profile_sha256=plan['android']['guest_profile_sha256'])
 
 
 def check_smoke_profile(profile, plan, sizes):
-    expected = desktop_smoke_profile(plan)
+    expected = smoke_profile(plan)
     require(isinstance(profile, dict), 'invalid smoke profile')
     if 'qualification_allow_probe_retry' in profile:
         retry = profile['qualification_allow_probe_retry']
         require(type(retry) is bool, 'invalid smoke probe retry flag')
         expected['qualification_allow_probe_retry'] = retry
     require(build.record_text(profile) == build.record_text(expected),
-            'smoke profile differs from approved desktop inputs')
+            'smoke profile differs from approved inputs')
+    if 'android' in plan:
+        # validateProfileArtifacts requires these exact lengths in addition to the shape.
+        require(sizes['rootfs'] == 4 << 30 and sizes['data_disk'] == 8 << 30
+                and all(size <= MAX_NON_DISK_BYTES for role, size in sizes.items() if role not in DISK_ROLES),
+                'Android artifact size outside bounds')
+        return
     # hostruntime.artifactLimit and validateDiskArtifactBudget. Even at these
     # maxima, the images, extra Firecracker copy and journal fit the 12 GiB reserve.
     require(sizes['rootfs'] + sizes['data_disk'] <= DESKTOP_SHAPE['disk_mib'] << 20
@@ -332,21 +346,26 @@ def check_smoke_profile(profile, plan, sizes):
             'desktop artifact size outside bounds')
 
 
-def check_service_resources(runtime, policy, total):
-    """Check desktop fleet limits, reserve shape and Policy.Validate arithmetic."""
+def check_service_resources(runtime, policy, total, managed=None):
+    """Check fleet limits, reserve shape and Policy.Validate arithmetic."""
     fields(runtime, {'trust_file', 'capacity', 'qualification_reserve'}, 'service runtime')
     require(runtime['trust_file'] == INPUT + '/runtime-trust.json', 'wrong runtime trust path')
     capacity, reserve = runtime['capacity'], runtime['qualification_reserve']
     shape = DESKTOP_SHAPE
-    desktop = dict(vcpus=shape['vcpus'], memory_mib=shape['memory_mib'] + shape['overhead_mib'],
+    minimum = dict(vcpus=shape['vcpus'], memory_mib=shape['memory_mib'] + shape['overhead_mib'],
                    disk_mib=shape['disk_mib'] + shape['snapshot_mib'])
-    require(build.record_text(reserve) == build.record_text(desktop), 'wrong desktop qualification reserve')
+    if managed is not None:
+        minimum = managed['qualification_reserve']
+    require(build.record_text(reserve) == build.record_text(minimum), 'wrong qualification reserve')
     bounds = dict(uid_base=(65536, 1 << 30), gid_base=(65536, 1 << 30),
-                  vcpus=(desktop['vcpus'], 16), memory_mib=(desktop['memory_mib'], 1 << 20),
-                  disk_mib=(desktop['disk_mib'], 1 << 30))
+                  vcpus=(minimum['vcpus'], 16), memory_mib=(minimum['memory_mib'], 1 << 20),
+                  disk_mib=(minimum['disk_mib'], 1 << 30))
     fields(capacity, bounds.keys(), 'fleet capacity')
     require(all(type(capacity[k]) is int and low <= capacity[k] <= high
-                for k, (low, high) in bounds.items()), 'invalid desktop fleet capacity')
+                for k, (low, high) in bounds.items()), 'invalid fleet capacity')
+    if managed is not None:
+        require(all(capacity[k] == v for k, v in managed['runtime_capacity'].items()),
+                'Android fleet capacity differs from contract')
 
     fields(policy, {'version', 'node', 'host'}, 'resource policy')
     node, host = policy['node'], policy['host']
@@ -389,7 +408,15 @@ def check_services(config, installer, plan, snapshot):
                         contract='current-qualified-helper-before-start-v1')
         require(build.record_text(config['resume_retirement_policy']) == build.record_text(expected),
                 'invalid helper retirement policy')
-    check_service_resources(config['runtime'], config['resource_policy'], snapshot['memory_total_bytes'])
+    managed = None
+    if 'android' in plan:
+        managed = android.resources(plan['android']['cycles'])
+        # Bind the floors in the installer config too. The Go plan verifier
+        # also enforces them on the newer service-plan observation.
+        require(installer['min_memory_bytes'] >= managed['required_available_memory_bytes']
+                and installer['min_disk_bytes'] >= managed['required_free_bytes'],
+                'Android preflight floors below managed contract')
+    check_service_resources(config['runtime'], config['resource_policy'], snapshot['memory_total_bytes'], managed)
 
 
 def check_service_inputs(directory, approval, plan, snapshot):
@@ -517,7 +544,7 @@ def review(args, runner):
     require(isinstance(approval, dict), 'invalid approval')
     if 'data_dir' in approval:
         require(approval['data_dir'] in (DATA, LAB_DATA), 'unsupported data directory')
-    optional = {'data_dir', 'preflight', 'service_inputs', 'service_plan', 'recovery'}
+    optional = {'data_dir', 'preflight', 'service_inputs', 'service_plan', 'recovery', 'android'}
     fields(approval, {'rev', 'day', 'key_mode', 'record_sha256', 'target', 'reserved_node_id', 'restore',
                       'guest_agent_sha256', 'artifacts'} | (approval.keys() & optional), 'approval')
     require(all(isinstance(approval[key], str) for key in ('rev', 'day', 'key_mode', 'record_sha256')),
@@ -534,6 +561,14 @@ def review(args, runner):
     copies = staged_binaries(directory, cfg, record, agent_size)
     check_artifacts(directory, approval, cfg, record)
     plan = layout(record, approval, observed)
+    if 'android' in approval:
+        request = approval['android']
+        fields(request, {'cycles', 'guest_profile_sha256'}, 'Android review')
+        android.resources(request['cycles'])
+        require(plan['restore'] and isinstance(approval.get('service_inputs'), dict)
+                and 'smoke_profile_sha256' in approval['service_inputs'],
+                'Android review requires restore and pinned service inputs including smoke profile')
+        plan['android'] = request
     if copies:
         plan['staged_binaries_sha256'] = copies
     if 'recovery' in approval:

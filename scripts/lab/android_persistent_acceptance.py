@@ -134,6 +134,15 @@ def validate_profile(raw):
     require(profile == PROFILE and type(profile['version']) is int, 'Unexpected Android profile')
 
 
+def candidate_profile_digest(path, expected):
+    # The manifest covers the complete file, including the builder's newline.
+    # Guest readiness binds the validated JSON in AndroidProfile field order.
+    raw = private_read(path/'android-profile.json', 4096)
+    require(hashlib.sha256(raw).hexdigest() == expected, 'Android profile checksum mismatch')
+    validate_profile(raw)
+    return hashlib.sha256(canonical(PROFILE)).hexdigest()
+
+
 def validate_candidate(path, agent_sha):
     require(path.parent == IMAGE_BASE and re.fullmatch(r'candidate-[A-Za-z0-9]+', path.name)
             and path.resolve() == path, 'Invalid candidate path')
@@ -152,7 +161,7 @@ def validate_candidate(path, agent_sha):
         require(digest(file) == expected, 'Candidate checksum mismatch: '+name)
     for name, size in GEOMETRY.items():
         require((path/name).stat().st_size == size, 'Unexpected disk geometry')
-    validate_profile(private_read(path/'android-profile.json', 4096))
+    candidate_profile_digest(path, rows['android-profile.json'])
     return rows
 
 

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
@@ -64,6 +65,14 @@ func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, loc
 			return inventoryPreview{}, errInventoryPreview
 		}
 		w.key = bytes.Clone(w.key)
+		// Pass the same pinned witness key to the installed trust check,
+		// even if a callback later reuses the caller's key buffer.
+		witnessKey := base64.RawURLEncoding.EncodeToString(w.key)
+		walk := read
+		read = func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, keys inventoryWalkKeys, assignments string) (inventoryPairedIndex, bool) {
+			keys.witnessKey = witnessKey
+			return walk(v, journal, keys, assignments)
+		}
 		var initial teardownproof.AssignmentHead
 		check := func() bool {
 			if expired() {

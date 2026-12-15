@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from collections import OrderedDict
 from pathlib import Path
 
@@ -627,6 +628,134 @@ class Format4Plan(unittest.TestCase):
         self.invoke('manifest source_commit', rev=self.cfg.rev[:8] + 'f' * 32)
         self.host.wrong_version_ok = True
         self.invoke('wrong version')
+
+
+class Format4Registration(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        pins = fill_android_pins(INITRD)
+        stack.enter_context(patched(ra, **pins))
+        self.meta = self.root / ra.ANDROID_CANDIDATE_NAME
+        self.meta.mkdir(mode=0o700)
+        profile = apa.canonical(apa.PROFILE)
+        self.write(self.meta / 'android-profile.json', profile + b'\n')
+        rows = dict.fromkeys(apa.FILES | apa.PROFILE_FILES, H('8'))
+        rows.update({'guest-agent': AGENT, 'busybox': ra.BUSYBOX_SHA, 'android-text-ime.apk': ra.TEXT_IME_SHA,
+                     'root.ext4': ROOT_SHA, 'data.ext4': DATA_SHA, 'android-profile.json': ra.sha_text(profile + b'\n')})
+        self.rows = rows
+        self.manifest()
+        self.node = 'c' * 32
+        self.nodes = self.root / 'nodes.json'
+        self.write(self.nodes, json.dumps({'nodes': [{'id': self.node, 'pool': ra.ANDROID_POOL}]}).encode())
+        self.receipt = self.root / 'policy.json'
+        self.plan = dict(android=dict(cycles=2, guest_profile_sha256=ra.sha_text(profile)),
+                         node=dict(expected_node_id=self.node, artifact=dict(sha256=NODE_AGENT)),
+                         artifacts={k: dict(sha256=v) for k, v in ra.expected_artifacts(NODE_AGENT).items()
+                                    if k not in ('architecture', 'helper')},
+                         guest_agent_sha256=AGENT, restore=True, service_plan={'plan_sha256': H('f')},
+                         record_sha256=H('a'), review_sha256=H('b'))
+        # Exercise the registration boundary with the real local metadata parser.
+        # Full service replay, including the Go verifier, has its own fixture suite.
+        import release_n_lab02_install_v4 as v4
+        self.review = stack.enter_context(patch.object(v4, 'review', return_value=self.plan))
+
+    def manifest(self):
+        raw = ''.join(f'{v}  {k}\n' for k, v in sorted(self.rows.items())).encode()
+        self.write(self.meta / 'SHA256SUMS', raw)
+        ra.ANDROID_CANDIDATE_PINS.update({'SHA256SUMS': ra.sha_text(raw),
+                                         'android-profile.json': self.rows['android-profile.json']})
+
+    def write(self, path, raw):
+        path.write_bytes(raw)
+        path.chmod(0o600)
+
+    def invoke(self, command='specs-v4', refused=False, directory='out'):
+        target = self.root / directory
+        argv = [command, '--candidate-metadata', str(self.meta), '--out', str(target), '--tools', str(self.root),
+                '--fixture', str(self.root / 'fixture'), '--plan-verifier', str(self.root / 'verifier'),
+                '--approval-sha256', H('c'), '--replay-sha256', H('b')]
+        if command == 'specs-v4':
+            argv += ['--android-node', self.node, '--android-project', 'project', '--standalone-install',
+                     '--nodes', str(self.nodes)]
+        else:
+            argv += ['--policy-receipt', str(self.receipt)]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ra.main(argv)
+        if refused:
+            self.assertEqual((code, out.getvalue(), target.exists()), (2, '', False))
+            self.assertTrue(json.loads(err.getvalue())['refused'])
+            return
+        self.assertEqual(code, 0, err.getvalue())
+        result = json.loads(out.getvalue())
+        self.assertIs(result['applicable'], False)
+        self.assertNotIn('commands', result)
+        self.assertNotIn('next', result)
+        self.assertEqual(result['review_sha256'], H('b'))
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o700)
+        for path in target.iterdir():
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(ra.sha_text(path.read_bytes()), result['spec_sha256'][path.name])
+        return result
+
+    def test_replay_drives_specs_and_template_without_legacy_pins(self):
+        self.assertTrue(install.missing_pins())
+        for cycles in ra.CYCLES:
+            self.plan['android']['cycles'] = cycles
+            result = self.invoke(directory=str(cycles))
+            self.assertEqual(result['cycles'], cycles)
+            policy = ra.read_json(self.root / str(cycles) / 'artifact-policy.json')
+            self.assertEqual(policy['artifacts'], ra.expected_artifacts(NODE_AGENT))
+            self.assertEqual(result['manifest_sha256'], ra.manifest_sha256(policy['artifacts']))
+            self.assertEqual(set(result['spec_sha256']), set(ra.SPEC_FILES))
+        policy.update(id='policy', manifest_sha256=result['manifest_sha256'])
+        self.write(self.receipt, json.dumps(policy).encode())
+        self.invoke('template-v4')
+        self.assertEqual(ra.read_json(self.root / 'out/android-template.json'), ra.template_spec('policy'))
+        self.assertEqual(self.review.call_count, 3)
+        for call in self.review.call_args_list:
+            self.assertEqual(call.args[0].replay_sha256, H('b'))
+            self.assertEqual(call.args[0].approval_sha256, H('c'))
+
+    def test_rejects_missing_pins_or_changed_metadata_before_review(self):
+        for initrd in ('', ra.PLACEHOLDER, INITRD + '\n'):
+            with patched(ra, ANDROID_INITRD_SHA=initrd):
+                self.invoke(refused=True)
+                self.invoke('template-v4', refused=True)
+        for name in ('SHA256SUMS', 'android-profile.json'):
+            path = self.meta / name
+            original = path.read_bytes()
+            self.write(path, original + b'\n')
+            self.invoke(refused=True)
+            self.write(path, original)
+        self.rows.pop('busybox')
+        self.manifest()
+        self.invoke(refused=True)
+        self.review.assert_not_called()
+
+    def test_rejects_cross_release_and_cross_node_inputs(self):
+        for obj, key, wrong in [(self.plan, 'guest_agent_sha256', H('d')), (self.plan, 'restore', False),
+                                (self.plan['node'], 'expected_node_id', 'b' * 32),
+                                (self.plan['android'], 'guest_profile_sha256', self.rows['android-profile.json'])]:
+            with patch.dict(obj, {key: wrong}):
+                self.invoke(refused=True)
+        for item in self.plan['artifacts'].values():
+            with patch.dict(item, sha256=H('9')):
+                self.invoke(refused=True)
+        self.plan.pop('service_plan')
+        self.invoke(refused=True)
+        self.review.side_effect = fixtures.tool.Refused('replay changed')
+        self.invoke(refused=True)
+
+    def test_rejects_ambiguous_nodes_and_foreign_receipt(self):
+        self.write(self.nodes, b'{"nodes":[],' + self.nodes.read_bytes()[1:])
+        self.invoke(refused=True)
+        foreign = ra.expected_artifacts(H('9'))
+        self.write(self.receipt, json.dumps(dict(id='policy', pool=ra.ANDROID_POOL, artifacts=foreign,
+                                                 manifest_sha256=ra.manifest_sha256(foreign))).encode())
+        self.invoke('template-v4', refused=True)
 
 
 class CandidateVerify(unittest.TestCase):

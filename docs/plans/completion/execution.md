@@ -2428,7 +2428,8 @@ milestone or owner decision changes on this evidence.
 
 The [15 December provider check](../../reports/lw18-provider-check-2026-12-15.md)
 found four defaults that use every disk. The provider accepted a single-disk
-Ubuntu schema for each. Physical admission and two-host recovery remain open.
+Ubuntu schema for each. The Amsterdam order stopped at one unit and
+cleanup passed. Physical admission and two-host recovery remain open.
 
 Further checks on 15 December used local fixtures.
 
@@ -2440,6 +2441,33 @@ Further checks on 15 December used local fixtures.
 - At `a454431b0`, [demotion during upload](../../runbooks/m3-installed-fault-matrix.md) closed the stream and blocked commit. The user retained viewer access.
 - At `e331e2612`, the [400-day audit review](../../operator/audit.md) rejected a conflicting signed boundary across key rotation. It does not delete events.
 - The [S29 inventory](../../reports/network-manifest-208a27134-2026-12-15.md) covers `208a27134`. After the [collection checks](../../reports/s29-network-cycle-evidence-2026-12-14.md) at `e56a2ccd8`, a new offline build at `e060b6458` verified 8,456 full and 5,913 filtered entries. Both included all 42 required inputs and rejected a changed source. Regenerate pins for the installed candidate. The joint 100-cycle run remains open.
+
+### Interrupted upgrades, teardown and sweep collection
+
+- At `a4a911b79`, [upgrade replay](../../design/upgrade-interruption-review.md) rejected an intent-only rollback for a helper that the installed retirement policy forbids. Installed interruption and recovery still require a separate drill.
+- At `1cfda972a`, [teardown review](../../design/teardown-freshness.md) checked both review keys against active and retained execution verifiers. Both Go packages passed native race tests. Linux ARM64 ran 92 top-level teardown tests successfully on the same package sources in isolation. The comparator requiring a separate hostruntime fixture skipped. Independent authority, custody and installed adoption remain open.
+- At `e6a8bbdab`, [R8 sweep collection](../../runbooks/r8-fresh-install-drill.md) and review passed 20 synthetic tests each on Python 3.9 and 3.12. Missing mounts, duplicates and failed collectors prevent publication. Private identifier counts apply to future runs only. The [sixth run](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md) cannot recover the missing backup subtype.
+
+The skipped teardown comparator was subsequently run through its hostruntime
+fixture at `3dbf238d7`. Three Linux ARM64 runs covered ordinary and mixed warm
+histories. All 78 subcases passed with synthetic authority. The isolated
+container and binaries were removed. Installed verification remains open.
+
+At `7fb743484`, three race-enabled PostgreSQL 16.16 tests passed for
+[proposed retention cuts](../../operator/audit.md#test-a-proposed-retention-cut)
+and checkpoint coverage. The temporary database was stopped and removed.
+No data expiry was enabled. At `19844c8fb`, both [Android profile paths](../../architecture/android-managed-checkpoints.md#boot-compatibility)
+accepted the validated builder profile and bound the same canonical digest
+as the Go host. All 101 Android fixture tests passed on Python 3.12.
+
+The [Android initrd](../../reports/android-initrd-2026-12-15.md) reproduced
+from the retained bootstrap and two independent builds. The [format 4
+service review](../../runbooks/release-n-format4.md) at `3ed8569f3` and
+[registration preparation](../../runbooks/release-n-lab02-install-tooling.md)
+at `6ed0200a9` ran together in the synthetic replay at `aa73b7c78`.
+It simulated disk sizes, the build runner and the Go plan verifier.
+All 47 installer and 43 Android registration tests passed on Python 3.12.
+The qualifying node, independent pins and installed cycles remain open.
 
 ## Integrated verification on 15 December
 

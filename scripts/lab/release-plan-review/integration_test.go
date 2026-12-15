@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
@@ -71,5 +72,48 @@ for field in ('state_inode', 'parent_inode'):
 	cmd.Stdin = bytes.NewReader(input)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Python service plan review: %v\n%s", err, output)
+	}
+}
+
+// Cross-check the offline Android projection against product boot identities.
+// This only constructs a profile. No path on the proposed node is accessed.
+func TestAndroidPythonProfile(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 unavailable")
+	}
+	const script = `
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path.cwd().parent))
+import release_n_lab02_install_v4 as review
+
+artifacts = {role: dict(path='/var/lib/shapebox/inputs/' + role, sha256=pin)
+             for role, pin in dict(kernel=sys.argv[1], rootfs='1'*64, data_disk='2'*64,
+                                   initrd='3'*64, **review.RUNTIME_PINS).items()}
+plan = dict(node=dict(data_dir='/var/lib/shapebox'), artifacts=artifacts, restore=True,
+            android=dict(cycles=2, guest_profile_sha256=sys.argv[2]))
+print(json.dumps(review.smoke_profile(plan)))
+`
+	cmd := exec.Command(python, "-I", "-B", "-c", script, hostruntime.AndroidKernelSHA256, hostruntime.AndroidGuestProfileSHA256())
+	raw, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Python Android projection: %v\n%s", err, raw)
+	}
+	var p hostruntime.Profile
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&p); err != nil {
+		t.Fatal(err)
+	}
+	shape := hostruntime.AndroidRuntimeShape()
+	if p.RuntimeProfile == nil || *p.RuntimeProfile != shape || p.RuntimeProfileSHA256 != shape.SHA256() ||
+		p.AndroidBoot == nil || p.AndroidBoot.GuestProfileSHA256 != hostruntime.AndroidGuestProfileSHA256() ||
+		p.AndroidBoot.KernelSHA256 != hostruntime.AndroidKernelSHA256 || p.AndroidBoot.Version != 1 ||
+		p.AndroidBoot.RootFSSHA256 != p.RootFS.SHA256 || p.AndroidBoot.DataDiskSHA256 != p.DataDisk.SHA256 ||
+		p.PersistentNetworkMode != "" || !p.RestrictedNetwork || len(p.PreviewPorts) != 0 || p.Initrd == nil {
+		t.Fatal("projected Android profile differs from product contract")
 	}
 }
