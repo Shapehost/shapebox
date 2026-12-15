@@ -1,0 +1,102 @@
+"""CKP-22 format 4 candidate. Run only on a relocated tree with fake commands."""
+
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ckp22_format4 as observer
+import test_ckp22_lab02_observe as old
+import test_ckp22_lab02_pins as pins
+
+DATA = observer.install.DATA
+LAB_DATA = observer.install.LAB_DATA
+UNITS = ('shapebox-helper.service', 'shapebox-node.service')
+
+
+def systemctl(load):
+    return old.FAKE_SYSTEMCTL.replace('ActiveState=active', 'LoadState=' + load + r'\nActiveState=active')
+
+
+class Format4(unittest.TestCase):
+    def setUp(self):
+        self.original = observer.SOURCE.read_bytes()
+        self.assertEqual(pins.rows(pins.RUNBOOK.read_text())[pins.PINNED[0]], observer.SOURCE_SHA256)
+
+    def test_derivation_rejects_drift(self):
+        for source, path in [(self.original + b' ', DATA), (self.original, LAB_DATA + '/'),
+                             (self.original, old.STATE_M5), (self.original, '/tmp')]:
+            with self.assertRaises(ValueError):
+                observer.derive(source, path)
+
+    def test_preserves_read_only_checks_and_stack_vectors(self):
+        sql = old.sql_text()
+        for data in (DATA, LAB_DATA):
+            text = observer.derive(self.original, data).decode('ascii')
+            self.assertEqual(subprocess.run([old.BASH, '-n'], input=text, text=True).returncode, 0)
+            with self.subTest(data=data), patch.object(old, 'payload_text', return_value=text):
+                self.assertEqual(old.sql_text(), sql)
+                old.Text.test_sql_is_one_read_only_transaction_and_node_is_a_variable(self)
+                old.Text.test_shell_part_has_no_mutating_command(self)
+                old.Text.test_python_body_writes_nothing_and_opens_no_socket(self)
+                self.ns = old.pure()
+                self.assertEqual(self.ns['PROFILE'], '/etc/shapebox-services/smoke-profile.json')
+                for name, pin in observer.install.RUNTIME_PINS.items():
+                    self.assertEqual(self.ns[name.upper() + '_PIN'], pin)
+                old.Pure.test_stack_sha256_vectors_shared_with_go(self)
+                old.Pure.test_cpu_identity_vector_shared_with_go(self)
+
+    def fixture(self, data):
+        state = data + '/service-agent'
+        f = old.Fixture(self, state)
+        target = f.root / 'etc/shapebox-services/smoke-profile.json'
+        target.parent.mkdir()
+        (f.root / 'etc' / (Path(LAB_DATA).name + '-services') / target.name).rename(target)
+        old.write(f.bin / 'systemctl', systemctl('loaded'), 0o755)
+        return f, {'NODE': old.NODE, 'STATE': f.rel(state), 'DB': old.DB}
+
+    def test_only_selected_mount_and_current_units(self):
+        for data, other in ((DATA, LAB_DATA), (LAB_DATA, DATA)):
+            text = observer.derive(self.original, data).decode('ascii')
+            with self.subTest(data=data), patch.object(old, 'payload_text', return_value=text):
+                f, values = self.fixture(data)
+                for state in (other + '/service-agent', old.STATE_M5):
+                    self.assertEqual(f.run(dict(values, STATE=f.rel(state))).returncode, 2)
+                self.assertEqual(f.run(values, env={'FAKE_UID': '1000'}).returncode, 2)
+                old.write(f.root / 'etc/hostname', 'other-host\n')
+                self.assertEqual(f.run(values).returncode, 2)
+                old.write(f.root / 'etc/hostname', 'agents-cloud-m0-02\n')
+                self.assertFalse(f.calls())
+                baseline = f.baseline()['stack_sha256']
+                f.cp(old.status('sanctioned', baseline, baseline))
+                before = f.tree()
+                doc = f.doc(values)
+                self.assertEqual(before, f.tree())
+                self.assertEqual(doc['decision']['observer']['state'], 'sanctioned')
+                self.assertTrue(doc['decision']['agree'])
+                self.assertEqual(set(doc['units']), set(UNITS))
+                self.assertEqual([cmd.split()[2] for cmd in f.calls() if cmd.startswith('systemctl show ')],
+                                 list(UNITS))
+                f.uname['release'] += '-changed'
+                changed = f.doc(values)['decision']
+                self.assertEqual(changed['observer']['changed_fields'], ['kernel'])
+                self.assertFalse(changed['agree'])
+
+    def test_missing_unit_and_failed_query_refuse(self):
+        text = observer.derive(self.original, DATA).decode('ascii')
+        with patch.object(old, 'payload_text', return_value=text):
+            f, values = self.fixture(DATA)
+            old.write(f.bin / 'systemctl', systemctl('not-found'), 0o755)
+            doc = f.doc(values, code=3)
+            self.assertEqual(len(doc['problems']), 2)
+            old.write(f.bin / 'systemctl', systemctl('loaded'), 0o755)
+            (f.fake / 'rows.txt').unlink()
+            doc = f.doc(values, code=3)
+            self.assertNotIn('psql_tail', doc)
+            self.assertNotIn('relation', str(doc))
+
+
+if __name__ == '__main__':
+    unittest.main()
