@@ -1,11 +1,49 @@
 package userclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+
 	"github.com/shapehost/shapebox/internal/auth"
 )
+
+// Read membership fields by exact name and value before encoding/json can
+// fold field names, normalize escapes or silently keep the last duplicate.
+func decodeMemberSpec(raw []byte, set bool) (auth.ProvisionSpec, error) {
+	var fields map[string]string
+	if err := decodeOperatorSpec(raw, &fields); err != nil {
+		return auth.ProvisionSpec{}, err
+	}
+	if bytes.IndexByte(raw, '\\') >= 0 || !uniqueKeys(raw) {
+		return auth.ProvisionSpec{}, errors.New("membership fields must be literal and unique")
+	}
+	var spec auth.ProvisionSpec
+	for key, role := range fields {
+		switch role {
+		case "owner", "admin", "operator", "viewer":
+		case "absent":
+			if key != "expected_role" {
+				return auth.ProvisionSpec{}, errors.New("absent is only valid for expected_role")
+			}
+		default:
+			return auth.ProvisionSpec{}, errors.New("invalid membership role")
+		}
+		switch key {
+		case "role":
+			spec.Role = role
+		case "expected_role":
+			spec.ExpectedRole = auth.ExpectedRole(role)
+		default:
+			return auth.ProvisionSpec{}, errors.New("unexpected membership field")
+		}
+	}
+	if set != (spec.Role != "") {
+		return auth.ProvisionSpec{}, errors.New("role required for member-set and forbidden for member-remove")
+	}
+	return spec, nil
+}
 
 // Provision accepts a typed bounded JSON object. Only non-secret metadata enters
 // operatorKey's durable record; passwords are sent once and are never cached.
@@ -14,13 +52,21 @@ func (c *Client) Provision(ctx context.Context, name, action, project, user stri
 		Email    string `json:"email,omitempty"`
 		Name     string `json:"name,omitempty"`
 		OwnerID  string `json:"owner_id,omitempty"`
-		Role     string `json:"role,omitempty"`
 		Password string `json:"password,omitempty"`
 	}
-	if e := decodeOperatorSpec(raw, &input); e != nil {
-		return nil, e
+	var spec auth.ProvisionSpec
+	if action == "member-set" || action == "member-remove" {
+		var err error
+		spec, err = decodeMemberSpec(raw, action == "member-set")
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if e := decodeOperatorSpec(raw, &input); e != nil {
+			return nil, e
+		}
+		spec = auth.ProvisionSpec{Email: input.Email, Name: input.Name, OwnerID: input.OwnerID}
 	}
-	spec := auth.ProvisionSpec{Email: input.Email, Name: input.Name, OwnerID: input.OwnerID, Role: input.Role}
 	path := ""
 	serverAction := ""
 	switch action {
@@ -36,7 +82,7 @@ func (c *Client) Provision(ctx context.Context, name, action, project, user stri
 		}
 		path = "/v1/admin/users/" + user + "/disable"
 		serverAction = "user.disable"
-		if input.Email != "" || input.Name != "" || input.OwnerID != "" || input.Role != "" {
+		if input.Email != "" || input.Name != "" || input.OwnerID != "" {
 			return nil, errors.New("user-disable accepts an empty object")
 		}
 	case "member-set", "member-remove":
