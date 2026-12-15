@@ -32,7 +32,7 @@ func TestUpgradeGenesis(t *testing.T) {
 		"later receipt", "no scanner", "pending", "attempt", "missing consumption", "consumed", "canceled",
 		"missing clock", "missing probe", "probe failure", "probe canceled", "wrong enrolled node", "changed runtime trust",
 		"stale host", "future host", "different machine", "different DATA", "boot mismatch", "artifact drift", "wrong helper",
-		"missing cgroup", "resource drift", "wrong generation digest", "wrong scope", "expired certificate", "late challenge",
+		"missing cgroup", "resource drift", "host and helper memory drift", "wrong generation digest", "wrong scope", "expired certificate", "late challenge",
 		"clock rollback", "certificate dips below minimum", "advancing clock",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -162,6 +162,11 @@ func TestUpgradeGenesis(t *testing.T) {
 					g.Artifacts, g.ResourceEnvelope = &a, &env
 				case "missing cgroup":
 					g.CgroupDevice, g.CgroupInode = 0, 0
+				case "host and helper memory drift":
+					env := *g.ResourceEnvelope
+					o.Host.MemoryTotalBytes += 1 << 30
+					env.HostTotalBytes = o.Host.MemoryTotalBytes
+					g.ResourceEnvelope = &env
 				case "resource drift":
 					o.Host.MemoryTotalBytes++
 				case "certificate dips below minimum":
