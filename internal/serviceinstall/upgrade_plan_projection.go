@@ -160,11 +160,6 @@ func projectUpgradeReview(e upgradePlanEvidence, b upgradePlanBinding, a upgrade
 	if !ok {
 		return "", ErrRecoveryRequired
 	}
-	// An ordinary target must still fit the WritePlan encoding.
-	enc, err := json.MarshalIndent(target, "", "  ")
-	if err != nil || len(enc)+1 > maxJSON {
-		return "", ErrRecoveryRequired
-	}
 	before, after, ok := upgradedPreflights(p, target, initial)
 	if !ok || bytes.Equal(before, after) {
 		return "", ErrRecoveryRequired
