@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -28,6 +29,58 @@ import (
 	"github.com/shapehost/shapebox/internal/config"
 )
 
+// The subprocess has a minimal environment. Require every target field in
+// the URL itself, before pgx can apply any environment or service defaults.
+// Only the test sets search_path and application_name.
+func oidcRestartURL(dsn string) *url.URL {
+	u, err := url.Parse(dsn)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") ||
+		u.User.Username() == "" || u.EscapedPath() != "/shapebox_test" || u.Fragment != "" ||
+		(u.RawQuery != "" && u.RawQuery != "sslmode=disable") {
+		return nil
+	}
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	if err != nil || port == 0 || (u.Hostname() != "127.0.0.1" && u.Hostname() != "::1") ||
+		u.Host != net.JoinHostPort(u.Hostname(), strconv.FormatUint(port, 10)) {
+		return nil
+	}
+	return u
+}
+
+func TestOIDCRestartDatabaseGuard(t *testing.T) {
+	t.Setenv("PGUSER", "postgres")
+	t.Setenv("PGHOST", "127.0.0.1")
+	t.Setenv("PGPORT", "5444")
+	t.Setenv("PGDATABASE", "shapebox_test")
+	for _, dsn := range []string{
+		"postgres://test@127.0.0.1:5444/shapebox_test",
+		"postgresql://test@[::1]:5444/shapebox_test?sslmode=disable",
+	} {
+		if oidcRestartURL(dsn) == nil {
+			t.Errorf("valid URL rejected %s", dsn)
+		}
+	}
+	for _, dsn := range []string{
+		"postgres://127.0.0.1:5444/shapebox_test",
+		"postgres://test@:5444/shapebox_test",
+		"postgres://test@127.0.0.1/shapebox_test",
+		"postgres://test@127.0.0.1:0/shapebox_test",
+		"postgres://test@127.0.0.1:65536/shapebox_test",
+		"postgres://test@127.0.0.1:5444/",
+		"postgres://test@127.0.0.1:5444/other",
+		"postgres://test@localhost:5444/shapebox_test",
+		"postgres://test@other.example:5444/shapebox_test",
+		"postgres://test@127.0.0.1:5444,other.example:5444/shapebox_test",
+		"postgres://test@127.0.0.1:5444/shapebox_test?port=5555",
+		"postgres://test@127.0.0.1:5444/shapebox_test?service=other",
+		"postgres://test@127.0.0.1:5444/shapebox_test?sslmode=disable&host=other.example",
+	} {
+		if oidcRestartURL(dsn) != nil {
+			t.Errorf("accepted incomplete or overridden URL %s", dsn)
+		}
+	}
+}
+
 // The issuer and database outlive the first control-plane process. No session
 // cookie or flow state is handed to the replacement outside the normal callback.
 func TestOIDCPendingProcessRestart(t *testing.T) {
@@ -36,13 +89,21 @@ func TestOIDCPendingProcessRestart(t *testing.T) {
 		t.Skip("supply a locally built Linux control plane")
 	}
 	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
-	pg, err := pgx.ParseConfig(dsn)
-	if err != nil || !oidcBrowserDatabaseAllowed(pg) || !filepath.IsAbs(bin) {
-		t.Fatal("isolated loopback PostgreSQL and absolute binary path required")
+	u := oidcRestartURL(dsn)
+	if u == nil || !filepath.IsAbs(bin) {
+		t.Fatal("explicit user, loopback host, port, shapebox_test database and absolute binary path required")
 	}
-	u, err := url.Parse(dsn)
-	if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" {
-		t.Fatal("PostgreSQL URL required")
+	// Ignore ambient pgx settings in the fixture too, including PGSERVICE
+	// and PGOPTIONS. t.Setenv restores them after this nonparallel test.
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "PG") {
+			t.Setenv(key, "")
+		}
+	}
+	pg, err := pgx.ParseConfig(dsn)
+	if err != nil || !oidcBrowserDatabaseAllowed(pg) || pg.Host != u.Hostname() || pg.User != u.User.Username() || strconv.Itoa(int(pg.Port)) != u.Port() {
+		t.Fatal("unexpected parent database configuration")
 	}
 	db, ctx := httpDatabase(t)
 	var schema string
@@ -54,7 +115,8 @@ func TestOIDCPendingProcessRestart(t *testing.T) {
 	query.Set("application_name", schema)
 	u.RawQuery = query.Encode()
 	childPG, err := pgx.ParseConfig(u.String())
-	if err != nil || !oidcBrowserDatabaseAllowed(childPG) || childPG.RuntimeParams["search_path"] != schema {
+	if err != nil || !oidcBrowserDatabaseAllowed(childPG) || childPG.Host != pg.Host || childPG.Port != pg.Port ||
+		childPG.User != pg.User || childPG.Database != pg.Database || childPG.RuntimeParams["search_path"] != schema {
 		t.Fatal("unexpected child database configuration")
 	}
 	work := t.TempDir()
