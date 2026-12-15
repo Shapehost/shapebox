@@ -64,7 +64,9 @@ directory (`/out/build-a/` or `/out/build-b/`). The checker compares these
 paths with the expected inventory before invoking either verifier.
 The pinned bootstrap script verifies the Linux
 companion without executing it. The Mac verifier checks the archive and
-rejects a wrong version. The reconstructed record must match the original.
+rejects a wrong version. The checker refuses duplicate fields, noncanonical
+formatting and invalid success flags before either verifier runs. The
+reconstructed record must match the original stdout byte for byte.
 
 This proves consistency with a trusted build. Both builds share a toolchain,
 container image and signing key. The record cannot establish builder integrity,

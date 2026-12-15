@@ -317,6 +317,29 @@ class BuildTests(unittest.TestCase):
                     refused(expected)
                     target.write_bytes(saved)
 
+    def test_offline_recheck_requires_exact_build_record_even_with_matching_digest(self):
+        with setup() as (cfg, host):
+            original = tool.record_text(tool.build(cfg, host))
+            path = cfg.release / 'release-n-build.json'
+            for case, changed in (
+                ('repeated pin', original.replace('"mac_shapebox_sha256":',
+                                                  '"mac_shapebox_sha256": "other", "mac_shapebox_sha256":')),
+                ('integer true', original.replace('"reproducible": true', '"reproducible": 1')),
+                ('integer false', original.replace('"private_key_left_container": false',
+                                                    '"private_key_left_container": 0')),
+                ('nested integer', original.replace('"verified": true', '"verified": 1')),
+                ('float', original.replace('"format": 4', '"format": 4.0')),
+                ('no final newline', original.rstrip()),
+                ('deep nesting', '[' * 1200 + ']' * 1200),
+            ):
+                with self.subTest(case=case):
+                    self.assertNotEqual(original, changed)
+                    path.write_bytes(changed.encode())
+                    again = FakeHost(cfg)
+                    with self.assertRaises(tool.Refused):
+                        tool.check_release(cfg, again, sha(changed.encode()))
+                    self.assertEqual(again.argvs, [])
+
     def test_source_refusals_stop_before_docker(self):
         dup = mtest.NAMES + ['0003_release_security_floor.sql']
         for kwargs, message in ((dict(missing=('78a9fc05',)), 'lacks required merges: 78a9fc05'),
