@@ -76,3 +76,19 @@ Installed latency distributions and D-06 targets remain open.
 go vet ./scripts/lab/interaction-latency-client
 go test -count=3 -race -shuffle=on ./scripts/lab/interaction-latency-client
 ```
+
+## Offline receipt review on 15 December
+
+The [offline checker](../runbooks/m0-baseline-measurement-tools.md#review-saved-terminal-samples-offline)
+accepted a completed five-sample loopback TLS receipt. A separate
+[synthetic fixture](../../scripts/lab/interaction-latency-client/review_test.go)
+used 100 descending observations of 100,000 through 1,000 ns in
+1,000 ns steps. Excluding the five-second warmup gave p50 of 50,000 ns,
+p95 of 95,000 ns and p99 of 99,000 ns. The original v1 receipt stays
+unchanged.
+
+Tests rejected short runs, altered ranks, a missing or duplicate index,
+inconsistent warmups, an unconfirmed close, impossible timing and an
+oversized input. Go vet and three shuffled race runs of the client passed
+locally. These cases exercise receipt accounting only. Installed terminal
+and desktop measurement and D-06 thresholds remain open.

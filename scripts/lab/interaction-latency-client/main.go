@@ -191,7 +191,7 @@ var desktopLimits = []string{
 }
 
 func main() {
-	os.Exit(run(os.Stdin, os.Stdout))
+	os.Exit(invoke(os.Args[1:], os.Stdin, os.Stdout))
 }
 
 func run(stdin io.Reader, stdout io.Writer) int {

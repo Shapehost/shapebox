@@ -247,6 +247,35 @@ not separated, so record where the client ran. The gateway paces the desktop
 stream at 2 MiB/s, so large concurrent updates delay the measured frame. Run
 desktop samples on an otherwise idle desktop.
 
+### Review saved terminal samples offline
+
+Use the same client build that wrote the receipt. Supply the planned count
+of measured samples from the independent run plan. For the 200-sample
+example above, use
+
+```sh
+./interaction-latency-client --check-terminal-receipt 200 < terminal.json
+```
+
+This mode never contacts the gateway. It reads one completed terminal
+receipt up to 1 MiB and prints only `count`, `p50_ns`, `p95_ns` and `p99_ns`
+using nearest rank without warmups. At 200 samples, p95 and p99 select
+the 190th and 198th sorted observations. Exit 2 means invalid arguments.
+Exit 1 means the receipt failed review or the output could not be written.
+Retain the original receipt privately for investigation.
+
+The [checks](../../scripts/lab/interaction-latency-client/review.go)
+require the current method and limitations, the expected count and warmup
+sequence, positive acknowledgement and final poll timings within each
+five-second sample, consistent summary ranks and enough elapsed time for
+all samples and intervals. A backwards wall clock correction can invalidate
+this last check even with valid monotonic samples.
+
+Compare the origin, machine, client path, interval and warmup settings
+with the run plan separately. Confirm provenance and the captured client
+exit status before publishing a baseline. This review cannot authenticate
+the receipt, prove echo attribution or establish an owner-approved SLO.
+
 ## Validation
 
 ```sh
