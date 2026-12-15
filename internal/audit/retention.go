@@ -74,6 +74,9 @@ type CheckpointCandidate struct {
 type retentionScan struct {
 	RetentionReport
 	prefixHash [sha256.Size]byte
+	// The initial epoch starts at zero. A retained export instead starts
+	// immediately after a previously signed boundary. Counts exclude it.
+	previousBoundary int64
 	// Optional proposed cut, independent of the actual expired prefix.
 	boundary, expiredThroughBoundary int64
 }
@@ -109,10 +112,9 @@ func (s *retentionScan) review(receipt Receipt) (RetentionReview, error) {
 	s.Chain = receipt.Result
 	review := RetentionReview{RetentionReport: s.RetentionReport}
 	if s.ExpiredPrefix > 0 {
-		// A full, contiguous chain starts at sequence 1.
-		review.Candidate = &CheckpointCandidate{Seq: s.ExpiredPrefix, RowHash: hex.EncodeToString(s.prefixHash[:])}
+		review.Candidate = &CheckpointCandidate{Seq: s.previousBoundary + s.ExpiredPrefix, RowHash: hex.EncodeToString(s.prefixHash[:])}
 		if s.ExpiredPrefix < s.Events {
-			review.Candidate.FirstRetainedSeq = s.ExpiredPrefix + 1
+			review.Candidate.FirstRetainedSeq = review.Candidate.Seq + 1
 		}
 	}
 	return review, nil
