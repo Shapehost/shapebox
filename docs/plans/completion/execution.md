@@ -2352,3 +2352,21 @@ evidence and the dated human decision.
   At `6ec0b3898` the four new Go unit tests and the two PostgreSQL
   machine tests passed under the race detector. All 36 Python inventory
   tests passed including the retained runtime document digest.
+
+## Offline upgrade, teardown and audit checks on 15 December
+
+- [INS-01](../../design/node-service-upgrade.md) now checks the installed
+  memory budget and observed total even with policy alone. Four invalid
+  observations passed before the fix. Linux rejected drift under the
+  review lock. The installed interruption and rollback drill remains open.
+- [INS-46](../../design/teardown-inventory-issuer.md#ordinary-and-warm-forks-under-the-same-lock)
+  exercised two histories, including two forks and one warm source.
+  All 66 offline cases preserved the blockers. No installed plan was issued.
+- [SEC-82](../../reports/sec82-route-suspend-2026-12-15.md) exercised
+  retired routes and settled suspend history. Six Linux runs passed.
+- [SEC-07](../../design/audit-log.md#8-implementation-status) now has
+  offline replay from a signed predecessor. Before `67846971c` the
+  verifier accepted a sequence wrapping from the largest to the smallest
+  signed 64-bit value in a synthetic chain. The regression now refuses it.
+  The PostgreSQL fixture left all events intact. Hold authority, export
+  custody and enforced expiry are still outstanding.
