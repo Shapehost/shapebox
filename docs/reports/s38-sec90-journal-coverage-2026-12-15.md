@@ -1,8 +1,7 @@
 # S38 journal coverage review, 15 December 2026
 
 **SEC-90 remains open, partially implemented.** This is a source and CI
-selection review at `d11f934e6`. No tests or installed workloads ran for this
-review. The [register](../security/findings-register.md#sec-90) records prior
+selection review at `d11f934e6`. A separate local run follows. No installed workload ran. The [register](../security/findings-register.md#sec-90) records prior
 Linux runs through slice 5g. Those results apply to the revisions cited there.
 
 ## Implemented scope
@@ -36,6 +35,21 @@ excluded.
 - For example, `TestSEC90Slice5gAccountingRepinGuard` is selected.
   `TestSEC90Slice5gAccountsBelowOpenedFleet` and
   `TestSEC90Slice5gClosesDescriptors` need a separate Linux run.
+
+## Supplemental Linux run
+
+The coordinator then ran all 196 named tests at `d11f934e6`, including
+the two slice 5g cases above. All 160 hostruntime and 36 nodeclient tests
+passed without skips. The Go test command used `-p 1 -v -count=1 -timeout
+12m -run "^TestSEC90"` with both packages. Elapsed package times were
+294.377 and 134.747 seconds respectively. There was no race instrumentation.
+
+The [offline fixture setup](../../scripts/ci/linux-fixture-check.sh)
+provided Go 1.27.3 on Linux ARM64 kernel `6.8.0-100-generic`, two CPUs,
+3 GiB memory, private scratch and no network. The test process ran as
+UID 0 with effective capabilities `0x4f` and no new privileges. The
+selection above replaced the script's normal test list. The Go memory
+target was 1450 MiB. Cgroup counters recorded no OOM or kills.
 
 ## Remaining acceptance work
 

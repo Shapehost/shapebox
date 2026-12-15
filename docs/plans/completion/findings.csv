@@ -15,9 +15,9 @@ SEC-13,medium,open,S37,L06,G7,../../security/findings-register.md#sec-13,pending
 SEC-15,medium,open,S33,L13,G7,../../security/findings-register.md#sec-15,pending,
 SEC-16,medium,fixed,G7,,G7,../../security/findings-register.md#sec-16,verify on impact,
 SEC-65,low,fixed,G7,,G7,../../security/findings-register.md#sec-65,verify on impact,
-SEC-82,low,open,S38,,G7,../../security/findings-register.md#sec-82,pending,
+SEC-82,low,open,S38,,G7,../../security/findings-register.md#sec-82,Three direct journal readers checked. Remaining paths and full policy entry still open.,../../reports/sec82-journal-readers-2026-12-15.md
 SEC-86,low,fixed,G7,,G7,../../security/findings-register.md#sec-86,verify on impact,
-SEC-90,low,open,S38,,G7,../../security/findings-register.md#sec-90,pending,
+SEC-90,low,open,S38,,G7,../../security/findings-register.md#sec-90,196 Linux journal checks passed. Remaining descriptor work and installed fleet coverage open.,../../reports/s38-sec90-journal-coverage-2026-12-15.md
 SEC-87,low,accepted-risk,S43,,G7,../../security/findings-register.md#sec-87,check scope,
 SEC-88,low,accepted-risk,S43,,G7,../../security/findings-register.md#sec-88,check scope,
 SEC-68,low,fixed,G7,,G7,../../security/findings-register.md#sec-68,verify on impact,
@@ -100,7 +100,7 @@ REL-07,medium,open,S09,,G7,../../security/findings-register.md#rel-07,fixed with
 REL-08,low,open,S07,L01,G7,../../security/findings-register.md#rel-08,fixed within stated scope. One qualified Linux distribution and kernel combination initially. Select and qualify the exact pair before release.,../../decisions-brief.md#upgrade-and-release
 REL-09,low,open,S07,L16,G7,../../security/findings-register.md#rel-09,Reviewed inventory marker check passed synthetically. Original workaround remains unqualified.,../../runbooks/lw18-preinstall-inventory.md#review-the-historical-boot-workaround
 REL-10,low,fixed,G7,,G7,../../security/findings-register.md#rel-10,verify on impact,
-REL-11,low,open,S09,,G7,../../security/findings-register.md#rel-11,Signed binary SBOM ambiguity refused - guest and kernel coverage open,../../signed-release-archives.md#sboms-and-third-party-notices
+REL-11,low,open,S09,,G7,../../security/findings-register.md#rel-11,Binary SBOM checks and offline image inventories verified. Signing and installed checks remain.,../../reports/desktop-rebuild-2026-12-15.md#offline-software-inventories
 REL-12,low,open,S09,,G7,../../security/findings-register.md#rel-12,Four runtime files and 136 Android package records checked. Production signing and installed checks pending.,../../reports/rel12-android-2026-12-14.md
 REL-13,low,accepted-risk,S43,,G7,../../security/findings-register.md#rel-13,check scope,
 REL-14,high,fixed,G7,,G7,../../security/findings-register.md#rel-14,verify on impact,
@@ -693,7 +693,7 @@ TST-147,low,fixed,G7,,G7,../../security/findings-register.md#tst-147,verify on i
 TST-148,low,fixed,G7,,G7,../../security/findings-register.md#tst-148,verify on impact,
 TST-149,low,fixed,G7,,G7,../../security/findings-register.md#tst-149,verify on impact,
 TST-150,low,fixed,G7,,G7,../../security/findings-register.md#tst-150,verify on impact,
-GOV-01,high,open,S39,,G7,../../security/findings-register.md#gov-01,G1 active on both branches under ruleset 29519131 - G2 review evidence pending,../../ci.md#enabling-required-checks-and-branch-protection-human-step
+GOV-01,high,open,S39,,G7,../../security/findings-register.md#gov-01,G1 active on both branches. G2 review inventory prepared. Owner review remains open.,../../reports/g2-integration-delta-2026-12-15.md
 GOV-02,low,fixed,G7,,G7,../../security/findings-register.md#gov-02,verify on impact,
 GOV-03,low,fixed,G7,,G7,../../security/findings-register.md#gov-03,verify on impact,
 INS-46,high,open,S01,L14,G1,../../security/findings-register.md#ins-46,mixed histories and restricted assignment review passed - installed issuer and L14 open,../../design/teardown-freshness.md

@@ -27,6 +27,14 @@ because the smoke journal requires a root-owned workspace.
 go test -p 1 -race -v -count=3 -run '^Test(SEC82SnapshotIntentAtJournalLimit|SEC82MixedExportJournalReplay|ArtifactGenerationEqualityUsesContent|RestartInodesFromDurableLineage|SnapshotLedgerRetainsUncertainChargeAndReplaysExactly|SnapshotExportClosingRetainsFenceUntilLeaseDrains|SnapshotExportAbsentCancellationIsAtomicTerminalAcrossRestart)$' ./internal/hostruntime
 ```
 
+## Linux repeat
+
+At `fcb84e0c4` all seven tests in the selection above passed once,
+including the root-only case. A static Linux ARM64 test binary ran
+without race instrumentation in a network-disabled Alpine container
+with an init process, UID 0, no capabilities, two CPUs, a 1 GiB memory
+limit and private writable scratch. No fixture warning or skip occurred.
+
 ## Remaining evidence
 
 The [Linux artifact tests](../../internal/hostruntime/generation_policy_artifacts_linux_test.go)

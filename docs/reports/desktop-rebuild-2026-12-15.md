@@ -89,6 +89,22 @@ disks and cleanup. The offline checks leave [LAB-21](../security/findings-regist
 and the two-host gate open. Recheck the agent and source pins if the
 release changes.
 
+## Minimal inventory retrieval
+
+At 05:18 UTC the coordinator started lab02 again inside the approved
+window. The check waited for the network dispatcher to finish and the
+guest clock to synchronize. Five files per minimal build were copied
+read-only and checked against the original verifier records. The package
+tables retain the trailing space in each dpkg status field to preserve
+their exact digests. Only those two tables use the same Git whitespace
+exception as the preceding build.
+
+After graceful shutdown, both inventory checks matched and the shared
+gate reopened. Available parent storage was 124,433,551,360 bytes, with
+70,431,166,464 bytes left after projected active growth. Lab01 remained
+off and the separate CI guest remained running. No image was rebuilt,
+installed or removed during this readback.
+
 ## Offline software inventories
 
 The unsigned [desktop SPDX 2.3 document](evidence/rel12-desktop-4b4fd2469-2026-12-15.spdx.json)
