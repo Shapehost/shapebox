@@ -18,6 +18,7 @@ type Qualification struct {
 type Start struct {
 	Owner         hostruntime.RecoveryOwnerClaim
 	CommandSHA256 string
+	Restart       bool
 }
 type Stop struct{ OperationID string }
 type Delete struct{ OperationID string }
