@@ -1605,3 +1605,10 @@ The report omits identifiers. It cannot authenticate the samples, prove
 prompt collection, establish when qualification ran or verify startup
 without manual intervention. Check units, networking, credentials,
 journal and sweep results separately. Preserve the private records.
+
+## Investigating an emulated extraction failure
+
+If step 1 fails under emulation, keep the failure and the original signed
+inputs. Compare them on a native host and use the [offline replay](../reports/heartbeat-spacing-2026-12-15.md#isolating-the-emulated-failure)
+to narrow the failure. A successful diagnostic cannot replace step 1,
+authorize installation or override a signature or digest mismatch.

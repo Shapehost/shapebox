@@ -214,3 +214,35 @@ containers then verified and extracted the same signed input with matching
 results. A native Linux ARM64 verifier built from the same source agreed
 on all 17 files. The first extraction failure remains unexplained. This
 is separate from the [prior process crash](r8-fresh-install-drill-2026-12-15-fifth.md#candidate).
+
+### Isolating the emulated failure
+
+The [opt-in replay](../../internal/release/drill_replay_test.go) at
+`85531efd3` used the retained disposable archive, signature, manifest and
+public test key. It checks the verified and extracted receipts, file
+creation and sync counts, final parent sync and each extracted file's
+length and SHA-256. It never executes a payload. Supply an absolute,
+private directory containing `release-signing-test.pub.pem` and the
+`build-a` release files for `v0.0.0-drill.1`.
+
+```sh
+SHAPEBOX_TEST_DRILL_ARTIFACTS=/absolute/private/directory \
+  go test -count=5 -failfast -v -run '^TestDrillExtractionReplay$' ./internal/release
+```
+
+Ten native Linux ARM64 replays passed. The first emulated Linux AMD64
+replay stopped with a Go allocator invariant failure in the flate reader
+during extraction. Both binaries used Go 1.27.3 with CGO disabled in
+network-isolated containers with one Go scheduler thread and asynchronous
+preemption disabled. The ARM64 Linux VM used QEMU for x86-64 execution.
+
+A separate program using only the Go standard library reopened the
+same gzip file, streamed at most 512 MiB through SHA-256 and printed the
+byte count and digest per iteration. All ten native Linux ARM64 reads
+and the first four emulated reads returned 120018432 bytes and matched
+the system gzip digest
+`a79d22be49fde0ef521f050b4e784e2776925b79484037c75ae3a7d59ccb2740`.
+The emulated program then faulted while formatting output. That failure
+requires no Shapebox code. It does not explain the earlier validation
+error or establish a specific QEMU or Go defect. Retain the failure and
+require independent native verification before relying on these bytes.
