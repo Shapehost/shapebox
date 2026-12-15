@@ -78,12 +78,13 @@ share/sysusers.d/shapebox-control-plane.conf
    APT update, package lookup and cleanup can propagate 100. Follow-up GETs
    for `noble`, `noble-updates` and `noble-security` InRelease files at
    `20261111T000000Z` returned 503. The [operator check](../../scripts/lab/r8_snapshot_check.py)
-   independently observed three 503 responses at 10:34 UTC. These later
-   observations cannot identify the original error. No build retry,
+   independently observed three 503 responses at 10:34 UTC. At 10:41 UTC
+   all three downloads matched the pinned sizes and hashes on the
+   workstation. These later observations cannot identify the original error. No build retry,
    substitute source or node installation followed.
 - **Workload** — Steps 6–9 were skipped. There was no enrolled node or machine.
-- **Teardown** — Step 10 verified an empty node inventory, no ticket or plan and absent
-   node, helper and network units. The control plane and backup timer
+- **Teardown** — Step 5 found no plan, ticket or installed node services.
+   Step 10 verified an empty node inventory. The control plane and backup timer
    were stopped and disabled. The backup service was stopped. No node
    revocation or reinstall applied.
 - **Final sweep** — Step 11 found no teardown anchors or unclassified names.

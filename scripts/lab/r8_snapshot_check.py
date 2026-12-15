@@ -1,6 +1,7 @@
 """Check the three R8 Ubuntu InRelease downloads against reviewed content pins."""
 import hashlib
 import json
+import re
 import subprocess
 import sys
 
@@ -28,11 +29,26 @@ def probe(suite, pin):
     return 'matched'
 
 
+def supported_curl():
+    # Earlier versions only enforce --max-filesize on known lengths.
+    try:
+        version = subprocess.run(['curl', '-q', '--version'], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 timeout=5, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    match = re.match(rb'curl ([0-9]{1,4})[.]([0-9]{1,4})[.][0-9]+\s', version.stdout)
+    return bool(match and tuple(map(int, match.groups())) >= (8, 4))
+
+
 def main():
     try:
         pins = snapshot_pins()
     except (OSError, ValueError, KeyError, TypeError):
         print('Reviewed snapshot pins unavailable', file=sys.stderr)
+        return 2
+    if not supported_curl():
+        print('Require curl 8.4 or newer', file=sys.stderr)
         return 2
     checks = {suite: probe(suite, pins[suite + '.InRelease']) for suite in SUITES}
     print(json.dumps({'snapshot': SNAPSHOT, 'inrelease_content_only': checks}, sort_keys=True))
