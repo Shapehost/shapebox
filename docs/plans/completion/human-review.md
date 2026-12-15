@@ -1,6 +1,6 @@
 # S41 · Owner review for capped beta
 
-**Updated 15 December 2026. [SEC-01](../../security/findings-register.md#sec-01) remains open.** The [owner chose self-review](../../decisions-brief.md#process-and-governance) on 5 December. Record the lack of independence. This handoff grants no approval, exception or lab access.
+**Updated 16 December 2026. [SEC-01](../../security/findings-register.md#sec-01) remains open.** The [owner chose self-review](../../decisions-brief.md#process-and-governance) on 5 December. Record the lack of independence. This handoff grants no approval, exception or lab access.
 
 ## What the owner needs to decide
 
@@ -12,6 +12,27 @@ Use the [reviewer packet](../../security/reviewer-packet.md) for methods and its
 | Recovery authority | Answer [reboot Q1–Q11](../../design/multi-generation-reboot-contract.md#9-open-questions-for-the-security-reviewer) before steps 3+ or old-boot recovery. Confirm or reopen [CKP-10 Q3, Q5, Q6 and Q8](../../design/checkpoint-damaged-recovery.md#6-questions-for-the-human-owner). For Q10 decide whether damaged ownership journals require a separate operator-only class or D7. Uncertain ownership risks destructive disposal. |
 | Audit retention | Check the [K8 decisions](../../decisions-brief.md#keys-and-custody) against [audit implementation](../../design/audit-log.md#8-implementation-status). On 14 December 2026 the owner confirmed [Q3b legal approval](../../design/audit-log.md#44-personal-data-and-gdpr-style-deletion) only for pseudonymous audit events after account deletion, up to 400 days from each event. Verify expiry and erasure before claiming enforcement. Review other data separately. |
 | Beta scope | [N4 and N5](../../decisions-brief.md#networking) include previews and exclude a direct SSH gateway. For [L17](delegation.md#l17), each operator enabling previews needs a separate browser site and a public suffix plan. For [L03](delegation.md#l03), confirm MFA claims after choosing a login provider. Local accounts remain available. Evaluate each [conditional blocker](../../security/findings-register.md#conditional-blockers-depend-on-beta-scope) against actual promises. Review [optional client delegation](consumer-contract.md) separately if enabled. |
+
+## S04 · Teardown inventory decisions for INS-46
+
+[Ordinary teardown](../../operator/node-teardown-plan.md#a-node-that-qualified-or-ran-machines)
+can retain verified workspaces without a request. Deleted snapshot pairs still
+require inventory. The [four-owner rehearsal](../../reports/joint-inventory-2026-12-16.md#four-owners-in-one-review)
+refused swapped stop or deletion evidence and loss of administrator authority.
+The preview kept both blockers. It issued no request.
+
+For [INS-46](../../security/findings-register.md#ins-46), review the
+[proposed issuer](../../design/teardown-inventory-issuer.md#decisions-and-release-gates)
+before enabling output.
+
+- Decide who may export one node’s history across projects, how to audit disclosure and how to authenticate the transfer. The proposal limits export to an enabled platform administrator.
+- Review DATA as the trusted parent and define which installation owns retained history after reinstall. Unresolved history still blocks teardown.
+- Decide how to bind the export to the plan and recheck authority and freshness before apply. Matching request and graph digests alone cannot establish freshness.
+
+[U3](../../decisions-brief.md#upgrade-and-release) retains the reviewed
+`cp_unverified` decision. [L14](delegation.md#l14) still needs product-issued
+input, an applicable lab plan, check, apply, receipt verification, an unchanged
+workspace and reinstall. A hand-built request or loss override cannot qualify.
 
 ## Changes to review on 15 December
 
