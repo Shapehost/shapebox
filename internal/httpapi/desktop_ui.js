@@ -159,7 +159,7 @@ export class DesktopUI {
    if(this.dead||serial!==this.serial)throw Error('Display handoff interrupted');
    this.id=null;this.key=crypto.randomUUID();this.orientation=value.orientation;this.el('desktop-orientation').value=value.orientation;
    this.rotationPending=!value.ready;this.rotationBlocked=this.rotationPending;
-   this.state(value.ready?'Display changed. Connect creates a fresh session for the selected orientation.':'Rotation pending. Frames, input and screenshot export are unavailable.');
+   this.state(value.ready?'Display changed. Connect creates a fresh session for the selected orientation.':'Waiting for a ready Android display. Frames, input and screenshot export are unavailable.');
   } finally {
    this.orientationChanging=false;
    if(!this.dead&&serial===this.serial){this.busy=false;this.state(this.el('desktop-status').textContent);}
@@ -171,7 +171,7 @@ export class DesktopUI {
   if(!blob||this.dead||this.frame!==frame||frame.session!==this.id||frame.serial!==this.serial||frame.socket!==this.socket)return;
   const url=URL.createObjectURL(blob);try{const link=document.createElement('a');link.href=url;link.download='android-'+this.machine+'-'+frame.session+'-'+frame.captured+'.png';link.click();}finally{URL.revokeObjectURL(url);}
  }
- async close(){if(this.dead||this.busy||!this.id)return;this.disconnect();this.busy=true;this.rotationBlocked=true;const serial=this.serial;this.state('Closing desktop access…');try{await this.revoke(this.id);if(!this.dead&&serial===this.serial){this.id=null;this.key=crypto.randomUUID();this.rotationBlocked=this.rotationPending;this.state(this.rotationPending?'Desktop access closed. Resolve the pending rotation before reconnecting.':'Desktop access closed. Connect creates a new session.');}}finally{if(!this.dead&&serial===this.serial){this.busy=false;this.state(this.el('desktop-status').textContent);}}}
+ async close(){if(this.dead||this.busy||!this.id)return;this.disconnect();this.busy=true;this.rotationBlocked=true;const serial=this.serial;this.state('Closing desktop access…');try{await this.revoke(this.id);if(!this.dead&&serial===this.serial){this.id=null;this.key=crypto.randomUUID();this.rotationBlocked=this.rotationPending;this.state(this.rotationPending?'Desktop access closed. Verify the Android display before reconnecting.':'Desktop access closed. Connect creates a new session.');}}finally{if(!this.dead&&serial===this.serial){this.busy=false;this.state(this.el('desktop-status').textContent);}}}
  dispose(){if(this.dead)return;this.removeOrientation?.();this.disconnect();this.dead=true;for(const remove of this.listeners)remove();this.listeners=[];}
 }
 window.AgentsDesktopUI=DesktopUI;
