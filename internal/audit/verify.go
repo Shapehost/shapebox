@@ -216,6 +216,13 @@ func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 }
 
 func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter bool, retention *retentionScan, check func(Row) error) (Receipt, error) {
+	return verifyDatabaseFrom(ctx, db, NewVerifier(fromSeq), allowWriter, retention, check)
+}
+
+// Derive the first page from the verifier itself so a retained replay
+// cannot accidentally skip the row following its signed predecessor.
+func verifyDatabaseFrom(ctx context.Context, db *sql.DB, v *Verifier, allowWriter bool, retention *retentionScan, check func(Row) error) (Receipt, error) {
+	fromSeq := v.last + 1
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return Receipt{}, err
@@ -257,8 +264,7 @@ func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 		retention.CheckedAt = retention.CheckedAt.UTC()
 		retention.Cutoff = retention.CheckedAt.Add(-eventRetention)
 	}
-	v := NewVerifier(fromSeq)
-	after := max(fromSeq, 1) - 1
+	after := v.last
 	for !v.Failed() {
 		rows, err := tx.QueryContext(ctx, `SELECT `+rowColumns+` FROM `+t.events+` WHERE seq>$1 ORDER BY seq LIMIT $2`, after, PageSize)
 		if err != nil {
