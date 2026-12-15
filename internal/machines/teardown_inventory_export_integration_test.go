@@ -6,9 +6,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,21 +20,35 @@ import (
 
 // Only the integration test can send the review to the node comparator.
 // Independent scope and observations stay outside the signed bytes.
-type MixedTestScope = teardownReviewScope
-type MixedTestEvidence = teardownInventoryEvidence
-type MixedTestAuthority = teardownAssignmentAuthority
-type mixedConsumer = func(teardownproof.SignedReview, MixedTestScope, *MixedTestEvidence, teardownproof.AssignmentHead, teardownproof.Assignments, MixedTestAuthority)
+type InventoryTestProjection struct {
+	Scope        teardownReviewScope
+	ExportSHA256 string
+	Evidence     *teardownInventoryEvidence
+	Head         teardownproof.AssignmentHead
+	Assignments  teardownproof.Assignments
+	Authority    teardownAssignmentAuthority
+}
+type inventoryConsumer = func(teardownproof.SignedReview, InventoryTestProjection)
 
-func CheckMixedSnapshotExport(t *testing.T, consume mixedConsumer) {
+func CheckMixedSnapshotExport(t *testing.T, consume inventoryConsumer) {
+	t.Helper()
+	checkAssignmentExport(t, true, consume)
+}
+
+func CheckOrdinaryExport(t *testing.T, consume inventoryConsumer) {
+	t.Helper()
+	checkAssignmentExport(t, false, consume)
+}
+
+func checkAssignmentExport(t *testing.T, mixed bool, consume inventoryConsumer) {
 	t.Helper()
 	f, _, pool := assignmentReaderFixture(t)
 	prior := machinesDatabase
 	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, t.Context() }
 	defer func() { machinesDatabase = prior }()
-	checkMixedSnapshotOwners(t, "ordinary assignment", func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, ordinary Command) {
+	inspect := func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, set teardownproof.Assignments) {
 		// The restricted reader reconstructs the assignments from real
 		// audit rows. Only the pinned tip and witness custody are simulated.
-		set, _ := fixtureAssignment(scope, ordinary)
 		retained := teardownAssignmentAnchor{NodeID: scope.NodeID, GenerationSHA256: scope.GenerationSHA256, InstallPlanSHA256: scope.InstallPlanSHA256}
 		tip := retained
 		var first, last []byte
@@ -51,7 +68,7 @@ func CheckMixedSnapshotExport(t *testing.T, consume mixedConsumer) {
 			Retained: retained, Witness: public,
 			Fetch: func(_ context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 				if node != scope.NodeID || nonce == [32]byte{} || nonces[nonce] || pool.Stats().InUse != 0 {
-					t.Error("unexpected mixed history challenge")
+					t.Error("unexpected assignment challenge")
 					return teardownAssignmentAnchor{}, nil, ErrConflict
 				}
 				nonces[nonce] = true
@@ -70,14 +87,42 @@ func CheckMixedSnapshotExport(t *testing.T, consume mixedConsumer) {
 		}, time.Now)
 		if err != nil || result == nil || result.head.Anchor != tip || result.head.AssignmentsSHA256 != set.SHA256() ||
 			len(nonces) != 4 || reads != 4 || signs != 1 || !bytes.Equal(body, result.inventory.Body) || !bytes.Equal(sig, result.inventory.Signature) {
-			t.Fatalf("mixed review failed after %d challenges, %d reads and %d signatures: %v", len(nonces), reads, signs, err)
+			t.Fatalf("assignment review failed after %d challenges, %d reads and %d signatures: %v", len(nonces), reads, signs, err)
 		}
 		independent, err := s.teardownEvidence(ctx, scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		consume(result.inventory, scope, independent, result.head, set, authority)
-	})
+		// Retain the signer's input digest and build the checkpoint from
+		// the frozen SQL tip and commands, independently of the result.
+		consume(result.inventory, InventoryTestProjection{
+			Scope: scope, ExportSHA256: fmt.Sprintf("%x", sha256.Sum256(body)), Evidence: independent,
+			Head:        verifiedAssignmentHead{Anchor: tip, AssignmentsSHA256: set.SHA256()},
+			Assignments: set, Authority: authority,
+		})
+	}
+	if mixed {
+		checkMixedSnapshotOwners(t, "ordinary assignment", func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, ordinary Command) {
+			set, _ := fixtureAssignment(scope, ordinary)
+			inspect(s, ctx, scope, key, set)
+		})
+		return
+	}
+	s, first, head, _ := restartedAssignmentFixture(t)
+	ctx := t.Context()
+	if _, err := f.Owner.ExecContext(ctx, "UPDATE node_capacities SET maintenance=true WHERE node_id=$1", first.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := teardownReviewScope{Schema: f.Schema, Actor: "admin", NodeID: first.NodeID, GenerationSHA256: first.NodeGeneration,
+		QualificationChallengeID: teardownFixtureQualificationID, InstallPlanSHA256: strings.Repeat("a", 64), Challenge: strings.Repeat("b", 64), Snapshot: 1, Key: [32]byte(pub)}
+	set, _ := fixtureAssignment(scope, first)
+	set.Owners[0].HeadOperationID = head.OperationID
+	set.Owners[0].CommandSHA256 = head.SHA256()
+	inspect(s, ctx, scope, key, set)
 }
 
 // Use the independently retained admission command and a synthetic tip here.

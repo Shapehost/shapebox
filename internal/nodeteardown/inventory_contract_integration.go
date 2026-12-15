@@ -17,10 +17,10 @@ import (
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
-// MixedInventoryFixture supplies a separately read PostgreSQL projection,
-// retained admission command and simulated checkpoint. None of these inputs
+// InventoryFixture supplies a separately read PostgreSQL projection,
+// retained command and simulated checkpoint. None of these inputs
 // is derived from the signed body by the node.
-type MixedInventoryFixture struct {
+type InventoryFixture struct {
 	Actor, NodeID, InstallPlanSHA256, GenerationSHA256, Challenge, ExportSHA256 string
 	QualificationChallengeID, QualificationReceiptSHA256, MachineIDHash         string
 	Snapshot                                                                    uint64
@@ -36,7 +36,17 @@ type MixedInventoryFixture struct {
 // CheckMixedInventoryFixture exercises the portable reviewer only. The
 // witness, execution key, decision and local walks are synthetic. No plan,
 // preview, signed evidence or authority is returned to the calling test.
-func CheckMixedInventoryFixture(t *testing.T, signed teardownproof.SignedReview, f MixedInventoryFixture, want bool) {
+func CheckMixedInventoryFixture(t *testing.T, signed teardownproof.SignedReview, f InventoryFixture, want bool) {
+	t.Helper()
+	checkInventoryFixture(t, signed, f, false, want)
+}
+
+func CheckOrdinaryInventoryFixture(t *testing.T, signed teardownproof.SignedReview, f InventoryFixture, want bool) {
+	t.Helper()
+	checkInventoryFixture(t, signed, f, true, want)
+}
+
+func checkInventoryFixture(t *testing.T, signed teardownproof.SignedReview, f InventoryFixture, ordinary, want bool) {
 	t.Helper()
 	encode := func(v any) []byte {
 		raw, err := json.Marshal(v)
@@ -85,7 +95,7 @@ func CheckMixedInventoryFixture(t *testing.T, signed teardownproof.SignedReview,
 		},
 	}
 	// Reconstruct the simulated local journals and terminals independently
-	// of the export, including the original fork and its restarted head.
+	// of the export, including the restarted head when present.
 	owners := make([]hostruntime.RecoveryOwnerClaim, len(f.Owners))
 	records := make([]hostruntime.TeardownTerminal, len(f.Owners))
 	for i, e := range f.Owners {
@@ -95,30 +105,42 @@ func CheckMixedInventoryFixture(t *testing.T, signed teardownproof.SignedReview,
 			records[i].OrdinaryCommandSHA256 = f.Ordinary.CommandSHA256
 		}
 	}
-	index, ok := pairedIndex(f.Paired, owners)
-	if !ok {
-		t.Fatal("incomplete comparison fixture")
-	}
-	journal := index.journalOwners(owners)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	got, err := review.verify(ctx, signed, local, func(v inventoryPreview, subset []hostruntime.RecoveryOwnerClaim, keys inventoryWalkKeys, digest string) (inventoryPairedIndex, bool) {
-		walks++
-		return index, len(journal) == 2 && slices.Equal(journal, subset) && slices.Equal(owners, v.Owners) &&
-			v.QualificationReceiptSHA256 == f.QualificationReceiptSHA256 && keys.inventoryQualification == authority.Qualification &&
-			pairedTerminalsMatch(v.NodeID, f.GenerationSHA256, local.Owners, records) && pairedAssignmentsMatch(v, journal, records, digest)
-	}, func() bool { rechecks++; return true })
+	var got verifiedInventory
+	recheck := func() bool { rechecks++; return true }
+	if ordinary {
+		got, err = review.verifyOrdinary(ctx, signed, local, func(c context.Context, keys inventoryWalkKeys) (ordinaryObservation, error) {
+			walks++
+			if c != ctx || keys.inventoryQualification != authority.Qualification || keys.inventoryKey != base64.RawURLEncoding.EncodeToString(f.Key[:]) || keys.witnessKey != base64.RawURLEncoding.EncodeToString(f.Witness) {
+				t.Fatal("wrong ordinary review inputs")
+			}
+			return ordinaryObservation{NoPairedHistory: true, QualificationReceiptSHA256: f.QualificationReceiptSHA256, GenerationSHA256: f.GenerationSHA256, Terminals: records}, nil
+		}, recheck)
+	} else {
+		index, ok := pairedIndex(f.Paired, owners)
+		if !ok {
+			t.Fatal("incomplete comparison fixture")
+		}
+		journal := index.journalOwners(owners)
+		got, err = review.verify(ctx, signed, local, func(v inventoryPreview, subset []hostruntime.RecoveryOwnerClaim, keys inventoryWalkKeys, digest string) (inventoryPairedIndex, bool) {
+			walks++
+			return index, len(journal) == 2 && slices.Equal(journal, subset) && slices.Equal(owners, v.Owners) &&
+				v.QualificationReceiptSHA256 == f.QualificationReceiptSHA256 && keys.inventoryQualification == authority.Qualification &&
+				pairedTerminalsMatch(v.NodeID, f.GenerationSHA256, local.Owners, records) && pairedAssignmentsMatch(v, journal, records, digest)
+		}, recheck)
+	}
 	if !want {
 		if (!inventoryKeyPresent(f.Witness) && (reads != 0 || observations != 0)) || !inventoryKeyPresent(f.Key[:]) && len(nonces) != 0 {
 			t.Fatal("missing key reached checkpoint or witness")
 		}
 		if err != errInventoryPreview || !reflect.DeepEqual(got, verifiedInventory{}) {
-			t.Fatal("refusal exposed mixed review evidence")
+			t.Fatal("refusal exposed review evidence")
 		}
 		return
 	}
 	if err != nil || walks != 3 || observations != 3 || len(nonces) != 3 || reads != 4 || rechecks != 1 || got.checkpointSHA256 != FileSHA256(checkpoint) ||
 		got.preview.ExportSHA256 != FileSHA256(signed.Body) || !bytes.Equal(got.signed.Body, signed.Body) || !bytes.Equal(got.signed.Signature, signed.Signature) {
-		t.Fatalf("mixed review mismatch after %d observations, %d walks, %d challenges, %d checkpoint reads and %d rechecks: %v", observations, walks, len(nonces), reads, rechecks, err)
+		t.Fatalf("inventory review mismatch after %d observations, %d walks, %d challenges, %d checkpoint reads and %d rechecks: %v", observations, walks, len(nonces), reads, rechecks, err)
 	}
 }

@@ -155,6 +155,15 @@ func TestInventoryIssuerPreview(t *testing.T) {
 				return f
 			}
 
+			t.Run("ordinary only", func(t *testing.T) {
+				f := mixed()
+				f.c.Paired = nil
+				f.c.Machines = f.c.Machines[2:]
+				f.l.Owners = f.l.Owners[2:]
+				f.l.Decision = encode(f.d)
+				testOrdinaryReview(t, f.c, f.a, f.l, key)
+			})
+
 			t.Run("one use", func(t *testing.T) {
 				f := mixed()
 				signed := sign(&f, encode(f.c))

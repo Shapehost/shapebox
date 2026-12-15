@@ -51,18 +51,9 @@ func assignmentReaderFixture(t *testing.T) (rolesplittest.Fixture, string, *sql.
 	return f, role, pool
 }
 
-func TestTeardownAssignmentRead(t *testing.T) {
-	f, role, pool := assignmentReaderFixture(t)
-	ctx := t.Context()
-	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, ctx }
-	defer func() { machinesDatabase = superuserMachinesDatabase }()
-	s, db, _, cert, first, _ := teardownStoreFixture(t)
-	exec := func(q string, args ...any) {
-		t.Helper()
-		if _, err := db.ExecContext(ctx, q, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
+func restartedAssignmentFixture(t *testing.T) (*Store, Command, Command, Deletion) {
+	t.Helper()
+	s, db, ctx, cert, first, _ := teardownStoreFixture(t)
 	stop, _, err := s.Stop(ctx, "operator", execProject, first.MachineID, "stop")
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +85,22 @@ func TestTeardownAssignmentRead(t *testing.T) {
 	}
 	if _, _, err := s.CompleteDelete(ctx, cert, deleteReceipt(*head, d, prior)); err != nil {
 		t.Fatal(err)
+	}
+	return s, first, *head, d
+}
+
+func TestTeardownAssignmentRead(t *testing.T) {
+	f, role, pool := assignmentReaderFixture(t)
+	ctx := t.Context()
+	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, ctx }
+	defer func() { machinesDatabase = superuserMachinesDatabase }()
+	s, first, head, d := restartedAssignmentFixture(t)
+	db := f.Owner
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
 	}
 	exec("UPDATE node_capacities SET maintenance=true WHERE node_id='node-a'")
 	// Only this fixture copies the old point and current tip from SQL.

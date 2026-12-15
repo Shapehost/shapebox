@@ -9,11 +9,10 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
-// Private mixed-history preview only. Pin the full result of the independent
+// Private witnessed preview only. Pin the full result of the independent
 // chain review, including the assignment digest. The v1 witness signs only
 // the anchor, so a valid reply alone cannot authenticate that digest.
 type inventoryWitness struct {
@@ -42,7 +41,11 @@ type verifiedInventory struct {
 }
 
 func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, local inventoryObservation, read inventoryPairedReader, recheck func() bool) (verifiedInventory, error) {
-	if ctx == nil || r.observe == nil || read == nil || recheck == nil || len(signed.Body) > 4<<20 || len(signed.Signature) != ed25519.SignatureSize {
+	return r.verifyHistory(ctx, signed, local, inventoryWalk{paired: read}, recheck)
+}
+
+func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExport, local inventoryObservation, walk inventoryWalk, recheck func() bool) (verifiedInventory, error) {
+	if ctx == nil || r.observe == nil || (walk.paired == nil) == (walk.ordinary == nil) || recheck == nil || len(signed.Body) > 4<<20 || len(signed.Signature) != ed25519.SignatureSize {
 		return verifiedInventory{}, errInventoryPreview
 	}
 	// Pin the input across authority callbacks that may reuse buffers.
@@ -78,12 +81,7 @@ func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, loc
 		w.key = bytes.Clone(w.key)
 		// Pass the same pinned witness key to the installed trust check,
 		// even if a callback later reuses the caller's key buffer.
-		witnessKey := base64.RawURLEncoding.EncodeToString(w.key)
-		walk := read
-		read = func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, keys inventoryWalkKeys, assignments string) (inventoryPairedIndex, bool) {
-			keys.witnessKey = witnessKey
-			return walk(v, journal, keys, assignments)
-		}
+		walk.witnessKey = base64.RawURLEncoding.EncodeToString(w.key)
 		var initial teardownproof.AssignmentHead
 		check := func() bool {
 			if expired() {
@@ -112,7 +110,7 @@ func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, loc
 	// The independent review deadline may precede the signed expiry.
 	// Do not start the last walk if rebuilding the plan exhausted it.
 	boundedRecheck := func() bool { return !expired() && recheck() && !expired() }
-	preview, err := verifyInventoryPreview(signed, source, local, time.Now, read, boundedRecheck, confirmCheckpoint)
+	preview, err := verifyHistoryPreview(signed, source, local, time.Now, walk, boundedRecheck, confirmCheckpoint)
 	if err != nil || expired() {
 		return verifiedInventory{}, errInventoryPreview
 	}
