@@ -29,6 +29,51 @@ Both cases also passed a separate single iteration with `-race`, and
 `go vet ./internal/hostruntime` passed. The two-CPU setting limits Go
 parallelism. It does not reserve CPU time or isolate storage.
 
+## Linux ARM64 repeat
+
+At `5b9043628`, a second run used Go 1.27.3 and Alpine 3.25.0 under
+Colima on the same Mac. The median fell by 33.8% with two workers.
+Both files were on tmpfs, so these results measure memory-backed reads
+and hashing. They cannot establish performance on physical disks or AMD64.
+
+| Mode | Five samples in ms per pair, five iterations each | Median ms |
+| --- | --- | ---: |
+| Serial | 155.294, 145.221, 151.183, 145.517, 149.873 | 149.873 |
+| Two workers | 100.372, 99.207, 99.209, 106.610, 97.528 | 99.209 |
+
+The container reported a CPU quota of 200000 per 100000 microseconds,
+a 1280 MiB memory limit, a peak of 458534912 bytes and zero effective
+capabilities. Scratch was empty after the benchmark. The package warned
+about a missing machine ID, shared non-executable temporary directory and
+unwritable home. This selected benchmark requires none of the privileged
+fixtures and passed. No other Linux tests ran in this container.
+
+Reproduce with a local ARM64 Alpine 3 image.
+
+```sh
+(
+  set -eu
+  scratch=$(mktemp -d)
+  trap 'rm -f "$scratch/bench.test" && rmdir "$scratch"' EXIT
+  CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOMAXPROCS=2 go test -c \
+    -o "$scratch/bench.test" ./internal/hostruntime
+  docker --context colima run --rm --pull=never -i --network none \
+    --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --cpus=2 --memory=1280m --memory-swap=1280m --pids-limit=64 \
+    --user=65534:65534 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777 \
+    --tmpfs /run:rw,exec,nosuid,nodev,size=96m,mode=1777 -e GOMAXPROCS=2 \
+    alpine:3 sh -ec '
+      cat >/run/bench.test
+      chmod 700 /run/bench.test
+      cat /etc/alpine-release /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max
+      grep CapEff /proc/self/status
+      /run/bench.test -test.cpu=2 -test.run="^$" -test.bench="^BenchmarkProfileDiskVerification$" -test.benchtime=5x -test.count=5 -test.timeout=120s
+      cat /sys/fs/cgroup/memory.peak
+      ls -A /tmp
+    ' <"$scratch/bench.test"
+)
+```
+
 ## Production constraints
 
 The [generation contract](../generation-measurement.md#coalesced-validation)
