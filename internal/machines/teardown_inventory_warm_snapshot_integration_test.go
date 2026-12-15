@@ -14,7 +14,7 @@ import (
 
 // A warm resume owns the running incarnation, but the original create still
 // owns both disks. Exercise real store admissions with synthetic node receipts.
-func TestTeardownWarmSnapshotSourceRefused(t *testing.T) {
+func TestTeardownWarmSnapshotSource(t *testing.T) {
 	s, ctx, template, q := teardownSnapshotNode(t)
 	cert := deliveryCert(t, s.db, ctx, "node-a")
 	initial := execStoreMachine(t, s, ctx, cert, template, "initial")
@@ -138,15 +138,71 @@ func TestTeardownWarmSnapshotSourceRefused(t *testing.T) {
 	if _, err = checkpointDeletedBinding(row, initial.OperationID, execProject, head.NodeID, head.NodeGeneration, cleanup.ProfileSHA256, head.OperationID); err != nil {
 		t.Fatal("checkpoint deletion binding", err)
 	}
-	// The issuer currently routes any capture to ordinary machine deletion.
-	// The warm branch also excludes snapshot history, even a deleted pair.
-	if err = teardownDeletedOwners(ctx, tx, head.NodeID, g, []hostruntime.RecoveryOwnerClaim{owner}); !errors.Is(err, ErrConflict) {
-		t.Fatal("mixed owner", err)
+
+	if err = teardownCheckpointDeletion(ctx, tx, owner, head.NodeID, head.NodeGeneration); !errors.Is(err, ErrConflict) {
+		t.Fatal("accepted checkpoint without its verified capture", err)
+	}
+	for name, change := range map[string]func(*teardownSnapshotEvidence){
+		"wrong source":   func(e *teardownSnapshotEvidence) { e.Source = initial },
+		"wrong owner":    func(e *teardownSnapshotEvidence) { e.Capture.DiskOwnerOperationID = head.OperationID },
+		"wrong stop":     func(e *teardownSnapshotEvidence) { e.Capture.StopOperationID = initial.OperationID },
+		"wrong shutdown": func(e *teardownSnapshotEvidence) { e.Capture.ShutdownEvidenceSHA256 = strings.Repeat("0", 64) },
+		"changed disk":   func(e *teardownSnapshotEvidence) { e.Manifest.Data.Bytes++ },
+		"before stop":    func(e *teardownSnapshotEvidence) { e.Manifest.CreatedAt = terminal.StoppedAt.Add(-time.Millisecond) },
+		"after cleanup": func(e *teardownSnapshotEvidence) {
+			e.Manifest.CreatedAt = result.Deleted.DeletedAt.Add(time.Millisecond)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := history[0]
+			change(&changed)
+			if err := teardownWarmCaptures(ctx, tx, owner, head, terminal, result, []teardownSnapshotEvidence{changed}); !errors.Is(err, ErrConflict) {
+				t.Fatal("accepted changed warm capture", err)
+			}
+		})
 	}
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.teardownEvidence(ctx, teardownFixtureSchema(ctx, s), "admin", head.NodeID, head.NodeGeneration, q.OperationID); !errors.Is(err, ErrConflict) || got != nil {
-		t.Fatal("expected issuer refusal", err)
+	got, err := s.teardownEvidence(ctx, teardownFixtureSchema(ctx, s), "admin", head.NodeID, head.NodeGeneration, q.OperationID)
+	want := teardownTerminalProof{Owner: owner, HeadOperationID: head.OperationID, GenerationSHA256: head.NodeGeneration, StopSHA256: checkpointDeletedDigest(stopped.Status), DeleteSHA256: checkpointDeletedDigest(result)}
+	if err != nil || got == nil || len(got.Owners) != 1 || got.Owners[0] != want || len(got.ordinary) != 0 || got.Paired == nil || len(got.Paired.Snapshots) != 1 || len(got.Paired.Restores) != 0 {
+		t.Fatal("wrong terminal or capture count", err)
+	}
+	pairProof := got.Paired.Snapshots[0]
+	if pairProof.Binding != history[0].Binding || pairProof.CaptureSHA256 != c.SHA256() || pairProof.DeleteSHA256 != pair.Command.SHA256() {
+		t.Fatal("wrong warm pair")
+	}
+	checkSignedPairedReview(t, s, ctx, head.NodeID, q.OperationID, got)
+
+	for name, query := range map[string]string{
+		"stop replay digest":  `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE action='machine.stop'`,
+		"stop completion":     `UPDATE machine_stops SET completion=completion-'compute_released'`,
+		"attempt missing":     `DELETE FROM checkpoint_resume_attempts`,
+		"changed cleanup":     `UPDATE operations SET observed_state='{}' WHERE action='machine.checkpoint.delete'`,
+		"changed assignment":  `UPDATE machine_command_receipts SET command_sha256=repeat('0',64) WHERE operation_id IN (SELECT resume_operation_id FROM machine_checkpoints)`,
+		"capture target":      `UPDATE disk_snapshots SET command=jsonb_set(command,'{source_start_operation_id}',command->'disk_owner_operation_id')`,
+		"deleted pair digest": `UPDATE snapshot_operations SET result_sha256=decode(repeat('00',32),'hex') WHERE action='delete'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			tx, err := s.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err = tx.ExecContext(ctx, "SET LOCAL session_replication_role=replica"); err != nil {
+				t.Fatal(err)
+			}
+			res, err := tx.ExecContext(ctx, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				t.Fatal("expected one changed row", n, err)
+			}
+			if err = teardownDeletedOwners(ctx, tx, head.NodeID, g, []hostruntime.RecoveryOwnerClaim{owner}); !errors.Is(err, ErrConflict) {
+				t.Fatal("accepted changed history", err)
+			}
+		})
 	}
 }

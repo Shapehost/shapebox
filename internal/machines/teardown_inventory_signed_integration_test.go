@@ -320,8 +320,17 @@ func checkSignedPairedReview(t *testing.T, s *Store, ctx context.Context, node, 
 		owners[i] = e.Owner
 	}
 	snapshots, restores, ok := claims.Paired.Index(owners)
-	pair, restore := want.Paired.Snapshots[0], want.Paired.Restores[0]
-	if !ok || len(snapshots) != 1 || len(restores) != 1 || snapshots[pair.Binding.SnapshotID] != pair || restores[restore.OperationID] != restore {
+	if !ok || len(snapshots) != len(want.Paired.Snapshots) || len(restores) != len(want.Paired.Restores) {
 		t.Fatal("signed pair incompatible with node comparison")
+	}
+	for _, pair := range want.Paired.Snapshots {
+		if snapshots[pair.Binding.SnapshotID] != pair {
+			t.Fatal("signed capture changed")
+		}
+	}
+	for _, restore := range want.Paired.Restores {
+		if restores[restore.OperationID] != restore {
+			t.Fatal("signed restore changed")
+		}
 	}
 }
