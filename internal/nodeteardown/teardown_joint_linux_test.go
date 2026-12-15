@@ -134,7 +134,7 @@ func TestTeardownJointOrdinaryComparator(t *testing.T) {
 			},
 			fetch: func(_ context.Context, node string, nonce [32]byte) (teardownproof.AssignmentAnchor, []byte, error) {
 				locked()
-				if node != q.NodeID || nonce == [32]byte{} || challenges[nonce] || len(challenges) >= 3 {
+				if node != q.NodeID || nonce == [32]byte{} || challenges[nonce] || len(challenges) >= 4 {
 					t.Fatal("unexpected challenge")
 				}
 				challenges[nonce] = true
@@ -188,5 +188,23 @@ func TestTeardownJointOrdinaryComparator(t *testing.T) {
 	}
 	must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))
 	must(unix.Flock(int(other.Fd()), unix.LOCK_UN))
+	// Use a genuine fourth SQL witness response. Substitute only the local
+	// deletion digest, leaving the workspace, SQL signature and head alone.
+	forged := local
+	forged.Owners = slices.Clone(local.Owners)
+	forged.Owners[0].DeleteSHA256 = sum([]byte("substituted local deletion"))
+	if forged.Owners[0] == local.Owners[0] {
+		t.Fatal("missing terminal substitution")
+	}
+	rejected, err = previewOrdinaryInventoryIn(ctx, env, in, signed, review, forged, q.OldGeneration, input.Receipt)
+	if err != errInventoryPreview || !reflect.DeepEqual(rejected, pairedInventoryReview{}) || ctx.Err() != nil ||
+		locks != 3 || builds != 4 || drains != 7 || reads != 5 || checkpoints != 6 || len(challenges) != 4 {
+		t.Fatal("substituted local terminal did not refuse after a fresh challenge", err, locks, builds, drains, reads, checkpoints, len(challenges))
+	}
+	must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+	must(unix.Flock(int(other.Fd()), unix.LOCK_UN))
+	if !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {
+		t.Fatal("SQL export changed during refusal checks")
+	}
 	send(jointtest.Done{ExportSHA256: got.preview.ExportSHA256})
 }
