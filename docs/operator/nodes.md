@@ -430,8 +430,8 @@ for each:
 | `qualification recovery pending; explicit recovery required (<condition>)` | A `qualification-recover` started but did not finish. From the release after REV_S3, `<condition>` names what the retained progress waits on, so the marker no longer hides it. It is one of the other reasons in this table, or `no challenge retained for the request key`, `started smoke has no retained receipt`, `started smoke fenced as absent`, `retained receipt not accepted`, `accepted qualification retained` or `challenge retained, smoke not started`. Earlier releases log the reason without the condition. |
 | `unresolved qualification on previous generation; recovery required` | The host generation changed while a started smoke had no receipt. From the release after REV_S3, the agent first reads the helper's history for that operation (read-only) at each heartbeat. A clean receipt there ends the attempt by itself ([generation change during a smoke](#other-qualification-states-that-keep-the-agent-up)). This reason remains only when the helper has no record, the lookup fails, or cleanup was not verified. |
 
-**What the node looks like.** The agent keeps running. Every 30 s it
-heartbeats, runs lifecycle reconciliation and checks for revocation. Each
+**What the node looks like.** The agent keeps running. It targets 30 s
+between heartbeat starts and checks revocation each pass. Each
 iteration logs two lines:
 
 ```
@@ -1397,3 +1397,21 @@ state directory belongs to the agent user (UID 61002, mode `0700`), so a
 compromised agent can rewrite the file: raise it to deny later releases on
 this node until host root repairs it, or lower or delete it. Installing an
 older binary still needs host root.
+
+## Qualification renewal timing
+
+The control plane accepts a successful smoke result for 15 minutes.
+For a current acceptance the agent checks the remaining time on each
+heartbeat. It starts renewal when that time falls to the duration of
+the last accepted smoke plus 45 seconds, bounded between 60 and 180
+seconds. That margin allows one target heartbeat interval and 15 seconds
+of overhead. The duration comes from the validated receipt and survives
+an agent restart.
+
+For example, after an 83-second smoke the agent targets renewal with
+128 seconds left. With a 15-second smoke it keeps the original 60-second
+window. The check can run late during long generation probes or lifecycle
+operations. Track [heartbeat timing and generation outcomes](../generation-measurement.md#heartbeat-timing)
+separately. A missing generation or expired heartbeat can still remove
+readiness. Earlier scheduling gives no extra validity to existing
+receipts and does not retry failed operations.

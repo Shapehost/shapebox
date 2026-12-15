@@ -765,14 +765,29 @@ creation: the helper passes the table text to `nft -f -` on standard input.
 
 ### 6. Workload (25 min)
 
-Read `shapebox user nodes` again before setting capacity. Verify the
-same node ID and pool, a recent heartbeat, Ready state, current Linux
-smoke and approved artifact policy. Preserve the sequence and heartbeat
-time at both checks. If readiness was lost, stop before mutation and
-record the refusal. Review the [generation metrics](../generation-measurement.md)
-before stopping the helper. Confirm zero machines and owners for the
-enrolled cleanup path in step 10. Stop both observers as in step 7.
-Do not cancel a redeemed ticket or assume a failed smoke receipt.
+Start with the Ready observation from step 5. Poll `shapebox user nodes`
+before setting capacity until two further heartbeat sequences have
+advanced. Repeated reads of one sequence do not count. Preserve times,
+sequences and any loss of readiness. Check the same node ID and pool,
+Ready state, current Linux smoke, approved artifact policy and a heartbeat
+less than two minutes old at each observation. If a sequence was missed,
+record the gap. A later Ready sample cannot establish continuous readiness.
+
+If readiness fails before the first mutation, record step 6 as failed.
+Review the [generation metrics](../generation-measurement.md) before
+stopping the helper. Stop both observers as in step 7. Check the project
+and all machine states, confirm no capacity or workload mutation occurred
+and use the enrolled cleanup path in step 10. Do not cancel a redeemed
+ticket. Skip steps 7–9 and 12 and record the reason.
+
+For this pre-workload path require zero owners, zero completed deletes,
+zero accepted losses, retained qualification evidence and no unattributed
+objects. Record any failed unit as a finding. For a stopped failed helper
+follow [the teardown conditions](../operator/node-teardown-apply.md)
+and verify no process, populated cgroup or runtime directory remains.
+Never restart to clear an error. Verify the teardown receipt, revoke
+the enrolled identity and confirm Revoked. Skip reinstall and complete
+step 11 and the stopped-before-workload review in step 13.
 
 The artifact policy is registered (step 5). Set the node capacity and project
 quota, register the template, then create one persistent Linux machine and wait
@@ -781,7 +796,14 @@ until it runs, with the commands of the
 (`shapebox user node-capacity-set`, `project-quota-set`, `template-register`,
 `create`, `watch` on the create operation, `machines`).
 
-**Leave the machine running for step 7.** While it runs:
+**Leave the machine running for step 7.** Track heartbeat times and
+qualification renewal under workload. Check that the accepted qualification
+advanced, rather than relying on repeated reads of the same receipt.
+Record any demotion or missed interval, including during renewal. If
+renewal is unobserved, leave sustained readiness open. Preserve time
+for workload deletion and teardown.
+
+While it runs:
 
 ```sh
 ip -d link show | grep -B4 'alias shapebox:'
