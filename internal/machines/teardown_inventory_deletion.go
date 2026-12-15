@@ -67,6 +67,9 @@ func (evidence *teardownInventoryEvidence) teardownOwnerDeletion(ctx context.Con
 // so missing command, acknowledgement or observation evidence cannot hide one.
 func (evidence *teardownInventoryEvidence) teardownOrdinaryCommands(ctx context.Context, tx *sql.Tx, owner hostruntime.RecoveryOwnerClaim, node, generation string, deletion hostruntime.DeleteReceipt, fork hostruntime.RecoveryRestoreBinding) error {
 	request := sha256.Sum256(stopRequestBytes(owner.MachineID))
+	// Delete can request its own stop only for the incarnation it deletes.
+	implicitBody, _ := json.Marshal(map[string]string{"machine_id": owner.MachineID, "delete_operation_id": deletion.DeleteOperationID})
+	implicit := sha256.Sum256(implicitBody)
 	rows, err := tx.QueryContext(ctx, `
  SELECT i.operation_id,i.assignment_id,i.generation,e.payload,COALESCE(a.command_sha256,''),
    COALESCE(o.action,''),v.report,v.request_sha256,COALESCE(v.report_key,''),v.receipt,v.received_at,
@@ -89,9 +92,13 @@ func (evidence *teardownInventoryEvidence) teardownOrdinaryCommands(ctx context.
  LEFT JOIN machine_stops s ON s.create_operation_id=i.operation_id
  LEFT JOIN operations so ON so.id=s.operation_id AND so.project_id=m.project_id AND so.action='machine.stop'
    AND s.machine_id=i.machine_id AND s.node_id=i.node_id
-   AND so.desired_state=jsonb_build_object('machine_id',s.machine_id) AND so.request_sha256=$3
+   AND ((so.desired_state=jsonb_build_object('machine_id',s.machine_id) AND so.request_sha256=$3)
+     OR (d.create_operation_id=i.operation_id AND d.operation_id=$4
+       AND so.idempotency_key='delete:'||d.operation_id
+       AND so.desired_state=jsonb_build_object('machine_id',s.machine_id,'delete_operation_id',d.operation_id)
+       AND so.request_sha256=$5))
    AND so.status='succeeded' AND so.observed_state=s.runtime_receipt
- WHERE i.machine_id=$1 ORDER BY i.generation`, owner.MachineID, fork.SnapshotID, request[:])
+ WHERE i.machine_id=$1 ORDER BY i.generation`, owner.MachineID, fork.SnapshotID, request[:], deletion.DeleteOperationID, implicit[:])
 	if err != nil {
 		return err
 	}
