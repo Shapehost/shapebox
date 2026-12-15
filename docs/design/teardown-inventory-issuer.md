@@ -483,7 +483,7 @@ child checked both mutation descriptors against single-link workspace
 files. It read the graph, service drain, journal, trust and qualification
 evidence under an exclusive DATA lock.
 
-With the initial test from `8f6c4aeb9` on the earlier `0fc98fd00` code,
+With the initial test from `8f6c4aeb9` (same files published at `b61afeb83`) on the earlier `0fc98fd00` code,
 changing either the qualification receipt or the deleted snapshot record
 during the last authority observation failed to produce the required
 refusal. The stable controls ran two local walks instead of the expected

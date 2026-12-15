@@ -3,7 +3,7 @@
 **A successful qualification can leave a heartbeat gap longer than two
 minutes.** On 15 December, two separate Linux ARM64 containers ran the
 [agent timing test](../../cmd/node-agent/heartbeat_timing_linux_test.go)
-at `51595f446` against their own loopback mTLS fixtures. The 40-second
+at `51595f446` (same test files published at `894998f33`) against their own loopback mTLS fixtures. The 40-second
 generation observation finished inside the
 [45-second helper budget](../generation-measurement.md#heartbeat-timing).
 The second heartbeat still arrived 4.030 seconds past the
