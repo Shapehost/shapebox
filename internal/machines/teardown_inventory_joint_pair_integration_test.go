@@ -8,8 +8,10 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
-	"encoding/json"
+
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,13 +23,13 @@ import (
 // Expected evidence comes from delivered commands and the Linux responses,
 // independently of the SQL review's reconstruction of those same records.
 type jointPairEvidence struct {
-	sourceDeleteSHA256 string
-	fork               teardownproof.Terminal
-	capture            teardownproof.Snapshot
-	restore            hostruntime.RecoveryRestoreBinding
+	source  teardownproof.Terminal
+	fork    teardownproof.Terminal
+	capture teardownproof.Snapshot
+	restore hostruntime.RecoveryRestoreBinding
 }
 
-func jointSnapshotFork(t *testing.T, ctx context.Context, s *Store, cert *x509.Certificate, source Command, send, receive func(any), runToStop func(Command) hostruntime.PersistentStatus, remove func(Command) string) jointPairEvidence {
+func jointSnapshotFork(t *testing.T, ctx context.Context, s *Store, cert *x509.Certificate, source Command, terminal teardownproof.Terminal, send, receive func(any), runToStop func(Command) hostruntime.PersistentStatus, remove func(Command) string) jointPairEvidence {
 	t.Helper()
 	snapshot := func(c hostruntime.SnapshotCommand) hostruntime.SnapshotResult {
 		t.Helper()
@@ -46,12 +48,12 @@ func jointSnapshotFork(t *testing.T, ctx context.Context, s *Store, cert *x509.C
 		}
 		return r
 	}
-	snap, replay, err := s.CreateSnapshot(ctx, "operator", execProject, source.MachineID, "capture")
+	snap, replay, err := s.CreateSnapshot(ctx, "operator", execProject, source.MachineID, "capture-"+source.OperationID)
 	if err != nil || replay {
 		t.Fatal("capture", err)
 	}
 	ready := snapshot(snap.Command)
-	m, replay, err := s.RestoreSnapshot(ctx, "operator", execProject, snap.ID, "restore")
+	m, replay, err := s.RestoreSnapshot(ctx, "operator", execProject, snap.ID, "restore-"+snap.ID)
 	if err != nil || replay {
 		t.Fatal("restore", err)
 	}
@@ -72,8 +74,8 @@ func jointSnapshotFork(t *testing.T, ctx context.Context, s *Store, cert *x509.C
 	send(spec)
 	stopped := runToStop(*fork)
 	deleted := remove(*fork)
-	sourceDelete := remove(source)
-	pair, replay, err := s.DeleteSnapshot(ctx, "operator", execProject, snap.ID, "delete-pair")
+	terminal.DeleteSHA256 = remove(source)
+	pair, replay, err := s.DeleteSnapshot(ctx, "operator", execProject, snap.ID, "delete-pair-"+snap.ID)
 	if err != nil || replay {
 		t.Fatal("delete pair", err)
 	}
@@ -82,7 +84,7 @@ func jointSnapshotFork(t *testing.T, ctx context.Context, s *Store, cert *x509.C
 		t.Fatal("snapshot changed during restore")
 	}
 	return jointPairEvidence{
-		sourceDeleteSHA256: sourceDelete,
+		source: terminal,
 		fork: teardownproof.Terminal{
 			Owner:           hostruntime.RecoveryOwnerClaim{OwnerOperationID: fork.OperationID, MachineID: fork.MachineID, ProjectID: execProject},
 			HeadOperationID: fork.OperationID, GenerationSHA256: fork.NodeGeneration,
@@ -97,9 +99,9 @@ func jointSnapshotFork(t *testing.T, ctx context.Context, s *Store, cert *x509.C
 	}
 }
 
-// Both owners have paired evidence. There is no unpaired assignment for
+// All owners have paired evidence. There is no unpaired assignment for
 // the independent audit witness to attest to in this history.
-func (pair jointPairEvidence) sign(t *testing.T, ctx context.Context, s *Store, scope teardownReviewScope, key ed25519.PrivateKey, source teardownproof.Terminal) jointtest.Review {
+func signJointPairs(t *testing.T, ctx context.Context, s *Store, scope teardownReviewScope, key ed25519.PrivateKey, pairs []jointPairEvidence) jointtest.Review {
 	t.Helper()
 	var body []byte
 	signed, err := s.reviewTeardownJournal(ctx, func(context.Context) (teardownReviewScope, error) { return scope, nil }, func(_ context.Context, b []byte) ([]byte, error) {
@@ -113,15 +115,40 @@ func (pair jointPairEvidence) sign(t *testing.T, ctx context.Context, s *Store, 
 		t.Fatal("paired SQL review", err)
 	}
 	var claims teardownproof.Claims
-	if err = json.Unmarshal(body, &claims); err != nil || claims.Paired == nil || len(claims.Machines) != 2 || len(claims.Paired.Snapshots) != 1 || len(claims.Paired.Restores) != 1 {
-		t.Fatal("incomplete signed pair", err)
+	if err = decodeStrictJSON(body, &claims); err != nil || claims.Paired == nil || len(pairs) == 0 || len(claims.Machines) != 2*len(pairs) {
+		t.Fatal("incomplete signed owners", err)
 	}
-	first, last := source, pair.fork
-	if first.Owner.OwnerOperationID > last.Owner.OwnerOperationID {
-		first, last = last, first
+	var terminals []teardownproof.Terminal
+	for _, pair := range pairs {
+		terminals = append(terminals, pair.source, pair.fork)
 	}
-	if claims.Machines[0].Evidence != first || claims.Machines[1].Evidence != last || claims.Paired.Snapshots[0] != pair.capture || claims.Paired.Restores[0] != pair.restore {
-		t.Fatal("signed pair differs from delivered commands or Linux receipts")
+	slices.SortFunc(terminals, func(a, b teardownproof.Terminal) int {
+		return strings.Compare(a.Owner.OwnerOperationID, b.Owner.OwnerOperationID)
+	})
+	var owners []hostruntime.RecoveryOwnerClaim
+	machines := map[string]bool{}
+	for i, terminal := range terminals {
+		want := teardownproof.Machine{NodeID: scope.NodeID, InstallPlanSHA256: scope.InstallPlanSHA256,
+			Deleted: true, ReservationReleased: true, Evidence: terminal}
+		if machines[terminal.Owner.MachineID] || (i > 0 && owners[i-1].OwnerOperationID == terminal.Owner.OwnerOperationID) ||
+			claims.Machines[i] != want {
+			t.Fatal("duplicate owner or terminal differs from Linux receipts", i)
+		}
+		machines[terminal.Owner.MachineID] = true
+		owners = append(owners, terminal.Owner)
+	}
+	// Snapshot IDs are allocated independently of the order of the rounds.
+	captures, restores, ok := claims.Paired.Index(owners)
+	if !ok || len(captures) != len(pairs) || len(restores) != len(pairs) {
+		t.Fatal("incomplete signed snapshot history")
+	}
+	for _, pair := range pairs {
+		id, op := pair.capture.Binding.SnapshotID, pair.restore.OperationID
+		if captures[id] != pair.capture || restores[op] != pair.restore {
+			t.Fatal("signed pair differs from delivered commands or Linux receipts", id)
+		}
+		delete(captures, id)
+		delete(restores, op)
 	}
 	return jointtest.Review{Signed: *signed, Actor: scope.Actor, Challenge: scope.Challenge, ExportSHA256: fmt.Sprintf("%x", sha256.Sum256(body)), Snapshot: scope.Snapshot, Key: scope.Key}
 }
