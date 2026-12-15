@@ -197,3 +197,18 @@ a supplied block even when the flag is absent. Removing a block from a
 deployment with active previews requires planning for service interruption.
 The offline check does not establish DNS ownership, wildcard certificate
 coverage or reachability.
+
+## Reproduce the HTTP/2 route retry on loopback
+
+From the repository root, run `go test -count=1 -run '^TestSEC08HTTP2RouteRetry$' ./internal/previewgateway`.
+The test trusts a temporary wildcard certificate and connects only to a
+loopback listener. It opens route A over TLS 1.3, then sends route B's
+HTTP/2 authority over the same connection. The gateway must return the
+fixed 421 response without setting a cookie or calling the ticket store.
+An explicit retry with B's server name on a fresh connection must succeed.
+One shared Go cookie jar must then hold the matching session for each
+route and send neither session to the preview base or dashboard.
+
+This checks the gateway with a fake ticket store. The installed browser
+drill still needs to establish browser retry and cookie behavior, DNS
+routing and public certificate trust.
