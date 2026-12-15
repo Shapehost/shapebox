@@ -35,6 +35,12 @@ including cleanup.
 
 ## Capability status
 
+The [15 December acceptance table](execution.md#local-acceptance-checks-on-15-december)
+links follow-up tests to their remaining requirements. In the
+[milestone ledger](milestones.csv), the candidate column identifies
+the original evidence. Later checks carry their own revisions in the
+last column. No single installed build has passed this combined scope.
+
 | Area | Verified scope | Outstanding acceptance |
 | --- | --- | --- |
 | Installation | [AMD64 Compose](../../reports/s10-amd64-compose-2026-12-14.md) and [ARM64 Compose](../../reports/s10-browser-compose-2026-12-14.md) passed browser setup, dashboard-only renewal, recreation and session persistence. [Both image pairs](../../reports/desktop-rebuild-2026-12-15.md) reproduced byte for byte with the staged `4b4fd2469` guest agent. | Verify the selected release and both templates together in an installed workflow. Repeat renewal under load, verify durable stop and check clean helper shutdown. |
