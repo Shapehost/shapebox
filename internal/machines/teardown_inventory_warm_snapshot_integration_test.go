@@ -15,6 +15,11 @@ import (
 // A warm resume owns the running incarnation, but the original create still
 // owns both disks. Exercise real store admissions with synthetic node receipts.
 func TestTeardownWarmSnapshotSource(t *testing.T) {
+	t.Run("pair deleted first", func(t *testing.T) { testTeardownWarmSnapshotSource(t, true) })
+	t.Run("owner deleted first", func(t *testing.T) { testTeardownWarmSnapshotSource(t, false) })
+}
+
+func testTeardownWarmSnapshotSource(t *testing.T, pairFirst bool) {
 	s, ctx, template, q := teardownSnapshotNode(t)
 	cert := deliveryCert(t, s.db, ctx, "node-a")
 	initial := execStoreMachine(t, s, ctx, cert, template, "initial")
@@ -76,12 +81,19 @@ func TestTeardownWarmSnapshotSource(t *testing.T) {
 		}
 	}
 	finish(c, "ready")
-	pair, _, err := s.DeleteSnapshot(ctx, "operator", execProject, snap.ID, "delete-pair")
-	if err != nil {
-		t.Fatal("delete pair", err)
+	deletePair := func() SnapshotOperation {
+		t.Helper()
+		pair, _, err := s.DeleteSnapshot(ctx, "operator", execProject, snap.ID, "delete-pair")
+		if err != nil {
+			t.Fatal("delete pair", err)
+		}
+		finish(pair.Command, "deleted")
+		return pair
 	}
-	finish(pair.Command, "deleted")
-
+	var pair SnapshotOperation
+	if pairFirst {
+		pair = deletePair()
+	}
 	del, _, err := s.DeleteCheckpointMachine(ctx, "operator", execProject, machine, "delete-owner")
 	if err != nil {
 		t.Fatal("delete owner", err)
@@ -101,6 +113,9 @@ func TestTeardownWarmSnapshotSource(t *testing.T) {
 	}
 	if _, _, err = s.CompleteCheckpointCleanup(ctx, cert, result); err != nil {
 		t.Fatal("cleanup", err)
+	}
+	if !pairFirst {
+		pair = deletePair()
 	}
 	if _, err = s.db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true WHERE node_id=$1`, head.NodeID); err != nil {
 		t.Fatal(err)
@@ -175,14 +190,28 @@ func TestTeardownWarmSnapshotSource(t *testing.T) {
 	}
 	checkSignedPairedReview(t, s, ctx, head.NodeID, q.OperationID, got)
 
+	// Change both copies of the completion time together. The applied
+	// observation must precede completion even when the JSONB copy agrees.
+	const backdateStop = `UPDATE machine_stops s SET completed_at=v.received_at-interval '1 microsecond',
+ completion=jsonb_set(s.completion,'{completed_at}',to_jsonb(to_char((v.received_at-interval '1 microsecond') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))
+ FROM machine_runtime_observations v JOIN machines m ON m.id=v.machine_id AND v.applied_revision=m.observed_revision-1
+ WHERE s.machine_id=m.id AND s.create_operation_id=v.operation_id`
 	for name, query := range map[string]string{
-		"stop replay digest":  `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE action='machine.stop'`,
-		"stop completion":     `UPDATE machine_stops SET completion=completion-'compute_released'`,
-		"attempt missing":     `DELETE FROM checkpoint_resume_attempts`,
-		"changed cleanup":     `UPDATE operations SET observed_state='{}' WHERE action='machine.checkpoint.delete'`,
-		"changed assignment":  `UPDATE machine_command_receipts SET command_sha256=repeat('0',64) WHERE operation_id IN (SELECT resume_operation_id FROM machine_checkpoints)`,
-		"capture target":      `UPDATE disk_snapshots SET command=jsonb_set(command,'{source_start_operation_id}',command->'disk_owner_operation_id')`,
-		"deleted pair digest": `UPDATE snapshot_operations SET result_sha256=decode(repeat('00',32),'hex') WHERE action='delete'`,
+		"stop before applied observation":         backdateStop,
+		"cleanup before capture admission":        `UPDATE operations SET created_at=(SELECT (command->>'issued_at')::timestamptz-interval '1 microsecond' FROM disk_snapshots) WHERE action='machine.checkpoint.delete'`,
+		"cleanup before capture ready":            `UPDATE operations SET created_at=(SELECT ready_at-interval '1 microsecond' FROM disk_snapshots) WHERE action='machine.checkpoint.delete'`,
+		"capture admitted before issue":           `UPDATE operations SET created_at=(SELECT (command->>'issued_at')::timestamptz-interval '1 microsecond' FROM disk_snapshots) WHERE action='snapshot.create'`,
+		"pair deletion admitted after completion": `UPDATE operations SET created_at=(SELECT deleted_at+interval '1 microsecond' FROM disk_snapshots) WHERE action='snapshot.delete'`,
+		"checkpoint deletion request":             `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE action='machine.checkpoint.delete'`,
+		"capture request":                         `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE action='snapshot.create'`,
+		"pair deletion request":                   `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE action='snapshot.delete'`,
+		"stop replay digest":                      `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE action='machine.stop'`,
+		"stop completion":                         `UPDATE machine_stops SET completion=completion-'compute_released'`,
+		"attempt missing":                         `DELETE FROM checkpoint_resume_attempts`,
+		"changed cleanup":                         `UPDATE operations SET observed_state='{}' WHERE action='machine.checkpoint.delete'`,
+		"changed assignment":                      `UPDATE machine_command_receipts SET command_sha256=repeat('0',64) WHERE operation_id IN (SELECT resume_operation_id FROM machine_checkpoints)`,
+		"capture target":                          `UPDATE disk_snapshots SET command=jsonb_set(command,'{source_start_operation_id}',command->'disk_owner_operation_id')`,
+		"deleted pair digest":                     `UPDATE snapshot_operations SET result_sha256=decode(repeat('00',32),'hex') WHERE action='delete'`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			tx, err := s.db.BeginTx(ctx, nil)

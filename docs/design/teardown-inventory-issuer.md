@@ -397,6 +397,20 @@ shutdown evidence and both checkpoint disk sizes. On the database clock
 the capture command cannot precede stop completion. On the node clock
 the manifest must fall between the stop and cleanup.
 
+The private review also checks the ordering enforced by the writers.
+[Stop completion](../../internal/machines/stop.go) reads the applied
+observation before recording completion. Each snapshot operation records
+its request after issuing the command and before completion. On the database
+clock, capture must be ready by admission of checkpoint deletion.
+[Capture completion](../../internal/machines/snapshot_delivery.go) locks
+the stopped machine for sharing, while [checkpoint deletion](../../internal/machines/checkpoint_cleanup.go)
+takes an exclusive row lock and changes its desired state. The independent
+snapshot pair can be deleted before or after its source machine.
+
+The verifier recomputes the original request hashes from compact JSON.
+Checkpoint deletion targets `machine_id`. The snapshot request's `target`
+is the source machine for creation and the snapshot ID for deletion.
+
 This path rejects a checkpoint owner that is itself a restored fork,
 captures from earlier incarnations, retry and cold recovery histories,
 and reboot retirement. The transaction also rejects unreleased machine,
@@ -721,6 +735,12 @@ Seven changes to the projected capture and seven database mutations failed
 review. Omitting the verified capture also failed. All 24 top-level tests
 passed without skips on macOS ARM64 with disposable PostgreSQL 16.16,
 including the unchanged reboot-registration refusal.
+
+A follow-up run repeated all 24 tests with race detection and no skips.
+Before the additional checks, the warm review accepted five inconsistent
+database timelines and three changed request hashes. The revised fixture
+rejects all eight in both deletion orders. Each order also passed the
+signed comparison with unchanged evidence.
 
 ```sh
 go test -tags integration -race -count=1 -v   -run '^Test(Teardown|RebootRegistrationRefusesStoppedAfterResumeCheckpointDeletedOwner)' ./internal/machines
