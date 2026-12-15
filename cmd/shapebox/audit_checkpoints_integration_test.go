@@ -83,6 +83,9 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 			t.Fatalf("expected exit %d, got %v", code, err)
 		}
 		if code == 1 {
+			if err.Error() != "checkpoint verification requires a read-only audit role" {
+				t.Fatal("unexpected refusal", err)
+			}
 			if out.Len() != 0 {
 				t.Fatal("writer refusal printed a report")
 			}
@@ -98,7 +101,19 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 		if json.Unmarshal(out.Bytes(), &got) != nil || got.Result != result || got.MAC == nil || *got.MAC || bytes.Contains(out.Bytes(), []byte("fixture-private")) {
 			t.Fatal("invalid checkpoint report or private actor disclosed")
 		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(out.Bytes(), &fields) != nil {
+			t.Fatal("invalid report")
+		}
+		for name, value := range map[string][32]byte{"installation_id": installation, "initial_key_id": keyID, "checkpoints_sha256": digest} {
+			if string(fields[name]) != fmt.Sprintf("\"%x\"", value) {
+				t.Fatalf("incorrect %s", name)
+			}
+		}
 		if failure != nil {
+			if fields["last_signed_seq"] != nil || fields["unsigned_events"] != nil {
+				t.Fatal("reported coverage on failure")
+			}
 			if got.Last != nil || got.Tail != nil || got.Failure == nil || *got.Failure != *failure {
 				t.Fatalf("expected failure %+v, got %+v", failure, got.Failure)
 			}

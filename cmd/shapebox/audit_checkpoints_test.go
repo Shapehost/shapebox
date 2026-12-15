@@ -17,7 +17,7 @@ func TestCheckpointCLITrustInputs(t *testing.T) {
 	dir := t.TempDir()
 	path, db := filepath.Join(dir, "set"), filepath.Join(dir, "url")
 	id, key := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
-	raw := fmt.Sprintf(`{"seq":1,"created_micros":12,"installation_id":"%s","row_hash":"%s","key_id":"%s","mac_key_id":"%s","signature":"%s"}`, id, id, key, id, key+key)
+	raw := fmt.Sprintf(`{"seq":1,"created_micros":12,"installation_id":"%s","row_hash":"%s","key_id":"%s","mac_key_id":"%s","signature":"%s"}`, id, id, fmt.Sprintf("%x", sha256.Sum256(bytes.Repeat([]byte{0xcd}, 32))), id, key+key)
 	for name, value := range map[string]string{path: raw, db: "postgres://localhost:1/test?sslmode=disable"} {
 		if err := os.WriteFile(name, []byte(value), 0600); err != nil {
 			t.Fatal(err)

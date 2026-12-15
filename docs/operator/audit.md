@@ -347,7 +347,7 @@ Obtain the installation ID, initial Ed25519 public key and SHA-256 digest
 of the **entire current file** from trusted custody outside the database.
 Compare the SHA-256 fingerprint of the raw public key with the independently
 retained initial fingerprint before use. Supply the raw public key, not
-its fingerprint. Each argument below uses 64 lowercase hexadecimal digits.
+its fingerprint. Each of these three values uses 64 lowercase hexadecimal digits.
 Never compute the expected digest from the copy under examination. An
 older matching file and digest can conceal a missing final checkpoint.
 
@@ -362,7 +362,10 @@ Use a read-only role and an absolute path to a caller-owned regular file
 with a single link, protected against group and other writes. The command
 reads at most 16 MiB and 32,768 records. Each line contains one JSON object
 of at most 4,096 bytes. Use LF or CRLF and an optional final newline.
-The digest covers every byte, including line endings.
+The digest covers every byte, including line endings. At five-minute
+intervals the record cap covers less than 114 days. This tool cannot
+check a 400-day history at that cadence. If the set exceeds either
+limit, stop and retain it intact. Do not truncate or split it.
 
 - Supply positive integer `seq` and `created_micros` (Unix microseconds).
   Sequence numbers must increase.
