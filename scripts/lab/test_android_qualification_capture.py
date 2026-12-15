@@ -38,7 +38,8 @@ class Capture(unittest.TestCase):
         self.request.chmod(0o600)
         self.row = dict(node='b'*32, owner='b'*32, pool='lab-android', active=True, current=True,
                         observed=150000000, accepted=149999000, heartbeat=30000001,
-                        deadline=180000000, valid_until=180000000, receipt_sha256='e'*64,
+                        issued=120000000, expires=420000000,
+                        deadline=1049999000, valid_until=1049999000, receipt_sha256='e'*64,
                         receipt={'secret': 'private_receipt'})
 
     def invoke(self, raw=None, code=0, success=False, effect=None):
@@ -126,11 +127,41 @@ class Capture(unittest.TestCase):
             self.invoke().assert_not_called()
         self.assertFalse(self.capture.exists())
 
+    def test_database_times_and_paired_clock_samples(self):
+        for key in ('issued', 'expires', 'heartbeat', 'observed', 'accepted', 'deadline', 'valid_until'):
+            without = self.row.copy()
+            del without[key]
+            self.invoke(raw=line(without))
+            for invalid in (False, None, 0, 253402300800000000):
+                self.invoke(raw=line(dict(self.row, **{key: invalid})))
+        for delta in (-1000001, 1000001, 1 << 60):
+            self.invoke(raw=line(dict(self.row, expires=self.row['expires'] + delta)))
+            end = self.row['valid_until'] + delta
+            self.invoke(raw=line(dict(self.row, deadline=end, valid_until=end)))
+        self.assertFalse(self.capture.exists())
+        for delta in (-1000000, 1000000):
+            end = self.row['valid_until'] + delta
+            self.invoke(raw=line(dict(self.row, expires=self.row['expires'] + delta,
+                                      deadline=end, valid_until=end)), success=True)
+            self.capture.unlink()
+
+    def test_upper_bound_with_unchanged_lifetimes(self):
+        for extra in (0, 1):
+            shift = 253402300799999999 + extra - self.row['valid_until']
+            row = {k: v + shift if type(v) is int else v for k, v in self.row.items()}
+            self.invoke(raw=line(row), success=extra == 0)
+            self.capture.unlink(missing_ok=True)
+
+    def test_impossible_capture_order(self):
+        for issued in (self.row['accepted'], self.row['accepted'] + 1):
+            self.invoke(raw=line(dict(self.row, issued=issued, expires=issued + 300000000)))
+        self.assertFalse(self.capture.exists())
+
     def test_stale_foreign_or_unaccepted(self):
         for key, value in [('node', 'c'*32), ('owner', 'd'*32), ('pool', 'other'), ('active', 1),
                            ('current', False), ('receipt', None), ('receipt_sha256', 'missing'),
                            ('accepted', None), ('accepted', 150000001), ('heartbeat', 30000000),
-                           ('heartbeat', 150000001), ('valid_until', 180000001), ('observed', True)]:
+                           ('heartbeat', 150000001), ('valid_until', 1049999001), ('observed', True)]:
             with self.subTest(key=key):
                 self.invoke(raw=line({**self.row, key: value}))
         self.invoke(raw=line(dict(self.row, deadline=150000000, valid_until=150000000)))

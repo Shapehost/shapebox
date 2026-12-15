@@ -82,10 +82,16 @@ def read_row(psql, cfg):
             and isinstance(row.get('receipt'), dict) and row['receipt']
             and isinstance(row.get('receipt_sha256'), str)
             and re.fullmatch('[0-9a-f]{64}', row['receipt_sha256']))
-    require(all(type(row.get(k)) is int and row[k] > 0
-                for k in ('heartbeat', 'observed', 'accepted', 'deadline', 'valid_until')))
-    require(row['observed'] - 120_000_000 < row['heartbeat'] <= row['observed']
-            and row['accepted'] <= row['observed'] < row['deadline'] == row['valid_until'])
+    require(all(type(row.get(k)) is int and 0 < row[k] <= 253402300799999999
+                for k in ('issued', 'expires', 'heartbeat', 'observed', 'accepted', 'deadline', 'valid_until')))
+    # Each pair uses separate clock_timestamp() calls. The one-second
+    # tolerance is local to this drill. It never extends the age limits.
+    require(abs(row['expires'] - row['issued'] - 300_000_000) <= 1_000_000
+            and abs(row['valid_until'] - row['accepted'] - 900_000_000) <= 1_000_000)
+    require(row['issued'] < row['accepted'] < min(row['expires'], row['issued'] + 300_000_000)
+            and row['observed'] - 120_000_000 < row['heartbeat'] <= row['observed']
+            and row['accepted'] <= row['observed'] < row['deadline'] == row['valid_until']
+            and row['observed'] - row['accepted'] < 900_000_000)
     return raw
 
 

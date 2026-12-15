@@ -59,6 +59,23 @@ a JSON object containing `capture_sha256`. On failure retain any partial
 file privately and do not use it as evidence. This step cannot independently
 establish the identity of the database or verify the receipt contents.
 
+### Timestamp checks for this drill
+
+The collector and offline verifier require all seven database times to be
+positive Unix microseconds through the last microsecond of year 9999 UTC.
+The [challenge defaults](../../migrations/0006_node_qualification.sql)
+give a five-minute lifetime. The [acceptance update](../../internal/enrollment/qualification.go)
+sets validity for 15 minutes. Each statement samples `clock_timestamp()`
+twice. For this drill, allow at most one second of variation in either
+direction between the measured and nominal lifetime. Larger differences
+require investigation. This tolerance applies only to evidence review.
+
+Acceptance must follow issuance by less than five minutes and precede the
+recorded challenge expiry. Capture must occur at or after acceptance,
+less than 15 minutes later, before both matching validity deadlines and
+with a heartbeat less than two minutes old. The recorded deadlines can
+extend beyond the capture window.
+
 Record the file SHA-256 independently at capture. Retain the approved
 window boundaries as UTC Unix microseconds and check the database clock.
 Keep the raw file and its transfer record private. The capture contains
