@@ -2646,3 +2646,26 @@ opened independently. A focused rerun passed 99 tests including Chromium.
 - [Android CLI checks](../../android-limitations-and-fork.md) at `36d39a5c6`
   validate the operation and runtime before reporting a typed result.
   The guest and recorder still check the private upload digest.
+
+### Combined checks on 16 December
+
+At `a4c84699e`, a Linux AMD64 build of the guest agent matched the
+[15 December disk build](../../reports/android-builder-2026-12-15.md).
+The SHA-256 was
+`3ef8ab89a22bc9bb6f79c70878422afb021351fdc603ca3b26d16cef19942567`.
+The intermediate CLI revision `36d39a5c6` changed the shared contract.
+Revision `e6580703b` restored the original guest code and isolated the
+extra CLI checks. This comparison covers only the guest binary. Keep
+the original disk evidence tied to its source and require installed
+qualification before registration.
+
+At `0d41f67f6`, 70 snapshot, stop and teardown tests passed with race
+detection on PostgreSQL 16.16 without skips. The [warm snapshot check](../../design/teardown-inventory-issuer.md#warm-snapshot-sql-review-on-16-december-2026)
+binds the capture to the final resume and its completed stop. A single
+signed export matched against the physical history is still required.
+
+[Offline browser staging](../../reports/memory-probe-parity-2026-12-16.md)
+reproduced the seven files twice. The account bundle in the memory probe
+now matches the application. Review the new probe digest separately
+before adopting it for a drill. Recovery of a verified download at
+`30de797ea` also retains the Save prompt after release confirmation.
