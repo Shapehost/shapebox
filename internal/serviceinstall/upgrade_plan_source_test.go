@@ -291,7 +291,7 @@ func TestUpgradePlanCurrentSourceHistoryOrder(t *testing.T) {
 		}
 	}
 	check()
-	for i, attempt := range upgradeReplayFixture().Attempts {
+	for i, attempt := range upgradeRetryFixture() {
 		f.b.FromReceiptSHA256, f.e.HeadReceiptSHA256 = snapshot.HeadSHA256, snapshot.HeadSHA256
 		f.a.ID = fmt.Sprintf("%032x", i+1)
 		records := upgradeRecords(t, f, attempt)
@@ -324,6 +324,14 @@ func TestUpgradePlanCurrentSourceBounds(t *testing.T) {
 			t.Fatalf("accepted invalid proof bounds, count %d", len(bad))
 		}
 	}
+}
+
+// A same-target retry can pass offline review only if the previous
+// rollback has no durable staging record.
+func upgradeRetryFixture() []upgradeReplayAttempt {
+	attempts := upgradeReplayFixture().Attempts
+	attempts[0].Stages = []string{"intent"}
+	return attempts
 }
 
 func nextUpgradeFixture(t *testing.T, f *upgradeFixture) upgradeProposal {

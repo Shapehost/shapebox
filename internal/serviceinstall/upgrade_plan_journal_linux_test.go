@@ -239,7 +239,7 @@ func TestUpgradePlanAuthenticatedJournal(t *testing.T) {
 	journalOK(t, source.checkNext(t.Context(), j.data, next))
 	root := j.data.Name() + "/service-upgrade"
 	journalOK(t, os.Mkdir(root, 0700))
-	for i, attempt := range upgradeReplayFixture().Attempts {
+	for i, attempt := range upgradeRetryFixture() {
 		f.b.FromReceiptSHA256, f.e.HeadReceiptSHA256 = s.HeadSHA256, s.HeadSHA256
 		f.a.ID = fmt.Sprintf("%032x", i+1)
 		f.e.Consumed = maps.Clone(want)

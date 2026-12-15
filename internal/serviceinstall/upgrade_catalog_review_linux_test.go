@@ -129,7 +129,11 @@ func newLockedCatalogFixture(t *testing.T, name string) lockedCatalogFixture {
 		// next proposal targets the same release from the same installed plan.
 		appendGrant(f.sign(t))
 		reply.Proofs = append(reply.Proofs, string(upgradeJSON(t, upgradeHistoricalProof{f.e, f.now})))
-		records := upgradeRecords(t, f, upgradeReplayFixture().Attempts[0])
+		rollback := upgradeRetryFixture()[0]
+		if name == "retry staged release" {
+			rollback = upgradeReplayFixture().Attempts[0]
+		}
+		records := upgradeRecords(t, f, rollback)
 		dir := filepath.Join(root, "service-upgrade", "0001-"+hash([]byte(records["plan.json"])))
 		journalOK(t, os.MkdirAll(dir, 0700))
 		for file, b := range records {
@@ -179,7 +183,7 @@ func newLockedCatalogFixture(t *testing.T, name string) lockedCatalogFixture {
 }
 
 func TestUpgradeCatalogLockedReview(t *testing.T) {
-	for _, name := range []string{"initial", "after rollback", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "omitted consumption", "missing issuance"} {
+	for _, name := range []string{"initial", "after rollback", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "omitted consumption", "missing issuance"} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newLockedCatalogFixture(t, name)
 			j, f, s, pin, prior, rows, w, raw := fixture.j, fixture.f, fixture.s, fixture.pin, fixture.prior, fixture.rows, fixture.w, fixture.raw
@@ -234,7 +238,7 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 					wantReads, wantProbes = 0, 0
 				case "archive drift":
 					wantReads, wantProbes = 2, 0
-				case "omitted consumption", "missing issuance":
+				case "omitted consumption", "missing issuance", "retry staged release":
 					wantReads = 2
 				}
 			}

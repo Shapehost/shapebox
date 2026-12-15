@@ -1985,8 +1985,9 @@ original completion's installed preflight digest and verifies the exact old
 bytes on every attempt. Completion advances that digest and rollback preserves
 it. The input file stays pinned to its original bytes. Witnessed replay and
 proposal review reject destinations retained from the initial installation
-or any successful upgrade, even for an acknowledged downgrade. Live staging
-still has to check for other leftovers, including failed attempts.
+or any recorded staging, including a rolled-back attempt (§3.6), even for an
+acknowledged downgrade. Live staging still has to check for leftovers created
+before the staging record became durable.
 
 The [combined verifier](../../internal/serviceinstall/upgrade_projected_review.go)
 requires independent approval of both the private journal SHA-256 and the

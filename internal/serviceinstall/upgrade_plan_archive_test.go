@@ -171,7 +171,7 @@ func TestUpgradePlanIndependentReleaseArchive(t *testing.T) {
 // must come from the relationship between attempts or rollback policy.
 func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 	for _, name := range []string{
-		"rollback with helper bound policy", "rollback before swap", "rollback after helper start", "interrupted helper start", "rollback with state writes", "rollback below data floor",
+		"rollback with helper bound policy", "retry staged release", "rollback before swap", "rollback after helper start", "interrupted helper start", "rollback with state writes", "rollback below data floor",
 		"state writes before quiescence", "state writes after quiescence", "state writes after recorded stop",
 		"lost helper floor", "lower security floor", "lower data floor", "changed installed release", "stale source after completion",
 		"reissued consumed ID", "changed CP trust", "completed successor", "return to original", "lost completed epoch", "stale agent",
@@ -187,6 +187,8 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			case "rollback with helper bound policy":
 				pinUpgradeHelperPolicy(f)
 				first.Stages = first.Stages[:1]
+			case "retry staged release":
+				first.Stages = first.Stages[:2]
 			case "rollback before swap":
 				first.Stages = first.Stages[:6]
 				f.e.Compat.Record.NodeRollbackFloor = f.e.Manifest.Version
@@ -241,6 +243,14 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 				snapshot.HeadSHA256 = hash([]byte(records["receipt.json"]))
 			}
 			add(first)
+			if first.Outcome == "rolled_back" && name != "retry staged release" {
+				// A distinct signed binary avoids masking the policy under test
+				// with a collision at the retained staging directory.
+				f.b.TargetAgentSHA256 = hash([]byte("two"))
+				f.a.Artifacts.Helper = f.b.TargetAgentSHA256
+				_, second := archiveUpgrade(t, f, "two")
+				releases[f.b.ManifestSHA256] = second[f.b.ManifestSHA256]
+			}
 			if name != "rollback before swap" {
 				f.e.DataFloor = f.e.Compat.Record.NodeRollbackFloor
 			}
@@ -374,7 +384,7 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			} else if used != nil || err == nil {
 				t.Error("accepted inconsistent successor")
 			}
-			if name == "return to original" && !errors.Is(err, errUpgradeTarget) {
+			if (name == "return to original" || name == "retry staged release") && !errors.Is(err, errUpgradeTarget) {
 				t.Fatal("expected a retained release directory refusal", err)
 			}
 			if name == "reissued consumed ID" && !errors.Is(err, errUpgradeReplay) {

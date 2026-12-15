@@ -198,11 +198,10 @@ func upgradedPreflights(p, target Plan, initial upgradeInitialInstall) (from, to
 // After that, require the exact installed bytes left by the preceding attempt.
 func (pins upgradeHistoryPins) target(e upgradePlanEvidence, initial upgradeInitialInstall) (Plan, string, bool) {
 	target, ok := upgradedPlan(e.Installed, e.Manifest)
-	// Stage 3 creates a digest directory exclusively. No completed upgrade
-	// removes its predecessor. Even an approved downgrade cannot stage
-	// over an original or previously completed release. Live staging must
-	// also check for other leftovers, including after failed attempts.
-	if !ok || len(pins.retainedAgents) == 0 || pins.retainedAgents[len(pins.retainedAgents)-1] != e.Installed.Agent.SHA256 ||
+	// The installed plan digest identifies the current agent. A later
+	// staged rollback can also occupy a release directory (§§3.4, 3.6).
+	// Live staging must check for unrecorded leftovers as well.
+	if !ok || !slices.Contains(pins.retainedAgents, e.Installed.Agent.SHA256) ||
 		slices.Contains(pins.retainedAgents, target.Agent.SHA256) {
 		return Plan{}, "", false
 	}
@@ -261,11 +260,14 @@ func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeR
 			next.dataFloor = c.NodeRollbackFloor
 		}
 	}
+	// A staged release survives rollback, even when no swap followed.
+	if slices.Contains(a.Stages, "staged") {
+		next.retainedAgents = append(slices.Clip(pins.retainedAgents), target.Agent.SHA256)
+	}
 	if a.Outcome == "completed" {
 		next.release = proof.Manifest.Version
 		next.securityFloor = c.Epoch()
 		next.plan = target.Digest
-		next.retainedAgents = append(slices.Clip(pins.retainedAgents), target.Agent.SHA256)
 		next.installedPreflightSHA256 = to
 		next.artifacts.Helper = target.Agent.SHA256
 	} else if order, err := release.CompareVersions(next.release, next.dataFloor); err != nil || order < 0 {
