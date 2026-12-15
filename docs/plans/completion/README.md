@@ -36,6 +36,11 @@ Three Ubuntu indexes returned 503 on follow-up checks. All three
 matched the pinned contents on the workstation at 10:41 UTC. The guest,
 server and temporary key were removed. Check [snapshot availability](../../runbooks/r8-fresh-install-drill.md#inputs-to-prepare-before-the-window)
 before another rental.
+The [fourth installation](../../reports/r8-fresh-install-drill-2026-12-15-fourth.md)
+at `24b2f59b5` passed image preparation and enrollment. The observer
+missed heartbeat sequence 4 before registration. The reviewer refused
+the incomplete series. No workload started. Teardown, revocation and
+guest, server and key removal passed.
 The Linux window ends on 15 December at 16:36 UTC,
 including cleanup.
 
