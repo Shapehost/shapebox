@@ -4,7 +4,9 @@ package httpapi
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -131,7 +133,15 @@ func TestPreviewPendingOpensDoNotStarveOtherTenant(t *testing.T) {
 
 	// The node: A's opens are never accepted (answered refused only at the
 	// end); B's are paired with a guest that answers "guest-b".
-	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "guest-b") }))
+	guestClosed := make(chan struct{})
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "guest-b")
+		if r.URL.Path == "/stream" {
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			close(guestClosed)
+		}
+	}))
 	defer guest.Close()
 	broker := previewrelay.New(ctx)
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -274,10 +284,38 @@ func TestPreviewPendingOpensDoNotStarveOtherTenant(t *testing.T) {
 		if w := serve(cookie, host); w.Code != 200 || w.Body.String() != "guest-b" {
 			t.Fatal("member preview before removal", w.Code)
 		}
+		// Exercise a real streaming HTTP response on loopback. Only the TLS
+		// metadata is synthetic, as for the recorder requests above.
+		listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.TLS = &tls.ConnectionState{ServerName: host}
+			g.ServeHTTP(w, r)
+		}))
+		defer listener.Close()
+		streamCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+		defer stop()
+		req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, listener.URL+"/stream", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.AddCookie(&http.Cookie{Name: previewgateway.CookieName, Value: cookie})
+		resp, err := listener.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		first := make([]byte, len("guest-b"))
+		if _, err := io.ReadFull(resp.Body, first); err != nil || resp.StatusCode != 200 || string(first) != "guest-b" {
+			t.Fatal("expected live member preview", resp.StatusCode, err)
+		}
 		mu.Lock()
 		opened := opensB
 		mu.Unlock()
-		rows, _ := sec60Count(t, f, route)
+		rows, live := sec60Count(t, f, route)
+		if live != 1 {
+			t.Fatal("expected one live preview attachment", live)
+		}
 		start := time.Now()
 		remove()
 		w := serve(cookie, host)
@@ -288,11 +326,23 @@ func TestPreviewPendingOpensDoNotStarveOtherTenant(t *testing.T) {
 		if _, err = f.service.Authenticate(ctx, token); err != nil {
 			t.Fatal("login revoked alongside membership", err)
 		}
+		// No client cancellation or guest EOF. Rechecking membership must
+		// interrupt the already-started response and close the upstream.
+		n, err := resp.Body.Read(first)
+		if n != 0 || !errors.Is(err, io.ErrUnexpectedEOF) || streamCtx.Err() != nil {
+			t.Fatal("expected interrupted preview response", n, err, streamCtx.Err())
+		}
+		select {
+		case <-guestClosed:
+		case <-streamCtx.Done():
+			t.Fatal("preview guest connection still open", streamCtx.Err())
+		}
+		t.Logf("membership removal to interrupted stream and guest disconnect in %s", time.Since(start))
 		mu.Lock()
 		delta := opensB - opened
 		mu.Unlock()
-		if after, _ := sec60Count(t, f, route); after != rows || delta != 0 {
-			t.Fatal("removed member allocated an attachment or reached node", after-rows, delta)
+		if after, live := sec60Count(t, f, route); after != rows || live != 0 || delta != 0 {
+			t.Fatal("removed member kept or opened an attachment or reached node again", after-rows, live, delta)
 		}
 		if w = serve(tokenB, hostB); w.Code != 200 || w.Body.String() != "guest-b" {
 			t.Fatal("owner preview unavailable", w.Code)
