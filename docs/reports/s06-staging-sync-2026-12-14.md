@@ -91,3 +91,21 @@ These observations cover process death with a surviving kernel. They
 do not establish durability after a power loss, remote transport or
 installed acceptance. Preserve any interrupted stage and retry in a fresh
 directory even when a complete destination is visible.
+
+## LAB-18 receiver modes on 15 December
+
+The [receiver regression](../../scripts/lab/test_release_n_stage.py)
+calls the staging function directly with synthetic bytes. Under each of
+the three umasks `000`, `022` and `077`, all 14 fixed input names and four
+distribution filenames produced single-link regular files owned by the
+effective user at mode `0600`. Each attempt to publish different bytes
+under the same name was refused. The original inode and bytes remained
+in place and the `0700` directory contained only the expected names.
+
+The two commands above passed 19 receiver and nine sender tests on
+macOS ARM64 CPython 3.12.13 and Linux ARM64 CPython 3.12.16. Linux ran
+as UID 65534 on private tmpfs without networking, capabilities or host
+mounts. [LAB-18](../security/findings-register.md#lab-18) remains open.
+The installed workflow still needs a replacement for the historical
+uploader and effective ownership and mode checks before sealing files
+on a disposable target.
