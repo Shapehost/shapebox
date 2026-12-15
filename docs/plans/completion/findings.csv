@@ -494,7 +494,7 @@ LAB-05,medium,open,S29,,G0,../../security/findings-register.md#lab-05,Interrupte
 LAB-06,medium,open,S29,,G0,../../security/findings-register.md#lab-06,Archived stall observations separated - cause open,../../reports/s29-interrupted-progress-2026-12-14.md
 LAB-07,medium,open,S39,,G0,../../security/findings-register.md#lab-07,Short jobs recheck parent state - installed verification open,../../reports/s39-parent-capacity-rechecks-2026-12-14.md
 LAB-08,medium,open,S39,,G0,../../security/findings-register.md#lab-08,Intermediate sample comparison passed. Original attribution remains open.,../../reports/s39-parent-drift-2026-12-14.md
-LAB-09,medium,open,S05,L01,G0,../../security/findings-register.md#lab-09,partial - offline adapter only,execution.md#installation
+LAB-09,medium,open,S05,L01,G0,../../security/findings-register.md#lab-09,49691007d requires before and after forwarding evidence on the same boot. Installed restoration pending.,../../runbooks/r8-fresh-install-drill.md#8-node-reboot-10-min
 LAB-10,low,fixed,G0,,G0,../../security/findings-register.md#lab-10,verify on impact,
 LAB-11,low,fixed,G0,,G0,../../security/findings-register.md#lab-11,verify on impact,
 LAB-12,low,open,S06,L01,G0,../../security/findings-register.md#lab-12,fixed within stated scope. 19 November lab02 effective configuration verified. Repeat on the L01 candidate.,../../reports/lab-transport-2026-12-13.md#lab02-evidence-reconciliation-on-14-december
@@ -503,7 +503,7 @@ LAB-14,low,open,S39,,G0,../../security/findings-register.md#lab-14,Offline verif
 LAB-15,low,fixed,G0,,G0,../../security/findings-register.md#lab-15,verify on impact,
 LAB-16,low,open,S39,,G0,../../security/findings-register.md#lab-16,Five observations compared - shared parent changes remain unattributed,../../reports/s39-parent-drift-2026-12-14.md
 LAB-17,low,open,S05,L01,G0,../../security/findings-register.md#lab-17,fixed within stated scope. Verified lab02 XFS clone isolation and kernel cloning. Repeat for the candidate volume.,../../reports/lab-transport-2026-12-13.md#lab02-evidence-reconciliation-on-14-december
-LAB-18,low,open,S06,L01,G0,../../security/findings-register.md#lab-18,loopback TLS and separate QGA image input transfer tested - complete remote workflow open,execution.md#source-verification
+LAB-18,low,open,S06,L01,G0,../../security/findings-register.md#lab-18,93020fd26 verified private modes and overwrite refusal under three umasks. Installed delivery and pre-sealing checks pending.,../../reports/s06-staging-sync-2026-12-14.md#lab-18-receiver-modes-on-15-december
 LAB-19,low,fixed,G0,,G0,../../security/findings-register.md#lab-19,verify on impact,
 LAB-20,low,open,S06,L01,G0,../../security/findings-register.md#lab-20,audit only - retain baseline status,../../reports/lab-transport-2026-12-13.md
 LAB-21,medium,needs-lab-evidence,S17,L02,G0,../../security/findings-register.md#lab-21,embedded release agent verified in both images - L02 pending,../../reports/desktop-rebuild-2026-12-13.md
