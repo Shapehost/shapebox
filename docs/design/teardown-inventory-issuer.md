@@ -530,3 +530,32 @@ The container had no machine ID and used byte copies. This fixture has
 one source and one fork. It does not cover the full two-fork mixed
 installation, independent signing custody or real service and plan
 changes. INS-46 still requires a trusted issuer and installed L14 evidence.
+
+### Ordinary and warm forks under the same lock
+
+The [paired fixture](../../internal/hostruntime/teardown_comparator_linux_test.go)
+now exercises both the single-fork control and the retained history shape
+from the [December incident](../reports/r8-fresh-install-drill-2026-12-13.md#final-cleanup-and-open-finding).
+One source stopped without a resume. The other stopped after one warm
+resume. Their two deleted snapshots, two local forks and four terminal
+owners share a qualification generation. The comparator matches each
+fork to its snapshot ID and reads the warm checkpoint cleanup history.
+
+In the mixed case the signed omission removes only the warm fork proof.
+The other substitutions target the warm pair while preserving the first.
+Every omission and digest substitution returned an error and empty preview
+on the first walk. Stable controls before and after the probes completed
+all three walks. Both inventory blockers remained in every case.
+
+This is still an offline fixture. The store and journals are local, but
+guest execution, service state, host identity and signing authority are
+synthetic. The test removes no installed records, enables no applicable
+plan and provides no L14 receipt or reinstall evidence.
+
+Go 1.27.3 built the Linux ARM64 tests on `55ab6896f` with these fixture
+changes. In the isolated Alpine environment above, 11 comparator cases
+per history passed three times each (66 executions). `TestTeardownWarmStop`
+and `TestTeardownWarmMixed` each passed three times, including the refusal
+of recovery registration. Nothing skipped. Linux ARM64 vet passed for
+hostruntime and nodeteardown. The workspace used byte copies and lacked
+a machine ID.
