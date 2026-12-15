@@ -206,6 +206,28 @@ class CycleCountTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'checkpoint collection'):
                     validate_acceptance(**values, expected_cycles=100)
 
+    def test_collection_result_must_match_command_and_ownership(self):
+        raw = fixture()['report_raw']
+        for field, value in (
+                ('version', True), ('command.target.source_exit', {}),
+                ('command.resume.command.identity.command_sha256', 'f' * 64),
+                ('collection.version', 2), ('collection.integrity', {}),
+                ('collection.resume_disposals', [{}]), ('collection.manifest', {}),
+                ('collection.ownership.version', 1.0), ('collection.ownership.phase', 'resume_running'),
+                ('collection.ownership.checkpoint_id', 'a' * 32),
+                ('collection.ownership.manifest_sha256', 'a' * 64),
+                ('collection.ownership.source_exit', {}), ('collection.ownership.runtime', {}),
+                ('collection.ownership.resume_exit', {}), ('collection.ownership.resume.assignment_epoch', True),
+                ('collection.ownership.resume.command_sha256', '')):
+            report = json.loads(raw)
+            row = report['linux_product_candidate']['managed_checkpoint']['cycles'][1]['previous_collection']
+            *parents, key = field.split('.')
+            for parent in parents:
+                row = row[parent]
+            row[key] = value
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'checkpoint collection'):
+                validate_cycle_count(report, 2)
+
     def test_padding_cannot_supply_a_hundred_cycles(self):
         values = fixture()
         report = json.loads(values['report_raw'])
