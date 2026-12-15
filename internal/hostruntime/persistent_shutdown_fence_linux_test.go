@@ -1,0 +1,143 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// A backend can report a real guest exit and still fail its final source
+// verification. A successful subsequent process cleanup cannot fill that gap.
+type incompleteShutdownBackend struct {
+	authorizedShutdownFake
+	failure   error
+	wrongStop bool
+}
+
+func (b *incompleteShutdownBackend) Shutdown(ctx context.Context, e ShutdownEvidence, record func(string, ShutdownEvidence) error) (ShutdownEvidence, error) {
+	result, err := b.authorizedShutdownFake.Shutdown(ctx, e, record)
+	if err != nil {
+		return result, err
+	}
+	if b.wrongStop {
+		result.StopOperationID = strings.Repeat("c", 32)
+		result.Outcome = "unconfirmed_exit"
+		result.AgentEpoch, result.RequestSHA256 = "", ""
+		result.GuestAccepted, result.GuestDrained, result.GuestSynced = false, false, false
+	} else if b.failure == nil {
+		result.ProcessExited = false
+	}
+	return result, b.failure
+}
+
+func TestIncompleteAuthorizedShutdownFencesGenericStop(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		failure, cleanup     error
+		wrongStop, closeOnly bool
+	}{
+		{name: "source deadline", failure: ErrPersistentSourceTimeout},
+		{name: "close after deadline", failure: ErrPersistentSourceTimeout, closeOnly: true},
+		{name: "wrong stop", wrongStop: true},
+		{name: "invalid result"},
+		{name: "cleanup uncertain", failure: ErrPersistentSourceTimeout, cleanup: errors.New("cleanup failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := persistentFixture(t)
+			initial := historyFixture(t, m, false)
+			running := observationFixture()
+			running.OperationID, running.CommandSHA256 = testID, initial.CommandSHA256
+			running.ProfileSHA256, running.StartedAt = initial.ProfileSHA256, initial.StartedAt
+			dir := filepath.Join(m.p.Workspace, "persistent")
+			if err := writeExclusive(dir, testID+".started.json", running); err != nil {
+				t.Fatal(err)
+			}
+			lock, err := persistentProfileLock(m.p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Close()
+			backend := &incompleteShutdownBackend{failure: tc.failure, wrongStop: tc.wrongStop}
+			backend.err = tc.cleanup
+			m.active, m.lock, m.session = running, lock, backend
+			stopID := strings.Repeat("d", 32)
+			_, err = m.StopAuthorized(t.Context(), testID, running.CommandSHA256, stopID)
+			if err == nil || (tc.failure != nil && !errors.Is(err, tc.failure)) {
+				t.Fatal("lost original failure", err)
+			}
+			wantStops := 1
+			if !tc.closeOnly {
+				wantStops++
+				got, err := m.Stop(t.Context(), testID)
+				if !errors.Is(err, ErrRecoveryRequired) || got.ValidObservation() || backend.stops != 1 {
+					t.Fatal("generic cleanup settled failed shutdown", err, backend.stops)
+				}
+				if tc.cleanup != nil && !errors.Is(err, tc.cleanup) {
+					t.Fatal("lost cleanup failure", err)
+				}
+				if _, err = m.StopAuthorized(t.Context(), testID, running.CommandSHA256, stopID); !errors.Is(err, ErrRecoveryRequired) || backend.calls != 1 {
+					t.Fatal("retried uncertain guest shutdown", err, backend.calls)
+				}
+			}
+			// Close must still attempt to fence any child. Retain the session and
+			// workspace lock even when the last physical cleanup succeeds.
+			backend.err = nil
+			m.ctx, m.cancel = context.WithCancel(t.Context())
+			m.done = make(chan struct{})
+			go m.closeOnCancel()
+			if err = m.Close(); !errors.Is(err, ErrRecoveryRequired) || backend.stops != wantStops || m.session != backend || m.lock != lock {
+				t.Fatal("close released uncertain ownership", err, backend.stops)
+			}
+			if other, err := persistentProfileLock(m.p); !errors.Is(err, ErrBusy) {
+				if other != nil {
+					other.Close()
+				}
+				t.Fatal("workspace no longer locked", err)
+			}
+			if m.active.State != "running" || m.active.Shutdown != nil || m.active.StoppedAt != nil || m.active.Evidence.CleanupVerified {
+				t.Fatal("active record gained a terminal")
+			}
+			for _, suffix := range []string{"stop-intent", "stopped"} {
+				if _, err := os.Lstat(filepath.Join(dir, testID+"."+suffix+".json")); !os.IsNotExist(err) {
+					t.Fatal("unexpected lifecycle publication", suffix, err)
+				}
+			}
+			for _, phase := range []string{"intent", "request"} {
+				if r := readShutdownRecord(t, m.p.Workspace, testID, phase); r.Phase != phase || r.Evidence.StopOperationID != stopID {
+					t.Fatal("lost original shutdown phase", phase)
+				}
+			}
+		})
+	}
+}
+
+func TestAuthorizedShutdownPrecheckAllowsValidRetry(t *testing.T) {
+	m := persistentFixture(t)
+	running := observationFixture()
+	running.ProfileSHA256 = profileHash(m.p)
+	backend := &authorizedShutdownFake{}
+	m.active, m.session = running, backend
+	dir := filepath.Join(m.p.Workspace, "persistent")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := persistentProfileLock(m.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	m.lock = lock
+	stopID := strings.Repeat("d", 32)
+	if _, err := m.StopAuthorized(t.Context(), running.OperationID, "", stopID); !errors.Is(err, ErrInvalid) || backend.calls != 0 {
+		t.Fatal("precheck", err)
+	}
+	got, err := m.StopAuthorized(t.Context(), running.OperationID, running.CommandSHA256, stopID)
+	if err != nil || !got.ValidObservation() || got.Shutdown == nil || backend.calls != 1 {
+		t.Fatal("valid retry refused", err)
+	}
+}
