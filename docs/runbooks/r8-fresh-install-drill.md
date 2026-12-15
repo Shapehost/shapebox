@@ -1416,6 +1416,27 @@ rm -f "$HOME/compose-tls.crt"
 
 Expected: the count is `0`.
 
+#### Automated native Compose check
+
+The [hosted job](../../.github/workflows/r8-compose.yml) runs the
+[noninteractive equivalent](../../scripts/ci/r8-compose.sh) for the
+sixth Paris candidate on a fresh GitHub-hosted AMD64 runner. The job
+runs on same-repository pull requests changing the workflow or script,
+and by manual dispatch. The candidate checkout is separate from the
+review scripts. The build uses the pinned Go image in its Dockerfile
+and PostgreSQL 16.16 from the CI image index. All three executable
+hashes must match the independent Linux AMD64 cross-build.
+
+The script supplies each command separately with closed input and
+disables pseudo-terminal allocation. It refuses inherited project
+settings and requires an empty Docker host before initialization. Only
+the aggregate checks go to the log. It never requests a bootstrap token.
+It runs project cleanup on exit and checks that no containers, volumes or
+custom networks remain. A canceled or incomplete run supplies no receipt.
+Keep the candidate revision and binary hashes together when preparing a
+new run. Browser setup and renewal use the separate [Compose acceptance
+driver](../compose-acceptance-driver.md).
+
 ### 13. Record (20 min)
 
 Write `docs/reports/r8-fresh-install-drill-<date>.md` with:
