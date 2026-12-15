@@ -119,6 +119,34 @@ def checkpoint_lifecycle_admission(request, *, deadline, progress):
     return request_adapter(request, deadline=deadline-15, progress=evidence), admission_retry
 
 
+def install_candidate_package(execute, peer_id, progress, deadline):
+    # Keep each signed index update within the existing 30s guest exec bound.
+    # Preserve other suites' lists; do not alter the image's configured sources.
+    # TST-013: each index refresh and the archive download is its own bounded,
+    # retried fetch; the install itself never fetches and is never retried.
+    from guest_package_fetch import download_argv, fetch_with_retries, index_update_argv, install_argv
+    # LNX-15: only dpkg-query status 1 with no matching record means absent.
+    # Fail on missing tools, database errors and partial results on either guest.
+    # Append the status inside the substitution so the shell preserves
+    # trailing newlines in the package record.
+    absent=['/bin/sh','-c','record=$(dpkg-query -W hello; printf ":%s" "$?"); test "$record" = ":1"']
+    execute(absent)
+    package_fetches=progress.setdefault('package_fetches',[])
+    def package_fetch(argv):
+        return lambda:execute(argv,package_diagnostics=True,completed_result=True)
+    package_retry_budget=lambda:deadline-time.monotonic()>180
+    for suite in ('noble','noble-updates','noble-security'):
+        # The fixture installs hello from main; unrelated universe indexes are
+        # unnecessary and can exceed the bounded guest command deadline.
+        for component in ('main',):
+            source='deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/ '+suite+' '+component
+            fetch_with_retries(package_fetch(index_update_argv(source)),'index '+suite+'/'+component,record=package_fetches,may_retry=package_retry_budget)
+    fetch_with_retries(package_fetch(download_argv('hello')),'archive hello',record=package_fetches,may_retry=package_retry_budget)
+    package=execute(install_argv('hello'),package_diagnostics=True).strip()
+    execute(absent,machine_id=peer_id)
+    progress.update(package='hello',package_version=package,package_installed=True,peer_package_unchanged=True,stage='package_execution')
+    return package
+
 def run(*, android_config=None, checkpoint_network_config=None, work, fixture, provenance, request, command, vmctl, origin, password, ca_file, sql, progress, preview_gateway=False,preview_base_origin=None,preview_helper=False,file_stream=False,file_stream_faults=False,file_stream_retention=False,file_stream_replay=False,file_stream_integrity=False,retention_node_pid=None,retention_node_sha256=None,browser_file_stream=False, guest_files_api=False, guest_pty=False, terminal_relay=False, browser_terminal=False, terminal_gateway_crash=False, restart_gateway=None, terminal_node_crash=False, restart_node=None, terminal_guest_crash=False, host_process_identity=None, helper_crash_recovery=False, recover_helper=None, graceful_shutdown=False, paired_snapshots=False, publication_destination=None, publication_worker_crash=False, publication_gateway_pid=None, publication_cancellation=False, publication_managed_restore=False, publication_import_abort=False, after_initial_helper_restart=None,preinstalled_runtime=False,node_memory_pressure=None,publication_memory_pressure=False,publication_memory_cancel=False,qualification_provenance_config=None,resource_envelope_config=None,resource_envelope_gateway_pid=None,managed_checkpoint=False,checkpoint_ack_loss=None,idle_wake=False,preview_idle=False,checkpoint_file_io=False,checkpoint_dead_resume=False,checkpoint_prelaunch_refusal=False,checkpoint_cold_recovery=False,checkpoint_cold_disposal=False,checkpoint_cold_contained_recovery=False,checkpoint_cold_launch_recovery=False,checkpoint_cold_lifecycle=False,checkpoint_integrity_recovery=None,checkpoint_io_reliability=False,checkpoint_io_cycles=None):
     check((qualification_provenance_config is not None)==(checkpoint_network_config is not None) and (qualification_provenance_config is None or (preinstalled_runtime and resource_envelope_config is None)), 'Fresh network provenance requires separate preinstalled non-fault envelope')
     shape = provenance['shape']
@@ -549,26 +577,7 @@ def run(*, android_config=None, checkpoint_network_config=None, work, fixture, p
             verify_terminal_restart=run_terminal_relay(work=work,origin=origin,ca_file=ca_file,password=password,project_id=project,machine_id=mid,progress=progress['terminal_guest_crash'],parent_deadline=deadline,sql=sql,guest_crash=True,restart_guest=checked_guest_restart)
             fixture.terminal_relay_cleanup=verify_terminal_restart.cleanup
             progress['stage']='package_installation'
-        # Keep each signed index update within the existing 30s guest exec bound.
-        # Preserve other suites' lists; do not alter the image's configured sources.
-        # TST-013: each index refresh and the archive download is its own bounded,
-        # retried fetch; the install itself never fetches and is never retried.
-        from guest_package_fetch import download_argv, fetch_with_retries, index_update_argv, install_argv
-        execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'])
-        package_fetches=progress.setdefault('package_fetches',[])
-        def package_fetch(argv):
-            return lambda:execute(argv,package_diagnostics=True,completed_result=True)
-        package_retry_budget=lambda:deadline-time.monotonic()>180
-        for suite in ('noble','noble-updates','noble-security'):
-            # The fixture installs hello from main; unrelated universe indexes are
-            # unnecessary and can exceed the bounded guest command deadline.
-            for component in ('main',):
-                source='deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/ '+suite+' '+component
-                fetch_with_retries(package_fetch(index_update_argv(source)),'index '+suite+'/'+component,record=package_fetches,may_retry=package_retry_budget)
-        fetch_with_retries(package_fetch(download_argv('hello')),'archive hello',record=package_fetches,may_retry=package_retry_budget)
-        package=execute(install_argv('hello'),package_diagnostics=True).strip()
-        execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'],machine_id=peer_id)
-        progress.update(package='hello',package_version=package,package_installed=True,peer_package_unchanged=True,stage='package_execution')
+        package=install_candidate_package(execute,peer_id,progress,deadline)
         execute(['/bin/sh','-c','set -eu; hello >/dev/null; sync'])
         if helper_crash_recovery:
             check(callable(recover_helper),'Owned helper crash callback missing')

@@ -715,3 +715,37 @@ func TestRebootCollectionBusyCoversRetirementBusySet(t *testing.T) {
 		})
 	}
 }
+
+// CKP-49: isolate the reference check from the separate graph restriction.
+// A snapshot restore has a root reference outside the owner's subgraph,
+// so full collection admission must refuse even the released control.
+func TestRebootCollectionSnapshotRestoreReferencePrecondition(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		released bool
+		want     error
+	}{
+		{"held", false, ErrConflict},
+		{"released-before-fence", true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRebootRestoredCollectionCP(t, 3, tc.released)
+			machine := f.start.MachineID
+			f.retire(t, machine, true)
+			tx, err := f.db.BeginTx(f.ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			var released bool
+			if err := tx.QueryRowContext(f.ctx, `SELECT released_at IS NOT NULL
+				FROM snapshot_restore_references WHERE machine_id=$1`, machine).Scan(&released); err != nil || released != tc.released {
+				t.Fatal("snapshot restore reference", released, err)
+			}
+			err = rebootCollectionPreconditions(f.ctx, tx, machine, execProject, f.input.Registration.NodeID, "")
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("collection preconditions: got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
