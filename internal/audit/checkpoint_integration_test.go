@@ -17,7 +17,7 @@ import (
 func TestDetachedCheckpointsPostgreSQL(t *testing.T) {
 	f := rolesplittest.New(t)
 	ctx := t.Context()
-	if err := migrations.ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
+	if _, err := migrations.ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
 		t.Fatal(err)
 	}
 	// Model a table owner replacing the entire chain, including the head.
