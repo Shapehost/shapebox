@@ -2286,3 +2286,16 @@ records the comparison across all eight areas and the redacted history
 scan. A fresh GitHub readback at 04:05 UTC confirmed G1 ruleset 29519131
 on both branches. The owner review, production signing and formal release
 decision remain open.
+
+## Guest images and process restarts on 15 December
+
+- [Four image builds](../../reports/desktop-rebuild-2026-12-15.md) verified
+  the guest agent from `4b4fd2469`. Each pair matched on disks and package
+  inputs. Six desktop metadata files differed. Lab02 shut down cleanly.
+  Installed L02 acceptance remains open.
+- [INS-13](../../reports/oidc-process-restart-2026-12-15.md) exercised login
+  across separate processes against an isolated database. Deployment-specific
+  provider and MFA checks remain open.
+- [CKP-21](../../reports/checkpoint-publication-2026-12-14.md#interrupted-artifact-writes-on-15-december)
+  exercised four interrupted artifact writes. The combined branch passed
+  three race-enabled repetitions. Installed recovery remains open.

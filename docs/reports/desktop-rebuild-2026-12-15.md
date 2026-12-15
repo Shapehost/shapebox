@@ -1,0 +1,90 @@
+# Linux guest image rebuild, 15 December 2026
+
+**Both templates reproduced their root and data disks byte for byte with the
+guest agent from `4b4fd2469`.** The [previous builds](desktop-rebuild-2026-12-14.md)
+used a different agent. Changes to file stream handling, operator repair and
+recovery warranted a new build. M2-02 remains in progress. Both builders
+left `qualified` and `reproducibility_verified` false.
+
+## Release and build inputs
+
+The [paired observation rehearsal](merged-build-2026-12-14.md#paired-observation-candidate-on-15-december)
+at `4b4fd2469c6d896c8b33319b070bdc7647214b33` produced matching Linux
+amd64 archives with SHA-256
+`d48294c1db98447b25729aefb9d5b08e966a4238e1b534fdc2cbd59d1e0132a2`.
+The staged 7,951,955-byte guest agent had SHA-256
+`3ef8ab89a22bc9bb6f79c70878422afb021351fdc603ca3b26d16cef19942567`.
+
+Lab02 ran kernel `6.8.0-155-generic`. The coordinator checked the source
+files against the revision above and adjusted only the staging paths in
+the admission scripts. All four admissions passed. The [minimal builder](../../scripts/lab/build-linux-rootfs.sh)
+used `--network-rebind`. The [desktop builder](../../scripts/lab/build-desktop-rootfs.sh)
+included Firefox 160.0. All runs used Ubuntu Base 24.04.5 amd64 and the
+11 November 2026 Ubuntu snapshot. Each ran serially in a separate unit
+and produced a fresh candidate directory on this one host.
+
+## Candidate evidence
+
+Times show when the monitor observed a zero exit status on 15 December UTC.
+Each verifier record includes the SHA-256 of both disks, the build manifest,
+the checksum list and the build log.
+
+| Observed UTC | Template | Candidate and verifier record |
+| --- | --- | --- |
+| 04:24:51 | Minimal | [candidate-BQskcx6Y](evidence/desktop-rebuild-2026-12-15/check-m.txt) |
+| 04:27:49 | Desktop | [candidate-nLMlpl6r](evidence/desktop-rebuild-2026-12-15/check-a.txt) |
+| 04:29:26 | Minimal | [candidate-yZxuNcVl](evidence/desktop-rebuild-2026-12-15/check-n.txt) |
+| 04:31:39 | Desktop | [candidate-CFjHoTuz](evidence/desktop-rebuild-2026-12-15/check-b.txt) |
+
+The [minimal verifier](../../scripts/lab/m5_lab02/minimal-verify.sh) and
+[desktop verifier](../../scripts/lab/m3_lab02_fresh/candidate-verify.sh)
+returned `CANDIDATE_OK` for every run. Each checked the embedded guest
+agent and enabled file stream service. Both minimal runs verified the
+base signature, all three suite signatures, network rebind profile and
+absence of seeded caches. The minimal records show a successful check
+against the supplied agent digest without repeating its value. Both desktop runs retained 15 APT index files
+and listed `hello` 2.10-3build1 without installing it.
+
+## Disk comparison
+
+Direct `cmp` checks matched both disks, package inventories and APT input
+lists within each pair. A read-only `debugfs` check on the first root of
+each pair showed `/dev/vdb /data ext4 defaults 0 0` in `/etc/fstab`.
+Each data disk is 1 GiB. Both root hashes changed since the
+[14 December builds](desktop-rebuild-2026-12-14.md). Each data hash
+still matches its earlier template.
+
+| Readback | Package rows | APT entries | Root SHA-256 | Data SHA-256 |
+| --- | ---: | ---: | --- | --- |
+| [Minimal, 2 GiB root](evidence/desktop-rebuild-2026-12-15/linux-readback.txt) | 126 | 57 | `609dac365d4c26edb3b6041c862f2f9ca577affc0c9076dab5bcdbd69d0c514d` | `93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17` |
+| [Desktop, 4 GiB root](evidence/desktop-rebuild-2026-12-15/desktop-readback.txt) | 332 | 264 | `f10ad7932e77fbd05cd4d855761d9d978cbd87f45761aca0a158f956cf2c0dc4` | `543a7a2d4a43a49f40257e9f8c425b07447d27be1f0e7222777dfddb7e69f828` |
+
+The [desktop comparator](../runbooks/desktop-comparison.md) returned **1**.
+Its [result](evidence/desktop-rebuild-2026-12-15/desktop-comparison.json)
+reports `identical=false` with no image, input or APT differences. Six metadata files differ.
+They are the loader listing, both normalization reports, the build input
+list, the manifest and the checksum list. The only differing field in
+both desktop normalization reports and the minimal root normalization
+report was `image_before_sha256`. Minimal data normalization matched.
+Both pairs differ in the manifest's `inputs` field, checksum list and
+build log. Preserve the individual records when selecting candidates.
+
+## Lab handback
+
+Staging waited for background package and network activity to finish.
+The fresh idle check passed at 04:23 UTC. Available XFS space went from
+79,108,263,936 to 72,434,102,272 bytes. After the orderly shutdown at
+04:32 UTC, the parent had 124,427,018,240 bytes available and 70,424,633,344
+bytes after projected active disk growth. The approved exception excluded
+only the powered-off lab01 disk growth. The full inventory still failed
+the capacity check. The shared gate reopened, and repeat checks confirmed
+lab02 was off and the CI guest unchanged. All retained archives stayed intact.
+
+## Remaining acceptance
+
+For L02, bind the chosen pair to the exact release and verify the guest
+protocol, writable root and data separation, desktop home placement,
+package and file persistence through cold restart, unchanged template
+disks and cleanup. The offline checks leave [LAB-21](../security/findings-register.md#lab-21)
+and the two-host gate open. Recheck the agent and source pins if the
+release changes.
