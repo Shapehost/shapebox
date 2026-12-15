@@ -188,6 +188,10 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						w := inventoryWitness{checkpointSHA256: FileSHA256(checkpoint), key: witness.Public().(ed25519.PublicKey)}
 						w.readCheckpoint = func(ctx context.Context, buf []byte) (int, error) {
 							checkpointReads++
+							if name == "stable" && checkpointReads == 1 {
+								// Only the pinned copy may reach subsequent walks.
+								clear(w.key)
+							}
 							if _, ok := ctx.Deadline(); !ok {
 								t.Fatal("unbounded checkpoint read")
 							}
@@ -264,7 +268,14 @@ func TestInventoryIssuerPreview(t *testing.T) {
 							f.l.Decision[0] = '!'
 						}
 						ctx := witnessPendingCancellation{t.Context(), time.Now().Add(window)}
-						got, err := review.verify(ctx, signed, f.l, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, _ inventoryQualification, pin string) (inventoryPairedIndex, bool) {
+						got, err := review.verify(ctx, signed, f.l, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, keys inventoryWalkKeys, pin string) (inventoryPairedIndex, bool) {
+							expectedWitness := ""
+							if review.witness != nil {
+								expectedWitness = base64.RawURLEncoding.EncodeToString(witness.Public().(ed25519.PublicKey))
+							}
+							if keys.inventoryKey != base64.RawURLEncoding.EncodeToString(f.a.PublicKey) || keys.witnessKey != expectedWitness {
+								t.Fatal("wrong review keys supplied to local walk")
+							}
 							reads++
 							if reads == 3 && name == "replace checkpoint on last walk" {
 								checkpoint[0] ^= 1
@@ -353,7 +364,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 					f.c.Machines[2].Evidence = f.l.Owners[2]
 					s := sign(&f, encode(f.c))
 					reads := 0
-					got, err := verifyInventoryPreview(s, func() (inventoryAuthority, error) { return f.a, nil }, f.l, func() time.Time { return now }, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, _ inventoryQualification, pin string) (inventoryPairedIndex, bool) {
+					got, err := verifyInventoryPreview(s, func() (inventoryAuthority, error) { return f.a, nil }, f.l, func() time.Time { return now }, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, _ inventoryWalkKeys, pin string) (inventoryPairedIndex, bool) {
 						reads++
 						local := observations(v, f.l.Owners)
 						if pairedAssignmentsMatch(v, journal, local, pin) {
@@ -441,7 +452,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						}
 						return now.Add(time.Millisecond)
 					}
-					got, err := verifyInventoryPreview(s, authority, f.l, clock, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, qualification inventoryQualification, assignments string) (inventoryPairedIndex, bool) {
+					got, err := verifyInventoryPreview(s, authority, f.l, clock, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, qualification inventoryWalkKeys, assignments string) (inventoryPairedIndex, bool) {
 						reads++
 						if len(journal) != 2 || journal[0].OwnerOperationID >= journal[1].OwnerOperationID ||
 							!((journal[0] == source.Owner && journal[1] == fork.Owner) || (journal[0] == fork.Owner && journal[1] == source.Owner)) {
@@ -590,7 +601,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 					return now
 				}
 				source := func() (inventoryAuthority, error) { return f.a, nil }
-				got, err := verifyInventoryPreview(s, source, f.l, clock, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, qualification inventoryQualification, assignments string) (inventoryPairedIndex, bool) {
+				got, err := verifyInventoryPreview(s, source, f.l, clock, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, qualification inventoryWalkKeys, assignments string) (inventoryPairedIndex, bool) {
 					read = true
 					if len(v.Owners) != 3 || v.ExportSHA256 != f.a.ExportSHA256 {
 						t.Fatal("incorrect read scope")

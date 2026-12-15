@@ -269,7 +269,7 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 					result, err = p.comparePairedInventoryLocked(signed, review, local, host, revalidate)
 					return err
 				}
-				result, err = review.verify(ctx, signed, local, func(v inventoryPreview, observed []hostruntime.RecoveryOwnerClaim, qualification inventoryQualification, digest string) (inventoryPairedIndex, bool) {
+				result, err = review.verify(ctx, signed, local, func(v inventoryPreview, observed []hostruntime.RecoveryOwnerClaim, qualification inventoryWalkKeys, digest string) (inventoryPairedIndex, bool) {
 					assertLocked()
 					walks++
 					next, err := p.pinPairedRoot(host, laneWS)

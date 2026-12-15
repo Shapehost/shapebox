@@ -102,7 +102,7 @@ func (p *planner) comparePairedInventoryLocked(signed inventoryExport, review in
 			pin.close()
 		}
 	}()
-	preview, err := review.verify(p.ctx, signed, local, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, qualification inventoryQualification, assignments string) (inventoryPairedIndex, bool) {
+	preview, err := review.verify(p.ctx, signed, local, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, qualification inventoryWalkKeys, assignments string) (inventoryPairedIndex, bool) {
 		var empty inventoryPairedIndex
 		if p.env.Root != "/" || p.env.RootUID != 0 || p.env.heldData == nil || p.env.Drain == nil || p.shape != ShapeComplete || host.MachineIDHash != local.MachineIDHash || host.Hostname != local.Hostname ||
 			p.ip.Digest != v.InstallPlanSHA256 || !pairedDecisionMatches(p.cp, local) || p.workload != WorkloadTeardownCompleted ||

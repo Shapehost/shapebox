@@ -3,6 +3,7 @@ package nodeteardown
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -175,12 +176,13 @@ func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySou
 		if err != nil {
 			return inventoryPreview{}, errInventoryPreview
 		}
+		keys := inventoryWalkKeys{inventoryQualification: current.Qualification, inventoryKey: base64.RawURLEncoding.EncodeToString(current.PublicKey)}
 		matchesLocal := func() bool {
 			var scope inventoryPreview
 			if !unchanged() || json.Unmarshal(raw, &scope) != nil {
 				return false
 			}
-			actual, ok := read(scope, expected.journalOwners(scope.Owners), current.Qualification, head.AssignmentsSHA256)
+			actual, ok := read(scope, expected.journalOwners(scope.Owners), keys, head.AssignmentsSHA256)
 			return ok && expected.matches(actual)
 		}
 		// Each walk, authority refresh and final recheck can block. Stop at

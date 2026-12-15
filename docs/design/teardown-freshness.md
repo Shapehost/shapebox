@@ -30,6 +30,12 @@ need independent assignments. No production path calls the adapter.
    keys, matching the [one-use review binding](teardown-inventory-issuer.md#one-use-review-rehearsal).
    A shared key stops the comparison before the first local walk. The
    witnessed path also refuses it before sending a challenge.
+   Each Linux walk checks the inventory signer and any witness against
+   **all** execution keys in the pinned runtime trust file. A key rotation
+   can leave the selected historical verifier distinct while the new
+   active key or another retained verifier overlaps a review role. The
+   [trust check](../../internal/nodeteardown/inventory_qualification.go)
+   refuses that overlap during the walk, after any initial challenge.
    Each witnessed read requires the pinned assignment head
    and checks that the witness key differs from the inventory and selected
    execution keys. It then sends only the pinned node ID and a new 32-byte

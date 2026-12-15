@@ -15,13 +15,13 @@ type inventoryQualification struct {
 	QualificationChallengeID, ExecutionPublicKey string
 }
 
-func executionKeyValid(key string) bool {
+func inventoryPublicKeyValid(key string) bool {
 	b, err := base64.RawURLEncoding.Strict().DecodeString(key)
 	return err == nil && len(b) == ed25519.PublicKeySize && base64.RawURLEncoding.EncodeToString(b) == key
 }
 
 func (q inventoryQualification) valid() bool {
-	return inventoryID.MatchString(q.QualificationChallengeID) && executionKeyValid(q.ExecutionPublicKey)
+	return inventoryID.MatchString(q.QualificationChallengeID) && inventoryPublicKeyValid(q.ExecutionPublicKey)
 }
 
 // Match the one-use review binding even when every owner is identified
@@ -31,11 +31,19 @@ func (a inventoryAuthority) independentKeys() bool {
 		a.Qualification.ExecutionPublicKey != base64.RawURLEncoding.EncodeToString(a.PublicKey)
 }
 
+// Only internal walk inputs. The export never selects these keys.
+type inventoryWalkKeys struct {
+	inventoryQualification
+	inventoryKey, witnessKey string
+}
+
 // Check the independently selected execution key against the installed trust
 // file. Either the active key or one retained verifier may have signed the
 // historical grant. Reject ambiguous fields, including duplicate JSON names.
-func (q inventoryQualification) trustedBy(raw []byte, node string) bool {
-	if !q.valid() || !nodeID.MatchString(node) || !utf8.Valid(raw) {
+func (q inventoryWalkKeys) trustedBy(raw []byte, node string) bool {
+	if !q.valid() || !inventoryPublicKeyValid(q.inventoryKey) ||
+		q.witnessKey != "" && (!inventoryPublicKeyValid(q.witnessKey) || q.witnessKey == q.inventoryKey) ||
+		!nodeID.MatchString(node) || !utf8.Valid(raw) {
 		return false
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -74,7 +82,9 @@ func (q inventoryQualification) trustedBy(raw []byte, node string) bool {
 	}
 	keys := map[string]bool{}
 	for _, key := range append(retired, active) {
-		if !executionKeyValid(key) || keys[key] {
+		// Even an unselected active or retained verifier belongs to the
+		// execution authority and cannot serve as a review key.
+		if !inventoryPublicKeyValid(key) || keys[key] || key == q.inventoryKey || key == q.witnessKey {
 			return false
 		}
 		keys[key] = true
