@@ -173,3 +173,28 @@ go test -tags=integration -race -v -count=3 -shuffle=on -run '^Test(LocalAccessS
 
 The test uses loopback HTTP and service calls for membership and password
 changes. Installed L03 checks and provider sign-in remain separate.
+
+## Signing key replacement and endpoint outages, 15 December 2026
+
+The [loopback TLS issuer test](../../internal/oidclogin/provider_test.go)
+uses two verifiers for the same issuer. One has already verified the
+current RSA signing key. The other has completed discovery with
+`max_age=900` and has an empty key cache.
+
+| Issuer state | Observed verification |
+|---|---|
+| Key endpoint returns HTTP 503 | The cached key verifies the current signature. The new verifier rejects it. A replacement signature with the same key ID also fails on the warm verifier. |
+| Key endpoint recovers with only the replacement key | Both verifiers accept the replacement and return the expected subject, ACR, AMR and authentication time. Both reject the retired signature after refresh. |
+| Token endpoint returns HTTP 503 and then recovers | The step-up verifier rejects the exchange even with the key cached. A subsequent exchange succeeds after recovery. |
+
+Every refusal returned an empty identity with no strength claims.
+Retirement was checked **after** refresh. This test establishes no
+deadline for eviction of a key that still verifies incoming tokens.
+It covers local verification only. The selected provider's rotation
+procedure and installed sign-in recovery still need L03 evidence.
+
+Five shuffled race runs passed on Go 1.27.3.
+
+```sh
+go test -race -count=5 -shuffle=on ./internal/oidclogin ./internal/authpolicy
+```

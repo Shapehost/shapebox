@@ -281,6 +281,11 @@ func TestRefusesAmbiguousSignedSBOM(t *testing.T) {
 		"wrong case":                  {`"versionInfo":`, `"VersionInfo":`},
 		"invalid UTF-8":               {`"packages":`, "\"comment\":\"\xff\",\"packages\":"},
 		"empty first relationship":    {`"relationships": [`, `"relationships": [{"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":""},`},
+		"file as binary":              {`"packages":`, `"files":[{"SPDXID":"SPDXRef-Package-shapebox"}],"packages":`},
+		"snippet as binary":           {`"packages":`, `"snippets":[{"SPDXID":"SPDXRef-Package-shapebox"}],"packages":`},
+		"file as document":            {`"packages":`, `"files":[{"SPDXID":"SPDXRef-DOCUMENT"}],"packages":`},
+		"snippet as document":         {`"packages":`, `"snippets":[{"SPDXID":"SPDXRef-DOCUMENT"}],"packages":`},
+		"component as document":       {"SPDXRef-Component-sys", "SPDXRef-DOCUMENT"},
 		"document as binary":          {"SPDXRef-Package-shapebox", "SPDXRef-DOCUMENT"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -297,7 +302,7 @@ func TestMatchingSPDXDescriptions(t *testing.T) {
 	doc := goodSBOM("shapebox")
 	id := doc.Packages[0].SPDXID
 	doc.Relationships = append(doc.Relationships, sbomRel{id, "DESCRIBED_BY", doc.SPDXID})
-	body := strings.Replace(string(encodeSBOM(t, doc)), `"packages":`, `"documentDescribes":["`+id+`"],"packages":`, 1)
+	body := strings.Replace(string(encodeSBOM(t, doc)), `"packages":`, `"files":[{"SPDXID":"SPDXRef-File"}],"snippets":[{"SPDXID":"SPDXRef-Snippet"}],"documentDescribes":["`+id+`"],"packages":`, 1)
 	f := sbomRelease(t, Format, merge(goodSBOMFiles(t), map[string][]byte{"sbom/shapebox.spdx.json": []byte(body)}), nil, false)
 	if _, err := Verify(t.Context(), f.mp, f.sp, f.ap, f.pub, faultWant); err != nil {
 		t.Fatal(err)

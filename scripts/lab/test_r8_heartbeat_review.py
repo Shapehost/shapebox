@@ -50,6 +50,22 @@ class Review(unittest.TestCase):
         self.reject(self.all + sample(13, 61, check.FRESH))
         self.reject(self.all + sample(13, 61, -1))
 
+    def test_final_registration_check_after_stable_prefix(self):
+        # The next read is fresh and Ready, but one sequence was missed.
+        self.assertEqual(check.review(io.BytesIO(self.all), NODE)['sequence_advances'], 2)
+        for seq, expected in ((13, 0), (14, 1)):
+            with self.subTest(seq=seq), contextlib.redirect_stderr(io.StringIO()) as err, \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                data = self.all + sample(seq, 124)
+                self.assertEqual(check.main([NODE], io.BytesIO(data)), expected)
+                if expected:
+                    self.assertEqual(out.getvalue(), '')
+                    self.assertEqual(err.getvalue(), 'R8 heartbeat sequence gap. Preserve the full series '
+                                     'and stop before registration.\n')
+                else:
+                    self.assertEqual(err.getvalue(), '')
+                    self.assertEqual(json.loads(out.getvalue())['sequence_advances'], 3)
+
     def test_identity_state_and_sequence(self):
         for changes in (dict(id='b'*32), dict(pool='other'), dict(state='Validating'),
                         dict(linux_smoke_current=1), dict(artifact_policy_approved=False),

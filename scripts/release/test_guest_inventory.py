@@ -1,4 +1,5 @@
 """Run with python3 -I -B scripts/release/test_guest_inventory.py."""
+from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
@@ -113,6 +114,7 @@ class Inventory(unittest.TestCase):
             result = guest_spdx.checked_runtime(self.root, self.root, agent, rebuild)
             self.assertEqual([p['name'] for p in result['packages']], ['kernel', 'firecracker', 'jailer', 'guest-agent'])
             self.assertNotIn('relationships', result)
+            self.check_disk_files(rebuild, agent, pins, suffix)
             for path in files:
                 with self.subTest(path=path):
                     original = path.read_bytes()
@@ -131,6 +133,74 @@ class Inventory(unittest.TestCase):
                 with self.assertRaises(inv.EvidenceError):
                     guest_spdx.checked_runtime(self.root, self.root, agent, rebuild)
                 files[-1].write_bytes(original)
+
+    def check_disk_files(self, rebuild, agent, pins, suffix):
+        # Replace the paired verifier digests and image records together.
+        retained = guest_spdx.companion(self.root, rebuild)
+        by_name = {p['name']: p for p in retained['packages']}
+        disks = [self.root / template for template in ('minimal', 'desktop')]
+        sizes = {}
+        local_pins = {}
+        originals = {}
+        for directory in disks:
+            directory.mkdir()
+            template = directory.name
+            sizes[template] = {}
+            for name in ('root.ext4', 'data.ext4'):
+                data = (template + name).encode().ljust((1 << 20) + 1, b'0')
+                (directory / name).write_bytes(data)
+                sizes[template][name] = len(data)
+                by_name['linux-' + template + '-' + name]['checksums'][0]['checksumValue'] = inv.sha(data)
+            path = self.root / ('rel12-' + template + suffix)
+            originals[path] = path.read_bytes()
+            doc = inv.decode(originals[path])
+            doc['packages'][0]['checksums'] = by_name['linux-' + template + '-root.ext4']['checksums']
+            path.write_bytes(json.dumps(doc).encode())
+            local_pins[template] = inv.sha(path.read_bytes())
+
+        def check():
+            return guest_spdx.checked_runtime(self.root, self.root, agent, rebuild, disks)
+
+        with patch.dict(pins, local_pins), patch.object(guest_spdx, 'DISK_BYTES', sizes), \
+                patch.object(guest_spdx, 'companion', side_effect=lambda *_: deepcopy(retained)):
+            runtime = guest_spdx.checked_runtime(self.root, self.root, agent, rebuild)
+            result = check()
+            self.assertEqual(result, check())
+            self.assertEqual(result['packages'][:4], runtime['packages'])
+            self.assertNotEqual(result['documentNamespace'], runtime['documentNamespace'])
+            self.assertEqual(len(result['documentDescribes']), 8)
+            self.assertEqual(len(result['packages']), 8)
+            self.assertNotIn(str(self.root), json.dumps(result))
+            for directory in disks:
+                for name in sizes[directory.name]:
+                    path = directory / name
+                    data = path.read_bytes()
+                    for changed in (data[:-1], data + b'0', data[:-1] + b'1'):
+                        path.write_bytes(changed)
+                        with self.assertRaises(inv.EvidenceError):
+                            check()
+                    path.unlink()
+                    with self.assertRaises(OSError):
+                        check()
+                    other = self.root / 'same-content'
+                    other.write_bytes(data)
+                    path.symlink_to(other)
+                    with self.assertRaises(OSError):
+                        check()
+                    path.unlink()
+                    path.write_bytes(data)
+            disks.reverse()
+            with self.assertRaises(inv.EvidenceError):
+                check()
+        for path, data in originals.items():
+            path.write_bytes(data)
+
+    def test_disk_cli_requires_runtime(self):
+        result = subprocess.run([sys.executable, '-IB', HERE / 'guest_spdx.py', '--companion', EVIDENCE,
+                                 '--check-disks', self.root, self.root], capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, b'')
+        self.assertIn(b'--check-disks requires --check-runtime', result.stderr)
 
     def test_rebuild_binds_both_package_inventories(self):
         builds = EVIDENCE / 'desktop-rebuild-2026-12-15'

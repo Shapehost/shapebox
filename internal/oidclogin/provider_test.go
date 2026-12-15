@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,7 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 	publishedKey := key
 	keyID := "test"
 	keysUnavailable := false
+	tokenUnavailable := false
 	nonce := strings.Repeat("a", 43)
 	verifier := strings.Repeat("b", 43)
 	var issuer string
@@ -44,6 +46,10 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 			json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &publishedKey.PublicKey, KeyID: keyID, Algorithm: "RS256", Use: "sig"}}})
 		case "/token":
 			tokenRequests++
+			if tokenUnavailable {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			user, pass, ok := r.BasicAuth()
 			if !ok || user != "client" || pass != "secret" {
 				t.Error("missing client authentication")
@@ -197,6 +203,53 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 	if zero, err := newProviderOptions(context.Background(), cfg, "https://dashboard.example", []byte("secret"), srv.Client().Transport, Options{}); err != nil || strings.Contains(zero.AuthURL(nonce, nonce, verifier), "max_age") {
 		t.Fatal("zero options changed the authorization request", err)
 	}
+
+	// Discovery succeeded for both providers, but only p has cached the rotated
+	// key. Keep the same kid across replacement so signature checks drive refresh.
+	t.Run("step-up during signing key replacement", func(t *testing.T) {
+		claims = valid()
+		claims["acr"] = "urn:test:phr"
+		claims["amr"] = []string{"mfa", "hwk"}
+		claims["auth_time"] = authTime
+		check := func(stage string, provider *Provider, accept bool) {
+			t.Helper()
+			id, err := provider.VerifyIdentity(t.Context(), "code", nonce, verifier)
+			if !accept {
+				if err != ErrIdentity || !reflect.DeepEqual(id, Identity{}) {
+					t.Fatalf("%s: expected identity rejection with no claims", stage)
+				}
+				return
+			}
+			if err != nil || id.Subject != "subject" ||
+				!id.Claims.ACRValid || id.Claims.ACR != "urn:test:phr" ||
+				!id.Claims.AMRValid || !reflect.DeepEqual(id.Claims.AMR, []string{"mfa", "hwk"}) ||
+				!id.Claims.AuthTimeValid || id.Claims.AuthTime.Unix() != authTime {
+				t.Fatalf("%s: expected verified identity and strength claims", stage)
+			}
+		}
+
+		keysUnavailable = true
+		check("warm verifier", p, true)
+		check("cold verifier", stepUp, false)
+		replacement, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signingKey, publishedKey = replacement, replacement
+		check("replacement during outage", p, false)
+		keysUnavailable = false
+		check("warm verifier refresh", p, true)
+		check("cold verifier recovery", stepUp, true)
+
+		signingKey = secondKey
+		check("retired key after refresh", p, false)
+		check("retired key after recovery", stepUp, false)
+		signingKey = replacement
+		tokenUnavailable = true
+		check("token endpoint unavailable despite cached key", stepUp, false)
+		tokenUnavailable = false
+		check("token endpoint recovery", stepUp, true)
+	})
 }
 
 func TestDiscoveryNetworkBounds(t *testing.T) {

@@ -1,5 +1,10 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
+**15 December 2026 UTC** · The [fourth Paris run](../reports/r8-fresh-install-drill-2026-12-15-fourth.md)
+on `24b2f59b5` passed image preparation and enrollment. A missed
+heartbeat sequence stopped step 6 before capacity registration.
+Teardown, revocation and removal of the guest, server and key passed.
+
 **15 December 2026 UTC** · The [third Paris run](../reports/r8-fresh-install-drill-2026-12-15-third.md)
 on `208a27134` passed the backup check. Image preparation exited 100.
 All three Ubuntu snapshot indexes subsequently returned HTTP 503.
@@ -803,12 +808,26 @@ less than two minutes old at each observation. If a sequence was missed,
 record the gap. A later Ready sample cannot establish continuous readiness.
 See the [offline heartbeat review](#offline-heartbeat-review) for the sample format.
 
+Prepare the final readiness command before starting the series. Run it
+immediately after the initial two sequence advances, without pausing for
+manual review. Append the last observation to the same file and check
+the entire series before setting capacity. The [fourth Paris run](../reports/r8-fresh-install-drill-2026-12-15-fourth.md#step-6-observation-gap)
+missed a sequence in less than two minutes while the last read still
+showed Ready.
+
 If readiness fails before the first mutation, record step 6 as failed.
 Review the [generation metrics](../generation-measurement.md) before
 stopping the helper. Stop both observers as in step 7. Check the project
 and all machine states, confirm no capacity or workload mutation occurred
 and use the enrolled cleanup path in step 10. Do not cancel a redeemed
 ticket. Skip steps 7–9 and 12 and record the reason.
+
+Bind the cleanup review to the original refusal and private samples.
+Distinguish a missing observation from a transition to Validating.
+When comparing the boot ID with a saved value, read the bytes from
+`/proc/sys/kernel/random/boot_id` into a stream first. Direct file
+comparison can reject equal values because procfs reports a zero size.
+Require a successful read and an exact nonempty match before teardown.
 
 For this pre-workload path require zero owners, zero completed deletes,
 zero accepted losses, retained qualification evidence and no unattributed
@@ -1505,6 +1524,11 @@ UTC Unix time in nanoseconds immediately after each successful CLI response.
 Use a synchronized observer clock. Do not mix boots or substitute a new
 baseline after a refusal. Stop collecting on command failure and preserve
 the error separately. Never publish raw node capabilities.
+
+A **heartbeat sequence gap** means two observed sequences advanced by
+more than one. This can happen during a pause between commands even when
+both reads show Ready. Preserve the entire series, including the final
+read. Follow the step 6 cleanup path without registering capacity.
 
 On the Linux observer, create a new private file on protected storage.
 Use the same file for the whole series. Set `NODE_ID` independently from
