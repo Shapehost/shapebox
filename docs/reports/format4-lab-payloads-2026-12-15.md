@@ -163,3 +163,32 @@ tests passed. The eleven original findings remain. Independent review,
 separate pin publication after merge and an approved matching installation
 are still required. No live observation, configuration change or fault
 injection took place.
+
+## L07 control-plane exit observer
+
+The [separate offline derivation](../../scripts/lab/lw7_cp_format4.py) checks
+the historical SHA-256 of `lw7-cp-vmm-exit.sh`. This observer was outside
+the eleven layout conflicts. Its comparison digest is
+`a9c527f03b2bb706e2bd62e4e8e3063da740dd0956e072368d01c3c8cbfbc1e5`.
+
+The candidate rejects repeated fixture IDs before querying PostgreSQL.
+It keeps the host checks, database selection and read-only transaction.
+It reports machine rows only when each requested ID occurs exactly once
+and no other machine appears. Results pass through a pipe, and failures
+omit raw database diagnostics. Keep successful observations private.
+They include machine identities, reservation data, exit counts and up to
+16 recent exits per machine. An exit record alone cannot prove recovery.
+
+Reproduce in a trusted checkout.
+
+```sh
+python3 -IB scripts/lab/test_lw_lab02_pins.py
+python3 -IB scripts/lab/test_lw7_cp_format4.py
+python3 -IB scripts/lab/lw7_cp_format4.py
+```
+
+The five [fixture tests](../../scripts/lab/test_lw7_cp_format4.py) used a
+relocated filesystem and fake database commands. They passed alongside
+the historical pin tests on Python 3.9.6 and 3.12.13. No live database
+or lab was contacted. Independent review, a separate pin after merge
+and an approved matching installation remain necessary before use.
