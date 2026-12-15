@@ -212,3 +212,7 @@ after receipt publication and a separate start in the same workspace.
 This guard preserves evidence. It cannot settle an interrupted
 authorized stop. Keep the reservation and both disks until a bound
 recovery path has been verified.
+
+The [retry proposal](../design/authorized-stop-retry.md) describes the
+additional evidence needed for a same-process retry. It grants no
+recovery authority.
