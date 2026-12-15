@@ -13,6 +13,17 @@ import (
 // Use the production stop and delete writers, without creating any snapshot
 // or restore journal. The isolated child receives only synthetic observations.
 func TestTeardownOrdinaryFixture(t *testing.T) {
+	ordinaryFixture(t, "TestTeardownOrdinaryComparator")
+}
+
+// The install planner requires the config directory on its parent's
+// filesystem. Use private 0700 tmpfs mounts at /etc, /opt, /var/lib and
+// /root in a separate read-only container for this fixture.
+func TestTeardownOrdinaryComposedFixture(t *testing.T) {
+	ordinaryFixture(t, "TestTeardownOrdinaryComposed")
+}
+
+func ordinaryFixture(t *testing.T, childTest string) {
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires isolated teardown fixture")
 	}
@@ -48,34 +59,12 @@ func TestTeardownOrdinaryFixture(t *testing.T) {
 			deletedPairCheck(t, err)
 			bin, err := os.Executable()
 			deletedPairCheck(t, err)
-			child := exec.CommandContext(t.Context(), filepath.Join(filepath.Dir(bin), "nodeteardown.test"), "-test.v", "-test.run=^TestTeardownOrdinaryComparator$")
+			child := exec.CommandContext(t.Context(), filepath.Join(filepath.Dir(bin), "nodeteardown.test"), "-test.v", "-test.run=^"+childTest+"$")
 			child.Stdin = bytes.NewReader(raw)
 			out, err := child.CombinedOutput()
 			t.Logf("%s", out)
-			if err != nil || !bytes.Contains(out, []byte("--- PASS: TestTeardownOrdinaryComparator (")) {
+			if err != nil || !bytes.Contains(out, []byte("--- PASS: "+childTest+" (")) {
 				t.Fatal("missing ordinary comparator pass", err)
-			}
-			if before != deletedOwnerTree(t, q.FleetProfile.Workspace) {
-				t.Fatal("comparator modified retained history")
-			}
-
-			// Preserve the absolute paths and inodes signed by the qualification.
-			// Only the new child enters the disposable installation root.
-			data := q.Root.AllowedParent.Path
-			jail, err := os.MkdirTemp(filepath.Dir(data), ".ordinary-install-")
-			deletedPairCheck(t, err)
-			defer func() { deletedPairCheck(t, os.RemoveAll(jail)) }()
-			target := filepath.Join(jail, data)
-			deletedPairCheck(t, os.MkdirAll(filepath.Dir(target), 0700))
-			deletedPairCheck(t, os.Rename(data, target))
-			composed := exec.CommandContext(t.Context(), filepath.Join(filepath.Dir(bin), "nodeteardown.test"), "-test.v", "-test.run=^TestTeardownOrdinaryComposed$")
-			composed.Dir = jail
-			composed.Stdin = bytes.NewReader(raw)
-			out, err = composed.CombinedOutput()
-			deletedPairCheck(t, os.Rename(target, data))
-			t.Logf("%s", out)
-			if err != nil || !bytes.Contains(out, []byte("--- PASS: TestTeardownOrdinaryComposed (")) {
-				t.Fatal("missing composed ordinary pass", err)
 			}
 			if before != deletedOwnerTree(t, q.FleetProfile.Workspace) {
 				t.Fatal("comparator modified retained history")

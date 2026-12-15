@@ -27,24 +27,46 @@ func TestTeardownOrdinaryComparator(t *testing.T) {
 	ordinaryComparator(t, false)
 }
 
-// Only the dedicated child changes root. The hostruntime parent supplies a
-// new directory containing just the disposable DATA tree, and checks its
-// retained bytes after this process exits.
+// The inventory reader needs the real /proc/self/fd to reopen O_PATH
+// pins. Require the read-only container and private mounts before writing
+// any synthetic installed file, then remove only the fixture's paths.
+func guardComposedInstall(t *testing.T, data string) {
+	t.Helper()
+	var root unix.Statfs_t
+	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" || unix.Statfs("/", &root) != nil || root.Flags&unix.ST_RDONLY == 0 ||
+		filepath.Dir(data) != "/root" || filepath.Clean(data) != data || !strings.HasPrefix(filepath.Base(data), ".reboot-inventory-") {
+		t.Fatal("requires the disposable read-only teardown container")
+	}
+	for _, dir := range []string{"/root", "/etc", "/opt", "/var/lib"} {
+		var fs unix.Statfs_t
+		var st unix.Stat_t
+		mount, e := statxMountID(unix.AT_FDCWD, dir)
+		parent, err := statxMountID(unix.AT_FDCWD, filepath.Dir(dir))
+		if e != nil || err != nil || mount == parent || unix.Lstat(dir, &st) != nil || st.Mode != unix.S_IFDIR|0700 || st.Uid != 0 || st.Gid != 0 ||
+			unix.Statfs(dir, &fs) != nil || fs.Type != unix.TMPFS_MAGIC {
+			t.Fatal("requires separate private tmpfs", dir)
+		}
+	}
+	paths := []string{"/etc/systemd", "/etc/source", serviceinstall.TeardownConfigRoot, serviceinstall.TeardownReleaseRoot, serviceinstall.TeardownMountTarget}
+	for _, p := range paths {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Fatal("requires fresh fixture path", p)
+		}
+	}
+	entries, err := os.ReadDir(data)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "runtime" || !entries[0].IsDir() {
+		t.Fatal("requires fresh two-owner DATA fixture")
+	}
+	t.Cleanup(func() {
+		for _, p := range paths {
+			if err := os.RemoveAll(p); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+}
+
 func TestTeardownOrdinaryComposed(t *testing.T) {
-	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
-		t.Skip("requires isolated teardown fixture")
-	}
-	requireRoot(t)
-	cwd, err := os.Getwd()
-	if err != nil || !strings.HasPrefix(filepath.Base(cwd), ".ordinary-install-") {
-		t.Fatal("requires fresh disposable installation root")
-	}
-	if err := unix.Chroot("."); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir("/"); err != nil {
-		t.Fatal(err)
-	}
 	ordinaryComparator(t, true)
 }
 
@@ -112,7 +134,7 @@ func ordinaryComparator(t *testing.T, composed bool) {
 			h.MachineIDHash = f.ip.Snapshot.MachineIDHash
 			h.MountID = f.ip.Snapshot.MountID
 		})
-		f.mounts = []string{"/"}
+		f.env.Mounts = ProductionEnvironment().Mounts
 		f.env.Lock = ProductionEnvironment().Lock
 		f.env.Drain = serviceinstall.VerifyRuntimeWorkspaceDrained
 		ip = f.ip

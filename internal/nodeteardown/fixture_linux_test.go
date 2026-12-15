@@ -80,12 +80,17 @@ func newFixtureAt(t *testing.T, o fixtureOptions, root, data string) *fixture {
 		if err := os.Chmod(f.root, 0755); err != nil {
 			t.Fatal(err)
 		}
-	}
-	for _, d := range []string{"/etc", "/etc/systemd", "/etc/systemd/system", "/etc/systemd/system/multi-user.target.wants", "/opt", "/var", "/var/lib", "/etc/source", "/run", "/run/netns", "/sys", "/sys/cgroup"} {
-		f.mkdir(d, 0755, 0, 0)
-	}
-	if root != "/" {
+
+		for _, d := range []string{"/etc", "/etc/systemd", "/etc/systemd/system", "/etc/systemd/system/multi-user.target.wants", "/opt", "/var", "/var/lib", "/etc/source", "/run", "/run/netns", "/sys", "/sys/cgroup"} {
+			f.mkdir(d, 0755, 0, 0)
+		}
 		f.mkdir(data, 0700, 0, 0)
+	} else {
+		guardComposedInstall(t, data)
+		f.mkdir("/etc/systemd", 0755, 0, 0)
+		f.mkdir("/etc/source", 0755, 0, 0)
+		f.mkdir(serviceinstall.TeardownUnitDir, 0755, 0, 0)
+		f.mkdir(serviceinstall.TeardownWantsDir, 0755, 0, 0)
 	}
 	f.agent = []byte("#!/bin/false\nnode-agent fixture\n")
 	f.server = []byte("server-ca fixture\n")
