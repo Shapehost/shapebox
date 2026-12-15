@@ -156,7 +156,25 @@ Other artifacts remain sequential. Profile loading, initial validation
 in plain `Run` and initial fleet validation retain serial disk reads.
 Persistent manager construction and `Start` each launch a fresh pair
 of root and data checks. Neither pass reuses the other’s results or
-a generation observation. Destination cloning remains sequential.
+a generation observation. Persistent destination cloning remains sequential.
+
+The [Linux smoke runner](../internal/hostruntime/runner_linux.go)
+copies the kernel first. Two workers then clone the root and data images
+into separate files inside the disposable jail. Each worker uses the
+existing [reflink checks](../internal/hostruntime/storage_linux.go),
+including exclusive creation, a full SHA-256 check of the destination,
+ownership, mode and syncs. There is no copy fallback. Both workers finish
+before the optional initrd copy, either clone flag, network setup or
+cleanup. A failure can leave both destinations for the existing disposable
+jail cleanup. The 90-second run budget and heartbeat freshness requirement
+are unchanged.
+
+The [staging test](../internal/hostruntime/smoke_boot_linux_test.go)
+substitutes the clone ioctl while exercising the file checks. It covers
+overlap, ordering, cancellation, a worker exit, clone refusal and wrong
+digests. Run `go test -race -count=3 -run '^TestSmokeBootPair$' ./internal/hostruntime`
+on Linux. Timing and actual XFS clone behavior still require an installed
+qualification run. Generation counters exclude this staging work.
 
 After successful smoke teardown, if both source disks were cloned, the
 Linux runner checks both sources again with a fresh pair of workers.

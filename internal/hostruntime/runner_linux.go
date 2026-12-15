@@ -187,15 +187,8 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	if err = os.MkdirAll(jail, 0700); err != nil {
 		return evidence, err
 	}
-	for _, item := range bootArtifacts(p) {
-		if item.name == "vmlinux" || item.name == "initrd" {
-			err = copyPinned(ctx, item.a, filepath.Join(jail, item.name), 0600, p.UID, p.GID)
-		} else {
-			err = reflinkPinned(ctx, item.a, filepath.Join(jail, item.name), p.UID, p.GID, unix.IoctlFileClone, artifactLimit(p, item.a))
-		}
-		if err != nil {
-			return evidence, err
-		}
+	if err = stageSmokeBoot(ctx, p, jail, unix.IoctlFileClone); err != nil {
+		return evidence, err
 	}
 	evidence.Storage.RootImageCloned = true
 	evidence.Storage.DataImageCloned = true
@@ -346,6 +339,30 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 		return evidence, errors.New("serial limit exceeded")
 	}
 	return evidence, nil
+}
+
+// The disposable jail has no live guest or network yet. Finish both
+// independent disk clones and their destination checks before copying
+// the optional initrd, claiming either clone or allowing deferred cleanup.
+// Persistent boot has its own sequential crash recovery contract.
+func stageSmokeBoot(ctx context.Context, p Profile, jail string, clone func(int, int) error) error {
+	items := bootArtifacts(p)
+	kernel, disks := items[0], items[1:3]
+	if err := copyPinned(ctx, kernel.a, filepath.Join(jail, kernel.name), 0600, p.UID, p.GID); err != nil {
+		return err
+	}
+	if err := joinDiskChecks(ctx, func(ctx context.Context, role int) error {
+		item := disks[role-rootDiskRole]
+		return reflinkPinned(ctx, item.a, filepath.Join(jail, item.name), p.UID, p.GID, clone, artifactLimit(p, item.a))
+	}); err != nil {
+		return err
+	}
+	for _, item := range items[3:] {
+		if err := copyPinned(ctx, item.a, filepath.Join(jail, item.name), 0600, p.UID, p.GID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // finishSmokeChecks keeps teardown independent of request cancellation. Hashing
