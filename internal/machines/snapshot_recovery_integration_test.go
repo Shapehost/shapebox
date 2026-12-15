@@ -114,3 +114,44 @@ func TestSnapshotRecoveryPendingImportVisibility(t *testing.T) {
 		t.Fatal("abort request released holds", v.Restores)
 	}
 }
+
+// SNP-21: age alone must not trigger local deletion or remote collection.
+func TestSnapshotRecoveryAgeAloneDoesNotExpireSnapshotOrPublication(t *testing.T) {
+	s, db, ctx, cert, snap, pub, backend := publicationRestoreFixture(t)
+	// Backdate both inventories without creating a delete operation or tombstone.
+	// The capture receipt's completed_at must still match ready_at.
+	if _, err := db.ExecContext(ctx, `WITH aged AS (
+		UPDATE snapshot_operations SET requested_at=requested_at-interval '10 years',
+			completed_at=completed_at-interval '10 years'
+		WHERE snapshot_id=$1 AND action='create' RETURNING snapshot_id,completed_at
+	)
+	UPDATE disk_snapshots
+		SET created_at=created_at-interval '10 years', ready_at=aged.completed_at
+		FROM aged WHERE id=aged.snapshot_id`, snap.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE snapshot_publications
+		SET created_at=created_at-interval '10 years', dispatch_started_at=dispatch_started_at-interval '10 years'
+		WHERE id=$1`, pub.ID); err != nil {
+		t.Fatal(err)
+	}
+	if op, err := s.NextSnapshot(ctx, cert); err != nil || op != nil {
+		t.Fatal("unexpected snapshot work", op, err)
+	}
+	if op, err := s.NextPublicationCollection(ctx, cert, backend); err != nil || op != nil {
+		t.Fatal("unexpected collection work", op, err)
+	}
+	view, err := s.SnapshotRecovery(ctx, "operator", "project", backend)
+	if err != nil || view.RetentionPolicy != "manual_no_automatic_expiry" || len(view.Snapshots) != 1 || len(view.Publications) != 1 {
+		t.Fatal("expected both inventories under manual retention", view, err)
+	}
+	local, remote := view.Snapshots[0], view.Publications[0]
+	if local.Snapshot.ID != snap.ID || !local.Snapshot.CreatedAt.Before(snap.CreatedAt.AddDate(-9, 0, 0)) ||
+		!local.LocalAvailable || local.LocalReservedMiB <= 0 || !local.Actions["restore"].Eligible {
+		t.Fatal("old snapshot must remain charged and restorable", local)
+	}
+	if remote.Publication.ID != pub.ID || !remote.Publication.CreatedAt.Before(pub.CreatedAt.AddDate(-9, 0, 0)) ||
+		remote.Retention != "" || remote.RemoteReservedMiB != pub.RemoteMiB || !remote.Actions["restore"].Eligible {
+		t.Fatal("old publication must remain charged and restorable", remote)
+	}
+}
