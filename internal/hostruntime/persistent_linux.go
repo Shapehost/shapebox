@@ -567,6 +567,11 @@ func (s *persistentSession) Stop() error {
 	if s.stopped {
 		return nil
 	}
+	// Account for process exit, network removal and disk sync when
+	// bounding the final reads. Never cancel cleanup on a lost caller or
+	// shorten the independent 15s network deadline below.
+	stopCtx, finish := context.WithTimeout(context.Background(), persistentStopBudget)
+	defer finish()
 	if err := s.stopOwnedProcess(); err != nil {
 		return err
 	}
@@ -612,10 +617,8 @@ func (s *persistentSession) Stop() error {
 			}
 		}
 	}
-	for _, artifact := range []Artifact{s.p.RootFS, s.p.DataDisk} {
-		if e := verifyArtifact(ctx, artifact, artifactLimit(s.p, artifact)); e != nil {
-			return errors.New("persistent source image changed or verification failed")
-		}
+	if e := verifyPersistentSources(stopCtx, s.p); e != nil {
+		return e
 	}
 	if e := syncDir(s.work); e != nil {
 		return e
