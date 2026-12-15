@@ -2428,7 +2428,8 @@ milestone or owner decision changes on this evidence.
 
 The [15 December provider check](../../reports/lw18-provider-check-2026-12-15.md)
 found four defaults that use every disk. The provider accepted a single-disk
-Ubuntu schema for each. Physical admission and two-host recovery remain open.
+Ubuntu schema for each. The Amsterdam order stopped at one unit and
+cleanup passed. Physical admission and two-host recovery remain open.
 
 Further checks on 15 December used local fixtures.
 
@@ -2458,6 +2459,15 @@ and checkpoint coverage. The temporary database was stopped and removed.
 No data expiry was enabled. At `19844c8fb`, both [Android profile paths](../../architecture/android-managed-checkpoints.md#boot-compatibility)
 accepted the validated builder profile and bound the same canonical digest
 as the Go host. All 101 Android fixture tests passed on Python 3.12.
+
+The [Android initrd](../../reports/android-initrd-2026-12-15.md) reproduced
+from the retained bootstrap and two independent builds. The [format 4
+service review](../../runbooks/release-n-format4.md) at `3ed8569f3` and
+[registration preparation](../../runbooks/release-n-lab02-install-tooling.md)
+at `6ed0200a9` ran together in the synthetic replay at `aa73b7c78`.
+It simulated disk sizes, the build runner and the Go plan verifier.
+All 47 installer and 43 Android registration tests passed on Python 3.12.
+The qualifying node, independent pins and installed cycles remain open.
 
 ## Integrated verification on 15 December
 

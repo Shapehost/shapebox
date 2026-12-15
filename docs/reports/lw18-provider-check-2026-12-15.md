@@ -1,10 +1,10 @@
 # LW18 hardware options on 15 December 2026
 
-**Check Amsterdam first for a pair of EM-I220E-NVME servers.** At the
-observed hourly rate, two would cost €1.260 per hour or €5.04 for four
-hours before VAT and extras. The offer showed low stock with no count.
-Availability of two units, quota and a matching hardware class remain
-unconfirmed. No server was ordered or admitted in this check.
+**The Amsterdam order stopped after one server.** At the observed
+hourly rate two EM-I220E-NVME units would cost €1.260 per hour or €5.04
+for four hours before VAT and extras. The offer showed low stock with
+no count. The [attempt](#amsterdam-order-and-cleanup) confirmed that
+the listing could not establish availability of two units.
 
 ## Hourly inventory
 
@@ -59,3 +59,28 @@ after installation. Stop on RAID, a shared serial, an ambiguous OS disk
 or prior data on the intended blank device. Record the kernel, KVM,
 CPU, firmware and storage checks on both hosts before comparing them.
 A matching model alone earns no compatibility or recovery credit.
+
+## Amsterdam order and cleanup
+
+At 18:29 UTC the disposable inventory window allowed up to four hours
+including cleanup for two I220E units in nl-ams-1. Immediately before
+ordering, the project had no servers or SSH keys. The hourly price,
+zero setup fee, disabled extra options, Ubuntu eligibility and single-drive
+schema passed again. Two independent cleanup processes were armed before
+the requests.
+
+The first order was accepted with the single-drive Ubuntu layout.
+The second returned “Server stock is empty”. Cleanup started immediately.
+The provider initially refused deletion while the first server awaited
+delivery. The cleanup process retried until the provider accepted deletion.
+The rejected order left a temporary SSH key. After checking the rejection
+and confirming no matching server, the operator restarted cleanup for
+that key alone.
+
+The cleanup receipts confirmed absence after 96 and 83 seconds respectively.
+A separate inventory check found zero servers across all six zones and
+zero project SSH keys. Both local key pairs were removed within 104 seconds.
+A second inventory check confirmed the same result. Provider billing was
+not measured. No SSH login, data formatting, KVM probe or host comparison
+ran. Neither the layout nor physical independence is verified. For a future
+pair, confirm capacity for two machines before allocating either one.
