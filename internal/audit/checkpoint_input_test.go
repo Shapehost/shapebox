@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -83,40 +84,78 @@ func TestParseCheckpointsRejectsAmbiguousInput(t *testing.T) {
 }
 
 func TestParseCheckpointBounds(t *testing.T) {
+	const byteLimit = 4 * maxCheckpointLine
+	const recordLimit = 16
+	parse := func(data []byte, id [32]byte) ([]SignedCheckpoint, error) {
+		return parseCheckpoints(data, id, byteLimit, recordLimit)
+	}
 	id := checkpointBytes(1)
 	c := SignedCheckpoint{Seq: 1, CreatedMicros: 1, RowHash: checkpointBytes(3), MACKeyID: checkpointBytes(4)}
 	signFixture(&c, fixtureKey(2))
 	line := checkpointLine(c)
 	full := line + strings.Repeat(" ", maxCheckpointLine-len(line))
-	if _, err := ParseCheckpoints([]byte(full+"\r\n"), id); err != nil {
+	if _, err := parse([]byte(full+"\r\n"), id); err != nil {
 		t.Fatal(err)
 	}
 	var records bytes.Buffer
-	for i := 1; i <= maxCheckpoints+1; i++ {
+	for i := 1; i <= recordLimit+1; i++ {
+		if i == recordLimit+1 {
+			if got, err := parse(records.Bytes(), id); err != nil || len(got) != recordLimit {
+				t.Fatal("exact record limit refused")
+			}
+		}
 		fmt.Fprintf(&records, `{"seq":%d,%s`+"\n", i, line[len(`{"seq":1,`):])
 	}
-	if records.Len() > MaxCheckpointBytes {
+	if records.Len() > byteLimit {
 		t.Fatal("record count fixture exceeds file limit")
 	}
 	// Include valid records up to the exact byte limit. One more LF is
 	// syntactically valid but must not be accepted.
 	var file bytes.Buffer
-	for i := 1; i <= MaxCheckpointBytes/maxCheckpointLine; i++ {
+	for i := 1; i <= byteLimit/maxCheckpointLine; i++ {
 		fmt.Fprintf(&file, `{"seq":%d,%s`, i, line[len(`{"seq":1,`):])
 		n := i*maxCheckpointLine - file.Len()
-		if i < MaxCheckpointBytes/maxCheckpointLine {
+		if i < byteLimit/maxCheckpointLine {
 			file.WriteString(strings.Repeat(" ", n-1) + "\n")
 		} else {
 			file.WriteString(strings.Repeat(" ", n))
 		}
 	}
-	if _, err := ParseCheckpoints(file.Bytes(), id); err != nil {
+	if _, err := parse(file.Bytes(), id); err != nil {
 		t.Fatal(err)
 	}
 	file.WriteByte('\n')
 	for _, raw := range [][]byte{[]byte(full + " "), records.Bytes(), file.Bytes()} {
-		if got, err := ParseCheckpoints(raw, id); err == nil || got != nil {
+		if got, err := parse(raw, id); err == nil || got != nil {
 			t.Fatal("expected bound failure")
 		}
 	}
+}
+
+// Exercise the actual production limits without making ordinary unit runs
+// generate four hundred days of disposable signatures.
+func TestCheckpointCadenceCapacity(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_AUDIT_CADENCE") != "1" {
+		t.Skip("opt in to full checkpoint cadence test")
+	}
+	key := fixtureKey(2)
+	id := checkpointBytes(1)
+	pin := [32]byte(key.Public().(ed25519.PublicKey))
+	const count = 400 * 24 * 12
+	var data bytes.Buffer
+	data.Grow(MaxCheckpointBytes)
+	for i := 1; i <= count; i++ {
+		c := SignedCheckpoint{Seq: int64(i) * 10000, CreatedMicros: 1797296000123456 + int64(i)*300000000, RowHash: sha256.Sum256([]byte(fmt.Sprint(i))), MACKeyID: checkpointBytes(4)}
+		signFixture(&c, key)
+		data.WriteString(checkpointLine(c))
+		data.WriteByte('\n')
+	}
+	got, err := ParseCheckpoints(data.Bytes(), id)
+	if err != nil || len(got) != count {
+		t.Fatalf("parsed %d: %v", len(got), err)
+	}
+	if err := verifySignatures(t.Context(), id, pin, got); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("verified %d synthetic signatures from %d bytes", len(got), data.Len())
 }

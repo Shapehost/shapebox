@@ -9,11 +9,13 @@ import (
 )
 
 // MaxCheckpointBytes bounds the complete detached checkpoint file.
-const MaxCheckpointBytes = 16 << 20
+// Allow 115,200 compact records for 400 days at the proposed five-minute
+// cadence plus some event-triggered checkpoints. Both limits still apply.
+const MaxCheckpointBytes = 80 << 20
 
 const (
 	maxCheckpointLine = 4096
-	maxCheckpoints    = 32768
+	maxCheckpoints    = 131072
 )
 
 var errCheckpointInput = errors.New("audit: invalid detached checkpoint input")
@@ -29,13 +31,20 @@ var errCheckpointInput = errors.New("audit: invalid detached checkpoint input")
 // establish completeness and freshness and run VerifyCheckpoints with an
 // independently pinned first public key before trusting any record.
 func ParseCheckpoints(data []byte, installation [32]byte) ([]SignedCheckpoint, error) {
-	if len(data) == 0 || len(data) > MaxCheckpointBytes || installation == [32]byte{} {
+	return parseCheckpoints(data, installation, MaxCheckpointBytes, maxCheckpoints)
+}
+
+func parseCheckpoints(data []byte, installation [32]byte, byteLimit, recordLimit int) ([]SignedCheckpoint, error) {
+	if len(data) == 0 || len(data) > byteLimit || installation == [32]byte{} {
 		return nil, errCheckpointInput
 	}
-	var records []SignedCheckpoint
+	// Preallocate for compact multi-month exports without trusting a
+	// declared count or allocating unbounded space for malformed input.
+	count := min(bytes.Count(data, []byte{'\n'})+1, recordLimit, len(data)/400)
+	records := make([]SignedCheckpoint, 0, count)
 	var last int64
 	for line := range bytes.Lines(data) {
-		if len(records) == maxCheckpoints {
+		if len(records) == recordLimit {
 			return nil, errCheckpointInput
 		}
 		if line[len(line)-1] == '\n' {
