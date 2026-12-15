@@ -1,6 +1,7 @@
 """CI coverage for the loopback fixtures, without installing monitoring services."""
 from http.client import HTTPConnection
 from http.server import HTTPServer
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -102,6 +103,59 @@ class MonitoringDelivery(unittest.TestCase):
                 patch.object(prom.time, "monotonic", side_effect=[0, 1, 16]), \
                 patch.object(prom.time, "sleep"), self.assertRaises(RuntimeError):
             prom.wait_for(1234, expected, "firing", 15)
+
+    @staticmethod
+    def receive_mail(smtp, wire):
+        # Feed SMTP bytes directly to the sink. No listener or mail server.
+        handler = SimpleNamespace(server=smtp, connection=SimpleNamespace(settimeout=lambda _: None),
+                                  rfile=BytesIO(wire.encode()), wfile=BytesIO())
+        am.Mail.handle(handler)
+
+    def test_smtp_requires_one_owner_and_the_exact_critical_alert(self):
+        owner = "RCPT TO:<owner@example.invalid>"
+        other = "RCPT TO:<other@example.invalid>"
+        subject = f"Subject: [FIRING:1] {prom.CRITICAL} fixture shapebox-control-plane (critical)"
+        push = SimpleNamespace(receipts=[("/alertmanager", "beta-owner", "firing",
+                                          [(prom.CRITICAL, "firing")])])
+
+        def deliver(commands, headers=subject):
+            lines = ["MAIL FROM:<alerts@example.invalid>", *commands,
+                     "DATA", headers, "", "fixture", ".", "QUIT", ""]
+            smtp = SimpleNamespace(receipts=[])
+            self.receive_mail(smtp, "\r\n".join(lines))
+            self.assertEqual(len(smtp.receipts), 1)
+            am.verify_delivery(smtp, push, prom.CRITICAL, "firing")
+
+        deliver([owner])
+        deliver([other, "RSET", "MAIL FROM:<alerts@example.invalid>", owner])
+        for commands, headers in (
+            ([other, owner], subject),
+            ([owner, owner], subject),
+            ([owner, "RSET"], subject),
+            ([owner], subject.replace(prom.CRITICAL, prom.CRITICAL + "Extra")),
+            ([owner], f"Subject: [FIRING:1] {prom.WARNING} {prom.CRITICAL}"),
+            ([owner], subject + "\r\nSubject: second"),
+        ):
+            with self.subTest(commands=commands, headers=headers), self.assertRaises(RuntimeError):
+                deliver(commands, headers)
+
+    def test_smtp_resolution_cannot_reuse_firing_envelope(self):
+        smtp = SimpleNamespace(receipts=[])
+        push = SimpleNamespace(receipts=[("/alertmanager", "beta-owner", state, [(am.NAME, state)])
+                                         for state in ("firing", "resolved")])
+        envelope = "MAIL FROM:<alerts@example.invalid>\r\nRCPT TO:<owner@example.invalid>\r\n"
+        for second in ("", envelope):
+            smtp.receipts.clear()
+            wire = (f"{envelope}DATA\r\nSubject: [FIRING:1] {am.NAME}\r\n\r\n.\r\n"
+                    f"{second}DATA\r\nSubject: [RESOLVED] {am.NAME}\r\n\r\n.\r\nQUIT\r\n")
+            with self.subTest(fresh_envelope=bool(second)), patch.object(am.time, "sleep"):
+                self.receive_mail(smtp, wire)
+                self.assertEqual(len(smtp.receipts), 2)
+                if second:
+                    am.verify_delivery(smtp, push, am.NAME, "resolved")
+                else:
+                    with self.assertRaises(RuntimeError):
+                        am.verify_delivery(smtp, push, am.NAME, "resolved")
 
     def test_local_receivers_require_both_channels_and_no_warning_page(self):
         self.assertEqual(am.HOST, "127.0.0.1")
