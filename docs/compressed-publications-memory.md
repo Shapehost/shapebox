@@ -56,6 +56,38 @@ backend. The store simulation retains caller input, the codec candidate, a copie
 stored object and synchronous decoded readback. It does not execute the actual
 engine or AWS SDK and cannot qualify those paths.
 
+## Local repeat on 16 December 2026
+
+At `2024bfc618159d3218dcee3340e1a26ab6733b90`, the [committed measurement test](../internal/snapshotexport/compressed_memory_test.go)
+passed all nine cases without skips on macOS ARM64 with Go 1.27.3.
+This repeat covers the [ordered reconstruction pipeline](../internal/snapshotexport/pipeline.go)
+introduced after the earlier measurement. The Linux [storage suite](reports/s39-storage-memory-2026-12-15.md)
+skipped this opt-in test.
+
+Each case ran once in a fresh process, one at a time, using the same
+binary. The table gives bytes from the test JSON and the maximum resident
+set size reported by `/usr/bin/time -l`. TotalAlloc measures cumulative
+allocation during the case. The 1 ms heap samples give lower bounds on peaks.
+
+| Case | Sampled peak HeapAlloc | Sampled peak HeapInuse | TotalAlloc delta | Process max RSS | Stored bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| encode/zero | 8838088 | 9486336 | 8400584 | 17547264 | 0 |
+| encode/compressible | 18034920 | 18595840 | 17602736 | 26804224 | 12428 |
+| encode/incompressible | 18035280 | 18702336 | 17603152 | 26689536 | 8388608 |
+| reconstruct/zero | 17231648 | 17784832 | 25191592 | 34537472 | 0 |
+| reconstruct/compressible | 43275168 | 43982848 | 42843048 | 35782656 | 12428 |
+| reconstruct/incompressible | 43215408 | 43794432 | 42783456 | 51920896 | 8388608 |
+| store-simulation/zero | 8827448 | 9461760 | 8395264 | 17432576 | 0 |
+| store-simulation/compressible | 26500488 | 27156480 | 26068288 | 26787840 | 12428 |
+| store-simulation/incompressible | 34816104 | 35340288 | 34389280 | 43532288 | 8388608 |
+
+Incompressible reconstruction had the highest RSS at 51,920,896 bytes.
+That process also scanned the source and retained the input and stored
+objects. It used the default sequential `ReconstructV2` path without a
+verified-chunk cache. These single runs cannot isolate the effect of the
+pipeline change or establish a limit for parallel reads, the SDK or an
+installed service.
+
 ## Buffer accounting and remaining gate
 
 The codec's gzip candidate has capacity `logical_length-1` even when its encoded
@@ -64,9 +96,11 @@ that candidate (nearly 8 MiB), encoded readback (up to nearly 8 MiB) and decoded
 readback (8 MiB): approximately 32 MiB of payload storage, before codec state,
 SDK/HTTP copies, metadata, goroutines and GC retention. Raw fallback aliases the
 source, but its abandoned compression candidate may remain allocated until GC.
-The reconstruction adapter's approximately 24 MiB bound concerns live payload
-slices only; this is not a process heap/RSS cap. The observations above demonstrate
-why neither bound alone establishes sufficient node-process memory capacity.
+The current [reconstruction adapter](../internal/snapshotexport/compressed.go)
+uses up to two 8 MiB payload buffers per slot. The default uses one slot.
+Read-ahead can add slots, and codec state, metadata and any verified-chunk
+cache need separate accounting. The 16 MiB per-slot bound covers only the
+payload buffers.
 
 The current `PublicationStagingMiB=40` is a **disk** reservation: publication
 admission charges project/node DiskMiB, and helper export accounting also records
