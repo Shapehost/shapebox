@@ -197,6 +197,11 @@ func testTeardownWarmSnapshotSource(t *testing.T, pairFirst bool) {
  FROM machine_runtime_observations v JOIN machines m ON m.id=v.machine_id AND v.applied_revision=m.observed_revision-1
  WHERE s.machine_id=m.id AND s.create_operation_id=v.operation_id`
 	for name, query := range map[string]string{
+		"stop operation after request": `UPDATE operations SET created_at=(SELECT requested_at+interval '1 microsecond' FROM machine_stops) WHERE action='machine.stop'`,
+		"stop requested after applied observation": `UPDATE machine_stops s SET requested_at=v.received_at+interval '1 microsecond'
+ FROM machine_runtime_observations v JOIN machines m ON m.id=v.machine_id AND v.applied_revision=m.observed_revision-1
+ WHERE s.machine_id=m.id AND s.create_operation_id=v.operation_id`,
+		"cleanup after machine release":           `UPDATE operations SET created_at=(SELECT released_at+interval '1 microsecond' FROM machine_reservations) WHERE action='machine.checkpoint.delete'`,
 		"stop before applied observation":         backdateStop,
 		"cleanup before capture admission":        `UPDATE operations SET created_at=(SELECT (command->>'issued_at')::timestamptz-interval '1 microsecond' FROM disk_snapshots) WHERE action='machine.checkpoint.delete'`,
 		"cleanup before capture ready":            `UPDATE operations SET created_at=(SELECT ready_at-interval '1 microsecond' FROM disk_snapshots) WHERE action='machine.checkpoint.delete'`,

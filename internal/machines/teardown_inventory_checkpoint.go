@@ -119,14 +119,23 @@ func teardownWarmCaptures(ctx context.Context, tx *sql.Tx, owner hostruntime.Rec
 	request := sha256.Sum256(stopRequestBytes(owner.MachineID))
 	var raw []byte
 	var completed time.Time
+	// Stop inserts the operation before the request. ObserveRuntime reads
+	// the database clock after locking the machine. Cleanup releases the
+	// machine reservation only after its deletion operation is admitted.
 	err := tx.QueryRowContext(ctx, `
  SELECT s.completion,s.completed_at FROM machine_stops s
  JOIN operations o ON o.id=s.operation_id AND o.project_id=$1 AND o.action='machine.stop'
    AND o.desired_state=jsonb_build_object('machine_id',s.machine_id) AND o.request_sha256=$4
+   AND o.created_at<=s.requested_at
+ JOIN machines m ON m.id=s.machine_id AND m.node_id=s.node_id
+ JOIN machine_runtime_observations v ON v.machine_id=m.id AND v.operation_id=s.create_operation_id
+   AND v.node_id=m.node_id AND v.applied_revision=m.observed_revision-1 AND s.requested_at<=v.received_at
+ JOIN machine_reservations h ON h.machine_id=m.id AND h.node_id=m.node_id
+ JOIN operations cleanup ON cleanup.id=$5 AND cleanup.created_at<=h.released_at
  WHERE s.machine_id=$2 AND s.create_operation_id=$3 AND s.completed_at IS NOT NULL
  AND NOT EXISTS(SELECT FROM operations other WHERE other.project_id=$1 AND other.action='machine.stop'
    AND other.desired_state->>'machine_id'=$2 AND other.id<>s.operation_id)`,
-		owner.ProjectID, owner.MachineID, head.OperationID, request[:]).Scan(&raw, &completed)
+		owner.ProjectID, owner.MachineID, head.OperationID, request[:], cleanup.Command.OperationID).Scan(&raw, &completed)
 	if err == sql.ErrNoRows {
 		return ErrConflict
 	}
