@@ -36,7 +36,19 @@ class SnapshotCheck(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs['timeout'], 20)
 
     @patch.object(check.subprocess, 'run')
-    def test_failure_does_not_disclose_body_or_retry(self, run):
+    def test_streaming_bound(self, run):
+        for version, supported in [('8.3.9', False), ('8.4.0', True), ('8.10.1', True),
+                                   ('9.0.0', True), ('unknown', False)]:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=f'curl {version} platform'.encode())
+            self.assertEqual(check.supported_curl(), supported)
+        run.side_effect = OSError()
+        with patch.object(check, 'probe') as probe, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(check.main(), 2)
+            probe.assert_not_called()
+
+    @patch.object(check, 'supported_curl', return_value=True)
+    @patch.object(check.subprocess, 'run')
+    def test_failure_does_not_disclose_body_or_retry(self, run, _supported):
         run.side_effect = [subprocess.TimeoutExpired('curl', 20), OSError(),
                            subprocess.CompletedProcess([], 63, stdout=b'private200')]
         output = io.StringIO()
@@ -47,8 +59,9 @@ class SnapshotCheck(unittest.TestCase):
         self.assertCountEqual(json.loads(output.getvalue())['inrelease_content_only'].values(),
                               ['transport_error', 'transport_error', 'transfer_failed'])
 
+    @patch.object(check, 'supported_curl', return_value=True)
     @patch.object(check, 'probe')
-    def test_all_three_required(self, probe):
+    def test_all_three_required(self, probe, _supported):
         with contextlib.redirect_stdout(io.StringIO()):
             with patch.object(check, 'snapshot_pins', side_effect=ValueError()), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(check.main(), 2)
