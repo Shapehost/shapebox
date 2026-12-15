@@ -133,9 +133,19 @@ freshly recomputed digest when the wrong UID or the base profile is used.
 The cross-language case runs the compiled Go verifier and substitutes
 the preceding installer replay.
 
-Before the lane profile comparison was added, a temporary, socket-only
-PostgreSQL 16.16 fixture on 15 December 2026
-with migrations 0001 through 0008 returned a matching synthetic receipt
-before retirement. The same query after retirement failed verification.
-The database and binaries were removed. No installed Android run or
-managed acceptance is claimed.
+For the [database test](../../scripts/lab/android-qualification-review/capture_integration_test.go),
+set `SHAPEBOX_TEST_POSTGRES_BIN` to an absolute directory containing
+PostgreSQL 16 server tools and psql. Run as a non-root user with Python 3
+available. Verify that the named test runs without a skip.
+
+```bash
+go test -tags integration -race -v -count=3 -run TestCaptureThroughPostgres ./scripts/lab/android-qualification-review
+```
+
+On 15 December 2026 three runs passed with PostgreSQL 16.16. Each used
+a fresh socket-only cluster with the full migration set. A role with
+SELECT on the two tables and inventory view captured the synthetic
+accepted qualification. The verifier reproduced the receipt digest
+after the JSONB round trip and checked the lane profile. The collector
+refused both pending and retired qualifications without creating output.
+Each cluster was removed. Installed Android qualification remains open.
