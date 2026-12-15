@@ -54,7 +54,11 @@ The tool passes the reserved node through stdin, clears inherited libpq
 settings, disables psql startup files and runs a read-only transaction.
 It requires one current, active row in `lab-android` with the reserved
 node as owner, an accepted receipt and a fresh heartbeat by the database
-clock. It saves the exact query output in a new 0600 file and prints only
+clock. Before writing, it checks that the current qualification ID and
+generation match both the challenge and the receipt. The two database
+epochs must agree and be positive. These are the same checks performed
+during offline review. A mismatch stops capture without writing a file.
+The collector saves the exact query output in a new 0600 file and prints only
 a JSON object containing `capture_sha256`. On failure retain any partial
 file privately and do not use it as evidence. This step cannot independently
 establish the identity of the database or verify the receipt contents.
@@ -147,8 +151,9 @@ go test -race -count=1 ./scripts/lab/android-qualification-review
 
 The tests use synthetic observations. They reject a receipt with a
 freshly recomputed digest when the wrong UID or the base profile is used.
-The cross-language case runs the compiled Go verifier and substitutes
-the preceding installer replay.
+The cross-language case passes a synthetic Go receipt through the Python
+collector and compiled Go verifier. It substitutes the database response
+and preceding installer replay.
 
 For the [database test](../../scripts/lab/android-qualification-review/capture_integration_test.go),
 set `SHAPEBOX_TEST_POSTGRES_BIN` to an absolute directory containing

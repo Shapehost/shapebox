@@ -40,7 +40,9 @@ class Capture(unittest.TestCase):
                         observed=150000000, accepted=149999000, heartbeat=30000001,
                         issued=120000000, expires=420000000,
                         deadline=1049999000, valid_until=1049999000, receipt_sha256='e'*64,
-                        receipt={'secret': 'private_receipt'})
+                        qualification='c'*32, challenge='c'*32, epoch=1, challenge_epoch=1,
+                        generation='d'*64, challenge_generation='d'*64,
+                        receipt=dict(secret='private_receipt', operation_id='c'*32, generation_sha256='d'*64))
 
     def invoke(self, raw=None, code=0, success=False, effect=None):
         out, err = io.StringIO(), io.StringIO()
@@ -156,6 +158,32 @@ class Capture(unittest.TestCase):
         for issued in (self.row['accepted'], self.row['accepted'] + 1):
             self.invoke(raw=line(dict(self.row, issued=issued, expires=issued + 300000000)))
         self.assertFalse(self.capture.exists())
+
+    def test_node_challenge_and_receipt_must_agree_before_capture(self):
+        for key, wrong in [('qualification', 'f'*32), ('challenge', 'f'*32),
+                           ('generation', 'f'*64), ('challenge_generation', 'f'*64),
+                           ('epoch', 2), ('challenge_epoch', 2), ('epoch', True),
+                           ('challenge_epoch', True)]:
+            with self.subTest(field=key, wrong=wrong):
+                self.invoke(raw=line(dict(self.row, **{key: wrong})))
+                self.invoke(raw=line({k: v for k, v in self.row.items() if k != key}))
+        for key, wrong in [('operation_id', 'f'*32), ('generation_sha256', 'f'*64)]:
+            receipt = self.row['receipt'].copy()
+            receipt[key] = wrong
+            self.invoke(raw=line(dict(self.row, receipt=receipt)))
+            del receipt[key]
+            self.invoke(raw=line(dict(self.row, receipt=receipt)))
+        self.assertFalse(self.capture.exists())
+
+    def test_matching_invalid_bindings_and_bigint_boundary(self):
+        for epoch in (0, -1, 2**63, True, None, '1'):
+            self.invoke(raw=line(dict(self.row, epoch=epoch, challenge_epoch=epoch)))
+        for challenge, generation in [('A'*32, 'd'*64), ('c'*32, 'd'*63), (None, None)]:
+            receipt = dict(self.row['receipt'], operation_id=challenge, generation_sha256=generation)
+            self.invoke(raw=line(dict(self.row, qualification=challenge, challenge=challenge,
+                                      generation=generation, challenge_generation=generation, receipt=receipt)))
+        self.assertFalse(self.capture.exists())
+        self.invoke(raw=line(dict(self.row, epoch=2**63-1, challenge_epoch=2**63-1)), success=True)
 
     def test_stale_foreign_or_unaccepted(self):
         for key, value in [('node', 'c'*32), ('owner', 'd'*32), ('pool', 'other'), ('active', 1),
