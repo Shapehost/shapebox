@@ -93,8 +93,35 @@ func TestProvisioningHTTPNormalLifecycleAndGuards(t *testing.T) {
 	if w = call("GET", "/v1/admin/projects/"+project.ProjectID+"/members", nil, admin, "", origin); w.Code != 200 || !strings.Contains(w.Body.String(), user.UserID) {
 		t.Fatal("members inventory", w.Code)
 	}
+	cursor := "?after=" + strings.Repeat("f", 32)
+	for _, route := range []string{"/v1/admin/users", "/v1/admin/projects", "/v1/admin/projects/" + project.ProjectID + "/members"} {
+		w = call("GET", route+cursor, nil, admin, "", origin)
+		var fields map[string]json.RawMessage
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &fields) != nil || len(fields) != 2 || string(fields["entries"]) != "[]" || string(fields["truncated"]) != "false" {
+			t.Fatalf("past last on %s: %d %s", route, w.Code, w.Body.String())
+		}
+		if w = call("GET", route+cursor, nil, ordinary, "", origin); w.Code != 401 {
+			t.Fatal("nonadmin page", route, w.Code)
+		}
+	}
+	if w = call("GET", "/v1/admin/users"+cursor, nil, admin, "", "https://foreign.test"); w.Code != 403 {
+		t.Fatal("foreign origin page", w.Code)
+	}
+	for _, req := range []struct{ method, path string }{
+		{"GET", "/v1/admin/users" + cursor + "&after=" + user.UserID},
+		{"GET", "/v1/admin/projects?after="},
+		{"GET", path + cursor},
+		{"POST", "/v1/admin/projects" + cursor},
+	} {
+		if w = call(req.method, req.path, nil, admin, admin.CSRFToken, origin); w.Code != 400 || !strings.Contains(w.Body.String(), "query_not_supported") {
+			t.Fatal("invalid query", req, w.Code)
+		}
+	}
 	if e = s.Logout(ctx, admin.SessionToken); e != nil {
 		t.Fatal(e)
+	}
+	if w = call("GET", "/v1/admin/users"+cursor, nil, admin, "", origin); w.Code != 401 {
+		t.Fatal("revoked page", w.Code)
 	}
 	if w = call("POST", "/v1/admin/projects", pbody, admin, admin.CSRFToken, origin); w.Code != 401 {
 		t.Fatal("revoked replay", w.Code)
