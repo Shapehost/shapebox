@@ -104,6 +104,12 @@ and W6 create non-owner routes, the only possible victims.
 | R9 | **Accounting**, `resourceUsage` (`fleet.go:183-367`) and `admission` (`:408-422`) | Per route: the cold receipts by owner (`:217-246`), the checkpoint graph by owner (`:247-315`), the **delete receipt `persistent-deletions/<v.OperationID>.receipt.json`** (`:316-324`), or `Inspect(v.OperationID)` (`:328-341`). | Partly. A retired stopped route adds nothing today. **The route that a delete receipt is keyed by must not be retired.** Without it the owner is no longer marked deleted, and its disk is reserved again (§8 item 2). |
 | R10 | `NewPersistentFleet`, `releaseIdle`, `qualification_lane.go:214`, export admission (`persistent_snapshot_export.go:330`), `qualification_provenance_retention.go:357`, `retained_recovery_fleet.go:116`, `checkFleetBinding`, `VerifyFleetWorkspace` | Live routes for accounting, owner workspaces, startup compatibility at installation, or an empty fleet at bind time. | Yes. |
 
+The offline ordinary teardown reader `readUnpairedRoute` builds one
+index from both active and retired records. It rejects different copies
+of the same route and any restore binding. It is itself a retired-route
+reader (class `self`). It never treats a missing entry as permission to
+reuse an operation ID.
+
 ### 1.3 Reboot inventory, graph, CP and collection
 
 | # | Reader | What it needs | Safe if retired? |
