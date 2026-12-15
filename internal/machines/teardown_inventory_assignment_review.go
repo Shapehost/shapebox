@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
 // Private offline comparison. The assignment head travels independently of
@@ -50,9 +52,24 @@ func (s *Store) reviewTeardownWithAssignments(ctx context.Context, reader *Store
 		initial, head = scope, current
 		return scope, nil
 	}
-	inventory, err := s.reviewTeardown(ctx, combined, sign, clock)
+	inventory, err := s.reviewTeardownInventory(ctx, combined, sign, clock, &head)
 	if err != nil || inventory == nil || reads != 2 || assignmentReviewExpired(ctx) {
 		return nil, ErrConflict
 	}
 	return &teardownAssignmentReview{*inventory, head}, nil
+}
+
+// Match the independent assignment review to the ordinary owners from the
+// inventory transaction. The caller has already checked the complete audit
+// tip and its continuity across both reviews. Never accept a spare head.
+func (e *teardownInventoryEvidence) matchesAssignments(scope teardownReviewScope, head verifiedAssignmentHead) bool {
+	if len(e.ordinary) == 0 {
+		return e.Paired != nil && head == (verifiedAssignmentHead{})
+	}
+	a := head.Anchor
+	if !a.WithinReviewLimit() || a.Hash == [32]byte{} || a.NodeID != scope.NodeID || a.InstallPlanSHA256 != scope.InstallPlanSHA256 || a.GenerationSHA256 != scope.GenerationSHA256 {
+		return false
+	}
+	expected := teardownproof.Assignments{Kind: teardownproof.AssignmentsKind, NodeID: scope.NodeID, InstallPlanSHA256: scope.InstallPlanSHA256, GenerationSHA256: scope.GenerationSHA256, Owners: e.ordinary}
+	return commandHash.MatchString(head.AssignmentsSHA256) && head.AssignmentsSHA256 == expected.SHA256()
 }

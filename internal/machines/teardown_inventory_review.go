@@ -27,7 +27,7 @@ type teardownReviewScope struct {
 
 type teardownReviewSource func(context.Context) (teardownReviewScope, error)
 type teardownReviewSigner func(context.Context, []byte) ([]byte, error)
-type teardownSignedReview struct{ Body, Signature []byte }
+type teardownSignedReview = teardownproof.SignedReview
 
 var reviewIdentity = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
@@ -40,11 +40,18 @@ func (scope teardownReviewScope) valid() bool {
 		scope.Snapshot != 0 && scope.Key != [ed25519.PublicKeySize]byte{}
 }
 
-// reviewTeardown is private and offline. The signer is a trusted internal
-// operation, never an output channel. Only disclose after checking both the
-// external review scope and the full database projection again.
-func (s *Store) reviewTeardown(ctx context.Context, source teardownReviewSource, sign teardownReviewSigner, clock func() time.Time) (*teardownSignedReview, error) {
-	if ctx == nil || source == nil || sign == nil || clock == nil {
+// reviewTeardownJournal is restricted to paired histories without ordinary
+// assignments. The node still has to reconstruct every owner independently
+// from its locked journal and warm manifests before accepting this review.
+func (s *Store) reviewTeardownJournal(ctx context.Context, source teardownReviewSource, sign teardownReviewSigner, clock func() time.Time) (*teardownSignedReview, error) {
+	return s.reviewTeardownInventory(ctx, source, sign, clock, &verifiedAssignmentHead{})
+}
+
+// This private offline comparison never discloses a partial review. The signer
+// is a trusted internal operation. Check the independent review scope and
+// owner coverage before signing and again before returning the original bytes.
+func (s *Store) reviewTeardownInventory(ctx context.Context, source teardownReviewSource, sign teardownReviewSigner, clock func() time.Time, head *verifiedAssignmentHead) (*teardownSignedReview, error) {
+	if ctx == nil || s == nil || s.db == nil || head == nil || source == nil || sign == nil || clock == nil {
 		return nil, ErrConflict
 	}
 	if err := ctx.Err(); err != nil {
@@ -62,6 +69,9 @@ func (s *Store) reviewTeardown(ctx context.Context, source teardownReviewSource,
 	if assignmentReviewExpired(ctx) || !scope.valid() {
 		return nil, ErrConflict
 	}
+	// The source has populated the independently verified assignment head.
+	// Pin the entire value, including unrelated changes to the audit tip.
+	expected := *head
 	start := clock()
 	if start.Unix() <= 0 {
 		return nil, ErrConflict
@@ -86,6 +96,9 @@ func (s *Store) reviewTeardown(ctx context.Context, source teardownReviewSource,
 		evidence, err := s.teardownEvidence(ctx, scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID)
 		if err != nil {
 			return nil, err
+		}
+		if !evidence.matchesAssignments(scope, expected) {
+			return nil, ErrConflict
 		}
 		if !evidence.Generation.ValidQualificationGeneration() || evidence.Generation.SHA256() != scope.GenerationSHA256 {
 			return nil, ErrConflict
@@ -141,7 +154,7 @@ func (s *Store) reviewTeardown(ctx context.Context, source teardownReviewSource,
 	if err != nil {
 		return nil, err
 	}
-	if current != scope {
+	if current != scope || *head != expected {
 		return nil, ErrConflict
 	}
 	if err := checkWindow(); err != nil {

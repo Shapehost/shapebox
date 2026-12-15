@@ -18,13 +18,13 @@ import (
 )
 
 func TestTeardownMixedSnapshotOwners(t *testing.T) {
-	for _, history := range []string{"authorized", "spontaneous head", "missing original shutdown", "missing head shutdown", "changed runtime UID", "overlapping restart", "start before capture",
+	for _, history := range []string{"authorized", "ordinary assignment", "spontaneous head", "missing original shutdown", "missing head shutdown", "changed runtime UID", "overlapping restart", "start before capture",
 		"original running UID", "restart running UID", "intermediate running UID", "late running status"} {
-		t.Run(history, func(t *testing.T) { checkMixedSnapshotOwners(t, history) })
+		t.Run(history, func(t *testing.T) { checkMixedSnapshotOwners(t, history, nil) })
 	}
 }
 
-func checkMixedSnapshotOwners(t *testing.T, history string) {
+func checkMixedSnapshotOwners(t *testing.T, history string, consume mixedConsumer) {
 	s, db, ctx, policy := admissionFixture(t)
 	auditSigner(t, s)
 	exec := func(q string, args ...any) {
@@ -202,6 +202,15 @@ func checkMixedSnapshotOwners(t *testing.T, history string) {
 	head := next()
 	stopFork(head)
 	remove(head)
+	var ordinary Command
+	if history == "ordinary assignment" {
+		if _, _, err = s.Create(ctx, "operator", execProject, "ordinary", template.ID); err != nil {
+			t.Fatal(err)
+		}
+		ordinary = next()
+		snapshotStopFixture(t, s, ctx, cert, &ordinary, "operator", execProject, true)
+		remove(ordinary)
+	}
 	exec(`UPDATE node_capacities SET maintenance=true WHERE node_id='node-a'`)
 	check := func(conflict bool) {
 		t.Helper()
@@ -232,9 +241,13 @@ func checkMixedSnapshotOwners(t *testing.T, history string) {
 		t.Fatal(err)
 	}
 	scope := teardownReviewScope{Schema: teardownFixtureSchema(ctx, s), QualificationChallengeID: r.OperationID, Actor: "admin", NodeID: source.NodeID, GenerationSHA256: source.NodeGeneration, InstallPlanSHA256: strings.Repeat("a", 64), Challenge: strings.Repeat("b", 64), Snapshot: 42, Key: [32]byte(pub)}
+	if history == "ordinary assignment" {
+		checkMixedAssignmentExport(t, s, ctx, scope, key, ordinary, consume)
+		return
+	}
 	if history != "authorized" {
 		check(true)
-		review, err := s.reviewTeardown(ctx, func(context.Context) (teardownReviewScope, error) {
+		review, err := s.reviewTeardownJournal(ctx, func(context.Context) (teardownReviewScope, error) {
 			return scope, nil
 		}, func(context.Context, []byte) ([]byte, error) { t.Fatal("invalid fork reached signer"); return nil, nil }, time.Now)
 		if review != nil || !errors.Is(err, ErrConflict) {
@@ -322,7 +335,7 @@ func checkMixedSnapshotOwners(t *testing.T, history string) {
 	}
 	// The current transaction keeps the original evidence while fresh reads refuse.
 	signed, refreshed := false, false
-	review, err := s.reviewTeardown(ctx, func(context.Context) (teardownReviewScope, error) {
+	review, err := s.reviewTeardownJournal(ctx, func(context.Context) (teardownReviewScope, error) {
 		if signed {
 			exec(`UPDATE machine_stops SET receipt_sha256=decode(repeat('00',32),'hex') WHERE create_operation_id=$1`, fork.OperationID)
 			refreshed = true

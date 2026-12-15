@@ -41,7 +41,7 @@ func TestTeardownSignedReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.reviewTeardown(delayedReleaseContext{ctx}, func(context.Context) (teardownReviewScope, error) {
+	if got, err := s.reviewTeardownJournal(delayedReleaseContext{ctx}, func(context.Context) (teardownReviewScope, error) {
 		t.Fatal("late source called")
 		return teardownReviewScope{}, nil
 	}, func(context.Context, []byte) ([]byte, error) { t.Fatal("late signer called"); return nil, nil }, time.Now); got != nil || !errors.Is(err, context.DeadlineExceeded) {
@@ -229,7 +229,8 @@ func TestTeardownSignedReview(t *testing.T) {
 				return ed25519.Sign(key, b), nil
 			}
 			ticks := 0
-			review, err := s.reviewTeardown(ctx, source, sign, func() time.Time {
+			_, head := fixtureAssignment(scope, c)
+			review, err := s.reviewTeardownInventory(ctx, source, sign, func() time.Time {
 				ticks++
 				if variant == "clock canceled" && calls == 2 {
 					cancel()
@@ -241,7 +242,7 @@ func TestTeardownSignedReview(t *testing.T) {
 					return start.Add(5 * time.Minute)
 				}
 				return now
-			})
+			}, &head)
 			if variant != "valid" {
 				if err == nil || review != nil {
 					t.Fatal("released invalid review")
@@ -289,17 +290,18 @@ func checkSignedPairedReview(t *testing.T, s *Store, ctx context.Context, node, 
 		t.Fatal(err)
 	}
 	scope := teardownReviewScope{Schema: teardownFixtureSchema(ctx, s), QualificationChallengeID: qualificationID, Actor: "admin", NodeID: node, GenerationSHA256: want.Generation.SHA256(), InstallPlanSHA256: strings.Repeat("a", 64), Challenge: strings.Repeat("b", 64), Snapshot: 42, Key: [32]byte(pub)}
-	var signature []byte
-	review, err := s.reviewTeardown(ctx, func(context.Context) (teardownReviewScope, error) {
+	var signature, original, originalSig []byte
+	review, err := s.reviewTeardownJournal(ctx, func(context.Context) (teardownReviewScope, error) {
 		// Simulate a signer reusing its output buffer during refresh.
 		clear(signature)
 		return scope, nil
 	}, func(_ context.Context, b []byte) ([]byte, error) {
 		signature = ed25519.Sign(key, b)
+		original, originalSig = bytes.Clone(b), bytes.Clone(signature)
 		clear(b)
 		return signature, nil
 	}, time.Now)
-	if err != nil || review == nil || !ed25519.Verify(pub, review.Body, review.Signature) {
+	if err != nil || review == nil || !bytes.Equal(original, review.Body) || !bytes.Equal(originalSig, review.Signature) || !ed25519.Verify(pub, review.Body, review.Signature) {
 		t.Fatal("invalid signed pair", err)
 	}
 	var claims teardownproof.Claims
