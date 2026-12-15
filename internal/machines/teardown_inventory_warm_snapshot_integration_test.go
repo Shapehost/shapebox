@@ -3,6 +3,8 @@
 package machines
 
 import (
+	"context"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"strings"
@@ -19,9 +21,17 @@ func TestTeardownWarmSnapshotSource(t *testing.T) {
 	t.Run("owner deleted first", func(t *testing.T) { testTeardownWarmSnapshotSource(t, false) })
 }
 
-func testTeardownWarmSnapshotSource(t *testing.T, pairFirst bool) {
-	s, ctx, template, q := teardownSnapshotNode(t)
-	cert := deliveryCert(t, s.db, ctx, "node-a")
+type warmSnapshotHistory struct {
+	initial, head Command
+	resumed       hostruntime.ResumeResult
+	stopped       RuntimeObservation
+	manifest      hostruntime.SnapshotManifest
+	pair          SnapshotOperation
+	result        hostruntime.CheckpointCleanupResult
+}
+
+func makeWarmSnapshotHistory(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, template Template, pairFirst bool, onReady func(hostruntime.SnapshotManifest)) warmSnapshotHistory {
+	t.Helper()
 	initial := execStoreMachine(t, s, ctx, cert, template, "initial")
 	head, resumed := collectionResumeAttempt(t, s, ctx, cert, initial, "resume", nil)
 	if _, _, err := s.CompleteResume(ctx, cert, resumed); err != nil {
@@ -81,6 +91,9 @@ func testTeardownWarmSnapshotSource(t *testing.T, pairFirst bool) {
 		}
 	}
 	finish(c, "ready")
+	if onReady != nil {
+		onReady(manifest)
+	}
 	deletePair := func() SnapshotOperation {
 		t.Helper()
 		pair, _, err := s.DeleteSnapshot(ctx, "operator", execProject, snap.ID, "delete-pair")
@@ -117,7 +130,16 @@ func testTeardownWarmSnapshotSource(t *testing.T, pairFirst bool) {
 	if !pairFirst {
 		pair = deletePair()
 	}
-	if _, err = s.db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true WHERE node_id=$1`, head.NodeID); err != nil {
+	return warmSnapshotHistory{initial: initial, head: head, resumed: resumed, stopped: stopped, manifest: manifest, pair: pair, result: result}
+}
+
+func testTeardownWarmSnapshotSource(t *testing.T, pairFirst bool) {
+	s, ctx, template, q := teardownSnapshotNode(t)
+	cert := deliveryCert(t, s.db, ctx, "node-a")
+	h := makeWarmSnapshotHistory(t, s, ctx, cert, template, pairFirst, nil)
+	initial, head, resumed, stopped := h.initial, h.head, h.resumed, h.stopped
+	machine, c, pair, result, cleanup := initial.MachineID, h.manifest.Command, h.pair, h.result, h.result.Command
+	if _, err := s.db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true WHERE node_id=$1`, head.NodeID); err != nil {
 		t.Fatal(err)
 	}
 
