@@ -51,6 +51,25 @@ one second. Retryable failures keep the existing backoff. Heartbeats
 remain serialized. Qualification and lifecycle work can still delay the
 next observation beyond two minutes.
 
+To investigate a long gap, compare consecutive control-plane heartbeat
+timestamps with the node's [helper call events](observability.md#trace-context).
+The earlier heartbeat can be followed by `qualification_smoke`. The next
+heartbeat starts with `heartbeat_preflight` and, on a passing preflight
+with automatic qualification enabled, `heartbeat_generation`. Both run
+before the next POST. These durations include local transport and waiting.
+Do not add them to the node heartbeat duration, which already includes
+the probes and any inline qualification. Certificate work, reconciliation
+and the loop delay can also contribute to spacing. A missing event gives
+no timing evidence.
+
+The opt-in [timing test](../cmd/node-agent/heartbeat_timing_linux_test.go)
+has a `preflight` mode. On isolated Linux, run
+`SHAPEBOX_TEST_HEARTBEAT_TIMING=preflight go test -count=1 -v -timeout=175s -run '^TestSerializedHeartbeatTiming$' ./cmd/node-agent`.
+Compare with `28s` in a separate process. Both script 83 seconds of smoke
+and 28 seconds for generation. The first adds nine seconds of preflight.
+The test checks ordering and reports the observed interval. Its fixture
+does not enforce the control plane's freshness rule.
+
 Distinguish these outcomes when reading inventory.
 
 - If only the heartbeat expires, the last policy approval can remain

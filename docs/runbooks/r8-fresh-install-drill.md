@@ -800,6 +800,10 @@ until it runs, with the commands of the
 **Leave the machine running for step 7.** Track heartbeat times and
 qualification renewal under workload. Check that the accepted qualification
 advanced, rather than relying on repeated reads of the same receipt.
+Keep the node agent's `heartbeat_preflight` and `heartbeat_generation`
+helper call durations separately when available. They precede each
+corresponding heartbeat submission. Compare them with the [observed
+spacing](../generation-measurement.md#heartbeat-timing).
 Record the node agent's `qualification_smoke` helper call duration
 alongside receipt times when available. It includes validation before
 the journal intent and may include work after receipt completion.
