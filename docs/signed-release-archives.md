@@ -60,6 +60,24 @@ Format choice: SPDX 2.3 JSON (ISO/IEC 5962). It records per-file SHA-256 hashes 
 
 `release-build` reads the module build info embedded in each freshly built binary (`debug/buildinfo`: main module, Go version, every linked module's path, version and `h1:` sum) and writes `sbom/<binary>.spdx.json`. Each document describes the binary (SHA-256, size, source commit), the Go standard library, every linked Go module, and, only for binaries that actually link `internal/httpapi` (currently `control-plane`), the vendored xterm.js, xterm addon-fit, noVNC and its bundled pako. The vendored entries come from `internal/httpapi/vendor/manifest.json` and `novnc/provenance.json`; the build refuses if any vendored file's SHA-256 differs from its provenance record, if a file is present but unlisted, or if a recorded local patch does not match the shipped hash. For Go modules the build recomputes the module-cache directory hash and refuses if it does not equal the `h1:` sum embedded in the binary, so license text is only taken from the exact linked source. Local `replace` directives are refused.
 
+Before packaging, the producer checks each binary's embedded Go settings
+for `GOOS=linux`, `GOARCH=amd64`, `CGO_ENABLED=0` and `-trimpath=true`.
+A missing or inconsistent setting, a repeated key or any `vcs` or `vcs.*`
+stamp stops the build. These checks compare the toolchain's own metadata
+with the target and the SPDX source description. They do not authenticate
+the toolchain or change how existing archives verify.
+
+To rehearse the five builds without keys, use a trusted checkout, the
+pinned Go toolchain and a populated local module cache. The [offline
+test](../internal/releasebuild/settings_test.go) checks the embedded
+settings, empty Go build IDs, browser dependency placement and component
+inventory. It creates no archive or signature.
+
+```sh
+GOPROXY=off GOTOOLCHAIN=local SHAPEBOX_TEST_RELEASE_SETTINGS=1 \
+  go test -count=1 -v -run '^TestOfflineBinarySettings$' ./internal/releasebuild
+```
+
 Determinism: documents are rendered from sorted inputs with fixed field order. The SPDX `created` field is the fixed epoch `1970-01-01T00:00:00Z` (like the tar mtime), not the build time, and `documentNamespace` is a non-resolvable `https://spdx.invalid/...` URI containing the binary digest. Repeated builds of the same clean source with the same module cache produced byte-identical archives, manifests and signatures in a local two-build run with a disposable key (the M7-05 worker run); this is measured for that run, not a general reproducibility claim.
 
 `THIRD_PARTY_NOTICES` lists every component, which binaries use it, its heuristically recognized SPDX license identifier, and the verbatim license/NOTICE files (identical texts are printed once with the components they cover). Sources: module-cache license files, the Go toolchain `LICENSE` from `GOROOT`, and the vendored libraries' license files. The identifiers come from a text-fingerprint recognizer (Apache-2.0, MPL-2.0, MIT, ISC, BSD-2/3-Clause, Unlicense); they are not legal conclusions. In each SBOM the described binary's `licenseDeclared` is the identifier recognized in the shipped `LICENSE` (`Apache-2.0`), and its `licenseConcluded` stays `NOASSERTION` because the binary also links the components under their own licences. noVNC's `licenseDeclared` is `MPL-2.0` (only when its licence file is recognized as such); every other component's `licenseDeclared`, and every `licenseConcluded`, stays `NOASSERTION`, with the recognized identifiers in the package comment. The `THIRD_PARTY_NOTICES` header names the project licence and points at `LICENSE` and `NOTICE`.
