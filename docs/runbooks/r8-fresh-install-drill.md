@@ -297,8 +297,16 @@ sweep() {  # sweep <label>
   for p in $(pgrep -f 'shapebox|node-agent|control-plane|firecracker|jailer'); do
     tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -iE '^agents_|agents[-_ ]?cloud' | sed "s/^/pid $p: /"
   done > "$out/environment.txt"
-  journalctl -b --no-pager -o cat | old_names > "$out/journal.txt"
-  journalctl -b --no-pager -o cat | grep -ciE 'agents[-_ ]?cloud' > "$out/journal-unfiltered-count.txt" || true
+  # Preserve only matching lines, separately from the fixed sweep layout.
+  PRIVATE_MATCHES=$(mktemp "$D/.journal-matches-$1.XXXXXXXX") || return 1
+  (
+    set -o pipefail
+    journalctl -b --no-pager -o cat |
+      { grep -iE 'agents[-_ ]?cloud' || [[ $? == 1 ]]; } >"$PRIVATE_MATCHES" || exit 1
+    wc -l <"$PRIVATE_MATCHES" >"$out/journal-unfiltered-count.txt" || exit 1
+    sed -E -f "$D/frozen.sed" "$PRIVATE_MATCHES" |
+      { grep -iE 'agents[-_ ]?cloud' || [[ $? == 1 ]]; } >"$out/journal.txt"
+  ) || return 1
   for ns in $(ip netns list | awk '{print $1}'); do
     ip netns exec "$ns" sh -c 'ip -d link show; nft list ruleset' 2>&1 | sed "s/^/$ns: /"
   done | grep -iE 'agents[-_ ]?cloud' > "$out/netns-objects.txt" || true
@@ -1507,7 +1515,9 @@ review any unfiltered journal matches privately and retain the classification
 of each name separately. The [14 December report](../reports/r8-fresh-install-drill-2026-12-14.md)
 had one such match whose text could no longer be recovered from its count.
 Before leaving each boot, check the exact frozen identifiers in the
-original private classification input. For backup matches, use this
+original private classification input. The sweep sets `PRIVATE_MATCHES`
+in the calling shell. Review that file before the next sweep or reboot.
+Do not include it in the transferred sweep directory. For backup matches, use this
 restricted summary on the protected file already collected for that sweep.
 
 ```sh

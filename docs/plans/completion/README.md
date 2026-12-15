@@ -25,7 +25,7 @@ after a helper shutdown error. [Pending renewal recovery](../../reports/heartbea
 passed in a local database fixture. The [15 December Paris installation](../../reports/r8-fresh-install-drill-2026-12-15.md)
 ran a persistent machine through one qualification renewal. Only 2.596
 seconds remained before expiry. Stop stayed pending after VMM exit.
-Deletion and reboot remain unverified. The guest, server and key were removed.
+That attempt did not verify deletion or reboot. The guest, server and key were removed.
 The [next installation](../../reports/r8-fresh-install-drill-2026-12-15-second.md)
 on `fd7cd103d` failed before VMM launch. Explicit stop and deletion
 cleared the failed create. Teardown, revocation and removal of the
@@ -204,8 +204,8 @@ Refill a slot as soon as it frees up. Pick the earliest eligible row by candidat
 
 ### December findings
 
-- **[LNX-25](../../security/findings-register.md#lnx-25)** remains open. [Paris step 6](../../reports/r8-fresh-install-drill-2026-12-15-second.md#step-6-failed-during-creation) failed during artifact preparation. Verify an installed start within the existing deadline and account for resources after a canceled create.
-- **[LNX-24](../../security/findings-register.md#lnx-24)** remains open. [Paris step 7](../../reports/r8-fresh-install-drill-2026-12-15.md#step-7-failed-during-stop) lost the stop terminal after VMM exit. Require a successful installed stop and deletion, then verify recovery from interrupted verification separately.
+- **[LNX-25](../../security/findings-register.md#lnx-25)** remains open. [Paris step 6](../../reports/r8-fresh-install-drill-2026-12-15-second.md#step-6-failed-during-creation) failed during artifact preparation. The [sixth run](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md) launched successfully. Verify bounded cancellation and account for resources after a canceled create.
+- **[LNX-24](../../security/findings-register.md#lnx-24)** remains open. [Paris step 7](../../reports/r8-fresh-install-drill-2026-12-15.md#step-7-failed-during-stop) lost the stop terminal after VMM exit. The [sixth run](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md) verified ordinary stop and deletion. Recovery from interrupted verification remains open.
 
 - **[INS-46](../../security/findings-register.md#ins-46)** remains open. The [December refusal](../../reports/r8-fresh-install-drill-2026-12-13.md#final-cleanup-and-open-finding) led to a [mixed teardown fixture](execution.md#mixed-teardown) and [ownership checks](execution.md#teardown-scope). L14 still needs an authenticated inventory, plan, check, apply, receipt verification and reinstall with all history retained.
 - **[SNP-59](../../security/findings-register.md#snp-59) and [SNP-60](../../security/findings-register.md#snp-60)** need installed evidence. The [queue and restore tests](execution.md#snapshots) cover independent progress and a missing immutable initramfs. L02 and L09 must verify the relevant installed paths. The original 47 repeated calls remain unexplained.

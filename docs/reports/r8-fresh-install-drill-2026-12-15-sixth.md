@@ -91,9 +91,12 @@ While running, 138 observations over 700.954 seconds covered sequences
 4–26. Maximum sampled age was 96.856 seconds. The largest consecutive
 interval was 101.085460 seconds. Checks covered the original node, boot,
 generation, running machine, approved policy and current smoke. The timing
-reader recorded 27 preflights, 27 generation checks, two smoke calls
+reader recorded 27 preflights (164–195 ms), 27 generation checks
+(8.488–17.424 seconds), two smoke calls
 (57.405 and 61.190 seconds) and one runtime start (82.389 seconds).
-The node and helper had zero restarts. These calls can overlap. Do not
+The renewed qualification was accepted
+61.275 seconds after issuance with 37.161 seconds left before the prior
+receipt expired. The node and helper had zero restarts. These calls can overlap. Do not
 add their durations to the heartbeat intervals or attribute the improvement
 to parallel disk checks alone. The tests did not inject cancellation,
 kill a service or exercise interrupted shutdown recovery.

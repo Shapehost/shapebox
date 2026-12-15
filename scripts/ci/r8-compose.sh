@@ -12,9 +12,12 @@ refuse() {
 [[ $(docker context show) == default ]] || refuse
 [[ $(docker info --format '{{.OSType}}/{{.Architecture}}') == linux/x86_64 ]] || refuse
 revision=9545c092636a53499151e3402d8b0bd927f2363e
-[[ $(git rev-parse HEAD) == "$revision" && -z $(git status --porcelain --ignored) ]] || refuse
+head=$(git rev-parse HEAD) || refuse
+state=$(git status --porcelain --ignored) || refuse
+[[ $head == "$revision" && -z $state ]] || refuse
 # Fail before supplying any project variables. Do not print the environment.
-if compgen -e | grep -iE '^(agents_|shapebox_|compose_)' >/dev/null; then
+names=$(compgen -e) || refuse
+if [[ $'\n'${names,,} =~ $'\n'(agents_|shapebox_|compose_) ]]; then
     echo 'Unexpected inherited project settings' >&2
     exit 1
 fi
@@ -24,9 +27,9 @@ export SHAPEBOX_POSTGRES_IMAGE=postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674c
 work=$(mktemp -d "$RUNNER_TEMP/r8-compose.XXXXXXXX")
 compose() { docker compose -f packaging/compose.yaml "$@" </dev/null; }
 empty_host() {
-    docker ps -aq >"$work/containers"
-    docker volume ls -q >"$work/volumes"
-    docker network ls --filter type=custom -q >"$work/networks"
+    docker ps -aq >"$work/containers" || return 1
+    docker volume ls -q >"$work/volumes" || return 1
+    docker network ls --filter type=custom -q >"$work/networks" || return 1
     [[ ! -s $work/containers && ! -s $work/volumes && ! -s $work/networks ]]
 }
 empty_host
