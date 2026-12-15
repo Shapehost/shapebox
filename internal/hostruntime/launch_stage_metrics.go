@@ -78,6 +78,22 @@ func launchStageIndex(stage string) int {
 	return -1
 }
 
+// Only helper-local failure diagnostics use these categories. Keep them
+// separate from exported launch stages and checkpoint failure codes.
+type artifactStep uint8
+
+const (
+	artifactSetup artifactStep = iota
+	artifactCopy
+	artifactClone
+	artifactRootVerify
+	artifactDataVerify
+	artifactSync
+	artifactStepCount
+)
+
+var artifactStepNames = [artifactStepCount]string{"setup", "copy", "clone", "root_verify", "data_verify", "sync"}
+
 // launchStageTimer times one launch. A nil timer does nothing.
 type launchStageTimer struct {
 	m                *LaunchStageMetrics
@@ -87,6 +103,9 @@ type launchStageTimer struct {
 	now              func() time.Time
 	done             bool
 	artifactFailedAt time.Time
+	artifactPart     artifactStep
+	artifactSince    time.Time
+	artifactTime     [artifactStepCount]time.Duration
 	logger           *slog.Logger
 }
 
@@ -142,11 +161,31 @@ func (t *launchStageTimer) completeLocked(now time.Time) {
 	s.Nanoseconds += uint64(d)
 }
 
+// Accumulate repeated work (copies, syncs) within one launch. Time from
+// stage entry until the first step belongs to setup.
+func (t *launchStageTimer) artifact(step artifactStep) {
+	if t == nil || t.done || t.stage != launchStageIndex("runtime_artifacts") {
+		return
+	}
+	t.measureArtifact(t.now())
+	t.artifactPart = step
+}
+
+func (t *launchStageTimer) measureArtifact(now time.Time) {
+	since := t.artifactSince
+	if since.IsZero() {
+		since = t.at
+	}
+	t.artifactTime[t.artifactPart] += max(0, now.Sub(since))
+	t.artifactSince = now
+}
+
 // beforeCleanup samples the failed artifact stage before unwinding the
 // session. Delay logging until cleanup has run and the outcome is known.
 func (t *launchStageTimer) beforeCleanup() {
 	if t != nil && t.stage == launchStageIndex("runtime_artifacts") {
 		t.artifactFailedAt = t.now()
+		t.measureArtifact(t.artifactFailedAt)
 	}
 }
 
@@ -177,6 +216,10 @@ func (t *launchStageTimer) finish(err error) {
 	t.m.mu.Unlock()
 	if err != nil && !canceled && !t.artifactFailedAt.IsZero() {
 		elapsed := max(0, t.artifactFailedAt.Sub(t.at))
-		t.logger.Info("runtime_artifacts_failed", "path", LaunchPaths[t.path], "elapsed_ms", elapsed.Milliseconds())
+		t.logger.Info("runtime_artifacts_failed", "path", LaunchPaths[t.path], "elapsed_ms", elapsed.Milliseconds(),
+			"step", artifactStepNames[t.artifactPart], "setup_ms", t.artifactTime[artifactSetup].Milliseconds(),
+			"copy_ms", t.artifactTime[artifactCopy].Milliseconds(), "clone_ms", t.artifactTime[artifactClone].Milliseconds(),
+			"root_verify_ms", t.artifactTime[artifactRootVerify].Milliseconds(), "data_verify_ms", t.artifactTime[artifactDataVerify].Milliseconds(),
+			"sync_ms", t.artifactTime[artifactSync].Milliseconds())
 	}
 }

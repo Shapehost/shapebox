@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"regexp"
 	"testing"
@@ -149,6 +150,7 @@ func TestLaunchStageArtifactFailureTiming(t *testing.T) {
 			launch := m.begin(test.restore, c.now)
 			launch.logger = slog.New(slog.NewJSONHandler(&buf, nil))
 			launch.enter(test.stage)
+			launch.artifact(artifactCopy)
 			c.advance(test.elapsed)
 			if test.err != nil {
 				launch.beforeCleanup()
@@ -171,7 +173,11 @@ func TestLaunchStageArtifactFailureTiming(t *testing.T) {
 			}
 			delete(event, "time")
 			delete(event, "level")
-			if len(event) != 3 || event["msg"] != "runtime_artifacts_failed" || event["path"] != test.wantPath || event["elapsed_ms"] != test.wantMS {
+			if !maps.Equal(event, map[string]any{
+				"msg": "runtime_artifacts_failed", "path": test.wantPath, "elapsed_ms": test.wantMS,
+				"step": "copy", "copy_ms": test.wantMS, "clone_ms": float64(0), "setup_ms": float64(0),
+				"root_verify_ms": float64(0), "data_verify_ms": float64(0), "sync_ms": float64(0),
+			}) {
 				t.Fatalf("unexpected fields %v", event)
 			}
 			got := m.Snapshot().Stages[launch.path][launch.stage]
@@ -179,5 +185,37 @@ func TestLaunchStageArtifactFailureTiming(t *testing.T) {
 				t.Fatalf("partial stage polluted completed timings %+v", got)
 			}
 		})
+	}
+}
+
+func TestLaunchStageArtifactBreakdown(t *testing.T) {
+	var buf bytes.Buffer
+	c := &fakeClock{t: time.Unix(1000, 0)}
+	launch := (&LaunchStageMetrics{}).begin(false, c.now)
+	launch.logger = slog.New(slog.NewJSONHandler(&buf, nil))
+	launch.enter("runtime_artifacts")
+	c.advance(2 * time.Millisecond)
+	for _, step := range []struct {
+		kind artifactStep
+		ms   int
+	}{{artifactCopy, 1}, {artifactCopy, 3}, {artifactClone, 5}, {artifactSync, 7},
+		{artifactRootVerify, 11}, {artifactSetup, 13}, {artifactClone, 17}, {artifactSync, 19}, {artifactDataVerify, 23}} {
+		launch.artifact(step.kind)
+		c.advance(time.Duration(step.ms) * time.Millisecond)
+	}
+	launch.beforeCleanup()
+	c.advance(time.Minute)
+	launch.finish(fmt.Errorf("private name: %w", context.DeadlineExceeded))
+	var event map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &event); err != nil {
+		t.Fatal(err)
+	}
+	delete(event, "time")
+	delete(event, "level")
+	if !maps.Equal(event, map[string]any{
+		"msg": "runtime_artifacts_failed", "path": "start", "step": "data_verify", "elapsed_ms": 101.0,
+		"copy_ms": 4.0, "clone_ms": 22.0, "root_verify_ms": 11.0, "data_verify_ms": 23.0, "setup_ms": 15.0, "sync_ms": 26.0,
+	}) {
+		t.Fatalf("unexpected artifact times or fields: %v", event)
 	}
 }

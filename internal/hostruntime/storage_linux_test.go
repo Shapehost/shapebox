@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestReflinkFailureHasNoCopyFallback(t *testing.T) {
@@ -64,5 +65,38 @@ func TestCanceledCloneAllocatesNothing(t *testing.T) {
 	entries, _ := os.ReadDir(dir)
 	if len(entries) != 0 {
 		t.Fatal("allocated on canceled request")
+	}
+}
+
+func TestReflinkFailureTiming(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "source")
+	data := []byte("pinned source")
+	if err := os.WriteFile(src, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []artifactStep{artifactClone, artifactRootVerify, artifactDataVerify} {
+		t.Run(artifactStepNames[step], func(t *testing.T) {
+			c := &fakeClock{t: time.Unix(100, 0)}
+			launch := (&LaunchStageMetrics{}).begin(false, c.now)
+			launch.enter("runtime_artifacts")
+			clone := func(out, in int) error {
+				c.advance(3 * time.Second)
+				if step == artifactClone {
+					return context.DeadlineExceeded
+				}
+				_, err := unix.Pwrite(out, []byte("changed"), 0)
+				return err
+			}
+			verify := artifactRootVerify
+			if step == artifactDataVerify {
+				verify = step
+			}
+			err := reflinkPinnedTimed(t.Context(), Artifact{Path: src, SHA256: generationDigest(data)}, filepath.Join(t.TempDir(), "clone"), 0, 0, clone, launch, verify)
+			launch.beforeCleanup()
+			if err == nil || launch.artifactPart != step || launch.artifactTime[artifactClone] != 3*time.Second {
+				t.Fatal("wrong failure location", err, launch.artifactPart, launch.artifactTime)
+			}
+		})
 	}
 }
