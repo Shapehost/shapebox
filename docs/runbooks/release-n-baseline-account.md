@@ -43,8 +43,8 @@ files and credentials off the report.
 The observer compares protected regular files before and after the
 lookups. It requires bounded, complete ASCII records and checks local
 user and group names, numeric IDs, other users' primary groups and
-explicit group memberships. It rejects either `shapebox` or
-`agents-cloud`, UID or GID 61002, a cache directory at `/run/nscd` or
+explicit group memberships. It rejects the `shapebox` account and its legacy
+name. It also rejects UID or GID 61002, a cache directory at `/run/nscd` or
 any entry at `/nonexistent`, including a dangling link. It corroborates
 the file checks through user and group lookups by both names and by
 number with positive root controls. No account is created or changed.
