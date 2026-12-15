@@ -2091,6 +2091,20 @@ separate test at `27ee5370d` confirmed that a closed output pipe reports
 the committed restore and returns failure. L12 still needs independent
 custody, source fencing and installed recovery evidence.
 
+## Review after interrupted operations on 15 December
+
+- S04 tested a [one-use challenge](../../design/teardown-inventory-issuer.md#one-use-review-rehearsal).
+  One claimant out of sixteen succeeded. A separate process rejected both
+  a complete spent marker and an empty marker left by interruption. The
+  fixture requires trusted storage and cannot detect storage rollback.
+- S08 tested a [reserved upgrade grant](../../design/upgrade-issuer.md#read-only-comparison-after-interrupted-publication)
+  against the independent checkpoint and the issuer history. A pending
+  grant must still match the maintenance review. A committed grant can
+  be identified after expiry. Neither result authorizes a new grant.
+
+Both assignments remain blocked on independent custody and installed
+evidence. Neither offline check changes a live decision.
+
 ## Next dispatch
 
 1. **L08D with S29** verified [100 cycles and settlement](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification) for `service-split-42deeea7e95b`. The [32 retained markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check) block L01. Preserve them. The isolated fixtures have settled. Require a new preflight before another host action.
