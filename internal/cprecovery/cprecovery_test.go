@@ -655,6 +655,40 @@ func TestReceiptGatesStartup(t *testing.T) {
 			}
 		}
 	})
+	t.Run("fencing evidence", func(t *testing.T) {
+		bootstrap := []byte(`"expired_bootstrap_tokens":0,`)
+		for _, fixture := range []Receipt{good, v2Receipt(keys, KeyIdentity{NodeCACertSHA256: strings.Repeat("a", 64), ExecutionSigningPublicKey: "source"}, SourceExecutionKeyRetained)} {
+			path := write(fixture)
+			raw, err := os.ReadFile(path)
+			if err != nil || bytes.Count(raw, bootstrap) != 1 {
+				t.Fatal("invalid bootstrap fixture", err)
+			}
+			if _, err := LoadReceipt(path); err != nil {
+				t.Fatal("invalid base receipt", err)
+			}
+			writeSecret(t, path, bytes.Replace(raw, bootstrap, nil, 1))
+			if _, err := LoadReceipt(path); (err == nil) != (fixture.Format == receiptFormat) {
+				t.Errorf("missing bootstrap count in %s: %v", fixture.Format, err)
+			}
+		}
+		takeover := good
+		takeover.Mode, takeover.AttestationSHA256 = ModeTakeover, strings.Repeat("b", 64)
+		takeover.Fencing = &FencingResult{RevokedSessions: 1, DiscardedOIDCFlows: 2}
+		if _, err := LoadReceipt(write(takeover)); err != nil {
+			t.Fatal("valid takeover session fencing", err)
+		}
+		for _, f := range []FencingResult{{RevokedNodes: 1}, {RetiredCertificates: 1}} {
+			takeover.Fencing = &f
+			if _, err := LoadReceipt(write(takeover)); !errors.Is(err, errStartup) {
+				t.Errorf("accepted node fencing on takeover %+v", f)
+			}
+		}
+		fenced := good
+		fenced.AttestationSHA256 = takeover.AttestationSHA256
+		if _, err := LoadReceipt(write(fenced)); !errors.Is(err, errStartup) {
+			t.Error("accepted takeover proof on fenced restore")
+		}
+	})
 	t.Run("publication", func(t *testing.T) { testReceiptPublication(t, good) })
 	r, err := LoadReceipt(write(good))
 	if err != nil || r.CheckConfig(cfg) != nil || r.CheckKeys([]byte(m.NodeCACertPEM), signer.PublicKey()) != nil {
@@ -687,12 +721,15 @@ func TestReceiptGatesStartup(t *testing.T) {
 		}
 	}
 	for name, edit := range map[string][2]string{
-		"completion":            {`"completed":true`, `"completed":false,"completed":true`},
-		"case-only completion":  {`"completed":true`, `"Completed":true`},
-		"case alias":            {`"completed":true`, `"Completed":false,"completed":true`},
-		"escaped alias":         {`"completed":true`, `"\u0063ompleted":false,"completed":true`},
-		"nested artifact count": {`"verified":1`, `"verified":0,"verified":1`},
-		"merged migrations":     {`"migrations":{`, `"migrations":{"version":99},"migrations":{`},
+		"completion":             {`"completed":true`, `"completed":false,"completed":true`},
+		"case-only completion":   {`"completed":true`, `"Completed":true`},
+		"case alias":             {`"completed":true`, `"Completed":false,"completed":true`},
+		"escaped alias":          {`"completed":true`, `"\u0063ompleted":false,"completed":true`},
+		"missing fencing count":  {`"revoked_nodes":0,`, ``},
+		"null fencing count":     {`"expired_bootstrap_tokens":0`, `"expired_bootstrap_tokens":null`},
+		"negative fencing count": {`"expired_certificate_recoveries":0`, `"expired_certificate_recoveries":-1`},
+		"nested artifact count":  {`"verified":1`, `"verified":0,"verified":1`},
+		"merged migrations":      {`"migrations":{`, `"migrations":{"version":99},"migrations":{`},
 	} {
 		raw, err := json.Marshal(good)
 		if err != nil || bytes.Count(raw, []byte(edit[0])) != 1 {
