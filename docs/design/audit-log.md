@@ -836,10 +836,14 @@ operational.
 The [internal verifier](../../internal/audit/checkpoint.go) accepts a
 separately trusted installation identifier, the pinned initial Ed25519
 public key and an independently retained sequence of signed checkpoints.
-It verifies the signatures before opening the database, follows signed
-changes of key, and compares each signed digest with the corresponding
-verified event in one read-only repeatable snapshot. It requires a reader
-role. The [detached comparison](../operator/audit.md#compare-detached-checkpoints) has its own report. The original CLI receipt remains hash-only. All database verification paths
+It verifies the signatures and follows signed key changes before reading
+the database. A review from genesis compares each signed digest with the
+corresponding verified event. A [retained review](#reviewing-a-later-expiry-boundary)
+uses earlier signatures to establish key succession, starts with the signed
+hash at the previous boundary and checks only subsequent rows. Both reviews
+require a reader role and use one read-only repeatable snapshot.
+The [detached comparison](../operator/audit.md#compare-detached-checkpoints)
+has its own report. The original CLI receipt remains hash-only. All database verification paths
 now require permanent base tables and refuse reads subject to row filtering.
 
 The optional [retention comparison](../operator/audit.md#compare-the-retention-boundary)
@@ -901,8 +905,10 @@ separately. The verifier uses the source public key. Production backup
 binding, fresh signing and MAC keys for the restored epoch and its first
 linked event remain open.
 
-The database implementation covers the initial unpruned epoch. Sequence numbers
-start at one, so the sequence determines the event count. The internal
+The database verifier covers the initial epoch. Sequences start at one,
+so a successful review from genesis counts as many events as the head
+sequence. A retained review counts the head sequence minus the previous
+boundary, even when earlier rows remain in the database. The internal
 framing follows §3.1 with the §2.4 length prefixes. The installation ID
 is 32 bytes. Sequence and creation time in Unix microseconds use eight
 big-endian bytes each. Row hashes, public keys and key fingerprints are

@@ -431,10 +431,12 @@ unknown. This command never deletes events or authorizes deletion.
 
 For an initial-epoch chain, add both `--previous-boundary N` and
 `--proposed-cut M` to the database command above. Obtain N independently.
-It identifies the last event excluded from this review. Use a positive
-decimal N and choose M at or after N. Set M equal to N to keep all
-remaining events. Supply the entire fresh checkpoint history, including
-signatures at N, M and the database head.
+It identifies the last event excluded from this review. Use positive
+decimal sequences without signs or leading zeros. N must be less than
+`9223372036854775807` so the next sequence is representable. Choose M
+from N through the signed database head, inclusive. Set M equal to N to
+keep all remaining events. Supply the entire fresh checkpoint history,
+including signatures at N, M and the database head.
 
 If no rows follow N and the database head precedes that signed boundary,
 verification fails with `head_mismatch` at the first missing sequence
