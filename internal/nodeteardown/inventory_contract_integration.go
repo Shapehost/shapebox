@@ -29,6 +29,8 @@ type MixedInventoryFixture struct {
 	Paired                                                                      teardownproof.Paired
 	Head                                                                        teardownproof.AssignmentHead
 	Ordinary                                                                    teardownproof.Assignment
+	Witness                                                                     ed25519.PublicKey
+	Fetch                                                                       func(context.Context, string, [32]byte) (teardownproof.AssignmentAnchor, []byte, error)
 }
 
 // CheckMixedInventoryFixture exercises the portable reviewer only. The
@@ -44,10 +46,6 @@ func CheckMixedInventoryFixture(t *testing.T, signed teardownproof.SignedReview,
 		return raw
 	}
 	execution, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, witness, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,18 +70,17 @@ func CheckMixedInventoryFixture(t *testing.T, signed teardownproof.SignedReview,
 	nonces := map[[32]byte]bool{}
 	review := inventoryReview{
 		observe: func(context.Context) (inventoryAuthority, error) { observations++; return authority, nil },
-		witness: &inventoryWitness{key: public, checkpointSHA256: FileSHA256(checkpoint),
+		witness: &inventoryWitness{key: f.Witness, checkpointSHA256: FileSHA256(checkpoint),
 			readCheckpoint: func(_ context.Context, b []byte) (int, error) {
 				reads++
 				return bytes.NewReader(checkpoint).ReadAt(b, 0)
 			},
-			fetch: func(_ context.Context, node string, nonce [32]byte) (teardownproof.AssignmentAnchor, []byte, error) {
+			fetch: func(ctx context.Context, node string, nonce [32]byte) (teardownproof.AssignmentAnchor, []byte, error) {
 				if node != f.NodeID || nonces[nonce] || nonce == [32]byte{} {
 					t.Fatal("unexpected witness challenge")
 				}
 				nonces[nonce] = true
-				msg := append([]byte("shapebox/teardown-assignment-head/v1\x00"), nonce[:]...)
-				return f.Head.Anchor, ed25519.Sign(witness, append(msg, encode(f.Head.Anchor)...)), nil
+				return f.Fetch(ctx, node, nonce)
 			},
 		},
 	}
@@ -112,6 +109,9 @@ func CheckMixedInventoryFixture(t *testing.T, signed teardownproof.SignedReview,
 			pairedTerminalsMatch(v.NodeID, f.GenerationSHA256, local.Owners, records) && pairedAssignmentsMatch(v, journal, records, digest)
 	}, func() bool { rechecks++; return true })
 	if !want {
+		if (!inventoryKeyPresent(f.Witness) && (reads != 0 || observations != 0)) || !inventoryKeyPresent(f.Key[:]) && len(nonces) != 0 {
+			t.Fatal("missing key reached checkpoint or witness")
+		}
 		if err != errInventoryPreview || !reflect.DeepEqual(got, verifiedInventory{}) {
 			t.Fatal("refusal exposed mixed review evidence")
 		}

@@ -16,7 +16,7 @@ import (
 // access to node internals. No files or transport encoding intervene.
 func TestTeardownMixedInventoryNodeReview(t *testing.T) {
 	consumed := false
-	machines.CheckMixedSnapshotExport(t, func(signed teardownproof.SignedReview, scope machines.MixedTestScope, proof *machines.MixedTestEvidence, head teardownproof.AssignmentHead, set teardownproof.Assignments) {
+	machines.CheckMixedSnapshotExport(t, func(signed teardownproof.SignedReview, scope machines.MixedTestScope, proof *machines.MixedTestEvidence, head teardownproof.AssignmentHead, set teardownproof.Assignments, authority machines.MixedTestAuthority) {
 		if consumed || proof == nil || proof.Paired == nil || len(proof.Owners) != 3 || len(set.Owners) != 1 {
 			t.Fatal("expected one mixed export")
 		}
@@ -27,9 +27,10 @@ func TestTeardownMixedInventoryNodeReview(t *testing.T) {
 			QualificationChallengeID: scope.QualificationChallengeID, QualificationReceiptSHA256: proof.QualificationReceiptSHA256,
 			MachineIDHash: proof.Generation.MachineIDHash,
 			Owners:        proof.Owners, Paired: *proof.Paired, Head: head, Ordinary: set.Owners[0],
+			Witness: authority.Witness, Fetch: authority.Fetch,
 		}
 		nodeteardown.CheckMixedInventoryFixture(t, signed, f, true)
-		for _, name := range []string{"changed signature", "changed body", "changed assignment", "changed command", "changed terminal", "changed fork head", "changed capture", "changed qualification", "changed scope"} {
+		for _, name := range []string{"changed signature", "changed body", "changed assignment", "changed command", "changed terminal", "changed fork head", "changed capture", "changed qualification", "changed scope", "changed tip", "zero witness", "zero inventory"} {
 			t.Run(name, func(t *testing.T) {
 				candidate, local := signed, f
 				switch name {
@@ -57,6 +58,12 @@ func TestTeardownMixedInventoryNodeReview(t *testing.T) {
 					local.Paired.Snapshots[0].CaptureSHA256 = local.Ordinary.CommandSHA256
 				case "changed qualification":
 					local.QualificationReceiptSHA256 = local.Ordinary.CommandSHA256
+				case "changed tip":
+					local.Head.Anchor.Seq++
+				case "zero witness":
+					local.Witness = make([]byte, len(f.Witness))
+				case "zero inventory":
+					clear(local.Key[:])
 				case "changed scope":
 					local.Snapshot++
 				}

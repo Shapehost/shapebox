@@ -24,7 +24,9 @@ func TestTeardownMixedSnapshotOwners(t *testing.T) {
 	}
 }
 
-func checkMixedSnapshotOwners(t *testing.T, history string, consume mixedConsumer) {
+type mixedReview func(*Store, context.Context, teardownReviewScope, ed25519.PrivateKey, Command)
+
+func checkMixedSnapshotOwners(t *testing.T, history string, inspect mixedReview) {
 	s, db, ctx, policy := admissionFixture(t)
 	auditSigner(t, s)
 	exec := func(q string, args ...any) {
@@ -242,7 +244,11 @@ func checkMixedSnapshotOwners(t *testing.T, history string, consume mixedConsume
 	}
 	scope := teardownReviewScope{Schema: teardownFixtureSchema(ctx, s), QualificationChallengeID: r.OperationID, Actor: "admin", NodeID: source.NodeID, GenerationSHA256: source.NodeGeneration, InstallPlanSHA256: strings.Repeat("a", 64), Challenge: strings.Repeat("b", 64), Snapshot: 42, Key: [32]byte(pub)}
 	if history == "ordinary assignment" {
-		checkMixedAssignmentExport(t, s, ctx, scope, key, ordinary, consume)
+		if inspect != nil {
+			inspect(s, ctx, scope, key, ordinary)
+		} else {
+			checkMixedAssignmentExport(t, s, ctx, scope, key, ordinary)
+		}
 		return
 	}
 	if history != "authorized" {
