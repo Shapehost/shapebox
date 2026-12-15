@@ -1,0 +1,68 @@
+# Heartbeat spacing during slow qualification
+
+**A successful qualification can leave a heartbeat gap longer than two
+minutes.** On 15 December, two separate Linux ARM64 containers ran the
+[agent timing test](../../cmd/node-agent/heartbeat_timing_linux_test.go)
+at `51595f446` against their own loopback mTLS fixtures. The 40-second
+generation observation finished inside the
+[45-second helper budget](../generation-measurement.md#heartbeat-timing).
+The second heartbeat still arrived 4.030 seconds past the
+[inventory freshness threshold](../../migrations/0008_qualification_retirement.sql).
+
+| Scripted observation | First heartbeat to smoke reply | Reply to next probe | Probe elapsed | Heartbeat spacing | Margin to 120 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 28 s | 83.091 s | 1.014 s | 28.033 s | 112.141 s | +7.859 s |
+| 40 s | 83.008 s | 1.010 s | 40.008 s | 124.030 s | −4.030 s |
+
+The [test server](../../cmd/node-agent/qualification_recovery_test.go)
+timed receipt of sequences 1 and 2 using the process monotonic clock.
+Spacing includes transport and journal work. Each run recorded one
+challenge, one accepted smoke and two successful generation probes.
+Both stopped cleanly on SIGTERM. A test pass means the measurement
+completed. The margin is calculated from request receipt times. There
+was no database, policy decision, placement, or observed Ready state.
+
+The unchanged [agent loop](../../cmd/node-agent/main.go) used its normal
+30-second target interval. A scripted helper supplied immediate preflight
+success and a first generation. Its 83-second smoke delay approximates
+the [fourth Paris rehearsal](r8-fresh-install-drill-2026-12-14-fourth.md).
+The next probe used the duration in the table. The test exercised
+initial qualification with a synthetic AMD64 generation. A renewal can
+follow the same serialized path. Actual helper contention, provenance
+binding, certificate rotation, lifecycle reconciliation and guest
+execution were outside the measurement.
+
+## Reproduction
+
+Build the test executable at the selected revision with Go 1.27.3.
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o agent.test ./cmd/node-agent
+```
+
+In separate disposable Linux ARM64 containers, set
+`SHAPEBOX_TEST_HEARTBEAT_TIMING` to `28s` and `40s` respectively.
+Run `./agent.test -test.v -test.timeout=175s -test.run '^TestSerializedHeartbeatTiming$'`.
+The observed runs used Alpine 3, a one-CPU limit, 256 MiB memory limit,
+loopback only, no capabilities, read-only root and private writable tmpfs.
+An initial bind mount attempt failed before either test started. Copying
+the executable over stdin into a private executable tmpfs removed the
+mount dependency. The containers were removed after exit. Linux ARM64
+vet and the existing delay, accepted retry and retained failure agent
+tests passed separately.
+
+## Implications for installed qualification
+
+Keep the existing freshness threshold and full generation checks.
+Measure sequence gaps across a real renewal under workload before
+accepting the candidate. A short gap at idle does not bound the gap
+after a slow smoke. Even removing the one-second pause would have left
+the longer case over budget.
+
+A second heartbeat during smoke requires design work. The
+[helper](../../internal/localhelper/server.go) shares one admission slot
+between smoke and generation requests. A busy reply can lead to a
+heartbeat without generation, which [invalidates the previous
+qualification](../../internal/enrollment/store.go). Any scheduling change
+should preserve ordered sequences and fresh evidence and test helper
+contention, generation changes, cancellation and revocation.
