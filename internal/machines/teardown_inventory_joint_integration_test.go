@@ -31,6 +31,17 @@ import (
 // The opt-in wrapper runs the Linux fixture on disposable storage. Keep the
 // SQL connection settings and both private signing keys in this process.
 func TestTeardownJointOrdinaryInventory(t *testing.T) {
+	child := jointInventoryChild(t)
+	t.Run("single", func(t *testing.T) { jointInventory(t, child, jointtest.Start{}) })
+	t.Run("restart", func(t *testing.T) { jointInventory(t, child, jointtest.Start{Restart: true}) })
+}
+
+func TestTeardownJointPairedInventory(t *testing.T) {
+	jointInventory(t, jointInventoryChild(t), jointtest.Start{Fork: true})
+}
+
+func jointInventoryChild(t *testing.T) string {
+	t.Helper()
 	child := os.Getenv("SHAPEBOX_TEST_INVENTORY_CHILD")
 	if child == "" {
 		t.Skip("requires isolated Linux inventory fixture")
@@ -38,15 +49,20 @@ func TestTeardownJointOrdinaryInventory(t *testing.T) {
 	if !filepath.IsAbs(child) {
 		t.Fatal("expected absolute inventory fixture path")
 	}
-	t.Run("single", func(t *testing.T) { jointOrdinaryInventory(t, child, false) })
-	t.Run("restart", func(t *testing.T) { jointOrdinaryInventory(t, child, true) })
+	return child
 }
 
-func jointOrdinaryInventory(t *testing.T, child string, restart bool) {
+func jointInventory(t *testing.T, child string, start jointtest.Start) {
 	f, _, pool := assignmentReaderFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, child)
+	fixture := "TestTeardownJointOrdinaryFixture"
+	var args []string
+	if start.Fork {
+		fixture = "TestTeardownJointPairedFixture"
+		args = []string{"paired"}
+	}
+	cmd := exec.CommandContext(ctx, child, args...)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "SHAPEBOX_TEST_ISOLATED_TEARDOWN=1"}
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stderr = os.Stderr
@@ -87,7 +103,7 @@ func jointOrdinaryInventory(t *testing.T, child string, restart bool) {
 			if raw, ok := bytes.CutPrefix(lines.Bytes(), []byte(jointtest.Prefix)); ok {
 				return raw
 			}
-			if strings.HasPrefix(lines.Text(), "--- PASS: TestTeardownJointOrdinaryFixture (") {
+			if strings.HasPrefix(lines.Text(), "--- PASS: "+fixture+" (") {
 				passed = true
 			}
 			t.Log(lines.Text())
@@ -129,7 +145,8 @@ func jointOrdinaryInventory(t *testing.T, child string, restart bool) {
 	auditSigner(t, s)
 	first, cert := jointInventoryCommand(t, ctx, s, db, q)
 	owner := hostruntime.RecoveryOwnerClaim{OwnerOperationID: first.OperationID, MachineID: first.MachineID, ProjectID: execProject}
-	send(jointtest.Start{Owner: owner, CommandSHA256: first.SHA256(), Restart: restart})
+	start.Owner, start.CommandSHA256 = owner, first.SHA256()
+	send(start)
 	observe := func(c Command, state, key string) hostruntime.PersistentStatus {
 		t.Helper()
 		var status hostruntime.PersistentStatus
@@ -144,17 +161,7 @@ func jointOrdinaryInventory(t *testing.T, child string, restart bool) {
 		if status.StoppedAt != nil {
 			at = *status.StoppedAt
 		}
-		if delay := time.Until(at); delay > 0 {
-			if delay > 5*time.Second {
-				t.Fatalf("Linux %s clock leads by %v", state, delay)
-			}
-			t.Logf("waiting %v for Linux %s timestamp", delay, state)
-			select {
-			case <-time.After(delay):
-			case <-ctx.Done():
-				t.Fatal(ctx.Err())
-			}
-		}
+		waitForLinuxTime(t, ctx, state, at)
 		report := RuntimeObservation{ReportKey: strings.Repeat(key, 32), OperationID: c.OperationID, CommandSHA256: c.SHA256(), ObservedAt: time.Now().UTC(), Status: status}
 		got, replayed, err := s.ObserveRuntime(ctx, cert, report)
 		if err != nil || replayed || !got.Applied || got.ObservedState != state {
@@ -165,7 +172,7 @@ func jointOrdinaryInventory(t *testing.T, child string, restart bool) {
 	runToStop := func(c Command) hostruntime.PersistentStatus {
 		t.Helper()
 		observe(c, "running", "3")
-		stop, replayed, err := s.Stop(ctx, "operator", execProject, c.MachineID, fmt.Sprintf("stop-%d", c.Generation))
+		stop, replayed, err := s.Stop(ctx, "operator", execProject, c.MachineID, "stop-"+c.OperationID)
 		if err != nil || replayed || stop.CreateOperationID != c.OperationID {
 			t.Fatal("request stop", err)
 		}
@@ -187,7 +194,7 @@ func jointOrdinaryInventory(t *testing.T, child string, restart bool) {
 	// retained disk pair still belongs to the original create operation.
 	head := first
 	stopped := runToStop(first)
-	if restart {
+	if start.Restart {
 		m, replayed, err := s.Start(ctx, "operator", execProject, first.MachineID, "restart")
 		if err != nil || replayed {
 			t.Fatal("request restart", err)
@@ -214,19 +221,29 @@ func jointOrdinaryInventory(t *testing.T, child string, restart bool) {
 		})
 		stopped = runToStop(head)
 	}
-	d, _, err := s.Delete(ctx, "operator", execProject, head.MachineID, "delete")
-	if err != nil {
-		t.Fatal(err)
+	remove := func(c Command) hostruntime.DeleteReceipt {
+		t.Helper()
+		d, _, err := s.Delete(ctx, "operator", execProject, c.MachineID, "delete-"+c.OperationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deletion, err := s.AuthorizeDelete(ctx, cert, c.OperationID, c.SHA256())
+		if err != nil || deletion.DeleteOperationID != d.OperationID {
+			t.Fatal("authorize delete", err)
+		}
+		send(jointtest.Delete{OperationID: d.OperationID})
+		var receipt hostruntime.DeleteReceipt
+		receive(&receipt)
+		if done, replayed, err := s.CompleteDelete(ctx, cert, receipt); err != nil || replayed || !done.ResourcesReleased {
+			t.Fatal("complete delete", done, err)
+		}
+		return receipt
 	}
-	deletion, err := s.AuthorizeDelete(ctx, cert, head.OperationID, head.SHA256())
-	if err != nil || deletion.DeleteOperationID != d.OperationID {
-		t.Fatal("authorize delete", err)
-	}
-	send(jointtest.Delete{OperationID: d.OperationID})
-	var receipt hostruntime.DeleteReceipt
-	receive(&receipt)
-	if done, replayed, err := s.CompleteDelete(ctx, cert, receipt); err != nil || replayed || !done.ResourcesReleased {
-		t.Fatal("complete delete", done, err)
+	var pair jointPairEvidence
+	if start.Fork {
+		pair = jointSnapshotFork(t, ctx, s, cert, head, send, receive, runToStop, remove)
+	} else {
+		pair.sourceDelete = remove(head)
 	}
 	if _, err = s.SetNodeMaintenanceMode(ctx, "admin", head.NodeID, NodeMaintenanceTransition{From: NodeModeActive, To: NodeModeCordoned}); err != nil {
 		t.Fatal(err)
@@ -241,40 +258,40 @@ func jointOrdinaryInventory(t *testing.T, child string, restart bool) {
 	var nonce [32]byte
 	rand.Read(nonce[:])
 	scope := teardownReviewScope{Schema: f.Schema, Actor: "admin", NodeID: head.NodeID, GenerationSHA256: head.NodeGeneration, QualificationChallengeID: q.Receipt.OperationID, InstallPlanSHA256: plan.Digest, Challenge: fmt.Sprintf("%x", nonce), Snapshot: 1, Key: [32]byte(pub)}
-	set, _ := fixtureAssignment(scope, first)
-	set.Owners[0].HeadOperationID = head.OperationID
-	set.Owners[0].CommandSHA256 = head.SHA256()
-	digest := func(v any) string {
-		t.Helper()
-		b, err := json.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return fmt.Sprintf("%x", sha256.Sum256(b))
-	}
 	want := teardownproof.Terminal{Owner: owner, HeadOperationID: head.OperationID, GenerationSHA256: head.NodeGeneration,
-		StopSHA256: digest(stopped), DeleteSHA256: digest(receipt)}
-	inspectAssignmentExport(t, db, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
-		if p.Evidence == nil || p.Evidence.Paired != nil || len(p.Evidence.Owners) != 1 || p.Evidence.Owners[0] != want {
-			t.Fatal("expected the original owner and exact final Linux receipts")
-		}
-		send(jointtest.Review{Signed: signed, Actor: scope.Actor, Challenge: scope.Challenge, ExportSHA256: p.ExportSHA256, Snapshot: scope.Snapshot, Key: scope.Key, Head: p.Head, Witness: p.Authority.Witness})
-		// Three challenges on success and one before refusing the altered local deletion.
-		for range 4 {
-			var challenge jointtest.Challenge
-			receive(&challenge)
-			tip, sig, err := p.Authority.Fetch(ctx, head.NodeID, challenge.Nonce)
-			if err != nil || tip != p.Head.Anchor {
-				t.Fatal("witness mismatch", err)
+		StopSHA256: checkpointDeletedDigest(stopped), DeleteSHA256: checkpointDeletedDigest(pair.sourceDelete)}
+	var exportSHA string
+	if start.Fork {
+		review := pair.sign(t, ctx, s, scope, key, want)
+		exportSHA = review.ExportSHA256
+		send(review)
+	} else {
+		set, _ := fixtureAssignment(scope, first)
+		set.Owners[0].HeadOperationID = head.OperationID
+		set.Owners[0].CommandSHA256 = head.SHA256()
+		inspectAssignmentExport(t, db, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
+			if p.Evidence == nil || p.Evidence.Paired != nil || len(p.Evidence.Owners) != 1 || p.Evidence.Owners[0] != want {
+				t.Fatal("expected the original owner and exact final Linux receipts")
 			}
-			send(jointtest.Response{Tip: tip, Signature: sig})
-		}
-		var done jointtest.Done
-		receive(&done)
-		if done.ExportSHA256 != p.ExportSHA256 {
-			t.Fatal("node reviewed a different inventory")
-		}
-	})
+			exportSHA = p.ExportSHA256
+			send(jointtest.Review{Signed: signed, Actor: scope.Actor, Challenge: scope.Challenge, ExportSHA256: p.ExportSHA256, Snapshot: scope.Snapshot, Key: scope.Key, Head: p.Head, Witness: p.Authority.Witness})
+			// Three challenges on success and one before refusing the altered local deletion.
+			for range 4 {
+				var challenge jointtest.Challenge
+				receive(&challenge)
+				tip, sig, err := p.Authority.Fetch(ctx, head.NodeID, challenge.Nonce)
+				if err != nil || tip != p.Head.Anchor {
+					t.Fatal("witness mismatch", err)
+				}
+				send(jointtest.Response{Tip: tip, Signature: sig})
+			}
+		})
+	}
+	var done jointtest.Done
+	receive(&done)
+	if done.ExportSHA256 != exportSHA || exportSHA == "" {
+		t.Fatal("node reviewed a different inventory")
+	}
 	if err = stdin.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -345,4 +362,19 @@ func jointInventoryCommand(t *testing.T, ctx context.Context, s *Store, db *sql.
 		t.Fatal("authorize start", err)
 	}
 	return *c, cert
+}
+
+func waitForLinuxTime(t *testing.T, ctx context.Context, state string, at time.Time) {
+	t.Helper()
+	if delay := time.Until(at); delay > 0 {
+		if delay > 5*time.Second {
+			t.Fatalf("Linux %s clock leads by %v", state, delay)
+		}
+		t.Logf("waiting %v for Linux %s timestamp", delay, state)
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
 }
