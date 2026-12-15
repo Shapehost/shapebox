@@ -61,6 +61,14 @@ func previewConfig(t *testing.T, profile hostruntime.Profile, node, key string) 
 // planner's two blockers and run the real drain, descriptor walks, terminal
 // readers, graph and paired evidence comparison under one exclusive lock.
 func TestTeardownPreviewComparator(t *testing.T) {
+	pairedComparator(t, false)
+}
+
+func TestTeardownPairedComposed(t *testing.T) {
+	pairedComparator(t, true)
+}
+
+func pairedComparator(t *testing.T, composed bool) {
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires isolated teardown fixture")
 	}
@@ -127,10 +135,17 @@ func TestTeardownPreviewComparator(t *testing.T) {
 			t.Fatal("expected exactly one fork for each snapshot")
 		}
 	}
-	smoke, trust := previewConfig(t, q.FleetProfile, q.NodeID, input.Public)
-	ip := serviceinstall.Plan{SmokeProfile: smoke, RuntimeTrust: trust}
-	ip.Config.Runtime = &serviceinstall.RuntimeConfig{Capacity: q.FleetLimits}
-	ip = serviceinstall.SealPlan(ip)
+	var f *fixture
+	var ip serviceinstall.Plan
+	if composed {
+		f = composedInstall(t, q, input.Public, input.Pairs == 2)
+		ip = f.ip
+	} else {
+		smoke, trust := previewConfig(t, q.FleetProfile, q.NodeID, input.Public)
+		ip = serviceinstall.Plan{SmokeProfile: smoke, RuntimeTrust: trust}
+		ip.Config.Runtime = &serviceinstall.RuntimeConfig{Capacity: q.FleetLimits}
+		ip = serviceinstall.SealPlan(ip)
+	}
 	decision := Decision{Version: DecisionVersion, Kind: DecisionKind, Use: UseLabDrill, Hostname: "td-host", MachineIDHash: q.OldGeneration.MachineIDHash, InstallPlanDigest: ip.Digest, Enrollment: EnrollmentEnrolled, NodeID: q.NodeID, WorkloadTeardown: WorkloadTeardownCompleted, Reason: "disposable fixture", DecidedBy: "reviewer", Reference: "test"}
 	local := inventoryObservation{NodeID: q.NodeID, Hostname: decision.Hostname, MachineIDHash: decision.MachineIDHash, InstallPlanSHA256: ip.Digest, AcceptedGenerationSHA256: generation, Decision: dvJSON(t, decision)}
 	now := time.Now().Unix()
@@ -142,6 +157,10 @@ func TestTeardownPreviewComparator(t *testing.T) {
 	}
 	if !pairedOwnerResultsMatch(local.Owners, graph) {
 		t.Fatal("terminal graph mismatch")
+	}
+	if composed {
+		comparePairedInstallation(t, ctx, f, q, decision, local, claims, input.Public, graph.SHA256())
+		return
 	}
 	key := ed25519.NewKeyFromSeed(make([]byte, 32))
 	fs, err := openFS("/", 0)

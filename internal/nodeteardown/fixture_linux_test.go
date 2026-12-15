@@ -52,9 +52,10 @@ type fixture struct {
 }
 
 type fixtureOptions struct {
-	enable     bool
-	workspace  bool
-	forwarding bool
+	checkpointInputs bool
+	enable           bool
+	workspace        bool
+	forwarding       bool
 }
 
 func sha(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
@@ -86,7 +87,7 @@ func newFixtureAt(t *testing.T, o fixtureOptions, root, data string) *fixture {
 		}
 		f.mkdir(data, 0700, 0, 0)
 	} else {
-		guardComposedInstall(t, data)
+		guardComposedInstall(t, data, o.checkpointInputs)
 		f.mkdir("/etc/systemd", 0755, 0, 0)
 		f.mkdir("/etc/source", 0755, 0, 0)
 		f.mkdir(serviceinstall.TeardownUnitDir, 0755, 0, 0)
