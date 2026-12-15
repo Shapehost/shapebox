@@ -262,7 +262,7 @@ def _check_totals(rel, records, report):
 
 
 def _check_workloads(rel, run, report):
-    # Both weights are always serialized by soak.Mix, including zeros.
+    # soak.Mix always writes checkpoint and pressure weights, even at zero.
     # Only the harness sees event timing, worker identity and operation IDs.
     # A summary can still rule out more cycles than successful component actions.
     mix = run.get("mix")
@@ -270,22 +270,39 @@ def _check_workloads(rel, run, report):
     if not isinstance(mix, dict) or type(canary) is not bool:
         raise ReceiptError(f"{rel}: invalid workload configuration")
     successes = {row["action"]: row["count"] - row["failures"] for row in report["actions"]}
-    cycle = ("suspend", "resume", "canary_verify") if canary else ("suspend", "resume")
-    for field, name, actions in (("checkpoint_cycle", "run_checkpoint_cycles", cycle),
-                                 ("storage_pressure", "run_storage_pressure", ("storage_pressure",))):
-        weight = mix.get(field)
+
+    def enabled(field, default=None):
+        weight = mix.get(field, default)
         if type(weight) is not int or not 0 <= weight < 2**63:
             raise ReceiptError(f"{rel}: invalid mix.{field}")
+        return weight > 0
+
+    def verdict(name, required, actions, minimum=0, all_attempts=None):
         matches = [c for c in report["checks"] if c["name"] == name]
-        if weight == 0 and not matches:
-            continue
-        if not weight or len(matches) != 1 or matches[0].get("target") != run["run_id"]:
+        if not required and not matches:
+            return 0
+        if not required or len(matches) != 1 or matches[0].get("target") != run["run_id"]:
             raise ReceiptError(f"{rel}: missing or inconsistent {name} check")
-        # Check.Final is omitted at zero. Both gates pass iff the count is positive.
+        # Check.Final is omitted at zero.
         count = matches[0].get("final", 0)
-        if (type(count) is not int or not 0 <= count <= min(successes.get(a, 0) for a in actions)
-                or matches[0]["status"] != ("pass" if count else "fail")):
+        if type(count) is not int or not minimum <= count <= min(successes.get(a, 0) for a in actions):
             raise ReceiptError(f"{rel}: inconsistent {name} verdict")
+        passed = count > 0 and (all_attempts is None or count == all_attempts)
+        if matches[0]["status"] != ("pass" if passed else "fail"):
+            raise ReceiptError(f"{rel}: inconsistent {name} verdict")
+        return count
+
+    cycle = ("suspend", "resume", "canary_verify") if canary else ("suspend", "resume")
+    cycles = verdict("run_checkpoint_cycles", enabled("checkpoint_cycle"), cycle)
+    verdict("run_storage_pressure", enabled("storage_pressure"), ("storage_pressure",))
+    # Every canary-enabled cycle contributes to runCanaryCheck. Stop/start
+    # and snapshot restores can supply other successful verifications.
+    verdict("run_canary_verifications", canary, ("canary_verify",), cycles if canary else 0)
+    # runPublicationCheck also fails on a single unverified attempt, even
+    # when actionStats counted it as a success. Zero weight may be omitted.
+    attempts = sum(row["count"] for row in report["actions"] if row["action"] == "publication_restore")
+    verdict("run_publication_restores", enabled("publication_restore", 0), ("publication_restore",),
+            all_attempts=attempts)
 
 
 def _steady_window(rel, run):
