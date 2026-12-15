@@ -21,7 +21,8 @@ verified both candidate disks for `5319f8aec`. The two guests, rented
 server and temporary key were removed. A [fourth Paris rehearsal](../../reports/r8-fresh-install-drill-2026-12-14-fourth.md)
 on `52ecfca9c` passed two smoke runs. The heartbeat expired before
 workload registration. Teardown, revocation and server removal passed
-after a helper shutdown error. Sustained readiness remains open.
+after a helper shutdown error. [Pending renewal recovery](../../reports/heartbeat-spacing-2026-12-15.md#pending-renewal-at-the-control-plane)
+passed in a local database fixture. Sustained readiness remains open.
 The Linux window ends on 15 December at 16:36 UTC,
 including cleanup.
 
@@ -64,7 +65,9 @@ Both network inventories passed offline. That full inventory had
 at `5319f8aec` retained all 8,168 entries using Base64 with 161,747
 bytes to spare. The [15 December comparison](../../reports/network-manifest-d80d31278-2026-12-15.md)
 on `d80d31278` kept all 8,322 files with 146,837 bytes remaining. Both
-inventories rejected a modified file. Recheck the selected build before delivery. The [earlier lab build](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build)
+inventories rejected a modified file. At `31dcfb7b2` the [full G2 export](../../reports/network-manifest-g2-2026-12-15.md)
+kept 8,401 files with 138,856 bytes remaining. The [two-build check](execution.md#release-and-integration-evidence-on-15-december)
+also passed at `85a22a873`. Recheck the selected build before delivery. The [earlier lab build](../../reports/format4-rebuild-2026-12-14.md#absolute-sysusers-path-build)
 at `1072f7adf` remains separate. Both used disposable keys and neither
 was installed. Distribution remains on hold. The [execution log](execution.md#batch-four) separates
 the earlier 20-cycle failure, subsequent recovery and independent rerun.

@@ -55,3 +55,23 @@ The extracted executable SHA-256 was
 exercise bypassed Prometheus and used accelerated timings. Installed
 forwarding, production TLS, real mail and push acceptance and receipt
 by the designated owner still require independent confirmation.
+
+## Envelope and webhook checks on 15 December
+
+At `40c793fad` the [receiver](../../scripts/lab/alertmanager_delivery_smoke.py)
+required exactly one SMTP recipient, a fresh envelope per delivery,
+one subject and the expected state and alert name in the first two
+fields. A later grouping label cannot substitute for the alert name.
+The webhook required one critical alert and an explicit integer zero
+for the truncation count. The local fixture refuses bodies over 1 MiB.
+A short read, timeout or reset counts as a failed delivery even after
+a successful retry.
+
+The [fixture tests](../../scripts/lab/test_monitoring_delivery.py)
+passed under Python 3.12 with warnings treated as errors. Rechecked
+the archive and executable digests above and the [Prometheus archive](s34-prometheus-delivery-2026-12-14.md).
+Both the direct Alertmanager exercise and Prometheus forwarding passed
+with those binaries. All 60 rules were healthy. The two test alerts went
+from pending to firing and back to inactive. Both reached the intended
+Alertmanager receivers and only the critical alert generated a message
+and resolution at each local sink. No external delivery occurred.
