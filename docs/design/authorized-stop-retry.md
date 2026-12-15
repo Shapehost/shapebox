@@ -150,6 +150,15 @@ and saves the original receipt. Another restart submits one completion
 with the same proof. A final reopen returns the saved result. The simulated
 receipt asserts held reservations. This test does not check database state.
 
+A separate [PostgreSQL test](../../internal/machines/stop_shutdown_integration_test.go)
+loses the driver acknowledgement after each successful commit. It verifies
+that the applied observation leaves compute reserved. Completion releases
+compute once and keeps the machine reservation. Exact retries return the
+stored receipts, with one completion audit event and no extra operation
+transitions or outbox events. A one-nanosecond change to the terminal
+timestamp fails before and after completion. These store calls use
+synthetic shutdown evidence and do not exercise installed delivery.
+
 The [runtime observation outbox](../../internal/nodeclient/runtime_reports.go)
 can survive a restart independently of the stop outbox. The control
 plane keeps the first applied stopped status and requires that exact
