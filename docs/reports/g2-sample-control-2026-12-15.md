@@ -29,7 +29,7 @@ did not run tests, qualify installed systems or establish release approval.
 | Finding | Implementation | Regression or remaining evidence |
 | --- | --- | --- |
 | INS-29 | `serviceinstall/plan.go` explicitly applies requested permissions to freshly created files and directories. | `serviceinstall/TestFreshOwnedModesUnderRestrictiveUmask` checks executable and private modes under umask 077. |
-| INS-33 | `packaging/control-plane/Dockerfile` creates the root filesystem directories including `/etc` with mode 0755 and installs the CA bundle with mode 0444. | No dedicated test identified for directory traversal and DNS resolution as the final image user. The [earlier Compose report](m1-control-plane-compose-2026-11-14.md) covers another revision. |
+| INS-33 | `packaging/control-plane/Dockerfile` creates the root filesystem directories including `/etc` with mode 0755 and installs the CA bundle with mode 0444. | No dedicated regression identified at the reviewed revision. See the [subsequent offline check](#ins-33-follow-up). The [earlier Compose report](m1-control-plane-compose-2026-11-14.md) covers another revision. |
 | INS-38 | `hostruntime/ancestor_capacity_linux.go` reads ancestor memory limits. `ancestor_capacity.go` checks capacity including reservations and returns a busy refusal on insufficient headroom. | `hostruntime/TestQualificationResourceCapacityChecksAncestors` and `hostruntime/TestObserveAncestorMemoryAt`. |
 | INS-41 | `cmd/control-plane/dbwait.go` gives transient database startup errors a 30-second readiness budget. | `cmd/control-plane/TestDatabaseWaitStartingUpIsRetried`, `cmd/control-plane/TestDatabaseWaitConfigurationFaultIsNotRetried` and `cmd/control-plane/TestDatabaseWaitIsBounded`. |
 
@@ -40,3 +40,14 @@ did not run tests, qualify installed systems or establish release approval.
 | A5 REL-03 | The [beta policy](../supported-versions.md) ships control plane and node agent together. `releasebuild/build.go` includes both binaries. | `releasebuild/TestBuildDeterministicArchiveAndCompanion` checks both archive entries. Release signing evidence remains separate. |
 | A5 REL-08 | The [support policy](../supported-versions.md) limits initial support to one tested Linux distribution and kernel pair. | Policy decision only. Exact pair selection and qualification still need evidence. |
 | A7 GOV-02 | The [N5 decision](../decisions-brief.md) excludes a direct SSH gateway from beta. The terminal API remains available in source. | `httpapi/TestTerminalGatewayTicketAttachReconnectAndRevocation` exercises the terminal path. It does not assert absence of a separate SSH gateway. |
+
+## INS-33 follow-up
+
+After the sample review, [`TestControlPlaneImageResolverPermissions`](../../internal/devcompose/image_test.go)
+was added against `fcb84e0c4`. It checks the Dockerfile's directory modes,
+CA bundle mode, final copy and runtime identity. On macOS arm64,
+`go test -p 1 -race -count=1 ./internal/devcompose` passed. The same test
+binary accepted the shipped recipe and rejected four separate temporary
+copies with 0444 directory permissions, a final copy forcing 0444, a
+0400 CA bundle or a root runtime user. No image was built or run.
+The assembled image still needs a resolver check as UID 61003.
