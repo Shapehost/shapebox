@@ -242,9 +242,10 @@ that the [M6/M7 exit-gate audit](../reports/m6-m7-exit-gate-audit-2026-11-30.md)
 (M6-S5, remaining item 2) found missing from the release-N tooling. The steps are
 **opt-in**. LW1 runs without them, and nothing in B, C, D or E calls them.
 `release_n_build.py`, the G-N1 install tool, its payloads and tests, the Linux
-candidate, `CP_TEMPLATE` and every M5 pin are unchanged. The Android tool reads the
-install tool's release pins (`RELEASE_PINS['bin/node-agent']`, the Firecracker pins
-and `FORBIDDEN_RELEASE_VERSIONS`) by importing them, and keeps its own Android pins.
+candidate, `CP_TEMPLATE` and every M5 pin are unchanged. Format 4 registration
+preparation reads the node agent from the verified service review. The historical
+commands read the G-N1 release pins. Both use the same Firecracker pins and
+require a separately reviewed Android pin change.
 
 The managed runtime steps need a host that meets the managed contract
 (`scripts/lab/android_managed_contract.py`: 6 vCPU, 20.5 GiB available RAM and
@@ -450,8 +451,9 @@ registration, Android boot or managed acceptance follows from this plan.
 
 ### Build and registration
 
-On the Mac, set `V="$R/tools/shapebox-darwin"` to use the format 4 CLI
-verified by `plan-v4`. The printed `"$V" user` commands use this binary.
+Use the [format 4 preparation](#prepare-format-4-android-registration-offline)
+below for current releases. The older `specs` and `template` commands use
+historical release inputs.
 
 On the build VM, run `unset ANDROID_IMAGE_DIR` before starting
 `build-android-rootfs.sh --persistent-android`. Wait for a successful exit
@@ -466,7 +468,7 @@ Set `ANDROID_IMAGE_DIR` to the full absolute directory printed in place of
 `candidate-` directory name without wildcards. The printed verification
 command requires this variable.
 
-For E.3a, `specs --day DAY` passes the same `YYYYMMDD` value to
+For historical E.3a, `specs --day DAY` passes the same `YYYYMMDD` value to
 `template --day DAY`. The registration command substitutes those eight
 digits for `DAY` in the request ID `rn-android-DAY-template`.
 
@@ -474,10 +476,10 @@ digits for `DAY` in the request ID `rn-android-DAY-template`.
 | --- | --- | --- | --- | --- |
 | B.3a plan | Mac | [`plan-v4` with the reviewed B.1 inputs](../reports/m6-android-plan-2026-12-14.md#reproduce-the-plan) | nothing | an unverified release, an unlisted build host or a noncanonical input path. The historical `plan` accepts older records only. |
 | B.3a build | build VM, root | the printed commands: hostname, then six `sha256sum` checks (builder `9373ab7b…`, kernel `19d685f5…`, release N's guest agent, ReDroid archive `caf4bce4…`, text IME `4fea37d5…`, BusyBox `dbac288c…`), then `build-android-rootfs.sh --persistent-android` | a new `/var/lib/agents-cloud/android-images/candidate-*` | (the builder's own checks: 24 GiB free, 6 GiB available RAM, lab identity) |
-| B.3a verify | build VM, root | `candidate-verify --image-dir "$ANDROID_IMAGE_DIR" --guest-agent-sha256 AGENT` | nothing | everything `android_persistent_acceptance.validate_candidate` refuses; a candidate outside the image base or one built before release N (`candidate-328cMHLe`); no BusyBox row (managed Android requires all 14 manifest rows, including BusyBox); a guest agent other than release N's |
+| B.3a verify | build VM, root | `candidate-verify --image-dir "$ANDROID_IMAGE_DIR" --guest-agent-sha256 AGENT` | nothing | everything `android_persistent_acceptance.validate_candidate` refuses; a candidate outside the image base or one built before release N (`candidate-328cMHLe`); no BusyBox row (managed Android requires all 15 manifest rows, including BusyBox); a guest agent other than release N's |
 | Android pin PR | no lab | fills `ANDROID_CANDIDATE_NAME`, `ANDROID_CANDIDATE_PINS` (`root.ext4`, `data.ext4`, `SHA256SUMS`, `android-profile.json`) from the verify output and `ANDROID_INITRD_SHA` from the qualifying node (a SHA-256, or `''` for confirmed absence), then the rows below | — | — |
-| E.3a specs | Mac | `specs --out DIR --cycles 2\|100 --day DAY --android-node N --android-project P --nodes F` (`F`: the complete `shapebox user nodes` output of the same CP, after the Android node enrolls), then either `--linux-node L --linux-project Q` (the CP also serves install A's Linux node) or `--standalone-install` (a separate release-N install for Android only) | a new 0700 `DIR` with `artifact-policy.json`, `node-capacity.json`, `project-quota.json` (0600), and the three `shapebox user …` commands | any release-N or Android pin unfilled; neither or both of the two forms; the Android node equal to the Linux node, or the Android project equal to the LW project; a node listing that is paged, or where the Android node is not in `lab-android`, or (shared CP) the Linux node is absent or in `lab-android`, or (`--standalone-install`) any node is outside `lab-android`; cycles other than 2 or 100; an existing or relative `DIR` |
-| E.3a template | Mac | `template --day DAY --policy-receipt F --out DIR` | `DIR/android-template.json` | unfilled pins; a receipt whose pool, artifacts, `manifest_sha256` (recomputed in Go field order), ID or revocation differ from the pinned Android policy |
+| Historical E.3a specs | Mac | `specs --out DIR --cycles 2\|100 --day DAY --android-node N --android-project P --nodes F` (`F`: the complete `shapebox user nodes` output of the same CP, after the Android node enrolls), then either `--linux-node L --linux-project Q` (the CP also serves install A's Linux node) or `--standalone-install` (a separate release-N install for Android only) | a new 0700 `DIR` with `artifact-policy.json`, `node-capacity.json`, `project-quota.json` (0600), and the three `shapebox user …` commands | any release-N or Android pin unfilled; neither or both of the two forms; the Android node equal to the Linux node, or the Android project equal to the LW project; a node listing that is paged, or where the Android node is not in `lab-android`, or (shared CP) the Linux node is absent or in `lab-android`, or (`--standalone-install`) any node is outside `lab-android`; cycles other than 2 or 100; an existing or relative `DIR` |
+| Historical E.3a template | Mac | `template --day DAY --policy-receipt F --out DIR` | `DIR/android-template.json` | unfilled pins; a receipt whose pool, artifacts, `manifest_sha256` (recomputed in Go field order), ID or revocation differ from the pinned Android policy |
 | E.3a check | Mac | `check-templates --templates F --policy-id ID` | nothing | operator discovery without exactly one `release-n-android` template bound to that policy in pool `lab-android`; another shape; any `network_mode`; no Android block; `raw_adb` true; ADB exposure other than guest loopback; `runtime_acceptance` other than `pending` |
 
 The specifications are the M3 D.7 four, sized from the managed contract:
@@ -515,12 +517,60 @@ Promotion is not part of these steps. `check-templates` requires
 `runtime_acceptance: "pending"`. The reviewed path that changes it is proposed in
 the [capacity plan](../design/android-host-capacity-plan.md#template-promotion-design).
 
+### Prepare format 4 Android registration offline
+
+**Hold registration.** These Mac commands prepare private files for review.
+They perform no enrollment, policy change, quota change or template registration.
+The Android pin PR must supply the qualifying node's actual initrd digest for
+this managed restore path. An empty initrd pin refuses.
+
+Use the complete [format 4 review](release-n-format4.md) with Android service
+inputs, a verified service plan and the required cycle count (2 or 100).
+Retain its approval and replay digests independently. Use the same trusted
+checkout, release, verifier, OpenSSL selection and fixture. Set `META` to a
+protected 0700 directory named exactly after the pinned candidate. Copy the
+original B.3a `SHA256SUMS` and `android-profile.json` into it, both 0600.
+Keep the profile's trailing newline. The manifest authenticates the raw file.
+The boot profile uses the digest of the canonical JSON without that newline.
+
+For a separate Android installation, use the complete operator node listing
+from that control plane as `NODES`. For a shared control plane replace
+`--standalone-install` with `--linux-node "$LINUX_NODE" --linux-project "$LW_PROJECT"`.
+Use private 0600 inputs, fresh absolute output directories and a trusted
+parent with no concurrent writers. In Bash, using the default OpenSSL path,
+prepare the policy, capacity and quota together.
+
+```bash
+review=(--fixture "$FIXTURE" --approval-sha256 "$APPROVAL_SHA256"
+        --replay-sha256 "$REVIEW_SHA256" --tools "$TOOLS"
+        --plan-verifier "$PLAN_VERIFIER" --candidate-metadata "$META")
+python3 -IB scripts/lab/release_n_android.py specs-v4 "${review[@]}" \
+  --nodes "$NODES" --android-node "$ANDROID_NODE" --android-project "$ANDROID_PROJECT" \
+  --standalone-install --out "$SPECS"
+```
+
+Only with an independently obtained artifact policy receipt from the same
+control plane, prepare the template in another new directory.
+
+```bash
+python3 -IB scripts/lab/release_n_android.py template-v4 "${review[@]}" \
+  --policy-receipt "$POLICY_RECEIPT" --out "$TEMPLATE_DIR"
+```
+
+Both commands recheck the full service review, the candidate manifest's guest
+agent against the verified release, the pinned Android disks and kernel, and
+the initrd. The first binds the node to the reviewed reservation. The second
+checks the policy's artifacts, manifest digest, pool, revocation and ID.
+Compare the printed review and file digests with retained evidence. The
+listing and receipt are offline copies. Check their source and freshness
+separately. No output establishes runtime qualification.
+
 ### Pins of the release-N Android files (M6-S5)
 
 These rows are filled by the Android pin PR, from that PR's merge. While
 `ANDROID_AWAITING` in `scripts/lab/test_release_n_install_pins.py` is true, every
-row is `<pinned at merge>` and the Android pins are unfilled. In that state `specs`
-and `template` refuse. `plan-v4`, `plan`, `candidate-verify` and `check-templates` are
+row is `<pinned at merge>` and the Android pins are unfilled. In that state `specs`,
+`template`, `specs-v4` and `template-v4` refuse. `plan-v4`, `plan`, `candidate-verify` and `check-templates` are
 read-only and still run.
 
 | File | SHA-256 |

@@ -25,12 +25,16 @@ Subcommands, in order:
                    the managed BusyBox row, release N's guest agent, and a candidate
                    other than every earlier one. Prints the pins block for the
                    Android pin PR.
-  specs            Mac, writes: a new 0700 directory with artifact-policy.json,
+  specs-v4         Mac, offline: replay the approved Android service plan and
+                   prepare three private registration specs. No dispatch.
+  template-v4      Mac, offline: repeat that review and bind a policy receipt
+                   before preparing the isolated template. No dispatch.
+  specs            Historical releases only, writes: a new 0700 directory with artifact-policy.json,
                    node-capacity.json and project-quota.json for the Android node and
                    project, and the vmctl commands of E.3a. Refuses while any
                    release-N or Android pin is unfilled, and unless the CP's own
                    `shapebox user nodes` listing agrees with the targets.
-  template         Mac, writes: android-template.json from the artifact-policy-register
+  template         Historical releases only, writes: android-template.json from the artifact-policy-register
                    receipt, after checking that the receipt is exactly the expected
                    policy (pool, artifacts, manifest hash). Refuses while unpinned.
   check-templates  Mac, read-only: the operator's `shapebox user templates` output lists
@@ -121,14 +125,14 @@ def sha_text(data):
 
 def missing_android_pins():
     missing = []
-    if not (isinstance(ANDROID_CANDIDATE_NAME, str) and CANDIDATE_RE.match(ANDROID_CANDIDATE_NAME)) \
+    if not (isinstance(ANDROID_CANDIDATE_NAME, str) and CANDIDATE_RE.fullmatch(ANDROID_CANDIDATE_NAME)) \
             or ANDROID_CANDIDATE_NAME in FORBIDDEN_CANDIDATES:
         missing.append('ANDROID_CANDIDATE_NAME')
     if set(ANDROID_CANDIDATE_PINS) != set(ANDROID_PIN_NAMES):
         missing.append('ANDROID_CANDIDATE_PINS')
     missing.extend('ANDROID_CANDIDATE_PINS[%s]' % k for k in ANDROID_PIN_NAMES
-                   if not (isinstance(ANDROID_CANDIDATE_PINS.get(k), str) and SHA.match(ANDROID_CANDIDATE_PINS.get(k))))
-    if not (ANDROID_INITRD_SHA == '' or (isinstance(ANDROID_INITRD_SHA, str) and SHA.match(ANDROID_INITRD_SHA))):
+                   if not (isinstance(ANDROID_CANDIDATE_PINS.get(k), str) and SHA.fullmatch(ANDROID_CANDIDATE_PINS.get(k))))
+    if not (ANDROID_INITRD_SHA == '' or (isinstance(ANDROID_INITRD_SHA, str) and SHA.fullmatch(ANDROID_INITRD_SHA))):
         missing.append('ANDROID_INITRD_SHA')
     return missing
 
@@ -139,13 +143,13 @@ def require_pins():
     require(not missing, 'pins not filled (%s): %s' % (PLACEHOLDER, ','.join(missing)))
 
 
-def expected_artifacts():
+def expected_artifacts(helper=None):
     """RuntimeArtifacts in Go field order (json.Marshal), so the manifest hash is reproducible."""
     a = OrderedDict()
     if ANDROID_INITRD_SHA:
         a['initrd'] = ANDROID_INITRD_SHA
     a['architecture'] = 'amd64'
-    a['helper'] = install.RELEASE_PINS['bin/node-agent']
+    a['helper'] = install.RELEASE_PINS['bin/node-agent'] if helper is None else helper
     a['firecracker'] = install.FIRECRACKER_PINS['firecracker-v1.16.0-x86_64']
     a['jailer'] = install.FIRECRACKER_PINS['jailer-v1.16.0-x86_64']
     a['kernel'] = KERNEL_SHA
@@ -158,17 +162,17 @@ def manifest_sha256(artifacts):
     return sha_text(json.dumps(artifacts, separators=(',', ':')).encode())
 
 
-def cp_specs(cycles):
+def cp_specs(cycles, helper=None):
     """The three specifications registered before the template (M3 D.7 form)."""
     r = contract.resources(cycles)
-    policy = OrderedDict([('pool', ANDROID_POOL), ('artifacts', expected_artifacts())])
+    policy = OrderedDict([('pool', ANDROID_POOL), ('artifacts', expected_artifacts(helper))])
     capacity = OrderedDict(list(r['runtime_capacity'].items()) + [('maintenance', False)])
     quota = OrderedDict([('pool', ANDROID_POOL)] + list(r['project_quota'].items()))
     return {'artifact-policy.json': policy, 'node-capacity.json': capacity, 'project-quota.json': quota}
 
 
 def template_spec(policy_id):
-    require(isinstance(policy_id, str) and POLICY_ID.match(policy_id), 'artifact policy ID malformed')
+    require(isinstance(policy_id, str) and POLICY_ID.fullmatch(policy_id), 'artifact policy ID malformed')
     spec = OrderedDict([('name', TEMPLATE_NAME), ('pool', ANDROID_POOL), ('artifact_policy_id', policy_id),
                         ('runtime_profile', dict(SHAPE)), ('runtime_profile_sha256', SHAPE_SHA)])
     for key in ('vcpus', 'memory_mib', 'overhead_mib', 'disk_mib', 'snapshot_mib'):
@@ -217,8 +221,8 @@ def agent_pins(record):
     files = record.get('manifest_files') if isinstance(record, dict) else None
     require(isinstance(files, dict), 'release-n-build.json has no manifest_files')
     agent, helper = files.get('bin/guest-agent'), files.get('bin/node-agent')
-    require(isinstance(agent, str) and SHA.match(agent), 'release N has no bin/guest-agent pin')
-    require(isinstance(helper, str) and SHA.match(helper), 'release N has no bin/node-agent pin')
+    require(isinstance(agent, str) and SHA.fullmatch(agent), 'release N has no bin/guest-agent pin')
+    require(isinstance(helper, str) and SHA.fullmatch(helper), 'release N has no bin/node-agent pin')
     require(isinstance(record.get('version'), str) and record['version'] not in install.FORBIDDEN_RELEASE_VERSIONS,
             'release-n-build.json names a forbidden or missing version')
     return record['version'], agent, helper
@@ -280,9 +284,9 @@ def default_validator(path, agent_sha):
 
 
 def candidate_verify(image_dir, agent_sha, validator=default_validator):
-    require(isinstance(agent_sha, str) and SHA.match(agent_sha), 'guest agent SHA-256 malformed')
+    require(isinstance(agent_sha, str) and SHA.fullmatch(agent_sha), 'guest agent SHA-256 malformed')
     path = Path(image_dir)
-    require(str(path.parent) == IMAGE_BASE and CANDIDATE_RE.match(path.name), 'candidate must be %s/candidate-*' % IMAGE_BASE)
+    require(str(path.parent) == IMAGE_BASE and CANDIDATE_RE.fullmatch(path.name), 'candidate must be %s/candidate-*' % IMAGE_BASE)
     require(path.name not in FORBIDDEN_CANDIDATES, 'candidate %s predates release N' % path.name)
     try:
         rows = validator(path, agent_sha)
@@ -298,7 +302,7 @@ def candidate_verify(image_dir, agent_sha, validator=default_validator):
         raise Refused('Cannot read Android candidate') from exc
     pins = OrderedDict([('root.ext4', rows['root.ext4']), ('data.ext4', rows['data.ext4']), ('SHA256SUMS', sums),
                         ('android-profile.json', rows['android-profile.json'])])
-    require(all(isinstance(v, str) and SHA.match(v) for v in pins.values()), 'candidate pins malformed')
+    require(all(isinstance(v, str) and SHA.fullmatch(v) for v in pins.values()), 'candidate pins malformed')
     return {'step': 'B.3a', 'candidate': path.name, 'guest_agent_sha256': agent_sha, 'kernel_sha256': KERNEL_SHA,
             'pins': pins, 'rows': len(rows), 'qualified': False}
 
@@ -308,14 +312,14 @@ def candidate_verify(image_dir, agent_sha, validator=default_validator):
 def distinct_targets(android_node, android_project, linux_node, linux_project, standalone):
     """Either a standalone Android install, or both Linux targets named and different."""
     for name, value in (('--android-node', android_node), ('--android-project', android_project)):
-        require(isinstance(value, str) and IDENTIFIER.match(value), '%s must be a CP identifier' % name)
+        require(isinstance(value, str) and IDENTIFIER.fullmatch(value), '%s must be a CP identifier' % name)
     if standalone is True:
         require(linux_node is None and linux_project is None,
                 '--standalone-install names no Linux node or project (the CP serves only the Android node)')
         return
     require(standalone is False, 'standalone must be a boolean')
     for name, value in (('--linux-node', linux_node), ('--linux-project', linux_project)):
-        require(isinstance(value, str) and IDENTIFIER.match(value),
+        require(isinstance(value, str) and IDENTIFIER.fullmatch(value),
                 '%s must be a CP identifier (or give --standalone-install)' % name)
     require(android_node != linux_node, 'the Android node must not be the Linux node (one capacity row per node)')
     require(android_project != linux_project, 'the Android project must not be the LW project (one quota row per project)')
@@ -349,6 +353,16 @@ def check_nodes(listing, android_node, linux_node, standalone):
         require(pools[linux_node] != ANDROID_POOL, 'the Linux node is in pool %s' % ANDROID_POOL)
 
 
+def save_specs(out, specs):
+    directory = new_directory(out)
+    digests = {}
+    for name, spec in specs.items():
+        text = dumps(spec)
+        write_new(directory / name, text)
+        digests[name] = sha_text(text.encode())
+    return directory, digests
+
+
 def write_specs(out, cycles, day, android_node, android_project, linux_node=None, linux_project=None, standalone=False,
                 nodes=None):
     require(type(cycles) is int and cycles in CYCLES, 'cycles must be 2 or 100 (the managed contract)')
@@ -357,12 +371,7 @@ def write_specs(out, cycles, day, android_node, android_project, linux_node=None
     check_nodes(nodes, android_node, linux_node, standalone)
     require_pins()
     specs = cp_specs(cycles)
-    directory = new_directory(out)
-    digests = {}
-    for name in SPEC_FILES:
-        text = dumps(specs[name])
-        write_new(directory / name, text)
-        digests[name] = sha_text(text.encode())
+    directory, digests = save_specs(out, specs)
     q = shlex.quote
     pre = 'rn-android-%s' % day
     commands = [
@@ -381,9 +390,9 @@ def write_specs(out, cycles, day, android_node, android_project, linux_node=None
             'commands': commands}
 
 
-def check_policy_receipt(receipt):
+def check_policy_receipt(receipt, helper=None):
     require(isinstance(receipt, dict), 'policy receipt is not an object')
-    artifacts = expected_artifacts()
+    artifacts = expected_artifacts(helper)
     require(receipt.get('pool') == ANDROID_POOL, 'policy receipt pool is not %s' % ANDROID_POOL)
     require(receipt.get('artifacts') == dict(artifacts), 'policy receipt artifacts differ from the pinned Android artifacts')
     require(receipt.get('manifest_sha256') == manifest_sha256(artifacts), 'policy receipt manifest hash differs')
@@ -405,9 +414,83 @@ def write_template(policy_receipt, out, day):
                     % (day, shlex.quote(str(directory / 'android-template.json')))}
 
 
+def candidate_rows_v4(meta):
+    """Match the two raw candidate files to the Android pin PR."""
+    import android_persistent_acceptance as candidate
+    import release_n_lab02_install_v4 as v4
+
+    require(meta.name == ANDROID_CANDIDATE_NAME, 'wrong Android candidate')
+    v4.private(meta, directory=True)
+
+    def pinned_file(name):
+        path = meta / name
+        require(v4.private(path).st_size <= 4096, 'oversize Android metadata')
+        raw = path.read_bytes()
+        require(sha_text(raw) == ANDROID_CANDIDATE_PINS[name], 'changed Android ' + name)
+        return raw
+
+    rows = candidate.validate_manifest(pinned_file('SHA256SUMS'))
+    candidate.validate_profile(pinned_file('android-profile.json'))
+    require(rows.get('busybox') == BUSYBOX_SHA and
+            all(rows[k] == ANDROID_CANDIDATE_PINS[k] for k in ('root.ext4', 'data.ext4', 'android-profile.json')),
+            'candidate manifest differs from Android pins')
+    return rows
+
+
+def registration_v4(args, runner):
+    """Derive files only from a full, independently pinned service-plan replay."""
+    import subprocess
+    import tarfile
+    import android_persistent_acceptance as candidate
+    import release_n_lab02_install_v4 as v4
+
+    missing = missing_android_pins()
+    require(not missing, 'Android pins not filled: ' + ','.join(missing))
+    require(ANDROID_INITRD_SHA, 'managed Android requires a pinned initrd')
+    require(SHA.fullmatch(args.replay_sha256) and SHA.fullmatch(args.approval_sha256),
+            'independent approval and review digests required')
+    if args.openssl is None:
+        args.openssl = v4.build.MAC_OPENSSL
+    try:
+        rows = candidate_rows_v4(args.candidate_metadata)
+        plan = v4.review(args, runner or v4.build.Runner())
+        require('service_plan' in plan and plan['restore'] is True and 'android' in plan,
+                'complete Android service plan with restore required')
+        require(rows['guest-agent'] == plan['guest_agent_sha256'], 'candidate guest agent differs from release')
+        android = plan['android']
+        require(android['guest_profile_sha256'] == sha_text(candidate.canonical(candidate.PROFILE)),
+                'wrong canonical Android guest profile')
+        helper = plan['node']['artifact']['sha256']
+        require(isinstance(helper, str) and SHA.fullmatch(helper), 'missing reviewed node agent')
+        artifacts = expected_artifacts(helper)
+        require({name: item['sha256'] for name, item in plan['artifacts'].items()} ==
+                {k: v for k, v in artifacts.items() if k not in ('architecture', 'helper')},
+                'service plan differs from pinned Android artifacts')
+        node = plan['node']['expected_node_id']
+        result = dict(step='E.3a', scope='offline-android-registration', applicable=False,
+                      review_sha256=plan['review_sha256'], record_sha256=plan['record_sha256'],
+                      android_node=node, cycles=android['cycles'], pool=ANDROID_POOL,
+                      manifest_sha256=manifest_sha256(artifacts))
+        if args.command == 'specs-v4':
+            require(args.android_node == node, 'target differs from reviewed Android node')
+            distinct_targets(node, args.android_project, args.linux_node, args.linux_project, args.standalone_install)
+            check_nodes(v4.document(args.nodes), node, args.linux_node, args.standalone_install)
+            result.update(android_project=args.android_project, standalone_install=args.standalone_install)
+            specs = cp_specs(android['cycles'], helper)
+        else:
+            policy = check_policy_receipt(v4.document(args.policy_receipt), helper)
+            result['artifact_policy_id'] = policy
+            specs = {'android-template.json': template_spec(policy)}
+        directory, digests = save_specs(args.out, specs)
+        return dict(result, directory=str(directory), spec_sha256=digests)
+    except (v4.Refused, OSError, ValueError, RecursionError, RuntimeError,
+            tarfile.TarError, subprocess.TimeoutExpired) as exc:
+        raise Refused('format 4 registration review failed') from exc
+
+
 def check_templates(templates, policy_id):
     """Operator discovery of the Android project: exactly the Android template, as pinned."""
-    require(isinstance(policy_id, str) and POLICY_ID.match(policy_id), 'artifact policy ID malformed')
+    require(isinstance(policy_id, str) and POLICY_ID.fullmatch(policy_id), 'artifact policy ID malformed')
     require(isinstance(templates, dict) and isinstance(templates.get('templates'), list), 'templates output malformed')
     require(templates.get('can_manage') is True, 'operator discovery must report can_manage: true')
     found = [t for t in templates['templates'] if isinstance(t, dict) and isinstance(t.get('spec'), dict)
@@ -449,21 +532,33 @@ def main(argv=None, validator=default_validator, runner=None):
     p = sub.add_parser('candidate-verify')
     p.add_argument('--image-dir', required=True)
     p.add_argument('--guest-agent-sha256', required=True)
-    p = sub.add_parser('specs')
-    p.add_argument('--out', required=True, help='new absolute directory')
-    p.add_argument('--cycles', required=True, type=int, choices=CYCLES)
-    p.add_argument('--day', required=True)
-    for name in ('android-node', 'android-project'):
-        p.add_argument('--' + name, required=True)
-    for name in ('linux-node', 'linux-project'):
-        p.add_argument('--' + name, help='the Linux node/project the same CP serves (install A); must differ')
-    p.add_argument('--standalone-install', action='store_true',
-                   help='the CP serves only the Android node (a separate release-N install): no Linux targets')
-    p.add_argument('--nodes', required=True, help="the operator's complete `shapebox user nodes` output from the same CP")
-    p = sub.add_parser('template')
-    p.add_argument('--day', required=True)
-    p.add_argument('--policy-receipt', required=True)
-    p.add_argument('--out', required=True, help='new absolute directory')
+    specs = sub.add_parser('specs')
+    specs.add_argument('--cycles', required=True, type=int, choices=CYCLES)
+    specs.add_argument('--day', required=True)
+    template = sub.add_parser('template')
+    template.add_argument('--day', required=True)
+    specs_v4 = sub.add_parser('specs-v4')
+    template_v4 = sub.add_parser('template-v4')
+    for p in (specs_v4, template_v4):
+        p.add_argument('--fixture', type=Path, required=True)
+        p.add_argument('--candidate-metadata', type=Path, required=True)
+        p.add_argument('--approval-sha256', required=True)
+        p.add_argument('--replay-sha256', required=True)
+        p.add_argument('--tools', required=True)
+        p.add_argument('--plan-verifier', type=Path, required=True)
+        p.add_argument('--openssl')
+    for p in (specs, template, specs_v4, template_v4):
+        p.add_argument('--out', required=True, help='new absolute directory')
+    for p in (specs, specs_v4):
+        for name in ('android-node', 'android-project'):
+            p.add_argument('--' + name, required=True)
+        for name in ('linux-node', 'linux-project'):
+            p.add_argument('--' + name, help='the Linux node/project the same CP serves (install A); must differ')
+        p.add_argument('--standalone-install', action='store_true',
+                       help='the CP serves only the Android node (a separate release-N install): no Linux targets')
+        p.add_argument('--nodes', type=Path, required=True, help="complete shapebox user nodes output from the same CP")
+    for p in (template, template_v4):
+        p.add_argument('--policy-receipt', type=Path, required=True)
     p = sub.add_parser('check-templates')
     p.add_argument('--templates', required=True, help="operator's `shapebox user templates` output for the Android project")
     p.add_argument('--policy-id', required=True)
@@ -481,6 +576,8 @@ def main(argv=None, validator=default_validator, runner=None):
                               'archive_sha256': record['hashes']['archive']}
         elif args.command == 'candidate-verify':
             out = candidate_verify(args.image_dir, args.guest_agent_sha256, validator)
+        elif args.command in ('specs-v4', 'template-v4'):
+            out = registration_v4(args, runner)
         elif args.command == 'specs':
             out = write_specs(args.out, args.cycles, args.day, args.android_node, args.android_project,
                               args.linux_node, args.linux_project, args.standalone_install, read_json(args.nodes))
