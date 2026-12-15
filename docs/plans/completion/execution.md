@@ -2453,3 +2453,7 @@ go test -p 1 -v -count=1 -shuffle=1797326526356680956 -timeout 110m \
 The same revision's offline network inventories covered 8,467 full and
 5,924 filtered entries with all 42 required inputs. The full manifest
 used 916,070 bytes. Use fresh pins for any later build.
+
+Repeating the same two packages with `-race` passed the same 471
+top-level tests and skipped the same child entry. The container peaked
+at 1,959,190,528 bytes with no out-of-memory events.
