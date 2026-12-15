@@ -45,6 +45,11 @@ printf '#!/bin/bash\nendpoint=%q\nimage=%q\n' "$endpoint" "$image" > "$tmp/child
 cat >> "$tmp/child" <<'CHILD'
 set -euo pipefail
 cd "$(dirname "$0")"
+case "${1-}" in
+  "") fixture=TestTeardownJointOrdinaryFixture;;
+  paired) fixture=TestTeardownJointPairedFixture;;
+  *) exit 2;;
+esac
 engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
 cid=$(engine run -d --cidfile "$PWD/cid-$$" --rm --pull=never --network none --read-only \
   --memory 1g --cpus 2 --security-opt no-new-privileges \
@@ -57,7 +62,7 @@ trap 'engine rm -f "$cid" >/dev/null' EXIT
 COPYFILE_DISABLE=1 tar cf - hostruntime.test nodeteardown.test hostruntime nodeteardown |
   engine exec -i -w /tmp "$cid" tar xf -
 engine exec "$cid" sh -ec 'head -c 16 /dev/urandom | od -An -tx1 | tr -d " " > /etc/machine-id'
-engine exec -i -w /tmp "$cid" ./hostruntime.test -test.run='^TestTeardownJointOrdinaryFixture$' -test.v -test.timeout=150s
+engine exec -i -w /tmp "$cid" ./hostruntime.test -test.run="^${fixture}$" -test.v -test.timeout=150s
 CHILD
 chmod 700 "$tmp/child"
 initdb -U postgres --no-locale -E UTF8 --auth-local=trust --auth-host=reject -D "$tmp/db" > "$tmp/init.log"
@@ -65,9 +70,10 @@ pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k $tmp" -w start
 createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
-go test -tags integration -race -count=1 -v -run '^TestTeardownJointOrdinaryInventory$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^TestTeardownJoint(Ordinary|Paired)Inventory$' ./internal/machines |
   tee "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointOrdinaryInventory (' "$tmp/result"
 for scenario in single restart; do
-  grep -q "^    --- PASS: TestTeardownJointOrdinaryInventory/$scenario (" "$tmp/result"
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointOrdinaryInventory/$scenario [(]" "$tmp/result"
 done
+grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
