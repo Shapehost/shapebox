@@ -151,7 +151,12 @@ func fixture(t *testing.T) (Options, runner) {
 		if !ok {
 			return nil, errors.New("fixture binary not built by the fake go build")
 		}
-		return &debug.BuildInfo{GoVersion: GoVersion, Path: fixtureMain + "/" + strings.TrimPrefix(pkg, "./"), Main: debug.Module{Path: fixtureMain, Version: "(devel)"}, Deps: []*debug.Module{sf.dep}}, nil
+		return &debug.BuildInfo{GoVersion: GoVersion, Path: fixtureMain + "/" + strings.TrimPrefix(pkg, "./"), Main: debug.Module{Path: fixtureMain, Version: "(devel)"}, Deps: []*debug.Module{sf.dep},
+			Settings: []debug.BuildSetting{
+				{Key: "GOOS", Value: "linux"}, {Key: "GOARCH", Value: "amd64"},
+				{Key: "CGO_ENABLED", Value: "0"}, {Key: "-trimpath", Value: "true"},
+				{Key: "-compiler", Value: "gc"},
+			}}, nil
 	}
 	old := readBuildInfo
 	readBuildInfo = fixtureBuildInfo

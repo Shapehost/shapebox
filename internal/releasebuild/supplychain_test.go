@@ -194,3 +194,41 @@ func TestRecognizeLicense(t *testing.T) {
 		}
 	}
 }
+
+// A cached license and digest for an earlier binary only cover the same
+// module bytes. The last executable must supply its own matching digest.
+func TestBuildRefusesInconsistentLinkedModule(t *testing.T) {
+	for _, tc := range []struct {
+		name, sum string
+		replaced  bool
+	}{
+		{"missing", "", false},
+		{"different", "h1:other", false},
+		{"replacement", "h1:other", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, run := fixture(t)
+			old := readBuildInfo
+			readBuildInfo = func(path string) (*debug.BuildInfo, error) {
+				bi, err := old(path)
+				if err == nil && filepath.Base(path) == "shapebox" {
+					module := *bi.Deps[0]
+					module.Sum = tc.sum
+					bi.Deps[0] = &module
+					if tc.replaced {
+						bi.Deps[0] = &debug.Module{Path: "example.test/original", Version: "v1.0.0", Replace: &module}
+					}
+				}
+				return bi, err
+			}
+			_, err := build(t.Context(), o, run)
+			var sc *SupplyChainError
+			if !errors.As(err, &sc) {
+				t.Fatalf("inconsistent linked module: %v", err)
+			}
+			if _, err := os.Lstat(o.OutputDir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("failed build left output")
+			}
+		})
+	}
+}
