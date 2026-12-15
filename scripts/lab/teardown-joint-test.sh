@@ -18,12 +18,13 @@ engine() { docker --config "$tmp/docker" --host "$endpoint" "$@"; }
 cleanup() {
   local failed=0
   # The test parent may kill its child before the inner trap runs.
-  if [[ -s $tmp/cid ]]; then
-    cid=$(cat "$tmp/cid") || failed=1
+  for idfile in "$tmp"/cid-*; do
+    [[ -s $idfile ]] || continue
+    cid=$(cat "$idfile") || failed=1
     if [[ $cid =~ ^[0-9a-f]{64}$ ]] && engine container inspect "$cid" >/dev/null 2>&1; then
       engine rm -f "$cid" >/dev/null || failed=1
     fi
-  fi
+  done
   if [[ -f $tmp/db/postmaster.pid ]]; then
     pg_ctl -D "$tmp/db" -m fast -w stop || return 1
   fi
@@ -45,7 +46,7 @@ cat >> "$tmp/child" <<'CHILD'
 set -euo pipefail
 cd "$(dirname "$0")"
 engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
-cid=$(engine run -d --cidfile "$PWD/cid" --rm --pull=never --network none --read-only \
+cid=$(engine run -d --cidfile "$PWD/cid-$$" --rm --pull=never --network none --read-only \
   --memory 1g --cpus 2 --security-opt no-new-privileges \
   --tmpfs /root:exec,mode=0700,size=512m --tmpfs /tmp:exec,mode=1777,size=768m \
   --tmpfs /etc:mode=0700,size=16m --tmpfs /opt:mode=0700,size=8m \
