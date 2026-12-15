@@ -6,7 +6,8 @@ A zero exit covers only the observed baseline subset. The caller must separately
 validate host identity, evidence provenance, storage, issuer and current holds.
 For lab02 use --require-v2 with teardown-baseline stdout and exit status.
 For offline format 4 default-mount fixtures use --require-v3 APPROVAL SHA256.
-Only the approved target and mount are checked here. No live v3 collector.
+Only the approved target and mount are checked from the approval here.
+Use default-mount-markers for the v3 marker portion of a host observation.
 The default also accepts historical v1 flags without checking marker counts.
 
 Use only results of completed probes. For paths, absent means lstat returned
