@@ -295,6 +295,7 @@ func OpenSealed(path, keyPath, wantManifest, out string) (string, error) {
 	}
 	tr := tar.NewReader(sr)
 	var manifest BackupManifest
+	var raw bytes.Buffer
 	var manifestSHA string
 	got := map[string]FileDigest{}
 	for i, name := range sealOrder {
@@ -309,12 +310,11 @@ func OpenSealed(path, keyPath, wantManifest, out string) (string, error) {
 			return "", refuseErr("unseal", &DocumentTooLargeError{Name: "sealed " + name, Bytes: hdr.Size, Limit: limit})
 		}
 		h := sha256.New()
-		var raw bytes.Buffer
 		var sink io.Writer = h
 		if name == manifestFile {
 			sink = io.MultiWriter(h, &raw)
 		}
-		if out != "" {
+		if out != "" && name != manifestFile {
 			err = writePrivateStream(filepath.Join(out, name), func(w io.Writer) error {
 				_, err := io.Copy(io.MultiWriter(sink, w), tr)
 				return err
@@ -347,6 +347,17 @@ func OpenSealed(path, keyPath, wantManifest, out string) (string, error) {
 	for _, name := range []string{dumpFile, inventoryFile, artifactsFile} {
 		if want, ok := manifest.Files[name]; !ok || want != got[name] {
 			return "", refuse("unseal", name+" does not match the sealed manifest")
+		}
+	}
+	// A frame containing only the tar end blocks can be lost after all
+	// four members were read. VerifyBackup cannot see the sealed envelope,
+	// so withhold its required manifest until every check above succeeds.
+	if out != "" {
+		if err := writePrivateStream(filepath.Join(out, manifestFile), func(w io.Writer) error {
+			_, err := raw.WriteTo(w)
+			return err
+		}); err != nil {
+			return "", refuse("unseal", "sealed manifest could not be written")
 		}
 	}
 	return manifestSHA, nil
