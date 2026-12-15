@@ -44,7 +44,9 @@ class ResourceContracts(unittest.TestCase):
         bound=bind_profile(base,**args)
         self.assertNotIn('android_boot',base)
         self.assertEqual(bound['android_boot']['rootfs_sha256'],bound['rootfs']['sha256'])
-        for field,value in [('guest_profile_sha256','f'*64),('kernel_sha256','f'*64),('root_path','/candidate/../foreign')]:
+        for field,value in [('guest_profile_sha256','f'*64),('kernel_sha256','f'*64),('root_path','/candidate/../foreign'),
+                            ('root_path','//candidate/data'), ('kernel_path','/'), ('data_path',None),
+                            ('kernel_path','/candidate/kernel\x00')]:
             bad=dict(args);bad[field]=value
             with self.assertRaises(ValueError):bind_profile(base,**bad)
         self.assertTrue(bind_profile(dict(base,restricted_network=True),**args)['restricted_network'])

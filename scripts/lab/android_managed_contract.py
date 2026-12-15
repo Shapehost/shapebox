@@ -2,7 +2,7 @@
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 
@@ -68,23 +68,31 @@ def admit(observed, cycles):
     return expected
 
 
+def validate_input_paths(*paths):
+    """Check distinct Linux path spellings before reading or binding inputs."""
+    for path in paths:
+        if not isinstance(path, str) or '\x00' in path:
+            raise ValueError('Noncanonical Android input')
+        p = PurePosixPath(path)
+        # PurePosixPath preserves exactly two leading slashes. On Linux
+        # that spelling aliases the same file under a single slash.
+        if p.anchor != '/' or not p.name or str(p) != path or '..' in p.parts:
+            raise ValueError('Noncanonical Android input')
+    if len(set(paths)) != len(paths):
+        raise ValueError('Android artifact paths overlap')
+
+
 def bind_profile(base, *, kernel_path, kernel_sha256, root_path, root_sha256,
                  data_path, data_sha256, guest_profile_sha256):
     """Bind reviewed immutable inputs; no filesystem mutation or qualification."""
     from android_persistent_acceptance import KERNEL_SHA, PROFILE, canonical
     import copy
-    from pathlib import PurePosixPath
     values = (root_sha256, data_sha256, guest_profile_sha256)
     if kernel_sha256 != KERNEL_SHA or any(not isinstance(v, str) or not re.fullmatch('[0-9a-f]{64}', v) for v in values):
         raise ValueError('Unpinned Android artifacts')
     if guest_profile_sha256 != hashlib.sha256(canonical(PROFILE)).hexdigest():
         raise ValueError('Foreign guest Android profile')
-    for path in (kernel_path, root_path, data_path):
-        p = PurePosixPath(path)
-        if not p.is_absolute() or str(p) != path or '..' in p.parts:
-            raise ValueError('Noncanonical Android artifact path')
-    if len({kernel_path, root_path, data_path}) != 3:
-        raise ValueError('Android artifact paths overlap')
+    validate_input_paths(kernel_path, root_path, data_path)
     if base.get('persistent_network_mode', '') not in ('', 'isolated_no_nic') or base.get('preview_ports'):
         raise ValueError('Managed Android external networking is not qualified')
     result = copy.deepcopy(base)

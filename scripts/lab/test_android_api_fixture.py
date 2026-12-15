@@ -47,7 +47,7 @@ class SingleAndroidAPIContracts(unittest.TestCase):
         def read(path,limit):return json.dumps(value).encode() if path==Path('/config') else b'fixture'
         with patch.object(a,'private_read',read):
             self.assertTrue(a.load('/config','/bin')['api_only'])
-            for name,change in [('cycles',2),('snapshot_initrd','/initrd'),('apk','/x/../app.apk'),('source_commit','main'),('apk_sha256','f'*64)]:
+            for name,change in [('cycles',2),('snapshot_initrd','/initrd'),('apk','/x/../app.apk'),('apk','//app.apk'),('kernel','/app.apk'),('candidate','/'),('kernel',None),('source_commit','main'),('apk_sha256','f'*64)]:
                 original=copy.deepcopy(value);value[name]=change
                 with self.assertRaises(ValueError):a.load('/config','/bin')
                 value.clear();value.update(original)

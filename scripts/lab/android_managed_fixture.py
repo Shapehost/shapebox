@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import secrets
 import time
-from android_managed_contract import measure_local, local_headroom, resources, bind_profile, admit
+from android_managed_contract import validate_input_paths, measure_local, local_headroom, resources, bind_profile, admit
 from android_persistent_acceptance import validate_candidate, private_read, unique_object, KERNEL_SHA
 
 
@@ -37,10 +37,8 @@ def load(path,binary_directory):
     for name,pin in pins.items():
         if not isinstance(pin,str) or not re.fullmatch('[0-9a-f]{64}',pin):raise ValueError('Invalid binary pin')
         if hashlib.sha256(private_read(Path(binary_directory)/name,128*1024**2)).hexdigest()!=pin:raise ValueError('Binary differs from selected source bundle')
-    for key in ('candidate','apk','kernel','snapshot_initrd'):
-        p=Path(value[key])
-        if not p.is_absolute() or str(p)!=value[key] or '..' in p.parts:raise ValueError('Noncanonical Android input')
-    if not re.fullmatch('[0-9a-f]{64}',value['apk_sha256']):raise ValueError('Invalid APK pin')
+    validate_input_paths(value['candidate'], value['apk'], value['kernel'], value['snapshot_initrd'])
+    if not isinstance(value['apk_sha256'],str) or not re.fullmatch('[0-9a-f]{64}',value['apk_sha256']):raise ValueError('Invalid APK pin')
     if not isinstance(value['initrd_sha256'],str) or not re.fullmatch('[0-9a-f]{64}',value['initrd_sha256']):raise ValueError('Invalid initrd pin')
     if hashlib.sha256(private_read(Path(value['snapshot_initrd']),64*1024**2)).hexdigest()!=value['initrd_sha256']:raise ValueError('Initrd differs')
     raw=private_read(Path(value['apk']),1024**2)
