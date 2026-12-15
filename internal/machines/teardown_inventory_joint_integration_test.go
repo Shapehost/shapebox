@@ -347,8 +347,10 @@ func jointInventoryCommand(t *testing.T, ctx context.Context, s *Store, db *sql.
 	if envelope == nil {
 		t.Fatal("missing resource envelope")
 	}
+	// The warm restore holds both machine reservations (2 x 768 MiB),
+	// the checkpoint (1728 MiB), and the independent snapshot together.
 	pin := envelope.PolicySHA256()
-	if err := s.ConfigureCapacity(ctx, "admin", q.NodeID, Capacity{VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072, ResourcePolicySHA256: &pin}); err != nil {
+	if err := s.ConfigureCapacity(ctx, "admin", q.NodeID, Capacity{VCPUs: 2, MemoryMiB: 1536, DiskMiB: envelope.Fleet.DiskMiB, ResourcePolicySHA256: &pin}); err != nil {
 		t.Fatal("configure capacity", err)
 	}
 	manifest, err := json.Marshal(r.HostGeneration.Artifacts)
