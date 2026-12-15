@@ -2,7 +2,9 @@ package machines
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
@@ -10,7 +12,7 @@ import (
 // teardownCheckpointDeletion verifies a linear chain of warm resumes from
 // initial creation through a typed stop and checkpoint deletion. It cannot
 // authorize a reboot collection or stand in for local exit evidence.
-func (evidence *teardownInventoryEvidence) teardownCheckpointDeletion(ctx context.Context, tx *sql.Tx, owner hostruntime.RecoveryOwnerClaim, node, generation string) error {
+func (evidence *teardownInventoryEvidence) teardownCheckpointDeletion(ctx context.Context, tx *sql.Tx, owner hostruntime.RecoveryOwnerClaim, node, generation string, captures []teardownSnapshotEvidence) error {
 	r, err := checkpointDeletedRead(ctx, tx, owner.MachineID, generation, false)
 	if err != nil {
 		return err
@@ -20,7 +22,7 @@ func (evidence *teardownInventoryEvidence) teardownCheckpointDeletion(ctx contex
 		len(r.checkpoints) == 0 || len(r.checkpoints) > 1023 || len(r.holds) != len(r.checkpoints) {
 		return ErrConflict
 	}
-	if err := teardownCheckpointOperations(ctx, tx, owner, node, c.OperationID, len(r.checkpoints)); err != nil {
+	if err := teardownCheckpointOperations(ctx, tx, owner, node, c.OperationID, len(r.checkpoints), len(captures)); err != nil {
 		return err
 	}
 	start, err := loadCommand(ctx, tx, node, owner.OwnerOperationID)
@@ -101,7 +103,55 @@ func (evidence *teardownInventoryEvidence) teardownCheckpointDeletion(ctx contex
 	if err != nil {
 		return err
 	}
+	if len(captures) > 0 {
+		if err = teardownWarmCaptures(ctx, tx, owner, start, terminal, r.result, captures); err != nil {
+			return err
+		}
+	}
 	return evidence.record(owner, generation, terminal, r.result)
+}
+
+// teardownSnapshotHistory already verified each source command, clean stop,
+// disk sizes and deleted pair. Only the terminal resume can supply that stop.
+// The database timestamps bound admission. Compare the node's timestamps
+// separately, since the two clocks can differ.
+func teardownWarmCaptures(ctx context.Context, tx *sql.Tx, owner hostruntime.RecoveryOwnerClaim, head Command, terminal hostruntime.PersistentStatus, cleanup hostruntime.CheckpointCleanupResult, captures []teardownSnapshotEvidence) error {
+	request := sha256.Sum256(stopRequestBytes(owner.MachineID))
+	var raw []byte
+	var completed time.Time
+	err := tx.QueryRowContext(ctx, `
+ SELECT s.completion,s.completed_at FROM machine_stops s
+ JOIN operations o ON o.id=s.operation_id AND o.project_id=$1 AND o.action='machine.stop'
+   AND o.desired_state=jsonb_build_object('machine_id',s.machine_id) AND o.request_sha256=$4
+ WHERE s.machine_id=$2 AND s.create_operation_id=$3 AND s.completed_at IS NOT NULL
+ AND NOT EXISTS(SELECT FROM operations other WHERE other.project_id=$1 AND other.action='machine.stop'
+   AND other.desired_state->>'machine_id'=$2 AND other.id<>s.operation_id)`,
+		owner.ProjectID, owner.MachineID, head.OperationID, request[:]).Scan(&raw, &completed)
+	if err == sql.ErrNoRows {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	proof := terminal.Shutdown
+	want := StopCompletion{ComputeReleased: true, MachineID: owner.MachineID, OperationID: proof.StopOperationID, CreateOperationID: head.OperationID,
+		NodeID: head.NodeID, CommandSHA256: head.SHA256(), ObservedState: "stopped", ReservationsHeld: true, CompletedAt: completed.UTC()}
+	var done StopCompletion
+	if len(raw) > 65536 || decodeStrictJSON(raw, &done) != nil || done != want {
+		return ErrConflict
+	}
+	disks := head.CheckpointResume.Manifest.Artifacts
+	for _, snap := range captures {
+		c := snap.Capture
+		if c.ProjectID != owner.ProjectID || c.SourceMachineID != owner.MachineID || c.DiskOwnerOperationID != owner.OwnerOperationID ||
+			!sameCheckpointJSON(snap.Source, head) || c.StopOperationID != proof.StopOperationID ||
+			c.ShutdownEvidenceSHA256 != hostruntime.ShutdownEvidenceSHA256(*proof) ||
+			snap.Manifest.Root.Bytes != disks.Root.Bytes || snap.Manifest.Data.Bytes != disks.Data.Bytes ||
+			c.IssuedAt.Before(completed) || snap.Manifest.CreatedAt.Before(*terminal.StoppedAt) || snap.Manifest.CreatedAt.After(cleanup.Deleted.DeletedAt) {
+			return ErrConflict
+		}
+	}
+	return nil
 }
 
 func teardownResumeStop(ctx context.Context, tx *sql.Tx, owner hostruntime.RecoveryOwnerClaim, head hostruntime.ResumeResult, cleanup hostruntime.CheckpointCleanupResult, terminal *hostruntime.PersistentStatus) error {
@@ -155,14 +205,14 @@ func teardownResumeStop(ctx context.Context, tx *sql.Tx, owner hostruntime.Recov
 
 // Cross-check the independently stored operation, assignment and attempt
 // records. No attempt may be omitted by selecting only a successful head.
-func teardownCheckpointOperations(ctx context.Context, tx *sql.Tx, owner hostruntime.RecoveryOwnerClaim, node, deletion string, count int) error {
+func teardownCheckpointOperations(ctx context.Context, tx *sql.Tx, owner hostruntime.RecoveryOwnerClaim, node, deletion string, count, captures int) error {
 	var ok bool
 	err := tx.QueryRowContext(ctx, `
  SELECT (SELECT count(*) FROM checkpoint_resume_attempts WHERE machine_id=$1)=$5
  AND (SELECT count(*) FROM machine_incarnations WHERE machine_id=$1)=$5+1
  AND (SELECT count(*) FROM machine_stops WHERE machine_id=$1)=1
  AND NOT EXISTS(SELECT FROM machine_reboot_collections WHERE machine_id=$1)
- AND NOT EXISTS(SELECT FROM disk_snapshots WHERE source_machine_id=$1)
+ AND (SELECT count(*) FROM disk_snapshots WHERE source_machine_id=$1)=$6
  AND NOT EXISTS(SELECT FROM snapshot_restore_references WHERE machine_id=$1)
  AND NOT EXISTS(SELECT FROM publication_restore_references WHERE machine_id=$1)
  AND NOT EXISTS(
@@ -192,7 +242,7 @@ func teardownCheckpointOperations(ctx context.Context, tx *sql.Tx, owner hostrun
   WHERE c.machine_id=$1 AND c.source_operation_id=c.suspend_command->'source'->>'start_operation_id'
     AND s.id=c.suspend_command->'source'->>'suspend_operation_id' AND r.id=c.resume_command->>'operation_id'
     AND ((c.collect_operation_id IS NULL AND c.collect_receipt IS NULL) OR h.id IS NOT NULL))=$5`,
-		owner.MachineID, node, owner.ProjectID, deletion, count).Scan(&ok)
+		owner.MachineID, node, owner.ProjectID, deletion, count, captures).Scan(&ok)
 	if err != nil {
 		return err
 	}

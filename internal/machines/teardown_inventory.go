@@ -112,14 +112,15 @@ func (evidence *teardownInventoryEvidence) teardownDeletedOwners(ctx context.Con
 	if err != nil {
 		return err
 	}
-	captures := make(map[string]int)
+	captures := make(map[string][]teardownSnapshotEvidence)
 	forks := make(map[string]hostruntime.RecoveryRestoreBinding)
 	if len(snapshots) > 0 {
 		evidence.Paired = &teardownPairedProofs{Version: 1}
 	}
 	for _, snap := range snapshots {
 		evidence.Paired.Snapshots = append(evidence.Paired.Snapshots, teardownSnapshotProof{Binding: snap.Binding, CaptureSHA256: snap.Capture.SHA256(), DeleteSHA256: snap.Delete.SHA256()})
-		captures[snap.Capture.DiskOwnerOperationID]++
+		id := snap.Capture.DiskOwnerOperationID
+		captures[id] = append(captures[id], snap)
 		bindings, err := teardownSnapshotRestores(ctx, tx, snap.Source, snap.Manifest)
 		if err != nil {
 			return err
@@ -135,18 +136,18 @@ func (evidence *teardownInventoryEvidence) teardownDeletedOwners(ctx context.Con
 	generation := g.SHA256()
 	for _, owner := range owners {
 		id := owner.OwnerOperationID
-		if captures[id] == 0 && forks[id].OperationID == "" {
-			var checkpoint bool
-			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM machine_checkpoints WHERE machine_id=$1)`, owner.MachineID).Scan(&checkpoint); err != nil {
-				return err
+		var checkpoint bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM machine_checkpoints WHERE machine_id=$1)`, owner.MachineID).Scan(&checkpoint); err != nil {
+			return err
+		}
+		if checkpoint {
+			// A checkpoint owner can be a capture source, never a restored fork.
+			if forks[id].OperationID != "" {
+				return ErrConflict
 			}
-			if checkpoint {
-				err = evidence.teardownCheckpointDeletion(ctx, tx, owner, node, generation)
-			} else {
-				err = evidence.teardownOwnerDeletion(ctx, tx, owner, node, generation, 0, hostruntime.RecoveryRestoreBinding{})
-			}
+			err = evidence.teardownCheckpointDeletion(ctx, tx, owner, node, generation, captures[id])
 		} else {
-			err = evidence.teardownOwnerDeletion(ctx, tx, owner, node, generation, captures[id], forks[id])
+			err = evidence.teardownOwnerDeletion(ctx, tx, owner, node, generation, len(captures[id]), forks[id])
 		}
 		if err != nil {
 			return err

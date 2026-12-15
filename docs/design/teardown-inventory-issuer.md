@@ -376,7 +376,28 @@ digest using the existing deleted-owner binding.
 The [restart tests](../../internal/machines/teardown_inventory_restart_integration_test.go)
 exercise missing and corrupted evidence. The [snapshot walk](../../internal/machines/teardown_inventory_snapshot.go) checks the source, capture and deletion receipts, released reservations and outstanding references. Each [local fork](../../internal/machines/teardown_inventory_restore.go) must appear exactly once as a deleted owner. Restarts preserve the restore identity. The [mixed test](../../internal/machines/teardown_inventory_mixed_integration_test.go) checks concurrent changes under repeatable read.
 
-The [checkpoint verifier](../../internal/machines/teardown_inventory_checkpoint.go) covers a separate owner with a linear warm resume history ending in a completed stop and checkpoint deletion. It checks each suspend, resume, attempt, acknowledgment, released hold and terminal observation. A stop observation alone leaves the stop operation pending. Reboot registration still refuses this terminal case. Combining captures and checkpoints on one owner, retry or cold recovery, and reboot retirement remain outside this query. It returns owner candidates only and has no production caller. The same transaction now rejects unreleased machine, snapshot, checkpoint, cold source, retry copy, staging and remote publication holds, outstanding transfers, imports and unfinished collector assignments.
+The [checkpoint verifier](../../internal/machines/teardown_inventory_checkpoint.go)
+checks each suspend, resume, attempt, acknowledgment and released hold from
+the original create through a linear warm resume history. The last resume
+must have a completed stop and checkpoint deletion. A stop observation alone
+leaves the stop operation pending. Reboot registration still refuses this
+terminal case.
+
+The [warm snapshot test](../../internal/machines/teardown_inventory_warm_snapshot_integration_test.go)
+exercises the same owner as a capture source. Every snapshot must appear in
+the verified deleted pairs and name the original disk owner and final resume
+command. The verifier checks the stop request digest, completion, shutdown
+evidence and both checkpoint disk sizes. Capture admission follows stop
+completion on the database clock. On the node clock the manifest must fall
+between the stop and cleanup. The signed comparison uses the stopped status
+and full checkpoint cleanup result. The test uses synthetic node receipts
+and a temporary signing key.
+
+A checkpoint owner that is itself a restored fork, retry or cold recovery,
+and reboot retirement remain outside this private review. It has no production
+caller. The same transaction rejects unreleased machine, snapshot, checkpoint,
+cold source, retry copy, staging and remote publication holds, outstanding
+transfers, imports and unfinished collector assignments.
 
 The private [assignment review](../../internal/machines/teardown_inventory_assignment_review.go)
 combines the signed database review with a separate reader that refreshes
