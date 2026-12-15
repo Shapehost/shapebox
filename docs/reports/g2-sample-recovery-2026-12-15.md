@@ -2,8 +2,8 @@
 
 Source review at `d11f934e6` of all 20 A2 rows marked `sampled fix` in
 the candidate ledger. Paths below are relative to `internal/`. Test names
-identify assertions in source. No tests, installed checks or independent
-approval are recorded here. The [register](../security/findings-register.md)
+identify assertions in source. The original review was source-only. The SNP-21 follow-up below
+records a local test run. No installed checks or independent approval are recorded here. The [register](../security/findings-register.md)
 has the original scope of each finding.
 
 ## Recovery and lifecycle
@@ -38,5 +38,19 @@ has the original scope of each finding.
 | Finding | Implementation | Named regression and scope |
 | --- | --- | --- |
 | SNP-19 | `machines/publication_restore.go` rechecks potential capacity when node rows were skipped under lock and retries placement. | `TestPublicationRestoreNodeLockDoesNotFakeNoCapacity` checks temporary contention. |
-| SNP-21 | The [beta policy](../operator/publications.md#beta-retention-policy) requires explicit deletion and separate review of local snapshots and remote publications. | `TestPublicationRetentionTombstoneGraceCollectionAndUploadFence` covers explicit deletion and grace. No direct regression identified proving that age alone never expires either inventory. |
+| SNP-21 | The [beta policy](../operator/publications.md#beta-retention-policy) requires explicit deletion and separate review of local snapshots and remote publications. | `TestPublicationRetentionTombstoneGraceCollectionAndUploadFence` covers explicit deletion and grace. The follow-up below adds coverage for aged records. |
 | SNP-22 | `snapshotpublication/sweep.go` processes chunk windows with a resumable cursor and checks listed manifests before deletion. | `TestSweepResumesAcrossRunsWithCursorAndPartialWindows` checks continuation. `TestSweepBeyondFormerManifestBoundHonorsEveryManifest` exceeds the old 2,048-manifest limit. The cursor test alone does not demonstrate a million-chunk run. |
+
+## SNP-21 follow-up
+
+On `fcb84e0c4` plus the new test, Go 1.27.3 and a disposable local PostgreSQL
+16.16 cluster ran three integration tests in `internal/machines` with three
+passes and no skips. `TestSnapshotRecoveryAgeAloneDoesNotExpireSnapshotOrPublication`
+backdates inventory timestamps by ten years, preserving the capture receipt's
+matching completion time. Neither node poll receives deletion or collection
+work. Both entries retain their charges and restore eligibility in the recovery
+view. This tests the control plane with synthetic timestamps. It does not
+exercise a physical restore or long-running storage.
+
+The companion tests were `TestSnapshotRecoveryReleasedPublicationRemainsChargedAfterLocalDelete`
+and `TestPublicationRetentionTombstoneGraceCollectionAndUploadFence`.
