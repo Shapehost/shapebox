@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Supply-chain evidence (SBOMs and third-party notices) is derived only from
@@ -302,9 +304,7 @@ func readExact(path string) ([]byte, error) {
 }
 func sha(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 func strictJSON(b []byte, v any) error {
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	return d.Decode(v)
+	return jsonv2.Unmarshal(b, v, jsonv2.RejectUnknownMembers(true))
 }
 
 // listFiles returns slash-relative regular files below dir, refusing anything else.
@@ -327,7 +327,15 @@ func listFiles(dir string) (map[string]bool, error) {
 	return out, e
 }
 
-var pakoVersion = regexp.MustCompile(`based on pako version ([0-9]+\.[0-9]+\.[0-9]+)`)
+// Match the reviewed source records checked by scripts/lab/release_source_notices.py.
+const maxBrowserVersionBytes = 64 << 10
+
+var xtermFiles = map[string]string{
+	"xterm.js": "@xterm/xterm", "xterm.css": "@xterm/xterm", "xterm-LICENSE": "@xterm/xterm",
+	"addon-fit.js": "@xterm/addon-fit", "addon-fit-LICENSE": "@xterm/addon-fit",
+}
+var xtermVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+var pakoVersion = regexp.MustCompile(`(?m)\bbased on pako version ([0-9]+\.[0-9]+\.[0-9]+)\.?$`)
 
 // vendoredComponents reads and verifies the vendored xterm.js/addon-fit and noVNC/pako provenance.
 func vendoredComponents(repo string) ([]*component, error) {
@@ -335,7 +343,7 @@ func vendoredComponents(repo string) ([]*component, error) {
 	fail := func(what string) ([]*component, error) { return nil, scFail("vendored library provenance: %s", what) }
 	raw, e := readExact(filepath.Join(root, "manifest.json"))
 	var manifest map[string]vendorEntry
-	if e != nil || strictJSON(raw, &manifest) != nil {
+	if e != nil || len(raw) > maxBrowserVersionBytes || strictJSON(raw, &manifest) != nil || len(manifest) != len(xtermFiles) {
 		return fail("manifest.json unreadable")
 	}
 	present, e := listFiles(root)
@@ -352,7 +360,10 @@ func vendoredComponents(repo string) ([]*component, error) {
 	sort.Strings(names)
 	for _, name := range names {
 		entry := manifest[name]
-		if !present[name] || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(entry.SHA256) || entry.Package == "" || entry.Version == "" {
+		if pkg, ok := xtermFiles[name]; !ok || entry.Package != pkg || !xtermVersion.MatchString(entry.Version) {
+			return fail("unexpected xterm file, package or version")
+		}
+		if !present[name] || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(entry.SHA256) {
 			return fail("manifest entry " + name + " is invalid or missing")
 		}
 		data, e := readExact(filepath.Join(root, name))
@@ -418,6 +429,9 @@ func vendoredComponents(repo string) ([]*component, error) {
 		if strings.HasPrefix(rel, "vendor/pako/") {
 			target = pako
 			if rel == "vendor/pako/README.md" {
+				if len(data) > maxBrowserVersionBytes || !utf8.Valid(data) || bytes.Count(data, []byte("based on pako version")) != 1 {
+					return fail("invalid or ambiguous pako version source")
+				}
 				if m := pakoVersion.FindSubmatch(data); m != nil {
 					pako.Version = string(m[1])
 				}
