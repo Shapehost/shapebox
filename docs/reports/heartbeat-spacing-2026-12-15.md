@@ -173,8 +173,10 @@ retention under simulated time, independent of installed uptime.
 
 The fifth Paris installation exceeded the first heartbeat limit by
 14.929 ms. [PR #1162](https://github.com/Shapehost/shapebox/pull/1162)
-changed disposable staging and added timing observations. No installed
-interval has been measured with these changes.
+changed disposable staging and added timing observations. The subsequent
+[installed run](r8-fresh-install-drill-2026-12-15-sixth.md#heartbeat-evidence)
+observed 73.203439 seconds between the first two heartbeats. The machine
+also remained running through a distinct accepted qualification.
 
 At `f68727809`, the [Linux fixture](../../internal/hostruntime/smoke_xfs_linux_test.go)
 passed in a disposable two-CPU, 2 GiB ARM64 VM with no network or shared

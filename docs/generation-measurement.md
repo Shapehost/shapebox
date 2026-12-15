@@ -173,8 +173,10 @@ The [staging test](../internal/hostruntime/smoke_boot_linux_test.go)
 substitutes the clone ioctl while exercising the file checks. It covers
 overlap, ordering, cancellation, a worker exit, clone refusal and wrong
 digests. Run `go test -race -count=3 -run '^TestSmokeBootPair$' ./internal/hostruntime`
-on Linux. Timing and actual XFS clone behavior still require an installed
-qualification run. Generation counters exclude this staging work.
+on Linux. The [XFS fixture](reports/heartbeat-spacing-2026-12-15.md#offline-paired-disk-staging-on-15-december)
+exercised the real ioctl. The [sixth installation](reports/r8-fresh-install-drill-2026-12-15-sixth.md#heartbeat-evidence)
+measured the heartbeat intervals and smoke calls. Individual clone
+times remain unknown. Generation counters exclude this staging work.
 
 After successful smoke teardown, if both source disks were cloned, the
 Linux runner checks both sources again with a fresh pair of workers.

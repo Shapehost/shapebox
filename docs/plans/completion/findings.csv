@@ -123,7 +123,7 @@ INS-13,medium,open,S11,L03,G1,../../security/findings-register.md#ins-13,local a
 INS-14,low,open,S10,L01,G1,../../security/findings-register.md#ins-14,fixed within stated scope. Manual renewal documented and tested on ARM64 and native amd64. Automatic rotation excluded.,../../reports/s10-amd64-compose-2026-12-14.md
 INS-15,low,open,S07,,G1,../../security/findings-register.md#ins-15,Local Chromium verified. Original November browser remains unidentified.,../../reports/ins-15-compatibility-2026-12-14.md#browser-executable-verification
 INS-16,low,open,S16,L07,G1,../../security/findings-register.md#ins-16,Start refused on changed local evidence. Control-plane invalidation remains open.,../../resource-envelope.md#drift-between-observation-and-start
-INS-17,high,needs-lab-evidence,S12,L01 L14,G1,../../security/findings-register.md#ins-17,pending,
+INS-17,high,needs-lab-evidence,S12,L01 L14,G1,../../security/findings-register.md#ins-17,Old identity revoked after reinstall on 9545c0926. Live revocation and machine rediscovery still required.,../../reports/r8-fresh-install-drill-2026-12-15-sixth.md
 INS-18,low,needs-lab-evidence,S07,L07 L18,G1,../../security/findings-register.md#ins-18,inventory reviewed - retain baseline status,../../reports/hardware-admission-2026-12-13.md
 INS-19,medium,accepted-risk,S43,,G1,../../security/findings-register.md#ins-19,check scope,
 INS-20,medium,accepted-risk,S43,,G1,../../security/findings-register.md#ins-20,check scope,
@@ -435,7 +435,7 @@ CKP-116,low,accepted-risk,S43,,G5,../../security/findings-register.md#ckp-116,ch
 CKP-117,low,fixed,G5,,G5,../../security/findings-register.md#ckp-117,verify on impact,
 CKP-118,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-118,verify on impact,
 CKP-119,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-119,verify on impact,
-CKP-120,high,fixed,G5,,G5,../../security/findings-register.md#ckp-120,verify on impact,
+CKP-120,high,fixed,G5,,G5,../../security/findings-register.md#ckp-120,R8 step 10 passed on 9545c0926 after an ordinary workload delete. Mixed histories remain under INS-46.,../../reports/r8-fresh-install-drill-2026-12-15-sixth.md
 CKP-121,low,fixed,G5,,G5,../../security/findings-register.md#ckp-121,verify on impact,
 AND-01,high,open,S30,L15,G6,../../security/findings-register.md#and-01,pending,
 AND-02,medium,open,S30,L15,G6,../../security/findings-register.md#and-02,pending,
@@ -494,7 +494,7 @@ LAB-05,medium,open,S29,,G0,../../security/findings-register.md#lab-05,Interrupte
 LAB-06,medium,open,S29,,G0,../../security/findings-register.md#lab-06,Archived stall observations separated - cause open,../../reports/s29-interrupted-progress-2026-12-14.md
 LAB-07,medium,open,S39,,G0,../../security/findings-register.md#lab-07,Short jobs recheck parent state - installed verification open,../../reports/s39-parent-capacity-rechecks-2026-12-14.md
 LAB-08,medium,open,S39,,G0,../../security/findings-register.md#lab-08,Intermediate sample comparison passed. Original attribution remains open.,../../reports/s39-parent-drift-2026-12-14.md
-LAB-09,medium,open,S05,L01,G0,../../security/findings-register.md#lab-09,Paired boot and heartbeat evidence reviewer tested offline. Installed restoration pending.,../../runbooks/r8-fresh-install-drill.md#offline-reboot-review
+LAB-09,medium,open,S05,L01,G0,../../security/findings-register.md#lab-09,Managed forwarding and same-node requalification passed after reboot on 9545c0926. Namespace state before automatic qualification was unobserved.,../../reports/r8-fresh-install-drill-2026-12-15-sixth.md
 LAB-10,low,fixed,G0,,G0,../../security/findings-register.md#lab-10,verify on impact,
 LAB-11,low,fixed,G0,,G0,../../security/findings-register.md#lab-11,verify on impact,
 LAB-12,low,open,S06,L01,G0,../../security/findings-register.md#lab-12,fixed within stated scope. 19 November lab02 effective configuration verified. Repeat on the L01 candidate.,../../reports/lab-transport-2026-12-13.md#lab02-evidence-reconciliation-on-14-december
@@ -699,5 +699,5 @@ GOV-03,low,fixed,G7,,G7,../../security/findings-register.md#gov-03,verify on imp
 INS-46,high,open,S01,L14,G1,../../security/findings-register.md#ins-46,Two-fork offline comparator passed. Trusted issuer and installed L14 remain open.,../../design/teardown-inventory-issuer.md#ordinary-and-warm-forks-under-the-same-lock
 SNP-59,high,open,S22,L02 L09,G4,../../security/findings-register.md#snp-59,needs-lab-evidence,execution.md#snapshots
 SNP-60,medium,open,S22,L02,G4,../../security/findings-register.md#snp-60,needs-lab-evidence,execution.md#snapshots
-LNX-24,high,open,S13,L04,G2,../../security/findings-register.md#lnx-24,Pending after VMM exit. Verify installed stop and safe post-exit recovery.,../../reports/r8-fresh-install-drill-2026-12-15.md#step-7-failed-during-stop
-LNX-25,high,open,S13,L04,G2,../../security/findings-register.md#lnx-25,First create failed before VMM launch. Verify installed start and bounded cancellation with complete cleanup.,../../reports/r8-fresh-install-drill-2026-12-15-second.md#step-6-failed-during-creation
+LNX-24,high,open,S13,L04,G2,../../security/findings-register.md#lnx-24,Installed stop and delete passed on 9545c0926. Interrupted post-exit verification recovery remains untested on this installation.,../../reports/r8-fresh-install-drill-2026-12-15-sixth.md
+LNX-25,high,open,S13,L04,G2,../../security/findings-register.md#lnx-25,Installed create and qualification renewal under workload passed on 9545c0926. Bounded cancellation and cleanup still need an installed test.,../../reports/r8-fresh-install-drill-2026-12-15-sixth.md

@@ -1,5 +1,13 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
+**15 December 2026 UTC** · The [sixth Paris run](../reports/r8-fresh-install-drill-2026-12-15-sixth.md)
+on `9545c0926` passed the installed sequence through step 11, including
+running renewal, stop, deletion, automatic reboot recovery, teardown and
+reinstall. Four sweeps had no residual matches. One running journal match
+was classified only to the frozen backup family. The [automated step 12
+check](../reports/r8-fresh-install-drill-2026-12-15-sixth.md#native-compose-evidence)
+passed separately on the same source revision.
+
 **15 December 2026 UTC** · The [fifth Paris run](../reports/r8-fresh-install-drill-2026-12-15-fifth.md)
 on `c6b5bf1e0` captured consecutive heartbeats 120.014929 seconds apart.
 Step 6 stopped before registration. Teardown, revocation and cleanup passed.
@@ -20,7 +28,7 @@ reached Running and renewed qualification. Stop stayed pending after VMM exit.
 The [second run](../reports/r8-fresh-install-drill-2026-12-15-second.md)
 failed during artifact preparation before launch. Stop of the already
 stopped machine, deletion, teardown and revocation passed. Both rentals
-and temporary keys were removed. Running stop and reboot remain open.
+and temporary keys were removed. Those runs left running stop and reboot open.
 
 **14 December 2026 UTC** · [The fourth Paris rehearsal](../reports/r8-fresh-install-drill-2026-12-14-fourth.md)
 passed step 5 on `52ecfca9c`. Both source disk checks passed. The heartbeat
@@ -289,8 +297,16 @@ sweep() {  # sweep <label>
   for p in $(pgrep -f 'shapebox|node-agent|control-plane|firecracker|jailer'); do
     tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -iE '^agents_|agents[-_ ]?cloud' | sed "s/^/pid $p: /"
   done > "$out/environment.txt"
-  journalctl -b --no-pager -o cat | old_names > "$out/journal.txt"
-  journalctl -b --no-pager -o cat | grep -ciE 'agents[-_ ]?cloud' > "$out/journal-unfiltered-count.txt" || true
+  # Preserve only matching lines, separately from the fixed sweep layout.
+  PRIVATE_MATCHES=$(mktemp "$D/.journal-matches-$1.XXXXXXXX") || return 1
+  (
+    set -o pipefail
+    journalctl -b --no-pager -o cat |
+      { grep -iE 'agents[-_ ]?cloud' || [[ $? == 1 ]]; } >"$PRIVATE_MATCHES" || exit 1
+    wc -l <"$PRIVATE_MATCHES" >"$out/journal-unfiltered-count.txt" || exit 1
+    sed -E -f "$D/frozen.sed" "$PRIVATE_MATCHES" |
+      { grep -iE 'agents[-_ ]?cloud' || [[ $? == 1 ]]; } >"$out/journal.txt"
+  ) || return 1
   for ns in $(ip netns list | awk '{print $1}'); do
     ip netns exec "$ns" sh -c 'ip -d link show; nft list ruleset' 2>&1 | sed "s/^/$ns: /"
   done | grep -iE 'agents[-_ ]?cloud' > "$out/netns-objects.txt" || true
@@ -1410,6 +1426,27 @@ rm -f "$HOME/compose-tls.crt"
 
 Expected: the count is `0`.
 
+#### Automated native Compose check
+
+The [hosted job](../../.github/workflows/r8-compose.yml) runs the
+[noninteractive equivalent](../../scripts/ci/r8-compose.sh) for the
+sixth Paris candidate on a fresh GitHub-hosted AMD64 runner. The job
+runs on same-repository pull requests changing the workflow or script,
+and by manual dispatch. The candidate checkout is separate from the
+review scripts. The build uses the pinned Go image in its Dockerfile
+and PostgreSQL 16.16 from the CI image index. All three executable
+hashes must match the independent Linux AMD64 cross-build.
+
+The script supplies each command separately with closed input and
+disables pseudo-terminal allocation. It refuses inherited project
+settings and requires an empty Docker host before initialization. Only
+the aggregate checks go to the log. It never requests a bootstrap token.
+It runs project cleanup on exit and checks that no containers, volumes or
+custom networks remain. A canceled or incomplete run supplies no receipt.
+Keep the candidate revision and binary hashes together when preparing a
+new run. Browser setup and renewal use the separate [Compose acceptance
+driver](../compose-acceptance-driver.md).
+
 ### 13. Record (20 min)
 
 Write `docs/reports/r8-fresh-install-drill-<date>.md` with:
@@ -1477,6 +1514,20 @@ Keep a private transcript of each command and its status. At each sweep,
 review any unfiltered journal matches privately and retain the classification
 of each name separately. The [14 December report](../reports/r8-fresh-install-drill-2026-12-14.md)
 had one such match whose text could no longer be recovered from its count.
+Before leaving each boot, check the exact frozen identifiers in the
+original private classification input. The sweep sets `PRIVATE_MATCHES`
+in the calling shell. Review that file before the next sweep or reboot.
+Do not include it in the transferred sweep directory. For backup matches, use this
+restricted summary on the protected file already collected for that sweep.
+
+```sh
+LC_ALL=C grep -Eo 'agents-cloud-control-plane-(backup-sealed|backup-verification|backup-status|backup|keys|restore-receipt|custody-identity)-v[0-9]+' "$PRIVATE_MATCHES" | LC_ALL=C sort | uniq -c
+```
+
+Record the identifier and count separately from the sweep directory.
+Review each remaining line privately against the frozen list. Several
+identifiers can occur on one line. The filtered journal and the raw line
+count cannot recover the original subtype after guest removal.
 
 For each VM, copy only its complete `sweep-*` directories into a new private
 directory. Use mode `0700` for directories and `0600` for files, owned by

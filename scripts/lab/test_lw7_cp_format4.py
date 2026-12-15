@@ -1,5 +1,6 @@
 """Offline LW7 control-plane observer tests with a relocated lab and fake psql."""
 
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -35,6 +36,8 @@ class Observer(unittest.TestCase):
         book = 'docs/runbooks/lw7-oom-drill.md'
         published = pins.rows((pins.ROOT / book).read_text(), *pins.SECTIONS[book])
         self.assertEqual(published[cp.SOURCE.relative_to(pins.ROOT).as_posix()], cp.PIN)
+        report = (pins.ROOT / 'docs/reports/format4-lab-payloads-2026-12-15.md').read_text()
+        self.assertIn(hashlib.sha256(self.candidate.encode()).hexdigest(), report)
         with self.assertRaises(ValueError):
             cp.derive(self.raw + b' ')
         subprocess.run([old.BASH, '-n'], input=self.candidate, text=True, check=True)
@@ -53,7 +56,10 @@ class Observer(unittest.TestCase):
         self.assertEqual(self.fixture.calls(), [])
 
     def test_unordered_exact_match_and_exit_count(self):
-        rows = [{'id': self.M2, 'vmm_exits': []}, {'id': self.M1, 'vmm_exits': [{'class': 'exited'}] * 20}]
+        exits = [{'operation_id': f'{i:032x}', 'class': 'exited',
+                  'first_recorded_at': '2026-12-15T11:00:00+00:00', 'recorded_at': '2026-12-15T11:00:01.12+00:00'}
+                 for i in range(20)]
+        rows = [{'id': self.M2, 'vmm_exits': []}, {'id': self.M1, 'vmm_exits': exits}]
         old.write(self.fixture.fake / 'rows.txt', json.dumps({'machines': rows, 'now': '2026-12-15T12:00:00Z'}))
         doc = self.observe([self.M1, self.M2], 0, DB=self.db)
         self.assertEqual(doc['observation'], 'complete')
@@ -64,7 +70,7 @@ class Observer(unittest.TestCase):
         a = {'id': self.M1, 'vmm_exits': []}
         b = {'id': self.M2, 'vmm_exits': []}
         extra = {'id': 'private-marker', 'vmm_exits': []}
-        cases = [json.dumps({'machines': rows, 'now': 'now'}) for rows in
+        cases = [json.dumps({'machines': rows, 'now': '2026-12-15T12:00:00Z'}) for rows in
                  ([a], [a, a], [a, extra], [a, b, extra], [a, None], [a, dict(b, vmm_exits={})])]
         cases += ['private-marker', '{"machines":[],"machines":[]}', '[]']
         for text in cases:
@@ -73,6 +79,20 @@ class Observer(unittest.TestCase):
                 doc = self.observe([self.M1, self.M2], 3)
                 self.assertEqual(doc['observation'], 'refused')
                 self.assertNotIn('machines', doc)
+
+    def test_invalid_query_time_and_exit_rows(self):
+        now = '2026-12-15T12:00:00+00:00'
+        valid = {'operation_id': self.M2, 'class': 'exited', 'first_recorded_at': now, 'recorded_at': now}
+        for stamp, exits in [(None, []), ('invalid', []), (now, [None]), (now, [{}]),
+                             (now, [dict(valid, recorded_at=None)]), (now, [dict(valid, operation_id='')]),
+                             (now, [dict(valid, recorded_at='2026-12-15T11:59:59Z')]),
+                             (now, [dict(valid, **{'class': 'unexpected'})] + [valid] * 16)]:
+            with self.subTest(stamp=stamp, exits=exits):
+                row = {'id': self.M1, 'vmm_exits': exits}
+                old.write(self.fixture.fake / 'rows.txt', json.dumps({'machines': [row], 'now': stamp}))
+                doc = self.observe([self.M1], 3)
+                self.assertNotIn('machines', doc)
+                self.assertNotIn('now', doc)
 
     def test_query_and_discovery_errors_are_private(self):
         old.write(self.fixture.bin / 'runuser', old.FAKE_RUNUSER.replace('machine_vmm_exits', 'private-marker'), 0o755)
