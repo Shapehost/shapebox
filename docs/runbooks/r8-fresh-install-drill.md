@@ -881,6 +881,36 @@ find /sys/fs/cgroup/system.slice/shapebox-helper.service/persistent -mindepth 1 
 
 Expected: no `ac-persistent-` namespace, `0`, and no output from `find`.
 
+#### Stop watch timeout
+
+If the five-minute stop watch expires, preserve the original operation
+and all watch results. Do not resubmit stop, request deletion, restart
+the helper or reboot. Read the same operation directly, inspect the
+machine and compare the current boot, VMM exit, owned network and
+cgroup evidence, persistent journal and node stop outbox. Check the
+helper journal for `runtime_stop stage=source_verification outcome=deadline`.
+That line records an expired source check. Its absence cannot identify
+the cause. A vanished process or namespace cannot replace a receipt.
+
+The [offline stop reviewer](../../scripts/lab/r8_stop_review.py) accepts
+one sanitized JSON object per line for the same ordinary persistent
+machine and stop attempt. Use the field definitions in the module.
+Record only verified observations. Omit no failures, and never convert
+unknown state into absence. Keep the original records private.
+
+```sh
+python3 -IB scripts/lab/r8_stop_review.py < "$STOP_OBSERVATIONS"
+```
+
+Exit 1 rejects unsupported or contradictory evidence. Exit 2 means
+the stop or local acknowledgement remains incomplete. Exit 0 requires
+a reported successful operation and durable completion. No result
+authorizes deletion. Resume the watch on the same operation and require
+the succeeded result and matching local evidence before proceeding.
+If unresolved, preserve the partial sweeps and record the skipped steps.
+A rental deadline still requires removal of disposable infrastructure.
+Report that removal separately from application teardown.
+
 ### 8. Node reboot (10 min)
 
 After step 7 drains the workload, record the boot ID and the installed node's
