@@ -12,6 +12,24 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Private, offline review only. The caller supplies independent custody
+// inputs. No plan, action or inventory request leaves the locked review.
+func previewOrdinaryInventory(ctx context.Context, in Input, signed inventoryExport, review inventoryReview, local inventoryObservation, generation hostruntime.HostGeneration, receipt string) (pairedInventoryReview, error) {
+	var result pairedInventoryReview
+	if os.Geteuid() != 0 || review.observe == nil || review.witness == nil || !checkpointLive(ctx) {
+		return result, errInventoryPreview
+	}
+	_, err := buildForReview(ctx, ProductionEnvironment(), in, nil, func(p *planner, host Host, revalidate func() bool) error {
+		var err error
+		result, err = p.reviewOrdinaryInventoryLocked(signed, review, local, host, generation, receipt, revalidate)
+		return err
+	})
+	if err != nil || !checkpointLive(ctx) || result.preview.Version != 2 || !hexDigest.MatchString(result.checkpointSHA256) {
+		return pairedInventoryReview{}, errInventoryPreview
+	}
+	return result, nil
+}
+
 // An ordinary workspace needs no paired inventory exception. Never
 // manufacture or remove a planner refusal to obtain a root descriptor.
 func ordinaryWorkspacePath(data, workspace string, blockers []Unattributed, mounts []string) ([]string, bool) {
