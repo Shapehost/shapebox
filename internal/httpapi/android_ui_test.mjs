@@ -1,7 +1,9 @@
 import test from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-const source=(await readFile(new URL("./android_ui.js",import.meta.url),"utf8")).replace('import { FileStreamController } from "/file-stream-controller.js";','');
+const controller = 'data:text/javascript;base64,' + (await readFile(new URL('./file_stream_controller.js', import.meta.url))).toString('base64');
+const source=(await readFile(new URL("./android_ui.js",import.meta.url),"utf8")).replace('/file-stream-controller.js', controller);
 const {AndroidUI,androidLimitationLines,androidForkDisclosureText,androidInstallRefusalText}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 function fixture(result){const ui=Object.create(AndroidUI.prototype);Object.assign(ui,{dead:false,machine:'a'.repeat(32),pending:{key:'same-key',action:'install'},base:'/actions',status:{},api:async(path,method,body)=>{ui.calls.push({path,method,body});return path==='/actions'?{operation:{id:'b'.repeat(32)}}:result},calls:[]});return ui;}
 test('unknown result retains operation identity and never readmits',async()=>{const ui=fixture({status:'unknown'});await ui.recover();await ui.recover();assert.equal(ui.calls.filter(c=>c.method==='POST').length,1);assert.equal(ui.pending.key,'same-key');assert.match(ui.status.textContent,/unresolved/)});
@@ -104,4 +106,117 @@ test('install refusal must agree with the typed guest result',async()=>{
 test('refusal text helper ignores ordinary results only',()=>{
  assert.equal(androidInstallRefusalText({status:'completed'},{action:'install',installed_sha256:'c'.repeat(64)}),null);
  assert.throws(()=>androidInstallRefusalText({android_refusal:{code:'apk_native_abi_unsupported'}},{action:'install'}),/refusal mismatch/);
+});
+
+function connectedPanel(t, api, onDisplayChange) {
+  const saved = globalThis.document;
+  const node = () => ({
+    value: "", setAttribute() {}, append() {}, replaceChildren() { this.value = ""; }
+  });
+  globalThis.document = {createElement: node};
+  t.after(() => {globalThis.document = saved;});
+  const ui = new AndroidUI({root:node(), project:"f".repeat(32), machine:"a".repeat(32), api, onDisplayChange});
+  ui.binding = {version:2, container_epoch:"a".repeat(64)};
+  ui.file.files = [new Blob(["APK"])];
+  ui.render();
+  return ui;
+}
+
+test("unreadable APK can be canceled locally and reselected", async t => {
+  const ui = connectedPanel(t, async () => assert.fail("unexpected admission"));
+  ui.file.files = [{size:1, slice(){ throw Error("unreadable"); }}];
+  await ui.install.onclick();
+  assert.match(ui.status.textContent, /readable APK/);
+  assert.equal(ui.retryUpload.disabled, true);
+  assert.equal(ui.check.disabled, true);
+  assert.equal(ui.cancelUpload.disabled, false);
+  await ui.cancelUpload.onclick();
+  assert.equal(ui.install.disabled, false);
+  assert.equal(ui.file.disabled, false);
+});
+
+function interruptedUpload(t) {
+  const id = "c".repeat(32), admissions = [], installs = [];
+  let committed;
+  const ui = connectedPanel(t, async (path, method, body) => {
+    if (path.endsWith("/file-transfers")) {
+      admissions.push(structuredClone(body));
+      if (admissions.length === 1) throw Error("lost admission");
+      const descriptor = {version:2, transfer_id:id, command_sha256:"d".repeat(64),
+        size:body.size, content_sha256:body.content_sha256};
+      committed = {id, phase:"committed", descriptor, command:{...body, transfer_id:id},
+        receipt:{version:2, transfer_id:id, command_sha256:descriptor.command_sha256,
+          descriptor_sha256:createHash("sha256").update(JSON.stringify(descriptor)).digest("hex"),
+          state:"committed", completed_at:"2026-11-14T00:00:00Z"}};
+      return {transfer:{id}};
+    }
+    if (path.endsWith("/release")) throw Error("lost cancellation");
+    if (path.endsWith("/"+id)) return committed;
+    if (path.endsWith("/actions")) {
+      installs.push(body);
+      return {operation:{id:"b".repeat(32)}};
+    }
+    if (path.endsWith("/"+"b".repeat(32))) return {status:"pending"};
+    throw Error("unexpected request");
+  });
+  return {ui, admissions, installs, id};
+}
+
+test("explicit APK retry preserves admission and installs confirmed transfer once", async t => {
+  const {ui, admissions, installs, id} = interruptedUpload(t);
+  await ui.install.onclick();
+  assert.equal(admissions.length,1);
+  assert.equal(ui.check.disabled,true);
+  assert.equal(ui.retryUpload.disabled,false);
+  assert.equal(ui.connect.disabled,true);
+  assert.equal(ui.list.disabled,true);
+  assert.equal(ui.install.disabled,true);
+  ui.file.files = [new Blob(["replacement"])];
+  await ui.retryUpload.onclick();
+  assert.deepEqual(admissions,[admissions[0],admissions[0]]);
+  assert.equal(ui.check.disabled,false);
+  await ui.check.onclick();
+  assert.equal(installs.length,1);
+  assert.equal(installs[0].transfer_id,id);
+  assert.deepEqual(installs[0].binding,ui.binding);
+  assert.equal(ui.pending.key,installs[0].key);
+});
+
+test("checking an ambiguous cancellation never installs a committed APK", async t => {
+  const {ui, admissions, installs} = interruptedUpload(t);
+  await ui.install.onclick();
+  await ui.cancelUpload.onclick();
+  assert.deepEqual(admissions,[admissions[0],admissions[0]]);
+  assert.equal(ui.retryUpload.disabled,true);
+  assert.equal(ui.check.disabled,false);
+  await ui.check.onclick();
+  assert.equal(installs.length,0);
+  assert.match(ui.status.textContent,/Installation skipped/);
+  assert.equal(ui.install.disabled,false);
+});
+
+test("reconnect clears old runtime selections and invalidates a missing display before enabling actions", async t => {
+  const changes = [], binding = {version:2, container_epoch:"b".repeat(64)};
+  const operation_id = "b".repeat(32);
+  const stdout = Buffer.from(JSON.stringify({operation_id, action:"describe", device_id:"a".repeat(32), binding})).toString("base64");
+  const ui = connectedPanel(t, async (path, method) => method === "POST"
+    ? {operation:{id:operation_id}} : {status:"completed",result:{exit_code:0,stdout}},
+    async d => {changes.push(d); if (changes.length===1) throw Error("viewer busy");});
+  ui.display = {orientation:"portrait",epoch:"e".repeat(32),ready:true};
+  ui.packages.value = "old.package";
+  ui.text.value = "old draft";
+  ui.file.value = "old.apk";
+  await ui.connect.onclick();
+  assert.notDeepEqual(ui.binding,binding);
+  assert.equal(ui.check.disabled,false);
+  assert.equal(ui.uninstall.disabled,true);
+  await ui.check.onclick();
+  assert.deepEqual(changes.map(d=>d.ready),[false,false]);
+  assert.deepEqual(ui.binding,binding);
+  assert.equal(ui.display,null);
+  assert.equal(ui.packages.value,"");
+  assert.equal(ui.text.value,"");
+  assert.equal(ui.file.value,"");
+  assert.equal(ui.list.disabled,false);
+  for (const b of [ui.uninstall,ui.launch,ui.sendText,ui.landscape,ui.portrait]) assert.equal(b.disabled,true);
 });
