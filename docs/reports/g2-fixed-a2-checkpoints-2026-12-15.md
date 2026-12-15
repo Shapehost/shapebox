@@ -2,7 +2,7 @@
 
 This source review covers the 12 mandatory checkpoint findings below at
 `d11f934e6`. Each row links the implementation and the regression inspected.
-No tests ran during this review. Existing installed evidence is scoped to
+The original review was source-only. The CKP-49 follow-up records a local run. Existing installed evidence is scoped to
 its recorded revision. The review leaves the [findings register](../security/findings-register.md)
 unchanged and grants no human approval or release qualification.
 
@@ -38,9 +38,15 @@ error. The following entries identify distinct cases within that test.
 | [CKP-48](../security/findings-register.md#ckp-48) | [Collection completion](../../internal/machines/reboot_collection.go) requires a persisted grant for the same operation and the [result's current generation](../../internal/hostruntime/reboot_collection.go) before releasing holds. | [TestRebootCollectionReleasesExactHoldsOnce](../../internal/machines/reboot_collection_integration_test.go) refuses a well-formed later-boot receipt without a matching grant. `TestRebootCollectionRepairGenerationsAndSecondBoot` covers the repair path. |
 | [CKP-49](../security/findings-register.md#ckp-49) | [Collection preconditions](../../internal/machines/reboot_collection.go) refuse unreleased snapshot and publication restore references. | [TestRebootCollectionRefusesBusyChangedOrDriftedState](../../internal/machines/reboot_collection_integration_test.go), subtest `unreleased-restore-reference`, checks a held publication import against a released import. It separately refuses a snapshot-restored owner even with a released reference because its root reference is outside the owner graph. |
 
-**CKP-49 coverage limit.** The current subtest reaches the publication
-reference check. It cannot isolate the snapshot-reference predicate.
+**CKP-49 follow-up.** On `fcb84e0c4` plus the new test,
+[TestRebootCollectionSnapshotRestoreReferencePrecondition](../../internal/machines/reboot_collection_integration_test.go)
+checks `rebootCollectionPreconditions` directly on two retired version 3
+snapshot restores. A held reference returns `ErrConflict`. A reference
+released before fencing passes this check. The earlier owner graph check
+still prevents full collection of snapshot-restored owners.
 [TestRebootRegistrationRefusesStrayRestoreReference](../../internal/machines/reboot_restore_integration_test.go)
-covers earlier refusal of stray references. If the supported owner graph
-expands to allow snapshot-restored collection, add a direct held versus
-released snapshot test before relying on that path.
+separately covers stray references during registration.
+
+Go 1.27.3 and a disposable local PostgreSQL 16.16 cluster ran the new test
+and `TestRebootCollectionRefusesBusyChangedOrDriftedState` with the
+integration tag. Both tests and all six subtests passed without skips.
