@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -80,7 +81,7 @@ func TestDetachedCheckpointsPostgreSQL(t *testing.T) {
 		if want == nil {
 			expected = CheckpointReview{LastSignedSeq: last, UnsignedEvents: tail}
 		}
-		if err != want || got != expected {
+		if !errors.Is(err, want) || got != expected {
 			t.Fatalf("got %+v %v, want %+v %v", got, err, expected, want)
 		}
 	}
@@ -118,6 +119,12 @@ func TestDetachedCheckpointsPostgreSQL(t *testing.T) {
 	a, b = originalA, originalB
 	replace(last+1, last+1) // A shorter, rewritten unsigned tail remains undetectable.
 	check(f.Runtime, nil, 1)
+	exec("UPDATE audit_events SET actor_id='different' WHERE seq=37")
+	r, err := VerifyCheckpoints(ctx, f.Runtime, checkpointBytes(1), pin, []SignedCheckpoint{a, b})
+	var broken *CheckpointError
+	if !errors.Is(err, ErrBrokenChain) || !errors.As(err, &broken) || broken.Seq != 37 || broken.Kind != KindHashMismatch || r != (CheckpointReview{}) {
+		t.Fatal("missing failure evidence", r, err)
+	}
 	replace(last-1, 0)
 	check(f.Runtime, ErrCheckpointMismatch, 0)
 	replace(last+2, 1)

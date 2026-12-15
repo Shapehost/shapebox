@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"slices"
 )
 
@@ -27,6 +28,22 @@ var (
 	ErrCheckpointSignature = errors.New("audit: signature_invalid")
 	ErrCheckpointMismatch  = errors.New("audit: anchor_mismatch")
 )
+
+// CheckpointError identifies a rejected checkpoint or the first broken
+// event without disclosing the row, key, or signature.
+type CheckpointError struct {
+	Failure
+	cause error
+}
+
+func (e *CheckpointError) Error() string {
+	return fmt.Sprintf("audit: %s at sequence %d", e.Kind, e.Seq)
+}
+func (e *CheckpointError) Unwrap() error { return e.cause }
+
+func checkpointError(seq int64, kind string, cause error) error {
+	return &CheckpointError{Failure: Failure{Seq: seq, Kind: kind}, cause: cause}
+}
 
 // signingBytes follows audit-log §3.1 and the field framing of Canonical.
 // Zero successor fields encode as empty, not 32 bytes of padding.
@@ -73,7 +90,7 @@ func VerifyCheckpoints(ctx context.Context, db *sql.DB, installation, firstKey [
 	check := func(row Row) error {
 		if next < len(checkpoints) && row.Seq == checkpoints[next].Seq {
 			if !bytes.Equal(row.RowHash, checkpoints[next].RowHash[:]) {
-				return ErrCheckpointMismatch
+				return checkpointError(row.Seq, "anchor_mismatch", ErrCheckpointMismatch)
 			}
 			next++
 		}
@@ -83,11 +100,11 @@ func VerifyCheckpoints(ctx context.Context, db *sql.DB, installation, firstKey [
 	if err != nil {
 		return CheckpointReview{}, err
 	}
-	if receipt.Result != ResultPassUnanchoredTail {
-		return CheckpointReview{}, ErrBrokenChain
+	if receipt.Failure != nil {
+		return CheckpointReview{}, &CheckpointError{Failure: *receipt.Failure, cause: ErrBrokenChain}
 	}
 	if next != len(checkpoints) {
-		return CheckpointReview{}, ErrCheckpointMismatch
+		return CheckpointReview{}, checkpointError(checkpoints[next].Seq, "anchor_mismatch", ErrCheckpointMismatch)
 	}
 	last := checkpoints[next-1].Seq
 	return CheckpointReview{LastSignedSeq: last, UnsignedEvents: receipt.Events - last}, nil
@@ -108,19 +125,19 @@ func verifySignatures(ctx context.Context, installation, key [32]byte, checkpoin
 		}
 		if c.Seq <= seq || c.RowHash == zero || c.CreatedMicros <= 0 || c.KeyID != sha256.Sum256(key[:]) || mac == zero || c.MACKeyID != mac ||
 			!ed25519.Verify(key[:], c.signingBytes(installation), c.Signature[:]) {
-			return ErrCheckpointSignature
+			return checkpointError(c.Seq, "signature_invalid", ErrCheckpointSignature)
 		}
 		seq = c.Seq
 		if c.NextPublicKey != zero || c.NextKeyID != zero {
 			if c.NextPublicKey == zero || seenKeys[c.NextPublicKey] || sha256.Sum256(c.NextPublicKey[:]) != c.NextKeyID {
-				return ErrCheckpointSignature
+				return checkpointError(c.Seq, "signature_invalid", ErrCheckpointSignature)
 			}
 			key = c.NextPublicKey
 			seenKeys[key] = true
 		}
 		if c.NextMACKeyID != zero {
 			if seenMACs[c.NextMACKeyID] {
-				return ErrCheckpointSignature
+				return checkpointError(c.Seq, "signature_invalid", ErrCheckpointSignature)
 			}
 			mac = c.NextMACKeyID
 			seenMACs[mac] = true

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"testing"
 )
@@ -40,7 +41,7 @@ func TestCheckpointRotation(t *testing.T) {
 	signFixture(&b, next)
 	check := func(id, pub [32]byte, want error, cs ...SignedCheckpoint) {
 		t.Helper()
-		if got := verifySignatures(t.Context(), id, pub, cs); got != want {
+		if got := verifySignatures(t.Context(), id, pub, cs); !errors.Is(got, want) {
 			t.Fatalf("got %v want %v", got, want)
 		}
 	}
