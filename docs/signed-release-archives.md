@@ -191,7 +191,14 @@ addon-fit versions and `internal/httpapi/vendor/novnc/vendor/pako/README.md`
 for pako. Each record must fit within 64 KiB. The checker requires
 one version per package across all five xterm.js and addon-fit entries,
 one pako version statement and the noVNC release in its provenance file.
-It checks the pako README digest against that provenance and compares
+The publication checker requires the full upstream line
+`https://github.com/nodeca/pako, based on pako version 1.0.3.` for
+the current version, including the final period. The archive producer
+also accepts the shorter `based on pako version 1.0.3` used in its
+historical test fixture. A successful build alone cannot establish
+that the upstream attribution meets the publication check.
+
+The checker verifies the pako README digest against that provenance and compares
 the README and five manifest digests with SPDX. The two generated
 outputs can agree on an incorrect version, so both must match source.
 Each browser component must appear exactly once across all `Applies to:`
