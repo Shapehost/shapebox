@@ -50,6 +50,10 @@ including cleanup.
 
 ## Capability status
 
+The [native ARM64 browser run](../../reports/s10-compose-arm64-2026-12-15.md)
+at `9ef971478` passed setup, session invalidation, certificate renewal
+and restart persistence. The development stack had no node or guest.
+
 The [15 December acceptance table](execution.md#local-acceptance-checks-on-15-december)
 links follow-up tests to their remaining requirements. In the
 [milestone ledger](milestones.csv), the candidate column identifies
