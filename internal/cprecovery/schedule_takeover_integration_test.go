@@ -163,6 +163,23 @@ func TestScheduledTakeoverAcrossClusters(t *testing.T) {
 	if err != nil || !bytes.Equal(installed, expectedReceipt) {
 		t.Fatal("installed receipt differs from successful restore result", err)
 	}
+	// A matching pin authenticates bytes, not the claim that a completed
+	// takeover could have retired the original node certificates.
+	contradictory := r
+	f := *r.Fencing
+	f.RetiredCertificates = 1
+	contradictory.Fencing = &f
+	bad, err := json.Marshal(contradictory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := fresh.cfg
+	check.RecoveryReceiptFile = filepath.Join(privateDir(t), "contradictory.json")
+	writeSecret(t, check.RecoveryReceiptFile, bad)
+	check.RecoveryReceiptSHA256 = sha256Hex(bad)
+	if _, err := LoadConfiguredReceipt(check); !errors.Is(err, errStartup) {
+		t.Fatal("accepted contradictory takeover with matching pin", err)
+	}
 	receipt, err := LoadConfiguredReceipt(fresh.cfg)
 	if err != nil || !receipt.Completed || receipt.Mode != ModeTakeover || receipt.BackupManifestSHA256 != status.ManifestSHA256 ||
 		!receipt.SourceSnapshotAt.Equal(*status.SnapshotAt) || receipt.AttestationSHA256 != sha256Hex(evidence) || receipt.Keys != expected ||

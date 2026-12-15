@@ -225,14 +225,7 @@ func Combine(dirs []string) (Report, error) {
 	for _, r := range runs {
 		rep.Runs = append(rep.Runs, r.info.RunID)
 		rep.Checks = append(rep.Checks, rep.recordedRunCheck(r.info, r.samples, r.events))
-		// Shared metrics need a joint leak check, but another tenant cannot
-		// supply a run's required verification or browser session.
-		if r.info.Mix.PublicationRestore > 0 {
-			rep.Checks = append(rep.Checks, runPublicationCheck(r.info, r.events))
-		}
-		if r.info.StateCanary {
-			rep.Checks = append(rep.Checks, runCanaryCheck(r.info, r.events))
-		}
+		rep.addWorkloadChecks(r.info, r.events)
 		n := verifiedSessions(r.info, r.streams)
 		verified += n
 		if r.info.Mix.Stream > 0 {
