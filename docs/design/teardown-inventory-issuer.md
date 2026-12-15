@@ -456,7 +456,14 @@ JSON escapes and nesting deeper than 64 levels below the root. Both paths
 check the SHA-256 of the original bytes before decoding. The reader still
 decides version support and returns typed refusals for version 3.
 
-Use the teardown decoder for composition. Emit only the deterministic request, at most
+The [private paired preview](../../internal/nodeteardown/inventory_paired_linux.go)
+composes compact v2 JSON with operation-sorted owners on each of three
+walks. It compares the SHA-256 of those exact bytes across walks, uses
+the teardown decoder and requires a lossless round trip before inspecting
+the decoded request. The graph digest is checked separately. Neither
+the request nor its digest leaves this comparison.
+
+Output remains future work. Emit only the deterministic request, at most
 4 MiB, via [exclusive protected output](../../internal/nodeteardown/output_linux.go)
 under trusted parents outside installation and workspace trees, root-owned
 `0600`. Report counts and exact-byte SHA-256 only. Supply identical
@@ -568,3 +575,20 @@ and `TestTeardownWarmMixed` each passed three times, including the refusal
 of recovery registration. Nothing skipped. Linux ARM64 vet passed for
 hostruntime and nodeteardown. The workspace used byte copies and lacked
 a machine ID.
+
+## Private request comparison on 15 December 2026
+
+On the shared decoder at `f31abb6bd` with these changes, the
+[request pin fixture](../../internal/nodeteardown/inventory_paired_request_linux_test.go)
+checked the exact digest, detached nested fields, three-walk limit and
+11 rejection cases. The full comparator also changed the pinned runtime
+capacity before walk two or three. Each substitution returned an error
+and an empty preview at the affected walk. Stable controls finished all
+three walks. Both inventory blockers remained.
+
+The isolated Linux ARM64 setup above ran the pin test and both comparator
+histories three times. All 33 rejection cases and 78 comparator cases
+passed without skips. Linux ARM64 vet passed for nodeteardown. The
+workspace used byte copies. Service state, installation authority and
+keys remained synthetic. No installed plan, output file or apply
+authorization was produced.
