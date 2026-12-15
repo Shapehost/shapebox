@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -181,6 +182,58 @@ func androidDescribe(ctx context.Context, c *userclient.Client, project, machine
 	return decoded.Binding, nil
 }
 
+// A standalone operation read omits the private request. Validate the
+// observable fields without fabricating an upload receipt, prior display
+// epoch or text. The server still checks those against the original request.
+func decodeAndroidObservation(raw []byte, device, operation string) (androidops.Result, error) {
+	var r androidops.Result
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if len(raw) > 16384 || d.Decode(&r) != nil || d.Decode(&struct{}{}) != io.EOF || !validAndroidObservation(r, device, operation) {
+		return androidops.Result{}, androidops.ErrInvalid
+	}
+	return r, nil
+}
+
+func validAndroidObservation(r androidops.Result, device, operation string) bool {
+	q := androidops.Request{Version: 1, DeviceID: device, Action: r.Action}
+	switch r.Action {
+	case "describe", "list", "logcat", "launch", "uninstall":
+		if r.Action != "describe" {
+			q.Binding = &r.Binding
+		}
+		if r.Action == "launch" || r.Action == "uninstall" {
+			q.Package = r.Package
+		}
+		return r.ValidFor(q, operation)
+	case "install", "orientation", "text":
+		// These actions require private inputs that cannot be reconstructed.
+	default:
+		return false
+	}
+	if r.Version != 1 || r.OperationID != operation || !androidID.MatchString(operation) ||
+		r.DeviceID != device || !androidID.MatchString(device) || !r.Binding.Valid() ||
+		len(r.Packages) != 0 || r.Log != "" || r.LogTruncated || r.Activity != "" {
+		return false
+	}
+	if r.Action == "install" {
+		if r.Display != nil {
+			return false
+		}
+		if r.Refusal != "" || r.APKNativeABIs != nil {
+			return r.InstalledSHA256 == "" && androidops.TenantPackage(r.Package) && androidops.RefusalOf(r) != nil
+		}
+		return androidDigest.MatchString(r.InstalledSHA256) && androidops.ValidPackage(r.Package)
+	}
+	if r.Refusal != "" || r.APKNativeABIs != nil || r.Package != "" || r.InstalledSHA256 != "" {
+		return false
+	}
+	if r.Action == "orientation" {
+		return r.Display != nil && r.Display.Valid() && r.Display.Ready
+	}
+	return r.Display == nil
+}
+
 func confirmedAndroid(r machines.ExecRecord) (androidops.Result, error) {
 	x := r.Result
 	if r.Status != "completed" || x == nil || x.Version != 1 || x.Status != "completed" ||
@@ -188,7 +241,7 @@ func confirmedAndroid(r machines.ExecRecord) (androidops.Result, error) {
 		x.ExitCode == nil || *x.ExitCode != 0 || x.TimedOut || x.Canceled || x.Truncated {
 		return androidops.Result{}, androidops.ErrInvalid
 	}
-	result, err := androidops.DecodeObservation(x.Stdout, r.MachineID, r.ID)
+	result, err := decodeAndroidObservation(x.Stdout, r.MachineID, r.ID)
 	if err != nil || !reflect.DeepEqual(r.AndroidRefusal, androidops.RefusalOf(result)) {
 		return androidops.Result{}, androidops.ErrInvalid
 	}

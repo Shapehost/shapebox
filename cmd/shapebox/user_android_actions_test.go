@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/androidops"
+	"github.com/shapehost/shapebox/internal/androidorientation"
 	"github.com/shapehost/shapebox/internal/execidentity"
 	"github.com/shapehost/shapebox/internal/guestexec"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/userclient"
 )
@@ -330,5 +332,96 @@ func TestAndroidOperationPinsFirstPendingRecord(t *testing.T) {
 	err := userCommandInput([]string{"android-operation", "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine, "--operation", installOp, "--interval", "1s"}, strings.NewReader(""), &out)
 	if err == nil || !strings.Contains(err.Error(), installOp+" identity mismatch") || out.Len() != 0 || len(s.posts) != 0 {
 		t.Fatalf("changed operation was accepted: %v, output %q", err, out.String())
+	}
+}
+
+// The CLI never receives the private upload descriptor. Supply a real
+// committed transfer here so ValidFor independently checks the same replies.
+func androidUploadFixture(t *testing.T) *androidops.Upload {
+	t.Helper()
+	now := time.Now().UTC()
+	digest := successfulInstall().InstalledSHA256
+	c := fs.Command{Version: fs.Version, Runtime: fs.Runtime{
+		GuestBootID: cliBinding.GuestBootID, AgentEpoch: cliBinding.AgentEpoch,
+		ProjectID: cliProject, MachineID: cliMachine, AssignmentID: cliMachine, StartOperationID: describeOp,
+		StartCommandSHA256: digest, NodeID: "node", NodeGenerationSHA256: digest, MachineGeneration: 1, AssignmentEpoch: 1,
+	}, TransferID: cliTransfer, Action: fs.ActionPut, Name: "demo.apk", Size: 3, ContentSHA256: digest, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	h, err := c.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := fs.Descriptor{Version: fs.Version, TransferID: cliTransfer, CommandSHA256: h, Size: c.Size, ContentSHA256: digest}
+	dh, err := d.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &androidops.Upload{Command: c, Descriptor: d, Receipt: fs.Receipt{Version: fs.Version, TransferID: cliTransfer, CommandSHA256: h, DescriptorSHA256: dh, State: "committed", CompletedAt: now}}
+}
+
+func TestAndroidCLIObservationParity(t *testing.T) {
+	display := androidorientation.Snapshot{Orientation: "portrait", Epoch: describeOp, Width: 720, Height: 1280, Ready: true}
+	upload := androidUploadFixture(t)
+	for _, action := range []string{"describe", "list", "logcat", "launch", "uninstall", "text", "orientation", "install", "refusal"} {
+		t.Run(action, func(t *testing.T) {
+			q := androidops.Request{Version: 1, Action: action, DeviceID: cliMachine, Binding: &cliBinding}
+			r := androidops.Result{Version: 1, OperationID: installOp, DeviceID: cliMachine, Action: action, Binding: cliBinding}
+			switch action {
+			case "describe":
+				q.Binding = nil
+				r.Display = &display
+			case "list":
+				r.Packages = []string{"org.example.demo"}
+			case "logcat":
+				r.Log = "entry"
+			case "launch", "uninstall":
+				q.Package = "org.example.demo"
+				r.Package = q.Package
+				if action == "launch" {
+					r.Activity = r.Package + "/.Main"
+				}
+			case "text":
+				q.Text, q.DisplayEpoch = "hello", describeOp
+			case "orientation":
+				q.Orientation, q.DisplayEpoch = display.Orientation, cliTransfer
+				r.Display = &display
+			case "install", "refusal":
+				q.Action, q.Upload = "install", upload
+				r = successfulInstall()
+				if action == "refusal" {
+					r.InstalledSHA256 = ""
+					r.Refusal = androidops.RefusalNativeABI
+					r.APKNativeABIs = []string{"arm64-v8a"}
+				}
+			}
+			if !r.ValidFor(q, installOp) {
+				t.Fatal("invalid parity fixture")
+			}
+			for name, mutate := range map[string]func(*androidops.Result){
+				"original":   func(*androidops.Result) {},
+				"binding":    func(v *androidops.Result) { v.Binding.Version = 0 },
+				"device":     func(v *androidops.Result) { v.DeviceID = cliProject },
+				"operation":  func(v *androidops.Result) { v.OperationID = describeOp },
+				"log":        func(v *androidops.Result) { v.LogTruncated = true },
+				"packages":   func(v *androidops.Result) { v.Packages = []string{"org.example.app"} },
+				"activity":   func(v *androidops.Result) { v.Activity = "invalid" },
+				"digest":     func(v *androidops.Result) { v.InstalledSHA256 = "invalid" },
+				"refusal":    func(v *androidops.Result) { v.Refusal = "invalid" },
+				"abi":        func(v *androidops.Result) { v.APKNativeABIs = []string{"x86_64"} },
+				"display":    func(v *androidops.Result) { v.Display = &display },
+				"no display": func(v *androidops.Result) { v.Display = nil },
+				"unready":    func(v *androidops.Result) { d := display; d.Ready = false; v.Display = &d },
+			} {
+				got := r
+				mutate(&got)
+				raw, err := json.Marshal(got)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = decodeAndroidObservation(raw, cliMachine, installOp)
+				if (err == nil) != got.ValidFor(q, installOp) {
+					t.Errorf("%s differs from guest contract", name)
+				}
+			}
+		})
 	}
 }
