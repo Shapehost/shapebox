@@ -421,3 +421,65 @@ func TestArtifactVerifyOptionBounds(t *testing.T) {
 		}
 	}
 }
+
+// OPS-19: a successful rehearsal cannot vouch for the next restore. The
+// backup files can still verify after an external shared object changes.
+func TestVerifyArtifactsRechecksSharedChunkBetweenRuns(t *testing.T) {
+	mem := &memoryBackend{objects: map[string][]byte{}}
+	refs := publishSet(t, mem, 2) // one v2 and one v1 publication
+	_, _, keys := sourceKeys(t)
+	dir := sealedBackup(t, "https://original.example", keys, refs)
+	backend := &countingMemory{memoryBackend: mem}
+	stores := map[BackendKey]snapshotpublication.Backend{verifyTestKey: backend}
+	options := verifyOptions(t, DefaultArtifactVerifyConcurrency)
+	var tail string
+	for key, data := range mem.objects {
+		if strings.Contains(key, "/chunks/raw/") && string(data) == "shared tail" {
+			tail = key
+		}
+	}
+	if tail == "" {
+		t.Fatal("shared chunk missing from fixture")
+	}
+	var pin string
+	check := func(reason string) {
+		t.Helper()
+		backup, err := VerifyBackup(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pin == "" {
+			pin = backup.ManifestSHA256
+		}
+		if backup.ManifestSHA256 != pin {
+			t.Fatal("backup changed between checks")
+		}
+		before := backend.opens[tail]
+		got, err := VerifyArtifactsWith(t.Context(), backup.Artifacts, stores, options)
+		if err != nil || got.References != len(refs) || backend.opens[tail] <= before {
+			t.Fatalf("shared chunk recheck: opens=%d result=%+v err=%v", backend.opens[tail]-before, got, err)
+		}
+		if reason == "" {
+			if got.Verified != len(refs) || len(got.Failures) != 0 {
+				t.Fatalf("intact shared chunk: %+v", got)
+			}
+			return
+		}
+		if got.Verified != 0 || got.LogicalMiB != 0 || len(got.Failures) != len(refs) {
+			t.Fatalf("damaged shared chunk: %+v", got)
+		}
+		for i, ref := range refs {
+			if got.Failures[i] != (ArtifactFail{ref.PublicationID, reason}) {
+				t.Fatalf("publication %d: %+v", i, got.Failures[i])
+			}
+		}
+	}
+	check("")
+	original := mem.objects[tail]
+	mem.objects[tail] = []byte("shared fail") // same length, different digest
+	check("manifest, chunk or disk digest mismatch or unavailable")
+	delete(mem.objects, tail)
+	check("manifest or chunk missing")
+	mem.objects[tail] = original
+	check("")
+}
