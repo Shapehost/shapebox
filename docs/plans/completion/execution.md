@@ -2226,3 +2226,18 @@ S01 and S04 reproduced stale previews during the final authority call.
 The [full comparator rehearsal](../../design/teardown-inventory-issuer.md#full-paired-comparator-rehearsal-on-15-december-2026)
 passed 15 cases after the fix, alongside 54 separate locked review cases.
 The synthetic plan retained both blockers. INS-46 and L14 remain open.
+
+## Timing, lifecycle and restore retries on 15 December
+
+- S12 measured [two heartbeat gaps](../../reports/heartbeat-spacing-2026-12-15.md).
+  The longer case exceeded freshness by 4.030 seconds. Both scripted
+  helper operations succeeded. Keep installed workload acceptance open.
+- S31 reproduced four false passes at `0ce493132`. The updated
+  [Android driver](../../../internal/androidacceptance/driver.go)
+  rejects retained taps and duplicate taps across cold restart, and
+  changed agent epoch or profile after warm resume. A simulated
+  100-cycle run passed. Installed M0-10 remains outstanding.
+- S23 repeated the [offline restore](../../reports/m4-02-offline-restore-2026-12-14.md)
+  with a changed upload source and a lost cleanup response. Both formats
+  passed five focused race-enabled runs on an in-memory backend.
+  Independent storage and second-host recovery remain unverified.
