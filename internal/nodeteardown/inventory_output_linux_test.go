@@ -33,7 +33,7 @@ func TestInventoryOutputName(t *testing.T) {
 func TestInventoryOutputParent(t *testing.T) {
 	requireRoot(t)
 	const path = "/trusted/out/request"
-	for _, tc := range []string{"stable", "no deadline", "expired", "missing", "symlink", "unsafe root", "unsafe ancestor", "unsafe parent", "service owned", "existing", "directory", "dangling", "fifo", "replace parent", "replace ancestor", "chmod", "new entry", "mount", "directory identity", "cancel", "close"} {
+	for _, tc := range []string{"stable", "no deadline", "expired", "missing", "symlink", "unsafe root", "unsafe ancestor", "unsafe parent", "service owned", "existing", "directory", "dangling", "fifo", "replace parent", "replace ancestor", "chmod", "new entry", "mount", "missing data", "missing workspace", "linked exclusion", "changed workspace", "new exclusion", "cancel", "close"} {
 		t.Run(tc, func(t *testing.T) {
 			must := func(err error) {
 				t.Helper()
@@ -46,6 +46,7 @@ func TestInventoryOutputParent(t *testing.T) {
 			t.Cleanup(func() { must(os.RemoveAll(root)) })
 			parent := root + "/trusted/out"
 			must(os.MkdirAll(parent, 0700))
+			must(os.MkdirAll(root+"/data/workspace", 0700))
 			fs, err := openFS(root, 0)
 			must(err)
 			defer fs.close()
@@ -57,6 +58,12 @@ func TestInventoryOutputParent(t *testing.T) {
 				ctx = context.Background()
 			case "expired":
 				cancel()
+			case "missing data":
+				must(os.RemoveAll(root + "/data"))
+			case "missing workspace":
+				must(os.Remove(root + "/data/workspace"))
+			case "linked exclusion":
+				must(os.Symlink("trusted", root+"/opt"))
 			case "missing":
 				must(os.Remove(parent))
 			case "symlink":
@@ -120,9 +127,11 @@ func TestInventoryOutputParent(t *testing.T) {
 				must(os.Chmod(parent, 0777))
 			case "new entry":
 				must(os.Symlink("absent", root+path))
-			case "directory identity":
-				// Exercise the identity checks independently of the lexical filter.
-				pin.forbidden = []string{"/trusted/out"}
+			case "changed workspace":
+				must(os.Rename(root+"/data/workspace", root+"/data/old"))
+				must(os.Mkdir(root+"/data/workspace", 0700))
+			case "new exclusion":
+				must(os.MkdirAll(root+"/etc/systemd", 0755))
 			case "mount":
 				pin.mount++
 			case "cancel":
@@ -134,5 +143,38 @@ func TestInventoryOutputParent(t *testing.T) {
 				t.Fatal("stale pin accepted")
 			}
 		})
+	}
+}
+
+// Model a bind of /srv/source at /data without mount privileges. The
+// independently opened /data descriptor and the middle output ancestor
+// would have the same device and inode despite their unrelated prefixes.
+func TestInventoryOutputAlias(t *testing.T) {
+	root := t.TempDir()
+	source := root + "/srv/source"
+	if err := os.MkdirAll(source+"/runtime/subdir", 0700); err != nil {
+		t.Fatal(err)
+	}
+	open := func(path string) int {
+		t.Helper()
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		return int(f.Fd())
+	}
+	ancestors := []int{open(root), open(root + "/srv"), open(source), open(source + "/runtime"), open(source + "/runtime/subdir")}
+	for _, path := range []string{source, source + "/runtime", source + "/runtime/subdir"} {
+		if inventoryOutputSeparate(open(path), ancestors, []string{"/data"}) {
+			t.Fatalf("accepted alias of %s", path)
+		}
+	}
+	protected := open(source)
+	if !inventoryOutputSeparate(protected, ancestors[:2], []string{source, source + ".backup/nested"}) {
+		t.Fatal("independent output refused")
+	}
+	if inventoryOutputSeparate(protected, ancestors[:2], []string{source + "/nested"}) {
+		t.Fatal("nested mount accepted")
 	}
 }
