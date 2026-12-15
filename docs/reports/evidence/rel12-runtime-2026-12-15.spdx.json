@@ -1,0 +1,89 @@
+{
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "comment": "Unsigned local SHA256 comparison only. No disk bytes, signatures or installation verified.",
+  "creationInfo": {
+    "created": "1970-01-01T00:00:00Z",
+    "creators": [
+      "Tool: guest_spdx.py"
+    ]
+  },
+  "dataLicense": "CC0-1.0",
+  "documentDescribes": [
+    "SPDXRef-kernel",
+    "SPDXRef-firecracker",
+    "SPDXRef-jailer",
+    "SPDXRef-guest-agent"
+  ],
+  "documentNamespace": "https://spdx.org/spdxdocs/shapebox-runtime-a3adb2042a0959af41caa2565959b182ddbc95b451cd7e070e7662f86077c0e0",
+  "name": "shapebox-checked-linux-amd64-runtime",
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-kernel",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "kernel",
+      "sourceInfo": "Separate November Linux smoke record SHA256: 5d345712338a60d8dddd45aa1b7f76393b9bcb0018643371302eda7aa22a5e56. Local file SHA256 matched.",
+      "versionInfo": "6.1.155"
+    },
+    {
+      "SPDXID": "SPDXRef-firecracker",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "firecracker",
+      "sourceInfo": "Separate November Linux smoke record SHA256: 5d345712338a60d8dddd45aa1b7f76393b9bcb0018643371302eda7aa22a5e56. Local file SHA256 matched.",
+      "versionInfo": "1.16.0"
+    },
+    {
+      "SPDXID": "SPDXRef-jailer",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "jailer",
+      "sourceInfo": "Separate November Linux smoke record SHA256: 5d345712338a60d8dddd45aa1b7f76393b9bcb0018643371302eda7aa22a5e56. Local file SHA256 matched.",
+      "versionInfo": "1.16.0"
+    },
+    {
+      "SPDXID": "SPDXRef-guest-agent",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "3ef8ab89a22bc9bb6f79c70878422afb021351fdc603ca3b26d16cef19942567"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "guest-agent",
+      "sourceInfo": "Local file SHA256 matched desktop inventory only: 3c9cb1f32701d9bcc07381a61ec240f7aa9843221d03115e52b40cf77de7ab2b"
+    }
+  ],
+  "spdxVersion": "SPDX-2.3"
+}
