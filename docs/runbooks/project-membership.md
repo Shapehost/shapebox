@@ -157,3 +157,28 @@ in 2.475s; the HTTP lifecycle/guard test passed in 1.001s. The private execution
 log is `$HOME/.local/share/agents-cloud-tools/provisioning-pg-2d8a3e6.log`.
 No installed service, guest, browser, separate-user transport or full M1/M3
 acceptance is credited by this database run.
+
+### Local dashboard and CLI verification
+
+On 15 December 2026 UTC, revision `5ee022779ba9af9e6ec523d9b3ba8527739db05f`
+passed the following race-enabled selection on macOS ARM64 with Go 1.27.3,
+disposable PostgreSQL 16.16 over a private Unix socket, and Chromium
+151.0.7922.34. All eight top-level tests ran without skips. Set
+`SHAPEBOX_TEST_DATABASE_URL` to a disposable PostgreSQL superuser URL and
+`SHAPEBOX_PLAYWRIGHT_MODULE` to the installed Playwright module before running.
+
+```sh
+SHAPEBOX_STANDALONE_BROWSER=1 go test -tags integration -race -count=1 -v \
+  -run '^Test(Standalone(Membership|Administrator)Browser|AdminInventoryPages|Provisioning.*)$' \
+  ./internal/auth ./internal/httpapi ./cmd/shapebox
+```
+
+The membership test used a loopback HTTPS server with distinct administrator
+sessions for Chromium and the CLI. The project, account and members spanned
+multiple pages. The CLI observed no role after cancellation, then viewer,
+operator and no role after three confirmed browser edits. Chromium checked
+last-owner and disabled-account controls and signed back in as a project
+owner without platform privileges. The editor was hidden and the inventory
+request returned HTTP 401. The database tests separately exercised lock
+contention and authority changes. Installed acceptance, real provider mapping
+and active transport revocation remain separate checks.
