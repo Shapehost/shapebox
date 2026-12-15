@@ -70,6 +70,16 @@ and 28 seconds for generation. The first adds nine seconds of preflight.
 The test checks ordering and reports the observed interval. Its fixture
 does not enforce the control plane's freshness rule.
 
+On 15 December 2026 the `preflight` case at `05975d3f6` ran under Go
+1.27.3 on Linux ARM64 in a one-CPU container with loopback only. The
+smoke reply arrived 83.087 seconds after the first heartbeat. Preflight
+started 1.016 seconds later and took 9.009 seconds. Generation took
+28.004 seconds. The second heartbeat arrived **121.122 seconds** after
+the first, 1.122 seconds beyond the limit. The earlier [28-second
+control](reports/heartbeat-spacing-2026-12-15.md) used a different
+revision. Neither synthetic run establishes the cause of an installed
+delay.
+
 Distinguish these outcomes when reading inventory.
 
 - If only the heartbeat expires, the last policy approval can remain
