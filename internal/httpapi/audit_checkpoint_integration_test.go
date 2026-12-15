@@ -3,6 +3,8 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -84,6 +86,19 @@ func TestSuspendResumeRoutesFailClosedOnHeldHead(t *testing.T) {
 	result := hostruntime.SuspendResult{Version: 1, Command: sc, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: command.OperationID, CommandSHA256: command.SHA256(), HostBootID: compat.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 1}, ReceiptSHA256: h, ExitedAt: sc.IssuedAt}, CompletedAt: sc.IssuedAt}
 	raw, _ := json.Marshal(result)
 	node := authzRequest{method: "POST", path: "/v1/nodes/checkpoints/suspend-complete", body: string(raw), contentType: "application/json", clientCert: f.nodeCert}
+	// The same valid receipt must confer no authority on a different
+	// enrolled node, either before settlement or on the replay path.
+	other := node
+	other.clientCert = otherQualifiedNode(t, f)
+	denyOther := func() {
+		t.Helper()
+		before := f.digest(t)
+		if got := f.do(t, other); !authzRefusal(got) {
+			t.Fatal("other node submitted suspend receipt", got.status)
+		}
+		authzSameDigest(t, "other node suspend receipt", before, f.digest(t))
+	}
+	denyOther()
 	if got := heldHead(t, f, node); got.status != 503 || strings.TrimSpace(got.body) != unavailable || count(`SELECT count(*) FROM machine_checkpoints WHERE id=$1 AND state='suspending' AND suspend_receipt IS NULL`, cp.ID) != 1 {
 		t.Fatal("suspend receipt settled without its event", got)
 	}
@@ -93,8 +108,11 @@ func TestSuspendResumeRoutesFailClosedOnHeldHead(t *testing.T) {
 	if got := f.do(t, node); got.status != 200 || !strings.Contains(got.body, `"replayed":true`) {
 		t.Fatal("suspend receipt replay", got)
 	}
+	denyOther()
+	fingerprint := sha256.Sum256(f.nodeCert.Raw)
+	digest := sha256.Sum256(raw)
 	suspendOp := cp.Discovery.Source.SuspendOperationID
-	if n := count(`SELECT count(*) FROM audit_events WHERE action='machine.suspend' AND target_id=$1 AND operation_id=$2 AND actor_kind='node' AND actor_id='node-a' AND authn_method='node_mtls' AND outcome='succeeded' AND octet_length(node_cert_fingerprint)=32 AND length(details->>'receipt_sha256')=64`, m.ID, suspendOp); n != 1 || len(routeEvents(t, f, "machine.suspend", m.ID)) != 2 {
+	if n := count(`SELECT count(*) FROM audit_events WHERE action='machine.suspend' AND target_id=$1 AND operation_id=$2 AND actor_kind='node' AND actor_id='node-a' AND authn_method='node_mtls' AND outcome='succeeded' AND node_cert_fingerprint=$3 AND details->>'receipt_sha256'=$4`, m.ID, suspendOp, fingerprint[:], hex.EncodeToString(digest[:])); n != 1 || len(routeEvents(t, f, "machine.suspend", m.ID)) != 2 {
 		t.Fatal("suspend completion", n)
 	}
 

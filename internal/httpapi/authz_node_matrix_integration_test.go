@@ -81,6 +81,15 @@ func authzLeaf(t *testing.T, serial *big.Int) *x509.Certificate {
 	return cert
 }
 
+func otherQualifiedNode(t *testing.T, f *authzFixture) *x509.Certificate {
+	t.Helper()
+	ctx, db := f.ctx, f.db
+	manifest := map[string]string{"architecture": "amd64", "helper": strings.Repeat("1", 64), "firecracker": strings.Repeat("2", 64), "jailer": strings.Repeat("3", 64), "kernel": strings.Repeat("4", 64), "rootfs": strings.Repeat("5", 64), "data_disk": strings.Repeat("6", 64)}
+	manifestRaw, _ := json.Marshal(manifest)
+	qualifiedNodeAt(t, db, ctx, "node-x", strings.Repeat("b", 32), "bb", string(manifestRaw), transitiontest.QualificationGeneration(), strings.Repeat("e", 64))
+	return terminalNodeCert(t, db, ctx, "node-x")
+}
+
 func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 	t.Helper()
 	x := &authzNodeMatrix{f: f, victim: map[string]authzNodeValues{}, ghost: map[string]authzNodeValues{}}
@@ -123,10 +132,7 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 	// certificate of its own and no work. It reports the victim's generation,
 	// so a lookup that dropped its node filter would find the victim's
 	// qualification consistent with the caller's own node state.
-	manifest := map[string]string{"architecture": "amd64", "helper": strings.Repeat("1", 64), "firecracker": strings.Repeat("2", 64), "jailer": strings.Repeat("3", 64), "kernel": strings.Repeat("4", 64), "rootfs": strings.Repeat("5", 64), "data_disk": strings.Repeat("6", 64)}
-	manifestRaw, _ := json.Marshal(manifest)
-	qualifiedNodeAt(t, db, ctx, "node-x", strings.Repeat("b", 32), "bb", string(manifestRaw), transitiontest.QualificationGeneration(), strings.Repeat("e", 64))
-	x.attacker = terminalNodeCert(t, db, ctx, "node-x")
+	x.attacker = otherQualifiedNode(t, f)
 
 	// Certificates that must not authenticate: never enrolled, the victim's
 	// rotated-out predecessor, its predecessor after the overlap ended, and
