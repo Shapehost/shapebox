@@ -194,3 +194,23 @@ do not establish installed recovery, provider behavior or guest boot.
 go test -race -count=10 -run '^TestSDKRestoreAfterInterruptedDataGET$' ./internal/snapshotstore
 go test -race -count=1 ./internal/snapshotstore ./internal/snapshotexport ./internal/snapshotpublication
 ```
+
+### Node retry and abort threshold
+
+At `42dc8f20e` the [node test](../../internal/nodeclient/publication_restore_failure_test.go)
+returned a single byte before the store reported unavailability. This
+exercise uses a simulated control plane and helper. With the original
+readers from `fbaa0087b`, the first attempt reported
+`integrity_mismatch` on both manifest versions. With the corrected
+readers, five successive attempts each reported `store_unreadable`.
+The simulated control plane counted zero failures toward abort.
+Neither disk received partial bytes. After the backoff, restoring
+normal reads produced one seal of the expected disk pair and no abort.
+
+Ten shuffled race runs on isolated Linux ARM64 with Go 1.27.3 also
+checked the terminal threshold for missing and corrupt data, mixed
+failure classes and recovery after repairing a second disk.
+
+```sh
+go test -race -count=10 -shuffle=on -run '^TestPublicationRestore(InterruptedChunk|LateDataFailure|TerminalAtFifth|MixedClasses)' ./internal/nodeclient
+```
