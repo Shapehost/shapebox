@@ -2628,3 +2628,21 @@ all exceeded 30 seconds. Three [Android collector runs](../../runbooks/android-q
 rejected inconsistent synthetic database records. At `5601b2853`, an
 Android panel without display information also invalidates a desktop
 opened independently. A focused rerun passed 99 tests including Chromium.
+
+### Recovery and route checks on 16 December
+
+- [Paired inventory review](../../reports/paired-teardown-2026-12-16.md)
+  at `cfdcd82af` passed 24 cases while preserving both inventory blockers.
+  The witness is synthetic. The installed mixed history remains held.
+- At `fa4af330e`, 42 snapshot tests passed with PostgreSQL and race
+  detection. Retrying the first stop after restart returns its historical
+  result. A new stop and its retries supply the digest for the next snapshot.
+- [Preview renewal](../../runbooks/preview-domain.md) at `234008006` checks
+  the admitted origin even when a ticket and its bootstrap URL agree with
+  each other. Fifteen JavaScript tests and four Go tests passed.
+- [Download recovery](../../file-streaming-implementation.md) at `982d2bacd`
+  keeps verified bytes in the open panel after a lost release reply.
+  A matching release is required before Save becomes available.
+- [Android CLI checks](../../android-limitations-and-fork.md) at `36d39a5c6`
+  validate the operation and runtime before reporting a typed result.
+  The guest and recorder still check the private upload digest.
