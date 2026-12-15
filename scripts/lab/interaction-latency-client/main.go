@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -351,13 +352,22 @@ func nonce() string {
 
 // ---- terminal ----
 
+// A zero cursor is valid, so distinguish it from an absent offset.
+type terminalReply struct {
+	Status       string  `json:"status"`
+	NextSequence uint64  `json:"next_sequence,omitempty"`
+	FirstOffset  *uint64 `json:"first_offset,omitempty"`
+	NextOffset   *uint64 `json:"next_offset,omitempty"`
+	Data         []byte  `json:"data,omitempty"`
+}
+
 type exchanger interface {
-	exchange(ctx context.Context, frame map[string]any) (map[string]any, error)
+	exchange(ctx context.Context, frame map[string]any) (*terminalReply, error)
 }
 
 type wsExchanger struct{ w *websocket.Conn }
 
-func (x wsExchanger) exchange(ctx context.Context, frame map[string]any) (map[string]any, error) {
+func (x wsExchanger) exchange(ctx context.Context, frame map[string]any) (*terminalReply, error) {
 	short, cancel := context.WithTimeout(ctx, sampleDeadline)
 	defer cancel()
 	b, _ := json.Marshal(frame)
@@ -368,11 +378,11 @@ func (x wsExchanger) exchange(ctx context.Context, frame map[string]any) (map[st
 	if e != nil {
 		return nil, errors.New("terminal frame read failed")
 	}
-	var r map[string]any
-	if json.Unmarshal(b, &r) != nil {
-		return nil, errors.New("terminal frame is not JSON")
+	var r terminalReply
+	if jsonv2.Unmarshal(b, &r) != nil {
+		return nil, errors.New("invalid terminal reply")
 	}
-	return r, nil
+	return &r, nil
 }
 
 func (c *client) terminal(ctx context.Context, r *Receipt) ([]Sample, error) {
@@ -408,25 +418,24 @@ func (c *client) terminal(ctx context.Context, r *Receipt) ([]Sample, error) {
 	short, cancel := context.WithTimeout(ctx, 10*time.Second)
 	_, b, e := w.Read(short)
 	cancel()
-	var opened map[string]any
-	if e != nil || json.Unmarshal(b, &opened) != nil {
+	var opened terminalReply
+	if e != nil || jsonv2.Unmarshal(b, &opened) != nil {
 		return nil, errors.New("terminal open frame missing")
 	}
-	if opened["status"] != "running" {
+	if opened.Status != "running" {
 		return nil, errors.New("terminal is not running")
 	}
-	seq, ok := opened["next_sequence"].(float64)
-	if !ok || seq < 1 {
+	if opened.NextSequence == 0 {
 		return nil, errors.New("terminal open frame has no sequence")
 	}
 	r.Stage = "measure"
-	t := &termSession{x: wsExchanger{w}, seq: uint64(seq)}
+	t := &termSession{x: wsExchanger{w}, seq: opened.NextSequence}
 	samples, e := t.measure(ctx, *c.cfg.Warmup, c.cfg.Samples, time.Duration(c.cfg.IntervalMS)*time.Millisecond)
 	if e != nil {
 		return samples, e
 	}
 	r.Stage = "close"
-	if res, e := t.x.exchange(ctx, map[string]any{"op": "close"}); e != nil || res["status"] != "closed" {
+	if res, e := t.x.exchange(ctx, map[string]any{"op": "close"}); e != nil || res.Status != "closed" {
 		return samples, errors.New("terminal close unconfirmed")
 	}
 	return samples, nil
@@ -441,26 +450,20 @@ type termSession struct {
 }
 
 func (t *termSession) read(ctx context.Context) ([]byte, error) {
-	res, e := t.x.exchange(ctx, map[string]any{"op": "read", "cursor": t.cursor, "max_bytes": 4096})
+	const maxRead = 4096
+	res, e := t.x.exchange(ctx, map[string]any{"op": "read", "cursor": t.cursor, "max_bytes": maxRead})
 	if e != nil {
 		return nil, e
 	}
-	if res["status"] != "running" {
+	if res.Status != "running" {
 		return nil, errors.New("terminal stopped during measurement")
 	}
-	next, ok := res["next_offset"].(float64)
-	if !ok || uint64(next) < t.cursor {
-		return nil, errors.New("terminal read has no valid next_offset")
+	if res.FirstOffset == nil || *res.FirstOffset > t.cursor || res.NextOffset == nil ||
+		*res.NextOffset < t.cursor || *res.NextOffset-t.cursor != uint64(len(res.Data)) || len(res.Data) > maxRead {
+		return nil, errors.New("terminal read offsets do not match output")
 	}
-	t.cursor = uint64(next)
-	var data []byte
-	if raw, ok := res["data"].(string); ok {
-		b, _ := json.Marshal(raw)
-		if json.Unmarshal(b, &data) != nil {
-			return nil, errors.New("terminal data is not base64")
-		}
-	}
-	return data, nil
+	t.cursor = *res.NextOffset
+	return res.Data, nil
 }
 
 func (t *termSession) input(ctx context.Context, data []byte) error {
@@ -468,7 +471,7 @@ func (t *termSession) input(ctx context.Context, data []byte) error {
 	if e != nil {
 		return e
 	}
-	if res["status"] != "running" || res["next_sequence"] != float64(t.seq+1) {
+	if res.Status != "running" || res.NextSequence == 0 || res.NextSequence != t.seq+1 {
 		return errors.New("terminal input not acknowledged")
 	}
 	t.seq++
