@@ -2,13 +2,17 @@
 # Run only on a fresh hosted runner. Never reuse an existing Compose deployment.
 set -euo pipefail
 umask 077
-[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
-[[ ${RUNNER_ARCH:-} == X64 && $(uname -sm) == 'Linux x86_64' ]]
-[[ -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} && -S /var/run/docker.sock ]]
-[[ $(docker context show) == default ]]
-[[ $(docker info --format '{{.OSType}}/{{.Architecture}}') == linux/x86_64 ]]
+refuse() {
+    echo 'R8 needs a clean GitHub-hosted Linux AMD64 runner and the pinned candidate' >&2
+    exit 1
+}
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || refuse
+[[ ${RUNNER_ARCH:-} == X64 && $(uname -sm) == 'Linux x86_64' ]] || refuse
+[[ -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} && -S /var/run/docker.sock ]] || refuse
+[[ $(docker context show) == default ]] || refuse
+[[ $(docker info --format '{{.OSType}}/{{.Architecture}}') == linux/x86_64 ]] || refuse
 revision=9545c092636a53499151e3402d8b0bd927f2363e
-[[ $(git rev-parse HEAD) == "$revision" && -z $(git status --porcelain --ignored) ]]
+[[ $(git rev-parse HEAD) == "$revision" && -z $(git status --porcelain --ignored) ]] || refuse
 # Fail before supplying any project variables. Do not print the environment.
 if compgen -e | grep -iE '^(agents_|shapebox_|compose_)' >/dev/null; then
     echo 'Unexpected inherited project settings' >&2
