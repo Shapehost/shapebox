@@ -67,7 +67,20 @@ func (c *Client) Provision(ctx context.Context, name, action, project, user stri
 	result, _, e := c.request(ctx, path, "POST", body, true)
 	return result, e
 }
+
+// ValidProvisionCursor accepts a single user or project ID.
+func ValidProvisionCursor(after string) bool {
+	return recoveryNode.MatchString(after)
+}
+
+// ProvisionInventory reads the first page.
 func (c *Client) ProvisionInventory(ctx context.Context, action, project string) (json.RawMessage, error) {
+	return c.ProvisionInventoryPage(ctx, action, project, "")
+}
+
+// ProvisionInventoryPage returns one page after the supplied ID. If truncated,
+// pass the last entry's ID with the same action and project to continue.
+func (c *Client) ProvisionInventoryPage(ctx context.Context, action, project, after string) (json.RawMessage, error) {
 	path := ""
 	switch action {
 	case "admin-users":
@@ -84,6 +97,12 @@ func (c *Client) ProvisionInventory(ctx context.Context, action, project string)
 	}
 	if action != "project-members" && project != "" {
 		return nil, errors.New("unexpected project")
+	}
+	if after != "" {
+		if !ValidProvisionCursor(after) {
+			return nil, errors.New("invalid provisioning inventory cursor")
+		}
+		path += "?after=" + after
 	}
 	result, _, e := c.request(ctx, path, "GET", nil, true)
 	return result, e
