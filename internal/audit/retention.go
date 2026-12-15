@@ -88,7 +88,7 @@ func (s *retentionScan) add(row Row) {
 // head pass verification in the same read-only snapshot.
 func ReviewRetention(ctx context.Context, db *sql.DB) (RetentionReview, error) {
 	var s retentionScan
-	receipt, err := verifyDatabase(ctx, db, 1, false, &s)
+	receipt, err := verifyDatabase(ctx, db, 1, false, &s, nil)
 	if err != nil {
 		return RetentionReview{}, err
 	}

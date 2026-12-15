@@ -31,6 +31,15 @@ type teardownSignedReview struct{ Body, Signature []byte }
 
 var reviewIdentity = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
+// Validate the full scope before the combined review reads audit history
+// or sends the first challenge to the independent witness.
+func (scope teardownReviewScope) valid() bool {
+	return scope.Schema != "" && reviewIdentity.MatchString(scope.Actor) && reviewIdentity.MatchString(scope.NodeID) &&
+		commandHash.MatchString(scope.GenerationSHA256) && commandHash.MatchString(scope.InstallPlanSHA256) &&
+		commandHash.MatchString(scope.Challenge) && commandID.MatchString(scope.QualificationChallengeID) &&
+		scope.Snapshot != 0 && scope.Key != [ed25519.PublicKeySize]byte{}
+}
+
 // reviewTeardown is private and offline. The signer is a trusted internal
 // operation, never an output channel. Only disclose after checking both the
 // external review scope and the full database projection again.
@@ -50,7 +59,7 @@ func (s *Store) reviewTeardown(ctx context.Context, source teardownReviewSource,
 	if err != nil {
 		return nil, err
 	}
-	if assignmentReviewExpired(ctx) || !reviewIdentity.MatchString(scope.Actor) || !reviewIdentity.MatchString(scope.NodeID) || !commandHash.MatchString(scope.GenerationSHA256) || !commandHash.MatchString(scope.InstallPlanSHA256) || !commandHash.MatchString(scope.Challenge) || !commandID.MatchString(scope.QualificationChallengeID) || scope.Snapshot == 0 || scope.Key == [ed25519.PublicKeySize]byte{} {
+	if assignmentReviewExpired(ctx) || !scope.valid() {
 		return nil, ErrConflict
 	}
 	start := clock()

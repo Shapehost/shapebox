@@ -3,12 +3,22 @@ package machines
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"database/sql"
 	"reflect"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
 )
+
+// Reject malformed authority before either entry point requests a SQL
+// connection. Only the complete chain and fresh challenges can verify it.
+func (a teardownAssignmentAuthority) validForRead() bool {
+	pin := a.Retained
+	return pin.WithinReviewLimit() && pin.Hash != [32]byte{} && reviewIdentity.MatchString(pin.NodeID) &&
+		commandHash.MatchString(pin.InstallPlanSHA256) && commandHash.MatchString(pin.GenerationSHA256) &&
+		a.Fetch != nil && len(a.Witness) == ed25519.PublicKeySize && [32]byte(a.Witness) != [32]byte{}
+}
 
 // Private assignment comparison only. The dedicated reader must have no
 // audit write access. All SQL ends before the independent witness is called.
@@ -23,9 +33,7 @@ func (s *Store) readTeardownAssignments(ctx context.Context, actor, expectedSche
 func (s *Store) readTeardownAssignmentsWithRefresh(ctx context.Context, actor, expectedSchema string, authority teardownAssignmentAuthority, refresh func(context.Context) error) (verifiedAssignmentHead, error) {
 	var zero verifiedAssignmentHead
 	pin := authority.Retained
-	if ctx == nil || assignmentReviewExpired(ctx) || expectedSchema == "" || s == nil || s.db == nil || !reviewIdentity.MatchString(actor) || !reviewIdentity.MatchString(pin.NodeID) ||
-		!commandHash.MatchString(pin.InstallPlanSHA256) || !commandHash.MatchString(pin.GenerationSHA256) ||
-		authority.Fetch == nil || len(authority.Witness) != 32 {
+	if ctx == nil || assignmentReviewExpired(ctx) || expectedSchema == "" || s == nil || s.db == nil || !reviewIdentity.MatchString(actor) || !authority.validForRead() {
 		return zero, ErrConflict
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

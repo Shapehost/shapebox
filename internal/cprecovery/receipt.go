@@ -103,7 +103,7 @@ func LoadReceipt(path string) (Receipt, error) {
 	if err != nil {
 		return r, errStartup
 	}
-	if strictJSON(raw, &r) != nil || (r.Format != receiptFormat && r.Format != receiptFormatV2) || !r.Completed || r.FailedStage != "" || (r.Mode != ModeFenced && r.Mode != ModeTakeover) || !schemaPattern.MatchString(r.Schema) || !hex64.MatchString(r.Migrations.PlanSHA256) || r.Migrations.Version < 1 {
+	if decodeRestoreEvidence(raw, &r) != nil || (r.Format != receiptFormat && r.Format != receiptFormatV2) || !r.Completed || r.FailedStage != "" || (r.Mode != ModeFenced && r.Mode != ModeTakeover) || !schemaPattern.MatchString(r.Schema) || !hex64.MatchString(r.Migrations.PlanSHA256) || r.Migrations.Version < 1 {
 		return Receipt{}, errStartup
 	}
 	if !hex64.MatchString(r.BackupManifestSHA256) || r.SourceOrigin == "" || r.TargetOrigin == "" || !validRecoveryPoint(r.SourceSnapshotAt, r.RestoredAt) {

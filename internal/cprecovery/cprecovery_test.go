@@ -501,6 +501,35 @@ func TestTakeoverRequiresMatchingAttestation(t *testing.T) {
 	if sum, err := (RestoreOptions{Mode: ModeTakeover, AttestationPath: write(good, 0o600)}).attestation(v); err != nil || !hex64.MatchString(sum) {
 		t.Fatal("valid attestation refused", err)
 	}
+	t.Run("case-only attestation field", func(t *testing.T) {
+		raw, err := json.Marshal(good)
+		field := []byte(`"no_writes_after_backup"`)
+		if err != nil || bytes.Count(raw, field) != 1 {
+			t.Fatal("invalid attestation fixture", err)
+		}
+		p := filepath.Join(privateDir(t), "attestation.json")
+		writeSecret(t, p, bytes.Replace(raw, field, []byte(`"NO_WRITES_AFTER_BACKUP"`), 1))
+		if _, err := (RestoreOptions{Mode: ModeTakeover, AttestationPath: p}).attestation(v); err == nil {
+			t.Error("accepted case-only attestation field")
+		}
+	})
+	// The conflicting statement precedes the valid member, so a decoder
+	// that keeps the last value would authorize takeover.
+	for _, field := range []string{
+		`"no_writes_after_backup":false`,
+		`"NO_WRITES_AFTER_BACKUP":false`,
+		`"original_external_origin":"https://other.example"`,
+	} {
+		raw, err := json.Marshal(good)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(privateDir(t), "conflicting.json")
+		writeSecret(t, p, append([]byte("{"+field+","), raw[1:]...))
+		if _, err := (RestoreOptions{Mode: ModeTakeover, AttestationPath: p}).attestation(v); err == nil {
+			t.Errorf("accepted conflicting attestation with %s", field)
+		}
+	}
 	if _, err := (RestoreOptions{Mode: ModeTakeover}).attestation(v); err == nil {
 		t.Fatal("takeover without attestation")
 	}
@@ -611,6 +640,24 @@ func TestReceiptGatesStartup(t *testing.T) {
 		edit(&bad)
 		if _, err := LoadReceipt(write(bad)); err == nil {
 			t.Fatal(name, "accepted")
+		}
+	}
+	for name, edit := range map[string][2]string{
+		"completion":            {`"completed":true`, `"completed":false,"completed":true`},
+		"case-only completion":  {`"completed":true`, `"Completed":true`},
+		"case alias":            {`"completed":true`, `"Completed":false,"completed":true`},
+		"escaped alias":         {`"completed":true`, `"\u0063ompleted":false,"completed":true`},
+		"nested artifact count": {`"verified":1`, `"verified":0,"verified":1`},
+		"merged migrations":     {`"migrations":{`, `"migrations":{"version":99},"migrations":{`},
+	} {
+		raw, err := json.Marshal(good)
+		if err != nil || bytes.Count(raw, []byte(edit[0])) != 1 {
+			t.Fatal("invalid receipt fixture", name, err)
+		}
+		p := filepath.Join(privateDir(t), "receipt.json")
+		writeSecret(t, p, bytes.Replace(raw, []byte(edit[0]), []byte(edit[1]), 1))
+		if _, err := LoadReceipt(p); !errors.Is(err, errStartup) {
+			t.Errorf("accepted malformed receipt %s: %v", name, err)
 		}
 	}
 	for _, extra := range []string{"}", "]", "null", `{"completed":false}`} {

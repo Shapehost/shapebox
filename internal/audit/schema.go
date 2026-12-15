@@ -7,9 +7,8 @@ import (
 	"strings"
 )
 
-// ErrSchema is a session whose current schema is missing or temporary, so
-// the audit tables cannot be named by a schema that a session setting or a
-// temporary table cannot redirect (SEC-91).
+// ErrSchema indicates a missing or temporary current schema, or a verifier
+// unable to resolve both permanent audit tables there (SEC-91).
 var ErrSchema = errors.New("audit: session has no permanent current schema for the audit tables")
 
 // schemaQuery resolves the session's current schema and whether it is a
@@ -57,4 +56,25 @@ type tables struct{ events, head, insert string }
 func tablesIn(schema string) tables {
 	s := quoteIdent(schema) + "."
 	return tables{events: s + "audit_events", head: s + "audit_chain_head", insert: strings.Replace(insertEventSQL, "audit_schema.", s, 1)}
+}
+
+// Require complete reads of both permanent tables. This also excludes
+// owner-defined views that could substitute a shorter history.
+func durableAuditTables(ctx context.Context, tx *sql.Tx, t tables) (bool, error) {
+	// PostgreSQL raises an error instead of silently filtering any rows.
+	if _, err := tx.ExecContext(ctx, "SET LOCAL row_security = off"); err != nil {
+		return false, err
+	}
+	// Keep both schema-qualified names bound through the last page.
+	// ACCESS SHARE permits ordinary appends and blocks a concurrent rename.
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE "+t.events+", "+t.head+" IN ACCESS SHARE MODE"); err != nil {
+		return false, err
+	}
+	var durable bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.count(*)=2
+ FROM pg_catalog.pg_class WHERE oid IN (pg_catalog.to_regclass($1),pg_catalog.to_regclass($2))
+ AND relkind='r' AND relpersistence='p'`, t.events, t.head).Scan(&durable); err != nil {
+		return false, err
+	}
+	return durable, nil
 }

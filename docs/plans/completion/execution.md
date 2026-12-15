@@ -2170,3 +2170,27 @@ The step 8 comparison accepted both unchanged and renumbered devices in a
 simulated new boot. It refused seven synthetic cases including a changed
 machine ID, filesystem or inode and missing boot evidence. An installed
 reboot still needs an independent observation.
+
+## Recovery and signed history on 15 December 2026
+
+At `5f33d1202` all 49 top-level audit tests passed with race detection
+and integration enabled on disposable PostgreSQL. Six teardown and two
+audit CLI tests passed in a second isolated run. The documentation checks,
+machine unit tests and vet of the audit, recovery and machine packages
+also passed.
+
+- S37 compares an externally supplied signed history with a read-only
+  database snapshot. The [checkpoint test](../../../internal/audit/checkpoint_integration_test.go)
+  distinguishes rewritten signed history from a shorter unsigned tail.
+  See [the limits](../../design/audit-log.md#detached-checkpoint-verification-on-15-december-2026).
+  Only test keys were used. No production checkpoint writer or export ran.
+- S04 rejected eight invalid combined requests and five invalid standalone
+  requests before opening the restricted audit connection. The control
+  requests reached that connection. Live witness and authority remain
+  required before L14.
+- S08 rechecked the locked journal and proposal deadlines across witness
+  calls. [The offline Linux tests](../../reports/upgrade-journal-witness-window-2026-12-15.md)
+  do not authorize apply or establish installed recovery.
+- S32 rejected conflicting field names and completed an encrypted
+  [two-cluster takeover rehearsal](../../reports/s32-restore-evidence-2026-12-15.md).
+  The independent installed target and guest checks remain open.

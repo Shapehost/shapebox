@@ -72,6 +72,11 @@ unless you pass `--allow-writer`. The receipt records that flag as `writer_role`
 On `fail`, keep the database as it is and treat the affected range as a security incident.
 Never repair the chain in place.
 
+The verifier requires both audit relations to be permanent base tables.
+If row-level security would filter the reader, PostgreSQL refuses the
+scan. Check the role and schema with the database administrator before
+retrying. Do not treat a failed read as an empty audit log.
+
 ## What it cannot detect yet
 
 The result is never plain `pass`. There is no per-row MAC, no signed checkpoint and no

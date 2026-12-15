@@ -1,12 +1,15 @@
 package serviceinstall
 
 import (
+	"context"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -206,6 +209,7 @@ func TestUpgradePlanJournalRecheck(t *testing.T) {
 
 func TestUpgradePlanAuthenticatedJournal(t *testing.T) {
 	j := newUpgradeJournal(t, 0)
+	journalOK(t, os.Chmod(j.data.Name(), 0700))
 	f, releases := archivedUpgradeFixture(t)
 	pub, key, err := ed25519.GenerateKey(nil)
 	journalOK(t, err)
@@ -261,5 +265,110 @@ func TestUpgradePlanAuthenticatedJournal(t *testing.T) {
 			journalOK(t, os.RemoveAll(dir))
 			check(-1)
 		}
+	}
+}
+
+// Both inventory challenges and the proposal clock can outlive the scanner's
+// double read. A stable signed head must not conceal a changed local journal.
+func TestUpgradePlanJournalWitnessWindow(t *testing.T) {
+	for _, name := range []string{"stable", "unlocked", "shared", "first replacement", "late replacement", "late pending", "late unlock", "late data rename", "clock pending"} {
+		t.Run(name, func(t *testing.T) {
+			c := newLockedCatalogFixture(t, "after rollback")
+			data, source := c.j.data, c.s
+			fetch := source.Fetch
+			reads := 0
+			switch name {
+			case "unlocked":
+				journalOK(t, unix.Flock(int(data.Fd()), unix.LOCK_UN))
+			case "shared":
+				journalOK(t, unix.Flock(int(data.Fd()), unix.LOCK_SH))
+			}
+			source.Fetch = func(ctx context.Context, node string, nonce [32]byte) (upgradeCurrentReply, error) {
+				reads++
+				reply, err := fetch(ctx, node, nonce)
+				switch {
+				case name == "first replacement" && reads == 1, name == "late replacement" && reads == 2:
+					path := data.Name() + "/service-install/complete.json"
+					b, err := os.ReadFile(path)
+					journalOK(t, err)
+					journalOK(t, os.WriteFile(path+".new", b, 0600))
+					journalOK(t, os.Rename(path+".new", path))
+				case name == "late pending" && reads == 2:
+					journalOK(t, os.Symlink("missing", c.j.pending))
+				case name == "late unlock" && reads == 2:
+					journalOK(t, unix.Flock(int(data.Fd()), unix.LOCK_UN))
+				case name == "late data rename" && reads == 2:
+					moved := data.Name() + ".moved"
+					journalOK(t, os.Rename(data.Name(), moved))
+					t.Cleanup(func() { journalOK(t, os.Rename(moved, data.Name())) })
+				}
+				return reply, err
+			}
+			if name == "clock pending" {
+				next := nextUpgradeFixture(t, c.f)
+				called := false
+				next.Clock = func() time.Time {
+					called = true
+					journalOK(t, os.WriteFile(c.j.pending, nil, 0600))
+					return c.f.now
+				}
+				if err := source.checkNext(t.Context(), data, next); !called || reads != 2 || err != ErrRecoveryRequired {
+					t.Fatalf("late pending at clock: called=%t reads=%d err=%v", called, reads, err)
+				}
+				return
+			}
+			used, err := source.readJournal(t.Context(), data)
+			if name == "stable" {
+				if reads != 2 || err != nil || len(used) != 1 {
+					t.Fatalf("clean journal: reads=%d used=%v err=%v", reads, used, err)
+				}
+				return
+			}
+			if used != nil || err != ErrRecoveryRequired {
+				t.Fatalf("unsafe journal returned %v, %v", used, err)
+			}
+			if name == "unlocked" || name == "shared" {
+				if reads != 0 {
+					t.Fatal("challenged witness without exclusive lock")
+				}
+			} else if name != "first replacement" && reads != 2 {
+				t.Fatal("did not reach second challenge")
+			}
+		})
+	}
+}
+
+func TestUpgradePlanJournalElapsed(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		certificate bool
+		elapsed     time.Duration
+		want        error
+	}{
+		{"before grant expiry", false, time.Second - time.Nanosecond, nil},
+		{"at grant expiry", false, time.Second, ErrRecoveryRequired},
+		{"at certificate margin", true, time.Second, nil},
+		{"below certificate margin", true, time.Second + time.Nanosecond, ErrRecoveryRequired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newLockedCatalogFixture(t, "after rollback")
+			if tc.certificate {
+				c.f.e.CertificateExpires = c.f.now.Add(30*time.Minute + time.Second)
+			} else {
+				c.f.a.ExpiresAt = c.f.now.Add(time.Second)
+			}
+			next := nextUpgradeFixture(t, c.f)
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				next.Clock = func() time.Time {
+					calls++
+					time.Sleep(tc.elapsed)
+					return c.f.now
+				}
+				if err := c.s.checkNext(t.Context(), c.j.data, next); err != tc.want || calls != 1 {
+					t.Fatalf("clock calls=%d err=%v, want one call and %v", calls, err, tc.want)
+				}
+			})
+		})
 	}
 }
