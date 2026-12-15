@@ -38,6 +38,11 @@ func TestTeardownJointOrdinaryInventory(t *testing.T) {
 	if !filepath.IsAbs(child) {
 		t.Fatal("expected absolute inventory fixture path")
 	}
+	t.Run("single", func(t *testing.T) { jointOrdinaryInventory(t, child, false) })
+	t.Run("restart", func(t *testing.T) { jointOrdinaryInventory(t, child, true) })
+}
+
+func jointOrdinaryInventory(t *testing.T, child string, restart bool) {
 	f, _, pool := assignmentReaderFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
@@ -122,10 +127,10 @@ func TestTeardownJointOrdinaryInventory(t *testing.T) {
 	defer func() { machinesDatabase = prior }()
 	s, db, _, _ := admissionFixture(t)
 	auditSigner(t, s)
-	c, cert := jointInventoryCommand(t, ctx, s, db, q)
-	owner := hostruntime.RecoveryOwnerClaim{OwnerOperationID: c.OperationID, MachineID: c.MachineID, ProjectID: execProject}
-	send(jointtest.Start{Owner: owner, CommandSHA256: c.SHA256()})
-	observe := func(state, key string) hostruntime.PersistentStatus {
+	first, cert := jointInventoryCommand(t, ctx, s, db, q)
+	owner := hostruntime.RecoveryOwnerClaim{OwnerOperationID: first.OperationID, MachineID: first.MachineID, ProjectID: execProject}
+	send(jointtest.Start{Owner: owner, CommandSHA256: first.SHA256(), Restart: restart})
+	observe := func(c Command, state, key string) hostruntime.PersistentStatus {
 		t.Helper()
 		var status hostruntime.PersistentStatus
 		receive(&status)
@@ -157,25 +162,63 @@ func TestTeardownJointOrdinaryInventory(t *testing.T) {
 		}
 		return status
 	}
-	observe("running", "3")
-	stop, _, err := s.Stop(ctx, "operator", execProject, c.MachineID, "stop")
+	runToStop := func(c Command) hostruntime.PersistentStatus {
+		t.Helper()
+		observe(c, "running", "3")
+		stop, replayed, err := s.Stop(ctx, "operator", execProject, c.MachineID, fmt.Sprintf("stop-%d", c.Generation))
+		if err != nil || replayed || stop.CreateOperationID != c.OperationID {
+			t.Fatal("request stop", err)
+		}
+		auth, err := s.AuthorizeStop(ctx, cert, c.OperationID, c.SHA256())
+		if err != nil || auth.StopOperationID != stop.OperationID {
+			t.Fatal("authorize stop", err)
+		}
+		send(jointtest.Stop{OperationID: stop.OperationID})
+		stopped := observe(c, "stopped", "4")
+		result := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped}
+		done, replayed, err := s.CompleteStop(ctx, cert, result)
+		if err != nil || replayed || !done.ComputeReleased || !done.ReservationsHeld {
+			t.Fatal("complete stop", err)
+		}
+		return stopped
+	}
+
+	// A restart changes the assignment and terminal operation, but the
+	// retained disk pair still belongs to the original create operation.
+	head := first
+	stopped := runToStop(first)
+	if restart {
+		m, replayed, err := s.Start(ctx, "operator", execProject, first.MachineID, "restart")
+		if err != nil || replayed {
+			t.Fatal("request restart", err)
+		}
+		next, err := s.NextCommand(ctx, cert)
+		if err != nil || next == nil || next.Version != 2 || next.Generation != 2 || next.ColdOrigin != nil ||
+			next.OperationID != m.CurrentOperationID || next.AssignmentID != m.AssignmentID || next.AssignmentID == first.AssignmentID ||
+			next.MachineID != first.MachineID || next.NodeID != first.NodeID || next.NodeGeneration != first.NodeGeneration ||
+			next.PreviousOperationID != first.OperationID || next.PreviousCommandSHA256 != first.SHA256() ||
+			next.DiskOwnerOperationID != owner.OwnerOperationID || next.OperationID == first.OperationID {
+			t.Fatal("restart delivery lost its original assignment", err)
+		}
+		head = *next
+		if _, err := s.AckCommand(ctx, cert, head.OperationID, head.SHA256()); err != nil {
+			t.Fatal("acknowledge restart", err)
+		}
+		if _, err := s.AuthorizeStart(ctx, cert, head.OperationID, head.SHA256()); err != nil {
+			t.Fatal("authorize restart", err)
+		}
+		send(hostruntime.RestartSpec{
+			OperationID: head.OperationID, CommandSHA256: head.SHA256(),
+			PreviousOperationID: head.PreviousOperationID, PreviousCommandSHA256: head.PreviousCommandSHA256,
+			DiskOwnerOperationID: head.DiskOwnerOperationID, Generation: head.Generation,
+		})
+		stopped = runToStop(head)
+	}
+	d, _, err := s.Delete(ctx, "operator", execProject, head.MachineID, "delete")
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth, err := s.AuthorizeStop(ctx, cert, c.OperationID, c.SHA256())
-	if err != nil || auth.StopOperationID != stop.OperationID {
-		t.Fatal("authorize stop", err)
-	}
-	send(jointtest.Stop{OperationID: stop.OperationID})
-	stopped := observe("stopped", "4")
-	if _, _, err = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped}); err != nil {
-		t.Fatal("complete stop", err)
-	}
-	d, _, err := s.Delete(ctx, "operator", execProject, c.MachineID, "delete")
-	if err != nil {
-		t.Fatal(err)
-	}
-	deletion, err := s.AuthorizeDelete(ctx, cert, c.OperationID, c.SHA256())
+	deletion, err := s.AuthorizeDelete(ctx, cert, head.OperationID, head.SHA256())
 	if err != nil || deletion.DeleteOperationID != d.OperationID {
 		t.Fatal("authorize delete", err)
 	}
@@ -185,7 +228,7 @@ func TestTeardownJointOrdinaryInventory(t *testing.T) {
 	if done, replayed, err := s.CompleteDelete(ctx, cert, receipt); err != nil || replayed || !done.ResourcesReleased {
 		t.Fatal("complete delete", done, err)
 	}
-	if _, err = s.SetNodeMaintenanceMode(ctx, "admin", c.NodeID, NodeMaintenanceTransition{From: NodeModeActive, To: NodeModeCordoned}); err != nil {
+	if _, err = s.SetNodeMaintenanceMode(ctx, "admin", head.NodeID, NodeMaintenanceTransition{From: NodeModeActive, To: NodeModeCordoned}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -197,18 +240,30 @@ func TestTeardownJointOrdinaryInventory(t *testing.T) {
 	}
 	var nonce [32]byte
 	rand.Read(nonce[:])
-	scope := teardownReviewScope{Schema: f.Schema, Actor: "admin", NodeID: c.NodeID, GenerationSHA256: c.NodeGeneration, QualificationChallengeID: q.Receipt.OperationID, InstallPlanSHA256: plan.Digest, Challenge: fmt.Sprintf("%x", nonce), Snapshot: 1, Key: [32]byte(pub)}
-	set, _ := fixtureAssignment(scope, c)
+	scope := teardownReviewScope{Schema: f.Schema, Actor: "admin", NodeID: head.NodeID, GenerationSHA256: head.NodeGeneration, QualificationChallengeID: q.Receipt.OperationID, InstallPlanSHA256: plan.Digest, Challenge: fmt.Sprintf("%x", nonce), Snapshot: 1, Key: [32]byte(pub)}
+	set, _ := fixtureAssignment(scope, first)
+	set.Owners[0].HeadOperationID = head.OperationID
+	set.Owners[0].CommandSHA256 = head.SHA256()
+	digest := func(v any) string {
+		t.Helper()
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%x", sha256.Sum256(b))
+	}
+	want := teardownproof.Terminal{Owner: owner, HeadOperationID: head.OperationID, GenerationSHA256: head.NodeGeneration,
+		StopSHA256: digest(stopped), DeleteSHA256: digest(receipt)}
 	inspectAssignmentExport(t, db, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
-		if p.Evidence == nil || p.Evidence.Paired != nil || len(p.Evidence.Owners) != 1 || p.Evidence.Owners[0].Owner != owner {
-			t.Fatal("expected a single ordinary owner")
+		if p.Evidence == nil || p.Evidence.Paired != nil || len(p.Evidence.Owners) != 1 || p.Evidence.Owners[0] != want {
+			t.Fatal("expected the original owner and exact final Linux receipts")
 		}
 		send(jointtest.Review{Signed: signed, Actor: scope.Actor, Challenge: scope.Challenge, ExportSHA256: p.ExportSHA256, Snapshot: scope.Snapshot, Key: scope.Key, Head: p.Head, Witness: p.Authority.Witness})
 		// Three challenges on success and one before refusing the altered local deletion.
 		for range 4 {
 			var challenge jointtest.Challenge
 			receive(&challenge)
-			tip, sig, err := p.Authority.Fetch(ctx, c.NodeID, challenge.Nonce)
+			tip, sig, err := p.Authority.Fetch(ctx, head.NodeID, challenge.Nonce)
 			if err != nil || tip != p.Head.Anchor {
 				t.Fatal("witness mismatch", err)
 			}
