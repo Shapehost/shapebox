@@ -1,4 +1,4 @@
-"""Unsigned SPDX projection of the Ubuntu package table in the December B.3a transfer."""
+"""Unsigned SPDX projection of the Ubuntu package table in the December B.3a transfers."""
 import argparse
 import hashlib
 import json
@@ -8,16 +8,34 @@ import re
 import stat
 import sys
 import tarfile
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from guest_inventory import checksums, require, sha
 
 
-# Independently published in docs/reports/android-builder-2026-12-14.md.
-TRANSFER = '94b2429123dd82948ea9540c7fafa5693da148f67094f252a0fa245ee3291010'
-SIZE = 1139792372
-MANIFEST = '39e809338ee225d62377ee0c72699e50b2e4b0690a4587b1132cdc901960b1b2'
-ROOT = '9b4b29d9a882c510a3537c1747574031ec7a8ed0faf4e28946a88330efb4d209'
+class Transfer(NamedTuple):
+    size: int
+    digest: str
+    manifest: str
+    root: str
+
+
+# Each set comes from docs/reports/android-builder-<date>.md. Never infer
+# the selected candidate from the bytes or file name under review.
+DEFAULT_DATE = '2026-12-14'
+TRANSFERS = {
+    '2026-12-14': Transfer(
+        1139792372,
+        '94b2429123dd82948ea9540c7fafa5693da148f67094f252a0fa245ee3291010',
+        '39e809338ee225d62377ee0c72699e50b2e4b0690a4587b1132cdc901960b1b2',
+        '9b4b29d9a882c510a3537c1747574031ec7a8ed0faf4e28946a88330efb4d209'),
+    '2026-12-15': Transfer(
+        1139803709,
+        '221413a88f38f790939ed77c7a8e7b0534c170f037afd87facf00560c77df0dc',
+        'eae6b8bcf8de5e6fea65ee1a3221fe8b83859015e52b7d8c6488175892788580',
+        '8fffe318415c34ef342085b8204461074588f040b403915ae50c3d3da0c2ae15'),
+}
 
 # scripts/lab/build-android-rootfs.sh runs dpkg-query before building the disks.
 DOCKER = '5:29.9.3-1~ubuntu.24.04~noble'
@@ -37,7 +55,7 @@ def versions(raw):
     return rows
 
 
-def table(stream):
+def table(stream, transfer):
     # The complete compressed digest pins the order and uniqueness of members.
     # Stop at the table, before the builder and both ext4 disks.
     with tarfile.open(fileobj=stream, mode='r|gz') as archive:
@@ -49,9 +67,9 @@ def table(stream):
 
         with archive.extractfile(member('SHA256SUMS', 4096)) as f:
             raw = f.read()
-        require(sha(raw) == MANIFEST, 'wrong candidate manifest')
+        require(sha(raw) == transfer.manifest, 'wrong candidate manifest')
         pins = checksums(raw)
-        require(len(pins) == 14 and pins['root.ext4'] == ROOT, 'wrong candidate')
+        require(len(pins) == 14 and pins['root.ext4'] == transfer.root, 'wrong candidate')
         member('base.tar.gz', 1 << 30)
         member('docker.asc', 64 << 10)
         member('guest-agent', 64 << 20)
@@ -61,25 +79,26 @@ def table(stream):
         return raw
 
 
-def inventory(path):
+def inventory(path, build_date=DEFAULT_DATE):
+    transfer = TRANSFERS[build_date]
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, 'rb') as stream:
         before = os.fstat(fd)
-        require(stat.S_ISREG(before.st_mode) and before.st_size == SIZE, 'wrong transfer type or size')
+        require(stat.S_ISREG(before.st_mode) and before.st_size == transfer.size, 'wrong transfer type or size')
         digest = hashlib.sha256()
-        for _ in range(0, SIZE, 1 << 20):
+        for _ in range(0, transfer.size, 1 << 20):
             digest.update(stream.read(1 << 20))
-        require(digest.hexdigest() == TRANSFER, 'unexpected transfer digest')
+        require(digest.hexdigest() == transfer.digest, 'unexpected transfer digest')
         stream.seek(0)
-        raw = table(stream)
+        raw = table(stream, transfer)
         require(os.fstat(fd).st_ctime_ns == before.st_ctime_ns, 'transfer changed during review')
 
     root = 'SPDXRef-AndroidGuest'
     common = dict(downloadLocation='NOASSERTION', filesAnalyzed=False, licenseConcluded='NOASSERTION',
                   licenseDeclared='NOASSERTION', copyrightText='NOASSERTION')
     packages = [dict(common, SPDXID=root, name='android-ubuntu-root.ext4', primaryPackagePurpose='OPERATING_SYSTEM',
-                     checksums=[dict(algorithm='SHA256', checksumValue=ROOT)],
-                     sourceInfo='Recorded root disk digest from SHA256SUMS, SHA256 ' + MANIFEST)]
+                     checksums=[dict(algorithm='SHA256', checksumValue=transfer.root)],
+                     sourceInfo='Recorded root disk digest from SHA256SUMS, SHA256 ' + transfer.manifest)]
     relationships = []
     for index, (name, version) in enumerate(sorted(versions(raw).items())):
         ref = 'SPDXRef-deb-' + str(index)
@@ -91,18 +110,27 @@ def inventory(path):
                                   comment='Listed during guest construction before disk creation.'))
     return dict(spdxVersion='SPDX-2.3', dataLicense='CC0-1.0', SPDXID='SPDXRef-DOCUMENT',
                 name='shapebox-android-ubuntu-guest',
-                documentNamespace='https://spdx.org/spdxdocs/shapebox-android-' + TRANSFER,
+                documentNamespace='https://spdx.org/spdxdocs/shapebox-android-' + transfer.digest,
                 creationInfo=dict(created='1970-01-01T00:00:00Z', creators=['Tool: android_guest_inventory.py']),
                 comment='Unsigned package records only. No disk inspection, ReDroid inventory, installation status '
                         'or package architecture. Package table SHA256 ' + sha(raw),
                 documentDescribes=[root], packages=packages, relationships=relationships)
 
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('--build-date', choices=TRANSFERS, action='append',
+                        help='select one published transfer (default 2026-12-14)')
     parser.add_argument('transfer', type=Path)
+    args = parser.parse_args(argv)
+    if args.build_date and len(args.build_date) != 1:
+        parser.error('specify --build-date only once')
     try:
-        doc = inventory(parser.parse_args().transfer)
+        doc = inventory(args.transfer, args.build_date[0] if args.build_date else DEFAULT_DATE)
     except (OSError, EOFError, ValueError, KeyError, tarfile.TarError):
         parser.error('inconsistent or unreadable Android transfer')
     print(json.dumps(doc, sort_keys=True, indent=2))
+
+
+if __name__ == '__main__':
+    main()

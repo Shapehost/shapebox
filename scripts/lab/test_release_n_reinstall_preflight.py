@@ -1,12 +1,14 @@
 """Synthetic baseline observations only. No account or service probes."""
 import ast
 import copy
+import hashlib
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
 from types import SimpleNamespace
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -43,6 +45,117 @@ def retained():
 
 def assess(doc):
     return check.assess(json.dumps(doc).encode())
+
+
+class DefaultMountTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.approval = Path(tmp.name) / 'approval.json'
+        self.target = dict(machine_id_hash='a'*64, boot_id='11111111-2222-3333-4444-555555555555',
+                           filesystem_uuid='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+                           mount_id='74', data_device=2049, data_inode=128)
+        self.approve(target=self.target)
+
+    def approve(self, **fields):
+        raw = json.dumps(fields).encode()
+        self.approval.write_bytes(raw)
+        self.approval.chmod(0o600)
+        self.pin = hashlib.sha256(raw).hexdigest()
+
+    def observation(self, **counts):
+        o = baseline_v2(**counts)
+        data = '/var/lib/shapebox'
+        o['version'] = 3
+        o['paths'] = {path.replace(check.DATA + '/', data + '/'): 'absent' for path in check.PATHS}
+        for path in (check.DATA, data + '/service-upgrade', data + '/workspace', data + '/recovery-registry', data + '/release-n-runtime'):
+            o['paths'][path] = 'absent'
+        o['storage'].update(data_dir=data, target=self.target.copy())
+        prior = o['teardown']
+        prior['markers'] = dict(version=3, data_dir=data, target=self.target.copy(),
+                                legacy_root_absent=True, counts=prior['markers'])
+        return o
+
+    def review(self, o):
+        return check.assess(json.dumps(o).encode(), default_approval=(self.approval, self.pin))
+
+    def test_default_mount_requires_explicit_mode_and_matching_private_approval(self):
+        o = self.observation()
+        self.assertEqual(self.review(o), dict(assess(baseline_v2()), scope='offline-default-mount-baseline-v3'))
+        for old in (baseline(), baseline_v2()):
+            with self.assertRaises(ValueError):
+                self.review(old)
+        with self.assertRaises(ValueError):
+            assess(o)
+        self.approve(data_dir='/var/lib/shapebox', target=self.target)
+        for pin, mode, accepted in ((self.pin, 0o600, True), ('0'*64, 0o600, False),
+                                    (self.pin, 0o644, False)):
+            self.approval.chmod(mode)
+            proc = subprocess.run([sys.executable, '-IB', check.__file__, '--require-v3', str(self.approval), pin],
+                                  input=json.dumps(o).encode(), capture_output=True, timeout=5)
+            self.assertNotIn(self.target['boot_id'].encode(), proc.stdout + proc.stderr)
+            self.assertEqual(proc.returncode, 0 if accepted else 2)
+            if accepted:
+                self.assertFalse(json.loads(proc.stdout)['applicable'])
+            else:
+                self.assertEqual(proc.stdout, b'')
+
+    def test_default_mount_refuses_legacy_or_ambiguous_evidence(self):
+        for value in (False, None, 1, 'true'):
+            o = self.observation()
+            o['teardown']['markers']['legacy_root_absent'] = value
+            with self.assertRaises(ValueError):
+                self.review(o)
+        for spelling in (check.DATA, '/var/lib/shapebox/', '/var/lib//shapebox', None):
+            self.approve(data_dir=spelling, target=self.target)
+            with self.assertRaises(ValueError):
+                self.review(self.observation())
+        self.approve(target=self.target)
+        for path in (check.DATA, '/var/lib/shapebox/service-upgrade', '/var/lib/shapebox/service-agent', '/var/lib/shapebox/recovery-registry',
+                     '/var/lib/shapebox/release-n-runtime', '/var/lib/shapebox/workspace'):
+            o = self.observation()
+            for state in ('present', 'dangling_link'):
+                o['paths'][path] = state
+                self.assertEqual(self.review(o)['blockers'], [path])
+            del o['paths'][path]
+            with self.assertRaises(ValueError):
+                self.review(o)
+        o = self.observation()
+        o['paths'] = baseline_v2()['paths']
+        with self.assertRaises(ValueError):
+            self.review(o)
+
+    def test_marker_and_storage_bind_same_host_boot_and_device(self):
+        for field in ('storage', 'markers'):
+            for key, changed in dict(machine_id_hash='b'*64, boot_id=self.target['filesystem_uuid'],
+                                     filesystem_uuid=self.target['boot_id'], mount_id='75', data_device=2050,
+                                     data_inode=129).items():
+                o = self.observation()
+                section = o['storage'] if field == 'storage' else o['teardown']['markers']
+                section['target'][key] = changed
+                with self.subTest(field=field, key=key), self.assertRaises(ValueError):
+                    self.review(o)
+            section['target'] = self.target.copy()
+            section['target']['data_device'] = 2049.0
+            with self.assertRaises(ValueError):
+                self.review(o)
+            section['target'] = self.target.copy()
+            section['data_dir'] = check.DATA
+            with self.assertRaises(ValueError):
+                self.review(o)
+        o = self.observation()
+        o['teardown']['markers']['version'] = 3.0
+        with self.assertRaises(ValueError):
+            self.review(o)
+
+    def test_marker_counts_are_mandatory_and_still_block(self):
+        for o in (self.observation(system=24, data=8, rc=1), self.observation(journal=True, rc=1)):
+            self.assertIn('previous_teardown_requires_review', self.review(o)['blockers'])
+        o = self.observation()
+        o['teardown'] = baseline_v2()['teardown']
+        for bad in (o, self.observation(rc=2), self.observation(data=1), self.observation(system=-1, rc=1)):
+            with self.assertRaises(ValueError):
+                self.review(bad)
 
 
 class MarkerTests(unittest.TestCase):

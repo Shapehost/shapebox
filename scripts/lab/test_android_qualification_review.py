@@ -1,0 +1,121 @@
+"""Private synthetic copies only. Never invoke a verifier supplied by a fixture."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android_qualification_review as tool
+
+
+class Review(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name).resolve()
+        fixture = home / 'fixture'
+        fixture.mkdir(mode=0o700)
+        self.verifier = home / 'verifier'
+        self.verifier.write_bytes(b'fake verifier')
+        self.verifier.chmod(0o700)
+        self.capture = home / 'capture.json'
+        self.receipt = 'e'*64
+        self.capture.write_text(json.dumps(dict(receipt_sha256=self.receipt, node='private-node')))
+        self.capture.chmod(0o600)
+        approval = fixture / 'approval.json'
+        target = dict(boot_id='private-boot', machine_id_hash='private-machine',
+                      filesystem_uuid='private-device', data_device=2**63+3)
+        approval.write_text(json.dumps(dict(target=target)))
+        approval.chmod(0o600)
+        self.profile = fixture / 'smoke-profile.json'
+        self.profile.write_text(json.dumps(dict(uid=61001, qualification_allow_probe_retry=False)))
+        self.profile.chmod(0o600)
+        self.plan = dict(service_inputs=dict(smoke_profile_sha256=tool.v4.build.sha_file(self.profile)),
+                         android=dict(cycles=2), service_plan={}, restore=True, review_sha256='a'*64,
+                         node=dict(expected_node_id='private-node', artifact=dict(sha256='b'*64)),
+                         artifacts=dict(initrd=dict(sha256='c'*64)))
+        self.args = ['--fixture', str(fixture), '--approval-sha256', tool.v4.build.sha_file(approval),
+                     '--tools', str(home), '--replay-sha256', self.plan['review_sha256'],
+                     '--plan-verifier', str(home / 'plan-verifier'),
+                     '--capture', str(self.capture), '--receipt-verifier', str(self.verifier),
+                     '--receipt-verifier-sha256', tool.v4.build.sha_file(self.verifier),
+                     '--start-us', '1', '--end-us', '99', '--capture-sha256', tool.v4.build.sha_file(self.capture)]
+
+    def invoke(self, expected, code=0, stdout=None):
+        out, err = io.StringIO(), io.StringIO()
+        if stdout is None:
+            stdout = (self.receipt+'\n').encode()
+        with patch.object(tool.v4, 'review', return_value=self.plan), \
+                patch.object(tool.subprocess, 'run', return_value=subprocess.CompletedProcess([], code, stdout)) as run, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = tool.main(self.args)
+        self.assertNotIn('private-', out.getvalue()+err.getvalue())
+        if expected:
+            self.assertEqual(status, 0)
+            result = json.loads(out.getvalue())
+            self.assertFalse(result['applicable'])
+            self.assertEqual(result['initrd_sha256'], 'c'*64)
+            self.assertEqual(result['receipt_sha256'], self.receipt)
+        else:
+            self.assertEqual((status, out.getvalue()), (2, ''))
+        return run
+
+    def test_pinned_input_and_private_projection(self):
+        run = self.invoke(True)
+        self.assertEqual(run.call_args.args, ([self.verifier],))
+        self.assertEqual(run.call_args.kwargs['env'], {})
+        raw = run.call_args.kwargs['input']
+        data = json.loads(raw)
+        self.assertEqual(raw, json.dumps(data, sort_keys=True, separators=(',', ':')).encode())
+        expected = data['expected']
+        self.assertEqual(expected['profile'], {'uid': 61001})
+        self.assertEqual(expected['machine'], 'private-machine')
+        self.assertEqual(expected['device'], 2**63+3)
+        self.assertEqual(expected['artifacts'], dict(helper='b'*64, initrd='c'*64, architecture='amd64'))
+
+    def test_changed_profile_refused_and_pinned_retry_preserved(self):
+        self.profile.write_text(json.dumps(dict(uid=61001, qualification_allow_probe_retry=True)))
+        self.invoke(False).assert_not_called()
+        self.plan['service_inputs']['smoke_profile_sha256'] = tool.v4.build.sha_file(self.profile)
+        data = json.loads(self.invoke(True).call_args.kwargs['input'])
+        self.assertIs(data['expected']['profile']['qualification_allow_probe_retry'], True)
+
+    def test_wrong_receipt_or_failed_verifier_no_partial_report(self):
+        self.invoke(False, code=1)
+        self.invoke(False, stdout=b'private-line\n')
+        self.invoke(False, stdout=('d'*64+'\n').encode())
+
+    def test_untrusted_or_changed_inputs(self):
+        self.capture.chmod(0o644)
+        self.invoke(False).assert_not_called()
+        self.capture.chmod(0o600)
+        self.capture.write_bytes(self.capture.read_bytes() + b'\n')
+        self.invoke(False).assert_not_called()
+        self.args[-1] = tool.v4.build.sha_file(self.capture)
+        self.verifier.write_bytes(b'changed')
+        self.invoke(False).assert_not_called()
+
+    def test_duplicate_field_inside_capture(self):
+        self.capture.write_text('{"receipt_sha256":"%s","receipt":{"ok":true,"ok":false}}' % self.receipt)
+        self.args[-1] = tool.v4.build.sha_file(self.capture)
+        self.invoke(False).assert_not_called()
+
+    def test_incomplete_replay(self):
+        for key in ('service_plan', 'android'):
+            value = self.plan.pop(key)
+            self.invoke(False).assert_not_called()
+            self.plan[key] = value
+        self.plan['restore'] = False
+        self.invoke(False).assert_not_called()
+        self.plan['restore'] = True
+        self.plan['review_sha256'] = 'f'*64
+        self.invoke(False).assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

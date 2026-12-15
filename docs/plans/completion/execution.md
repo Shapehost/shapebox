@@ -2469,6 +2469,29 @@ It simulated disk sizes, the build runner and the Go plan verifier.
 All 47 installer and 43 Android registration tests passed on Python 3.12.
 The qualifying node, independent pins and installed cycles remain open.
 
+### Restart and replacement installation checks
+
+At `9959e87d0`, a [Linux test writer](../../../internal/serviceinstall/upgrade_interruption_restart_linux_test.go)
+exited while holding the data lock at each of 13 upgrade stages. The
+reader reacquired the lock and verified the interruption classification,
+ordinary replay refusal and unchanged journal. Three runs covered 78 whole
+and torn cases. This tests process exit with signed fixtures. Power loss
+and installed recovery remain open.
+
+The [replacement baseline](../../runbooks/release-n-format4.md) at
+`7adf5b5e3` binds version 3 evidence to an approved host, boot and default
+data mount. It rejects a remaining upgrade journal or legacy tree.
+Sixteen offline tests passed. No live collector or replacement host was
+approved. Keep the 32 markers intact.
+
+The [Android qualification comparison](../../runbooks/android-qualification-review.md)
+at `78bdf68fe` checks the accepted receipt against the reviewed smoke
+profile, including the qualification workspace, network mode, runtime UID
+and retry setting. The PostgreSQL fixture tested the capture query before
+the stronger profile comparison. The [release comparison](../../reports/android-initrd-2026-12-15.md#comparison-with-public-main-on-15-december)
+found a changed guest agent on public main. Keep the older Android image
+pair with its original build.
+
 ## Integrated verification on 15 December
 
 At `4be8e8afb` the fresh Node checkout passed 382 tests in 26 files.
