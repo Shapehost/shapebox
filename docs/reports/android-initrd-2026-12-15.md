@@ -60,3 +60,42 @@ initrd can describe a non-restore registration only. The [managed
 fixture](../../scripts/lab/android_managed_fixture.py) requires a concrete
 `snapshot_initrd` and matching `initrd_sha256`. The expected digest above
 cannot establish the installed choice, guest readiness or cycle results.
+
+## Comparison with public main on 15 December
+
+**Rebuild the Android disk pair before qualifying the newer release.**
+A fresh read of the [private transfer](android-builder-2026-12-14.md#evidence)
+matched its published SHA-256, the manifest digest and all 14 file hashes.
+The guest agent still matches the build at `5319f8aec`. The current
+agent is different. Preserve the earlier images and their original pins.
+
+The comparison used public main at `eb0a239a34bf68aa49b7323e48e8b283794d97f8`.
+The [format 4 build and check](../runbooks/release-n-format4.md) used
+Go 1.27.3, the cached Linux ARM64 Go image, a read-only local module
+cache during signing and a disposable key. Networking was disabled in
+both container stages. Initial dependency preparation failed because
+the local mirror lacked a transitive module file. A fresh run included
+the module metadata from go.sum. Both clean builds matched and offline
+verification reproduced the retained record.
+
+| Input or output | SHA-256 |
+| --- | --- |
+| B.1 record | `47b11a9bc19ec8231eb49cd7982ca0512626cb86e7690768e5b0baf2cb56ea8b` |
+| Release archive | `4b4505df0588478ec48c0267584845ed608ef756605e45e83f7515fbc7a0eab5` |
+| Guest agent | `3ef8ab89a22bc9bb6f79c70878422afb021351fdc603ca3b26d16cef19942567` |
+| Guest bootstrap | `53e9aff93235258e615cc7f2fdd7b3da214471a8f30afcdf0d20fa6941eeed12` |
+| Initrd | `646cddaa24f9c584be2ef7506191377e5f31def464e2a824b12882cb31df16d9` |
+
+A separate Linux AMD64 cross-build using the [release flags](../../internal/releasebuild/build.go)
+reproduced the old and new guest agent hashes. The 101 local Go, assembly
+and embedded inputs reported by `go list -deps` differed in three files
+under `internal/guestfilestream` (`engine_linux.go`,
+`operator_repair_linux.go` and `recovery_linux.go`). The guest agent
+at `67c6ce193` also matched the newer one. The bootstrap includes revision
+metadata, so repeat its comparison on every release.
+
+The new archive's `init` payload matched the bootstrap on independent
+readback. The [disposable builder](../../scripts/lab/android_disposable_builder.py)
+prepared and verified a plan for the new guest agent. No builder was
+started. A separate disposable build, guest qualification and pin review
+are still required. This lab record supplies no production signing custody.
