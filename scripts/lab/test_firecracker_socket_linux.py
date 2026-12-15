@@ -122,10 +122,13 @@ class SocketPermissionTest(unittest.TestCase):
             # belongs to a different process and UID.
             original = servers[0][1] / 'api.socket'
             substitute = servers[1][1] / 'api.socket'
-            original.rename(original.with_suffix('.saved'))
+            saved = original.with_suffix('.saved')
+            original.rename(saved)
             substitute.rename(original)
+            saved.rename(substitute)
             with self.assertRaises(observer.Unverified):
                 observer.observe(workspace, *machines, proofs)
+            substitute.rename(saved)
             original.rename(substitute)
             with self.assertRaises(observer.Unverified):
                 observer.observe(workspace, *machines, proofs)
