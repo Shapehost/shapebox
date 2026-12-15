@@ -15,11 +15,15 @@ import (
 // Private, offline review only. The caller supplies independent custody
 // inputs. No plan, action or inventory request leaves the locked review.
 func previewOrdinaryInventory(ctx context.Context, in Input, signed inventoryExport, review inventoryReview, local inventoryObservation, generation hostruntime.HostGeneration, receipt string) (pairedInventoryReview, error) {
+	return previewOrdinaryInventoryIn(ctx, ProductionEnvironment(), in, signed, review, local, generation, receipt)
+}
+
+func previewOrdinaryInventoryIn(ctx context.Context, env Environment, in Input, signed inventoryExport, review inventoryReview, local inventoryObservation, generation hostruntime.HostGeneration, receipt string) (pairedInventoryReview, error) {
 	var result pairedInventoryReview
 	if os.Geteuid() != 0 || review.observe == nil || review.witness == nil || !checkpointLive(ctx) {
 		return result, errInventoryPreview
 	}
-	_, err := buildForReview(ctx, ProductionEnvironment(), in, nil, func(p *planner, host Host, revalidate func() bool) error {
+	_, err := buildForReview(ctx, env, in, nil, func(p *planner, host Host, revalidate func() bool) error {
 		var err error
 		result, err = p.reviewOrdinaryInventoryLocked(signed, review, local, host, generation, receipt, revalidate)
 		return err

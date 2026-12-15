@@ -58,6 +58,28 @@ func TestTeardownOrdinaryFixture(t *testing.T) {
 			if before != deletedOwnerTree(t, q.FleetProfile.Workspace) {
 				t.Fatal("comparator modified retained history")
 			}
+
+			// Preserve the absolute paths and inodes signed by the qualification.
+			// Only the new child enters the disposable installation root.
+			data := q.Root.AllowedParent.Path
+			jail, err := os.MkdirTemp(filepath.Dir(data), ".ordinary-install-")
+			deletedPairCheck(t, err)
+			defer func() { deletedPairCheck(t, os.RemoveAll(jail)) }()
+			target := filepath.Join(jail, data)
+			deletedPairCheck(t, os.MkdirAll(filepath.Dir(target), 0700))
+			deletedPairCheck(t, os.Rename(data, target))
+			composed := exec.CommandContext(t.Context(), filepath.Join(filepath.Dir(bin), "nodeteardown.test"), "-test.v", "-test.run=^TestTeardownOrdinaryComposed$")
+			composed.Dir = jail
+			composed.Stdin = bytes.NewReader(raw)
+			out, err = composed.CombinedOutput()
+			deletedPairCheck(t, os.Rename(target, data))
+			t.Logf("%s", out)
+			if err != nil || !bytes.Contains(out, []byte("--- PASS: TestTeardownOrdinaryComposed (")) {
+				t.Fatal("missing composed ordinary pass", err)
+			}
+			if before != deletedOwnerTree(t, q.FleetProfile.Workspace) {
+				t.Fatal("comparator modified retained history")
+			}
 		})
 	}
 }

@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +24,31 @@ import (
 // Exercise the private comparator under a real installer lock on the
 // disposable hostruntime fixture, with synthetic assignment custody.
 func TestTeardownOrdinaryComparator(t *testing.T) {
+	ordinaryComparator(t, false)
+}
+
+// Only the dedicated child changes root. The hostruntime parent supplies a
+// new directory containing just the disposable DATA tree, and checks its
+// retained bytes after this process exits.
+func TestTeardownOrdinaryComposed(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
+		t.Skip("requires isolated teardown fixture")
+	}
+	requireRoot(t)
+	cwd, err := os.Getwd()
+	if err != nil || !strings.HasPrefix(filepath.Base(cwd), ".ordinary-install-") {
+		t.Fatal("requires fresh disposable installation root")
+	}
+	if err := unix.Chroot("."); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir("/"); err != nil {
+		t.Fatal(err)
+	}
+	ordinaryComparator(t, true)
+}
+
+func ordinaryComparator(t *testing.T, composed bool) {
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires isolated teardown fixture")
 	}
@@ -62,10 +89,39 @@ func TestTeardownOrdinaryComparator(t *testing.T) {
 	if generation != q.OldGeneration.SHA256() {
 		t.Fatal("generation mismatch")
 	}
-	smoke, trust := previewConfig(t, q.FleetProfile, q.NodeID, input.Public)
-	ip := serviceinstall.Plan{SmokeProfile: smoke, RuntimeTrust: trust}
-	ip.Config.Runtime = &serviceinstall.RuntimeConfig{Capacity: q.FleetLimits}
-	ip = serviceinstall.SealPlan(ip)
+	var f *fixture
+	var ip serviceinstall.Plan
+	if composed {
+		f = newFixtureAt(t, fixtureOptions{workspace: true}, "/", data.Path)
+		f.profile = dvJSON(t, q.FleetProfile)
+		f.trust = dvJSON(t, map[string]string{"node_id": q.NodeID, "public_key": input.Public})
+		f.write(f.ip.SmokeProfile.Path, f.profile, 0600, 0, 0)
+		f.ip.SmokeProfile.SHA256 = sum(f.profile)
+		f.ip.RuntimeTrust = &serviceinstall.Pin{Path: "/etc/source/trust.json", SHA256: sum(f.trust)}
+		f.write(f.ip.RuntimeTrust.Path, f.trust, 0600, 0, 0)
+		f.ip.Config.Runtime = &serviceinstall.RuntimeConfig{TrustFile: f.ip.RuntimeTrust.Path, Capacity: q.FleetLimits}
+		mount, err := statxMountID(unix.AT_FDCWD, data.Path)
+		must(err)
+		f.ip.Snapshot.MountID = strconv.FormatUint(mount, 10)
+		f.ip.Snapshot.MachineIDHash = q.OldGeneration.MachineIDHash
+		f.ip = serviceinstall.SealPlan(f.ip)
+		must(serviceinstall.ValidatePlan(f.ip))
+		f.complete()
+		f.enroll(q.NodeID)
+		f.live(func(h *liveHost) {
+			h.MachineIDHash = f.ip.Snapshot.MachineIDHash
+			h.MountID = f.ip.Snapshot.MountID
+		})
+		f.mounts = []string{"/"}
+		f.env.Lock = ProductionEnvironment().Lock
+		f.env.Drain = serviceinstall.VerifyRuntimeWorkspaceDrained
+		ip = f.ip
+	} else {
+		smoke, trust := previewConfig(t, q.FleetProfile, q.NodeID, input.Public)
+		ip = serviceinstall.Plan{SmokeProfile: smoke, RuntimeTrust: trust}
+		ip.Config.Runtime = &serviceinstall.RuntimeConfig{Capacity: q.FleetLimits}
+		ip = serviceinstall.SealPlan(ip)
+	}
 	decision := Decision{Version: DecisionVersion, Kind: DecisionKind, Use: UseLabDrill, Hostname: "td-host", MachineIDHash: q.OldGeneration.MachineIDHash, InstallPlanDigest: ip.Digest, Enrollment: EnrollmentEnrolled, NodeID: q.NodeID, WorkloadTeardown: WorkloadTeardownCompleted, Reason: "disposable fixture", DecidedBy: "reviewer", Reference: "test"}
 	local := inventoryObservation{NodeID: q.NodeID, Hostname: decision.Hostname, MachineIDHash: decision.MachineIDHash, InstallPlanSHA256: ip.Digest, AcceptedGenerationSHA256: generation, Decision: dvJSON(t, decision)}
 	now := time.Now().Unix()
@@ -100,7 +156,11 @@ func TestTeardownOrdinaryComparator(t *testing.T) {
 		set.Owners = append(set.Owners, inventoryAssignment{OwnerOperationID: r.OwnerOperationID, ProjectID: owners[i].ProjectID, MachineID: owners[i].MachineID, HeadOperationID: r.HeadOperationID, CommandSHA256: r.OrdinaryCommandSHA256})
 	}
 	anchor := teardownproof.AssignmentAnchor{NodeID: q.NodeID, InstallPlanSHA256: ip.Digest, GenerationSHA256: generation, Seq: 1, Hash: [32]byte{1}}
-	for _, name := range []string{"stable", "omitted owner", "substituted project", "wrong receipt", "blocker", "capacity drift", "failed rebuild", "final checkpoint"} {
+	cases := []string{"stable", "omitted owner", "substituted project", "wrong receipt", "blocker", "capacity drift", "failed rebuild", "final checkpoint"}
+	if composed {
+		cases = []string{"stable", "unit drift", "final checkpoint"}
+	}
+	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			must := func(err error) {
 				t.Helper()
@@ -108,11 +168,17 @@ func TestTeardownOrdinaryComparator(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			lock, err := serviceinstall.LockInstallData(data.Path)
-			must(err)
+			var lock *os.File
+			if !composed {
+				var err error
+				lock, err = serviceinstall.LockInstallData(data.Path)
+				must(err)
+			}
 			defer func() {
-				if err := lock.Close(); err != nil {
-					t.Error(err)
+				if lock != nil {
+					if err := lock.Close(); err != nil {
+						t.Error(err)
+					}
 				}
 				if err := unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 					t.Errorf("lock retained: %v", err)
@@ -162,6 +228,13 @@ func TestTeardownOrdinaryComparator(t *testing.T) {
 				observe: func(context.Context) (inventoryAuthority, error) {
 					assertLocked(t)
 					reads++
+					if name == "unit drift" && reads == 3 {
+						unit := f.units[serviceinstall.NodeUnitName]
+						t.Cleanup(func() { f.units[serviceinstall.NodeUnitName] = unit })
+						changed := unit
+						changed.UnitFileState = "enabled"
+						f.units[serviceinstall.NodeUnitName] = changed
+					}
 					if name == "capacity drift" && reads == 3 {
 						runtime.Capacity.DiskMiB++
 					}
@@ -187,27 +260,64 @@ func TestTeardownOrdinaryComparator(t *testing.T) {
 					},
 				},
 			}
-			env := Environment{Root: "/", heldData: lock,
-				Mounts: func() ([]string, error) { return []string{"/", serviceinstall.TeardownConfigRoot}, nil },
-				Units: func(_ context.Context, name string) (serviceinstall.ServiceState, error) {
-					return serviceinstall.ServiceState{LoadState: "loaded", ActiveState: "inactive", FragmentPath: serviceinstall.TeardownUnitDir + "/" + name}, nil
-				}, Drain: func(ctx context.Context, profile hostruntime.Profile) error {
+			var got pairedInventoryReview
+			var err error
+			if composed {
+				in := Input{InstallPlan: ip, InstallPlanFileSHA256: sum(dvJSON(t, ip)), Decision: &decision, DecisionSHA256: sum(local.Decision)}
+				before, e := Build(ctx, f.env, in)
+				obj, found := objectOf(before, ws)
+				if e != nil || !before.Applicable || !found || obj.Attribution != AttributionDrainVerifiedRetained {
+					t.Fatal("ordinary history not attributed", e, before.Unattributed)
+				}
+				env := f.env
+				locks, builds := 0, 0
+				env.Lock = func(path string) (io.Closer, error) {
+					locks++
+					return f.env.Lock(path)
+				}
+				env.Facts = func(ctx context.Context, plan serviceinstall.Plan) (HostFacts, error) {
 					assertLocked(t)
-					drains++
-					return serviceinstall.VerifyRuntimeWorkspaceDrained(ctx, profile)
-				}}
-			p := planner{ctx: ctx, fs: fs, env: env, ip: ip, shape: ShapeComplete, unattributed: slices.Clone(blockers), workload: decision.WorkloadTeardown,
-				cp: CP{Binding: BindingDecisionRecord, Verification: VerificationCPUnverified, Use: UseLabDrill, Enrollment: EnrollmentEnrolled, NodeID: q.NodeID, DecisionSHA256: sum(local.Decision)}}
-			p.layout.DataDir = data.Path
+					builds++
+					return f.env.Facts(ctx, plan)
+				}
+				plannerDrains := 0
+				env.Drain = func(ctx context.Context, profile hostruntime.Profile) error {
+					assertLocked(t)
+					if plannerDrains < builds {
+						plannerDrains++
+					} else {
+						drains++
+					}
+					return f.env.Drain(ctx, profile)
+				}
+				got, err = previewOrdinaryInventoryIn(ctx, env, in, signed, review, observed, q.OldGeneration, receipt)
+				if locks != 1 || builds != 2 || plannerDrains != 2 {
+					t.Fatal("expected one lock and two full builds", locks, builds, plannerDrains, err)
+				}
+				checks = builds - 1
+			} else {
+				env := Environment{Root: "/", heldData: lock,
+					Mounts: func() ([]string, error) { return []string{"/", serviceinstall.TeardownConfigRoot}, nil },
+					Units: func(_ context.Context, name string) (serviceinstall.ServiceState, error) {
+						return serviceinstall.ServiceState{LoadState: "loaded", ActiveState: "inactive", FragmentPath: serviceinstall.TeardownUnitDir + "/" + name}, nil
+					}, Drain: func(ctx context.Context, profile hostruntime.Profile) error {
+						assertLocked(t)
+						drains++
+						return serviceinstall.VerifyRuntimeWorkspaceDrained(ctx, profile)
+					}}
+				p := planner{ctx: ctx, fs: fs, env: env, ip: ip, shape: ShapeComplete, unattributed: slices.Clone(blockers), workload: decision.WorkloadTeardown,
+					cp: CP{Binding: BindingDecisionRecord, Verification: VerificationCPUnverified, Use: UseLabDrill, Enrollment: EnrollmentEnrolled, NodeID: q.NodeID, DecisionSHA256: sum(local.Decision)}}
+				p.layout.DataDir = data.Path
 
-			got, err := p.reviewOrdinaryInventoryLocked(signed, review, observed, host, q.OldGeneration, receipt, func() bool {
+				got, err = p.reviewOrdinaryInventoryLocked(signed, review, observed, host, q.OldGeneration, receipt, func() bool {
+					assertLocked(t)
+					checks++
+					return name != "failed rebuild"
+				})
 				assertLocked(t)
-				checks++
-				return name != "failed rebuild"
-			})
-			assertLocked(t)
-			if !slices.Equal(p.unattributed, blockers) {
-				t.Fatal("changed planner blockers")
+				if !slices.Equal(p.unattributed, blockers) {
+					t.Fatal("changed planner blockers")
+				}
 			}
 			if name == "stable" {
 				if err != nil || !reflect.DeepEqual(got.signed, signed) || !slices.Equal(got.preview.Owners, owners) || got.checkpointSHA256 != sum(checkpoint) || got.requestSHA256 != sum(dvJSON(t, q)) || got.graphSHA256 != graph.SHA256() || reads != 3 || checks != 1 || drains != 3 || len(challenges) != 3 || checkpointReads != 4 {
@@ -224,7 +334,7 @@ func TestTeardownOrdinaryComparator(t *testing.T) {
 				wantDrains = 0
 			case "capacity drift":
 				wantReads, wantChecks, wantDrains, wantCheckpoint = 3, 1, 3, 3
-			case "failed rebuild":
+			case "failed rebuild", "unit drift":
 				wantReads, wantChecks, wantDrains, wantCheckpoint = 3, 1, 2, 3
 			case "final checkpoint":
 				wantReads, wantChecks, wantDrains, wantCheckpoint = 3, 1, 3, 4
