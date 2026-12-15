@@ -19,6 +19,16 @@ import (
 // /etc/shapebox-services. The child reads the original workspace while this
 // package's test writers and their cleanup functions are still in scope.
 func TestTeardownPreviewFixture(t *testing.T) {
+	pairedFixture(t, false)
+}
+
+// Run with the same guarded tmpfs mounts as TestTeardownOrdinaryComposedFixture.
+// This child receives no writable record descriptors.
+func TestTeardownPairedComposedFixture(t *testing.T) {
+	pairedFixture(t, true)
+}
+
+func pairedFixture(t *testing.T, composed bool) {
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires isolated teardown fixture")
 	}
@@ -30,7 +40,7 @@ func TestTeardownPreviewFixture(t *testing.T) {
 		if mixed {
 			name = "ordinary and warm"
 		}
-		t.Run(name, func(t *testing.T) { teardownComparatorFixture(t, mixed) })
+		t.Run(name, func(t *testing.T) { teardownComparatorFixture(t, mixed, composed) })
 	}
 }
 
@@ -86,7 +96,7 @@ func teardownComparatorQualification(t *testing.T, q *RecoveryInventoryRequest) 
 	return signer.PublicKey(), capture.ReceiptSHA256
 }
 
-func teardownComparatorFixture(t *testing.T, mixed bool) {
+func teardownComparatorFixture(t *testing.T, mixed, composed bool) {
 	t.Helper()
 	var public, receipt string
 	configure := func(q *RecoveryInventoryRequest) {
@@ -116,27 +126,33 @@ func teardownComparatorFixture(t *testing.T, mixed bool) {
 	deletedPairCheck(t, err)
 	bin, err := os.Executable()
 	deletedPairCheck(t, err)
-	child := exec.CommandContext(t.Context(), filepath.Join(filepath.Dir(bin), "nodeteardown.test"), "-test.v", "-test.run=^TestTeardownPreviewComparator$")
-	// Only these two existing files in our disposable workspace are writable
-	// by the mutation probes. The child never reopens an input path for writing.
-	root, err := os.Open(profile.Workspace)
-	deletedPairCheck(t, err)
-	defer root.Close()
-	history, err := VerifyDeletedSnapshotHistoryAt(t.Context(), root)
-	deletedPairCheck(t, err)
-	if len(history) != pairs {
-		t.Fatal("wrong number of closed pairs")
+	name := "TestTeardownPreviewComparator"
+	if composed {
+		name = "TestTeardownPairedComposed"
 	}
-	for _, name := range []string{"qualification/operations/" + testID + ".receipt.json", history[pairs-1].Records[4].Path} {
-		f, err := os.OpenFile(filepath.Join(profile.Workspace, name), os.O_RDWR, 0)
+	child := exec.CommandContext(t.Context(), filepath.Join(filepath.Dir(bin), "nodeteardown.test"), "-test.v", "-test.run=^"+name+"$")
+	if !composed {
+		// Only these two existing files in our disposable workspace are writable
+		// by the mutation probes. The child never reopens an input path for writing.
+		root, err := os.Open(profile.Workspace)
 		deletedPairCheck(t, err)
-		defer f.Close()
-		child.ExtraFiles = append(child.ExtraFiles, f)
+		defer root.Close()
+		history, err := VerifyDeletedSnapshotHistoryAt(t.Context(), root)
+		deletedPairCheck(t, err)
+		if len(history) != pairs {
+			t.Fatal("wrong number of closed pairs")
+		}
+		for _, name := range []string{"qualification/operations/" + testID + ".receipt.json", history[pairs-1].Records[4].Path} {
+			f, err := os.OpenFile(filepath.Join(profile.Workspace, name), os.O_RDWR, 0)
+			deletedPairCheck(t, err)
+			defer f.Close()
+			child.ExtraFiles = append(child.ExtraFiles, f)
+		}
 	}
 	child.Stdin = bytes.NewReader(raw)
 	out, err := child.CombinedOutput()
 	t.Logf("%s", out)
-	if err != nil || !bytes.Contains(out, []byte("--- PASS: TestTeardownPreviewComparator (")) {
+	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+name+" (")) {
 		t.Fatal("missing comparator pass", err)
 	}
 	if before != deletedOwnerTree(t, profile.Workspace) {
