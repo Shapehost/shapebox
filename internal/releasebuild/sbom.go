@@ -146,6 +146,8 @@ func collectInventory(ctx context.Context, run runner, goBinary string, env []st
 				if c, e = moduleComponent(ge, path, version, sum); e != nil {
 					return nil, e
 				}
+			} else if c.Sum != sum {
+				return nil, scFail("linked module %s %s has inconsistent h1 sums", path, version)
 			}
 			add(b.Name, c)
 		}
