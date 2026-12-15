@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
+	"log"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -15,6 +17,7 @@ import (
 
 type stopRuntimeFake struct {
 	runtimeFake
+	stopErr                error
 	calls                  int
 	original, hash, stopID string
 	owned                  hostruntime.PersistentStatus
@@ -36,10 +39,13 @@ func (f *stopRuntimeFake) StopAuthorized(ctx context.Context, id, hash, stopID s
 	if hash != f.owned.CommandSHA256 {
 		return hostruntime.PersistentStatus{}, hostruntime.ErrProfileConflict
 	}
+	if f.stopErr != nil {
+		return result, f.stopErr
+	}
 	return result, e
 }
 func TestRuntimeAuthorizedStopChecksAuthorityBeforeManager(t *testing.T) {
-	for _, reason := range []string{"valid", "start-grant", "wrong-stop", "wrong-command", "wrong-node", "expired", "malformed", "unknown-field", "ownership", "wrong-evidence-stop"} {
+	for _, reason := range []string{"valid", "source-timeout", "other-timeout", "same-text", "start-grant", "wrong-stop", "wrong-command", "wrong-node", "expired", "malformed", "unknown-field", "ownership", "wrong-evidence-stop"} {
 		t.Run(reason, func(t *testing.T) {
 			observed := runtimeObservation()
 			artifacts, _ := json.Marshal(observed.Generation.Artifacts)
@@ -103,7 +109,35 @@ func TestRuntimeAuthorizedStopChecksAuthorityBeforeManager(t *testing.T) {
 			req := httptest.NewRequest("POST", "/v1/linux-runtime/authorized-stop", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
+			var diagnostic bytes.Buffer
+			if reason == "source-timeout" || reason == "other-timeout" || reason == "same-text" {
+				switch reason {
+				case "source-timeout":
+					f.stopErr = errors.Join(errors.New("private source path"), hostruntime.ErrPersistentSourceTimeout)
+				case "other-timeout":
+					f.stopErr = context.DeadlineExceeded
+				case "same-text":
+					f.stopErr = errors.New(hostruntime.ErrPersistentSourceTimeout.Error())
+				}
+				old := log.Writer()
+				log.SetOutput(&diagnostic)
+				defer log.SetOutput(old)
+			}
 			h.ServeHTTP(w, req)
+			if f.stopErr != nil {
+				if w.Code != 409 || w.Body.String() != "stop unavailable; inspect owned journal\n" || f.calls != 1 {
+					t.Fatal("stop refusal changed")
+				}
+				if reason == "source-timeout" {
+					if !strings.HasSuffix(diagnostic.String(), "runtime_stop stage=source_verification outcome=deadline\n") ||
+						strings.Contains(diagnostic.String(), "private source path") || strings.Contains(diagnostic.String(), c.OperationID) {
+						t.Fatal("missing or unsafe deadline diagnostic")
+					}
+				} else if diagnostic.Len() != 0 {
+					t.Fatal("misclassified stop error")
+				}
+				return
+			}
 			if reason == "valid" {
 				if w.Code != 200 || f.calls != 1 || f.original != c.OperationID || f.hash != c.SHA256() || f.stopID != stopID {
 					t.Fatal(w.Code, w.Body.String(), f)

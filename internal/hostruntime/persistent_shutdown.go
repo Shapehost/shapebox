@@ -2,10 +2,16 @@ package hostruntime
 
 import (
 	"context"
+	"errors"
 	"github.com/shapehost/shapebox/internal/guestprotocol"
 	"os"
 	"reflect"
 )
+
+// ErrPersistentSourceTimeout identifies a deadline during post-exit disk
+// verification. It says nothing about the integrity of either source or
+// whether cleanup completed. It is distinct from a caller timeout.
+var ErrPersistentSourceTimeout = errors.New("persistent source image verification timed out")
 
 // ShutdownEvidence distinguishes a guest poweroff from host resource cleanup.
 // Guest acknowledgement and process exit never establish filesystem cleanliness

@@ -37,7 +37,7 @@ func TestPersistentSourceBudget(t *testing.T) {
 				if elapsed := time.Since(start); elapsed != tc.remaining || check.Err() != context.DeadlineExceeded {
 					t.Fatalf("source budget = %s (%v), want %s", elapsed, check.Err(), tc.remaining)
 				}
-				if err := verifyPersistentSources(check, p); err != errPersistentSourceTimeout {
+				if err := verifyPersistentSources(check, p); err != ErrPersistentSourceTimeout {
 					t.Fatalf("expired source check returned %v", err)
 				}
 			})
