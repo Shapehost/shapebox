@@ -386,3 +386,22 @@ limit, stop and retain it intact. Do not truncate or split it.
 
 This report is separate from the hash-only receipt. All comparisons leave
 `mac_checked` false. No result authorizes pruning or proves freshness.
+
+### Compare the retention boundary
+
+Add `--retention-boundary` to the command above to inspect event ages and
+signed coverage in one read-only database snapshot. Without this option,
+the JSON stays unchanged. A failed verification omits the retention report.
+
+Read `retention.expired_prefix` as the count of consecutive events starting
+at sequence 1 that are at least 400 days old. Events past the cutoff after a
+younger event appear in `retention.blocked_expired`. If the prefix is empty,
+there is no `retention.checkpoint_candidate` and `retention.exact_boundary`
+is false. Otherwise, compare the candidate sequence and digest with the
+independently retained record. Only a verified checkpoint at that exact
+sequence sets `exact_boundary` to true. A later signature can yield a
+top-level `pass` while the boundary remains unsigned.
+
+The nested `chain` field describes the hash-only scan. Use the top-level
+result and unsigned event count for signature coverage. Hold status remains
+unknown and `deletion_authorized` stays false in every case.

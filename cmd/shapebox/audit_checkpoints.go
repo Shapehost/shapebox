@@ -13,17 +13,23 @@ import (
 	"github.com/shapehost/shapebox/internal/audit"
 )
 
-const checkpointUsage = "usage: shapebox audit verify-checkpoints --database-url-file FILE --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX [--timeout D]"
+const checkpointUsage = "usage: shapebox audit verify-checkpoints --database-url-file FILE --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX [--timeout D] [--retention-boundary]"
+
+type checkpointRetention struct {
+	audit.RetentionReview
+	ExactBoundary bool `json:"exact_boundary"`
+}
 
 type checkpointReport struct {
-	Result         string         `json:"result"`
-	Installation   string         `json:"installation_id"`
-	InitialKeyID   string         `json:"initial_key_id"`
-	Digest         string         `json:"checkpoints_sha256"`
-	MACChecked     bool           `json:"mac_checked"`
-	LastSignedSeq  *int64         `json:"last_signed_seq,omitempty"`
-	UnsignedEvents *int64         `json:"unsigned_events,omitempty"`
-	Failure        *audit.Failure `json:"failure,omitempty"`
+	Retention      *checkpointRetention `json:"retention,omitempty"`
+	Result         string               `json:"result"`
+	Installation   string               `json:"installation_id"`
+	InitialKeyID   string               `json:"initial_key_id"`
+	Digest         string               `json:"checkpoints_sha256"`
+	MACChecked     bool                 `json:"mac_checked"`
+	LastSignedSeq  *int64               `json:"last_signed_seq,omitempty"`
+	UnsignedEvents *int64               `json:"unsigned_events,omitempty"`
+	Failure        *audit.Failure       `json:"failure,omitempty"`
 }
 
 func auditVerifyCheckpoints(args []string, out io.Writer) error {
@@ -40,6 +46,7 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 			return nil
 		})
 	}
+	boundary := flags.Bool("retention-boundary", false, "compare the expired prefix in the same snapshot")
 	timeout := flags.Duration("timeout", 10*time.Minute, "database verification timeout")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *timeout <= 0 || database == "" || path == "" {
 		return errors.New(checkpointUsage)
@@ -74,7 +81,16 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	review, err := audit.VerifyCheckpoints(ctx, db, id, first, records)
+	var review audit.CheckpointReview
+	var retention *checkpointRetention
+	if *boundary {
+		var combined audit.RetentionCheckpointReview
+		combined, err = audit.ReviewRetentionWithCheckpoints(ctx, db, id, first, records)
+		review = combined.CheckpointReview
+		retention = &checkpointRetention{RetentionReview: combined.RetentionReview, ExactBoundary: combined.ExactBoundary}
+	} else {
+		review, err = audit.VerifyCheckpoints(ctx, db, id, first, records)
+	}
 	fingerprint := sha256.Sum256(first[:])
 	report := checkpointReport{Result: audit.ResultPass, Installation: installation, InitialKeyID: hex.EncodeToString(fingerprint[:]), Digest: digest}
 	var rejected *audit.CheckpointError
@@ -87,6 +103,7 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 	case err != nil:
 		return errors.New("checkpoint verification could not read the chain")
 	default:
+		report.Retention = retention
 		report.LastSignedSeq, report.UnsignedEvents = &review.LastSignedSeq, &review.UnsignedEvents
 		if review.UnsignedEvents > 0 {
 			report.Result = audit.ResultPassUnanchoredTail
