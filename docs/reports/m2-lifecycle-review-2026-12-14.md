@@ -152,3 +152,16 @@ This test injects the cancellation error directly. It does not exercise
 Firecracker, a guest, API cancellation propagation, real network or
 cgroup removal, or reservation release. Both installed M2-03 checks
 remain open.
+
+At `7a1dc3790`, the [CI guard selection](../../.github/workflows/ci.yml)
+included `TestPersistentConsoleBindingGuardBeforeSpawn` and excluded the
+child process fixture. The local Linux ARM64 run recorded 65 passing
+top-level guard tests under the race detector. The parser checks direct
+assignments inside the guarded boot function. Replacing the stdout
+assignment with a comment and adding the same assignment in an unrelated
+function failed the guard.
+
+The isolated shell child used an empty environment and `/bin/sleep`.
+The ten focused cases and 25 shuffled repeats of the two new checks
+passed again under the race detector. The two files had the same total
+size and the marker digest matched the earlier run.
