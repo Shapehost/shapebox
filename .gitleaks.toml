@@ -173,3 +173,12 @@ targetRules = ["private-key"]
 condition = "AND"
 commits = ["d09604802bcff4771dcbaa6995dd745d942912ae", "0f9db786406a3dffc5ddb5a8684f76b13844c2a2"]
 paths = ['''(?:^|/)docs/reports/g2-secrets-scan-2026-12-06\.md$''']
+
+# Digest of the public Firefox signing key file in the desktop image manifest.
+[[allowlists]]
+description = "Exact Firefox public key file SHA-256 in the desktop comparator"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "secret"
+regexes = ['''^b0c538f0f145fa902ac55455d92d4e9a627c2c6865d79c81b280bcb55d75b798$''']
+paths = ['''(?:^|/)scripts/lab/compare_desktop\.py$''']

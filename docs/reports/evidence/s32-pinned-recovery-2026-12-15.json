@@ -142,5 +142,53 @@
       "restore_cli": 0.631,
       "rto_disaster_declared_to_serving": 0.911
     }
+  },
+  {
+    "dump_bytes": 907648,
+    "fencing": {
+      "discarded_oidc_flows": 0,
+      "expired_bootstrap_tokens": 1,
+      "expired_certificate_recoveries": 0,
+      "expired_enrollment_tickets": 0,
+      "retired_node_certificates": 1,
+      "revoked_auth_sessions": 1,
+      "revoked_nodes": 1,
+      "revoked_preview_sessions": 0
+    },
+    "inventory": {
+      "rows": 180,
+      "sequences": 0,
+      "tables": 127
+    },
+    "managed_restore_role_verified": true,
+    "marker_interval_seconds": 2.268,
+    "pre_backup_project_rows": 1,
+    "recovery_point_age_seconds": 2.695,
+    "restore_createdb": true,
+    "restore_ms": 572,
+    "restore_superuser": false,
+    "restored_state": {
+      "active_node_identities": 0,
+      "post_backup_marker_rows": 0,
+      "restorable_publications": 1,
+      "unrevoked_sessions": 0
+    },
+    "revision": "1fb9357056354a1eae09d4969207e4433a13346d",
+    "seed_passed": true,
+    "source_removed": true,
+    "startup_refusals": [
+      "changed_receipt",
+      "impersonating_origin",
+      "missing_receipt",
+      "source_keys",
+      "tampered_receipt",
+      "wrong_execution_key"
+    ],
+    "timings_seconds": {
+      "control_plane_start_to_serving": 0.44,
+      "create_target_database": 0.186,
+      "restore_cli": 0.618,
+      "rto_disaster_declared_to_serving": 1.244
+    }
   }
 ]

@@ -38,6 +38,18 @@ checked the post-commit warning and nonzero exit on a closed output pipe.
 That change followed the timed runs. A failed output does not undo a
 restore. Follow the [interruption procedure](../runbooks/disaster-recovery.md#interrupted-restore).
 
+## Merged code check
+
+The fourth [evidence entry](evidence/s32-pinned-recovery-2026-12-15.json)
+covers the [merged revision](https://github.com/Shapehost/shapebox/commit/1fb9357056354a1eae09d4969207e4433a13346d).
+It includes the output error fix. The same source-removal drill passed
+all six startup refusals, verified the independently recorded digest
+against both output files and restored one publication with no active
+node identities or sessions. The 907,648-byte dump covered 180 rows and
+127 tables. The local interval from declaration to serving was 1.244 s
+(0.186 s database creation, 0.618 s restore and 0.440 s startup).
+Both clusters and the loopback object store were removed afterward.
+
 ## Limits
 
 The [optional pin](../runbooks/disaster-recovery.md#pin-the-restore-receipt)
