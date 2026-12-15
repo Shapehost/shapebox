@@ -249,3 +249,39 @@ func TestOrientationRequiresCurrentDisplayEpochAndBoundResult(t *testing.T) {
 		t.Fatal("extra orientation payload")
 	}
 }
+
+func TestOperationObservationAndPrivateRequestChecks(t *testing.T) {
+	requests, results := fuzzRequests(t)
+	for i, q := range requests {
+		r := results[i]
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := DecodeObservation(raw, q.DeviceID, fuzzOperation); err != nil {
+			t.Fatalf("valid %s operation rejected: %v", q.Action, err)
+		}
+		// An internally consistent response may still belong to a different
+		// request. Recording always requires the private request checks.
+		switch q.Action {
+		case "install":
+			r.InstalledSHA256 = strings.Repeat("3", 64)
+		case "orientation":
+			q.DisplayEpoch = r.Display.Epoch
+		case "launch", "uninstall":
+			q.Package = "org.example.other"
+		default:
+			continue
+		}
+		raw, err = json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !q.Valid() {
+			t.Fatalf("invalid fixture %s", q.Action)
+		}
+		if _, err := DecodeResult(raw, q, fuzzOperation); err == nil {
+			t.Fatalf("accepted mismatched private %s request", q.Action)
+		}
+	}
+}

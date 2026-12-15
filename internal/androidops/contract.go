@@ -121,19 +121,34 @@ type Result struct {
 }
 
 func (r Result) ValidFor(q Request, operation string) bool {
-	if !q.Valid() || r.Version != 1 || r.OperationID != operation || !id.MatchString(operation) || r.DeviceID != q.DeviceID || r.Action != q.Action || !r.Binding.Valid() || (q.Binding != nil && *q.Binding != r.Binding) {
+	if !q.Valid() || r.Action != q.Action || (q.Binding != nil && *q.Binding != r.Binding) || !r.validObservation(q.DeviceID, operation) {
 		return false
 	}
-	if r.Display != nil && (!r.Display.Valid() || (q.Action != "describe" && q.Action != "orientation")) {
+	switch q.Action {
+	case "orientation":
+		return r.Display.Orientation == q.Orientation && r.Display.Epoch != q.DisplayEpoch
+	case "install":
+		return r.Refusal != "" || r.InstalledSHA256 == q.Upload.Descriptor.ContentSHA256
+	case "launch", "uninstall":
+		return r.Package == q.Package
+	}
+	return true
+}
+
+func (r Result) validObservation(device, operation string) bool {
+	if r.Version != 1 || r.OperationID != operation || !id.MatchString(operation) || r.DeviceID != device || !id.MatchString(device) || !r.Binding.Valid() {
 		return false
 	}
-	if (q.Action != "logcat" && (r.Log != "" || r.LogTruncated)) || len(r.Log) > MaxLogBytes || !utf8.ValidString(r.Log) {
+	if r.Display != nil && (!r.Display.Valid() || (r.Action != "describe" && r.Action != "orientation")) {
+		return false
+	}
+	if (r.Action != "logcat" && (r.Log != "" || r.LogTruncated)) || len(r.Log) > MaxLogBytes || !utf8.ValidString(r.Log) {
 		return false
 	}
 	if len(r.Packages) > MaxPackages {
 		return false
 	}
-	if q.Action != "install" && (r.Refusal != "" || r.APKNativeABIs != nil) {
+	if r.Action != "install" && (r.Refusal != "" || r.APKNativeABIs != nil) {
 		return false
 	}
 	for i, p := range r.Packages {
@@ -141,9 +156,9 @@ func (r Result) ValidFor(q Request, operation string) bool {
 			return false
 		}
 	}
-	switch q.Action {
+	switch r.Action {
 	case "orientation":
-		return r.Display != nil && r.Display.Ready && r.Display.Orientation == q.Orientation && r.Display.Epoch != q.DisplayEpoch && len(r.Packages) == 0 && r.Package == "" && r.Activity == "" && r.InstalledSHA256 == ""
+		return r.Display != nil && r.Display.Ready && len(r.Packages) == 0 && r.Package == "" && r.Activity == "" && r.InstalledSHA256 == ""
 	case "logcat":
 		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == "" && r.Activity == ""
 	case "describe", "text":
@@ -154,11 +169,11 @@ func (r Result) ValidFor(q Request, operation string) bool {
 		if r.Refusal != "" || r.APKNativeABIs != nil {
 			return r.Refusal == RefusalNativeABI && ValidRefusedABIs(r.APKNativeABIs) && len(r.Packages) == 0 && r.InstalledSHA256 == "" && TenantPackage(r.Package) && r.Activity == ""
 		}
-		return len(r.Packages) == 0 && r.InstalledSHA256 == q.Upload.Descriptor.ContentSHA256 && ValidPackage(r.Package) && r.Activity == ""
+		return len(r.Packages) == 0 && digest.MatchString(r.InstalledSHA256) && ValidPackage(r.Package) && r.Activity == ""
 	case "uninstall":
-		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == q.Package && r.Activity == ""
+		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && TenantPackage(r.Package) && r.Activity == ""
 	case "launch":
-		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == q.Package && ValidActivity(r.Activity, q.Package)
+		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && TenantPackage(r.Package) && ValidActivity(r.Activity, r.Package)
 	}
 	return false
 }
@@ -204,12 +219,31 @@ func RefusalOf(r Result) *InstallRefusal {
 	}
 }
 
-func DecodeResult(raw []byte, q Request, operation string) (Result, error) {
+func decode(raw []byte) (Result, error) {
 	var r Result
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if len(raw) > 16384 || decoder.Decode(&r) != nil || decoder.Decode(&struct{}{}) != io.EOF || !r.ValidFor(q, operation) {
+	if len(raw) > 16384 || decoder.Decode(&r) != nil || decoder.Decode(&struct{}{}) != io.EOF {
 		return r, ErrInvalid
+	}
+	return r, nil
+}
+
+func DecodeResult(raw []byte, q Request, operation string) (Result, error) {
+	r, err := decode(raw)
+	if err != nil || !r.ValidFor(q, operation) {
+		return r, ErrInvalid
+	}
+	return r, nil
+}
+
+// DecodeObservation checks an operation read where the private request is
+// unavailable to the client. Execution and recording must use DecodeResult
+// to also bind the request, including the committed upload digest.
+func DecodeObservation(raw []byte, device, operation string) (Result, error) {
+	r, err := decode(raw)
+	if err != nil || !r.validObservation(device, operation) {
+		return Result{}, ErrInvalid
 	}
 	return r, nil
 }
