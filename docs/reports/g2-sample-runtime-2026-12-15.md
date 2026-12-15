@@ -2,8 +2,8 @@
 
 This source review covers all 14 A1 and A6 rows selected as `sampled fix`
 at `d11f934e688c4ebd7ac2db595e93398d75bc7a4d`. Links identify the
-implementation and regression sources. No builds, tests or installed drills
-ran during this review. This is a self-review. It leaves the
+implementation and regression sources. The initial review was source-only. The AND-07 follow-up below
+ran offline after the reviewed revision. No installed drills ran. This is a self-review. It leaves the
 [findings register](../security/findings-register.md) unchanged and confers
 no independent approval or release qualification.
 
@@ -19,7 +19,7 @@ no independent approval or release qualification.
 
 | Finding | Implementation reviewed | Regression and limits |
 | --- | --- | --- |
-| [AND-07](../security/findings-register.md#and-07) | [Guest protocol](../../internal/guestprotocol/network.go) aliases NetworkConfig from networkprofile. [Checkpoint](../../internal/checkpoint/network.go) imports that shared package directly, removing the dependency back through guestprotocol. | [TestNetworkConfigBindsOnePoolSlot](../../internal/networkprofile/config_test.go) checks config semantics. A build of the affected packages detects import cycles. No dedicated cycle test identified. |
+| [AND-07](../security/findings-register.md#and-07) | [Guest protocol](../../internal/guestprotocol/network.go) aliases NetworkConfig from networkprofile. [Checkpoint](../../internal/checkpoint/network.go) imports that shared package directly, removing the dependency back through guestprotocol. | [TestNetworkConfigBindsOnePoolSlot](../../internal/networkprofile/config_test.go) checks config semantics. The [follow-up regression](../../internal/networkprofile/imports_test.go) checks the Linux dependency boundary described below. |
 | [BRW-11](../security/findings-register.md#brw-11) | [Helper startup](../../cmd/node-agent/helper.go) takes the notification socket out of the environment. The [systemctl probe](../../internal/hostruntime/cgroup_linux.go) sets its own environment. | [TestHelperModesDetachNotifySocket](../../cmd/node-agent/helper_test.go) and [TestHelperChildrenDoNotInheritNotifySocket](../../internal/localhelper/notify_linux_test.go) cover both modes and child inheritance. Installed journal silence remains unverified here. |
 | [BRW-15](../security/findings-register.md#brw-15) | [Private preview entry](../../internal/httpapi/preview.go) checks wake status before proceeding and reports a pending resume separately. | [TestIdlePreviewEntryPreservesExplicitSuspension](../../internal/httpapi/idle_preview_integration_test.go) guards explicit suspension. The [positive installed observation](m5-private-preview-idle-wake-2026-11-15.md) covers private warm wake at `21481528e` only. Repeat on the selected release. Public preview remains separate. |
 | [BRW-45](../security/findings-register.md#brw-45) | [File transfer reconciliation](../../internal/machines/file_stream.go) replaces the expected PUT descriptor with the released descriptor even when absent. | [TestFileTransferReleaseReplacesExpectedDescriptor](../../internal/machines/file_stream_integration_test.go) covers release without a staged descriptor. |
@@ -30,3 +30,14 @@ no independent approval or release qualification.
 | [BRW-75](../security/findings-register.md#brw-75) | [RFB relay](../../internal/desktoprfb/relay.go) closes each supplied connection on incomplete arguments and defers both closes before mode validation. | [TestRelayInvalidArgumentsCloseOwnedTransport](../../internal/desktoprfb/relay_test.go) checks transport ownership on refusal. |
 | [BRW-81](../security/findings-register.md#brw-81) | The [terminal broker](../../internal/terminalrelay/broker.go) counts retired calls against project share and rotates waiting projects after admission. | [TestBRW81StalledProjectHoldsOnlyItsShare](../../internal/terminalrelay/fairshare_test.go), [TestBRW81DeepQueueDoesNotStarveAnotherProject](../../internal/terminalrelay/fairshare_test.go) and [TestTerminalGatewayBusyProjectDoesNotCloseAnotherProjectsTerminal](../../internal/httpapi/terminal_fairshare_integration_test.go) cover contention. Installed S1 observer evidence remains separate. Saturated nodes can still time out. |
 | [SEC-60](../security/findings-register.md#sec-60) | The [store](../../internal/machines/preview_session.go) checks the reboot fence and admits before insert, signing the grant in the same transaction. The [gateway](../../internal/previewgateway/attachment.go) reserves [broker capacity](../../internal/previewrelay/broker.go) during admission and discards provably unsent opens. A failed discard can still retain a revoked row. | [TestPreviewAttachRebootFenceRefusedBeforeRow](../../internal/machines/preview_sec60_integration_test.go), [TestReserveNodeProjectShare](../../internal/previewrelay/sec60_test.go), [TestGatewayOpenUsesAttachGrantAndDiscardsOnlyUnsent](../../internal/previewgateway/sec60_test.go) and [TestPreviewPendingOpensDoNotStarveOtherTenant](../../internal/httpapi/preview_sec60_integration_test.go) cover refusal timing and tenant shares. Fairness is scoped to the process and node connection. |
+
+## AND-07 follow-up
+
+After the pinned review, `TestCheckpointNetworkProfileImportBoundary` walked
+the Linux amd64 production imports from checkpoint, confirmed that the shared
+network profile was reachable and found no path back to guestprotocol,
+androidops or guestfilestream. A temporary copy of the network sources passed
+the check before adding a Linux amd64 file importing guestprotocol from
+checkpoint. The check then failed on that edge as expected on macOS.
+The full offline Go tests passed with `-count=1` for networkprofile,
+checkpoint, androidops and guestprotocol on macOS arm64.
