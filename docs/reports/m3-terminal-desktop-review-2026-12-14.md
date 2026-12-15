@@ -96,7 +96,7 @@ code, reattachment and guest continuity.
 
 ### 15 December follow-up with a raw Linux PTY
 
-At `3127e5242` the [broker test](../../internal/guestprotocol/pty_broker_crash_linux_test.go)
+At `4777110a1` the [broker test](../../internal/guestprotocol/pty_broker_crash_linux_test.go)
 also accepts `SHAPEBOX_TEST_PTY_BROKER_CRASH=pty`. The test fills a
 private raw PTY and observes the manager waiting in the write before
 and after the disposable broker exits by SIGKILL. A synthetic node

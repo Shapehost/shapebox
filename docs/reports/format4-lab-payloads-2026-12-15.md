@@ -41,7 +41,7 @@ The table includes manual review of how the matching values are used.
 ## Reproduction and limits
 
 From a clean checkout containing [the reviewer](../../scripts/lab/review_format4_payloads.py)
-at `99d1b7f8a`, run the commands separately.
+at `e9aca10bf`, run the commands separately.
 
 ```sh
 python3 -IB scripts/lab/test_review_format4_payloads.py
