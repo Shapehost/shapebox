@@ -172,8 +172,12 @@ func openProtected(path string) (*os.File, os.FileInfo, error) {
 	}
 	f := os.NewFile(uintptr(fd), path)
 	after, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, errors.New("protected input unavailable")
+	}
 	sys, ok := after.Sys().(*syscall.Stat_t)
-	if err != nil || !ok || !after.Mode().IsRegular() || !os.SameFile(before, after) || after.Mode().Perm()&0o077 != 0 || sys.Uid != uint32(os.Geteuid()) || sys.Nlink != 1 {
+	if !ok || !after.Mode().IsRegular() || !os.SameFile(before, after) || after.Mode().Perm()&0o077 != 0 || sys.Uid != uint32(os.Geteuid()) || sys.Nlink != 1 {
 		f.Close()
 		return nil, nil, errors.New("protected input must be a private single-link regular file owned by the operator")
 	}

@@ -612,3 +612,38 @@ Linux ARM64 (78 comparator cases). The six protected CLI input cases
 also passed on `6f7926553`. These checks used private temporary files
 and synthetic authority. The journal reader is test-only. Installed
 teardown and reinstall still need independent evidence.
+
+## One-use review rehearsal
+
+The [test-only challenge store](../../internal/nodeteardown/inventory_one_use_test.go)
+uses the [mixed signed inventory](../../internal/nodeteardown/inventory_issuer_test.go)
+and a temporary directory outside the workspace. A trusted issuer first
+records a digest under the review challenge. The digest binds the exact
+inventory body, independent assignment checkpoint and decision, the
+administrator, node, plan, generation, qualification selection, snapshot,
+three public keys and issue and expiry seconds. The fixture assumes
+authenticated delivery and a trusted clock. It checks the inventory
+signature and requires an enabled platform administrator.
+
+Only after successful issuance does a claimant compare the digest and
+create a separate spent marker with exclusive creation. The challenge
+alone determines both filenames. Changing an ordinary owner's project
+changes the assignment checkpoint even with an identical witnessed audit
+tip. That substitution fails both reissuance and claim. The original
+binding remains usable once. Expiry during a claim leaves the marker in
+place even though the claim fails.
+
+Exactly one of 16 simultaneous claims succeeded. A new test process
+refused replay with a completed marker and with an empty marker modeling
+an interruption just after creation. The tests use synthetic keys and
+local storage. They do not establish survival of power loss, storage
+rollback or deletion of the marker. Run the portable checks with
+
+```sh
+go test -race -count=3 -run '^TestInventory(IssuerPreview|WitnessSource)$' ./internal/nodeteardown
+```
+
+The claim produces no preview or request. It cannot replace current
+authority checks, witness challenges or the locked local comparison.
+The planner remains disconnected. Independent persistent custody,
+installed teardown and reinstall are still open.

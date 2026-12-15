@@ -108,7 +108,7 @@ REL-15,medium,fixed,G7,,G7,../../security/findings-register.md#rel-15,verify on 
 REL-16,low,fixed,G7,,G7,../../security/findings-register.md#rel-16,verify on impact,
 REL-17,low,fixed,G7,,G7,../../security/findings-register.md#rel-17,verify on impact,
 INS-01,blocker,open,S03,L10,G1,../../security/findings-register.md#ins-01,Signed plan and locked memory observations checked. Installed upgrade outstanding.,../../design/node-service-upgrade.md
-INS-02,high,open,S11,L03,G1,../../security/findings-register.md#ins-02,local access review - retain baseline status,../../design/identity-access-matrix.md
+INS-02,high,open,S11,L03,G1,../../security/findings-register.md#ins-02,9ef971478 checks exact OIDC strength and authorized party names. Provider testing pending.,../../design/identity-access-matrix.md
 INS-03,high,open,S07,L18,G1,../../security/findings-register.md#ins-03,inventory reviewed - retain baseline status,../../reports/hardware-admission-2026-12-13.md
 INS-04,high,open,S16,L07,G1,../../security/findings-register.md#ins-04,pending,
 INS-05,high,open,S11,L03,G1,../../security/findings-register.md#ins-05,local access review - retain baseline status,../../design/identity-access-matrix.md
@@ -200,7 +200,7 @@ BRW-21,medium,needs-lab-evidence,S19,L02,G3,../../security/findings-register.md#
 BRW-22,medium,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-22,Interrupted upload refused locally - installed file transfers pending,../../reports/s20-membership-revocation-2026-12-14.md
 BRW-23,medium,needs-lab-evidence,S21,L03 L17,G3,../../security/findings-register.md#brw-23,pending,
 BRW-24,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-24,pending,
-BRW-25,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-25,Broker process killed during pending synthetic write. Real installed service and guest drill still required.,../../reports/m3-terminal-desktop-review-2026-12-14.md#pending-write-and-broker-exit
+BRW-25,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-25,Broker killed during blocked pipe and raw Linux PTY writes. Partial delivery reproduced. No duplicate on retry. Installed service and guest drill remains open.,../../reports/m3-terminal-desktop-review-2026-12-14.md#pending-write-and-broker-exit
 BRW-26,low,needs-lab-evidence,S18,L03,G3,../../security/findings-register.md#brw-26,pending,
 BRW-27,low,needs-lab-evidence,S20,L02,G3,../../security/findings-register.md#brw-27,Separate capture and staging verified offline. Installed navigation and page review outstanding.,../../runbooks/m3-cold-navigation.md
 BRW-28,medium,accepted-risk,S43,,G3,../../security/findings-register.md#brw-28,check scope,
@@ -448,7 +448,7 @@ AND-08,low,fixed,G6,,G6,../../security/findings-register.md#and-08,verify on imp
 AND-09,low,fixed,G6,,G6,../../security/findings-register.md#and-09,verify on impact,
 OPS-01,blocker,open,S35,L11,G7,../../security/findings-register.md#ops-01,Per-tenant evidence and steady gaps checked locally. Installed soak pending.,execution.md#sample-coverage-and-session-retries
 OPS-02,blocker,open,S34,L07 L11 L18,G7,../../security/findings-register.md#ops-02,Filesystem read failures and threshold fixtures verified - host baseline pending,../../reports/s34-filesystem-alerts-2026-12-14.md
-OPS-03,high,open,S32,L11 L12,G7,../../security/findings-register.md#ops-03,Sealed hook copy restored locally - installed schedule and independent recovery pending,../../reports/scheduled-copy-2026-12-14.md
+OPS-03,high,open,S32,L11 L12,G7,../../security/findings-register.md#ops-03,Local sealed copy restored. df023a750 and c00396c57 check backup protection and identity before retention. Installed schedule and independent recovery pending.,../../reports/scheduled-copy-2026-12-14.md
 OPS-04,high,open,S34,L11,G7,../../security/findings-register.md#ops-04,Prometheus forwarding and local Grafana rendering passed. Installed delivery and owner receipt pending.,execution.md#administrator-sessions-lifecycle-reads-and-alerts
 OPS-05,high,open,S33,L12,G7,../../security/findings-register.md#ops-05,Private CA receipt comparison passed - restored fleet recovery pending,../../design/authority-key-rotation.md
 OPS-06,high,open,S32,L12,G7,../../security/findings-register.md#ops-06,Synthetic timing and snapshot consistency passed. Installed recovery measurements and objectives pending.,../../reports/s32-recovery-timing-2026-12-14.md

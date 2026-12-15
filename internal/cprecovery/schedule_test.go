@@ -121,7 +121,7 @@ func TestRetentionNeverDeletesNewestVerified(t *testing.T) {
 			t.Fatal(names(actions), st)
 		}
 		run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 16, KeepFailedAttempts: 1}}}
-		if got := run.prune(true, ""); len(got.Deleted) != 0 || !got.OverBound || got.Verified != 1 {
+		if got := run.prune(true, backupEntry{}); len(got.Deleted) != 0 || !got.OverBound || got.Verified != 1 {
 			t.Fatal(got)
 		}
 		if _, err := os.Stat(filepath.Join(root, e.Name, recordFile)); err != nil {
@@ -180,7 +180,7 @@ func TestRetentionNeverDeletesNewestVerified(t *testing.T) {
 			}
 			run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: p}}
 			run.Config.Retention.MaxDeletionsPerRun = 16
-			if got := run.prune(true, current.Name); len(got.Deleted) != 1 || got.Verified != 2 {
+			if got := run.prune(true, inspectEntry(filepath.Join(root, current.Name))); len(got.Deleted) != 1 || got.Verified != 2 {
 				t.Fatalf("prune %+v", got)
 			}
 			for _, e := range []backupEntry{skewed, current} {
@@ -207,7 +207,7 @@ func TestRetentionNeverDeletesNewestVerified(t *testing.T) {
 			t.Fatal(names(actions), st)
 		}
 		run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 16, KeepFailedAttempts: 2}}}
-		got := run.prune(false, "")
+		got := run.prune(false, backupEntry{})
 		if len(got.Deleted) != 1 || got.Deleted[0].Reason != "failed_attempt_cap" || got.Verified != 4 {
 			t.Fatalf("failed-run prune %+v", got)
 		}
@@ -260,7 +260,7 @@ func TestPruneIsBoundedAndLogged(t *testing.T) {
 	}
 	var log bytes.Buffer
 	run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 2, MaxTotalBytes: 1 << 40, MaxDeletionsPerRun: 4, KeepFailedAttempts: 2}}, Log: &log}
-	st := run.prune(true, "")
+	st := run.prune(true, backupEntry{})
 	if len(st.Deleted) != 4 || st.Deferred != 2 || st.Verified != 4 {
 		t.Fatalf("first prune %+v", st)
 	}
@@ -276,10 +276,10 @@ func TestPruneIsBoundedAndLogged(t *testing.T) {
 	if len(lines) != 5 || !strings.Contains(lines[0], `"event":"backup_deleted"`) || !strings.Contains(lines[4], `"event":"retention_deferred"`) {
 		t.Fatal("log", log.String())
 	}
-	if st = run.prune(true, ""); len(st.Deleted) != 2 || st.Deferred != 0 || st.Verified != 2 {
+	if st = run.prune(true, backupEntry{}); len(st.Deleted) != 2 || st.Deferred != 0 || st.Verified != 2 {
 		t.Fatalf("second prune %+v", st)
 	}
-	if st = run.prune(true, ""); len(st.Deleted) != 0 {
+	if st = run.prune(true, backupEntry{}); len(st.Deleted) != 0 {
 		t.Fatalf("third prune %+v", st)
 	}
 }
@@ -299,7 +299,7 @@ func TestPruneNeverTouchesForeignEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 40, MaxDeletionsPerRun: 16, KeepFailedAttempts: 1}}}
-	st := run.prune(true, "")
+	st := run.prune(true, backupEntry{})
 	if len(st.Deleted) != 0 || st.Foreign != 2 || st.Verified != 1 {
 		t.Fatalf("%+v", st)
 	}
@@ -384,7 +384,7 @@ func TestRecordMustDescribeItsEntry(t *testing.T) {
 			current := fakeEntry(t, root, day0.Add(time.Hour), prior.Add(-time.Hour), true, 1<<20)
 			run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root,
 				Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 20, MaxDeletionsPerRun: 1}}}
-			got := run.prune(true, current.Name)
+			got := run.prune(true, inspectEntry(filepath.Join(root, current.Name)))
 			if got.Foreign != 1 || got.Verified != 2 || got.NewestVerified != good.Name || len(got.Deleted) != 0 {
 				t.Fatalf("unexpected retention: %+v", got)
 			}
@@ -778,7 +778,7 @@ func TestFutureDatedRecordIsReported(t *testing.T) {
 	trusted := fakeEntry(t, root, day0, day0, true, 1<<20)
 	var log bytes.Buffer
 	run := ScheduleRun{Now: func() time.Time { return planNow }, Log: &log, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 40, MaxDeletionsPerRun: 16, KeepFailedAttempts: 1}}}
-	got := run.prune(true, "")
+	got := run.prune(true, backupEntry{})
 	if got.FutureDated != 1 || got.Verified != 2 || got.NewestVerified != trusted.Name || !got.NewestVerifiedSnapshotAt.Equal(day0) || len(got.Deleted) != 0 {
 		t.Fatalf("%+v", got)
 	}
@@ -822,7 +822,7 @@ func TestUnreadableRecordMakesEntryForeign(t *testing.T) {
 			}
 			for _, ok := range []bool{true, false} {
 				run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 7, MaxTotalBytes: 1 << 40, MaxDeletionsPerRun: 16, KeepFailedAttempts: 1}}}
-				if got := run.prune(ok, ""); got.Foreign != 1 || got.Incomplete != 0 || len(got.Deleted) != 0 {
+				if got := run.prune(ok, backupEntry{}); got.Foreign != 1 || got.Incomplete != 0 || len(got.Deleted) != 0 {
 					t.Fatalf("prune(%v) %+v", ok, got)
 				}
 			}
@@ -913,12 +913,12 @@ func TestRetentionProtectsVerifiedEntriesUntilCustodyMatches(t *testing.T) {
 	fresh := fakeEntry(t, root, now, now, true, 1024)
 	run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, CustodyIdentityFile: "configured", Retention: RetentionPolicy{Daily: 7, Weekly: 4, MaxTotalBytes: 1, MaxDeletionsPerRun: 16}}}
 	for _, result := range []string{KeyIdentityUnexported, KeyIdentityUnavailable} {
-		st := run.pruneRun(true, fresh.Name, &KeyIdentityStatus{Result: result})
+		st := run.pruneRun(true, inspectEntry(filepath.Join(root, fresh.Name)), &KeyIdentityStatus{Result: result})
 		if !st.OverBound || st.Verified != 2 || len(st.Deleted) != 0 {
 			t.Fatalf("%s: %+v", result, st)
 		}
 	}
-	st := run.pruneRun(true, fresh.Name, &KeyIdentityStatus{Result: KeyIdentityExported})
+	st := run.pruneRun(true, inspectEntry(filepath.Join(root, fresh.Name)), &KeyIdentityStatus{Result: KeyIdentityExported})
 	if st.Verified != 1 || len(st.Deleted) != 1 || st.Deleted[0].Name != old.Name {
 		t.Fatalf("after export: %+v", st)
 	}
@@ -993,5 +993,159 @@ func TestBackupMetricTimestampRange(t *testing.T) {
 	}
 	if len(want) != 0 {
 		t.Fatal("missing metrics", want)
+	}
+}
+
+// Retention must not replace the last usable recovery point with a newer
+// sealed file that the restore reader will refuse before decryption.
+func TestRetentionProtectsRecoveryPointAfterPayloadChange(t *testing.T) {
+	for name, change := range map[string]func(string) error{
+		"hard link": func(path string) error {
+			return os.Link(path, filepath.Join(filepath.Dir(filepath.Dir(path)), "staged.sealed"))
+		},
+		"group readable": func(path string) error { return os.Chmod(path, 0o640) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := privateDir(t)
+			good := fakeEntry(t, root, day0, day0, true, 1<<20)
+			newer := day0.Add(time.Hour)
+			bad := fakeEntry(t, root, newer, newer, true, 1<<20)
+			path := filepath.Join(root, bad.Name, sealedFile)
+			if err := change(path); err != nil {
+				t.Fatal(err)
+			}
+			if file, _, err := openProtected(path); err == nil {
+				file.Close()
+				t.Fatal("expected restore reader to refuse changed protection")
+			}
+			run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root,
+				Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 20, MaxDeletionsPerRun: 1}}}
+			st := run.prune(true, inspectEntry(filepath.Join(root, bad.Name)))
+			if st.Foreign != 1 || st.NewestVerified != good.Name || st.Verified != 1 || len(st.Deleted) != 0 || !st.OverBound {
+				t.Fatalf("unsafe retention: %+v", st)
+			}
+			for _, entry := range []backupEntry{good, bad} {
+				for _, file := range []string{sealedFile, recordFile} {
+					if _, err := os.Stat(filepath.Join(root, entry.Name, file)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRetentionRechecksPayloadBeforeDeletion(t *testing.T) {
+	root := privateDir(t)
+	old := fakeEntry(t, root, day0, day0, true, 1024)
+	entries, err := scanEntries(root)
+	if err != nil || len(entries) != 1 || !entries[0].Verified {
+		t.Fatal("missing verified fixture", err)
+	}
+	dir := filepath.Join(root, old.Name)
+	if err := os.Chmod(filepath.Join(dir, sealedFile), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteEntry(entries[0]); err == nil {
+		t.Fatal("deleted an entry after its payload became foreign")
+	}
+	if _, err := os.Stat(filepath.Join(dir, recordFile)); err != nil {
+		t.Fatal("deleted the verification record before checking the payload", err)
+	}
+}
+
+func TestRetentionRefusesChangedDeletionTarget(t *testing.T) {
+	for _, variant := range []string{"new record", "new directory", "replacement payload", "damaged record"} {
+		t.Run(variant, func(t *testing.T) {
+			root := privateDir(t)
+			e := fakeEntry(t, root, day0, day0, true, 1024)
+			dir := filepath.Join(root, e.Name)
+			record := filepath.Join(dir, recordFile)
+			saved := filepath.Join(root, "saved")
+			if variant == "new record" {
+				if err := os.Rename(record, saved); err != nil {
+					t.Fatal(err)
+				}
+			}
+			entries, err := scanEntries(root)
+			if err != nil || len(entries) != 1 || entries[0].Verified != (variant != "new record") {
+				t.Fatal("wrong scan", err)
+			}
+			switch variant {
+			case "new record":
+				err = os.Rename(saved, record)
+			case "new directory":
+				if err = os.Rename(dir, saved); err == nil {
+					fakeEntry(t, root, day0, day0, true, 1024)
+				}
+			case "replacement payload":
+				path := filepath.Join(dir, sealedFile)
+				if err = os.Rename(path, saved); err == nil {
+					err = os.WriteFile(path, make([]byte, 1024), 0o600)
+				}
+			case "damaged record":
+				err = os.Truncate(record, 2)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := deleteEntry(entries[0]); err == nil {
+				t.Fatal("deleted changed entry")
+			}
+			if _, err := os.Stat(record); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestRetentionRechecksProtectedCopies(t *testing.T) {
+	for _, variant := range []string{"newest changed", "newest replaced", "current changed", "current already missing", "current replaced by hook"} {
+		t.Run(variant, func(t *testing.T) {
+			root := privateDir(t)
+			old := fakeEntry(t, root, day0, day0, true, 1024)
+			newest := fakeEntry(t, root, day0.Add(time.Hour), day0.Add(time.Hour), true, 1024)
+			current := fakeEntry(t, root, day0.Add(2*time.Hour), day0.Add(-time.Hour), true, 1024)
+			pin := inspectEntry(filepath.Join(root, current.Name))
+			target := current
+			if variant == "newest changed" {
+				target = newest
+			}
+			if variant == "current already missing" || variant == "current replaced by hook" {
+				if err := os.Rename(filepath.Join(root, current.Name), filepath.Join(root, "moved")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if variant == "current replaced by hook" {
+				fakeEntry(t, root, day0.Add(2*time.Hour), day0.Add(3*time.Hour), true, 1024)
+			}
+			// prune samples the clock after the directory scan.
+			run := ScheduleRun{Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1, MaxDeletionsPerRun: 1}},
+				Now: func() time.Time {
+					if variant == "newest replaced" {
+						if err := os.Rename(filepath.Join(root, newest.Name), filepath.Join(root, "moved")); err != nil {
+							t.Fatal(err)
+						}
+						fakeEntry(t, root, day0.Add(time.Hour), day0.Add(3*time.Hour), true, 1024)
+					}
+					if variant == "newest changed" || variant == "current changed" {
+						if err := os.Chmod(filepath.Join(root, target.Name, sealedFile), 0o640); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return planNow
+				}}
+			st := run.prune(true, pin)
+			want := newest.Name
+			if strings.HasPrefix(variant, "newest") {
+				want = old.Name
+			}
+			if len(st.Deleted) != 0 || st.Refused == 0 || !st.OverBound || st.NewestVerified != want {
+				t.Fatalf("unsafe prune %+v", st)
+			}
+			if _, err := os.Stat(filepath.Join(root, old.Name, recordFile)); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

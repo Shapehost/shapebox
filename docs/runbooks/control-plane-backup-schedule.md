@@ -263,6 +263,17 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   `over_bound`. **The entry the run just verified is never deleted either**,
   even when a skewed database clock gave it an older snapshot time than an
   earlier entry.
+- **Changes during retention** — The job records the current entry's
+  identity before invoking the off-site hook. If that entry disappears
+  or changes by the retention scan, the job reports a refusal and keeps
+  every verified backup. Before each planned deletion of a verified
+  backup it checks the newest ranked entry and the current entry again.
+  A change stops the plan and triggers a new inventory for status only.
+  The job also rechecks each deletion target, including failed attempts.
+  It compares directory and file identities, names, modes, sizes,
+  modification times and the decoded verification record. Never change
+  files in the backup root while the job runs. These checks cannot
+  detect every concurrent write or replace a restore test.
 - **Future-dated entries**: a verified entry whose snapshot time is more than
   15 minutes after the job's clock (a database or host clock that was ahead)
   is not ranked, so it cannot hold the newest place and mask the staleness
@@ -279,9 +290,15 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   incomplete-entry rules.
 - **Foreign entries** are never touched: a `cp-…` path that is a symlink,
   not `0700`, owned by another user, holds any file other than the
-  backup's own, or whose `verification.json` is present but no longer a
-  private single-link file (for example hard-linked into a staging
-  directory by an off-site hook: copy, don't link). An unreadable or
+  backup's own, or holds a file that fails the restore reader's protection
+  checks. Every file, including `backup.sealed` and `verification.json`,
+  must be readable by the job, owned by its user, private, regular and
+  single-link. Copy files to off-site staging instead of hard-linking
+  them. Retention checks these properties before ranking entries and
+  checks again before deleting an entry. A failed check during ranking
+  keeps the affected entry from displacing the newest usable recovery
+  point. A failed check before deletion preserves the entry for review.
+  An unreadable or
   [inconsistent verification record](../reports/s32-retention-records-2026-12-14.md)
   also makes the entry foreign. Check that the scratch database was dropped,
   the restored row and table counts match the inventory, and the record

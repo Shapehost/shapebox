@@ -50,6 +50,10 @@ including cleanup.
 
 ## Capability status
 
+The [native ARM64 browser run](../../reports/s10-compose-arm64-2026-12-15.md)
+at `9ef971478` passed setup, session invalidation, certificate renewal
+and restart persistence. The development stack had no node or guest.
+
 The [15 December acceptance table](execution.md#local-acceptance-checks-on-15-december)
 links follow-up tests to their remaining requirements. In the
 [milestone ledger](milestones.csv), the candidate column identifies
@@ -215,6 +219,11 @@ Of the 172 actionable findings, 9 have proposed blocker severity, 40 high, 89 me
 ## Lab sequence and external dependencies
 
 Use the [window plan](../../lab-evidence-plan.md), [current hardware assessment](../../reports/lab-feasibility-2026-12-13.md) and each card's runbook. The older plan predates the December M5 completion and several owner decisions. Carry those decisions forward. Verify any still-required cleanup receipts before reuse. Do not replay old commands or stale release pins.
+
+The [format 4 compatibility review](../../reports/format4-lab-payloads-2026-12-15.md)
+found eleven of fifteen pinned shell files still address the previous
+installation layout. Hold these files for format 4. Review and pin
+separate replacements before dispatch.
 
 **Group A dependencies.** The empty-host L08D run and cleanup finished. Preserve its evidence. After the L01 teardown hold is resolved, recheck the LW1 build and all host prerequisites. The dependency order is L01 → L02 → L03 → L04 → L05 → L06 → L07 → L08N → L09 → L10 → L11 → L12 → L13 → L14. L08N needs a separate reviewed empty-host slot after L07 and S29. The launcher cannot share installation A. Preserve the independent witness, separate diagnostic and campaign identities, and fresh capacity checks. Schedule L01H after L01 in isolation and requalify any changed installation. L14 ends the installation. Preserve the existing LW4 exclusions. Split work across windows only at runbook-supported safe boundaries with an inventory and restart check.
 

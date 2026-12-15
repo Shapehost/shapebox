@@ -14,8 +14,7 @@ Normal session expiration still applies.
 
 ## What the control plane checks today
 
-These are the ID-token checks the control plane runs on every OIDC login, before
-and after this change (`internal/oidclogin/provider.go`):
+The [control plane](../../internal/oidclogin/provider.go) runs these checks on every OIDC login.
 
 - signature (RS256 or ES256) against the discovered JWKS, issuer, audience
   (`client_id`), expiry, and nonce (go-oidc `IDTokenVerifier`);
@@ -25,8 +24,11 @@ and after this change (`internal/oidclogin/provider.go`):
   to an enabled local account by `shapebox auth oidc bind` (email claims are never
   used).
 
-Strength claims (`acr`, `amr`, `auth_time`) are read and passed to the policy. They
-never make the token itself invalid. Without a policy they are ignored.
+The claim names `azp`, `acr`, `amr` and `auth_time` are case-sensitive. For example, `AMR` cannot satisfy
+a required `amr` check. A provider returning multiple audiences must
+include `azp`. An empty or null `azp` fails verification even for a
+single audience. Without an authentication policy, the control plane
+ignores strength claims and still checks the authorized party.
 
 The local session lasts 12 hours (`internal/auth/auth.go`, `sessionLifetime`),
 for OIDC and password logins alike. Authorization stays local and is rechecked

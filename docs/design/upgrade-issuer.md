@@ -109,6 +109,38 @@ Both clusters ran on one machine. Real deployments
 still need separate failure domains, protected retention of the exact
 candidate and a recovery policy when it can no longer be committed.
 
+### Read-only comparison after interrupted publication
+
+The [reservation comparator](../../internal/serviceinstall/upgrade_issuer_reservation.go)
+checks a previously reserved grant offline. Supply the independently
+reviewed predecessor, successor, installation trust, administrator,
+request key digest and complete original payload, including the grant
+ID and timestamps. Keep the exact signed envelope separately. Never
+reconstruct those pins from the candidate or from a restored database.
+
+The comparator rebuilds the canonical row and checks its digest against
+the reviewed successor. It checks the reservation on either side of
+two complete history reads. Both reads must agree. It returns only a
+classification.
+
+| Result | Required evidence |
+|---|---|
+| Pending | The history still ends at the predecessor. The original row extends its verified chain without reusing a request or grant. A separately protected maintenance observation matches generation, cordon, permission and stopped count. The review window and grant must both remain open through the check. |
+| Committed | The exact row ends the verified history at the reserved successor. A historical match is possible after expiry and conveys no renewed lifetime. |
+| Recovery required | A read failed, the observations changed, the reservation is missing, or any comparison failed. Preserve both stores and the original candidate. |
+
+The [process-exit fixture](../../internal/serviceinstall/upgrade_issuer_publication_crash_test.go)
+checks both cuts with signing and writes disconnected from the comparator.
+[Additional tests](../../internal/serviceinstall/upgrade_issuer_reservation_test.go)
+cover a second grant, a different valid envelope for the same request,
+a lost reservation, changed maintenance, cancellation and clock rollback.
+These are local fixtures. The caller must authenticate the observations,
+protect them throughout comparison and cancel on loss of protection.
+The comparator cannot detect changes between observations or authorize
+a commit. A pending reservation still requires the issuer transaction
+and its full maintenance review. There is no automatic recovery or
+replacement grant.
+
 ## Offline PostgreSQL adapter
 
 The [adapter](../../internal/serviceinstall/upgrade_issuer_postgres.go)

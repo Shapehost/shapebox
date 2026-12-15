@@ -189,19 +189,22 @@ func (p *Provider) VerifyIdentity(ctx context.Context, code, nonce, verifier str
 	if e != nil {
 		return Identity{}, ErrIdentity
 	}
-	var claims struct {
-		AuthorizedParty string          `json:"azp"`
-		ACR             json.RawMessage `json:"acr"`
-		AMR             json.RawMessage `json:"amr"`
-		AuthTime        json.RawMessage `json:"auth_time"`
-	}
-	if id.Claims(&claims) != nil || (len(id.Audience) > 1 && claims.AuthorizedParty == "") || (claims.AuthorizedParty != "" && claims.AuthorizedParty != p.oauth.ClientID) || subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(nonce)) != 1 || id.Subject == "" || len(id.Subject) > 255 || !utf8.ValidString(id.Subject) {
+	// OIDC claim names are case-sensitive. Decoding into a tagged struct
+	// with encoding/json would also match unrelated names such as "ACR".
+	var claims map[string]json.RawMessage
+	if id.Claims(&claims) != nil || subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(nonce)) != 1 || id.Subject == "" || len(id.Subject) > 255 || !utf8.ValidString(id.Subject) {
 		return Identity{}, ErrIdentity
+	}
+	if raw, present := claims["azp"]; present || len(id.Audience) > 1 {
+		var party string
+		if json.Unmarshal(raw, &party) != nil || party != p.oauth.ClientID {
+			return Identity{}, ErrIdentity
+		}
 	}
 	for _, r := range id.Subject {
 		if unicode.IsControl(r) {
 			return Identity{}, ErrIdentity
 		}
 	}
-	return Identity{Subject: id.Subject, Claims: strengthClaims(claims.ACR, claims.AMR, claims.AuthTime)}, nil
+	return Identity{Subject: id.Subject, Claims: strengthClaims(claims["acr"], claims["amr"], claims["auth_time"])}, nil
 }

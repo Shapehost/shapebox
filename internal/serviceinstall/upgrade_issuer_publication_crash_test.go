@@ -121,7 +121,9 @@ func TestUpgradeIssuerPublicationCrash(t *testing.T) {
 		}
 		t.Fatal("missed interruption")
 	}
-	f := publicationFixture(t)
+	grant := newUpgradeFixture(t)
+	f := publicationWithGrant(t, grant)
+	review, window, envelope := reservationInputs(t, f, grant.a)
 	root := t.TempDir()
 	for _, store := range []string{"checkpoint", "history"} {
 		dir := filepath.Join(root, store)
@@ -178,8 +180,18 @@ func TestUpgradeIssuerPublicationCrash(t *testing.T) {
 	if !p.verify(ctx, alternate, []string{fork}) {
 		t.Fatal("invalid competing candidate")
 	}
+	compare := func(want upgradeReservationState) {
+		t.Helper()
+		reader := p
+		reader.reserve, reader.commit, reader.sign = nil, nil, nil
+		got, err := reader.compareReservation(ctx, review, envelope, window, func() time.Time { return grant.now })
+		if got != want || err != nil {
+			t.Fatal("unexpected reservation after process exit", got, err)
+		}
+	}
 	check(p, f.Prior)
 	crash("checkpoint", 73)
+	compare(upgradeReservationPending)
 	if p.retained(ctx) != f.Next || p.committed(ctx) != f.Prior {
 		t.Fatal("expected only a reservation")
 	}
@@ -188,6 +200,7 @@ func TestUpgradeIssuerPublicationCrash(t *testing.T) {
 		t.Fatal("replaced reservation")
 	}
 	crash("history", 74)
+	compare(upgradeReservationCommitted)
 	check(p, f.Next)
 	if p.publish(ctx, alternate, []string{fork}) == nil {
 		t.Fatal("accepted fork")

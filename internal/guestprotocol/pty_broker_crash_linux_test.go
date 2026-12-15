@@ -27,19 +27,25 @@ import (
 
 // SHAPEBOX_TEST_PTY_BROKER_CRASH=1 runs this disposable BRW-25 drill.
 // The broker, relay protocol and PTYManager write/replay paths are real.
-// The node bridge and terminal are fixtures. No shell, guest or mounted
-// terminal is used, and this does not qualify an installed gateway restart.
+// The node bridge is synthetic. Use "pty" for a private Linux PTY instead
+// of the anonymous pipe. Neither case starts a shell or guest or qualifies
+// an installed gateway restart.
 func TestPTYBrokerCrashDuringBlockedWrite(t *testing.T) {
 	switch os.Getenv("SHAPEBOX_TEST_PTY_BROKER_CRASH") {
 	case "child":
 		servePTYCrashBroker(t)
 		return
-	case "1":
+	case "1", "pty":
 	default:
 		t.Skip("opt in to disposable terminal broker crash")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
+
+	if os.Getenv("SHAPEBOX_TEST_PTY_BROKER_CRASH") == "pty" {
+		crashWithRawPTY(t, ctx)
+		return
+	}
 
 	// Fill exactly one anonymous pipe. Nothing can read it until after
 	// the manager has recorded the outcome of the first call.
@@ -57,6 +63,21 @@ func TestPTYBrokerCrashDuringBlockedWrite(t *testing.T) {
 	if _, err := writer.Write(padding); err != nil {
 		t.Fatal(err)
 	}
+	runPTYCrash(t, ctx, writer, func() {
+		if _, err := io.ReadFull(reader, padding); err != nil || !bytes.Equal(padding, make([]byte, size)) {
+			t.Fatal("bad pipe contents", err)
+		}
+	}, false)
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := reader.Read(padding); n != 0 || err != io.EOF {
+		t.Fatal("input repeated on a writable terminal", n, err)
+	}
+}
+
+func runPTYCrash(t *testing.T, ctx context.Context, writer *os.File, drain func(), cancelOnDisconnect bool) {
+	t.Helper()
 	ident := guestpty.Identity{
 		SessionID: strings.Repeat("a", 32), OpenID: strings.Repeat("b", 32),
 		ProjectID: strings.Repeat("1", 32), MachineID: strings.Repeat("2", 32),
@@ -123,7 +144,10 @@ func TestPTYBrokerCrashDuringBlockedWrite(t *testing.T) {
 		}
 		if attempt == 1 {
 			result := make(chan guestpty.Result, 1)
-			go func() { result <- m.Handle(ctx, *call.PTY) }()
+			writeCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			start := time.Now()
+			go func() { result <- m.Handle(writeCtx, *call.PTY) }()
 			// A queued request or an unanswered frame alone does not establish
 			// the write is pending. Require the actual writer in the kernel poll
 			// wait on both sides of the confirmed broker process exit.
@@ -136,17 +160,28 @@ func TestPTYBrokerCrashDuringBlockedWrite(t *testing.T) {
 			}
 			awaitBlockedPTYWrite(t, ctx, result)
 			t.Log("PTYManager write blocked before and after broker SIGKILL")
+			if cancelOnDisconnect {
+				// Model node-side cancellation only after observing relay loss.
+				// The separate pipe test lets the manager timeout fire instead.
+				_, _, err := conn.Read(ctx)
+				if err == nil || ctx.Err() != nil {
+					t.Fatal("expected relay disconnect")
+				}
+				awaitBlockedPTYWrite(t, ctx, result)
+				cancel()
+			}
 			select {
 			case original = <-result:
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
+			if cancelOnDisconnect && time.Since(start) >= time.Second {
+				t.Fatal("cannot distinguish cancellation from manager timeout")
+			}
 			if original.ValidateFor(input) != nil || original.Status != "unknown" || original.ErrorCode != "outcome_unknown" {
 				t.Fatal("wrong interrupted input outcome")
 			}
-			if _, err := io.ReadFull(reader, padding); err != nil || !bytes.Equal(padding, make([]byte, size)) {
-				t.Fatal("bad pipe contents", err)
-			}
+			drain()
 			// Reset the expired deadline too. Otherwise a duplicate raw
 			// write could fail silently even with room in the pipe.
 			if err := writer.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
@@ -169,13 +204,7 @@ func TestPTYBrokerCrashDuringBlockedWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := reader.Read(padding); n != 0 || err != io.EOF {
-		t.Fatal("input repeated on a writable terminal", n, err)
-	}
-	t.Log("replacement broker inspected sequence 2 and received unknown/outcome_unknown on exact retry, no second write")
+	t.Log("replacement broker inspected sequence 2 and received unknown/outcome_unknown on exact retry, checking for duplicate input")
 }
 
 func awaitBlockedPTYWrite(t *testing.T, ctx context.Context, result <-chan guestpty.Result) {
@@ -261,5 +290,88 @@ func servePTYCrashBroker(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+// A raw slave with no reader gives the master backpressure without starting
+// a shell. Only this test owns either end. Keep the slave open across both
+// broker processes and prove the same terminal still delivers fresh bytes.
+func crashWithRawPTY(t *testing.T, ctx context.Context) {
+	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	master := os.NewFile(uintptr(fd), "crash-test-master")
+	defer master.Close()
+	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	peer, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), unix.TIOCGPTPEER,
+		unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NONBLOCK)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	slave := os.NewFile(peer, "crash-test-slave")
+	defer slave.Close()
+	mode, err := unix.IoctlGetTermios(int(peer), unix.TCGETS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode.Iflag, mode.Oflag, mode.Lflag = 0, 0, 0
+	mode.Cc[unix.VMIN], mode.Cc[unix.VTIME] = 1, 0
+	if err := unix.IoctlSetTermios(int(peer), unix.TCSETS, mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := master.SetWriteDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	padding := bytes.Repeat([]byte("p"), 1<<20)
+	n, err := master.Write(padding)
+	if !os.IsTimeout(err) || n == 0 || n >= len(padding) {
+		t.Fatal("failed to fill raw PTY", n, err)
+	}
+
+	// Each marker follows every byte already submitted to the master.
+	// An ambiguous first write may be partial. A retry must send nothing.
+	marker := func() {
+		t.Helper()
+		if err := master.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := master.Write([]byte("!")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runPTYCrash(t, ctx, master, func() {
+		if err := slave.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		data := make([]byte, n)
+		if _, err := io.ReadFull(slave, data); err != nil || !bytes.Equal(data, padding[:n]) {
+			t.Fatal("raw PTY lost padding", err)
+		}
+		marker()
+		var b [1]byte
+		for i := 0; i < guestpty.MaxInputBytes; i++ {
+			if _, err := io.ReadFull(slave, b[:]); err != nil {
+				t.Fatal(err)
+			}
+			if b[0] == '!' {
+				t.Logf("raw PTY received %d bytes of interrupted input", i)
+				return
+			}
+			if b[0] != 'x' {
+				t.Fatal("unexpected PTY data")
+			}
+		}
+		t.Fatal("first input was not partial")
+	}, true)
+	marker()
+	if err := slave.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var b [1]byte
+	if _, err := io.ReadFull(slave, b[:]); err != nil || b[0] != '!' {
+		t.Fatal("retry wrote duplicate bytes or PTY unavailable", err)
 	}
 }
