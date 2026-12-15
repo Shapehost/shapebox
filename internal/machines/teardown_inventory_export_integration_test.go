@@ -32,7 +32,7 @@ func checkMixedAssignmentExport(t *testing.T, s *Store, ctx context.Context, sco
 	set, head := fixtureAssignment(scope, ordinary)
 	var signed *teardownSignedReview
 	for _, name := range []string{"no head", "wrong assignment", "changed at refresh", "valid"} {
-		t.Run(name, func(t *testing.T) {
+		check := func(t *testing.T) {
 			var body, sig []byte
 			h := head
 			if name == "wrong assignment" {
@@ -66,7 +66,16 @@ func checkMixedAssignmentExport(t *testing.T, s *Store, ctx context.Context, sco
 				t.Fatal("lost signed mixed history", err)
 			}
 			signed = result
-		})
+		}
+		// The cross-package consumer needs the positive control even when
+		// -run selects a single node-side substitution.
+		if consume != nil {
+			if name == "valid" {
+				check(t)
+			}
+			continue
+		}
+		t.Run(name, check)
 	}
 
 	if consume != nil {
