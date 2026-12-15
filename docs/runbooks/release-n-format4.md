@@ -248,6 +248,14 @@ minimal memory and disk thresholds solely to observe identity.
 Keep the original stdout object for either exit 0 or 1. On any other status,
 transport failure or incomplete output, stop and reject the result.
 
+Collect the remaining fields in the same quiescent window. Use the
+[account observer](release-n-baseline-account.md) for `account` only on
+systems where local files are authoritative. It refuses configurations
+such as `files systemd`. Leave name service settings unchanged. Use the
+[path and unit observer](release-n-baseline-units.md) for `paths` and
+`units`. Keep both successful outputs and exit statuses privately.
+If either check refuses, stop. Do not infer absence from a failed lookup.
+
 On the review machine, use a protected, writer-exclusive fixture with
 the independently retained SHA-256 of its private format 4 `approval.json`.
 Set `BASELINE` to the complete private observation, including independent

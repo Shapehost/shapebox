@@ -80,3 +80,23 @@ node to the independently reproduced value. Use the [receipt review](../runbooks
 and separate pin review before registration. A different build requires
 fresh artifact comparisons. Keep the two-cycle and 100-cycle runs
 separate. No signing custody, release gate or installed status changed.
+
+## Offline service plan rehearsal
+
+The [format 4 review](../runbooks/release-n-format4.md#managed-android-service-inputs)
+at `80f5eb7c6` passed twice on the actual disk bytes after a separate
+check of the compressed transfer digest. Both runs used the pinned
+Android kernel, Firecracker and jailer, the verified disposable release
+at `eb0a239a3` and its [rebuilt initrd](android-initrd-2026-12-15.md).
+The review checked the two-cycle resource configuration and smoke
+profile. The second review reproduced the first digest.
+
+A further rehearsal included a synthetic Go service plan and the
+[plan verifier](../../scripts/lab/release-plan-review/main.go), both built
+from `eb0a239a3`. The review and replay returned the same digest
+`e4e98e81244a4f8772086eedfdca8cc9548a663a46151e68effd67310e01a404`.
+The plan, approval, preflight observation, target, node reservation and
+trust inputs were synthetic. No installer ran. Discard these values for
+any real installation. A fresh approved plan and a current
+[qualification capture](../runbooks/android-qualification-review.md)
+are still required before the independent pin review.
