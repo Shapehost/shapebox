@@ -183,7 +183,7 @@ func newLockedCatalogFixture(t *testing.T, name string) lockedCatalogFixture {
 }
 
 func TestUpgradeCatalogLockedReview(t *testing.T) {
-	for _, name := range []string{"initial", "after rollback", "leftover directory", "leftover file", "dangling target", "missing releases", "linked releases", "unsafe releases", "detached opt", "replaced releases", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "omitted consumption", "missing issuance"} {
+	for _, name := range []string{"initial", "after rollback", "installed and retained", "leftover directory", "leftover file", "dangling target", "missing releases", "linked releases", "unsafe releases", "detached opt", "replaced releases", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "omitted consumption", "missing issuance"} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newLockedCatalogFixture(t, name)
 			j, f, s, pin, prior, rows, w, raw := fixture.j, fixture.f, fixture.s, fixture.pin, fixture.prior, fixture.rows, fixture.w, fixture.raw
@@ -205,6 +205,8 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 			releases := filepath.Join(opt.Name(), filepath.Base(releaseRoot), "releases")
 			target := filepath.Join(releases, f.b.TargetAgentSHA256)
 			switch name {
+			case "installed and retained":
+				fixtureRetainedReleases(t, opt, f)
 			case "leftover directory":
 				journalOK(t, os.Mkdir(target, 0755))
 			case "leftover file":
@@ -236,8 +238,7 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 				probes++
 				if name == "replaced releases" {
 					journalOK(t, os.Rename(releases, releases+".old"))
-					journalOK(t, os.Mkdir(releases, 0755))
-					journalOK(t, os.Chmod(releases, 0755))
+					upgradeFixtureReleaseDir(t, releases)
 				}
 				if *fixture.reads != 2 {
 					t.Fatal("probe outside challenges")
@@ -251,7 +252,7 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 			}
 			wantReads, wantProbes := 4, 1
 			switch name {
-			case "initial", "after rollback":
+			case "initial", "after rollback", "installed and retained":
 				journalOK(t, err)
 			default:
 				if err != ErrRecoveryRequired {
