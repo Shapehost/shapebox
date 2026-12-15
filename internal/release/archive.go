@@ -29,47 +29,48 @@ func (r contextReader) Read(b []byte) (int, error) {
 	}
 	return r.r.Read(b)
 }
-func verifiedArchive(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, *os.File, error) {
+func verifiedArchive(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, *os.File, Digests, error) {
 	var zero Manifest
 	if ctx == nil || len(pub) != ed25519.PublicKeySize || !validVersion(want.Version) || want.OS != "linux" || want.Arch != "amd64" || want.MinSecurityEpoch < 0 || want.MinSecurityEpoch > MaxSecurityEpoch {
-		return zero, nil, ErrInvalid
+		return zero, nil, Digests{}, ErrInvalid
 	}
 	if e := ctx.Err(); e != nil {
-		return zero, nil, e
+		return zero, nil, Digests{}, e
 	}
 	b, e := readBounded(mp, MaxManifestBytes)
 	if e != nil {
-		return zero, nil, e
+		return zero, nil, Digests{}, e
 	}
 	m, e := decodeCanonical(b)
 	if e != nil {
-		return zero, nil, e
+		return zero, nil, Digests{}, e
 	}
 	sig, e := readBounded(sp, ed25519.SignatureSize)
 	if e != nil || len(sig) != ed25519.SignatureSize || !ed25519.Verify(pub, append([]byte(domain), b...), sig) {
-		return zero, nil, ErrInvalid
+		return zero, nil, Digests{}, ErrInvalid
 	}
 	if m.KeyID != KeyID(pub) || m.Version != want.Version || m.OS != want.OS || m.Arch != want.Arch || filepath.Base(ap) != m.Archive.Name {
-		return zero, nil, ErrInvalid
+		return zero, nil, Digests{}, ErrInvalid
 	}
 	f, e := openRegular(ap, MaxArchiveBytes)
 	if e != nil {
-		return zero, nil, e
+		return zero, nil, Digests{}, e
 	}
 	h := sha256.New()
 	n, e := io.CopyBuffer(h, contextReader{ctx, io.LimitReader(f, MaxArchiveBytes+1)}, make([]byte, 32<<10))
 	if e != nil || n != m.Archive.Size || hex.EncodeToString(h.Sum(nil)) != m.Archive.SHA256 {
 		f.Close()
 		if e != nil {
-			return zero, nil, e
+			return zero, nil, Digests{}, e
 		}
-		return zero, nil, ErrInvalid
+		return zero, nil, Digests{}, ErrInvalid
 	}
 	if _, e = f.Seek(0, 0); e != nil {
 		f.Close()
-		return zero, nil, e
+		return zero, nil, Digests{}, e
 	}
-	return m, f, nil
+	mh, sh := sha256.Sum256(b), sha256.Sum256(sig)
+	return m, f, Digests{ManifestSHA256: hex.EncodeToString(mh[:]), SignatureSHA256: hex.EncodeToString(sh[:])}, nil
 }
 
 // Verify authenticates compressed bytes before decompressing and validates every
@@ -86,14 +87,28 @@ func Verify(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want 
 // VerifyWithCompat is Verify that also returns the verified compatibility record, or
 // nil for a release without one.
 func VerifyWithCompat(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, *CompatRecord, error) {
-	m, f, e := verifiedArchive(ctx, mp, sp, ap, pub, want)
+	m, record, _, err := VerifyWithDigests(ctx, mp, sp, ap, pub, want)
+	return m, record, err
+}
+
+// Digests identifies the canonical manifest and raw detached signature.
+type Digests struct {
+	ManifestSHA256  string
+	SignatureSHA256 string
+}
+
+// VerifyWithDigests returns the same results as VerifyWithCompat plus hashes
+// of the exact bytes used in signature verification. No path is reopened to
+// collect evidence, and a failed archive or policy check returns zero digests.
+func VerifyWithDigests(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, *CompatRecord, Digests, error) {
+	m, f, digests, e := verifiedArchive(ctx, mp, sp, ap, pub, want)
 	if e != nil {
-		return Manifest{}, nil, e
+		return Manifest{}, nil, Digests{}, e
 	}
 	defer f.Close()
 	entry, e := compatEntry(m)
 	if e != nil {
-		return Manifest{}, nil, e
+		return Manifest{}, nil, Digests{}, e
 	}
 	captured := map[string][]byte{}
 	paths := capturedPaths(m, entry)
@@ -103,19 +118,19 @@ func VerifyWithCompat(ctx context.Context, mp, sp, ap string, pub ed25519.Public
 		put = captureFiles(nil, paths, captured)
 	}
 	if e = unpack(ctx, f, m, put); e != nil {
-		return Manifest{}, nil, e
+		return Manifest{}, nil, Digests{}, e
 	}
 	record, e := decodeCaptured(m, entry, captured[CompatPath])
 	if e != nil {
-		return Manifest{}, nil, e
+		return Manifest{}, nil, Digests{}, e
 	}
 	if e = checkCaptured(m, captured); e != nil {
-		return Manifest{}, nil, e
+		return Manifest{}, nil, Digests{}, e
 	}
 	if e = checkSecurityFloor(record, want); e != nil {
-		return Manifest{}, nil, e
+		return Manifest{}, nil, Digests{}, e
 	}
-	return m, record, nil
+	return m, record, digests, nil
 }
 
 // unpack requires canonical USTAR headers. Raw header validation rejects hidden
@@ -236,7 +251,7 @@ func ExtractWithCompat(ctx context.Context, mp, sp, ap string, pub ed25519.Publi
 	return m, record, nil
 }
 func extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation, dest string) (Manifest, *CompatRecord, error) {
-	m, f, e := verifiedArchive(ctx, mp, sp, ap, pub, want)
+	m, f, _, e := verifiedArchive(ctx, mp, sp, ap, pub, want)
 	if e != nil {
 		return Manifest{}, nil, e
 	}
