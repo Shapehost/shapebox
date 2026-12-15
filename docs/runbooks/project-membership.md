@@ -128,10 +128,16 @@ but cannot receive a role. Keep at least one enabled owner.
 - POST `/v1/admin/projects/{project}/members/{user}` and the `/remove` suffix.
 - POST `/v1/admin/users/{user}/disable` (spec `{}`; the user ID comes from the route).
 - Mutation envelopes are `{key,spec,password?}`. Only user creation accepts a
-  password. Project/user IDs for membership come from the route, not `spec`.
+  password. Membership requests require an explicit object for `spec` (use
+  `{}` for unconditional removal). Send literal, unique, case-sensitive fields
+  and unescaped values. The legacy empty `password` string is accepted.
+  Project/user IDs for membership come from the route, not `spec`.
 - Existing Origin/content-type/CSRF/session checks apply. Unknown fields are
   rejected. Mutations additionally lock and recheck the exact current admin and
-  session inside the transaction, including replay and expiry after lock waits.
+  session inside the transaction. Replay and inventory recheck expiry after
+  reading. For changes, the final audit chain update checks database time
+  against the locked session window. Expiry rolls back the change, receipt
+  and audit events together.
 - Admin mutations serialize before user/session/project locks. This prevents
   concurrent last-owner removals; the whole service call is bounded to 15 seconds.
 - Completed `admin.*` operation rows use reserved `admin:<actor-id>` scopes,

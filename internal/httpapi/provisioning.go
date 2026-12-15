@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -65,7 +67,22 @@ func (h *Handler) provisioningRequest(w http.ResponseWriter, r *http.Request, to
 		Spec     auth.ProvisionSpec `json:"spec"`
 		Password string             `json:"password,omitempty"`
 	}
-	if !decode(w, r, &input) {
+	if action == "member.set" || action == "member.remove" {
+		var raw json.RawMessage
+		if !decode(w, r, &raw) {
+			return true
+		}
+		var spec json.RawMessage
+		fields := map[string]any{"expected_role": &input.Spec.ExpectedRole}
+		if action == "member.set" {
+			fields["role"] = &input.Spec.Role
+		}
+		if !membershipObject(raw, map[string]any{"key": &input.Key, "spec": &spec, "password": &input.Password}) ||
+			!membershipObject(spec, fields) {
+			failure(w, 400, "invalid_request")
+			return true
+		}
+	} else if !decode(w, r, &input) {
 		return true
 	}
 	if action == "member.set" || action == "member.remove" || action == "user.disable" {
@@ -91,6 +108,32 @@ func (h *Handler) provisioningRequest(w http.ResponseWriter, r *http.Request, to
 			slog.Info("account_administration", "action", "user.disable", "outcome", "committed", "receipt", result.ID, "user", result.UserID, "actor", principalID)
 		}
 		writeJSON(w, 200, result)
+	}
+	return true
+}
+
+// membershipObject consumes one already validated JSON value. Each literal
+// field can appear only once, so a second spec or expected_role cannot replace
+// the precondition. Membership inputs use only ASCII IDs, roles and empty passwords.
+func membershipObject(raw json.RawMessage, fields map[string]any) bool {
+	if bytes.ContainsRune(raw, '\\') {
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	for d.More() {
+		tok, err := d.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok || fields[key] == nil {
+			return false
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil || string(value) == "null" || json.Unmarshal(value, fields[key]) != nil {
+			return false
+		}
+		delete(fields, key)
 	}
 	return true
 }
