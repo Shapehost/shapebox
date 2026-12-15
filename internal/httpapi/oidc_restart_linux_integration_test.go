@@ -137,56 +137,6 @@ func TestOIDCPendingProcessRestart(t *testing.T) {
 			t.Fatalf("expected %d outstanding flows", want)
 		}
 	}
-	first := start()
-	req, _ := http.NewRequestWithContext(ctx, "POST", origin+"/v1/oidc/start", strings.NewReader("{}"))
-	req.Header.Set("Origin", origin)
-	req.Header.Set("Content-Type", "application/json")
-	r, err := client.Do(req)
-	if err != nil {
-		t.Fatal("OIDC start")
-	}
-	defer r.Body.Close()
-	var reply map[string]string
-	if r.StatusCode != 200 || json.NewDecoder(r.Body).Decode(&reply) != nil || len(r.Cookies()) != 1 || r.Cookies()[0].Name != oidcBrowserCookie {
-		t.Fatalf("unexpected start %d", r.StatusCode)
-	}
-	browser := r.Cookies()[0]
-	authorize := reply["authorization_url"]
-	if !strings.HasPrefix(authorize, idp.URL+"/authorize?") {
-		t.Fatal("unexpected issuer")
-	}
-	page, err := idp.Client().Get(authorize)
-	if err != nil {
-		t.Fatal("authorization failed")
-	}
-	defer page.Body.Close()
-	html, err := io.ReadAll(io.LimitReader(page.Body, 4096))
-	match := regexp.MustCompile(`name="code" value="([^"]+)"`).FindSubmatch(html)
-	if err != nil || len(match) != 2 {
-		t.Fatal("missing consent form")
-	}
-	consent, _ := http.NewRequestWithContext(ctx, "POST", idp.URL+"/consent", strings.NewReader(url.Values{"code": {string(match[1])}}.Encode()))
-	consent.Header.Set("Origin", idp.URL)
-	consent.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	redirect, err := idp.Client().Do(consent)
-	if err != nil {
-		t.Fatal("consent failed")
-	}
-	redirect.Body.Close()
-	callback := redirect.Header.Get("Location")
-	if redirect.StatusCode != 303 || !strings.HasPrefix(callback, origin+"/v1/oidc/callback?") {
-		t.Fatal("missing callback")
-	}
-	flowCount(1)
-	if exchanges.Load() != 0 || first.Process.Kill() != nil || first.Wait() == nil || first.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
-		t.Fatal("first control plane must die before token exchange")
-	}
-	flowCount(1)
-	second := start()
-	if first.Process.Pid == second.Process.Pid {
-		t.Fatal("expected a fresh process")
-	}
-	flowCount(1)
 	get := func(target string, cookie *http.Cookie) *http.Response {
 		req, e := http.NewRequestWithContext(ctx, "GET", target, nil)
 		if e != nil {
@@ -195,13 +145,86 @@ func TestOIDCPendingProcessRestart(t *testing.T) {
 		req.AddCookie(cookie)
 		res, e := client.Do(req)
 		if e != nil {
-			t.Fatal("request failed after restart")
+			t.Fatal("request failed")
 		}
 		t.Cleanup(func() { res.Body.Close() })
 		return res
 	}
+	begin := func() (string, *http.Cookie) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(ctx, "POST", origin+"/v1/oidc/start", strings.NewReader("{}"))
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Content-Type", "application/json")
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatal("OIDC start")
+		}
+		defer r.Body.Close()
+		var reply map[string]string
+		if r.StatusCode != 200 || json.NewDecoder(r.Body).Decode(&reply) != nil || len(r.Cookies()) != 1 || r.Cookies()[0].Name != oidcBrowserCookie {
+			t.Fatalf("unexpected start %d", r.StatusCode)
+		}
+		browser := r.Cookies()[0]
+		authorize := reply["authorization_url"]
+		if !strings.HasPrefix(authorize, idp.URL+"/authorize?") {
+			t.Fatal("unexpected issuer")
+		}
+		page, err := idp.Client().Get(authorize)
+		if err != nil {
+			t.Fatal("authorization failed")
+		}
+		defer page.Body.Close()
+		html, err := io.ReadAll(io.LimitReader(page.Body, 4096))
+		match := regexp.MustCompile(`name="code" value="([^"]+)"`).FindSubmatch(html)
+		if err != nil || len(match) != 2 {
+			t.Fatal("missing consent form")
+		}
+		consent, _ := http.NewRequestWithContext(ctx, "POST", idp.URL+"/consent", strings.NewReader(url.Values{"code": {string(match[1])}}.Encode()))
+		consent.Header.Set("Origin", idp.URL)
+		consent.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		redirect, err := idp.Client().Do(consent)
+		if err != nil {
+			t.Fatal("consent failed")
+		}
+		redirect.Body.Close()
+		callback := redirect.Header.Get("Location")
+		if redirect.StatusCode != 303 || !strings.HasPrefix(callback, origin+"/v1/oidc/callback?") {
+			t.Fatal("missing callback")
+		}
+		return callback, browser
+	}
+	first := start()
+	// One flow is already consumed, a second is waiting for its callback.
+	used, oldCookie := begin()
+	prior := get(used, oldCookie)
+	if prior.StatusCode != 303 || prior.Header.Get("Location") != "/" || exchanges.Load() != 1 {
+		t.Fatal("first login failed")
+	}
+	prior.Body.Close()
+	flowCount(0)
+	callback, browser := begin()
+	flowCount(1)
+	if exchanges.Load() != 1 || first.Process.Kill() != nil || first.Wait() == nil || first.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatal("first control plane must die before the pending exchange")
+	}
+	flowCount(1)
+	second := start()
+	if first.Process.Pid == second.Process.Pid {
+		t.Fatal("expected a fresh process")
+	}
+	flowCount(1)
+	refuse := func(target string, cookie *http.Cookie) {
+		t.Helper()
+		before := exchanges.Load()
+		replay := get(target, cookie)
+		if replay.StatusCode != 303 || replay.Header.Get("Location") != "/login#oidc-error" || len(replay.Cookies()) != 0 || exchanges.Load() != before {
+			t.Fatal("callback replay")
+		}
+	}
+	refuse(used, oldCookie)
+	flowCount(1)
 	accepted := get(callback, browser)
-	if accepted.StatusCode != 303 || accepted.Header.Get("Location") != "/" || exchanges.Load() != 1 {
+	if accepted.StatusCode != 303 || accepted.Header.Get("Location") != "/" || exchanges.Load() != 2 {
 		t.Fatalf("callback after restart status %d, exchanges %d", accepted.StatusCode, exchanges.Load())
 	}
 	flowCount(0)
@@ -219,10 +242,8 @@ func TestOIDCPendingProcessRestart(t *testing.T) {
 	if current.StatusCode != 200 || json.NewDecoder(current.Body).Decode(&identity) != nil || identity.User.ID != login.User.ID || identity.User.Email != login.User.Email {
 		t.Fatal("wrong session after restart")
 	}
-	replay := get(callback, browser)
-	if replay.StatusCode != 303 || replay.Header.Get("Location") != "/login#oidc-error" || len(replay.Cookies()) != 0 || exchanges.Load() != 1 {
-		t.Fatal("callback replay")
-	}
+	refuse(callback, browser)
+	flowCount(0)
 	if second.Process.Signal(syscall.SIGTERM) != nil || second.Wait() != nil {
 		t.Fatal("replacement did not stop cleanly")
 	}
