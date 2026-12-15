@@ -41,6 +41,10 @@ at `24b2f59b5` passed image preparation and enrollment. The observer
 missed heartbeat sequence 4 before registration. The reviewer refused
 the incomplete series. No workload started. Teardown, revocation and
 guest, server and key removal passed.
+A later preflight at `bd25d670c` verified the build, public sources
+and all three snapshot indexes. A provider quota prevented allocation.
+Independent inventory checks confirmed no server or temporary key
+remained. This adds no installed evidence.
 The Linux window ends on 15 December at 16:36 UTC,
 including cleanup.
 
