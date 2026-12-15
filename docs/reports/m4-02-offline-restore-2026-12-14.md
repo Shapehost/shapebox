@@ -129,3 +129,31 @@ Use the [Linux hostruntime environment](../testing/hostruntime-test-environment.
 The test seeds the allocation and fleet route. It exercises process exit
 between writes with synthetic bytes. It does not involve a running helper
 service, physical power loss, a second host or a guest boot.
+
+## Source changes and interrupted cleanup on 15 December 2026
+
+The [offline sweep test](../../internal/snapshotpublication/offline_sweep_restore_test.go)
+interrupted an upload before the data chunk. On retry the final data byte
+had changed. Both formats stored the changed chunk but refused to publish
+a manifest or return a pin. Reinstating the original byte let the same
+publication reuse its root and commit the correct pair. A second upload
+shared the root but stopped before its manifest.
+
+The fixture copied the objects and cleared both source disks and the
+original store. A sweep removed one of the two orphan chunks before its
+reply was lost. The first pinned restore succeeded at this point. A corrupt
+manifest then blocked further deletion. With the original manifest back,
+the sweep resumed from saved progress and removed only the second orphan.
+The final restore reproduced both disk digests, including an 8 MiB zero
+extent written over nonzero scratch. The resumed report counted only the
+second deletion. The test recorded both at the storage boundary.
+
+Both versions passed five race-enabled runs on macOS ARM64 with Go 1.27.3.
+The full publication package passed under the race detector in 8.669 seconds.
+This in-memory fixture simulates the project fence and progress store.
+Independent storage, an installed second host and guest boot remain open.
+
+```sh
+go test -race -count=5 -run '^TestOfflineRestoreAfterChangedSourceAndInterruptedSweep$' ./internal/snapshotpublication
+go test -race -count=1 ./internal/snapshotpublication
+```
