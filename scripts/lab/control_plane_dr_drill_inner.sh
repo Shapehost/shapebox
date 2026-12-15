@@ -75,8 +75,22 @@ if [[ ${SHAPEBOX_DR_ROLE:-default} == managed ]]; then
   check_managed "$target_db"
   managed_verified=true
 fi
+# Retain the successful CLI result separately from the startup file.
+# The fixture generator writes one JSON object with no leading whitespace.
+if command -v sha256sum >/dev/null; then
+  digest=$(sha256sum < "$d/restore.json")
+else
+  digest=$(shasum -a 256 < "$d/restore.json")
+fi
+digest=${digest%% *}
+[[ $digest =~ ^[0-9a-f]{64}$ && -s $d/restore.json ]]
+cmp -s "$d/restore.json" "$d/target/restore-receipt.json" ||
+  { echo "restore receipt differs from CLI output" >&2; exit 1; }
+config=$(<"$d/target/server.json")
+[[ $config == '{'* ]]
+printf '{"recovery_receipt_sha256":"%s",%s\n' "$digest" "${config:1}" > "$d/target/server-pinned.json"
 t2=$(ts)
-$bin/control-plane --config $d/target/server.json > $d/cp.out 2> $d/cp.err &
+$bin/control-plane --config $d/target/server-pinned.json > $d/cp.out 2> $d/cp.err &
 cp=$!
 trap 'kill "$cp" 2>/dev/null || true; wait "$cp" 2>/dev/null || true' EXIT
 for _ in $(seq 600); do grep -q 'is serving' $d/cp.out && break; kill -0 $cp 2>/dev/null || break; sleep 0.05; done
@@ -109,8 +123,11 @@ refusal() { # name config
 sed 's#restore-receipt.json#tampered-receipt.json#' $d/target/server.json > $d/target/server-tampered.json
 sed 's/"completed": true/"completed": false/' $d/target/restore-receipt.json > $d/target/tampered-receipt.json
 sed 's#restore-receipt.json#absent-receipt.json#' $d/target/server.json > $d/target/server-missing.json
+# Only whitespace changes. The JSON remains valid, so the pin must fail.
+sed 's#restore-receipt.json#changed-receipt.json#' "$d/target/server-pinned.json" > "$d/target/server-changed.json"
+{ cat "$d/restore.json"; printf ' '; } > "$d/target/changed-receipt.json"
 negatives=""
-for probe in impersonating_origin wrong_execution_key source_keys tampered_receipt missing_receipt; do
+for probe in impersonating_origin wrong_execution_key source_keys tampered_receipt missing_receipt changed_receipt; do
   case "$probe" in
     impersonating_origin) suffix=impersonating ;;
     wrong_execution_key) suffix=wrong-key ;;
