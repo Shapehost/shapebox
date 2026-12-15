@@ -1276,7 +1276,11 @@ blocker:
     checks that refused requests leave the audit table unchanged. Where the
     caller may write its own state, it checks that no new accepted or
     successful event names the other node as actor or target or uses its
-    certificate fingerprint. Browser attempts include both redemption
+    certificate fingerprint. The caller also rotates its own certificate
+    with a valid signing request. The test matches the event to the
+    presented and issued certificate fingerprints, then verifies that
+    replay returns the same certificate without adding a second event.
+    Browser attempts include both redemption
     routes. Those routes use a token and ignore the node certificate.
 - **S5 (Q5):** the read API and export.
 - **S6 (Q3 and Q3b) remains open.** The [writer](../../internal/audit/record.go)

@@ -2162,3 +2162,11 @@ verified the same 17 release files. All ten anonymous source downloads
 matched the public revision and four browser licenses matched the notices.
 These checks cover offline preparation only. Installed workload readiness,
 renewal and shutdown after the heartbeat changes remain unverified.
+
+At `31b64d6f9` all three tests passed together again under race detection
+with a positive rotation case. A separate local mutation using the wrong
+presented certificate caused the attribution assertion to fail as expected.
+The step 8 comparison accepted both unchanged and renumbered devices in a
+simulated new boot. It refused seven synthetic cases including a changed
+machine ID, filesystem or inode and missing boot evidence. An installed
+reboot still needs an independent observation.
