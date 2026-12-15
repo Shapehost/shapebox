@@ -159,16 +159,28 @@ func TestTeardownPreviewComparator(t *testing.T) {
 			t.Fatal("unexpected mutation descriptor")
 		}
 	}
+	// Re-sign each substitution so that only comparison with the actual
+	// closed pair can reject it. A changed manifest must agree across the
+	// capture and fork or it would be rejected before the first walk.
+	wrong := sum([]byte("different fixture evidence"))
 	for _, tc := range []struct {
-		name     string
-		record   *os.File
-		mismatch bool
+		name        string
+		record      *os.File
+		substitute  func(*inventorySnapshotProof, *hostruntime.RecoveryRestoreBinding)
+		planChanged bool
 	}{
-		{"stable", nil, false},
-		{"signed deletion substitution", nil, true},
-		{"qualification changed at final authority", qualification, false},
-		{"deleted snapshot changed at final authority", snapshot, false},
-		{"stable after restoration", nil, false},
+		{name: "stable"},
+		{name: "signed deletion substitution", substitute: func(s *inventorySnapshotProof, _ *hostruntime.RecoveryRestoreBinding) { s.DeleteSHA256 = wrong }},
+		{name: "signed capture substitution", substitute: func(s *inventorySnapshotProof, _ *hostruntime.RecoveryRestoreBinding) { s.CaptureSHA256 = wrong }},
+		{name: "signed fork command substitution", substitute: func(_ *inventorySnapshotProof, r *hostruntime.RecoveryRestoreBinding) { r.CommandSHA256 = wrong }},
+		{name: "signed fork spec substitution", substitute: func(_ *inventorySnapshotProof, r *hostruntime.RecoveryRestoreBinding) { r.SpecSHA256 = wrong }},
+		{name: "signed paired manifest substitution", substitute: func(s *inventorySnapshotProof, r *hostruntime.RecoveryRestoreBinding) {
+			s.Binding.ManifestSHA256, r.ManifestSHA256 = wrong, wrong
+		}},
+		{name: "plan changed on final recheck", planChanged: true},
+		{name: "qualification changed at final authority", record: qualification},
+		{name: "deleted snapshot changed at final authority", record: snapshot},
+		{name: "stable after restoration"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			must := func(err error) {
@@ -189,11 +201,15 @@ func TestTeardownPreviewComparator(t *testing.T) {
 					t.Error(err)
 				}
 			}()
-			pair.Snapshots[0].DeleteSHA256 = item.Delete.SHA256()
-			if tc.mismatch {
-				pair.Snapshots[0].DeleteSHA256 = sum([]byte("wrong deleted record"))
+			candidate := claims
+			if tc.substitute != nil {
+				proofs := pair
+				proofs.Snapshots = slices.Clone(pair.Snapshots)
+				proofs.Restores = slices.Clone(pair.Restores)
+				tc.substitute(&proofs.Snapshots[0], &proofs.Restores[0])
+				candidate.Paired = &proofs
 			}
-			raw := dvJSON(t, claims)
+			raw := dvJSON(t, candidate)
 			signed := inventoryExport{Body: raw, Signature: ed25519.Sign(key, raw)}
 			current := inventoryAuthority{Qualification: inventoryQualification{QualificationChallengeID: input.Challenge, ExecutionPublicKey: input.Public},
 				PublicKey: key.Public().(ed25519.PublicKey), Actor: "admin", PlatformAdmin: true, NodeID: q.NodeID, InstallPlanSHA256: ip.Digest,
@@ -236,18 +252,22 @@ func TestTeardownPreviewComparator(t *testing.T) {
 			p := planner{ctx: ctx, fs: fs, env: env, ip: ip, shape: ShapeComplete, unattributed: slices.Clone(blockers), workload: decision.WorkloadTeardown,
 				cp: CP{Binding: BindingDecisionRecord, Verification: VerificationCPUnverified, Use: UseLabDrill, Enrollment: EnrollmentEnrolled, NodeID: q.NodeID, DecisionSHA256: sum(local.Decision)}}
 			p.layout.DataDir = data.Path
-			got, err := p.comparePairedInventoryLocked(signed, review, local, host, func() bool { assertLocked(t); checks++; return true })
+			got, err := p.comparePairedInventoryLocked(signed, review, local, host, func() bool { assertLocked(t); checks++; return !tc.planChanged })
 			assertLocked(t)
 			if !slices.Equal(p.unattributed, blockers) {
 				t.Fatal("changed planner blockers")
 			}
-			if tc.mismatch || tc.record != nil {
+			if tc.substitute != nil || tc.record != nil || tc.planChanged {
 				if err == nil || !reflect.DeepEqual(got, inventoryPreview{}) {
 					t.Fatal("expected refusal with empty preview")
 				}
-				if tc.mismatch {
+				if tc.substitute != nil {
 					if reads != 1 || drains != 1 || checks != 0 {
 						t.Fatal("wrong signed mismatch boundary", reads, drains, checks)
+					}
+				} else if tc.planChanged {
+					if reads != 3 || drains != 2 || checks != 1 {
+						t.Fatal("continued after failed plan recheck", reads, drains, checks)
 					}
 				} else if !changed || reads != 3 || drains != 3 || checks != 1 {
 					t.Fatal("wrong final authority boundary", reads, drains, checks)

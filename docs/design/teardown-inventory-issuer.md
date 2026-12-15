@@ -509,3 +509,24 @@ Host identity, service state, plan, plan revalidation, authority and keys
 were synthetic. No independent witness participated in the full comparator
 test. Changes between observations or after the last check remain possible.
 This exercise grants no installed teardown or apply authority.
+
+### Signed capture and fork comparison
+
+The [offline comparator test](../../internal/nodeteardown/teardown_comparator_linux_test.go)
+on `d11f934e6` plus this test change adds four independently re-signed
+substitutions. Each changes the capture receipt digest, fork command
+digest, fork specification digest or the manifest digest shared by both
+records. The last case preserves agreement between the signed records.
+All four reached the first local drain under lock and returned an error
+with no preview before another authority observation. A fifth case returned
+false from the final plan check after three authority observations and
+two walks. The comparator stopped before a third walk. Both planner
+blockers remained in every case.
+
+Go 1.27.3 built the two Linux ARM64 test binaries with cgo disabled.
+The isolated Alpine fixture above passed all ten cases three times
+without skips. Linux ARM64 vet passed for `internal/nodeteardown`.
+The container had no machine ID and used byte copies. This fixture has
+one source and one fork. It does not cover the full two-fork mixed
+installation, independent signing custody or real service and plan
+changes. INS-46 still requires a trusted issuer and installed L14 evidence.
