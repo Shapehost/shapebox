@@ -31,6 +31,20 @@ func (c *cancelGenerationRead) Err() error {
 }
 
 func TestObserveGenerationPolicyArtifactReads(t *testing.T) {
+	testPolicyArtifactReads(t, ObserveGenerationWithPolicy)
+}
+
+func TestRunWithPolicyArtifactReads(t *testing.T) {
+	testPolicyArtifactReads(t, func(ctx context.Context, p Profile, observe PolicyObserver) (GenerationObservation, error) {
+		r, err := RunWithPolicy(ctx, p, "0123456789abcdef0123456789abcdef", observe)
+		if !reflect.DeepEqual(r, Receipt{}) {
+			return GenerationObservation{}, errors.New("qualification returned a receipt on invalid inputs")
+		}
+		return GenerationObservation{}, err
+	})
+}
+
+func testPolicyArtifactReads(t *testing.T, invoke func(context.Context, Profile, PolicyObserver) (GenerationObservation, error)) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires root-owned protected scratch")
 	}
@@ -68,7 +82,7 @@ func TestObserveGenerationPolicyArtifactReads(t *testing.T) {
 			ctx = &cancelGenerationRead{Context: parent, cancel: cancel, metrics: m}
 		}
 		got, err := m.Measure(ctx, "observation", func(ctx context.Context) (GenerationObservation, error) {
-			return ObserveGenerationWithPolicy(ctx, p, func(context.Context, string) (string, error) {
+			return invoke(ctx, p, func(context.Context, string) (string, error) {
 				t.Error("policy reached with unqualified inputs")
 				return "", ErrInvalid
 			})
@@ -138,6 +152,11 @@ func TestObserveGenerationPolicyArtifactReads(t *testing.T) {
 			for i := 0; i <= role; i++ {
 				full(t, s, i, i == role)
 			}
+			// Even a root failure must join the data worker. That worker can
+			// finish or observe cancellation before reading its first byte.
+			if role == rootDiskRole && s.Artifacts[0][dataDiskRole].Count != 1 {
+				t.Fatal("data verification did not finish")
+			}
 			if role < 5 && s.Artifacts[0][5].Count != 0 {
 				t.Fatal("processed initrd after disk failure")
 			}
@@ -154,12 +173,26 @@ func TestObserveGenerationPolicyArtifactReads(t *testing.T) {
 			t.Fatal("read absent initrd")
 		}
 	})
+	t.Run("workspace mode", func(t *testing.T) {
+		if err := os.Chmod(base, 0750); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := os.Chmod(base, 0700); err != nil {
+				t.Error(err)
+			}
+		}()
+		s := check(t, profile, errWorkspaceMode.Error(), false)
+		if s.Artifacts[0] != ([7]GenerationMetric{}) {
+			t.Fatal("read an artifact before workspace validation")
+		}
+	})
 	t.Run("duplicate path", func(t *testing.T) {
 		p := profile
 		p.DataDisk = p.RootFS
 		s := check(t, p, "distinct pinned artifact paths required", false)
-		if s.Artifacts[0][4].Count != 0 {
-			t.Fatal("read duplicate disk")
+		if s.Artifacts[0][3].Count != 0 || s.Artifacts[0][4].Count != 0 {
+			t.Fatal("read a disk before checking both paths")
 		}
 	})
 	for _, role := range []int{3, 4} {
@@ -175,8 +208,8 @@ func TestObserveGenerationPolicyArtifactReads(t *testing.T) {
 				}
 			}()
 			s := check(t, p, errUntrustedNamespace.Error(), false)
-			if s.Artifacts[0][role].Count != 0 {
-				t.Fatal("read untrusted disk")
+			if s.Artifacts[0][3].Count != 0 || s.Artifacts[0][4].Count != 0 {
+				t.Fatal("read a disk before checking both namespaces")
 			}
 		})
 	}
@@ -200,4 +233,7 @@ func TestObserveGenerationPolicyArtifactReads(t *testing.T) {
 			t.Fatal("expected partial canceled root read", s)
 		}
 	})
+	if entries, err := os.ReadDir(base); err != nil || len(entries) != len(files) {
+		t.Fatal("unexpected workspace changes after refusal", entries, err)
+	}
 }

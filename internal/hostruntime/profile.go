@@ -86,8 +86,8 @@ func validateProfileWith(ctx context.Context, p Profile, workspace func(Profile)
 	return validateProfileArtifacts(ctx, p, workspace, false)
 }
 
-// Only policy-backed generation observations pair disk checks. Profile loading,
-// smoke runs and fleet construction retain serial validation.
+// Only policy-backed generation observations and qualification runs pair disk
+// checks. Profile loading, plain Run and fleet construction stay serial.
 func validateProfileArtifacts(ctx context.Context, p Profile, workspace func(Profile) error, pairDisks bool) error {
 	if !validAndroidBootProfile(p) {
 		return ErrInvalid

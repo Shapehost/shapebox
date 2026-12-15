@@ -43,7 +43,9 @@ func RunWithPolicy(ctx context.Context, p Profile, id string, observe PolicyObse
 	if !resourceQualificationAllowed(ctx) || observe == nil || !operationPattern.MatchString(id) {
 		return Receipt{}, ErrInvalid
 	}
-	if e := validateProfile(ctx, p); e != nil {
+	// Join both disk checks before run takes the workspace lock or observes
+	// the qualification generation. Never share a result with a GET.
+	if e := validateProfileArtifacts(ctx, p, profileWorkspace, true); e != nil {
 		return Receipt{}, e
 	}
 	return run(ctx, p, id, LinuxRunner{}, policyGeneration(observe))
