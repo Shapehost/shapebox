@@ -130,6 +130,14 @@ review if you add or remove a copy or if an older review omitted a copy
 that was present. Keep the release and approval pins unchanged. Fixtures
 without copies retain their previous review digest.
 
+The reviewer compares the fixture directory and recognized input metadata
+before and after each review. A change to an inode, owner, group, mode,
+link count, size, modification time or status-change time can prevent a
+receipt. These local values stay out of the replay digest. Keep the fixture
+exclusive throughout review. The [two checks](../reports/s05-staged-binary-replay-2026-12-14.md#changes-during-review-15-december)
+cannot establish that inputs remained unchanged between observations or
+after review.
+
 A top-level `.incoming-` prefix blocks review. Preserve the failed stage
 and retry in a fresh directory. Always check the receiver's successful
 exit and the source of the inputs independently. See the

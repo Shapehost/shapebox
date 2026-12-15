@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -201,8 +202,38 @@ func TestTransitionLaunchHTTPAndOrdinaryLifecycle(t *testing.T) {
 	resumedStatus.ProfileSHA256 = rc.ProfileSHA256
 	resumedStatus.StartedAt = rc.IssuedAt
 	resumed := hostruntime.ResumeResult{Version: 1, Command: rc, Status: resumedStatus, Runtime: checkpoint.RuntimeIdentity{OperationID: current.OperationID, CommandSHA256: current.SHA256(), HostBootID: rc.CurrentCompatibility.HostBootID, PID: 200, StartTicks: 2, CgroupDevice: 1, CgroupInode: 4}, CompletedAt: time.Now().UTC()}
-	if _, _, e = s.CompleteResume(f.ctx, cert, resumed); e != nil {
-		t.Fatal("ordinary successor completion", e)
+	// SEC-07: the ordinary successor receipt belongs to the new operation
+	// and to the exact certificate used on this route. Replaying it must
+	// leave the same single node event alongside the admission.
+	fingerprint := sha256.Sum256(cert.Raw)
+	raw, e := json.Marshal(resumed)
+	if e != nil {
+		t.Fatal(e)
+	}
+	digest := sha256.Sum256(raw)
+	var firstSeq int64
+	for _, replay := range []bool{false, true} {
+		var reply struct {
+			Checkpoint machines.CheckpointOperation `json:"checkpoint"`
+			Replayed   *bool                        `json:"replayed"`
+		}
+		request("/v1/nodes/checkpoints/resume-complete", resumed, 200, &reply)
+		if reply.Replayed == nil || *reply.Replayed != replay || reply.Checkpoint.ID != ordinary.ID || reply.Checkpoint.State != "running" {
+			t.Fatalf("ordinary resume completion: want checkpoint %s running, replayed=%t", ordinary.ID, replay)
+		}
+		var total, admissions int
+		var seq int64
+		e = f.db.QueryRowContext(f.ctx, `SELECT count(*),
+ count(*) FILTER (WHERE actor_kind='user' AND actor_id=$7 AND outcome='accepted' AND action='machine.resume'),
+ coalesce(max(seq) FILTER (WHERE
+ actor_kind='node' AND actor_id=$2 AND authn_method='node_mtls' AND node_cert_fingerprint=$3
+ AND action='machine.resume' AND project_id=$4 AND target_kind='machine' AND target_id=$5
+ AND outcome='succeeded' AND details->>'receipt_sha256'=encode($6,'hex')),0)
+ FROM audit_events WHERE operation_id=$1`, current.OperationID, evidence.NodeID, fingerprint[:], f.project, machine, digest[:], actor).Scan(&total, &admissions, &seq)
+		if e != nil || total != 2 || admissions != 1 || seq == 0 || (replay && seq != firstSeq) {
+			t.Fatalf("ordinary resume audit: replay=%t events=%d admissions=%d completion=%d first=%d err=%v", replay, total, admissions, seq, firstSeq, e)
+		}
+		firstSeq = seq
 	}
 	var holds int
 	if e = f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM machine_reservations WHERE node_id=$1 AND released_at IS NULL AND compute_released_at IS NULL`, evidence.NodeID).Scan(&holds); e != nil || holds != 1 {

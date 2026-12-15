@@ -2138,3 +2138,27 @@ These are simulated history ages. They do not measure installed uptime.
 The next [workload drill](../../runbooks/r8-fresh-install-drill.md#6-workload-25-min)
 must distinguish advancing heartbeats from repeated reads of a single
 sequence. Verify renewal under workload and record any loss of readiness.
+
+## Audit attribution and installation evidence on 15 December 2026
+
+At `6ae3278f0` three HTTP integration tests passed together under the Go
+race detector against disposable PostgreSQL. The 172-route cross-node
+matrix checked the audit table alongside authorization state and examined
+new events on 26 certificate-scoped routes. A second enrolled node could
+neither settle nor replay a valid suspend receipt for the first node.
+The suspend and ordinary resume tests matched the recorded certificate
+and receipt digests to the exact inputs and found one completion after
+replay. These tests use synthetic receipts. They do not prove installed
+suspend or remote recovery.
+
+The [staging review](../../reports/s05-staged-binary-replay-2026-12-14.md)
+at `4b712b37c` refused metadata changes during review on macOS and Linux
+ARM64. LAB-18 still needs installed delivery. The installer identity matrix
+and service replay test also passed locally. The [R8 reboot instructions](../../runbooks/r8-fresh-install-drill.md)
+now distinguish mount and device renumbering from a change of filesystem.
+
+Two disposable builds of `d80d31278` matched. macOS and isolated Linux
+verified the same 17 release files. All ten anonymous source downloads
+matched the public revision and four browser licenses matched the notices.
+These checks cover offline preparation only. Installed workload readiness,
+renewal and shutdown after the heartbeat changes remain unverified.

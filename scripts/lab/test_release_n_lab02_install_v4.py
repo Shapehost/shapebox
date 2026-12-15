@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -865,6 +866,45 @@ class ReviewTests(unittest.TestCase):
 
         with patch.object(Path, 'lstat', failed_lookup):
             self.review('--replay-sha256', previous, refused='staged lookup failed')
+
+    def test_fixture_changes_during_review_refuse_fresh_and_replay(self):
+        plan = self.review()
+        replay = ('--replay-sha256', plan['review_sha256'])
+        layout = tool.layout
+        kernel = self.directory / 'kernel'
+        data = kernel.read_bytes()
+
+        def change_after_artifact_checks(*args):
+            result = layout(*args)
+            if change == 'mode':
+                kernel.chmod(0o666)
+            elif change == 'replace':
+                write(other, data)
+                other.replace(kernel)
+            elif change == 'link':
+                other.hardlink_to(kernel)
+            elif change == 'rewrite':
+                kernel.write_bytes(b'KERNEL')
+                previous = kernel.stat().st_mtime_ns - 10_000_000_000
+                os.utime(kernel, ns=(previous, previous))
+            elif change == 'late copy':
+                write(other, b'not the verified agent')
+            elif change == 'interrupted':
+                write(other, b'partial')
+            return result
+
+        for change in ('mode', 'replace', 'link', 'rewrite', 'late copy', 'interrupted'):
+            name = {'late copy': 'node-agent', 'interrupted': '.incoming-partial'}.get(change, 'spare')
+            other = self.directory / name
+            for flags in ((), replay):
+                with self.subTest(change=change, replay=bool(flags)), patch.object(tool, 'layout', change_after_artifact_checks):
+                    try:
+                        reason = 'incomplete staging' if change == 'interrupted' else 'fixture changed'
+                        self.review(*flags, refused=reason)
+                    finally:
+                        other.unlink(missing_ok=True)
+                        write(kernel, data)
+        self.assertEqual(self.review(*replay), plan)
 
     def test_interrupted_stage_blocks_review_before_verification(self):
         previous = self.review()['review_sha256']

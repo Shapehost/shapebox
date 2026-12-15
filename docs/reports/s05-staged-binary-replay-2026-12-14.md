@@ -54,3 +54,27 @@ and preserve failed stages for inspection. Retry in a fresh directory.
 The review remains `applicable: false`. No release or approval pin changed.
 These checks grant no lab access, demonstrate no installed recovery and
 leave the 32 retained markers unresolved.
+
+## Changes during review, 15 December
+
+At `d80d31278`, the offline reviewer returned success for six changes
+injected after artifact verification, on both fresh review and replay.
+The [regression](../../scripts/lab/test_release_n_lab02_install_v4.py)
+changes the kernel mode to `0666`, replaces it with identical bytes on
+another inode, adds a hard link, rewrites it at the same size with a
+changed timestamp, introduces an unverified node agent or leaves an
+interrupted transfer name. All 12 cases now fail without a receipt.
+Replay succeeds again with the original inputs restored.
+
+Run the four suites below from the checkout root.
+
+```sh
+for suite in lab02_install_v4 stage send ticket_fixture; do
+  python3 -IB -W error "scripts/lab/test_release_n_${suite}.py" || exit 1
+done
+```
+
+All 79 tests passed on macOS ARM64 CPython 3.12.13 and offline Linux
+ARM64 CPython 3.12.16 as UID 65534 in the container. These synthetic
+checks leave [LAB-18](../security/findings-register.md#lab-18) open.
+Installed delivery and ownership checks before sealing remain unverified.

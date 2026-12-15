@@ -955,17 +955,30 @@ or inconsistent evidence, stop and preserve the results for
 Do not create the directory, toggle forwarding or restart services to pass
 the check.
 
-The reboot gives the data mount a new mount ID (the first drill saw `59`, then
-`48`). With #1040 that no longer blocks step 10: the planner compares the mount
-ID only within the boot the install plan recorded, and across boots it compares
-the filesystem UUID, device and inode. Record both values for the report:
+After reboot, compare the installed plan with the current data mount.
+Keep the raw identifiers private. The [teardown planner](../../internal/nodeteardown/planner_linux.go)
+uses the [installer identity comparison](../../internal/installer/host_identity.go).
+The machine identity, XFS UUID and data directory inode must still match.
+Linux may assign a different mount ID or device number on a new boot.
+Both must match within one boot. Legacy plans without a filesystem UUID
+still require the original mount ID and device number across boots.
 
 ```sh
-findmnt -no ID,UUID --target /var/lib/shapebox
-python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["snapshot"]; print(s.get("mount_id"), s.get("filesystem_uuid"))' /root/service-plan.json
+findmnt -rn -M /var/lib/shapebox -o ID,UUID,MAJ:MIN
+stat -c 'data_device=%d data_inode=%i' /var/lib/shapebox
+python3 - <<'PYTHON'
+import json
+with open('/root/service-plan.json') as plan:
+    snapshot = json.load(plan)['snapshot']
+for field in ('boot_id', 'mount_id', 'filesystem_uuid', 'data_device', 'data_inode'):
+    print(field, snapshot[field])
+PYTHON
 ```
 
-Expected: the UUIDs are equal; the mount IDs may differ.
+Compare the decimal device number from `stat` with `data_device`.
+Record any renumbering alongside the boot change. Stop if the UUID or
+inode differs, if any required observation fails or if this is still the
+original boot. Step 10 needs a fresh teardown plan for the current boot.
 
 ### 9. Diagnostics and the console tail (5 min)
 

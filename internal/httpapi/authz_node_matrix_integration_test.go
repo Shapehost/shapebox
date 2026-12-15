@@ -81,6 +81,15 @@ func authzLeaf(t *testing.T, serial *big.Int) *x509.Certificate {
 	return cert
 }
 
+func otherQualifiedNode(t *testing.T, f *authzFixture) *x509.Certificate {
+	t.Helper()
+	ctx, db := f.ctx, f.db
+	manifest := map[string]string{"architecture": "amd64", "helper": strings.Repeat("1", 64), "firecracker": strings.Repeat("2", 64), "jailer": strings.Repeat("3", 64), "kernel": strings.Repeat("4", 64), "rootfs": strings.Repeat("5", 64), "data_disk": strings.Repeat("6", 64)}
+	manifestRaw, _ := json.Marshal(manifest)
+	qualifiedNodeAt(t, db, ctx, "node-x", strings.Repeat("b", 32), "bb", string(manifestRaw), transitiontest.QualificationGeneration(), strings.Repeat("e", 64))
+	return terminalNodeCert(t, db, ctx, "node-x")
+}
+
 func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 	t.Helper()
 	x := &authzNodeMatrix{f: f, victim: map[string]authzNodeValues{}, ghost: map[string]authzNodeValues{}}
@@ -123,10 +132,7 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 	// certificate of its own and no work. It reports the victim's generation,
 	// so a lookup that dropped its node filter would find the victim's
 	// qualification consistent with the caller's own node state.
-	manifest := map[string]string{"architecture": "amd64", "helper": strings.Repeat("1", 64), "firecracker": strings.Repeat("2", 64), "jailer": strings.Repeat("3", 64), "kernel": strings.Repeat("4", 64), "rootfs": strings.Repeat("5", 64), "data_disk": strings.Repeat("6", 64)}
-	manifestRaw, _ := json.Marshal(manifest)
-	qualifiedNodeAt(t, db, ctx, "node-x", strings.Repeat("b", 32), "bb", string(manifestRaw), transitiontest.QualificationGeneration(), strings.Repeat("e", 64))
-	x.attacker = terminalNodeCert(t, db, ctx, "node-x")
+	x.attacker = otherQualifiedNode(t, f)
 
 	// Certificates that must not authenticate: never enrolled, the victim's
 	// rotated-out predecessor, its predecessor after the overlap ended, and
@@ -304,6 +310,9 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 	}
 
 	before := f.digest(t)
+	if before["audit_events"] == "" {
+		t.Fatal("cross-node digest omitted the audit log")
+	}
 	t.Run("other-node-names-victim-records", func(t *testing.T) {
 		for _, r := range authzNodeRoutes {
 			if r.Resource == "" {
@@ -391,9 +400,14 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 	x.markers = append(x.markers, challenge)
 
 	// Certificate-scoped routes answer the caller's own state, which may
-	// write the caller's own rows (heartbeat, challenge); only the leak check
-	// applies.
+	// write the caller's own rows (heartbeat, challenge); check for both leaks and incorrect audit attribution.
 	t.Run("other-node-certificate-scoped", func(t *testing.T) {
+		// SEC-07: these routes may write legitimate caller events. A new
+		// success must never identify the victim as actor, certificate or target.
+		var boundary int64
+		if err := f.db.QueryRowContext(f.ctx, "SELECT coalesce(max(seq),0) FROM audit_events").Scan(&boundary); err != nil {
+			t.Fatal(err)
+		}
 		for _, r := range authzNodeRoutes {
 			if r.Resource != "" || r.Reach == reachToken {
 				continue
@@ -409,6 +423,16 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 			if m := x.leak(got); m != "" {
 				t.Errorf("%s: other node's answer names victim identifier %s: %s", r.Path, m, got)
 			}
+		}
+		fingerprint := sha256.Sum256(f.nodeCert.Raw)
+		var attributed bool
+		if err := f.db.QueryRowContext(f.ctx, `SELECT EXISTS (
+ SELECT 1 FROM audit_events WHERE seq > $1 AND outcome IN ('succeeded','accepted')
+ AND (actor_id='node-a' OR node_cert_fingerprint=$2 OR target_id='node-a'))`, boundary, fingerprint[:]).Scan(&attributed); err != nil {
+			t.Fatal(err)
+		}
+		if attributed {
+			t.Error("another node caused a successful audit event naming the victim")
 		}
 	})
 

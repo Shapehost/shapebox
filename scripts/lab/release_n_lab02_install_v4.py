@@ -479,14 +479,34 @@ def check_service_plan(directory, policy, verifier, inputs, config, snapshot, re
     return policy
 
 
-def review(args, runner):
-    directory = args.fixture
-    private(directory, directory=True)
-    # A stopped macOS receiver can leave a private temporary name even
-    # before linking a destination. Preserve the stage for inspection.
+def fixture_metadata(directory):
+    """Compare local evidence before and after review, never across replays."""
+    def identity(info):
+        # Exclude access time, which the review itself may change.
+        return (info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode, info.st_nlink,
+                info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    names = ARTIFACTS | set(SERVICE_INPUTS) | set(OPTIONAL_SERVICE_INPUTS) | {
+        'approval.json', 'observed.json', 'preflight-snapshot.json', 'service-plan.json',
+        'initrd', 'node-agent', 'shapebox', 'guest-bootstrap',
+    }
+    evidence = {'.': identity(private(directory, directory=True))}
+    # An interrupted macOS receiver can leave an unpublished temporary name.
     with os.scandir(directory) as entries:
         require(not any(entry.name.startswith('.incoming-') for entry in entries),
                 'incomplete staging, preserve the directory and retry in a fresh one')
+    # Use the same names as the reviewer even on case-insensitive filesystems.
+    for name in sorted(names):
+        try:
+            evidence[name] = identity((directory / name).lstat())
+        except FileNotFoundError:
+            continue
+    return evidence
+
+
+def review(args, runner):
+    directory = args.fixture
+    before = fixture_metadata(directory)
     approval = document(directory / 'approval.json', args.approval_sha256)
     require(isinstance(approval, dict), 'invalid approval')
     if 'data_dir' in approval:
@@ -542,6 +562,7 @@ def review(args, runner):
     plan['review_sha256'] = digest(build.record_text(plan).encode())
     if args.replay_sha256 is not None:
         require(args.replay_sha256 == plan['review_sha256'], 'review inputs changed on replay')
+    require(fixture_metadata(directory) == before, 'fixture changed during review')
     return plan
 
 
