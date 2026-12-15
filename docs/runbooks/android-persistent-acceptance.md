@@ -18,7 +18,7 @@ These are build/preservation observations, not Android boot qualification.
 retain each observation boundary.
 
 After the existing lab execution and its owned cleanup finish, root may stage the
-reviewed adapter and its five source dependencies into a separate source directory.
+reviewed adapter and its six source dependencies into a separate source directory.
 Do not change an active source bundle or use the old seven-file candidate validator.
 The new adapter requires the exact ten-file manifest, matching guest-agent pin,
 fixed profile, pinned kernel/runtime, protected files and explicit resource preflight.
@@ -30,7 +30,7 @@ python3 scripts/lab/android_persistent_acceptance.py \
 ```
 
 This starts real owned work inside `agents-cloud-m0-01` and acquires the existing
-lab locks. It requires8GiB available RAM and16GiB free data space. Each guest has
+lab locks. It requires 8 GiB available RAM and 16 GiB free run space. Each guest has
 2vCPU/4GiB RAM with a6GiB/no-swap jail, two CPU equivalents and2048 tasks. Only one
 VMM runs at a time. The source image pair is copied once; cold reopen moves the
 same writable disk inodes into the second jail after typed shutdown and verified
@@ -84,3 +84,16 @@ cold-incarnation/container requirements, inode-preserving movement, typed transi
 errors, whole-frame deadline exhaustion and acknowledgement versus actual VMM exit.
 Python compilation and diff checks passed. [Result and log](../reports/evidence/android-cold-adapter/index.json)
 are adapter contracts only; no guest or container was started by these tests.
+
+## Cold admission before allocation
+
+Stage `android_managed_contract.py` alongside `android_smoke.py`,
+`checkpoint_smoke.py`, `boot_smoke.py`, `network.py` and `lab_identity.py`.
+Use fresh reviewed bundle hashes for a new run. Keep historical pins intact.
+
+Before taking the locks and again after verifying the candidate under lock,
+the adapter checks for two CPUs in its affinity mask, 8 GiB available RAM
+and 16 GiB free on the filesystem holding `/var/lib/agents-cloud/runs`.
+A failed reading stops the drill before run and report directory creation.
+These local checks cannot reserve resources or verify free space on the
+physical host backing a sparse guest disk. Keep the parent capacity checks.

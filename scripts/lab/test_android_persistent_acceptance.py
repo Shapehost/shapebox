@@ -5,10 +5,63 @@ import os
 from pathlib import Path
 import struct
 import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 import android_persistent_acceptance as a
+
+
+class ColdAdmission(unittest.TestCase):
+    def attempt(self, shortfall=None, late=False):
+        base = Path('/synthetic')
+        validated = False
+
+        def validate(*args):
+            nonlocal validated
+            validated = True
+            return {}
+
+        def insufficient(field):
+            return field == shortfall and validated == late
+
+        def meminfo():
+            kib = 8*a.GIB//1024 - insufficient('memory')
+            line = f'MemAvailable: {kib} kB'
+            if insufficient('units'):
+                return line.replace('kB', 'B')
+            return line + ('\n'+line if insufficient('duplicate') else '')
+
+        def disk(path):
+            free = 16*a.GIB - (insufficient('disk') and path == base/'runs')
+            return SimpleNamespace(free=free)
+
+        with patch('sys.argv', ['cold', '--image-dir', '/candidate', '--guest-agent-sha256', 'a'*64]), \
+                patch.multiple(a, BASE=base, require_lab=lambda: None, run=lambda *args: 'xfs',
+                               PINS={}, digest=lambda path: a.KERNEL_SHA, validate_candidate=validate), \
+                patch('builtins.open', mock_open()), patch.object(a.fcntl, 'flock'), \
+                patch.object(Path, 'read_text', side_effect=meminfo), \
+                patch.object(a.shutil, 'disk_usage', side_effect=disk), \
+                patch.object(os, 'sched_getaffinity', create=True, side_effect=lambda pid: {0} if insufficient('cpu') else {0, 1}), \
+                patch.object(Path, 'mkdir', side_effect=AssertionError('allocation reached')) as mkdir:
+            if shortfall:
+                with self.assertRaisesRegex((RuntimeError, ValueError), 'Android'):
+                    a.main()
+                mkdir.assert_not_called()
+                self.assertEqual(validated, late)
+            else:
+                with self.assertRaisesRegex(AssertionError, 'allocation reached'):
+                    a.main()
+                self.assertTrue(validated)
+
+    def test_exact_cold_capacity(self):
+        self.attempt()
+
+    def test_refuse_before_allocation_even_if_capacity_changes_during_validation(self):
+        for late in (False, True):
+            for field in ('memory', 'units', 'duplicate', 'disk', 'cpu'):
+                with self.subTest(field=field, late=late):
+                    self.attempt(field, late)
 
 
 class AcceptanceContracts(unittest.TestCase):
