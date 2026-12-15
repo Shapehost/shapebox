@@ -2690,3 +2690,10 @@ fixture at `f79d540bf`. The warm-source checks at `2a7965989` and
 - At `ec66d63d7`, both offline publication formats reject a shared cache
   without an explicit backend scope before writing the disk pair.
   Recovery with a physically unavailable source host remains open.
+
+The [joint PostgreSQL and Linux fixture](../../reports/joint-inventory-2026-12-16.md)
+passed three times at `9f308b018`. Both an initial start and one restart
+passed with the same signed bytes on both sides. A replayed witness
+signature and a changed local deletion digest returned no evidence.
+The shared restart helper also passed three isolated fork regressions.
+Keep INS-46 open for the mixed history and installed comparison.

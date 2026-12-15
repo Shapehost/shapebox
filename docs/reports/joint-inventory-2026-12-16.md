@@ -1,6 +1,6 @@
 # Joint SQL and Linux inventory review, 16 December 2026
 
-**One complete ARM64 run passed** at `9f308b018cb622bb7e9a76a58cacbb915251755a`.
+**Three complete ARM64 runs passed** at `9f308b018cb622bb7e9a76a58cacbb915251755a`.
 Both histories passed the locked review and both refusal checks. The Linux
 reviewer compared the exact inventory body and Ed25519 signature from the
 PostgreSQL test against the journals of the same disposable workspace.

@@ -783,4 +783,12 @@ rewrite a previously reviewed decision to satisfy this comparison.
 
 At `05a855ed0`, a [combined fixture](../reports/ordinary-teardown-2026-12-16.md)
 also exercised the planner and local history together. All 18 cases passed
-on isolated Linux ARM64. The SQL handoff remains separate.
+on isolated Linux ARM64. That exercise used a separate SQL handoff.
+
+The subsequent [joint review](../reports/joint-inventory-2026-12-16.md)
+at `9f308b018` passed three times with PostgreSQL 16.16 and Linux ARM64.
+A single ordinary owner retained the same disk identity with either its
+original start or one authorized restart. The signed export and the
+filesystem walks covered the same history. A replayed witness signature
+and a changed local deletion digest both failed without returning review
+evidence. The mixed paired history and independent custody remain open.
