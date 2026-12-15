@@ -35,7 +35,13 @@ class Push(BaseHTTPRequestHandler):
         # hide it. The reviewed webhook must contain the entire critical group.
         receipt = None
         try:
-            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            length = int(self.headers["Content-Length"])
+            if not 0 < length <= 1 << 20:
+                raise ValueError("unexpected webhook length")
+            body = self.rfile.read(length)
+            if len(body) != length:
+                raise ValueError("incomplete webhook body")
+            data = json.loads(body)
             truncated = data["truncatedAlerts"]
             alerts = data["alerts"]
             if (type(truncated) is int and truncated == 0 and isinstance(alerts, list)
@@ -43,9 +49,15 @@ class Push(BaseHTTPRequestHandler):
                 alert = alerts[0]
                 receipt = (self.path, data["receiver"], data["status"],
                            [(alert["labels"]["alertname"], alert["status"])])
+        except OSError:
+            self.close_connection = True
+            return
         except (KeyError, TypeError, ValueError):
             pass
-        self.server.receipts.append(receipt)
+        finally:
+            # Delivery verification polls this list. Publish only the final
+            # result of each attempt, including a failed read before a retry.
+            self.server.receipts.append(receipt)
         self.send_response(200)
         self.end_headers()
 

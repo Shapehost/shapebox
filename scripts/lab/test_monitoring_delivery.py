@@ -194,6 +194,36 @@ class MonitoringDelivery(unittest.TestCase):
         with patch.object(am.time, "sleep"):
             am.verify_delivery(smtp, both, am.NAME, "resolved")
 
+    def test_failed_webhook_read_cannot_be_hidden_by_retry(self):
+        alert = {"labels": {"alertname": am.NAME, "severity": "critical"}, "status": "firing"}
+        body = json.dumps({"receiver": "beta-owner", "status": "firing",
+                           "truncatedAlerts": 0, "alerts": [alert]}).encode()
+        smtp = SimpleNamespace(receipts=[(b"FROM:<alerts@example.invalid>", (b"TO:<owner@example.invalid>",),
+                                          f"[FIRING:1] {am.NAME}")])
+        for failure in (None, TimeoutError, ConnectionResetError):
+            with self.subTest(failure=failure):
+                push = SimpleNamespace(receipts=[])
+
+                def read(size):
+                    self.assertEqual(push.receipts, [], "published an unfinished receipt")
+                    if failure:
+                        raise failure()
+                    # Complete JSON, but one byte short of the declared length.
+                    return body
+
+                handler = SimpleNamespace(server=push, path="/alertmanager", rfile=SimpleNamespace(read=read),
+                                          headers={"Content-Length": str(len(body) + 1)},
+                                          send_response=lambda status: None, end_headers=lambda: None)
+                am.Push.do_POST(handler)
+                self.assertEqual(push.receipts, [None])
+                handler.rfile = BytesIO(body)
+                handler.headers["Content-Length"] = str(len(body))
+                am.Push.do_POST(handler)
+                self.assertEqual(len(push.receipts), 2)
+                self.assertIsNotNone(push.receipts[1])
+                with self.assertRaises(RuntimeError):
+                    am.verify_delivery(smtp, push, am.NAME, "firing")
+
     def test_local_receivers_require_both_channels_and_no_warning_page(self):
         self.assertEqual(am.HOST, "127.0.0.1")
         with am.sink(socketserver.TCPServer, am.Mail) as smtp, am.sink(HTTPServer, am.Push) as push:
