@@ -4,7 +4,9 @@ Read one sanitized JSON observation on stdin (64 KiB maximum). See the adjacent
 tests for the schema. No host probes, commands, account changes or apply mode.
 A zero exit covers only the observed baseline subset. The caller must separately
 validate host identity, evidence provenance, storage, issuer and current holds.
-For new reviews use --require-v2 with teardown-baseline stdout and exit status.
+For lab02 use --require-v2 with teardown-baseline stdout and exit status.
+For offline format 4 default-mount fixtures use --require-v3 APPROVAL SHA256.
+Only the approved target and mount are checked here. No live v3 collector.
 The default also accepts historical v1 flags without checking marker counts.
 
 Use only results of completed probes. For paths, absent means lstat returned
@@ -22,6 +24,7 @@ Preserve all evidence and use a separately verified clean baseline.
 """
 import json
 import sys
+from pathlib import Path
 
 
 LIMIT = 64 << 10
@@ -30,16 +33,18 @@ MAX_LISTING = 65536
 DATA = '/var/lib/agents-cloud'
 PRODUCTS = ('shapebox', 'agents-cloud')
 UNITS = {f'{product}-{role}.service' for product in PRODUCTS for role in ('node', 'helper', 'network')}
-PATHS = {DATA + '/' + name for name in ('service-agent', 'service-install', 'node-agent',
-                                        'install-journal', 'service-network')}
+DATA_NAMES = ('service-agent', 'service-install', 'node-agent', 'install-journal', 'service-network')
+SHARED_PATHS = set()
 for product in PRODUCTS:
-    PATHS.update(prefix + product + suffix for prefix, suffix in (
+    SHARED_PATHS.update(prefix + product + suffix for prefix, suffix in (
         ('/opt/', '-services'), ('/etc/', '-services'), ('/opt/', '-node'),
         ('/etc/', '-node'), ('/var/lib/', '-node'), ('/run/', '-helper')))
 for unit in UNITS:
-    PATHS.update(('/etc/systemd/system/' + unit, '/etc/systemd/system/' + unit + '.d',
-                  '/etc/systemd/system/multi-user.target.wants/' + unit,
-                  '/sys/fs/cgroup/system.slice/' + unit))
+    SHARED_PATHS.update(('/etc/systemd/system/' + unit, '/etc/systemd/system/' + unit + '.d',
+                         '/etc/systemd/system/multi-user.target.wants/' + unit,
+                         '/sys/fs/cgroup/system.slice/' + unit))
+
+PATHS = SHARED_PATHS | {DATA + '/' + name for name in DATA_NAMES}
 
 # Sanitized projections of independent name and numeric lookups. A null result
 # means authoritative absence, never an unavailable NSS source or lookup error.
@@ -94,7 +99,7 @@ def marker_flags(prior, version):
         return prior['archive_anchor_present'], prior['journal_present']
 
     keys(prior, {'marker_rc', 'markers', 'verification'})
-    markers = prior['markers']
+    markers = prior['markers'] if version == 2 else prior['markers']['counts']
     keys(markers, {'system_anchors', 'data_anchors', 'teardown_journal_present'})
     system = markers['system_anchors']
     data = markers['data_anchors']
@@ -109,14 +114,51 @@ def marker_flags(prior, version):
     return anchors, journal
 
 
-def assess(raw, *, require_v2=False):
+def default_mount(o, approval_path, approval_pin):
+    # Load format 4 only for v3. Historical checks can still run standalone.
+    lab = str(Path(__file__).resolve().parent)
+    if not sys.path or sys.path[0] != lab:
+        sys.path.insert(0, lab)
+    import release_n_lab02_install_v4 as v4
+    try:
+        require(v4.build.SHA_RE.fullmatch(approval_pin))
+        approval = v4.document(approval_path, approval_pin)
+        require(type(approval) is dict and approval.get('data_dir', v4.DATA) == v4.DATA)
+        target = approval.get('target')
+        v4.check_target(target)
+        storage, prior = o['storage'], o['teardown']
+        keys(storage, {'free_bytes', 'protected_data_reports_runs', 'data_dir', 'target'})
+        keys(prior, {'marker_rc', 'markers', 'verification'})
+        observation = prior['markers']
+        keys(observation, {'version', 'data_dir', 'target', 'legacy_root_absent', 'counts'})
+        require(type(observation['version']) is int and observation['version'] == 3)
+        for record in (observation, storage):
+            v4.check_target(record['target'])
+            require(record['data_dir'] == v4.DATA and record['target'] == target)
+        # A legacy tree, even an empty directory or dangling symlink, requires
+        # review. Never look through it to salvage a fresh default-root result.
+        require(observation['legacy_root_absent'] is True)
+    except v4.Refused as exc:
+        raise ValueError('invalid target evidence') from exc
+
+    names = DATA_NAMES + ('workspace', 'recovery-registry', 'release-n-runtime')
+    return SHARED_PATHS | {DATA} | {v4.DATA + '/' + name for name in names}
+
+
+def assess(raw, *, require_v2=False, default_approval=None):
     require(type(raw) is bytes and 0 < len(raw) <= LIMIT)
     o = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
     keys(o, {'version', 'account', 'paths', 'units', 'storage', 'teardown'})
-    require(type(o['version']) is int and o['version'] in (1, 2))
-    require(not require_v2 or o['version'] == 2)
+    require(type(o['version']) is int)
+    if default_approval is not None:
+        require(not require_v2 and o['version'] == 3)
+        paths = default_mount(o, *default_approval)
+    else:
+        require(o['version'] in (1, 2) and (not require_v2 or o['version'] == 2))
+        keys(o['storage'], {'free_bytes', 'protected_data_reports_runs'})
+        paths = PATHS
     identity = account(o['account'])
-    keys(o['paths'], PATHS)
+    keys(o['paths'], paths)
     keys(o['units'], UNITS)
     # lstat must find no entry, including dangling links. Never treat a missing
     # observation as an absent path, or a stopped service as an absent unit.
@@ -129,7 +171,6 @@ def assess(raw, *, require_v2=False):
             blocked.append(name)
 
     storage = o['storage']
-    keys(storage, {'free_bytes', 'protected_data_reports_runs'})
     require(type(storage['free_bytes']) is int and 0 <= storage['free_bytes'] < 2**64)
     if storage['protected_data_reports_runs'] is not True or storage['free_bytes'] < (64 << 30):
         blocked.append('storage')
@@ -152,14 +193,21 @@ def assess(raw, *, require_v2=False):
         blocked.append('previous_teardown_requires_review')
     if identity != 'absent':
         blocked.append('dedicated_account')
-    return {'scope': 'offline-baseline-subset', 'applicable': False, 'account': identity,
+    scope = 'offline-default-mount-baseline-v3' if o['version'] == 3 else 'offline-baseline-subset'
+    return {'scope': scope, 'applicable': False, 'account': identity,
             'blockers': sorted(blocked)}
 
 
 def main():
     try:
-        require(sys.argv[1:] in ([], ['--require-v2']))
-        result = assess(sys.stdin.buffer.read(LIMIT + 1), require_v2=len(sys.argv) == 2)
+        args = sys.argv[1:]
+        approval = None
+        if len(args) == 3 and args[0] == '--require-v3':
+            approval = Path(args[1]), args[2]
+        else:
+            require(args in ([], ['--require-v2']))
+        result = assess(sys.stdin.buffer.read(LIMIT + 1), require_v2=args == ['--require-v2'],
+                        default_approval=approval)
     except (OSError, ValueError, RecursionError):
         print('invalid baseline observation', file=sys.stderr)
         return 2

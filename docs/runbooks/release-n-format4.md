@@ -209,6 +209,46 @@ provenance, workspace ownership, released holds or an authorized
 [teardown inventory](../design/teardown-inventory-issuer.md). INS-46
 and the installed teardown and reinstall drill remain open.
 
+## Review a synthetic default-mount baseline
+
+Version 3 models an empty replacement environment on `/var/lib/shapebox`.
+It has **no live collector**. The pinned lab02 executable only checks
+the retained `LAB_DATA` mount. Its stdout cannot supply the version 3 observation.
+Keep the existing lab02 archives intact and the L01 and L14 holds in place.
+
+From a trusted checkout, use a protected, writer-exclusive fixture with
+the independently retained SHA-256 of its private format 4 `approval.json`.
+Set `BASELINE` to a separate private synthetic observation. Run on the
+review machine only.
+
+```sh
+python3 -IB scripts/lab/release_n_reinstall_preflight.py \
+  --require-v3 "$FIXTURE/approval.json" "$APPROVAL_SHA256" < "$BASELINE"
+```
+
+The [synthetic test](../../scripts/lab/test_release_n_reinstall_preflight.py)
+shows the exact fields. Start with the version 2 account, unit, storage and
+marker count conventions above, then make these changes.
+
+- Set top-level `version` to 3. Include `data_dir` and `target` in
+  `storage`. Supply the marker observation under `teardown.markers`
+  with exactly `version` (3), `data_dir`, `target`, `legacy_root_absent`
+  (true) and `counts`. The latter contains the three marker fields from
+  version 2. Keep `marker_rc` and `verification` alongside `markers`.
+- Both observations must name the exact default DATA directory and match
+  the approved machine ID hash, boot ID, filesystem UUID, mount ID, device
+  and inode. The approval can omit `data_dir` to select the default.
+- In `paths`, keep the system paths for both names. Check the five DATA
+  children under the default root, plus `workspace`, `recovery-registry`
+  and `release-n-runtime`. Require independent absence of the legacy root
+  itself. Even an empty directory or a dangling link blocks the comparison.
+
+The output scope is `offline-default-mount-baseline-v3`. Exit 2 requires
+a stop. Exit 0 still reports `applicable=false`. This comparison inspects
+only the target and DATA selection from the approval. Full installer review,
+fresh measurement of physical capacity, authenticated observations, host
+identity approval and teardown authority remain separate prerequisites.
+
 ## Compare a complete preflight capture
 
 For a review backed by the [node installer](../../cmd/shapebox/install.go),

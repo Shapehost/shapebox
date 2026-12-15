@@ -93,8 +93,7 @@ def fields(obj, names, label):
     require(isinstance(obj, dict) and obj.keys() == names, 'invalid fields for ' + label)
 
 
-def check_observation(approval, observed):
-    target = approval['target']
+def check_target(target):
     fields(target, IDENTITY, 'approved device')
     require(isinstance(target['machine_id_hash'], str) and build.SHA_RE.fullmatch(target['machine_id_hash'])
             and isinstance(target['mount_id'], str) and re.fullmatch('[1-9][0-9]*', target['mount_id']),
@@ -106,6 +105,10 @@ def check_observation(approval, observed):
     for key in ('data_device', 'data_inode'):
         require(type(target[key]) is int and 0 < target[key] < 2**64, 'invalid ' + key)
 
+
+def check_observation(approval, observed):
+    target = approval['target']
+    check_target(target)
     # The fixture projects installer.Snapshot and adds explicit file metadata.
     fields(observed, {'target', 'status', 'architecture', 'reboot_required', 'filesystem', 'data_dir',
                       'data_uid', 'data_mode', 'ticket_uid', 'ticket_mode', 'reserved_node_id',
