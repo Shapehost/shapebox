@@ -437,6 +437,22 @@ the 400-day prefix. An unsigned cut at 3, a conflicting hash signed at
 4 or reuse of either retired key identifier yields no report, even
 with a matching signed head at 6.
 
+The [mixed-age test](../../internal/audit/expiry_partition_test.go)
+uses a small range by default. To model the [proposed million-row
+partition](../design/audit-log.md#43-storage-and-retention), run
+
+```sh
+SHAPEBOX_TEST_AUDIT_MILLION=1 go test -count=1 -v -run '^TestReviewExpiryBoundaryMixedPartition$' ./internal/audit
+```
+
+In a local run with 1,000,002 synthetic events, the first 999,999
+had expired. Event 1,000,000 was one microsecond short of 400 days.
+After a simulated clock correction, event 1,000,001 met the cutoff
+exactly. The signed boundary at 1,000,000 and the two remaining
+events verified together. The age review still flagged one younger
+event for removal and one expired event left behind. The test models
+sequence ranges in memory and performs no database operations.
+
 The [library review](../../internal/audit/expiry.go) needs the entire
 initial epoch from genesis, an independently trusted observation time
 and complete, fresh checkpoint history pinned to the installation and
