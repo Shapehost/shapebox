@@ -71,5 +71,49 @@ class Review(unittest.TestCase):
             self.reject(bad)
 
 
+class RebootReview(unittest.TestCase):
+    def setUp(self):
+        boot = b'178d930d-79ae-4a2d-b6ee-2cf917645e21'
+        self.first = boot + b' ' + str(T0 // check.SECOND - 100).encode() + b' ' + sample(11, 0)
+        self.boot = boot.replace(b'178d', b'278d')
+        self.gen = dict(capabilities={'host_generation_sha256': 'd' * 64})
+        self.second = self.record()
+
+    def record(self, seq=18, seconds=60, age=0, start=30, **changes):
+        return (self.boot + b' ' + str(T0 // check.SECOND + start).encode() + b' ' +
+                sample(seq, seconds, age, **dict(self.gen, **changes)))
+
+    def run_review(self, raw, expected=1):
+        with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(check.main(['--reboot', NODE], io.BytesIO(raw)), expected)
+        self.assertNotIn(NODE, err.getvalue())
+        self.assertNotIn(self.boot.decode(), err.getvalue() + out.getvalue())
+        if expected:
+            self.assertEqual(out.getvalue(), '')
+        else:
+            return json.loads(out.getvalue())
+
+    def test_intervening_sequences_and_precise_boundaries(self):
+        report = self.run_review(self.first + self.record(seconds=31, age=check.FRESH - 1), 0)
+        self.assertEqual(report, dict(boot_changed=True, generation_changed=True, sequence_delta=7,
+                                      post_reboot_age_ns=check.FRESH - 1))
+
+    def test_preboot_or_ambiguous_evidence_is_insufficient(self):
+        for bad in (self.record(start=0), self.record(start=61), self.record(start=60),
+                    self.record(start=60, last_heartbeat=BASE + '01:00.999999999Z', age=check.SECOND),
+                    self.record(seq=11), self.record(seq=10), self.record(age=check.FRESH),
+                    self.record(capabilities={'host_generation_sha256': 'c' * 64}),
+                    self.record(id='e' * 32), self.record(state='Validating'),
+                    self.record(linux_smoke_current=False), self.record(artifact_policy_approved=False),
+                    self.second.replace(self.boot, self.first.split()[0]),
+                    self.second.replace(self.boot, b'00000000-0000-0000-0000-000000000000'),
+                    self.second.replace(self.boot, b'invalid'), self.second[:-1],
+                    self.second + self.second, b''):
+            with self.subTest(bad=bad):
+                self.run_review(self.first + bad)
+        self.run_review(self.first.replace(b'Ready', b'Revoked') + self.second)
+        self.run_review(self.second + self.first)
+
+
 if __name__ == '__main__':
     unittest.main()
