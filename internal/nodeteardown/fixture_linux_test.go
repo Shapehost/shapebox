@@ -43,6 +43,7 @@ type fixture struct {
 	server  []byte
 	nodeCA  []byte
 	profile []byte
+	trust   []byte
 	mounts  []string
 	// recordDevice is the install writer's stat seam: it maps the device
 	// numbers record writes into complete.json (records written in an
@@ -68,30 +69,45 @@ func requireRoot(t *testing.T) {
 func newFixture(t *testing.T, o fixtureOptions) *fixture {
 	t.Helper()
 	requireRoot(t)
-	f := &fixture{t: t, root: t.TempDir(), units: map[string]serviceinstall.ServiceState{}}
-	if err := os.Chmod(f.root, 0755); err != nil {
-		t.Fatal(err)
+	return newFixtureAt(t, o, t.TempDir(), fxData)
+}
+
+func newFixtureAt(t *testing.T, o fixtureOptions, root, data string) *fixture {
+	t.Helper()
+	requireRoot(t)
+	f := &fixture{t: t, root: root, units: map[string]serviceinstall.ServiceState{}}
+	if root != "/" {
+		if err := os.Chmod(f.root, 0755); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, d := range []string{"/etc", "/etc/systemd", "/etc/systemd/system", "/etc/systemd/system/multi-user.target.wants", "/opt", "/var", "/var/lib", "/etc/source", "/run", "/run/netns", "/sys", "/sys/cgroup"} {
+			f.mkdir(d, 0755, 0, 0)
+		}
+		f.mkdir(data, 0700, 0, 0)
+	} else {
+		guardComposedInstall(t, data)
+		f.mkdir("/etc/systemd", 0755, 0, 0)
+		f.mkdir("/etc/source", 0755, 0, 0)
+		f.mkdir(serviceinstall.TeardownUnitDir, 0755, 0, 0)
+		f.mkdir(serviceinstall.TeardownWantsDir, 0755, 0, 0)
 	}
-	for _, d := range []string{"/etc", "/etc/systemd", "/etc/systemd/system", "/etc/systemd/system/multi-user.target.wants", "/opt", "/var", "/var/lib", "/etc/source", "/run", "/run/netns", "/sys", "/sys/cgroup"} {
-		f.mkdir(d, 0755, 0, 0)
-	}
-	f.mkdir(fxData, 0700, 0, 0)
 	f.agent = []byte("#!/bin/false\nnode-agent fixture\n")
 	f.server = []byte("server-ca fixture\n")
 	f.nodeCA = []byte("node-ca fixture\n")
 	a := installer.Artifact{Kind: "node-agent", Path: "/opt/source/node-agent", SHA256: sha(f.agent)}
 	nc, _ := json.Marshal(nodeclient.Config{ServerURL: "https://cp.example", ServerCAFile: "/etc/source/server.pem", NodeCAFile: "/etc/source/node.pem", TicketFile: "/etc/source/ticket", StateDirectory: "/var/lib/source-state"})
-	pre, _ := json.Marshal(installer.Config{DataDir: fxData, Artifacts: []installer.Artifact{a}, MinMemoryBytes: 1, MinDiskBytes: 1, NodeConfigFile: "/etc/source/node.json"})
+	pre, _ := json.Marshal(installer.Config{DataDir: data, Artifacts: []installer.Artifact{a}, MinMemoryBytes: 1, MinDiskBytes: 1, NodeConfigFile: "/etc/source/node.json"})
 	f.write("/etc/source/node.json", nc, 0600, 0, 0)
 	f.write("/etc/source/preflight.json", pre, 0600, 0, 0)
-	c := serviceinstall.Config{Installer: installer.Config{DataDir: fxData, Artifacts: []installer.Artifact{a}, MinMemoryBytes: 1, MinDiskBytes: 1, NodeConfigFile: "/etc/source/node.json", EnableService: o.enable}, HelperPreflightFile: "/etc/source/preflight.json"}
-	st := f.stat(fxData)
+	c := serviceinstall.Config{Installer: installer.Config{DataDir: data, Artifacts: []installer.Artifact{a}, MinMemoryBytes: 1, MinDiskBytes: 1, NodeConfigFile: "/etc/source/node.json", EnableService: o.enable}, HelperPreflightFile: "/etc/source/preflight.json"}
+	st := f.stat(data)
 	created := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	p := serviceinstall.Plan{Version: 1, CreatedAt: created, Config: c, Agent: a, Account: serviceinstall.Account{Name: "shapebox", UID: serviceinstall.UID, GID: serviceinstall.GID, Home: "/nonexistent", Shell: "/usr/sbin/nologin"},
 		NodeConfig: serviceinstall.Pin{Path: c.Installer.NodeConfigFile, SHA256: sha(nc)}, ServerCA: serviceinstall.Pin{Path: "/etc/source/server.pem", SHA256: sha(f.server)}, NodeCA: serviceinstall.Pin{Path: "/etc/source/node.pem", SHA256: sha(f.nodeCA)}, HelperPreflight: serviceinstall.Pin{Path: c.HelperPreflightFile, SHA256: sha(pre)},
-		Snapshot: installer.Snapshot{Status: "PreflightPassed", ObservedAt: created, DataDir: fxData, MachineIDHash: fxMachine, BootID: fxBoot, FilesystemUUID: fxFSUUID, MountID: "42", DataDevice: uint64(st.Dev), DataInode: st.Ino, Artifacts: []installer.ArtifactObservation{{Kind: a.Kind, Path: a.Path, SHA256: a.SHA256, SizeBytes: int64(len(f.agent))}}}}
+		Snapshot: installer.Snapshot{Status: "PreflightPassed", ObservedAt: created, DataDir: data, MachineIDHash: fxMachine, BootID: fxBoot, FilesystemUUID: fxFSUUID, MountID: "42", DataDevice: uint64(st.Dev), DataInode: st.Ino, Artifacts: []installer.ArtifactObservation{{Kind: a.Kind, Path: a.Path, SHA256: a.SHA256, SizeBytes: int64(len(f.agent))}}}}
 	if o.workspace {
-		prof, _ := json.Marshal(hostruntime.Profile{Version: 1, Workspace: fxData + "/runtime", CgroupRoot: hostruntime.DelegatedCgroupRoot})
+		prof, _ := json.Marshal(hostruntime.Profile{Version: 1, Workspace: data + "/runtime", CgroupRoot: hostruntime.DelegatedCgroupRoot})
 		f.profile = prof
 		f.write("/etc/source/smoke.json", prof, 0600, 0, 0)
 		p.Config.SmokeProfileFile = "/etc/source/smoke.json"
@@ -144,7 +160,7 @@ func (f *fixture) live(edit func(*liveHost)) {
 		if err := syscall.Fstat(fd, &got); err != nil {
 			return "", err
 		}
-		if err := syscall.Lstat(f.host(fxData), &data); err != nil {
+		if err := syscall.Lstat(f.host(f.ip.Config.Installer.DataDir), &data); err != nil {
 			return "", err
 		}
 		if got.Dev != data.Dev || got.Ino != data.Ino {
@@ -200,9 +216,9 @@ func (f *fixture) stat(p string) *syscall.Stat_t {
 
 // intent writes the journal and its intent exactly as Apply does.
 func (f *fixture) intent() {
-	f.mkdir(fxData+"/service-install", 0700, 0, 0)
+	f.mkdir(f.ip.Config.Installer.DataDir+"/service-install", 0700, 0, 0)
 	b := `{"version":1,"plan_sha256":"` + f.ip.Digest + `","uid":61002,"gid":61002}`
-	f.write(fxData+"/service-install/intent.json", []byte(b), 0600, 0, 0)
+	f.write(f.ip.Config.Installer.DataDir+"/service-install/intent.json", []byte(b), 0600, 0, 0)
 }
 
 // directories creates Apply's directories, in order, stopping after n.
@@ -227,6 +243,8 @@ func (f *fixture) content(path string) []byte {
 		return f.nodeCA
 	case serviceinstall.TeardownConfigRoot + "/smoke-profile.json":
 		return f.profile
+	case serviceinstall.TeardownConfigRoot + "/runtime-trust.json":
+		return f.trust
 	case serviceinstall.TeardownConfigRoot + "/ticket":
 		return []byte("ticket-secret-fixture")
 	}
@@ -306,13 +324,13 @@ func (f *fixture) complete() {
 	done.State = f.record(l.State, 0700, false)
 	done.MountTarget = f.record(serviceinstall.TeardownMountTarget, 0700, false)
 	b, _ := json.Marshal(done)
-	f.write(fxData+"/service-install/complete.json", b, 0600, 0, 0)
+	f.write(f.ip.Config.Installer.DataDir+"/service-install/complete.json", b, 0600, 0, 0)
 }
 
 // enroll writes the node agent's identity into service-agent.
 func (f *fixture) enroll(nodeID string) {
 	b, _ := json.Marshal(map[string]any{"key_pem": "LS0tLS1CRUdJTiBQUklWQVRF", "node_id": nodeID, "sequence": 3})
-	f.write(fxData+"/service-agent/identity.json", b, 0600, int(serviceinstall.UID), int(serviceinstall.GID))
+	f.write(f.ip.Config.Installer.DataDir+"/service-agent/identity.json", b, 0600, int(serviceinstall.UID), int(serviceinstall.GID))
 }
 
 func (f *fixture) build() (Plan, error) {

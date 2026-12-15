@@ -13,6 +13,17 @@ import (
 // Use the production stop and delete writers, without creating any snapshot
 // or restore journal. The isolated child receives only synthetic observations.
 func TestTeardownOrdinaryFixture(t *testing.T) {
+	ordinaryFixture(t, "TestTeardownOrdinaryComparator")
+}
+
+// The install planner requires the config directory on its parent's
+// filesystem. Use private 0700 tmpfs mounts at /etc, /opt, /var/lib and
+// /root in a separate read-only container for this fixture.
+func TestTeardownOrdinaryComposedFixture(t *testing.T) {
+	ordinaryFixture(t, "TestTeardownOrdinaryComposed")
+}
+
+func ordinaryFixture(t *testing.T, childTest string) {
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires isolated teardown fixture")
 	}
@@ -48,11 +59,11 @@ func TestTeardownOrdinaryFixture(t *testing.T) {
 			deletedPairCheck(t, err)
 			bin, err := os.Executable()
 			deletedPairCheck(t, err)
-			child := exec.CommandContext(t.Context(), filepath.Join(filepath.Dir(bin), "nodeteardown.test"), "-test.v", "-test.run=^TestTeardownOrdinaryComparator$")
+			child := exec.CommandContext(t.Context(), filepath.Join(filepath.Dir(bin), "nodeteardown.test"), "-test.v", "-test.run=^"+childTest+"$")
 			child.Stdin = bytes.NewReader(raw)
 			out, err := child.CombinedOutput()
 			t.Logf("%s", out)
-			if err != nil || !bytes.Contains(out, []byte("--- PASS: TestTeardownOrdinaryComparator (")) {
+			if err != nil || !bytes.Contains(out, []byte("--- PASS: "+childTest+" (")) {
 				t.Fatal("missing ordinary comparator pass", err)
 			}
 			if before != deletedOwnerTree(t, q.FleetProfile.Workspace) {
