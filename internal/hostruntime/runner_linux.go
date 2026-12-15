@@ -361,10 +361,10 @@ func finishSmokeChecks(ctx context.Context, p Profile, storage *StorageEvidence,
 	if storage == nil || !storage.RootImageCloned || !storage.DataImageCloned {
 		return true, nil
 	}
-	for _, artifact := range []Artifact{p.RootFS, p.DataDisk} {
-		if err := verifyArtifact(ctx, artifact, artifactLimit(p, artifact)); err != nil {
-			checkErr = errors.New("source image changed or could not be verified")
-		}
+	// Only start the pair after teardown. Wait for both workers even if
+	// the run expires, so no reader can outlive the qualification.
+	if err := verifyObservationDisks(ctx, p); err != nil {
+		checkErr = errors.New("source image changed or could not be verified")
 	}
 	storage.SourceImagesUnchanged = checkErr == nil
 	return true, checkErr

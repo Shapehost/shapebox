@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
@@ -283,5 +284,40 @@ func TestClassifiedExitObservations(t *testing.T) {
 	}
 	if !strings.Contains(got, `shapebox_node_vmm_exits_total{outcome="forced_termination"} 0`) {
 		t.Fatal("lookup counted as stop")
+	}
+}
+
+func TestQualificationSmokeCallIncludesPreReceiptTime(t *testing.T) {
+	var logs bytes.Buffer
+	prior := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer slog.SetDefault(prior)
+	m, err := newNodeMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const challenge = "0123456789abcdef0123456789abcdef"
+	synctest.Test(t, func(t *testing.T) {
+		receipt, _, elapsed, err := helperCall(m, t.Context(), "qualification_smoke", telemetry.Correlation{}, func(ctx context.Context) (hostruntime.Receipt, error) {
+			headers := http.Header{}
+			telemetry.SetHeader(ctx, headers)
+			trace, _, ok := telemetry.ParseTraceparent(headers.Get(telemetry.TraceparentHeader))
+			if !ok || trace == challenge || headers.Get(telemetry.OperationHeader) != "" {
+				t.Fatal("expected an independent trace without an operation ID")
+			}
+			time.Sleep(29 * time.Second)
+			start := time.Now()
+			time.Sleep(83 * time.Second)
+			return hostruntime.Receipt{OperationID: challenge, StartedAt: start, CompletedAt: time.Now(), Success: false}, nil
+		})
+		if err != nil || elapsed != 112*time.Second || receipt.CompletedAt.Sub(receipt.StartedAt) != 83*time.Second || receipt.Success || receipt.OperationID != challenge {
+			t.Fatal("incorrect duration or altered receipt")
+		}
+	})
+	var event map[string]any
+	out := scrapeNode(t, m)
+	if json.Unmarshal(logs.Bytes(), &event) != nil || event["duration_ms"] != float64(112000) || event["call"] != "qualification_smoke" ||
+		strings.Contains(logs.String()+out, challenge) || !strings.Contains(out, `shapebox_node_helper_call_duration_seconds_sum{call="qualification_smoke",outcome="success"} 112`) {
+		t.Fatal("unexpected qualification timing or exposed challenge")
 	}
 }

@@ -2313,3 +2313,14 @@ decision remain open.
 - [SNP-15](../../reports/s23-compressed-admission-2026-12-15.md) verified
   refusal and accounting with a simulated independent backend. Compressed
   admission stays disabled and independent durability remains unqualified.
+
+## R8 renewal and shutdown on 15 December
+
+A [scripted renewal](../../reports/heartbeat-spacing-2026-12-15.md#renewal-with-work-before-the-receipt)
+took 133.113 seconds between heartbeats. [Paired checks](../../reports/profile-disk-verification-2026-12-15.md#qualification-and-final-source-checks)
+now cover both admission and final source verification. The node records
+the [entire smoke call](../../observability.md) separately from the receipt.
+The [shutdown regression](../../reports/r8-fresh-install-drill-2026-12-14-fourth.md)
+distinguished a canceled third admission from an idle shutdown after two
+successful receipts. The actual shutdown cause and installed renewal
+timing remain open. No change to execution grants or inventory freshness.

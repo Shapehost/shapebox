@@ -220,3 +220,37 @@ func TestSmokeSourceInheritsHelperDeadline(t *testing.T) {
 		})
 	}
 }
+
+// Successful cleanup is a prerequisite for fresh checks on both disks.
+// Change data during teardown, keeping its length and timestamp intact.
+func TestSmokeSourceChecksBothDisksAfterTeardown(t *testing.T) {
+	p, storage := smokeSourcePair(t)
+	info, err := os.Stat(p.DataDisk.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics := &GenerationMetrics{}
+	_, err = metrics.Measure(t.Context(), "smoke", func(ctx context.Context) (GenerationObservation, error) {
+		clean, check := finishSmokeChecks(ctx, p, storage, func(context.Context) bool {
+			if err := os.WriteFile(p.DataDisk.Path, []byte("edit"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(p.DataDisk.Path, info.ModTime(), info.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			return true
+		})
+		if !clean {
+			t.Fatal("lost teardown result")
+		}
+		return GenerationObservation{}, check
+	})
+	if err == nil || storage.SourceImagesUnchanged || storage.Passed() {
+		t.Fatal("changed disk accepted")
+	}
+	checks := metrics.Snapshot().Artifacts[generationOperationIndex("smoke")]
+	root, data := checks[rootDiskRole], checks[dataDiskRole]
+	if root.Count != 1 || root.Bytes != 4 || root.Outcomes[0] != 1 || data.Count != 1 || data.Bytes != 4 || data.Outcomes[1] != 1 {
+		t.Fatalf("expected complete root and data reads, got root=%+v data=%+v", root, data)
+	}
+}

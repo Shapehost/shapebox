@@ -166,8 +166,12 @@ func run(args []string) error {
 		return string(response.Snapshot.Status), nil
 	})
 	client.SetQualificationHelpers(localhelper.GenerationForHeartbeat, func(ctx context.Context, path, id string) (hostruntime.Receipt, error) {
-		r, e := localhelper.Smoke(ctx, path, id)
-		return r.Receipt, e
+		// Include validation before the journal intent and checks after the
+		// receipt. The challenge ID and socket path stay out of telemetry.
+		r, _, _, err := helperCall(observability, ctx, "qualification_smoke", telemetry.Correlation{}, func(ctx context.Context) (localhelper.SmokeResponse, error) {
+			return localhelper.Smoke(ctx, path, id)
+		})
+		return r.Receipt, err
 	})
 	if cfg.RuntimeReconciliation {
 		client.SetQualificationProvenanceHelpers(localhelper.LookupQualificationProvenance, localhelper.AcceptQualificationProvenance)

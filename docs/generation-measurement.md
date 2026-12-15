@@ -90,12 +90,25 @@ one such validation (`internal/localhelper/generation_coalesce.go`):
   requests all left never starts.
 
 The public observation, runtime requests and reboot preparation share this
-one coalescer. In the paired verification experiment, only
-`ObserveGenerationWithPolicy` checks the root and data disks concurrently.
+one coalescer. Both `ObserveGenerationWithPolicy` and `RunWithPolicy`
+check the root and data disks concurrently. Each qualification performs
+its own fresh validation outside the observation coalescer, before the
+smoke journal lock. The public generation GET and smoke POST share
+one admission slot. When a runtime request observes a generation in a
+separate slot, the two validations can overlap with four disk reads.
+The generation counters do not include the separate smoke validation.
 After both path and digest format checks, two workers each verify one full
 disk against its pinned SHA-256. No metadata can replace a content check.
-Other artifacts remain sequential. Smoke and other profile validators
-retain serial disk reads.
+Other artifacts remain sequential. Profile loading, initial validation
+in plain `Run` and fleet construction retain serial disk reads.
+
+After successful smoke teardown, if both source disks were cloned, the
+Linux runner checks both sources again with a fresh pair of workers.
+These reads use the remaining run budget. They share neither results
+nor a deadline with the independent 15-second teardown. A failed
+verification retains the cleanup result and prevents a successful smoke.
+The smoke path uses its existing generic error and does not enter the
+observation coalescer.
 
 Both workers finish before the validation returns, even on cancellation.
 A root failure can cancel the data read. A panic or `runtime.Goexit`

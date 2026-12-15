@@ -151,3 +151,43 @@ confirmed no servers across six zones and no project SSH keys.
 readiness across qualification and later heartbeats, and a successful
 workload through deletion, reboot, diagnostics, teardown and reinstall.
 Keep the two-minute freshness rule and execution grants intact.
+
+## Local shutdown comparison on 15 December 2026
+
+**The Paris shutdown cause remains unknown.** Two completed operations
+can be present after either a clean or a refused shutdown. The
+[Linux regression](../../internal/hostruntime/qualification_shutdown_linux_test.go)
+at `da38601f5` ran two distinct smoke IDs through the fleet and its
+on-disk journal. It checked the journal before and after closing the fleet.
+Both cases retained two successful intent and receipt pairs, with no
+retiring records or fence receipts.
+
+- Canceling the fleet context while idle allowed a clean close. The test
+  reacquired the workspace lease.
+- Canceling the same context inside the third admission's residue check
+  stopped that attempt before execution. The check had already read
+  the two earlier pairs. No third intent was created. Close returned
+  `qualification blocked (admission residue canceled): smoke recovery required`.
+  The fleet retained the lease until fixture cleanup.
+
+The test used a fake runner, fixed generation and injected residue probe.
+It exercised actual journal reads, writes and locking. It did not boot a
+VM, send a service signal, inspect real network residue or establish
+whether Paris attempted a third admission. The older build lacked the
+phase labels introduced by `d247f3a57`. On the next installed run, record
+the exact helper result and fixed diagnostic alongside the request and
+shutdown sequence. Preserve the recovery fence on any refusal.
+
+All four selected tests passed 25 times each without skips on Linux
+ARM64 under Colima. Go 1.27.3 built the static test binary with
+`-trimpath`. Linux ARM64 and AMD64 vet passed. The disposable Alpine 3
+container had a read-only root, private root-owned tmpfs, no capabilities,
+no host mounts and no network. The package warned about a missing machine
+ID. The selected fixtures use a fixed generation. Reproduce in a similarly
+isolated Linux test environment with root-owned scratch space.
+
+```sh
+CGO_ENABLED=0 go test -trimpath -count=25 -shuffle=1797310155254460170 \
+  -timeout=90s -v -run '^TestQualification(CloseAfterTwoSmokes|CloseDiagnostics|RunAndFenceCloseRetainLeaseUntilFinished|FullJournalReplayUsesActualLaneGeneration)$' \
+  ./internal/hostruntime
+```

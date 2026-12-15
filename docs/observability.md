@@ -253,7 +253,7 @@ override. If the listener stops later, node work continues.
 | `shapebox_node_certificate_expiry_seconds` | gauge | seconds until the node certificate expires (NaN until first read) |
 | `shapebox_node_certificate_not_after_timestamp_seconds` | gauge | — |
 | `shapebox_build_info` | gauge | `component="node-agent"`, … |
-| `shapebox_node_helper_call_duration_seconds` | histogram | `call` (runtime_start, runtime_stop, runtime_delete, snapshot, checkpoint_suspend, checkpoint_resume, checkpoint_collect, checkpoint_cleanup, publication_export_begin, publication_export_release, publication_restore_begin, publication_restore_seal, exec, file), `outcome` (success, failure, canceled) |
+| `shapebox_node_helper_call_duration_seconds` | histogram | `call` (runtime_start, runtime_stop, runtime_delete, snapshot, checkpoint_suspend, checkpoint_resume, checkpoint_collect, checkpoint_cleanup, publication_export_begin, publication_export_release, publication_restore_begin, publication_restore_seal, exec, exec_job, file, qualification_smoke), `outcome` (success, failure, canceled) |
 | `shapebox_node_vm_readiness_seconds` | histogram | `path` (start, resume), `stage` (helper_admission, boot_to_ready, restore_to_running, total) |
 | `shapebox_node_vmm_exits_total` | counter | `outcome` (guest_shutdown_observed, forced_termination, unconfirmed_exit, canceled, verified, other), one per distinct stop receipt |
 | `shapebox_node_vmm_exit_observations_total` | counter | `class` (oom_killed_own_limit, oom_killed_ancestor, requested_stop, signaled, exited, unknown), one per new helper lookup classification while the operation stays in the node inbox. Delivery retries do not count. A node restart resets this history. A stop receipt can overlap an observation. See the [verification report](reports/node-exit-observations-2026-12-14.md). |
@@ -396,6 +396,12 @@ paths, payloads, tickets and credentials are never added. The package is
   cookies.
 - **Node agent:** each timed helper call logs one `helper_call` event with the
   correlation, call, outcome and duration. Error text is not logged.
+  For `qualification_smoke`, the duration covers the entire helper request,
+  including profile validation before the journal intent. The event omits
+  the challenge identifier and socket path. A successful call means a
+  response arrived without a client error. Check the receipt for the smoke
+  result and the control plane for current readiness. A replay can return an
+  older receipt. Never subtract its duration from a later request.
 
 ### Trace context
 
