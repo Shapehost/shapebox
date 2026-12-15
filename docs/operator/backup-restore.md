@@ -33,7 +33,9 @@ production restore is credited.
   identities. `takeover` keeps node identities and needs a protected attestation
   that the original is fenced and accepted no writes after the backup.
 - **Startup gate.** Keep `recovery_receipt_file` in the restored configuration
-  for the life of the installation. Never remove it.
+  for the life of the installation. Never remove it. To detect a stale
+  substitute, [pin the exact receipt](../runbooks/disaster-recovery.md#pin-the-restore-receipt)
+  with `recovery_receipt_sha256` after restore and before first startup.
 - **What is not recovered.** RAM state of running machines, locally suspended
   checkpoints, and local disk snapshots. Only verified remote publications that
   the backup references are restorable.

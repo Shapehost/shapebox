@@ -202,9 +202,14 @@ latency but not the bytes.
    - for `fenced`, any `execution_retired_public_keys` the target needs of its
      own (at most three; the restore adds the source key itself, see below).
      After a key compromise it must not list the source execution key;
-   - `recovery_receipt_file`: a new path under a protected directory;
+   - `recovery_receipt_file` pointing to a new path under a protected
+     directory. Omit `recovery_receipt_sha256` while restoring. Only the
+     completed restore determines that digest.
    - fresh TLS (and, if used, OIDC/preview) material for the target.
-4. Run the restore. A fenced restore takes **no key bundle and no wrapping
+4. Run the restore. If pinning the receipt, capture standard output in
+   a fresh private file under independent custody. Keep standard error
+   separate and check the restore exit status. A failed operation can also
+   emit JSON. A fenced restore takes **no key bundle and no wrapping
    key**; it refuses them, so neither travels to the target:
 
    ```sh
@@ -235,7 +240,8 @@ latency but not the bytes.
    /CUSTODY/wrapping.key --attestation FILE` and takes no
    `--source-execution-key`.
 
-5. Start the control plane with the target configuration and record when it
+5. With services still stopped, [pin the receipt](#pin-the-restore-receipt)
+   if using this check. Start the control plane with the target configuration and record when it
    reports serving (`t_serving`). Then follow the node and user steps below.
 
 The restore verifies, in order, and refuses **before touching the target** if
@@ -273,6 +279,41 @@ only after that commit, and the receipt is written last. On failure after
 receipt. If restore fails or its result is unknown, keep the target offline.
 Follow the [interrupted restore procedure](#interrupted-restore) and retry
 in a fresh installation.
+
+## Pin the restore receipt
+
+A different successful restore can have the same schema, origin and keys.
+To detect substitution of its receipt, bind the protected configuration
+to the exact bytes from this restore before the first start.
+
+1. Require a zero restore exit status and a complete receipt. Check the
+   expected backup manifest digest, source, target, mode, fencing and
+   key identities against the restore record. If receipt output failed,
+   the restore may already have committed. Keep the target offline and
+   follow [interrupted restore](#interrupted-restore). Never repeat a
+   restore against the same target to recover missing output.
+2. Compare the independently retained successful standard output with
+   the protected file named by `recovery_receipt_file`. Both include the
+   final newline. Run as the authorized operator, with the paths set to
+   the private copies for this restore.
+
+   ```sh
+   cmp -- "$retained_output" "$receipt_file" && sha256sum -- "$retained_output"
+   ```
+
+3. Stop on any error or mismatch. Set `recovery_receipt_sha256` in the
+   protected target configuration to the 64 lowercase hexadecimal digits
+   printed for the retained copy. Keep the trusted digest separately
+   from the target. Recomputing it from the startup file on every boot
+   defeats the check.
+
+Preserve both fields through configuration changes and CA rotation.
+An authorized receipt change needs a separate review and updated pin.
+Older binaries may reject the additional configuration field. Existing
+configurations that omit the digest keep their previous behavior.
+The pin detects changes to the receipt, including whitespace. It cannot
+detect replacement of both the configuration and the receipt, prove
+the database is current or authenticate the operator's attestation.
 
 ## Startup gate
 
