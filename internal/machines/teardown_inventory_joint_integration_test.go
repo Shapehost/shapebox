@@ -204,7 +204,8 @@ func TestTeardownJointOrdinaryInventory(t *testing.T) {
 			t.Fatal("expected a single ordinary owner")
 		}
 		send(jointtest.Review{Signed: signed, Actor: scope.Actor, Challenge: scope.Challenge, ExportSHA256: p.ExportSHA256, Snapshot: scope.Snapshot, Key: scope.Key, Head: p.Head, Witness: p.Authority.Witness})
-		for range 3 {
+		// Three challenges on success and one before refusing the altered local deletion.
+		for range 4 {
 			var challenge jointtest.Challenge
 			receive(&challenge)
 			tip, sig, err := p.Authority.Fetch(ctx, c.NodeID, challenge.Nonce)
