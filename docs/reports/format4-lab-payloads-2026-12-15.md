@@ -62,3 +62,51 @@ from the installed config directory, and preserve the hashed identifiers
 and baseline source in [hoststack](../../internal/hoststack/hoststack.go).
 The missing sanction and stack-change payloads still block L01H. Each
 installed assignment retains its own prerequisites and approval scope.
+
+## L01H observer preparation
+
+The [offline derivation](../../scripts/lab/ckp22_format4.py) at
+`70b250d20` checks the original observer's full SHA-256 before applying
+single-occurrence substitutions. It derives one read-only candidate per
+[format 4 data layout](../runbooks/release-n-format4.md#bind-the-lab-data-mount).
+Each candidate admits exactly one state directory. Both use the installed
+Shapebox smoke profile and unit names. Neither accepts the M5 runtime
+directory. The existing lab02 identity checks, database selection,
+read-only SQL, stack hash domain and baseline source are unchanged.
+
+The candidate requires a successful unit query with `LoadState=loaded`
+and all four requested state and process fields. The JSON omits the
+tail of a failed control-plane query. Treat the full observation and
+any diagnostics as private. Even a complete observation can show an
+inactive unit or a disagreement between the observer and control plane.
+It does not establish health, freshness, host approval or stack sanction.
+
+Run these checks in the trusted checkout. The command-line tool prints
+only the candidate digests and has no transport.
+
+```sh
+python3 -IB scripts/lab/test_ckp22_lab02_pins.py
+python3 -IB scripts/lab/test_ckp22_format4.py
+python3 -IB scripts/lab/ckp22_format4.py
+go test -count=1 ./internal/hoststack
+```
+
+| Layout | Candidate SHA-256 for comparison only |
+| --- | --- |
+| Default | `b1d4a6c390e930f429c6fba3e8de0cc2c6526c90c98a3fcb66cb89daaf0a3b09` |
+| Lab XFS | `a7a35acd0422d594f3b428deef5b144ea4f7401cb36a067ddfa6fb902aa4fa76` |
+
+Python 3.9.6 and 3.12.13 produced identical digests and passed all four
+[fixture tests](../../scripts/lab/test_ckp22_format4.py). The tests used
+a relocated tree, fake PostgreSQL and systemd commands, and synthetic
+host inputs. Both layouts rejected the wrong root, host and user. A
+matching baseline agreed with the control plane. A changed kernel
+produced a disagreement against the unchanged report. Missing units and
+a failed query produced refusals. The four original pin tests and Go
+hoststack tests passed.
+
+The eleven original mismatches above remain. These candidates have
+no published dispatch pins. Independent review, separate pin publication,
+a matching approved installation, and the missing G2 and G3 tooling
+in the [CKP-22 runbook](../runbooks/ckp22-host-stack-drill.md#gaps-before-this-drill-can-run)
+are still required. No live inspection, stack change or sanction occurred.
