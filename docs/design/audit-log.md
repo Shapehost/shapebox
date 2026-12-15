@@ -1361,6 +1361,11 @@ blocker:
   remains inside the retention window. Both timestamps, pseudonymous
   IDs and the chain boundary stay unchanged. The review authorizes no
   deletion. This fixture has no memberships, sessions or subject rows.
+  A separate [fenced restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go)
+  removes the source database before restoring its backup. Events aged
+  401, 390 and 402 days keep their timestamps and sequence order.
+  Only the first event belongs to the expired prefix. The third remains
+  blocked by the younger event at sequence two.
 - **Q12 (decided yes, K8):** built (the role split above). Development Compose still runs
   the CP as the server superuser without the split and logs `audit_role_split: off`.
 - **Q11 (decided closed, K8):** fail closed is the only mode built; no fail-open mode will
