@@ -804,6 +804,16 @@ until it runs, with the commands of the
 (`shapebox user node-capacity-set`, `project-quota-set`, `template-register`,
 `create`, `watch` on the create operation, `machines`).
 
+If creation fails, preserve the original watch and direct operation,
+machine state, reservation, helper journal and node call timings. Check
+for the [local artifact failure event](../observability.md) with
+`path=start`. Its `elapsed_ms` covers the failed stage before cleanup.
+It cannot identify a disk or prove cleanup. A missing event gives no
+duration. Reconcile the terminal and ownership before any cleanup.
+Do not retry creation or count a stop of an already stopped machine
+as a running shutdown. The [failed create report](../reports/r8-fresh-install-drill-2026-12-15-second.md#step-7-cleanup-only)
+records the evidence for one such cleanup.
+
 **Leave the machine running for step 7.** Track heartbeat times and
 qualification renewal under workload. Check that the accepted qualification
 advanced, rather than relying on repeated reads of the same receipt.
