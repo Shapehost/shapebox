@@ -87,3 +87,37 @@ python3 -B -W error -m unittest discover -s scripts/lab -p 'test_checkpoint_netw
 These checks establish consistency within synthetic evidence. The test
 used no guest, remote network, live witness or installed workflow. No
 historical artifacts were changed. L08N remains open.
+
+## Historical collection and final cleanup, 15 December 2026
+
+At `31047c669` the synthetic 100-cycle report passed with one final
+checkpoint pin and no historical collection receipts. The joint strategy
+[collects the prior checkpoint](../../scripts/lab/managed_checkpoint_fixture.py)
+after each successor. The [cleanup producer](../../internal/machines/checkpoint_cleanup.go)
+retains pins for collected checkpoints too.
+
+The [shared check](../../scripts/lab/checkpoint_network_cycle_count.py)
+now requires one sorted pin per distinct checkpoint, including the final
+one. Each later cycle must show removal of the preceding artifacts and
+backing. The check compares the machine, adjacent manifests, resumed
+runtime, source exit and earlier manifest digest against the reported
+chain and cleanup pins. It compares recorded digests without rehashing
+the Go manifests or proving physical deletion.
+
+The unmodified reader accepted 16 inconsistent reports and a replay
+missing the collection receipt after recomputing the public hashes.
+The new checks refused all 17. When cycle 50 lacked its receipt, the
+controller retained the failure marker, report, gate and collected
+samples without publishing acceptance. Both 2 and 100 complete synthetic
+cycles passed. The following 31 tests passed on macOS ARM64 under
+CPython 3.11.15, 3.12.13 and 3.13.13.
+
+```sh
+cd scripts/lab
+python3 -B -W error -m unittest test_checkpoint_network_cycle_count \
+  test_checkpoint_network_witness_controller test_checkpoint_network_witness_replay \
+  test_checkpoint_joint_flow
+```
+
+Preserve older reports under their original review process. Rebuild the
+inventory before any new run. These checks grant no installed L08N credit.
