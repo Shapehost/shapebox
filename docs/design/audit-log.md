@@ -1271,7 +1271,13 @@ blocker:
     only sketched;
   - the rotation acknowledgement: `certificate.rotate.acknowledge` is proposed in §2.2 and
     needs design review before it is built;
-  - the cross-node matrix assertion for node routes that write events (§6, S3).
+  - positive event attribution on successful one-shot token redemption
+    remains separate from the certificate tests. The [cross-node matrix](../../internal/httpapi/authz_node_matrix_integration_test.go)
+    checks that refused requests leave the audit table unchanged. Where the
+    caller may write its own state, it checks that no new accepted or
+    successful event names the other node as actor or target or uses its
+    certificate fingerprint. Browser attempts include both redemption
+    routes. Those routes use a token and ignore the node certificate.
 - **S5 (Q5):** the read API and export.
 - **S6 (Q3 and Q3b) remains open.** The [writer](../../internal/audit/record.go)
   assigns `occurred_at` from the PostgreSQL clock. [Migration 0078](../../migrations/0078_audit_events.sql)
