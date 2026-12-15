@@ -470,12 +470,27 @@ def check_release(cfg, run, record_sha256):
     # Parse the very bytes checked against the independently retained digest.
     data = path.read_bytes()
     require(hashlib.sha256(data).hexdigest() == record_sha256, 'build record differs from --record-sha256')
-    previous = json.loads(data)
-    require(isinstance(previous, dict), 'invalid prior build record')
+    try:
+        previous = json.loads(data, object_pairs_hook=migrations.unique_object,
+                              parse_constant=migrations.reject_number, parse_float=migrations.reject_number,
+                              parse_int=migrations.json_integer)
+        require(isinstance(previous, dict) and record_text(previous).encode() == data,
+                'expected exact build stdout')
+    except (ValueError, RecursionError):
+        raise Refused('invalid prior build record')
+    # Only successful builds produce records. Python equality would otherwise
+    # let integer 0/1 stand in for the recorded boolean outcomes.
+    verify, upgrade = previous.get('release_verify'), previous.get('upgrade_check_dry')
+    require(previous.get('reproducible') is True and previous.get('unit_pins_kept') is True
+            and previous.get('private_key_left_container') is False
+            and isinstance(verify, dict) and verify.get('verified') is True
+            and verify.get('wrong_version_refused') is True
+            and isinstance(upgrade, dict) and upgrade.get('refused_without_config') is True,
+            'invalid prior build outcomes')
     require(previous.get('public_key_sha256') == sha_file(cfg.release / 'release-signing-test.pub.pem'),
             'disposable public key differs from build record')
     out = verify_outputs(cfg, run, previous.get('mac_shapebox_sha256'), None)
-    require(out == previous, 'release differs from build record')
+    require(record_text(out).encode() == data, 'release differs from build record')
     return out
 
 
