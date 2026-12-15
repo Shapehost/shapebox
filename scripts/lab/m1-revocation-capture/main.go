@@ -64,10 +64,7 @@ func show() m1review.ShowRead {
 // systemd fields can appear in the evidence. Never report command errors,
 // stderr or unrecognized output. ReviewHistory decides the evidence verdict.
 func poll(watch bool, priorPID int, read func() m1review.ShowRead, sleep func(time.Duration)) ([]m1review.ShowRead, bool) {
-	limit := 90 * time.Second
-	if watch {
-		limit = 600 * time.Second
-	}
+	limit := m1review.ExitObservationLimit(watch)
 	var reads []m1review.ShowRead
 	var exitAt time.Duration
 	pid := priorPID

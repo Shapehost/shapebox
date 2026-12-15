@@ -31,6 +31,15 @@ func stillDown(previous, current NodeSnapshot) bool {
 	return current.ExecPID == 0 || current == previous
 }
 
+// ExitObservationLimit bounds the first observed exit from the first
+// completed poll. Settlement starts after that observation.
+func ExitObservationLimit(watch bool) time.Duration {
+	if watch {
+		return 600 * time.Second
+	}
+	return 90 * time.Second
+}
+
 // ReviewHistory checks every node poll, including the final settlement read.
 // A watch begins running. A one-shot start includes all down samples
 // before the attempt, then polls the new process. Journal and marker evidence
@@ -85,7 +94,11 @@ func ReviewHistory(reads []ShowRead, watch bool, priorPID int) (Exit, NodeSnapsh
 		if s.Active == "active" {
 			continue
 		}
-		if !revokedExit(s) || s.ExitedAt < last.At || (!watch && s.ExitedAt-s.StartedAt > 10*time.Second) {
+		// The nominal poll interval alone does not establish capture latency.
+		// Compare completion to systemd's exit time on the same boot clock.
+		if !revokedExit(s) || s.ExitedAt < last.At || s.At-reads[0].At > ExitObservationLimit(watch) ||
+			(watch && s.At-s.ExitedAt > 250*time.Millisecond) ||
+			(!watch && s.ExitedAt-s.StartedAt > 10*time.Second) {
 			return Exit{}, NodeSnapshot{}, errHistory
 		}
 		exit = s
