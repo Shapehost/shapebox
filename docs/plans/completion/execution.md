@@ -2426,7 +2426,15 @@ milestone or owner decision changes on this evidence.
 | Capacity | [Terminal samples](../../reports/m0-interaction-deadlines-2026-12-14.md) require continuous offsets. [Concurrent restore waits](../../reports/s35-soak-evidence-2026-12-14.md) overlapped simulated pressure. | Installed workloads, 72-hour soak and D-06 decisions |
 | Release | [Five unsigned programs](../../reports/s09-build-settings-2026-12-15.md) matched across two builds. The [owner packet](human-review.md) records both December lifecycle failures. | Signing custody and owner review |
 
+The [15 December provider check](../../reports/lw18-provider-check-2026-12-15.md)
+found four defaults that use every disk. The provider accepted a single-disk
+Ubuntu schema for each. Physical admission and two-host recovery remain open.
+
 Further checks on 15 December used local fixtures.
+
+- At `627f54ad1`, [paired inventory](../../runbooks/lw18-preinstall-inventory.md) rejected repeated OS or data drive serials across hosts and compared processor address widths and reported bugs.
+- At `28211ba80`, the [Android harness](../../architecture/android-managed-checkpoints.md) rejected changed initrd bytes at profile preparation and noninteger process evidence. No installed candidate changed.
+- At `35506e827`, [the loopback receiver](../../../internal/snapshotstore/publication_put_interruption_test.go) closed the socket after reading half of each interrupted data or manifest PUT. Neither failure published a pin. Fresh clients completed both formats and restored the replica. Ten race-detector repetitions passed. Client buffers could already contain the complete request. The installed node crash drill remains open.
 
 - At `44dc0b01e`, PostgreSQL returned the same shutdown receipts after simulated lost acknowledgements. Compute was released only at completion. The machine reservation remained. The [node replay test](../../design/authorized-stop-retry.md) at `9ecc9297a` exercised three restarts separately.
 - At `a454431b0`, [demotion during upload](../../runbooks/m3-installed-fault-matrix.md) closed the stream and blocked commit. The user retained viewer access.
