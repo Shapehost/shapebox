@@ -2441,6 +2441,12 @@ Further checks on 15 December used local fixtures.
 - At `e331e2612`, the [400-day audit review](../../operator/audit.md) rejected a conflicting signed boundary across key rotation. It does not delete events.
 - The [S29 inventory](../../reports/network-manifest-208a27134-2026-12-15.md) covers `208a27134`. After the [collection checks](../../reports/s29-network-cycle-evidence-2026-12-14.md) at `e56a2ccd8`, a new offline build at `e060b6458` verified 8,456 full and 5,913 filtered entries. Both included all 42 required inputs and rejected a changed source. Regenerate pins for the installed candidate. The joint 100-cycle run remains open.
 
+### Interrupted upgrades, teardown and sweep collection
+
+- At `a4a911b79`, [upgrade replay](../../design/upgrade-interruption-review.md) rejected an intent-only rollback for a helper that the installed retirement policy forbids. Installed interruption and recovery still require a separate drill.
+- At `1cfda972a`, [teardown review](../../design/teardown-freshness.md) checked both review keys against active and retained execution verifiers. Both Go packages passed native race tests. Linux ARM64 ran 92 top-level teardown tests successfully on the same package sources in isolation. The comparator requiring a separate hostruntime fixture skipped. Independent authority, custody and installed adoption remain open.
+- At `e6a8bbdab`, [R8 sweep collection](../../runbooks/r8-fresh-install-drill.md) and review passed 20 synthetic tests each on Python 3.9 and 3.12. Missing mounts, duplicates and failed collectors prevent publication. Private identifier counts apply to future runs only. The [sixth run](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md) cannot recover the missing backup subtype.
+
 ## Integrated verification on 15 December
 
 At `4be8e8afb` the fresh Node checkout passed 382 tests in 26 files.
