@@ -15,10 +15,74 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/rolesplittest"
 	"github.com/shapehost/shapebox/migrations"
 )
+
+func auditReaderDSN(t *testing.T, f rolesplittest.Fixture) string {
+	t.Helper()
+	if f.RuntimeURL != "" {
+		return f.RuntimeURL
+	}
+	// Keyword-form DSNs lack a URL. The CLI runs in this test process.
+	name := stdlib.RegisterConnConfig(f.RuntimeConfig())
+	t.Cleanup(func() { stdlib.UnregisterConnConfig(name) })
+	return name
+}
+
+func checkpointTestSigner(t *testing.T) (ed25519.PublicKey, [32]byte, func(uint64, []byte) string) {
+	t.Helper()
+	// Encode the signed fields independently of the verifier. These disposable
+	// fixtures have no successor key, so all three successor fields are empty.
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installation := sha256.Sum256([]byte("test installation"))
+	macID := sha256.Sum256([]byte("test MAC identifier"))
+	keyID := sha256.Sum256(pub)
+	sign := func(seq uint64, hash []byte) string {
+		created := uint64(1797296000123456) + seq
+		message := []byte("shapebox/audit-checkpoint/v1\x00")
+		for _, field := range [][]byte{installation[:], binary.BigEndian.AppendUint64(nil, seq), hash, binary.BigEndian.AppendUint64(nil, created), keyID[:], macID[:], nil, nil, nil} {
+			message = binary.BigEndian.AppendUint32(message, uint32(len(field)))
+			message = append(message, field...)
+		}
+		return fmt.Sprintf(`{"seq":%d,"installation_id":"%x","created_micros":%d,"mac_key_id":"%x","row_hash":"%x","key_id":"%x","signature":"%x"}`+"\n", seq, installation, created, macID, hash, keyID, ed25519.Sign(key, message))
+	}
+	return pub, installation, sign
+}
+
+func checkSignedRetentionBoundary(t *testing.T, database string, boundary audit.CheckpointCandidate, head []byte) {
+	t.Helper()
+	pub, installation, sign := checkpointTestSigner(t)
+	digest, err := hex.DecodeString(boundary.RowHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(t.TempDir(), "checkpoints.ndjson")
+	for _, exact := range []bool{false, true} {
+		raw := sign(uint64(boundary.FirstRetainedSeq), head)
+		if exact {
+			raw = sign(uint64(boundary.Seq), digest) + raw
+		}
+		if err := os.WriteFile(input, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err := run([]string{"audit", "verify-checkpoints", "--retention-boundary", "--database-url-file", database,
+			"--installation-id", hex.EncodeToString(installation[:]), "--public-key", hex.EncodeToString(pub),
+			"--checkpoints", input, "--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(raw)))}, &out)
+		var got checkpointReport
+		if err != nil || json.Unmarshal(out.Bytes(), &got) != nil || got.Result != audit.ResultPass ||
+			got.Retention == nil || got.Retention.Candidate == nil || *got.Retention.Candidate != boundary ||
+			got.Retention.ExactBoundary != exact || got.Retention.DeletionAuthorized || got.Retention.HoldStatus != "unknown" {
+			t.Fatal("incorrect signed retention boundary", exact, err)
+		}
+	}
+}
 
 func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 	if raw := os.Getenv("SHAPEBOX_TEST_DATABASE_URL"); raw != "" && !guardedRecoveryTestDSN(raw) {
@@ -31,7 +95,7 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 	}
 	dir := t.TempDir()
 	url, input := filepath.Join(dir, "db.url"), filepath.Join(dir, "checkpoints.ndjson")
-	if err := os.WriteFile(url, []byte(f.RuntimeURL+"\n"), 0600); err != nil {
+	if err := os.WriteFile(url, []byte(auditReaderDSN(t, f)+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	add := func(target string) []byte {
@@ -51,24 +115,8 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 		return digest
 	}
 
-	// Encode the signed fields independently of the verifier. These disposable
-	// fixtures have no successor key, so all three successor fields are empty.
-	pub, key, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	installation := sha256.Sum256([]byte("test installation"))
-	macID := sha256.Sum256([]byte("test MAC identifier"))
+	pub, installation, sign := checkpointTestSigner(t)
 	keyID := sha256.Sum256(pub)
-	sign := func(seq uint64, hash []byte) string {
-		created := uint64(1797296000123456) + seq
-		message := []byte("shapebox/audit-checkpoint/v1\x00")
-		for _, field := range [][]byte{installation[:], binary.BigEndian.AppendUint64(nil, seq), hash, binary.BigEndian.AppendUint64(nil, created), keyID[:], macID[:], nil, nil, nil} {
-			message = binary.BigEndian.AppendUint32(message, uint32(len(field)))
-			message = append(message, field...)
-		}
-		return fmt.Sprintf(`{"seq":%d,"installation_id":"%x","created_micros":%d,"mac_key_id":"%x","row_hash":"%x","key_id":"%x","signature":"%x"}`+"\n", seq, installation, created, macID, hash, keyID, ed25519.Sign(key, message))
-	}
 	includeBoundary := false
 	check := func(raw string, code int, result string, last, tail int64, failure *audit.Failure) {
 		t.Helper()

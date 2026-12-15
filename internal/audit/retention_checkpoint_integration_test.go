@@ -140,10 +140,7 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 	boundary := appendRows(PageSize-1, old, false)
 	review(f.Owner, ErrWriterRole, boundary)
 	review(f.Runtime, ErrCheckpointSignature)
-	cfg, err := pgx.ParseConfig(f.RuntimeURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := f.RuntimeConfig()
 	var later SignedCheckpoint
 	trace := &retentionPageTrace{appendEvent: func() { later = appendRows(1, time.Hour, false) }}
 	cfg.Tracer = trace
