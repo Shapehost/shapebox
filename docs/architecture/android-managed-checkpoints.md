@@ -13,10 +13,20 @@ Its version 1 fields bind the guest Android profile, pinned Android kernel,
 root and data hashes. Both the API and managed fixtures check the complete
 profile file against its manifest, including the builder’s trailing newline.
 They validate the typed fields before binding the SHA-256 of canonical JSON
-advertised by the agent. The host requires the full 2 vCPU/4096 MiB memory,
-2048MiB overhead,12288MiB disk+12288MiB snapshot and2048PID shape. Root/data physical
-sizes remain4GiB/8GiB. The initial external network mode stays isolated/no NIC;
-Android's internal bridge is guest device state, not a host virtual NIC.
+advertised by the agent. The host requires 2 vCPUs, 4,096 MiB of memory,
+2,048 MiB of overhead, 12,288 MiB each for disks and snapshots, and a
+2,048 PID limit. Root and data disks remain 4 GiB and 8 GiB respectively.
+The initial external network mode stays isolated with no host virtual NIC.
+Android's bridge stays inside the guest.
+
+On 15 December, the 184-byte profile extracted from the builder matched the
+[retained candidate](../reports/android-builder-2026-12-14.md#evidence).
+The file digest starts with `d983ed1d`. The canonical digest
+`1e93d09886ebf031f91b873678c937f5ee547319b6801e57d4d2e64c94cfcb93`
+matched the result of [AndroidGuestProfileSHA256](../../internal/hostruntime/android_profile.go).
+Both fixture paths previously refused the file digest as a foreign guest
+profile. The regression tests at `19844c8fb` use the builder's profile
+text with simulated disks. Neither fixture has qualified a live guest.
 The existing restricted-network flag may enable qualification smoke probes while
 tenant persistent mode remains no-NIC. The established qualification lane may use
 restricted egress only through its unexported lane marker, exact parent ownership
