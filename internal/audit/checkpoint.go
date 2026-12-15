@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 )
 
@@ -183,4 +184,24 @@ func verifySignatures(ctx context.Context, installation, key [32]byte, checkpoin
 		}
 	}
 	return nil
+}
+
+// NewVerifierAfterCheckpoint starts an offline hash-chain replay immediately
+// after the final independently supplied signed checkpoint. Callers must
+// select the exact boundary and pin the initial key and installation. This
+// checks the succession of signing keys, not omitted rows, export freshness,
+// holds or eligibility for deletion. Finish reports only the suffix and
+// retains its hash-only semantics, even when the suffix is empty.
+func NewVerifierAfterCheckpoint(ctx context.Context, installation, firstKey [32]byte, checkpoints []SignedCheckpoint) (*Verifier, error) {
+	checkpoints = slices.Clone(checkpoints)
+	if err := verifySignatures(ctx, installation, firstKey, checkpoints); err != nil {
+		return nil, err
+	}
+	last := checkpoints[len(checkpoints)-1]
+	if last.Seq == math.MaxInt64 {
+		return nil, errors.New("audit: checkpoint has no representable successor")
+	}
+	v := NewVerifier(last.Seq + 1)
+	v.prev = last.RowHash[:]
+	return v, nil
 }

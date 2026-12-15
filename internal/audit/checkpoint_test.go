@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 )
 
@@ -92,5 +93,96 @@ func TestCheckpointRotation(t *testing.T) {
 	cancel()
 	if err := verifySignatures(ctx, installation, pin, []SignedCheckpoint{a, b}); err != context.Canceled {
 		t.Fatal(err)
+	}
+}
+
+func TestVerifierAfterCheckpoint(t *testing.T) {
+	rows := chain(4)
+	key, next := fixtureKey(2), fixtureKey(3)
+	pin := [32]byte(key.Public().(ed25519.PublicKey))
+	id := checkpointBytes(1)
+	first := SignedCheckpoint{Seq: 1, RowHash: [32]byte(rows[0].RowHash), CreatedMicros: 1, MACKeyID: checkpointBytes(4), NextPublicKey: [32]byte(next.Public().(ed25519.PublicKey))}
+	first.NextKeyID = sha256.Sum256(first.NextPublicKey[:])
+	signFixture(&first, key)
+	last := SignedCheckpoint{Seq: 2, RowHash: [32]byte(rows[1].RowHash), CreatedMicros: 2, MACKeyID: first.MACKeyID}
+	signFixture(&last, next)
+	start := func() *Verifier {
+		t.Helper()
+		cs := []SignedCheckpoint{first, last}
+		v, err := NewVerifierAfterCheckpoint(t.Context(), id, pin, cs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cs[1].RowHash[0] ^= 1
+		return v
+	}
+	v := start()
+	for _, row := range rows[2:] {
+		v.Add(row)
+	}
+	if r := v.Finish(4, rows[3].RowHash); r.Result != ResultPassUnanchoredTail || r.Events != 2 || r.FirstSeq != 3 || r.LastSeq != 4 || r.Anchor != "none" {
+		t.Fatal(r)
+	}
+	if r := start().Finish(2, rows[1].RowHash); r.Failure != nil || r.Events != 0 {
+		t.Fatal(r)
+	}
+	if r := start().Finish(2, rows[0].RowHash); r.Failure == nil || r.Failure.Kind != KindHeadMismatch {
+		t.Fatal(r)
+	}
+	v = start()
+	v.Add(rows[3])
+	if r := v.Finish(4, rows[3].RowHash); r.Failure == nil || r.Failure.Kind != KindSeqGap {
+		t.Fatal(r)
+	}
+
+	// A self-consistent suffix can still point to the wrong predecessor.
+	sub := rows[2]
+	sub.PrevHash = rows[0].RowHash
+	sub.RowHash = Hash(sub, sub.PrevHash)
+	if r := verifyRows([]Row{sub}, 3, 3, sub.RowHash); r.Failure != nil {
+		t.Fatal(r)
+	}
+	v = start()
+	v.Add(sub)
+	if r := v.Finish(3, sub.RowHash); r.Failure == nil || r.Failure.Kind != KindChainBreak {
+		t.Fatal(r)
+	}
+
+	bad := last
+	bad.RowHash[0] ^= 1
+	for _, cs := range [][]SignedCheckpoint{nil, {last}, {first, bad}} {
+		if v, err := NewVerifierAfterCheckpoint(t.Context(), id, pin, cs); v != nil || !errors.Is(err, ErrCheckpointSignature) {
+			t.Fatal(v, err)
+		}
+	}
+	last.Seq = math.MaxInt64
+	signFixture(&last, next)
+	if v, err := NewVerifierAfterCheckpoint(t.Context(), id, pin, []SignedCheckpoint{first, last}); v != nil || err == nil {
+		t.Fatal(v, err)
+	}
+}
+
+func TestVerifierAfterCheckpointSequenceLimit(t *testing.T) {
+	key := fixtureKey(2)
+	last := SignedCheckpoint{Seq: math.MaxInt64 - 1, RowHash: checkpointBytes(8), CreatedMicros: 1, MACKeyID: checkpointBytes(4)}
+	signFixture(&last, key)
+	v, err := NewVerifierAfterCheckpoint(t.Context(), checkpointBytes(1), [32]byte(key.Public().(ed25519.PublicKey)), []SignedCheckpoint{last})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := goldenRow()
+	r.Seq = math.MaxInt64
+	r.PrevHash = last.RowHash[:]
+	r.RowHash = Hash(r, r.PrevHash)
+	v.Add(r)
+	if got := v.Finish(r.Seq, r.RowHash); got.Failure != nil || got.Events != 1 {
+		t.Fatal(got)
+	}
+	r.Seq = math.MinInt64
+	r.PrevHash = r.RowHash
+	r.RowHash = Hash(r, r.PrevHash)
+	v.Add(r)
+	if got := v.Finish(r.Seq, r.RowHash); got.Failure == nil || got.Failure.Kind != KindSeqGap {
+		t.Fatal(got)
 	}
 }
