@@ -474,7 +474,7 @@ events verified together. The age review still flagged one younger
 event for removal and one expired event left behind. The test models
 sequence ranges in memory and performs no database operations.
 
-The [library review](../../internal/audit/expiry.go) needs the entire
+The [genesis review](../../internal/audit/expiry.go) needs the entire
 initial epoch from genesis, an independently trusted observation time
 and complete, fresh checkpoint history pinned to the installation and
 initial public key. Both the proposed last removed sequence and the
@@ -488,3 +488,58 @@ resolve holds separately, and test expiry across mixed-age partitions
 and restores in an isolated environment. Verify the retained suffix and
 account erasure independently. This rehearsal changes no data and gives
 no evidence of scheduled expiry or production key custody.
+
+### Review a retained suffix offline
+
+Use `audit review-retained` to rehearse a second cut on a synthetic
+initial-epoch export. The command reads two local files and writes a JSON
+report to stdout. It has no database connection, export or deletion step.
+
+```sh
+shapebox audit review-retained \
+  --installation-id "${installation_id:?}" --public-key "${initial_public_key:?}" \
+  --checkpoints /protected/checkpoints.ndjson --sha256 "${current_set_sha256:?}" \
+  --rows /protected/retained.jsonl --rows-sha256 "${rows_sha256:?}" \
+  --head-seq "${head_seq:?}" --head-hash "${head_hash:?}" \
+  --previous-boundary "${previous_boundary:?}" --proposed-cut "${proposed_cut:?}" \
+  --checked-at "${checked_at:?}"
+```
+
+Obtain the installation, initial key, complete checkpoint history digest,
+row file digest, current head sequence and row hash, and previous boundary
+from independent custody. Never derive expected values from the files under
+review. Each hex argument uses 64 lowercase hex digits and must contain
+at least one nonzero digit. Each digest covers the exact file bytes. Establish
+freshness separately, since stale files can match stale expectations.
+Supply a trusted UTC observation time in Go RFC3339Nano format, for example
+`2026-12-16T00:00:00Z`. The command cannot establish clock accuracy.
+
+Use absolute, clean paths to caller-owned single-link regular files with
+no group or other permissions (mode 0600). Keep the containing directories
+private. The file check refuses a symlink at the final component only.
+Use the checkpoint format and limits above, including the full
+history before the previous cut. Both files must fit in memory.
+
+The row file is limited to 64 MiB with at most 64 KiB per JSON object.
+Encode each [audit.Row](../../internal/audit/canonical.go) exactly as Go
+`json.Marshal` emits it, in declaration order with all fields, including
+zero values. Byte slices such as `Details`, `PrevHash` and `RowHash` use
+standard base64 strings or `null` for nil. Use UTC `OccurredAt` with
+microsecond precision or coarser. Separate objects with LF. A final LF
+is optional. Unknown, duplicate or reordered fields fail the check.
+See the [synthetic example](../../cmd/shapebox/audit_retained_test.go)
+or run `go test ./cmd/shapebox -run '^TestAuditReviewRetained$'`.
+
+Use positive decimal sequences without leading zeros. The previous last
+removed event, proposed last removed event and head must all be signed,
+in that order. Equal boundaries keep the entire suffix. Supply every row
+after the previous boundary through the head in sequence, or a zero-byte
+row file when that boundary equals the head. The previous boundary must
+be less than 9223372036854775807 so the next sequence is representable.
+
+A pass verifies the supplied suffix against the signed history. Inspect
+`proposed_cut.would_remove_younger`, `would_keep_expired` and `future_dated`
+even on success. Counts cover only the suffix and include events exactly
+400 elapsed days old as expired. Any input or verification failure yields
+no report. The command cannot verify omitted rows, MACs, holds or erasure.
+It never authorizes pruning.
