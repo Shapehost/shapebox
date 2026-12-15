@@ -772,6 +772,7 @@ sequences and any loss of readiness. Check the same node ID and pool,
 Ready state, current Linux smoke, approved artifact policy and a heartbeat
 less than two minutes old at each observation. If a sequence was missed,
 record the gap. A later Ready sample cannot establish continuous readiness.
+See the [offline heartbeat review](#offline-heartbeat-review) for the sample format.
 
 If readiness fails before the first mutation, record step 6 as failed.
 Review the [generation metrics](../generation-measurement.md) before
@@ -1412,3 +1413,44 @@ and link the report.
 - The privileged transition guard (`scripts/ci/privileged-transition-guard.sh`),
   which needs its own privileged run.
 - Android machines, publications, checkpoints and a second node.
+
+## Offline heartbeat review
+
+For the single-node rehearsal, keep the full private output from the first
+Ready observation through the last poll before registration. Record the
+UTC Unix time in nanoseconds immediately after each successful CLI response.
+Use a synchronized observer clock. Do not mix boots or substitute a new
+baseline after a refusal. Stop collecting on command failure and preserve
+the error separately. Never publish raw node capabilities.
+
+On the Linux observer, create a new private file on protected storage.
+Use the same file for the whole series. Set `NODE_ID` independently from
+the enrollment record. In Bash, with the existing connection arguments,
+capture each sample using this function. Stop the procedure on any failure.
+
+```bash
+record_r8_heartbeat() {
+  local inventory observed
+  inventory=$(shapebox user nodes "${connection[@]}") || return 1
+  observed=$(date -u +%s%N) || return 1
+  printf '%s %s\n' "$observed" "$inventory" >> "${R8_SAMPLES:?}"
+}
+```
+
+Each line contains the observation time, one ASCII space, the complete
+one-line JSON object from the unpaginated command and a newline. Review
+a private copy from the checkout with the same revision as the drill.
+
+```sh
+python3 -IB scripts/lab/r8_heartbeat_review.py "${NODE_ID:?}" < "${R8_SAMPLES:?}"
+```
+
+The reviewer requires the same lab node and generation, valid certificate,
+current smoke and policy, and at least two consecutive sequence advances.
+It checks each sample, including repeated sequences and any observations
+after the second advance. It refuses missing sequences, future or stale
+beats, and gaps of at least two minutes between samples or heartbeats.
+It accepts up to 4,096 lines of at most 128 KiB each. Preserve the private
+input when it refuses. The output summarizes sampled times only. It cannot
+establish completeness, continuous readiness, authentic collection, or
+successful renewal under workload. Recheck live readiness before mutation.

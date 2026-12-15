@@ -301,6 +301,24 @@ were deleted and the cached image digest still matched.
 | Linux ARM64 measurement binary | `0c5bd01b68158300b69dc39efa611c155ba4ad3295e25a28600999a69d9a7ea9` |
 | Guest result log without disk padding | `fdad1e9664e29e23eebbb3c44ded96854559c5f41ff9c5a0553501c6805525bb` |
 
+### Sampling time review on 15 December
+
+The [XFS fixture](../../internal/hostruntime/checkpoint_xfs_measure_linux_test.go)
+now uses the monotonic offset captured immediately after each filesystem
+reading for both the sample log and the recovery decision. Previously
+the decision clock included the time taken to write the sample log.
+In a synthetic trace, 180 ms spent logging the final sample made 1,820 ms
+of observations appear to span two seconds. In another trace, a 1 ms
+delay logging the earlier reading hid a 501 ms gap.
+
+The [timing tests](../../internal/hostruntime/checkpoint_xfs_settlement_test.go)
+reject both traces and accept two seconds of uninterrupted observations
+ending exactly 15 seconds after removal. Run
+`go test -race -run '^TestXFSReclaimWindow$' ./internal/hostruntime`.
+The historical readings above already meet the interval and gap checks
+independently of the decision clock. This change adds no installed or
+physical disk measurements.
+
 ## Offline review of Linux process continuity on 14 December
 
 The [interrupted-run reader](../../scripts/lab/checkpoint_interrupted_progress.py)
