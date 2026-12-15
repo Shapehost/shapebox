@@ -115,7 +115,11 @@ func comparePairedInstallation(t *testing.T, ctx context.Context, f *fixture, q 
 	defer other.Close()
 	key := ed25519.NewKeyFromSeed(make([]byte, 32))
 	selection := inventoryQualification{QualificationChallengeID: claims.QualificationChallengeID, ExecutionPublicKey: public}
-	for _, name := range []string{"stable", "signed fork omitted", "unit drift", "stable after restoration"} {
+	cases := []string{"stable", "signed fork omitted", "unit drift"}
+	if len(claims.Paired.Restores) == 2 {
+		cases = append(cases, "reordered restores", "crossed snapshot bindings")
+	}
+	for _, name := range append(cases, "stable after restoration") {
 		t.Run(name, func(t *testing.T) {
 			locked := func() {
 				t.Helper()
@@ -124,10 +128,25 @@ func comparePairedInstallation(t *testing.T, ctx context.Context, f *fixture, q 
 				}
 			}
 			candidate := claims
-			if name == "signed fork omitted" {
-				proofs := *claims.Paired
+			proofs := *claims.Paired
+			proofs.Restores = slices.Clone(proofs.Restores)
+			candidate.Paired = &proofs
+			switch name {
+			case "signed fork omitted":
 				proofs.Restores = proofs.Restores[:len(proofs.Restores)-1]
-				candidate.Paired = &proofs
+			case "reordered restores":
+				// SQL groups by snapshot. Local enumeration may order forks differently.
+				slices.Reverse(proofs.Restores)
+			case "crossed snapshot bindings":
+				// Both pairs share a project. Swap complete snapshot references
+				// while keeping both fork command identities and all four owners.
+				a, b := &proofs.Restores[0], &proofs.Restores[1]
+				a.SnapshotID, b.SnapshotID = b.SnapshotID, a.SnapshotID
+				a.ManifestSHA256, b.ManifestSHA256 = b.ManifestSHA256, a.ManifestSHA256
+				index, ok := pairedIndex(proofs, q.Owners)
+				if !ok || len(q.Owners) != 4 || a.SnapshotID == b.SnapshotID || !slices.Equal(index.journalOwners(q.Owners), q.Owners) {
+					t.Fatal("expected a structurally valid crossing with unchanged journal owners")
+				}
 			}
 			raw := dvJSON(t, candidate)
 			signed := inventoryExport{Body: raw, Signature: ed25519.Sign(key, raw)}
@@ -203,7 +222,7 @@ func comparePairedInstallation(t *testing.T, ctx context.Context, f *fixture, q 
 			}
 			wantReads, wantChecks, wantWalks := 3, 1, 3
 			switch name {
-			case "signed fork omitted":
+			case "signed fork omitted", "crossed snapshot bindings":
 				wantReads, wantChecks, wantWalks = 1, 0, 1
 			case "unit drift":
 				wantWalks = 2
@@ -211,7 +230,7 @@ func comparePairedInstallation(t *testing.T, ctx context.Context, f *fixture, q 
 			if reads != wantReads || checks != wantChecks || builds != 1+wantChecks || drains != builds+wantWalks {
 				t.Fatal("unexpected comparison boundary", err, reads, checks, builds, drains)
 			}
-			if name == "signed fork omitted" || name == "unit drift" {
+			if name == "signed fork omitted" || name == "crossed snapshot bindings" || name == "unit drift" {
 				if err != errInventoryPreview || !reflect.DeepEqual(plan, Plan{}) || !reflect.DeepEqual(result, pairedInventoryReview{}) {
 					t.Fatal("refusal exposed evidence", err)
 				}
