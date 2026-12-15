@@ -539,7 +539,7 @@ func launchInventoryResume(t *testing.T, q RecoveryInventoryRequest, resume Resu
 	status.CommandSHA256 = resume.SHA256()
 	status.ProfileSHA256 = resume.ProfileSHA256
 	status.StartedAt = launch.LaunchedAt
-	status.Evidence.RuntimeUID = 65536
+	status.Evidence.RuntimeUID = targetPrepared.RuntimeUID
 	if networkProof != nil {
 		status.NetworkMode = "restricted_ipv4_egress"
 		status.Evidence.Network = networkPassedFixture()

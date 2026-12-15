@@ -22,18 +22,24 @@ import (
 // workspace alive from qualification through the locked node comparison.
 // Local message types avoid a hostruntime -> teardownproof import cycle.
 func TestTeardownJointOrdinaryFixture(t *testing.T) {
-	jointInventoryFixture(t, false, false)
+	jointInventoryFixture(t, "TestTeardownJointOrdinaryComparator", jointHistory{})
 }
 
 func TestTeardownJointPairedFixture(t *testing.T) {
-	jointInventoryFixture(t, true, false)
+	jointInventoryFixture(t, "TestTeardownJointPairedComparator", jointHistory{paired: true})
 }
 
 func TestTeardownJointWarmFixture(t *testing.T) {
-	jointInventoryFixture(t, true, true)
+	jointInventoryFixture(t, "TestTeardownJointWarmComparator", jointHistory{paired: true, warm: true})
 }
 
-func jointInventoryFixture(t *testing.T, paired, warm bool) {
+func TestTeardownJointFourOwnerFixture(t *testing.T) {
+	jointInventoryFixture(t, "TestTeardownJointMixedComparator", jointHistory{paired: true}, jointHistory{paired: true, warm: true})
+}
+
+type jointHistory struct{ paired, warm bool }
+
+func jointInventoryFixture(t *testing.T, childName string, histories ...jointHistory) {
 	t.Helper()
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires isolated teardown fixture")
@@ -73,6 +79,41 @@ func jointInventoryFixture(t *testing.T, paired, warm bool) {
 		Receipt        Receipt
 		Public, NodeID string
 	}{qualification, public, q.NodeID})
+	// Each source receives a fresh local owner list, while all journals and
+	// snapshot artifacts remain under the same qualified workspace.
+	for _, history := range histories {
+		uid := q.FleetLimits.UIDBase + uint32(len(q.Owners))
+		owners := jointHistoryFixture(t, q, history, uid, add, send, receive)
+		q.Owners = append(q.Owners, owners...)
+	}
+	slices.SortFunc(q.Owners, func(a, b RecoveryOwnerClaim) int { return strings.Compare(a.OwnerOperationID, b.OwnerOperationID) })
+	// Pass only the fixture's independent observations to the node. Its stdin
+	// remains connected directly to SQL for the signed export and challenges.
+	before := deletedOwnerTree(t, q.FleetProfile.Workspace)
+	raw, err := json.Marshal(struct {
+		Request                    RecoveryInventoryRequest
+		Public, Challenge, Receipt string
+	}{q, public, testID, receipt})
+	deletedPairCheck(t, err)
+	binary, err := os.Executable()
+	deletedPairCheck(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	child := exec.CommandContext(ctx, filepath.Join(filepath.Dir(binary), "nodeteardown.test"), "-test.v", "-test.run=^"+childName+"$")
+	child.Env = append(os.Environ(), "SHAPEBOX_TEST_JOINT_LOCAL="+string(raw))
+	child.Stdin = os.Stdin
+	var out bytes.Buffer
+	child.Stdout = io.MultiWriter(os.Stdout, &out)
+	child.Stderr = os.Stderr
+	deletedPairCheck(t, child.Run())
+	if !bytes.Contains(out.Bytes(), []byte("--- PASS: "+childName+" (")) || before != deletedOwnerTree(t, q.FleetProfile.Workspace) {
+		t.Fatal("missing node review or changed workspace")
+	}
+}
+
+func jointHistoryFixture(t *testing.T, q RecoveryInventoryRequest, history jointHistory, uid uint32, add func(string, string, uint32, string, time.Time) PersistentOwnership, send, receive func(any)) []RecoveryOwnerClaim {
+	t.Helper()
+	paired, warm := history.paired, history.warm
 	var start struct {
 		Owner         RecoveryOwnerClaim
 		CommandSHA256 string
@@ -89,7 +130,7 @@ func jointInventoryFixture(t *testing.T, paired, warm bool) {
 		t.Fatal("invalid admission")
 	}
 	q.Owners = []RecoveryOwnerClaim{start.Owner}
-	prepared := add(id, id, 65536, start.CommandSHA256, time.Now().UTC().Add(-2*time.Second))
+	prepared := add(id, id, uid, start.CommandSHA256, time.Now().UTC().Add(-2*time.Second))
 	if start.Restart || paired {
 		// Match the clean filesystem sizes reported by teardownShutdown.
 		prepared = resizeInventoryDisks(t, q, id, id, teardownDiskBytes)
@@ -141,14 +182,11 @@ func jointInventoryFixture(t *testing.T, paired, warm bool) {
 		}
 		send(deleted)
 	}
-	childName := "TestTeardownJointOrdinaryComparator"
 	var capture SnapshotCommand
 	if paired {
-		childName = "TestTeardownJointPairedComparator"
 		receive(&capture)
 		generation := int64(1)
 		if warm {
-			childName = "TestTeardownJointWarmComparator"
 			generation = 2
 		}
 		record := jointStoppedCapture(t, q, m, capture, head, generation)
@@ -167,8 +205,7 @@ func jointInventoryFixture(t *testing.T, paired, warm bool) {
 		}
 		forkID := spec.OperationID
 		q.Owners = append(q.Owners, RecoveryOwnerClaim{OwnerOperationID: forkID, ProjectID: spec.ProjectID, MachineID: spec.Identity.MachineID})
-		slices.SortFunc(q.Owners, func(a, b RecoveryOwnerClaim) int { return strings.Compare(a.OwnerOperationID, b.OwnerOperationID) })
-		prep := add(forkID, forkID, 65537, spec.CommandSHA256, time.Now().UTC().Add(-2*time.Second))
+		prep := add(forkID, forkID, uid+1, spec.CommandSHA256, time.Now().UTC().Add(-2*time.Second))
 		fork := launchTeardownFork(t, q, prep, spec, record)
 		run(fork, forkID, spec.CommandSHA256)
 		removeOwner(fork, forkID, spec.CommandSHA256)
@@ -190,28 +227,7 @@ func jointInventoryFixture(t *testing.T, paired, warm bool) {
 		send(result)
 	}
 
-	// Pass only the fixture's independent observations to the node. Its stdin
-	// remains connected directly to SQL for the signed export and challenges.
-	before := deletedOwnerTree(t, q.FleetProfile.Workspace)
-	raw, err := json.Marshal(struct {
-		Request                    RecoveryInventoryRequest
-		Public, Challenge, Receipt string
-	}{q, public, testID, receipt})
-	deletedPairCheck(t, err)
-	binary, err := os.Executable()
-	deletedPairCheck(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	child := exec.CommandContext(ctx, filepath.Join(filepath.Dir(binary), "nodeteardown.test"), "-test.v", "-test.run=^"+childName+"$")
-	child.Env = append(os.Environ(), "SHAPEBOX_TEST_JOINT_LOCAL="+string(raw))
-	child.Stdin = os.Stdin
-	var out bytes.Buffer
-	child.Stdout = io.MultiWriter(os.Stdout, &out)
-	child.Stderr = os.Stderr
-	deletedPairCheck(t, child.Run())
-	if !bytes.Contains(out.Bytes(), []byte("--- PASS: "+childName+" (")) || before != deletedOwnerTree(t, q.FleetProfile.Workspace) {
-		t.Fatal("missing node review or changed workspace")
-	}
+	return q.Owners
 }
 
 // Validate the SQL command against the local stop journal before publishing
