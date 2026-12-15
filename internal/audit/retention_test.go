@@ -3,9 +3,24 @@ package audit
 import (
 	"bytes"
 	"crypto/sha256"
+	"math"
 	"testing"
 	"time"
 )
+
+func TestValidRetentionTime(t *testing.T) {
+	last := time.UnixMicro(math.MaxInt64)
+	for _, at := range []time.Time{time.UnixMicro(0), time.UnixMicro(-1), last} {
+		if !validRetentionTime(at) {
+			t.Fatalf("refused exact time %v", at)
+		}
+	}
+	for _, at := range []time.Time{{}, time.Unix(1, 1), last.Add(time.Microsecond)} {
+		if validRetentionTime(at) {
+			t.Fatalf("accepted invalid time %v", at)
+		}
+	}
+}
 
 func TestEventRetentionBoundary(t *testing.T) {
 	now := time.Date(2025, 3, 1, 1, 2, 3, 4000, time.UTC)
