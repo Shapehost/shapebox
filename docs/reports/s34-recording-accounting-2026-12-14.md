@@ -109,3 +109,28 @@ interval. Installed workload measurements and owner approval remain open.
 (cd scripts/lab && python3 -B -W error -m unittest capacity_proposal_test)
 go test -p 1 -race -count=1 -run '^TestCombineRequiresConcurrentSteadyPhases$' ./internal/soak
 ```
+
+## Workload verdicts on 15 December
+
+At `3605bee8a` the [proposal generator](../../scripts/lab/capacity_proposal.py)
+accepted a version 1 run with checkpoint cycles and storage pressure enabled,
+no pressure actions and neither workload verdict. The loader now checks
+the tenant ID, verdict and count for both configured workloads. It rejects
+duplicate JSON members before a repeated zero weight can hide a workload.
+A failed recording still ends the ladder and preserves earlier valid steps.
+
+The [proposal suite](../../scripts/lab/capacity_proposal_test.py) passed
+94 tests each with warnings as errors on Python 3.9.6, 3.11.15, 3.12.13
+and 3.13.13. The private latency tests passed under the Go race detector.
+
+A temporary Go fixture used the [recorder](../../internal/soak/record.go),
+`BuildReport` and `Combine` with synthetic events. It varied checkpoint
+cycles, storage pressure and state canaries independently, then repeated
+all eight combinations with the first tenant omitting the pressure and
+checkpoint actions. The Python loader imported 32 individual version 1
+reports. All 16 two-tenant ladder decisions matched the combined harness
+verdict. Six failed because the first tenant lacked required work.
+
+Only the Go harness checked private event order and operation identities.
+The summary checks establish count bounds. Installed load measurements,
+storage pressure and guest recovery remain open.
