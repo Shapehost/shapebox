@@ -109,11 +109,54 @@ func (c *Client) saveRuntimeReport(record runtimeReportState) error {
 	}
 	return publishJournalRecordAt(dir, record.Report.OperationID+".json", raw)
 }
+
+// checkReportedStop runs under lifecycleMu, like stop delivery. The
+// runtime report can survive independently of the stop outbox. Compare
+// terminal evidence before publishing or replaying a pending observation:
+// the control plane cannot replace an already applied stopped status.
+func (c *Client) checkReportedStop(status hostruntime.PersistentStatus, command machines.Command) error {
+	if status.State != "stopped" {
+		return nil
+	}
+	dir, err := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "runtime-stops"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	stop, exists, err := readStopRecordAt(dir, command)
+	if err != nil || !exists {
+		return err
+	}
+	if status.Shutdown != nil && status.Shutdown.StopOperationID != stop.StopOperationID {
+		return errors.New("shutdown observation belongs to another stop")
+	}
+	if stop.Status != nil {
+		// CompleteStop compares the entire serialized status, including
+		// the original timestamp and any optional shutdown evidence.
+		expected, err := json.Marshal(stop.Status)
+		if err != nil {
+			return err
+		}
+		actual, err := json.Marshal(status)
+		if err != nil || !bytes.Equal(expected, actual) {
+			return errors.New("runtime observation differs from stop proof")
+		}
+	}
+	return nil
+}
+
 func (c *Client) flushRuntimeReport(ctx context.Context, r runtimeReportState, command machines.Command) (runtimeReportState, error) {
 	if r.Receipt != nil {
 		return r, nil
 	}
-	// Re-publish an interrupted rename durably before an external acknowledgement.
+	if err := c.checkReportedStop(r.Report.Status, command); err != nil {
+		return r, err
+	}
+	// Publish new reports and re-publish interrupted renames durably
+	// before an external acknowledgement.
 	if e := c.saveRuntimeReport(r); e != nil {
 		return r, e
 	}
@@ -167,9 +210,6 @@ func (c *Client) reportRuntime(ctx context.Context, status hostruntime.Persisten
 		return e
 	}
 	r := runtimeReportState{Version: 1, Report: machines.RuntimeObservation{ReportKey: hex.EncodeToString(key[:]), OperationID: command.OperationID, CommandSHA256: command.SHA256(), ObservedAt: capturedAt, Status: status}}
-	if e = c.saveRuntimeReport(r); e != nil {
-		return e
-	}
 	_, e = c.flushRuntimeReport(ctx, r, command)
 	return e
 }

@@ -72,6 +72,13 @@ func (c *Client) readStop(command machines.Command) (stopState, bool, error) {
 	if e := boundedStopDirectoryAt(dir, command.OperationID); e != nil {
 		return s, false, e
 	}
+	return readStopRecordAt(dir, command)
+}
+
+// Read only this assignment's stop proof. Observation replay does not
+// reserve a new stop slot or perform cleanup of other journal entries.
+func readStopRecordAt(dir *os.File, command machines.Command) (stopState, bool, error) {
+	var s stopState
 	raw, e := readCommandFileAt(dir, command.OperationID+".json")
 	if os.IsNotExist(e) {
 		return s, false, nil
