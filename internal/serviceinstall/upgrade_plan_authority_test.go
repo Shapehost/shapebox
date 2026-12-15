@@ -306,3 +306,64 @@ func TestUpgradePlanGenerationContinuity(t *testing.T) {
 		})
 	}
 }
+
+func TestUpgradePlanHostMemoryContinuity(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		policy, envelope bool
+		total            uint64
+		want             error
+	}{
+		{"matching envelope", true, true, 8 << 30, nil},
+		{"matching policy only", true, false, 8 << 30, nil},
+		{"changed total with matching helper", true, true, 9 << 30, errUpgradeHost},
+		{"changed total without envelope", true, false, 9 << 30, errUpgradeHost},
+		{"insufficient memory without envelope", true, false, 1 << 30, errUpgradeHost},
+		{"missing total without envelope", true, false, 0, errUpgradeHost},
+		{"no memory policy", false, false, 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			p := f.e.Installed
+			p.Config.ResourceEnvelope = tc.envelope
+			if !tc.policy {
+				p.Config.ResourcePolicy = nil
+			}
+			f.e.Installed = sealFixture(p)
+			f.b.FromPlanSHA256 = f.e.Installed.Digest
+			// A fresh signed generation can agree with the new observation
+			// even when both differ from the installed plan.
+			f.e.Host.MemoryTotalBytes = tc.total
+			if tc.envelope {
+				f.e.Generation.ResourceEnvelope.HostTotalBytes = tc.total
+			} else {
+				f.e.Generation.ResourceEnvelope = nil
+			}
+			if err := ValidatePlan(f.e.Installed); err != nil {
+				t.Fatal(err)
+			}
+			if !f.e.Generation.ValidQualificationGeneration() {
+				t.Fatal("invalid fixture generation")
+			}
+			f.b.GenerationSHA256 = f.e.Generation.SHA256()
+			f.a.GenerationSHA256 = f.b.GenerationSHA256
+			raw := f.sign(t)
+			f.check(t, raw, tc.want)
+
+			// A terminal receipt must not make an invalid observation
+			// acceptable during historical replay.
+			inv := upgradeInventory{NodeID: f.a.NodeID, History: map[string]upgradeHistoricalProof{
+				f.b.FromReceiptSHA256: {f.e, f.now},
+			}}
+			want := tc.want
+			if want != nil {
+				want = ErrRecoveryRequired
+			}
+			for _, attempt := range upgradeReplayFixture().Attempts {
+				if _, err := inv.verifyRecords(upgradeRecords(t, f, attempt)); !errors.Is(err, want) {
+					t.Fatalf("%s replay returned %v, want %v", attempt.Outcome, err, want)
+				}
+			}
+		})
+	}
+}
