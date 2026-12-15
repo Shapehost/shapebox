@@ -21,6 +21,24 @@ func TestDetachedCheckpointsPostgreSQL(t *testing.T) {
 	if _, err := migrations.ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
 		t.Fatal(err)
 	}
+	// The snapshot must hold both locks before any event page is read.
+	tx, err := f.Runtime.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if ok, err := durableAuditTables(ctx, tx, tablesIn(f.Schema)); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	var locked int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_catalog.pg_locks
+ WHERE pid=pg_backend_pid() AND mode='AccessShareLock' AND granted
+ AND relation IN ('audit_events'::regclass,'audit_chain_head'::regclass)`).Scan(&locked); err != nil || locked != 2 {
+		t.Fatal("missing audit relation locks", locked, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 	// Model a table owner replacing the entire chain, including the head.
 	// The verifier only receives SELECT on the audit tables.
 	for _, q := range []string{"REVOKE INSERT ON audit_events FROM " + f.RuntimeRole,

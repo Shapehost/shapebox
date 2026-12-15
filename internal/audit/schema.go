@@ -65,6 +65,11 @@ func durableAuditTables(ctx context.Context, tx *sql.Tx, t tables) (bool, error)
 	if _, err := tx.ExecContext(ctx, "SET LOCAL row_security = off"); err != nil {
 		return false, err
 	}
+	// Keep both schema-qualified names bound through the last page.
+	// ACCESS SHARE permits ordinary appends and blocks a concurrent rename.
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE "+t.events+", "+t.head+" IN ACCESS SHARE MODE"); err != nil {
+		return false, err
+	}
 	var durable bool
 	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.count(*)=2
  FROM pg_catalog.pg_class WHERE oid IN (pg_catalog.to_regclass($1),pg_catalog.to_regclass($2))
