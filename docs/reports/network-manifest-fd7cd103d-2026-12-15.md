@@ -65,7 +65,13 @@ the full set after excluding only `docs/reports/evidence/`.
 Each export ran separately in a network-disabled Linux container with
 a read-only root, no capabilities, one CPU and a private temporary filesystem.
 The trusted [launcher](../../scripts/lab/checkpoint_network_two_cycle_launcher.py)
-ran outside the extracted tree. For each export, copy the programs to
+ran outside the extracted tree. To reproduce, use a root-owned 0700
+tmpfs at `/work`, with no writable ancestor other than by root. Set
+`umask 077`. Extract each archive into its own empty directory there
+using GNU tar with `--no-same-owner --no-same-permissions -xf`. Preserving
+group-write bits from the archive would fail the launcher checks.
+Keep the programs and manifest root-owned without group or other write
+access. For each export, copy the programs to
 `bin/` and the exact JSON to `source-sha256.json` in a fresh extracted
 tree. Pass the corresponding JSON hash below to `verify_inventory`.
 Both checks passed. Appending `changed` and a newline to the temporary
