@@ -225,6 +225,16 @@ can reconstruct a nonempty ordinary assignment set without the export.
    and spacing do not affect the comparison. A template ID in the admission
    does not independently prove the contents of the template.
 
+For explicit stops the inventory reader compares the machine ID, exact
+desired state and SHA-256 of the canonical stop request. A [delete-triggered
+stop](../../internal/machines/teardown_inventory_implicit_integration_test.go)
+has a second field identifying the deletion. It is valid only on the
+incarnation that deletion targets. The request digest, deletion ID and
+idempotency key must agree. A spontaneous stop without a request remains
+a distinct case. A resumed machine with a checkpoint reservation cannot
+take the ordinary deletion path. Its stop must follow the explicit
+request, including admission before the applied observation.
+
 The [PostgreSQL fixture](../../internal/machines/teardown_assignment_audit_integration_test.go)
 uses real admission and deletion writers and simulates pinning its head.
 [Mutation tests](../../internal/machines/teardown_assignment_audit_test.go)
