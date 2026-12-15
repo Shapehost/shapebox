@@ -12,10 +12,10 @@ import (
 )
 
 // adminSites maps every function in adminPackages that authorizes a
-// platform administrator through admin or a direct flag check to what it
-// records (design §2.2: the registry guard covers "an admin or member
-// authorization helper" as well as operations inserts). The key is the file
-// and the function name. A value is one of:
+// platform administrator through admin or a direct flag check, or sets
+// the flag in a literal, to what it records. Under design §2.2 the registry
+// guard covers "an admin or member authorization helper" as well as operations
+// inserts. The key is the file and the function name. A value is one of:
 //
 //   - "<action>" or "<a>|<b>|...": every action is registered, its literal is
 //     named by the function or by a function of the same package that it
@@ -33,10 +33,12 @@ import (
 var adminSites = map[string]string{
 	"internal/machines/teardown_assignment_read.go readTeardownAssignmentsWithRefresh": "read: read-only audit and assignment preimages under an independent witness review",
 
-	"internal/machines/upgrade_maintenance.go lockUpgradeMaintenance":  "read: locks the administrator, node and capacity for assessment without issuing an upgrade",
-	"internal/nodeteardown/inventory_freshness.go source":              "read: offline witness checks current administrator status before challenging the audit tip, without issuing a command",
-	"internal/machines/teardown_inventory.go teardownEvidence":         "read: REPEATABLE READ owner review cannot use admin's FOR SHARE in a read-only transaction",
-	"internal/nodeteardown/inventory_issuer.go verifyInventoryPreview": "read: offline preview checks independent current authority, without issuing a teardown command",
+	"internal/machines/upgrade_maintenance.go lockUpgradeMaintenance": "read: locks the administrator, node and capacity for assessment without issuing an upgrade",
+	"internal/nodeteardown/inventory_freshness.go source":             "read: offline witness checks current administrator status before challenging the audit tip, without issuing a command",
+	"internal/machines/teardown_inventory.go teardownEvidence":        "read: REPEATABLE READ owner review cannot use admin's FOR SHARE in a read-only transaction",
+	"internal/nodeteardown/inventory_issuer.go verifyHistoryPreview":  "read: offline preview checks independent current authority, without issuing a teardown command",
+
+	"internal/nodeteardown/inventory_contract_integration.go checkInventoryFixture": "read: integration-only simulated administrator for offline history verification",
 
 	"internal/machines/store.go ConfigureCapacity":                                          "node.capacity.set",
 	"internal/machines/store.go ConfigureQuota":                                             "quota.machine.set",
@@ -168,6 +170,11 @@ func adminFuncs(files map[string]string) (map[string][]*adminFunc, error) {
 					// The admin helper's callers are checked individually.
 					// Direct SQL and Go checks must also have their own entry.
 					if fn.Name.Name != "admin" && adminFlag.MatchString(s) {
+						a.admin = true
+					}
+				case *ast.KeyValueExpr:
+					// Constructing authority in a literal does not read a selector.
+					if key, ok := x.Key.(*ast.Ident); ok && adminFlag.MatchString(key.Name) {
 						a.admin = true
 					}
 				case *ast.SelectorExpr:
@@ -322,6 +329,8 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 	}{
 		{"direct SQL mutation", "func (s *Store) Plan() { query(`SELECT platform_admin FROM auth_users`); exec(`DELETE FROM owners`) }", "read: a preview", "names SQL that writes"},
 		{"direct Go mutation", "func (s *Store) Plan() { if current.PlatformAdmin { exec(`DELETE FROM owners`) } }", "read: a preview", "names SQL that writes"},
+		{"new authority literal", "func (s *Store) Plan() { use(authority{PlatformAdmin: true}) }", "", "unaudited administrator path"},
+		{"fixture that writes", "func (s *Store) Plan() { use(authority{PlatformAdmin: true}); exec(`DELETE FROM owners`) }", "read: a fixture", "names SQL that writes"},
 		{"new flag check in known file", "func (s *Store) Plan() bool { return current.PlatformAdmin }", "", "unaudited administrator path"},
 		{"new mutation", "func (s *Store) Drain(ctx context.Context, actor string) error {\n\tadmin(ctx, tx, actor)\n\ttx.Exec(`UPDATE node_capacities SET maintenance=true`)\n\treturn tx.Commit()\n}\n", "", "unaudited administrator path"},
 		{"read that writes", "func (s *Store) Plan(ctx context.Context, actor string) error {\n\tadmin(ctx, tx, actor)\n\treturn write(ctx)\n}\nfunc write(ctx context.Context) error { return exec(`INSERT INTO x(a) VALUES(1)`) }\n", "read: a plan", "names SQL that writes"},
@@ -370,6 +379,8 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 // (design §8, Q1). The other files read the flag without authorizing an
 // action.
 var adminFlagFiles = map[string]string{
+	"internal/nodeteardown/inventory_contract_integration.go": "integration-only simulated authority, covered by adminSites",
+
 	"internal/machines/teardown_assignment_read.go": "read-only assignment history, covered by adminSites",
 
 	"internal/nodeteardown/inventory_freshness.go": "offline witness review only, covered by adminSites",
@@ -426,7 +437,15 @@ func adminFlagProblems(files, known map[string]string) []string {
 // names the platform administrator flag, which could authorize an
 // administrator outside the adminSites guard.
 func TestPlatformAdminAuthorizationStaysInKnownHelpers(t *testing.T) {
-	for _, p := range adminFlagProblems(productFiles(t), adminFlagFiles) {
+	files := productFiles(t)
+	// The cross-package test fixture cannot be a _test.go file. Its only
+	// use of the flag must remain the integration-only synthetic input.
+	fixture := files["internal/nodeteardown/inventory_contract_integration.go"]
+	if !strings.HasPrefix(fixture, "//go:build integration\n\n") ||
+		len(adminFlag.FindAllString(fixture, 2)) != 1 || !strings.Contains(fixture, "PlatformAdmin: true,") {
+		t.Error("review inventory fixture build constraint and simulated administrator authority")
+	}
+	for _, p := range adminFlagProblems(files, adminFlagFiles) {
 		t.Error(p)
 	}
 }
