@@ -405,3 +405,18 @@ top-level `pass` while the boundary remains unsigned.
 The nested `chain` field describes the hash-only scan. Use the top-level
 result and unsigned event count for signature coverage. Hold status remains
 unknown and `deletion_authorized` stays false in every case.
+
+### Review evidence before expiry
+
+The [400-day approval](../design/audit-log.md#44-personal-data-and-gdpr-style-deletion)
+covers pseudonymous events after account deletion. Count from each event.
+Other personal data needs separate review. Automatic expiry remains open.
+
+| Review question | Evidence available | Limit or action |
+| --- | --- | --- |
+| Does removing an account restart the clock? | [PostgreSQL test](../../internal/audit/retention_account_integration_test.go) kept the original ages of 401 and 390 days. | The fixture removes one account row. Full erasure still needs testing. |
+| Can restore hide an overdue event? | [Restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go) counted the 402-day event behind a 390-day event as blocked. | Escalate any blocked expiry. Removing an entire range could discard a younger event. |
+| Is the exact boundary signed? | Check `exact_boundary` in the comparison above. | A signature on the head alone can leave this boundary unverified. |
+| Would the retained events still verify? | [Offline tests](../../internal/audit/checkpoint_test.go) detected a rewritten chain at the next signed checkpoint and rejected loss of signed events. | This is a library test. An unsigned tail may change undetected. |
+| Are later source checkpoints missing from a backup? | The [restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go) checks sequences four and six separately after restoring through three. | This library review needs a trusted backup checkpoint. Never shorten the supplied checkpoint history to make ordinary verification pass. |
+| Is deletion permitted? | Every current retention report returns `deletion_authorized: false`. | Do not remove rows. Independent export, hold review, restored epoch isolation and enforced expiry are still outstanding. |
