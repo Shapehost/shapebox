@@ -213,11 +213,11 @@ latency but not the bytes.
    key**; it refuses them, so neither travels to the target:
 
    ```sh
-   control-plane-recovery restore --backup /PROTECTED/backups/cp-... \
+   (umask 077 && set -C && control-plane-recovery restore --backup /PROTECTED/backups/cp-... \
      --target-config /etc/shapebox-restored/server.json \
      --postgres-bin /usr/lib/postgresql/16/bin --mode fenced \
-     --source-execution-key retained|compromised \
-     --publication-backend /CUSTODY/publication-backend.json
+     --source-execution-key "${disposition:?choose retained or compromised}" \
+     --publication-backend /CUSTODY/publication-backend.json >/CUSTODY/restore-output.json)
    ```
 
    `--source-execution-key` is **required** for a fenced restore and has no
