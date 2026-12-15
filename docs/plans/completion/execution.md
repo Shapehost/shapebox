@@ -2697,3 +2697,16 @@ passed with the same signed bytes on both sides. A replayed witness
 signature and a changed local deletion digest returned no evidence.
 The shared restart helper also passed three isolated fork regressions.
 Keep INS-46 open for the mixed history and installed comparison.
+
+The [paired Linux check](../../reports/paired-teardown-2026-12-16.md#additional-ordering-and-linkage-checks)
+passed 30 cases across three runs. The separate [four-owner SQL test](../../../internal/machines/teardown_inventory_four_integration_test.go)
+at `2f05cd9a7` covered an ordinary and a warm source with one fork each.
+A different [joint run](../../reports/joint-inventory-2026-12-16.md) at
+`233904529` passed three times with one stopped source and its fork.
+The Linux fixture used byte copies. The four-owner SQL and four-owner
+Linux histories have yet to pass a single combined review.
+
+The [R4 controller rehearsal](../../reports/m1-format4-2026-12-13.md#offline-rehearsal-with-a-real-wait)
+at `82409e5c1` separated two simulated inventory reads by 120.004492334
+seconds on a monotonic clock. Strict review rejected a one-nanosecond
+shortfall and altered evidence. Installed revocation remains open.
