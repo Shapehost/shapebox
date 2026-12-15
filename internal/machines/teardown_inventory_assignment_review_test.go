@@ -81,3 +81,50 @@ func TestTeardownInventoryScopeBeforeAssignmentRead(t *testing.T) {
 		})
 	}
 }
+
+func TestTeardownAssignmentReaderBeforeSQL(t *testing.T) {
+	witness, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		seq      int64
+		wantRead bool
+	}{
+		{"first", 1, true},
+		{"last", 16384, true},
+		{"negative", -1, false},
+		{"zero", 0, false},
+		{"over limit", 16385, false},
+		{"zero hash", 1, false},
+		{"zero witness key", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe := new(reviewConnectionProbe)
+			reader := NewStore(sql.OpenDB(probe))
+			defer reader.db.Close()
+			authority := teardownAssignmentAuthority{
+				Retained: teardownAssignmentAnchor{
+					NodeID: "node-a", InstallPlanSHA256: strings.Repeat("a", 64), GenerationSHA256: strings.Repeat("b", 64),
+					Seq: tc.seq, Hash: [32]byte{1},
+				},
+				Witness: witness,
+				Fetch: func(context.Context, string, [32]byte) (teardownAssignmentAnchor, []byte, error) {
+					t.Fatal("unexpected witness call")
+					return teardownAssignmentAnchor{}, nil, ErrConflict
+				},
+			}
+			switch tc.name {
+			case "zero hash":
+				authority.Retained.Hash = [32]byte{}
+			case "zero witness key":
+				authority.Witness = make(ed25519.PublicKey, ed25519.PublicKeySize)
+			}
+			result, err := reader.readTeardownAssignments(t.Context(), "reviewer", "fixture", authority)
+			if result != (verifiedAssignmentHead{}) || err == nil || (!tc.wantRead && !errors.Is(err, ErrConflict)) || (probe.attempts > 0) != tc.wantRead {
+				t.Fatalf("head=%v err=%v audit attempts=%d", result, err, probe.attempts)
+			}
+		})
+	}
+}
