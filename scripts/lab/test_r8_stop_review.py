@@ -77,6 +77,12 @@ class Review(unittest.TestCase):
         self.invoke(samples(LOCAL, PENDING), 1)
         self.invoke(samples(PENDING, PENDING), 1)
 
+    def test_helper_calls_end_at_persisted_status(self):
+        for first in (REPORTED, COMMITTED, COMPLETE):
+            self.invoke(samples(first, dict(COMPLETE, elapsed_ms=305000, helper_failures=24)), 1)
+            self.invoke(samples(first, dict(COMPLETE, elapsed_ms=305000)), 0)
+        self.invoke(samples(PENDING, dict(COMPLETE, helper_failures=24)), 0)
+
     def test_field_types_and_bounds(self):
         for key in PENDING:
             self.invoke(samples({k: v for k, v in PENDING.items() if k != key}), 1)

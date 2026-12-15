@@ -5,8 +5,8 @@ coherent snapshots for the same ordinary persistent start, authorized stop
 and boot, before delete or reboot. Match identities and verify receipts
 privately before reducing the evidence. Never send IDs or journal contents.
 Use a direct operation read after timeout, not the last watch event.
-Time is milliseconds since watch start. Count failed runtime_stop calls
-cumulatively. For each resource, true means still present. stop_intent and
+Time is milliseconds since watch start. Count all failed runtime_stop calls
+for this stop alone, cumulatively through each observation. For each resource, true means still present. stop_intent and
 stopped_receipt refer to the persistent lifecycle journal, not the separate
 shutdown request. node_status and node_completion refer to the node stop
 outbox. Set journal flags only for verified matching records. False requires
@@ -85,6 +85,9 @@ def review(stream):
             require(previous['elapsed_ms'] < row['elapsed_ms'])
             require(previous['revision'] <= row['revision'])
             require(previous['helper_failures'] <= row['helper_failures'])
+            # The node replays a saved status without another helper call.
+            if previous['node_status']:
+                require(previous['helper_failures'] == row['helper_failures'])
             require(previous['observed'] != 'stopped' or row['observed'] == 'stopped')
             require(all(not previous[k] or row[k] for k in RECORDS))
             require(all(previous[k] or not row[k] for k in RESOURCES))
