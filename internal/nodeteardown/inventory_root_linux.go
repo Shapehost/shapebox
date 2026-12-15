@@ -58,13 +58,17 @@ func pairedRootComponent(fd int, name string) (hostruntime.RecoveryRootComponent
 }
 
 func (p *planner) pinPairedRoot(host Host, workspace string) (*pairedRootPin, error) {
+	return p.pinInventoryRoot(host, workspace, pairedWorkspacePath)
+}
+
+func (p *planner) pinInventoryRoot(host Host, workspace string, scope func(string, string, []Unattributed, []string) ([]string, bool)) (*pairedRootPin, error) {
 	data := p.env.heldData
 	if data == nil || p.env.Mounts == nil || data.Name() != p.layout.DataDir || data.Name() != host.DataDir || p.ctx.Err() != nil {
 		return nil, errInventoryPreview
 	}
 	defer runtime.KeepAlive(data)
 	mounts, err := p.env.Mounts()
-	names, valid := pairedWorkspacePath(host.DataDir, workspace, p.unattributed, mounts)
+	names, valid := scope(host.DataDir, workspace, p.unattributed, mounts)
 	if err != nil || !valid {
 		return nil, errInventoryPreview
 	}

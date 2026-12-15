@@ -13,13 +13,20 @@ import (
 // The preview can investigate only the existing paired inventory refusal.
 // It never removes it from the plan or converts it to a retention decision.
 func pairedWorkspacePath(data, workspace string, blockers []Unattributed, mounts []string) ([]string, bool) {
-	if len(blockers) == 0 || len(blockers) > 2 || len(mounts) == 0 {
+	if len(blockers) == 0 || len(blockers) > 2 {
 		return nil, false
 	}
 	// A local fork also leaves snapshot-restores. Both remain blockers.
 	pair := Unattributed{Object: workspace + "/paired-snapshots", Reason: ReasonInventoryRequired}
 	restores := Unattributed{Object: workspace + "/snapshot-restores", Reason: ReasonInventoryRequired}
 	if !slices.Contains(blockers, pair) || len(blockers) == 2 && !slices.Contains(blockers, restores) {
+		return nil, false
+	}
+	return inventoryWorkspacePath(data, workspace, mounts)
+}
+
+func inventoryWorkspacePath(data, workspace string, mounts []string) ([]string, bool) {
+	if len(mounts) == 0 {
 		return nil, false
 	}
 	for _, p := range []string{data, workspace} {
