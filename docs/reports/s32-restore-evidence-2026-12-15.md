@@ -21,6 +21,12 @@ were accepted before the fix and refused after it. They cover the takeover
 write assertion and source origin, startup completion, nested artifact
 verification and migration identity, including case and escape variants.
 
+Two additional cases changed only the spelling of one field in each
+otherwise valid document. Each key appeared once. A temporary Go test
+overlay enabled case-insensitive matching while retaining duplicate-name
+rejection. Both new cases caught that change. They passed under the race
+detector with the normal reader.
+
 The [scheduled takeover test](../../internal/cprecovery/schedule_takeover_integration_test.go)
 used two disposable PostgreSQL 16.16 clusters on private Unix sockets on
 one Mac. It exported the source keys before and after signing key rotation,
