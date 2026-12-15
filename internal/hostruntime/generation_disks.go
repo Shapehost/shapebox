@@ -45,19 +45,23 @@ func diskWorkerStack() []byte {
 }
 
 func verifyObservationDisks(ctx context.Context, p Profile) error {
-	return joinDiskChecks(ctx, func(ctx context.Context, role int) error {
+	return joinDiskChecks(ctx, profileDiskCheck(p))
+}
+
+func profileDiskCheck(p Profile) func(context.Context, int) error {
+	return func(ctx context.Context, role int) error {
 		a := p.RootFS
 		if role == dataDiskRole {
 			a = p.DataDisk
 		}
 		return verifyArtifact(generationArtifactContext(ctx, role), a, artifactLimit(p, a))
-	})
+	}
 }
 
-// Abnormal exits take priority, then root before data. Root failure can
-// cancel data, but ordinary data errors never mask root failures. Wait
-// for both workers before returning, even when the caller has canceled.
-func joinDiskChecks(ctx context.Context, check func(context.Context, int) error) error {
+// Root failure can cancel data. Wait for both workers before returning,
+// even when the caller has canceled. Preserve both outcomes so callers
+// that classify timeouts can exclude mixed failures.
+func collectDiskChecks(ctx context.Context, check func(context.Context, int) error) [2]error {
 	dataCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -79,6 +83,13 @@ func joinDiskChecks(ctx context.Context, check func(context.Context, int) error)
 		})
 	}
 	wg.Wait()
+	return results
+}
+
+// For generation and smoke checks, abnormal exits take priority, then
+// root before data. Ordinary data errors never mask root failures.
+func joinDiskChecks(ctx context.Context, check func(context.Context, int) error) error {
+	results := collectDiskChecks(ctx, check)
 	for _, err := range results {
 		if _, abnormal := err.(*GenerationDiskFailure); abnormal {
 			return err

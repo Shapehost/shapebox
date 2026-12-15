@@ -29,12 +29,21 @@ and a pending stop. The cause of the first failure remains unknown.
    post-exit failure. Even successful physical cleanup cannot supply the
    missing authorized terminal.
 3. A deadline log cannot identify a safe retry. The
-   [backend](../../internal/hostruntime/persistent_shutdown_linux.go) can
-   join a failed journal write with a cleanup error. The
    [paired verifier](../../internal/hostruntime/generation_disks.go)
-   returns one prioritized error. A root timeout can conceal a data
-   mismatch. Checking only `errors.Is(err, ErrPersistentSourceTimeout)`
-   would accept both cases.
+   preserves both worker results after joining them. Generation and
+   smoke checks still report abnormal exits first, then root before data.
+   The [persistent stop check](../../internal/hostruntime/persistent_source_linux.go)
+   reports a source timeout only when its shared budget expired and each
+   worker either succeeded or returned the exact context deadline error.
+   A mismatch, read error, cancellation or abnormal exit on either disk
+   excludes that classification. A wrapped or joined worker error also
+   excludes it. The [Linux tests](../../internal/hostruntime/persistent_source_linux_test.go)
+   cover both disk orders.
+
+   The [backend](../../internal/hostruntime/persistent_shutdown_linux.go)
+   can still join a failed journal write with a source timeout. Checking
+   only `errors.Is(err, ErrPersistentSourceTimeout)` therefore cannot
+   establish that the timeout was the sole shutdown failure.
 
 ## Proposed protocol
 
