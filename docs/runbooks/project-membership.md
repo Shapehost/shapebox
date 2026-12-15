@@ -164,10 +164,10 @@ acceptance is credited by this database run.
 
 ### Local dashboard and CLI verification
 
-On 15 December 2026 UTC, revision `5ee022779ba9af9e6ec523d9b3ba8527739db05f`
+On 15 December 2026 UTC, revision `d7b5739a6fce661a3800cee39c672c53c17f756f`
 passed the following race-enabled selection on macOS ARM64 with Go 1.27.3,
 disposable PostgreSQL 16.16 over a private Unix socket, and Chromium
-151.0.7922.34. All eight top-level tests ran without skips. Set
+151.0.7922.34. All ten top-level tests ran without skips. Set
 `SHAPEBOX_TEST_DATABASE_URL` to a disposable PostgreSQL superuser URL and
 `SHAPEBOX_PLAYWRIGHT_MODULE` to the installed Playwright module before running.
 
@@ -180,7 +180,9 @@ SHAPEBOX_STANDALONE_BROWSER=1 go test -tags integration -race -count=1 -v \
 The membership test used a loopback HTTPS server with distinct administrator
 sessions for Chromium and the CLI. The project, account and members spanned
 multiple pages. The CLI observed no role after cancellation, then viewer,
-operator and no role after three confirmed browser edits. Chromium checked
+operator and no role after three confirmed browser edits. A separate CLI grant during
+an open addition review caused HTTP 409 on confirmation. The CLI then
+verified that its operator grant was unchanged. Chromium checked
 last-owner and disabled-account controls and signed back in as a project
 owner without platform privileges. The editor was hidden and the inventory
 request returned HTTP 401. The database tests separately exercised lock
