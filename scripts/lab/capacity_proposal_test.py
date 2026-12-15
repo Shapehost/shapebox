@@ -84,6 +84,7 @@ class RecordedRunTests(unittest.TestCase):
                    for name in ("samples.jsonl", "events.jsonl", "streams.jsonl")}
         records["events.jsonl"]["rows"] = 20
         self.run.update(record_version=1, records=records, duration="20m0s",
+                        mix=dict(create=3, checkpoint_cycle=0, storage_pressure=0),
                         steady_start="2026-12-10T10:01:00.123456789Z",
                         drain_start="2026-12-10T10:21:00.123456900Z")
         self.rep = report("v1", routes={"project": 0.5})
@@ -101,6 +102,70 @@ class RecordedRunTests(unittest.TestCase):
         lad = Ladder(self)
         lad.put(0, 1, rep or self.rep, run or self.run)
         return lad.build()[1]
+
+    def test_workload_verdicts_belong_to_this_recording(self):
+        for weight, name in (("storage_pressure", "run_storage_pressure"),
+                             ("checkpoint_cycle", "run_checkpoint_cycles")):
+            run = dict(self.run, mix=dict(self.run["mix"], **{weight: 1}))
+            rep = copy.deepcopy(self.rep)
+            if weight == "storage_pressure":
+                rep["actions"][1]["action"] = "storage_pressure"
+            check = dict(name=name, target="v1", status="pass", final=5)
+            for extra in ([], [check, check], [dict(check, target="peer")],
+                          [dict(check, status="skipped")], [dict(check, final=True)],
+                          [dict(check, final=0)], [dict(check, final=6)]):
+                with self.subTest(weight=weight, extra=extra), self.assertRaisesRegex(cp.ReceiptError, name):
+                    self.build(run, dict(rep, checks=rep["checks"] + extra))
+            rep["checks"].append(check)
+            self.assertTrue(self.build(run, rep))
+            with self.assertRaisesRegex(cp.ReceiptError, name):
+                self.build(self.run, rep)
+            # Go omits the zero final count. A failed gate ends the ladder.
+            del check["final"]
+            with self.assertRaisesRegex(cp.ReceiptError, name):
+                self.build(run, rep)
+            check["status"], rep["pass"] = "fail", False
+            self.assertFalse(self.build(run, rep))
+
+    def test_workload_mix_and_action_bounds(self):
+        for mix in (None, {}, {"checkpoint_cycle": 0}, {"storage_pressure": 0},
+                    dict(self.run["mix"], storage_pressure=True), dict(self.run["mix"], checkpoint_cycle=-1)):
+            with self.subTest(mix=mix), self.assertRaises(cp.ReceiptError):
+                self.build(dict(self.run, mix=mix))
+        self.run["mix"].update(storage_pressure=1, checkpoint_cycle=2)
+        self.rep["checks"].extend([dict(name="run_checkpoint_cycles", target="v1", status="pass", final=5),
+                                   dict(name="run_storage_pressure", target="v1", status="pass", final=1)])
+        with self.assertRaisesRegex(cp.ReceiptError, "run_storage_pressure"):
+            self.build()
+        self.rep["actions"].append(dict(self.rep["actions"][0], action="storage_pressure"))
+        self.run["records"]["events.jsonl"]["rows"] += 10
+        self.assertTrue(self.build())
+        self.run["state_canary"] = True
+        with self.assertRaisesRegex(cp.ReceiptError, "run_checkpoint_cycles"):
+            self.build()
+
+    def test_failed_tenant_cannot_borrow_a_cycle(self):
+        self.run["mix"]["checkpoint_cycle"] = 1
+        self.rep["checks"].append(dict(name="run_checkpoint_cycles", target="v1", status="pass", final=1))
+        peer = copy.deepcopy(self.rep)
+        peer["run_id"] = "peer"
+        for c in peer["checks"]:
+            if c.get("target") == "v1":
+                c["target"] = "peer"
+        peer["finished"] = "2026-12-10T10:31:00Z"
+        lad = Ladder(self)
+        lad.put(0, 2, peer, dict(self.run, run_id="peer", finished=peer["finished"]))
+        lad.put(0, 1, self.rep, self.run)
+        self.assertTrue(lad.build()[1])
+        self.rep["pass"] = False
+        self.rep["checks"][-1].update(status="fail", final=0)
+        lad.put(0, 1, self.rep, self.run)
+        self.assertFalse(lad.build()[1])
+
+    def test_duplicate_weight_cannot_disable_a_gate(self):
+        raw = json.dumps(self.run).replace('"storage_pressure": 0', '"storage_pressure": 1, "storage_pressure": 0')
+        with self.assertRaisesRegex(cp.ReceiptError, "duplicate receipt field"):
+            self.build(run=raw)
 
     def test_recorded_duration_and_checks(self):
         self.assertTrue(self.build())
@@ -126,7 +191,7 @@ class RecordedRunTests(unittest.TestCase):
         self.assertTrue(self.build())
 
     def test_legacy_recorded_check_predates_manifest(self):
-        del self.run["record_version"], self.run["records"]
+        del self.run["record_version"], self.run["records"], self.run["mix"]
         self.assertTrue(self.build())
 
     def test_go_duration_encoding(self):

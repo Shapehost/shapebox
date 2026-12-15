@@ -331,3 +331,20 @@ Check those from the window log before you use the table.
 Its tests use synthetic fixture receipts (`scripts/lab/capacity_proposal_test.py`).
 The [supported-capacity page](../operator/supported-capacity.md) takes the
 confirmed values.
+
+### Checking each tenant's workload
+
+For version 1 recordings with a passing `recorded_run`, keep both
+`mix.checkpoint_cycle` and `mix.storage_pressure` in `run.json`, including
+zero weights. A positive weight requires exactly one corresponding
+`run_checkpoint_cycles` or `run_storage_pressure` verdict in that tenant's
+`report.json`. A disabled action has no such verdict. Each count must fit
+the successful action totals. With canaries enabled, checkpoint cycles also
+need enough successful verifications.
+
+A failed verdict stops the ladder even if another tenant passes. Missing,
+skipped, duplicate or contradictory evidence gives exit 2. If a version 1
+report predates these checks, regenerate it from that tenant's original
+private recording using the current `soak-harness report`. Preserve the
+original evidence. The proposal reader still accepts historical unversioned
+summaries. See the [local workload checks](../reports/s34-recording-accounting-2026-12-14.md#workload-verdicts-on-15-december).

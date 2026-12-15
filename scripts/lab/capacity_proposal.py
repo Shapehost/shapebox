@@ -66,10 +66,17 @@ class ReceiptError(Exception):
     """The receipts cannot support a proposal."""
 
 
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate receipt field")
+    return fields
+
+
 def _load(path):
     try:
         with open(path, encoding="utf-8") as f:
-            value = json.load(f)
+            value = json.load(f, object_pairs_hook=_unique_fields)
     except FileNotFoundError:
         raise ReceiptError(f"missing {path}") from None
     except (OSError, ValueError) as e:
@@ -254,6 +261,33 @@ def _check_totals(rel, records, report):
             raise ReceiptError(f"{rel}: no workload actions")
 
 
+def _check_workloads(rel, run, report):
+    # Both weights are always serialized by soak.Mix, including zeros.
+    # Only the harness sees event timing, worker identity and operation IDs.
+    # A summary can still rule out more cycles than successful component actions.
+    mix = run.get("mix")
+    canary = run.get("state_canary", False)
+    if not isinstance(mix, dict) or type(canary) is not bool:
+        raise ReceiptError(f"{rel}: invalid workload configuration")
+    successes = {row["action"]: row["count"] - row["failures"] for row in report["actions"]}
+    cycle = ("suspend", "resume", "canary_verify") if canary else ("suspend", "resume")
+    for field, name, actions in (("checkpoint_cycle", "run_checkpoint_cycles", cycle),
+                                 ("storage_pressure", "run_storage_pressure", ("storage_pressure",))):
+        weight = mix.get(field)
+        if type(weight) is not int or not 0 <= weight < 2**63:
+            raise ReceiptError(f"{rel}: invalid mix.{field}")
+        matches = [c for c in report["checks"] if c["name"] == name]
+        if weight == 0 and not matches:
+            continue
+        if not weight or len(matches) != 1 or matches[0].get("target") != run["run_id"]:
+            raise ReceiptError(f"{rel}: missing or inconsistent {name} check")
+        # Check.Final is omitted at zero. Both gates pass iff the count is positive.
+        count = matches[0].get("final", 0)
+        if (type(count) is not int or not 0 <= count <= min(successes.get(a, 0) for a in actions)
+                or matches[0]["status"] != ("pass" if count else "fail")):
+            raise ReceiptError(f"{rel}: inconsistent {name} verdict")
+
+
 def _steady_window(rel, run):
     start, steady, drain, end = (_timestamp_ns(run.get(k), rel, k) for k in ("started", "steady_start", "drain_start", "finished"))
     if run.get("interrupted") or not start <= steady < drain <= end:
@@ -295,6 +329,7 @@ def _check_recording(rel, run, report):
     if verdicts[0]["status"] == "fail":
         return
     _check_totals(rel, records, report)
+    _check_workloads(rel, run, report)
     steady, drain = _steady_window(rel, run)
     elapsed = report.get("steady_seconds")
     # Go renders duration.Seconds() as a float, but the configured minimum
