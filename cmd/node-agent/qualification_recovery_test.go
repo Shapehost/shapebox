@@ -56,6 +56,7 @@ type renewalAgentCP struct {
 	// currentAfterResult reports linux_smoke_current once a result was
 	// answered, as the control plane does after an acceptance.
 	currentAfterResult bool
+	beatObserved       func(int64)
 }
 
 func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
@@ -114,6 +115,9 @@ func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
 				Sequence int64 `json:"sequence"`
 			}
 			json.NewDecoder(r.Body).Decode(&in)
+			if cp.beatObserved != nil {
+				cp.beatObserved(in.Sequence)
+			}
 			json.NewEncoder(w).Encode(map[string]any{"id": agentTestNode, "sequence": in.Sequence, "state": "Validating", "linux_smoke_current": cp.currentAfterResult && cp.results.Load() > 0})
 		case "/v1/nodes/qualification/challenge":
 			cp.challenges.Add(1)
