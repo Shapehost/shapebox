@@ -15,6 +15,7 @@ func TestSnapshotRequiresConsistentStopEvidence(t *testing.T) {
 	for name, query := range map[string]string{
 		"stop digest":         `UPDATE machine_stops SET receipt_sha256=decode(repeat('00',32),'hex')`,
 		"stop command":        `UPDATE machine_stops SET command_sha256=repeat('0',64)`,
+		"stop request digest": `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE action='machine.stop'`,
 		"stop target":         `UPDATE operations SET desired_state='{}' WHERE action='machine.stop'`,
 		"operation result":    `UPDATE operations SET observed_state='{}' WHERE action='machine.stop'`,
 		"disk evidence":       `UPDATE machine_stops SET runtime_receipt=jsonb_set(runtime_receipt,'{status,shutdown,data_filesystem,uuid}',to_jsonb(repeat('e',32)))`,

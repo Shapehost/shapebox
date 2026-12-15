@@ -170,13 +170,14 @@ func snapshotStopped(ctx context.Context, tx *sql.Tx, m Machine, c Command) (Sto
 	var completed time.Time
 	var received sql.NullTime
 	command := c.SHA256()
+	stopRequest := sha256.Sum256(stopRequestBytes(m.ID))
 	e := tx.QueryRowContext(ctx, `
  SELECT s.operation_id,s.runtime_receipt,s.receipt_sha256,s.completion,s.completed_at,
         v.report,v.request_sha256,v.receipt,v.received_at
  FROM machine_stops s
  JOIN operations o ON o.id=s.operation_id AND o.project_id=$3 AND o.action='machine.stop'
    AND o.status='succeeded' AND o.desired_state=jsonb_build_object('machine_id',s.machine_id)
-   AND o.observed_state=s.runtime_receipt
+   AND o.observed_state=s.runtime_receipt AND o.request_sha256=$7
  JOIN machine_reservations r ON r.machine_id=s.machine_id AND r.node_id=s.node_id
    AND r.project_id=$3 AND r.compute_released_at IS NOT NULL AND r.released_at IS NULL
  JOIN machine_runtime_observations v ON v.machine_id=s.machine_id AND v.node_id=s.node_id
@@ -184,7 +185,7 @@ func snapshotStopped(ctx context.Context, tx *sql.Tx, m Machine, c Command) (Sto
    AND v.report_key=v.report->>'report_key' AND v.report->'status'=s.runtime_receipt->'status'
  WHERE s.machine_id=$1 AND s.create_operation_id=$2 AND s.node_id=$5
    AND s.command_sha256=$6 AND s.completed_at IS NOT NULL`,
-		m.ID, c.OperationID, m.ProjectID, m.ObservedRevision, m.NodeID, command).Scan(
+		m.ID, c.OperationID, m.ProjectID, m.ObservedRevision, m.NodeID, command, stopRequest[:]).Scan(
 		&stopID, &raw, &digest, &completion, &completed, &report, &reportDigest, &receipt, &received)
 	if errors.Is(e, sql.ErrNoRows) {
 		return result, ErrConflict
