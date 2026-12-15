@@ -75,6 +75,15 @@ class Observers(unittest.TestCase):
         self.assertIsNone(doc['launch']['shapebox_node_helper_launches_total'])
         self.assertEqual({row['series'] for row in doc['comparisons'] if row['result'] == 'nan'}, set(f.dev))
 
+    def test_duplicate_gauge_cannot_replace_unknown(self):
+        f = self.ops_fixture()
+        gauge = 'shapebox_node_helper_goroutines'
+        f.dev = {gauge: float('nan')}
+        f.extra = gauge + ' 41\n'
+        doc = f.observe(code=3)
+        self.assertIn('duplicate metric', doc['failure'])
+        self.assertNotIn('all_match', doc)
+
     def test_loopback_metrics(self):
         f = self.ops_fixture()
         self.assertTrue(f.observe()['all_match'])
@@ -134,6 +143,23 @@ if [ -f "$FAKE/once" ]; then echo 778; else echo 777; touch "$FAKE/once"; fi
         refused = old.LW6Run.observe(self, f, ids, code=3)
         self.assertIsNone(refused['listing']['workspace'])
 
+    def test_incomplete_ip_reads(self):
+        f, _, _ = self.network_fixture()
+        ns = f.fake / 'ns' / ('ac-persistent-' + old.ID1)
+        for key, raw in [('link_show_dev_tap0', '[]'), ('link_show_dev_tap0', '[{}]'),
+                         ('6_route_show', '{}'), ('6_route_show', ''), ('6_route_show', '[null]'), ('6_route_show', '[{}]')]:
+            with self.subTest(key=key, raw=raw):
+                path = ns / ('ip_' + key + '.json')
+                before = path.read_bytes()
+                try:
+                    path.write_text(raw)
+                    doc = old.LW6Run.observe(self, f, (old.ID1,), code=3)
+                    self.assertEqual(doc['observation'], 'refused')
+                finally:
+                    path.write_bytes(before)
+        (ns / 'ip_6_route_show.json').write_text('[]')
+        self.assertEqual(old.LW6Run.observe(self, f, (old.ID1,))['observation'], 'complete')
+
     def memory_fixture(self):
         f = old.LW7Fixture(self)
         f.h.rename(f.slice / current.HELPER)
@@ -164,6 +190,38 @@ if '-k' in sys.argv:
 """, 0o755)
         refused = old.LW7Observe.observe(self, f, code=3)
         self.assertIn('kernel journal: TimeoutExpired', refused['problems']['items'])
+
+    def test_required_memory_counters(self):
+        f = self.memory_fixture()
+        for path, raw in [(f.root / 'proc/vmstat', 'nr_free_pages 1\n'),
+                          (f.slice / current.HELPER / 'memory.events', ''),
+                          (f.slice / current.HELPER / 'memory.events', 'oom 0\noom_kill 1\noom_kill 0\n'),
+                          (f.slice / current.HELPER / 'memory.stat', 'file 0\nshmem 0\n')]:
+            with self.subTest(file=path.name, raw=raw):
+                before = path.read_bytes()
+                try:
+                    path.write_text(raw)
+                    doc = old.LW7Observe.observe(self, f, code=3)
+                    self.assertEqual(doc['observation'], 'refused')
+                finally:
+                    path.write_bytes(before)
+
+    def test_swap_verdict_requires_complete_input(self):
+        f = self.memory_fixture()
+        swaps = f.root / 'proc/swaps'
+        header = swaps.read_text()
+        for raw in ('', header + '/dev/vda file 123\n', header + '/dev/vda partition ? 0 -2\n'):
+            with self.subTest(raw=raw):
+                swaps.write_text(raw)
+                doc = old.LW7Observe.observe(self, f, code=3)
+                self.assertEqual(doc['swap']['leaves'][old.OPA]['verdict'], 'unknown')
+        swaps.write_text(header + '/dev/vda partition 123 0 -2\n')
+        doc = old.LW7Observe.observe(self, f)
+        self.assertEqual(doc['swap']['leaves'][old.OPA]['verdict'], 'not_reached_swap_available')
+
+        (f.slice / current.HELPER / 'memory.swap.max').write_text('missing\n')
+        doc = old.LW7Observe.observe(self, f, code=3)
+        self.assertEqual(doc['swap']['leaves'][old.OPA]['verdict'], 'unknown')
 
     def test_memory_and_units(self):
         f = self.memory_fixture()

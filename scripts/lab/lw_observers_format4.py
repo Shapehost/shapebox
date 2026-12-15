@@ -46,14 +46,32 @@ def derive(name, source):
         raise OSError('helper changed between samples')""")
         # Prometheus permits NaN and infinities. Preserve unknown readings as
         # JSON null and never let positive infinity satisfy a positive gauge.
-        replace("            out[m.group(1) + (m.group(2) or '')] = float(m.group(3))",
-                """            value = float(m.group(3))
-            out[m.group(1) + (m.group(2) or '')] = value if math.isfinite(value) else None""")
+        replace("""        try:
+            out[m.group(1) + (m.group(2) or '')] = float(m.group(3))
+        except ValueError:
+            continue""", """        series = m.group(1) + (m.group(2) or '')
+        if series in out:
+            raise ValueError('duplicate metric')
+        value = float(m.group(3))
+        out[series] = value if math.isfinite(value) else None""")
         replace('        if x is None:', '        if series not in b:')
         replace('        elif math.isnan(x):', '        elif x is None:')
         replace('json.dumps(doc, sort_keys=True', 'json.dumps(doc, allow_nan=False, sort_keys=True')
     elif name == NET:
         replace(old[CONFIG], CONFIG)
+        # Empty lists can be valid. Missing output or an object instead of
+        # an ip list cannot establish absence. nft has its own schema.
+        replace('        return json.loads(out) if out.strip() else []', """        data = json.loads(out)
+        if argv[0] == 'ip' and argv[1] != 'netns':
+            if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+                raise ValueError('invalid ip list')
+            if 'route' in argv and not all(isinstance(item.get('dst'), str) and item['dst'] for item in data):
+                raise ValueError('invalid route')
+        return data""")
+        replace("    c['tap0'] = {", """    if (t.get('ifname') != 'tap0' or type(t.get('ifindex')) is not int or t['ifindex'] <= 0
+            or not re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', str(t.get('address', '')), re.I)):
+        problems.append(ns + ': missing or invalid tap0')
+    c['tap0'] = {""")
         # Refuse a link back to a profile from another installation.
         replace("    with open(profile_path, 'rb') as f:",
                 """    fd = os.open(profile_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -82,6 +100,44 @@ def derive(name, source):
         replace('    return got', """    if got.get('LoadState') != 'loaded' or any(not got.get(k) for k in props):
         problems.append('incomplete unit observation: ' + unit)
     return got""")
+        # A single read can stop at an internal procfs buffer boundary.
+        replace("        return os.read(fd, limit).decode('utf-8', 'replace')", """        with os.fdopen(fd, 'rb', closefd=False) as stream:
+            raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise OSError('reading exceeds limit')
+        return raw.decode('utf-8', 'replace')""")
+        replace("    return v if re.fullmatch(r'max|[0-9]{1,20}', v) else clean(v)",
+                """    if not re.fullmatch(r'max|[0-9]{1,20}', v):
+        problems.append(label + ': invalid value')
+        return None
+    return v""")
+        # Require the counters used by the drill. A missing reading is
+        # neither a zero count nor evidence that a cgroup survived.
+        replace('            out[k] = int(v)\n    return out', """            if k in out:
+                problems.append(label + ': duplicate counter')
+                return None
+            out[k] = int(v)
+    required = keys if keys is not None else ('oom', 'oom_kill')
+    if not all(k in out for k in required):
+        problems.append(label + ': missing counter')
+        return None
+    return out""")
+        # A header alone means no swap. An empty or partial read does not.
+        replace("""    for line in read('/proc/swaps').splitlines()[1:]:
+        p = line.split()
+        if len(p) >= 4:
+            swaps.append""", """    raw = read('/proc/swaps')
+    lines = raw.splitlines()
+    if (not raw.endswith('\\n') or
+            lines[0].split() != ['Filename', 'Type', 'Size', 'Used', 'Priority']):
+        raise ValueError('invalid swap header')
+    for line in lines[1:]:
+        p = line.split()
+        if (len(p) != 5 or p[1] not in ('file', 'partition') or not p[2].isdigit()
+                or not p[3].isdigit() or not re.fullmatch(r'-?[0-9]+', p[4])):
+            raise ValueError('invalid swap row')
+        swaps.append""")
+        replace('    swaps_ok = True\nexcept OSError as e:', '    swaps_ok = True\nexcept (OSError, ValueError) as e:')
         # Avoid buffering unbounded journals during a memory-pressure drill.
         # Apply one deadline to the pipe reads and child exit, and reap only
         # the observer's own command on overflow or timeout.
