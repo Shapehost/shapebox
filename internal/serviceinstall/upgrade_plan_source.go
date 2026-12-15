@@ -169,7 +169,10 @@ func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeR
 	next.dataFloor, next.securityFloor = proof.DataFloor, *proof.SecurityFloor
 	next.artifacts, next.preflight = *g.Artifacts, g.PreflightPolicySHA256
 	c := proof.Compat.Record
-	if a.Outcome == "rolled_back" && c.HelperStartWritesState && slices.Contains(a.Stages, "helper_stopped") {
+	// Match classifyUpgradeInterruption. The old helper may have stopped
+	// after helper_quiescent but before helper_stopped was recorded. A
+	// rollback receipt alone does not resolve that uncertainty.
+	if a.Outcome == "rolled_back" && c.HelperStartWritesState && slices.Contains(a.Stages, "helper_quiescent") {
 		return false
 	}
 	// After the swap, startup can fail or be interrupted before its

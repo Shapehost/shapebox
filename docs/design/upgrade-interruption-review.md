@@ -29,6 +29,14 @@ reopening evidence even when malformed. A terminal receipt belongs to
 [settled replay](../../internal/serviceinstall/upgrade_plan_replay.go).
 A rollback already in progress needs a separate verifier.
 
+For a target with `helper_start_writes_state: true`, settled replay also
+refuses a `rolled_back` receipt from `helper_quiescent` onward. The helper
+stop may already have completed even if the stop record is missing. A
+signed receipt alone cannot establish that the old helper stayed running.
+The [history tests](../../internal/serviceinstall/upgrade_plan_archive_test.go)
+check both successor proposals and signed histories at the records before,
+at and after quiescence. These are offline checks with synthetic evidence.
+
 ## Locked Linux review
 
 The [private Linux reader](../../internal/serviceinstall/upgrade_interruption_linux.go)

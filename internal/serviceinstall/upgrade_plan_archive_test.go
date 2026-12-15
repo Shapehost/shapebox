@@ -172,6 +172,7 @@ func TestUpgradePlanIndependentReleaseArchive(t *testing.T) {
 func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 	for _, name := range []string{
 		"rollback before swap", "rollback after helper start", "interrupted helper start", "rollback with state writes", "rollback below data floor",
+		"state writes before quiescence", "state writes after quiescence", "state writes after recorded stop",
 		"lost helper floor", "lower security floor", "lower data floor", "changed installed release", "stale source after completion",
 		"reissued consumed ID", "changed CP trust", "completed successor", "lost completed epoch", "stale agent",
 		"changed CA after rollback", "changed smoke after completion", "changed size after completion",
@@ -189,6 +190,11 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			case "interrupted helper start":
 				first.Stages = first.Stages[:7]
 				f.e.Compat.Record.NodeRollbackFloor = f.e.Manifest.Version
+			case "state writes before quiescence", "state writes after quiescence", "state writes after recorded stop":
+				// Stop can finish after quiescence and before helper_stopped.
+				count := map[string]int{"state writes before quiescence": 3, "state writes after quiescence": 4, "state writes after recorded stop": 5}
+				first.Stages = first.Stages[:count[name]]
+				f.e.Compat.Record.HelperStartWritesState = true
 			case "rollback with state writes":
 				f.e.Compat.Record.HelperStartWritesState = true
 			case "rollback below data floor":
@@ -325,7 +331,7 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			}
 			// Validate the second attempt against the first receipt before
 			// it becomes part of the journal or the signed witness history.
-			valid := name == "rollback before swap" || name == "rollback after helper start" || name == "completed successor"
+			valid := name == "state writes before quiescence" || name == "rollback before swap" || name == "rollback after helper start" || name == "completed successor"
 			f.b.FromReceiptSHA256, f.e.HeadReceiptSHA256 = snapshot.HeadSHA256, snapshot.HeadSHA256
 			proposal := nextUpgradeFixture(t, f)
 			used, err := source.verifyHistory(t.Context(), scan, &proposal)
@@ -334,7 +340,7 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 					t.Fatal("valid successor refused", err)
 				}
 			} else if used != nil || err == nil {
-				t.Fatal("accepted inconsistent successor")
+				t.Error("accepted inconsistent successor")
 			}
 			if name == "reissued consumed ID" && !errors.Is(err, errUpgradeReplay) {
 				t.Fatal("missing replay refusal", err)
