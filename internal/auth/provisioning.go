@@ -81,42 +81,62 @@ func validProvision(action string, p ProvisionSpec) bool {
 	return false
 }
 
+type provisionAuthority struct {
+	actor      string
+	start, end time.Time
+}
+
+// Replay and inventory reads have no audit event. Sample database time again
+// after any waits while the same user and session rows are still locked.
+func (a provisionAuthority) checkRead(ctx context.Context, tx *sql.Tx) error {
+	var now time.Time
+	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return err
+	}
+	if now.Before(a.start) || !now.Before(a.end) {
+		return ErrUnauthorized
+	}
+	return nil
+}
+
 // lockProvisionAdmin serializes admin mutations before locking the current user
 // and exact session, matching the user-before-session password/logout ordering.
 // Session validity is checked after waiting; authentication before the transaction
 // is not sufficient authority for a mutation or replay.
-func (s *Service) lockProvisionAdmin(ctx context.Context, tx *sql.Tx, token string) (string, error) {
+func (s *Service) lockProvisionAdmin(ctx context.Context, tx *sql.Tx, token string) (provisionAuthority, error) {
 	hash, e := tokenHash("session", token)
 	if e != nil {
-		return "", ErrUnauthorized
+		return provisionAuthority{}, ErrUnauthorized
 	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(4703805602101185880)`); e != nil {
-		return "", e
+		return provisionAuthority{}, e
 	}
 	var user string
 	e = tx.QueryRowContext(ctx, `SELECT u.id FROM auth_users u JOIN auth_sessions s ON s.user_id=u.id WHERE s.token_hash=$1 AND u.platform_admin AND u.disabled_at IS NULL FOR UPDATE OF u`, hash).Scan(&user)
 	if errors.Is(e, sql.ErrNoRows) {
-		return "", ErrUnauthorized
+		return provisionAuthority{}, ErrUnauthorized
 	}
 	if e != nil {
-		return "", e
+		return provisionAuthority{}, e
 	}
 	var session string
 	e = tx.QueryRowContext(ctx, `SELECT id FROM auth_sessions WHERE token_hash=$1 AND user_id=$2 FOR UPDATE`, hash, user).Scan(&session)
 	if errors.Is(e, sql.ErrNoRows) {
-		return "", ErrUnauthorized
+		return provisionAuthority{}, ErrUnauthorized
 	}
 	if e != nil {
-		return "", e
+		return provisionAuthority{}, e
 	}
+	var authority provisionAuthority
+	authority.actor = user
 	var live bool
-	if e = tx.QueryRowContext(ctx, `SELECT revoked_at IS NULL AND expires_at>clock_timestamp() FROM auth_sessions WHERE id=$1`, session).Scan(&live); e != nil {
-		return "", e
+	if e = tx.QueryRowContext(ctx, `SELECT created_at, expires_at, revoked_at IS NULL AND expires_at>clock_timestamp() FROM auth_sessions WHERE id=$1`, session).Scan(&authority.start, &authority.end, &live); e != nil {
+		return provisionAuthority{}, e
 	}
 	if !live {
-		return "", ErrUnauthorized
+		return provisionAuthority{}, ErrUnauthorized
 	}
-	return user, nil
+	return authority, nil
 }
 
 // Provision synchronously commits the change and its completed operation receipt.
@@ -149,10 +169,11 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 		return zero, e
 	}
 	defer tx.Rollback()
-	actor, e := s.lockProvisionAdmin(ctx, tx, token)
+	authority, e := s.lockProvisionAdmin(ctx, tx, token)
 	if e != nil {
 		return zero, e
 	}
+	actor := authority.actor
 	raw, _ := json.Marshal(p)
 	digest := sha256.Sum256(raw)
 	var prior, priorDigest []byte
@@ -163,6 +184,9 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 		}
 		var receipt ProvisionReceipt
 		if e = json.Unmarshal(prior, &receipt); e != nil {
+			return zero, e
+		}
+		if e = authority.checkRead(ctx, tx); e != nil {
 			return zero, e
 		}
 		return receipt, tx.Commit()
@@ -287,7 +311,14 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 		// sessions this disable revoked.
 		events = append(events, audit.Admin(actor, "auth.session.revoke_all", audit.OutcomeSucceeded).Operation(id).Target("", result.UserID).With("sessions_revoked", sessions))
 	}
-	return result, audit.RecordAndCommit(ctx, tx, events...)
+	// The recorder checks database time after target and audit-head waits.
+	// One window bounds the entire transaction, including secondary events.
+	events[0] = events[0].WithCommitWindow(authority.start, authority.end)
+	e = audit.RecordAndCommit(ctx, tx, events...)
+	if errors.Is(e, audit.ErrCommitWindow) {
+		return zero, ErrUnauthorized
+	}
+	return result, e
 }
 
 // provisionEvent is the audit event of one committed provisioning change
@@ -395,7 +426,8 @@ func (s *Service) AdminInventoryPage(ctx context.Context, token, kind, project, 
 		return result, e
 	}
 	defer tx.Rollback()
-	if _, e = s.lockProvisionAdmin(ctx, tx, token); e != nil {
+	authority, e := s.lockProvisionAdmin(ctx, tx, token)
+	if e != nil {
 		return result, e
 	}
 	query := `SELECT id,email,'','',platform_admin,disabled_at IS NOT NULL FROM auth_users WHERE id>$1 ORDER BY id LIMIT 257`
@@ -428,6 +460,9 @@ func (s *Service) AdminInventoryPage(ctx context.Context, token, kind, project, 
 	}
 	if e = rows.Close(); e != nil {
 		return result, e
+	}
+	if e = authority.checkRead(ctx, tx); e != nil {
+		return ProvisionInventory{}, e
 	}
 	return result, tx.Commit()
 }

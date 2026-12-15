@@ -350,3 +350,74 @@ func TestProvisioningExpectedRoleConcurrentEdits(t *testing.T) {
 		t.Fatal("stale edit or replay restored access", projects, err)
 	}
 }
+
+func TestProvisioningExpiryDuringProjectWaitRollsBack(t *testing.T) {
+	s, db, ctx, _, admin := setup(t)
+	user, err := s.Provision(ctx, admin.SessionToken, provisionKey(t), "user.create", ProvisionSpec{Email: "target@example.test"}, "ordinary account password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects, err := s.Projects(ctx, admin.SessionToken)
+	if err != nil || len(projects) != 1 {
+		t.Fatal("initial project", err)
+	}
+	spec := ProvisionSpec{ProjectID: projects[0].ID, UserID: user.UserID, Role: "viewer", ExpectedRole: "absent"}
+	key := provisionKey(t)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var pid int
+	if err = tx.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM projects WHERE id=$1 FOR UPDATE`, spec.ProjectID).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := tokenHash("session", admin.SessionToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, `UPDATE auth_sessions SET expires_at=clock_timestamp()+interval '2 seconds' WHERE token_hash=$1`, hash); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Provision(ctx, admin.SessionToken, key, "member.set", spec, "")
+		done <- err
+	}()
+	// The project row is locked after the administrator and session. Confirm
+	// the backend reached this wait and hold it through database-clock expiry.
+	for {
+		var waiting, expired bool
+		err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+            WHERE datname=current_database() AND application_name=current_setting('application_name')
+            AND wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid))
+            AND query LIKE 'SELECT id FROM projects WHERE id=%'),
+            expires_at<=clock_timestamp() FROM auth_sessions WHERE token_hash=$2`, pid, hash).Scan(&waiting, &expired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting && expired {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatal("request did not wait for project", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("expired session", err)
+	}
+	var changed bool
+	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_memberships WHERE project_id=$1 AND user_id=$2)
+        OR EXISTS(SELECT 1 FROM operations WHERE idempotency_key=$3)
+        OR EXISTS(SELECT 1 FROM audit_events WHERE action='member.set' AND target_id=$1||'/'||$2)`, spec.ProjectID, spec.UserID, key).Scan(&changed)
+	if err != nil || changed {
+		t.Fatal("expired request left a membership, receipt or audit event", changed, err)
+	}
+}
