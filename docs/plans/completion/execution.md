@@ -2219,3 +2219,10 @@ verified 115,200 synthetic signatures in 59,216,895 bytes, equivalent to
 400 days at five-minute intervals. It did not process real events or
 exercise database comparison at that volume.
 Production signing, export, freshness and retention enforcement remain open.
+
+## Locked teardown comparison on 15 December
+
+S01 and S04 reproduced stale previews during the final authority call.
+The [full comparator rehearsal](../../design/teardown-inventory-issuer.md#full-paired-comparator-rehearsal-on-15-december-2026)
+passed 15 cases after the fix, alongside 54 separate locked review cases.
+The synthetic plan retained both blockers. INS-46 and L14 remain open.

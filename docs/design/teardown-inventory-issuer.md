@@ -472,3 +472,40 @@ apply. Verify the plan binds both request and graph digests.
   unchanged workspace and reinstall. No hand-built request, deleted history
   or loss override counts. Apply remains `lab_drill` and `cp_unverified`.
   Inventory grants no purge, recovery, resource release or production authority.
+
+## Full paired comparator rehearsal on 15 December 2026
+
+The [runtime fixture](../../internal/hostruntime/teardown_comparator_linux_test.go)
+created a temporary source and fork, paired deletion history and a signed
+qualification acceptance. The [comparator fixture](../../internal/nodeteardown/teardown_comparator_linux_test.go)
+used the runtime workspace while the parent still held its files. The
+child checked both mutation descriptors against single-link workspace
+files. It read the graph, service drain, journal, trust and qualification
+evidence under an exclusive DATA lock.
+
+With the initial test from `8f6c4aeb9` on the earlier `0fc98fd00` code,
+changing either the qualification receipt or the deleted snapshot record
+during the last authority observation failed to produce the required
+refusal. The stable controls ran two local walks instead of the expected
+three. The fix in `a73e9f6c7` repeats the complete comparison after the
+plan callback, before final checkpoint confirmation.
+
+At `7a8042554` three runs passed all five cases each. Stable history
+succeeded before and after the probes. A substituted signed deletion
+digest and both late record changes produced empty previews and errors.
+Both planner blockers remained. Each case closed the lock and reacquired
+it exclusively. The parent compared paths, modes and contents after
+restoration. File timestamps changed. All 18 cases of the separate locked
+review fixture also passed three times.
+
+The two static ARM64 Linux test binaries ran side by side in an offline
+disposable container with a read-only root, private temporary storage,
+and a separate empty root-owned mode 0700 tmpfs at
+`/etc/shapebox-services`. Only in this isolated environment, the parent
+ran `TestTeardownPreviewFixture` with `SHAPEBOX_TEST_ISOLATED_TEARDOWN=1`.
+The child removed the two configuration files. The workspace lacked
+writable clones and used byte copies. The container lacked a machine ID.
+Host identity, service state, plan, plan revalidation, authority and keys
+were synthetic. No independent witness participated in the full comparator
+test. Changes between observations or after the last check remain possible.
+This exercise grants no installed teardown or apply authority.
