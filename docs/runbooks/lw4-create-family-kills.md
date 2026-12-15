@@ -251,7 +251,7 @@ which is LNX-02). None runs here.
    `internal/hostruntime/persistent_recovery.go:25-27`.) Expected receipt:
    `scope` `persistent_linux_recovery`, `cause` `create_interrupted`
    (K5–K9, `internal/hostruntime/persistent_recovery.go:52`) or
-   `helper_owner_lost` (K10, `internal/hostruntime/persistent_recovery.go:273`),
+   `helper_owner_lost` (K10, `internal/hostruntime/persistent_recovery.go:278`),
    `cleanup_verified: true`, `disks_preserved: true`. Expect the CP to release
    compute only (`docs/lnx-01-interrupted-create.md:24-27`). Then delete the
    machine through the CP. Retry a lost response only with the same

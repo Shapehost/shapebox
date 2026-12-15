@@ -12,6 +12,7 @@ func TestQualificationRenewalLeadAfterRestart(t *testing.T) {
 		current, renew     bool
 	}{
 		{"fast", time.Second, 90 * time.Second, true, false},
+		{"preparation", 54 * time.Second, 105 * time.Second, true, true},
 		{"slow", 75 * time.Second, 90 * time.Second, true, true},
 		{"slow outside window", 75 * time.Second, 150 * time.Second, true, false},
 		{"no longer current", time.Second, 10 * time.Minute, false, true},
@@ -26,6 +27,9 @@ func TestQualificationRenewalLeadAfterRestart(t *testing.T) {
 			p.Receipt.CompletedAt = p.Accepted.AcceptedAt.Add(-time.Second)
 			p.Receipt.StartedAt = p.Receipt.CompletedAt.Add(-tc.elapsed)
 			p.Challenge.IssuedAt = p.Receipt.StartedAt.Add(-time.Second)
+			if tc.name == "preparation" {
+				p.Challenge.IssuedAt = p.Accepted.AcceptedAt.Add(-65 * time.Second)
+			}
 			p.Challenge.ExpiresAt = p.Challenge.IssuedAt.Add(5 * time.Minute)
 			p.Accepted.ReceiptSHA256 = receiptDigest(*p.Receipt)
 			if err := f.c.save(); err != nil {
