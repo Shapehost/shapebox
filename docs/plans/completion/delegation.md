@@ -139,7 +139,7 @@ A source dependency specifies a handoff required before dependent implementation
 
 - **Scope** — internal/hostruntime create and deletion journals, internal/createkill
 - **Handoff** — Available after baseline confirmation · M2-03
-- **Findings** — LNX-01 LNX-02 LNX-18 LNX-19 LNX-24
+- **Findings** — LNX-01 LNX-02 LNX-18 LNX-19 LNX-24 LNX-25
 - **Assignment** — Apply the decided interrupted-create rules. Validate journal ordering against typed cleanup evidence, generation and ownership at each boundary.
 - **Return** — Repeat interruption fixtures without duplicate runtimes or unaccounted disks, links and reservations. Uncertain ownership must remain blocked.
 
@@ -503,8 +503,8 @@ All these roles are held. One operator owns each mutable lab environment. The co
 
 - **Requires** — L03 S13 S14 S42 · Disposable workloads only, 5–7 h
 - **Procedure** — [lw4-create-family-kills](../../runbooks/lw4-create-family-kills.md)
-- **Evidence routes** — LNX-01 LNX-04 LNX-18 LNX-19 LNX-24 INS-40 OPS-10
-- **Assignment** — Run only approved interruption cases supported by recovery. Hold interrupted authorized stops under LNX-24 until a verified path can reconcile the original shutdown evidence without creating an unrelated terminal. Keep LNX-18 and LNX-19 blocked under the existing LW4 exclusions until the supported recovery procedure explicitly changes. Do not start a case whose only outcome is an unrecoverable host.
+- **Evidence routes** — LNX-01 LNX-04 LNX-18 LNX-19 LNX-24 LNX-25 INS-40 OPS-10
+- **Assignment** — Run only approved interruption cases supported by recovery. For LNX-25 compare a successful installed create with cancellation before launch and verify reservation release after deletion. Hold interrupted authorized stops under LNX-24 until a verified path can reconcile the original shutdown evidence without creating an unrelated terminal. Keep LNX-18 and LNX-19 blocked under the existing LW4 exclusions until the supported recovery procedure explicitly changes. Do not start a case whose only outcome is an unrecoverable host.
 - **Return** — Reconcile VM count, assignments, disk charges, network objects and retry outcomes per boundary.
 
 <a id="l05"></a>
