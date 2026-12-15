@@ -174,6 +174,11 @@ func testTerminalMembershipRemoval(t *testing.T, beforeTicket bool) {
 	if beforeTicket {
 		before := exchanges.Load()
 		checkRemovalBeforeTicket(t, f, path, token, ticket.Ticket, terminalProtocol, body, remove)
+		var untouched bool
+		if err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(consumed_at IS NULL AND attachment_id IS NULL)
+ FROM terminal_tickets WHERE terminal_id=$1`, created.Terminal.ID).Scan(&untouched); err != nil || !untouched {
+			t.Fatal("expected the original terminal ticket to remain unconsumed", err)
+		}
 		if exchanges.Load() != before {
 			t.Fatal("revoked ticket dispatched a node request")
 		}

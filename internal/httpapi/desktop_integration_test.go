@@ -265,6 +265,11 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 			terminalPOST(t, f, path+"/tickets", token, `{}`, 201, &ticket)
 			if beforeTicket {
 				checkRemovalBeforeTicket(t, f, path, token, ticket.Ticket, desktoprelay.BrowserProtocol, "{}", revoke)
+				var untouched bool
+				if err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(consumed_at IS NULL AND attachment_id IS NULL)
+ FROM desktop_tickets WHERE desktop_id=$1`, session.ID).Scan(&untouched); err != nil || !untouched {
+					t.Fatal("expected the original desktop ticket to remain unconsumed", err)
+				}
 				var attached bool
 				if err := f.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM desktop_attachments WHERE desktop_id=$1)`, session.ID).Scan(&attached); err != nil || attached {
 					t.Fatal("expected no desktop attachment", err)
