@@ -221,6 +221,32 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 		got.Failure.Kind != KindSeqGap || got.Failure.Seq != want.FirstRetainedSeq {
 		t.Fatal("missing first retained row", got)
 	}
+	// Read the actual retained rows, including the blocked older event.
+	// Use independent checkpoints for the omitted prefix and the new head.
+	stream := func(yield func(Row, error) bool) {
+		rows, err := f.Runtime.QueryContext(ctx, "SELECT "+rowColumns+" FROM "+tablesIn(f.Schema).events+" WHERE seq>$1 ORDER BY seq", want.Seq)
+		if err != nil {
+			yield(Row{}, err)
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			row, err := scanRow(rows)
+			if !yield(row, err) {
+				return
+			}
+		}
+		if err := rows.Err(); err != nil {
+			yield(Row{}, err)
+		}
+	}
+	for _, history := range [][]SignedCheckpoint{{first, boundary, later}, {first, boundary, later, blocked}} {
+		got, err := VerifyRetainedExport(ctx, id, pin, history, want.Seq, blocked.Seq, blocked.RowHash, stream)
+		last := history[len(history)-1].Seq
+		if err != nil || got.LastSignedSeq != last || got.UnsignedEvents != blocked.Seq-last {
+			t.Fatal("retained checkpoint coverage", got, err)
+		}
+	}
 	badBoundary := boundary
 	badBoundary.RowHash[0] ^= 1
 	signFixture(&badBoundary, key)

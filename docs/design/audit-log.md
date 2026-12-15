@@ -869,6 +869,16 @@ rotation, sequence exhaustion and the genesis hash. The verifier rejects
 a checkpoint with no representable successor. A final event at the
 largest signed 64-bit sequence cannot wrap back to a negative sequence.
 
+When later checkpoints are available, [VerifyRetainedExport](../../internal/audit/checkpoint.go)
+checks each one during offline replay. It requires a signature exactly
+at the supplied boundary and reports the number of unsigned events after
+the last signed sequence. [Tests](../../internal/audit/checkpoint_test.go)
+cover rotation at the boundary, truncation through a signed row and a
+rewrite that still passes hash-only replay. An interrupted stream returns
+no coverage. The PostgreSQL paging test streams both retained events with
+and without a signature on the final event. This library check does not
+establish export freshness, select the correct cutoff or authorize removal.
+
 The database implementation covers the initial unpruned epoch. Sequence numbers
 start at one, so the sequence determines the event count. The internal
 framing follows §3.1 with the §2.4 length prefixes. The installation ID

@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
 	"slices"
 )
@@ -110,29 +111,17 @@ func verifyCheckpoints(ctx context.Context, db *sql.DB, installation, firstKey [
 	if err := verifySignatures(ctx, installation, firstKey, checkpoints); err != nil {
 		return RetentionCheckpointReview{}, err
 	}
-	next := 0
-	check := func(row Row) error {
-		if next < len(checkpoints) && row.Seq == checkpoints[next].Seq {
-			if !bytes.Equal(row.RowHash, checkpoints[next].RowHash[:]) {
-				return checkpointError(row.Seq, "anchor_mismatch", ErrCheckpointMismatch)
-			}
-			next++
-		}
-		return nil
-	}
-	receipt, err := verifyDatabase(ctx, db, 1, false, retention, check)
+	remaining := checkpointCursor(checkpoints)
+	receipt, err := verifyDatabase(ctx, db, 1, false, retention, remaining.check)
 	if err != nil {
 		return RetentionCheckpointReview{}, err
 	}
-	if receipt.Failure != nil {
-		return RetentionCheckpointReview{}, &CheckpointError{Failure: *receipt.Failure, cause: ErrBrokenChain}
+	coverage, err := remaining.finish(receipt, checkpoints[len(checkpoints)-1].Seq)
+	if err != nil {
+		return RetentionCheckpointReview{}, err
 	}
-	if next != len(checkpoints) {
-		return RetentionCheckpointReview{}, checkpointError(checkpoints[next].Seq, "anchor_mismatch", ErrCheckpointMismatch)
-	}
-	last := checkpoints[next-1].Seq
 	var out RetentionCheckpointReview
-	out.CheckpointReview = CheckpointReview{LastSignedSeq: last, UnsignedEvents: receipt.Events - last}
+	out.CheckpointReview = coverage
 	if retention != nil {
 		out.RetentionReview, err = retention.review(receipt)
 		if err != nil {
@@ -197,11 +186,81 @@ func NewVerifierAfterCheckpoint(ctx context.Context, installation, firstKey [32]
 	if err := verifySignatures(ctx, installation, firstKey, checkpoints); err != nil {
 		return nil, err
 	}
-	last := checkpoints[len(checkpoints)-1]
+	return verifierAfter(checkpoints[len(checkpoints)-1])
+}
+
+func verifierAfter(last SignedCheckpoint) (*Verifier, error) {
 	if last.Seq == math.MaxInt64 {
 		return nil, errors.New("audit: checkpoint has no representable successor")
 	}
 	v := NewVerifier(last.Seq + 1)
 	v.prev = last.RowHash[:]
 	return v, nil
+}
+
+// checkpointCursor holds the remaining verified signatures in sequence order.
+// Call check only for rows that have already passed hash-chain verification.
+type checkpointCursor []SignedCheckpoint
+
+func (c *checkpointCursor) check(row Row) error {
+	if len(*c) > 0 && row.Seq == (*c)[0].Seq {
+		if !bytes.Equal(row.RowHash, (*c)[0].RowHash[:]) {
+			return checkpointError(row.Seq, "anchor_mismatch", ErrCheckpointMismatch)
+		}
+		*c = (*c)[1:]
+	}
+	return nil
+}
+
+func (c checkpointCursor) finish(receipt Receipt, last int64) (CheckpointReview, error) {
+	if receipt.Failure != nil {
+		return CheckpointReview{}, &CheckpointError{Failure: *receipt.Failure, cause: ErrBrokenChain}
+	}
+	if len(c) > 0 {
+		return CheckpointReview{}, checkpointError(c[0].Seq, "anchor_mismatch", ErrCheckpointMismatch)
+	}
+	return CheckpointReview{LastSignedSeq: last, UnsignedEvents: receipt.HeadSeq - last}, nil
+}
+
+// VerifyRetainedExport streams a suffix from the initial epoch after the
+// independently chosen last removed sequence. The signed history must include
+// that exact boundary and all later checkpoints. Earlier signatures establish
+// key succession only. The caller must establish completeness and freshness.
+// This does not verify omitted rows, event ages, MACs or permission to prune.
+func VerifyRetainedExport(ctx context.Context, installation, firstKey [32]byte, checkpoints []SignedCheckpoint, boundary, headSeq int64, headHash [32]byte, rows iter.Seq2[Row, error]) (CheckpointReview, error) {
+	checkpoints = slices.Clone(checkpoints)
+	if err := verifySignatures(ctx, installation, firstKey, checkpoints); err != nil {
+		return CheckpointReview{}, err
+	}
+	i := slices.IndexFunc(checkpoints, func(c SignedCheckpoint) bool { return c.Seq == boundary })
+	if i < 0 {
+		return CheckpointReview{}, checkpointError(boundary, "anchor_mismatch", ErrCheckpointMismatch)
+	}
+	v, err := verifierAfter(checkpoints[i])
+	if err != nil {
+		return CheckpointReview{}, err
+	}
+	if rows == nil {
+		return CheckpointReview{}, errors.New("audit: missing retained event stream")
+	}
+	remaining := checkpointCursor(checkpoints[i+1:])
+	for row, err := range rows {
+		if err != nil {
+			return CheckpointReview{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return CheckpointReview{}, err
+		}
+		v.Add(row)
+		if v.Failed() {
+			break
+		}
+		if err := remaining.check(row); err != nil {
+			return CheckpointReview{}, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return CheckpointReview{}, err
+	}
+	return remaining.finish(v.Finish(headSeq, headHash[:]), checkpoints[len(checkpoints)-1].Seq)
 }
