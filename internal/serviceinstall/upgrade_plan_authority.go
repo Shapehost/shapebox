@@ -118,7 +118,7 @@ func validateUpgradePlanAuthority(b upgradePlanBinding, raw []byte, e upgradePla
 // The authenticated installation and the independent observation must
 // describe the same running helper. This check grants no authority.
 func checkUpgradeHost(installed Plan, host installer.Snapshot, g hostruntime.HostGeneration, certificateExpires, now time.Time) error {
-	if !sameHost(installed, host) || host.Architecture != g.Architecture ||
+	if installed.Config.Runtime == nil || !sameHost(installed, host) || host.Architecture != g.Architecture ||
 		host.ObservedAt.IsZero() || host.ObservedAt.Before(installed.CreatedAt) || host.ObservedAt.After(now) ||
 		validateObservedHostMemory(installed, host.MemoryTotalBytes) != nil ||
 		!upgradeArtifactsMatch(installed.Snapshot.Artifacts, host.Artifacts) ||

@@ -13,7 +13,7 @@ import (
 )
 
 func TestUpgradeIssuerLockedNext(t *testing.T) {
-	for _, name := range []string{"stable", "stable policy only", "policy only memory drift", "wrong DATA", "competing owner", "pending", "first refresh", "last refresh", "last clock", "short grant", "short certificate", "unreviewed", "stale", "future", "different trust", "different helper", "certificate changed", "different node", "different boot", "probe failure", "probe mutation", "probe rollback", "missing probe"} {
+	for _, name := range []string{"stable", "missing runtime", "stable policy only", "policy only memory drift", "wrong DATA", "competing owner", "pending", "first refresh", "last refresh", "last clock", "short grant", "short certificate", "unreviewed", "stale", "future", "different trust", "different helper", "certificate changed", "different node", "different boot", "probe failure", "probe mutation", "probe rollback", "missing probe"} {
 		t.Run(name, func(t *testing.T) {
 			j := newUpgradeJournal(t, 0)
 			root := j.data.Name()
@@ -97,6 +97,12 @@ func TestUpgradeIssuerLockedNext(t *testing.T) {
 				return tip, ed25519.Sign(issuerKey, append(msg, upgradeJSON(t, stmt)...)), nil
 			}}
 			switch name {
+			case "missing runtime":
+				// Leave the helper observation, signed plan and archived
+				// installation intact. Only the proposed evidence is incomplete.
+				incomplete := f.e
+				incomplete.Installed.Config.Runtime = nil
+				next.Observation = string(upgradeJSON(t, incomplete))
 			case "short grant":
 				// Leave one nanosecond for the final walk on a valid one-second grant.
 				next.Clock = func() time.Time {
@@ -165,8 +171,8 @@ func TestUpgradeIssuerLockedNext(t *testing.T) {
 			if name != "unreviewed" && name != "wrong DATA" && name != "missing probe" && name != "competing owner" && probes != 1 {
 				t.Fatal("missing probe", probes)
 			}
-			if name == "policy only memory drift" && calls != 1 {
-				t.Fatal("memory drift must stop review before the issuer refresh", calls)
+			if (name == "policy only memory drift" || name == "missing runtime") && calls != 1 {
+				t.Fatal("invalid host evidence must stop review before the issuer refresh", calls)
 			}
 			if name == "stable" || name == "stable policy only" {
 				journalOK(t, err)
