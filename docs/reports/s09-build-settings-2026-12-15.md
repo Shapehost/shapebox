@@ -45,3 +45,36 @@ for the cross-check. The five-program rehearsal requires no signing key.
 It exercises no installed software and creates no release archive.
 [Offline custody and independent verification](../signed-release-archives.md)
 remain necessary for production signing.
+
+## Browser provenance before packaging
+
+The [producer](../../internal/releasebuild/supplychain.go) at
+`fcef44284` accepted all 13 inconsistent records in the
+[offline test](../../internal/releasebuild/browser_provenance_test.go).
+One assigned both addon-fit files to xterm.js, reducing four browser
+components to three. Others included duplicate or trailing JSON, a
+case alias, an extra file, ambiguous or incomplete versions and
+oversized records. The pako cases updated the recorded file hash to
+isolate the version check.
+
+At `38cc5f22a` all 13 failed before producing an inventory. The original
+archive fixture still matched its historical hashes. Three shuffled
+race runs of both release packages passed. The 13 Python notice tests
+passed using repository files.
+
+```sh
+go test -count=1 -run '^TestBrowserVersionEvidence$' ./internal/releasebuild
+python3 -B -W error -m unittest discover -s scripts/lab -p test_release_source_notices.py
+```
+
+A temporary Go test overlay also rendered the five SPDX documents and
+combined notices from two unsigned builds using the revised producer,
+the source label `fcef44284156a8adcf5de55fe6db78ba3edd5356` and the
+test version `v0.0.0-offline`. All five Linux AMD64 binary digests
+matched across runs. Both inventories had 29 components. The SPDX and
+notice digests matched across runs too. The independent
+[notice checker](../../scripts/lab/release_source_notices.py) matched
+the control-plane document and four browser licence attributions
+against ten local source files. This rehearsal did not establish
+public availability. Repeat the [publication checklist](../signed-release-archives.md#source-publication-checklist)
+against the actual signed release.
