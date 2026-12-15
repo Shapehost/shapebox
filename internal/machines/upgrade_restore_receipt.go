@@ -20,8 +20,8 @@ func (s *Store) upgradeRestoreReceipt(cfg config.Config, activeCA []byte, verify
 		len(verifyOnly) != len(cfg.NodeCAVerifyCertFiles) {
 		return zero, none, ErrConflict
 	}
-	r, err := cprecovery.LoadReceipt(cfg.RecoveryReceiptFile)
-	if err != nil || r.CheckConfig(cfg) != nil || r.CheckKeySet(activeCA, verifyOnly, s.signer.PublicKey()) != nil {
+	r, err := cprecovery.LoadConfiguredReceipt(cfg)
+	if err != nil || r.CheckKeySet(activeCA, verifyOnly, s.signer.PublicKey()) != nil {
 		return zero, none, ErrConflict
 	}
 	configured, err := r.ExecutionRetiredKeys(cfg.ExecutionRetiredPublicKeys)

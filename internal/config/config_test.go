@@ -361,3 +361,41 @@ func TestOutboxRuntimeObservationRetention(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryReceiptPin(t *testing.T) {
+	const base = `{"listen":"127.0.0.1:8080","external_origin":"http://127.0.0.1:8080","database_url_file":"/private/db","dev_loopback":true`
+	const file = `,"recovery_receipt_file":"/private/receipt.json"`
+	const field = `,"recovery_receipt_sha256":`
+	pin := strings.Repeat("a", 64)
+	value := `"` + pin + `"`
+	path := filepath.Join(t.TempDir(), "config.json")
+	load := func(fields string) (Config, error) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(base+fields+"}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(path)
+	}
+	for _, fields := range []string{"", file} {
+		if c, err := load(fields); err != nil || c.RecoveryReceiptSHA256 != "" {
+			t.Fatal("omitted pin", err)
+		}
+	}
+	c, err := load(file + field + value)
+	if err != nil || c.RecoveryReceiptSHA256 != pin {
+		t.Fatal("valid pin", err)
+	}
+	if _, err := load(field + value); err == nil {
+		t.Fatal("configured pin without receipt file")
+	}
+	for _, fields := range []string{
+		field + `""`, field + "null", field + "false", field + `"abc"`, field + strings.ToUpper(value),
+		field + `"` + strings.Repeat("g", 64) + `"`, strings.ToUpper(field) + value,
+		field + value + field + value, field + value + field + `""`, field + "null" + field + value,
+		field + value + strings.ToUpper(field) + "null", field + value + `,"recovery_receipt_sha\u003256":` + value,
+	} {
+		if _, err := load(file + fields); err == nil {
+			t.Errorf("accepted %s", fields)
+		}
+	}
+}

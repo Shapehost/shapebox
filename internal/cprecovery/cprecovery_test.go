@@ -581,6 +581,7 @@ func TestTargetConfigurationSeparation(t *testing.T) {
 		t.Fatal("valid target refused", err)
 	}
 	for name, edit := range map[string]func(*config.Config){
+		"premature pin":      func(c *config.Config) { c.RecoveryReceiptSHA256 = strings.Repeat("a", 64) },
 		"no receipt":         func(c *config.Config) { c.RecoveryReceiptFile = "" },
 		"same origin fenced": func(c *config.Config) { c.ExternalOrigin = "https://original.example" },
 		"missing CA":         func(c *config.Config) { c.NodeCACertFile, c.NodeCAKeyFile, c.ExecutionSigningKeyFile = "", "", "" },
@@ -611,6 +612,49 @@ func TestReceiptGatesStartup(t *testing.T) {
 		writeSecret(t, p, raw)
 		return p
 	}
+	t.Run("exact receipt pin", func(t *testing.T) {
+		c := cfg
+		c.RecoveryReceiptFile = filepath.Join(privateDir(t), "receipt.json")
+		if err := createPrivateJSON(c.RecoveryReceiptFile, good); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(c.RecoveryReceiptFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.RecoveryReceiptSHA256 = sha256Hex(raw)
+		if _, err := LoadConfiguredReceipt(c); err != nil {
+			t.Fatal(err)
+		}
+		writeSecret(t, c.RecoveryReceiptFile, append(raw, ' '))
+		if _, err := LoadConfiguredReceipt(c); !errors.Is(err, errStartup) {
+			t.Fatal("accepted additional whitespace", err)
+		}
+		stale := good
+		stale.RestoredAt = stale.RestoredAt.Add(-time.Second)
+		c.RecoveryReceiptFile = write(stale)
+		if _, err := LoadConfiguredReceipt(c); !errors.Is(err, errStartup) {
+			t.Fatal("accepted older successful restore with identical authority", err)
+		}
+		c.RecoveryReceiptSHA256 = ""
+		if _, err := LoadConfiguredReceipt(c); err != nil {
+			t.Fatal("legacy configuration", err)
+		}
+		incomplete, wrongOrigin := good, good
+		incomplete.Completed = false
+		wrongOrigin.TargetOrigin = "https://other.example"
+		for _, invalid := range []Receipt{incomplete, wrongOrigin} {
+			data, err := json.Marshal(invalid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeSecret(t, c.RecoveryReceiptFile, data)
+			c.RecoveryReceiptSHA256 = sha256Hex(data)
+			if _, err := LoadConfiguredReceipt(c); !errors.Is(err, errStartup) {
+				t.Fatal("pin bypassed receipt validation", err)
+			}
+		}
+	})
 	t.Run("publication", func(t *testing.T) { testReceiptPublication(t, good) })
 	r, err := LoadReceipt(write(good))
 	if err != nil || r.CheckConfig(cfg) != nil || r.CheckKeys([]byte(m.NodeCACertPEM), signer.PublicKey()) != nil {

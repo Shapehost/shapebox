@@ -2,6 +2,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,6 +115,9 @@ type Config struct {
 	// restore. Startup refuses unless the protected receipt is complete and
 	// matches the database, configuration and loaded authority keys.
 	RecoveryReceiptFile string `json:"recovery_receipt_file,omitempty"`
+	// RecoveryReceiptSHA256 optionally pins the exact protected file bytes.
+	// Provision independently after a successful restore, before startup.
+	RecoveryReceiptSHA256 string `json:"recovery_receipt_sha256,omitempty"`
 	// TrustedProxyCIDRs lists the reverse proxies allowed to set
 	// X-Forwarded-For (see TrustedProxies). Empty trusts no proxy.
 	TrustedProxyCIDRs []string `json:"trusted_proxies,omitempty"`
@@ -139,7 +143,7 @@ func Load(path string) (Config, error) {
 	if len(data) > 65536 {
 		return c, errors.New("configuration exceeds limit")
 	}
-	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err = dec.Decode(&c); err != nil {
 		return c, err
@@ -148,8 +152,39 @@ func Load(path string) (Config, error) {
 	if err = dec.Decode(&extra); err != io.EOF {
 		return c, errors.New("configuration has trailing data")
 	}
+	if err := checkReceiptPinField(data, c.RecoveryReceiptSHA256); err != nil {
+		return c, err
+	}
 	return c, c.Validate()
 }
+
+// Inspect top-level names in the same bounded configuration buffer. The
+// legacy decoder folds case, merges duplicates and accepts null for strings.
+// None may turn an explicit pin into an unpinned startup.
+func checkReceiptPinField(data []byte, pin string) error {
+	const field = "recovery_receipt_sha256"
+	d := json.NewDecoder(bytes.NewReader(data))
+	if start, err := d.Token(); err != nil || start != json.Delim('{') {
+		return errors.New("configuration must be an object")
+	}
+	seen := false
+	var value json.RawMessage
+	for d.More() {
+		token, err := d.Token()
+		name, ok := token.(string)
+		if err != nil || !ok || d.Decode(&value) != nil {
+			return errors.New("invalid configuration field")
+		}
+		if strings.EqualFold(name, field) {
+			if seen || name != field || pin == "" {
+				return errors.New("recovery_receipt_sha256 must appear once with a nonempty value when provided")
+			}
+			seen = true
+		}
+	}
+	return nil
+}
+
 func (c Config) Validate() error {
 	if e := c.validateOIDC(); e != nil {
 		return e
@@ -168,6 +203,9 @@ func (c Config) Validate() error {
 	}
 	if e := c.validateLimits(); e != nil {
 		return e
+	}
+	if c.RecoveryReceiptSHA256 != "" && (c.RecoveryReceiptFile == "" || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(c.RecoveryReceiptSHA256)) {
+		return errors.New("recovery_receipt_sha256 requires recovery_receipt_file and 64 lowercase hexadecimal digits")
 	}
 	if c.RecoveryReceiptFile != "" {
 		if !filepath.IsAbs(c.RecoveryReceiptFile) || filepath.Clean(c.RecoveryReceiptFile) != c.RecoveryReceiptFile {

@@ -138,3 +138,26 @@ func TestUpgradeReconcileReceiptSource(t *testing.T) {
 		})
 	}
 }
+
+func TestUpgradeRestoreReceiptPin(t *testing.T) {
+	signer := upgradeReceiptSigner(t)
+	cfg, ca, r := upgradeRecoveryFixture(t, signer)
+	store, err := NewStoreWithExecutionKeys(nil, signer, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUpgradeReceipt(t, cfg, r)
+	raw, err := os.ReadFile(cfg.RecoveryReceiptFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.RecoveryReceiptSHA256 = upgradeHistoryHash(raw)
+	if _, _, err := store.upgradeRestoreReceipt(cfg, ca, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.RestoredAt = r.RestoredAt.Add(-time.Second)
+	writeUpgradeReceipt(t, cfg, r)
+	if _, _, err := store.upgradeRestoreReceipt(cfg, ca, nil); !errors.Is(err, ErrConflict) {
+		t.Fatal("review accepted a substituted receipt", err)
+	}
+}
