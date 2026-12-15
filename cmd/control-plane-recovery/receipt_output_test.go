@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/cprecovery"
@@ -35,5 +37,30 @@ func TestRestoreReceiptOutput(t *testing.T) {
 	}
 	if err := emit(io.Discard, make(chan int)); err == nil {
 		t.Fatal("accepted encoding failure")
+	}
+}
+
+func TestCommittedRestoreClosedOutput(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_CLOSED_RECEIPT_OUTPUT") == "1" {
+		emitCommittedRestore(cprecovery.Receipt{Completed: true})
+		os.Exit(0)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCommittedRestoreClosedOutput$")
+	cmd.Env = append(os.Environ(), "SHAPEBOX_TEST_CLOSED_RECEIPT_OUTPUT=1")
+	var stderr bytes.Buffer
+	cmd.Stdout = w
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !bytes.Contains(stderr.Bytes(), []byte("restore committed but receipt output failed")) {
+		t.Fatalf("missing post-commit warning: %v %q", err, stderr.String())
 	}
 }

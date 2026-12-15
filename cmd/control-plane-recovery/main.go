@@ -68,7 +68,18 @@ func main() {
 		}
 		os.Exit(1)
 	}
-	if err := emit(os.Stdout, result); err != nil && os.Args[1] == "restore" {
+	if os.Args[1] != "restore" {
+		_ = emit(os.Stdout, result)
+		return
+	}
+	emitCommittedRestore(result)
+}
+
+func emitCommittedRestore(result any) {
+	// On stdout Go normally exits on SIGPIPE before Write returns EPIPE.
+	// Only change signal handling once the restore has already committed.
+	signal.Ignore(syscall.SIGPIPE)
+	if err := emit(os.Stdout, result); err != nil {
 		// The operation may already have committed. A failed output is
 		// never a reason to run a restore or another mutation again.
 		fmt.Fprintln(os.Stderr, "control-plane-recovery: restore committed but receipt output failed. Keep the target offline and follow the interrupted restore procedure.")

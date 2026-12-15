@@ -275,7 +275,7 @@ Then it runs `pg_restore --single-transaction --exit-on-error --no-owner
 selected schema, migration rows and checksums, inventory and [publication references
 and excluded counts](../reports/s32-restored-publications-2026-12-14.md) before fencing. Keys are installed `0600`
 only after that commit, and the receipt is written last. On failure after
-`pg_restore` starts, the tool attempts full node fencing and an incomplete
+`pg_restore` starts and before receipt commit, the tool attempts full node fencing and an incomplete
 receipt. If restore fails or its result is unknown, keep the target offline.
 Follow the [interrupted restore procedure](#interrupted-restore) and retry
 in a fresh installation.
@@ -309,7 +309,7 @@ to the exact bytes from this restore before the first start.
 
 Preserve both fields through configuration changes and CA rotation.
 An authorized receipt change needs a separate review and updated pin.
-Older binaries may reject the additional configuration field. Existing
+Older binaries that reject unknown configuration fields refuse this setting. Existing
 configurations that omit the digest keep their previous behavior.
 The pin detects changes to the receipt, including whitespace. It cannot
 detect replacement of both the configuration and the receipt, prove
@@ -457,7 +457,7 @@ exports keys and takes the backup, a marker row is written, the source schema
 and server are destroyed, and the CLI restores into the separate target server,
 after which the real control plane is started and the startup gate is probed
 with impersonating origin, wrong execution key, the source's keys, tampered
-receipt and missing receipt. The key bundle is checked with
+receipt, missing receipt and a whitespace-only change to a pinned receipt. The key bundle is checked with
 `verify-key-bundle` on the custody side and is not given to the restore. `... test WORKDIR` runs the integration test with negative cases.
 Set `SHAPEBOX_DR_GO` to the pinned Go 1.27.3 binary.
 
@@ -582,7 +582,12 @@ Limits:
 ## Interrupted restore
 
 **If restore exits unsuccessfully or its result is unknown, keep the target
-offline.** On a reported error after `pg_restore` starts, the tool attempts
+offline.** An output error after the restore has committed can cause a
+nonzero exit even with a complete receipt. No additional fencing runs
+in that case. A takeover target may retain active node identities.
+Keep the source fenced and never rerun the restore against this target.
+
+On a restore error after `pg_restore` starts but before receipt commit, the tool attempts
 full node fencing, even during takeover, and tries to write an incomplete
 receipt. The [interruption test](../reports/s32-interrupted-restore-2026-12-14.md)
 covers loss of the database tool's success signal and a failure to create
