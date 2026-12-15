@@ -38,3 +38,34 @@ without skips. Guest setter tests used a callback. No clock was changed.
 The fixture does not establish restored vsock continuity, guest clock
 correction after a real pause, session recovery or installed Android
 readiness. Those require installed evidence on the selected release.
+
+## Boot identity and disk probes on 15 December
+
+At `fbaa0087b`, a successful exec result accompanied by unrelated
+readiness metadata or another operation's result still supplied stdout
+to the [boot and disk checks](../../internal/hostruntime/persistent_linux.go).
+The [framed tests](../../internal/hostruntime/guest_probe_test.go)
+reproduced all 15 combinations for each of the two request IDs.
+At `88e4b1e25` the [probe client](../../internal/hostruntime/guestclient.go)
+uses the same response checks as the checkpoint date observation.
+All 30 mixed responses failed with no stdout. Both clean controls
+returned their expected bytes. The smoke boot and block probes use the
+same client.
+
+A second test closed the first connection one byte before the end of
+the boot reply. The client reported unexpected EOF and returned no boot
+ID. A second explicit request on the same Unix socket path completed a
+new handshake and returned the expected boot ID. The client did not
+automatically retry the interrupted command.
+
+```sh
+go test -count=10 -race -shuffle=on -run '^Test(CheckpointClock|Guest(Frame|Rejects|Deadline|ExecRejects|ExecReconnect))' ./internal/hostruntime
+```
+
+All 11 tests passed ten times each on macOS ARM64 with Go 1.27.3.
+The same selection passed ten times each in a network-disabled Linux
+ARM64 container with a read-only root and no capabilities, using a
+cross-compiled test binary without cgo or race detection. The socket
+fixtures execute no guest commands. They do not prove an installed
+vsock reset, session survival or peer preservation across helper loss.
+M0-08 and M5-03 remain open. The bounded M5-04 result is unchanged.
