@@ -263,6 +263,17 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   `over_bound`. **The entry the run just verified is never deleted either**,
   even when a skewed database clock gave it an older snapshot time than an
   earlier entry.
+- **Changes during retention** — The job records the current entry's
+  identity before invoking the off-site hook. If that entry disappears
+  or changes by the retention scan, the job reports a refusal and keeps
+  every verified backup. Before each planned deletion of a verified
+  backup it checks the newest ranked entry and the current entry again.
+  A change stops the plan and triggers a new inventory for status only.
+  The job also rechecks each deletion target, including failed attempts.
+  It compares directory and file identities, names, modes, sizes,
+  modification times and the decoded verification record. Never change
+  files in the backup root while the job runs. These checks cannot
+  detect every concurrent write or replace a restore test.
 - **Future-dated entries**: a verified entry whose snapshot time is more than
   15 minutes after the job's clock (a database or host clock that was ahead)
   is not ranked, so it cannot hold the newest place and mask the staleness

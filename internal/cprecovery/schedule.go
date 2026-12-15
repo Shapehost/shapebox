@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -478,6 +479,11 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		st.Encrypted = record.Encrypted
 		return true
 	}()
+	// Pin the verified entry before handing its path to the off-site hook.
+	var current backupEntry
+	if ok {
+		current = inspectEntry(entry)
+	}
 	st.Success = ok
 	if c.CustodyIdentityFile != "" {
 		ki := KeyIdentityStatus{Result: KeyIdentitySkipped}
@@ -496,10 +502,6 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		}
 	}
 	clock.begin("retention")
-	current := ""
-	if ok {
-		current = st.Backup
-	}
 	st.Retention = s.pruneRun(st.Success, current, st.KeyIdentity)
 	clock.end()
 	st.Stages = clock.stages
@@ -586,6 +588,8 @@ type backupEntry struct {
 	Record   BackupRecord
 	Bytes    int64
 	Foreign  bool
+	dir      os.FileInfo
+	files    []entryFile
 }
 
 // scanEntries lists the entries of root, oldest name first. An entry with an
@@ -601,26 +605,51 @@ func scanEntries(root string) ([]backupEntry, error) {
 		if !entryName.MatchString(d.Name()) {
 			continue
 		}
-		e := backupEntry{Name: d.Name(), Path: filepath.Join(root, d.Name())}
-		files, err := entryListing(e.Path)
-		if err != nil {
-			e.Foreign = true
-		}
-		for _, f := range files {
-			e.Bytes += f.size
-		}
-		if !e.Foreign {
-			e.Record, e.Verified, e.Foreign = readRecord(e.Path, e.Name, files)
-		}
+		e := inspectEntry(filepath.Join(root, d.Name()))
 		out = append(out, e)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
+func inspectEntry(path string) backupEntry {
+	e := backupEntry{Name: filepath.Base(path), Path: path}
+	e.dir, _ = os.Lstat(path)
+	files, err := entryListing(path)
+	e.Foreign = err != nil || e.dir == nil
+	for _, f := range files {
+		e.Bytes += f.size
+	}
+	if !e.Foreign {
+		e.files = files
+		e.Record, e.Verified, e.Foreign = readRecord(path, e.Name, files)
+	}
+	return e
+}
+
+// Recheck the directory, every listed file and the verification decision.
+// A private replacement can have the same size and even identical bytes.
+func (e backupEntry) unchanged(current backupEntry) bool {
+	same := func(a, b os.FileInfo) bool {
+		return a != nil && b != nil && os.SameFile(a, b) && a.Mode() == b.Mode() &&
+			a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+	}
+	if e.Name != current.Name || e.Foreign || current.Foreign || !same(e.dir, current.dir) || len(e.files) != len(current.files) ||
+		e.Verified != current.Verified || !reflect.DeepEqual(e.Record, current.Record) {
+		return false
+	}
+	for i, f := range current.files {
+		if e.files[i].name != f.name || !same(e.files[i].info, f.info) {
+			return false
+		}
+	}
+	return true
+}
+
 type entryFile struct {
 	name string
 	size int64
+	info os.FileInfo
 }
 
 // entryListing returns the entry's files; it fails for anything but a
@@ -648,13 +677,14 @@ func entryListing(path string) ([]entryFile, error) {
 	if len(names) > maxEntryFiles {
 		bad = errors.New("entry holds too many files")
 	}
+	sort.Strings(names)
 	for _, n := range names {
 		fi, err := os.Lstat(filepath.Join(path, n))
 		if err != nil {
 			bad = errors.New("entry file unavailable")
 			continue
 		}
-		out = append(out, entryFile{n, fi.Size()})
+		out = append(out, entryFile{n, fi.Size(), fi})
 		if !entryFiles[n] || !fi.Mode().IsRegular() {
 			bad = errors.New("entry holds an unexpected file")
 			continue
@@ -862,20 +892,49 @@ func planPrune(entries []backupEntry, p RetentionPolicy, includeVerified bool, c
 // Sealed entries cannot be matched against the custodian's keys without
 // opening them. Preserve every verified recovery point until the current
 // verified backup is covered. Incomplete attempts still rotate normally.
-func (s ScheduleRun) pruneRun(ok bool, current string, identity *KeyIdentityStatus) RetentionStatus {
+func (s ScheduleRun) pruneRun(ok bool, current backupEntry, identity *KeyIdentityStatus) RetentionStatus {
 	covered := s.Config.CustodyIdentityFile == "" || (identity != nil && identity.Result == KeyIdentityExported)
 	return s.prune(ok && covered, current)
 }
 
+// Only the protected entry may represent its name in this inventory.
+// Do not let a different, apparently valid copy mask a missing backup.
+func matchProtectedEntry(entries []backupEntry, pin backupEntry) bool {
+	for i, e := range entries {
+		if e.Name == pin.Name {
+			if pin.Verified && pin.unchanged(e) {
+				return true
+			}
+			entries[i].Foreign, entries[i].Verified = true, false
+			break
+		}
+	}
+	return false
+}
+
 // prune applies at most MaxDeletionsPerRun planned deletions, logging each.
-func (s ScheduleRun) prune(includeVerified bool, current string) RetentionStatus {
+func (s ScheduleRun) prune(includeVerified bool, current backupEntry) RetentionStatus {
 	p := s.Config.Retention
 	entries, err := scanEntries(s.Config.BackupRoot)
 	if err != nil {
 		s.log("retention_refused", map[string]any{"reason": "backup root listing failed"})
 		return RetentionStatus{MaxBytes: p.MaxTotalBytes, Deleted: []DeletedEntry{}, Refused: 1}
 	}
-	actions, st := planPrune(entries, p, includeVerified, current, s.now())
+	foundCurrent := current.Name == "" || matchProtectedEntry(entries, current)
+	now := s.now()
+	actions, st := planPrune(entries, p, includeVerified && foundCurrent, current.Name, now)
+	if !foundCurrent {
+		st.Refused++
+		s.log("retention_refused", map[string]any{"name": current.Name, "reason": "current backup missing or changed"})
+	}
+	// Clock skew may make this run's entry different from the newest.
+	// Keep both observations and never substitute a different entry.
+	var protected []backupEntry
+	for _, e := range entries {
+		if e.Verified && (e.Name == current.Name || e.Name == st.NewestVerified) {
+			protected = append(protected, e)
+		}
+	}
 	if st.FutureDated > 0 {
 		s.log("retention_future_snapshot", map[string]any{"count": st.FutureDated, "max_skew_seconds": int(maxSnapshotSkew.Seconds())})
 	}
@@ -884,6 +943,32 @@ func (s ScheduleRun) prune(includeVerified bool, current string) RetentionStatus
 			st.Deferred = len(actions) - i
 			s.log("retention_deferred", map[string]any{"count": st.Deferred, "max_deletions_per_run": p.MaxDeletionsPerRun})
 			break
+		}
+		if a.entry.Verified {
+			stable := len(protected) > 0
+			for _, e := range protected {
+				if !e.unchanged(inspectEntry(e.Path)) {
+					stable = false
+					break
+				}
+			}
+			if !stable {
+				// Stop this plan. Refresh counts for the status file only.
+				s.log("retention_refused", map[string]any{"name": a.entry.Name, "reason": "protected backup missing or changed"})
+				fresh := RetentionStatus{MaxBytes: p.MaxTotalBytes}
+				if latest, err := scanEntries(s.Config.BackupRoot); err == nil {
+					for _, pin := range protected {
+						matchProtectedEntry(latest, pin)
+					}
+					_, fresh = planPrune(latest, p, false, current.Name, now)
+				}
+				fresh.Refused, fresh.Deferred, fresh.Deleted = st.Refused+1, len(actions)-i-1, st.Deleted
+				if fresh.Deferred > 0 {
+					s.log("retention_deferred", map[string]any{"count": fresh.Deferred, "reason": "protected backup missing or changed"})
+				}
+				fresh.OverBound = fresh.StoredBytes > p.MaxTotalBytes
+				return fresh
+			}
 		}
 		if err := deleteEntry(a.entry); err != nil {
 			st.Refused++
@@ -910,10 +995,11 @@ var removeEntryFile = os.Remove
 // deleteEntry removes one entry: the record first, so a partly deleted entry
 // is never taken for verified, then only the known files, then the directory.
 func deleteEntry(e backupEntry) error {
-	files, err := entryListing(e.Path)
-	if err != nil {
-		return err
+	current := inspectEntry(e.Path)
+	if !e.unchanged(current) {
+		return errors.New("backup entry changed after retention scan")
 	}
+	files := current.files
 	sort.Slice(files, func(i, j int) bool { return files[i].name == recordFile && files[j].name != recordFile })
 	for i, f := range files {
 		if err := removeEntryFile(filepath.Join(e.Path, f.name)); err != nil {
