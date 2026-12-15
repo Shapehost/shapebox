@@ -134,3 +134,25 @@ verdict. Six failed because the first tenant lacked required work.
 Only the Go harness checked private event order and operation identities.
 The summary checks establish count bounds. Installed load measurements,
 storage pressure and guest recovery remain open.
+
+### Canary and publication verdicts
+
+At `2463c2f1e` the reader accepted five checkpoint cycles with canaries
+enabled when only one verification qualified or the verification verdict
+was absent. It also accepted a passing publication verdict for four of
+five attempts. The updated reader rejects those reports. A report that
+correctly fails with four verified restores and one failed attempt still
+ends the ladder normally.
+
+A temporary fixture generated twelve version 1 recordings using the Go
+[recorder](../../internal/soak/record.go) and [BuildReport](../../internal/soak/report.go).
+With canaries on and off, it covered disabled publication, success,
+missing attempts, invalid operation identity, a failed attempt and mixed
+success and failure. The Python step decisions agreed with all twelve
+reports, including eight failures. This comparison used synthetic events
+and single-tenant steps only.
+
+All 98 proposal tests passed with warnings as errors on Python 3.9.6,
+3.11.15, 3.12.13 and 3.13.13. Four focused Go tests passed with the race
+detector. Historical unversioned receipts keep their previous treatment.
+Installed workload evidence remains outstanding.

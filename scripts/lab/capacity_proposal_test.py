@@ -144,6 +144,83 @@ class RecordedRunTests(unittest.TestCase):
         with self.assertRaisesRegex(cp.ReceiptError, "run_checkpoint_cycles"):
             self.build()
 
+    def test_canary_verdict_bounds_checkpoint_cycles(self):
+        self.run["state_canary"] = True
+        self.run["mix"]["checkpoint_cycle"] = 1
+        self.rep["actions"].append(dict(self.rep["actions"][1], action="canary_verify"))
+        self.run["records"]["events.jsonl"]["rows"] += 5
+        cycles = dict(name="run_checkpoint_cycles", target="v1", status="pass", final=5)
+        self.rep["checks"].append(cycles)
+        check = dict(name="run_canary_verifications", target="v1", status="pass", final=5)
+        for extra in ([], [check, check], [dict(check, target="peer")],
+                      [dict(check, status="skipped")], [dict(check, final=True)],
+                      [dict(check, final=1)], [dict(check, final=6)]):
+            with self.subTest(extra=extra), self.assertRaisesRegex(cp.ReceiptError, "run_canary_verifications"):
+                self.build(rep=dict(self.rep, checks=self.rep["checks"] + extra))
+        self.rep["checks"].append(check)
+        self.assertTrue(self.build())
+        # Stop/start and snapshot restore verifications can raise this total.
+        cycles["final"] = 2
+        self.assertTrue(self.build())
+        check["status"], self.rep["pass"] = "fail", False
+        del check["final"]
+        with self.assertRaisesRegex(cp.ReceiptError, "run_canary_verifications"):
+            self.build()
+        cycles["status"] = "fail"
+        del cycles["final"]
+        self.assertFalse(self.build())
+
+    def test_canary_verdict_without_checkpoint_workload(self):
+        self.run["state_canary"] = True
+        with self.assertRaisesRegex(cp.ReceiptError, "run_canary_verifications"):
+            self.build()
+        self.rep["checks"].append(dict(name="run_canary_verifications", target="v1", status="fail"))
+        self.rep["pass"] = False
+        self.assertFalse(self.build())
+        del self.run["state_canary"]
+        with self.assertRaisesRegex(cp.ReceiptError, "run_canary_verifications"):
+            self.build()
+
+    def test_publication_requires_all_attempts_verified(self):
+        self.run["mix"]["publication_restore"] = 1
+        check = dict(name="run_publication_restores", target="v1", status="pass", final=5)
+        action = dict(self.rep["actions"][1], action="publication_restore")
+        self.rep["actions"].append(action)
+        self.run["records"]["events.jsonl"]["rows"] += 5
+        for extra in ([], [check, check], [dict(check, target="peer")],
+                      [dict(check, final=4)], [dict(check, final=6)], [dict(check, status="skipped")]):
+            with self.subTest(extra=extra), self.assertRaisesRegex(cp.ReceiptError, "run_publication_restores"):
+                self.build(rep=dict(self.rep, checks=self.rep["checks"] + extra))
+        self.rep["checks"].append(check)
+        self.assertTrue(self.build())
+        check["status"], self.rep["pass"] = "fail", False
+        with self.assertRaisesRegex(cp.ReceiptError, "run_publication_restores"):
+            self.build()
+        # A nominal success can lack a valid operation ID. The harness
+        # counts only the other four verified restores and fails this run.
+        check["final"] = 4
+        self.assertFalse(self.build())
+        action.update(failures=1, errors={"timeout": 1})
+        self.assertFalse(self.build())
+        check["status"], self.rep["pass"] = "pass", True
+        with self.assertRaisesRegex(cp.ReceiptError, "run_publication_restores"):
+            self.build()
+
+    def test_optional_publication_weight_and_zero_verdict(self):
+        self.assertTrue(self.build())
+        self.run["mix"]["publication_restore"] = 0
+        self.assertTrue(self.build())
+        self.rep["checks"].append(dict(name="run_publication_restores", target="v1", status="fail"))
+        self.rep["pass"] = False
+        with self.assertRaisesRegex(cp.ReceiptError, "run_publication_restores"):
+            self.build()
+        self.run["mix"]["publication_restore"] = 1
+        self.assertFalse(self.build())
+        for weight in (None, False, -1, 1.0, 2**63):
+            self.run["mix"]["publication_restore"] = weight
+            with self.subTest(weight=weight), self.assertRaisesRegex(cp.ReceiptError, "mix.publication_restore"):
+                self.build()
+
     def test_failed_tenant_cannot_borrow_a_cycle(self):
         self.run["mix"]["checkpoint_cycle"] = 1
         self.rep["checks"].append(dict(name="run_checkpoint_cycles", target="v1", status="pass", final=1))

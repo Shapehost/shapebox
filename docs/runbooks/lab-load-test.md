@@ -339,8 +339,17 @@ For version 1 recordings with a passing `recorded_run`, keep both
 zero weights. A positive weight requires exactly one corresponding
 `run_checkpoint_cycles` or `run_storage_pressure` verdict in that tenant's
 `report.json`. A disabled action has no such verdict. Each count must fit
-the successful action totals. With canaries enabled, checkpoint cycles also
-need enough successful verifications.
+the successful action totals.
+
+With `state_canary` enabled, require a `run_canary_verifications` verdict
+even when checkpoint cycles are disabled. The count must cover every
+verified checkpoint cycle. Stop/start and snapshot restore checks can
+raise the total. It cannot exceed successful `canary_verify` actions.
+
+A positive `mix.publication_restore` requires `run_publication_restores`.
+The harness can omit a zero weight. Passing requires at least one attempt
+and verification of every attempt. One unverified restore fails the run
+even when the verified count is positive.
 
 A failed verdict stops the ladder even if another tenant passes. Missing,
 skipped, duplicate or contradictory evidence gives exit 2. If a version 1
