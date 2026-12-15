@@ -70,6 +70,8 @@ func testColdOwnerLifecycle(t *testing.T, s *Store, db *sql.DB, ctx context.Cont
 	status.OperationID = c.OperationID
 	status.CommandSHA256 = c.SHA256()
 	status.State = "running"
+	status.GuestBootID = "01234567-89ab-cdef-0123-456789abc123"
+	status.Evidence.GuestBootID = status.GuestBootID
 	status.StoppedAt = nil
 	status.StartedAt = time.Now().UTC()
 	status.Evidence.CleanupVerified = false
@@ -78,7 +80,13 @@ func testColdOwnerLifecycle(t *testing.T, s *Store, db *sql.DB, ctx context.Cont
 	}
 	current := *c
 	for _, key := range []string{"cold-owner-warm-one", "cold-owner-warm-two"} {
+		checkColdOwnerSuspendAnchor(t, s, db, ctx, current, key, saved)
+		previous := current
 		current = warmCleanupCycle(t, s, ctx, cert, current, key)
+		source := current.CheckpointResume.Manifest.Source
+		if source.GuestBootID != status.GuestBootID || source.StartOperationID != previous.OperationID || source.StartCommandSHA256 != previous.SHA256() || source.DiskOwnerOperationID != cold.OperationID {
+			t.Fatal("wrong checkpoint source after recovered-owner restart")
+		}
 		if current.ColdOrigin == nil || current.ColdOrigin.SHA256() != c.ColdOrigin.SHA256() || current.DiskOwnerOperationID != cold.OperationID {
 			t.Fatal("lost cold ownership")
 		}
@@ -143,4 +151,54 @@ func testColdOwnerLifecycle(t *testing.T, s *Store, db *sql.DB, ctx context.Cont
 	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM machine_checkpoint_reservations r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id=$1 AND r.released_at IS NULL`, current.MachineID).Scan(&held); err != nil || held != 0 {
 		t.Fatal("checkpoint hold", held, err)
 	}
+}
+
+// A valid collection receipt for the same cleanup command cannot replace
+// the one pinned by the ordinary restart or by its warm successor.
+func checkColdOwnerSuspendAnchor(t *testing.T, s *Store, db *sql.DB, ctx context.Context, current Command, key string, saved []byte) {
+	t.Helper()
+	var receipt hostruntime.CheckpointCleanupResult
+	if err := json.Unmarshal(saved, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	origin := *current.ColdOrigin
+	if coldReceiptHash(receipt) != origin.SourceCleanupSHA256 {
+		t.Fatal("original collection receipt not pinned")
+	}
+	receipt.CompletedAt = receipt.CompletedAt.Add(time.Microsecond)
+	origin.SourceCleanupSHA256 = coldReceiptHash(receipt)
+	if origin.SHA256() == current.ColdOrigin.SHA256() || !origin.ValidFor(*receipt.Command.Cold, receipt) {
+		t.Fatal("replacement must be independently valid and distinct")
+	}
+	replacement, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(raw []byte) {
+		t.Helper()
+		var id string
+		if err := db.QueryRowContext(ctx, `UPDATE machine_checkpoint_cold_recoveries SET source_cleanup_receipt=$2 WHERE operation_id=$1 RETURNING operation_id`, current.DiskOwnerOperationID, string(raw)).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holds := func() string {
+		t.Helper()
+		var ids string
+		if err := db.QueryRowContext(ctx, `SELECT COALESCE(string_agg(c.id,',' ORDER BY c.id),'')
+            FROM machine_checkpoint_reservations r JOIN machine_checkpoints c ON c.id=r.checkpoint_id
+            WHERE c.machine_id=$1 AND r.released_at IS NULL`, current.MachineID).Scan(&ids); err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	before := holds()
+	write(replacement)
+	if _, replay, err := s.Suspend(ctx, "operator", execProject, current.MachineID, key); !errors.Is(err, ErrConflict) || replay {
+		t.Fatal("changed collection anchor", replay, err)
+	}
+	var allocated bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE project_id=$1 AND action='machine.suspend' AND idempotency_key=$2)`, execProject, key).Scan(&allocated); err != nil || allocated || holds() != before {
+		t.Fatal("refusal changed suspend allocation", allocated, err)
+	}
+	write(saved)
 }

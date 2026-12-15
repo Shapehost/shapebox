@@ -124,9 +124,9 @@ go test -p 1 -race -count=3 -tags integration -timeout=5m -run '^Test(LocalRecov
   revocation elsewhere can still charge a user's budget on unauthenticated
   routes for up to ten minutes (SEC-22). Matching login statuses and bodies
   leave response-time equality unmeasured (SEC-20).
-- INS-13 still needs a provider logout and disablement policy and a real
-  process restart with an outstanding flow. Recreating a service object
-  exercises database persistence only.
+- [Pending login across a process restart](../reports/oidc-process-restart-2026-12-15.md)
+  passed five times with a synthetic issuer. INS-13 still needs a provider
+  logout and disablement policy and verification with that provider.
 - For [proposed server clients](server-client-trust.md), bind approval to
   the session, original authentication time, policy version and membership
   version. Require fresh authentication under the current policy and reject

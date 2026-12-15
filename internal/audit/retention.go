@@ -92,6 +92,10 @@ func ReviewRetention(ctx context.Context, db *sql.DB) (RetentionReview, error) {
 	if err != nil {
 		return RetentionReview{}, err
 	}
+	return s.review(receipt)
+}
+
+func (s *retentionScan) review(receipt Receipt) (RetentionReview, error) {
 	if receipt.Result != ResultPassUnanchoredTail || receipt.Events != s.Events {
 		return RetentionReview{}, ErrBrokenChain
 	}

@@ -25,7 +25,7 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "reader.url")
-	if err := os.WriteFile(file, []byte(f.RuntimeURL+"\n"), 0600); err != nil {
+	if err := os.WriteFile(file, []byte(auditReaderDSN(t, f)+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	check := func(code int, report bool) audit.RetentionReport {
@@ -133,6 +133,7 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 			candidate(1, true, &boundary)
 		case 0:
 			boundary.FirstRetainedSeq = row.Seq
+			checkSignedRetentionBoundary(t, file, boundary, hash)
 			candidate(1, true, &boundary)
 			if r := check(1, true); r.Events != audit.PageSize || r.ExpiredPrefix != audit.PageSize-1 || r.BlockedExpired != 0 || r.Future != 0 {
 				t.Fatal(r)

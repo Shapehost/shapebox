@@ -2218,6 +2218,29 @@ inputs. At `abf5b012a` the [cadence test](../../../internal/audit/checkpoint_inp
 verified 115,200 synthetic signatures in 59,216,895 bytes, equivalent to
 400 days at five-minute intervals. It did not process real events or
 exercise database comparison at that volume.
+
+At `323bad2d22bf19ac3badc5bd7a6f87f50ca11dfd`, the
+[PostgreSQL comparison](../../../internal/audit/checkpoint_cadence_integration_test.go)
+passed in 19.50 seconds on macOS ARM64 with Go 1.27.3. The recorder wrote
+115,200 synthetic events to a disposable PostgreSQL 16.16 cluster on
+loopback with the append-only triggers enabled. After revoking audit write
+access, the test signed one checkpoint per event with a fixture key.
+The parser accepted 58,756,095 bytes. The verifier covered every event
+without an unsigned tail. Changing the final checkpoint hash and signing
+it again returned `anchor_mismatch` at sequence 115,200 with no coverage.
+The temporary cluster was stopped and removed.
+
+To repeat on a disposable superuser test database, set
+`SHAPEBOX_TEST_DATABASE_URL` and require an explicit pass.
+
+```sh
+SHAPEBOX_TEST_AUDIT_CADENCE=1 go test -tags integration -count=1 -v -timeout=5m \
+  -run '^TestCheckpointCadencePostgreSQL$' ./internal/audit
+```
+
+Only checkpoint timestamps simulated five-minute intervals. The database
+clock supplied event times during the run. This checks record count and
+comparison behavior, with no evidence of sustained load or 400-day expiry.
 Production signing, export, freshness and retention enforcement remain open.
 
 ## Locked teardown comparison on 15 December
@@ -2263,3 +2286,30 @@ records the comparison across all eight areas and the redacted history
 scan. A fresh GitHub readback at 04:05 UTC confirmed G1 ruleset 29519131
 on both branches. The owner review, production signing and formal release
 decision remain open.
+
+## Guest images and process restarts on 15 December
+
+- [Four image builds](../../reports/desktop-rebuild-2026-12-15.md) verified
+  the guest agent from `4b4fd2469`. Each pair matched on disks and package
+  inputs. Six desktop metadata files differed. Lab02 shut down cleanly.
+  Installed L02 acceptance remains open.
+- [INS-13](../../reports/oidc-process-restart-2026-12-15.md) exercised login
+  across separate processes against an isolated database. Deployment-specific
+  provider and MFA checks remain open.
+- [CKP-21](../../reports/checkpoint-publication-2026-12-14.md#interrupted-artifact-writes-on-15-december)
+  exercised four interrupted artifact writes. The combined branch passed
+  three race-enabled repetitions. Installed recovery remains open.
+
+## Audit boundaries and recovery admission on 15 December
+
+- [S37](../../operator/audit.md#compare-the-retention-boundary) now compares
+  a signed checkpoint with the final event in the continuous expired prefix.
+  The [database test](../../../internal/audit/retention_checkpoint_integration_test.go)
+  includes a concurrent commit between pages. Hold status remains unknown.
+  Real checkpoint export, custody and expiry enforcement remain open.
+- [CKP-26](../../reports/s28-restart-ancestry-2026-12-14.md) refused a
+  substituted collection receipt after restart and warm resume. Restoring
+  the original receipt permitted retry. Installed histories remain open.
+- [SNP-15](../../reports/s23-compressed-admission-2026-12-15.md) verified
+  refusal and accounting with a simulated independent backend. Compressed
+  admission stays disabled and independent durability remains unqualified.

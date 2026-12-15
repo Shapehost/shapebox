@@ -842,6 +842,14 @@ verified event in one read-only repeatable snapshot. It requires a reader
 role. The [detached comparison](../operator/audit.md#compare-detached-checkpoints) has its own report. The original CLI receipt remains hash-only. All database verification paths
 now require permanent base tables and refuse reads subject to row filtering.
 
+The optional [retention comparison](../operator/audit.md#compare-the-retention-boundary)
+uses the same snapshot for event ages and signatures. The [paging test](../../internal/audit/retention_checkpoint_integration_test.go)
+commits a fresh event during verification. The first review sees only
+the original 1,000 expired events. A subsequent review sees the new event
+and an older event behind it. The candidate stays at sequence 1,000.
+A signature on a later event alone cannot establish the exact boundary.
+No comparison checks legal holds, creates a checkpoint or removes events.
+
 This implementation covers the initial unpruned epoch. Sequence numbers
 start at one, so the sequence determines the event count. The internal
 framing follows §3.1 with the §2.4 length prefixes. The installation ID

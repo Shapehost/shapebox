@@ -1,0 +1,20 @@
+check_ok builder_exit_0
+check_ok root_0700
+check_ok no_builder_unit_or_mount
+check_ok sha256sums_all
+check_ok sums_agent_row
+check_ok embedded_agent
+check_ok manifest
+check_ok file_stream_enabled
+apt_snapshot_index_files=15
+check_ok apt_indexes_kept
+check_ok hello_listed
+check_ok hello_absent
+== pins for the install-tool pin PR
+f10ad7932e77fbd05cd4d855761d9d978cbd87f45761aca0a158f956cf2c0dc4  root.ext4
+543a7a2d4a43a49f40257e9f8c425b07447d27be1f0e7222777dfddb7e69f828  data.ext4
+ed12456dc8be6d37fc7de32c0b33b7d90c0bcfd625d6ef666f3b6f7bf629b013  build-manifest.json
+3a1746b4cf82cac03f924bdd1516bd919d450a0ade1ed88c4565b8ae6d61c86f  SHA256SUMS
+7e0c5228c95f6bfa720bf13f9ebcf7ccd97bab531c6cb1eaf03a3e1912853f9f  build.log
+{'version': 1, 'base_url': 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz', 'snapshot_url': 'https://snapshot.ubuntu.com/ubuntu/20261111T000000Z', 'source_date_epoch': 1794355200, 'root_bytes': 4294967296, 'template': 'linux-desktop', 'desktop_policy': 'rfb3.8-raw-v1', 'firefox_version': '160.0', 'data_bytes': 1073741824, 'qualified': False, 'reproducibility_verified': False}
+CANDIDATE_OK

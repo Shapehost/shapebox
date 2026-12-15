@@ -1,0 +1,12 @@
+desktop candidate-nLMlpl6r candidate-CFjHoTuz
+identical root.ext4
+identical data.ext4
+identical packages.tsv
+identical apt-inputs.sha256
+  332 candidate-nLMlpl6r/packages.tsv
+  264 candidate-nLMlpl6r/apt-inputs.sha256
+  596 total
+/dev/vdb /data ext4 defaults 0 0
+root.ext4.normalization.json differing fields ['image_before_sha256']
+data.ext4.normalization.json differing fields ['image_before_sha256']
+build-manifest.json differing fields ['inputs']

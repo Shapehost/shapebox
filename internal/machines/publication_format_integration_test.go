@@ -93,8 +93,10 @@ func historicalV2Publication(t *testing.T, s *Store, db *sql.DB, ctx context.Con
 	if _, e = db.ExecContext(ctx, `UPDATE snapshot_publication_dispatch SET command=$2,command_sha256=$3 WHERE publication_id=$1`, p.ID, string(raw), c.SHA256()); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.AuthorizePublication(ctx, cert, p.ID, c.SHA256(), executiongrant.SnapshotExportReadScope, b); !errors.Is(e, ErrNoCapacity) {
-		t.Fatal("fresh read allowed", e)
+	for _, scope := range []string{executiongrant.SnapshotExportBeginScope, executiongrant.SnapshotExportReadScope} {
+		if _, e = s.AuthorizePublication(ctx, cert, p.ID, c.SHA256(), scope, b); !errors.Is(e, ErrNoCapacity) {
+			t.Fatal("fresh export authority", scope, e)
+		}
 	}
 	b.Enabled = false
 	result := PublicationResult{Command: *c, ManifestSHA256: strings.Repeat("e", 64)}

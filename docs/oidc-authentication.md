@@ -47,14 +47,14 @@ OIDC login issues the existing12-hour local session. Local logout does not log o
 
 ## Acceptance checklist and remaining coverage
 
-The items below define the full intended coverage, not a claim that every item was executed. The linked report identifies actual checks. Process restart with an outstanding OIDC flow and live stream-specific revocation were not exercised in this increment; database persistence/concurrency and existing session-authority integration provide narrower evidence. Real-provider MFA and back-channel logout remain unqualified.
+The items below define the full intended coverage, not a claim that every item was executed. The linked report identifies actual checks. A [later process restart drill](reports/oidc-process-restart-2026-12-15.md) preserved one pending flow and rejected callbacks consumed before or after restart. The drill used a synthetic issuer and did not exercise live stream-specific revocation. Real-provider MFA and back-channel logout remain unqualified.
 
 - Actual HTTPS browser redirect/provider login/callback, authenticated dashboard reload, local logout and mobile layout using a disposable issuer.
 - Wrong/missing/replayed state, wrong browser binding, duplicate callback parameters, wrong nonce, wrong issuer/audience/authorized-party, expired token, unsupported algorithm and invalid signature fail without a session.
 - Concurrent callbacks consume at most once, including before token exchange; callback retry after an ambiguous exchange cannot reuse the code.
 - Unknown identity, matching-email-but-unmapped identity, disabled account and removed mapping fail. Binding/unbinding preserves user roles and project memberships.
 - Concurrent unbind/login cannot leave newly authorized sessions after the unbind boundary; all affected sessions are revoked atomically. Existing project/stream authorization checks reject revoked authority.
-- Five-minute expiry and1024-flow capacity fail closed without unbounded growth; process restart preserves valid flow semantics and does not revive consumed state.
+- Five-minute expiry and 1024-flow capacity fail closed without unbounded growth; process restart preserves valid flow semantics and does not revive consumed state.
 - Provider outage, discovery/JWKS failure and signing-key rotation behave within the supported contract. Local login/recovery remain usable during provider failure.
 - No state secrets, authorization codes, verifier/client secrets or provider tokens appear in logs, screenshots, URLs after callback cleanup, database audit metadata or committed evidence. Callback query-bearing access logging must be controlled.
 - Disposable PostgreSQL concurrency/rollback tests, focused source checks, exact-source review and real browser receipts precede acceptance. Final cleanup removes owned issuer/server/schema/credentials while preserving existing applications.
