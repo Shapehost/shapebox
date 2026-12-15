@@ -81,10 +81,33 @@ type CheckpointReview struct {
 // checkpoint cannot be discovered from the database. Callers must establish
 // completeness and freshness outside this function.
 func VerifyCheckpoints(ctx context.Context, db *sql.DB, installation, firstKey [32]byte, checkpoints []SignedCheckpoint) (CheckpointReview, error) {
+	review, err := verifyCheckpoints(ctx, db, installation, firstKey, checkpoints, nil)
+	return review.CheckpointReview, err
+}
+
+// RetentionCheckpointReview combines a hash-chain retention review with
+// detached signature coverage. ExactBoundary requires a nonempty expired
+// prefix and a matching checkpoint on its last row, even when later rows
+// are also signed. The embedded Chain describes hash verification alone.
+type RetentionCheckpointReview struct {
+	RetentionReview
+	CheckpointReview
+	ExactBoundary bool
+}
+
+// ReviewRetentionWithCheckpoints compares the same independently retained
+// inputs as VerifyCheckpoints while counting event ages in one read-only
+// repeatable-read snapshot. It never authorizes deletion or rules out holds.
+// Any failure discards both coverage and retention information.
+func ReviewRetentionWithCheckpoints(ctx context.Context, db *sql.DB, installation, firstKey [32]byte, checkpoints []SignedCheckpoint) (RetentionCheckpointReview, error) {
+	return verifyCheckpoints(ctx, db, installation, firstKey, checkpoints, &retentionScan{})
+}
+
+func verifyCheckpoints(ctx context.Context, db *sql.DB, installation, firstKey [32]byte, checkpoints []SignedCheckpoint, retention *retentionScan) (RetentionCheckpointReview, error) {
 	// The authorized hashes must not change during database I/O.
 	checkpoints = slices.Clone(checkpoints)
 	if err := verifySignatures(ctx, installation, firstKey, checkpoints); err != nil {
-		return CheckpointReview{}, err
+		return RetentionCheckpointReview{}, err
 	}
 	next := 0
 	check := func(row Row) error {
@@ -96,18 +119,34 @@ func VerifyCheckpoints(ctx context.Context, db *sql.DB, installation, firstKey [
 		}
 		return nil
 	}
-	receipt, err := verifyDatabase(ctx, db, 1, false, nil, check)
+	receipt, err := verifyDatabase(ctx, db, 1, false, retention, check)
 	if err != nil {
-		return CheckpointReview{}, err
+		return RetentionCheckpointReview{}, err
 	}
 	if receipt.Failure != nil {
-		return CheckpointReview{}, &CheckpointError{Failure: *receipt.Failure, cause: ErrBrokenChain}
+		return RetentionCheckpointReview{}, &CheckpointError{Failure: *receipt.Failure, cause: ErrBrokenChain}
 	}
 	if next != len(checkpoints) {
-		return CheckpointReview{}, checkpointError(checkpoints[next].Seq, "anchor_mismatch", ErrCheckpointMismatch)
+		return RetentionCheckpointReview{}, checkpointError(checkpoints[next].Seq, "anchor_mismatch", ErrCheckpointMismatch)
 	}
 	last := checkpoints[next-1].Seq
-	return CheckpointReview{LastSignedSeq: last, UnsignedEvents: receipt.Events - last}, nil
+	var out RetentionCheckpointReview
+	out.CheckpointReview = CheckpointReview{LastSignedSeq: last, UnsignedEvents: receipt.Events - last}
+	if retention != nil {
+		out.RetentionReview, err = retention.review(receipt)
+		if err != nil {
+			return RetentionCheckpointReview{}, err
+		}
+		// Every supplied checkpoint has now matched the verified row at its
+		// sequence. Only a signature on the final expired row is exact.
+		for i := range checkpoints {
+			if checkpoints[i].Seq == out.ExpiredPrefix {
+				out.ExactBoundary = true
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 func verifySignatures(ctx context.Context, installation, key [32]byte, checkpoints []SignedCheckpoint) error {
