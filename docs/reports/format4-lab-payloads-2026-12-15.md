@@ -125,7 +125,7 @@ only comparison digests. It does not derive fault actions.
 | L07 memory | `fd2c7c95bf15fd00febfc41aed7bc8f6fc49354098509548e2d8ca87e3172a78` |
 
 - L04 samples the current helper unit and delegated cgroup. It refuses
-  redirects and differing helper PIDs across samples. At `adb5036be` the fresh
+  redirects and differing helper PIDs across samples. At `60346d2b1` the fresh
   [installer](../../scripts/lab/release_n_lab02_install_v4.py) excludes
   `metrics_listen` from its exact node input fields. The [node](../../cmd/node-agent/main.go)
   only starts the listener when configured. Record **not configured** for
