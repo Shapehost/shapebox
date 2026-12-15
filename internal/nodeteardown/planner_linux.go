@@ -64,8 +64,18 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 
 // Only the private inventory preview observes the completed plan under
 // the original DATA lock. Build and Apply never supply a review.
-func buildWithLockedReview(ctx context.Context, env Environment, in Input, review func(*planner, Host, func() bool) error) (Plan, error) {
+func buildWithLockedReview(ctx context.Context, env Environment, in Input, review lockedReview) (Plan, error) {
+	return buildForReview(ctx, env, in, review, nil)
+}
+
+type lockedReview func(*planner, Host, func() bool) error
+
+func buildForReview(ctx context.Context, env Environment, in Input, review, ordinary lockedReview) (Plan, error) {
 	var empty Plan
+	if ordinary != nil && (review != nil || !checkpointLive(ctx) || env.Lock == nil || env.heldData != nil ||
+		env.InventoryRequest != nil || env.InventoryRequestSHA256 != "" || in.ownJournal != "" || in.Decision == nil) {
+		return empty, errInventoryPreview
+	}
 	ip := in.InstallPlan
 	if serviceinstall.ValidatePlan(ip) != nil {
 		return empty, &Refusal{Reason: RefusalInvalidInstallPlan}
@@ -169,6 +179,32 @@ func buildWithLockedReview(ctx context.Context, env Environment, in Input, revie
 		return empty, &Refusal{Reason: RefusalRetentionViolation}
 	}
 	plan.Digest = plan.digest()
+	if ordinary != nil {
+		// The ordinary comparator requires an already attributable workspace.
+		// Never return this plan, even when the comparison succeeds.
+		if !plan.Applicable || p.shape != ShapeComplete || p.env.heldData == nil ||
+			p.cp.Binding != BindingDecisionRecord || p.cp.Enrollment != EnrollmentEnrolled ||
+			p.workload != WorkloadTeardownCompleted || !checkpointLive(ctx) {
+			return empty, errInventoryPreview
+		}
+		locked := p.env
+		locked.Lock = nil
+		checked, valid := false, false
+		revalidate := func() bool {
+			if checked || !checkpointLive(ctx) {
+				valid = false
+				return false
+			}
+			checked = true
+			next, err := Build(ctx, locked, in)
+			valid = err == nil && next.Applicable && next.Digest == plan.Digest && checkpointLive(ctx)
+			return valid
+		}
+		if ordinary(p, host, revalidate) != nil || !valid || !checkpointLive(ctx) {
+			return empty, errInventoryPreview
+		}
+		return empty, nil
+	}
 	if review != nil {
 		if plan.Applicable || p.env.heldData == nil || p.shape != ShapeComplete || p.env.InventoryRequest != nil {
 			return empty, errInventoryPreview

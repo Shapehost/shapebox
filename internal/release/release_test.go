@@ -347,7 +347,7 @@ func TestCanonicalSemVerBuildMetadataArchive(t *testing.T) {
 
 func TestVerifiedArchivePinsOpenedFileAcrossPathReplacement(t *testing.T) {
 	f := releaseFixture(t, nil)
-	m, opened, err := verifiedArchive(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"})
+	m, opened, _, err := verifiedArchive(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestVerifiedArchivePinsOpenedFileAcrossPathReplacement(t *testing.T) {
 
 func TestVerifiedArchiveRejectsInPlaceMutationBeforeUnpack(t *testing.T) {
 	f := releaseFixture(t, nil)
-	m, opened, err := verifiedArchive(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"})
+	m, opened, _, err := verifiedArchive(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +412,7 @@ func TestUnpackCancellationAfterFirstFileStopsFurtherPayload(t *testing.T) {
 	f := multiFileFixture(t, []releaseFile{{"bin/first", 0755, payload}, {"bin/second", 0755, payload}})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	m, opened, err := verifiedArchive(ctx, f.mp, f.sp, f.ap, f.pub, Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"})
+	m, opened, _, err := verifiedArchive(ctx, f.mp, f.sp, f.ap, f.pub, Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"})
 	if err != nil {
 		t.Fatal(err)
 	}

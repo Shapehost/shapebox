@@ -93,6 +93,19 @@ func (pin *pairedRequestPin) compose(v inventoryPreview, root hostruntime.Recove
 // and independently observed owner receipts. The planner keeps its DATA lock
 // for the entire comparison. Never emit the request.
 func (p *planner) comparePairedInventoryLocked(signed inventoryExport, review inventoryReview, local inventoryObservation, host Host, revalidate func() bool) (inventoryPreview, error) {
+	result, err := p.reviewPairedInventoryLocked(signed, review, local, host, revalidate)
+	return result.preview, err
+}
+
+// Private, in-memory evidence only. Keep the two local digests distinct
+// from the signed review. Neither is signed by the inventory issuer.
+// An empty checkpoint digest denotes journal-only attribution.
+type pairedInventoryReview struct {
+	verifiedInventory
+	requestSHA256, graphSHA256 string
+}
+
+func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inventoryReview, local inventoryObservation, host Host, revalidate func() bool) (pairedInventoryReview, error) {
 	var pin *pairedRootPin
 	var graphDigest string
 	var request pairedRequestPin
@@ -102,7 +115,7 @@ func (p *planner) comparePairedInventoryLocked(signed inventoryExport, review in
 			pin.close()
 		}
 	}()
-	preview, err := review.verify(p.ctx, signed, local, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, qualification inventoryWalkKeys, assignments string) (inventoryPairedIndex, bool) {
+	verified, err := review.verify(p.ctx, signed, local, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, qualification inventoryWalkKeys, assignments string) (inventoryPairedIndex, bool) {
 		var empty inventoryPairedIndex
 		if p.env.Root != "/" || p.env.RootUID != 0 || p.env.heldData == nil || p.env.Drain == nil || p.shape != ShapeComplete || host.MachineIDHash != local.MachineIDHash || host.Hostname != local.Hostname ||
 			p.ip.Digest != v.InstallPlanSHA256 || !pairedDecisionMatches(p.cp, local) || p.workload != WorkloadTeardownCompleted ||
@@ -213,8 +226,8 @@ func (p *planner) comparePairedInventoryLocked(signed inventoryExport, review in
 		defer after.close()
 		return actual, after.mount == pin.mount && after.descriptor.SHA256() == root.SHA256() && pin.terminalsUnchanged(p.ctx, original)
 	}, revalidate)
-	if err != nil || p.ctx.Err() != nil || request.walks != 3 {
-		return inventoryPreview{}, errInventoryPreview
+	if err != nil || !checkpointLive(p.ctx) || request.walks != 3 || !hexDigest.MatchString(request.digest) || !hexDigest.MatchString(graphDigest) {
+		return pairedInventoryReview{}, errInventoryPreview
 	}
-	return preview, nil
+	return pairedInventoryReview{verifiedInventory: verified, requestSHA256: request.digest, graphSHA256: graphDigest}, nil
 }

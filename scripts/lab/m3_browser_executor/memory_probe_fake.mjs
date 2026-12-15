@@ -46,7 +46,13 @@ const httpapi=resolve(new URL('../../../internal/httpapi',import.meta.url).pathn
 const assetsGo=readFileSync(resolve(httpapi,'assets.go'),'utf8');
 const literal=name=>{const start=assetsGo.indexOf('const '+name+' = `')+('const '+name+' = `').length;return assetsGo.slice(start,assetsGo.indexOf('`',start));};
 const dashboard={'/':literal('page'),'/app.js':literal('script'),'/app.css':literal('styles')};
-const modules=new Set(['terminal-controller','terminal-ui','desktop-ui','file-stream-ui','file-stream-controller','android-ui','preview-ui','idle-ui','account-ui']);
+// Match serveAccountAsset in internal/httpapi/account_assets.go.
+dashboard['/account-ui.js']=Buffer.concat([
+ readFileSync(resolve(httpapi,'account_ui.js')),
+ Buffer.from('\n'),
+ readFileSync(resolve(httpapi,'membership_ui.js')),
+]);
+const modules=new Set(['terminal-controller','terminal-ui','desktop-ui','file-stream-ui','file-stream-controller','android-ui','preview-ui','idle-ui']);
 const cfg=JSON.parse(readFileSync(configFile,'utf8'));
 // cfg: {project, foreign, machine, template, node, users:{operator,viewer,foreign}, fb:{w,h}}
 const P=cfg.project,F=cfg.foreign,M=cfg.machine;

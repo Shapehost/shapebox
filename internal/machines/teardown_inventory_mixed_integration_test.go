@@ -18,13 +18,16 @@ import (
 )
 
 func TestTeardownMixedSnapshotOwners(t *testing.T) {
-	for _, history := range []string{"authorized", "spontaneous head", "missing original shutdown", "missing head shutdown", "changed runtime UID", "overlapping restart", "start before capture",
+	for _, history := range []string{"authorized", "ordinary assignment", "spontaneous head", "missing original shutdown", "missing head shutdown", "changed runtime UID", "overlapping restart", "start before capture",
 		"original running UID", "restart running UID", "intermediate running UID", "late running status"} {
-		t.Run(history, func(t *testing.T) { checkMixedSnapshotOwners(t, history) })
+		t.Run(history, func(t *testing.T) { checkMixedSnapshotOwners(t, history, nil) })
 	}
 }
 
-func checkMixedSnapshotOwners(t *testing.T, history string) {
+type mixedReview func(*Store, context.Context, teardownReviewScope, ed25519.PrivateKey, Command)
+
+func teardownSnapshotNode(t *testing.T) (*Store, context.Context, Template, hostruntime.Receipt) {
+	t.Helper()
 	s, db, ctx, policy := admissionFixture(t)
 	auditSigner(t, s)
 	exec := func(q string, args ...any) {
@@ -56,6 +59,12 @@ func checkMixedSnapshotOwners(t *testing.T, history string) {
 	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{ID: r.OperationID, Generation: "$2", Receipt: "$3::jsonb", ReceiptSHA256: "$4", Args: []any{r.GenerationSHA256, string(body), digest}})
 	exec(`UPDATE nodes SET reported_generation=$1 WHERE id='node-a'`, r.GenerationSHA256)
 	template := admissionTemplate(t, s, ctx, policy)
+	return s, ctx, template, r
+}
+
+func checkMixedSnapshotOwners(t *testing.T, history string, inspect mixedReview) {
+	s, ctx, template, r := teardownSnapshotNode(t)
+	db := s.db
 	cert := deliveryCert(t, db, ctx, "node-a")
 	next := func() Command {
 		t.Helper()
@@ -202,7 +211,18 @@ func checkMixedSnapshotOwners(t *testing.T, history string) {
 	head := next()
 	stopFork(head)
 	remove(head)
-	exec(`UPDATE node_capacities SET maintenance=true WHERE node_id='node-a'`)
+	var ordinary Command
+	if history == "ordinary assignment" {
+		if _, _, err = s.Create(ctx, "operator", execProject, "ordinary", template.ID); err != nil {
+			t.Fatal(err)
+		}
+		ordinary = next()
+		snapshotStopFixture(t, s, ctx, cert, &ordinary, "operator", execProject, true)
+		remove(ordinary)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true WHERE node_id='node-a'`); err != nil {
+		t.Fatal(err)
+	}
 	check := func(conflict bool) {
 		t.Helper()
 		got, err := s.teardownOwnerCandidates(ctx, "admin", "node-a", source.NodeGeneration)
@@ -232,9 +252,17 @@ func checkMixedSnapshotOwners(t *testing.T, history string) {
 		t.Fatal(err)
 	}
 	scope := teardownReviewScope{Schema: teardownFixtureSchema(ctx, s), QualificationChallengeID: r.OperationID, Actor: "admin", NodeID: source.NodeID, GenerationSHA256: source.NodeGeneration, InstallPlanSHA256: strings.Repeat("a", 64), Challenge: strings.Repeat("b", 64), Snapshot: 42, Key: [32]byte(pub)}
+	if history == "ordinary assignment" {
+		if inspect != nil {
+			inspect(s, ctx, scope, key, ordinary)
+		} else {
+			checkMixedAssignmentExport(t, s, ctx, scope, key, ordinary)
+		}
+		return
+	}
 	if history != "authorized" {
 		check(true)
-		review, err := s.reviewTeardown(ctx, func(context.Context) (teardownReviewScope, error) {
+		review, err := s.reviewTeardownJournal(ctx, func(context.Context) (teardownReviewScope, error) {
 			return scope, nil
 		}, func(context.Context, []byte) ([]byte, error) { t.Fatal("invalid fork reached signer"); return nil, nil }, time.Now)
 		if review != nil || !errors.Is(err, ErrConflict) {
@@ -322,9 +350,11 @@ func checkMixedSnapshotOwners(t *testing.T, history string) {
 	}
 	// The current transaction keeps the original evidence while fresh reads refuse.
 	signed, refreshed := false, false
-	review, err := s.reviewTeardown(ctx, func(context.Context) (teardownReviewScope, error) {
+	review, err := s.reviewTeardownJournal(ctx, func(context.Context) (teardownReviewScope, error) {
 		if signed {
-			exec(`UPDATE machine_stops SET receipt_sha256=decode(repeat('00',32),'hex') WHERE create_operation_id=$1`, fork.OperationID)
+			if _, err := db.ExecContext(ctx, `UPDATE machine_stops SET receipt_sha256=decode(repeat('00',32),'hex') WHERE create_operation_id=$1`, fork.OperationID); err != nil {
+				t.Fatal(err)
+			}
 			refreshed = true
 		}
 		return scope, nil

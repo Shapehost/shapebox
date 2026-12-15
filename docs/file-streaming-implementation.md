@@ -86,6 +86,13 @@ displayed ID remains available for reference. A verified download still
 requires **Save verified file**. Save it before starting a new transfer or
 dismissing the panel.
 
+If the final release reply is lost, keep the panel open. It holds up to
+64 MiB of verified bytes in memory. Check status to confirm release or
+retry the same transfer to repeat the release if necessary. Neither
+action downloads those bytes again. Save becomes available only after
+the release receipt matches the streamed file. Canceling or closing
+the panel discards the pending bytes.
+
 ## Authority and integration requirements
 
 Bind transfer identity to project, machine, assignment/start command, node and

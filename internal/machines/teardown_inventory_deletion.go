@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
 // Read without registration locks. Checkpoint, publication restore and reboot
@@ -48,7 +49,18 @@ func (evidence *teardownInventoryEvidence) teardownOwnerDeletion(ctx context.Con
 	if err != nil {
 		return err
 	}
-	return evidence.teardownOrdinaryCommands(ctx, tx, owner, node, generation, receipt, fork)
+	if err := evidence.teardownOrdinaryCommands(ctx, tx, owner, node, generation, receipt, fork); err != nil {
+		return err
+	}
+	// Captures and local restores must match the independent node journal.
+	// Ordinary disks instead need an externally authenticated assignment.
+	if captures == 0 && fork.OperationID == "" {
+		evidence.ordinary = append(evidence.ordinary, teardownproof.Assignment{
+			OwnerOperationID: owner.OwnerOperationID, ProjectID: owner.ProjectID, MachineID: owner.MachineID,
+			HeadOperationID: receipt.OriginalOperationID, CommandSHA256: receipt.CommandSHA256,
+		})
+	}
+	return nil
 }
 
 // The prior lineage check covers every incarnation. Keep the joins optional

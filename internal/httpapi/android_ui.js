@@ -53,6 +53,8 @@ export class AndroidUI {
     this.portrait = button("Rotate to portrait", () => this.rotate("portrait"));
     this.landscape = button("Rotate to landscape", () => this.rotate("landscape"));
     this.check = button("Check same operation", () => this.recover());
+    this.retryUpload = button("Retry same APK upload and install", () => this.resumeUpload("retry"));
+    this.cancelUpload = button("Cancel APK upload and skip install", () => this.resumeUpload("cancel"));
     this.transfer = new FileStreamController({request: (path, body) => this.request(path, body), onChange: s => {
       if (this.dead) return; this.transferID = s.transferId || this.transferID;
       if (["committed", "complete"].includes(s.phase)) this.uploadCommitted = true;
@@ -62,21 +64,51 @@ export class AndroidUI {
   }
   request(path, body) { if (this.dead) throw Error("Panel closed"); return this.api(path, body === undefined ? "GET" : "POST", body); }
   render() {
-    for (const b of this.buttons) b.disabled = this.busy || this.dead;
-    this.install.disabled ||= !this.binding || !!this.pending || !!this.transfer.active;
-    this.logcat.disabled ||= !this.binding || !!this.pending;
-    this.list.disabled ||= !this.binding || !!this.pending;
-    this.portrait.disabled ||= !this.binding || !this.display || !!this.pending;
-    this.landscape.disabled ||= !this.binding || !this.display || !!this.pending;
-    this.sendText.disabled ||= !this.binding || !this.display?.ready || !!this.pending;
-    this.uninstall.disabled ||= !this.binding || !!this.pending || !this.packages.value;
-    this.launch.disabled ||= !this.binding || !!this.pending || !this.packages.value;
-    this.connect.disabled ||= !!this.pending;
-    this.check.disabled ||= !this.pending && !this.transfer.active;
+    const locked = !!this.busy || this.dead;
+    const active = this.transfer.active;
+    const blocked = locked || !!this.pending || !!active;
+    for (const b of this.buttons) b.disabled = blocked || !this.binding;
+    this.file.disabled = blocked;
+    this.packages.disabled = blocked;
+    this.portrait.disabled ||= !this.display;
+    this.landscape.disabled ||= !this.display;
+    this.sendText.disabled ||= !this.display?.ready;
+    this.uninstall.disabled ||= !this.packages.value;
+    this.launch.disabled ||= !this.packages.value;
+    this.connect.disabled = blocked;
+    this.check.disabled = locked || (!this.pending && !active?.path);
+    this.retryUpload.disabled = locked || !active?.input || !!this.skipInstall;
+    this.cancelUpload.disabled = locked || !active;
   }
-  async invoke(fn) { if (this.busy || this.dead) return; this.busy = true; this.render(); try { await fn(); } catch (e) { if (!this.dead) this.status.textContent = e.message + ". Check the same operation; do not submit a replacement."; } finally { this.busy = false; this.render(); } }
+  async invoke(fn) {
+    if (this.busy || this.dead) return;
+    this.busy = true; this.render();
+    try { await fn(); }
+    catch (e) {
+      if (this.dead) return;
+      const active = this.transfer.active;
+      let advice = "";
+      if (this.pending) advice = " Check the same operation; do not submit a replacement.";
+      else if (active && !active.input) advice = " Cancel the upload and select a readable APK.";
+      else if (active) advice = this.skipInstall ? " Retry cancellation to confirm release." : " Retry the same APK upload or cancel it.";
+      this.status.textContent = e.message + "." + advice;
+    } finally { this.busy = false; this.render(); }
+  }
+  async resumeUpload(method) {
+    if (this.pending || !this.transfer.active || this.dead) return;
+    // A lost cancellation reply must never turn a later status check into an install.
+    if (method === "cancel") this.skipInstall = true;
+    if (method === "retry" && this.skipInstall) return;
+    await this.transfer[method]();
+    if (this.dead || this.transfer.active || !this.uploadCommitted) return;
+    if (this.skipInstall) {
+      this.status.textContent = "APK upload already committed. Installation skipped.";
+      return;
+    }
+    await this.submit("install", {transfer_id: this.transferID});
+  }
   async submit(action, extra = {}) {
-    if (this.pending) throw Error("An operation is unresolved");
+    if (this.pending || this.transfer.active) throw Error("An operation is unresolved");
     if (action !== "describe" && !this.binding) throw Error("Connect first");
     if (this.logs) this.logs.textContent = "";
     this.pending = { key: key(), action, ...(action === "describe" ? {} : {binding: this.binding}), ...extra };
@@ -84,8 +116,7 @@ export class AndroidUI {
   }
   async recover() {
     if (!this.pending && this.transfer.active) {
-      await this.transfer.recover();
-      if (this.uploadCommitted) await this.submit("install", { transfer_id: this.transferID });
+      await this.resumeUpload("recover");
       return;
     }
     if (!this.pending) return;
@@ -100,13 +131,31 @@ export class AndroidUI {
     }
     const decoded = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(result.stdout), c => c.charCodeAt(0))));
     if (decoded.operation_id !== this.operationID || decoded.device_id !== this.machine || decoded.action !== this.pending.action) throw Error("Operation identity mismatch");
-    if (this.pending.action === "describe") this.binding = decoded.binding;
+    const describing = this.pending.action === "describe";
+    if (describing && !decoded.binding) throw Error("Missing runtime binding");
     if (["describe","orientation"].includes(this.pending.action) && decoded.display) {
       const d=decoded.display, dimensions=d.orientation==="portrait"?[720,1280]:d.orientation==="landscape"?[1280,720]:[];
-      if (!/^[0-9a-f]{32}$/.test(d.epoch)||typeof d.ready!=="boolean"||d.width!==dimensions[0]||d.height!==dimensions[1]) throw Error("Display identity mismatch");
+      if (!dimensions.length||!/^[0-9a-f]{32}$/.test(d.epoch)||typeof d.ready!=="boolean"||d.width!==dimensions[0]||d.height!==dimensions[1]) throw Error("Display identity mismatch");
       if(this.pending.action==="orientation"&&(!d.ready||d.orientation!==this.pending.orientation||d.epoch===this.pending.display_epoch||!decoded.binding||Object.keys(this.pending.binding).some(k=>decoded.binding[k]!==this.pending.binding[k]))) throw Error("Rotation result mismatch");
-      this.display=d;await this.onDisplayChange?.(d);if(this.dead)return;
-    } else if(this.pending.action==="orientation") throw Error("Missing rotation result");
+      await this.onDisplayChange?.(d);
+      if (this.dead) return;
+      this.display = d;
+    } else if (this.pending.action === "orientation") throw Error("Missing rotation result");
+    else if (describing) {
+      // A desktop can outlive this panel. Invalidate it even on the first describe.
+      await this.onDisplayChange?.({ready:false});
+      if (this.dead) return;
+      this.display = null;
+    }
+    if (describing) {
+      if (this.binding && (Object.keys(this.binding).length !== Object.keys(decoded.binding).length ||
+          Object.keys(this.binding).some(k => this.binding[k] !== decoded.binding[k]))) {
+        this.packages.replaceChildren();
+        this.text.value = "";
+        this.file.value = "";
+      }
+      this.binding = decoded.binding;
+    }
     if (this.pending.action === "text" && (!decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k]))) throw Error("Text runtime binding mismatch");
     if (this.pending.action === "logcat") {
       if ((!decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k]) || Object.keys(decoded.binding).length !== Object.keys(this.pending.binding).length) || typeof (decoded.log ?? "") !== "string" || new TextEncoder().encode(decoded.log || "").length > 1024) throw Error("Log binding or size mismatch");
@@ -124,6 +173,7 @@ export class AndroidUI {
       this.packages.replaceChildren(); for (const p of decoded.packages || []) { const option = document.createElement("option"); option.value = p; option.textContent = p; this.packages.append(option); }
     }
     this.status.textContent = "Android " + this.pending.action + " completed." + (decoded.installed_sha256 ? " Verified installed package: " + decoded.package + ". Installed APK SHA-256: " + decoded.installed_sha256 + ". Refresh packages to select the application." : "");
+    if (describing && !this.display) this.status.textContent = "Connected without a display. Connect again to check display readiness.";
     if (this.pending.action === "text") this.status.textContent = "Text input command completed. Verify the focused Android field; application delivery is not confirmed by this receipt.";
     this.pending = null; this.operationID = null;
   }
@@ -142,8 +192,9 @@ export class AndroidUI {
   }
   async upload() {
     const file = this.file.files?.[0]; if (!file || file.size < 1 || file.size > LIMIT) throw Error("Select an APK between 1 byte and 64 MiB");
-    this.uploadCommitted = false; this.transferID = null;
+    this.skipInstall = false; this.uploadCommitted = false; this.transferID = null;
     await this.transfer.upload({project: this.project, machine: this.machine, file, name: "apk-" + crypto.randomUUID() + ".apk", key: crypto.randomUUID()});
+    if (this.dead) return;
     if (!this.uploadCommitted || !this.transferID) throw Error("Upload is not committed");
     await this.submit("install", {transfer_id: this.transferID});
   }

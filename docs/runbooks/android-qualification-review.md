@@ -54,7 +54,11 @@ The tool passes the reserved node through stdin, clears inherited libpq
 settings, disables psql startup files and runs a read-only transaction.
 It requires one current, active row in `lab-android` with the reserved
 node as owner, an accepted receipt and a fresh heartbeat by the database
-clock. It saves the exact query output in a new 0600 file and prints only
+clock. Before writing, it checks that the current qualification ID and
+generation match both the challenge and the receipt. The two database
+epochs must agree and be positive. These are the same checks performed
+during offline review. A mismatch stops capture without writing a file.
+The collector saves the exact query output in a new 0600 file and prints only
 a JSON object containing `capture_sha256`. On failure retain any partial
 file privately and do not use it as evidence. This step cannot independently
 establish the identity of the database or verify the receipt contents.
@@ -147,22 +151,51 @@ go test -race -count=1 ./scripts/lab/android-qualification-review
 
 The tests use synthetic observations. They reject a receipt with a
 freshly recomputed digest when the wrong UID or the base profile is used.
-The cross-language case runs the compiled Go verifier and substitutes
-the preceding installer replay.
+The cross-language case passes a synthetic Go receipt through the Python
+collector and compiled Go verifier. It substitutes the database response
+and preceding installer replay.
 
-For the [database test](../../scripts/lab/android-qualification-review/capture_integration_test.go),
-set `SHAPEBOX_TEST_POSTGRES_BIN` to an absolute directory containing
-PostgreSQL 16 server tools and psql. Run as a non-root user with Python 3
-available. Verify that the named test runs without a skip.
+### Isolated PostgreSQL evidence at `ba15e263f`
+
+On 15 December 2026 UTC, all three [database test](../../scripts/lab/android-qualification-review/capture_integration_test.go)
+runs passed with race detection and no skips on macOS ARM64. The run used
+PostgreSQL 16.16, Go 1.27.3 and Python 3.9.6. Each run created and removed
+a [temporary cluster](../../internal/pgtestcluster/cluster.go) with TCP
+disabled and a private Unix socket. It applied all migrations and ran the
+Python collector through psql as a reader with SELECT on `nodes`,
+`node_qualifications` and `node_inventory`.
+
+To reproduce from the repository root, use a non-root account with Go
+and Python 3 on PATH and Go dependencies already cached. Adjust the
+absolute path to the PostgreSQL 16 tools, including psql, if necessary.
+Check for three passes of the named test and no skips.
 
 ```bash
-go test -tags integration -race -v -count=3 -run TestCaptureThroughPostgres ./scripts/lab/android-qualification-review
+/opt/homebrew/opt/postgresql@16/bin/postgres --version
+env -i HOME="$HOME" PATH="$PATH" GOPROXY=off \
+  SHAPEBOX_TEST_POSTGRES_BIN=/opt/homebrew/opt/postgresql@16/bin \
+  go test -tags integration -race -v -count=3 -run '^TestCaptureThroughPostgres$' \
+  ./scripts/lab/android-qualification-review
 ```
 
-On 15 December 2026 three runs passed with PostgreSQL 16.16. Each used
-a fresh socket-only cluster with the full migration set. A role with
-SELECT on the two tables and inventory view captured the synthetic
-accepted qualification. The verifier reproduced the receipt digest
-after the JSONB round trip and checked the lane profile. The collector
-refused both pending and retired qualifications without creating output.
-Each cluster was removed. Installed Android qualification remains open.
+The collector saved the accepted synthetic qualification and captured
+it again after the test restored the original node fields. In both cases
+the Go verifier reproduced the receipt digest after the JSONB round trip
+and checked the lane profile. The collector wrote no file for any of the
+following cases.
+
+- Pending and retired qualifications.
+- A changed node epoch or generation. The inventory reported stale smoke.
+- Separate challenges with a mismatched receipt operation ID or generation.
+  Each receipt had a recomputed digest. The inventory still reported current
+  smoke, so the collector had to check the receipt fields itself.
+
+**Installed Android qualification remains open.** Obtain a current receipt
+from an authorized installation and compare it with the approved service
+review and staged artifacts before the separate Android pin review. The
+synthetic tests grant no readiness and change no pins.
+
+The [separate S03 and S08 issuer requirements](../plans/completion/execution.md#next-dispatch)
+also remain open. Live issuance and apply stay disabled pending an
+authenticated issuer, an independently published current head, retained
+historical proofs and the required custody and recovery checks.

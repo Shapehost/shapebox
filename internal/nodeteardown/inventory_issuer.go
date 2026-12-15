@@ -32,9 +32,7 @@ type inventoryAuthority struct {
 // call, including after the locked comparison. The export never selects it.
 type inventoryAuthoritySource func() (inventoryAuthority, error)
 
-type inventoryExport struct {
-	Body, Signature []byte
-}
+type inventoryExport = teardownproof.SignedReview
 
 type inventoryClaims = teardownproof.Claims
 type inventoryMachine = teardownproof.Machine
@@ -68,6 +66,18 @@ func composeInventoryPreview(signed inventoryExport, current inventoryAuthority,
 }
 
 func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySource, local inventoryObservation, clock func() time.Time, read inventoryPairedReader, recheck, confirmCheckpoint func() bool) (inventoryPreview, error) {
+	return verifyHistoryPreview(signed, source, local, clock, inventoryWalk{paired: read}, recheck, confirmCheckpoint)
+}
+
+// A basic preview has no walk. A reviewed export selects exactly one
+// reader, and its signed proof section must agree with that choice.
+type inventoryWalk struct {
+	paired     inventoryPairedReader
+	ordinary   func(inventoryWalkKeys) (ordinaryObservation, error)
+	witnessKey string
+}
+
+func verifyHistoryPreview(signed inventoryExport, source inventoryAuthoritySource, local inventoryObservation, clock func() time.Time, walk inventoryWalk, recheck, confirmCheckpoint func() bool) (inventoryPreview, error) {
 	if source == nil || clock == nil || len(local.Decision) > MaxDecisionBytes || len(local.Owners) > 1024 {
 		return inventoryPreview{}, errInventoryPreview
 	}
@@ -81,7 +91,7 @@ func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySou
 	current, err := source()
 	now := clock()
 	if err != nil || !unchanged() || !current.PlatformAdmin || current.Disabled || !nodeID.MatchString(current.Actor) ||
-		len(current.PublicKey) != ed25519.PublicKeySize || len(signed.Body) > 4<<20 ||
+		!inventoryKeyPresent(current.PublicKey) || len(signed.Body) > 4<<20 ||
 		FileSHA256(signed.Body) != current.ExportSHA256 || !ed25519.Verify(current.PublicKey, signed.Body, signed.Signature) {
 		return inventoryPreview{}, errInventoryPreview
 	}
@@ -149,7 +159,11 @@ func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySou
 		NodeID: c.NodeID, InstallPlanSHA256: c.InstallPlanSHA256, ExportSHA256: current.ExportSHA256,
 		OldGeneration: c.Generation, Owners: owners, QualificationReceiptSHA256: c.QualificationReceiptSHA256,
 	}
-	if (read == nil) != (c.Paired == nil) || (read == nil) != (recheck == nil) || read == nil && confirmCheckpoint != nil {
+	reviewed := walk.paired != nil || walk.ordinary != nil
+	if (walk.paired != nil) != (c.Paired != nil) || reviewed != (recheck != nil) || !reviewed && confirmCheckpoint != nil {
+		return inventoryPreview{}, errInventoryPreview
+	}
+	if walk.ordinary != nil && (c.Paired != nil || confirmCheckpoint == nil || walk.witnessKey == "" || current.OrdinaryAssignments == (teardownproof.AssignmentHead{})) {
 		return inventoryPreview{}, errInventoryPreview
 	}
 	// Keep the full witnessed tip in the value compared on refresh. Its
@@ -157,18 +171,22 @@ func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySou
 	head := current.OrdinaryAssignments
 	if head != (teardownproof.AssignmentHead{}) {
 		a := head.Anchor
-		if read == nil || !hexDigest.MatchString(head.AssignmentsSHA256) || !a.WithinReviewLimit() || a.Hash == [32]byte{} ||
+		if !reviewed || !hexDigest.MatchString(head.AssignmentsSHA256) || !a.WithinReviewLimit() || a.Hash == [32]byte{} ||
 			a.NodeID != preview.NodeID || a.InstallPlanSHA256 != preview.InstallPlanSHA256 || a.GenerationSHA256 != local.AcceptedGenerationSHA256 {
 			return inventoryPreview{}, errInventoryPreview
 		}
 	}
-	if read != nil {
+	if reviewed {
 		if !current.independentKeys() {
 			return inventoryPreview{}, errInventoryPreview
 		}
-		expected, ok := pairedIndex(*c.Paired, owners)
-		if !ok {
-			return inventoryPreview{}, errInventoryPreview
+		var expected inventoryPairedIndex
+		if walk.paired != nil {
+			var ok bool
+			expected, ok = pairedIndex(*c.Paired, owners)
+			if !ok {
+				return inventoryPreview{}, errInventoryPreview
+			}
 		}
 		// Isolate the authenticated output from the reader's slices and
 		// nested generation pointers, even if it retains its input.
@@ -176,13 +194,17 @@ func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySou
 		if err != nil {
 			return inventoryPreview{}, errInventoryPreview
 		}
-		keys := inventoryWalkKeys{inventoryQualification: current.Qualification, inventoryKey: base64.RawURLEncoding.EncodeToString(current.PublicKey)}
+		keys := inventoryWalkKeys{witnessKey: walk.witnessKey, inventoryQualification: current.Qualification, inventoryKey: base64.RawURLEncoding.EncodeToString(current.PublicKey)}
 		matchesLocal := func() bool {
 			var scope inventoryPreview
 			if !unchanged() || json.Unmarshal(raw, &scope) != nil {
 				return false
 			}
-			actual, ok := read(scope, expected.journalOwners(scope.Owners), keys, head.AssignmentsSHA256)
+			if walk.ordinary != nil {
+				observation, err := walk.ordinary(keys)
+				return err == nil && observation.matches(scope, receipts, head.AssignmentsSHA256)
+			}
+			actual, ok := walk.paired(scope, expected.journalOwners(scope.Owners), keys, head.AssignmentsSHA256)
 			return ok && expected.matches(actual)
 		}
 		// Each walk, authority refresh and final recheck can block. Stop at

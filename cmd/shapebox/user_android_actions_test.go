@@ -16,18 +16,21 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/androidops"
+	"github.com/shapehost/shapebox/internal/androidorientation"
 	"github.com/shapehost/shapebox/internal/execidentity"
 	"github.com/shapehost/shapebox/internal/guestexec"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 type androidServer struct {
-	mu       sync.Mutex
-	posts    []map[string]any
-	install  machines.ExecRecord
-	describe machines.ExecRecord
-	pending  int
+	mu              sync.Mutex
+	posts           []map[string]any
+	install         machines.ExecRecord
+	describe        machines.ExecRecord
+	pending         int
+	mutateAdmission func(*machines.ExecRecord)
 	// lose drops this many install admission replies after admitting them.
 	lose     int
 	admitted map[string]bool
@@ -43,10 +46,16 @@ const (
 
 var cliBinding = androidops.Binding{Version: 2, GuestBootID: "11111111-2222-3333-4444-555555555555", AgentEpoch: strings.Repeat("b", 32), ProfileSHA256: strings.Repeat("c", 64), ContainerID: strings.Repeat("d", 64), ContainerEpoch: strings.Repeat("e", 64)}
 
+func androidRecord(id, status string) machines.ExecRecord {
+	return machines.ExecRecord{ID: id, Status: status, ProjectID: cliProject, MachineID: cliMachine, StartOperationID: strings.Repeat("f", 32), CommandSHA256: id + id}
+}
+
 func completed(id string, stdout any) machines.ExecRecord {
 	raw, _ := json.Marshal(stdout)
 	code := 0
-	return machines.ExecRecord{ID: id, Status: "completed", Result: &guestexec.Result{Status: "completed", ExitCode: &code, Stdout: raw}}
+	r := androidRecord(id, "completed")
+	r.Result = &guestexec.Result{Version: 1, ExecID: id, CommandSHA256: r.CommandSHA256, Status: "completed", ExitCode: &code, Stdout: raw}
+	return r
 }
 
 func (s *androidServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -79,13 +88,17 @@ func (s *androidServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		w.WriteHeader(202)
-		json.NewEncoder(w).Encode(map[string]any{"operation": machines.ExecRecord{ID: id, Status: "pending"}, "replayed": false})
+		rec := androidRecord(id, "pending")
+		if s.mutateAdmission != nil {
+			s.mutateAdmission(&rec)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"operation": rec, "replayed": false})
 	case r.Method == http.MethodGet && r.URL.Path == base+"/"+describeOp:
 		json.NewEncoder(w).Encode(s.describe)
 	case r.Method == http.MethodGet && r.URL.Path == base+"/"+installOp:
 		if s.pending > 0 {
 			s.pending--
-			json.NewEncoder(w).Encode(machines.ExecRecord{ID: installOp, Status: "pending"})
+			json.NewEncoder(w).Encode(androidRecord(installOp, "pending"))
 			return
 		}
 		json.NewEncoder(w).Encode(s.install)
@@ -119,9 +132,9 @@ func androidCLI(t *testing.T, s *androidServer) (string, *httptest.Server) {
 func newAndroidServer() *androidServer {
 	s := &androidServer{}
 	s.describe = completed(describeOp, androidops.Result{Version: 1, OperationID: describeOp, DeviceID: cliMachine, Action: "describe", Binding: cliBinding})
-	refusal := androidops.RefusalOf(androidops.Result{Action: "install", Package: "org.example.arm", Refusal: androidops.RefusalNativeABI, APKNativeABIs: []string{"arm64-v8a"}})
-	s.install = completed(installOp, map[string]string{"opaque": "guest result"})
-	s.install.AndroidRefusal = refusal
+	refused := androidops.Result{Version: 1, OperationID: installOp, DeviceID: cliMachine, Action: "install", Binding: cliBinding, Package: "org.example.arm", Refusal: androidops.RefusalNativeABI, APKNativeABIs: []string{"arm64-v8a"}}
+	s.install = completed(installOp, refused)
+	s.install.AndroidRefusal = androidops.RefusalOf(refused)
 	return s
 }
 
@@ -162,9 +175,13 @@ func TestAndroidInstallCLIReportsTypedRefusal(t *testing.T) {
 	}
 }
 
+func successfulInstall() androidops.Result {
+	return androidops.Result{Version: 1, OperationID: installOp, DeviceID: cliMachine, Action: "install", Binding: cliBinding, Package: "org.example.demo", InstalledSHA256: strings.Repeat("a", 64)}
+}
+
 func TestAndroidInstallCLIOrdinaryOutcomes(t *testing.T) {
 	s := newAndroidServer()
-	s.install.AndroidRefusal = nil
+	s.install = completed(installOp, successfulInstall())
 	dir, server := androidCLI(t, s)
 	args := func(action string, extra ...string) []string {
 		return append([]string{action, "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine, "--interval", "1s"}, extra...)
@@ -177,19 +194,24 @@ func TestAndroidInstallCLIOrdinaryOutcomes(t *testing.T) {
 	if e := userCommandInput(args("android-operation", "--operation", installOp), strings.NewReader(""), &out); e != nil || !strings.Contains(out.String(), installOp) {
 		t.Fatal("operation read", e, out.String())
 	}
-	rejected := completed(installOp, map[string]string{"opaque": "guest result"})
-	rejected.Status = "rejected"
+	s.install = completed(installOp, nil)
+	*s.install.Result.ExitCode = 1
+	out.Reset()
+	if e := userCommandInput(args("android-operation", "--operation", installOp), strings.NewReader(""), &out); e == nil || !strings.Contains(out.String(), installOp) {
+		t.Fatal("failed execution must keep its diagnostic record", e, out.String())
+	}
+	rejected := androidRecord(installOp, "rejected")
 	s.install = rejected
 	out.Reset()
 	if e := userCommandInput(args("android-operation", "--operation", installOp), strings.NewReader(""), &out); e == nil || !strings.Contains(e.Error(), "not confirmed (rejected)") {
 		t.Fatal("rejected record reported as success", e)
 	}
-	s.install = machines.ExecRecord{ID: installOp, Status: "unknown"}
+	s.install = androidRecord(installOp, "unknown")
 	out.Reset()
 	if e := userCommandInput(args("android-operation", "--operation", installOp), strings.NewReader(""), &out); e == nil || !strings.Contains(e.Error(), "not confirmed") {
 		t.Fatal("unknown outcome reported as success", e)
 	}
-	s.describe = machines.ExecRecord{ID: describeOp, Status: "unknown"}
+	s.describe = androidRecord(describeOp, "unknown")
 	posts := len(s.posts)
 	if e := userCommandInput(args("android-install", "--transfer-id", cliTransfer, "--request", "app-2"), strings.NewReader(""), &out); e == nil || len(s.posts) != posts+1 {
 		t.Fatal("install admitted without a confirmed describe", e, len(s.posts)-posts)
@@ -246,5 +268,160 @@ func TestAndroidInstallCLIReplaysLostAdmission(t *testing.T) {
 		if androidInstallKey(other[0], other[1], other[2], other[3]) == androidInstallKey(cliProject, cliMachine, cliTransfer, "probe-1") {
 			t.Fatal("install key ignores", other)
 		}
+	}
+}
+
+func TestAndroidInstallCLIRejectsMismatchedResponses(t *testing.T) {
+	type mismatch struct {
+		name      string
+		mutate    func(*androidServer)
+		wantPosts int
+		wantID    string
+	}
+	tests := []mismatch{
+		{"foreign admission", func(s *androidServer) { s.mutateAdmission = func(r *machines.ExecRecord) { r.ProjectID = cliMachine } }, 1, ""},
+		{"truncated describe", func(s *androidServer) { s.describe.Result.Truncated = true }, 1, describeOp},
+		{"timed out describe", func(s *androidServer) { s.describe.Result.TimedOut = true }, 1, describeOp},
+		{"canceled describe", func(s *androidServer) { s.describe.Result.Canceled = true }, 1, describeOp},
+		{"foreign project", func(s *androidServer) { s.install.ProjectID = cliMachine }, 2, installOp},
+		{"foreign machine", func(s *androidServer) { s.install.MachineID = cliProject }, 2, installOp},
+		{"changed start", func(s *androidServer) { s.install.StartOperationID = cliMachine }, 2, installOp},
+		{"changed command", func(s *androidServer) {
+			s.install.CommandSHA256 = strings.Repeat("a", 64)
+			s.install.Result.CommandSHA256 = s.install.CommandSHA256
+		}, 2, installOp},
+		{"foreign execution", func(s *androidServer) { s.install.Result.ExecID = describeOp }, 2, installOp},
+		{"foreign result hash", func(s *androidServer) { s.install.Result.CommandSHA256 = strings.Repeat("f", 64) }, 2, installOp},
+		{"nested failure", func(s *androidServer) { s.install.Result.Status = "rejected" }, 2, installOp},
+		{"hidden refusal", func(s *androidServer) { s.install.AndroidRefusal = nil }, 2, installOp},
+		{"contradictory refusal", func(s *androidServer) { s.install.AndroidRefusal.Installed = true }, 2, installOp},
+		{"foreign refusal package", func(s *androidServer) { s.install.AndroidRefusal.Package = "org.example.other" }, 2, installOp},
+		{"spurious refusal", func(s *androidServer) { s.install.Result = completed(installOp, successfulInstall()).Result }, 2, installOp},
+	}
+	for name, mutate := range map[string]func(*androidops.Result){
+		"guest operation": func(r *androidops.Result) { r.OperationID = describeOp },
+		"guest machine":   func(r *androidops.Result) { r.DeviceID = cliProject },
+		"guest action":    func(r *androidops.Result) { r.Action = "list"; r.InstalledSHA256 = ""; r.Package = "" },
+		"changed runtime": func(r *androidops.Result) { r.Binding.ContainerEpoch = strings.Repeat("f", 64) },
+		"missing digest":  func(r *androidops.Result) { r.InstalledSHA256 = "" },
+		"invalid digest":  func(r *androidops.Result) { r.InstalledSHA256 = "bad" },
+	} {
+		tests = append(tests, mismatch{name, func(s *androidServer) { r := successfulInstall(); mutate(&r); s.install = completed(installOp, r) }, 2, installOp})
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newAndroidServer()
+			tc.mutate(s)
+			dir, server := androidCLI(t, s)
+			var out bytes.Buffer
+			err := userCommandInput([]string{"android-install", "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine, "--transfer-id", cliTransfer, "--request", "bad-reply"}, strings.NewReader(""), &out)
+			var refused *AndroidRefusalError
+			if err == nil || errors.As(err, &refused) || !strings.Contains(err.Error(), tc.wantID) || out.Len() != 0 || len(s.posts) != tc.wantPosts {
+				t.Fatalf("unexpected result: %v, output %q, posts %d", err, out.String(), len(s.posts))
+			}
+		})
+	}
+}
+
+func TestAndroidOperationPinsFirstPendingRecord(t *testing.T) {
+	s := newAndroidServer()
+	s.pending = 1
+	s.install.StartOperationID = cliProject
+	dir, server := androidCLI(t, s)
+	var out bytes.Buffer
+	err := userCommandInput([]string{"android-operation", "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine, "--operation", installOp, "--interval", "1s"}, strings.NewReader(""), &out)
+	if err == nil || !strings.Contains(err.Error(), installOp+" identity mismatch") || out.Len() != 0 || len(s.posts) != 0 {
+		t.Fatalf("changed operation was accepted: %v, output %q", err, out.String())
+	}
+}
+
+// The CLI never receives the private upload descriptor. Supply a real
+// committed transfer here so ValidFor independently checks the same replies.
+func androidUploadFixture(t *testing.T) *androidops.Upload {
+	t.Helper()
+	now := time.Now().UTC()
+	digest := successfulInstall().InstalledSHA256
+	c := fs.Command{Version: fs.Version, Runtime: fs.Runtime{
+		GuestBootID: cliBinding.GuestBootID, AgentEpoch: cliBinding.AgentEpoch,
+		ProjectID: cliProject, MachineID: cliMachine, AssignmentID: cliMachine, StartOperationID: describeOp,
+		StartCommandSHA256: digest, NodeID: "node", NodeGenerationSHA256: digest, MachineGeneration: 1, AssignmentEpoch: 1,
+	}, TransferID: cliTransfer, Action: fs.ActionPut, Name: "demo.apk", Size: 3, ContentSHA256: digest, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	h, err := c.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := fs.Descriptor{Version: fs.Version, TransferID: cliTransfer, CommandSHA256: h, Size: c.Size, ContentSHA256: digest}
+	dh, err := d.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &androidops.Upload{Command: c, Descriptor: d, Receipt: fs.Receipt{Version: fs.Version, TransferID: cliTransfer, CommandSHA256: h, DescriptorSHA256: dh, State: "committed", CompletedAt: now}}
+}
+
+func TestAndroidCLIObservationParity(t *testing.T) {
+	display := androidorientation.Snapshot{Orientation: "portrait", Epoch: describeOp, Width: 720, Height: 1280, Ready: true}
+	upload := androidUploadFixture(t)
+	for _, action := range []string{"describe", "list", "logcat", "launch", "uninstall", "text", "orientation", "install", "refusal"} {
+		t.Run(action, func(t *testing.T) {
+			q := androidops.Request{Version: 1, Action: action, DeviceID: cliMachine, Binding: &cliBinding}
+			r := androidops.Result{Version: 1, OperationID: installOp, DeviceID: cliMachine, Action: action, Binding: cliBinding}
+			switch action {
+			case "describe":
+				q.Binding = nil
+				r.Display = &display
+			case "list":
+				r.Packages = []string{"org.example.demo"}
+			case "logcat":
+				r.Log = "entry"
+			case "launch", "uninstall":
+				q.Package = "org.example.demo"
+				r.Package = q.Package
+				if action == "launch" {
+					r.Activity = r.Package + "/.Main"
+				}
+			case "text":
+				q.Text, q.DisplayEpoch = "hello", describeOp
+			case "orientation":
+				q.Orientation, q.DisplayEpoch = display.Orientation, cliTransfer
+				r.Display = &display
+			case "install", "refusal":
+				q.Action, q.Upload = "install", upload
+				r = successfulInstall()
+				if action == "refusal" {
+					r.InstalledSHA256 = ""
+					r.Refusal = androidops.RefusalNativeABI
+					r.APKNativeABIs = []string{"arm64-v8a"}
+				}
+			}
+			if !r.ValidFor(q, installOp) {
+				t.Fatal("invalid parity fixture")
+			}
+			for name, mutate := range map[string]func(*androidops.Result){
+				"original":   func(*androidops.Result) {},
+				"binding":    func(v *androidops.Result) { v.Binding.Version = 0 },
+				"device":     func(v *androidops.Result) { v.DeviceID = cliProject },
+				"operation":  func(v *androidops.Result) { v.OperationID = describeOp },
+				"log":        func(v *androidops.Result) { v.LogTruncated = true },
+				"packages":   func(v *androidops.Result) { v.Packages = []string{"org.example.app"} },
+				"activity":   func(v *androidops.Result) { v.Activity = "invalid" },
+				"digest":     func(v *androidops.Result) { v.InstalledSHA256 = "invalid" },
+				"refusal":    func(v *androidops.Result) { v.Refusal = "invalid" },
+				"abi":        func(v *androidops.Result) { v.APKNativeABIs = []string{"x86_64"} },
+				"display":    func(v *androidops.Result) { v.Display = &display },
+				"no display": func(v *androidops.Result) { v.Display = nil },
+				"unready":    func(v *androidops.Result) { d := display; d.Ready = false; v.Display = &d },
+			} {
+				got := r
+				mutate(&got)
+				raw, err := json.Marshal(got)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = decodeAndroidObservation(raw, cliMachine, installOp)
+				if (err == nil) != got.ValidFor(q, installOp) {
+					t.Errorf("%s differs from guest contract", name)
+				}
+			}
+		})
 	}
 }

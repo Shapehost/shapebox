@@ -506,17 +506,10 @@ export class FileStreamController {
       fail();
     if (reader) {
       receipt(status.receipt, d, "streamed");
-      const blob = new Blob(reader.parts, { type: "application/octet-stream" });
-      const released = await this.call(a.path + "/release", {}, e);
-      if (
-        released.id !== record.id ||
-        released.phase !== "released" ||
-        !equal(released.descriptor, d) ||
-        !equal(released.command, record.command)
-      )
-        fail();
-      receipt(released.receipt, d, "released");
-      this.onDownload(blob, a.q.name);
+      // Keep the verified bytes in this panel until the release is confirmed.
+      this.check(e);
+      a.download = new Blob(reader.parts, { type: "application/octet-stream" });
+      this.finishDownload(a, await this.call(a.path + "/release", {}, e), e);
     } else {
       const result = await this.commit(a, e);
       if (
@@ -621,6 +614,15 @@ export class FileStreamController {
       receipt(proof, descriptor, record.phase);
     } else if (record.phase !== "released" || proof.descriptor_sha256) fail();
   }
+  finishDownload(a, record, e) {
+    this.check(e);
+    if (this.active !== a || !a.download || record.phase !== "released" ||
+        !record.descriptor || record.receipt?.failure) fail();
+    this.validateTerminal(record);
+    const blob = a.download;
+    delete a.download;
+    this.onDownload(blob, a.q.name);
+  }
   async retry() {
     const a = this.active;
     if (!a?.input) throw new Error("No recoverable request");
@@ -635,6 +637,17 @@ export class FileStreamController {
         a.path = a.base + "/" + a.record.id;
       }
       let r = await this.call(a.path, undefined, e, true);
+      if (a.download) {
+        if (r.phase !== "released") {
+          this.validatePending(r);
+          r = await this.call(a.path + "/release", {}, e);
+        }
+        this.finishDownload(a, r, e);
+        this.check(e);
+        this.emit("complete", { recoveredDownload: true });
+        this.active = null;
+        return;
+      }
       if (r.phase === "committed") {
         this.validateTerminal(r);
         if (!r.descriptor) fail();
@@ -686,6 +699,7 @@ export class FileStreamController {
     const e = ++this.epoch;
     this.socket?.close();
     this.socket = null;
+    delete a.download;
     this.emit("canceling");
     if (!a.path && !a.input) {
       this.active = null;
@@ -721,13 +735,19 @@ export class FileStreamController {
     this.emit("checking");
     const record = await this.call(a.path, undefined, e, true);
     this.check(e);
-    if (["released", "canceled", "committed"].includes(record.phase))
-      this.validateTerminal(record);
-    else this.validatePending(record);
+    const terminal = ["released", "canceled", "committed"].includes(record.phase);
+    const heldDownload = !!a.download;
+    if (!terminal) this.validatePending(record);
+    else if (heldDownload) {
+      this.finishDownload(a, record, e);
+      this.check(e);
+    } else this.validateTerminal(record);
     a.record = record;
-    this.emit(a.record.phase);
-    if (["released", "canceled", "committed"].includes(a.record.phase))
-      this.active = null;
+    this.emit(a.record.phase, {
+      recoveredDownload: terminal && heldDownload,
+      pendingDownload: !terminal && heldDownload,
+    });
+    if (terminal) this.active = null;
     return a.record;
   }
 }

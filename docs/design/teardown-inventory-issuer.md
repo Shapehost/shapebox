@@ -376,13 +376,56 @@ digest using the existing deleted-owner binding.
 The [restart tests](../../internal/machines/teardown_inventory_restart_integration_test.go)
 exercise missing and corrupted evidence. The [snapshot walk](../../internal/machines/teardown_inventory_snapshot.go) checks the source, capture and deletion receipts, released reservations and outstanding references. Each [local fork](../../internal/machines/teardown_inventory_restore.go) must appear exactly once as a deleted owner. Restarts preserve the restore identity. The [mixed test](../../internal/machines/teardown_inventory_mixed_integration_test.go) checks concurrent changes under repeatable read.
 
-The [checkpoint verifier](../../internal/machines/teardown_inventory_checkpoint.go) covers a separate owner with a linear warm resume history ending in a completed stop and checkpoint deletion. It checks each suspend, resume, attempt, acknowledgment, released hold and terminal observation. A stop observation alone leaves the stop operation pending. Reboot registration still refuses this terminal case. Combining captures and checkpoints on one owner, retry or cold recovery, and reboot retirement remain outside this query. It returns owner candidates only and has no production caller. The same transaction now rejects unreleased machine, snapshot, checkpoint, cold source, retry copy, staging and remote publication holds, outstanding transfers, imports and unfinished collector assignments.
+The [checkpoint verifier](../../internal/machines/teardown_inventory_checkpoint.go)
+checks each suspend, resume, attempt, acknowledgment and released hold from
+the original create through a linear warm resume history. The last resume
+must have a completed stop and checkpoint deletion. A stop observation alone
+leaves the stop operation pending. Reboot registration still refuses this
+terminal case.
+
+At `9f452aea8`, a deleted capture from a stopped warm resume passed
+the snapshot and checkpoint checks separately. The combined owner walk
+refused it because the capture selected ordinary deletion, while the
+checkpoint query excluded all snapshot sources.
+
+At `85671f6f6`, the private SQL review sends a checkpoint owner through
+the checkpoint verifier even when it supplied a snapshot. Every source
+row must have a verified deleted pair. Each capture must name the original
+disk owner and the final warm resume, including its command, generation
+and assignment. The verifier checks the stop request digest, completion,
+shutdown evidence and both checkpoint disk sizes. On the database clock
+the capture command cannot precede stop completion. On the node clock
+the manifest must fall between the stop and cleanup.
+
+The private review also checks the ordering enforced by the writers.
+[Stop completion](../../internal/machines/stop.go) reads the applied
+observation before recording completion. Each snapshot operation records
+its request after issuing the command and before completion. On the database
+clock, capture must be ready by admission of checkpoint deletion.
+[Capture completion](../../internal/machines/snapshot_delivery.go) locks
+the stopped machine for sharing, while [checkpoint deletion](../../internal/machines/checkpoint_cleanup.go)
+takes an exclusive row lock and changes its desired state. The independent
+snapshot pair can be deleted before or after its source machine.
+
+The verifier recomputes the original request hashes from compact JSON.
+Checkpoint deletion targets `machine_id`. The snapshot request's `target`
+is the source machine for creation and the snapshot ID for deletion.
+
+This path rejects a checkpoint owner that is itself a restored fork,
+captures from earlier incarnations, retry and cold recovery histories,
+and reboot retirement. The transaction also rejects unreleased machine,
+snapshot, checkpoint, cold source, retry copy, staging and remote publication
+holds, outstanding transfers, imports and unfinished collector assignments.
+The [16 December test](#warm-snapshot-sql-review-on-16-december-2026)
+covers one capture from one warm resume.
 
 The private [assignment review](../../internal/machines/teardown_inventory_assignment_review.go)
 combines the signed database review with a separate reader that refreshes
-the witnessed assignment head. The node preview still uses independent
-fixtures. Live transfer, independent custody and freshness through apply
-remain open.
+the witnessed assignment head. The issuer compares ordinary assignments
+from the inventory transaction with that head before signing and again
+before returning the original bytes. Journal-only review requires a paired
+history with no ordinary assignments. Live transfer, independent custody
+and freshness through apply remain open.
 
 Authorize a non-disabled platform administrator before disclosing cross-project
 data. Use a single read-only, repeatable-read snapshot. Implement plain SELECTs
@@ -409,7 +452,8 @@ during composition. The request has no fields for these proofs.
   local exit proof and released `machine_checkpoint_reservations`. Require
   retired checkpoints. The [registration rule](../../internal/machines/reboot_checkpoint_deleted_owner.go)
   requires another suspend after resume and rejects a stopped successor.
-  Implement that terminal case separately for teardown.
+  The private SQL verifier handles that terminal case for teardown only.
+  The installed path still needs independent confirmation of the local records.
 - Match [disk_snapshots and snapshot_operations](../../internal/machines/snapshot_delivery.go)
   to source owner, start command, project, manifest, disk size and completed
   capture and deletion results. Require released snapshot reservations and
@@ -647,3 +691,96 @@ The claim produces no preview or request. It cannot replace current
 authority checks, witness challenges or the locked local comparison.
 The planner remains disconnected. Independent persistent custody,
 installed teardown and reinstall are still open.
+
+## Mixed PostgreSQL history and node comparison
+
+At `84b9c93359671e39212fdd13cbadda77ad4c06e7`, the [integration
+fixture](../../internal/machines/teardown_inventory_bridge_integration_test.go)
+passed the exact body and detached signature to the portable node verifier.
+The issuer used the restricted audit reader. One simulated witness answered
+four issuer and three node challenges against the PostgreSQL tip. Twelve
+negative cases rejected changed evidence, changed scope and zero keys.
+All 21 top-level tests selected by the command below passed without skips
+on macOS ARM64 with a disposable PostgreSQL 16.16 superuser URL.
+
+```sh
+go test -tags integration -race -count=1 -v -run '^TestTeardown' ./internal/machines
+```
+
+The fixture takes a second SQL projection for simulated local observations.
+It derives the export hash and checkpoint from the test handoff. This
+checks interoperability only. The test does not provide independent
+checkpoint custody, a live signer or a physical workspace for those SQL rows.
+
+Separate isolated Linux ARM64 fixtures ran three times. Each run passed
+26 comparator, 18 checkpoint and 11 request cases. The locked comparator
+retains copies of the signed bytes, checkpoint digest when applicable,
+request digest and graph digest only after three matching walks. The
+comparator fixture used byte copies. No writable clone, production
+adoption, destructive teardown or reinstall is credited.
+
+## Warm snapshot SQL review on 16 December 2026
+
+At `85671f6f6`, the [PostgreSQL fixture](../../internal/machines/teardown_inventory_warm_snapshot_integration_test.go)
+created one machine, suspended and resumed it, completed a clean stop,
+captured and deleted a disk pair, and completed checkpoint cleanup.
+The store processed synthetic node receipts. This history had no fork
+or ordinary assignment. The [signing test](../../internal/machines/teardown_inventory_signed_integration_test.go)
+used a temporary Ed25519 key and a simulated review scope. It verified
+the signature, canonical body and paired index against the SQL projection.
+The terminal digests covered the stopped status and full checkpoint cleanup
+result. Separate digests covered the capture and deletion commands.
+
+Seven changes to the projected capture and seven database mutations failed
+review. Omitting the verified capture also failed. All 24 top-level tests
+passed without skips on macOS ARM64 with disposable PostgreSQL 16.16,
+including the unchanged reboot-registration refusal.
+
+A follow-up run repeated all 24 tests with race detection and no skips.
+Before the additional checks, the warm review accepted five inconsistent
+database timelines and three changed request hashes. The revised fixture
+rejects all eight in both deletion orders. Each order also passed the
+signed comparison with unchanged evidence.
+
+```sh
+go test -tags integration -race -count=1 -v   -run '^Test(Teardown|RebootRegistrationRefusesStoppedAfterResumeCheckpointDeletedOwner)' ./internal/machines
+```
+
+The [locked Linux fixture](#ordinary-and-warm-forks-under-the-same-lock)
+used separate journals. The warm SQL export still needs comparison with
+the same physical node's independently observed routes, disk identities,
+checkpoint stop, cleanup result and deleted snapshot journal under the DATA
+lock. No installed caller, independent signer or live authority supplied
+that evidence. INS-46 and L14 remain open. The test grants no authority to
+adopt inventory, remove records or reinstall a node.
+
+## Ordinary inventory under the installation lock
+
+When no paired history exists, the ordinary review requires an unblocked
+plan and an independent workload decision. The [planner](../../internal/nodeteardown/planner_linux.go)
+holds the original DATA lock and requires a matching rebuild. The
+[comparator](../../internal/nodeteardown/inventory_ordinary_linux.go) enumerates
+local owners independently of the signed list. It checks for paired history
+and compares terminal records with witnessed assignments across three walks.
+Generation and receipt pins must come from independent custody.
+
+At `7116e6368`, the isolated Linux ARM64 tests ran three times. The
+[planner fixture](../../internal/nodeteardown/inventory_ordinary_planner_linux_test.go)
+checked lock exclusion, cancellation, missing revalidation, changed unit
+state and new blockers. Only the stable case succeeded. Neither callback
+can return an actionable plan. The ordinary and paired paths retain
+different blocker requirements.
+
+The SQL witness is simulated. The filesystem, planner and SQL fixtures
+are separate. The private review has no installed caller and grants no
+permission to remove archives, adopt an inventory or reinstall a node.
+
+For this offline comparison, retain the exact compact bytes produced by
+Go `json.Marshal` on the typed decision, without a trailing newline.
+The formatted R8 decision example illustrates the fields only. Changing
+whitespace after the plan is pinned changes its decision digest. Never
+rewrite a previously reviewed decision to satisfy this comparison.
+
+At `05a855ed0`, a [combined fixture](../reports/ordinary-teardown-2026-12-16.md)
+also exercised the planner and local history together. All 18 cases passed
+on isolated Linux ARM64. The SQL handoff remains separate.

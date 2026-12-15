@@ -86,22 +86,7 @@ func TestUserProvisioningNextPage(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			dir, err := filepath.EvalSymlinks(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = os.Chmod(dir, 0700); err != nil {
-				t.Fatal(err)
-			}
-			c, err := userclient.Open(userclient.Config{Origin: server.URL, StateDirectory: dir, DevLoopback: true})
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = c.Login(t.Context(), "admin@example.test", "password")
-			c.Close()
-			if err != nil {
-				t.Fatal(err)
-			}
+			dir := provisioningProfile(t, server.URL)
 			args := []string{"user", action, "--origin", server.URL, "--state-dir", dir, "--dev-loopback"}
 			if action == "project-members" {
 				args = append(args, "--project", project)
@@ -117,6 +102,87 @@ func TestUserProvisioningNextPage(t *testing.T) {
 			out.Reset()
 			if err := run(append(args, "--after", page.Entries[len(page.Entries)-1].ID), &out); err != nil || out.String() != last+"\n" {
 				t.Fatal("last page", err, out.String())
+			}
+		})
+	}
+}
+
+func provisioningProfile(t *testing.T, origin string) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	c, err := userclient.Open(userclient.Config{Origin: origin, StateDirectory: dir, DevLoopback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.Login(t.Context(), "admin@example.test", "password")
+	c.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return dir
+}
+
+func TestUserProvisioningMembershipReplay(t *testing.T) {
+	project, user := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	path := "/v1/admin/projects/" + project + "/members/" + user
+	type request struct {
+		Path string          `json:"-"`
+		Key  string          `json:"key"`
+		Spec json.RawMessage `json:"spec"`
+	}
+	var calls []request
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "test-session", Path: "/", HttpOnly: true})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "admin"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
+			return
+		}
+		var req request
+		if r.Method != "POST" || r.Header.Get("X-CSRF-Token") != "csrf" || json.NewDecoder(r.Body).Decode(&req) != nil || req.Key == "" {
+			t.Error("invalid membership request")
+		}
+		req.Path = r.RequestURI
+		calls = append(calls, req)
+		io.WriteString(w, `{"id":"receipt"}`)
+	}))
+	defer server.Close()
+	dir := provisioningProfile(t, server.URL)
+	for _, tc := range []struct{ name, action, input, canonical, changed string }{
+		{"add", "member-set", `{"expected_role":"absent","role":"viewer"}`, `{"role":"viewer","expected_role":"absent"}`, `{"role":"viewer","expected_role":"admin"}`},
+		{"remove", "member-remove", `{"expected_role":"viewer"}`, `{"expected_role":"viewer"}`, `{}`},
+		{"legacy-set", "member-set", `{"role":"viewer"}`, `{"role":"viewer"}`, `{"role":"viewer","expected_role":"absent"}`},
+		{"legacy-remove", "member-remove", `{}`, `{}`, `{"expected_role":"operator"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{tc.action, "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", project, "--user", user, "--request", tc.name, "--spec-stdin"}
+			start := len(calls)
+			for _, raw := range []string{tc.input, tc.canonical} {
+				if err := userCommandInput(args, strings.NewReader(raw), io.Discard); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := userCommandInput(args, strings.NewReader(tc.changed), io.Discard); err == nil {
+				t.Fatal("changed precondition reused name")
+			}
+			got := calls[start:]
+			if len(got) != 2 || got[0].Key != got[1].Key {
+				t.Fatalf("unexpected replay %v", got)
+			}
+			want := path
+			if tc.action == "member-remove" {
+				want += "/remove"
+			}
+			for _, req := range got {
+				if req.Path != want || string(req.Spec) != tc.canonical {
+					t.Errorf("unexpected request %s %s", req.Path, req.Spec)
+				}
 			}
 		})
 	}

@@ -117,11 +117,11 @@ test("retry prepared upload commits exact stage without reopening byte stream", 
   assert.deepEqual(calls, ["/owned", "/owned/prepare", "/owned/commit"]);
   assert.equal(c.active, null);
 });
-for (const corrupt of [null, "streamed", "released", "release-id"]) {
+for (const corrupt of [null, "streamed", "released", "release-id", "lost-check", "lost-retry", "lost-pending", "lost-releasing", "lost-cancel", "lost-reset", "lost-bad"]) {
   test(`download verifies both receipts before Blob offer: ${corrupt || "valid"}`, async () => {
     const bytes = Uint8Array.of(4, 5, 6),
       id = "c".repeat(32),
-      command = { version: 2, transfer_id: id },
+      command = { version: 2, transfer_id: id, action: "get", name: "safe.bin", size: 0, max_bytes: 64 * 1024 * 1024 },
       d = {
         version: 2,
         transfer_id: id,
@@ -138,25 +138,36 @@ for (const corrupt of [null, "streamed", "released", "release-id"]) {
       state,
       completed_at: "2026-11-14T00:00:00Z",
     });
-    let offered = 0,
+    const events = [], releaseCalls = [];
+    let streams = 0, offered = 0,
       released = false;
     const c = new FileStreamController({
       request: async (path, body) => {
         if (path.endsWith("/tickets")) return { ticket: "private" };
-        if (path.endsWith("/release")) {
+        if (path.endsWith("/release") || (released && path.endsWith(id))) {
+          releaseCalls.push(body === undefined ? "status" : "release");
+          if (!released && corrupt?.startsWith("lost-")) {
+            released = true;
+            throw Error("reply lost");
+          }
+          if (corrupt === "lost-releasing" && path.endsWith(id))
+            return { id, phase: "releasing", command, descriptor: d };
+          if (corrupt === "lost-pending" && path.endsWith(id))
+            return { id, phase: "prepared", command, descriptor: d };
           released = true;
           return {
             id: corrupt === "release-id" ? "f".repeat(32) : id,
             phase: "released",
             command,
             descriptor: d,
-            receipt: receipt("released"),
+            receipt: corrupt === "lost-bad" ? receipt("streamed") : receipt("released"),
           };
         }
         if (path.endsWith("/prepare")) return { id, phase: "prepared", command, descriptor: d };
         return { transfer: { id } };
       },
       webSocket: () => {
+        streams++;
         const ws = {
           protocol: "shapebox-file-stream-v2",
           readyState: 1,
@@ -185,7 +196,8 @@ for (const corrupt of [null, "streamed", "released", "release-id"]) {
         queueMicrotask(() => ws.onopen());
         return ws;
       },
-      onDownload: async (blob) => {
+      onChange: (event) => events.push(event),
+      onDownload: (blob) => {
         assert.equal(released, true);
         assert.equal(blob.size, 3);
         offered++;
@@ -201,6 +213,31 @@ for (const corrupt of [null, "streamed", "released", "release-id"]) {
       await assert.rejects(downloading);
       assert.equal(offered, 0);
       assert.ok(c.active);
+      if (corrupt.startsWith("lost-")) {
+        if (corrupt === "lost-bad") {
+          await assert.rejects(c.recover());
+          await assert.rejects(c.retry());
+          assert.equal(offered, 0);
+          return;
+        }
+        if (corrupt === "lost-reset") c.reset();
+        else if (corrupt === "lost-cancel") await c.cancel();
+        else if (corrupt === "lost-check") await c.recover();
+        else if (corrupt === "lost-releasing") {
+          await c.recover();
+          assert.equal(events.at(-1).phase, "releasing");
+          assert.equal(offered, 0);
+          assert.deepEqual(releaseCalls, ["release", "status"]);
+          await c.retry();
+          assert.deepEqual(releaseCalls, ["release", "status", "status", "release"]);
+        } else await c.retry();
+        assert.equal(!!events.at(-1).recoveredDownload, offered === 1);
+        assert.equal(c.active, null);
+        await assert.rejects(c.recover());
+        await assert.rejects(c.retry());
+        assert.equal(streams, 1);
+        assert.equal(offered, ["lost-reset", "lost-cancel"].includes(corrupt) ? 0 : 1);
+      }
     } else {
       await downloading;
       assert.equal(offered, 1);

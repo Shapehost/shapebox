@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,6 +134,54 @@ func TestCaptureThroughPostgres(t *testing.T) {
 	run(`UPDATE node_qualifications SET receipt=$1,receipt_sha256=$2,accepted_at=clock_timestamp(),valid_until=clock_timestamp()+interval '15 minutes'`, string(receipt), digest)
 	run(`UPDATE nodes SET qualification_id=q.id,qualification_valid_until=q.valid_until FROM node_qualifications q WHERE nodes.id=q.node_id`)
 	captureRow("accepted", true)
+
+	checkCurrent := func(want bool) {
+		t.Helper()
+		var current bool
+		if err := db.QueryRowContext(ctx, "SELECT linux_smoke_current FROM node_inventory WHERE id=$1", c.Node).Scan(&current); err != nil {
+			t.Fatal(err)
+		}
+		if current != want {
+			t.Fatalf("linux_smoke_current = %t, want %t", current, want)
+		}
+	}
+	// A mismatched node epoch or generation is already stale in the view.
+	run(`UPDATE nodes SET qualification_epoch=2`)
+	checkCurrent(false)
+	captureRow("node-epoch", false)
+	run(`UPDATE nodes SET qualification_epoch=1,reported_generation=repeat('e',64)`)
+	checkCurrent(false)
+	captureRow("node-generation", false)
+	run(`UPDATE nodes SET reported_generation=$1`, c.Generation)
+	checkCurrent(true)
+	captureRow("restored", true)
 	run(`UPDATE node_qualifications SET retired_at=clock_timestamp(),retirement_key=md5('retire')`)
 	captureRow("retired", false)
+
+	// The inventory view checks database columns but does not bind the
+	// receipt's own operation and generation. Keep the view current and
+	// recompute the receipt digest so the collector must check those fields.
+	for _, field := range []string{"operation_id", "generation_sha256"} {
+		// Each acceptance is immutable, so issue an independent challenge.
+		var challenge string
+		if err := db.QueryRowContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256)
+ VALUES(md5($1),$2,md5('request-' || $1),1,$3) RETURNING id,issued_at`, field, c.Node, c.Generation).Scan(&challenge, &issued); err != nil {
+			t.Fatal(err)
+		}
+		changed := c.Receipt
+		changed.StartedAt = issued.UTC().Add(time.Microsecond)
+		changed.CompletedAt = issued.UTC().Add(2 * time.Microsecond)
+		if field == "generation_sha256" {
+			changed.OperationID = challenge
+			changed.GenerationSHA256 = strings.Repeat("e", 64)
+		}
+		raw, err := json.Marshal(changed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run(`UPDATE node_qualifications SET receipt=$1,receipt_sha256=$2,accepted_at=clock_timestamp(),valid_until=clock_timestamp()+interval '15 minutes' WHERE id=$3`, string(raw), marshaledDigest(t, changed), challenge)
+		run(`UPDATE nodes SET qualification_id=q.id,qualification_valid_until=q.valid_until FROM node_qualifications q WHERE nodes.id=q.node_id AND q.id=$1`, challenge)
+		checkCurrent(true)
+		captureRow("receipt-"+field, false)
+	}
 }

@@ -48,5 +48,5 @@ func teardownOwnerDeletion(ctx context.Context, tx *sql.Tx, owner hostruntime.Re
 }
 
 func teardownCheckpointDeletion(ctx context.Context, tx *sql.Tx, owner hostruntime.RecoveryOwnerClaim, node, generation string) error {
-	return new(teardownInventoryEvidence).teardownCheckpointDeletion(ctx, tx, owner, node, generation)
+	return new(teardownInventoryEvidence).teardownCheckpointDeletion(ctx, tx, owner, node, generation, nil)
 }

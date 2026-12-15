@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"time"
 
@@ -70,21 +72,23 @@ func userAndroidCommand(args []string, out io.Writer) error {
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	id := *operation
+	admitted := machines.ExecRecord{ID: *operation}
+	var installBinding *androidops.Binding
 	if action == "android-install" {
 		binding, e := androidDescribe(ctx, c, *project, *machine, *interval)
 		if e != nil {
 			return e
 		}
-		if id, e = androidAdmit(ctx, c, *project, *machine, userclient.AndroidActionInput{Key: androidInstallKey(*project, *machine, *transfer, *request), Action: "install", Binding: &binding, TransferID: *transfer}); e != nil {
+		installBinding = &binding
+		if admitted, e = androidAdmit(ctx, c, *project, *machine, userclient.AndroidActionInput{Key: androidInstallKey(*project, *machine, *transfer, *request), Action: "install", Binding: &binding, TransferID: *transfer}); e != nil {
 			return fmt.Errorf("Android install admission unresolved; rerun android-install with the same --request and --transfer-id to replay it (never a new name): %w", e)
 		}
 	}
-	raw, record, e := androidWait(ctx, c, *project, *machine, id, *interval)
+	raw, record, e := androidWait(ctx, c, *project, *machine, admitted, *interval)
 	if e != nil {
 		return e
 	}
-	return reportAndroid(out, raw, record)
+	return reportAndroid(out, raw, record, installBinding)
 }
 
 var androidRequestName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -111,29 +115,44 @@ func androidKey() string {
 	return fmt.Sprintf("exec-v2-%010d-%s", time.Now().Unix(), hex.EncodeToString(b))
 }
 
-func androidAdmit(ctx context.Context, c *userclient.Client, project, machine string, in userclient.AndroidActionInput) (string, error) {
+var androidID = regexp.MustCompile(`^[a-f0-9]{32}$`)
+var androidDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func androidRecordMatches(r machines.ExecRecord, project, machine string) bool {
+	return r.ProjectID == project && r.MachineID == machine && androidID.MatchString(r.ID) &&
+		androidID.MatchString(r.StartOperationID) && androidDigest.MatchString(r.CommandSHA256)
+}
+
+func androidAdmit(ctx context.Context, c *userclient.Client, project, machine string, in userclient.AndroidActionInput) (machines.ExecRecord, error) {
 	raw, e := c.AndroidAction(ctx, project, machine, in)
 	if e != nil {
-		return "", e
+		return machines.ExecRecord{}, e
 	}
 	var admitted struct {
 		Operation machines.ExecRecord `json:"operation"`
 	}
-	if json.Unmarshal(raw, &admitted) != nil || admitted.Operation.ID == "" {
-		return "", errors.New("invalid Android action admission")
+	if json.Unmarshal(raw, &admitted) != nil || !androidRecordMatches(admitted.Operation, project, machine) {
+		return machines.ExecRecord{}, errors.New("invalid Android action admission")
 	}
-	return admitted.Operation.ID, nil
+	return admitted.Operation, nil
 }
 
 // androidWait polls one Android operation until it leaves pending. A lost
 // read names the operation so it can be resolved with android-operation.
-func androidWait(ctx context.Context, c *userclient.Client, project, machine, id string, interval time.Duration) (json.RawMessage, machines.ExecRecord, error) {
+func androidWait(ctx context.Context, c *userclient.Client, project, machine string, admitted machines.ExecRecord, interval time.Duration) (json.RawMessage, machines.ExecRecord, error) {
+	id := admitted.ID
 	for {
 		raw, e := c.AndroidOperation(ctx, project, machine, id)
 		var r machines.ExecRecord
-		if e != nil || json.Unmarshal(raw, &r) != nil || r.ID != id {
+		if e != nil {
 			return nil, r, fmt.Errorf("Android operation %s unresolved; read it with android-operation: %v", id, e)
 		}
+		if json.Unmarshal(raw, &r) != nil || r.ID != id || !androidRecordMatches(r, project, machine) ||
+			(admitted.CommandSHA256 != "" && (admitted.CommandSHA256 != r.CommandSHA256 || admitted.StartOperationID != r.StartOperationID)) {
+			return nil, r, fmt.Errorf("Android operation %s identity mismatch; read it with android-operation", id)
+		}
+		// A standalone operation read first learns the command from GET.
+		admitted = r
 		if r.Status != "pending" {
 			return raw, r, nil
 		}
@@ -148,36 +167,107 @@ func androidWait(ctx context.Context, c *userclient.Client, project, machine, id
 }
 
 func androidDescribe(ctx context.Context, c *userclient.Client, project, machine string, interval time.Duration) (androidops.Binding, error) {
-	id, e := androidAdmit(ctx, c, project, machine, userclient.AndroidActionInput{Key: androidKey(), Action: "describe"})
+	admitted, e := androidAdmit(ctx, c, project, machine, userclient.AndroidActionInput{Key: androidKey(), Action: "describe"})
 	if e != nil {
 		return androidops.Binding{}, e
 	}
-	_, r, e := androidWait(ctx, c, project, machine, id, interval)
+	_, r, e := androidWait(ctx, c, project, machine, admitted, interval)
 	if e != nil {
 		return androidops.Binding{}, e
 	}
-	x := r.Result
-	if r.Status != "completed" || x == nil || x.ExitCode == nil || *x.ExitCode != 0 {
-		return androidops.Binding{}, fmt.Errorf("Android describe %s did not complete (%s)", id, r.Status)
-	}
-	decoded, e := androidops.DecodeResult(x.Stdout, androidops.Request{Version: 1, DeviceID: machine, Action: "describe"}, id)
-	if e != nil {
-		return androidops.Binding{}, errors.New("Android describe result failed validation")
+	decoded, e := confirmedAndroid(r)
+	if e != nil || decoded.Action != "describe" {
+		return androidops.Binding{}, fmt.Errorf("Android describe %s did not confirm the runtime (%s)", r.ID, r.Status)
 	}
 	return decoded.Binding, nil
 }
 
-// reportAndroid prints the operation record and turns a typed refusal or an
-// unconfirmed outcome into an error.
-func reportAndroid(out io.Writer, raw json.RawMessage, r machines.ExecRecord) error {
+// A standalone operation read omits the private request. Validate the
+// observable fields without fabricating an upload receipt, prior display
+// epoch or text. The server still checks those against the original request.
+func decodeAndroidObservation(raw []byte, device, operation string) (androidops.Result, error) {
+	var r androidops.Result
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if len(raw) > 16384 || d.Decode(&r) != nil || d.Decode(&struct{}{}) != io.EOF || !validAndroidObservation(r, device, operation) {
+		return androidops.Result{}, androidops.ErrInvalid
+	}
+	return r, nil
+}
+
+func validAndroidObservation(r androidops.Result, device, operation string) bool {
+	q := androidops.Request{Version: 1, DeviceID: device, Action: r.Action}
+	switch r.Action {
+	case "describe", "list", "logcat", "launch", "uninstall":
+		if r.Action != "describe" {
+			q.Binding = &r.Binding
+		}
+		if r.Action == "launch" || r.Action == "uninstall" {
+			q.Package = r.Package
+		}
+		return r.ValidFor(q, operation)
+	case "install", "orientation", "text":
+		// These actions require private inputs that cannot be reconstructed.
+	default:
+		return false
+	}
+	if r.Version != 1 || r.OperationID != operation || !androidID.MatchString(operation) ||
+		r.DeviceID != device || !androidID.MatchString(device) || !r.Binding.Valid() ||
+		len(r.Packages) != 0 || r.Log != "" || r.LogTruncated || r.Activity != "" {
+		return false
+	}
+	if r.Action == "install" {
+		if r.Display != nil {
+			return false
+		}
+		if r.Refusal != "" || r.APKNativeABIs != nil {
+			return r.InstalledSHA256 == "" && androidops.TenantPackage(r.Package) && androidops.RefusalOf(r) != nil
+		}
+		return androidDigest.MatchString(r.InstalledSHA256) && androidops.ValidPackage(r.Package)
+	}
+	if r.Refusal != "" || r.APKNativeABIs != nil || r.Package != "" || r.InstalledSHA256 != "" {
+		return false
+	}
+	if r.Action == "orientation" {
+		return r.Display != nil && r.Display.Valid() && r.Display.Ready
+	}
+	return r.Display == nil
+}
+
+func confirmedAndroid(r machines.ExecRecord) (androidops.Result, error) {
+	x := r.Result
+	if r.Status != "completed" || x == nil || x.Version != 1 || x.Status != "completed" ||
+		x.ExecID != r.ID || x.CommandSHA256 != r.CommandSHA256 || x.ErrorCode != "" ||
+		x.ExitCode == nil || *x.ExitCode != 0 || x.TimedOut || x.Canceled || x.Truncated {
+		return androidops.Result{}, androidops.ErrInvalid
+	}
+	result, err := decodeAndroidObservation(x.Stdout, r.MachineID, r.ID)
+	if err != nil || !reflect.DeepEqual(r.AndroidRefusal, androidops.RefusalOf(result)) {
+		return androidops.Result{}, androidops.ErrInvalid
+	}
+	return result, nil
+}
+
+// Preserve the raw record for an unsuccessful operation. Never print an
+// inconsistent success or refusal as a verified result.
+func reportAndroid(out io.Writer, raw json.RawMessage, r machines.ExecRecord, installBinding *androidops.Binding) error {
+	result, err := confirmedAndroid(r)
+	if err != nil || (installBinding != nil && (result.Action != "install" || result.Binding != *installBinding)) {
+		x := r.Result
+		failed := x != nil && x.Status == "completed" && x.ExecID == r.ID && x.CommandSHA256 == r.CommandSHA256 &&
+			(x.TimedOut || x.Truncated || x.Canceled || (x.ExitCode != nil && *x.ExitCode != 0))
+		if r.AndroidRefusal == nil && (r.Status != "completed" || failed) {
+			if e := printUserResult(out, raw); e != nil {
+				return e
+			}
+		}
+		return fmt.Errorf("Android operation %s outcome is not confirmed (%s); do not resubmit, read it again", r.ID, r.Status)
+	}
 	if e := printUserResult(out, raw); e != nil {
 		return e
 	}
 	if r.AndroidRefusal != nil {
 		return &AndroidRefusalError{*r.AndroidRefusal}
-	}
-	if x := r.Result; r.Status != "completed" || x == nil || x.ExitCode == nil || *x.ExitCode != 0 || x.TimedOut || x.Canceled || x.Truncated {
-		return fmt.Errorf("Android operation %s outcome is not confirmed (%s); do not resubmit, read it again", r.ID, r.Status)
 	}
 	return nil
 }

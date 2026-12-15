@@ -241,6 +241,8 @@ test("late upload failure cannot overwrite newer successful cancellation", async
   rejectUpload(new Error("stream closed by cancellation"));
   await uploading;
   assert.equal(h.ui.phase, "released");
+  assert.equal(h.el("file-transfer-status").textContent, "Transfer released.");
+  assert.equal(h.el("file-transfer-save").disabled, true);
   assert.equal(h.el("file-transfer-upload").disabled, false);
   assert.equal(h.el("file-transfer-retry").disabled, true);
   assert.equal(h.el("file-transfer-id").textContent, "Transfer owned");
@@ -314,4 +316,13 @@ test("recovery buttons stay locked during status, retry and release requests", (
     if (cancel.disabled) cancel.listeners.click();
     assert.deepEqual(h.calls, []);
   }
+});
+
+
+test("release without retained download bytes only advises a status check", () => {
+  const h = harness();
+  h.ui.changed({ phase: "releasing", transferId: "owned" });
+  assert.equal(h.el("file-transfer-status").textContent, "Release is pending. Check status again.");
+  assert.equal(h.el("file-transfer-save").disabled, true);
+  assert.equal(h.el("file-transfer-status-check").disabled, false);
 });

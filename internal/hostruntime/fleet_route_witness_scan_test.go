@@ -27,6 +27,9 @@ import (
 //	acct accounting by owner route (R9)
 //	self the retired-route reader itself
 var fleetRouteIndexSites = map[string]string{
+	// This offline reader combines live and retired routes and rejects
+	// divergent copies. Its index is never used to authorize route reuse.
+	"teardown_absence_linux.go readUnpairedRoute id":                                                                     "self",
 	"fleet.go StartProfile id":                                                                                           "W", // W1
 	"fleet.go RestartProfile s.OperationID":                                                                              "W", // W2
 	"fleet_checkpoint.go resume want.OperationID":                                                                        "W", // W3

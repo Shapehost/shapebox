@@ -1,6 +1,7 @@
 package nodeteardown
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -60,6 +61,14 @@ func previewConfig(t *testing.T, profile hostruntime.Profile, node, key string) 
 // planner's two blockers and run the real drain, descriptor walks, terminal
 // readers, graph and paired evidence comparison under one exclusive lock.
 func TestTeardownPreviewComparator(t *testing.T) {
+	pairedComparator(t, false)
+}
+
+func TestTeardownPairedComposed(t *testing.T) {
+	pairedComparator(t, true)
+}
+
+func pairedComparator(t *testing.T, composed bool) {
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires isolated teardown fixture")
 	}
@@ -126,10 +135,17 @@ func TestTeardownPreviewComparator(t *testing.T) {
 			t.Fatal("expected exactly one fork for each snapshot")
 		}
 	}
-	smoke, trust := previewConfig(t, q.FleetProfile, q.NodeID, input.Public)
-	ip := serviceinstall.Plan{SmokeProfile: smoke, RuntimeTrust: trust}
-	ip.Config.Runtime = &serviceinstall.RuntimeConfig{Capacity: q.FleetLimits}
-	ip = serviceinstall.SealPlan(ip)
+	var f *fixture
+	var ip serviceinstall.Plan
+	if composed {
+		f = composedInstall(t, q, input.Public, input.Pairs == 2)
+		ip = f.ip
+	} else {
+		smoke, trust := previewConfig(t, q.FleetProfile, q.NodeID, input.Public)
+		ip = serviceinstall.Plan{SmokeProfile: smoke, RuntimeTrust: trust}
+		ip.Config.Runtime = &serviceinstall.RuntimeConfig{Capacity: q.FleetLimits}
+		ip = serviceinstall.SealPlan(ip)
+	}
 	decision := Decision{Version: DecisionVersion, Kind: DecisionKind, Use: UseLabDrill, Hostname: "td-host", MachineIDHash: q.OldGeneration.MachineIDHash, InstallPlanDigest: ip.Digest, Enrollment: EnrollmentEnrolled, NodeID: q.NodeID, WorkloadTeardown: WorkloadTeardownCompleted, Reason: "disposable fixture", DecidedBy: "reviewer", Reference: "test"}
 	local := inventoryObservation{NodeID: q.NodeID, Hostname: decision.Hostname, MachineIDHash: decision.MachineIDHash, InstallPlanSHA256: ip.Digest, AcceptedGenerationSHA256: generation, Decision: dvJSON(t, decision)}
 	now := time.Now().Unix()
@@ -141,6 +157,10 @@ func TestTeardownPreviewComparator(t *testing.T) {
 	}
 	if !pairedOwnerResultsMatch(local.Owners, graph) {
 		t.Fatal("terminal graph mismatch")
+	}
+	if composed {
+		comparePairedInstallation(t, ctx, f, q, decision, local, claims, input.Public, graph.SHA256())
+		return
 	}
 	key := ed25519.NewKeyFromSeed(make([]byte, 32))
 	fs, err := openFS("/", 0)
@@ -260,6 +280,12 @@ func TestTeardownPreviewComparator(t *testing.T) {
 			review := inventoryReview{observe: func(context.Context) (inventoryAuthority, error) {
 				assertLocked(t)
 				reads++
+				// The caller can reuse both transport buffers as soon as
+				// the first observation starts.
+				if reads == 1 {
+					clear(signed.Body)
+					clear(signed.Signature)
+				}
 				if reads == tc.capacityChangeAt {
 					runtime.Capacity.DiskMiB++
 				}
@@ -305,13 +331,13 @@ func TestTeardownPreviewComparator(t *testing.T) {
 			if !slices.Equal(observed.Owners, local.Owners) {
 				t.Fatal("independent owner evidence differs")
 			}
-			got, err := p.comparePairedInventoryLocked(signed, review, observed, host, func() bool { assertLocked(t); checks++; return !tc.planChanged })
+			got, err := p.reviewPairedInventoryLocked(signed, review, observed, host, func() bool { assertLocked(t); checks++; return !tc.planChanged })
 			assertLocked(t)
 			if !slices.Equal(p.unattributed, blockers) {
 				t.Fatal("changed planner blockers")
 			}
 			if tc.substitute != nil || tc.omitFork || tc.record != nil || tc.planChanged || tc.capacityChangeAt != 0 {
-				if err == nil || !reflect.DeepEqual(got, inventoryPreview{}) {
+				if err == nil || !reflect.DeepEqual(got, pairedInventoryReview{}) {
 					t.Fatal("expected refusal with empty preview")
 				}
 				if tc.substitute != nil || tc.omitFork {
@@ -329,8 +355,15 @@ func TestTeardownPreviewComparator(t *testing.T) {
 				} else if !changed || reads != 3 || drains != 3 || checks != 1 {
 					t.Fatal("wrong final authority boundary", reads, drains, checks)
 				}
-			} else if err != nil || got.Version != 2 || !slices.Equal(got.Owners, owners) || reads != 3 || drains != 3 || checks != 1 {
+			} else if err != nil || got.preview.Version != 2 || !slices.Equal(got.preview.Owners, owners) || reads != 3 || drains != 3 || checks != 1 {
 				t.Fatal("real paired preview", err, reads, drains, checks)
+			} else {
+				want := dvJSON(t, candidate)
+				if !bytes.Equal(got.signed.Body, want) || !bytes.Equal(got.signed.Signature, ed25519.Sign(key, want)) ||
+					got.preview.ExportSHA256 != FileSHA256(want) || got.checkpointSHA256 != "" ||
+					got.requestSHA256 != FileSHA256(dvJSON(t, q)) || got.graphSHA256 != graph.SHA256() {
+					t.Fatal("wrong signed review, checkpoint or local digests")
+				}
 			}
 		})
 	}

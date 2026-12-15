@@ -84,6 +84,17 @@ func TestProvisioningPrivateMetadataAndServerReplay(t *testing.T) {
 			t.Fatal("accepted malformed input")
 		}
 	}
+	for _, tc := range []struct{ action, project, user string }{
+		{"project-create", "", ""}, {"user-create", "", ""}, {"user-disable", "", strings.Repeat("a", 32)},
+		{"member-set", strings.Repeat("a", 32), strings.Repeat("b", 32)},
+	} {
+		if _, err := c.Provision(ctx, "invalid", tc.action, tc.project, tc.user, []byte(`{"expected_role":"viewer"}`)); err == nil {
+			t.Fatal("accepted invalid expected_role usage", tc.action)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "request-operator-invalid.json")); !os.IsNotExist(err) {
+		t.Fatal("invalid spec reserved a request name", err)
+	}
 	if len(keys) != 2 {
 		t.Fatal("invalid input reached server")
 	}
@@ -178,6 +189,36 @@ func TestProvisionInventoryPages(t *testing.T) {
 	} {
 		if _, err := c.ProvisionInventoryPage(t.Context(), target.action, target.project, id); err == nil {
 			t.Errorf("accepted invalid target %+v", target)
+		}
+	}
+}
+
+func TestProvisionMemberSpecStrict(t *testing.T) {
+	for _, role := range []string{"absent", "owner", "admin", "operator", "viewer"} {
+		spec, err := decodeMemberSpec([]byte(`{"role":"admin","expected_role":"`+role+`"}`), true)
+		if err != nil || string(spec.ExpectedRole) != role || spec.Role != "admin" {
+			t.Fatal(role, spec, err)
+		}
+	}
+	for _, raw := range []string{
+		`{"expected_role":null}`, `{"expected_role":""}`, `{"expected_role":true}`,
+		`{"expected_role":"Owner"}`, `{"expected_role":" absent"}`, `{"expected_role":"platform_admin"}`,
+		`{"expected_role":"abs\u0065nt"}`, `{"expected_rol\u0065":"viewer"}`,
+		`{"EXPECTED_ROLE":"admin"}`, `{"expected_role":"admin","expected_role":"viewer"}`,
+		`{"expected_role":"owner","role":null}`, `{"expected_role":"viewer","password":""}`,
+		`{"expected_role":"viewer"} {}`,
+	} {
+		if _, err := decodeMemberSpec([]byte(raw), false); err == nil {
+			t.Errorf("accepted removal %s", raw)
+		}
+	}
+	for _, raw := range []string{
+		`{"expected_role":"admin"}`, `{"role":"absent"}`, `{"role":"viewer","role":"admin"}`,
+		`{"role":"viewer","expected_role":"admin","expected_role":"absent"}`,
+		`{"role":"viewer","expected_role":null}`, `{"role":"viewer","email":""}`,
+	} {
+		if _, err := decodeMemberSpec([]byte(raw), true); err == nil {
+			t.Errorf("accepted assignment %s", raw)
 		}
 	}
 }

@@ -117,6 +117,38 @@ func TestProvisioningHTTPNormalLifecycleAndGuards(t *testing.T) {
 			t.Fatal("invalid query", req, w.Code)
 		}
 	}
+	member := "/v1/admin/projects/" + project.ProjectID + "/members/" + admin.User.ID
+	post := func(suffix, body string, status int) string {
+		t.Helper()
+		w := call("POST", member+suffix, json.RawMessage(body), admin, admin.CSRFToken, origin)
+		if w.Code != status {
+			t.Fatalf("membership %s %s: got %d %s, want %d", suffix, body, w.Code, w.Body.String(), status)
+		}
+		return w.Body.String()
+	}
+	// Original CLI always sends password, even for an unconditional grant.
+	post("", `{"key":"44444444444444444444444444444444","password":"","spec":{"role":"viewer"}}`, 200)
+	const prefix = `{"key":"55555555555555555555555555555555"`
+	for _, extra := range []string{
+		``, `,"spec":null`, `,"Spec":{}`, `,"spec":{"role":""}`,
+		`,"spec":{"expected_role":"admin"},"spec":{}`,
+		`,"spec":{"expected_role":"invalid","expected_role":"viewer"}`,
+		`,"spec":{"expected_role":"owner","Expected_Role":"viewer"}`,
+		`,"spec":{"expected_\u0072ole":"viewer"}`,
+		`,"key":"66666666666666666666666666666666","spec":{}`,
+		`,"password":"x","password":"","spec":{}`,
+	} {
+		post("/remove", prefix+extra+"}", 400)
+	}
+	post("", prefix+`,"spec":{"role":"admin","role":"operator"}}`, 400)
+	post("/remove", prefix+`,"spec":{"expected_role":"admin"}}`, 409)
+	// The failed requests left both the viewer role and the key available.
+	grant := prefix + `,"spec":{"role":"operator","expected_role":"viewer"}}`
+	receipt := post("", grant, 200)
+	post("/remove", prefix+`,"spec":{},"password":""}`, 200)
+	if post("", grant, 200) != receipt {
+		t.Fatal("historical membership receipt changed")
+	}
 	if e = s.Logout(ctx, admin.SessionToken); e != nil {
 		t.Fatal(e)
 	}

@@ -23,6 +23,9 @@ var errAuditVerifyFailed = errors.New("audit chain verification failed")
 
 // The original verify command remains hash-only. Detached evidence uses a separate report.
 func auditCommand(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "review-retained" {
+		return auditReviewRetained(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "verify-checkpoints" {
 		return auditVerifyCheckpoints(args[1:], out)
 	}

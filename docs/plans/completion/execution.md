@@ -1,6 +1,6 @@
 # Completion work, 13 December 2026
 
-**Batch four is underway in the renewed Linux window.** See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 5 completed tasks, 42 tasks in progress and 3 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
+**The shared Linux window ended on 15 December.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 5 completed tasks, 42 tasks in progress and 3 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
 
 ## Batch one
 
@@ -2572,3 +2572,109 @@ also check the bounds of all seven timestamps and both database
 lifetimes. A one-second tolerance covers separately sampled clocks
 in this drill. Three synthetic PostgreSQL runs passed. A current
 installed Android receipt is still required.
+
+### S08 offline upgrade review, 15 December 2026 UTC
+
+At `ca254b73f`, the [class (ii) review](../../design/node-service-upgrade.md#offline-review-before-intent)
+reconstructs the target and file changes under the Linux installer lock.
+Nine Linux tests passed, including rejection of a return to a retained
+release path. The exercise used disposable fixtures. Installed drain,
+upgrade, rollback and interruption recovery remain open.
+
+### Follow-up checks on 15 December 2026 UTC
+
+- S08 at `9df3590df` passed 14 Linux ARM64 tests, including journal
+  replay, locked review and refusal to reuse a staged release after rollback.
+  Fresh targets and historical replay share the protected plan size limit.
+- S04 at `84b9c9335` passed the [mixed inventory handoff](../../design/teardown-inventory-issuer.md#mixed-postgresql-history-and-node-comparison).
+  The SQL and filesystem fixtures remain separate.
+- S12 at `0ad42a45f` passed [rotation after process death](../../reports/s12-rotation-process-2026-12-15.md).
+  The running-process observation leaves installed enforcement open.
+- S22 at `89f25b338` refused [contradictory stop records](../../design/snapshot-portability.md#clean-stop-evidence-at-capture).
+- [Retained audit review](../../design/audit-log.md#reviewing-a-later-expiry-boundary)
+  at `02deac9eb` checks the next proposed boundary. Automatic expiry remains open.
+
+## Local verification on 16 December
+
+- [Membership changes](../../runbooks/project-membership.md) accept an
+  optional expected role in the CLI at `24f55fd16`. A changed condition
+  requires a fresh request name. Legacy requests keep their original digest.
+- The [ordinary teardown review](../../design/teardown-inventory-issuer.md#ordinary-inventory-under-the-installation-lock)
+  at `7116e6368` passed three isolated Linux runs. An unblocked plan and a
+  successful comparison still grant no cleanup authority. INS-46 remains open.
+- [Audit review](../../operator/audit.md) at `252676b8d` checks the retained
+  suffix offline against independent pins. Eight CLI tests passed with a
+  disposable database. This command cannot prune events.
+- At `880bb258a`, the Android panel retries the same APK admission while
+  the panel stays open. Cancellation suppresses installation. Changing
+  runtimes clears the selected package, draft text and file. A missing
+  display disables rotation and text delivery. Managed boot remains open.
+- [S29 inventory](../../reports/network-manifest-7116e6368-2026-12-16.md)
+  had 123,708 bytes free in the full manifest at `7116e6368`. All six
+  binary pairs matched. The same source passed 69 top-level snapshot,
+  stop and teardown tests under the race detector with PostgreSQL 16.16.
+
+At `a236c6d94`, ten provisioning, administration and membership tests
+passed under the race detector with PostgreSQL 16.16. Both dashboard
+tests used Chromium 151.0.7922.34. The separate [Android browser test](../../../scripts/lab/android_recovery_browser_test.mjs)
+at `8c12d4184` used synthetic responses. It verified that a lost admission
+reuses the original request and bytes, and that only one install follows
+commit. It also checked cancellation after a failed local file read.
+
+The [combined teardown fixture](../../reports/ordinary-teardown-2026-12-16.md)
+passed 18 cases with the real DATA lock and disposable installation files.
+The [running agent measurements](../../reports/s12-rotation-process-2026-12-15.md#revocation-timing-on-16-december)
+all exceeded 30 seconds. Three [Android collector runs](../../runbooks/android-qualification-review.md)
+rejected inconsistent synthetic database records. At `5601b2853`, an
+Android panel without display information also invalidates a desktop
+opened independently. A focused rerun passed 99 tests including Chromium.
+
+### Recovery and route checks on 16 December
+
+- [Paired inventory review](../../reports/paired-teardown-2026-12-16.md)
+  at `cfdcd82af` passed 24 cases while preserving both inventory blockers.
+  The witness is synthetic. The installed mixed history remains held.
+- At `fa4af330e`, 42 snapshot tests passed with PostgreSQL and race
+  detection. Retrying the first stop after restart returns its historical
+  result. A new stop and its retries supply the digest for the next snapshot.
+- [Preview renewal](../../runbooks/preview-domain.md) at `234008006` checks
+  the admitted origin even when a ticket and its bootstrap URL agree with
+  each other. Fifteen JavaScript tests and four Go tests passed.
+- [Download recovery](../../file-streaming-implementation.md) at `982d2bacd`
+  keeps verified bytes in the open panel after a lost release reply.
+  A matching release is required before Save becomes available.
+- [Android CLI checks](../../android-limitations-and-fork.md) at `36d39a5c6`
+  validate the operation and runtime before reporting a typed result.
+  The guest and recorder still check the private upload digest.
+
+### Combined checks on 16 December
+
+At `a4c84699e`, a Linux AMD64 build of the guest agent matched the
+[15 December disk build](../../reports/android-builder-2026-12-15.md).
+The SHA-256 was
+`3ef8ab89a22bc9bb6f79c70878422afb021351fdc603ca3b26d16cef19942567`.
+The intermediate CLI revision `36d39a5c6` changed the shared contract.
+Revision `e6580703b` restored the original guest code and isolated the
+extra CLI checks. This comparison covers only the guest binary. Keep
+the original disk evidence tied to its source and require installed
+qualification before registration.
+
+At `0d41f67f6`, 70 snapshot, stop and teardown tests passed with race
+detection on PostgreSQL 16.16 without skips. The [warm snapshot check](../../design/teardown-inventory-issuer.md#warm-snapshot-sql-review-on-16-december-2026)
+binds the capture to the final resume and its completed stop. A single
+signed export matched against the physical history is still required.
+
+[Offline browser staging](../../reports/memory-probe-parity-2026-12-16.md)
+reproduced the seven files twice. The account bundle in the memory probe
+now matches the application. Review the new probe digest separately
+before adopting it for a drill. Recovery of a verified download at
+`30de797ea` also retains the Save prompt after release confirmation.
+
+The [isolated browser follow-up](../../reports/memory-probe-parity-2026-12-16.md#isolated-runtime-follow-up)
+passed seven wrapper checks and both synthetic memory scenarios with
+rebuilt images. The disposable VM was removed. Neither original
+executor pin changed. The [membership controls](../../runbooks/project-membership.md)
+now reject ambiguous request fields and recheck session expiry after
+waiting for locks. The audit guard also tracks the offline administrator
+fixture at `f79d540bf`. The warm-source checks at `2a7965989` and
+`5f64865c5` reject inconsistent request digests and database timelines.

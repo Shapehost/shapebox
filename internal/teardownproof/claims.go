@@ -42,3 +42,10 @@ type Snapshot struct {
 	Binding                     hostruntime.RecoverySnapshotBinding
 	CaptureSHA256, DeleteSHA256 string
 }
+
+// SignedReview carries the exact reviewed Claims bytes and their Ed25519
+// signature. Deliver the trusted scope and assignment checkpoint separately.
+// This value grants no authority to alter a node or its retained evidence.
+type SignedReview struct {
+	Body, Signature []byte
+}

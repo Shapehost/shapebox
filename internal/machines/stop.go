@@ -41,6 +41,11 @@ type StopResult struct {
 const stopColumns = deletionColumns
 
 func scanStop(row scanner) (StopRequest, error) { return scanDeletion(row) }
+func stopRequestBytes(machine string) []byte {
+	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
+	return raw
+}
+
 func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (result StopRequest, replay bool, admissionErr error) {
 	var empty StopRequest
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
@@ -54,7 +59,7 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
-	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
+	raw := stopRequestBytes(machine)
 	hash := sha256.Sum256(raw)
 	if e = machineInProject(ctx, tx, project, machine); e != nil {
 		return empty, false, e

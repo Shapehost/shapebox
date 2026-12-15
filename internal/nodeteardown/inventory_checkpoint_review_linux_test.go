@@ -269,7 +269,7 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 					result, err = p.comparePairedInventoryLocked(signed, review, local, host, revalidate)
 					return err
 				}
-				result, err = review.verify(ctx, signed, local, func(v inventoryPreview, observed []hostruntime.RecoveryOwnerClaim, qualification inventoryWalkKeys, digest string) (inventoryPairedIndex, bool) {
+				retained, err := review.verify(ctx, signed, local, func(v inventoryPreview, observed []hostruntime.RecoveryOwnerClaim, qualification inventoryWalkKeys, digest string) (inventoryPairedIndex, bool) {
 					assertLocked()
 					walks++
 					next, err := p.pinPairedRoot(host, laneWS)
@@ -346,6 +346,14 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 					defer final.close()
 					return final.mount == root.mount && final.descriptor.SHA256() == root.descriptor.SHA256() && root.terminalsUnchanged(ctx, original)
 				})
+				if err == nil {
+					if retained.checkpointSHA256 != FileSHA256(checkpoint) || !reflect.DeepEqual(retained.signed, signed) {
+						t.Fatal("wrong signed review or independent checkpoint")
+					}
+				} else if !reflect.DeepEqual(retained, verifiedInventory{}) {
+					t.Fatal("refusal exposed signed evidence")
+				}
+				result = retained.preview
 				return err
 			})
 			if reads != tc.reads || observations != tc.authorities || challenges != tc.challenges || walks != tc.walks || rechecks != tc.rechecks {

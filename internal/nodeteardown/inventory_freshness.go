@@ -9,11 +9,10 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
-// Private mixed-history preview only. Pin the full result of the independent
+// Private witnessed preview only. Pin the full result of the independent
 // chain review, including the assignment digest. The v1 witness signs only
 // the anchor, so a valid reply alone cannot authenticate that digest.
 type inventoryWitness struct {
@@ -32,9 +31,22 @@ type inventoryReview struct {
 	witness *inventoryWitness
 }
 
-func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, local inventoryObservation, read inventoryPairedReader, recheck func() bool) (inventoryPreview, error) {
-	if ctx == nil || r.observe == nil || read == nil || recheck == nil || len(signed.Body) > 4<<20 || len(signed.Signature) != ed25519.SignatureSize {
-		return inventoryPreview{}, errInventoryPreview
+// Keep the verified bytes themselves. Re-encoding the preview would lose
+// the signed machine and snapshot evidence. The checkpoint digest is from
+// the independent witness configuration, never the signed body.
+type verifiedInventory struct {
+	preview          inventoryPreview
+	signed           inventoryExport
+	checkpointSHA256 string
+}
+
+func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, local inventoryObservation, read inventoryPairedReader, recheck func() bool) (verifiedInventory, error) {
+	return r.verifyHistory(ctx, signed, local, inventoryWalk{paired: read}, recheck)
+}
+
+func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExport, local inventoryObservation, walk inventoryWalk, recheck func() bool) (verifiedInventory, error) {
+	if ctx == nil || r.observe == nil || (walk.paired == nil) == (walk.ordinary == nil) || recheck == nil || len(signed.Body) > 4<<20 || len(signed.Signature) != ed25519.SignatureSize {
+		return verifiedInventory{}, errInventoryPreview
 	}
 	// Pin the input across authority callbacks that may reuse buffers.
 	signed.Body = bytes.Clone(signed.Body)
@@ -44,7 +56,7 @@ func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, loc
 	var window struct{ ExpiresAt int64 }
 	deadline, bounded := ctx.Deadline()
 	if !bounded || deadline.After(time.Now().Add(5*time.Minute)) || json.Unmarshal(signed.Body, &window) != nil || deadline.After(time.Unix(window.ExpiresAt, 0)) {
-		return inventoryPreview{}, errInventoryPreview
+		return verifiedInventory{}, errInventoryPreview
 	}
 	expired := func() bool { return ctx.Err() != nil || !time.Now().Before(deadline) }
 	source := func() (inventoryAuthority, error) {
@@ -57,22 +69,19 @@ func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, loc
 		}
 		return current, nil
 	}
+	var checkpointSHA256 string
 	var confirmCheckpoint func() bool
 	if r.witness != nil {
 		// Snapshot the callbacks and key before any observation can reuse them.
 		w := *r.witness
-		if len(w.key) != ed25519.PublicKeySize {
-			return inventoryPreview{}, errInventoryPreview
+		checkpointSHA256 = w.checkpointSHA256
+		if !inventoryKeyPresent(w.key) {
+			return verifiedInventory{}, errInventoryPreview
 		}
 		w.key = bytes.Clone(w.key)
 		// Pass the same pinned witness key to the installed trust check,
 		// even if a callback later reuses the caller's key buffer.
-		witnessKey := base64.RawURLEncoding.EncodeToString(w.key)
-		walk := read
-		read = func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, keys inventoryWalkKeys, assignments string) (inventoryPairedIndex, bool) {
-			keys.witnessKey = witnessKey
-			return walk(v, journal, keys, assignments)
-		}
+		walk.witnessKey = base64.RawURLEncoding.EncodeToString(w.key)
 		var initial teardownproof.AssignmentHead
 		check := func() bool {
 			if expired() {
@@ -101,11 +110,11 @@ func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, loc
 	// The independent review deadline may precede the signed expiry.
 	// Do not start the last walk if rebuilding the plan exhausted it.
 	boundedRecheck := func() bool { return !expired() && recheck() && !expired() }
-	preview, err := verifyInventoryPreview(signed, source, local, time.Now, read, boundedRecheck, confirmCheckpoint)
+	preview, err := verifyHistoryPreview(signed, source, local, time.Now, walk, boundedRecheck, confirmCheckpoint)
 	if err != nil || expired() {
-		return inventoryPreview{}, errInventoryPreview
+		return verifiedInventory{}, errInventoryPreview
 	}
-	return preview, nil
+	return verifiedInventory{preview: preview, signed: signed, checkpointSHA256: checkpointSHA256}, nil
 }
 
 // Use as the source for comparePairedInventoryLocked. Each observation
@@ -116,7 +125,7 @@ func (w inventoryWitness) source(ctx context.Context, observe func(context.Conte
 	return func() (inventoryAuthority, error) {
 		var zero inventoryAuthority
 		a := head.Anchor
-		if ctx == nil || observe == nil || w.fetch == nil || len(w.key) != ed25519.PublicKeySize ||
+		if ctx == nil || observe == nil || w.fetch == nil || !inventoryKeyPresent(w.key) ||
 			!nodeID.MatchString(a.NodeID) || !hexDigest.MatchString(a.InstallPlanSHA256) || !hexDigest.MatchString(a.GenerationSHA256) ||
 			!a.WithinReviewLimit() || a.Hash == [32]byte{} || !hexDigest.MatchString(head.AssignmentsSHA256) {
 			return zero, errInventoryPreview
