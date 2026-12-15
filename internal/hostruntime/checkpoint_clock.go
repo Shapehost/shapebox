@@ -13,7 +13,7 @@ import (
 // CLOCK_REALTIME through the owned guest agent; guest monotonic time is untouched.
 // It is selected before capture, never retried as a fallback for failed load.
 func checkpointClockReady(r guestprotocol.Response, id, expectedBoot string) bool {
-	if !checkpointClockEnvelope(r, id) || r.Exec != nil || r.Clock != nil ||
+	if !guestProbeEnvelope(r, id) || r.Exec != nil || r.Clock != nil ||
 		!slices.Contains(r.Capabilities, "clock-sync-v1") || !slices.Contains(r.Capabilities, "exec-v1") {
 		return false
 	}
@@ -37,20 +37,6 @@ func checkpointClockReady(r guestprotocol.Response, id, expectedBoot string) boo
 	return digestPattern.MatchString(r.AndroidProfileSHA256)
 }
 
-// Readiness, clock acknowledgement and date observation share the same
-// protocol version and cannot carry results from other guest operations.
-func checkpointClockEnvelope(r guestprotocol.Response, id string) bool {
-	return r.Version == 1 && r.ID == id && r.Error == "" &&
-		r.File == nil && r.PTY == nil && r.Discover == nil && r.Shutdown == nil &&
-		r.Network == nil && r.NetworkState == nil && r.Android == nil && r.ExecJob == nil
-}
-
-func checkpointClockReply(r guestprotocol.Response, id string) bool {
-	return checkpointClockEnvelope(r, id) && len(r.Capabilities) == 0 &&
-		r.PTYAgentEpoch == "" && r.ShutdownBootID == "" && r.NetworkBootID == "" &&
-		r.AndroidBootID == "" && r.AndroidProfileSHA256 == ""
-}
-
 func checkpointSyncClock(ctx context.Context, call func(context.Context, guestprotocol.Request) (guestprotocol.Response, error), now func() time.Time) error {
 	sent := now()
 	value := guestprotocol.ClockRequest{UnixSeconds: sent.Unix(), Nanoseconds: int32(sent.Nanosecond())}
@@ -59,7 +45,7 @@ func checkpointSyncClock(ctx context.Context, call func(context.Context, guestpr
 		return e
 	}
 	received := now()
-	if !checkpointClockReply(r, "checkpoint-clock-sync") || r.Clock == nil || *r.Clock != value || r.Exec != nil || received.Before(sent) || received.Sub(sent) > 3*time.Second {
+	if !guestClockOrExecReply(r, "checkpoint-clock-sync") || r.Clock == nil || *r.Clock != value || r.Exec != nil || received.Before(sent) || received.Sub(sent) > 3*time.Second {
 		return ErrRecoveryRequired
 	}
 	if e = ctx.Err(); e != nil {
@@ -73,7 +59,7 @@ func checkpointSyncClock(ctx context.Context, call func(context.Context, guestpr
 		return e
 	}
 	end := now()
-	if !checkpointClockReply(r, "checkpoint-clock-observe") || r.Exec == nil || r.Exec.ExitCode != 0 || r.Exec.TimedOut || r.Exec.Canceled || r.Exec.Truncated || len(r.Exec.Stderr) != 0 || len(r.Exec.Stdout) > 16 || r.Clock != nil || end.Before(sent) || end.Sub(sent) > 3*time.Second {
+	if !guestClockOrExecReply(r, "checkpoint-clock-observe") || r.Exec == nil || r.Exec.ExitCode != 0 || r.Exec.TimedOut || r.Exec.Canceled || r.Exec.Truncated || len(r.Exec.Stderr) != 0 || len(r.Exec.Stdout) > 16 || r.Clock != nil || end.Before(sent) || end.Sub(sent) > 3*time.Second {
 		return ErrRecoveryRequired
 	}
 	seconds, e := strconv.ParseInt(strings.TrimSpace(string(r.Exec.Stdout)), 10, 64)

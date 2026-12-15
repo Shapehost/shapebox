@@ -59,8 +59,22 @@ func guestExec(ctx context.Context, path, id string, argv []string) ([]byte, err
 		return nil, err
 	}
 	e := response.Exec
-	if e == nil || e.ExitCode != 0 || e.TimedOut || e.Canceled || e.Truncated || len(e.Stdout)+len(e.Stderr) > 4096 {
+	if !guestClockOrExecReply(response, id) || response.Clock != nil || e == nil || e.ExitCode != 0 || e.TimedOut || e.Canceled || e.Truncated || len(e.Stdout)+len(e.Stderr) > 4096 {
 		return nil, errors.New("guest execution failed")
 	}
 	return e.Stdout, nil
+}
+
+// Readiness, clock and exec probes cannot carry results from other operations.
+func guestProbeEnvelope(r guestprotocol.Response, id string) bool {
+	return r.Version == 1 && r.ID == id && r.Error == "" &&
+		r.File == nil && r.PTY == nil && r.Discover == nil && r.Shutdown == nil &&
+		r.Network == nil && r.NetworkState == nil && r.Android == nil && r.ExecJob == nil
+}
+
+// Each caller checks its expected result and excludes the other.
+func guestClockOrExecReply(r guestprotocol.Response, id string) bool {
+	return guestProbeEnvelope(r, id) && len(r.Capabilities) == 0 &&
+		r.PTYAgentEpoch == "" && r.ShutdownBootID == "" && r.NetworkBootID == "" &&
+		r.AndroidBootID == "" && r.AndroidProfileSHA256 == ""
 }
