@@ -10,7 +10,7 @@ import (
 // have retired an intent or an entire operation by now.
 func acceptedGenerationDigest(profile Profile, nodeID, public, challengeID, receiptSHA256 string, p QualificationProvenance, a AcceptedQualificationProvenance, command, receipt []byte) (string, error) {
 	if a.Acceptance.NodeID != nodeID || a.Acceptance.ChallengeID != challengeID || a.Acceptance.ReceiptSHA256 != receiptSHA256 ||
-		p.Root.ProfileSHA256 != profileHash(profile) || p.Lane.ProfileSHA256 != profileHash(qualificationLaneProfile(profile)) ||
+		p.Root.ProfileSHA256 != profileHash(profile) || p.Lane.ProfileSHA256 != profile.QualificationLaneSHA256() ||
 		!a.ValidFor(p, public) {
 		return "", ErrRecoveryRequired
 	}

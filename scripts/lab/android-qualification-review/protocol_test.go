@@ -44,9 +44,12 @@ target=dict(machine_id_hash=expected['machine'],boot_id=expected['boot'],
 artifacts=expected['artifacts']
 helper=artifacts.pop('helper')
 del artifacts['architecture']
-plan=dict(review_sha256='1'*64,restore=True,android=dict(cycles=2),service_plan={},
-          node=dict(expected_node_id=expected['node'],artifact=dict(sha256=helper)),
-          artifacts={k:dict(sha256=v) for k,v in artifacts.items()})
+plan=dict(review_sha256='1'*64,restore=True,service_plan={},
+          android=dict(cycles=2,guest_profile_sha256=expected['profile']['android_boot']['guest_profile_sha256']),
+          node=dict(expected_node_id=expected['node'],artifact=dict(sha256=helper),data_dir=tool.v4.DATA),
+          artifacts={k:dict(sha256=v,path=tool.v4.DATA+'/inputs/'+k) for k,v in artifacts.items()})
+profile=tool.v4.smoke_profile(plan)
+plan['service_inputs']=dict(smoke_profile_sha256=write(fixture/'smoke-profile.json',profile))
 capture=verifier.parent/'capture.json'
 args=SimpleNamespace(fixture=fixture,approval_sha256=write(fixture/'approval.json',dict(target=target)),
                      replay_sha256=plan['review_sha256'],capture=capture,capture_sha256=write(capture,data['capture']),
@@ -56,6 +59,21 @@ with patch.object(tool.v4,'review',return_value=plan):
     result=tool.review(args,None)
     if result['applicable'] or result['initrd_sha256']!=artifacts['initrd']:
         raise AssertionError('unexpected review')
+    # Explicit false and absence have the same Go encoding.
+    pin=plan['service_inputs']
+    for retry in (False, True):
+        profile['qualification_allow_probe_retry']=retry
+        pin['smoke_profile_sha256']=write(fixture/'smoke-profile.json',profile)
+        try:
+            tool.review(args,None)
+        except tool.Refused:
+            if not retry:
+                raise
+        else:
+            if retry:
+                raise AssertionError('changed retry flag accepted')
+    del profile['qualification_allow_probe_retry']
+    pin['smoke_profile_sha256']=write(fixture/'smoke-profile.json',profile)
     plan['artifacts']['initrd']['sha256']='2'*64
     try:
         tool.review(args,None)

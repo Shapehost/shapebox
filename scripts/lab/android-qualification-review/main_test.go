@@ -15,6 +15,11 @@ import (
 
 func fixture(t *testing.T) request {
 	t.Helper()
+	return profileFixture(t, false)
+}
+
+func profileFixture(t *testing.T, retry bool) request {
+	t.Helper()
 	g := transitiontest.QualificationLane()
 	shape := hostruntime.AndroidRuntimeShape()
 	g.RuntimeProfile = &shape
@@ -24,18 +29,96 @@ func fixture(t *testing.T) request {
 	g.WorkspaceDevice = 111
 	g.FilesystemType = 0x58465342
 	g.WorkspaceFilesystemUUID = "12121212-1212-1212-1212-121212121212"
-	r := transitiontest.QualificationReceipt(g, strings.Repeat("b", 32))
-	raw, err := json.Marshal(r)
-	if err != nil {
-		t.Fatal(err)
+	a := g.Artifacts
+	artifact := func(name, digest string) hostruntime.Artifact {
+		return hostruntime.Artifact{Path: "/var/lib/shapebox/inputs/" + name, SHA256: digest}
 	}
+	initrd := artifact("initrd", a.Initrd)
+	profile := hostruntime.Profile{
+		Version: 1, UID: 61001, GID: 61001, RestrictedNetwork: true, QualificationAllowProbeRetry: retry,
+		Workspace: "/var/lib/shapebox/workspace", CgroupRoot: "/sys/fs/cgroup/system.slice/shapebox-helper.service",
+		RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), Initrd: &initrd,
+		Firecracker: artifact("firecracker", a.Firecracker), Jailer: artifact("jailer", a.Jailer),
+		Kernel: artifact("kernel", a.Kernel), RootFS: artifact("rootfs", a.RootFS), DataDisk: artifact("data_disk", a.DataDisk),
+		AndroidBoot: &hostruntime.AndroidBootProfile{Version: 1, GuestProfileSHA256: hostruntime.AndroidGuestProfileSHA256(), KernelSHA256: a.Kernel, RootFSSHA256: a.RootFS, DataDiskSHA256: a.DataDisk},
+	}
+	// Compute the expected wire image independently of the production helper.
+	lane := profile
+	lane.Workspace += "/qualification"
+	lane.PersistentNetworkMode = "restricted_ipv4_egress"
+	g.ProfileSHA256 = marshaledDigest(t, lane)
+	r := transitiontest.QualificationReceipt(g, strings.Repeat("b", 32))
 	start := transitiontest.QualificationAt.UnixMicro()
 	node := strings.Repeat("a", 32)
 	return request{
-		Expected: expected{Node: node, Machine: g.MachineIDHash, Boot: g.BootID, Filesystem: g.WorkspaceFilesystemUUID, Device: g.WorkspaceDevice, Artifacts: *g.Artifacts, From: start - 1, Until: start + 300000000},
+		Expected: expected{Profile: profile, Node: node, Machine: g.MachineIDHash, Boot: g.BootID, Filesystem: g.WorkspaceFilesystemUUID, Device: g.WorkspaceDevice, Artifacts: *g.Artifacts, From: start - 1, Until: start + 300000000},
 		Capture: capture{Node: node, Pool: "lab-android", Current: true, Active: true, Qualification: r.OperationID, Epoch: 1, Generation: r.GenerationSHA256,
 			Observed: start + 10000000, Heartbeat: start + 4000000, Deadline: start + 905000000, Challenge: r.OperationID, Owner: node, ChallengeEpoch: 1, ChallengeGeneration: r.GenerationSHA256,
-			Issued: start, Expires: start + 300000000, Accepted: start + 5000000, ValidUntil: start + 905000000, ReceiptSHA: fmt.Sprintf("%x", sha256.Sum256(raw)), Receipt: r},
+			Issued: start, Expires: start + 300000000, Accepted: start + 5000000, ValidUntil: start + 905000000, ReceiptSHA: marshaledDigest(t, r), Receipt: r},
+	}
+}
+
+func marshaledDigest(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func TestQualificationProfile(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		in := profileFixture(t, retry)
+		if !valid(in.Expected, in.Capture) {
+			t.Fatalf("refused matching retry=%t", retry)
+		}
+		for name, change := range map[string]func(*hostruntime.Profile){
+			"workspace": func(p *hostruntime.Profile) { p.Workspace += "/foreign" },
+			"retry":     func(p *hostruntime.Profile) { p.QualificationAllowProbeRetry = !retry },
+			"path":      func(p *hostruntime.Profile) { p.DataDisk.Path += "-other" },
+		} {
+			p := in.Expected
+			change(&p.Profile)
+			if valid(p, in.Capture) {
+				t.Fatalf("ignored %s change", name)
+			}
+		}
+
+		// Even self-consistent evidence cannot report an unapproved retry.
+		n := in.Capture.Receipt.Evidence.Network
+		counters := map[string]uint64{}
+		for _, key := range hostruntime.AllowProbeRetryCounterKeys() {
+			counters[key] = 0
+			if name, ok := strings.CutPrefix(key, "ns/"); ok {
+				n.Counters[name]++
+			}
+		}
+		n.AllowRetry = &hostruntime.AllowProbeRetry{Stage: "dns-allow", BackoffMS: 1000, CountersBaseline: counters, CountersAtRetry: counters, Attempts: []hostruntime.AllowProbeAttempt{{ExitCode: 1}, {Passed: true}}}
+		in.Capture.Receipt.CompletedAt = in.Capture.Receipt.StartedAt.Add(2 * time.Second)
+		in.Capture.ReceiptSHA = marshaledDigest(t, in.Capture.Receipt)
+		if !in.Capture.Receipt.ValidQualificationEvidence() || valid(in.Expected, in.Capture) != retry {
+			t.Fatalf("incorrect retry evidence decision for retry=%t", retry)
+		}
+	}
+}
+
+func TestRehashedForeignSmoke(t *testing.T) {
+	for _, which := range []string{"fleet-base", "uid"} {
+		in := fixture(t)
+		r := &in.Capture.Receipt
+		if which == "fleet-base" {
+			r.HostGeneration.ProfileSHA256 = marshaledDigest(t, in.Expected.Profile)
+			*r = transitiontest.QualificationReceipt(*r.HostGeneration, in.Capture.Challenge)
+			in.Capture.Generation = r.GenerationSHA256
+			in.Capture.ChallengeGeneration = r.GenerationSHA256
+		} else {
+			r.Evidence.RuntimeUID++
+		}
+		in.Capture.ReceiptSHA = marshaledDigest(t, r)
+		if !r.ValidQualificationEvidence() || valid(in.Expected, in.Capture) {
+			t.Fatalf("wrong binding for %s", which)
+		}
 	}
 }
 

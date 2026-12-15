@@ -73,6 +73,15 @@ original Go field order from PostgreSQL JSONB. It requires the exact Android
 shape, host and storage identity and every runtime artifact, including a
 nonempty initrd matching the verified fixture.
 
+The wrapper rereads the pinned smoke profile. The verifier derives the
+[qualification lane](../../internal/hostruntime/qualification_lane.go)
+using the same Go code as the runtime. The workspace ends in
+`/qualification` and the lane uses `restricted_ipv4_egress` for smoke
+probes. The persistent Android template stays isolated. The receipt must
+match the lane profile digest and runtime UID 61001. Go encodes an omitted
+`qualification_allow_probe_retry` the same way as an explicit false.
+Both forbid retry evidence. A true value permits a validated retry.
+
 Require exit zero and compare the reported initrd, receipt, capture and
 review hashes with independent evidence. The result always has
 `applicable=false`. A successful comparison establishes internal consistency
@@ -87,9 +96,13 @@ python3 -IB scripts/lab/test_android_qualification_review.py
 go test -race -count=1 ./scripts/lab/android-qualification-review
 ```
 
-The tests use synthetic observations. The cross-language case runs the
-compiled Go verifier and substitutes the preceding installer replay.
-On 15 December 2026 a temporary, socket-only PostgreSQL 16.16 fixture
+The tests use synthetic observations. They reject a receipt with a
+freshly recomputed digest when the wrong UID or the base profile is used.
+The cross-language case runs the compiled Go verifier and substitutes
+the preceding installer replay.
+
+Before the lane profile comparison was added, a temporary, socket-only
+PostgreSQL 16.16 fixture on 15 December 2026
 with migrations 0001 through 0008 returned a matching synthetic receipt
 before retirement. The same query after retirement failed verification.
 The database and binaries were removed. No installed Android run or

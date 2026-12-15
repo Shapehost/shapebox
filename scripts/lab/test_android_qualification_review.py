@@ -32,7 +32,11 @@ class Review(unittest.TestCase):
                       filesystem_uuid='private-device', data_device=2**63+3)
         approval.write_text(json.dumps(dict(target=target)))
         approval.chmod(0o600)
-        self.plan = dict(android=dict(cycles=2), service_plan={}, restore=True, review_sha256='a'*64,
+        self.profile = fixture / 'smoke-profile.json'
+        self.profile.write_text(json.dumps(dict(uid=61001, qualification_allow_probe_retry=False)))
+        self.profile.chmod(0o600)
+        self.plan = dict(service_inputs=dict(smoke_profile_sha256=tool.v4.build.sha_file(self.profile)),
+                         android=dict(cycles=2), service_plan={}, restore=True, review_sha256='a'*64,
                          node=dict(expected_node_id='private-node', artifact=dict(sha256='b'*64)),
                          artifacts=dict(initrd=dict(sha256='c'*64)))
         self.args = ['--fixture', str(fixture), '--approval-sha256', tool.v4.build.sha_file(approval),
@@ -69,9 +73,17 @@ class Review(unittest.TestCase):
         data = json.loads(raw)
         self.assertEqual(raw, json.dumps(data, sort_keys=True, separators=(',', ':')).encode())
         expected = data['expected']
+        self.assertEqual(expected['profile'], {'uid': 61001})
         self.assertEqual(expected['machine'], 'private-machine')
         self.assertEqual(expected['device'], 2**63+3)
         self.assertEqual(expected['artifacts'], dict(helper='b'*64, initrd='c'*64, architecture='amd64'))
+
+    def test_changed_profile_refused_and_pinned_retry_preserved(self):
+        self.profile.write_text(json.dumps(dict(uid=61001, qualification_allow_probe_retry=True)))
+        self.invoke(False).assert_not_called()
+        self.plan['service_inputs']['smoke_profile_sha256'] = tool.v4.build.sha_file(self.profile)
+        data = json.loads(self.invoke(True).call_args.kwargs['input'])
+        self.assertIs(data['expected']['profile']['qualification_allow_probe_retry'], True)
 
     def test_wrong_receipt_or_failed_verifier_no_partial_report(self):
         self.invoke(False, code=1)

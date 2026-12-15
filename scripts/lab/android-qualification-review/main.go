@@ -18,6 +18,7 @@ import (
 )
 
 type expected struct {
+	Profile    hostruntime.Profile          `json:"profile"`
 	Node       string                       `json:"node"`
 	Machine    string                       `json:"machine"`
 	Boot       string                       `json:"boot"`
@@ -74,6 +75,13 @@ func valid(p expected, c capture) bool {
 		c.Deadline != c.ValidUntil || c.ValidUntil <= c.Observed || c.Observed-c.Accepted >= 900_000_000 ||
 		r.StartedAt.Before(time.UnixMicro(c.Issued)) || r.CompletedAt.After(time.UnixMicro(c.Expires)) ||
 		r.CompletedAt.After(time.UnixMicro(c.Accepted).Add(5*time.Second)) || r.CompletedAt.Sub(r.StartedAt) > 2*time.Minute {
+		return false
+	}
+	// The CP checks that the receipt and its generation agree with each
+	// other. Bind that digest independently to the reviewed fleet profile.
+	if p.Profile.UID != 61001 || r.Evidence.RuntimeUID != p.Profile.UID ||
+		r.ProfileSHA256 != p.Profile.QualificationLaneSHA256() ||
+		(r.Evidence.Network.AllowRetry != nil && !p.Profile.QualificationAllowProbeRetry) {
 		return false
 	}
 	g := r.HostGeneration

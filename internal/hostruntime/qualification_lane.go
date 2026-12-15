@@ -71,6 +71,12 @@ func qualificationLaneProfile(p Profile) Profile {
 	return lane
 }
 
+// QualificationLaneSHA256 returns the profile digest used by the smoke lane
+// for this fleet profile. It performs no host checks and grants no readiness.
+func (p Profile) QualificationLaneSHA256() string {
+	return profileHash(qualificationLaneProfile(p))
+}
+
 func laneWorkspace(p Profile) (Profile, error) {
 	lane := qualificationLaneProfile(p)
 	if e := os.Mkdir(lane.Workspace, 0700); e != nil && !os.IsExist(e) {
