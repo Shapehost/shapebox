@@ -5,6 +5,7 @@ package audit
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -135,6 +136,18 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 		}
 		return r
 	}
+	cut := func(db *sql.DB, boundary int64, want error, cs ...SignedCheckpoint) ExpiryReview {
+		t.Helper()
+		got, err := ReviewDatabaseExpiryBoundary(ctx, db, id, pin, cs, boundary)
+		if !errors.Is(err, want) || (err != nil && got != (ExpiryReview{})) {
+			t.Fatalf("cut %d: got %+v err %v, want %v", boundary, got, err, want)
+		}
+		if err == nil && (got.Boundary != boundary || got.Events != cs[len(cs)-1].Seq ||
+			got.HoldStatus != "unknown" || got.DeletionAuthorized || !got.Cutoff.Equal(got.CheckedAt.Add(-eventRetention))) {
+			t.Fatal("invalid review", got)
+		}
+		return got
+	}
 	// Replay a simulated retained export. Only the SELECT lower bound
 	// changes. The original rows and head stay intact in PostgreSQL.
 	replay := func(c SignedCheckpoint, after int64) Receipt {
@@ -247,6 +260,35 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 			t.Fatal("retained checkpoint coverage", got, err)
 		}
 	}
+	// The requested cut can differ from the expired prefix. The sequence
+	// at the page break is followed by a younger event, then an older one.
+	cut(f.Owner, boundary.Seq, ErrWriterRole, boundary, blocked)
+	cut(f.Runtime, boundary.Seq, ErrCheckpointMismatch, blocked)
+	cut(f.Runtime, boundary.Seq, ErrCheckpointMismatch, boundary, later)
+	for _, tc := range []struct{ seq, younger, overdue int64 }{
+		{0, 0, PageSize + 1},
+		{boundary.Seq, 0, 1},
+		{later.Seq, 1, 1},
+		{blocked.Seq, 1, 0},
+	} {
+		got := cut(f.Runtime, tc.seq, nil, boundary, later, blocked)
+		if got.WouldRemoveYounger != tc.younger || got.WouldKeepExpired != tc.overdue ||
+			got.BlockedExpired != 1 || got.ExpiredPrefix != PageSize || got.Future != 0 {
+			t.Fatal("wrong age counts", got)
+		}
+	}
+	// The signer's successor attests the boundary and the latest head.
+	next := fixtureKey(3)
+	rotate, rotatedCut, rotatedHead := first, later, blocked
+	rotate.NextPublicKey = [32]byte(next.Public().(ed25519.PublicKey))
+	rotate.NextKeyID = sha256.Sum256(rotate.NextPublicKey[:])
+	signFixture(&rotate, key)
+	signFixture(&rotatedCut, next)
+	signFixture(&rotatedHead, next)
+	cut(f.Runtime, later.Seq, ErrCheckpointSignature, rotate, later, rotatedHead)
+	if got := cut(f.Runtime, later.Seq, nil, rotate, rotatedCut, rotatedHead); got.WouldKeepExpired != 1 || got.WouldRemoveYounger != 1 {
+		t.Fatal("rotated history", got)
+	}
 	badBoundary := boundary
 	badBoundary.RowHash[0] ^= 1
 	signFixture(&badBoundary, key)
@@ -256,6 +298,7 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 		t.Fatal("wrong signed predecessor", got)
 	}
 	review(f.Runtime, ErrCheckpointMismatch, badBoundary, blocked)
+	cut(f.Runtime, boundary.Seq, ErrCheckpointMismatch, badBoundary, blocked)
 	bad := blocked
 	bad.RowHash[0] ^= 1
 	review(f.Runtime, ErrCheckpointSignature, boundary, bad)
@@ -265,6 +308,20 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 	missing.Seq++
 	signFixture(&missing, key)
 	review(f.Runtime, ErrCheckpointMismatch, boundary, missing)
-	appendRows(1, time.Hour, true)
+	// A concurrent append cannot change the signed head in the current
+	// review. The next review must require a signature for the new head.
+	var concurrent SignedCheckpoint
+	trace.pages = 0
+	trace.appendEvent = func() { concurrent = appendRows(1, -time.Hour, false) }
+	got := cut(traced, later.Seq, nil, later, blocked)
+	if trace.pages != 2 || concurrent.Seq != blocked.Seq+1 || got.Future != 0 || got.WouldKeepExpired != 1 {
+		t.Fatal("expiry review crossed snapshots", trace.pages, got)
+	}
+	cut(f.Runtime, later.Seq, ErrCheckpointMismatch, later, blocked)
+	if got := cut(f.Runtime, later.Seq, nil, later, blocked, concurrent); got.Future != 1 {
+		t.Fatal("missing future event", got)
+	}
+	corrupt := appendRows(1, time.Hour, true)
 	review(f.Runtime, ErrBrokenChain, boundary)
+	cut(f.Runtime, later.Seq, ErrBrokenChain, later, corrupt)
 }

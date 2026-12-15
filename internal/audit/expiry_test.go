@@ -158,3 +158,33 @@ func TestReviewExpiryBoundarySparseRotation(t *testing.T) {
 	signFixture(&bad, next)
 	refuse(bad, 4, ErrCheckpointSignature)
 }
+
+func TestReviewDatabaseExpiryBoundaryRefusesBeforeQuery(t *testing.T) {
+	key := fixtureKey(2)
+	pin := [32]byte(key.Public().(ed25519.PublicKey))
+	c := SignedCheckpoint{Seq: 2, RowHash: checkpointBytes(9), CreatedMicros: 10, MACKeyID: checkpointBytes(4)}
+	signFixture(&c, key)
+	// No database handle is needed for an absent or invalid signature.
+	for _, boundary := range []int64{-1, 1, 3} {
+		got, err := ReviewDatabaseExpiryBoundary(t.Context(), nil, checkpointBytes(1), pin, []SignedCheckpoint{c}, boundary)
+		var failure *CheckpointError
+		if got != (ExpiryReview{}) || !errors.Is(err, ErrCheckpointMismatch) || !errors.As(err, &failure) || failure.Seq != boundary {
+			t.Fatal(got, err)
+		}
+	}
+	c.Signature[0] ^= 1
+	got, err := ReviewDatabaseExpiryBoundary(t.Context(), nil, checkpointBytes(1), pin, []SignedCheckpoint{c}, 2)
+	if got != (ExpiryReview{}) || !errors.Is(err, ErrCheckpointSignature) {
+		t.Fatal(got, err)
+	}
+}
+
+func TestExpiryRequiresSignedHead(t *testing.T) {
+	s := retentionScan{boundary: 2, expiredThroughBoundary: 1}
+	report := RetentionReport{Events: 3, Expired: 2}
+	got, err := s.expiry(report, CheckpointReview{LastSignedSeq: 2, UnsignedEvents: 1})
+	var failure *CheckpointError
+	if got != (ExpiryReview{}) || !errors.Is(err, ErrCheckpointMismatch) || !errors.As(err, &failure) || failure.Seq != 3 {
+		t.Fatal(got, err)
+	}
+}

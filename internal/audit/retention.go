@@ -74,10 +74,15 @@ type CheckpointCandidate struct {
 type retentionScan struct {
 	RetentionReport
 	prefixHash [sha256.Size]byte
+	// Optional proposed cut, independent of the actual expired prefix.
+	boundary, expiredThroughBoundary int64
 }
 
 func (s *retentionScan) add(row Row) {
 	s.observe(row.OccurredAt)
+	if row.Seq == s.boundary {
+		s.expiredThroughBoundary = s.Expired
+	}
 	if s.Events == s.ExpiredPrefix {
 		// Copy the verified digest before the reader advances to another row.
 		copy(s.prefixHash[:], row.RowHash)

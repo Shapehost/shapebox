@@ -111,6 +111,11 @@ func verifyCheckpoints(ctx context.Context, db *sql.DB, installation, firstKey [
 	if err := verifySignatures(ctx, installation, firstKey, checkpoints); err != nil {
 		return RetentionCheckpointReview{}, err
 	}
+	if retention != nil {
+		if err := retention.requireBoundary(checkpoints); err != nil {
+			return RetentionCheckpointReview{}, err
+		}
+	}
 	remaining := checkpointCursor(checkpoints)
 	receipt, err := verifyDatabase(ctx, db, 1, false, retention, remaining.check)
 	if err != nil {
