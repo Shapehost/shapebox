@@ -409,3 +409,33 @@ below again recorded 420 top-level passes with the same six skips.
 ```sh
 go test -race -shuffle=on -count=3 ./internal/soak ./cmd/soak-harness
 ```
+
+## Overlapping snapshot waits under simulated pressure
+
+The [S35 rehearsal](../../internal/soak/snapshot_overlap_test.go) uses the
+runner from `526443147` with an in-memory cluster. Two workers stop
+distinct machines and reserve slots for restored machines. The fixture
+holds both snapshot readiness responses until a third worker attempts
+another create at the five-machine limit and runs a simulated pressure
+command on the remaining running machine. The runner refuses the extra
+create and records one successful pressure command.
+
+When both workers finish, the recording contains two restores, two
+successful disk marker verifications and two snapshot deletions. Drain
+deletes five machines. Canceling one worker after snapshot admission
+instead records one canceled capture wait and one verified restore.
+The canceled worker releases its fork reservation. Drain removes its
+tracked snapshot and all four machines. Neither case leaves a tracked
+snapshot or saved canary record.
+
+```sh
+go test -race -count=100 -shuffle=on -run '^TestSnapshotRestoreOverlapWithPressure$' ./internal/soak
+GOMAXPROCS=1 go test -race -count=20 -run '^TestSnapshotRestoreOverlapWithPressure$' ./internal/soak
+```
+
+Both commands passed on macOS ARM64. Go vet passed for that platform
+and Linux AMD64 with cgo disabled. An isolated Go overlay that omitted
+the reservation release in the failed capture path caused the cancellation
+case to fail. The fixture overlaps client waits only. It simulates the
+guest write and does not measure storage contention or concurrent disk
+copies. Installed overlap and the uninterrupted 72-hour run remain open.
