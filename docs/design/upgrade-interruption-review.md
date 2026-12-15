@@ -17,9 +17,9 @@ proof of absence.
 
 | Last durable stage in [§3.4](node-service-upgrade.md#34-apply-class-ii-the-other-classes-are-subsets) | Evidence to inspect |
 |---|---|
-| 2–3, intent or staged | Reconcile staging and service state. Preserve the staged release. |
-| 4–5, admission closed or helper quiescent | Verify the actual node, helper, frozen tasks and drain state. The helper stop may have begun. |
-| 6–10, helper stopped through helper verified | Inspect backups and compare live files with both recorded forms. Retain for operator review if helper startup writes state or the old release falls below the applicable data floor. Count possible target startup from the swap record. |
+| 2, intent | Reconcile staging and preserve the staged release. |
+| 3–4, staged or admission closed | Verify admission and the actual node, helper, frozen tasks and drain state. The node stop may have finished before its record was written. |
+| 5–10, helper quiescent through helper verified | The helper stop may already have begun. Inspect backups and compare live files with both recorded forms. Retain for operator review if helper startup writes state or the old release falls below the applicable data floor. Count possible target startup from `swapped`, even if `helper_started` is missing. |
 | 11–14, reopen intent through completed without a receipt | Retain for operator decision. The node may have admitted work. The reopen record alone is sufficient even before the pending write. |
 
 A torn reopen record, pending evidence before reopen, unknown marker state,
