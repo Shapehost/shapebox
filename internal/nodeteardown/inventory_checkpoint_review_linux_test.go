@@ -95,7 +95,7 @@ func checkpointReviewInstall(t *testing.T, g hostruntime.HostGeneration) *fixtur
 }
 
 // Exercise the offline comparison under the planner's exclusive DATA lock.
-// Both walks verify signed qualification records. The installed comparator
+// All walks verify signed qualification records. The installed comparator
 // must still refuse this prefixed fixture with synthetic snapshot evidence.
 func TestInventoryCheckpointLockedReview(t *testing.T) {
 	requireRoot(t)
@@ -116,11 +116,13 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 		name                                            string
 		reads, authorities, challenges, walks, rechecks int
 	}{
-		{"stable", 4, 3, 3, 2, 1},
+		{"stable", 4, 3, 3, 3, 1},
+		{"change qualification during final challenge", 3, 3, 3, 3, 1},
+		{"change qualification during recheck", 3, 3, 3, 3, 1},
 		{"change qualification receipt", 2, 2, 2, 2, 0},
 		{"hold during final walk", 3, 3, 3, 2, 0},
 		{"advanced tip during final walk", 3, 3, 3, 2, 0},
-		{"replace checkpoint during recheck", 4, 3, 3, 2, 1},
+		{"replace checkpoint during recheck", 4, 3, 3, 3, 1},
 		{"change terminal during final challenge", 3, 3, 3, 2, 1},
 		{"authority unavailable", 1, 1, 0, 0, 0},
 		{"witness unavailable", 1, 1, 1, 0, 0},
@@ -241,6 +243,9 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 					}
 					nonces[nonce] = true
 					msg := append([]byte("shapebox/teardown-assignment-head/v1\x00"), nonce[:]...)
+					if challenges == 3 && tc.name == "change qualification during final challenge" {
+						f.write(laneDir+"/operations/"+challenge+".receipt.json", []byte("{}"), 0600, 0, 0)
+					}
 					if challenges == 3 && tc.name == "change terminal during final challenge" {
 						f.write(laneWS+"/fleet/"+source.OwnerOperationID+"/persistent/"+source.HeadOperationID+".stopped.json", []byte("{}"), 0600, 0, 0)
 					}
@@ -279,7 +284,8 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 					defer workspace.Close()
 					generation, err := hostruntime.VerifyAcceptedQualificationGenerationAt(ctx, workspace, profile, v.NodeID, qualification.ExecutionPublicKey, qualification.QualificationChallengeID, v.QualificationReceiptSHA256)
 					if err != nil || generation != v.OldGeneration.SHA256() {
-						if tc.name != "change qualification receipt" || walks != 2 {
+						if !(tc.name == "change qualification receipt" && walks == 2 ||
+							(tc.name == "change qualification during final challenge" || tc.name == "change qualification during recheck") && walks == 3) {
 							t.Fatalf("qualification mismatch: %v", err)
 						}
 						return inventoryPairedIndex{}, false
@@ -329,6 +335,9 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 					}
 					if !revalidate() || !p.pairedServicesStopped() {
 						return false
+					}
+					if tc.name == "change qualification during recheck" {
+						f.write(laneDir+"/operations/"+challenge+".receipt.json", []byte("{}"), 0600, 0, 0)
 					}
 					final, err := p.pinPairedRoot(host, laneWS)
 					if err != nil {

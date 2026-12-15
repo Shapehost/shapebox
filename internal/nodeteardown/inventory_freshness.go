@@ -56,6 +56,7 @@ func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, loc
 		}
 		return current, nil
 	}
+	var confirmCheckpoint func() bool
 	if r.witness != nil {
 		// Snapshot the callbacks and key before any observation can reuse them.
 		w := *r.witness
@@ -85,12 +86,13 @@ func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, loc
 			}
 			return w.source(ctx, r.observe, initial)()
 		}
-		final := recheck
-		// The third source read has just checked the file. Verify it
-		// again after local revalidation, including same-byte replacements.
-		recheck = func() bool { return final() && check() }
+		// Recheck the file after the last complete local comparison.
+		confirmCheckpoint = check
 	}
-	preview, err := verifyInventoryPreview(signed, source, local, time.Now, read, recheck)
+	// The independent review deadline may precede the signed expiry.
+	// Do not start the last walk if rebuilding the plan exhausted it.
+	boundedRecheck := func() bool { return !expired() && recheck() && !expired() }
+	preview, err := verifyInventoryPreview(signed, source, local, time.Now, read, boundedRecheck, confirmCheckpoint)
 	if err != nil || expired() {
 		return inventoryPreview{}, errInventoryPreview
 	}
@@ -98,8 +100,8 @@ func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, loc
 }
 
 // Use as the source for comparePairedInventoryLocked. Each observation
-// challenges the witness separately, before, between and after the two
-// local walks. Both callbacks must honor the caller's review deadline.
+// challenges the witness separately, before each of the three local walks.
+// Both callbacks must honor the caller's review deadline.
 func (w inventoryWitness) source(ctx context.Context, observe func(context.Context) (inventoryAuthority, error), head teardownproof.AssignmentHead) inventoryAuthoritySource {
 	w.key = bytes.Clone(w.key)
 	return func() (inventoryAuthority, error) {

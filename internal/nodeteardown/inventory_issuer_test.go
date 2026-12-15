@@ -159,7 +159,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 				"missing checkpoint", "wrong checkpoint pin", "different assignment digest", "different audit tip",
 				"replace checkpoint during refresh", "replace checkpoint after walks", "late checkpoint", "changed decision during checkpoint",
 				"journal only", "no witness", "stale refresh", "deadline after export", "oversized review window", "late local recheck",
-				"replace initial receipt", "replace initial decision",
+				"replace initial receipt", "replace initial decision", "replace checkpoint on last walk", "change receipt on final checkpoint",
 			} {
 				t.Run("locked review "+name, func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
@@ -185,6 +185,9 @@ func TestInventoryIssuerPreview(t *testing.T) {
 							}
 							if name == "replace checkpoint during refresh" && checkpointReads == 2 || name == "replace checkpoint after walks" && checkpointReads == 3 {
 								checkpoint[0] ^= 1
+							}
+							if checkpointReads == 4 && name == "change receipt on final checkpoint" {
+								f.l.Owners[0].StopSHA256 = digest("changed")
 							}
 							if name == "late checkpoint" {
 								time.Sleep(30 * time.Second)
@@ -252,6 +255,9 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						ctx := witnessPendingCancellation{t.Context(), time.Now().Add(window)}
 						got, err := review.verify(ctx, signed, f.l, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, _ inventoryQualification, pin string) (inventoryPairedIndex, bool) {
 							reads++
+							if reads == 3 && name == "replace checkpoint on last walk" {
+								checkpoint[0] ^= 1
+							}
 							if reads == 2 && (name == "changed final scope" || name == "journal hold during final walk") {
 								f.a.Snapshot++
 							}
@@ -267,7 +273,9 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						})
 						wantReads, wantChallenges, wantObservations := 2, 2, 2
 						switch name {
-						case "stable", "replayed final challenge", "late final challenge", "changed final scope", "late local recheck":
+						case "stable", "replace checkpoint on last walk", "change receipt on final checkpoint":
+							wantReads, wantChallenges, wantObservations = 3, 3, 3
+						case "replayed final challenge", "late final challenge", "changed final scope", "late local recheck":
 							wantChallenges, wantObservations = 3, 3
 						case "missing checkpoint", "wrong checkpoint pin", "late checkpoint":
 							wantReads, wantChallenges, wantObservations = 0, 0, 0
@@ -277,7 +285,9 @@ func TestInventoryIssuerPreview(t *testing.T) {
 							wantReads, wantChallenges, wantObservations = 1, 1, 1
 						case "changed decision during checkpoint", "replace initial receipt", "replace initial decision":
 							wantReads, wantChallenges, wantObservations = 0, 1, 1
-						case "journal only", "journal hold during final walk":
+						case "journal only":
+							wantReads, wantChallenges, wantObservations = 3, 0, 3
+						case "journal hold during final walk":
 							wantChallenges, wantObservations = 0, 3
 						case "no witness":
 							wantReads, wantChallenges, wantObservations = 0, 0, 1
@@ -286,7 +296,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						case "oversized review window", "deadline after export":
 							wantReads, wantChallenges, wantObservations = 0, 0, 0
 						}
-						if name == "stable" && checkpointReads != 4 || name == "replace checkpoint after walks" && checkpointReads != 3 || name == "journal only" && checkpointReads != 0 {
+						if reads == 3 && review.witness != nil && checkpointReads != 4 || name == "replace checkpoint after walks" && checkpointReads != 3 || name == "journal only" && checkpointReads != 0 {
 							t.Fatal("checkpoint reads", checkpointReads)
 						}
 						if reads != wantReads || challenges != wantChallenges || observationsMade != wantObservations {
@@ -339,7 +349,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 							t.Fatal("wrong assignment accepted")
 						}
 						return inventoryPairedIndex{}, false
-					}, func() bool { return true })
+					}, func() bool { return true }, nil)
 					expectedReads := 0
 					if name == "wrong project" || name == "wrong head" || name == "no independent head" {
 						expectedReads = 1
@@ -363,6 +373,9 @@ func TestInventoryIssuerPreview(t *testing.T) {
 				"lost snapshot during refresh":    func(*inventoryAuthority) {},
 				"lost fork during refresh":        func(*inventoryAuthority) {},
 				"unreadable after refresh":        func(*inventoryAuthority) {},
+				"lost snapshot on last reply":     func(*inventoryAuthority) {},
+				"lost fork during recheck":        func(*inventoryAuthority) {},
+				"expired after last walk":         func(*inventoryAuthority) {},
 				"expired during recheck":          func(*inventoryAuthority) {},
 				"lost admin":                      func(a *inventoryAuthority) { a.PlatformAdmin = false },
 				"disabled":                        func(a *inventoryAuthority) { a.Disabled = true },
@@ -387,6 +400,9 @@ func TestInventoryIssuerPreview(t *testing.T) {
 					stable, checked := true, false
 					authority := func() (inventoryAuthority, error) {
 						calls++
+						if calls == 3 && name == "lost snapshot on last reply" {
+							f.c.Paired.Snapshots = nil
+						}
 						if calls == 2 && name == "changed during refresh" {
 							stable = false
 						}
@@ -402,6 +418,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						if calls == 1 && reads == 1 && name == "expired after first walk" ||
 							calls == 2 && reads == 1 && name == "expired after refresh" ||
 							calls == 3 && !checked && name == "expired after final challenge" ||
+							reads == 3 && name == "expired after last walk" ||
 							checked && name == "expired during recheck" {
 							return now.Add(300 * time.Second)
 						}
@@ -432,7 +449,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						}
 						journal[0].ProjectID = ""
 						if v.QualificationReceiptSHA256 != f.c.QualificationReceiptSHA256 || qualification.QualificationChallengeID != f.c.QualificationChallengeID ||
-							calls != reads || checked || v.Owners[0].ProjectID == "" || v.OldGeneration.SHA256() != g.SHA256() {
+							calls != reads || checked != (reads == 3) || v.Owners[0].ProjectID == "" || v.OldGeneration.SHA256() != g.SHA256() {
 							t.Fatal("reader not bound to a fresh authenticated scope")
 						}
 						actual, ok := pairedIndex(*f.c.Paired, v.Owners)
@@ -455,12 +472,15 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						if calls != 3 || checked {
 							t.Fatal("expected one local recheck after refresh")
 						}
+						if name == "lost fork during recheck" {
+							f.c.Paired.Restores = nil
+						}
 						if name == "decision changed during recheck" {
 							f.l.Decision[0] ^= 1
 						}
 						checked = true
 						return stable
-					})
+					}, nil)
 					switch name {
 					case "expired after first walk":
 						if calls != 1 || reads != 1 || checked {
@@ -480,7 +500,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						}
 					}
 					if name == "unchanged" {
-						if err != nil || reads != 2 || !checked || len(got.Owners) != 4 || got.Owners[0].ProjectID == "" || got.OldGeneration.SHA256() != g.SHA256() {
+						if err != nil || reads != 3 || !checked || len(got.Owners) != 4 || got.Owners[0].ProjectID == "" || got.OldGeneration.SHA256() != g.SHA256() {
 							t.Fatal("reader changed authenticated output", err)
 						}
 					} else if err != errInventoryPreview || !reflect.DeepEqual(got, inventoryPreview{}) {
@@ -565,7 +585,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						t.Fatal("incorrect read scope")
 					}
 					return actual, !tc.failRead
-				}, func() bool { return true })
+				}, func() bool { return true }, nil)
 				if read == tc.skipRead {
 					t.Fatal("unexpected reader invocation count")
 				}

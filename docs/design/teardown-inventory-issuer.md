@@ -87,16 +87,14 @@ fork owner in the source project and match its snapshot manifest. The
 owner-only preview refuses paired exports. The paired verifier requires this
 section and checks the signature and scope before invoking the local reader.
 It compares complete sets by snapshot and fork operation ID. Authority
-reads before, between and after the two walks must agree on every field,
-including the signing key, admin status, challenge,
-export digest and snapshot revision. Failure to refresh, clock rollback and
-expiry refuse the preview. After the authority refresh the verifier repeats
-the entire local read with a fresh copy of the signed scope. Both reads
-must match the signed snapshot and fork sets. On Linux the original root
-descriptors remain open, both drain and receipt checks run again and the
-validated graph digest must stay identical. After the last authority
-challenge the [final checks](teardown-freshness.md#inputs-and-sequence)
-include the units, descriptors and terminal records. A source consistently
+reads before each of three walks must agree on every field, including
+the signing key, admin status, challenge, export digest and snapshot revision.
+Failure to refresh, clock rollback and expiry refuse the preview.
+Each walk receives a fresh copy of the signed scope and must match the
+signed snapshot and fork sets. On Linux the original root descriptors
+remain open, drain and receipt checks run on each walk and the validated
+graph digest must stay identical. The [last walk](teardown-freshness.md#inputs-and-sequence)
+follows both the final authority challenge and the installation plan rebuild. A source consistently
 serving stale data can still pass. Replay within an unchanged review
 remains possible.
 
@@ -119,7 +117,7 @@ and its execution public key. Both values must survive the refresh. The
 a matching installed node ID and a unique active or retained verifier in
 the pinned runtime trust file. The [descriptor reader](../../internal/hostruntime/accepted_generation_linux.go)
 checks the signed acceptance, capture, original lane intent, receipt and
-workspace identities. Both reads must produce the generation digest in the
+workspace identities. All three reads must produce the generation digest in the
 signed claims. Missing or pruned history blocks the preview. This verifies
 one historical acceptance and cannot establish current authority.
 
