@@ -121,7 +121,7 @@ type fakeShell struct {
 	clockAdv func()
 }
 
-func (f *fakeShell) exchange(_ context.Context, fr map[string]any) (map[string]any, error) {
+func (f *fakeShell) exchange(_ context.Context, fr map[string]any) (*terminalReply, error) {
 	if f.clockAdv != nil {
 		f.clockAdv()
 	}
@@ -148,32 +148,32 @@ func (f *fakeShell) exchange(_ context.Context, fr map[string]any) (map[string]a
 		if f.badAck {
 			next++
 		}
-		return map[string]any{"status": "running", "next_sequence": float64(next)}, nil
+		return &terminalReply{Status: "running", NextSequence: next}, nil
 	case "read":
 		f.reads++
 		if f.stopAt > 0 && f.reads >= f.stopAt {
-			return map[string]any{"status": "exited", "next_offset": float64(len(f.out))}, nil
+			return &terminalReply{Status: "exited"}, nil
 		}
 		cur := fr["cursor"].(uint64)
 		if f.pending > 0 {
 			f.pending--
-			return map[string]any{"status": "running", "next_offset": float64(cur)}, nil
+			return &terminalReply{Status: "running", FirstOffset: new(uint64), NextOffset: &cur}, nil
+		}
+		if cur > uint64(len(f.out)) {
+			return nil, errors.New("cursor beyond output")
 		}
 		data := f.out[cur:]
-		next := len(f.out)
+		next := uint64(len(f.out))
 		if f.held != nil {
 			f.out, f.held = append(f.out, f.held...), nil
 		}
-		b, _ := json.Marshal(data)
-		var enc any
-		json.Unmarshal(b, &enc)
-		return map[string]any{"status": "running", "next_offset": float64(next), "data": enc}, nil
+		return &terminalReply{Status: "running", FirstOffset: new(uint64), NextOffset: &next, Data: data}, nil
 	case "close":
 		f.closed = true
 		if f.badClose {
-			return map[string]any{"status": "running"}, nil
+			return &terminalReply{Status: "running"}, nil
 		}
-		return map[string]any{"status": "closed"}, nil
+		return &terminalReply{Status: "closed"}, nil
 	}
 	return nil, errors.New("unknown op")
 }
@@ -261,7 +261,7 @@ func TestTerminalMeasureFailures(t *testing.T) {
 // noisy always has fresh output, so drain never sees a quiet read.
 type noisy struct{ *fakeShell }
 
-func (n *noisy) exchange(ctx context.Context, fr map[string]any) (map[string]any, error) {
+func (n *noisy) exchange(ctx context.Context, fr map[string]any) (*terminalReply, error) {
 	if fr["op"] == "read" {
 		n.out = append(n.out, '.')
 	}
@@ -550,17 +550,18 @@ func TestDesktopMeasureFailures(t *testing.T) {
 // ---- end to end through a fake gateway ----
 
 type gateway struct {
-	t        *testing.T
-	srv      *httptest.Server
-	rfb      *rfbServer
-	creates  []map[string]any
-	tickets  []map[string]any
-	mu       sync.Mutex
-	loginErr bool
-	noProto  bool // attach negotiates no subprotocol
-	revoked  []string
-	noRevoke bool // DELETE of a desktop fails
-	badClose bool // the terminal does not confirm close
+	firstEcho string // replace the first measured read reply
+	t         *testing.T
+	srv       *httptest.Server
+	rfb       *rfbServer
+	creates   []map[string]any
+	tickets   []map[string]any
+	mu        sync.Mutex
+	loginErr  bool
+	noProto   bool // attach negotiates no subprotocol
+	revoked   []string
+	noRevoke  bool // DELETE of a desktop fails
+	badClose  bool // the terminal does not confirm close
 }
 
 func (g *gateway) handler(w http.ResponseWriter, r *http.Request) {
@@ -624,6 +625,7 @@ func (g *gateway) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sh := &fakeShell{seq: 1, badClose: g.badClose}
+		firstEcho := g.firstEcho
 		ob, _ := json.Marshal(map[string]any{"status": "running", "next_sequence": 1})
 		c.Write(ctx, websocket.MessageText, ob)
 		for {
@@ -640,6 +642,10 @@ func (g *gateway) handler(w http.ResponseWriter, r *http.Request) {
 			json.Unmarshal(b, &fr)
 			res, _ := sh.exchange(ctx, map[string]any{"op": fr.Op, "cursor": fr.Cursor, "sequence": fr.Sequence, "data": fr.Data})
 			rb, _ := json.Marshal(res)
+			if firstEcho != "" && fr.Op == "read" && len(sh.inputs) == 2 {
+				rb = []byte(firstEcho)
+				firstEcho = ""
+			}
 			c.Write(ctx, websocket.MessageText, rb)
 		}
 	case r.URL.Path == base+"desktops/d1/attach":
@@ -956,4 +962,51 @@ func TestDesktopSetupCountsDistinctPixelsAcrossUpdates(t *testing.T) {
 			t.Fatal("initial coverage", complete, err)
 		}
 	}
+}
+
+// The line clear returns one byte, so the first echo must span [1,2).
+func TestTerminalRefusesDiscontinuousEcho(t *testing.T) {
+	for name, response := range map[string]string{
+		"stale":         `{"status":"running","first_offset":0,"next_offset":1,"data":"YQ=="}`,
+		"skipped":       `{"status":"running","first_offset":0,"next_offset":3,"data":"YQ=="}`,
+		"gap":           `{"status":"running","first_offset":2,"next_offset":2,"data":"YQ=="}`,
+		"missing first": `{"status":"running","next_offset":2,"data":"YQ=="}`,
+		"fractional":    `{"status":"running","first_offset":0,"next_offset":2.5,"data":"YQ=="}`,
+		"duplicate":     `{"status":"running","first_offset":0,"next_offset":1,"next_offset":2,"data":"YQ=="}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, ca := newGateway(t)
+			g.firstEcho = response
+			code, r, raw := runWith(t, g, ca, map[string]any{"warmup": 0, "samples": 1})
+			if code != 1 || r.Completed || r.Stage != "measure" || len(r.Samples) != 0 || r.Summary.Count != 0 || strings.Contains(raw, "YQ==") {
+				t.Fatalf("unexpected receipt: exit=%d completed=%v stage=%s count=%d", code, r.Completed, r.Stage, r.Summary.Count)
+			}
+		})
+	}
+}
+
+func TestTerminalReadLimitAndRetainedBoundary(t *testing.T) {
+	for _, size := range []int{4096, 4097} {
+		sh := &fakeShell{out: bytes.Repeat([]byte("x"), size+1)}
+		// Simulate an output buffer that already discarded the first byte.
+		ts := termSession{x: retainedShell{sh}, cursor: 1}
+		data, err := ts.read(t.Context())
+		if size == 4096 {
+			if err != nil || len(data) != size || ts.cursor != 4097 {
+				t.Fatal(len(data), ts.cursor, err)
+			}
+		} else if err == nil || data != nil || ts.cursor != 1 {
+			t.Fatal("oversized read advanced cursor", ts.cursor)
+		}
+	}
+}
+
+type retainedShell struct{ *fakeShell }
+
+func (s retainedShell) exchange(ctx context.Context, frame map[string]any) (*terminalReply, error) {
+	reply, err := s.fakeShell.exchange(ctx, frame)
+	if err == nil {
+		reply.FirstOffset = new(uint64(1))
+	}
+	return reply, err
 }

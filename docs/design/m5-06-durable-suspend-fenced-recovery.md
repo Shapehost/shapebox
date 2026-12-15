@@ -333,10 +333,24 @@ The [synthetic chunk and key experiments](../reports/checkpoint-publication-2026
 
 ### 2.6 Interrupted upload and retention
 
+**Proposed encrypted retry rule.** A scan of unchanged plaintext cannot
+reproduce a randomly encrypted object. Before the first PUT, retain the
+exact ciphertext and an independently trusted record binding its digest
+and authenticated context to this upload. For a retry, authorize key
+access again, authenticate the staged bytes and reuse them unchanged.
+No new encryption or nonce allocation occurs on that path. Never send
+plaintext, reseal a chunk as a retry or accept a digest supplied solely
+by the store. If staging, binding or key access is missing, refuse before
+accessing the store for this retry. Account for any earlier writes as
+unresolved until reconciled. The same constraint applies to the sealed
+index. Recovery from permanent staging loss and the per-key nonce budget
+remain open. The [single-object exercise](../reports/checkpoint-publication-2026-12-14.md#encrypted-object-retry-on-15-december)
+uses only synthetic input.
+
 | Interruption | State left | Next step |
 | --- | --- | --- |
 | Node or helper crash before any object | export reference may exist | the node retries `begin` with a fresh grant; `begin` is idempotent on the same operation |
-| Crash during chunk upload | some immutable chunks; no DCM | a retry of the same operation re-scans. `PutIfAbsent` plus read-back makes each chunk idempotent, and an ambiguous PUT is resolved by read-back (`internal/snapshotpublication/engine.go:100-105`) |
+| Crash during chunk upload | some immutable chunks; no DCM | a retry rechecks the input and uses the original staged bytes for encrypted objects. `PutIfAbsent` plus read-back makes each chunk idempotent, and an ambiguous PUT is resolved by read-back (`internal/snapshotpublication/engine.go:100-105`) |
 | DCM PUT ambiguous | DCM present or absent | lookup by key: exact canonical bytes mean success; different bytes mean `ErrConflict`, and the CP marks `upload_failed` (never `durable`) |
 | CP completion lost | DCM present, CP `uploading` | the node re-posts the same completion. The CP accepts identical bytes and refuses others |
 | Local resume admitted mid-upload | upload cancelled | the node writes the consumption marker before the claim (§4.6). The CP marks `upload_failed` with reason `consumed`. The objects other than the marker become remote debt |
@@ -1336,7 +1350,7 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 
 | Point | State left | What happens next |
 | --- | --- | --- |
-| Upload, any step | §2.6 | idempotent retry of the same operation |
+| Upload, any step | §2.6 | retry the same operation only with the required staging and proof |
 | R1 fence transaction | all or nothing | a retry with the same key returns the row |
 | R1 committed, nothing after | M and K `transfer_fenced`; SQL fence active; no attempt | for C1 the relinquish is delivered (R2a). Otherwise admit R2, or cancel a fence that never completed (§5.1) |
 | R2 admission | all or nothing: M′, its reservation, incarnation and the attempt commit together, or none do | a retry with the same key returns the attempt and M′ |

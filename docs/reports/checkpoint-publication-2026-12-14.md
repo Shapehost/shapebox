@@ -281,3 +281,24 @@ skipped in that run. No encrypted objects left memory. The product
 decoder still rejects `aead-v1`. Durable format review, nonce and retry
 rules, deployment key service, protected transfer, control-plane restore
 and independent fencing remain open. Remote suspend stays disabled.
+
+## Encrypted object retry on 15 December
+
+At `c0dced984`, the [test-only retry](../../internal/checkpointpublication/protected_retry_test.go)
+sealed one 4 KiB synthetic sample. The test retained its key, context,
+original ciphertext and an independent ciphertext digest in memory.
+One case interrupted a write before storage. Three more lost the write
+acknowledgement and failed readback during open, read or close. A fresh
+store handle accepted the original bytes after exact readback in all
+four cases. A conflicting object remained byte-for-byte unchanged.
+
+A missing or unrelated key, missing bytes, plaintext and newly sealed
+bytes all failed before any storage call. Twenty-five shuffled race
+runs passed on macOS ARM64 with Go 1.27.3. Reproduce with
+`go test -race -count=25 -shuffle=on -run '^TestSyntheticProtectedRetry' ./internal/checkpointpublication`.
+
+This checks one object while staging is available. The test supplies
+the original bytes again after the missing-input check. It cannot
+establish crash persistence, recovery after permanent staging loss,
+external key authorization, nonce limits or complete encrypted
+publication. Remote suspend remains disabled.

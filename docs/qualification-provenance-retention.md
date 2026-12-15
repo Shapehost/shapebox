@@ -159,7 +159,7 @@ after this change):
 
 | Reference | Cited in | After this change |
 | --- | --- | --- |
-| `qualification_lane.go:339` at `e0def576` (`qualificationConfigurationFits`) | `docs/runbooks/m5-lab02-installed-transition.md` lines 419 and 7433; `docs/reports/m5-lab02-disk-sizing-2026-11-19.md` lines 91 and 223 | `qualification_lane.go:346` at `ee08b836` |
+| `qualification_lane.go:332` at `e0def576` (`qualificationConfigurationFits`) | `docs/runbooks/m5-lab02-installed-transition.md` lines 419 and 7433; `docs/reports/m5-lab02-disk-sizing-2026-11-19.md` lines 91 and 223 | `qualification_lane.go:339` at `ee08b836` |
 | `checkpoint_transition_provenance.go:81` at `e0def576` (target `valid_until` check) | runbook line 1846 | `checkpoint_transition_provenance.go:84` at `ee08b836` |
 | `hostruntime/checkpoint_transition_evidence.go:129` at `e0def576` (evidence `revalidate`) | runbook line 1848 | `hostruntime/checkpoint_transition_evidence.go:134` at `ee08b836` |
 

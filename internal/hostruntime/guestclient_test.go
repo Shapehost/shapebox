@@ -12,12 +12,13 @@ import (
 	"time"
 )
 
-func fakeGuest(t *testing.T, handshake string, respond func(net.Conn)) string {
+func fakeGuest(t *testing.T, handshake string, responses ...func(net.Conn)) string {
 	t.Helper()
 	dir, e := os.MkdirTemp("", "host-vsock-")
 	if e != nil {
 		t.Fatal(e)
 	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	path := filepath.Join(dir, "v.sock")
 	listener, e := net.Listen("unix", path)
 	if e != nil {
@@ -26,25 +27,29 @@ func fakeGuest(t *testing.T, handshake string, respond func(net.Conn)) string {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		conn, e := listener.Accept()
-		if e != nil {
-			return
-		}
-		defer conn.Close()
-		conn.SetDeadline(time.Now().Add(time.Second))
-		line, e := bufio.NewReader(conn).ReadString('\n')
-		if e != nil {
-			return
-		}
-		if line != "CONNECT 1024\n" {
-			t.Error("unexpected guest port")
-		}
-		conn.Write([]byte(handshake))
-		if respond != nil {
-			respond(conn)
+		for _, respond := range responses {
+			conn, e := listener.Accept()
+			if e != nil {
+				return
+			}
+			func() {
+				defer conn.Close()
+				conn.SetDeadline(time.Now().Add(time.Second))
+				line, e := bufio.NewReader(conn).ReadString('\n')
+				if e != nil {
+					return
+				}
+				if line != "CONNECT 1024\n" {
+					t.Error("unexpected guest port")
+				}
+				conn.Write([]byte(handshake))
+				if respond != nil {
+					respond(conn)
+				}
+			}()
 		}
 	}()
-	t.Cleanup(func() { listener.Close(); <-done; os.RemoveAll(dir) })
+	t.Cleanup(func() { listener.Close(); <-done })
 	return path
 }
 func TestGuestFrameAndHandshake(t *testing.T) {

@@ -52,3 +52,43 @@ These synthetic clocks, pipes and loopback sessions verify the measurement
 code. The [installed measurements](../runbooks/m0-baseline-measurement-tools.md#interaction-latency-interaction-latency-client)
 still need a qualified guest and a recorded client path. No hardware
 latency or SLO follows from this test.
+
+## Terminal cursor checks on 15 December
+
+At `fbaa0087b`, a loopback TLS gateway returned the expected echo byte
+with a stale, skipped, fractional or duplicate next offset, a missing
+first offset or a first offset beyond the requested cursor. All six
+cases counted one sample. Five runs reported completion. The skipped
+offset led to a later read failure after counting the sample.
+
+The [interaction client](../../scripts/lab/interaction-latency-client/main.go)
+now checks the [PTY read contract](../../internal/guestpty/contract.go)
+before advancing the cursor. The same six replies produce incomplete
+receipts at the measurement stage, each with zero samples and no echoed
+payload in the receipt. At the retained boundary a 4096-byte read passes.
+One extra byte fails without moving the cursor.
+
+These checks use synthetic terminal replies only. A matching byte can
+still come from unrelated shell output. Use an otherwise idle terminal.
+Installed latency distributions and D-06 targets remain open.
+
+```sh
+go vet ./scripts/lab/interaction-latency-client
+go test -count=3 -race -shuffle=on ./scripts/lab/interaction-latency-client
+```
+
+## Offline receipt review on 15 December
+
+The [offline checker](../runbooks/m0-baseline-measurement-tools.md#review-saved-terminal-samples-offline)
+accepted a completed five-sample loopback TLS receipt. A separate
+[synthetic fixture](../../scripts/lab/interaction-latency-client/review_test.go)
+used 100 descending observations of 100,000 through 1,000 ns in
+1,000 ns steps. Excluding the five-second warmup gave p50 of 50,000 ns,
+p95 of 95,000 ns and p99 of 99,000 ns. The original v1 receipt stays
+unchanged.
+
+Tests rejected short runs, altered ranks, a missing or duplicate index,
+inconsistent warmups, an unconfirmed close, impossible timing and an
+oversized input. Go vet and three shuffled race runs of the client passed
+locally. These cases exercise receipt accounting only. Installed terminal
+and desktop measurement and D-06 thresholds remain open.

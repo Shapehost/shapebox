@@ -3,6 +3,7 @@
 **15 December 2026 UTC** · The [third Paris run](../reports/r8-fresh-install-drill-2026-12-15-third.md)
 on `208a27134` passed the backup check. Image preparation exited 100.
 All three Ubuntu snapshot indexes subsequently returned HTTP 503.
+The operator workstation retrieved all three pinned files at 10:41 UTC.
 The node was never enrolled. Guest, server and key removal passed.
 
 **15 December 2026 UTC** · The [first Paris run](../reports/r8-fresh-install-drill-2026-12-15.md)

@@ -51,7 +51,7 @@ class ReplayTests(unittest.TestCase):
                     self.assertEqual((directory/'collected-witness-samples.jsonl').read_bytes(), values['samples_raw'])
 
     def test_long_controller_and_replay(self):
-        for case in ('valid', 'network', 'counter'):
+        for case in ('valid', 'network', 'counter', 'collection'):
             values = synthetic(100)
             directory = self.directory.parent / case
             if case != 'valid':
@@ -59,6 +59,8 @@ class ReplayTests(unittest.TestCase):
                 product = report['linux_product_candidate']
                 if case == 'network':
                     product['checkpoint_network']['cycles'][49]['after']['sequence'] -= 1
+                elif case == 'collection':
+                    del product['managed_checkpoint']['cycles'][49]['previous_collection']
                 else:
                     del product['managed_checkpoint']['cycles'][49]['before']
                 values['report_raw'] = replay.wire(report)
@@ -78,9 +80,22 @@ class ReplayTests(unittest.TestCase):
                     self.assertEqual((directory/'collected-witness-samples.jsonl').read_bytes(), values['samples_raw'])
 
     def test_replay_refuses_resealed_missing_managed_counter(self):
+        self.check_resealed_omission(0, 'after', 'managed counter')
+
+    def test_replay_refuses_resealed_missing_collection(self):
+        self.check_resealed_omission(1, 'previous_collection', 'checkpoint collection')
+
+    def test_replay_refuses_resealed_missing_collection_result(self):
+        self.check_resealed_omission(1, 'previous_collection.collection', 'checkpoint collection')
+
+    def check_resealed_omission(self, index, field, reason):
         # Recompute the public digests as an older controller would have done.
         report = json.loads((self.directory/'lab-result.json').read_bytes())
-        del report['linux_product_candidate']['managed_checkpoint']['cycles'][0]['after']
+        row = report['linux_product_candidate']['managed_checkpoint']['cycles'][index]
+        *parents, key = field.split('.')
+        for parent in parents:
+            row = row[parent]
+        del row[key]
         raw = replay.wire(report)
         (self.directory/'lab-result.json').write_bytes(raw)
         acceptance, terminal = self.directory/'acceptance.json', self.directory/'terminal-client.json'
@@ -89,7 +104,7 @@ class ReplayTests(unittest.TestCase):
         terminal.write_bytes(replay.wire(client))
         proof['terminal_client_sha256'] = replay.digest(terminal.read_bytes())
         acceptance.write_bytes(replay.wire(proof))
-        with self.assertRaisesRegex(ValueError, 'managed counter'):
+        with self.assertRaisesRegex(ValueError, reason):
             replay.verify(self.directory, replay.digest(acceptance.read_bytes()), RUN, 2)
 
     def test_replay_of_older_acceptance_with_incomplete_samples(self):

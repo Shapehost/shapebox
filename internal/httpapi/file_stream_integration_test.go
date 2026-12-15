@@ -37,6 +37,10 @@ func TestFileStreamHTTPMembershipRemoval(t *testing.T) {
 	fileStreamHTTPTransfer(t, "membership")
 }
 
+func TestFileStreamHTTPUploadOperatorDemotion(t *testing.T) {
+	fileStreamHTTPTransfer(t, "demotion")
+}
+
 func TestFileStreamHTTPDownloadMembershipRemoval(t *testing.T) {
 	fileStreamHTTPTransfer(t, "download_membership")
 }
@@ -162,9 +166,11 @@ func fileStreamHTTPTransfer(t *testing.T, scenario string) {
 		}
 	}()
 	token := f.token
-	var remove func()
-	if scenario == "membership" || download {
-		token, remove = gatewayMember(t, f, f.project, "operator")
+	var revoke func()
+	if scenario == "demotion" {
+		token, revoke = gatewayOperatorForDemotion(t, f)
+	} else if scenario == "membership" || download {
+		token, revoke = gatewayMember(t, f, f.project, "operator")
 	}
 	path := "/v1/projects/" + f.project + "/machines/" + machine + "/file-transfers"
 	input := map[string]any{"key": "upload", "action": "put", "name": "large.bin", "size": len(data), "content_sha256": guestfile.ContentHash(data)}
@@ -201,7 +207,7 @@ func fileStreamHTTPTransfer(t *testing.T, scenario string) {
 	if !download {
 		terminalPOST(t, f, path+"/commit", token, `{}`, 409, nil)
 	}
-	if remove != nil {
+	if revoke != nil {
 		checkForeignGateway(t, f, path, "{}", "/stream", filestreamrelay.BrowserProtocol, "file_transfer_denied")
 	}
 	var ticket machines.FileTransferTicket
@@ -225,7 +231,7 @@ func fileStreamHTTPTransfer(t *testing.T, scenario string) {
 		if _, err := io.ReadFull(stream, got); err != nil || !bytes.Equal(got, expected.Bytes()) {
 			t.Fatal("download prefix", err)
 		}
-		checkIdleRevocation(t, f, browser, remove, path, token, "{}")
+		checkIdleRevocation(t, f, browser, revoke, path, token, "{}")
 		select {
 		case err := <-guestDone:
 			if err != io.EOF {
@@ -254,7 +260,7 @@ func fileStreamHTTPTransfer(t *testing.T, scenario string) {
 		}
 		return
 	}
-	if remove != nil {
+	if revoke != nil {
 		// Send one complete frame without sending the payload terminator.
 		if err := fs.SendPayload(stream, bytes.NewReader(data[:fs.MaxChunkBytes]), *r.Descriptor); err != io.ErrUnexpectedEOF {
 			t.Fatalf("expected short input after first chunk, got %v", err)
@@ -264,7 +270,7 @@ func fileStreamHTTPTransfer(t *testing.T, scenario string) {
 		case <-ctx.Done():
 			t.Fatal("no chunk reached guest staging")
 		}
-		checkIdleRevocation(t, f, browser, remove, path, token, "{}")
+		checkIdleRevocation(t, f, browser, revoke, path, token, "{}")
 		select {
 		case n := <-interrupted:
 			if n != fs.MaxChunkBytes {
@@ -274,6 +280,12 @@ func fileStreamHTTPTransfer(t *testing.T, scenario string) {
 			t.Fatal("guest staging remained active")
 		}
 		terminalPOST(t, f, path+"/commit", token, "{}", 403, nil)
+		if scenario == "demotion" {
+			projects, err := f.service.Projects(f.ctx, token)
+			if err != nil || len(projects) != 1 || projects[0].ID != f.project || projects[0].Role != "viewer" {
+				t.Fatal("demoted uploader did not retain viewer access", err)
+			}
+		}
 		if len(received) != 0 || len(commits) != 0 {
 			t.Fatal("revoked upload completed or dispatched commit")
 		}

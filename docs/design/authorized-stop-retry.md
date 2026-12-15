@@ -120,13 +120,70 @@ Only after success release the session and lock and return the exact
 durable status. A lost response must replay that status with its original
 timestamp. No cleanup path may produce a second outcome.
 
-The node must reject a mismatched shutdown stop ID on initial receipt and
-outbox replay. Require nonempty bound shutdown evidence for this recovery
-path. Preserve compatibility for unrelated historical terminal records.
-Save status, report it, submit the identical status to `CompleteStop`,
-then persist the completion. Require matching operation and machine,
-held reservations and replay of the same receipt. Deletion remains a
-separate operation.
+For this retry require nonempty bound shutdown evidence. Save status,
+report it, submit the identical status to `CompleteStop`, then persist
+the completion. Require matching operation and machine, held reservations
+and replay of the same receipt. Deletion remains a separate operation.
+
+## Existing stop checks verified offline
+
+The [node](../../internal/nodeclient/lifecycle_stop.go) now compares an
+embedded shutdown stop ID with the stop outbox ID on the helper reply
+and every replay. Historical terminals without shutdown evidence remain
+valid on the ordinary path. The [Linux test](../../internal/nodeclient/lifecycle_stop_shutdown_linux_test.go)
+supplies a structurally valid shutdown for the same start and another
+stop. Before the node check, the injected helper callback and pending
+outbox both reached the observation endpoint. A completed outbox returned
+the conflicting proof directly. The ordinary helper transport already
+rejects this mismatch. The test bypasses it to exercise the node check.
+
+All three cases now refuse the conflicting proof. A separate lost-reply
+test reopens the node twice and compares the full shutdown status,
+including the original timestamp. It observes one helper call, one
+report and two identical completion submissions to a simulated control
+plane. It leaves absent filesystem evidence absent.
+
+A [lost observation reply test](../../internal/nodeclient/lifecycle_stop_shutdown_linux_test.go)
+simulates acceptance before the node receives the receipt. After reopening,
+reconciliation sends the same report key, timestamp and shutdown evidence
+and saves the original receipt. Another restart submits one completion
+with the same proof. A final reopen returns the saved result. The simulated
+receipt asserts held reservations. This test does not check database state.
+
+A separate [PostgreSQL test](../../internal/machines/stop_shutdown_integration_test.go)
+loses the driver acknowledgement after each successful commit. It verifies
+that the applied observation leaves compute reserved. Completion releases
+compute once and keeps the machine reservation. Exact retries return the
+stored receipts, with one completion audit event and no extra operation
+transitions or outbox events. A one-nanosecond change to the terminal
+timestamp fails before and after completion. These store calls use
+synthetic shutdown evidence and do not exercise installed delivery.
+
+The [runtime observation outbox](../../internal/nodeclient/runtime_reports.go)
+can survive a restart independently of the stop outbox. The control
+plane keeps the first applied stopped status and requires that exact
+status at completion. Before saving or submitting a pending stopped
+observation, the node checks the corresponding stop under the existing
+lifecycle lock. A shutdown must name the same stop when an intent exists.
+If the stop already has a terminal, the entire serialized status must
+match, including its timestamp and any optional shutdown evidence.
+
+The [Linux replay tests](../../internal/nodeclient/runtime_report_stop_linux_test.go)
+reproduced eleven conflicts across stop redelivery, pending observation
+drain and fresh lookup. Each previously reached the simulated control
+plane. All now fail before submission, preserving existing records.
+Queued running observations, matching historical terminals without
+shutdown evidence, exact shutdowns and observations without a stop
+intent still replay once. An observation already accepted by the control
+plane cannot be corrected by this check.
+
+The [helper tests](../../internal/localhelper/runtime_stop_boundary_test.go)
+reject an untrusted signer and separately signed changes of node,
+generation or start before inspection. With a simulated clock and a
+matching inspection, dispatch succeeds one nanosecond before grant
+expiry and fails at expiry. These tests cover ordinary dispatch only.
+They do not exercise a second source read, revalidation at publication
+or a real post-exit recovery. LNX-24 remains open.
 
 ## Limits and decisions still open
 

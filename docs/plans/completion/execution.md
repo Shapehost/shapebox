@@ -2394,3 +2394,66 @@ evidence and the dated human decision.
 - [Local alert delivery](../../reports/s34-alertmanager-delivery-2026-12-14.md#envelope-and-webhook-checks-on-15-december)
   passed with stricter envelope and webhook checks. Installed monitoring
   and owner receipt remain open.
+
+## Local acceptance checks on 15 December
+
+These checks use separate source revisions. No installed requirement,
+milestone or owner decision changes on this evidence.
+
+| Area | Verified result | Evidence still needed |
+| --- | --- | --- |
+| Lifecycle | [Stop replay](../../design/authorized-stop-retry.md#existing-stop-checks-verified-offline) refused mismatched evidence. [Console attribution](../../reports/m2-lifecycle-review-2026-12-14.md) survived an injected cancellation. | Running shutdown, interrupted shutdown recovery and launch within the installed deadline |
+| Access | [Local password streams](../../design/identity-access-matrix.md) respected membership and password changes. [HTTP/2 preview retry](../../runbooks/preview-domain.md#reproduce-the-http2-route-retry-on-loopback) required a fresh connection. | Installed browser isolation, real provider and public TLS |
+| Storage | [Interrupted transfers](../../reports/m4-02-offline-restore-2026-12-14.md#node-retry-and-abort-threshold) did not trigger a corruption abort. [Linux storage tests](../../reports/s39-storage-memory-2026-12-15.md) passed after an observed memory kill. | Independent provider and host restore with guest boot |
+| Suspend | [Synthetic encrypted retries](../../reports/checkpoint-publication-2026-12-14.md#encrypted-object-retry-on-15-december) required the exact staged ciphertext. [Guest probes](../../reports/s28-clock-replies-2026-12-14.md) rejected mixed replies. | Keep remote suspend disabled pending protected transfer, external key management and fencing. Verify installed network resume separately. |
+| Android | [Cold preflight](../../runbooks/android-persistent-acceptance.md#cold-admission-before-allocation) checks affinity, RAM and run space twice. | Managed cold reopen, two cycles and 100 installed cycles |
+| Recovery | [Fencing evidence](../../reports/s32-restore-evidence-2026-12-15.md) rejected incomplete counts. [Audit replay](../../operator/audit.md) checked retained and restored histories. | Independent recovery, backup binding and automatic expiry |
+| Capacity | [Terminal samples](../../reports/m0-interaction-deadlines-2026-12-14.md) require continuous offsets. [Concurrent restore waits](../../reports/s35-soak-evidence-2026-12-14.md) overlapped simulated pressure. | Installed workloads, 72-hour soak and D-06 decisions |
+| Release | [Five unsigned programs](../../reports/s09-build-settings-2026-12-15.md) matched across two builds. The [owner packet](human-review.md) records both December lifecycle failures. | Signing custody and owner review |
+
+Further checks on 15 December used local fixtures.
+
+- At `44dc0b01e`, PostgreSQL returned the same shutdown receipts after simulated lost acknowledgements. Compute was released only at completion. The machine reservation remained. The [node replay test](../../design/authorized-stop-retry.md) at `9ecc9297a` exercised three restarts separately.
+- At `a454431b0`, [demotion during upload](../../runbooks/m3-installed-fault-matrix.md) closed the stream and blocked commit. The user retained viewer access.
+- At `e331e2612`, the [400-day audit review](../../operator/audit.md) rejected a conflicting signed boundary across key rotation. It does not delete events.
+- The [S29 inventory](../../reports/network-manifest-208a27134-2026-12-15.md) covers `208a27134`. After the [collection checks](../../reports/s29-network-cycle-evidence-2026-12-14.md) at `e56a2ccd8`, a new offline build at `e060b6458` verified 8,456 full and 5,913 filtered entries. Both included all 42 required inputs and rejected a changed source. Regenerate pins for the installed candidate. The joint 100-cycle run remains open.
+
+## Integrated verification on 15 December
+
+At `4be8e8afb` the fresh Node checkout passed 382 tests in 26 files.
+The Python runner accepted 3,293 tests with 87 skips and two expected
+failures in the historical M3 and M5 installation records. Seven archived
+files and the root-only local APT fixture did not run. Both vet targets
+passed. The Linux guards passed with serial compilation after memory
+pressure interrupted the initial run. Six top-level hostruntime fixtures
+skipped. The host path inventory check passed.
+
+At `9b98ffe10` the isolated Linux ARM64 teardown fixture and paired
+request checks passed three times with strict profile decoding. Both
+installed inventory blockers remain. At `9837bcc57` the citation scan
+found no structural errors among 5,692 citations. This check does not
+establish the meaning of every cited line.
+
+At `1bc60d0cb` the Linux node client and inventory codec passed 471
+top-level tests with one child-process entry skipped on direct invocation.
+The parent invokes that entry during crash testing. The Mac node suite
+failed on Linux journal requirements. The first Linux container lacked
+ownership and device permissions and its race run timed out at 15 minutes.
+The ownership-only retry still refused six device fixtures. For the passing
+run, use the [isolated storage setup](../../reports/s39-storage-memory-2026-12-15.md#reproduce-the-package-check)
+with the candidate revision, add CHOWN, DAC_OVERRIDE, FOWNER and MKNOD
+to the container after dropping all capabilities, keep the temporary
+filesystem nodev and run the following command inside it.
+
+```sh
+go test -p 1 -v -count=1 -shuffle=1797326526356680956 -timeout 110m \
+  ./internal/nodeclient ./internal/inventorycodec
+```
+
+The same revision's offline network inventories covered 8,467 full and
+5,924 filtered entries with all 42 required inputs. The full manifest
+used 916,070 bytes. Use fresh pins for any later build.
+
+Repeating the same two packages with `-race` passed the same 471
+top-level tests and skipped the same child entry. The container peaked
+at 1,959,190,528 bytes with no out-of-memory events.

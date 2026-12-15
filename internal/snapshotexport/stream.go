@@ -196,7 +196,12 @@ func readExactChunk(ctx context.Context, reader io.Reader, part []byte) error {
 		}
 		offset += n
 		if err != nil {
-			if err == io.EOF && offset == len(part) {
+			// Only clean EOF establishes the complete object's length. A
+			// transport failure cannot prove corruption (SNP-56).
+			if err != io.EOF {
+				return err
+			}
+			if offset == len(part) {
 				return ctx.Err()
 			}
 			return ErrIntegrity

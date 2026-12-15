@@ -1,6 +1,7 @@
 """Exact requested cycle accounting shared by launcher and witness controller."""
 import hashlib
 import json
+import re
 
 
 def _same(left, right):
@@ -88,6 +89,7 @@ def validate_cycle_count(report, expected):
                 or any(type(net.get(key)) is not dict or not net[key] for key in ('before', 'after', 'network_restore'))):
             raise ValueError('Incomplete managed/network cycle pair')
     _disk_evidence(product, network, expected)
+    _collection_evidence(managed)
     return expected
 
 MAX_NETWORK_REQUESTS=200000
@@ -103,3 +105,67 @@ def run_budgets(cycles):
 
 MAX_SAMPLER_SECONDS=run_budgets(100)['sampler']
 MAX_WITNESS_SAMPLE_ROWS=MAX_SAMPLER_SECONDS*10+1
+
+
+def _collection_evidence(managed):
+    # The joint strategy collects the previous backing after every successor.
+    # Final cleanup still pins all manifests, including the retired checkpoints.
+    from checkpoint_disk_progress import Gap, check, confirmed
+
+    try:
+        cycles = managed['cycles']
+        cleanup = managed['cleanup_receipt']['command']
+        pins = cleanup['checkpoints']
+        ids = [row['checkpoint_id'] for row in cycles]
+        check(type(pins) is list and len(pins) == len(set(ids)) == len(ids)
+              and all(re.fullmatch('[0-9a-f]{32}', cid) for cid in ids)
+              and [pin['checkpoint_id'] for pin in pins] == sorted(ids))
+        hashes = {pin['checkpoint_id']: pin['manifest_sha256'] for pin in pins}
+        check(all(re.fullmatch('[0-9a-f]{64}', value) for value in hashes.values()))
+        previous_successor = None
+        for prior, current in zip(cycles, cycles[1:]):
+            receipt = current['previous_collection']
+            confirmed(receipt, 'artifacts_removed', 'backing_removed')
+            command = receipt['command']
+            resume, successor = command['resume'], command['successor']
+            target = command['target']['manifest']
+            check(command['machine_id'] == cleanup['machine_id'] == current['machine']['id']
+                  and target['checkpoint_id'] == prior['checkpoint_id']
+                  and successor['manifest']['checkpoint_id'] == current['checkpoint_id']
+                  and (previous_successor is None or _same(previous_successor, target))
+                  and _same(resume['command']['manifest'], target)
+                  and resume['command']['manifest_sha256'] == hashes[prior['checkpoint_id']]
+                  and _same(resume['runtime'], prior['resume_runtime'])
+                  and _same(successor['source_exit'], current['source_exit']))
+            _collection_result(receipt, prior)
+            previous_successor = successor['manifest']
+    except (Gap, KeyError, TypeError, OverflowError, RecursionError, ValueError) as exc:
+        raise ValueError('Incomplete or inconsistent checkpoint collection evidence') from exc
+
+
+def _collection_result(receipt, prior):
+    # Compare the stored result with the command as in CheckpointCollectResult.ValidFor.
+    # This checks duplicate evidence, without deriving Go's canonical hashes.
+    from checkpoint_disk_progress import check, number
+
+    command, collection = receipt['command'], receipt['collection']
+    owner, resume = collection['ownership'], command['resume']
+    identity, runtime = resume['command']['identity'], resume['runtime']
+    version = number(command['version'])
+    disposals = command.get('resume_disposals', [])
+    check(number(receipt['version']) == 1 and version in (1, 2)
+          and version == number(collection['version']) == number(owner['version'])
+          and collection.get('integrity') is None
+          and type(disposals) is list and bool(disposals) == (version == 2)
+          and _same(collection.get('resume_disposals', []), disposals)
+          and _same(collection['manifest'], command['target']['manifest'])
+          and owner['phase'] == 'retired' and owner['checkpoint_id'] == prior['checkpoint_id']
+          and owner['manifest_sha256'] == resume['command']['manifest_sha256']
+          and _same(command['target']['source_exit'], prior['source_exit'])
+          and _same(owner['source_exit'], prior['source_exit'])
+          and _same(owner['runtime'], runtime)
+          and _same(owner['resume_exit'], command['successor']['source_exit']))
+    # ResumeCommand.ResumeIdentity fills the initially empty digest from the
+    # command hash. The same digest appears on the running process.
+    check(identity['command_sha256'] == '' and identity['operation_id'] == runtime['operation_id']
+          and _same(owner['resume'], dict(identity, command_sha256=runtime['command_sha256'])))

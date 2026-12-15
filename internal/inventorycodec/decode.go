@@ -22,6 +22,13 @@ func DecodeRequest(raw []byte) (hostruntime.RecoveryInventoryRequest, error) {
 	return decode[hostruntime.RecoveryInventoryRequest](raw, MaxRequestBytes)
 }
 
+// DecodeTeardownProfile checks the pinned smoke profile before the private
+// comparison constructs a request. Apply the planner's configuration size
+// limit and the same exact field names as the nested FleetProfile.
+func DecodeTeardownProfile(raw []byte, limit int) (hostruntime.Profile, error) {
+	return decode[hostruntime.Profile](raw, limit)
+}
+
 // DecodeDiagnosticRequest preserves the diagnostic's larger reboot contract limit.
 func DecodeDiagnosticRequest(raw []byte) (hostruntime.RecoveryInventoryRequest, error) {
 	return decode[hostruntime.RecoveryInventoryRequest](raw, hostruntime.MaxRebootContractBytes)

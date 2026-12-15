@@ -58,7 +58,7 @@ Slice U1 of the [node service upgrade design](design/node-service-upgrade.md) (Â
 
 Format choice: SPDX 2.3 JSON (ISO/IEC 5962). It records per-file SHA-256 hashes for the vendored browser files, is widely consumed, and can be emitted with the standard library alone; no third-party Go dependency was added.
 
-`release-build` reads the module build info embedded in each freshly built binary (`debug/buildinfo`: main module, Go version, every linked module's path, version and `h1:` sum) and writes `sbom/<binary>.spdx.json`. Each document describes the binary (SHA-256, size, source commit), the Go standard library, every linked Go module, and, only for binaries that actually link `internal/httpapi` (currently `control-plane`), the vendored xterm.js, xterm addon-fit, noVNC and its bundled pako. The vendored entries come from `internal/httpapi/vendor/manifest.json` and `novnc/provenance.json`; the build refuses if any vendored file's SHA-256 differs from its provenance record, if a file is present but unlisted, or if a recorded local patch does not match the shipped hash. For Go modules the build recomputes the module-cache directory hash and refuses if it does not equal the `h1:` sum embedded in the binary, so license text is only taken from the exact linked source. Local `replace` directives are refused.
+`release-build` reads the module build info embedded in each freshly built binary (`debug/buildinfo`: main module, Go version, every linked module's path, version and `h1:` sum) and writes `sbom/<binary>.spdx.json`. Each document describes the binary (SHA-256, size, source commit), the Go standard library, every linked Go module, and, only for binaries that actually link `internal/httpapi` (currently `control-plane`), the vendored xterm.js, xterm addon-fit, noVNC and its bundled pako. The vendored entries come from `internal/httpapi/vendor/manifest.json` and `novnc/provenance.json`; the build refuses if any vendored file's SHA-256 differs from its provenance record, if a file is present but unlisted, or if a recorded local patch does not match the shipped hash. For Go modules the build recomputes the module-cache directory hash and refuses if it does not equal the `h1:` sum embedded in the binary, so license text is only taken from the exact linked source. When several binaries share a dependency, the producer checks each binary's recorded sum against the verified component before reusing its license files. This includes the effective module of a versioned replacement. Local `replace` directives are refused.
 
 Determinism: documents are rendered from sorted inputs with fixed field order. The SPDX `created` field is the fixed epoch `1970-01-01T00:00:00Z` (like the tar mtime), not the build time, and `documentNamespace` is a non-resolvable `https://spdx.invalid/...` URI containing the binary digest. Repeated builds of the same clean source with the same module cache produced byte-identical archives, manifests and signatures in a local two-build run with a disposable key (the M7-05 worker run); this is measured for that run, not a general reproducibility claim.
 
@@ -191,7 +191,14 @@ addon-fit versions and `internal/httpapi/vendor/novnc/vendor/pako/README.md`
 for pako. Each record must fit within 64 KiB. The checker requires
 one version per package across all five xterm.js and addon-fit entries,
 one pako version statement and the noVNC release in its provenance file.
-It checks the pako README digest against that provenance and compares
+The publication checker requires the full upstream line
+`https://github.com/nodeca/pako, based on pako version 1.0.3.` for
+the current version, including the final period. The archive producer
+also accepts the shorter `based on pako version 1.0.3` used in its
+historical test fixture. A successful build alone cannot establish
+that the upstream attribution meets the publication check.
+
+The checker verifies the pako README digest against that provenance and compares
 the README and five manifest digests with SPDX. The two generated
 outputs can agree on an incorrect version, so both must match source.
 Each browser component must appear exactly once across all `Applies to:`
@@ -204,3 +211,23 @@ verify signatures, decide legal compliance or approve distribution.
 If main moved beyond local history, fetch the new public history and
 rerun. Use the manual checklist for a tag or another branch. Stop on
 any unresolved difference.
+
+## Offline binary metadata rehearsal
+
+Before packaging, the producer checks each binary's embedded Go settings
+for `GOOS=linux`, `GOARCH=amd64`, `CGO_ENABLED=0` and `-trimpath=true`.
+A missing or inconsistent setting, a repeated key or any `vcs` or `vcs.*`
+stamp stops the build. These checks compare the toolchain's own metadata
+with the target and the SPDX source description. They do not authenticate
+the toolchain or change how existing archives verify.
+
+To rehearse the five builds without keys, use a trusted checkout, the
+pinned Go toolchain and a populated local module cache. The [offline
+test](../internal/releasebuild/settings_test.go) checks the embedded
+settings, empty Go build IDs, browser dependency placement and component
+inventory. It creates no archive or signature.
+
+```sh
+GOPROXY=off GOTOOLCHAIN=local SHAPEBOX_TEST_RELEASE_SETTINGS=1 \
+  go test -count=1 -v -run '^TestOfflineBinarySettings$' ./internal/releasebuild
+```

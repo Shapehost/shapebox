@@ -32,13 +32,20 @@ cleared the failed create. Teardown, revocation and removal of the
 guest, server and key passed. Neither run verified a running stop.
 A [third installation](../../reports/r8-fresh-install-drill-2026-12-15-third.md)
 at `208a27134` stopped before enrollment during guest image preparation.
-Three Ubuntu indexes returned 503 on follow-up checks. The guest,
+Three Ubuntu indexes returned 503 on follow-up checks. All three
+matched the pinned contents on the workstation at 10:41 UTC. The guest,
 server and temporary key were removed. Check [snapshot availability](../../runbooks/r8-fresh-install-drill.md#inputs-to-prepare-before-the-window)
 before another rental.
 The Linux window ends on 15 December at 16:36 UTC,
 including cleanup.
 
 ## Capability status
+
+The [15 December acceptance table](execution.md#local-acceptance-checks-on-15-december)
+links follow-up tests to their remaining requirements. In the
+[milestone ledger](milestones.csv), the candidate column identifies
+the original evidence. Later checks carry their own revisions in the
+last column. No single installed build has passed this combined scope.
 
 | Area | Verified scope | Outstanding acceptance |
 | --- | --- | --- |

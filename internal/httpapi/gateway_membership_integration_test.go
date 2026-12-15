@@ -40,6 +40,22 @@ func gatewayMember(t *testing.T, f *eventFixture, project, role string) (string,
 	}
 }
 
+func gatewayOperatorForDemotion(t *testing.T, f *eventFixture) (string, func()) {
+	t.Helper()
+	token, _ := gatewayMember(t, f, f.project, "operator")
+	principal, err := f.service.Authenticate(f.ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token, func() {
+		t.Helper()
+		spec := auth.ProvisionSpec{ProjectID: f.project, UserID: principal.User.ID, Role: "viewer"}
+		if _, err := f.service.Provision(f.ctx, f.token, authzHex(t), "member.set", spec, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func checkTicketDenied(t *testing.T, f *eventFixture, path, token, body string) {
 	t.Helper()
 	var out map[string]string

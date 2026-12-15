@@ -115,3 +115,53 @@ launch error path and read back the original record.
 Cancellation can still arrive after the final check. This fixture does
 not measure cancellation after spawn, live VMM cleanup or client disconnect.
 The installed M2-03 requirements remain open.
+
+## Owned child cancellation and console attribution, 15 December
+
+At `1c6ef7c3f`, the [Linux fixture](../../internal/hostruntime/persistent_console_linux_test.go)
+combined an owned child, an injected cancellation during startup and
+replay of the failed launch. A source check confirms that the persistent
+boot code routes both output streams to the bounded serial writer and
+selects the workspace and runtime before guarded spawn.
+
+The fixture filled the first file with 32 KiB before spawning a shell
+child. After seeing its escaped output from both streams under the expected
+owner and runtime, the test checked the live pidfd, canceled the context
+and supplied the resulting error to the manager's failed launch path.
+The session signaled and reaped the child, synced two regular files used
+as retained disks and verified both source files. The manager released
+the lock and replayed the same stopped observation without launching
+another child. No marker appeared in any of the three lifecycle records.
+A sibling runtime and the same runtime name under another owner retained
+their original tails.
+
+The two mode-0600 files totaled 32,796 bytes after rotation. The 28-byte
+escaped marker had SHA-256
+`044328ab3cd2e2e285c5719d00565306285983cd831ae77c58c59050e83b4a5f`.
+One run measured 840.795 microseconds from cancellation through manager
+return. This is a fixture observation. It establishes no production
+deadline.
+
+On isolated Linux ARM64 with Go 1.27.3, both checks and eight existing
+console and cleanup cases passed under the race detector. Both new
+checks also passed 25 shuffled runs each. To repeat the focused tests
+in the [Linux root fixture](../testing/hostruntime-test-environment.md),
+run `go test -race -count=25 -shuffle=on -run '^TestPersistentConsole' ./internal/hostruntime`.
+
+This test injects the cancellation error directly. It does not exercise
+Firecracker, a guest, API cancellation propagation, real network or
+cgroup removal, or reservation release. Both installed M2-03 checks
+remain open.
+
+At `7a1dc3790`, the [CI guard selection](../../.github/workflows/ci.yml)
+included `TestPersistentConsoleBindingGuardBeforeSpawn` and excluded the
+child process fixture. The local Linux ARM64 run recorded 65 passing
+top-level guard tests under the race detector. The parser checks direct
+assignments inside the guarded boot function. Replacing the stdout
+assignment with a comment and adding the same assignment in an unrelated
+function failed the guard.
+
+The isolated shell child used an empty environment and `/bin/sleep`.
+The ten focused cases and 25 shuffled repeats of the two new checks
+passed again under the race detector. The two files had the same total
+size and the marker digest matched the earlier run.

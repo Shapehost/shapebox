@@ -115,12 +115,37 @@ def fixture(count=2):
         if i:
             runtime.update(operation_id=f'{i:032x}', command_sha256=f'{i:064x}')
             cycle['source_exit'] = dict(runtime=copy.deepcopy(managed['cycles'][-1]['resume_runtime']))
-        cycle['checkpoint_id'] = f'{1000+i:032x}'
+        else:
+            cycle['source_exit'] = dict(runtime=dict(operation_id='e'*32, command_sha256='f'*64))
+        cycle['checkpoint_id'] = f'{1000-i:032x}'
         cycle['machine'].update(generation=i+2, assignment_id=f'{500+i:032x}', current_operation_id=runtime['operation_id'])
         managed['cycles'].append(cycle)
         network['cycles'].append(dict(cycle=i+1, machine_generation=i+2, network_restore=restore(runtime, i),
                                       before=client(6+i*2), after=client(7+i*2)))
-    managed['cleanup_receipt']['command']['checkpoints'] = [dict(checkpoint_id=cycle['checkpoint_id'])]
+    pins = managed['cleanup_receipt']['command']['checkpoints'] = []
+    for i, row in enumerate(managed['cycles']):
+        pins.append(dict(checkpoint_id=row['checkpoint_id'], manifest_sha256=f'{2000+i:064x}'))
+        if i:
+            prior = managed['cycles'][i-1]
+            target = dict(checkpoint_id=prior['checkpoint_id'])
+            machine, runtime = prior['machine'], prior['resume_runtime']
+            identity = dict(operation_id=runtime['operation_id'], command_sha256='',
+                            machine_generation=machine['generation'], assignment_id=machine['assignment_id'],
+                            assignment_epoch=1, node_generation_sha256=machine['node_generation_sha256'])
+            command = dict(version=1, machine_id=machine['id'],
+                           target=dict(manifest=target, source_exit=prior['source_exit']),
+                           resume=dict(runtime=prior['resume_runtime'], command=dict(
+                               identity=identity, manifest=target, manifest_sha256=pins[i-1]['manifest_sha256'])),
+                           successor=dict(manifest=dict(checkpoint_id=row['checkpoint_id']),
+                                          source_exit=row['source_exit']))
+            owner = dict(version=1, phase='retired', revision=5, **pins[i-1],
+                         source_exit=prior['source_exit'], runtime=runtime, resume_exit=row['source_exit'],
+                         resume=dict(identity, command_sha256=runtime['command_sha256']))
+            collection = dict(version=1, manifest=target, ownership=owner)
+            row['previous_collection'] = dict(version=1, command=command, collection=collection,
+                                              artifacts_removed=True, backing_removed=True)
+    # Cleanup sorts pins by ID, independently of cycle order.
+    pins.sort(key=lambda pin: pin['checkpoint_id'])
     joint_disk_fixture(report['linux_product_candidate'], count)
     samples[0]['sequence'] = 0
     samples[-1]['sequence'] = 7+count*2

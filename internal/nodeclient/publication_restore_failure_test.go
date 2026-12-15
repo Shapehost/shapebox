@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/executiongrant"
@@ -20,6 +21,7 @@ import (
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
+	"github.com/shapehost/shapebox/internal/snapshotstore"
 )
 
 // publicationRestorePairFixture returns two restores on one node and one store:
@@ -161,7 +163,7 @@ func (h *publicationRestorePairHarness) failureReport(w http.ResponseWriter, r *
 	json.NewEncoder(w).Encode(machines.PublicationRestoreFailureState{LastClass: in.Class, TerminalFailures: h.counted[in.OperationID], Terminal: h.terminal[in.OperationID]})
 }
 
-func newPublicationRestorePairHarness(t *testing.T, backend *publicationTestBackend, commands ...machines.Command) (*Client, *publicationRestorePairHarness) {
+func newPublicationRestorePairHarness(t *testing.T, backend snapshotpublication.Backend, commands ...machines.Command) (*Client, *publicationRestorePairHarness) {
 	t.Helper()
 	h := &publicationRestorePairHarness{t: t, commands: map[string]machines.Command{}, abortGetFails: map[string]bool{}, abortFor: map[string]*machines.PublicationRestoreAbort{}, writeFails: map[string]bool{}, helper: map[string]*hostruntime.PublicationImportStatus{}, written: map[string][]byte{}, sealed: map[string][]byte{}, begins: map[string]int{}, seals: map[string]int{}, aborts: map[string]int{}, now: time.Now(), counted: map[string]int{}, lastAttempt: map[string]string{}, terminal: map[string]bool{}, reportFails: map[string]int{}, lostReply: map[string]int{}}
 	for _, command := range commands {
@@ -844,5 +846,53 @@ func TestPublicationRestoreFailureReportReplacedByNewerFailure(t *testing.T) {
 	}
 	if h.lastAttempt[low.OperationID] != r[2].AttemptID || h.counted[low.OperationID] != 1 {
 		t.Fatal("acknowledged attempt", h.lastAttempt, h.counted)
+	}
+}
+
+// Simulate the S3 reader losing the connection after delivering one byte.
+// A successful short response is a different case and must fail integrity.
+type interruptedChunkBackend struct {
+	*publicationTestBackend
+	interrupt atomic.Bool
+}
+
+func (b *interruptedChunkBackend) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	r, err := b.publicationTestBackend.Open(ctx, key)
+	if err != nil || !b.interrupt.Load() || !strings.Contains(key, "/chunks/") {
+		return r, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(io.LimitReader(r, 1), iotest.ErrReader(snapshotstore.ErrUnavailable)), r}, nil
+}
+
+func TestPublicationRestoreInterruptedChunkNeverCountsTowardAbort(t *testing.T) {
+	for _, version := range []int{snapshotexport.Version, snapshotexport.VersionV2} {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			low, _, store := publicationRestorePairVersion(t, version)
+			backend := &interruptedChunkBackend{publicationTestBackend: store}
+			backend.interrupt.Store(true)
+			c, h := newPublicationRestorePairHarness(t, backend, low)
+			h.cp = true
+			id := low.OperationID
+			for attempt := 1; attempt <= machines.PublicationRestoreTerminalAttempts; attempt++ {
+				f := h.passUntilImport(c, id)
+				if len(f) != 1 || f[0].Class != PublicationRestoreStoreUnreadable || f[0].Counted != 0 || f[0].Terminal {
+					t.Fatalf("interrupted chunk attempt %d: %+v", attempt, f)
+				}
+				if len(h.reports) != attempt || h.reports[attempt-1].Class != "store_unreadable" || h.counted[id] != 0 || h.terminal[id] || h.seals[id] != 0 || h.aborts[id] != 0 || !bytes.Equal(h.written[id], make([]byte, 8)) {
+					t.Fatal("partial chunk counted, written or settled", attempt)
+				}
+			}
+			backend.interrupt.Store(false)
+			h.advance(publicationRestoreBackoffMax)
+			if err := c.ReconcilePublicationRestores(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if ready, err := c.publicationRestorePrepared(low); err != nil || !ready || h.seals[id] != 1 || h.aborts[id] != 0 || string(h.sealed[id]) != "rooAdatA" {
+				t.Fatal("restore did not recover when reads resumed", err)
+			}
+		})
 	}
 }

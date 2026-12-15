@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -35,19 +36,7 @@ func TestStopCompletionBindsEmbeddedShutdownToRequestedStop(t *testing.T) {
 					stopID = strings.Repeat("e", 32)
 				}
 			}
-			q := guestprotocol.ShutdownRequest{Version: 1, StopOperationID: stopID, StartOperationID: c.OperationID, StartCommandSHA256: c.SHA256(), GuestBootID: running.Status.GuestBootID, AgentEpoch: strings.Repeat("d", 32)}
-			exit := 0
-			evidence := &hostruntime.ShutdownEvidence{Version: 1, StopOperationID: q.StopOperationID, StartOperationID: q.StartOperationID, StartCommandSHA256: q.StartCommandSHA256, GuestBootID: q.GuestBootID, AgentEpoch: q.AgentEpoch, RequestSHA256: q.SHA256(), GuestAccepted: true, GuestDrained: true, GuestSynced: true, ProcessExited: true, ExitCode: &exit, Outcome: "guest_shutdown_observed"}
-			stopped := running
-			stopped.ReportKey = strings.Repeat("4", 32)
-			stopped.ObservedAt = time.Now().UTC()
-			stopped.Status.State = "stopped"
-			stopped.Status.StoppedAt = &stopped.ObservedAt
-			stopped.Status.Evidence.CleanupVerified = true
-			stopped.Status.Shutdown = evidence
-			if !stopped.Status.ValidObservation() {
-				t.Fatal("fixture must be structurally valid")
-			}
+			stopped := shutdownObservation(t, c, running, stopID)
 			if _, _, e = s.ObserveRuntime(ctx, cert, stopped); e != nil {
 				t.Fatal(e)
 			}
@@ -70,5 +59,107 @@ func TestStopCompletionBindsEmbeddedShutdownToRequestedStop(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func shutdownObservation(t *testing.T, c Command, running RuntimeObservation, stopID string) RuntimeObservation {
+	t.Helper()
+	q := guestprotocol.ShutdownRequest{Version: 1, StopOperationID: stopID, StartOperationID: c.OperationID, StartCommandSHA256: c.SHA256(), GuestBootID: running.Status.GuestBootID, AgentEpoch: strings.Repeat("d", 32)}
+	exit := 0
+	evidence := &hostruntime.ShutdownEvidence{Version: 1, StopOperationID: q.StopOperationID, StartOperationID: q.StartOperationID, StartCommandSHA256: q.StartCommandSHA256, GuestBootID: q.GuestBootID, AgentEpoch: q.AgentEpoch, RequestSHA256: q.SHA256(), GuestAccepted: true, GuestDrained: true, GuestSynced: true, ProcessExited: true, ExitCode: &exit, Outcome: "guest_shutdown_observed"}
+	stopped := running
+	stopped.ReportKey = strings.Repeat("4", 32)
+	stopped.ObservedAt = time.Now().UTC()
+	stopped.Status.State = "stopped"
+	stopped.Status.StoppedAt = &stopped.ObservedAt
+	stopped.Status.Evidence.CleanupVerified = true
+	stopped.Status.Shutdown = evidence
+	if !stopped.Status.ValidObservation() {
+		t.Fatal("fixture must be structurally valid")
+	}
+	return stopped
+}
+
+// Both acknowledgements can be lost independently. Inspect the committed
+// records through the normal connection before permitting each replay.
+func TestShutdownLostObservationAndCompletionCommits(t *testing.T) {
+	s, db, ctx, cert, c := observationFixture(t)
+	auditSigner(t, s)
+	if _, err := s.AuthorizeStart(ctx, cert, c.OperationID, c.SHA256()); err != nil {
+		t.Fatal(err)
+	}
+	running := runtimeReport(c, "running", true)
+	if _, _, err := s.ObserveRuntime(ctx, cert, running); err != nil {
+		t.Fatal(err)
+	}
+	stop, _, err := s.Stop(ctx, "operator", "project", c.MachineID, "lost-shutdown")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth, err := s.AuthorizeStop(ctx, cert, c.OperationID, c.SHA256()); err != nil || auth.StopOperationID != stop.OperationID {
+		t.Fatal("stop authorization", err)
+	}
+	stopped := shutdownObservation(t, c, running, stop.OperationID)
+	input := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}
+	lost := unconfirmedRelease(t, ctx, s, true)
+	if got, replay, err := lost.ObserveRuntime(ctx, cert, stopped); !errors.Is(err, errReleaseCommit) || replay || got != (ObservationReceipt{}) {
+		t.Fatal("unconfirmed observation returned a receipt", err)
+	}
+	proof, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw []byte
+	var observed ObservationReceipt
+	err = db.QueryRowContext(ctx, `SELECT o.receipt FROM machine_runtime_observations o
+ JOIN machines m ON m.id=o.machine_id AND m.observed_revision=o.applied_revision
+ JOIN machine_reservations r ON r.machine_id=m.id
+ JOIN machine_stops s ON s.machine_id=m.id
+ WHERE o.report_key=$1 AND o.operation_id=$2 AND m.observed_state='stopped'
+ AND r.compute_released_at IS NULL AND r.released_at IS NULL
+ AND s.operation_id=$3 AND s.completed_at IS NULL`, stopped.ReportKey, c.OperationID, stop.OperationID).Scan(&raw)
+	if err != nil || json.Unmarshal(raw, &observed) != nil || !observed.Applied || !observed.ReservationsHeld {
+		t.Fatal("observation missing or reservations released before completion", err)
+	}
+	if got, replay, err := s.ObserveRuntime(ctx, cert, stopped); err != nil || !replay || got != observed {
+		t.Fatal("observation receipt changed", err)
+	}
+	changed := input
+	at := stopped.ObservedAt.Add(time.Nanosecond)
+	changed.Status.StoppedAt = &at
+	if _, _, err := s.CompleteStop(ctx, cert, changed); !errors.Is(err, ErrConflict) {
+		t.Fatal("changed terminal accepted before completion", err)
+	}
+	if got, replay, err := lost.CompleteStop(ctx, cert, input); !errors.Is(err, errReleaseCommit) || replay || got != (StopCompletion{}) {
+		t.Fatal("unconfirmed stop returned a receipt", err)
+	}
+	checkCommitted := func() StopCompletion {
+		t.Helper()
+		var done StopCompletion
+		err := db.QueryRowContext(ctx, `SELECT s.completion FROM machine_stops s
+ JOIN machine_reservations r ON r.machine_id=s.machine_id AND r.node_id=s.node_id
+ JOIN operations op ON op.id=s.operation_id
+ WHERE s.operation_id=$1 AND r.released_at IS NULL AND r.compute_released_at=s.completed_at
+ AND s.runtime_receipt::jsonb=$3::jsonb
+ AND op.status='succeeded' AND op.revision=2
+ AND (SELECT count(*) FROM operation_transitions WHERE operation_id=$1)=2
+ AND (SELECT count(*) FROM outbox_events WHERE operation_id=$1 AND event_type='operation.transitioned')=2
+ AND (SELECT count(*) FROM machine_runtime_observations WHERE operation_id=$2)=2
+ AND (SELECT count(*) FROM outbox_events WHERE operation_id=$2 AND event_type='machine.runtime_observed')=2`, stop.OperationID, c.OperationID, string(proof)).Scan(&raw)
+		if err != nil || json.Unmarshal(raw, &done) != nil || !done.ComputeReleased || !done.ReservationsHeld || done.OperationID != stop.OperationID || done.MachineID != c.MachineID {
+			t.Fatal("unexpected committed stop, event count or reservation state", err)
+		}
+		wantCompletion(t, ctx, db, "machine.stop", c.MachineID, stop.OperationID, c.NodeID)
+		return done
+	}
+	done := checkCommitted()
+	if _, _, err := s.CompleteStop(ctx, cert, changed); !errors.Is(err, ErrConflict) {
+		t.Fatal("changed terminal accepted on replay", err)
+	}
+	if got, replay, err := s.CompleteStop(ctx, cert, input); err != nil || !replay || got != done {
+		t.Fatal("completion receipt changed", err)
+	}
+	if checkCommitted() != done {
+		t.Fatal("persisted receipt changed")
 	}
 }

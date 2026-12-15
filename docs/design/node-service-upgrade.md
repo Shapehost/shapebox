@@ -1718,6 +1718,16 @@ overdue grants per pass. The [measured partial index](../reports/upgrade-expiry-
 reduced candidate scan buffer hits from 2,762 to two in a sparse fixture.
 Voiding and expiry cannot recall an envelope already delivered.
 
+The [locked maintenance test](../../internal/machines/upgrade_maintenance_integration_test.go)
+compares three cordoned nodes in separate PostgreSQL fixtures. One stopped
+machine contributes one retained disk to the acknowledgement count and
+passes the maintenance prerequisite. Adding a suspended RAM checkpoint
+blocks that prerequisite even with compute released. It still blocks after
+a heartbeat reports a different generation and the checkpoint becomes
+stranded. Both refusals preserve the disk and checkpoint reservations.
+The test supplies the current generation in each request and checks the
+heartbeat and certificate separately. It signs no upgrade grant.
+
 The [offline initial installation check](../../internal/serviceinstall/upgrade_genesis.go)
 requires independent node, receipt, execution key and initial head pins,
 an explicit empty issuer history and a locked empty journal scan verified

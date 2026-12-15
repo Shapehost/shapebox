@@ -87,3 +87,59 @@ python3 -B -W error -m unittest discover -s scripts/lab -p 'test_checkpoint_netw
 These checks establish consistency within synthetic evidence. The test
 used no guest, remote network, live witness or installed workflow. No
 historical artifacts were changed. L08N remains open.
+
+## Historical collection and final cleanup, 15 December 2026
+
+At `31047c669` the synthetic 100-cycle report passed with one final
+checkpoint pin and no historical collection receipts. The joint strategy
+[collects the prior checkpoint](../../scripts/lab/managed_checkpoint_fixture.py)
+after each successor. The [cleanup producer](../../internal/machines/checkpoint_cleanup.go)
+retains pins for collected checkpoints too.
+
+The [shared check](../../scripts/lab/checkpoint_network_cycle_count.py)
+now requires one sorted pin per distinct checkpoint, including the final
+one. Each later cycle must show removal of the preceding artifacts and
+backing. The check compares the machine, adjacent manifests, resumed
+runtime, source exit and earlier manifest digest against the reported
+chain and cleanup pins. It compares recorded digests without rehashing
+the Go manifests or proving physical deletion.
+
+The unmodified reader accepted 16 inconsistent reports and a replay
+missing the collection receipt after recomputing the public hashes.
+The new checks refused all 17. When cycle 50 lacked its receipt, the
+controller retained the failure marker, report, gate and collected
+samples without publishing acceptance. Both 2 and 100 complete synthetic
+cycles passed. The following 31 tests passed on macOS ARM64 under
+CPython 3.11.15, 3.12.13 and 3.13.13.
+
+```sh
+cd scripts/lab
+python3 -B -W error -m unittest test_checkpoint_network_cycle_count \
+  test_checkpoint_network_witness_controller test_checkpoint_network_witness_replay \
+  test_checkpoint_joint_flow
+```
+
+Preserve older reports under their original review process. Rebuild the
+inventory before any new run. These checks grant no installed L08N credit.
+
+## Historical collection results, 15 December 2026
+
+The shared reader now checks the collected manifest and retired ownership
+record against the collection command, prior cycle and cleanup pin. It
+compares both exit proofs, the resumed runtime, resume identity and
+disposal references. The command identity starts with an empty digest.
+[Go fills that field](../../internal/hostruntime/persistent_checkpoint.go)
+in the ownership record with the command digest recorded on the runtime.
+
+A temporary Go test serialized the [ordinary](../../internal/hostruntime/checkpoint_collect_test.go)
+and [retry](../../internal/hostruntime/checkpoint_collect_disposal_binding_test.go)
+fixtures after checking each result with Go's `ValidFor`. Both passed
+the Python collection check in synthetic two-cycle reports. This exercise
+used synthetic final pins. The reader compares recorded fields and does
+not independently recompute Go hashes or verify physical deletion.
+
+The focused command above passed 33 tests on CPython 3.11.15, 3.12.13
+and 3.13.13, including replay with the nested collection removed and
+public hashes recomputed. The wider network suite on 3.11 passed 95
+tests and skipped five that require a root-owned Linux bundle. No
+installed run or witness was involved.

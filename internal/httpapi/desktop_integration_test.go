@@ -216,16 +216,7 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 				token, revoke = gatewayMember(t, f, f.project, "viewer")
 			} else if demotion {
 				mode = "control"
-				token, _ = gatewayMember(t, f, f.project, "operator")
-				principal, err := f.service.Authenticate(f.ctx, token)
-				if err != nil {
-					t.Fatal(err)
-				}
-				revoke = func() {
-					if _, err := f.service.Provision(f.ctx, f.token, authzHex(t), "member.set", auth.ProvisionSpec{ProjectID: f.project, UserID: principal.User.ID, Role: "viewer"}, ""); err != nil {
-						t.Fatal(err)
-					}
-				}
+				token, revoke = gatewayOperatorForDemotion(t, f)
 			}
 			base := "/v1/projects/" + f.project + "/machines/" + machine + "/desktops"
 			var created struct {
