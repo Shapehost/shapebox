@@ -73,6 +73,7 @@ func TestTeardownPreviewComparator(t *testing.T) {
 	var input struct {
 		Request                    hostruntime.RecoveryInventoryRequest
 		Public, Challenge, Receipt string
+		Pairs                      int
 	}
 	must(json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&input))
 	q := input.Request
@@ -89,22 +90,42 @@ func TestTeardownPreviewComparator(t *testing.T) {
 	must(err)
 	owners, err := hostruntime.VerifyDeletedSnapshotOwnersAt(ctx, root)
 	must(err)
-	if len(owners) != 2 || !slices.Equal(owners, q.Owners) || len(history) != 1 {
-		t.Fatal("source and fork required")
+	if (input.Pairs != 1 && input.Pairs != 2) || len(owners) != 2*input.Pairs || !slices.Equal(owners, q.Owners) || len(history) != input.Pairs {
+		t.Fatal("expected a distinct source and fork per snapshot")
 	}
-	terminals, err := hostruntime.ObserveTeardownTerminalsAt(ctx, root, []string{owners[0].OwnerOperationID, owners[1].OwnerOperationID})
+	ids := make([]string, len(owners))
+	for i, o := range owners {
+		ids[i] = o.OwnerOperationID
+	}
+	terminals, err := hostruntime.ObserveTeardownTerminalsAt(ctx, root, ids)
 	must(err)
 	generation, err := hostruntime.VerifyAcceptedQualificationGenerationAt(ctx, root, q.FleetProfile, q.NodeID, input.Public, input.Challenge, input.Receipt)
 	must(err)
 	if generation != q.OldGeneration.SHA256() {
 		t.Fatal("generation mismatch")
 	}
-	item := history[0]
-	fork, ok := hostruntime.RebootRestoreBindings(graph)[owners[1].OwnerOperationID]
-	if !ok {
-		t.Fatal("missing local restore")
+	// The fixture assigns the later snapshot ID to the warm source.
+	// Match restores by snapshot identity, independently of owner order.
+	last := len(history) - 1
+	forks := hostruntime.RebootRestoreBindings(graph)
+	if len(forks) != len(history) {
+		t.Fatal("incomplete restore set")
 	}
-	pair := inventoryPairedProofs{Version: 1, Snapshots: []inventorySnapshotProof{{Binding: item.Binding, CaptureSHA256: item.Capture.SHA256(), DeleteSHA256: item.Delete.SHA256()}}, Restores: []hostruntime.RecoveryRestoreBinding{fork}}
+	pair := inventoryPairedProofs{Version: 1}
+	for i, item := range history {
+		if warm := item.Capture.SourceStartOperationID != item.Capture.DiskOwnerOperationID; warm != (i == 1) {
+			t.Fatal("expected ordinary capture followed by warm capture in mixed fixture")
+		}
+		pair.Snapshots = append(pair.Snapshots, inventorySnapshotProof{Binding: item.Binding, CaptureSHA256: item.Capture.SHA256(), DeleteSHA256: item.Delete.SHA256()})
+		for _, fork := range forks {
+			if fork.SnapshotID == item.Binding.SnapshotID {
+				pair.Restores = append(pair.Restores, fork)
+			}
+		}
+		if len(pair.Restores) != i+1 {
+			t.Fatal("expected exactly one fork for each snapshot")
+		}
+	}
 	smoke, trust := previewConfig(t, q.FleetProfile, q.NodeID, input.Public)
 	ip := serviceinstall.Plan{SmokeProfile: smoke, RuntimeTrust: trust}
 	ip.Config.Runtime = &serviceinstall.RuntimeConfig{Capacity: q.FleetLimits}
@@ -144,7 +165,7 @@ func TestTeardownPreviewComparator(t *testing.T) {
 	defer snapshot.Close()
 	for file, relative := range map[*os.File]string{
 		qualification: "qualification/operations/" + input.Challenge + ".receipt.json",
-		snapshot:      item.Records[4].Path,
+		snapshot:      history[last].Records[4].Path,
 	} {
 		if !filepath.IsLocal(relative) {
 			t.Fatal("expected a workspace-relative record")
@@ -168,8 +189,10 @@ func TestTeardownPreviewComparator(t *testing.T) {
 		record      *os.File
 		substitute  func(*inventorySnapshotProof, *hostruntime.RecoveryRestoreBinding)
 		planChanged bool
+		omitFork    bool
 	}{
 		{name: "stable"},
+		{name: "signed fork omitted", omitFork: true},
 		{name: "signed deletion substitution", substitute: func(s *inventorySnapshotProof, _ *hostruntime.RecoveryRestoreBinding) { s.DeleteSHA256 = wrong }},
 		{name: "signed capture substitution", substitute: func(s *inventorySnapshotProof, _ *hostruntime.RecoveryRestoreBinding) { s.CaptureSHA256 = wrong }},
 		{name: "signed fork command substitution", substitute: func(_ *inventorySnapshotProof, r *hostruntime.RecoveryRestoreBinding) { r.CommandSHA256 = wrong }},
@@ -202,11 +225,15 @@ func TestTeardownPreviewComparator(t *testing.T) {
 				}
 			}()
 			candidate := claims
-			if tc.substitute != nil {
+			if tc.substitute != nil || tc.omitFork {
 				proofs := pair
 				proofs.Snapshots = slices.Clone(pair.Snapshots)
 				proofs.Restores = slices.Clone(pair.Restores)
-				tc.substitute(&proofs.Snapshots[0], &proofs.Restores[0])
+				if tc.omitFork {
+					proofs.Restores = proofs.Restores[:last]
+				} else {
+					tc.substitute(&proofs.Snapshots[last], &proofs.Restores[last])
+				}
 				candidate.Paired = &proofs
 			}
 			raw := dvJSON(t, candidate)
@@ -257,11 +284,11 @@ func TestTeardownPreviewComparator(t *testing.T) {
 			if !slices.Equal(p.unattributed, blockers) {
 				t.Fatal("changed planner blockers")
 			}
-			if tc.substitute != nil || tc.record != nil || tc.planChanged {
+			if tc.substitute != nil || tc.omitFork || tc.record != nil || tc.planChanged {
 				if err == nil || !reflect.DeepEqual(got, inventoryPreview{}) {
 					t.Fatal("expected refusal with empty preview")
 				}
-				if tc.substitute != nil {
+				if tc.substitute != nil || tc.omitFork {
 					if reads != 1 || drains != 1 || checks != 0 {
 						t.Fatal("wrong signed mismatch boundary", reads, drains, checks)
 					}
