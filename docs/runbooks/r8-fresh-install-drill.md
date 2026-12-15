@@ -896,7 +896,11 @@ The [offline stop reviewer](../../scripts/lab/r8_stop_review.py) accepts
 one sanitized JSON object per line for the same ordinary persistent
 machine and stop attempt. Use the field definitions in the module.
 Record only verified observations. Omit no failures, and never convert
-unknown state into absence. Keep the original records private.
+unknown state into absence. For the step 6 workload, the VMM exits
+before the helper removes the pool veth, then the namespace, then the
+runtime cgroup. The reviewer rejects observations that contradict this
+order, even if a later sample reports success. Keep the original records
+private.
 
 ```sh
 python3 -IB scripts/lab/r8_stop_review.py < "$STOP_OBSERVATIONS"

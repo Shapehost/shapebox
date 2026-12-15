@@ -1,6 +1,7 @@
 """Synthetic observations for the offline R8 stop reviewer."""
 import contextlib
 import io
+import itertools
 import json
 from pathlib import Path
 import sys
@@ -44,8 +45,18 @@ class Review(unittest.TestCase):
             self.assertEqual(report['phase'], 'pending_without_terminal')
             self.assertIs(report['resources_absent'], True)
             self.assertEqual(report['helper_failures'], 23)
-        running = self.invoke(samples(dict(PENDING, vmm=True, helper_failures=0)), 2)
+        running = self.invoke(samples(dict(PENDING, vmm=True, veth=True, namespace=True,
+                                           cgroup=True, helper_failures=0)), 2)
         self.assertIs(running['resources_absent'], False)
+
+    def test_resource_removal_order(self):
+        names = ('vmm', 'veth', 'namespace', 'cgroup')
+        valid = {(False,) * n + (True,) * (4 - n) for n in range(5)}
+        for state in itertools.product((False, True), repeat=4):
+            with self.subTest(state=state):
+                row = dict(PENDING, **dict(zip(names, state)))
+                self.invoke(samples(row), 2 if state in valid else 1)
+                self.invoke(samples(row, COMPLETE), 0 if state in valid else 1)
 
     def test_receipt_report_and_completion_are_distinct(self):
         self.assertEqual(self.invoke(samples(LOCAL), 2)['phase'], 'pending_with_terminal')
@@ -56,9 +67,10 @@ class Review(unittest.TestCase):
         self.assertEqual(result['samples'], 5)
 
     def test_contradictory_evidence(self):
-        for field in check.RESOURCES:
-            self.invoke(samples(dict(COMPLETE, **{field: True})), 1)
-            self.invoke(samples(dict(PENDING, stop_intent=True, **{field: True})), 1)
+        for i in range(len(check.RESOURCES)):
+            remaining = dict.fromkeys(check.RESOURCES[i:], True)
+            self.invoke(samples(dict(COMPLETE, **remaining)), 1)
+            self.invoke(samples(dict(PENDING, stop_intent=True, **remaining)), 1)
         for field in ('stop_intent', 'stopped_receipt', 'node_status'):
             self.invoke(samples(dict(COMPLETE, **{field: False})), 1)
         for changes in (dict(status='succeeded', revision=2), dict(node_status=True),
@@ -70,7 +82,7 @@ class Review(unittest.TestCase):
 
     def test_repeated_or_regressing_observations(self):
         for first, later in ((LOCAL, PENDING),
-                             (PENDING, dict(PENDING, veth=True)),
+                             (PENDING, dict(PENDING, cgroup=True)),
                              (PENDING, dict(PENDING, helper_failures=22)),
                              (REPORTED, dict(REPORTED, observed='running')),
                              (COMMITTED, REPORTED), (COMPLETE, COMMITTED)):

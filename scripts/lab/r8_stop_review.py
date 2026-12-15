@@ -29,7 +29,9 @@ import sys
 
 MAX_LINE = 1024
 MAX_SAMPLES = 256
-RESOURCES = ('vmm', 'namespace', 'veth', 'cgroup')
+# persistentSession.Stop waits for VMM exit, closes the pool network,
+# deletes the namespace and verifies network absence before cgroup removal.
+RESOURCES = ('vmm', 'veth', 'namespace', 'cgroup')
 # PersistentManager.stopLocked writes the local terminal. stopRuntimeLockedFor
 # then persists status, reports runtime state and finally saves the CP reply.
 RECORDS = ('stop_intent', 'stopped_receipt', 'node_status', 'node_completion')
@@ -61,6 +63,8 @@ def parse(line):
     # pending and committed revisions are in scope for this direct read.
     require(type(row['revision']) is int and (row['status'], row['revision'])
             in (('pending', 0), ('succeeded', 2)))
+    for earlier, later in zip(RESOURCES, RESOURCES[1:]):
+        require(not row[earlier] or row[later])
     for earlier, later in zip(RECORDS, RECORDS[1:]):
         require(not row[later] or row[earlier])
     # Ordinary StopAuthorized runs backend.Shutdown to completion before
