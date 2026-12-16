@@ -4888,3 +4888,14 @@ withheld the callback result until the socket operations ended and the
 attachment was cancelled. The two-second test bound checks eventual
 closure. Precise installed latency and the [gateway checks](../../design/customer-preview-domains.md#monitoring-a-dedicated-connection-while-idle)
 remain open.
+
+## L17 idle connection and PostgreSQL on 16 December
+
+At `436feb8e3`, three race-enabled [withdrawal runs](../../../internal/machines/preview_customer_withdraw_integration_test.go)
+passed in 17.168 seconds with PostgreSQL 16.16. Both vet configurations
+passed and the temporary database stopped. A separate idle TLS connection
+observed an accepted proof and then a refusal during withdrawal while
+the simulated attachment was still active. The attachment was cancelled
+and the client saw EOF. The refusal may occur while the writer holds the
+project lock. After commit, the retained HTTP request and fresh handshake
+also failed. This fixture has no installed gateway, node or browser.
