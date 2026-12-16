@@ -5,6 +5,7 @@ package machines
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,5 +117,50 @@ func TestPublicationRestoreGrantCommitConfirmation(t *testing.T) {
 		if err != nil || !held || !remoteHeld(t, db, ctx, p.ID) {
 			t.Fatal("restore reservations changed", scope, err)
 		}
+	}
+}
+
+func TestPublicationHolderAuditPrivacy(t *testing.T) {
+	s, db, ctx, cert, _, _, backend := publicationRestoreFixture(t)
+	initial := auditCount(t, ctx, db)
+	digest := strings.Repeat("7d", 32)
+	page, err := s.NextPublicationCollectionPageWithCredentialReport(ctx, cert, backend, &backend, PublicationRoleCollector, digest)
+	if err != nil || page != nil || auditCount(t, ctx, db) != initial {
+		t.Fatal("collector report should only record evidence", err)
+	}
+
+	h, replay, err := s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", backend, PublicationRoleCollector)
+	if err != nil || replay || h.ReportedAccessKeyIDSHA256 != digest {
+		t.Fatal("grant with reported evidence", err)
+	}
+	checkAudit := func(action string, added int) {
+		t.Helper()
+		if got := auditCount(t, ctx, db); got != initial+added {
+			t.Fatalf("%s: got %d audit events, want %d", action, got, initial+added)
+		}
+		wantAudit(t, ctx, db, "publication.holder."+action, "admin", "", h.ID, "")
+	}
+	checkAudit("grant", 1)
+	withdrawn, replay, err := s.RevokePublicationCredentialHolder(ctx, "admin", h.ID)
+	if err != nil || replay || withdrawn.RevokedAt == nil || withdrawn.ReportedAccessKeyIDSHA256 != digest {
+		t.Fatal("withdrawal with reported evidence", err)
+	}
+	checkAudit("revoke", 2)
+	list, err := s.ListPublicationCredentialHolders(ctx, "admin", "node-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := holderByID(t, list, h.ID); got.RevokedAt == nil || got.ReportedAccessKeyIDSHA256 != digest {
+		t.Fatal("withdrawn holder lost admin evidence")
+	}
+
+	revokeNode(t, db, ctx, "node-a")
+	rotated, replay, err := s.MarkPublicationCredentialRotated(ctx, "admin", h.ID)
+	if err != nil || replay || rotated.RotatedAt == nil || rotated.ReportedAccessKeyIDSHA256 != digest {
+		t.Fatal("rotation with reported evidence", err)
+	}
+	checkAudit("rotated", 3)
+	if auditMentions(t, ctx, db, digest) || auditMentions(t, ctx, db, "access_key_id") {
+		t.Fatal("holder audit disclosed access key evidence")
 	}
 }

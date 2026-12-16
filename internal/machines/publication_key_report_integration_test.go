@@ -95,3 +95,70 @@ func TestPublicationCredentialKeyReport(t *testing.T) {
 		t.Fatal("report wrongly cleared rotation", err)
 	}
 }
+
+func TestPublicationCredentialKeyReportCollectorWithdrawal(t *testing.T) {
+	s, db, ctx, cert, _, pub, backend := publicationRestoreFixture(t)
+	if err := s.SetPublicationCollectorHolders(PublicationCollectorHoldersEnforce); err != nil {
+		t.Fatal(err)
+	}
+	holder, _, err := s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", backend, PublicationRoleCollector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.TombstonePublication(ctx, "operator", "project", pub.ID, "delete", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	expireGrace(t, db, ctx, pub.ID)
+	poll := func(digest string) *PublicationCollectionPage {
+		t.Helper()
+		page, err := s.NextPublicationCollectionPageWithCredentialReport(ctx, cert, backend, &backend, PublicationRoleCollector, digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := s.ListPublicationCredentialHolders(ctx, "admin", "node-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if holderByID(t, list, holder.ID).ReportedAccessKeyIDSHA256 != digest {
+			t.Fatal("collector report missing from holder evidence")
+		}
+		return page
+	}
+	first := strings.Repeat("12", 32)
+	page := poll(first)
+	if page == nil || page.PublicationID != pub.ID || page.Attempt != 1 {
+		t.Fatal("expected first collection hand-out")
+	}
+	raw, err := json.Marshal(page)
+	if err != nil || strings.Contains(string(raw), first) || strings.Contains(string(raw), "access_key_id") {
+		t.Fatal("key evidence in collection hand-out", err)
+	}
+	run, err := AssemblePublicationCollection([]PublicationCollectionPage{*page})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.RevokePublicationCredentialHolder(ctx, "admin", holder.ID); err != nil {
+		t.Fatal(err)
+	}
+	progress := PublicationCollectionProgressReport{
+		PublicationID: pub.ID, TombstoneOperationID: page.TombstoneOperationID,
+		PlanSHA256: page.PlanSHA256, Attempt: page.Attempt,
+	}
+	if _, _, err := s.ReportPublicationCollectionProgress(ctx, cert, progress); !errors.Is(err, ErrConflict) {
+		t.Fatal("progress after withdrawal", err)
+	}
+	if _, _, err := s.CompletePublicationCollection(ctx, cert, completedReport(run.Collection)); !errors.Is(err, ErrConflict) {
+		t.Fatal("completion after withdrawal", err)
+	}
+	// A changed fingerprint refreshes the withdrawn holder's evidence only.
+	if poll(strings.Repeat("ab", 32)) != nil {
+		t.Fatal("new fingerprint restored collection authority")
+	}
+	tomb, err := s.GetPublicationTombstone(ctx, "operator", "project", pub.ID)
+	if err != nil || tomb == nil || tomb.CollectedAt != nil || tomb.CollectionAttempts != page.Attempt || tomb.StrandedReason != StrandedNoCollectorHolder {
+		t.Fatal("expected an uncollected, stranded tombstone", err)
+	}
+	if !remoteHeld(t, db, ctx, pub.ID) {
+		t.Fatal("withdrawal released the remote charge")
+	}
+}
