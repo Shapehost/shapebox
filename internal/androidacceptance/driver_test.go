@@ -268,6 +268,9 @@ func (a fakeAPI) Lifecycle(ctx context.Context, name, action, id string) error {
 		f.foreground = ""
 	case "delete":
 		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "deleted", "deleted", true
+		if f.phase == "fork" && a.w.hit("held_fork_deletion") {
+			f.m.CheckpointHeld = true
+		}
 		if f.phase == "fork" && a.w.hit("stale_fork_deletion") {
 			f.m.RuntimeCurrent = false
 		}
@@ -1309,12 +1312,16 @@ func TestUnverifiedRestoreNeverBecomesADeletionTarget(t *testing.T) {
 }
 
 func TestStaleForkDeletionFailsWithoutAnotherDelete(t *testing.T) {
-	w := newWorld()
-	w.faults["stale_fork_deletion"] = 1
-	r := driver(w, 2).Run(t.Context())
-	if r.Passed || r.Teardown["passed"] != false || w.hits["stale_fork_deletion"] != 1 ||
-		!failedIDs(r)["M6-03.fork_delete"] || !failedIDs(r)["teardown.fork_delete"] {
-		t.Fatalf("unexpected handling of stale fork deletion: %v", r.Failures)
+	for _, fault := range []string{"stale_fork_deletion", "held_fork_deletion"} {
+		t.Run(fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults[fault] = 1
+			r := driver(w, 2).Run(t.Context())
+			if r.Passed || r.Teardown["passed"] != false || w.hits[fault] != 1 ||
+				!failedIDs(r)["M6-03.fork_delete"] || !failedIDs(r)["teardown.fork_delete"] {
+				t.Fatalf("unexpected handling of stale fork deletion: %v", r.Failures)
+			}
+		})
 	}
 }
 

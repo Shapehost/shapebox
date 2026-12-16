@@ -1001,7 +1001,7 @@ func sameRuntimeAdmission(m, current machines.Machine) bool {
 
 // Inventory marks a deleted observation current even after the runtime exits.
 func deletionConfirmed(m machines.Machine) bool {
-	return m.ObservedState == "deleted" && m.DesiredState == "deleted" && m.RuntimeCurrent
+	return m.ObservedState == "deleted" && m.DesiredState == "deleted" && m.RuntimeCurrent && !m.CheckpointHeld
 }
 
 func (d *Driver) deleteFork(ctx context.Context, label, check string) {
@@ -1192,7 +1192,7 @@ func (d *Driver) checkSource(m machines.Machine) error {
 		return errors.New("inventory does not match the admitted source")
 	}
 	if m.ObservedState == "deleted" && !deletionConfirmed(m) {
-		return fmt.Errorf("source observed deleted with desired_state=%q runtime_current=%t", m.DesiredState, m.RuntimeCurrent)
+		return fmt.Errorf("source observed deleted with desired_state=%q runtime_current=%t checkpoint_held=%t", m.DesiredState, m.RuntimeCurrent, m.CheckpointHeld)
 	}
 	return nil
 }

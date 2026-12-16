@@ -311,6 +311,8 @@ func (a terminalSourceAPI) Machine(ctx context.Context, id string) (machines.Mac
 	m, err := a.fakeAPI.Machine(ctx, id)
 	if err == nil && m.ObservedState == "deleted" && a.w.machines[id].phase != "fork" {
 		switch a.fault {
+		case "held":
+			m.CheckpointHeld = true
 		case "stale":
 			m.RuntimeCurrent = false
 		case "desired":
@@ -331,7 +333,7 @@ func (a terminalSourceAPI) Machine(ctx context.Context, id string) (machines.Mac
 }
 
 func TestSourceDeletionInventory(t *testing.T) {
-	for _, fault := range []string{"valid", "stale", "desired", "creation", "project", "node", "cleanup", "runtime"} {
+	for _, fault := range []string{"valid", "stale", "held", "desired", "creation", "project", "node", "cleanup", "runtime"} {
 		t.Run(fault, func(t *testing.T) {
 			w := newWorld()
 			n := 1
@@ -406,7 +408,7 @@ func checkSavedDeletionFailure(t *testing.T, r *Report) {
 
 func TestAlreadyDeletedSourceInventory(t *testing.T) {
 	for _, retained := range []bool{false, true} {
-		for _, fault := range []string{"valid", "stale", "desired", "creation"} {
+		for _, fault := range []string{"valid", "stale", "held", "desired", "creation"} {
 			w := newWorld()
 			a := fakeAPI{w}
 			f := a.add(hexN(4242, 64))
@@ -424,6 +426,8 @@ func TestAlreadyDeletedSourceInventory(t *testing.T) {
 			}
 			f.m.ObservedState, f.m.DesiredState, f.m.RuntimeCurrent = "deleted", "deleted", true
 			switch fault {
+			case "held":
+				f.m.CheckpointHeld = true
 			case "stale":
 				f.m.RuntimeCurrent = false
 			case "desired":
