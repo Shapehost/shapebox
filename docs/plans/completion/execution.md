@@ -4447,3 +4447,38 @@ administrator guards passed with integration tags. The audit and CLI
 packages passed under the race detector. Default and integration vet
 passed for machines, audit and the CLI. Export still requires the
 separately committed audit event.
+
+### Boot, restart and fleet review on 16 December
+
+- At `87f554a93`, 20 [boot harness tests](../../../scripts/lab/test_boot_smoke.py)
+  and four [summary tests](../../../scripts/lab/test_boot_summary_review.py)
+  passed. The staged config matched the independent calculation for all
+  three modes before simulated launch failure. Disk bytes, interpreter
+  identity and the L01 and L18 repeats remain unverified.
+- At `cb54ee21a`, the [R2 cleanup review](../../../scripts/lab/m1_restart_cleanup_review.py)
+  rejected six inconsistencies that initially passed, including a stale
+  helper heartbeat sequence and a restart at the prior heartbeat time.
+  Three cleanup and four inventory tests passed using simulated records.
+  The live writer was unchanged. Keep R2 open for installed observations.
+- At `c7d0effb5`, 16 Linux ARM64 tests covering source reads and stop
+  verification passed three shuffled runs, including 22 [route cases](../../design/authorized-stop-retry.md#comparing-the-original-fleet-route)
+  per run. A final cancellation and closure of the runtime lock had both
+  been accepted before the last liveness check. Approval delivery, real
+  shutdown eligibility and installed interruption evidence remain open.
+
+The unchanged M1 follow-on suite passed all 81 tests in an isolated
+Linux container using Python 3.12. The Mac fixture could not read its
+simulated hostname under a temporary path with spaces. The first Linux
+setup lacked Python on the fixture PATH. The passing run supplied it
+at the expected location. These runs used simulated hosts only.
+
+At `deecf77c0`, six [approval cases](../../../internal/machines/teardown_inventory_approval_integration_test.go)
+that previously passed the internal signature comparison now refuse a
+missing or conflicting plan, node or generation, or an empty owner list.
+The earlier result concerned the private approval comparison alone.
+It did not demonstrate disclosure past the later inventory rebuild.
+Ten focused Go tests passed with the race detector and disposable
+PostgreSQL 16.16. The [owner decision](../../design/teardown-inventory-issuer.md#installation-boundaries-after-reinstall)
+requires separate reviews for each installation. The scope supplies the
+plan label. Independent attribution remains mandatory even when two
+installations use identical plans. Unassigned history blocks teardown.
