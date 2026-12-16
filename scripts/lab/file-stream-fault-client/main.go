@@ -105,6 +105,16 @@ func awaitClose(r io.Reader) error {
 	return nil
 }
 
+func prepareUpload(ctx context.Context, c *userclient.Client, request, project, machine, id string) (userclient.FileTransfer, error) {
+	// L2 must stream a fresh PUT. Persist its command and descriptor before
+	// requesting a ticket so the CLI can verify the later committed replay.
+	t, err := c.FileTransferAction(ctx, project, machine, id, "prepare")
+	if err != nil || t.Phase != "allocated" || c.PinFileTransfer(request, project, machine, t) != nil {
+		return userclient.FileTransfer{}, invalid
+	}
+	return t, nil
+}
+
 func run() error {
 	origin := flag.String("origin", "", "TLS loopback origin")
 	ca := flag.String("ca-file", "", "CA path")
@@ -141,7 +151,7 @@ func run() error {
 	if e = encoder.Encode(map[string]any{"stage": "admitted", "transfer": transfer}); e != nil {
 		return e
 	}
-	transfer, e = c.FileTransferAction(ctx, *project, *machine, transfer.ID, "prepare")
+	transfer, e = prepareUpload(ctx, c, *request, *project, *machine, transfer.ID)
 	if e != nil {
 		return invalid
 	}

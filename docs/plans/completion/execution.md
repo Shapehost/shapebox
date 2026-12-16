@@ -3497,3 +3497,23 @@ reserved transfer slots before sharing a login. Two simultaneous
 to a retired profile cannot credit its replacement. A prepared download
 continued to use the original login and a changed descriptor was refused.
 These tests do not establish installed guest integrity or a 72-hour soak.
+
+### File client recovery on 16 December
+
+The [fault matrix](../../runbooks/m3-installed-fault-matrix.md#procedure)
+requires the same issuing session across continuations. The L2 observer
+needs separate read-only control-plane access while the profile is locked.
+At `9bada2872` and `6b490503b` the fault, integrity and warm clients saved
+the prepared identity before streaming. J1 at `c21014e21` required a
+unique matching saved download before partial read, replay or release.
+
+At `2435eb3e2` the [warm client](../../../scripts/lab/warm-file-client/release_test.go)
+checked the saved upload before release. Replay required an already released
+transfer and the same receipt. An unfinished upload has no verified
+descriptor in that receipt. The client reconstructs the allocation only
+for comparison with the saved hash. Keep the fixture profile isolated
+and supply the ID from the matching run.
+
+All four client packages and the shared user client passed three times
+under the race detector. Four fault matrix pin checks passed. These checks
+used local fixtures. Installed L2, J1 and warm recovery remain open.

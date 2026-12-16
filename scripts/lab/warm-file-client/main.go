@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"github.com/shapehost/shapebox/internal/userclient"
 	"golang.org/x/sys/unix"
 )
@@ -157,6 +158,12 @@ func openStream(ctx context.Context, origin, ca, state, project, machine string,
 
 	return ws, opened, nil
 }
+
+func payloadDigest() string {
+	sum := sha256.Sum256(bytes.Repeat([]byte{'A'}, declaredBytes))
+	return hex.EncodeToString(sum[:])
+}
+
 func partialFrame() []byte {
 	frame := make([]byte, 12+chunkBytes)
 	binary.BigEndian.PutUint32(frame[8:12], chunkBytes)
@@ -180,11 +187,36 @@ func sendPartial(ctx context.Context, ws *websocket.Conn) error {
 	return nil
 }
 
-func terminalRelease(ctx context.Context, c *userclient.Client, project, machine, id string) (userclient.FileTransfer, error) {
+func terminalRelease(ctx context.Context, c *userclient.Client, project, machine, id string, replay bool) (userclient.FileTransfer, error) {
+	// Check the dedicated issuer's original partial PUT before asking the
+	// server to release anything. Replay must never cancel a live transfer.
+	before, e := c.FileTransferAction(ctx, project, machine, id, "")
+	if e != nil || before.Command == nil || before.Input.Action != fs.ActionPut || before.Input.Size != declaredBytes || before.Input.ContentSHA256 != payloadDigest() {
+		return userclient.FileTransfer{}, invalid
+	}
+	allocation := before
+	if replay {
+		if before.Phase != "released" || before.Descriptor != nil || before.Receipt == nil || before.Receipt.DescriptorSHA256 != "" {
+			return userclient.FileTransfer{}, invalid
+		}
+		// An unfinished PUT's receipt omits the descriptor. Reconstruct the
+		// original allocation expectation only for comparison with the saved
+		// hashes. Never persist it or present it as a verified guest stage.
+		allocation.Phase, allocation.Receipt = "allocated", nil
+		allocation.Descriptor = &fs.Descriptor{
+			Version: fs.Version, TransferID: id, CommandSHA256: before.Receipt.CommandSHA256,
+			Size: before.Input.Size, ContentSHA256: before.Input.ContentSHA256,
+		}
+	}
+	if allocation.Phase != "allocated" || c.VerifyPinnedFileTransfer(project, machine, allocation) != nil {
+		return userclient.FileTransfer{}, invalid
+	}
 	t, e := retryRelease(ctx, func(call context.Context) (userclient.FileTransfer, error) {
 		return c.FileTransferAction(call, project, machine, id, "release")
 	})
-	if e != nil || t.ID != id || t.Phase != "released" || t.Command == nil || t.Receipt == nil || !t.Receipt.ValidFor(*t.Command) || t.Receipt.State != "released" || t.Descriptor != nil || t.Receipt.DescriptorSHA256 != "" {
+	if e != nil || t.ID != id || t.Input != before.Input || t.Command == nil || *t.Command != *before.Command ||
+		t.Phase != "released" || t.Descriptor != nil || t.Receipt == nil || t.Receipt.DescriptorSHA256 != "" ||
+		(replay && *t.Receipt != *before.Receipt) {
 		return userclient.FileTransfer{}, invalid
 	}
 	return t, nil
@@ -300,7 +332,10 @@ func hold(ctx context.Context, ws *websocket.Conn, opened time.Time, input io.Re
 				<-remote
 				joined = true
 				released, e := release(transfer.ID)
-				if e != nil || (transfer.Command != nil && (released.Command == nil || *released.Command != *transfer.Command)) {
+				// The unfinished PUT release must omit its allocation descriptor
+				// (terminalRelease). Keep the original request pin intact.
+				if e != nil || released.ID != transfer.ID || released.Input != transfer.Input ||
+					(transfer.Command != nil && (released.Command == nil || *released.Command != *transfer.Command)) {
 					return invalid
 				}
 				return out.Encode(map[string]any{"event": "released", "transfer": released})
@@ -344,7 +379,7 @@ func run() error {
 	defer c.Close()
 	out := json.NewEncoder(os.Stdout)
 	release := func(id string) (userclient.FileTransfer, error) {
-		return terminalRelease(ctx, c, *project, *machine, id)
+		return terminalRelease(ctx, c, *project, *machine, id, id == *replayID)
 	}
 	if *mode == "release" {
 		t, e := release(*transferID)
@@ -358,8 +393,7 @@ func run() error {
 		return invalid
 	}
 	defer input.Close()
-	sum := sha256.Sum256(bytes.Repeat([]byte{'A'}, declaredBytes))
-	t, e := c.CreateFileTransfer(ctx, *request, *project, *machine, userclient.FileTransferInput{Action: "put", Name: *name, Size: declaredBytes, ContentSHA256: hex.EncodeToString(sum[:])})
+	t, e := c.CreateFileTransfer(ctx, *request, *project, *machine, userclient.FileTransferInput{Action: "put", Name: *name, Size: declaredBytes, ContentSHA256: payloadDigest()})
 	if e != nil {
 		return invalid
 	}
@@ -368,6 +402,9 @@ func run() error {
 	}
 	t, e = c.FileTransferAction(ctx, *project, *machine, t.ID, "prepare")
 	if e != nil || t.Phase != "allocated" || t.Command == nil || t.Descriptor == nil {
+		return invalid
+	}
+	if e = c.PinFileTransfer(*request, *project, *machine, t); e != nil {
 		return invalid
 	}
 	ws, opened, e := openStream(ctx, *origin, *ca, *state, *project, *machine, t)

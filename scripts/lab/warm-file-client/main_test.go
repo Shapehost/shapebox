@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/filestreamrelay"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"github.com/shapehost/shapebox/internal/userclient"
 )
 
@@ -142,6 +143,42 @@ func TestHoldOldReplayPreservesSuccessorUntilExplicitCancel(t *testing.T) {
 		t.Fatal("cancel did not join")
 	}
 }
+func TestHoldPartialReleaseChecksOriginalAllocation(t *testing.T) {
+	for _, change := range []string{"none", "command", "input", "id"} {
+		t.Run(change, func(t *testing.T) {
+			ctx, client, _ := socketPair(t)
+			id := strings.Repeat("a", 32)
+			cmd := fs.Command{TransferID: id, Action: "put", Name: "sample"}
+			allocation := userclient.FileTransfer{ID: id, Input: userclient.FileTransferInput{Action: "put", Name: cmd.Name},
+				Phase: "allocated", Command: &cmd, Descriptor: &fs.Descriptor{TransferID: id}}
+			var out bytes.Buffer
+			err := hold(ctx, client, time.Now(), io.NopCloser(strings.NewReader("cancel\n")), json.NewEncoder(&out), allocation, "", func(which string) (userclient.FileTransfer, error) {
+				released := allocation
+				released.Phase = "released"
+				released.Descriptor = nil
+				next := cmd
+				released.Command = &next
+				switch change {
+				case "command":
+					next.MachineGeneration++
+				case "input":
+					released.Input.Name = "other"
+				case "id":
+					released.ID = strings.Repeat("b", 32)
+				}
+				return released, nil
+			})
+			if change == "none" {
+				if err != nil || !strings.Contains(out.String(), `"event":"released"`) {
+					t.Fatal("descriptor-free release rejected", err)
+				}
+			} else if err == nil || out.Len() != 0 {
+				t.Fatal("changed release accepted")
+			}
+		})
+	}
+}
+
 func TestHoldTimeoutIsNotRemoteClosure(t *testing.T) {
 	_, client, _ := socketPair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
