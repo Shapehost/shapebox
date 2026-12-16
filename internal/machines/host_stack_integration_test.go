@@ -222,3 +222,47 @@ func TestHostStackGuardRefusesResumeAndShowsInMaintenancePlan(t *testing.T) {
 		t.Fatal("refusal probe after disarm", e)
 	}
 }
+
+// PostgreSQL's JSON operator returns SQL NULL for an absent field. A stored
+// JSON null is a reported but unusable capability, even though both produce
+// the same JSON value when projected into the observer's node object.
+func TestHostStackStoredNullIsNotAbsence(t *testing.T) {
+	s, db, ctx, cert, c, _ := execStoreFixture(t)
+	collectionResumeAttempt(t, s, ctx, cert, c, "null-stack-suspend", nil, true)
+	if err := hostStackHeartbeat(t, db, ctx, cert, ""); err != nil {
+		t.Fatal(err)
+	}
+	check := func(present bool) {
+		t.Helper()
+		var reported bool
+		if err := db.QueryRowContext(ctx, `SELECT (capabilities->'host_stack') IS NOT NULL FROM nodes WHERE id='node-a'`).Scan(&reported); err != nil || reported != present {
+			t.Fatal("observer presence", reported, err)
+		}
+		stack, err := nodeHostStack(ctx, db, "node-a")
+		if err != nil || (stack != nil) != present {
+			t.Fatal("stored guard", stack, err)
+		}
+		if present {
+			if stack.State != hoststack.StateUnverified {
+				t.Fatal(stack)
+			}
+			_, _, err = s.Resume(ctx, "operator", execProject, c.MachineID, "resume-null-stack")
+			expectHostStackRefusal(t, err, hoststack.ReasonUnverified)
+		} else if err := hostStackResumeAdmissible(ctx, db, "node-a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(false)
+	// Model an invalid stored report independently of heartbeat validation.
+	if _, err := db.ExecContext(ctx, `UPDATE nodes SET capabilities=jsonb_set(capabilities,'{host_stack}','null'::jsonb) WHERE id='node-a'`); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if err := hostStackHeartbeat(t, db, ctx, cert, ""); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if _, replay, err := s.Resume(ctx, "operator", execProject, c.MachineID, "resume-after-omission"); err != nil || replay {
+		t.Fatal("fresh resume after omission", replay, err)
+	}
+}

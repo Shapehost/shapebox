@@ -32,6 +32,37 @@ def derive(original, data_dir):
         (profile.replace('shapebox', previous), profile),
         (helper.replace('shapebox', previous), helper),
         (node.replace('shapebox', previous), node),
+        # Only absence at the initial lstat means unbaselined. The node
+        # treats disappearance during open or read as an observation error.
+        ("os.open(bview['path'], os.O_RDONLY | os.O_NOFOLLOW)",
+         "os.open(bview['path'], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)"),
+        ("        raw = os.read(fd, 4097)", """        raw = bytearray()
+        while len(raw) < 4097:
+            part = os.read(fd, 4097 - len(raw))
+            if not part:
+                break
+            raw.extend(part)"""),
+        ("except FileNotFoundError:\n    bview['present'] = False", """except FileNotFoundError:
+    if bview.get('present'):
+        baseline_error = bview['error'] = 'host stack baseline disappeared'
+    else:
+        bview['present'] = False"""),
+        # A matching timestamp shape alone cannot validate a calendar date.
+        # TIME already constrains the year, fractional seconds and UTC offset.
+        ('import hashlib, json, os, re, stat, subprocess, sys, time',
+         'import datetime, hashlib, json, os, re, stat, subprocess, sys, time'),
+        ('    baseline = b\n', """    datetime.datetime.fromisoformat(b['sanctioned_at'][:19])
+    baseline = b
+"""),
+        # PostgreSQL encodes both SQL NULL and a stored JSON null as null in
+        # json_build_object. Only the former means no reported capability.
+        ("'host_stack', n.capabilities->'host_stack',",
+         "'host_stack', n.capabilities->'host_stack',\n   'host_stack_present', (n.capabilities->'host_stack') IS NOT NULL,"),
+        ("            hs = n.get('host_stack')", """            hs = n.get('host_stack')
+            present = n.get('host_stack_present')
+            if not isinstance(present, bool) or 'host_stack' not in n or (not present and hs is not None):
+                raise ValueError('inconsistent host stack presence')"""),
+        ("'reported': hs is not None})\n            if hs is not None:", "'reported': present})\n            if present:"),
         # Parse mountinfo before decoding paths. A Unicode line separator or
         # carriage return can occur in a bind root or target.
         ("raw = read_bounded(MOUNTINFO, 4 << 20, follow=True).decode('utf-8', 'replace')",
