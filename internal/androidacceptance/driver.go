@@ -34,6 +34,7 @@ type Driver struct {
 	r                      *Report
 	start                  time.Time
 	source                 machines.Machine
+	sourceAdmission        machines.Machine
 	binding                androidops.Binding
 	display                string
 	expected               ProbeScreen
@@ -552,7 +553,7 @@ func (d *Driver) stepCreate(ctx context.Context) error {
 		d.fail("M6-01.create", "Android machine admission", e)
 		return errStop
 	}
-	d.source, d.admitted = m, admitted
+	d.source, d.sourceAdmission, d.admitted = m, m, admitted
 	d.trackMachine(m)
 	d.r.Identity["machine_id"] = m.ID
 	d.r.Identity["source_create_operation_id"] = m.OperationID
@@ -1173,6 +1174,21 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	return nil
 }
 
+// The source can acquire a new runtime during restart or resume, including
+// when the driver loses the response. Its creation identity stays fixed.
+func (d *Driver) checkSource(m machines.Machine) error {
+	a := d.sourceAdmission
+	if m.ID != a.ID || m.ProjectID != d.Config.Project || m.ProjectID != a.ProjectID ||
+		m.NodeID != a.NodeID || m.OperationID != a.OperationID || !operationID.MatchString(a.OperationID) {
+		return errors.New("inventory does not match the admitted source")
+	}
+	// runtime_current reports observation freshness and is true for deleted rows.
+	if m.ObservedState == "deleted" && m.DesiredState != "deleted" {
+		return errors.New("source observed deleted without desired deletion")
+	}
+	return nil
+}
+
 // teardown deletes everything the run created through typed product paths and
 // then asks the node observer for leftovers of every operation it observed.
 func (d *Driver) teardown(ctx context.Context) {
@@ -1195,25 +1211,31 @@ func (d *Driver) teardown(ctx context.Context) {
 			d.deleteSnapshot(ctx, d.snapshotID, "teardown-snapshot-delete", "teardown.snapshot_delete")
 		}
 	}
-	m, e := d.API.Machine(ctx, d.source.ID)
+	m, e := d.API.Machine(ctx, d.sourceAdmission.ID)
+	if e == nil {
+		d.trackMachine(m)
+		e = d.checkSource(m)
+	}
 	if e != nil {
 		d.fail("teardown.read", "teardown", e)
-	} else {
-		d.trackMachine(m)
 	}
 	if e == nil && m.ObservedState == "deleted" && d.checkpoint.CheckpointID != "" {
 		// Deletion may have completed elsewhere. Inspect the retained receipt
 		// without issuing another stop or delete.
 		cp, err := d.API.Checkpoint(ctx, d.checkpoint.CheckpointID)
-		ok := err == nil && m.DesiredState == "deleted" && m.ID == d.source.ID && m.ProjectID == d.Config.Project && m.NodeID == d.source.NodeID && d.cleanedCheckpoint(cp, m.LifecycleOperationID)
+		ok := err == nil && d.cleanedCheckpoint(cp, m.LifecycleOperationID) && cp.CleanupMatchesMachine(m)
 		d.check("teardown.checkpoint_delete", "teardown", "existing deletion has a matching checkpoint cleanup receipt", ok, errText(err, cp.State))
 	} else if e == nil && m.ObservedState != "deleted" {
 		if m.ObservedState == "running" || m.DesiredState == "running" {
 			if e = d.API.Lifecycle(ctx, d.name("teardown-stop"), "stop", m.ID); e == nil {
 				m, e = d.waitMachine(ctx, m.ID, "stopped", d.Config.LifecycleTimeout)
+				if e == nil {
+					e = d.checkSource(m)
+				}
 			}
 			d.check("teardown.stop", "teardown", "machine stopped", e == nil, errText(e, m.ObservedState))
 		}
+		var cleanup *machines.CheckpointOperation
 		if e == nil && d.checkpoint.CheckpointID != "" {
 			var admitted machines.CheckpointOperation
 			if admitted, e = d.API.CheckpointAction(ctx, d.name("teardown-checkpoint-delete"), "checkpoint-delete", m.ID); e == nil {
@@ -1223,6 +1245,9 @@ func (d *Driver) teardown(ctx context.Context) {
 					!d.cleanedCheckpoint(c, admitted.CleanupCommand.OperationID) || admitted.CleanupCommand.SHA256() != c.CleanupCommand.SHA256()) {
 					e = errors.New("checkpoint cleanup lacks removal proof matching the original suspend manifest")
 				}
+				if e == nil {
+					cleanup = &c
+				}
 			}
 			d.check("teardown.checkpoint_delete", "teardown", "retained checkpoint retired with artifacts removed", e == nil, errText(e, "retired"))
 		} else if e == nil {
@@ -1230,7 +1255,13 @@ func (d *Driver) teardown(ctx context.Context) {
 			d.check("teardown.delete_admitted", "teardown", "delete admitted", e == nil, errText(e, "admitted"))
 		}
 		if e == nil {
-			_, e = d.waitMachine(ctx, m.ID, "deleted", d.Config.LifecycleTimeout)
+			m, e = d.waitMachine(ctx, m.ID, "deleted", d.Config.LifecycleTimeout)
+			if e == nil {
+				e = d.checkSource(m)
+			}
+			if e == nil && cleanup != nil && !cleanup.CleanupMatchesMachine(m) {
+				e = errors.New("deleted source runtime or lifecycle operation differs from checkpoint cleanup")
+			}
 			d.check("teardown.deleted", "teardown", "machine observed deleted", e == nil, errText(e, "deleted"))
 		}
 	}
