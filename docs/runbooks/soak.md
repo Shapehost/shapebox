@@ -57,7 +57,7 @@ Strict JSON: unknown fields are rejected. Durations are strings.
   "duration": "72h",
   "workers": 4,
   "session_workers": 4,
-  "max_machines": 8,
+  "max_machines": 8, "snapshot_budget": 64,
   "think_time": "10s",
   "action_timeout": "15m",
   "poll_interval": "5s",
@@ -142,7 +142,7 @@ The run has four phases, and every sample and event records its phase:
    - `snapshot`: stop the machine if needed (admission requires a stopped
      machine), create a snapshot and wait for `ready`, then delete the
      snapshot and wait for `deleted`. Snapshots are count-limited per project
-     and node, so the harness never keeps them.
+     and node, including deleted rows. See [snapshot budgets](#snapshot-budgets).
    - `checkpoint_cycle`: suspend and wait for `suspended`, then resume and
      wait for `running`.
    - `storage_pressure`: run the guest write command.
@@ -1001,3 +1001,34 @@ each runner's full steady phase.
 The check cannot prove continuous workload activity between scrapes,
 host uptime, actual disk pressure or snapshot concurrency. Review those
 independently, together with the other soak checks and operator history.
+
+## Snapshot budgets
+
+Set `snapshot_budget` to an integer from 1 through 512 to limit the total
+capture attempts by one harness process across both `snapshot` and
+`snapshot_restore`. The example's 64 is illustrative. Omitting the field
+keeps the previous unbounded harness behavior. If no slots remain, set
+both mix weights to zero.
+
+Before the smoke run and again before the soak, count all
+`disk_snapshots` rows, including deleted ones, for the project and for
+each eligible source node. The [control plane](../../internal/machines/snapshot.go)
+allows 1,024 identities per project and 512 per node across projects.
+Subtract existing rows and planned competing work. Split the remaining
+allowance across runners. If placement varies, allow for all their
+captures to land on the least available eligible node. The harness
+cannot inspect these totals or coordinate separate processes.
+
+Workers reserve a slot before stopping the source. A failed prerequisite
+stop returns that slot. Once capture starts, a refusal, lost response,
+restore failure or successful deletion leaves the slot spent. At the
+limit the harness stops choosing either capture action. Other actions
+and cleanup continue. Keep a delete weight so stopped sources can leave
+the fleet. A budget limits attempts without pacing them across the run
+or guaranteeing simultaneous snapshots.
+
+After the workers finish, `run.json` records `snapshot_attempts` and the
+configured `snapshot_budget` when supplied. Compare the attempt count
+with `snapshot_create` events. A fresh process starts with a fresh
+budget. Reconcile interrupted runs and uncertain admissions against
+control-plane records before allocating more slots.

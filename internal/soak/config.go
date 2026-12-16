@@ -39,6 +39,19 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 
 func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()) }
 
+// SnapshotBudget limits captures by this runner. Only omission leaves it
+// unlimited. Reject explicit zero, null and conflicting duplicate inputs.
+type SnapshotBudget int
+
+func (b *SnapshotBudget) UnmarshalJSON(raw []byte) error {
+	var n int
+	if *b != 0 || json.Unmarshal(raw, &n) != nil || n < 1 || n > 512 {
+		return errors.New("snapshot_budget must be a single integer in 1..512")
+	}
+	*b = SnapshotBudget(n)
+	return nil
+}
+
 // Target is one Prometheus endpoint to sample.
 type Target struct {
 	Name string `json:"name"`
@@ -144,6 +157,7 @@ type Config struct {
 	PollInterval    Duration         `json:"poll_interval"`
 	Mix             Mix              `json:"mix"`
 	PublicationSeed *PublicationSeed `json:"publication_seed,omitempty"`
+	SnapshotBudget  SnapshotBudget   `json:"snapshot_budget,omitempty"`
 
 	// SessionWorkers run short guest exec sessions concurrently with the
 	// lifecycle workload against running machines.
@@ -241,6 +255,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Workers < 1 || c.Workers > 64 || c.MaxMachines < 1 || c.MaxMachines > 1024 || c.SessionWorkers < 0 || c.SessionWorkers > 256 {
 		return errors.New("workers 1..64, max_machines 1..1024 and session_workers 0..256 required")
+	}
+	if c.SnapshotBudget < 0 || c.SnapshotBudget > 512 {
+		return errors.New("snapshot_budget must be in 1..512 when set")
 	}
 	m := c.Mix
 	for _, w := range []int{m.Create, m.StopStart, m.Delete, m.Snapshot, m.CheckpointCycle, m.StoragePressure, m.SnapshotRestore, m.PublicationRestore, m.Stream} {
