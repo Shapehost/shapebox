@@ -119,7 +119,7 @@ counts separate, including failed attempts and cleanup results.
 #### Optional offline check of cycle rows
 
 The [campaign checker](../scripts/lab/lw18_campaigns.py) reads a private
-UTF-8 JSON array of up to 1 MiB from stdin. Supply one object per attempt
+UTF-8 JSON document of up to 1 MiB from stdin. Supply an array with one object per attempt
 in run order. Use the [synthetic examples](../scripts/lab/test_lw18_campaigns.py)
 to prepare the input. Omit unrun campaigns. Keep the report and original
 receipts for review.
@@ -156,6 +156,15 @@ there are no complete disk runs. A total of two with a maximum of one
 means the two aliases have no matching configuration. The maximum can
 come from an earlier release or a different pair. For tier 2, check A
 and B against the selected release, original inventories and receipts.
+
+To check the selected pair, wrap the same array in an object with exactly
+two fields, `runs` (the array) and `selection`. Supply exactly `host_a`,
+`host_b`, `profile`, `release` and `harness` in `selection`, using the same
+opaque references as the rows and two distinct host aliases. Only this
+form adds `selected_linux_disk_100_complete_host_count`. It counts each
+selected alias once if it has a complete Linux disk run matching all three
+configuration references. All other totals still cover the entire ledger.
+
 The summary cannot authenticate receipts, establish coverage on either
 host, admit hardware or qualify any campaign.
 
