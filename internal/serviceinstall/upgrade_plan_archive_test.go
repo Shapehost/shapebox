@@ -172,6 +172,7 @@ func TestUpgradePlanIndependentReleaseArchive(t *testing.T) {
 func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 	for _, name := range []string{
 		"rollback with helper bound policy", "retry staged release", "rollback before swap", "rollback after helper start", "interrupted helper start", "rollback with state writes", "rollback below data floor",
+		"compatible rollback at swap", "lost floor at swap",
 		"state writes before quiescence", "state writes after quiescence", "state writes after recorded stop",
 		"lost helper floor", "lower security floor", "lower data floor", "changed installed release", "stale source after completion",
 		"reissued consumed ID", "changed CP trust", "completed successor", "return to original", "lost completed epoch", "stale agent",
@@ -192,6 +193,12 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			case "rollback before swap":
 				first.Stages = first.Stages[:6]
 				f.e.Compat.Record.NodeRollbackFloor = f.e.Manifest.Version
+			case "compatible rollback at swap", "lost floor at swap":
+				// The candidate may have run after swapped, even without
+				// helper_started. Its floor admits the installed release
+				// (build metadata has no precedence), but must survive rollback.
+				first.Stages = first.Stages[:7]
+				f.e.Compat.Record.NodeRollbackFloor = "v1.3.0+candidate"
 			case "interrupted helper start":
 				first.Stages = first.Stages[:7]
 				f.e.Compat.Record.NodeRollbackFloor = f.e.Manifest.Version
@@ -327,7 +334,7 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 				f.a.Artifacts.Helper = f.b.TargetAgentSHA256
 				_, second := archiveUpgrade(t, f, "two")
 				releases[f.b.ManifestSHA256] = second[f.b.ManifestSHA256]
-			case "lost helper floor":
+			case "lost helper floor", "lost floor at swap":
 				f.e.DataFloor = "v1.2.0"
 			case "lower security floor":
 				*f.e.SecurityFloor--
@@ -373,7 +380,8 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			}
 			// Validate the second attempt against the first receipt before
 			// it becomes part of the journal or the signed witness history.
-			valid := name == "state writes before quiescence" || name == "rollback before swap" || name == "rollback after helper start" || name == "completed successor"
+			valid := name == "state writes before quiescence" || name == "rollback before swap" ||
+				name == "compatible rollback at swap" || name == "rollback after helper start" || name == "completed successor"
 			f.b.FromReceiptSHA256, f.e.HeadReceiptSHA256 = snapshot.HeadSHA256, snapshot.HeadSHA256
 			proposal := nextUpgradeFixture(t, f)
 			used, err := source.verifyHistory(t.Context(), scan, &proposal)
@@ -386,6 +394,9 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			}
 			if (name == "return to original" || name == "retry staged release") && !errors.Is(err, errUpgradeTarget) {
 				t.Fatal("expected a retained release directory refusal", err)
+			}
+			if name == "lost floor at swap" && !errors.Is(err, ErrRecoveryRequired) {
+				t.Error("expected recovery after losing the swapped helper's data floor", err)
 			}
 			if name == "reissued consumed ID" && !errors.Is(err, errUpgradeReplay) {
 				t.Fatal("missing replay refusal", err)
