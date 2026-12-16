@@ -341,6 +341,38 @@ The GitHub API returned active enforcement and both branches reported
 stored rules and their source ID. This was a configuration check.
 It did not exercise a rejected push or an administrator bypass.
 
+### Enforcement through PR 1186
+
+On 16 December 2026 at 06:57 UTC, a read-only check confirmed both
+targets, the administrator bypass restricted to pull requests, all five
+required Actions contexts and their app ID, and the four effective rules
+on each branch. The integration branch remained at `338161069` with
+no rule suites returned for the preceding week.
+
+For `main`, the GitHub rule suites covered all 52 first-parent merges
+from activation at `f3b7566eab54aadcbd34164bf73a818ec25c153e`
+through [#1186](https://github.com/Shapehost/shapebox/pull/1186) at
+`f95adcde269bb0821e686e5014aa5cf2bbc665a8`. Each suite's before and
+after commits matched the first parent and merge respectively. All 208
+individual evaluations reported `pass` under ruleset `29519131`, with no
+recorded bypass. Each merge had exactly two parents and the same tree
+as its second parent.
+
+To repeat within GitHub's retention window, query the repository's
+`rulesets/rule-suites` endpoint with `ref=refs/heads/main`, paginate
+the results, then fetch `rulesets/rule-suites/{id}` for each matching
+update. Compare the four rule types, source IDs and results with the
+stored rules. Match each pair of commits against the following Git
+history and compare the tree IDs with `git rev-parse` using the
+`^{tree}` suffix on the merge and second parent.
+
+```sh
+git log --first-parent --format='%H %P' f3b7566ea..f95adcde2
+```
+
+These observations cover the recorded updates only. They do not test
+a rejected push or resolve the [earlier integration review](#integration-review-still-open).
+
 ### Earlier observations
 
 A read-only API check on 13 December 2026 at 22:28 UTC found that
