@@ -1073,3 +1073,22 @@ For rollback, restore the verified pre-upgrade backup into a fresh matching
 installation. Keep preview traffic fenced during reconciliation. A backup
 can predate a successful proof or a later withdrawal. Never authorize a
 domain from a restored receipt or reuse a restored pending challenge.
+
+## Customer preview assignments (0106)
+
+[Migration 0106](../../migrations/0106_preview_customer_assignment.sql)
+adds a nullable assignment hash to the immutable reservation history.
+Existing claims keep their names and generation. They have no hash.
+Proof issuance and verification refuse any row without a hash, even
+when a challenge from before the upgrade is still within its lifetime.
+Obtain a fresh operator assignment and reserve a new generation before
+requesting another challenge. Never backfill or delete old claims.
+
+Use the [control plane procedure](#control-plane) with a signed release
+declaring a minimum schema of at least 106. Verify the backup with the
+matching release before upgrading. With separate roles, migrate as
+owner and verify that the runtime can read and append reservations.
+The migration requires no new grants. A schema 105 binary refuses the
+new ledger. For rollback, restore the verified backup into a fresh
+installation with its matching recovery tool. Keep previews fenced
+until independent reconciliation of claims, proofs and withdrawals.

@@ -194,7 +194,7 @@ gateways remain open. No route can use the fixture to activate a domain.
 ## Pending reservations on 16 December
 
 The [internal store](../../internal/machines/preview_customer_reservation.go)
-can reserve a customer subdomain in schema 104. No public handler calls it.
+uses schema 106 for new reservations. No public handler calls it.
 The installation fingerprint, product origin and optional operator preview
 base must come from trusted configuration. The project owner or administrator
 needs a live session. An operator who can open an existing route cannot
@@ -205,7 +205,7 @@ proof. For a bounded pilot, the store requires an independent static
 operator assignment. Under the project and registration locks it checks
 the installation fingerprint, dashboard and optional shared origins,
 project, dedicated registration, exact customer origin including port,
-next generation and expiry. A caller that copies project request fields
+next generation, review revision and expiry. A caller that copies project request fields
 into the assignment defeats this protection. Open self-service would
 need ownership proof before the exclusive claim.
 
@@ -251,13 +251,22 @@ guarantee delivery before expiry.
 The transaction accepts a supplied observation. The direct reader below
 remains internal. The reader uses the same assignment value before and
 after the lookup and limits the wait to the remaining authorization time.
-Each call assumes a fixed assignment. The database does not record an
-operator configuration version or bind the assignment deadline across
-calls. The store cannot detect a configuration replacement or live
-revocation during a lookup. There is no public handler or activation path.
+Each call assumes a fixed assignment.
 
-Before exposure, establish who controls the assignments, enforce their
-continuity across calls and bind each gateway to the current decision.
+[Schema 106](../operator/upgrade.md#customer-preview-assignments-0106)
+stores a SHA-256 commitment with the reservation. It includes the random
+binding ID, all assignment fields, the nonzero 32-byte revision of the
+operator review and the exact expiry instant. The store compares the
+commitment under the project lock before issuing a challenge, starting
+a lookup or accepting a receipt. A different configuration revision or
+a one-nanosecond deadline change requires a new generation. Legacy
+claims without a commitment still reserve their names.
+
+This check cannot establish that the caller has supplied the current
+revision. A stale caller could still present the original assignment.
+Before exposure, connect the store and each gateway to the operator's
+current decision and handle withdrawals during a lookup. There is no
+public handler or activation path.
 Keep restored installations fenced pending
 independent reconciliation and a new generation.
 

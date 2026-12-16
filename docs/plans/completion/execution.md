@@ -4786,3 +4786,21 @@ lookup. A reply at the assignment deadline yielded no receipt. Both
 machines vet configurations passed and the temporary databases stopped.
 The [static assignment limits](../../design/customer-preview-domains.md#reservation-proof-transactions-on-16-december)
 keep L17 open. No live DNS or gateway changes were made.
+
+## Customer assignment continuity on 16 December
+
+At `2dafdcf30`, [migration 106](../../operator/upgrade.md#customer-preview-assignments-0106)
+passed the upgrade, rollback, replay, prior-reader and runtime-role checks
+with PostgreSQL 16.16. Four race-enabled migration tests took 3.365
+seconds. The role-split backup and restore run took 4.018 seconds and
+preserved both the legacy null and the assigned digest. Migration unit
+tests passed.
+
+At `1b2aea121`, five preview tests passed three times with the race
+detector in 47.018 seconds. The [legacy case](../../../internal/machines/preview_customer_legacy_integration_test.go)
+retained the original claim but refused issuance and verification.
+Changing the assignment revision, operator origins or expiry by even
+one nanosecond prevented proof use. The fixed commitment vector and
+both vet configurations passed. Temporary PostgreSQL servers stopped.
+These checks do not establish live operator approval, revocation during
+lookup or gateway activation. L17 remains open.
