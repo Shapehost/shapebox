@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"math"
 	"time"
@@ -31,6 +32,31 @@ type ObservationReceipt struct {
 	Applied          bool      `json:"applied"`
 	ReceivedAt       time.Time `json:"received_at"`
 	ReservationsHeld bool      `json:"reservations_held"`
+}
+
+// MatchesCheckpointRuntime checks the extra startup binding for same-RAM
+// resumes. Callers separately validate the command and status structure.
+// ValidObservation checks that the helper's fields agree with each other,
+// but a different boot can supply internally consistent readiness evidence.
+// Cold recovery starts a new boot. Warm observations must identify the
+// resumed guest even when reporting its subsequent shutdown.
+func (c Command) MatchesCheckpointRuntime(s hostruntime.PersistentStatus) bool {
+	var m *checkpoint.Manifest
+	var profile string
+	var issued time.Time
+	switch {
+	case c.CheckpointResume != nil:
+		r := c.CheckpointResume
+		m, profile, issued = &r.Manifest, r.ProfileSHA256, r.IssuedAt
+	case c.CheckpointTransition != nil:
+		r := c.CheckpointTransition
+		m, profile, issued = &r.Manifest, r.ProfileSHA256, r.IssuedAt
+	default:
+		return true
+	}
+	return s.GuestBootID == m.Source.GuestBootID && s.NetworkMode == m.Source.NetworkMode &&
+		s.ProfileSHA256 == profile && !s.StartedAt.Before(issued) &&
+		s.RuntimeProfile != nil && *s.RuntimeProfile == m.Resources && s.RuntimeProfileSHA256 == m.Source.RuntimeProfileSHA256
 }
 
 func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, input RuntimeObservation) (ObservationReceipt, bool, error) {
@@ -76,7 +102,13 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	if c.SHA256() != input.CommandSHA256 || !commandRuntimeProfileMatches(c, input.Status) {
 		return empty, false, ErrConflict
 	}
-	if input.Status.NetworkMode != c.Template.EffectiveNetworkMode() {
+	if input.Status.NetworkMode != c.Template.EffectiveNetworkMode() || !c.MatchesCheckpointRuntime(input.Status) {
+		return empty, false, ErrConflict
+	}
+	// Dedicated completion inserts the first authoritative observation under
+	// the operation ID. Exact replays already returned above.
+	warmResume := c.CheckpointResume != nil || c.CheckpointTransition != nil
+	if warmResume && input.ReportKey == c.OperationID {
 		return empty, false, ErrConflict
 	}
 	spec := c.Template
@@ -129,10 +161,22 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	}
 	// JSON retains the exact helper timestamp; PostgreSQL timestamptz rounds to microseconds.
 	var originalJSON []byte
-	e = tx.QueryRowContext(ctx, `SELECT report FROM machine_runtime_observations WHERE operation_id=$1 ORDER BY received_at,report_key LIMIT 1`, c.OperationID).Scan(&originalJSON)
+	// Only dedicated completion can establish the warm runtime identity.
+	// An early generic report stays pending on the node for retry.
+	originalQuery := `SELECT report FROM machine_runtime_observations WHERE operation_id=$1 ORDER BY received_at,report_key LIMIT 1`
+	if warmResume {
+		originalQuery = `SELECT report FROM machine_runtime_observations WHERE operation_id=$1 AND report_key=$1 AND applied_revision IS NOT NULL`
+	}
+	e = tx.QueryRowContext(ctx, originalQuery, c.OperationID).Scan(&originalJSON)
+	if warmResume && errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrConflict
+	}
 	if e == nil {
 		var original RuntimeObservation
 		if json.Unmarshal(originalJSON, &original) != nil {
+			return empty, false, ErrConflict
+		}
+		if warmResume && original.Status.GuestBootID != input.Status.GuestBootID {
 			return empty, false, ErrConflict
 		}
 		if original.Status.ProfileSHA256 != input.Status.ProfileSHA256 || !original.Status.StartedAt.Equal(input.Status.StartedAt) {
@@ -141,7 +185,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	} else if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
 	}
-	if input.Status.StartedSuccessfully() {
+	if !warmResume && input.Status.StartedSuccessfully() {
 		var boot string
 		e = tx.QueryRowContext(ctx, `SELECT report->'status'->>'guest_boot_id' FROM machine_runtime_observations WHERE operation_id=$1 AND COALESCE(report->'status'->>'guest_boot_id','')<>'' ORDER BY received_at,report_key LIMIT 1`, c.OperationID).Scan(&boot)
 		if e == nil && boot != input.Status.GuestBootID {

@@ -57,11 +57,11 @@ func TestCheckpointRuntimeObservationBinding(t *testing.T) {
 					t.Error(name, "accepted as resumed runtime")
 				}
 			}
-			// A stopped failed start has no guest readiness evidence to bind.
+			// A failed start cannot identify a successfully resumed guest.
 			stopped.GuestBootID = ""
 			stopped.Evidence = hostruntime.Evidence{CleanupVerified: true}
-			if !stopped.ValidObservation() || !matchesCheckpointRuntime(stopped, tc.command) {
-				t.Fatal("cleaned failed start must remain reportable")
+			if !stopped.ValidObservation() || c.reportRuntime(t.Context(), stopped, tc.command) == nil {
+				t.Fatal("accepted bootless cleanup for a warm resume")
 			}
 			commands := map[string]machines.Command{tc.command.OperationID: tc.command}
 			if records, err := c.readRuntimeReports(commands); err != nil || len(records) != 0 || calls.Load() != 0 {
@@ -94,5 +94,46 @@ func TestCheckpointRuntimeObservationBinding(t *testing.T) {
 				t.Fatal("pending evidence changed", err)
 			}
 		})
+	}
+}
+
+func TestCheckpointRuntimeObservationBindingRetryStopped(t *testing.T) {
+	command, result := checkpointLifecycleFixture(t)
+	status := result.Status
+	stoppedAt := status.StartedAt.Add(time.Nanosecond)
+	status.State, status.StoppedAt, status.Evidence.CleanupVerified = "stopped", &stoppedAt, true
+	var calls atomic.Int32
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			http.Error(w, "resume incomplete", http.StatusConflict)
+			return
+		}
+		acceptRuntimeReport(t, w, r, command)
+	}))
+	c := open()
+	seedRuntimeInbox(t, c, command)
+	if err := c.reportRuntime(t.Context(), status, command); err == nil {
+		t.Fatal("expected conflict before completion")
+	}
+	commands := map[string]machines.Command{command.OperationID: command}
+	records, err := c.readRuntimeReports(commands)
+	pending := records[command.OperationID]
+	if err != nil || pending.Receipt != nil || !sameCheckpointJSON(pending.Report.Status, status) || calls.Load() != 1 {
+		t.Fatal("missing pending stopped report", err)
+	}
+	c.Close()
+	c = open()
+	defer c.Close()
+	c.cfg.HelperSocket = "/fixture"
+	c.SetRuntimeLookup(func(context.Context, string, string) (*hostruntime.PersistentStatus, error) { return &status, nil })
+	for range 2 {
+		if err := c.ReconcileRuntimes(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	records, err = c.readRuntimeReports(commands)
+	saved := records[command.OperationID]
+	if err != nil || saved.Receipt == nil || !saved.Receipt.Applied || saved.Receipt.ObservedState != "stopped" || !sameCheckpointJSON(saved.Report, pending.Report) || calls.Load() != 2 {
+		t.Fatal("stopped observation was lost, changed or duplicated", err, calls.Load())
 	}
 }
