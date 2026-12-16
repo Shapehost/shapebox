@@ -9,6 +9,26 @@ import (
 	"testing"
 )
 
+func TestResumeFramesMustBelongToTheirRead(t *testing.T) {
+	// One display frame, then two settled frames before input and two after.
+	for _, tc := range []struct {
+		fault        string
+		frame, cycle int
+		assertion    string
+	}{
+		{"stale_resume_frame", 1, 1, "M0-10.display"},
+		{"future_resume_frame", 2, 1, "M0-10.app_state"},
+		{"stale_resume_frame", 498, 100, "M0-10.app_state"},
+		{"stale_resume_frame", 499, 100, "M0-10.input_after_resume"},
+		{"future_resume_frame", 500, 100, "M0-10.input_after_resume"},
+	} {
+		r := run(t, map[string]int{tc.fault: tc.frame}, 100)
+		if r.Passed || len(r.Cycles) != tc.cycle || r.Cycles[tc.cycle-1].Passed || !failedIDs(r)[tc.assertion] || r.Teardown["passed"] != true {
+			t.Errorf("%s at frame %d: passed=%t attempted=%d failures=%v teardown=%v", tc.fault, tc.frame, r.Passed, len(r.Cycles), r.Failures, r.Teardown["passed"])
+		}
+	}
+}
+
 func TestResumeSwipeMustPreserveTapState(t *testing.T) {
 	for _, faultAt := range []int{1, 100} {
 		r := run(t, map[string]int{"resume_swipe_taps": faultAt}, 100)
@@ -114,6 +134,11 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 					r.Assertions[i].Cycle = 99
 				}
 			}
+		},
+		"frame before running": func(r *Report) {
+			frames := slices.Clone(r.samples["checkpoint_resume_to_frame"])
+			frames[99] = r.Cycles[99].ResumeSeconds / 2
+			r.samples["checkpoint_resume_to_frame"] = frames
 		},
 		"missing frame sample": func(r *Report) {
 			r.samples["checkpoint_resume_to_frame"] = r.samples["checkpoint_resume_to_frame"][:99]

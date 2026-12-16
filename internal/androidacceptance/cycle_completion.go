@@ -77,6 +77,7 @@ func (r *Report) checkCycleEvidence() error {
 		}
 		previous = scanPosition[c.ResumeOperationID]
 		if c.SuspendSeconds != r.samples["checkpoint_suspend"][i] || c.ResumeSeconds != r.samples["checkpoint_resume"][i] ||
+			r.samples["checkpoint_resume_to_frame"][i] < c.ResumeSeconds ||
 			c.VerifySeconds <= 0 || math.IsNaN(c.VerifySeconds) || math.IsInf(c.VerifySeconds, 0) ||
 			(i == 0 && c.CollectSeconds != 0) || (i > 0 && c.CollectSeconds != r.samples["checkpoint_collect"][i-1]) {
 			return fmt.Errorf("inconsistent timing at cycle %d", i+1)

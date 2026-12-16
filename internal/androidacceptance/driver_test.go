@@ -810,6 +810,15 @@ func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 		}
 		return &Frame{Width: 720, Height: 1280, Pix: pix.([]byte), ReceivedAt: v.w.now}, nil
 	}
+	received := v.w.now
+	if v.f.phase == "resume" {
+		if v.w.hit("stale_resume_frame") {
+			received = received.Add(-frameRead - time.Nanosecond)
+		}
+		if v.w.hit("future_resume_frame") {
+			received = received.Add(time.Nanosecond)
+		}
+	}
 	app := v.f.app
 	if v.frozen != nil {
 		app = v.frozen
@@ -817,9 +826,9 @@ func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 	launched := app.launched && !v.blank && !v.w.hit("blank_probe_frame")
 	key := fmt.Sprintf("probe:%d:%d:%t:%d:%s", v.width, v.height, launched, app.taps, app.swipe)
 	if pix, ok := frameCache.Load(key); ok {
-		return &Frame{Width: v.width, Height: v.height, Pix: pix.([]byte), ReceivedAt: v.w.now}, nil
+		return &Frame{Width: v.width, Height: v.height, Pix: pix.([]byte), ReceivedAt: received}, nil
 	}
-	f := &Frame{Width: v.width, Height: v.height, Pix: make([]byte, v.width*v.height*4), ReceivedAt: v.w.now}
+	f := &Frame{Width: v.width, Height: v.height, Pix: make([]byte, v.width*v.height*4), ReceivedAt: received}
 	defer func() { frameCache.Store(key, f.Pix) }()
 	fill := func(y0, y1 int, c [3]int) {
 		for y := y0; y < y1 && y < v.height; y++ {

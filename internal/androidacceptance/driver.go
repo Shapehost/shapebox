@@ -312,6 +312,18 @@ func (d *Driver) screenshot(label string, f *Frame) (string, error) {
 	return sum, nil
 }
 
+func (d *Driver) readFrame(ctx context.Context, v Viewer) (*Frame, error) {
+	start := d.Now()
+	f, err := v.Frame(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if f == nil || f.ReceivedAt.Before(start) || f.ReceivedAt.After(d.Now()) {
+		return nil, errors.New("missing viewer frame or receipt time outside viewer read")
+	}
+	return f, nil
+}
+
 // waitScreen reads frames until the probe screen satisfies want.
 func (d *Driver) waitScreen(ctx context.Context, v Viewer, want func(ProbeScreen) bool) (ProbeScreen, *Frame, error) {
 	var s ProbeScreen
@@ -319,7 +331,7 @@ func (d *Driver) waitScreen(ctx context.Context, v Viewer, want func(ProbeScreen
 	var previous string
 	_, e := d.wait(ctx, d.Config.UITimeout, func() (bool, string, error) {
 		var e error
-		if f, e = v.Frame(ctx); e != nil {
+		if f, e = d.readFrame(ctx, v); e != nil {
 			return false, "", e
 		}
 		located, le := LocateProbe(f)
@@ -343,7 +355,7 @@ func (d *Driver) openViewer(ctx context.Context, machine, orientation string, w,
 		d.fail(id, scenario, e)
 		return nil, nil, false
 	}
-	f, e := v.Frame(ctx)
+	f, e := d.readFrame(ctx, v)
 	if e != nil {
 		v.Close()
 		d.fail(id, scenario, e)
