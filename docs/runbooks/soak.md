@@ -86,14 +86,20 @@ Strict JSON: unknown fields are rejected. Durations are strings.
 - Omitted tolerances use the defaults shown above.
 - Optional `session_argv` and `storage_pressure_argv` replace the guest
   commands. By default, storage pressure overwrites one fixed 256 MiB file per
-  machine with `dd ... conv=fsync`, so the pressure is bounded and is released
-  when the machine is deleted. With a positive `mix.storage_pressure`,
+  machine with `dd ... conv=fsync` and checks that the resulting regular
+  file has exactly 268435456 bytes using `wc -c`. Both commands must succeed.
+  Deleting the machine releases its file. With a positive `mix.storage_pressure`,
   each run must record at least one successful pressure command during
   its own steady interval. The event must identify a configured workload
   worker and a harness machine, with no error, lifecycle step or operation
-  ID. A successful command establishes exit zero. Check the actual command
-  and filesystem measurements separately to assess bytes written and
-  sustained pressure.
+  ID. The `run_storage_pressure` detail gives the longest time without a
+  successful completion, including the gaps from steady start and to drain.
+  When `run.json` has `pressure_size_check: true`, the runner used the exact
+  default command and a success confirms the logical file size. For custom
+  commands and older records, success establishes only exit zero. Repeated
+  overwrites, sparse storage and compression make logical sizes unsuitable
+  for estimating physical allocation. Review filesystem samples and the
+  longest gap separately before claiming sustained pressure.
 - Optional `"preserve_on_failure": true` keeps a failed machine for typed
   recovery instead of draining it. See
   [preserving a failed machine](#preserving-a-failed-machine). It is off by
@@ -417,11 +423,11 @@ Limits of the stream action:
 With `"preserve_on_failure": true`, the run's **first** failed action
 (any action, including a session exec, a drain resume or delete, or a drain
 snapshot delete, which counts as the failure of the snapshot's machine) changes
-the run (`internal/soak/runner.go:407-413`, `internal/soak/preserve.go:93-111`):
+the run (`internal/soak/runner.go:411-417`, `internal/soak/preserve.go:93-111`):
 
 - the machine that action ran on is **kept**: the harness sends it no further
   action of any kind. The drain neither resumes, stops nor deletes it, and
-  leaves its harness snapshots in place (`internal/soak/runner.go:811-884`);
+  leaves its harness snapshots in place (`internal/soak/runner.go:815-888`);
 - the steady phase ends at once. Actions already running on other machines
   finish. A later failure on another machine does not keep that machine;
 - every other harness machine and snapshot is drained as usual, and
@@ -447,7 +453,7 @@ earlier failure drains everything, as without the option. Before a wait cut
 short by the signal (or by `action_timeout`) counts as cancelled, the harness
 lists the machines once more without the cut; a machine already in a bad
 state such as `recovery_required` is then a failure and is kept
-(`internal/soak/runner.go:461-477`). A failure after the
+(`internal/soak/runner.go:465-481`). A failure after the
 signal (for example a drain resume that fails) is the first failure and keeps
 its machine. A second signal still aborts at once.
 
@@ -518,12 +524,12 @@ no steady coverage.
 
 Compare `gap_start`, `gap_end` and `longest_gap_ns` with the configured
 `sample_interval` and independent host history. Check the original
-records for other gaps. A long interval alone has no automatic threshold.
+records for other gaps. By default, gaps have no automatic threshold.
 A single successful steady sample still meets the minimum sample count.
 A passing report alone cannot prove continuous observation. Invalid run
 times or inconsistent scrape records can prevent coverage calculation.
 A combined report keeps each runner's gaps separate, even when targets
-have identical names.
+have identical names. See [72-hour observation coverage](#72-hour-observation-coverage) for the optional replay check.
 
 New runs write `record_version: 1` in `run.json`. On completion the
 `records` object gives a row count and SHA-256 digest for each JSONL file,
@@ -958,3 +964,40 @@ When combining runs, successful scrapes for one target and phase at the same
 instant must agree on capacity and storage hold gauges. Conflicts fail
 `combined_window` before either reading can decide whether cleanup
 succeeded. Reordering the run directories cannot resolve the conflict.
+
+## 72-hour observation coverage
+
+A passing pilot checks its own configuration. Before LW11, agree on the
+maximum interval between successful scrapes and record that decision with
+the sample interval. Allow for scrape time and scheduling jitter. Set
+`MAX_GAP` to that duration, greater than zero and less than 72 hours.
+No default gap threshold applies.
+
+After recording, run the applicable command. For multiple tenants use
+`combine` with every tenant's original directory.
+
+```sh
+soak-harness report --run "$RUN" --coverage-72h-max-gap "$MAX_GAP"
+soak-harness combine --run "$RUN_A" --run "$RUN_B" --coverage-72h-max-gap "$MAX_GAP"
+```
+
+The option adds `observation_72h` to the replay verdict. A failed check
+returns status 1. It requires at least 72 hours of shared workload time
+and at least two distinct successful nonempty scrape times per runner and
+target within that interval. No gap may exceed the selected limit,
+including the gaps from the start and to the end of the interval.
+
+In JSON, `observation_window` records the latest steady start and earliest
+workload end. Each workload ends at its configured duration or drain
+start, whichever comes first. This excludes extra time spent waiting for
+in-flight actions. Two 72-hour runs started three minutes apart share
+only 71 hours and 57 minutes. Plan for startup offsets within the approved
+window. The combined report's `steady_seconds` spans the outer boundaries
+and can be longer. Use `observation_window.shared_ns` for the intersection.
+Its `targets` rows identify each runner's longest gap by target within
+that intersection. The separate `steady_coverage` rows still describe
+each runner's full steady phase.
+
+The check cannot prove continuous workload activity between scrapes,
+host uptime, actual disk pressure or snapshot concurrency. Review those
+independently, together with the other soak checks and operator history.

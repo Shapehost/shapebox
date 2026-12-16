@@ -213,3 +213,31 @@ func TestInventoryOfNodeRequiresRoot(t *testing.T) {
 		t.Fatalf("root inventory of /: %d %v", code, err)
 	}
 }
+
+func TestOptional72HourCoverage(t *testing.T) {
+	now := time.Now().UTC()
+	a, b := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	recordRun(t, a, "a", now, 1)
+	recordRun(t, b, "b", now, 1)
+	for _, args := range [][]string{{"report", "--run", a}, {"combine", "--run", a, "--run", b}} {
+		var out bytes.Buffer
+		code, err := run(append(args, "--coverage-72h-max-gap", "3m", "--format", "json"), &out)
+		var rep soak.Report
+		if code != 1 || err != nil || json.Unmarshal(out.Bytes(), &rep) != nil || rep.Pass ||
+			rep.Observation == nil || rep.Observation.MaxGap != 3*time.Minute || rep.Observation.Shared != time.Minute ||
+			!strings.Contains(out.String(), "observation_72h") {
+			t.Fatal("pilot counted as 72-hour coverage", code, err)
+		}
+	}
+	for _, args := range [][]string{
+		{"report", "--run", a, "--coverage-72h-max-gap", "0"},
+		{"report", "--run", a, "--coverage-72h-max-gap", "72h"},
+		{"report", "--run", a, "--coverage-72h-max-gap", "2m", "--coverage-72h-max-gap", "3m"},
+		{"run", "--coverage-72h-max-gap", "3m"},
+	} {
+		var out bytes.Buffer
+		if code, err := run(args, &out); code != 2 || err == nil || out.Len() != 0 {
+			t.Fatal("accepted invalid option", args)
+		}
+	}
+}

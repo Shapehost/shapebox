@@ -2,6 +2,10 @@ package soak
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -103,5 +107,64 @@ func TestStoragePressureOnlyRequiredForEnabledRuns(t *testing.T) {
 	}
 	if c := check(rep, "run_storage_pressure"); !rep.Pass || c == nil || c.Target != "B" || c.Status != "pass" {
 		t.Fatalf("unexpected verdict: pass=%v pressure=%+v", rep.Pass, c)
+	}
+}
+
+func TestPressureCommandChecksLengthAfterSuccessfulWrite(t *testing.T) {
+	// Replace dd with a controlled exit. Exercise the exact shell predicate
+	// using sparse files, without writing hundreds of MiB in unit tests.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pressure with spaces")
+	if err := os.WriteFile(filepath.Join(dir, "dd"), []byte("#!/bin/sh\nexit \"$DD_EXIT\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	argv := defaultPressureCommand()
+	if argv[len(argv)-1] != "/var/tmp/agents-cloud-soak.fill" {
+		t.Fatal(argv)
+	}
+	argv[len(argv)-1] = path
+	for _, tc := range []struct {
+		size int64
+		exit string
+		ok   bool
+	}{
+		{256 << 20, "0", true}, {256 << 20, "1", false}, {(256 << 20) - 1, "0", false}, {(256 << 20) + 1, "0", false},
+	} {
+		if err := os.Truncate(path, tc.size); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "DD_EXIT=" + tc.exit}
+		if err := cmd.Run(); (err == nil) != tc.ok {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+	}
+}
+
+func TestPressureCoverageIncludesSteadyEdges(t *testing.T) {
+	info := RunInfo{Workers: 2, SteadyStart: at(1), DrainStart: at(11), PressureSizeCheck: true}
+	event := func(minute int) Event {
+		return Event{Time: at(minute), Phase: PhaseSteady, Action: "storage_pressure", Machine: "m00001", Worker: 1, Outcome: "success"}
+	}
+	failed := event(6)
+	failed.Outcome = "failure"
+	for _, tc := range []struct {
+		events []Event
+		gap    string
+	}{
+		{nil, "10m0s"}, {[]Event{event(10), failed, event(2)}, "8m0s"},
+		{[]Event{event(10), event(8)}, "7m0s"}, {[]Event{event(3), event(2)}, "8m0s"},
+	} {
+		c := runPressureCheck(info, tc.events)
+		if !strings.Contains(c.Detail, tc.gap) || strings.Contains(c.Detail, "268435456") != (len(tc.events) > 0) {
+			t.Fatalf("%+v", c)
+		}
+	}
+	info.PressureSizeCheck = false
+	if c := runPressureCheck(info, []Event{event(4)}); strings.Contains(c.Detail, "268435456") {
+		t.Fatal("custom or historical command credited with a size check")
 	}
 }

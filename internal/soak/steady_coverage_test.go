@@ -124,3 +124,100 @@ func TestSteadyScrapeBoundaryGaps(t *testing.T) {
 		t.Fatal("duplicate target accepted")
 	}
 }
+
+func TestObservationWindowForRecordedReports(t *testing.T) {
+	a, b := soakPair()
+	regular := func(r fakeRun) string {
+		dir := writeRun(t, r)
+		editSamples(t, dir, func(samples []Sample) []Sample {
+			out := samples[:3:3]
+			for i := 1; i < 72; i++ {
+				s := samples[2]
+				s.Time = s.Time.Add(time.Duration(i) * time.Hour)
+				out = append(out, s)
+			}
+			return append(out, samples[3])
+		})
+		return dir
+	}
+	dir := regular(a)
+	one, err := BuildReport(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !one.Pass || check(one, "observation_72h") != nil {
+		t.Fatal("default report applied the optional check")
+	}
+	one.Require72HourCoverage(time.Hour)
+	if !one.Pass || one.Observation.Shared != 72*time.Hour || one.Observation.Longest != time.Hour ||
+		!strings.Contains(Markdown(one), "72-hour coverage requested") {
+		t.Fatal("exact duration or gap boundary failed")
+	}
+	// Both runs last 72 hours but their shared window is three minutes short.
+	both, err := Combine([]string{dir, regular(b)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !both.Pass || both.Observation.Shared != 72*time.Hour-3*time.Minute ||
+		both.Observation.Start != at(b.steady) || both.Observation.End != at(a.drain) ||
+		both.Observation.Targets[0].Samples != 71 {
+		t.Fatal("incorrect shared interval")
+	}
+	both.Require72HourCoverage(time.Hour)
+	if both.Pass || check(both, "observation_72h").Status != "fail" {
+		t.Fatal("credited staggered starts")
+	}
+	// Concurrent runs may share target labels but cannot borrow observations.
+	b.steady, b.drain = a.steady, a.drain
+	b.started, b.baseline, b.baselineReserved = a.started, a.baseline, a.baselineReserved
+	for _, sparse := range []bool{false, true} {
+		peer := regular(b)
+		if sparse {
+			peer = writeRun(t, b)
+		}
+		both, err = Combine([]string{peer, dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !both.Pass {
+			t.Fatalf("ordinary combined verdict changed: %+v", both.Checks)
+		}
+		both.Require72HourCoverage(time.Hour)
+		if both.Pass == sparse || sparse && both.Observation.Longest != 72*time.Hour {
+			t.Fatal("tenant scrape gap lost")
+		}
+	}
+}
+
+func TestObservationWindowBoundsAndSparseData(t *testing.T) {
+	start := at(1)
+	run := recordedRun{info: RunInfo{RunID: "a", Started: at(0), SteadyStart: start, DrainStart: start.Add(73 * time.Hour), Finished: start.Add(74 * time.Hour), Duration: Duration{72 * time.Hour}, Targets: []string{"cp"}}}
+	sample := func(d time.Duration) Sample {
+		return Sample{Time: start.Add(d), Phase: PhaseSteady, Target: "cp", OK: true, Values: map[string]float64{"count": 1}}
+	}
+	failed, empty := sample(20*time.Hour), sample(50*time.Hour)
+	failed.OK = false
+	empty.Values = nil
+	run.samples = []Sample{failed, sample(36 * time.Hour), sample(36 * time.Hour), empty, sample(73 * time.Hour)}
+	r := Report{Pass: true, Observation: observationWindow([]recordedRun{run})}
+	r.Require72HourCoverage(40 * time.Hour)
+	if r.Pass || r.Observation.Shared != 72*time.Hour || r.Observation.Targets[0].Samples != 1 || r.Observation.Longest != 36*time.Hour {
+		t.Fatal("duplicate, failed, empty or late scrape counted")
+	}
+	run.samples = []Sample{sample(24 * time.Hour), sample(48*time.Hour + time.Nanosecond)}
+	r = Report{Pass: true, Observation: observationWindow([]recordedRun{run})}
+	r.Require72HourCoverage(24 * time.Hour)
+	if r.Pass || r.Observation.Longest != 24*time.Hour+time.Nanosecond {
+		t.Fatal("rounded excessive interior gap")
+	}
+	run.info.Duration = Duration{72*time.Hour - time.Nanosecond}
+	r = Report{Pass: true, Observation: observationWindow([]recordedRun{run})}
+	r.Require72HourCoverage(25 * time.Hour)
+	if r.Pass {
+		t.Fatal("action completion after scheduling stopped extended workload window")
+	}
+	run.info.Interrupted = true
+	if observationWindow([]recordedRun{run}) != nil {
+		t.Fatal("credited interrupted recording")
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/soak"
 )
@@ -46,6 +47,17 @@ func run(args []string, out io.Writer) (int, error) {
 	root := flags.String("root", "/", "inventory: filesystem root to read")
 	baseline := flags.String("baseline", "", "inventory-compare: baseline inventory file")
 	final := flags.String("final", "", "inventory-compare: final inventory file")
+	var gap time.Duration
+	if args[0] == "report" || args[0] == "combine" {
+		flags.Func("coverage-72h-max-gap", "require 72h shared coverage with this maximum scrape gap", func(raw string) error {
+			d, err := time.ParseDuration(raw)
+			if err != nil || gap != 0 || d <= 0 || d >= 72*time.Hour {
+				return errors.New("invalid or duplicate maximum gap")
+			}
+			gap = d
+			return nil
+		})
+	}
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return 2, errors.New("invalid arguments")
 	}
@@ -61,6 +73,9 @@ func run(args []string, out io.Writer) (int, error) {
 		r, err := soak.Combine(runs)
 		if err != nil {
 			return 2, err
+		}
+		if gap != 0 {
+			r.Require72HourCoverage(gap)
 		}
 		if *outDir != "" {
 			for _, d := range runs {
@@ -132,6 +147,9 @@ func run(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return 2, err
 		}
+		if gap != 0 {
+			r.Require72HourCoverage(gap)
+		}
 		if err = soak.WriteReport(runDir, r); err != nil {
 			return 2, err
 		}
@@ -175,7 +193,7 @@ func run(args []string, out io.Writer) (int, error) {
 	return 2, errors.New("unknown subcommand")
 }
 
-const usage = "use: run --config FILE | report --run DIR [--format md|json] | combine --run DIR --run DIR... [--out DIR] [--format md|json] | inventory --node NAME [--root DIR] [--out FILE] | inventory-compare --baseline FILE --final FILE | check-config --config FILE"
+const usage = "use: run --config FILE | report --run DIR [--format md|json] [--coverage-72h-max-gap DURATION] | combine --run DIR --run DIR... [--out DIR] [--format md|json] [--coverage-72h-max-gap DURATION] | inventory --node NAME [--root DIR] [--out FILE] | inventory-compare --baseline FILE --final FILE | check-config --config FILE"
 
 // geteuid is os.Geteuid; tests replace it.
 var geteuid = os.Geteuid

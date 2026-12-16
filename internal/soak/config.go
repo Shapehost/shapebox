@@ -297,7 +297,7 @@ func (c *Config) Validate() error {
 		c.SessionArgv = []string{"/bin/sh", "-c", "true"}
 	}
 	if len(c.StoragePressureArgv) == 0 {
-		c.StoragePressureArgv = []string{"/bin/sh", "-c", "dd if=/dev/zero of=/var/tmp/agents-cloud-soak.fill bs=1M count=256 conv=fsync 2>/dev/null"}
+		c.StoragePressureArgv = defaultPressureCommand()
 	}
 	if len(c.KeepBucketsFor) == 0 {
 		c.KeepBucketsFor = DefaultKeepBuckets
@@ -312,4 +312,11 @@ func (c *Config) Validate() error {
 	defaultFloat(&t.ScrapeFailure, 0.02)
 	defaultFloat(&t.GCPauseP99Second, 0.05)
 	return nil
+}
+
+// A successful exit confirms the logical length of the guest file. Rewrites
+// of the same file cannot be added up to infer disk allocation.
+func defaultPressureCommand() []string {
+	return []string{"/bin/sh", "-c", `dd if=/dev/zero of="$1" bs=1M count=256 conv=fsync 2>/dev/null &&
+test -f "$1" && size=$(wc -c < "$1") && test "$size" -eq 268435456`, "soak-pressure", "/var/tmp/agents-cloud-soak.fill"}
 }

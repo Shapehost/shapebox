@@ -1,4 +1,4 @@
-"""Small synthetic candidates only. Production checks have no fixture switch."""
+"""Replay public checksum records and exercise the comparator with synthetic candidates."""
 import contextlib
 import hashlib
 import io
@@ -46,6 +46,57 @@ def update_json(path, **values):
 
 
 class SourcePins(unittest.TestCase):
+    def test_december_16_linux_checksum_rows(self):
+        # Replay the two checksum lists from retained digests. Neither private
+        # disk bytes nor raw loader lines are available in the public evidence.
+        lab = Path(__file__).resolve().parent
+        evidence = lab.parents[1] / 'docs/reports/evidence/desktop-rebuild-2026-12-16'
+        report = json.loads((evidence / 'desktop-comparison.json').read_text(), object_pairs_hook=c.unique)
+        desktop = {row['SHA256SUMS']: row for row in report['candidates'].values()}
+        self.assertEqual(len(desktop), 2)
+        host = next(iter(desktop.values()))
+
+        def digest(names, rows):
+            raw = ''.join(f'{rows[name]}  {name}\n' for name in names).encode('ascii')
+            return hashlib.sha256(raw).hexdigest()
+
+        for kind, labels in (('desktop', 'ab'), ('linux', 'mn')):
+            builder = lab / f'build-{kind}-rootfs.sh'
+            source = builder.read_text()
+            names = re.search(r'^sha256sum (.+) > SHA256SUMS$', source, re.M)[1].split()
+            if kind == 'linux':
+                names.append('network-tool-versions.txt')
+            inputs = re.search(r'^sha256sum (.+) > build-inputs.sha256$', source, re.M)[1].split()
+            inputs.append(c.MK)
+            inputs.extend(re.search(r'^sha256sum (mke2fs-version.+) >> build-inputs.sha256$', source, re.M)[1].split())
+            keys = re.search(r'^for key in (.+); do$', source, re.M)[1].split()
+            inputs.extend(key for key in keys if key in host)
+            inputs.append(c.CA)
+            pair = []
+            for label in labels:
+                with self.subTest(candidate=label):
+                    verifier = (evidence / f'check-{label}.txt').read_text()
+                    pin, = re.findall(r'^([a-f0-9]{64})  SHA256SUMS$', verifier, re.M)
+                    if kind == 'desktop':
+                        rows = desktop[pin]
+                    else:
+                        path = evidence / label / 'SHA256SUMS'
+                        self.assertEqual(sha(path), pin)
+                        rows = c.sums(path)
+                        # Test whether the same host pins and the three source
+                        # files complete the minimal list against its own hash.
+                        for name in (c.MK, c.CA, 'mke2fs.conf', *keys):
+                            if name in host:
+                                rows[name] = host[name]
+                        for name in ('verified_package_cache.py', 'verified_snapshot_cache.py', 'linux_snapshot_pins.json'):
+                            rows[name] = sha(lab / name)
+                    self.assertEqual(sha(builder), rows['build-script.sh'])
+                    self.assertEqual(digest(names, rows), pin)
+                    self.assertEqual(digest(inputs, rows), rows['build-inputs.sha256'])
+                    pair.append({name: rows[name] for name in inputs})
+            self.assertEqual(len(pair), 2)
+            self.assertEqual(c.changes(*pair), ['mke2fs-ldd.txt'])
+
     def test_modified_snapshot_pin_file(self):
         with patch.object(c, 'read', return_value='{}'), self.assertRaisesRegex(ValueError, 'pin file mismatch'):
             c.snapshot_pins()

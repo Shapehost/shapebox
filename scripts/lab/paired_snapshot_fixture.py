@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import re
 import secrets
 import stat
 
@@ -23,6 +24,44 @@ def restored_host_key(line):
     check(len(blob) == 51 and blob.startswith(b'\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20'),
           'Invalid restored SSH key framing')
     return blob[19:]
+
+
+def validate_identity(instance, observed, values, observed_values, *, machine_id,
+                      snapshot_id, operation_id, source_identity, prior_values=None):
+    check(isinstance(instance, dict) and instance == observed, 'Tenant observed stale restore metadata')
+    check(len(values) == 4 and values == observed_values, 'Tenant observed stale restore identity')
+    os_id, hostname, public_key, dbus_link = values
+    check(re.fullmatch('[0-9a-f]{32}', os_id) and os_id == instance.get('os_machine_id') and
+          hostname == 'ac-' + machine_id and hostname == instance.get('hostname') and
+          dbus_link == '/etc/machine-id', 'Restored OS identity differs')
+    check(os_id != source_identity[0] and hostname != source_identity[1], 'Restore reused source identity')
+    key = restored_host_key(public_key)
+    if prior_values is not None:
+        check(os_id != prior_values[0] and hostname != prior_values[1] and
+              key != restored_host_key(prior_values[2]), 'Publication restore reused local fork identity')
+    restore = instance.get('restore')
+    binding = dict(machine_id=machine_id, snapshot_id=snapshot_id, operation_id=operation_id)
+    for field, value in binding.items():
+        check(isinstance(restore, dict) and isinstance(value, str) and
+              re.fullmatch('[0-9a-f]{32}', value) and restore.get(field) == value,
+              'Restore bootstrap binding differs')
+
+
+
+def read_fork_identity(execute, **expected):
+    instance = json.loads(execute('cat /etc/agents-cloud/instance.json'))
+    observed = json.loads(execute('cat /data/snapshot-observed/instance.json'))
+    current = execute('cat /etc/machine-id /etc/hostname /etc/ssh/ssh_host_ed25519_key.pub; '
+                      'readlink /var/lib/dbus/machine-id; cat /proc/sys/kernel/random/boot_id')
+    early = execute('cd /data/snapshot-observed; cat machine-id hostname ssh.pub dbus-link boot-id')
+    # A previous boot's observer files can survive on the data disk.
+    lines = current.split('\n')
+    seen = early.split('\n')
+    check(len(lines) == len(seen) == 6 and lines[-1] == seen[-1] == '' and
+          lines[-2] and lines[-2] == seen[-2], 'Missing or stale boot observation')
+    values = lines[:-2]
+    validate_identity(instance, observed, values, seen[:-2], **expected)
+    return instance, values
 
 
 class ForkQueue:
@@ -110,7 +149,13 @@ mkdir -p /data/snapshot-observed
 cat /etc/machine-id >/data/snapshot-observed/machine-id
 cat /etc/hostname >/data/snapshot-observed/hostname
 cat /etc/ssh/ssh_host_ed25519_key.pub >/data/snapshot-observed/ssh.pub
-if test -f /etc/agents-cloud/instance.json; then cat /etc/agents-cloud/instance.json >/data/snapshot-observed/instance.json; else rm -f /data/snapshot-observed/instance.json; fi
+if test -f /etc/agents-cloud/instance.json; then
+  cat /etc/agents-cloud/instance.json >/data/snapshot-observed/instance.json
+  readlink /var/lib/dbus/machine-id >/data/snapshot-observed/dbus-link
+  cat /proc/sys/kernel/random/boot_id >/data/snapshot-observed/boot-id
+else
+  rm -f /data/snapshot-observed/instance.json
+fi
 EOF
 chmod 755 /usr/local/sbin/snapshot-identity-observer
 cat >/etc/systemd/system/snapshot-identity-observer.service <<'EOF'
@@ -188,27 +233,20 @@ cat /etc/hostname
         code, body = request(catalog+'/restore', {'key':restore_key})
         check(code == 202, 'Snapshot restore admission rejected')
         restored = body['machine']; rid = restored['id']; progress['restored_machine_id'] = rid
+        operation = restored['operation_id']
         check(rid not in (source,peer_id), 'Restore reused existing machine')
         check(request(catalog+'/delete', {'key':secrets.token_hex(16)})[0] == 409, 'Referenced snapshot deletion accepted')
         progress['restore_reference_exclusion'] = True
     finally:
         command('systemctl','start','shapebox-node.service')
     restored = wait(lambda:state('running',rid), 'Restored machine did not run', seconds=240)
-    def identity():
-        instance = json.loads(exec_('cat /etc/agents-cloud/instance.json', rid))
-        observed = json.loads(exec_('cat /data/snapshot-observed/instance.json', rid))
-        check(instance == observed, 'Tenant observer ran before reset metadata')
-        values = exec_('cat /etc/machine-id; cat /etc/hostname; cat /etc/ssh/ssh_host_ed25519_key.pub',rid).splitlines()
-        check(len(values)==3 and values[0]==instance['os_machine_id'] and values[1]==instance['hostname'], 'Restored OS identity differs')
-        check(values[0]!=source_identity[0] and values[1]!=source_identity[1], 'OS identity not replaced')
-        restored_host_key(values[2])
-        check(instance['restore']['machine_id']==rid and instance['restore']['snapshot_id']==sid, 'Bootstrap authority binding differs')
-        check(exec_('cat /data/snapshot-observed/machine-id; cat /data/snapshot-observed/hostname; cat /data/snapshot-observed/ssh.pub',rid).splitlines()==values, 'Tenant observed stale identity')
-        return instance, values
-    instance, values = identity()
-    check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Restore did not retain captured pair')
     def fork_exec(script):
         return exec_(script, rid)
+    def identity():
+        return read_fork_identity(fork_exec, machine_id=rid, snapshot_id=sid,
+                                  operation_id=operation, source_identity=source_identity)
+    instance, values = identity()
+    check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Restore did not retain captured pair')
     queue.observe(fork_exec, 'local_restore', 'captured')
     queue.observe(fork_exec, 'local_changed', 'local', write=True)
     verify_peer('snapshot_restore')

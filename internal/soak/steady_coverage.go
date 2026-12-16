@@ -23,6 +23,10 @@ func (c *SteadyCoverage) gap(from, to time.Time) {
 // Within a batch different targets can finish in either order. Check
 // each target's recorded order before any cross-run timestamp sorting.
 func (info RunInfo) steadyCoverage(samples []Sample) ([]SteadyCoverage, string) {
+	return info.coverageBetween(samples, info.SteadyStart, info.DrainStart, false)
+}
+
+func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, distinct bool) ([]SteadyCoverage, string) {
 	type cursor struct {
 		last, observed time.Time
 		phase          int
@@ -35,7 +39,7 @@ func (info RunInfo) steadyCoverage(samples []Sample) ([]SteadyCoverage, string) 
 			return nil, "empty or duplicate scrape target"
 		}
 		rows[i] = SteadyCoverage{RunID: info.RunID, Target: name}
-		byName[name] = &cursor{last: info.Started, observed: info.SteadyStart, coverage: &rows[i]}
+		byName[name] = &cursor{last: info.Started, observed: start, coverage: &rows[i]}
 	}
 	ranks := map[string]int{PhaseBaseline: 1, PhaseSteady: 2, PhaseDrain: 3, PhaseFinal: 4}
 	for _, s := range samples {
@@ -53,14 +57,17 @@ func (info RunInfo) steadyCoverage(samples []Sample) ([]SteadyCoverage, string) 
 		}
 		// The phase is read before dispatching a scrape batch. A request
 		// can start after drain begins and cannot extend steady coverage.
-		if info.duringSteady(s.Phase, s.Time) && s.OK && len(s.Values) > 0 {
+		if s.Phase == PhaseSteady && !s.Time.Before(start) && !s.Time.After(end) && s.OK && len(s.Values) > 0 {
+			if distinct && c.coverage.Samples > 0 && s.Time.Equal(c.observed) {
+				continue
+			}
 			c.coverage.gap(c.observed, s.Time)
 			c.observed = s.Time
 			c.coverage.Samples++
 		}
 	}
 	for _, c := range byName {
-		c.coverage.gap(c.observed, info.DrainStart)
+		c.coverage.gap(c.observed, end)
 	}
 	for _, row := range rows {
 		if row.Samples == 0 {
@@ -68,4 +75,78 @@ func (info RunInfo) steadyCoverage(samples []Sample) ([]SteadyCoverage, string) 
 		}
 	}
 	return rows, ""
+}
+
+// ObservationWindow intersects the workload scheduling intervals. Waiting
+// for a last in-flight action can delay DrainStart past the workload timer.
+type ObservationWindow struct {
+	Start   time.Time        `json:"start"`
+	End     time.Time        `json:"end"`
+	Shared  time.Duration    `json:"shared_ns"`
+	Longest time.Duration    `json:"longest_gap_ns"`
+	MaxGap  time.Duration    `json:"required_max_gap_ns,omitempty"`
+	Targets []SteadyCoverage `json:"targets"`
+}
+
+func observationWindow(runs []recordedRun) *ObservationWindow {
+	o := &ObservationWindow{}
+	for i, r := range runs {
+		info := r.info
+		if info.Interrupted || info.SteadyStart.IsZero() || info.Duration.Duration <= 0 ||
+			!info.DrainStart.After(info.SteadyStart) || len(info.Targets) == 0 {
+			return nil
+		}
+		end := info.SteadyStart.Add(info.Duration.Duration)
+		if end.After(info.DrainStart) {
+			end = info.DrainStart
+		}
+		if i == 0 || info.SteadyStart.After(o.Start) {
+			o.Start = info.SteadyStart
+		}
+		if i == 0 || end.Before(o.End) {
+			o.End = end
+		}
+	}
+	o.Shared = o.End.Sub(o.Start)
+	if o.Shared <= 0 {
+		return nil
+	}
+	for _, r := range runs {
+		rows, _ := r.info.coverageBetween(r.samples, o.Start, o.End, true)
+		if rows == nil { // malformed records, distinct from a target with zero observations
+			return nil
+		}
+		for _, row := range rows {
+			o.Longest = max(o.Longest, row.Longest)
+		}
+		o.Targets = append(o.Targets, rows...)
+	}
+	return o
+}
+
+// Require72HourCoverage adds the operator's observation gate only on explicit
+// replay. A passing pilot remains useful without claiming multi-day evidence.
+func (r *Report) Require72HourCoverage(maxGap time.Duration) {
+	c := Check{Name: "observation_72h", Status: "fail", Limit: "shared workload >= 72h and every scrape gap <= " + maxGap.String()}
+	switch o := r.Observation; {
+	case o == nil:
+		c.Detail = "missing or invalid shared observation window"
+	case maxGap <= 0 || maxGap >= 72*time.Hour:
+		c.Detail = "invalid maximum gap"
+	default:
+		o.MaxGap = maxGap
+		c.Detail = "shared " + o.Shared.String() + ", longest gap " + o.Longest.String()
+		if o.Shared >= 72*time.Hour && o.Longest <= maxGap && len(o.Targets) > 0 {
+			c.Status = "pass"
+			for _, row := range o.Targets {
+				if row.Samples < 2 {
+					c.Status = "fail"
+					c.Detail += ", fewer than two observations for " + row.RunID + "/" + row.Target
+					break
+				}
+			}
+		}
+	}
+	r.Checks = append(r.Checks, c)
+	r.Pass = r.Pass && c.Status == "pass"
 }
