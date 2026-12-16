@@ -126,3 +126,91 @@ func TestSDKRestoreAfterInterruptedDataGET(t *testing.T) {
 		})
 	}
 }
+
+// No restore GET requests a range. Even a prefix matching every pinned byte
+// cannot establish the complete object's length when the server says more exists.
+func TestSDKRestoreRefusesUnrequestedRanges(t *testing.T) {
+	for _, version := range []int{snapshotexport.Version, snapshotexport.VersionV2} {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			objects := &fixture{objects: map[string][]byte{}}
+			origin := httptest.NewServer(http.HandlerFunc(objects.serve))
+			defer origin.Close()
+			source, err := New(config(origin.URL), credentials())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer source.Close()
+			publisher, err := snapshotpublication.New(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := strings.Repeat("c", 32)
+			spec, publish := sdkPairPublisher(t.Context(), publisher, version, id, bytes.Repeat([]byte("root"), 8192), bytes.Repeat([]byte("data"), 8192))
+			pin, err := publish()
+			if err != nil {
+				t.Fatal(err)
+			}
+			origin.Close()
+			for _, tc := range []struct {
+				name   string
+				get    int32
+				status int
+				short  bool
+			}{
+				{"partial manifest", 1, http.StatusPartialContent, true},
+				{"partial data", 3, http.StatusPartialContent, true},
+				{"matching prefix", 3, http.StatusOK, false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					var gets atomic.Int32
+					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.Method != http.MethodGet || r.Header.Get("Range") != "" {
+							t.Error("expected full-object GET")
+							w.WriteHeader(http.StatusBadRequest)
+							return
+						}
+						if gets.Add(1) != tc.get {
+							objects.serve(w, r)
+							return
+						}
+						body := objects.objects[r.URL.Path]
+						total := len(body) + 1
+						if tc.short {
+							total = len(body)
+							body = body[:len(body)/2]
+						}
+						w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(body)-1, total))
+						w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+						w.WriteHeader(tc.status)
+						w.Write(body)
+					}))
+					defer server.Close()
+					store, err := New(config(server.URL), credentials())
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer store.Close()
+					engine, err := snapshotpublication.New(store)
+					if err != nil {
+						t.Fatal(err)
+					}
+					restore := func() (snapshotpublication.VersionedPublication, scratch, scratch, error) {
+						root, data := make(scratch, spec.Root.Bytes), make(scratch, spec.Data.Bytes)
+						got, err := engine.RestoreVersionedPinnedToScratch(t.Context(), spec, id, version, pin, root, data)
+						return got, root, data, err
+					}
+					got, root, data, err := restore()
+					if !errors.Is(err, ErrUnavailable) || errors.Is(err, snapshotexport.ErrIntegrity) || errors.Is(err, snapshotpublication.ErrConflict) ||
+						got != (snapshotpublication.VersionedPublication{}) || gets.Load() != tc.get || !bytes.Equal(data, make([]byte, len(data))) ||
+						(tc.get == 1 && !bytes.Equal(root, make([]byte, len(root)))) {
+						t.Fatal("range response did not stop restore as unavailable", err)
+					}
+					got, root, data, err = restore()
+					if err != nil || got.ManifestSHA256 != pin || hash(root) != spec.Root.SHA256 || hash(data) != spec.Data.SHA256 {
+						t.Fatal("full GET retry failed", err)
+					}
+				})
+			}
+		})
+	}
+}

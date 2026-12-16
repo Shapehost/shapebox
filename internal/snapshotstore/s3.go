@@ -423,6 +423,12 @@ func (t boundedResponseTransport) RoundTrip(request *http.Request) (*http.Respon
 		case listingRequest(request):
 			limit = maxListingResponseLen
 		default:
+			// Object GETs never request a range. A partial response cannot
+			// establish either the complete object or stored corruption.
+			if response.StatusCode != http.StatusOK || len(response.Header.Values("Content-Range")) != 0 {
+				response.Body.Close()
+				return nil, ErrUnavailable
+			}
 			return response, nil
 		}
 	}
