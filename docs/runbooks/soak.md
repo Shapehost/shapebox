@@ -484,7 +484,7 @@ Output files (all 0600):
 | --- | --- |
 | `run.json` | run ID, phase start times, configuration summary and tolerances, `drain_remaining`; with `preserve_on_failure`, also `preserve_on_failure`, `preserved_failure` and the kept labels in `preserved` |
 | `preserved.json` | only with `preserve_on_failure` after a failure: the recovery record (see [preserving a failed machine](#preserving-a-failed-machine)) |
-| `samples.jsonl` | one line per target scrape: phase, success, an error category (`request`, `unreachable`, `status`, `parse`, `invalid_capacity`, `invalid_holds`), and values keyed by series |
+| `samples.jsonl` | one line per target scrape: phase, success, an error category (`request`, `unreachable`, `status`, `parse`, `invalid_capacity`, `invalid_holds`, `invalid_series_refused`, `invalid_helper_oom_kills`, `invalid_host_oom_kills`), and values keyed by series |
 | `events.jsonl` | one line per action: phase, worker, action, harness machine ordinal (`m00001`), outcome, error category, seconds, the opaque operation ID when the API returned one, and for canary events the lifecycle `step` |
 | `streams.jsonl` | only after a `stream` session: one line per session (see [browser stream sessions](#browser-stream-sessions-optional)) |
 | `inventory/` | optional, written by the operator: `<node>.baseline.json` and `<node>.final.json` (see [kernel-object inventory](#kernel-object-inventory)) |
@@ -681,6 +681,15 @@ of the order of the run directories. Once a counter appears in this interval,
 every successful scrape in the interval must include it as an unlabelled,
 nonnegative integer. A counter absent throughout is omitted. An incident
 followed by a reset between scrapes can go undetected.
+
+A duplicate series or nonfinite value for a refusal or OOM counter
+invalidates the scrape. Every such failure counts toward
+`scrape_failure_ratio`. Failures strictly before the selected baseline
+do not affect the incident check. From the baseline timestamp onward,
+a malformed counter fails its check even when the scrape failure ratio
+is within tolerance. This includes a malformed final attempt after the
+last successful final scrape or when another tenant supplies the final
+sample. Without a successful final sample, `leak_checks` fails.
 
 The control plane exports reserved and allocatable vCPU, memory MiB and
 disk MiB even when idle. Once a target reports any resource gauge or

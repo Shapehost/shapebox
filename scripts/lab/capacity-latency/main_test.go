@@ -232,7 +232,13 @@ func TestRefuseInvalidObservations(t *testing.T) {
 		"action before steady start":   func(_ []soak.Sample, e []soak.Event) { e[1].Seconds = 150 },
 		"successful action with error": func(_ []soak.Sample, e []soak.Event) { e[1].Error = "timeout" },
 		"successful scrape with error": func(s []soak.Sample, _ []soak.Event) { s[1].Error = "status" },
-		"wrong action phase":           func(_ []soak.Sample, e []soak.Event) { e[1].Phase = soak.PhaseDrain },
+		"non-lifecycle success with error": func(_ []soak.Sample, e []soak.Event) {
+			e[1].Action, e[1].Error = "exec", "timeout"
+		},
+		"cleanup outside drain": func(_ []soak.Sample, e []soak.Event) {
+			e[1].Action, e[1].Phase = "drain_delete", soak.PhaseDrain
+		},
+		"wrong action phase": func(_ []soak.Sample, e []soak.Event) { e[1].Phase = soak.PhaseDrain },
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := measure(recording(t, nil, edit), "cp"); err == nil {
@@ -286,23 +292,40 @@ func TestSumRoundingAtBucketBoundary(t *testing.T) {
 
 func TestScrapeOrderIncludesFailuresAndOtherTargets(t *testing.T) {
 	start := time.Unix(1000, 0).UTC()
-	info := soak.RunInfo{Started: start, SteadyStart: start.Add(time.Second),
+	info := soak.RunInfo{Started: start, Duration: soak.Duration{Duration: 50 * time.Second}, SteadyStart: start.Add(time.Second),
 		DrainStart: start.Add(time.Minute), Finished: start.Add(2 * time.Minute), Targets: []string{"cp", "node"}}
 	ok := soak.Sample{Target: "cp", Phase: soak.PhaseSteady, OK: true, Time: start.Add(3 * time.Second), Values: map[string]float64{"gauge": 1}}
 	node := ok
 	node.Target, node.Time = "node", start.Add(2*time.Second)
+	events := []soak.Event{{Action: "exec", Outcome: "success", Phase: soak.PhaseSteady, Time: ok.Time}}
+	if observed(info, []soak.Sample{ok, node}, nil, "cp") {
+		t.Fatal("accepted a run without workload events")
+	}
+	late := ok
+	late.Time = info.DrainStart.Add(time.Nanosecond)
+	if !observed(info, []soak.Sample{ok, node, late}, events, "cp") {
+		t.Fatal("late request from a steady batch invalidated a covered run")
+	}
+	if observed(info, []soak.Sample{node, late}, events, "cp") {
+		t.Fatal("late request substituted for missing steady coverage")
+	}
 	for _, target := range info.Targets {
 		failed := soak.Sample{Target: target, Phase: soak.PhaseSteady, Time: start.Add(4 * time.Second), Error: "status"}
-		if !observed(info, []soak.Sample{ok, node, failed}, "cp") {
+		if !observed(info, []soak.Sample{ok, node, failed}, events, "cp") {
 			t.Fatal("valid interleaving with a failed scrape rejected", target)
 		}
-		if observed(info, []soak.Sample{failed, ok, node}, "cp") {
+		if observed(info, []soak.Sample{failed, ok, node}, events, "cp") {
 			t.Fatal("ignored out-of-order failed scrape", target)
 		}
 		final := soak.Sample{Target: target, Phase: soak.PhaseFinal, Time: info.DrainStart, Error: "status"}
+		early := final
+		early.Time = info.DrainStart.Add(-time.Nanosecond)
+		if observed(info, []soak.Sample{ok, node, early}, events, "cp") {
+			t.Fatal("accepted failed final scrape before drain", target)
+		}
 		drain := final
 		drain.Phase, drain.Time = soak.PhaseDrain, info.Finished
-		if observed(info, []soak.Sample{ok, node, final, drain}, "cp") {
+		if observed(info, []soak.Sample{ok, node, final, drain}, events, "cp") {
 			t.Fatal("accepted a phase regression", target)
 		}
 	}

@@ -107,3 +107,40 @@ func TestCombinedSoakInvalidIncidentScrape(t *testing.T) {
 		}
 	}
 }
+
+func TestIncidentScrapeWindow(t *testing.T) {
+	values := map[string]float64{
+		"shapebox_capacity_reserved_machines": 1,
+		"shapebox_node_host_oom_kills_total":  0,
+	}
+	base := Sample{Time: at(1), Target: "cp", Phase: PhaseBaseline, OK: true, Values: values}
+	steady := Sample{Time: at(2), Target: "cp", Phase: PhaseSteady, OK: true, Values: values}
+	final := Sample{Time: at(3), Target: "cp", Phase: PhaseFinal, OK: true, Values: values}
+	bad := func(n int, phase string) Sample {
+		return Sample{Time: at(n), Target: "cp", Phase: phase, Error: "invalid_host_oom_kills"}
+	}
+	for _, tc := range []struct {
+		name    string
+		samples []Sample
+		failed  string
+	}{
+		{"superseded baseline", []Sample{bad(0, PhaseBaseline), base, steady, final}, ""},
+		{"tied baseline", []Sample{base, bad(1, PhaseBaseline), steady, final}, "host_oom_kills"},
+		{"after successful final", []Sample{base, steady, final, bad(4, PhaseFinal)}, "host_oom_kills"},
+		{"only final malformed", []Sample{base, steady, bad(3, PhaseFinal)}, "leak_checks"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rep := Evaluate(RunInfo{Tolerances: Tolerances{ScrapeFailure: 0.5}}, tc.samples, []Event{{Phase: PhaseSteady, Action: "create", Outcome: "success"}})
+			if c := check(rep, "scrape_failure_ratio"); c == nil || c.Status != "pass" || c.Final == 0 {
+				t.Fatalf("malformed scrape must still count toward tolerance: %+v", c)
+			}
+			if tc.failed == "" {
+				if c := check(rep, "host_oom_kills"); c == nil || c.Status != "pass" || !rep.Pass {
+					t.Fatalf("early failure tainted a clean window: %+v", rep.Checks)
+				}
+			} else if c := check(rep, tc.failed); c == nil || c.Status != "fail" || rep.Pass {
+				t.Fatalf("expected %s to fail: %+v", tc.failed, rep.Checks)
+			}
+		})
+	}
+}

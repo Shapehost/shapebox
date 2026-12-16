@@ -340,13 +340,16 @@ func checkIncidentCounter(target string, t *targetSamples, name, metric string, 
 	var seen, observed, incomplete, increased bool
 	labelPrefix := metric + "{"
 	for _, s := range t.all {
-		// A malformed counter is evidence of a failed check even when the
-		// scrape failure ratio is tolerated or a peer supplies the endpoint.
+		if s.Time.Before(t.lastBaseline.Time) {
+			continue
+		}
+		// A malformed final attempt can follow the last successful final.
+		// Check it even when a peer supplies the endpoint.
 		if s.Error == "invalid_"+name {
 			add(Check{Name: name, Target: target, Status: "fail", Detail: "duplicate or nonfinite incident counter"})
 			return
 		}
-		if !s.OK || s.Time.Before(t.lastBaseline.Time) || s.Time.After(t.lastFinal.Time) {
+		if !s.OK || s.Time.After(t.lastFinal.Time) {
 			continue
 		}
 		for k := range s.Values {
