@@ -4753,3 +4753,21 @@ expiry prevented the lookup itself. PostgreSQL stopped and both vet
 configurations passed for previeworigin and machines. No public DNS
 traffic or changes occurred. The [live checks](../../design/customer-preview-domains.md#direct-txt-observation-on-16-december)
 remain open for L17.
+
+## Offline certificate coverage on 16 December
+
+At `b15252745`, three race-enabled previeworigin runs passed in 2.206
+seconds, including [TestCustomerCertificateWindow](../../../internal/previeworigin/customer_certificate_window_test.go).
+Synthetic chains covered expiry at each level, split trust intervals,
+wrong names, key reuse and extra or reordered issuers. Both ordinary
+and integration-tagged vet passed. L17 remains open pending live
+[certificate and gateway evidence](../../design/customer-preview-domains.md#certificate-coverage-for-a-planned-window).
+
+## Selected host coverage on 16 December
+
+At `e1c8393ec`, all 12 [campaign checker tests](../../../scripts/lab/test_lw18_campaigns.py)
+passed. A pair from an older release counted as zero for the selected
+release. A substitute host, a repeated alias or two partial runs could
+not supply missing coverage. The legacy array report stayed unchanged.
+These synthetic ledgers establish no physical independence or installed
+results. G0 still needs the two reviewed hosts and original receipts.

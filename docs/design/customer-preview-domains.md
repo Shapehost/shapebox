@@ -200,6 +200,16 @@ base must come from trusted configuration. The project owner or administrator
 needs a live session. An operator who can open an existing route cannot
 reserve a registration.
 
+Keep this operation internal. It creates a permanent claim before TXT
+proof. A project administrator could otherwise reserve a registration
+belonging to another customer. For a bounded pilot, a proposed safeguard
+is to match a trusted operator assignment for the exact installation,
+project, dedicated registration and canonical origin before inserting a
+claim. Recheck that assignment under the reservation locks and again at
+proof and activation. This safeguard remains unimplemented. An open
+self-service flow would need a way to prove ownership before making an
+exclusive claim.
+
 The [registration comparison](../../internal/previeworigin/customer_registration.go)
 uses the label above the ICANN suffix, even when private suffix rules
 give two children different browser sites. It rejects an unknown suffix,
@@ -272,3 +282,18 @@ delegation or validate DNSSEC. The tests used in-memory connections and
 an injected reader. Live provider responses, independent delegation
 review, changes to operator approvals during lookup, public wildcard
 TLS and gateway activation still require separate evidence.
+
+## Certificate coverage for a planned window
+
+The [offline check](../../internal/previeworigin/customer_certificate_window.go)
+takes leaf-first DER chains for the existing dashboard and every customer,
+plus a dedicated trust pool built from reviewed anchors. For each host,
+one server-authentication path must cover the whole planned interval,
+including the root. The root may be omitted from the supplied chain.
+Unrelated certificates, reordered issuers and two paths that each cover
+only part of the window fail the check.
+
+The customer wildcard and separate public key checks still apply.
+Dashboard hostname verification allows additional names on its certificate.
+Review those names separately. A snapshot cannot prove key possession,
+revocation status, renewal or which chain a live gateway serves.
