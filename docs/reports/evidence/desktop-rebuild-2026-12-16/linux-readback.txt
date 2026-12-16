@@ -1,0 +1,12 @@
+linux candidate-u9YLNuHQ candidate-csNuiDcw
+identical root.ext4
+identical data.ext4
+identical packages.tsv
+identical apt-inputs.sha256
+  126 candidate-u9YLNuHQ/packages.tsv
+   57 candidate-u9YLNuHQ/apt-inputs.sha256
+  183 total
+/dev/vdb /data ext4 defaults 0 0
+root.ext4.normalization.json differing fields ['image_before_sha256']
+data.ext4.normalization.json differing fields []
+build-manifest.json differing fields ['inputs']

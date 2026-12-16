@@ -39,9 +39,19 @@ func TestInventorySignature(t *testing.T) {
 	if err := run([]string{"verify", evidence, dec15, key, sig}, &out); err != nil || out.Len() == 0 {
 		t.Fatal("verification failed", err)
 	}
+	newer, err := message(evidence, dec16)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(newer)) != "86bf9456581357562126f9fe1add264211fa2429303180d83477707d8f2dbd6a" {
+		t.Fatal("second inventory changed", err)
+	}
+	out.Reset()
+	if err := run([]string{"verify", evidence, dec16, key, sign(newer)}, &out); err != nil || out.Len() == 0 {
+		t.Fatal("second verification failed", err)
+	}
 	wrongDomain := bytes.Replace(msg.Bytes(), []byte(domain), []byte("shapebox/release-manifest/v1\x00"), 1)
 	for _, args := range [][]string{
 		{"verify", evidence, dec15, key, sign(wrongDomain)},
+		{"verify", evidence, dec16, key, sig},
+		{"verify", evidence, dec15, key, sign(newer)},
 		{"verify", evidence, dec15, key, sign(append(bytes.Clone(msg.Bytes()), '\n'))},
 		{"verify", evidence, dec15, key, sig[:126]},
 		{"verify", evidence, dec15, key[:62], sig},
@@ -59,10 +69,15 @@ func TestInventorySignature(t *testing.T) {
 }
 
 func TestAllRecordsRequired(t *testing.T) {
+	for source, count := range map[string]int{dec15: 4, dec16: 6} {
+		t.Run(source, func(t *testing.T) { checkRecords(t, source, count) })
+	}
+}
+func checkRecords(t *testing.T, source string, count int) {
 	dir := t.TempDir()
-	docs, err := reviewed(dec15)
-	if err != nil || len(docs) != 4 {
-		t.Fatal("expected four records", err)
+	docs, err := reviewed(source)
+	if err != nil || len(docs) != count {
+		t.Fatal("unexpected record count", err)
 	}
 	copyRecord := func(name string) {
 		t.Helper()
@@ -77,13 +92,13 @@ func TestAllRecordsRequired(t *testing.T) {
 	for _, item := range docs {
 		copyRecord(item.Name)
 	}
-	if _, err := message(dir, dec15); err != nil {
+	if _, err := message(dir, source); err != nil {
 		t.Fatal(err)
 	}
 	refused := func() {
 		t.Helper()
 		var output bytes.Buffer
-		if err := run([]string{"prepare", dir, dec15}, &output); err == nil || output.Len() != 0 {
+		if err := run([]string{"prepare", dir, source}, &output); err == nil || output.Len() != 0 {
 			t.Fatal("accepted changed evidence")
 		}
 	}

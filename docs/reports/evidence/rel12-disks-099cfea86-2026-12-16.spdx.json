@@ -1,0 +1,140 @@
+{
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "comment": "Unsigned records only. No artifact bytes verified or joint installation established.",
+  "creationInfo": {
+    "created": "1970-01-01T00:00:00Z",
+    "creators": [
+      "Tool: guest_spdx.py"
+    ]
+  },
+  "dataLicense": "CC0-1.0",
+  "documentDescribes": [
+    "SPDXRef-linux-minimal-root.ext4",
+    "SPDXRef-linux-minimal-data.ext4",
+    "SPDXRef-linux-desktop-root.ext4",
+    "SPDXRef-linux-desktop-data.ext4",
+    "SPDXRef-kernel",
+    "SPDXRef-firecracker",
+    "SPDXRef-jailer"
+  ],
+  "documentNamespace": "https://spdx.org/spdxdocs/shapebox-retained-a003ada3a67ca313cd598b5773fe49e2d8486b36a718f8bf7fc8acdfeb2deb44",
+  "name": "shapebox-retained-linux-amd64-artifacts",
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-linux-minimal-root.ext4",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "40d9f2abdf6ded3617bce615cb9a16b92a5b9dad31c36e15511a053a76864596"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "linux-minimal-root.ext4",
+      "sourceInfo": "099cfea86 rebuild, paired verifier SHA256: de460ad2554d3dcdd6e4d165b4c3a2e85e0887978156fd93f60f0152df965b21, 78123f5d2910f859ece7be4216cfaba6ac39a174f8365fcc10084fed0b98cbde"
+    },
+    {
+      "SPDXID": "SPDXRef-linux-minimal-data.ext4",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "linux-minimal-data.ext4",
+      "sourceInfo": "099cfea86 rebuild, paired verifier SHA256: de460ad2554d3dcdd6e4d165b4c3a2e85e0887978156fd93f60f0152df965b21, 78123f5d2910f859ece7be4216cfaba6ac39a174f8365fcc10084fed0b98cbde"
+    },
+    {
+      "SPDXID": "SPDXRef-linux-desktop-root.ext4",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "25d83c153ba03debefb1f9ae817bbc10de23c53c74e8a6a96b68a2b56c193916"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "linux-desktop-root.ext4",
+      "sourceInfo": "099cfea86 rebuild, paired verifier SHA256: 26160c58f17bf3051f033821c466aa41f1792d55f3626ed4d971e6eaa18bbeda, 0edfeab0822add6e81419bb5522f67fb5c7ac9363dae48ef9f4ecdf60d2361c0"
+    },
+    {
+      "SPDXID": "SPDXRef-linux-desktop-data.ext4",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "543a7a2d4a43a49f40257e9f8c425b07447d27be1f0e7222777dfddb7e69f828"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "linux-desktop-data.ext4",
+      "sourceInfo": "099cfea86 rebuild, paired verifier SHA256: 26160c58f17bf3051f033821c466aa41f1792d55f3626ed4d971e6eaa18bbeda, 0edfeab0822add6e81419bb5522f67fb5c7ac9363dae48ef9f4ecdf60d2361c0"
+    },
+    {
+      "SPDXID": "SPDXRef-kernel",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "kernel",
+      "sourceInfo": "Separate November Linux smoke record SHA256: 5d345712338a60d8dddd45aa1b7f76393b9bcb0018643371302eda7aa22a5e56",
+      "versionInfo": "6.1.155"
+    },
+    {
+      "SPDXID": "SPDXRef-firecracker",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "firecracker",
+      "sourceInfo": "Separate November Linux smoke record SHA256: 5d345712338a60d8dddd45aa1b7f76393b9bcb0018643371302eda7aa22a5e56",
+      "versionInfo": "1.16.0"
+    },
+    {
+      "SPDXID": "SPDXRef-jailer",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "jailer",
+      "sourceInfo": "Separate November Linux smoke record SHA256: 5d345712338a60d8dddd45aa1b7f76393b9bcb0018643371302eda7aa22a5e56",
+      "versionInfo": "1.16.0"
+    }
+  ],
+  "spdxVersion": "SPDX-2.3"
+}

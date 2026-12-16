@@ -20,6 +20,8 @@ import (
 const domain = "shapebox/inventory-evidence/v1\x00"
 const dec15 = "4b4fd2469c6d896c8b33319b070bdc7647214b33"
 
+const dec16 = "099cfea86a52a515d07a9c2e60eaacddbbc9894c"
+
 type record struct {
 	Name   string `json:"name"`
 	SHA256 string `json:"sha256"`
@@ -33,6 +35,14 @@ type inventory struct {
 func reviewed(source string) ([]record, error) {
 	var docs []record
 	switch source {
+	case dec16:
+		docs = []record{
+			{"rel12-minimal-099cfea86-2026-12-16.spdx.json", "c4152bca8c01c7a803d2d3505cb9d5ba7f5344758464e5de09eee3d91f53df16"},
+			{"rel12-desktop-099cfea86-2026-12-16.spdx.json", "c3eef963385af97c404afe4b3666db47f4a3f368bd621112ec25e3580faac4a0"},
+			{"rel12-disks-099cfea86-2026-12-16.spdx.json", "5b7d1a675fb403c971904108750406a3b6f9f49448d9f0177cda8270169237d5"},
+			{"rel12-runtime-2026-12-16.spdx.json", "7436295c57bc6527092d8f38d7edf769de832330251228f63ddd94bac7741c44"},
+			{"rel12-compose-postgres-amd64-2026-12-16.spdx.json", "39e15db8eb7b1f22ef2d5c7c80cca64f46d23b4755e0ef24247356b3f8165d6f"},
+		}
 	case dec15:
 		docs = []record{
 			{"rel12-minimal-4b4fd2469-2026-12-15.spdx.json", "a9bc0a58114f59d532e75fdabf55ec39666ad5079bbb897ec6dec856102b83ec"},
