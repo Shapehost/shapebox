@@ -1,6 +1,6 @@
 """Render unsigned SPDX 2.3 inventories. Optionally compare local runtime files and offline disk pairs."""
 import argparse
-from contextlib import ExitStack
+from contextlib import contextmanager, ExitStack
 import hashlib
 import json
 import os
@@ -168,11 +168,16 @@ def disk_identity(info):
             info.st_ctime_ns, info.st_mtime_ns)
 
 
-def checked_disks(disks, retained):
-    """Keep both directories and all four disk files open throughout the comparison."""
-    minimal, desktop = disks
+CANDIDATES_099CFEA86 = ('candidate-u9YLNuHQ', 'candidate-SDjdN59j',
+                        'candidate-csNuiDcw', 'candidate-mk6JG2Yw')
+
+
+@contextmanager
+def pinned_disk_sets(*sets):
+    """Hold all named inputs across every comparison and check them again before returning."""
     pins = []
-    files = []
+    identities = set()
+    groups = []
     with ExitStack() as stack:
         def pin(name, parent=None, size=None):
             flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
@@ -182,29 +187,51 @@ def checked_disks(disks, retained):
             if size is not None:
                 require(stat.S_ISREG(info.st_mode) and info.st_size == size, 'invalid disk file')
             identity = disk_identity(info)
+            if len(sets) > 1:
+                key = (info.st_dev, info.st_ino)
+                require(key not in identities, 'reused disk or candidate directory')
+                identities.add(key)
             require(disk_identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) == identity,
                     'disk set changed during open')
             pins.append((fd, name, parent, identity))
             return fd
 
-        for template, directory in [('minimal', minimal), ('desktop', desktop)]:
-            directory_fd = pin(directory)
-            for filename, size in DISK_BYTES[template].items():
-                item = retained['linux-' + template + '-' + filename]
-                files.append((pin(filename, directory_fd, size), size, item))
+        for minimal, desktop in sets:
+            files = []
+            for template, directory in [('minimal', minimal), ('desktop', desktop)]:
+                directory_fd = pin(directory)
+                for filename, size in DISK_BYTES[template].items():
+                    name = 'linux-' + template + '-' + filename
+                    files.append((pin(filename, directory_fd, size), size, name))
+            groups.append(files)
 
-        for fd, size, item in files:
-            check_disk(fd, size, item['checksums'][0]['checksumValue'])
+        yield groups
         # A previous disk or its containing directory may have been replaced
         # while another disk was read. Check children before their parents.
         for fd, name, parent, identity in reversed(pins):
             named = os.stat(name, dir_fd=parent, follow_symlinks=False)
             require(disk_identity(named) == identity and disk_identity(os.fstat(fd)) == identity,
                     'disk set changed during comparison')
-    return [item for _, _, item in files]
 
 
 def checked_runtime(evidence, runtime_dir, agent, rebuild=False, disks=None):
+    if disks is None:
+        return runtime_document(evidence, runtime_dir, agent, rebuild, None)
+    with pinned_disk_sets(disks) as (files,):
+        return runtime_document(evidence, runtime_dir, agent, rebuild, files)
+
+
+def checked_both_sets(evidence, runtime_dir, agent, directories):
+    require(tuple(path.name for path in directories) == CANDIDATES_099CFEA86,
+            'unexpected candidate names or order')
+    with pinned_disk_sets(directories[:2], directories[2:]) as (first, second):
+        left = runtime_document(evidence, runtime_dir, agent, '099cfea86', first)
+        right = runtime_document(evidence, runtime_dir, agent, '099cfea86', second)
+        require(left == right, 'runtime inventories differ')
+    return left
+
+
+def runtime_document(evidence, runtime_dir, agent, rebuild, files):
     """Emit only the packages whose bytes were read. Never infer a disk match."""
     require(not runtime_dir.is_symlink(), 'invalid runtime directory')
     retained = {p['name']: p for p in companion(evidence, rebuild)['packages']}
@@ -238,8 +265,10 @@ def checked_runtime(evidence, runtime_dir, agent, rebuild=False, disks=None):
                               ', '.join(documents.values()))
     packages.append(embedded)
     comment = 'Unsigned local SHA256 comparison only. No disk bytes, signatures or installation verified.'
-    if disks is not None:
-        for item in checked_disks(disks, retained):
+    if files is not None:
+        for fd, size, name in files:
+            item = retained[name]
+            check_disk(fd, size, item['checksums'][0]['checksumValue'])
             item['sourceInfo'] += '. Local file SHA256 matched.'
             packages.append(item)
         comment = 'Unsigned local SHA256 comparison of runtime and both disk pairs. No signatures or installation verified.'
@@ -252,24 +281,38 @@ def checked_runtime(evidence, runtime_dir, agent, rebuild=False, disks=None):
                 documentDescribes=[p['SPDXID'] for p in packages], packages=packages)
 
 
-if __name__ == '__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--companion', type=Path, required=True, metavar='EVIDENCE_DIRECTORY')
     parser.add_argument('--check-runtime', nargs=2, type=Path, metavar=('RUNTIME_DIRECTORY', 'GUEST_AGENT'),
                         help='verify vmlinux, firecracker, jailer and the guest agent')
-    parser.add_argument('--check-disks', nargs=2, type=Path, metavar=('MINIMAL_DIRECTORY', 'DESKTOP_DIRECTORY'),
-                        help='also read root.ext4 and data.ext4 in each directory with --check-runtime')
+    disks = parser.add_mutually_exclusive_group()
+    disks.add_argument('--check-disks', nargs=2, type=Path, metavar=('MINIMAL_DIRECTORY', 'DESKTOP_DIRECTORY'),
+                       help='also read root.ext4 and data.ext4 in each directory with --check-runtime')
+    disks.add_argument('--check-both-sets', nargs=4, type=Path,
+                       metavar=('MINIMAL_M', 'DESKTOP_A', 'MINIMAL_N', 'DESKTOP_B'),
+                       help='verify both sets of distinct 16 December candidates together')
     builds = parser.add_mutually_exclusive_group()
     builds.add_argument('--rebuild-4b4fd2469', dest='rebuild', action='store_true',
                         help='use the 15 December disk pairs and both guest inventories')
     builds.add_argument('--rebuild-099cfea86', dest='rebuild', action='store_const', const='099cfea86',
                         help='use the 16 December disk pairs and both guest inventories')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.check_disks and not args.check_runtime:
         parser.error('--check-disks requires --check-runtime')
+    if args.check_both_sets and (not args.check_runtime or args.rebuild != '099cfea86'):
+        parser.error('--check-both-sets requires --check-runtime and --rebuild-099cfea86')
     try:
-        result = (checked_runtime(args.companion, *args.check_runtime, rebuild=args.rebuild, disks=args.check_disks)
-                  if args.check_runtime else companion(args.companion, args.rebuild))
+        if args.check_both_sets:
+            result = checked_both_sets(args.companion, *args.check_runtime, args.check_both_sets)
+        elif args.check_runtime:
+            result = checked_runtime(args.companion, *args.check_runtime, rebuild=args.rebuild, disks=args.check_disks)
+        else:
+            result = companion(args.companion, args.rebuild)
     except (OSError, ValueError, KeyError, TypeError):
         parser.error('unreadable or inconsistent artifact records')
     print(json.dumps(result, sort_keys=True, indent=2))
+
+
+if __name__ == '__main__':
+    main()

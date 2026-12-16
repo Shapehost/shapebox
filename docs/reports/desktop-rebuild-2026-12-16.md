@@ -134,7 +134,7 @@ an eight-package SPDX document. On an authorized offline host, identify
 the four original candidate directories from their build records. Keep
 the disks unmounted and read-only. Each directory must contain regular
 files named `root.ext4` and `data.ext4`. Check the two independent sets
-in this order, without reusing a directory for the second run.
+in this order, keeping the original directory names.
 
 | Set | Minimal directory | Desktop directory |
 | --- | --- | --- |
@@ -144,23 +144,25 @@ in this order, without reusing a directory for the second run.
 Set those four variables to the corresponding absolute paths. Use the same
 `RUNTIME` and `AGENT` as in [inventory replay](#inventory-replay) and an
 empty output directory `OUT` outside the inputs. From the trusted checkout,
-run both comparisons and require identical output.
+run the paired comparison once. Retain the output only on exit 0.
 
 ```sh
-set -eu
-d=docs/reports/evidence
-python3 -IB scripts/release/guest_spdx.py --companion "$d" --rebuild-099cfea86 \
-  --check-runtime "$RUNTIME" "$AGENT" --check-disks "$MINIMAL_M" "$DESKTOP_A" \
-  > "$OUT/first.spdx.json"
-python3 -IB scripts/release/guest_spdx.py --companion "$d" --rebuild-099cfea86 \
-  --check-runtime "$RUNTIME" "$AGENT" --check-disks "$MINIMAL_N" "$DESKTOP_B" \
-  > "$OUT/second.spdx.json"
-cmp "$OUT/first.spdx.json" "$OUT/second.spdx.json"
+(
+  set -euC
+  umask 077
+  python3 -IB scripts/release/guest_spdx.py --companion docs/reports/evidence --rebuild-099cfea86 \
+    --check-runtime "$RUNTIME" "$AGENT" \
+    --check-both-sets "$MINIMAL_M" "$DESKTOP_A" "$MINIMAL_N" "$DESKTOP_B" \
+    > "$OUT/paired.spdx.json"
+)
 ```
 
-Each run streams 8 GiB of disk bytes. The verifier holds both directories
-and all four disk files open during hashing and rechecks their identities
-and names. These observations cannot prove continuous immutability or
+The verifier checks the candidate names and order. It opens four distinct
+directories and eight distinct disks before hashing, streams 8 GiB per
+set and rechecks file and directory identities and names after both reads.
+It emits one document only if both inventories match. Separate
+`--check-disks` runs cannot detect reuse across sets.
+These observations cannot prove continuous immutability or
 independent build provenance. Validate the matching document against SPDX
 2.3 and record its SHA-256 and both input sets. Expect the kernel,
 Firecracker, jailer, guest agent and four disks. Keep the unsigned result

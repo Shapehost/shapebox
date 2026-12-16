@@ -1,5 +1,6 @@
 """Run with python3 -I -B scripts/release/test_guest_inventory.py."""
 from copy import deepcopy
+import io
 import json
 from pathlib import Path
 import shutil
@@ -172,6 +173,8 @@ class Inventory(unittest.TestCase):
             self.assertEqual(len(result['documentDescribes']), 8)
             self.assertEqual(len(result['packages']), 8)
             self.assertNotIn(str(self.root), json.dumps(result))
+            if rebuild == '099cfea86':
+                self.check_both_sets(disks, agent, result)
             self.check_disk_set_changes(check, disks, result)
             for directory in disks:
                 for name in sizes[directory.name]:
@@ -196,6 +199,57 @@ class Inventory(unittest.TestCase):
                 check()
         for path, data in originals.items():
             path.write_bytes(data)
+
+    def check_both_sets(self, disks, agent, result):
+        names = ('candidate-u9YLNuHQ', 'candidate-SDjdN59j', 'candidate-csNuiDcw', 'candidate-mk6JG2Yw')
+        candidates = [shutil.copytree(source, self.root / name) for source, name in zip(disks * 2, names)]
+        args = ['--companion', str(self.root), '--rebuild-099cfea86', '--check-runtime', str(self.root),
+                str(agent), '--check-both-sets', *map(str, candidates)]
+
+        def refused(argv):
+            with patch('sys.stdout', new_callable=io.StringIO) as out, patch('sys.stderr', new_callable=io.StringIO):
+                with self.assertRaises(SystemExit) as failure:
+                    guest_spdx.main(argv)
+                self.assertEqual(failure.exception.code, 2)
+                self.assertEqual(out.getvalue(), '')
+
+        with patch('sys.stdout', new_callable=io.StringIO) as out:
+            guest_spdx.main(args)
+            self.assertEqual(json.loads(out.getvalue()), result)
+        refused(args[:2] + args[3:])  # Missing build.
+        refused(args[:3] + args[6:])  # Missing runtime.
+        refused(args + ['--check-disks', *args[-4:-2]])
+        refused(args[:-4] + args[-2:] + args[-4:-2])
+        refused(args[:-2] + args[-4:-2])
+
+        first = candidates[0] / 'root.ext4'
+        duplicate = candidates[2] / 'root.ext4'
+        duplicate.unlink()
+        duplicate.hardlink_to(first)
+        with patch.object(guest_spdx, 'check_disk') as read:
+            refused(args)
+            read.assert_not_called()
+        duplicate.unlink()
+        shutil.copyfile(first, duplicate)
+
+        # Both sets must already be open at the first read and remain
+        # pinned through the last read, even for byte-identical replacements.
+        verify = guest_spdx.check_disk
+        for position, path in [(1, candidates[-1] / 'data.ext4'), (8, first)]:
+            reads = 0
+
+            def replace_after_read(*values):
+                nonlocal reads
+                verify(*values)
+                reads += 1
+                if reads == position:
+                    shutil.copyfile(path, self.root / 'next').replace(path)
+
+            with patch.object(guest_spdx, 'check_disk', replace_after_read):
+                refused(args)
+                self.assertEqual(reads, 8)
+        with patch.object(guest_spdx, 'runtime_document', side_effect=[result, dict(result, name='different')]):
+            refused(args)
 
     def check_disk_set_changes(self, check, disks, result):
         verify = guest_spdx.check_disk
