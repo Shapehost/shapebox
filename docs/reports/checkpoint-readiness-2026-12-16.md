@@ -252,3 +252,38 @@ After the final confirmation change, the full macOS package at
 `cc6ba8924` passed again in 156.755 s. It passed 128 top-level tests
 and 404 subtests. The same six ownership checks and two subprocess
 helpers skipped.
+
+## Related recovery and reporting checks
+
+At `be9f8527d`, the [joint inventory fixture](joint-inventory-2026-12-16.md)
+passed the single, restart, paired, warm and four-owner cases in 10.651 s.
+The race-enabled PostgreSQL parent and isolated Linux test workers ran
+through `bash scripts/lab/teardown-joint-test.sh colima`. The disposable
+database stopped cleanly. The fixture provides no teardown authority.
+
+All 17 focused Linux ARM64 tests below passed without skips using
+Go 1.27.3 with CGO disabled and without race instrumentation.
+
+| Finding | Evidence |
+| --- | --- |
+| [INS-40](../security/findings-register.md#ins-40) | Ten node client VMM exit tests and five machine store tests passed with no capabilities. PostgreSQL 16.16 used only a private Unix socket. |
+| [CKP-114](../security/findings-register.md#ckp-114) and [CKP-115](../security/findings-register.md#ckp-115) | `TestPublishedTransitionLifecycleDrain` passed in 17.46 s and `TestTransitionCleanedShutdownHistory` in 4.53 s. The drain test exercised a missing record, writer groups 61002 and 0, and four service fixture invocations. |
+
+All containers had networking disabled and no host mounts. The drain
+fixture used memory-backed temporary paths, unpacked test binaries without
+preserving archive ownership and required only `SETGID`, `CHOWN` and
+`DAC_OVERRIDE` for ownership checks. The review selection did not change.
+Installed exit accounting and the owner's G2 review remain open.
+
+At `b4920adeb`, a broader machine store run with Go 1.27.3 on macOS
+ARM64 and disposable PostgreSQL 16.16 passed 140 top-level tests in
+896.830 s. Only `TestTeardownJointOrdinaryInventory` skipped for lack
+of the separate Linux fixture. It passed with that fixture as described
+above. The private cluster used a Unix socket and was removed after use.
+Both vet modes passed for checkpoint, checkpoint publication, machines
+and node client packages.
+
+```sh
+go test -tags integration -race -count=1 -timeout 25m -shuffle=1797394513366164000 \
+  -run '^Test.*(Ordinary|Resume|Transition|Observ|CheckpointCollect|CheckpointRuntime)' ./internal/machines
+```
