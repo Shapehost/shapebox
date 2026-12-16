@@ -131,7 +131,7 @@ old-boot resume, they become cross-boot sites.
 | # | What is saved | Compared |
 | --- | --- | --- |
 | D1 | Published checkpoint provenance (device, inode) | `internal/checkpoint/damage_reader.go:311`: a mismatch is classified `ObjectSubstituted` |
-| D2 | Collection intents' directory identity | `internal/checkpoint/collection.go:352`, `internal/checkpoint/collection_ordinary_terminal.go:263`, `internal/checkpoint/collection_transition.go:225` |
+| D2 | Collection intents' directory identity | `internal/checkpoint/collection.go:386`, `internal/checkpoint/collection_ordinary_terminal.go:263`, `internal/checkpoint/collection_transition.go:225` |
 | D3 | Persistent ownership disks and jail (`internal/hostruntime/persistent_ownership.go:20`, written at `internal/hostruntime/persistent_ownership_linux.go:203`) | `internal/hostruntime/persistent_snapshot_linux.go:48`, `internal/hostruntime/persistent_snapshot_export_linux.go:49`. Snapshot create and export are also boot-gated today: the helper requires the current generation to equal the command's (`internal/localhelper/runtime_snapshot.go:70`, `internal/localhelper/runtime_snapshot_export.go:95`), and the generation hash covers the boot ID. |
 | D4 | Cold allocation metadata and import allocations | `internal/hostruntime/checkpoint_cold_drain.go:167`, `internal/hostruntime/publication_import_allocation_linux.go:198`, `:232` |
 

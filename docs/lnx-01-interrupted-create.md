@@ -23,7 +23,7 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
 
   It publishes the never-started stopped terminal that `failedCleanStart`
   publishes (`persistent.go:561`). The control plane then releases compute
-  only (`internal/machines/observations.go:214`); the disks stay charged until
+  only (`internal/machines/observations.go:258`); the disks stay charged until
   an ordinary deletion. It never signals or adopts a process.
 - **Empty journal directory is no history** ([LNX-20](security/findings-register.md#lnx-20),
   found by test). `Start` creates `persistent/` before its first intent
