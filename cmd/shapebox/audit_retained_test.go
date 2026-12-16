@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -252,5 +253,84 @@ func TestRetainedRowFraming(t *testing.T) {
 		if refused == valid || (valid && n != 1) {
 			t.Fatalf("suffix %q: count %d refusal %v", suffix, n, refused)
 		}
+	}
+}
+
+func TestAuditReviewRetainedExactAgeCut(t *testing.T) {
+	pub, installation, sign := checkpointTestSigner(t)
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	now := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-400 * 24 * time.Hour)
+	for _, tc := range []struct {
+		name          string
+		previous, cut int
+		times         []time.Time
+		exact         bool
+	}{
+		{"microsecond", 0, 1, []time.Time{cutoff, cutoff.Add(time.Microsecond)}, true},
+		{"all expired", 0, 2, []time.Time{cutoff, cutoff}, true},
+		{"younger", 0, 2, []time.Time{cutoff, cutoff.Add(time.Microsecond)}, false},
+		{"overdue", 0, 0, []time.Time{cutoff, now}, false},
+		{"clock correction", 0, 1, []time.Time{now, cutoff}, false},
+		{"future only", 0, 1, []time.Time{cutoff, now.Add(time.Microsecond)}, false},
+		{"later cut", 1, 2, []time.Time{cutoff, cutoff, now}, true},
+		{"later mixed", 1, 2, []time.Time{cutoff, now, cutoff}, false},
+		{"no expiry due", 1, 1, []time.Time{cutoff, now}, true},
+		{"empty suffix", 1, 1, []time.Time{cutoff}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var prev [32]byte
+			var lines, history bytes.Buffer
+			for i, at := range tc.times {
+				row := audit.Row{Seq: int64(i + 1), OccurredAt: at, Schema: audit.Schema, PrevHash: prev[:], Details: []byte("{}")}
+				row.RowHash = audit.Hash(row, row.PrevHash)
+				if i >= tc.previous {
+					if err := json.NewEncoder(&lines).Encode(row); err != nil {
+						t.Fatal(err)
+					}
+				}
+				prev = [32]byte(row.RowHash)
+				history.WriteString(sign(uint64(i+1), prev[:]))
+			}
+			args := []string{"audit", "review-retained", "--rows", filepath.Join(dir, "rows"), "--rows-sha256", write("rows", lines.Bytes()),
+				"--checkpoints", filepath.Join(dir, "history"), "--sha256", write("history", history.Bytes()), "--installation-id", fmt.Sprintf("%x", installation),
+				"--public-key", fmt.Sprintf("%x", pub), "--head-seq", fmt.Sprint(len(tc.times)), "--head-hash", fmt.Sprintf("%x", prev),
+				"--checked-at", now.Format(time.RFC3339), "--proposed-cut", fmt.Sprint(tc.cut)}
+			if tc.previous == 0 {
+				args = append(args, "--genesis")
+			} else {
+				args = append(args, "--previous-boundary", fmt.Sprint(tc.previous))
+			}
+			var out bytes.Buffer
+			if err := run(args, &out); err != nil || bytes.Contains(out.Bytes(), []byte("exact_age_cut")) {
+				t.Fatal("default report changed", err)
+			}
+			for _, extra := range [][]string{{"--require-exact-age-cut=false"}, {"--require-exact-age-cut", "--require-exact-age-cut"}} {
+				out.Reset()
+				if err := run(append(args, extra...), &out); err == nil || out.Len() != 0 {
+					t.Fatal("invalid option accepted")
+				}
+			}
+			out.Reset()
+			err := run(append(args, "--require-exact-age-cut"), &out)
+			if !tc.exact {
+				if err != errAuditAgeCut || commandFailure(err, io.Discard) != 1 || out.Len() != 0 {
+					t.Fatal("age conflict accepted", err)
+				}
+				return
+			}
+			var report checkpointReport
+			if err != nil || json.Unmarshal(out.Bytes(), &report) != nil || !report.ExactAgeCut || report.ProposedCut == nil ||
+				report.ProposedCut.Expired != int64(tc.cut-tc.previous) || report.ProposedCut.HoldStatus != "unknown" || report.ProposedCut.DeletionAuthorized {
+				t.Fatal("incorrect strict report", err)
+			}
+		})
 	}
 }

@@ -59,6 +59,24 @@ func checkSignedRetentionBoundary(t *testing.T, database string, boundary audit.
 			got.Retention.ExactBoundary != exact || got.Retention.DeletionAuthorized || got.Retention.HoldStatus != "unknown" {
 			t.Fatal("incorrect signed retention boundary", exact, err)
 		}
+		if exact {
+			for _, seq := range []int64{0, boundary.Seq, boundary.FirstRetainedSeq} {
+				out.Reset()
+				err := run(append(args, fmt.Sprintf("--proposed-cut=%d", seq), "--rows-pin", "--require-exact-age-cut"), &out)
+				if seq != boundary.Seq {
+					if err != errAuditAgeCut || out.Len() != 0 {
+						t.Fatal("age conflict yielded a report or row pin", seq, err)
+					}
+					continue
+				}
+				var matched checkpointReport
+				if err != nil || json.Unmarshal(out.Bytes(), &matched) != nil || !matched.ExactAgeCut ||
+					matched.RowsPin == nil || matched.ProposedCut == nil || matched.ProposedCut.DeletionAuthorized ||
+					matched.ProposedCut.Expired != boundary.Seq || matched.ProposedCut.HoldStatus != "unknown" {
+					t.Fatal("missing exact age cut", err)
+				}
+			}
+		}
 		// Keep the full database intact while rehearsing a second cut.
 		// The signed head is the first younger event after the expired prefix.
 		for _, pair := range [][2]int64{{boundary.Seq, boundary.Seq}, {boundary.Seq, boundary.FirstRetainedSeq}, {boundary.FirstRetainedSeq, boundary.FirstRetainedSeq}} {

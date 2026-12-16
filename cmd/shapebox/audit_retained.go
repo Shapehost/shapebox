@@ -17,7 +17,7 @@ import (
 	"github.com/shapehost/shapebox/internal/audit"
 )
 
-const retainedUsage = "usage: shapebox audit review-retained --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX --rows FILE --rows-sha256 HEX [--rows-bytes N] --head-seq N --head-hash HEX (--genesis | --previous-boundary N) --proposed-cut N --checked-at UTC"
+const retainedUsage = "usage: shapebox audit review-retained --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX --rows FILE --rows-sha256 HEX [--rows-bytes N] --head-seq N --head-hash HEX (--genesis | --previous-boundary N) --proposed-cut N --checked-at UTC [--require-exact-age-cut]"
 
 var errRetainedInput = errors.New("retained audit evidence invalid or does not match independent pins")
 
@@ -38,6 +38,7 @@ func auditReviewRetained(args []string, out io.Writer) error {
 		exactBytes = n
 		return nil
 	})
+	exactAge := requireExactAgeCutFlag(flags, retainedUsage)
 	var genesis bool
 	flags.BoolFunc("genesis", "", func(value string) error {
 		if genesis || value != "true" {
@@ -75,6 +76,9 @@ func auditReviewRetained(args []string, out io.Writer) error {
 		return usage
 	}
 	required := 11
+	if *exactAge {
+		required++
+	}
 	if exactBytes != 0 {
 		required++
 	}
@@ -121,6 +125,9 @@ func auditReviewRetained(args []string, out io.Writer) error {
 	if err != nil {
 		return errRetainedInput
 	}
+	if *exactAge && !exactAuditAgeCut(&review) {
+		return errAuditAgeCut
+	}
 	keyID := sha256.Sum256(key[:])
 	var unsigned int64 // The signed head must match the independent pin.
 	return json.NewEncoder(out).Encode(struct {
@@ -129,7 +136,8 @@ func auditReviewRetained(args []string, out io.Writer) error {
 		HeadHash   string `json:"head_hash"`
 	}{
 		checkpointReport: checkpointReport{
-			Result: audit.ResultPass, Installation: hex.EncodeToString(id[:]), InitialKeyID: hex.EncodeToString(keyID[:]),
+			ExactAgeCut: *exactAge,
+			Result:      audit.ResultPass, Installation: hex.EncodeToString(id[:]), InitialKeyID: hex.EncodeToString(keyID[:]),
 			Digest: hex.EncodeToString(checkpointPin[:]), LastSignedSeq: &head, UnsignedEvents: &unsigned, ProposedCut: &review,
 		},
 		RowsSHA256: hex.EncodeToString(rowPin[:]), HeadHash: hex.EncodeToString(headHash[:]),
