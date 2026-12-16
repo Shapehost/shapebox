@@ -4,10 +4,14 @@ import (
 	"context"
 	"os"
 	"path"
+	"runtime"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/shapehost/shapebox/internal/fsidentity"
+	"github.com/shapehost/shapebox/internal/inventorycodec"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
 
@@ -21,7 +25,9 @@ type inventoryOutputParent struct {
 	path            string
 	mount           uint64
 	data, workspace string
+	heldData        *os.File // Borrowed from the planner. Filesystem-only tests omit it.
 	excluded        []inventoryOutputExclusion
+	recovery        []serviceinstall.InstallRecord
 }
 
 func inventoryOutputName(path, data, workspace string) bool {
@@ -43,9 +49,34 @@ func inventoryOutputName(path, data, workspace string) bool {
 	return true
 }
 
-func pinInventoryOutputParent(ctx context.Context, root *fsys, path, data, workspace string) (*inventoryOutputParent, error) {
+// For use within a locked review after inventory verification. Never accept
+// recovery paths supplied separately from the reviewed installation plan.
+func (p *planner) pinInventoryOutputParent(path string, review verifiedInventory) (*inventoryOutputParent, error) {
+	if p == nil || !checkpointLive(p.ctx) || p.fs == nil || p.env.heldData == nil || p.shape != ShapeComplete ||
+		p.env.heldData.Name() != p.ip.Config.Installer.DataDir || review.preview.Version != 2 || review.preview.InstallPlanSHA256 != p.ip.Digest ||
+		serviceinstall.ValidatePlan(p.ip) != nil || p.ip.SmokeProfile == nil {
+		return nil, errInventoryPreview
+	}
+	raw := p.profileBytes(serviceinstall.TeardownConfigRoot+"/smoke-profile.json", *p.ip.SmokeProfile)
+	profile, err := inventorycodec.DecodeTeardownProfile(raw, maxConfigFile)
+	if err != nil {
+		return nil, errInventoryPreview
+	}
+	var recovery []serviceinstall.InstallRecord
+	if r := p.ip.RebootRecovery; r != nil {
+		recovery = append([]serviceinstall.InstallRecord{r.State}, r.Parents...)
+	}
+	return pinInventoryOutputDirectories(p.ctx, p.fs, path, p.ip.Config.Installer.DataDir, profile.Workspace, recovery, p.env.heldData)
+}
+
+func pinInventoryOutputDirectories(ctx context.Context, root *fsys, path, data, workspace string, recovery []serviceinstall.InstallRecord, heldData *os.File) (*inventoryOutputParent, error) {
 	if !checkpointLive(ctx) || root == nil || root.rootUID != 0 || !inventoryOutputName(path, data, workspace) {
 		return nil, errInventoryPreview
+	}
+	for _, r := range recovery {
+		if path == r.Path || strings.HasPrefix(path, r.Path+"/") {
+			return nil, errInventoryPreview
+		}
 	}
 	var storage unix.Statfs_t
 	mount, err := statxMountID(root.root, "")
@@ -54,7 +85,7 @@ func pinInventoryOutputParent(ctx context.Context, root *fsys, path, data, works
 			storage.Type != unix.BTRFS_SUPER_MAGIC && storage.Type != unix.TMPFS_MAGIC) {
 		return nil, errInventoryPreview
 	}
-	p := &inventoryOutputParent{root: root.root, path: path, mount: mount, data: data, workspace: workspace}
+	p := &inventoryOutputParent{root: root.root, path: path, mount: mount, data: data, workspace: workspace, recovery: recovery, heldData: heldData}
 	if !p.walk(ctx, true) || !p.matches(ctx) {
 		p.close()
 		return nil, errInventoryPreview
@@ -141,10 +172,44 @@ func openOutputExclusion(fs *fsys, tree string, required bool) (inventoryOutputE
 	}
 }
 
-// DATA and the workspace must exist. Optional installation roots can be
+// Match the freshly opened DATA exclusion to the borrowed lock descriptor.
+// Probe through the independent description first, as in pinInventoryRoot,
+// so a missing or shared lock cannot pass by being acquired or upgraded.
+func (p *inventoryOutputParent) dataLocked(named int) bool {
+	defer runtime.KeepAlive(p.heldData)
+	fd := int(p.heldData.Fd())
+	held, ok := pairedRootComponent(fd, p.data)
+	live, found := pairedRootComponent(named, p.data)
+	if !ok || !found || held != live || held.Mode != 0700 {
+		return false
+	}
+	mount, err := statxMountID(fd, "")
+	other, e := statxMountID(named, "")
+	return err == nil && e == nil && mount != 0 && mount == other &&
+		unix.Flock(named, unix.LOCK_SH|unix.LOCK_NB) == unix.EWOULDBLOCK &&
+		unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) == nil
+}
+
+// Compare with the installation record on each walk. A chmod or chown
+// affects both held and newly opened descriptors of the same directory.
+func inventoryRecoveryMatches(fd int, expected serviceinstall.InstallRecord) bool {
+	current, ok := pairedRootComponent(fd, expected.Path)
+	if !ok || current.Identity.Inode != expected.Inode || current.UID != expected.UID ||
+		current.GID != expected.GID || current.Mode&0777 != expected.Mode {
+		return false
+	}
+	stamp, err := fsidentity.ObserveFD(fd, current.Identity.Device)
+	return err == nil && expected.Stamp.Matches(expected.Device, current.Identity.Device, stamp)
+}
+
+// DATA, workspace and recovery roots must exist. Optional installation roots can be
 // absent, but their presence and identity must remain stable across walks.
 func (p *inventoryOutputParent) exclusions(ctx context.Context, pin bool) bool {
 	forbidden := append(ForbiddenOutputRoots(p.data), p.workspace)
+	recoveryStart := len(forbidden)
+	for _, record := range p.recovery {
+		forbidden = append(forbidden, record.Path)
+	}
 	mounts, err := mountPoints()
 	if err != nil || len(mounts) == 0 || len(mounts) > maxListing || (!pin && len(p.excluded) != len(forbidden)) {
 		return false
@@ -154,7 +219,7 @@ func (p *inventoryOutputParent) exclusions(ctx context.Context, pin bool) bool {
 		if !checkpointLive(ctx) {
 			return false
 		}
-		current, ok := openOutputExclusion(&fs, tree, tree == p.data || tree == p.workspace)
+		current, ok := openOutputExclusion(&fs, tree, i >= recoveryStart || tree == p.data || tree == p.workspace)
 		if !ok {
 			return false
 		}
@@ -170,6 +235,12 @@ func (p *inventoryOutputParent) exclusions(ctx context.Context, pin bool) bool {
 			if !ok || !found || original != live || heldErr != nil || currentErr != nil || heldMount != currentMount {
 				return false
 			}
+		}
+		if tree == p.data && p.heldData != nil && !p.dataLocked(current.fd) {
+			return false
+		}
+		if i >= recoveryStart && !inventoryRecoveryMatches(current.fd, p.recovery[i-recoveryStart]) {
+			return false
 		}
 		if current.prefix != tree {
 			if !missingOutputSeparate(current.fd, p.dirs[len(p.dirs)-1]) {

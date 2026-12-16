@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
 
@@ -41,8 +42,29 @@ func TestInventoryOutputBindAliases(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
+	t.Run("recovery parent", func(t *testing.T) {
+		// The optional installation root under /opt is absent. Its alias
+		// /optional/child is safe below, until /opt itself is protected.
+		var st unix.Stat_t
+		if err := unix.Stat("/fixture/opt", &st); err != nil {
+			t.Fatal(err)
+		}
+		recovery := []serviceinstall.InstallRecord{{Path: "/opt", Device: st.Dev, Inode: st.Ino, UID: st.Uid, GID: st.Gid, Mode: st.Mode & 0777}}
+		independent, err := pinInventoryOutputDirectories(ctx, fs, "/outside/request", "/data", "/workspace", recovery, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer independent.close()
+		pin, err := pinInventoryOutputDirectories(ctx, fs, "/optional/child/request", "/data", "/workspace", recovery, nil)
+		if pin != nil {
+			pin.close()
+		}
+		if pin != nil || err != errInventoryPreview {
+			t.Fatal("recovery alias accepted")
+		}
+	})
 	t.Run("nested", func(t *testing.T) {
-		pin, err := pinInventoryOutputParent(ctx, fs, "/outside\u00a0/sub/request", "/extra", "/workspace")
+		pin, err := pinInventoryOutputDirectories(ctx, fs, "/outside\u00a0/sub/request", "/extra", "/workspace", nil, nil)
 		if pin != nil {
 			pin.close()
 		}
@@ -63,7 +85,7 @@ func TestInventoryOutputBindAliases(t *testing.T) {
 		{"/opt/child/request", false},
 	} {
 		t.Run(tc.name[1:], func(t *testing.T) {
-			pin, err := pinInventoryOutputParent(ctx, fs, tc.name, "/data", "/workspace")
+			pin, err := pinInventoryOutputDirectories(ctx, fs, tc.name, "/data", "/workspace", nil, nil)
 			if pin != nil {
 				defer pin.close()
 			}
