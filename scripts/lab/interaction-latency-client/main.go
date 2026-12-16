@@ -41,6 +41,8 @@ const (
 	terminalLifetime = time.Hour
 	pointerBox       = 32
 	pointerOffset    = 120
+	desktopQuiet     = 150 * time.Millisecond
+	minDesktopWidth  = 2*pointerOffset + 1
 	maxDesktopWidth  = 1280
 	maxDesktopHeight = 800
 )
@@ -694,7 +696,7 @@ func handshake(c net.Conn) (*display, error) {
 		return nil, errors.New("ServerInit missing")
 	}
 	d := &display{conn: c, width: int(binary.BigEndian.Uint16(si[0:])), height: int(binary.BigEndian.Uint16(si[2:])), bpp: int(si[4])}
-	if d.width < 1 || d.height < 1 || d.width > maxDesktopWidth || d.height > maxDesktopHeight {
+	if d.width < minDesktopWidth || d.height < 1 || d.width > maxDesktopWidth || d.height > maxDesktopHeight {
 		return nil, errors.New("ServerInit geometry out of bounds")
 	}
 	if d.bpp != 8 && d.bpp != 16 && d.bpp != 32 {
@@ -967,13 +969,13 @@ func (d *display) measure(ctx context.Context, warmup, samples int, interval tim
 		d.sleep = time.Sleep
 	}
 	if d.quiet == 0 {
-		d.quiet = 150 * time.Millisecond
+		d.quiet = desktopQuiet
 	}
 	d.events = make(chan update, 64)
 	go d.reader()
 	out := []Sample{}
 	cx, cy := d.width/2, d.height/2
-	points := [2][2]int{{max(cx-pointerOffset, 0), cy}, {min(cx+pointerOffset, d.width-1), cy}}
+	points := [2][2]int{{cx - pointerOffset, cy}, {cx + pointerOffset, cy}}
 	if e := d.initialFrame(ctx, points[1][0], points[1][1]); e != nil {
 		return out, e
 	}
