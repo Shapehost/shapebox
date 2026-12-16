@@ -5,6 +5,7 @@ package nodeteardown
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,7 +16,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Keep the exact compact bytes bound by InstallPlanFileSHA256. The SQL
+func jointInstallBytes(t *testing.T, ip serviceinstall.Plan) []byte {
+	t.Helper()
+	raw, err := json.MarshalIndent(ip, "", "  ")
+	if err != nil || len(raw)+1 > maxConfigFile {
+		t.Fatal("invalid installation file", err)
+	}
+	return append(raw, '\n')
+}
+
+// Keep the exact installer bytes bound by InstallPlanFileSHA256. The SQL
 // supervisor independently compares the two installation observations.
 func jointInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public string, warm bool, dir, phase string) *fixture {
 	t.Helper()
@@ -39,7 +49,7 @@ func jointInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public s
 	switch phase {
 	case "first":
 		f := composedInstall(t, q, public, warm)
-		if err := WritePlanFile(path, dvJSON(t, f.ip), ForbiddenOutputRoots(data)); err != nil {
+		if err := WritePlanFile(path, jointInstallBytes(t, f.ip), ForbiddenOutputRoots(data)); err != nil {
 			t.Fatal(err)
 		}
 		return f
@@ -49,12 +59,12 @@ func jointInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public s
 		t.Fatal("unexpected joint reviewer phase")
 	}
 
-	raw, err := ReadProtectedFile(path, MaxPlanBytes)
+	raw, err := ReadProtectedFile(path, maxConfigFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ip, err := serviceinstall.ParsePlan(raw)
-	if err != nil || !bytes.Equal(raw, dvJSON(t, ip)) || ip.Config.Installer.DataDir != data ||
+	if err != nil || !bytes.Equal(raw, jointInstallBytes(t, ip)) || ip.Config.Installer.DataDir != data ||
 		ip.Snapshot.MachineIDHash != q.OldGeneration.MachineIDHash ||
 		ip.SmokeProfile == nil || ip.SmokeProfile.SHA256 != sum(dvJSON(t, q.FleetProfile)) ||
 		ip.RuntimeTrust == nil || ip.RuntimeTrust.SHA256 != sum(dvJSON(t, map[string]string{"node_id": q.NodeID, "public_key": public})) {

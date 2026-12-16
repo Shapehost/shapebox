@@ -157,3 +157,31 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 		})
 	}
 }
+
+func TestPairedReviewWindow(t *testing.T) {
+	start := time.Now().UTC().Truncate(time.Second)
+	expiry := start.Add(3 * time.Minute)
+	r := pairedInventoryRevalidation{expected: teardownproof.PairedRevalidation{IssuedAt: start.Unix(), ExpiresAt: expiry.Unix()}}
+	for _, tc := range []struct {
+		name          string
+		deadline, now time.Time
+		want          bool
+	}{
+		{"clock before issuance", expiry, start.Add(-time.Nanosecond), false},
+		{"issued", expiry, start, true},
+		{"last instant", expiry, expiry.Add(-time.Nanosecond), true},
+		{"expired", expiry, expiry, false},
+		{"earlier deadline", start.Add(time.Minute), start.Add(time.Minute), false},
+		{"extended deadline", expiry.Add(time.Nanosecond), start, false},
+	} {
+		ctx, cancel := context.WithDeadline(context.Background(), tc.deadline)
+		got := r.liveAt(ctx, tc.now)
+		cancel()
+		if got != tc.want || r.liveAt(ctx, tc.now) {
+			t.Errorf("%s: got %t before cancellation or accepted after cancellation", tc.name, got)
+		}
+	}
+	if r.liveAt(nil, start) || r.liveAt(context.Background(), start) {
+		t.Fatal("missing deadline accepted")
+	}
+}
