@@ -1149,3 +1149,40 @@ func TestRetentionRechecksProtectedCopies(t *testing.T) {
 		})
 	}
 }
+
+func TestPruneInterruptedRemovalRefreshesInventory(t *testing.T) {
+	root := privateDir(t)
+	var names []string
+	for i := 0; i < 4; i++ {
+		at := day0.Add(time.Duration(i) * time.Hour)
+		names = append(names, fakeEntry(t, root, at, at, true, 1024).Name)
+	}
+	// Remove the first backup, then lose the second verification record
+	// before the payload removal fails. The third must survive this run.
+	removeEntryFile = func(p string) error {
+		if filepath.Base(filepath.Dir(p)) == names[1] && filepath.Base(p) != recordFile {
+			return errors.New("interrupted")
+		}
+		return os.Remove(p)
+	}
+	defer func() { removeEntryFile = os.Remove }()
+	run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 4}}}
+	pin := inspectEntry(filepath.Join(root, names[3]))
+	st := run.prune(true, pin)
+	entries, err := scanEntries(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var size int64
+	for _, e := range entries {
+		size += e.Bytes
+	}
+	if st.Refused != 1 || st.Deferred != 1 || len(st.Deleted) != 1 || st.Deleted[0].Name != names[0] || st.Verified != 2 || st.Incomplete != 1 || st.NewestVerified != names[3] || st.StoredBytes != size || len(entries) != 3 || entries[0].Verified || !entries[1].Verified {
+		t.Fatalf("stale inventory or continued deletion after interruption: %+v", st)
+	}
+	removeEntryFile = os.Remove
+	retry := run.prune(true, pin)
+	if retry.Refused != 0 || retry.Deferred != 0 || len(retry.Deleted) != 2 || retry.Incomplete != 0 || retry.Verified != 1 || retry.NewestVerified != names[3] {
+		t.Fatalf("retry: %+v", retry)
+	}
+}
