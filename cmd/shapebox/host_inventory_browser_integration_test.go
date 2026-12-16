@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,17 @@ func TestStandaloneHostInventoryBrowser(t *testing.T) {
 	const email = "inventory@example.test"
 	const password = "local host inventory fixture only"
 	admin, err := svc.RedeemBootstrap(ctx, token, email, password, "Fixture")
+	check(err)
+	const viewerEmail = "viewer@example.test"
+	const viewerPassword = "local inventory viewer fixture only"
+	projects, err := svc.Projects(ctx, admin.SessionToken)
+	check(err)
+	if len(projects) != 1 {
+		t.Fatal("expected bootstrap project")
+	}
+	viewer, err := svc.Provision(ctx, admin.SessionToken, strings.Repeat("3", 32), "user.create", auth.ProvisionSpec{Email: viewerEmail}, viewerPassword)
+	check(err)
+	_, err = svc.Provision(ctx, admin.SessionToken, strings.Repeat("4", 32), "member.set", auth.ProvisionSpec{ProjectID: projects[0].ID, UserID: viewer.UserID, Role: "viewer", ExpectedRole: "absent"}, "")
 	check(err)
 	ca, key, err := nodepki.GenerateCA()
 	check(err)
@@ -137,6 +149,31 @@ func TestStandaloneHostInventoryBrowser(t *testing.T) {
 	check(err)
 	stdout, err := cmd.StdoutPipe()
 	check(err)
+	// Even if Chromium exits before reporting the ticket ID, withdraw any
+	// outstanding browser tickets in this isolated fixture.
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		rows, e := f.Owner.QueryContext(cleanup, "SELECT id FROM enrollment_tickets WHERE consumed_at IS NULL AND cancelled_at IS NULL")
+		if e != nil {
+			t.Error(e)
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if e = rows.Scan(&id); e != nil {
+				t.Error(e)
+				return
+			}
+			if _, e = store.CancelTicket(cleanup, admin.User.ID, id, enrollment.CancelWithdrawn); e != nil {
+				t.Error(e)
+			}
+		}
+		if e = rows.Err(); e != nil {
+			t.Error(e)
+		}
+	}()
 	check(cmd.Start())
 	defer func() {
 		stdin.Close()
@@ -148,12 +185,12 @@ func TestStandaloneHostInventoryBrowser(t *testing.T) {
 	pin := sha256.Sum256(server.Certificate().RawSubjectPublicKeyInfo)
 	send := json.NewEncoder(stdin)
 	scan := bufio.NewScanner(stdout)
-	check(send.Encode(map[string]string{"origin": server.URL, "pin": base64.StdEncoding.EncodeToString(pin[:]), "email": email, "password": password}))
+	check(send.Encode(map[string]string{"origin": server.URL, "pin": base64.StdEncoding.EncodeToString(pin[:]), "email": email, "password": password, "viewerEmail": viewerEmail, "viewerPassword": viewerPassword}))
 	compare := func(n enrollment.Node) {
 		t.Helper()
 		check(send.Encode(n))
 		if !scan.Scan() || scan.Text() != "checked" {
-			t.Fatal("browser inventory failed", n.Sequence, n.State, scan.Text())
+			t.Fatal("browser inventory failed", n.Sequence, n.State)
 		}
 	}
 	first := read(1, "Ready")
@@ -177,11 +214,32 @@ func TestStandaloneHostInventoryBrowser(t *testing.T) {
 	compare(read(2, "Validating"))
 	heartbeat(3)
 	compare(read(3, "Ready"))
+	if !scan.Scan() || !regexp.MustCompile("^ticket [0-9a-f]{32}$").MatchString(scan.Text()) {
+		t.Fatal("browser ticket check failed")
+	}
+	id := strings.TrimPrefix(scan.Text(), "ticket ")
+	var valid bool
+	check(f.Owner.QueryRowContext(ctx, "SELECT pool='lab' AND requested_ttl_seconds=60 AND consumed_at IS NULL AND cancelled_at IS NULL FROM enrollment_tickets WHERE id=$1", id).Scan(&valid))
+	if !valid {
+		t.Fatal("unexpected ticket state")
+	}
+	check(run(append([]string{"user", "enrollment-ticket-cancel", "--ticket", id, "--reason", "withdrawn"}, conn...), io.Discard))
+	check(send.Encode("cancelled"))
 	check(stdin.Close())
-	if !scan.Scan() {
-		t.Fatal("missing browser version")
+	if !scan.Scan() || !regexp.MustCompile(`^[0-9]+([.][0-9]+){3}$`).MatchString(scan.Text()) {
+		switch scan.Text() {
+		case "ticket cancellation", "revoke cancellation", "viewer login", "viewer controls", "viewer authorization":
+			t.Fatal("browser check failed during", scan.Text())
+		default:
+			t.Fatal("missing browser version")
+		}
 	}
 	t.Log("Chromium", scan.Text())
 	check(cmd.Wait())
+	read(3, "Ready")
+	check(f.Owner.QueryRowContext(ctx, "SELECT count(*)=2 AND count(*) FILTER (WHERE id=$1 AND cancelled_at IS NOT NULL AND consumed_at IS NULL)=1 FROM enrollment_tickets", id).Scan(&valid))
+	if !valid {
+		t.Fatal("unexpected ticket inventory after viewer checks")
+	}
 	check(run(append([]string{"user", "logout"}, conn...), io.Discard))
 }
