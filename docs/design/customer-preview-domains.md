@@ -1,0 +1,126 @@
+# Customer-owned preview domains
+
+**Proposed, disabled by default.** A self-hosted operator can keep the
+existing product UI at its current origin. A customer supplies a subdomain
+of a dedicated site for that project's previews. The operator runs the
+gateway. The guest application still runs on the customer's machine.
+Serving its responses through the gateway gives its scripts a browser
+origin, so site isolation matters even for a short test.
+
+## Current limits
+
+The [configuration](../../internal/config/preview.go) supports one preview
+base for the installation. For a single-customer trial, restrict that
+installation to the test customer. An existing product origin such as
+`https://example.com` and a base such as `https://preview.example.net`
+can satisfy the [origin policy](../../internal/previeworigin/policy.go).
+The [route API](../../internal/httpapi/preview.go) accepts a request key
+and guest port. Shapebox derives one 32-character hexadecimal label from
+the project, machine and key. The operator needs DNS and TLS for
+`*.preview.example.net`. An arbitrary DNS alias does not change the
+stored host. A second customer cannot independently choose a second
+base on this installation today.
+
+The [HTTP handler](../../internal/httpapi/server.go) enforces an exact
+host, disallows framing and adds one wildcard to the dashboard's form
+destinations when previews are enabled. A successful origin diagnostic
+does not qualify a product UI, a path mount or a delegated login.
+Standalone operation with previews disabled must continue to work
+without customer domains, an external account or a product adapter.
+
+## Proposed binding and lifecycle
+
+1. **Request.** An authorized project administrator requests one canonical
+   HTTPS base. Record installation, project, binding ID, monotonically
+   increasing generation, base, requesting actor and state. Reserve the
+   base and its dedicated registrable site transactionally. Reject overlap
+   with the product, dashboard, another project's site or an ancestor or
+   descendant binding. A different port does not create another site.
+   A private suffix listing can isolate route cookies but does not prove
+   ownership or exclusive use of the registered domain.
+2. **Prove control.** The operator issues a fresh expiring DNS TXT challenge
+   scoped to the installation, project, exact base and generation. Verify
+   the authoritative result, consume it once and record the time and
+   evidence digest. A wildcard pointing at the gateway proves neither
+   control nor project membership. Review the complete zone and any
+   delegations for conflicting records and unrelated services. Confirm
+   exclusive use with the domain owner. Keep verification and ACME
+   challenges distinct. Do not collect customer registrar credentials.
+3. **Activate.** The operator checks wildcard DNS against independently
+   approved gateway addresses, verifies public resolution, CAA, certificate
+   coverage and renewal, and completes the [domain checklist](../runbooks/preview-domain.md#operator-and-human-decisions).
+   Give each binding separate certificate material. Publish an active
+   generation only after every gateway can serve it. Record the deadline
+   for fresh control evidence. A pending, stale or ambiguous binding cannot
+   authorize traffic. Recheck after delegation, address or suffix changes.
+4. **Create.** The current handler calculates a host before calling
+   `Wake`. The project path is still untrusted at that point. Authorize
+   access before looking up a customer binding, and treat unknown and
+   inaccessible projects alike. Resolve the binding before waking the
+   machine. Recheck under the same transaction that creates the route.
+   Bind the generation and exact derived host to the request
+   digest, discovery and route. An exact replay returns the original
+   result only while authorized. Reject reuse with a changed binding,
+   host or port. Preserve [host uniqueness and tombstones](../../internal/machines/preview.go).
+   Never fall back to another customer's base or a shared default.
+5. **Serve.** Select the certificate by the exact active route namespace
+   and check SNI on full and resumed TLS connections. Preserve the
+   [gateway's](../../internal/previewgateway/gateway.go) exact SNI and
+   HTTP authority comparison, including HTTP/2 retries. Confirm the
+   active generation, project, route, current principal and machine
+   incarnation on ticket issue, redemption and attachment. Revalidate
+   active streams during traffic and while idle under the
+   [interactive transport contract](interactive-client-transport.md).
+6. **Withdraw.** On revocation, expired proof, unexpected delegation,
+   ownership loss or invalid TLS, stop admission and invalidate outstanding
+   tickets and sessions. Close live HTTP and WebSocket traffic. Remove the
+   binding from every gateway and verify retirement before releasing a
+   target address. Coordinate removal of dangling DNS with the customer.
+   Preserve retired host claims across retention, backup and restore.
+   Re-enrollment requires a fresh proof and generation. Never transfer
+   historical routes, cookies or tickets to the new binding.
+
+Audit the actor, project, generation, decision, reason and time for each
+transition. Exclude ticket values, cookies, private keys, DNS credentials
+and guest content. A verification outage cannot extend a proof deadline.
+
+## Existing product UI
+
+Use the existing application origin and an explicit, reviewed
+[server-client grant](server-client-trust.md). A domain claim grants no
+machine access. The product authenticates its own user and maps that
+person to the correct project. Shapebox retains the final authorization
+decision. Keep delegated preview access disabled until the separate
+[X08 transport review](../plans/completion/integrations.md#x08) covers
+the selected flow. Never forward a dashboard cookie or server credential
+to a guest.
+
+For a proposed direct browser handoff, serve an authenticated, non-cacheable
+launch page at the product origin with a form destination restricted to
+the one returned HTTPS origin. Check it against the route and generation.
+Require a separate preview grant and a browser-only ticket audience.
+Reject both operation-read grants and server relay tickets here.
+Use a one-use, short-lived ticket and POST to `/_agents/bootstrap` with
+the exact approved Origin. Keep tickets out of URLs and logs. Preserve
+host-only cookies and the existing response filters. Do not broaden the
+global dashboard policy to every customer domain. This handoff needs
+explicit authorization and tests separate from the existing dashboard
+bootstrap and any future server relay.
+
+## Acceptance matrix
+
+| Exercise | Required result and evidence |
+|---|---|
+| Standalone install, upgrade and rollback with the feature off | No customer DNS dependency or additional listener. Existing CLI and browser tests pass with previews disabled and with the original single base. |
+| Two independent customers and two projects | Each route uses its own verified site. Race duplicate claims and concurrent rebinds. Only one generation wins. Missing or foreign bindings cause no guest wake, route creation or discovery. |
+| Change proof, DNS or certificate during activation | Reject stale, reused and wrong-project proofs, shared sites, conflicting records, missing addresses and certificates covering another site. Record authoritative and public answers, verification deadlines and gateway decisions. |
+| Product UI and standalone dashboard | Exercise each supported mode independently. Deny a foreign Origin, mismatched form destination, stale generation and replay. Capture redacted browser results showing no cross-site credential transfer. |
+| Live gateway | Test both tenants with real wildcard TLS, renewal, resumed TLS, HTTP/2 coalescing, redirects, cookies and WebSockets. A mismatched authority returns 421 before relay. Verify browser suffix behavior independently of Go. |
+| Revoke while active and idle | Record last accepted traffic, closure, released slots and refusal of old tickets, sessions and hosts on every replica. Repeat during a database outage and after restart. |
+| Retire, prune and restore | Demonstrate that host tombstones survive pruning. Fence restored state until reconciled with current revocations, ownership and generation. An older backup must not resurrect access. |
+| Mixed versions and downgrade | Keep activation off until all readers enforce bindings. Withdraw customer routes, drain traffic and reconcile every replica before downgrade. Block downgrade if the older service could serve retired routes or lose host reservations. |
+
+Supply versioned evidence for [L17](../plans/completion/delegation.md#l17)
+and independent [X13 compatibility review](../plans/completion/integrations.md#x13).
+An offline policy test covers selection only. Public qualification still
+requires an approved endpoint, exposure window and installed browser run.
