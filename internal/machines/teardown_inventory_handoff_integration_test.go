@@ -1,0 +1,135 @@
+//go:build integration
+
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"database/sql"
+	"testing"
+)
+
+func testExportApprovals(t *testing.T, db *sql.DB, scope teardownReviewScope, tip teardownAssignmentAnchor) (teardownExportPins, teardownExportApprover) {
+	t.Helper()
+	if _, err := db.ExecContext(t.Context(), "INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES('second','second@example.test','unused',true)"); err != nil {
+		t.Fatal(err)
+	}
+	p := teardownExportPins{Scope: scope, Tip: tip, SecondAdmin: "second"}
+	var keys [2]ed25519.PrivateKey
+	for i := range keys {
+		pub, key, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Keys[i], keys[i] = [32]byte(pub), key
+	}
+	return p, func(_ context.Context, b []byte) ([2][]byte, error) {
+		if !bytes.HasPrefix(b, []byte(teardownExportDomain)) || bytes.Contains(b, []byte(`"Machines"`)) {
+			t.Fatal("expected scoped digest statement")
+		}
+		return [2][]byte{ed25519.Sign(keys[0], b), ed25519.Sign(keys[1], b)}, nil
+	}
+}
+
+// A final read of assignment rows alone cannot see a restored disk hold.
+// An audit event may therefore exist even when no review reaches the node.
+func TestTeardownAssignmentHandoffRefusal(t *testing.T) {
+	for _, name := range []string{"revision", "second admin", "reservation", "missing witness"} {
+		t.Run(name, func(t *testing.T) {
+			f, _, pool := assignmentReaderFixture(t)
+			prior := machinesDatabase
+			machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, t.Context() }
+			defer func() { machinesDatabase = prior }()
+			checkMixedSnapshotOwners(t, "ordinary assignment", func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, ordinary Command) {
+				authority, tip, nonces := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
+				pins, approve := testExportApprovals(t, f.Owner, scope, tip)
+				reader := NewStore(pool)
+				sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(key, b), nil }
+				events := func(want int) {
+					t.Helper()
+					var count int
+					if err := f.Owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&count); err != nil || count != want {
+						t.Fatal("unexpected event count", count, err)
+					}
+				}
+				source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+				if name == "revision" {
+					// Exercise refusal before the commit on this same unchanged history.
+					bad := func(ctx context.Context, b []byte) ([2][]byte, error) {
+						pair, err := approve(ctx, b)
+						pair[1] = nil
+						return pair, err
+					}
+					if got, err := s.reviewAndReleaseTeardownAssignments(ctx, reader, authority, pins, source, sign, bad); got != nil || err == nil {
+						t.Fatal("one signature")
+					}
+					events(0)
+					reads := 0
+					changed := func(context.Context) (teardownReviewScope, error) {
+						reads++
+						current := scope
+						if reads == 5 {
+							current.Snapshot++
+						}
+						return current, nil
+					}
+					if got, err := s.reviewAndReleaseTeardownAssignments(ctx, reader, authority, pins, changed, sign, approve); got != nil || err == nil || reads != 5 {
+						t.Fatal("changed revision after approval", reads, err)
+					}
+					events(0)
+				}
+				start := len(nonces)
+				fetch := authority.Fetch
+				authority.Fetch = func(ctx context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+					anchor, sig, err := fetch(ctx, node, nonce)
+					if name == "missing witness" && len(nonces) == start+6 {
+						return teardownAssignmentAnchor{}, nil, ErrConflict
+					}
+					return anchor, sig, err
+				}
+				reads := 0
+				last := func(context.Context) (teardownReviewScope, error) {
+					reads++
+					current := scope
+					if reads == 6 {
+						if pool.Stats().InUse != 0 {
+							t.Fatal("held reader connection")
+						}
+						events(1)
+						switch name {
+						case "revision":
+							current.Snapshot++
+						case "second admin":
+							if _, err := f.Owner.ExecContext(ctx, "UPDATE auth_users SET disabled_at=now() WHERE id='second'"); err != nil {
+								t.Fatal(err)
+							}
+						case "reservation":
+							res, err := f.Owner.ExecContext(ctx, "UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1", ordinary.MachineID)
+							if err != nil {
+								t.Fatal(err)
+							}
+							if n, err := res.RowsAffected(); n != 1 || err != nil {
+								t.Fatal(n, err)
+							}
+						}
+					}
+					return current, nil
+				}
+				got, err := s.reviewAndReleaseTeardownAssignments(ctx, reader, authority, pins, last, sign, approve)
+				want := 6
+				if name == "missing witness" {
+					want = 5
+				}
+				if got != nil || err == nil || reads != want || len(nonces)-start != want+1 {
+					t.Fatal("expected post-commit refusal", reads, len(nonces)-start, err)
+				}
+				events(1)
+				if got, err := s.reviewAndReleaseTeardownAssignments(ctx, reader, authority, pins, source, sign, approve); got != nil || err == nil {
+					t.Fatal("accepted consumed approval head")
+				}
+				events(1)
+			})
+		})
+	}
+}
