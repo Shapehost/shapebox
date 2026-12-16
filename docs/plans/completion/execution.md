@@ -3911,3 +3911,17 @@ one in those images. M2-02 still needs fresh builds and installed checks.
 The [terminal gateway tests](../../reports/terminal-revocation-2026-12-16.md#revocation-during-input-and-resize)
 also covered permission changes during input and resize. BRW-16 still
 requires an installed browser and guest.
+
+### Android template and display checks on 16 December
+
+At `5cb25e784`, all 64 Android and desktop UI tests and 34 observer and
+sample builder tests passed. The managed driver, its command and the
+user client passed their Go suites. The [driver](../../runbooks/android-managed-acceptance.md#local-validation-no-lab)
+previously admitted all eight altered limitations in the regression test,
+including an unreviewed promotion and a Play Store claim. It now rejects
+each before creation. Focused race tests verified that the report uses
+only the matched template label and rejects conflicting fork disclosures.
+The UI waits for a fresh rotation receipt before allowing text input.
+The [sample app checks](../../android-sample-apps.md) cover fixture
+inputs and native architecture. These checks do not qualify an installed
+Android template, prove writable mount persistence or count as lifecycle runs.
