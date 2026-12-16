@@ -3702,3 +3702,11 @@ under the race detector. The audit and execution grant race suites passed.
 Ten isolated Linux ARM64 tests covering shutdown, stop, source verification
 and challenge consumption passed three times each. These separate fixtures
 do not establish installed recovery. INS-46 and LNX-24 remain open.
+
+### Android replacement preflight on 16 December 2026
+
+The [replacement builder report](../../reports/android-builder-2026-12-16.md)
+records the ten input matches, reproducible initrd and two failed Ubuntu
+installations on a single disposable server. Server and key removal were
+verified. M0-10 stays open. Check the installation status independently
+of provider completion events before admitting a build host.

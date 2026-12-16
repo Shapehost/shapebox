@@ -1,0 +1,57 @@
+# Replacement Android build on 16 December 2026
+
+## Release and inputs
+
+The [earlier image](android-builder-2026-12-15.md#readback-against-the-updated-guest)
+contains the previous guest agent. This run selected public main at
+`099cfea86a52a515d07a9c2e60eaacddbbc9894c`, whose tree matched the
+reviewed head of #1185. The release helper compared two builds and
+rechecked the retained format 4 record. It used a disposable lab key.
+No production signing key or release approval was involved.
+
+| Input | SHA-256 |
+| --- | --- |
+| B.1 build record | `5a4468875c5c97ef511b2991895f3c0a981606b9cd1983c45be8cfe8704e4d25` |
+| Release archive | `a0d3596f40858b3aa12c26033bad0fba0a73458e9649ed35453768eec35fdb84` |
+| Guest agent | `5214cae0ba696b202422da2e9e34975384a8b8d9f57d165defe4036bf96beb7c` |
+| Guest bootstrap | `c7acfcda6bed8f2972e239fb65a5c07f29d8537b599ebf3a2218b40aacd72b45` |
+| Rendered initrd | `71b522414d1369a259860456606aee27ee91369fc67d0e4640d7d2ebe6a1ea36` |
+| Android kernel | `19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f` |
+
+A clean Go 1.27.3 rebuild from the retained source produced the same
+6,440,546-byte guest bootstrap. Both initrd renders contained 6,441,472
+bytes. Readback found only dev, proc, newroot and executable init. The
+init bytes matched the bootstrap. The qualifying node must independently
+report the effective digest before any registration.
+
+## Paris builder
+
+Scaleway supplied one hourly EM-B112X-SSD in Paris. The first Ubuntu
+24.04 installation returned an error before SSH. The second request
+used the same server and temporary key, with the original cleanup deadline.
+
+The offline input check matched all ten pins for the release agent,
+builder, kernel, ReDroid archive, BusyBox, text IME, API probe and three
+sample APKs. This comparison checks file contents only. It cannot
+establish whether Android starts or persists application data.
+
+## Installation failure and cleanup
+
+Both installations ended with the server marked ready and the installation
+marked error. The provider recorded an install completion event in each
+case. That event alone cannot establish a successful installation. The
+provider supplied no cause in the event list. The harness stopped before
+SSH and never created a nested guest. There is no new disk manifest,
+image, package inventory or installed qualification result.
+
+The cleanup watchdog was armed before allocation. From 06:28:03 UTC to
+verified absence at 06:49:01 UTC, the lease lasted 1,258 seconds. The
+watchdog requested deletion of the bound server and temporary key.
+An independent check found zero project servers across six zones and
+zero project SSH keys. The local keypair matched the recorded public key
+digest and was removed.
+
+A fresh build still requires a disposable KVM guest and a fresh UUID.
+Use a new [builder plan](../runbooks/release-n-lab02-install-tooling.md#prepare-a-disposable-android-build-guest-offline).
+Keep the previous candidate tied to its original B.1 release. Node
+qualification, registration and all 100 managed cycles remain open.

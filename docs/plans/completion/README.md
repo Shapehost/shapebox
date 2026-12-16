@@ -75,7 +75,12 @@ The earlier pair contains `3ef8ab89…`. The diagnostic build at `70acc5126`
 produced `5214cae0…`. [Metadata replay](execution.md#release-and-qualification-checks-on-16-december-2026)
 rejected pairing the old disk hashes with the agent from `7b0977342`.
 
-For M0-10, build a fresh B.3a disk pair and regenerate the initrd from
+The [16 December replacement attempt](../../reports/android-builder-2026-12-16.md)
+matched all ten inputs and reproduced the initrd for `099cfea86`.
+Two provider installation attempts on the same host failed before SSH.
+Cleanup was verified. No replacement disks were produced.
+
+For M0-10, build a fresh B.3a disk pair and verify the initrd from
 the selected B.1 release. [Compare the retained manifest](../../runbooks/release-n-lab02-install-tooling.md#check-the-staged-disposable-build-guest)
 with the UUID-specific builder and B.1 agent. This check never opens
 the disks. Separately verify the root disk hash and read back the embedded
