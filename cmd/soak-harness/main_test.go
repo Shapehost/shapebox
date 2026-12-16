@@ -28,6 +28,16 @@ func TestUsageAndConfigCheck(t *testing.T) {
 	}
 }
 
+func recordedMetrics(reserved float64) map[string]float64 {
+	return map[string]float64{
+		"shapebox_capacity_reserved_machines":    reserved,
+		"shapebox_process_open_fds":              10,
+		"shapebox_go_goroutines":                 4,
+		"shapebox_process_resident_memory_bytes": 1 << 20,
+		"shapebox_go_gc_pause_p99_seconds":       0,
+	}
+}
+
 func TestReportRegeneratesFromRecordedRun(t *testing.T) {
 	dir := t.TempDir()
 	rec, err := soak.OpenRecorder(dir)
@@ -36,7 +46,7 @@ func TestReportRegeneratesFromRecordedRun(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	for i, phase := range []string{soak.PhaseBaseline, soak.PhaseSteady, soak.PhaseFinal} {
-		rec.Sample(soak.Sample{Time: now.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: map[string]float64{"shapebox_capacity_reserved_machines": float64(i % 2), "shapebox_process_open_fds": 10}})
+		rec.Sample(soak.Sample{Time: now.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: recordedMetrics(float64(i % 2))})
 	}
 	rec.Event(soak.Event{Time: now.Add(time.Minute), Phase: soak.PhaseSteady, Action: "create", Outcome: "success", Seconds: 3})
 	rec.Close()
@@ -62,7 +72,7 @@ func recordRun(t *testing.T, dir, id string, base time.Time, reserved float64) {
 		t.Fatal(err)
 	}
 	for i, phase := range []string{soak.PhaseBaseline, soak.PhaseSteady, soak.PhaseFinal} {
-		rec.Sample(soak.Sample{Time: base.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: map[string]float64{"shapebox_capacity_reserved_machines": reserved * float64(i%2)}})
+		rec.Sample(soak.Sample{Time: base.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: recordedMetrics(reserved * float64(i%2))})
 	}
 	rec.Event(soak.Event{Time: base.Add(time.Minute), Phase: soak.PhaseSteady, Action: "create", Outcome: "success", Seconds: 3})
 	rec.Close()
