@@ -6,6 +6,19 @@ from checkpoint_network_two_cycle_launcher import guest_command
 from test_checkpoint_network_witness_controller import fixture
 
 class CycleCountTests(unittest.TestCase):
+    def test_backing_check_required_on_each_joint_cycle(self):
+        for fault in ('missing', 'boolean', 'duration'):
+            report = json.loads(fixture()['report_raw'])
+            managed = report['linux_product_candidate']['managed_checkpoint']
+            if fault == 'missing':
+                del managed['backing_check']
+            elif fault == 'boolean':
+                managed['cycles'][0]['backing_rehashed'] = 1
+            else:
+                managed['cycles'][1]['timing_seconds']['backing_rehash'] = -1
+            with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, 'checkpoint collection'):
+                validate_cycle_count(report, 2)
+
     def test_exact_100_proof_and_requested_launcher_count(self):
         values=fixture(100)
         proof=validate_acceptance(**values,expected_cycles=100)

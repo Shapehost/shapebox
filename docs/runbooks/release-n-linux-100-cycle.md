@@ -83,7 +83,7 @@ it. Never run both against one release-N window without a new decision.
 | P-LW1B | [LW1 B](release-n-lab02-install.md#b-release-n-and-candidates) passed: release N verified and extracted on lab02, minimal candidate `CANDIDATE_OK`, `guest-bootstrap` built from `REV_N` | LW1 |
 | P-SLOT | H-SLOT = S0 (approved, see above): no install A yet (LW1 A.4's pre-D pass) | answered |
 | P-DB | the disposable test database: `/opt/agents-cloud-lab/secrets/postgres-test.env` on lab02, naming a localhost database `agents_cloud_test` (the harness refuses any other: `scripts/lab/service_split_smoke.py:557-559`) | pre-check C.1; the network launcher reads the same file (`scripts/lab/checkpoint_network_two_cycle_launcher.py:107`) |
-| P-DISK | ≥ 64 GiB free on `/var/lib/agents-cloud` before the install (`scripts/lab/managed_checkpoint_fixture.py:23`, `:25-27`) | pre-check C.1 |
+| P-DISK | ≥ 64 GiB free on `/var/lib/agents-cloud` before the install ([storage preflight](../../scripts/lab/managed_checkpoint_fixture.py)) | pre-check C.1 |
 | G-L1 | [Disk-only launcher](../../scripts/lab/checkpoint_disk_cycle_launcher.py) with a fresh state directory, guest lock, pinned inputs, post-run rehash and terminal writer validation | Diagnostic launched |
 | G-L2 | [Read-only observer](../../scripts/lab/checkpoint_disk_progress.py) for progress, request counts and terminal evidence | Live progress observed |
 | G-L3 | Record the harness commit separately from the binary release and pin each fresh source inventory independently | Diagnostic recorded locally. Publish reviewed pins before general reuse. |
@@ -182,6 +182,19 @@ cleanup.
 
 ### E.2 Progress observation (read-only)
 
+New disk runs require `backing_check: sha256-v1`. Every verified cycle
+compares the checkpoint ID and suspend and resume manifests, checks both
+current backing files and reads them locally against the manifest SHA-256
+values. On cycles two and later this read follows predecessor collection.
+The harness checks runtime identity again after reading. Keep the
+`backing_rehash` duration separate from collection latency. Include the
+additional disk reads in the window and avoid comparing cache-sensitive
+measurements across verification modes. Never copy memory into the report.
+
+The observer labels earlier reports `metadata`. They cannot satisfy the
+current launcher. Never mix verification modes in an observation history.
+
+
 Run `python3 -IB "$BUNDLE/scripts/lab/checkpoint_disk_progress.py" "$RUN"` on lab02 after checking the observer digest. Save successful JSON observations on the coordinator. Append a final observation with `--terminal` after the launcher succeeds. Run the same script with `--history` on the saved JSON lines through stdin. Keep failed observations separately. Samples cannot establish a continuous maximum.
 
 Record every 4–6 hours the progress file's cycle count and stage,
@@ -205,7 +218,7 @@ The launcher returns when the QGA handle exits. Pass, all of:
 - `/var/lib/agents-cloud/reports/<id>/result.json` (`scripts/lab/service_split_smoke.py:597`, `:2075`):
   `linux_product_candidate.managed_checkpoint.completed: true`, `cycles` a list of
   exactly 100, `same_ram_process_all_resumes: true`, `reservations_released: true`,
-  `artifacts_removed: true` (`scripts/lab/managed_checkpoint_fixture.py:351`);
+  `artifacts_removed: true`, and `backing_rehashed: true` on every cycle;
 - `binary_sha256` equal to release N's manifest values;
 - the bundle re-hashed unchanged after the run (the launcher does this);
 - `observe-state.sh` after: no installation path, no account, forwarding `0`,

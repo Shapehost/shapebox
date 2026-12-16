@@ -122,6 +122,7 @@ def validate_result(summary, result, cycles, binaries):
     from checkpoint_disk_progress import summarize, Gap
     try:
         evidence = summarize(product, product['checkpoint_io_reliability'], True)
+        require(evidence['backing_check'] == 'sha256-v1', 'Full backing comparison required')
         require(evidence['budget_version'] == 2, 'Receipt-aware disk evidence required')
     except (Gap, KeyError, TypeError, IndexError, ValueError):
         raise ValueError('Missing or inconsistent writer evidence') from None

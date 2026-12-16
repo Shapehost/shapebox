@@ -97,6 +97,7 @@ def fixture(count=2):
     base = terminal['cycles'][-1]
     managed = dict(completed=True, cycles=[], same_ram_process_all_resumes=True, peer_preserved=True)
     managed.update({k:v for k,v in terminal.items() if k != 'cycles'})
+    managed['backing_check'] = 'sha256-v1'
     network = dict(completed=True, run_id=RUN, cycles=[], same_ram_network_process=True,
                    authenticated_receipt_progress=True, durable_ledger_prefixes_verified=True, verified_cycles=count)
     report = dict(id=report_id, passed=True, cleanup_verified=True,
@@ -119,6 +120,8 @@ def fixture(count=2):
             cycle['source_exit'] = dict(runtime=dict(operation_id='e'*32, command_sha256='f'*64))
         cycle['checkpoint_id'] = f'{1000-i:032x}'
         cycle['machine'].update(generation=i+2, assignment_id=f'{500+i:032x}', current_operation_id=runtime['operation_id'])
+        cycle['backing_rehashed'] = True
+        cycle.setdefault('timing_seconds', {})['backing_rehash'] = 1.0
         managed['cycles'].append(cycle)
         network['cycles'].append(dict(cycle=i+1, machine_generation=i+2, network_restore=restore(runtime, i),
                                       before=client(6+i*2), after=client(7+i*2)))
