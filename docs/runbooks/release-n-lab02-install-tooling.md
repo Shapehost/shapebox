@@ -443,10 +443,23 @@ For the approved build, set the same `PLAN_SHA256` in a clean root Bash
 process and run the reviewed `build_commands` in order in that shell.
 They repeat the check before invoking the builder. Stop on any failure.
 Review the output and set `ANDROID_IMAGE_DIR` as described below before
-running the separate `candidate_check`. Retain the
-receipt, build log and verified candidate evidence for the separate pin
-review. Remove only the new guest and its disposable files after evidence
-and required artifacts are preserved. No installation, enrollment, policy
+running the separate `candidate_check`. It hashes the listed files and
+checks the standalone guest agent against B.1. Before removing the guest,
+complete two independent checks and stop on any mismatch.
+
+1. Compare the `build-script.sh` row in the verified `SHA256SUMS` with
+   `builder_sha256` from the separately retained `prepare` stdout. Each
+   disposable UUID changes the script digest. The candidate check verifies
+   the copy against its manifest without consulting the reviewed plan.
+2. Read `/usr/local/bin/guest-agent` back from the verified `root.ext4`
+   read-only and compare its SHA-256 with the selected B.1 release's
+   `bin/guest-agent` pin. The candidate check hashes the disk as a whole
+   and never opens its filesystem.
+
+Retain both comparisons, the receipt, build log and verified candidate
+evidence for the separate pin review. Preserve all required artifacts
+before removing only the new guest and its disposable files.
+No installation, enrollment, policy
 registration, Android boot or managed acceptance follows from this plan.
 
 ### Build and registration
@@ -477,7 +490,7 @@ digits for `DAY` in the request ID `rn-android-DAY-template`.
 | B.3a plan | Mac | [`plan-v4` with the reviewed B.1 inputs](../reports/m6-android-plan-2026-12-14.md#reproduce-the-plan) | nothing | an unverified release, an unlisted build host or a noncanonical input path. The historical `plan` accepts older records only. |
 | B.3a build | build VM, root | the printed commands: hostname, then six `sha256sum` checks (builder `9373ab7b…`, kernel `19d685f5…`, release N's guest agent, ReDroid archive `caf4bce4…`, text IME `4fea37d5…`, BusyBox `dbac288c…`), then `build-android-rootfs.sh --persistent-android` | a new `/var/lib/agents-cloud/android-images/candidate-*` | (the builder's own checks: 24 GiB free, 6 GiB available RAM, lab identity) |
 | B.3a verify | build VM, root | `candidate-verify --image-dir "$ANDROID_IMAGE_DIR" --guest-agent-sha256 AGENT` | nothing | everything `android_persistent_acceptance.validate_candidate` refuses; a candidate outside the image base or one built before release N (`candidate-328cMHLe`); no BusyBox row (managed Android requires all 14 manifest rows, including BusyBox); a guest agent other than release N's |
-| Android pin PR | no lab | fills `ANDROID_CANDIDATE_NAME`, `ANDROID_CANDIDATE_PINS` (`root.ext4`, `data.ext4`, `SHA256SUMS`, `android-profile.json`) from the verify output and `ANDROID_INITRD_SHA` from the qualifying node (a SHA-256, or `''` for confirmed absence), then the rows below | — | — |
+| Android pin PR | no lab | fills `ANDROID_CANDIDATE_NAME`, `ANDROID_CANDIDATE_PINS` (`root.ext4`, `data.ext4`, `SHA256SUMS`, `android-profile.json`) from the verify output and `ANDROID_INITRD_SHA` from the qualifying node (required SHA-256 for managed format 4 restore), then the rows below | — | — |
 | Historical E.3a specs | Mac | `specs --out DIR --cycles 2\|100 --day DAY --android-node N --android-project P --nodes F` (`F`: the complete `shapebox user nodes` output of the same CP, after the Android node enrolls), then either `--linux-node L --linux-project Q` (the CP also serves install A's Linux node) or `--standalone-install` (a separate release-N install for Android only) | a new 0700 `DIR` with `artifact-policy.json`, `node-capacity.json`, `project-quota.json` (0600), and the three `shapebox user …` commands | any release-N or Android pin unfilled; neither or both of the two forms; the Android node equal to the Linux node, or the Android project equal to the LW project; a node listing that is paged, or where the Android node is not in `lab-android`, or (shared CP) the Linux node is absent or in `lab-android`, or (`--standalone-install`) any node is outside `lab-android`; cycles other than 2 or 100; an existing or relative `DIR` |
 | Historical E.3a template | Mac | `template --day DAY --policy-receipt F --out DIR` | `DIR/android-template.json` | unfilled pins; a receipt whose pool, artifacts, `manifest_sha256` (recomputed in Go field order), ID or revocation differ from the pinned Android policy |
 | E.3a check | Mac | `check-templates --templates F --policy-id ID` | nothing | operator discovery without exactly one `release-n-android` template bound to that policy in pool `lab-android`; another shape; any `network_mode`; no Android block; `raw_adb` true; ADB exposure other than guest loopback; `runtime_acceptance` other than `pending` |
@@ -487,7 +500,8 @@ The specifications are the M3 D.7 four, sized from the managed contract:
 - **Artifact policy.** Pool `lab-android`. Release N's `bin/node-agent` is the
   helper. Firecracker and jailer use the G-N1 pins. The kernel is the Android
   kernel `19d685f5…` (`hostruntime.AndroidKernelSHA256`). The root and data disks
-  are the Android candidate's. The initrd field is included only when pinned.
+  are the Android candidate's. Managed format 4 restore requires
+  a pinned initrd. Only historical non-restore registration permits omission.
 - **Node capacity.** `runtime_capacity` of the contract for the chosen cycle
   count (4 vCPU, 12,288 MiB), with `maintenance: false`.
 - **Project quota.** Pool `lab-android`, with the contract's `project_quota`

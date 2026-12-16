@@ -5,8 +5,11 @@ It compares an accepted Linux smoke receipt with the complete [format 4
 Android review](release-n-format4.md#managed-android-service-inputs). It
 never changes pins, grants readiness, registers a template or runs an app.
 
-The [reproduced initrd](../reports/android-initrd-2026-12-15.md) is a
-candidate value. Confirm that the installed node used it. The reviewed
+For managed format 4 restore, [rebuild the initrd](../reports/android-initrd-2026-12-15.md#before-managed-cycles)
+from the selected B.1 release's verified `guest-bootstrap`. The December 15
+digest applies only to that earlier build. Confirm that the staged initrd
+and the qualifying node's effective initrd both match the freshly derived
+SHA-256. An empty pin is invalid for managed restore. The reviewed
 release, actual staged bytes, trusted approval, node reservation, boot,
 XFS volume and service plan must all refer to the same installation.
 Use a fresh approval with the B.3a manifest digest and both original
