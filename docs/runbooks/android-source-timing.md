@@ -52,6 +52,9 @@ Require exit zero, a passing test without a skip, and exactly one
 with `success=true`. Inspect any environment warning separately. A failure,
 a modified input or a missing measurement requires investigation.
 Elapsed times use a monotonic clock and include full profile validation.
+The serial pass uses the service planner's protected profile loader and
+checks the digest of the exact profile bytes against the independent pin.
+The paired pass uses the previously decoded profile with parallel disk reads.
 The second pass may benefit from the first pass filling the page cache.
 Compare them with the [individual operations](../reports/android-qualification-2026-12-15.md#timing-evidence)
 including queue, launch and cleanup costs. Only the installed workflow

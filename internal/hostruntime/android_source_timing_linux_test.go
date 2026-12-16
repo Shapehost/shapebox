@@ -157,7 +157,18 @@ func TestAndroidSourceTiming(t *testing.T) {
 		mode  string
 		check func(context.Context, Profile) error
 	}{
-		{"serial", validateProfile},
+		// Exercise the exact loader used by service planning, including
+		// its protected read and digest of the original profile bytes.
+		{"serial", func(ctx context.Context, _ Profile) error {
+			_, digest, err := LoadProfileWithDigest(ctx, androidTimingProfile)
+			if err != nil {
+				return err
+			}
+			if digest != pin {
+				return ErrInvalid
+			}
+			return nil
+		}},
 		{"paired", func(ctx context.Context, p Profile) error { return validateProfileWith(ctx, p, profileWorkspace) }},
 	} {
 		if !androidTimingReport(os.Stdout, pass.mode, func() error { return pass.check(ctx, p) }) {
