@@ -347,8 +347,17 @@ Record the Linux disk campaign separately from the
 [network witness campaigns](network-checkpoint-witness-controller.md#separate-100-cycle-acceptance).
 Keep the two-cycle and 100-cycle results distinct for network and Android.
 Report Android cold readiness with its first two-cycle run. Link failures,
-cleanup and reruns to each host's exact configuration. For M0-12, present
-Linux, Android, storage and checkpoints for independent proceed or revise
+cleanup and reruns to each host's exact configuration.
+
+For tier 2, the [offline campaign checker](../lab-qualification-report-template.md#optional-offline-check-of-cycle-rows)
+can help identify configuration differences.
+If `linux_disk_100_max_host_aliases_per_context` is below two, no pair
+of host aliases has complete disk runs with matching profile, release
+and harness aliases. Identify and explain any differences. Even when
+the maximum reaches two, verify which pair and release it covers using
+the protected ledger, host inventories and installation receipts.
+
+For M0-12, present Linux, Android, storage and checkpoints for independent proceed or revise
 decisions. Use measured throughput and remaining bookings to update the
 delivery estimate.
 

@@ -57,6 +57,7 @@ class Campaigns(unittest.TestCase):
         self.assertEqual(report['undiagnosed_runs'], 2)
         self.assertIn('linux_disk_100', report['campaigns_without_complete_run'])
         self.assertEqual(report['linux_disk_100_complete_host_aliases'], 0)
+        self.assertEqual(report['linux_disk_100_max_host_aliases_per_context'], 0)
 
     def test_distinct_linux_disk_host_aliases(self):
         first = row('linux_disk_100', 'first', host='private-B')
@@ -70,7 +71,33 @@ class Campaigns(unittest.TestCase):
                       dict(second, campaign='linux_network_100'),
                       dict(second, campaign='android_100')):
             with self.subTest(run=other['run'], campaign=other['campaign']):
-                self.assertEqual(self.invoke([first, other], True)[key], 1)
+                report = self.invoke([first, other], True)
+                self.assertEqual(report[key], 1)
+                self.assertEqual(report['linux_disk_100_max_host_aliases_per_context'], 1)
+
+    def test_linux_disk_comparable_hosts(self):
+        first = row('linux_disk_100', 'first', host='private-A')
+        second = row('linux_disk_100', 'second', host='private-B')
+        key = 'linux_disk_100_max_host_aliases_per_context'
+        for field in ('profile', 'release', 'harness'):
+            with self.subTest(field=field):
+                changed = dict(second, **{field: 'private-other'})
+                report = self.invoke([first, changed], True)
+                self.assertEqual(report['linux_disk_100_complete_host_aliases'], 2)
+                self.assertEqual(report[key], 1)
+
+        # A fresh run on B can supply the missing match. Neither repeated
+        # runs on A nor a third host in another context increase the maximum.
+        failed = row('linux_disk_100', 'old', host='private-B', cleanup_ok=False,
+                     failure='incident', diagnosis='review')
+        repeat = row('linux_disk_100', 'repeat', host='private-A')
+        third = row('linux_disk_100', 'third', host='private-C', release='private-other')
+        rows = [first, failed, repeat, third]
+        self.assertEqual(self.invoke(rows, True)[key], 1)
+        rows.append(dict(second, rerun_of='old'))
+        report = self.invoke(rows, True)
+        self.assertEqual(report['linux_disk_100_complete_host_aliases'], 3)
+        self.assertEqual(report[key], 2)
 
     def test_unverified_and_diagnosed_rerun(self):
         prior = row('linux_network_100', 'old', attempted=14, passed=12, failed=1,
