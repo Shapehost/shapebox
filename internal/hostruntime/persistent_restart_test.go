@@ -332,3 +332,36 @@ func TestRestartDeletionRejectsCorruptLineageBinding(t *testing.T) {
 		})
 	}
 }
+
+func TestRestartDisconnectDuringHandoff(t *testing.T) {
+	m, r := restartFixture(t)
+	request, disconnect := context.WithCancel(t.Context())
+	defer disconnect()
+	launch, _, release := persistentLaunchContexts(m.ctx, request)
+	defer release()
+	phase := restartPhaseForTest(t, m, r.Spec.OperationID)
+	calls := 0
+	clone := func(dst, src int) error {
+		calls++
+		if calls == 1 {
+			disconnect()
+		}
+		return copyCloneForTest(dst, src)
+	}
+	if err := prepareRestartHandoffWithClone(launch, m.p, phase, clone); err != nil {
+		t.Fatal(err)
+	}
+	if err := launchAdmissionError(request, launch); err != context.Canceled {
+		t.Fatal("launch allowed after disconnect", err)
+	}
+	phase = restartPhaseForTest(t, m, r.Spec.OperationID)
+	if calls != 2 || !phase.Retired || phase.Launch {
+		t.Fatal("incomplete handoff or unexpected launch", calls, phase)
+	}
+	if err := prepareRestartHandoffWithClone(t.Context(), m.p, phase, func(int, int) error { t.Fatal("recloned after handoff"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyRestartPair(t.Context(), m.p, r.Spec.OperationID, r, false); err != nil {
+		t.Fatal(err)
+	}
+}
