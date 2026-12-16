@@ -16,6 +16,7 @@ Run as root on a pinned lab (lab_identity.py). See
 docs/runbooks/m0-baseline-measurement-tools.md.
 """
 import argparse
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
@@ -74,6 +75,7 @@ class Host:
     """Every side effect on the node. Tests replace methods, never the logic."""
     base = BASE
     runtime = RUNTIME
+    netns_root = Path('/run/netns')
     cgroup_root = Path('/sys/fs/cgroup/agents-cloud-m0')
     drop_caches_path = Path('/proc/sys/vm/drop_caches')
     trusted_uid = 0  # owner required of every pinned input
@@ -106,12 +108,15 @@ class Host:
     def chown(self, path):
         os.chown(path, UID, UID)
 
+    def reserve_cgroup(self, path):
+        path.mkdir()
+
     def remove_cgroup(self, path):
         path.rmdir()
 
     def cgroup_busy(self, path):
         procs = path / 'cgroup.procs'
-        return procs.exists() and bool(procs.read_text().strip())
+        return bool(procs.read_text().strip())
 
     def facts(self):
         cpu = {}
@@ -292,7 +297,30 @@ class Serial(threading.Thread):
             self.ready.set()
 
 
-def sample(host, prof, run_id, kind, report_dir, fc, jailer, into, floor=None):
+def absent(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def pin(path, stack, directory=True):
+    # Hold the inode until cleanup finishes. A reused pathname is not ownership.
+    fd = os.open(path, getattr(os, 'O_PATH', os.O_RDONLY) | os.O_NOFOLLOW)
+    stack.callback(os.close, fd)
+    expected_type = stat.S_ISDIR if directory else stat.S_ISREG
+    if not expected_type(os.fstat(fd).st_mode):
+        raise Refusal('unexpected object type: ' + str(path))
+    return fd
+
+
+def check_pin(path, fd):
+    if fd is None or not os.path.samestat(path.lstat(), os.fstat(fd)):
+        raise Refusal('ownership changed: ' + str(path))
+
+
+def sample(host, prof, run_id, run_fd, kind, report_dir, fc, jailer, into, floor=None):
     """Runs one sample and appends its record to `into` before any effect.
 
     `floor` is the previous sample's resident_after_ready (cached samples)."""
@@ -304,10 +332,17 @@ def sample(host, prof, run_id, kind, report_dir, fc, jailer, into, floor=None):
     rec = {'index': index, 'kind': kind, 'id': sid, 'valid': False, 'completed': False}
     into.append(rec)
     proc, reader = None, None
+    ns = host.netns_root / sid
+    pins = ExitStack()
+    work_fd = cg_fd = ns_fd = None
     netns = 'not attempted'
     try:
         t = time.monotonic()
-        work.mkdir(parents=True, mode=0o700)
+        check_pin(work.parent, run_fd)
+        if not absent(cg) or not absent(ns):
+            raise Refusal('sample cgroup or namespace already exists')
+        work.mkdir(mode=0o700)
+        work_fd = pin(work, pins)
         jail.mkdir(parents=True)
         os.link(prof['kernel'][0], jail / 'vmlinux')
         if prof['initrd']:
@@ -334,6 +369,7 @@ def sample(host, prof, run_id, kind, report_dir, fc, jailer, into, floor=None):
         # A timeout can follow creation. Only a successful reply establishes ownership.
         netns = 'unconfirmed'
         run('ip', 'netns', 'add', sid)
+        ns_fd = pin(ns, pins, directory=False)
         netns = 'created'
         rec['prepare_seconds'] = round(time.monotonic() - t, 6)
         if kind == 'cold':
@@ -348,11 +384,19 @@ def sample(host, prof, run_id, kind, report_dir, fc, jailer, into, floor=None):
         rec['cache_state_verified'] = classify(kind, [(label, res[str(p)]) for label, p in expectations], floor)
         mem_max = (prof['mem_size_mib'] + 512) * 1024**2
         cmd = [str(jailer), '--id', sid, '--exec-file', str(fc), '--uid', str(UID), '--gid', str(UID),
-               '--chroot-base-dir', str(work), '--netns', '/run/netns/' + sid,
+               '--chroot-base-dir', str(work), '--netns', str(ns),
                '--cgroup-version', '2', '--parent-cgroup', host.cgroup_root.name,
                '--cgroup', f'memory.max={mem_max}', '--cgroup', f'cpu.max={prof["vcpu_count"] * 100000} 100000',
                '--cgroup', 'pids.max=64', '--', '--config-file', '/config.json', '--api-sock', '/api.socket']
-        with open(report_dir / (sid + '.serial.log'), 'wb') as log:
+        # Reserve the leaf exclusively. Never infer ownership from a jailer
+        # invocation or adopt a cgroup left by another run.
+        host.reserve_cgroup(cg)
+        cg_fd = pin(cg, pins)
+        check_pin(work.parent, run_fd)
+        check_pin(work, work_fd)
+        check_pin(ns, ns_fd)
+        check_pin(cg, cg_fd)
+        with open(report_dir / (sid + '.serial.log'), 'xb') as log:
             t0 = time.monotonic_ns()
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             reader = Serial(proc.stdout, log, prof['marks'], t0)
@@ -402,24 +446,41 @@ def sample(host, prof, run_id, kind, report_dir, fc, jailer, into, floor=None):
         if proc is not None and proc.poll() is not None:
             proc.stdout.close()
         gone = proc is None or proc.poll() is not None
-        if cg.exists() and host.cgroup_busy(cg):
+        try:
+            if cg_fd is not None:
+                check_pin(cg, cg_fd)
+                if host.cgroup_busy(cg):
+                    gone = False
+                    errors.append('cgroup still has processes; retaining runtime files')
+        except (OSError, Refusal) as exc:
             gone = False
-            errors.append('cgroup still has processes; retaining runtime files')
+            errors.append('cgroup inspection failed; retaining runtime files: ' + repr(exc))
         if gone:
-            steps = []
             if netns == 'unconfirmed':
                 errors.append('network namespace creation unconfirmed; inspect ownership before cleanup')
-            elif netns == 'created':
-                steps.append(('network namespace', lambda: run('ip', 'netns', 'del', sid)))
-            if cg.exists():
-                steps.append(('cgroup', lambda: host.remove_cgroup(cg)))
-            steps.append(('run files', lambda: shutil.rmtree(work)))
-            for name, step in steps:
+            for path, fd, action in (
+                    (ns, ns_fd, lambda: run('ip', 'netns', 'del', sid)),
+                    (cg, cg_fd, lambda: host.remove_cgroup(cg)),
+                    (work, work_fd, lambda: shutil.rmtree(work))):
+                if fd is None:
+                    continue
                 try:
-                    step()
+                    if path == work:
+                        check_pin(work.parent, run_fd)
+                    check_pin(path, fd)
+                    action()
                 except Exception as exc:
-                    errors.append(name + ': ' + repr(exc))
-        rec['cleanup_verified'] = gone and not work.exists() and not cg.exists() and not errors
+                    errors.append(str(path) + ': ' + repr(exc))
+        try:
+            check_pin(work.parent, run_fd)
+            for path in (work, cg, ns):
+                if not absent(path):
+                    errors.append('resource remains: ' + str(path))
+        except (OSError, Refusal) as exc:
+            errors.append('cleanup inspection failed: ' + repr(exc))
+        finally:
+            pins.close()
+        rec['cleanup_verified'] = gone and not errors
         if errors:
             rec['cleanup_errors'] = errors
             rec['valid'] = False
@@ -446,7 +507,7 @@ def main(argv=None, host=None):
     for d in ('reports', 'runs'):
         if not (host.base / d).is_dir() or (host.base / d).is_symlink():
             raise Refusal(f'{host.base / d} must be a prepared directory')
-    if not host.cgroup_root.is_dir():
+    if not host.cgroup_root.is_dir() or host.cgroup_root.is_symlink():
         raise Refusal('project cgroup parent missing')
     with open(host.base / 'boot-timing.lock', 'a') as lock:
         try:
@@ -487,12 +548,17 @@ def locked(opts, host):
 
     def interrupted(signum, frame):
         raise RuntimeError('interrupted; cleaning scoped resources')
+    run_dir = host.base / 'runs' / run_id
+    run_fd = None
+    pins = ExitStack()
     old = signal.signal(signal.SIGTERM, interrupted)
     try:
+        run_dir.mkdir(mode=0o700)
+        run_fd = pin(run_dir, pins)
         for pair in range(opts.pairs):
             for kind in ('cold', 'cached'):
                 floor = receipt['samples'][-1].get('resident_after_ready') if kind == 'cached' else None
-                result = sample(host, prof, run_id, kind, report_dir, fc, jailer, receipt['samples'], floor)
+                result = sample(host, prof, run_id, run_fd, kind, report_dir, fc, jailer, receipt['samples'], floor)
                 if not result['cleanup_verified']:
                     receipt['error'] = 'sample cleanup unverified: ' + result['id']
                     return 1
@@ -503,9 +569,16 @@ def locked(opts, host):
     finally:
         signal.signal(signal.SIGTERM, old)
         try:
-            (host.base / 'runs' / run_id).rmdir()
-        except OSError:
-            pass
+            check_pin(run_dir, run_fd)
+            run_dir.rmdir()
+            if not absent(run_dir):
+                raise Refusal('run directory remains')
+            receipt['cleanup_verified'] = all(s.get('cleanup_verified') for s in receipt['samples'])
+        except (OSError, Refusal) as exc:
+            receipt['cleanup_verified'] = receipt['passed'] = False
+            receipt['cleanup_error'] = repr(exc)
+        finally:
+            pins.close()
         receipt['finished_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
         receipt['summary'] = summarize(receipt['samples'], prof['marks'])
         text = json.dumps(receipt, indent=2, sort_keys=True) + '\n'

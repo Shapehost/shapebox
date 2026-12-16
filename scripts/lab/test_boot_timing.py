@@ -40,7 +40,7 @@ with open(os.environ['FAKE_LOG'], 'a') as f:
     f.write(json.dumps({'argv': a, 'config': json.load(open(os.path.join(jail, 'config.json'))),
                         'files': sorted(os.listdir(jail))}) + '\n')
 cg = os.path.join(os.environ['FAKE_CGROUP_ROOT'], sid)
-os.makedirs(cg)
+assert os.path.isdir(cg)
 open(os.path.join(cg, 'cgroup.procs'), 'w').write(str(os.getpid()) + '\n')
 def leave(*_):
     # a real cgroup empties when its processes exit; 'busy' simulates a leftover
@@ -98,6 +98,11 @@ shutil.copyfile(sys.argv[3], sys.argv[4])
 
 FAKE_IP = r'''#!PYTHON
 import os, sys
+path = os.path.join(os.environ['FAKE_NS_ROOT'], sys.argv[3])
+if sys.argv[2] == 'add':
+    open(path, 'x').close()
+elif os.environ.get('FAKE_MODE') != 'retain_namespace':
+    os.unlink(path)
 open(os.environ['FAKE_IP_LOG'], 'a').write(' '.join(sys.argv[1:]) + '\n')
 '''
 
@@ -106,6 +111,8 @@ class FakeHost(bt.Host):
     def __init__(self, root, cache):
         self.base = root / 'base'
         self.runtime = root / 'runtime'
+        self.netns_root = root / 'netns'
+        self.netns_root.mkdir()
         self.cgroup_root = root / 'cgroup' / 'agents-cloud-m0'
         self.drop_caches_path = root / 'drop_caches'
         self.trusted_uid = os.getuid()
@@ -135,6 +142,11 @@ class FakeHost(bt.Host):
 
     def chown(self, path):
         self.chowned.append(Path(path).name)
+
+    def reserve_cgroup(self, path):
+        super().reserve_cgroup(path)
+        # Linux creates this file with the leaf, even before a child starts.
+        (path / 'cgroup.procs').touch()
 
     def remove_cgroup(self, path):
         shutil.rmtree(path)
@@ -179,7 +191,7 @@ class Fixture(unittest.TestCase):
         self.addCleanup(lambda: (bt.PINS.clear(), bt.PINS.update(old_pins)))
         self.jlog, self.iplog = self.tmp / 'jailer.log', self.tmp / 'ip.log'
         env = {'PATH': str(bindir) + os.pathsep + os.environ['PATH'], 'FAKE_LOG': str(self.jlog), 'FAKE_IP_LOG': str(self.iplog),
-               'FAKE_CACHE': str(self.cache), 'FAKE_CGROUP_ROOT': str(self.host.cgroup_root), 'FAKE_MODE': 'ok'}
+               'FAKE_NS_ROOT': str(self.host.netns_root), 'FAKE_CACHE': str(self.cache), 'FAKE_CGROUP_ROOT': str(self.host.cgroup_root), 'FAKE_MODE': 'ok'}
         old_env = {k: os.environ.get(k) for k in env}
         os.environ.update(env)
         self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in old_env.items()])
@@ -429,7 +441,7 @@ class RunTests(Fixture):
         self.assertEqual(a[a.index('--id') + 1], sid)
         self.assertEqual(a[a.index('--uid') + 1], '61000')
         self.assertEqual(a[a.index('--gid') + 1], '61000')
-        self.assertEqual(a[a.index('--netns') + 1], '/run/netns/' + sid)
+        self.assertEqual(a[a.index('--netns') + 1], str(self.host.netns_root / sid))
         self.assertEqual(a[a.index('--parent-cgroup') + 1], 'agents-cloud-m0')
         cg = [a[i + 1] for i, x in enumerate(a) if x == '--cgroup']
         self.assertEqual(cg, [f'memory.max={(256 + 512) * 1024**2}', 'cpu.max=100000 100000', 'pids.max=64'])
@@ -513,6 +525,83 @@ class RunTests(Fixture):
         self.assertFalse(s['completed'] or s['valid'])
         self.assertIn(message, s['error'])
         return rec, s
+
+    def test_run_collision_preserves_existing_directory(self):
+        run = self.host.base / 'runs' / 'bt-abc'
+        work = run / 'bt-abc-000-cold'
+        work.mkdir(parents=True)
+        (work / 'other').write_text('keep')
+        with patch.object(bt.secrets, 'token_hex', return_value='abc'):
+            _, exc, rec = self.main()
+        self.assertIsInstance(exc, FileExistsError)
+        self.assertFalse(rec['passed'] or rec['cleanup_verified'])
+        self.assertEqual((work / 'other').read_text(), 'keep')
+        self.assertFalse(self.ip_calls() or self.jailer_calls())
+
+    def test_existing_cgroup_is_not_removed(self):
+        cg = self.host.cgroup_root / 'bt-abc-000-cold'
+        cg.mkdir()
+        (cg / 'cgroup.procs').write_text('')
+        with patch.object(bt.secrets, 'token_hex', return_value='abc'):
+            _, exc, rec = self.main()
+        self.assertIsInstance(exc, bt.Refusal)
+        self.assertFalse(rec['samples'][0]['cleanup_verified'])
+        self.assertTrue(cg.exists())
+        self.assertFalse(self.ip_calls() or self.jailer_calls())
+
+    def test_unconfirmed_namespace_removal(self):
+        os.environ['FAKE_MODE'] = 'retain_namespace'
+        code, exc, rec = self.main()
+        self.assertIsNone(exc)
+        self.assertEqual(code, 1)
+        self.assertFalse(rec['passed'] or rec['cleanup_verified'])
+        sample, = rec['samples']
+        self.assertFalse(sample['cleanup_verified'] or sample['valid'])
+        self.assertTrue((self.host.netns_root / sample['id']).exists())
+
+    def test_replaced_paths_never_deleted(self):
+        for kind in ('run', 'work', 'namespace', 'cgroup'):
+            with self.subTest(kind=kind):
+                busy = self.host.cgroup_busy
+                ident = 'bt-' + kind
+                sid = ident + '-000-cold'
+                run = self.host.base / 'runs' / ident
+                path = {'run': run, 'work': run / sid, 'namespace': self.host.netns_root / sid,
+                        'cgroup': self.host.cgroup_root / sid}[kind]
+
+                def replace(cg):
+                    result = busy(cg)
+                    path.rename(path.with_suffix('.original'))
+                    if kind == 'namespace':
+                        path.write_text('keep')
+                    else:
+                        path.mkdir()
+                    return result
+
+                with patch.object(bt.secrets, 'token_hex', return_value=kind), patch.object(self.host, 'cgroup_busy', replace):
+                    code, exc, rec = self.main(pairs='1')
+                self.assertIsNone(exc)
+                self.assertEqual(code, 1)
+                self.assertFalse(rec['passed'] or rec['cleanup_verified'])
+                self.assertFalse(rec['samples'][0]['cleanup_verified'])
+                self.assertTrue(path.exists())
+                self.assertTrue(path.with_suffix('.original').exists())
+
+    def test_run_directory_cleanup_failure(self):
+        remove = self.host.remove_cgroup
+
+        def leave_marker(cg):
+            remove(cg)
+            run, = (self.host.base / 'runs').iterdir()
+            (run / 'unrelated').write_text('keep')
+
+        with patch.object(self.host, 'remove_cgroup', leave_marker):
+            code, exc, rec = self.main(pairs='1')
+        self.assertIsNone(exc)
+        self.assertEqual(code, 1)
+        self.assertFalse(rec['passed'] or rec['cleanup_verified'])
+        self.assertIn('cleanup_error', rec)
+        self.assertEqual((self.host.base / 'runs' / rec['run_id'] / 'unrelated').read_text(), 'keep')
 
     def test_namespace_created_before_add_timeout_is_not_claimed(self):
         run = bt.run
