@@ -129,7 +129,7 @@ foreign unit or drop-in exists (`internal/serviceinstall/apply.go:186-194`). It 
 `intent.json` with only the plan digest and the account IDs
 (`internal/serviceinstall/apply.go:210-212,289-297`). From that point on, "any error intentionally
 retains intent and owned resources" (`internal/serviceinstall/apply.go:213-214`). Files are
-created `O_EXCL` (`internal/serviceinstall/plan.go:361`) and recorded in memory
+created `O_EXCL` (`internal/serviceinstall/plan.go:380`) and recorded in memory
 (`internal/serviceinstall/apply.go:360-383`). They reach disk only in `complete.json`, after
 `daemon-reload`, start and health (`internal/serviceinstall/apply.go:252-284`).
 
@@ -143,7 +143,7 @@ So there are three shapes:
 
 The intent holds only a digest, so a teardown of an intent-only shape needs the plan file
 itself, and the plan's digest must equal the intent's. `ValidatePlan` recomputes that digest
-(`internal/serviceinstall/plan.go:232`, `:329`). A plan fixes every path the installer would
+(`internal/serviceinstall/plan.go:247`, `:344`). A plan fixes every path the installer would
 write, and every byte **except two secrets**. Unit bytes and generated configuration come
 from the plan (`internal/serviceinstall/apply.go:502-506`), and inputs are pinned by SHA-256
 (`internal/serviceinstall/plan.go:58-61`). But the enrollment ticket and the publication

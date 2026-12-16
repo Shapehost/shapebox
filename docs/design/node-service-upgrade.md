@@ -87,8 +87,8 @@ as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/kno
 `shapebox node service-plan --config C --output P` builds a plan, and `shapebox node service-apply
 --plan P` applies it (`cmd/shapebox/main.go:58`, `cmd/shapebox/services.go:38-70`). `BuildPlan`
 pins every input by SHA-256, observes the host and runs the upgrade preflight
-(`internal/serviceinstall/plan.go:121-231`). The digest covers the whole plan
-(`internal/serviceinstall/plan.go:228`). The single executable is installed content-addressed at
+(`internal/serviceinstall/plan.go:153-246`). The digest covers the whole plan
+(`internal/serviceinstall/plan.go:247`). The single executable is installed content-addressed at
 `/opt/shapebox-services/releases/<sha256>/node-agent`, and both units name it
 (`internal/serviceinstall/units.go:11`, `:23`, `:76`). The forwarding unit names it too
 (`internal/serviceinstall/forwarding.go:111`).
@@ -126,7 +126,7 @@ same rule makes a second plan with a new digest fail (`ErrRecoveryRequired`,
 (`internal/serviceinstall/replay.go:68`).
 
 The preflight's refusals (`internal/serviceinstall/upgrade_preflight.go:18-25`) are `ErrUpgradeRuntimeNotDrained`
-and `ErrUpgradeCheckpointDependency`. `service-plan` checks them too (`internal/serviceinstall/plan.go:224`). Today
+and `ErrUpgradeCheckpointDependency`. `service-plan` checks them too (`internal/serviceinstall/plan.go:239`). Today
 they protect only a fresh install over a reused workspace, because no upgrade path exists.
 
 ### 1.2 What the M5 installed transition provides
@@ -821,7 +821,7 @@ services are stopped across the renames, so no process observes a mixed set.
 
 `Ready` is not part of the node-side receipt. It needs qualification and policy. The CP side
 reports it (§3.7). Service health is not enrollment, qualification or Ready
-(`internal/serviceinstall/plan.go:425`, last action).
+(`internal/serviceinstall/plan.go:440`, last default action).
 
 ### 3.6 Rollback and recovery
 
@@ -1560,7 +1560,7 @@ exists. U3a stays unimplemented. Here is why each class (i) input is blocked.
 | Input | Why it cannot change today | Needs |
 |---|---|---|
 | `server-ca.pem` (§2.1) | The agent binds the SHA-256 of the server CA bytes in `identity.json`, as it binds the node CA (`server_ca_sha256`, set at first open, `internal/nodeclient/client.go:413`). At every open it refuses other bytes with `node state trust mismatch` (`internal/nodeclient/client.go:428`). `TestNodeStateBindsBothCAFileHashes` pins this for the case "server CA replaced" (`internal/nodeclient/ca_pin_test.go:59`, `:92`). §2.1 missed this, and §7.3 designs a rebind only for `node-ca.pem`. A class (i) apply would restart the agent into that refusal. The tool may not write `identity.json` (§4.1), so it would need an agent-side rebind like `node_ca_rebind`. The server CA is what authenticates the CP to the node (`docs/design/authority-key-rotation.md` §1.2), so changing it with no CP authorization is a **[security design]** choice | a server-CA rebind design (a §7.3 analogue), then INS-01 **Q1** |
-| `publication-credentials.json` (§2.1) | The plan and receipts never hash credentials, and the installer promises "no in-place rotation" (`internal/serviceinstall/plan.go:442`). A journal could back the old file up only by copying the secret, and no design covers that | its own design |
+| `publication-credentials.json` (§2.1) | The plan and receipts never hash credentials, and the installer promises "no in-place rotation" (`internal/serviceinstall/plan.go:457`). A journal could back the old file up only by copying the secret, and no design covers that | its own design |
 | `node-ca.pem`, `runtime-trust.json` | Classes (i-T) and (i-R) are K3 and K4, not U3a (§7.8) | K3, K4; OPS-05 **Q4**, **Q7**; INS-01 **Q1** |
 | any input, without a CP authorization | §2.1 and §7.2 propose that class (i) needs none. That is the open part of Q1, "Is class (i) exempt?" (§6) | INS-01 **Q1** |
 

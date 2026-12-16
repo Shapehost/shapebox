@@ -38,10 +38,10 @@ shared with the split-service installation and are not part of this question.
 | Hosted CI | Only the Go unit tests in `internal/installer` and `cmd/shapebox`, plus the INS-42 static and real-systemd unit tests in `internal/serviceinstall`, which render the inventory unit next to the split units. No CI job installs with it. |
 | Evidence | The M1-04 row of the [M1 exit-gate audit](../reports/m1-exit-gate-audit-2026-11-30.md) cites the 2026-11-06 report together with the split-service report. M3/M4/M5 source manifests list `installer_apply_smoke.py` by hash because they hash the whole tree, not because those runs used it. |
 
-Shared code: `serviceinstall.BuildPlan` builds its base on `installer.BuildApplyPlan`
-(`internal/serviceinstall/plan.go:123`), which validates the pinned agent, the node
-configuration and the CAs, and also renders the inventory unit to fill `unit_sha256`. Both
-front ends install `shapebox-node.service` at the same path, so they cannot coexist.
+Before removal, both front ends used `installer.BuildApplyPlan`. The current
+`serviceinstall.BuildPlan` uses `installer.PinNodeInputs` to validate the pinned
+agent, node configuration and CAs without rendering an inventory unit
+(`internal/serviceinstall/plan.go:155`). Both front ends targeted `shapebox-node.service` at the same path, so they cannot coexist.
 `service-apply` refuses a host that has inventory-agent paths
 (`internal/serviceinstall/apply.go:183`). The typed node teardown also refuses them as
 `legacy_installation_path` (`internal/nodeteardown/planner_linux.go:595`). No teardown
