@@ -4064,3 +4064,23 @@ PostgreSQL runs. Later increases need independent evidence. The
 [U1 receipt review](../../runbooks/m3-installed-fault-matrix.md)
 at `9b2ac905f` refused 13 altered records. A timeout receipt cannot
 prove a pending write at service exit. BRW-25 remains open.
+
+### Snapshot eligibility and recovery checks on 16 December
+
+The [snapshot readback](../../runbooks/m3-05-offline-snapshot-readback.md)
+at `83e5d90a9` rejected eight inconsistent start and stop histories.
+All 49 selected PostgreSQL tests passed with race detection. At
+`1bd18aba4` eight lifecycle tests passed twice, including polling,
+signed grants and completion after clean stops following cold restart,
+warm resume, local restore and publication restore. The tests supplied
+synthetic node receipts. M3-05 still needs installed persistence proof.
+
+At `6bc26cbbb` ten [observer tests](../../../scripts/lab/test_m3_pending_write.py)
+checked pending-write sample order around disposable child exit.
+They used synthetic probes. BRW-25 requires a real service crash with
+a pending write and verified recovery. At `f989e0e48` the
+[startup rehearsal](../../reports/release-floor-startup-2026-12-16.md)
+checked nine restored control-plane launches. Six starts below the
+restored floor warned once each. The other three emitted no warning.
+The compiled and restored epochs in the metrics matched the fixture.
+Both Go vet configurations passed on the combined source.
