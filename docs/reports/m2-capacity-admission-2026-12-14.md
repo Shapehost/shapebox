@@ -95,3 +95,26 @@ free XFS bytes and inodes before capture, during staging and publication,
 on resume and after cleanup. Reconcile retained copies with the database
 and verify refusal under insufficient headroom. The fixture's 2,496 MiB
 is the scheduler charge for one shape. The host minimum remains unmeasured.
+
+## Local disk snapshot and restore boundaries, 16 December
+
+The [paired snapshot test](../../internal/machines/snapshot_capacity_integration_test.go)
+used the store at `666a7baec` with synthetic clean shutdown and snapshot
+receipts. A stopped source retained 768 MiB of disk after its compute
+reservation ended. Capturing the two 128 MiB disks required 1,024 MiB in
+total. Restoring to a new machine on the same node required 1,792 MiB,
+including another 512 MiB of snapshot headroom for the new machine.
+
+For both operations a project limit 1 MiB short returned `ErrQuotaExceeded`.
+A node limit 1 MiB short returned `ErrNoCapacity`. Neither changed usage.
+The same keys succeeded at the exact limits. Replaying the restore left
+three separate disk holds of 768, 256 and 768 MiB. The queued restore
+command carried the full 768 MiB reservation.
+
+All three race-enabled runs passed on Go 1.27.3 and disposable PostgreSQL
+16.16 over a private Unix socket. This covers database admission only.
+Physical allocation and installed host contention remain unmeasured.
+
+```sh
+go test -race -tags=integration -run '^TestSnapshotLocalPairDiskBoundaries$' -count=3 -v ./internal/machines
+```
