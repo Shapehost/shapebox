@@ -228,6 +228,15 @@ func TestCustomerPreviewWithdrawal(t *testing.T) {
 	if err := execLock(ctx, writer, "preview-project:"+project); err != nil {
 		t.Fatal(err)
 	}
+	// A blocking lock would also deny the handshake after the store's
+	// two-second timeout. Require a decision before the caller times out.
+	probe, stop := context.WithTimeout(ctx, time.Second)
+	accepted := s.customerProofCurrent(probe, a, fresh, receipt, project, origin, fresh.Generation)
+	probeErr := probe.Err()
+	stop()
+	if accepted || probeErr != nil {
+		t.Fatalf("expected prompt refusal under writer lock, accepted=%v err=%v", accepted, probeErr)
+	}
 	handshake(false)
 	if err := writer.Rollback(); err != nil {
 		t.Fatal(err)
@@ -262,4 +271,12 @@ func TestCustomerPreviewWithdrawal(t *testing.T) {
 	expiring(true)
 	exec("SELECT pg_sleep_until(to_timestamp($1)+interval '10 milliseconds')", challenge.ExpiresAt)
 	expiring(false)
+	var expired bool
+	err = db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM preview_customer_proofs
+ WHERE binding_id=$1 AND receipt_digest=$2 AND expires_at=$3
+ AND to_timestamp(expires_at)<=clock_timestamp() AND clock_timestamp()<$4::timestamptz)`,
+		last.BindingID, lastPin[:], challenge.ExpiresAt, assignments[last].Expires).Scan(&expired)
+	if err != nil || !expired {
+		t.Fatal("expected retained expired proof within the assignment window", err)
+	}
 }
