@@ -4124,3 +4124,15 @@ At `5ffef094d` all 33 [boot timing tests](../../runbooks/m0-baseline-measurement
 passed in a network-isolated Linux container, including the cross-mount
 case skipped on macOS. These use a fake jailer. No boot measurements
 were taken.
+
+The two database outage tests at `f989e0e48` failed with a socket-only
+PostgreSQL server. Their proxy connects over TCP. On password-protected
+loopback PostgreSQL 16.16 both passed three times with no skips.
+The temporary cluster shut down with no remaining test schemas.
+
+The Android acceptance package passed under the race detector at
+`32c374797`. This exercised simulated assertions, including missing cycle
+numbers and out-of-order timestamps. Managed Android still needs the
+installed run. At `69cc9d34f` the three offline persistence review tests
+and all 37 Linux boot timing tests passed. Complete boot marks on an
+open pipe no longer require a newline. Neither fixture boots a guest.
