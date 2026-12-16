@@ -51,6 +51,32 @@ class StageTests(unittest.TestCase):
         with self.assertRaises((tool.Refused, FileExistsError)):
             self.stage(name=name)
 
+    def test_android_metadata_exact_names_and_bounds(self):
+        source = io.BytesIO(b'x' * 4097)
+        for name in ('sha256sums', 'SHA256SUMS.txt', 'Android-profile.json', 'android-profile.json.bak'):
+            with self.subTest(name=name), self.assertRaisesRegex(tool.Refused, 'unknown input name'):
+                self.stage(name=name, source=source)
+        for name in ('SHA256SUMS', 'android-profile.json'):
+            with self.subTest(name=name), self.assertRaisesRegex(tool.Refused, 'invalid byte count'):
+                self.stage(name=name, source=source, size=4097, pin=sha(source.getvalue()))
+        self.assertEqual(source.tell(), 0)
+        self.assert_empty()
+
+    def test_android_metadata_digest_and_no_replace(self):
+        for name in ('SHA256SUMS', 'android-profile.json'):
+            with self.subTest(name=name):
+                path = self.directory / name
+                raw = b'x' * 4095 + b'\n'
+                with self.assertRaisesRegex(tool.Refused, 'input digest mismatch'):
+                    self.stage(name=name, source=io.BytesIO(raw), size=len(raw), pin=sha(raw[:-1]))
+                self.assertFalse(path.exists())
+                self.stage(name=name, source=io.BytesIO(raw), size=len(raw), pin=sha(raw))
+                before = path.lstat()
+                with self.assertRaisesRegex(tool.Refused, 'destination exists'):
+                    self.stage(name=name)
+                self.assertTrue(os.path.samestat(before, path.lstat()))
+                self.assertEqual(path.read_bytes(), raw)
+
     def test_lab18_private_modes_and_no_replace_across_umasks(self):
         names = set(tool.INPUTS)
         names.update('shapebox-v0.0.0-lab+m5.0123abcd-linux-amd64.' + suffix

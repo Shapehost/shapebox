@@ -288,6 +288,25 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 	if e = db.QueryRowContext(ctx, `SELECT released_at IS NULL FROM machine_checkpoint_reservations WHERE checkpoint_id=$1`, r.ID).Scan(&held); e != nil || !held {
 		t.Fatal("bad receipt freed hold", e)
 	}
+	// Check the inventory consumed by the Android reviewer, not only the
+	// reservation table. A rejected receipt must leave the hold visible.
+	sourceInventory := func() Machine {
+		t.Helper()
+		rows, err := s.List(ctx, "operator", execProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range rows {
+			if m.ID == c.MachineID {
+				return m
+			}
+		}
+		t.Fatal("checkpoint source missing from inventory")
+		return Machine{}
+	}
+	if m := sourceInventory(); !m.CheckpointHeld || m.ObservedState == "deleted" {
+		t.Fatal("inventory reported cleanup after rejected receipt")
+	}
 	confirmed := checkpointReleaseCommit(t, ctx, s, injectCommitFailure, cc.OperationID, func(store *Store) (CheckpointOperation, bool, error) {
 		return store.CompleteCheckpointCleanup(ctx, cert, receipt)
 	})
@@ -295,6 +314,10 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 		t.Fatal("confirmed retry changed the receipt")
 	}
 	checkpointDeletedMachine(t, ctx, db, c.MachineID, c.OperationID, cc.OperationID)
+	if m := sourceInventory(); m.CheckpointHeld || !m.RuntimeCurrent || m.DesiredState != "deleted" ||
+		m.ObservedState != "deleted" || !confirmed.CleanupMatchesMachine(m) {
+		t.Fatal("inventory does not confirm the committed checkpoint cleanup")
+	}
 	desired, e := s.Desired(ctx, cert, c.OperationID, c.SHA256())
 	if e != nil || desired.DesiredState != "superseded" || desired.DeleteOperationID != "" {
 		t.Fatal("completed checkpoint cleanup still requests ordinary delete", desired, e)

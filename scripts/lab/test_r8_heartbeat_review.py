@@ -50,6 +50,24 @@ class Review(unittest.TestCase):
         self.reject(self.all + sample(13, 61, check.FRESH))
         self.reject(self.all + sample(13, 61, -1))
 
+    def test_fresh_reads_and_later_advances_cannot_hide_overdue_heartbeat(self):
+        # Model the fifth Paris drill on 15 December. The three intermediate
+        # poll ages and the two later advances are synthetic.
+        prefix = b''.join(sample(1, 0, ms * 1_000_000) for ms in (100742, 105000, 110000, 115000, 119556))
+        late = sample(2, 120, 4_667_929_000, last_heartbeat=BASE + '02:00.014929Z')
+        tail = sample(3, 150) + sample(4, 180)
+        # A reviewer that restarted at sequence 2 would approve this suffix.
+        suffix = check.review(io.BytesIO(late + tail), NODE)
+        self.assertEqual(suffix['max_age_ns'], 4_653_000_000)
+        self.assertEqual(suffix['sequence_advances'], 2)
+        self.reject(prefix + late + tail)
+
+        # Keep every poll time fixed and move only the second heartbeat.
+        timely = sample(2, 120, 4_667_929_000, last_heartbeat=BASE + '01:59.999999999Z')
+        result = check.review(io.BytesIO(prefix + timely + tail), NODE)
+        self.assertEqual(result, dict(samples=8, sequence_advances=3, max_age_ns=119_556_000_000,
+                                      max_heartbeat_spacing_ns=check.FRESH - 1))
+
     def test_final_registration_check_after_stable_prefix(self):
         # The next read is fresh and Ready, but one sequence was missed.
         self.assertEqual(check.review(io.BytesIO(self.all), NODE)['sequence_advances'], 2)

@@ -237,7 +237,38 @@ func TestSyntheticProtectedCheckpointReconstruction(t *testing.T) {
 	manager.revoked["source"] = true
 	manager.current = 2
 	manager.versions[2] = ephemeralCheckpointKey(t)
-	key = manager.recover(t, manager.authorize("replacement", scope, false), wrapped)
+	target := manager.authorize("replacement", scope, false)
+	t.Run("independent deployment with identical wrapping material", func(t *testing.T) {
+		// Keep the project, checkpoint, node names, wrapping key and version
+		// identical. Each manager issues and validates its own grants.
+		other := scope
+		other.Deployment = "beta"
+		peer := fixtureKeyManager{
+			deployment: other.Deployment, current: wrapped.version,
+			versions: map[int]cipher.AEAD{wrapped.version: manager.versions[wrapped.version]},
+			grants:   make(map[*fixtureKeyGrant]fixtureKeyGrant),
+			approved: map[fixtureKeyGrant]bool{
+				{"source", other, true}:       true,
+				{"replacement", other, false}: true,
+			},
+		}
+		_, peerWrapped := peer.generate(t, peer.authorize("source", other, true))
+		peerTarget := peer.authorize("replacement", other, false)
+		peerKey := peer.recover(t, peerTarget, peerWrapped)
+		if peerKey == nil || peerWrapped.version != wrapped.version {
+			t.Fatal("peer could not recover its own key at the shared version")
+		}
+		if peer.recover(t, peerTarget, wrapped) != nil || manager.recover(t, target, peerWrapped) != nil {
+			t.Fatal("local grant released a key wrapped for another deployment")
+		}
+		if peer.recover(t, target, wrapped) != nil || manager.recover(t, peerTarget, peerWrapped) != nil {
+			t.Fatal("foreign grant and matching envelope accepted together")
+		}
+		if layout, objects, err := openSyntheticIndex(peerKey, spec, indexPin, sealed); err == nil || objects != nil || layout.Version != 0 {
+			t.Fatal("peer key exposed the original deployment's layout")
+		}
+	})
+	key = manager.recover(t, target, wrapped)
 	m, pins, err = openSyntheticIndex(key, spec, indexPin, sealed)
 	if err != nil || len(pins) != 3 {
 		t.Fatal("replacement could not recover encrypted layout")

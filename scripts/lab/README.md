@@ -41,7 +41,19 @@ summary, including a failure before a run ID is allocated, gives no pass.
 If the cgroup still holds a process or cannot be inspected, the harness
 records incomplete cleanup and retains the run files and namespace for
 inspection. Stop and review the private receipt before another run.
-Otherwise, disposable disks/jail directories, the namespace and child cgroup are removed after success or ordinary failure. The empty project cgroup parent and lock file are intentionally retained. SIGTERM/KeyboardInterrupt unwind through cleanup; SIGKILL/host failure cannot, so inspect the recorded run ID before removing any leftover resources. Never use global process or network cleanup. Reports are retained for this bounded first-boot exercise; set a retention policy before repeated/100-cycle runs.
+
+For restricted networking, an unconfirmed namespace, firewall table or
+link creation also leaves cleanup incomplete. A command may have created
+the resource before timing out. The driver cannot infer ownership from
+the name alone. It leaves an uncertain resource untouched and keeps
+the namespace and firewall protection if the link might still exist.
+Stop the run sequence and verify ownership against the original host
+inventory before any manual cleanup. A second cleanup call cannot
+resolve an unconfirmed creation.
+
+On an ordinary exit with confirmed ownership and no remaining processes,
+the driver removes the disposable disks, jail directories, namespace and
+child cgroup. The empty project cgroup parent and lock file are intentionally retained. SIGTERM/KeyboardInterrupt unwind through cleanup; SIGKILL/host failure cannot, so inspect the recorded run ID before removing any leftover resources. Never use global process or network cleanup. Reports are retained for this bounded first-boot exercise; set a retention policy before repeated/100-cycle runs.
 
 This is an administrator-operated lab tool, not an API for untrusted paths/artifacts. Do not run Python with optimization; the driver refuses it because it disables assertions. The BusyBox kernel probe is not a production template, guest agent, vsock test, DNS/egress test, memory snapshot or Android test.
 

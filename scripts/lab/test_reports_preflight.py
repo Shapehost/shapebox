@@ -28,12 +28,15 @@ class ReportsPreflightTests(unittest.TestCase):
         self.assertEqual((self.path/'old-report').read_text(),'preserve')
 
     def test_wrong_mode_refused(self):
-        self.path.mkdir(mode=0o755)
+        self.path.mkdir(mode=0o700)
+        self.path.chmod(0o755)
         with patch.object(Path,'lstat',lambda path:self.root_stat(path)),self.assertRaisesRegex(RuntimeError,'mode0700'):
             require_lab_storage(self.path)
 
     def test_data_root_mode0755_refused(self):
-        data=self.path.parent/'data';data.mkdir(mode=0o755)
+        data=self.path.parent/'data'
+        data.mkdir(mode=0o700)
+        data.chmod(0o755)
         with patch.object(Path,'lstat',lambda path:self.root_stat(path)),self.assertRaisesRegex(RuntimeError,'mode0700'):
             require_lab_storage(data)
         self.assertEqual(data.stat().st_mode & 0o777,0o755)

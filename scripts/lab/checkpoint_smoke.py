@@ -14,7 +14,7 @@ import subprocess
 import time
 import uuid
 
-from boot_smoke import BASE, RUNTIME, PINS, BUSYBOX_SHA, digest, guest_request, run
+from boot_smoke import BASE, RUNTIME, PINS, BUSYBOX_SHA, digest, guest_request, present, run
 
 UID = 61000
 DRIVER = Path('/opt/agents-cloud-lab/lab-runtime')
@@ -92,12 +92,30 @@ class Runtime:
         self.namespace = Path('/run/netns') / name
         self.proc = None
         self.log = None
-        self.net_created = False
+        self._namespace_state = 'unused'
         self.log_path = reports / (name + '-serial.log')
 
-    def launch(self, boot=False):
+    def _create_namespace(self):
+        require(self._namespace_state == 'unused', 'Namespace setup already attempted')
+        # A timeout or interruption may follow a successful kernel operation.
+        # Neither the name nor its presence alone proves this run created it.
+        self._namespace_state = 'creation unconfirmed'
+        require(not present(self.namespace), 'Namespace already exists')
         run('ip', 'netns', 'add', self.name)
-        self.net_created = True
+        self._namespace_state = 'owned'
+
+    def _remove_namespace(self):
+        if self._namespace_state in ('unused', 'removed'):
+            return
+        require(self._namespace_state == 'owned',
+                f'{self.name}: namespace {self._namespace_state}; inspect ownership before cleanup')
+        self._namespace_state = 'deletion unconfirmed'
+        run('ip', 'netns', 'del', self.name)
+        require(not present(self.namespace), 'Namespace remains after deletion')
+        self._namespace_state = 'removed'
+
+    def launch(self, boot=False):
+        self._create_namespace()
         command = [str(RUNTIME / 'jailer-v1.16.0-x86_64'), '--id', self.name,
                    '--exec-file', str(FC), '--uid', str(UID), '--gid', str(UID),
                    '--chroot-base-dir', str(self.work), '--netns', str(self.namespace),
@@ -177,7 +195,7 @@ class Runtime:
         self.stop()
         errors = []
         for label, operation in [
-            ('namespace', lambda: run('ip', 'netns', 'del', self.name) if self.net_created else None),
+            ('namespace', self._remove_namespace),
             ('cgroup', lambda: self.cg.rmdir() if self.cg.exists() else None),
             ('run files', lambda: shutil.rmtree(self.work) if self.work.exists() else None),
         ]:

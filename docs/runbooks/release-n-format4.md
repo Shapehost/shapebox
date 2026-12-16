@@ -446,11 +446,21 @@ Omitting it keeps the desktop rules above.
 ```json
 "android": {
   "cycles": 2,
+  "candidate_manifest_sha256": "<SHA-256 of the approved B.3a SHA256SUMS file>",
   "guest_profile_sha256": "1e93d09886ebf031f91b873678c937f5ee547319b6801e57d4d2e64c94cfcb93"
 }
 ```
 
-The digest covers the canonical guest profile used by
+Before qualification, copy the exact `SHA256SUMS` and
+`android-profile.json` from the verified B.3a disk build to the private
+fixture root. Set `candidate_manifest_sha256` from the independently
+retained build record. Keep the original file order and line endings.
+The reviewer checks the manifest against the release guest agent,
+both staged images and the raw profile. Rebuild the disk pair if the
+agent has changed. At registration the reviewed manifest digest must
+also match the separately published candidate pin.
+
+The `guest_profile_sha256` field covers the canonical guest profile used by
 [hostruntime](../../internal/hostruntime/android_profile.go). Keep the
 separate SHA-256 of the exact candidate file, including its final newline,
 for candidate verification. The two hashes differ. Use 100 only for a
@@ -476,8 +486,8 @@ choice into the replay digest.
 
 The reviewer checks the smoke profile and configuration before any
 optional service plan comparison. Require the full comparison and replay
-before considering registration. Separately verify the candidate manifest,
-agent and actual qualifying initrd, CPU affinity of at least six, physical
+before considering registration. Separately verify the actual qualifying
+initrd, CPU affinity of at least six, physical
 disk headroom, project quota, historical collection and exec retirement.
 After a separately authorized installation, compare the [current Android
 qualification receipt](android-qualification-review.md) with the full replay

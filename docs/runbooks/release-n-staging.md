@@ -43,8 +43,13 @@ The allowlist covers format 4 lab distribution filenames, the public key,
 bootstrap verifier, guest bootstrap, Shapebox and node agent binaries, and
 [offline installer](../../scripts/lab/release_n_lab02_install_v4.py) fixture
 names. Send one file per invocation. Close stdin at the declared length.
-The receiver accepts 1 byte through 8 GiB, reads at most 64 KiB at a time
-and checks one extra byte for EOF. The CLI sets a 30-minute alarm.
+For the [Android qualification fixture](release-n-format4.md#managed-android-service-inputs),
+stage `SHA256SUMS` and `android-profile.json` under those exact names.
+The sender and receiver limit each metadata file to 1–4096 bytes.
+Use the digest of the original profile file including its final newline.
+The general limit for other files is 1 byte through 8 GiB. The receiver
+reads at most 64 KiB at a time and checks one extra byte for EOF.
+The CLI sets a 30-minute alarm.
 
 Only consume a complete set after every invocation exits zero. Run independent
 release and installer checks on the full set. An individual transfer cannot

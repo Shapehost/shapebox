@@ -75,8 +75,13 @@ class RestrictedNetwork:
         self.created_namespace = False
         self.created_link = False
         self.created_table = False
+        self._pending_creation = None
         self.route_added = False
         self.prepared = False
+
+    @property
+    def creation_uncertain(self):
+        return self._pending_creation is not None
 
     def _ns(self, *args, data=None):
         return command('ip', 'netns', 'exec', self.namespace, *args, data=data)
@@ -157,18 +162,25 @@ class RestrictedNetwork:
 '''
 
     def setup(self):
-        if self.prepared or self.created_namespace:
+        if self.prepared or self.creation_uncertain or self.created_namespace or self.created_link or self.created_table:
             raise RuntimeError('Network object cannot be set up twice')
         self._preflight()
         try:
+            # A command can lose its acknowledgement after creating an object.
+            # Remember the attempt without claiming ownership for cleanup.
+            self._pending_creation = 'namespace'
             command('ip', 'netns', 'add', self.namespace)
             self.created_namespace = True
+            self._pending_creation = None
             # All guest-facing protection is installed before links are enabled.
             self._ns('nft', '-f', '-', data=self._policy(self.tap_name, self.inner_veth, False))
+            self._pending_creation = 'table'
             command('nft', '-f', '-', data=self._policy(self.outer_veth, self.uplink, True))
             self.created_table = True
+            self._pending_creation = 'link'
             command('ip', 'link', 'add', self.outer_veth, 'type', 'veth', 'peer', 'name', self.inner_veth)
             self.created_link = True
+            self._pending_creation = None
             command('ip', 'link', 'set', self.inner_veth, 'netns', self.namespace)
             command('ip', 'address', 'add', '10.251.0.1/30', 'dev', self.outer_veth)
             self._ns('ip', 'address', 'add', '10.251.0.2/30', 'dev', self.inner_veth)
@@ -195,6 +207,8 @@ class RestrictedNetwork:
 
     def cleanup(self):
         errors = []
+        if self.creation_uncertain:
+            errors.append(self._pending_creation + ' creation unconfirmed; inspect ownership before cleanup')
         # Disconnect first. Never remove protection from a still-connected lab.
         if self.created_link:
             try:
@@ -203,13 +217,14 @@ class RestrictedNetwork:
                 self.route_added = False  # Kernel removes routes using this device.
             except BaseException as exc:
                 errors.append('disconnect: ' + str(exc))
-        if self.created_namespace and not self.created_link:
+        disconnected = not self.created_link and self._pending_creation != 'link'
+        if self.created_namespace and disconnected:
             try:
                 command('ip', 'netns', 'del', self.namespace)
                 self.created_namespace = False
             except BaseException as exc:
                 errors.append('namespace: ' + str(exc))
-        if self.created_table and not self.created_link:
+        if self.created_table and disconnected:
             try:
                 command('nft', 'delete', 'table', 'inet', self.table)
                 self.created_table = False

@@ -2666,14 +2666,14 @@ signed export matched against the physical history is still required.
 
 [Offline browser staging](../../reports/memory-probe-parity-2026-12-16.md)
 reproduced the seven files twice. The account bundle in the memory probe
-now matches the application. Review the new probe digest separately
-before adopting it for a drill. Recovery of a verified download at
+now matches the application. The [current executor pins](../../runbooks/m3-loopback-origin.md#current-executor-pins)
+include the reviewed probe digest. Recovery of a verified download at
 `30de797ea` also retains the Save prompt after release confirmation.
 
 The [isolated browser follow-up](../../reports/memory-probe-parity-2026-12-16.md#isolated-runtime-follow-up)
 passed seven wrapper checks and both synthetic memory scenarios with
-rebuilt images. The disposable VM was removed. Neither original
-executor pin changed. The [membership controls](../../runbooks/project-membership.md)
+rebuilt images. The disposable VM was removed. That rehearsal kept the
+PR #1123 pins. The [membership controls](../../runbooks/project-membership.md)
 now reject ambiguous request fields and recheck session expiry after
 waiting for locks. The audit guard also tracks the offline administrator
 fixture at `f79d540bf`. The warm-source checks at `2a7965989` and
@@ -2683,7 +2683,10 @@ fixture at `f79d540bf`. The warm-source checks at `2a7965989` and
 
 - The [archive reload](../../reports/memory-probe-parity-2026-12-16.md#archive-reload-and-package-validation)
   at `55b3704b7` passed both wrapper suites and both memory scenarios.
-  Separate review of the merged sources is still necessary.
+  PR #1176 (`5d0613b70`) recorded the [post-merge review](../../reports/memory-probe-parity-2026-12-16.md#post-merge-review)
+  of the sources at `667b6e234`. W1 and the [BRW-27 package](../../runbooks/m3-cold-navigation.md#reviewed-cold-package)
+  each passed seven offline checks. Installed navigation and human
+  review of the loaded page remain open.
 - At `9cb845476`, the file transfer panel preserves a confirmed filename
   conflict after losing the commit reply. The surfaced refusal requires
   a verified upload receipt. The guest protocol remains unchanged.
@@ -2901,6 +2904,28 @@ when writable cloning was unavailable. The checks do not prove XFS
 device renumbering across boots, grant authority to write an inventory
 or establish that retained lab history may be removed.
 
+### Mount observations and Android cleanup on 16 December 2026
+
+The [format 4 observer](../../reports/format4-lab-payloads-2026-12-15.md)
+at `8c92db0cd` keeps a Unicode line separator in a bind root from hiding
+a mount. The cold disposal and memory fixtures at `de5d23668` preserve
+the kernel's record boundaries. The memory check reads to EOF within
+its existing bound and rejects duplicate system mount targets. All 41
+focused Python checks passed. Both readers accepted the same 25 records
+in an isolated Linux container. The systemd probe tests at `273ef9e82`
+use mount parent IDs to distinguish a single chain from ambiguous stacks.
+Six synthetic tests passed on Linux arm64. No installed systemd probe ran.
+
+The [Android driver](../../runbooks/android-managed-acceptance.md)
+previously accepted an observed deletion while the desired state still
+said running. A simulated 100-cycle case reproduced this. At `4a19f596e`
+the driver checks both states, a current inventory record and the original
+source and cleanup identities. It checks retained deletion evidence
+without issuing another deletion. The Android workflow keeps its original
+disk owner. Other workflows can change disk ownership during cold recovery.
+The Android acceptance and machine packages passed locally. M0-10 still
+requires 100 installed cycles.
+
 ### Follow-up checks on 16 December 2026
 
 At `837f0b143`, the paired review retained the original workspace
@@ -2972,3 +2997,249 @@ The local Linux installer regression exercised the plan reader with
 explicit false, null, duplicate, case-variant and escaped options.
 The lab verifier also rejects a destination change between its namespace
 check and reopening the backend. No provider operation ran.
+
+### Integrated restore checks on 16 December 2026
+
+At `56c40552f` the restore tests interrupt a manifest read after one byte
+during the first lookup and again in a separate case after scratch creation.
+Both formats reported an unreadable store on each of five attempts. No
+failure counted toward abort. No disk write, seal or startup was allowed.
+Restoring normal reads produced one sealed disk pair.
+
+At `026660032` an isolated Linux arm64 run passed 48 top-level tests
+without skips. These covered restore, collection, credential reporting
+and backend configuration. The combined source passed register counts,
+documentation tests and native and Linux AMD64 vet. This leaves M4-02
+open for recovery on another host while the first is unavailable.
+
+At `4a19f596e`, 13 Android cleanup tests and 25 named subtests passed
+without skips in an offline Linux arm64 container. The follow-up at
+`a2f01c2d6` requires one verified deletion after checkpoint retirement
+and before the leak scan. A regression checks that JSON and Markdown
+show a failed run when deletion fails after 100 successful simulated
+cycles. No installed Android cycle is credited.
+
+The Linux AMD64 diagnostic guest agent at `026660032` was byte-identical
+to the one at `70acc5126`. Both retained B.1 archives from the earlier
+revision contained the same guest agent. This comparison does not update
+the release manifest or qualify a disk pair for a new build.
+
+### Release and qualification checks on 16 December 2026
+
+At `7b0977342`, two diagnostic format 4 builds produced identical files.
+The Linux AMD64 archive digest was
+`d4246381653a9c0ebac82f26472d6d2eb05ef6b812eec3a76d87a816005d3931`.
+The release verifier and extractor accepted the disposable signature.
+The received tree check verified all 17 files without executing the Linux
+companion. All 19 bootstrap tests passed, as did five extraction replays
+and the settings checks for five binaries.
+
+At `78a498bc5`, Go and OpenSSL each exercised eight combinations of
+two disposable keys, the signed key ID and the trusted key. Both accepted
+the two matches and refused all six mismatches. Refused extractions
+published nothing. The bootstrap check never ran the companion.
+These tests do not establish custody or distribution of the beta signing key.
+
+At `bff451cef`, the [Android replay](../../runbooks/release-n-format4.md#managed-android-service-inputs)
+requires the disk build manifest and profile before qualification.
+The retained [15 December transfer](../../reports/android-builder-2026-12-15.md)
+matched its recorded archive digest. The metadata check accepted its
+original guest agent and rejected the guest agent from `7b0977342` with
+those same disk hashes. This comparison read the original metadata and
+used recorded disk hashes. No new disk was built or booted.
+Registration also refuses a reordered manifest with unchanged parsed rows.
+The combined Python replay, registration and campaign suite passed 110
+tests. The Go qualification and service plan protocol tests passed.
+The campaign checker counts distinct aliases for complete Linux disk
+runs. Physical host independence still requires review.
+
+### Harness cleanup and release checks on 16 December 2026
+
+**M0-02.** In a simulation, a host firewall table or link was created
+before its command timed out. The driver had no ownership flag and
+could incorrectly report verified cleanup. At `1a3109663` the
+[boot harness](../../../scripts/lab/README.md#cleanup) records an
+unconfirmed creation, leaves that object untouched and preserves network
+protection if the link might exist. The boot timing check at `06cdecfad`
+and checkpoint and Android smoke tests at `094538a42` also refuse to
+credit cleanup on an unconfirmed namespace. A lost deletion reply cannot
+authorize a second deletion in the shared checkpoint runtime. Use all
+modules from the same reviewed checkout. A network-isolated Linux arm64
+run passed 45 tests across the four harness suites. Host operations were
+simulated. The clean repeat on dedicated equipment is still outstanding.
+
+**S09 and S31.** At `c5b6da7c1` the [staging tools](../../runbooks/release-n-staging.md)
+use the same 4096-byte limit for each Android metadata file before
+transfer. The six staging, installation, qualification and registration
+suites passed 144 tests in an isolated Linux arm64 container. The local
+run including campaign checks passed 153. Python CI on a clean clone
+ran 3,431 tests with 87 skips, two listed historical installer failures
+and no retries.
+
+**S39.** The macOS race run at `ef421444e` failed 17 host-runtime
+tests. Sixteen cases passed on Linux arm64 at `0f57b47f1`
+without added capabilities. The remaining desktop smoke test called a
+removed reviewer function. After reproducing the error, `03237a073`
+switched to the active format 4 profile builder and passed the test
+three times with Python 3.12 and the Go race detector. These focused
+reruns do not establish a full privileged host-runtime pass.
+
+At `9c6811b8b` the [CI guard job](../../ci.md#the-hostruntime-guard-selection)
+requires explicit passes for all four Python interoperability tests.
+The proposed step passed locally on Linux arm64 with the pinned Go image,
+Python 3.13.5 and no added capabilities. The four tests also passed on
+macOS with Python 3.12.13. Hosted execution remains separate.
+
+The full macOS run at `ef421444e` passed 136 packages and failed four
+with no race warnings. A restrictive umask made three intentionally
+unsafe fixtures private, including one of the 16 host-runtime cases above.
+The snapshot export directory (`a7b32ea70`), simulated stream session
+(`12bb34a70`) and observer input (`f9d0825e3`) now set the rejected mode
+explicitly. Focused race tests passed with both 022 and 077. Both lab
+client packages also passed full race runs with 077.
+
+**M1-03.** At `71fa3649a` an offline regression reproduces the
+[Paris heartbeat gap](../../reports/r8-fresh-install-drill-2026-12-15-fifth.md).
+Fresh reads and two subsequent advances cannot hide the 120.014929-second
+interval. Moving only the second heartbeat to one nanosecond below
+120 seconds passes. All seven reviewer tests passed on macOS and Linux
+arm64. The later advances are synthetic. The [sixth Paris drill](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md)
+recorded a real renewal under load. L01 remains open.
+
+At `3853e3c94` the report and witness fixtures also set permissions
+explicitly. Their 21 Python tests passed with both 022 and 077 on Python
+3.12.13. The checks exercise file modes in temporary directories.
+
+**S39 Linux repeat.** At `71fa3649a` an isolated Linux arm64 run of
+`internal/nodeclient` passed 472 top-level tests, including all 330 names
+that failed on macOS. The child-only journal retention entry skipped
+when invoked directly. The container used a read-only root, no network,
+temporary writable fixtures and CHOWN, FOWNER, DAC_OVERRIDE and MKNOD
+for permission tests. Earlier runs with fewer capabilities failed during
+fixture preparation. This cross-compiled binary ran without the race
+detector. Together with the 17 host-runtime checks and the two corrected
+lab client tests, focused reruns account for all 349 macOS failures.
+The original suite remains a failed run.
+
+**M5-06.** The [encrypted size boundary](../../design/m5-06-durable-suspend-fenced-recovery.md)
+at `aac6ff16f` refused a full encrypted synthetic extent before any
+credential lookup. At `33ef83ede` two simulated deployments sharing
+wrapping material still rejected each other's grants and wrapped keys.
+The checkpoint publication package passed locally with the race detector.
+Neither test used guest memory or a deployment key service. Remote
+suspend remains disabled.
+
+**S31 Android preparation.** At `a7b32ea70` a clean Python CI run
+completed 3,447 tests with 87 skips, two listed historical installer
+failures and no retries. Subsequent targeted checks covered the changed
+files. At `36e2b0b0f` all 45 Android release tests passed, including
+refusal of a valid policy receipt replayed with a changed guest agent,
+changed initrd or absent initrd. At `83f28f962` all nine disposable
+builder and admission tests passed. The [manifest comparison and disk
+readback](../../runbooks/release-n-lab02-install-tooling.md#check-the-staged-disposable-build-guest)
+are independent. A synthetic ext4 image on Linux arm64 passed readback,
+rejected both a different root pin and a different agent pin and retained
+its original hash. No real candidate was built, installed or qualified.
+
+### Audit exports and recovery evidence on 16 December 2026
+
+At `6da5942e5` the [offline audit review](../../operator/audit.md#review-a-retained-suffix-offline)
+can start at genesis. At `d728ef40c` it streams pinned exports. On macOS
+and in a network-isolated Linux arm64 container, the CLI verified
+1,000,000 synthetic events in 469,888,903 bytes. At the signed cut of
+999,999, one younger event would be removed and one expired event would
+remain. The CLI reported both and granted no deletion authority. The
+Linux test used a 200 MiB Go memory target. The test did not measure
+peak memory. Reproduce in a private temporary directory with space for
+the export using
+
+```sh
+SHAPEBOX_TEST_AUDIT_MILLION=1 go test -count=1 -v -run '^TestAuditReviewRetainedGenesisMillion$' ./cmd/shapebox
+```
+
+Three shuffled race runs covered input handling, changed file metadata,
+row framing and both review modes. Neither signing custody nor automatic
+400-day expiry was tested. S6 remains open.
+
+At `b58aaad55` the [LW18 review](../../runbooks/lw18-two-host-lab.md)
+separates completed host aliases by release, profile and harness. At
+`35da3c462` both restore fixtures require the Ed25519 public key format
+written by guestbootstrap. Previously an empty key or a changed comment
+could pass the managed restore identity check. The new comparison uses
+the key bytes. Twenty-two Linux tests passed across the two restore
+fixtures and campaign review, including the ext4 test unavailable in
+the pinned Go container. No guest boot or physical independence was
+established.
+
+### Release rehearsal on 16 December 2026
+
+At `3e5872737307b857324d6bc3af82c4872cef68c8`, two local format 4 drill
+builds matched. Twenty bootstrap checks, five Go extraction replays and
+five executable settings checks passed. The separate B.1 build used an
+offline module mirror, two network-disabled containers and disposable
+signing material. The two B.1 outputs matched. The independent build
+record, archive and manifest digests were
+
+| Input | SHA-256 |
+| --- | --- |
+| B.1 stdout | `5cc0fe5975b6ea1df5434e95297f9298657784d21ceec710ef8bc5b143408e61` |
+| B.1 archive | `b4c5c0e6906be43f67f6a7f505712ddb0fe2edf3bac9e6e50e8205c191579a53` |
+| B.1 manifest | `f4f07cf2824a5d91a8a65338c6c7a2256a812d673666c1da75a7971cb434e5de` |
+| Linux CLI | `fba9547be737bbbdd07ff9dd7528556d94319109a11fd5b06f3fbb9e6d00c703` |
+
+Both verification and extraction refused security floor 1 for the
+epoch-zero archive. No destination appeared on refusal. With the expected
+version and key the received tree check verified all 17 files. LICENSE
+and NOTICE matched the checkout. The CLI and guest agent matched the
+separate Go build. An isolated Linux arm64 VM ran the extracted AMD64
+CLI under emulation against a five-event signed synthetic export. It
+reported one younger event at risk, one expired event retained and no
+deletion authority. Changed size, row digest and head digest each failed
+with empty stdout. This is a local rehearsal, with no production key,
+installed service, provider authorization or public availability claim.
+
+Clean Node CI passed all 423 tests without skips. The Linux source and
+host-path checks passed at `d728ef40c` with the privileged real-boot
+test skipped. The [G2 comparison](../../reports/g2-integration-delta-2026-12-16.md)
+records the remaining review limits.
+
+The later Android change at `73329e71f` rejects a deleted machine with
+a checkpoint reservation still held. Source deletion, an already deleted
+source and fork deletion each passed incorrectly before this change.
+Three shuffled race repetitions and an isolated Linux arm64 run passed
+afterward. The inventory reports deleted rows as current by construction.
+That field alone cannot establish cleanup or freshness. The B.1 build
+above predates this change.
+
+The full Android acceptance package passed with the race detector
+after the reservation fix. At `ec2115e7f`, two PostgreSQL integration
+tests checked the machine inventory used by that reviewer. Both the
+ordinary and interrupted commit cases retained the hold after a bad
+receipt and showed a deleted machine with no hold and a matching
+cleanup command after confirmed completion. No Android device ran.
+
+The clean Python run at `3e5872737` executed 3,452 tests with 87 skips,
+two listed historical installer failures (M3 and M5) and no retries.
+The CI script returned success. Gitleaks reported zero findings in
+each of the range, merge resolution, tracked tree and full history
+passes at `f83c0af94`. This scan predates the last database test and
+does not replace final checks after integration.
+
+For the same B.1 revision, a separate Go 1.27.3 build with an empty
+cache reproduced the 6,440,546-byte guest bootstrap byte for byte.
+The source revision matched and the build recorded no modifications.
+The [initrd procedure](../../reports/android-initrd-2026-12-15.md)
+on macOS and isolated Linux arm64 produced identical 6,441,472-byte
+archives with SHA-256
+`a39e7a87c5e6967a27d8093cc0efdd81f2a8244dbcd185172439d4b0cdec61d8`.
+Readback listed only dev, proc, newroot and init, all mode 0755.
+Extracted init matched the bootstrap. Regenerate for the selected release
+and compare against the installed node before approval.
+
+At `bd5c277b7` the Android inventory reader distinguishes explicit
+release from an absent or null reservation flag on a deleted row.
+A duplicate reservation field or duplicate target row also fails.
+The focused decoder test passed with the race detector and the full
+package passed without it. At `dcf4d30a1` three shuffled CLI race runs
+included an exact byte pin on a retained suffix without a final newline
+and a 65,536-byte retirement request submitted to a loopback fixture.

@@ -92,9 +92,19 @@ func TestAuditReviewRetained(t *testing.T) {
 		}
 		return *report.ProposedCut
 	}
-	if r := verify(); r.Events != 4 || r.PreviousBoundary != 2 || r.Boundary != 4 || r.WouldRemoveYounger != 1 || r.WouldKeepExpired != 1 || r.Future != 1 || r.Expired != 2 || r.DeletionAuthorized || r.HoldStatus != "unknown" {
+	baseline := verify()
+	if r := baseline; r.Events != 4 || r.PreviousBoundary != 2 || r.Boundary != 4 || r.WouldRemoveYounger != 1 || r.WouldKeepExpired != 1 || r.Future != 1 || r.Expired != 2 || r.DeletionAuthorized || r.HoldStatus != "unknown" {
 		t.Fatal(r)
 	}
+	// Exact byte pins also work for a retained suffix without a final LF.
+	trimmed := strings.TrimSuffix(data, "\n")
+	values["rows-sha256"] = write(rows, trimmed)
+	values["rows-bytes"] = fmt.Sprint(len(trimmed))
+	if got := verify(); got != baseline {
+		t.Fatal("retained suffix changed with optional final LF omitted", got)
+	}
+	delete(values, "rows-bytes")
+	values["rows-sha256"] = write(rows, data)
 	reject := func(extra ...string) {
 		t.Helper()
 		if err := command(extra...); err == nil || out.Len() != 0 || strings.Contains(err.Error(), "sensitive-actor") || strings.Contains(err.Error(), dir) {
@@ -131,5 +141,116 @@ func TestAuditReviewRetained(t *testing.T) {
 	values["proposed-cut"] = "6"
 	if r := verify(); r.Events != 0 || r.DeletionAuthorized {
 		t.Fatal(r)
+	}
+}
+
+func TestAuditReviewRetainedGenesis(t *testing.T) {
+	key, id, sign := checkpointTestSigner(t)
+	dir := t.TempDir()
+	rows, checkpoints := filepath.Join(dir, "rows"), filepath.Join(dir, "checkpoints")
+	now := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-400 * 24 * time.Hour)
+	var prev [32]byte
+	var lines, signed []string
+	for i, at := range []time.Time{cutoff, cutoff.Add(time.Microsecond), cutoff.Add(-time.Hour)} {
+		r := audit.Row{Seq: int64(i + 1), OccurredAt: at, Schema: audit.Schema, PrevHash: prev[:], Details: []byte("{}")}
+		r.RowHash = audit.Hash(r, r.PrevHash)
+		line, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(line)+"\n")
+		prev = [32]byte(r.RowHash)
+		if r.Seq != 2 {
+			signed = append(signed, sign(uint64(r.Seq), prev[:]))
+		}
+	}
+	write := func(path string, parts []string) string {
+		t.Helper()
+		data := []byte(strings.Join(parts, ""))
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	rowPin := write(rows, lines)
+	historyPin := write(checkpoints, signed)
+	var out bytes.Buffer
+	command := func(extra ...string) error {
+		out.Reset()
+		args := []string{"audit", "review-retained", "--rows", rows, "--rows-sha256", rowPin,
+			"--checkpoints", checkpoints, "--sha256", historyPin, "--installation-id", fmt.Sprintf("%x", id),
+			"--public-key", fmt.Sprintf("%x", key), "--head-seq", "3", "--head-hash", fmt.Sprintf("%x", prev),
+			"--checked-at", now.Format(time.RFC3339)}
+		return run(append(args, extra...), &out)
+	}
+	for _, tc := range []struct{ cut, younger, overdue int64 }{{0, 0, 2}, {1, 0, 1}, {3, 1, 0}} {
+		var report checkpointReport
+		if err := command("--genesis", "--proposed-cut", fmt.Sprint(tc.cut)); err != nil ||
+			json.Unmarshal(out.Bytes(), &report) != nil || report.Result != audit.ResultPass || report.ProposedCut == nil {
+			t.Fatal("missing genesis report", err)
+		}
+		r := report.ProposedCut
+		if r.PreviousBoundary != 0 || r.Boundary != tc.cut || r.Events != 3 || r.Expired != 2 ||
+			r.ExpiredPrefix != 1 || r.BlockedExpired != 1 || r.WouldRemoveYounger != tc.younger ||
+			r.WouldKeepExpired != tc.overdue || r.DeletionAuthorized || r.HoldStatus != "unknown" {
+			t.Fatal(r)
+		}
+	}
+	reject := func(args ...string) {
+		t.Helper()
+		if err := command(args...); err == nil || out.Len() != 0 {
+			t.Fatalf("expected refusal without report for %v", args)
+		}
+	}
+	reject("--genesis")
+	size := fmt.Sprint(len(strings.Join(lines, "")))
+	reject("--genesis", "--rows-bytes", size)
+	reject("--genesis", "--proposed-cut=0", "--rows-bytes", size, "--rows-bytes", size)
+	for _, bad := range []string{"0", "+" + size, "0" + size, "-1", "68719476737"} {
+		reject("--genesis", "--proposed-cut=0", "--rows-bytes", bad)
+	}
+	rowPin = write(rows, []string{strings.ReplaceAll(strings.Join(lines, ""), "\n", "\r\n")})
+	reject("--genesis", "--proposed-cut=0")
+	rowPin = write(rows, lines)
+	reject("--proposed-cut=0")
+	reject("--previous-boundary=0", "--proposed-cut=0")
+	reject("--previous-boundary=1", "--proposed-cut=0")
+	reject("--genesis", "--previous-boundary=1", "--proposed-cut=1")
+	reject("--genesis=false", "--proposed-cut=1")
+	reject("--genesis", "--genesis", "--proposed-cut=1")
+	reject("--genesis", "--proposed-cut=0", "--proposed-cut=1")
+	for _, cut := range []string{"-1", "00", "+1", "2", "4"} {
+		reject("--genesis", "--proposed-cut="+cut)
+	}
+	rowPin = write(rows, lines[1:]) // A valid suffix cannot stand in for the full chain.
+	reject("--genesis", "--proposed-cut=1")
+}
+
+func TestRetainedRowFraming(t *testing.T) {
+	row := audit.Row{OccurredAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.ActorID = strings.Repeat("x", (64<<10)-len(raw))
+	raw, err = json.Marshal(row)
+	if err != nil || len(raw) != 64<<10 {
+		t.Fatal(len(raw), err)
+	}
+	for _, suffix := range []string{"", "\n", " ", "\r\n", "\n\n"} {
+		n := 0
+		refused := false
+		for _, err := range retainedRows(strings.NewReader(string(raw) + suffix)) {
+			if err != nil {
+				refused = true
+				break
+			}
+			n++
+		}
+		valid := suffix == "" || suffix == "\n"
+		if refused == valid || (valid && n != 1) {
+			t.Fatalf("suffix %q: count %d refusal %v", suffix, n, refused)
+		}
 	}
 }

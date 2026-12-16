@@ -798,12 +798,21 @@ func TestRunRefusesBeforeAnyRequest(t *testing.T) {
 	}
 	s := session{Version: 1, Origin: g.srv.URL, UserID: fakeUser, Cookie: "private-cookie", CSRF: "private-csrf", ExpiresAt: time.Now().Add(time.Hour)}
 	b, _ := json.Marshal(s)
-	os.WriteFile(filepath.Join(state, "session.json"), b, 0644)
+	sessionPath := filepath.Join(state, "session.json")
+	if err := os.WriteFile(sessionPath, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Explicitly expose the fake session even when the process umask is 077.
+	if err := os.Chmod(sessionPath, 0644); err != nil {
+		t.Fatal(err)
+	}
 	out.Reset()
 	if code := run(env, strings.NewReader(""), &out); code != 2 || !strings.Contains(out.String(), "STATE_DIR") {
 		t.Fatal("public session accepted", code, out.String())
 	}
-	os.Chmod(filepath.Join(state, "session.json"), 0600)
+	if err := os.Chmod(sessionPath, 0600); err != nil {
+		t.Fatal(err)
+	}
 	os.WriteFile(filepath.Join(receipts, receiptName(config{Case: m["CASE"], Run: m["RUN"]})), []byte("{}"), 0600)
 	out.Reset()
 	if code := run(env, strings.NewReader(""), &out); code != 2 || !strings.Contains(out.String(), "receipt") {

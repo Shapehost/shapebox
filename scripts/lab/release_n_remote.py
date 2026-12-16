@@ -12,7 +12,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_n_send import MAX_SECONDS, remaining  # noqa: E402
-from release_n_stage import (CHUNK, DIST, INPUTS, MAX_BYTES, private_directory,  # noqa: E402
+from release_n_stage import (CHUNK, check_input, private_directory,  # noqa: E402
                              require, same_name, stage)
 
 HOST = '127.0.0.1'
@@ -25,8 +25,7 @@ def listener():
 
 
 def claim(name, size, pin):
-    require(name in INPUTS or DIST.fullmatch(name), 'unknown input name')
-    require(type(size) is int and 0 < size <= MAX_BYTES, 'invalid byte count')
+    check_input(name, size)
     require(re.fullmatch('[a-f0-9]{64}', pin), 'invalid SHA-256')
     return f'release-n/1 {name} {size} {pin}\n'.encode('ascii')
 

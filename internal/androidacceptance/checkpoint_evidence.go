@@ -57,7 +57,8 @@ func (d *Driver) collectedCheckpoint(admitted, cp machines.CheckpointOperation, 
 func (d *Driver) cleanedCheckpoint(cp machines.CheckpointOperation, operation string) bool {
 	c := cp.CleanupCommand
 	if !d.ownsCheckpoint(cp, d.checkpoint.CheckpointID) || cp.State != "retired" || c == nil || c.OperationID != operation ||
-		c.MachineID != cp.MachineID || c.NodeID != cp.NodeID || cp.CleanupReceipt == nil || !cp.CleanupReceipt.ValidFor(*c) ||
+		c.MachineID != cp.MachineID || c.NodeID != cp.NodeID || c.DiskOwnerOperationID != d.sourceAdmission.OperationID ||
+		cp.CleanupReceipt == nil || !cp.CleanupReceipt.ValidFor(*c) ||
 		cp.SuspendReceipt == nil || cp.SuspendCommand == nil || !cp.SuspendReceipt.ValidFor(*cp.SuspendCommand) ||
 		cp.SuspendReceipt.Manifest.SHA256() != d.checkpoint.ManifestSHA256 {
 		return false

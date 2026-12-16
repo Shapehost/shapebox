@@ -17,9 +17,10 @@ import sys
 
 CHUNK = 64 << 10
 MAX_BYTES = 8 << 30
+ANDROID_METADATA = {'SHA256SUMS', 'android-profile.json'}
 INPUTS = {'approval.json', 'observed.json', 'preflight-snapshot.json', 'firecracker', 'jailer', 'kernel', 'rootfs',
           'data_disk', 'initrd', 'release-signing-test.pub.pem', 'verify-bootstrap-v4.py',
-          'guest-bootstrap', 'node-agent', 'shapebox'}
+          'guest-bootstrap', 'node-agent', 'shapebox'} | ANDROID_METADATA
 DIST = re.compile(r'shapebox-v0\.0\.0-lab\+m5\.[0-9a-f]{8}-linux-amd64\.(tar\.gz|manifest\.json|manifest\.sig|shapebox)')
 
 
@@ -119,11 +120,16 @@ def transfer(source, fd, size, pin):
     require(digest.hexdigest() == pin, 'file digest mismatch')
 
 
+def check_input(name, size):
+    require(isinstance(name, str) and (name in INPUTS or DIST.fullmatch(name)), 'unknown input name')
+    limit = 4096 if name in ANDROID_METADATA else MAX_BYTES
+    require(type(size) is int and 0 < size <= limit, 'invalid byte count')
+
+
 def stage(source, path, name, size, pin, *, fixture=False):
     uid = os.geteuid()
     require(fixture or uid == 0, 'root required outside offline fixtures')
-    require(name in INPUTS or DIST.fullmatch(name), 'unknown input name')
-    require(type(size) is int and 0 < size <= MAX_BYTES, 'invalid byte count')
+    check_input(name, size)
     require(re.fullmatch('[a-f0-9]{64}', pin), 'invalid SHA-256')
     with private_directory(path, uid) as directory, ExitStack() as cleanup:
         try:

@@ -246,28 +246,31 @@ class RealOpenSSL(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(dir=str(Path.home()), prefix='.bootstrap-v4-test-')
         self.dir = Path(os.path.realpath(self.tmp.name))
         os.chmod(str(self.dir), 0o700)
-        self.key = self.dir / 'signing.pem'
-        self.pub = self.dir / 'publisher.pem'
-        subprocess.run([OPENSSL, 'genpkey', '-algorithm', 'ed25519', '-out', str(self.key)], check=True, stdin=subprocess.DEVNULL)
-        subprocess.run([OPENSSL, 'pkey', '-in', str(self.key), '-pubout', '-out', str(self.pub)], check=True, stdin=subprocess.DEVNULL)
-        der = subprocess.run([OPENSSL, 'pkey', '-pubin', '-in', str(self.pub), '-outform', 'DER'], check=True, stdout=subprocess.PIPE,
-                             stdin=subprocess.DEVNULL).stdout
-        self.key_id = hashlib.sha256(der).hexdigest()
+        self.key, self.pub, self.key_id = self.make_key('A')
         self.companion = self.dir / 'shapebox'
         self.companion.write_bytes(b'#!/bin/sh\necho executed > "$0.ran"\n')
         os.chmod(str(self.companion), 0o700)
-        for p in (self.key, self.pub):
+
+    def make_key(self, name):
+        key = self.dir / (name + '-signing.pem')
+        pub = self.dir / (name + '-publisher.pem')
+        subprocess.run([OPENSSL, 'genpkey', '-algorithm', 'ed25519', '-out', str(key)], check=True, stdin=subprocess.DEVNULL)
+        subprocess.run([OPENSSL, 'pkey', '-in', str(key), '-pubout', '-out', str(pub)], check=True, stdin=subprocess.DEVNULL)
+        der = subprocess.run([OPENSSL, 'pkey', '-pubin', '-in', str(pub), '-outform', 'DER'], check=True, stdout=subprocess.PIPE,
+                             stdin=subprocess.DEVNULL).stdout
+        for p in (key, pub):
             os.chmod(str(p), 0o600)
+        return key, pub, hashlib.sha256(der).hexdigest()
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def sign(self, name, value, domain):
+    def sign(self, name, value, domain, key=None):
         raw = json.dumps(value, separators=(',', ':')).encode() + b'\n'
         mp, sp, msg = self.dir / (name + '.json'), self.dir / (name + '.sig'), self.dir / (name + '.msg')
         mp.write_bytes(raw)
         msg.write_bytes(domain + raw)
-        subprocess.run([OPENSSL, 'pkeyutl', '-sign', '-inkey', str(self.key), '-rawin', '-in', str(msg), '-out', str(sp)], check=True,
+        subprocess.run([OPENSSL, 'pkeyutl', '-sign', '-inkey', str(key or self.key), '-rawin', '-in', str(msg), '-out', str(sp)], check=True,
                        stdin=subprocess.DEVNULL)
         msg.unlink()
         for p in (mp, sp):
@@ -281,8 +284,8 @@ class RealOpenSSL(unittest.TestCase):
         return {'format': fmt, 'product': product, 'version': 'v1.2.3', 'source_commit': 'a' * 40, 'go_version': 'go1.27.3',
                 'os': 'linux', 'arch': 'amd64', 'key_id': self.key_id, 'files': files}
 
-    def code(self, helper, mp, sp, version='v1.2.3'):
-        r = run_helper(helper, OPENSSL, self.pub, mp, sp, self.companion, version)
+    def code(self, helper, mp, sp, version='v1.2.3', trusted=None):
+        r = run_helper(helper, OPENSSL, trusted or self.pub, mp, sp, self.companion, version)
         if r.returncode:
             self.assertEqual(r.stdout, b'')
             self.assertIn(b'no artifact executed', r.stderr)
@@ -298,6 +301,28 @@ class RealOpenSSL(unittest.TestCase):
             self.assertEqual(self.code(helper, mp, sp).returncode, 1, helper.name)
         self.assertEqual(self.code(V4, mp, sp, 'v1.2.4').returncode, 1)
         self.assertFalse((self.dir / 'shapebox.ran').exists(), 'a helper executed the companion')
+
+    def test_v4_trusted_key(self):
+        keys = {'A': (self.key, self.pub, self.key_id), 'B': self.make_key('B')}
+        self.assertNotEqual(keys['A'][2], keys['B'][2])
+        # A signature under the trusted key with a different signed key ID
+        # and a matching key ID signed by someone else must both fail.
+        for signer, (key, _, _) in keys.items():
+            for claim, (_, _, key_id) in keys.items():
+                value = self.release(4)
+                value['key_id'] = key_id
+                mp, sp = self.sign(signer + claim, value, NEW_DOMAIN, key=key)
+                for trust, (_, pub, _) in keys.items():
+                    with self.subTest(signer=signer, claim=claim, trust=trust):
+                        result = self.code(V4, mp, sp, trusted=pub)
+                        if signer == claim == trust:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            receipt = json.loads(result.stdout)
+                            self.assertIs(receipt['verified'], True)
+                            self.assertIs(receipt['executed'], False)
+                        else:
+                            self.assertEqual(result.returncode, 1)
+                        self.assertFalse((self.dir / 'shapebox.ran').exists())
 
     def test_v4_refuses_the_pre_rename_domain_product_and_formats(self):
         cases = {

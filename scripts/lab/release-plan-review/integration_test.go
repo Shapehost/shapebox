@@ -94,7 +94,7 @@ artifacts = {role: dict(path='/var/lib/shapebox/inputs/' + role, sha256=pin)
              for role, pin in dict(kernel=sys.argv[1], rootfs='1'*64, data_disk='2'*64,
                                    initrd='3'*64, **review.RUNTIME_PINS).items()}
 plan = dict(node=dict(data_dir='/var/lib/shapebox'), artifacts=artifacts, restore=True,
-            android=dict(cycles=2, guest_profile_sha256=sys.argv[2]))
+            android=dict(cycles=2, candidate_manifest_sha256='b'*64, guest_profile_sha256=sys.argv[2]))
 print(json.dumps(review.smoke_profile(plan)))
 `
 	cmd := exec.Command(python, "-I", "-B", "-c", script, hostruntime.AndroidKernelSHA256, hostruntime.AndroidGuestProfileSHA256())

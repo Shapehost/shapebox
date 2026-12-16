@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -228,14 +229,14 @@ func (a deletedMachineAPI) Checkpoint(context.Context, string) (machines.Checkpo
 }
 
 func TestDeletedMachineRequiresOriginalCleanupEvidence(t *testing.T) {
-	for _, fault := range []string{"valid", "missing receipt", "wrong operation", "not retired", "substituted manifest"} {
+	for _, fault := range []string{"valid", "missing receipt", "wrong operation", "wrong runtime", "wrong disk owner", "not retired", "substituted manifest"} {
 		t.Run(fault, func(t *testing.T) {
 			w := newWorld()
 			a := fakeAPI{w}
 			f := a.add(hexN(4242, 64))
 			cp := a.suspend(f)
 			d := driver(w, 1)
-			d.source, d.start = f.m, w.now
+			d.source, d.sourceAdmission, d.start = f.m, f.m, w.now
 			d.r = &Report{Teardown: map[string]any{}}
 			d.checkpoint = hostruntime.CheckpointPin{CheckpointID: cp.ID, ManifestSHA256: cp.SuspendReceipt.Manifest.SHA256()}
 			if fault == "substituted manifest" {
@@ -243,18 +244,28 @@ func TestDeletedMachineRequiresOriginalCleanupEvidence(t *testing.T) {
 				// this run's original verified suspension.
 				cp.SuspendReceipt.Manifest.Artifacts.Memory.SHA256 = hexN(888, 64)
 			}
+			f.m.CurrentOperationID = w.id()
+			a.resume(f, cp)
 			a.cleanup(cp)
+			if fault == "wrong disk owner" {
+				cp.CleanupCommand.DiskOwnerOperationID = w.id()
+				cp.CleanupReceipt.Command = *cp.CleanupCommand
+			}
 			if !cp.SuspendReceipt.ValidFor(*cp.SuspendCommand) || !cp.CleanupReceipt.ValidFor(*cp.CleanupCommand) {
 				t.Fatal("fixture requires internally valid receipts")
 			}
 			cp.State = "retired"
-			f.m.ObservedState, f.m.DesiredState = "deleted", "deleted"
+			f.m.ObservedState, f.m.DesiredState, f.m.RuntimeCurrent = "deleted", "deleted", true
 			f.m.LifecycleOperationID = cp.CleanupCommand.OperationID
+			if fault == "wrong disk owner" && !cp.CleanupMatchesMachine(f.m) {
+				t.Fatal("only Android acceptance requires the original creation operation as disk owner")
+			}
 			// A runtime first seen on the final inventory read must still
 			// reach the observer even though no further mutation is needed.
 			d.trackMachine(d.source)
-			f.m.CurrentOperationID = w.id()
 			switch fault {
+			case "wrong runtime":
+				f.m.CurrentOperationID = w.id()
 			case "missing receipt":
 				cp.CleanupReceipt = nil
 			case "wrong operation":
@@ -287,5 +298,150 @@ func TestTeardownRejectsChangedManifestDespiteMatchingCleanup(t *testing.T) {
 	}
 	if report.Passed || !failedIDs(report)["teardown.checkpoint_delete"] || report.Teardown["passed"] != false {
 		t.Fatalf("changed manifest accepted: %v", report.Failures)
+	}
+}
+
+// Corrupt only the final source inventory, leaving the cleanup receipt intact.
+type terminalSourceAPI struct {
+	fakeAPI
+	fault string
+}
+
+func (a terminalSourceAPI) Machine(ctx context.Context, id string) (machines.Machine, error) {
+	m, err := a.fakeAPI.Machine(ctx, id)
+	if err == nil && m.ObservedState == "deleted" && a.w.machines[id].phase != "fork" {
+		switch a.fault {
+		case "held":
+			m.CheckpointHeld = true
+		case "stale":
+			m.RuntimeCurrent = false
+		case "desired":
+			m.DesiredState = "running"
+		case "creation":
+			m.OperationID = a.w.id()
+		case "project":
+			m.ProjectID = a.w.id()
+		case "node":
+			m.NodeID = "elsewhere"
+		case "cleanup":
+			m.LifecycleOperationID = a.w.id()
+		case "runtime":
+			m.CurrentOperationID = a.w.id()
+		}
+	}
+	return m, err
+}
+
+func TestSourceDeletionInventory(t *testing.T) {
+	for _, fault := range []string{"valid", "stale", "held", "desired", "creation", "project", "node", "cleanup", "runtime"} {
+		t.Run(fault, func(t *testing.T) {
+			w := newWorld()
+			n := 1
+			if fault == "desired" {
+				n = 100
+			}
+			d := driver(w, n)
+			d.API = terminalSourceAPI{fakeAPI{w}, fault}
+			r := d.Run(context.Background())
+			want := fault == "valid"
+			if len(r.Cycles) != n || !r.Cycles[n-1].Passed || r.Passed != want || r.Teardown["passed"] != want ||
+				failedIDs(r)["teardown.deleted"] == want || !slices.Equal(r.scannedOperations, d.operations) {
+				t.Fatal(r.Teardown, r.Failures)
+			}
+			if fault == "desired" {
+				checkSavedDeletionFailure(t, r)
+			}
+		})
+	}
+}
+
+func checkSavedDeletionFailure(t *testing.T, r *Report) {
+	t.Helper()
+	raw, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Missing verdicts must not decode as a successful reproduction of the failure.
+	var saved struct {
+		Passed     *bool
+		Requested  int `json:"requested_cycles"`
+		Cycles     []Cycle
+		Teardown   struct{ Passed *bool }
+		Assertions []struct {
+			ID     string
+			Passed *bool
+		}
+		Failures []string
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Passed == nil || *saved.Passed || saved.Teardown.Passed == nil || *saved.Teardown.Passed ||
+		saved.Requested != 100 || len(saved.Cycles) != 100 {
+		t.Fatal("report.json must show a failed run and teardown after 100 cycles")
+	}
+	for i, c := range saved.Cycles {
+		if c.Cycle != i+1 || !c.Passed || len(c.Failures) != 0 {
+			t.Fatalf("report.json lost successful cycle %d", i+1)
+		}
+	}
+	var deletionFailed bool
+	for _, a := range saved.Assertions {
+		if a.ID == "teardown.deleted" {
+			deletionFailed = a.Passed != nil && !*a.Passed
+		}
+	}
+	if !deletionFailed || len(saved.Failures) != 1 || !strings.HasPrefix(saved.Failures[0], "teardown.deleted:") {
+		t.Fatalf("report.json must attribute the failure to teardown.deleted: %v", saved.Failures)
+	}
+
+	md := r.Markdown()
+	_, row, found := strings.Cut(md, "`"+r.RunID+"` teardown.deleted |")
+	row, _, _ = strings.Cut(row, "\n")
+	if !found || !strings.HasSuffix(row, "| **FAIL** |") ||
+		!strings.Contains(md, "- Run ID / result: `"+r.RunID+"` / **FAILED**") ||
+		!strings.Contains(md, "Repeated Android cycles: requested 100, attempted 100, passed 100, failed 0.") ||
+		!strings.Contains(md, "\n- teardown.deleted:") {
+		t.Fatal("report.md must distinguish 100 successful cycles from the failed source deletion and run")
+	}
+}
+
+func TestAlreadyDeletedSourceInventory(t *testing.T) {
+	for _, retained := range []bool{false, true} {
+		for _, fault := range []string{"valid", "stale", "held", "desired", "creation"} {
+			w := newWorld()
+			a := fakeAPI{w}
+			f := a.add(hexN(4242, 64))
+			d := driver(w, 1)
+			d.source, d.sourceAdmission, d.start = f.m, f.m, w.now
+			d.r = &Report{Teardown: map[string]any{}}
+			api := deletedMachineAPI{}
+			if retained {
+				cp := a.suspend(f)
+				d.checkpoint = hostruntime.CheckpointPin{CheckpointID: cp.ID, ManifestSHA256: cp.SuspendReceipt.Manifest.SHA256()}
+				a.cleanup(cp)
+				cp.State = "retired"
+				api.retired = *cp
+				f.m.LifecycleOperationID = cp.CleanupCommand.OperationID
+			}
+			f.m.ObservedState, f.m.DesiredState, f.m.RuntimeCurrent = "deleted", "deleted", true
+			switch fault {
+			case "held":
+				f.m.CheckpointHeld = true
+			case "stale":
+				f.m.RuntimeCurrent = false
+			case "desired":
+				f.m.DesiredState = "running"
+			case "creation":
+				f.m.OperationID = w.id()
+			}
+			api.machine = f.m
+			d.API = api
+			d.teardown(context.Background())
+			want := fault == "valid"
+			if d.r.Teardown["passed"] != want || failedIDs(d.r)["teardown.read"] == want || len(d.r.scannedOperations) == 0 {
+				t.Fatalf("retained=%t fault=%s: %v", retained, fault, d.r.Failures)
+			}
+		}
 	}
 }

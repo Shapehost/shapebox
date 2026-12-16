@@ -29,10 +29,13 @@ def file_pin(path):
 
 def mount_rows(raw):
     result = []
-    for line in raw.splitlines():
-        fields = line.split()
+    # Only LF and ASCII space delimit kernel records and fields.
+    for line in raw.removesuffix('\n').split('\n'):
+        fields = line.split(' ')
         check('-' in fields and len(fields) >= 10, 'Invalid mount inventory')
         separator = fields.index('-')
+        check(separator >= 6 and len(fields) >= separator + 4 and '' not in fields
+              and fields[4].startswith('/'), 'Invalid mount inventory')
         result.append({'id': int(fields[0]), 'path': fields[4], 'shared': any(x.startswith('shared:') for x in fields[6:separator])})
     return result
 
@@ -134,7 +137,7 @@ class PrivatePreparationFault:
     def inventory(self):
         self.helper.verify()
         check(os.stat('/proc/' + str(self.helper.pid) + '/ns/mnt').st_ino == self.namespace, 'Helper namespace changed')
-        return mount_rows(Path('/proc', str(self.helper.pid), 'mountinfo').read_text())
+        return mount_rows(Path('/proc', str(self.helper.pid), 'mountinfo').read_bytes().decode())
 
     def ns_command(self, *args):
         self.helper.verify()

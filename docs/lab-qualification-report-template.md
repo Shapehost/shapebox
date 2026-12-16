@@ -147,7 +147,16 @@ failed runs. Review incomplete and undiagnosed counts, campaigns without
 a complete individual run and any network or Android 100-cycle attempt
 without an earlier complete two-cycle run for the same configuration.
 Explain configuration changes after fixes. The checker never pools cycles.
-Its summary cannot authenticate receipts, establish coverage on either
+The field `linux_disk_100_complete_host_aliases` counts distinct host
+aliases with a complete Linux disk run. Repeating the campaign on B
+still counts as one. The field `linux_disk_100_max_host_aliases_per_context`
+gives the largest distinct host count among complete Linux disk runs
+sharing the same profile, release and harness aliases. It is zero when
+there are no complete disk runs. A total of two with a maximum of one
+means the two aliases have no matching configuration. The maximum can
+come from an earlier release or a different pair. For tier 2, check A
+and B against the selected release, original inventories and receipts.
+The summary cannot authenticate receipts, establish coverage on either
 host, admit hardware or qualify any campaign.
 
 ## Measurements

@@ -87,6 +87,23 @@ def check(directory, record, pin, digest):
                 builder_sha256=sha_text(script.encode()), qualified=False)
 
 
+def check_candidate_manifest(path, digest, builder_sha256, agent_sha256):
+    """Compare a retained candidate-verify manifest with the verified plan, without opening images."""
+    import android_persistent_acceptance as candidate
+
+    require(path.is_absolute(), 'use an absolute candidate manifest path')
+    raw = read_private(path, 4096)
+    require(sha_text(raw) == digest, 'candidate manifest differs from candidate-verify pin')
+    try:
+        rows = candidate.validate_manifest(raw)
+    except (RuntimeError, ValueError) as error:
+        raise release.Refused('invalid candidate manifest') from error
+    require(rows.get('busybox') == release.BUSYBOX_SHA and rows['android-text-ime.apk'] == release.TEXT_IME_SHA,
+            'candidate managed inputs differ')
+    require(rows['guest-agent'] == agent_sha256, 'candidate guest agent differs from release')
+    require(rows['build-script.sh'] == builder_sha256, 'candidate builder differs from disposable plan')
+
+
 def main(argv=None, runner=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('action', choices=('prepare', 'verify'))
@@ -94,6 +111,8 @@ def main(argv=None, runner=None):
         parser.add_argument('--' + name, required=True)
     parser.add_argument('--openssl')
     parser.add_argument('--plan-sha256', help='required for verify only, from separate prepare stdout')
+    parser.add_argument('--candidate-manifest', help='verify only: private copy of candidate SHA256SUMS')
+    parser.add_argument('--candidate-manifest-sha256', help='pins.SHA256SUMS from the separate candidate-verify output')
     args = parser.parse_args(argv)
     try:
         directory = Path(args.directory)
@@ -103,6 +122,9 @@ def main(argv=None, runner=None):
             require(release.SHA.fullmatch(digest or ''), 'verification requires the original plan digest')
         else:
             require(digest is None, 'prepare generates a new plan')
+        if args.candidate_manifest is not None or args.candidate_manifest_sha256 is not None:
+            require(args.action == 'verify' and args.candidate_manifest and release.SHA.fullmatch(args.candidate_manifest_sha256 or ''),
+                    'candidate comparison requires verify, the manifest and its candidate-verify pin')
         _, record = release.checked_release(args.rev, args.day, args.tools, 'disposable-lab',
                                             args.record_sha256, args.openssl, runner)
         if args.action == 'prepare':
@@ -112,6 +134,11 @@ def main(argv=None, runner=None):
             release.write_new(directory / 'plan.json', plan)
             digest = sha_text(plan.encode())
         receipt = check(directory, record, args.record_sha256, digest)
+        if args.candidate_manifest:
+            _, agent, _ = release.agent_pins(record)
+            check_candidate_manifest(Path(args.candidate_manifest), args.candidate_manifest_sha256,
+                                     receipt['builder_sha256'], agent)
+            receipt['candidate_manifest_sha256'] = args.candidate_manifest_sha256
     except (release.Refused, OSError, ValueError) as error:
         print(json.dumps({'refused': str(error)}), file=sys.stderr)
         return 2

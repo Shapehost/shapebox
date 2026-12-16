@@ -351,7 +351,12 @@ func TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState(t
 				cancel()
 				ctx = canceled
 			case "unsafe-directory":
-				if err := os.Mkdir(filepath.Join(workspace, "snapshot-exports"), 0755); err != nil {
+				dir := filepath.Join(workspace, "snapshot-exports")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				// A restrictive umask can turn Mkdir(0755) into the accepted 0700.
+				if err := os.Chmod(dir, 0755); err != nil {
 					t.Fatal(err)
 				}
 			case "operation-collision":

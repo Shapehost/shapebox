@@ -110,7 +110,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 4 min 45 s |
 | `postgres` (other) | `go test -tags integration` of packages found at run time by scanning `*_test.go` for the integration build tag or the literal `SHAPEBOX_TEST_DATABASE_URL`. Excludes the four named suites, `cmd/shapebox` and `internal/nodeclient`. The job prints the package list and fails on an empty selection. Even a test fixture mentioning the variable, such as `internal/docscheck`, can select a package. | 46 s | 5 min 4 s |
 | `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step requires explicit passes for the [loopback and retention checks](#why-cmdshapebox-has-its-own-job) | — | 2 min 15 s |
-| `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (the source-guard, pin and refusal tests, below), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 3 min 54 s |
+| `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime`, then [four Go and Python interoperability tests](#the-hostruntime-guard-selection), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s before the interoperability step | 3 min 54 s before that step |
 | `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
 | `node-tests` | `bash scripts/ci/node-tests.sh`: every tracked `*_test.mjs`, `*.test.mjs` and `test_*.mjs` under `internal/httpapi` and `scripts/lab`, each run with `node:test` on Node 22.22.3 ([below](#node-tests)) | 3 s (Mac) | 22 s (run [48946513766](https://github.com/Shapehost/shapebox/actions/runs/48946513766)) |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
@@ -255,6 +255,19 @@ The job prepares the environment from
 `TMPDIR=/tmp/w` with mode `0700`), so `TestMain` prints no precondition
 warning. A new source guard is picked up when its name matches the pattern;
 otherwise add its name to `GUARD_PATTERN`.
+
+After the source guards, the [workflow](../.github/workflows/ci.yml) sets
+`SHAPEBOX_TEST_PYTHON=/usr/bin/python3` in the pinned Go image. It builds
+`./scripts/lab/release-plan-review` at `$TMPDIR/release-plan-review`,
+sets mode `0700` and exports that path as `SHAPEBOX_TEST_PLAN_REVIEW`.
+
+This step selects four offline tests by exact name, independently of
+`GUARD_PATTERN`. It runs `TestReleaseNSmokeProfile` in `internal/hostruntime`
+and `TestReleaseNServices`, `TestReleaseNPlanReview` and
+`TestPendingRegistrationPythonStaging` in `internal/serviceinstall`.
+The job checks `$TMPDIR/profiles.log` for a top-level pass from each test.
+A skip or missing test fails the step even when `go test` exits successfully.
+The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
 
 Run the selector on Linux for release evidence. At `6f46ae269`, macOS selected
 24 of the 63 Linux tests. A read-only container also needs a private writable
@@ -406,3 +419,9 @@ open until that evidence is recorded, including any review performed
 after the merge and changes since the reviewed tree. The
 [15 December inventory](reports/g2-integration-delta-2026-12-15.md)
 maps register changes and unresolved checks across all eight areas.
+
+The [LNX-24](reports/g2-lnx24-2026-12-15.md) and
+[LNX-25](reports/g2-lnx25-2026-12-15.md) supplements bring the inventory
+to 702 findings. The [16 December comparison](reports/g2-integration-delta-2026-12-16.md)
+checks 31 changed register entries and records further regression runs.
+It leaves the owner decision open.

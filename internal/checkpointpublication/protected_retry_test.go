@@ -7,8 +7,41 @@ import (
 	"io"
 	"testing"
 
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
+
+// SyntheticProtectedChunk supplies the same generated input to the offline
+// size check and the integration-tagged transport refusal test.
+func SyntheticProtectedChunk(t *testing.T, size int64) (string, []byte) {
+	t.Helper()
+	e, in := publicationFixture()
+	raw := make([]byte, size)
+	if n, err := in.Memory.ReadAt(raw, 0); err != nil || n != len(raw) {
+		t.Fatal("incomplete synthetic chunk", n, err)
+	}
+	b := syntheticBinding{e.Local.Source.ProjectID, e.Local.CheckpointID, "memory", 0, size}
+	sealed, err := b.seal(ephemeralCheckpointKey(t), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return chunkKey(b.Project, b.Checkpoint, b.Role, b.Index, sumBytes(sealed)), sealed
+}
+
+func TestSyntheticProtectedChunkBoundary(t *testing.T) {
+	const overhead = 12 + 16 // random nonce and GCM tag
+	const maxPlaintext = snapshotexport.ChunkBytes - overhead
+	for _, size := range []int64{maxPlaintext, maxPlaintext + 1, snapshotexport.ChunkBytes} {
+		key, body := SyntheticProtectedChunk(t, size)
+		limit, pin, err := ObjectLimit(key)
+		if err != nil || limit != snapshotexport.ChunkBytes || pin != sumBytes(body) {
+			t.Fatal("unexpected checkpoint chunk contract", limit, err)
+		}
+		if got := int64(len(body)); got != size+overhead || (got > limit) != (size > maxPlaintext) {
+			t.Fatalf("plaintext %d sealed to %d bytes with object limit %d", size, got, limit)
+		}
+	}
+}
 
 // Exercise one synthetic encrypted object across fresh store handles.
 // The independent pin belongs to the staging record, never to the store.

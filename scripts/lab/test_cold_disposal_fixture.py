@@ -7,6 +7,14 @@ from test_checkpoint_ack_fixture import ArgumentTests
 
 
 class ColdDisposalFixtureTests(unittest.TestCase):
+    def test_bind_root_cannot_shift_mount_target(self):
+        for sep in ('\u00a0', '\u2028', '\r'):
+            raw = f'91 22 8:16 /root{sep}/sub /data rw shared:9 - xfs /dev/vdb rw\n'
+            self.assertEqual(mount_rows(raw), [{'id': 91, 'path': '/data', 'shared': True}])
+        for bad in ('', '1 2 8:16 /  /data rw - xfs /dev/vdb rw', '1 2 8:16 / /data rw shared:9 - xfs dev'):
+            with self.assertRaises(RuntimeError):
+                mount_rows(bad)
+
     def test_private_namespace_can_still_contain_shared_mount(self):
         raw = '91 22 8:16 / /var/lib/agents-cloud rw shared:9 master:2 - xfs /dev/vdb rw\n92 91 8:16 /fault /var/lib/agents-cloud/data.ext4 rw - xfs /dev/vdb rw\n'
         rows = mount_rows(raw)

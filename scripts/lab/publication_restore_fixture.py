@@ -10,6 +10,8 @@ import re
 import secrets
 import stat
 
+from paired_snapshot_fixture import restored_host_key
+
 HEX32 = re.compile(r'^[0-9a-f]{32}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
 
@@ -27,7 +29,7 @@ def validate_identity(instance, observed, values, observed_values, *, machine_id
           'Publication restore OS identity differs')
     check(values[0] not in (source_identity[0], prior_values[0]) and
           values[1] not in (source_identity[1], prior_values[1]) and
-          values[2].startswith('ssh-ed25519 ') and values[2] != prior_values[2],
+          restored_host_key(values[2]) != restored_host_key(prior_values[2]),
           'Publication restore reused OS or SSH identity')
     restore = instance.get('restore') or {}
     check(restore.get('machine_id') == machine_id and restore.get('snapshot_id') == snapshot_id,

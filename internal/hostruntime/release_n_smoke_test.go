@@ -28,7 +28,7 @@ import release_n_lab02_install_v4 as tool
 pins = {role: dict(path=tool.DATA + '/inputs/' + role, sha256=tool.RUNTIME_PINS.get(role, tool.digest(role.encode())))
         for role in tool.ARTIFACTS | {'initrd'}}
 plan = dict(node=dict(data_dir=tool.DATA), artifacts=pins)
-profile = tool.desktop_smoke_profile(plan)
+profile = tool.smoke_profile(plan)
 profile['qualification_allow_probe_retry'] = True
 tool.check_smoke_profile(profile, plan, dict.fromkeys(pins, 1))
 json.dump(profile, sys.stdout)

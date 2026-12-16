@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -186,46 +187,123 @@ func ins42Send() {
 	os.Exit(0)
 }
 
-// ins42Mounts prints every mount of the unit's namespace that is mounted
-// read-write without noexec: a place the agent might write a file and have it
-// executed.
-func ins42Mounts() {
-	// Only the topmost mount at a mount point is reachable: a later
-	// mountinfo line for the same point (the private /tmp over the host's)
-	// replaces the earlier one.
-	top := map[string]string{}
-	fstype := map[string]string{}
-	var order []string
-	mi, _ := os.ReadFile("/proc/self/mountinfo")
-	for _, l := range strings.Split(string(mi), "\n") {
-		f := strings.Fields(l)
-		if len(f) < 6 {
-			continue
+type unitProbeMount struct {
+	parent, point, options, fsType string
+	shared                         bool
+}
+
+type unitProbeMounts struct {
+	order []string
+	ids   map[string][]string
+	byID  map[string]unitProbeMount
+}
+
+// mountinfo escapes ASCII spaces in paths. Other whitespace, including CR
+// and Unicode line separators, is path data. Keep the kernel's escaping
+// through the probe output so that ASCII space remains an unambiguous separator.
+func parseUnitProbeMounts(raw []byte) (unitProbeMounts, error) {
+	text, complete := strings.CutSuffix(string(raw), "\n")
+	if !complete {
+		return unitProbeMounts{}, errors.New("incomplete mountinfo")
+	}
+	mounts := unitProbeMounts{ids: make(map[string][]string), byID: make(map[string]unitProbeMount)}
+	for line := range strings.SplitSeq(text, "\n") {
+		left, right, ok := strings.Cut(line, " - ")
+		fields, tail := strings.Split(left, " "), strings.SplitN(right, " ", 3)
+		if !ok || len(fields) < 6 || len(tail) != 3 || slices.Contains(fields, "") || slices.Contains(tail, "") ||
+			strings.ContainsAny(line, "\x00\t") || !strings.HasPrefix(fields[4], "/") {
+			return unitProbeMounts{}, errors.New("malformed mountinfo")
 		}
-		if _, ok := top[f[4]]; !ok {
-			order = append(order, f[4])
+		id := fields[0]
+		if _, exists := mounts.byID[id]; exists {
+			return unitProbeMounts{}, errors.New("duplicate mount ID")
 		}
-		top[f[4]] = f[5]
-		fstype[f[4]] = ""
-		for i := 6; i+1 < len(f); i++ {
-			if f[i] == "-" {
-				fstype[f[4]] = f[i+1]
-				break
-			}
+		m := unitProbeMount{parent: fields[1], point: fields[4], options: fields[5], fsType: tail[0]}
+		for _, opt := range fields[6:] {
+			m.shared = m.shared || strings.HasPrefix(opt, "shared:")
+		}
+		if len(mounts.ids[m.point]) == 0 {
+			mounts.order = append(mounts.order, m.point)
+		}
+		mounts.ids[m.point] = append(mounts.ids[m.point], id)
+		mounts.byID[id] = m
+	}
+	return mounts, nil
+}
+
+// An overmount names the covered mount as its parent. Require a single
+// chain at the queried point, independent of mountinfo row order. Other
+// paths need no resolution for a descriptor lookup or a narrower probe.
+func (mounts unitProbeMounts) topAt(point string) (unitProbeMount, error) {
+	ids := mounts.ids[point]
+	if len(ids) == 0 {
+		return unitProbeMount{}, fmt.Errorf("missing mount at %q", point)
+	}
+	if len(ids) == 1 {
+		return mounts.byID[ids[0]], nil
+	}
+	child := make(map[string]string, len(ids))
+	var base string
+	for _, id := range ids {
+		parent := mounts.byID[id].parent
+		child[parent] = id
+		if mounts.byID[parent].point != point {
+			base = parent
 		}
 	}
-	for _, point := range order {
-		// An autofs mount is only a trigger point: nothing can create a
-		// file in it, and what the trigger mounts is its own mount. systemd
-		// 257 hosts show the binfmt_misc automount point read-write here,
-		// with or without the unit's other settings.
-		if fstype[point] == "autofs" {
+	// A fork, disconnected stack or cycle cannot reach every ID from base.
+	for range ids {
+		base = child[base]
+		if base == "" {
+			return unitProbeMount{}, fmt.Errorf("ambiguous stacked mount at %q", point)
+		}
+	}
+	return mounts.byID[base], nil
+}
+
+func readUnitProbeMounts(path string) (unitProbeMounts, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return unitProbeMounts{}, err
+	}
+	return parseUnitProbeMounts(raw)
+}
+
+func failUnitProbeMounts(err error) {
+	fmt.Fprintf(os.Stderr, "%smountinfo: %v\n", ins42ProbeMarker, err)
+	os.Exit(1)
+}
+
+func selfProbeMounts() unitProbeMounts {
+	mounts, err := readUnitProbeMounts("/proc/self/mountinfo")
+	if err != nil {
+		failUnitProbeMounts(err)
+	}
+	return mounts
+}
+
+func ins42WritableExec(w io.Writer, mounts unitProbeMounts) error {
+	for _, point := range mounts.order {
+		m, err := mounts.topAt(point)
+		if err != nil {
+			return err
+		}
+		// An autofs mount is only a trigger point. systemd 257 hosts show
+		// the binfmt_misc automount point read-write here.
+		if m.fsType == "autofs" {
 			continue
 		}
-		opts := "," + top[point] + ","
+		opts := "," + m.options + ","
 		if strings.Contains(opts, ",rw,") && !strings.Contains(opts, ",noexec,") {
-			fmt.Printf("%swritable-exec %s %s\n", ins42ProbeMarker, point, top[point])
+			fmt.Fprintf(w, "%swritable-exec %s %s\n", ins42ProbeMarker, point, m.options)
 		}
+	}
+	return nil
+}
+
+func ins42Mounts() {
+	if err := ins42WritableExec(os.Stdout, selfProbeMounts()); err != nil {
+		failUnitProbeMounts(err)
 	}
 	// The agent's own binary, installed root 0555 as in production: the
 	// agent must not be able to make it writable or write it, also after
@@ -283,11 +361,8 @@ func ins42Describe(f *os.File) string {
 		}
 	}
 	opts := "?"
-	mi, _ := os.ReadFile("/proc/self/mountinfo")
-	for _, l := range strings.Split(string(mi), "\n") {
-		if f := strings.Fields(l); len(f) > 5 && f[0] == mnt {
-			opts = f[4] + " " + f[5]
-		}
+	if m, ok := selfProbeMounts().byID[mnt]; ok {
+		opts = m.point + " " + m.options
 	}
 	return fmt.Sprintf("mode=%o uid=%d mount=%q", st.Mode&0o7777, st.Uid, opts)
 }
@@ -870,5 +945,72 @@ func TestNodeUnitsRunTheAgentExecStart(t *testing.T) {
 			}
 			t.Logf("%s: %s exited 1: %s", c.unit.name, exe, strings.TrimSpace(string(out)))
 		})
+	}
+}
+
+func TestINS42MountInfoWritableExec(t *testing.T) {
+	for _, sep := range []string{"\u00a0", "\u2028", "\r", "\v", "\xff", "\\040"} {
+		point := "/data" + sep + "files"
+		raw := "1 0 0:1 / / ro - ext4 root ro\n" +
+			"2 1 0:2 / /tmp rw - tmpfs tmpfs rw\n" +
+			"3 2 0:3 / /tmp rw,noexec - tmpfs tmpfs rw\n" +
+			"4 1 0:4 / /auto rw - autofs systemd rw\n" +
+			"5 1 0:5 /bind" + sep + "root " + point + " rw,nosuid shared:9 - tmpfs tmpfs rw\n"
+		mounts, err := parseUnitProbeMounts([]byte(raw))
+		if err != nil {
+			t.Fatalf("separator %q: %v", sep, err)
+		}
+		if m := mounts.byID["2"]; m.point != "/tmp" || m.options != "rw" {
+			t.Errorf("hidden mount by ID: %+v", m)
+		}
+		var out strings.Builder
+		if err := ins42WritableExec(&out, mounts); err != nil {
+			t.Fatal(err)
+		}
+		if want := ins42ProbeMarker + "writable-exec " + point + " rw,nosuid\n"; out.String() != want {
+			t.Errorf("got %q, want %q", out.String(), want)
+		}
+	}
+}
+
+func TestINS42MountInfoIncomplete(t *testing.T) {
+	const row = "1 0 0:1 / / rw - ext4 root rw"
+	for _, raw := range []string{"", row, row + "\n2 1 0:2 / /tmp rw\n", "1 0 0:1 /  / rw - ext4 root rw\n"} {
+		if _, err := parseUnitProbeMounts([]byte(raw)); err == nil {
+			t.Errorf("accepted incomplete inventory %q", raw)
+		}
+	}
+}
+
+func TestINS42MountInfoStack(t *testing.T) {
+	const bottom = "1 0 0:1 / /tmp ro - ext4 root ro\n"
+	const middle = "2 1 0:2 / /tmp rw,noexec - tmpfs tmpfs rw\n"
+	const top = "3 2 0:3 / /tmp rw - tmpfs tmpfs rw\n"
+	if _, err := parseUnitProbeMounts([]byte(bottom + bottom)); err == nil {
+		t.Fatal("accepted duplicate mount ID")
+	}
+	mounts, err := parseUnitProbeMounts([]byte(top + bottom + middle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := ins42WritableExec(&out, mounts); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != ins42ProbeMarker+"writable-exec /tmp rw\n" {
+		t.Fatalf("missed writable top mount: %q", got)
+	}
+	for name, raw := range map[string]string{
+		"fork":         bottom + middle + "3 1 0:3 / /tmp ro - tmpfs tmpfs ro\n",
+		"disconnected": top + bottom,
+		"cycle":        middle + "1 2 0:1 / /tmp ro - ext4 root ro\n",
+	} {
+		mounts, err := parseUnitProbeMounts([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ins42WritableExec(io.Discard, mounts); err == nil {
+			t.Errorf("accepted ambiguous /tmp stack: %s", name)
+		}
 	}
 }

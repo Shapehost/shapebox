@@ -26,7 +26,9 @@ class ProfileTests(unittest.TestCase):
         self.assertFalse(p.OUTCOME['external_acceptance_completed'])
     def test_original_vs_staged_permissions_and_exact_empty_logs(self):
         with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/'controller-stderr.log';p.touch(mode=0o644)
+            p=Path(d)/'controller-stderr.log'
+            p.touch(mode=0o600)
+            p.chmod(0o644)
             self.assertEqual(file_bytes(p,0,digest(b''),original=True),b'')
             with self.assertRaises(ValueError):file_bytes(p,0,digest(b''))
             p.chmod(0o600);self.assertEqual(file_bytes(p,0,digest(b'')),b'')

@@ -923,14 +923,15 @@ func TestPublicationRestoreFailureReportReplacedByNewerFailure(t *testing.T) {
 
 // Simulate the S3 reader losing the connection after delivering one byte.
 // A successful short response is a different case and must fail integrity.
-type interruptedChunkBackend struct {
+type interruptedRestoreBackend struct {
 	*publicationTestBackend
 	interrupt atomic.Bool
+	match     func(string) bool
 }
 
-func (b *interruptedChunkBackend) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+func (b *interruptedRestoreBackend) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	r, err := b.publicationTestBackend.Open(ctx, key)
-	if err != nil || !b.interrupt.Load() || !strings.Contains(key, "/chunks/") {
+	if err != nil || !b.interrupt.Load() || !b.match(key) {
 		return r, err
 	}
 	return struct {
@@ -943,7 +944,9 @@ func TestPublicationRestoreInterruptedChunkNeverCountsTowardAbort(t *testing.T) 
 	for _, version := range []int{snapshotexport.Version, snapshotexport.VersionV2} {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			low, _, store := publicationRestorePairVersion(t, version)
-			backend := &interruptedChunkBackend{publicationTestBackend: store}
+			backend := &interruptedRestoreBackend{publicationTestBackend: store, match: func(key string) bool {
+				return strings.Contains(key, "/chunks/")
+			}}
 			backend.interrupt.Store(true)
 			c, h := newPublicationRestorePairHarness(t, backend, low)
 			h.cp = true
@@ -966,5 +969,56 @@ func TestPublicationRestoreInterruptedChunkNeverCountsTowardAbort(t *testing.T) 
 				t.Fatal("restore did not recover when reads resumed", err)
 			}
 		})
+	}
+}
+
+// Both the initial catalog lookup and the pinned reread after Begin can
+// lose their connection. Neither partial response proves manifest damage.
+func TestPublicationRestoreInterruptedManifestNeverCountsTowardAbort(t *testing.T) {
+	for _, version := range []int{snapshotexport.Version, snapshotexport.VersionV2} {
+		for _, stage := range []string{"catalog", "after-begin"} {
+			t.Run(fmt.Sprintf("v%d/%s", version, stage), func(t *testing.T) {
+				command, _, store := publicationRestorePairVersion(t, version)
+				id := command.OperationID
+				var reads atomic.Int32
+				backend := &interruptedRestoreBackend{publicationTestBackend: store, match: func(key string) bool {
+					if !strings.HasSuffix(key, "/manifest-v1.json") {
+						return false
+					}
+					return stage == "catalog" || reads.Add(1) == 2
+				}}
+				backend.interrupt.Store(true)
+				c, h := newPublicationRestorePairHarness(t, backend, command)
+				h.cp = true
+				wantBegins := 0
+				for attempt := 1; attempt <= machines.PublicationRestoreTerminalAttempts; attempt++ {
+					reads.Store(0)
+					failures := h.passUntilImport(c, id)
+					if len(failures) != 1 || failures[0].Class != PublicationRestoreStoreUnreadable || failures[0].Counted != 0 || failures[0].Terminal {
+						t.Fatalf("interrupted manifest attempt %d: %+v", attempt, failures)
+					}
+					if len(h.reports) != attempt || h.reports[attempt-1].Class != "store_unreadable" || h.counted[id] != 0 || h.terminal[id] {
+						t.Fatalf("attempt %d: unexpected control plane reports: %+v", attempt, h.reports)
+					}
+					if stage == "after-begin" {
+						wantBegins++
+					}
+					if h.begins[id] != wantBegins || h.writeCalls != 0 || h.seals[id] != 0 || h.aborts[id] != 0 {
+						t.Fatalf("attempt %d: begins=%d writes=%d seals=%d aborts=%d", attempt, h.begins[id], h.writeCalls, h.seals[id], h.aborts[id])
+					}
+					if _, err := c.RuntimeCommand(t.Context(), id, "start"); err == nil || err.Error() != "publication restore import not prepared" {
+						t.Fatalf("attempt %d: unexpected start gate: %v", attempt, err)
+					}
+				}
+				backend.interrupt.Store(false)
+				h.advance(publicationRestoreBackoffMax)
+				if err := c.ReconcilePublicationRestores(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if ready, err := c.publicationRestorePrepared(command); err != nil || !ready || h.begins[id] != wantBegins+1 || h.seals[id] != 1 || h.aborts[id] != 0 || string(h.sealed[id]) != "rooAdatA" {
+					t.Fatal("restore did not recover when manifest reads resumed", err)
+				}
+			})
+		}
 	}
 }

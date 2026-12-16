@@ -260,14 +260,20 @@ func (a fakeAPI) Lifecycle(ctx context.Context, name, action, id string) error {
 	switch action {
 	case "stop":
 		f.m.LifecycleOperationID = a.w.id()
-		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "stopped", "stopped", false
+		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "stopped", "stopped", true
 		if a.w.on("stop_hangs") {
 			f.m.ObservedState = "running"
 		}
 		f.app.launched = false
 		f.foreground = ""
 	case "delete":
-		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "deleted", "deleted", false
+		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "deleted", "deleted", true
+		if f.phase == "fork" && a.w.hit("held_fork_deletion") {
+			f.m.CheckpointHeld = true
+		}
+		if f.phase == "fork" && a.w.hit("stale_fork_deletion") {
+			f.m.RuntimeCurrent = false
+		}
 		if a.w.on("delete_hangs") {
 			f.m.ObservedState = "stopped"
 		}
@@ -333,7 +339,7 @@ func (a fakeAPI) CheckpointAction(ctx context.Context, name, action, id string) 
 		}
 		a.cleanup(c)
 		f.m.LifecycleOperationID = c.CleanupCommand.OperationID
-		f.m.DesiredState, f.m.ObservedState = "deleted", "deleted"
+		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "deleted", "deleted", true
 		return *c, nil
 	}
 	return machines.CheckpointOperation{}, errors.New("action")
@@ -1300,6 +1306,20 @@ func TestUnverifiedRestoreNeverBecomesADeletionTarget(t *testing.T) {
 			}
 			if s := w.snaps[r.Identity["snapshot_id"]]; s == nil || s.State != "ready" {
 				t.Fatal("snapshot not retained for reconciliation")
+			}
+		})
+	}
+}
+
+func TestStaleForkDeletionFailsWithoutAnotherDelete(t *testing.T) {
+	for _, fault := range []string{"stale_fork_deletion", "held_fork_deletion"} {
+		t.Run(fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults[fault] = 1
+			r := driver(w, 2).Run(t.Context())
+			if r.Passed || r.Teardown["passed"] != false || w.hits[fault] != 1 ||
+				!failedIDs(r)["M6-03.fork_delete"] || !failedIDs(r)["teardown.fork_delete"] {
+				t.Fatalf("unexpected handling of stale fork deletion: %v", r.Failures)
 			}
 		})
 	}

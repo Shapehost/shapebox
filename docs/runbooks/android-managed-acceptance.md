@@ -489,12 +489,33 @@ valid and have the same digest. The driver pins the verified suspend
 manifest for collection and final cleanup. If suspension supplied no
 trustworthy digest, cleanup can still run but remains unverified.
 
-When the machine already reports `deleted`, the driver sends no further
-stop or delete request. The leak scan still includes the runtime observed
-in that final inventory read. The driver reads the retained checkpoint and checks for
-a retired record, a valid receipt for the machine's lifecycle operation
-and the original manifest pin. A clean leak scan cannot replace this
-evidence. Investigate missing evidence before deciding on further action.
+### Verifying source deletion
+
+For both a new deletion and a source already reported as deleted, check
+that `desired_state` and `observed_state` both say `deleted`. The machine,
+project, node and creation operation must match the original admission.
+The [inventory view](../../migrations/0014_machine_incarnations.sql) marks
+deleted rows as `runtime_current=true`. The driver rejects a false or
+missing flag for either the source or the fork. This flag follows the view's definition and does not prove freshness.
+For both machines require an explicit `checkpoint_held=false` and a
+single matching inventory row. A held reservation, missing flag on a
+deleted row or contradictory response prevents cleanup confirmation.
+
+If a checkpoint was retained, its retired record must include a valid
+cleanup receipt covering the original manifest pin. This Android run
+requires the original creation operation to remain the disk owner through
+restart and warm resume. The disk owner, lifecycle operation and current
+operation must match the
+[cleanup command](../../internal/machines/checkpoint_cleanup.go).
+If the source already reports deletion, the driver skips further stop
+and delete requests. The leak scan still covers the runtime seen on that
+last read. Investigate missing evidence even if the scan is clean.
+
+The [synthetic tests](../../internal/androidacceptance/checkpoint_evidence_test.go)
+reject a final `running/deleted` state after all 100 cycles pass and cover
+already-deleted sources with and without a retained checkpoint. M0-10
+remains open pending a 100-cycle run on installed Android and investigation
+of any unexplained failures.
 
 ### Snapshot identity and cleanup
 

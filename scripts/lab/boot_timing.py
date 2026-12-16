@@ -303,7 +303,8 @@ def sample(host, prof, run_id, kind, report_dir, fc, jailer, into, floor=None):
     cg = host.cgroup_root / sid
     rec = {'index': index, 'kind': kind, 'id': sid, 'valid': False, 'completed': False}
     into.append(rec)
-    proc, netns, reader = None, False, None
+    proc, reader = None, None
+    netns = 'not attempted'
     try:
         t = time.monotonic()
         work.mkdir(parents=True, mode=0o700)
@@ -330,8 +331,10 @@ def sample(host, prof, run_id, kind, report_dir, fc, jailer, into, floor=None):
                   'drives': drives}
         (jail / 'config.json').write_text(json.dumps(config))
         host.chown(jail / 'config.json')
+        # A timeout can follow creation. Only a successful reply establishes ownership.
+        netns = 'unconfirmed'
         run('ip', 'netns', 'add', sid)
-        netns = True
+        netns = 'created'
         rec['prepare_seconds'] = round(time.monotonic() - t, 6)
         if kind == 'cold':
             t = time.monotonic()
@@ -404,7 +407,9 @@ def sample(host, prof, run_id, kind, report_dir, fc, jailer, into, floor=None):
             errors.append('cgroup still has processes; retaining runtime files')
         if gone:
             steps = []
-            if netns:
+            if netns == 'unconfirmed':
+                errors.append('network namespace creation unconfirmed; inspect ownership before cleanup')
+            elif netns == 'created':
                 steps.append(('network namespace', lambda: run('ip', 'netns', 'del', sid)))
             if cg.exists():
                 steps.append(('cgroup', lambda: host.remove_cgroup(cg)))
