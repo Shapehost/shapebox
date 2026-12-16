@@ -331,6 +331,20 @@ format is ineligible for real checkpoints. Before connecting any source export t
 
 The [synthetic chunk and key experiments](../reports/checkpoint-publication-2026-12-14.md#synthetic-encryption-and-key-recovery) exercise a subset offline. No production key service, export or import is enabled.
 
+**Full encrypted chunks exceed the current transport limit.** The
+[synthetic boundary check](../../internal/checkpointpublication/protected_retry_test.go)
+uses the same 8,388,608-byte memory extent as the scanner. AES-GCM adds
+a 12-byte random nonce and a 16-byte tag, yielding 8,388,636 bytes.
+The [checkpoint object limit](../../internal/checkpointpublication/keys.go)
+is 8,388,608 bytes. With this encoding, 8,388,580 plaintext bytes fill
+that limit exactly. The [integration adapter test](../../internal/checkpointpublication/s3_contract_integration_test.go)
+confirms refusal of the full encrypted extent before reading its body
+or requesting credentials. The 4 KiB retry exercise cannot establish
+full-size transfer. Keep remote suspend disabled pending a reviewed
+protected format that accounts for ciphertext size in chunk boundaries,
+storage limits and reservations, and the separate deployment key manager.
+Never truncate the ciphertext or fall back to plaintext.
+
 ### 2.6 Interrupted upload and retention
 
 **Proposed encrypted retry rule.** A scan of unchanged plaintext cannot
