@@ -506,6 +506,23 @@ start and restart, paired, warm and four-owner comparisons on Linux
 ARM64. The temporary filesystem used byte copies for cold disks because
 it lacked reflinks. No installed teardown or archive adoption ran.
 
+The [original installation comparison](../../internal/nodeteardown/inventory_installation_linux.go)
+checks the exact installer plan bytes, enrolled node and completed journal
+against independently retained inputs under the ordinary planner's DATA
+lock. It rechecks exclusion before rereading the journal after the final
+planner reconstruction. The DATA digest covers the original path and
+snapshot identity, including the original boot, mount and device numbers.
+A new boot may renumber the device or mount when machine, filesystem UUID
+and inode still agree. The comparison returns only a match result.
+
+The [Linux fixture](../../internal/nodeteardown/inventory_installation_linux_test.go)
+passed 19 cases and a separately encoded Python digest example in three
+shuffled runs. The fixture used a real directory lock, synthetic host
+observations and a simulated prior boot. No service was installed. The
+private comparison still needs an independent source for the original
+records, enrollment reconciliation and integration with both approval
+refresh paths. It cannot authorize removal or account for the 32 markers.
+
 ### Two administrators for each export
 
 The owner requires **two distinct active platform administrators** to

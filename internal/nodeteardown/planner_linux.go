@@ -32,12 +32,13 @@ const (
 var bootIDPattern = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
 
 type planner struct {
-	ctx    context.Context
-	env    Environment
-	fs     *fsys
-	ip     serviceinstall.Plan
-	layout serviceinstall.TeardownLayout
-	shape  string
+	installation Install
+	ctx          context.Context
+	env          Environment
+	fs           *fsys
+	ip           serviceinstall.Plan
+	layout       serviceinstall.TeardownLayout
+	shape        string
 	// records are the complete.json file records (J) by path.
 	records      map[string]serviceinstall.InstallRecord
 	completion   *serviceinstall.InstallCompletion
@@ -126,6 +127,7 @@ func buildForReview(ctx context.Context, env Environment, in Input, review, ordi
 		return empty, err
 	}
 	install.InstallPlanFileSHA256 = in.InstallPlanFileSHA256
+	p.installation = install
 	if env.Mounts != nil {
 		if p.mounts, err = env.Mounts(); err != nil {
 			return empty, &Refusal{Reason: RefusalObservationFailed, Path: "mounts"}
