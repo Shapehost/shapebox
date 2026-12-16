@@ -386,6 +386,46 @@ capabilities dropped. Only the disposable container creates the file at
 )
 ```
 
+## Syncing the retained disk pair under one approval
+
+The [private Linux barrier](../../internal/hostruntime/stop_verification_sync_linux.go)
+consumes a signed challenge under the manager lock before checking the
+journals or opening disks. A slot retired by cleanup cannot authorize
+a sync. The helper holds both regular files open under the original jail
+descriptor. It compares their metadata and rechecks the owner, launch
+and journals before the first sync, between syncs and after the second.
+Every liveness check compares wall time with the signed issue and expiry
+times as well as the local challenge and caller deadlines. A clock step
+cannot extend the signed window or restore elapsed local time.
+If cancellation or expiry occurs during a blocking call, the helper
+refuses the result once the call returns. A failure after consumption
+leaves the challenge spent and the unfinished shutdown fenced.
+
+The [fixture](../../internal/hostruntime/stop_verification_sync_linux_test.go)
+uses a disposable signing key, simulated time, two local files and a
+simulated guest. It checks the ordered sync targets, rejection of a
+different challenge, expiry, cancellation, disk replacement, changed
+launch evidence, sync failures and replay. Run on disposable Linux as
+root with permission to change fixture ownership.
+
+```sh
+go test -count=3 -shuffle=on -run '^TestStopVerificationDiskSync$' -v ./internal/hostruntime
+```
+
+After both syncs, the helper reads both source images under the earlier
+of the signed deadline, caller deadline and ordinary source budget.
+It joins both workers before returning, checks the retained pair again,
+then syncs the pinned operation directory and locked workspace. A change
+during either directory sync refuses the result. The successful fixture
+measures one complete read of each small source. Separate cases change
+each source after the retained disk syncs and verify that neither
+directory barrier runs.
+
+This method has no runtime caller and publishes no stop result. The
+approval is spent even if the source comparison fails. Future publication
+must remain within this attempt and deadline. It cannot consume the
+approval again.
+
 ## Remaining limits
 
 - Before connecting the private methods, exercise launch retention on a

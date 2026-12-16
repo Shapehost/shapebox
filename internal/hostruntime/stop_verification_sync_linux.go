@@ -1,0 +1,126 @@
+package hostruntime
+
+import (
+	"context"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"golang.org/x/sys/unix"
+)
+
+// A signed timestamp uses wall time. The local challenge and caller
+// deadlines may use the monotonic clock. Recheck both even when their
+// ordering has changed since the approval was consumed.
+func stopVerificationLive(now, created, deadline time.Time, approval executiongrant.StopVerificationApproval) bool {
+	wall := now.UTC()
+	return !wall.Before(approval.IssuedAt) && wall.Before(approval.ExpiresAt) &&
+		now.Before(created.Add(executiongrant.MaxLifetime)) && now.Before(deadline)
+}
+
+// Private barrier only. The caller holds m.mu and the original workspace
+// lock. Success does not authorize publication.
+// Generic cleanup can also mark the slot spent, so only a successful spend
+// in this call permits any verification I/O.
+func (m *PersistentManager) verifyStopStorageLocked(ctx context.Context, public string, approval executiongrant.StopVerificationApproval) (result error) {
+	if m == nil {
+		return ErrRecoveryRequired
+	}
+	s, ok := m.session.(*persistentSession)
+	if !ok || s == nil || s.verification == nil {
+		return ErrRecoveryRequired
+	}
+	a := s.verification
+	deadline, err := m.spendStopVerificationLocked(ctx, public, approval)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	live := func() bool {
+		return ctx.Err() == nil && s.verificationOwner(m) && s.verification == a && a.session == s &&
+			a.spent && a.request == approval.Request && stopVerificationLive(time.Now(), a.created, deadline, approval)
+	}
+	if !live() {
+		return ErrRecoveryRequired
+	}
+	p, err := a.pinBindingLocked()
+	if err != nil || !live() {
+		return ErrRecoveryRequired
+	}
+
+	attemptCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	stop := context.AfterFunc(m.ctx, cancel)
+	defer stop()
+	network := s.network
+	resourcesAbsent := func() bool {
+		return live() && s.network == network && s.p.networkWorkspace == m.p.networkWorkspace &&
+			s.stopResourcesAbsent(attemptCtx) && live()
+	}
+	if !resourcesAbsent() {
+		return ErrRecoveryRequired
+	}
+
+	// Acquire both files before flushing either one. The inventory opener
+	// compares an O_PATH pin before reopening that exact regular file.
+	names := [...]string{"root.ext4", "data.ext4"}
+	var disks [2]int
+	for i, name := range names {
+		fd, err := openInventoryRegularOrDirectory(p.owner.jailfd, name, p.owner.disks[i])
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		defer func() {
+			if unix.Close(fd) != nil || !live() {
+				result = ErrRecoveryRequired
+			}
+		}()
+		disks[i] = fd
+		if !live() {
+			return ErrRecoveryRequired
+		}
+	}
+	// A sync may block. Compare both open descriptors and the named
+	// ownership, launch and shutdown records before and after each sync.
+	current := func() bool {
+		if !live() || p.recheckLocked() != nil {
+			return false
+		}
+		for i, fd := range disks {
+			var st unix.Stat_t
+			if unix.Fstat(fd, &st) != nil || !inventorySameStat(st, p.owner.disks[i]) {
+				return false
+			}
+		}
+		return live()
+	}
+	if !current() {
+		return ErrRecoveryRequired
+	}
+	for i, fd := range disks {
+		if durableSyncFD(fd, "stop-verification:"+names[i]) != nil || !current() {
+			return ErrRecoveryRequired
+		}
+	}
+	// The signed deadline bounds both fresh reads. Neither worker can
+	// outlive this call, even on cancellation or a digest mismatch.
+	if verifyPersistentSources(attemptCtx, a.session.p) != nil || !current() || !resourcesAbsent() || !current() {
+		return ErrRecoveryRequired
+	}
+	// Sync the same per-operation work directory as ordinary Stop,
+	// resolving beneath the retained workspace lock rather than a path.
+	work, err := deleteOpen(int(p.lock.Fd()), "persistent-disks/"+p.session.id)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	defer func() {
+		if unix.Close(work) != nil || !live() {
+			result = ErrRecoveryRequired
+		}
+	}()
+	var st unix.Stat_t
+	if unix.Fstat(work, &st) != nil || !inventorySameStat(st, p.owner.work) || !current() ||
+		durableSyncFD(work, "stop-verification-work") != nil || !current() ||
+		durableSyncFD(int(p.lock.Fd()), "stop-verification-workspace") != nil || !current() || !resourcesAbsent() || !current() {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
