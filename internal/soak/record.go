@@ -224,6 +224,7 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 		return out
 	}
 	values := map[string]float64{}
+	var invalidProcess [len(processGauges)]bool
 	for _, v := range exp.Samples {
 		if base, ok := strings.CutSuffix(v.Name, "_bucket"); ok && !s.KeepBuckets[base] {
 			continue
@@ -231,6 +232,13 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 		key := v.Key()
 		nonfinite := math.IsNaN(v.Value) || math.IsInf(v.Value, 0)
 		if _, duplicate := values[key]; duplicate || nonfinite {
+			// Do not let a later value replace an invalid process reading.
+			// Keep unrelated accounting and incident evidence in this scrape.
+			for i, metric := range processGauges {
+				if v.Name == metric {
+					invalidProcess[i] = true
+				}
+			}
 			for _, counter := range incidentCounters {
 				if v.Name == counter.metric {
 					out.Error = "invalid_" + counter.name
@@ -251,6 +259,11 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 			continue
 		}
 		values[key] = v.Value
+	}
+	for i, invalid := range invalidProcess {
+		if invalid {
+			delete(values, processGauges[i])
+		}
 	}
 	out.OK, out.Values = true, values
 	return out

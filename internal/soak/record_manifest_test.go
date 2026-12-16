@@ -29,7 +29,7 @@ func TestReplayChecksEveryRecordedFile(t *testing.T) {
 		if phase == PhaseSteady {
 			reserved = 5
 		}
-		must(rec.Sample(Sample{Time: at(i), Phase: phase, Target: "cp", OK: true, Values: map[string]float64{"shapebox_capacity_reserved_machines": reserved}}))
+		must(rec.Sample(Sample{Time: at(i), Phase: phase, Target: "cp", OK: true, Values: withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": reserved})}))
 	}
 	for i := 1; i <= 2; i++ {
 		must(rec.Event(Event{Time: at(1), Phase: PhaseSteady, Worker: i, Action: "stream", Outcome: "success"}))

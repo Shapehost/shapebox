@@ -30,12 +30,12 @@ func TestFilesystemEvidence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var samples []Sample
 			for i, p := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
-				samples = append(samples, Sample{Time: at(i), Phase: p, Target: "node", OK: true, Values: map[string]float64{fsFreeKey: 100, fsReadableKey: 1}})
+				samples = append(samples, Sample{Time: at(i), Phase: p, Target: "node", OK: true, Values: withProcessGauges(map[string]float64{fsFreeKey: 100, fsReadableKey: 1})})
 			}
 			tc.mutate(samples)
 			samples = append(samples,
-				Sample{Time: at(0), Phase: PhaseBaseline, Target: "cp", OK: true, Values: map[string]float64{"shapebox_capacity_reserved_machines": 0}},
-				Sample{Time: at(2), Phase: PhaseFinal, Target: "cp", OK: true, Values: map[string]float64{"shapebox_capacity_reserved_machines": 0}},
+				Sample{Time: at(0), Phase: PhaseBaseline, Target: "cp", OK: true, Values: withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": 0})},
+				Sample{Time: at(2), Phase: PhaseFinal, Target: "cp", OK: true, Values: withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": 0})},
 			)
 			rep := Evaluate(RunInfo{Tolerances: Tolerances{DiskFreeBytes: 10}}, samples, []Event{{Phase: PhaseSteady, Action: "create", Outcome: "success"}})
 			name := "filesystem_evidence_state"

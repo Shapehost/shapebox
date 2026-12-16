@@ -4,7 +4,7 @@ SEC-03,blocker,accepted-risk,S43,,G7,../../security/findings-register.md#sec-03,
 SEC-04,high,open,S23,L09,G7,../../security/findings-register.md#sec-04,Excluded prefixes refused locally - installed versioning pending,../../reports/s23-minio-bucket-protection-2026-12-14.md
 SEC-63,medium,fixed,G7,,G7,../../security/findings-register.md#sec-63,verify on impact,
 SEC-06,high,accepted-risk,S43,,G7,../../security/findings-register.md#sec-06,check scope,
-SEC-07,high,open,S37,,G7,../../security/findings-register.md#sec-07,Signed predecessor replay tested. Independent export and retention enforcement remain open.,../../design/audit-log.md#8-implementation-status
+SEC-07,high,open,S37,,G7,../../security/findings-register.md#sec-07,Signed predecessor replay and restored source command tested. Independent export and retention enforcement remain open.,../../reports/audit-restore-retention-2026-12-16.md#restored-source-command
 SEC-91,medium,fixed,G7,,G7,../../security/findings-register.md#sec-91,verify on impact,
 SEC-08,high,open,S21,L17,G7,../../security/findings-register.md#sec-08,offline origin diagnostic passed - public qualification pending,../../runbooks/preview-domain.md#check-two-proposed-origins-offline
 SEC-09,medium,fixed,G7,,G7,../../security/findings-register.md#sec-09,verify on impact,
@@ -107,10 +107,10 @@ REL-14,high,fixed,G7,,G7,../../security/findings-register.md#rel-14,verify on im
 REL-15,medium,fixed,G7,,G7,../../security/findings-register.md#rel-15,verify on impact,
 REL-16,low,fixed,G7,,G7,../../security/findings-register.md#rel-16,verify on impact,
 REL-17,low,fixed,G7,,G7,../../security/findings-register.md#rel-17,verify on impact,
-INS-01,blocker,open,S03,L10,G1,../../security/findings-register.md#ins-01,Signed plan and locked memory observations checked. Installed upgrade outstanding. e1cfc2519 tested the data floor after an interrupted swap.,../../design/node-service-upgrade.md
+INS-01,blocker,open,S03,L10,G1,../../security/findings-register.md#ins-01,Signed plan and locked memory observations checked. Installed upgrade outstanding. e1cfc2519 tested the data floor after an interrupted swap. Six interrupted stages compared under lock at d47151839.,../../design/node-service-upgrade.md
 INS-02,high,open,S11,L03,G1,../../security/findings-register.md#ins-02,9ef971478 checks exact OIDC strength and authorized party names. Provider testing pending.,../../design/identity-access-matrix.md
 INS-03,high,open,S07,L18,G1,../../security/findings-register.md#ins-03,inventory reviewed - retain baseline status,../../reports/hardware-admission-2026-12-13.md
-INS-04,high,open,S16,L07,G1,../../security/findings-register.md#ins-04,pending,
+INS-04,high,open,S16,L07,G1,../../security/findings-register.md#ins-04,Ready helper membership verified locally. Live OOM drill open.,execution.md#helper-memory-and-reboot-inventory-on-16-december
 INS-05,high,open,S11,L03,G1,../../security/findings-register.md#ins-05,local access review - retain baseline status,../../design/identity-access-matrix.md
 INS-06,medium,open,S07,L07 L18,G1,../../security/findings-register.md#ins-06,inventory reviewed - retain baseline status,../../reports/hardware-admission-2026-12-13.md
 INS-07,medium,open,S05,L01,G1,../../security/findings-register.md#ins-07,Control-plane unit and account setup remain manual without installer replay.,../../operator/known-gaps.md#install
@@ -321,7 +321,7 @@ CKP-02,high,open,S01,L14,G5,../../security/findings-register.md#ckp-02,pending,
 CKP-03,high,open,S25,L05 L13,G5,../../security/findings-register.md#ckp-03,Local retry injection and process death passed - installed faults pending,../../reports/ckp03-retry-faults-2026-12-14.md
 CKP-04,high,open,S29,L08D L08N,G5,../../security/findings-register.md#ckp-04,Installed disk 100/100 and cleanup passed. Network continuity and the resume 13 cause remain open.,execution.md#checkpoint-hardware-and-rehearsal-evidence
 CKP-05,high,open,S26,L13,G5,../../security/findings-register.md#ckp-05,pending,
-CKP-06,high,open,S26,L13,G5,../../security/findings-register.md#ckp-06,pending,
+CKP-06,high,open,S26,L13,G5,../../security/findings-register.md#ckp-06,Pinned qualification revalidation tested locally. New record families and installed proof remain open.,execution.md#helper-memory-and-reboot-inventory-on-16-december
 CKP-07,high,open,S26,L13,G5,../../security/findings-register.md#ckp-07,pending,
 CKP-08,high,open,S27,L18R,G5,../../security/findings-register.md#ckp-08,Remote suspend disabled pending key management. Encrypt before any real guest memory upload. Fencing and second-host proof outstanding.,execution.md#remote-suspend-decision
 CKP-09,high,open,S03,L10,G5,../../security/findings-register.md#ckp-09,signed head and canonical records tested - installed upgrade outstanding,execution.md#source-verification
@@ -446,8 +446,8 @@ AND-06,high,fixed,G6,,G6,../../security/findings-register.md#and-06,verify on im
 AND-07,low,fixed,G6,,G6,../../security/findings-register.md#and-07,verify on impact,
 AND-08,low,fixed,G6,,G6,../../security/findings-register.md#and-08,verify on impact,
 AND-09,low,fixed,G6,,G6,../../security/findings-register.md#and-09,verify on impact,
-OPS-01,blocker,open,S35,L11,G7,../../security/findings-register.md#ops-01,Incident counter evidence and baseline window checked. Installed soak pending. Concurrent file-session budget checks passed locally at cfdc02f15.,../../reports/operations-2026-12-16.md
-OPS-02,blocker,open,S34,L07 L11 L18,G7,../../security/findings-register.md#ops-02,Recorded run and latency validation checked. Host baseline pending.,../../reports/operations-2026-12-16.md
+OPS-01,blocker,open,S35,L11,G7,../../security/findings-register.md#ops-01,Incident counter evidence and baseline window checked. Installed soak pending. Concurrent file-session budget checks passed locally at cfdc02f15. Process continuity checks passed locally at 2080a13ed.,../../reports/operations-2026-12-16.md
+OPS-02,blocker,open,S34,L07 L11 L18,G7,../../security/findings-register.md#ops-02,Recorded run and latency validation checked. Host baseline pending. Real descriptor overflow checked in isolated Linux at 82e609e7a.,../../reports/operations-2026-12-16.md
 OPS-03,high,open,S32,L11 L12,G7,../../security/findings-register.md#ops-03,Local sealed copy restored. df023a750 and c00396c57 check backup protection and identity before retention. Installed schedule and independent recovery pending. 16e3d510b checked inventory and metrics after interrupted retention. Same-day snapshots shared a retention slot. See ../../reports/scheduled-fenced-2026-12-16.md.,../../reports/scheduled-copy-2026-12-14.md
 OPS-04,high,open,S34,L11,G7,../../security/findings-register.md#ops-04,Prometheus forwarding and local Grafana rendering passed. Installed delivery and owner receipt pending.,execution.md#administrator-sessions-lifecycle-reads-and-alerts
 OPS-05,high,open,S33,L12,G7,../../security/findings-register.md#ops-05,Private CA receipt comparison passed - restored fleet recovery pending,../../design/authority-key-rotation.md
@@ -464,7 +464,7 @@ OPS-15,low,fixed,G7,,G7,../../security/findings-register.md#ops-15,verify on imp
 OPS-16,low,fixed,G7,,G7,../../security/findings-register.md#ops-16,verify on impact,
 OPS-17,low,open,S36,L11,G7,../../security/findings-register.md#ops-17,Sampler now uses both index bounds. Unbounded history still needs a retention decision.,../../reports/operation-step-cutoff-2026-12-14.md
 OPS-18,medium,open,S32,L12,G7,../../security/findings-register.md#ops-18,Non-superuser restore and scaled local history passed - scheduled verification policy open,../../reports/s32-sealed-history-2026-12-14.md
-OPS-19,blocker,needs-lab-evidence,S32,L12,G7,../../security/findings-register.md#ops-19,Separate PostgreSQL recovery and key collision refusal verified. Installed recovery and targets pending. Nine local TLS startups from two scheduled points per repetition passed. See ../../reports/scheduled-fenced-2026-12-16.md.,../../reports/operations-2026-12-16.md
+OPS-19,blocker,needs-lab-evidence,S32,L12,G7,../../security/findings-register.md#ops-19,Separate PostgreSQL recovery and key collision refusal verified. Installed recovery and targets pending. Nine local TLS startups from two scheduled points per repetition passed. See ../../reports/scheduled-fenced-2026-12-16.md. Replacement enrollment and heartbeat checked locally at 363c5e4da.,../../reports/operations-2026-12-16.md
 OPS-20,high,needs-lab-evidence,S35,L10 L12,G7,../../security/findings-register.md#ops-20,Local PostgreSQL refusal and blackhole tested with queued creates. Installed drills pending.,../../reports/database-outage-queue-2026-12-14.md
 OPS-21,medium,needs-lab-evidence,S33,L10,G7,../../security/findings-register.md#ops-21,pending,
 OPS-22,medium,accepted-risk,S43,,G7,../../security/findings-register.md#ops-22,check scope,

@@ -21,7 +21,7 @@ func TestSoakRegistryRefusalAcrossRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := Sample{Target: "cp", Time: at(len(samples)), Phase: phase, OK: true, Values: map[string]float64{}}
+		s := Sample{Target: "cp", Time: at(len(samples)), Phase: phase, OK: true, Values: withProcessGauges(map[string]float64{})}
 		for _, point := range exp.Samples {
 			s.Values[point.Key()] = point.Value
 		}
@@ -79,7 +79,7 @@ func TestSoakOOMCounterEvidence(t *testing.T) {
 			t.Run(name+"/"+tc.name, func(t *testing.T) {
 				var samples []Sample
 				for i, phase := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
-					values := map[string]float64{}
+					values := withProcessGauges(map[string]float64{})
 					if tc.values[i] >= 0 {
 						values[metric] = tc.values[i]
 					}
@@ -87,7 +87,7 @@ func TestSoakOOMCounterEvidence(t *testing.T) {
 						values[metric+`{extra="label"}`] = 0
 					}
 					samples = append(samples, Sample{Target: "node", Time: at(i), Phase: phase, OK: true, Values: values},
-						Sample{Target: "cp", Time: at(i), Phase: phase, OK: true, Values: map[string]float64{"shapebox_capacity_reserved_machines": 0}})
+						Sample{Target: "cp", Time: at(i), Phase: phase, OK: true, Values: withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": 0})})
 				}
 				rep := Evaluate(RunInfo{}, samples, []Event{{Phase: PhaseSteady, Action: "create", Outcome: "success"}})
 				if c := check(rep, name); c == nil || c.Target != "node" || c.Status != statusOf(tc.pass) || rep.Pass != tc.pass {

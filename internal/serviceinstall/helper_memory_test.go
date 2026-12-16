@@ -77,16 +77,32 @@ func TestHelperMemoryLimitExplicitOptIn(t *testing.T) {
 func TestVerifyHelperMemoryValues(t *testing.T) {
 	const limit = 3489660928
 	good := "MainPID=77\nControlGroup=" + helperMemoryCgroup + "\nMemoryMax=3489660928\nOOMPolicy=continue\n"
-	kernel := func(value string) func(string) ([]byte, error) {
+	const root = "0::" + helperMemoryCgroup
+	const supervisor = root + "/supervisor\n"
+	const maxBytes = "3489660928\n"
+	kernel := func(value, membership string) func(string) ([]byte, error) {
 		return func(path string) ([]byte, error) {
-			if path != "/sys/fs/cgroup"+helperMemoryCgroup+"/memory.max" {
+			switch path {
+			case "/sys/fs/cgroup" + helperMemoryCgroup + "/memory.max":
+				return []byte(value), nil
+			case "/proc/77/cgroup":
+				return []byte(membership), nil
+			default:
 				return nil, errors.New("unexpected path " + path)
 			}
-			return []byte(value), nil
 		}
 	}
-	if e := verifyHelperMemoryValues([]byte(good), 77, limit, kernel("3489660928\n")); e != nil {
+	if e := verifyHelperMemoryValues([]byte(good), 77, limit, kernel(maxBytes, supervisor)); e != nil {
 		t.Fatal(e)
+	}
+	for _, membership := range []string{
+		"", root + "\n", "0::/system.slice/other.service/supervisor\n",
+		root + "/persistent\n", root + "/smoke\n", root + "/supervisor/child\n",
+		root + "/supervisor \n", helperMemoryCgroup + "/supervisor\n", supervisor + supervisor,
+	} {
+		if verifyHelperMemoryValues([]byte(good), 77, limit, kernel(maxBytes, membership)) == nil {
+			t.Fatalf("helper membership %q accepted", membership)
+		}
 	}
 	for name, props := range map[string]string{
 		"pid":       strings.Replace(good, "MainPID=77", "MainPID=78", 1),
@@ -101,20 +117,28 @@ func TestVerifyHelperMemoryValues(t *testing.T) {
 		"malformed": good + "junk\n",
 		"oversized": good + strings.Repeat("x", 4096),
 	} {
-		if verifyHelperMemoryValues([]byte(props), 77, limit, kernel("3489660928\n")) == nil {
+		if verifyHelperMemoryValues([]byte(props), 77, limit, kernel(maxBytes, supervisor)) == nil {
 			t.Fatal("accepted", name)
 		}
 	}
-	if verifyHelperMemoryValues([]byte(good), 0, limit, kernel("3489660928\n")) == nil {
+	if verifyHelperMemoryValues([]byte(good), 0, limit, kernel(maxBytes, supervisor)) == nil {
 		t.Fatal("missing main PID accepted")
 	}
 	for _, value := range []string{"max\n", "3489660929\n", ""} {
-		if verifyHelperMemoryValues([]byte(good), 77, limit, kernel(value)) == nil {
+		if verifyHelperMemoryValues([]byte(good), 77, limit, kernel(value, supervisor)) == nil {
 			t.Fatalf("kernel limit %q accepted", value)
 		}
 	}
 	failure := errors.New("unreadable")
-	if e := verifyHelperMemoryValues([]byte(good), 77, limit, func(string) ([]byte, error) { return nil, failure }); !errors.Is(e, failure) {
-		t.Fatal("read failure accepted", e)
+	for _, unreadable := range []string{"/proc/77/cgroup", "/sys/fs/cgroup" + helperMemoryCgroup + "/memory.max"} {
+		read := func(path string) ([]byte, error) {
+			if path == unreadable {
+				return nil, failure
+			}
+			return kernel(maxBytes, supervisor)(path)
+		}
+		if e := verifyHelperMemoryValues([]byte(good), 77, limit, read); !errors.Is(e, failure) {
+			t.Fatalf("expected read failure for %s, got %v", unreadable, e)
+		}
 	}
 }

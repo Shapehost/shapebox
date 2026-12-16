@@ -168,8 +168,13 @@ func openFDs() float64 {
 		return math.NaN()
 	}
 	defer f.Close()
-	names, err := f.Readdirnames(maxCountedFDs + 1)
-	if err != nil && len(names) == 0 {
+	return countOpenFDs(f.Readdirnames)
+}
+
+func countOpenFDs(read func(int) ([]string, error)) float64 {
+	// Include the listing handle and one extra entry to detect truncation.
+	names, err := read(maxCountedFDs + 2)
+	if err != nil || len(names) == 0 || len(names) > maxCountedFDs+1 {
 		return math.NaN()
 	}
 	// The directory handle itself is one of the listed descriptors.
@@ -196,5 +201,5 @@ func residentBytes() float64 {
 }
 
 // OpenFDs counts this process's open file descriptors from a bounded listing
-// of /proc/self/fd (/dev/fd on darwin); NaN when the directory is unreadable.
+// of /proc/self/fd (/dev/fd on darwin); NaN on read failure or overflow.
 func OpenFDs() float64 { return openFDs() }

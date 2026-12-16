@@ -79,9 +79,10 @@ without a receipt, the reader accepts a matching pending marker and refuses
 a well-formed completion report for the same plan and authorization. Each
 case checks that ordinary replay stays closed and the evidence is unchanged.
 
-Neither reader detects evidence removed before
-observation or verifies backups, service health or workspace safety. Installed
-crash drills and a separate recovery procedure remain outstanding.
+The journal review cannot detect evidence removed before observation.
+The optional [file comparison](#backup-comparison-under-the-installation-lock)
+requires a separate observer. Service health, workspace safety, installed
+crash drills and a recovery procedure remain outstanding.
 
 ## Backup comparison at swap intent on 16 December 2026
 
@@ -117,3 +118,35 @@ The test used in-memory file observations. It did not inspect a live
 installation, establish exclusive service ownership or restore files.
 It grants no rollback authority. S08 still requires the installed
 [recovery checks](node-service-upgrade.md#recovery-outcomes-required-of-s08).
+
+## Backup comparison under the installation lock
+
+At `d47151839`, the [private Linux reader](../../internal/serviceinstall/upgrade_interruption_linux.go)
+can request a file observation after both witness checks and a second
+lock check. The caller must independently identify, pin and protect the
+files throughout the review. The [comparator](../../internal/serviceinstall/upgrade_backup_forms.go)
+requires every backup to match its original bytes, mode and root ownership.
+It applies the following rules to the current files when the classifier
+allows inspection.
+
+| Last durable stage | Required current files |
+|---|---|
+| `helper_quiescent` or `helper_stopped` | All original |
+| `swap_intent` | Each original or replacement |
+| `swapped`, `helper_started` or `helper_verified` | All replacement |
+
+The result identifies which files match the replacement. It cannot
+establish write order. Any missing or unrecognized file, failed observation,
+cancellation, detected lock loss or change detected by the final journal
+scan discards the entire result. The caller must retain the lock continuously
+between checks. Ordinary replay still refuses an
+unfinished attempt.
+
+The [combination tests](../../internal/serviceinstall/upgrade_backup_forms_test.go)
+checked 144 stage and file combinations across both forwarding modes.
+The [locked tests](../../internal/serviceinstall/upgrade_backup_forms_linux_test.go)
+used disposable Linux journals and synthetic file observations. All 12
+top-level tests matching `^TestUpgrade(BackupForms|Interrupt)` passed
+three times on isolated Linux ARM64. The native macOS ARM64 upgrade suite
+passed once with the race detector. No installed observer, rollback
+authority or live service recovery was exercised.

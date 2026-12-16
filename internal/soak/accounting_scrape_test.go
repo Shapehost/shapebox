@@ -9,7 +9,7 @@ import (
 )
 
 func TestAccountingScrapeEvidence(t *testing.T) {
-	valid := map[string]float64{"shapebox_capacity_reserved_machines": 1, "shapebox_observability_snapshot_timestamp_seconds": 100}
+	valid := withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": 1, "shapebox_observability_snapshot_timestamp_seconds": 100})
 	addResourceGauges(valid)
 	// A duplicate reporting an incident before the ordinary zero must
 	// survive the round trip as invalid evidence, never as a clean zero.
@@ -113,6 +113,7 @@ func TestIncidentScrapeWindow(t *testing.T) {
 		"shapebox_capacity_reserved_machines": 1,
 		"shapebox_node_host_oom_kills_total":  0,
 	}
+	withProcessGauges(values)
 	base := Sample{Time: at(1), Target: "cp", Phase: PhaseBaseline, OK: true, Values: values}
 	steady := Sample{Time: at(2), Target: "cp", Phase: PhaseSteady, OK: true, Values: values}
 	final := Sample{Time: at(3), Target: "cp", Phase: PhaseFinal, OK: true, Values: values}

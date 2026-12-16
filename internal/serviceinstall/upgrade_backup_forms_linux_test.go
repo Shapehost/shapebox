@@ -1,0 +1,110 @@
+package serviceinstall
+
+import (
+	"context"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestUpgradeBackupFormsLocked(t *testing.T) {
+	for _, tc := range []struct {
+		name, stage     string
+		sample, success bool
+	}{
+		{"before", "helper_stopped", true, true},
+		{"mixed", "swap_intent", true, true},
+		{"after", "swapped", true, true},
+		{"early", "admission_closed", false, false},
+		{"reopened", "admission_reopen_intent", false, false},
+		{"risk", "helper_stopped", false, false},
+		{"unissued", "swap_intent", false, false},
+		{"no observer", "swap_intent", false, false},
+		{"late replacement", "helper_stopped", true, false},
+		{"partial swap", "swapped", true, false},
+		{"missing backup", "swap_intent", true, false},
+		{"read error", "swap_intent", true, false},
+		{"lock lost", "swap_intent", true, false},
+		{"cancel", "swap_intent", true, false},
+		{"journal changed", "swap_intent", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
+				if tc.name == "risk" {
+					f.e.Compat.Record.HelperStartWritesState = true
+				}
+			})
+			tail := writeInterruptedPrefix(t, c, tc.stage)
+			if tc.name == "unissued" {
+				c.rows = nil
+			}
+			p := c.f.e.Installed
+			const preflight = configRoot + "/preflight.json"
+			body, err := DeriveTeardownFile(p, preflight, []byte(c.f.initial.HelperPreflight))
+			journalOK(t, err)
+			helper := unitPath(helperUnitName)
+			backups := map[string]upgradeBackupFile{
+				helper:                 {body: p.HelperUnit, mode: 0644},
+				unitPath(nodeUnitName): {body: p.NodeUnit, mode: 0644},
+				preflight:              {body: string(body), mode: 0600},
+			}
+			live := maps.Clone(backups)
+			want := make(map[string]bool)
+			for path, file := range live {
+				want[path] = tc.name == "after" || (tc.name != "before" && path == helper)
+				if want[path] {
+					file.body = strings.ReplaceAll(file.body, p.Agent.SHA256, c.f.b.TargetAgentSHA256)
+					live[path] = file
+				}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			sampled := false
+			var observe observeUpgradeForms = func(call context.Context) (map[string]upgradeBackupFile, map[string]upgradeBackupFile, error) {
+				if sampled || call.Err() != nil || *c.reads != 4 {
+					t.Fatal("expected one observation after witness checks")
+				}
+				sampled = true
+				switch tc.name {
+				case "missing backup":
+					delete(backups, helper)
+				case "read error":
+					return backups, live, io.ErrUnexpectedEOF
+				case "lock lost":
+					journalOK(t, unix.Flock(int(c.j.data.Fd()), unix.LOCK_UN))
+				case "cancel":
+					cancel()
+				case "journal changed":
+					path := filepath.Join(c.j.data.Name(), "service-upgrade", tail.Directory, "intent.json")
+					journalOK(t, os.WriteFile(path+".new", []byte(tail.Records["intent.json"]), 0600))
+					journalOK(t, os.Rename(path+".new", path))
+				}
+				return backups, live, nil
+			}
+			if tc.name == "no observer" {
+				observe = nil
+			}
+			got, err := c.w.reviewBackupFormsLocked(ctx, c.j.data, c.s, c.prior, c.rows, tail.Reviewed, string(upgradeJSON(t, tail.Proof)), observe)
+			if sampled != tc.sample {
+				t.Fatalf("sampled=%v, error=%v", sampled, err)
+			}
+			if !tc.success {
+				if err != ErrRecoveryRequired || got != nil {
+					t.Fatalf("failed review returned %v, %v", got, err)
+				}
+				return
+			}
+			if err != nil || !maps.Equal(got, want) {
+				t.Fatalf("got %v, %v want %v", got, err, want)
+			}
+			if used, err := c.s.readJournal(t.Context(), c.j.data); used != nil || err != ErrRecoveryRequired {
+				t.Fatal("ordinary replay accepted interruption")
+			}
+		})
+	}
+}

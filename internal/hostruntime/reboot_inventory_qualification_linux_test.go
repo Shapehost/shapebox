@@ -3,12 +3,16 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func qualificationInventoryFixture(t *testing.T, failed bool, restricted ...bool) (RecoveryInventoryRequest, Receipt) {
@@ -190,5 +194,85 @@ func TestRebootInventoryQualificationLoneReceipt(t *testing.T) {
 		if count != 1 {
 			t.Fatal("lone receipt nodes", count)
 		}
+	}
+}
+
+// Exercise the final check used before retirement and collection publish intent.
+// All mutations happen after both inventory walks, while the graph is pinned.
+func TestRebootInventoryQualificationPinnedRevalidation(t *testing.T) {
+	for _, change := range []string{"stable", "same_size_write", "identical_replacement", "late_entry", "cancel"} {
+		t.Run(change, func(t *testing.T) {
+			q, _ := qualificationInventoryFixture(t, false)
+			lane := filepath.Join(q.FleetProfile.Workspace, "qualification")
+			receipt := filepath.Join(lane, "operations", testID+".receipt.json")
+			runs := filepath.Join(lane, "runs")
+			late := filepath.Join(runs, "late")
+			wantBytes, err := os.ReadFile(receipt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Even on a coarse filesystem, a same-tick write or new entry
+			// must advance the corresponding mtime from its captured value.
+			old := time.Unix(1600000000, 0)
+			for _, name := range []string{receipt, runs} {
+				if err := os.Chtimes(name, old, old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var pinned RecoveryGraph
+			graph, err := inspectRecoveryInventoryPinned(ctx, q, func(g RecoveryGraph, revalidate func() error) error {
+				pinned = g
+				if err := revalidate(); err != nil {
+					t.Fatal("stable inventory", err)
+				}
+				switch change {
+				case "same_size_write":
+					wantBytes[0] ^= 1
+					if err := os.WriteFile(receipt, wantBytes, 0600); err != nil {
+						t.Fatal(err)
+					}
+				case "identical_replacement":
+					if err := os.WriteFile(receipt+".new", wantBytes, 0600); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(receipt+".new", receipt); err != nil {
+						t.Fatal(err)
+					}
+				case "late_entry":
+					if err := os.WriteFile(late, []byte("pending"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				case "cancel":
+					cancel()
+				}
+				return revalidate()
+			})
+			if !pinned.Valid() {
+				t.Fatal("did not reach readiness with valid graph", err)
+			}
+			if change == "stable" {
+				if err != nil || !reflect.DeepEqual(graph, pinned) {
+					t.Fatal("stable graph lost", err)
+				}
+			} else {
+				wantErr := ErrRecoveryRequired
+				if change == "cancel" {
+					wantErr = context.Canceled
+				}
+				if !errors.Is(err, wantErr) || !reflect.DeepEqual(graph, RecoveryGraph{}) {
+					t.Fatalf("want empty graph and %v, got valid=%v err=%v", wantErr, graph.Valid(), err)
+				}
+			}
+			if got, err := os.ReadFile(receipt); err != nil || !bytes.Equal(got, wantBytes) {
+				t.Fatal("inspection altered terminal receipt", err)
+			}
+			if change == "late_entry" {
+				if got, err := os.ReadFile(late); err != nil || string(got) != "pending" {
+					t.Fatal("inspection altered late entry", err)
+				}
+			}
+		})
 	}
 }

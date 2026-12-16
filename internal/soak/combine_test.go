@@ -46,7 +46,7 @@ func writeRun(t *testing.T, r fakeRun) string {
 		t.Fatal(err)
 	}
 	cp := func(v float64) map[string]float64 {
-		values := map[string]float64{"shapebox_capacity_reserved_machines": v, "shapebox_process_open_fds": 10}
+		values := withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": v})
 		if r.sampleValues != nil {
 			r.sampleValues(values)
 		}

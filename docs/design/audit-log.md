@@ -892,6 +892,15 @@ backup. Every checkpoint through the backup must match a row in one
 read-only snapshot. The restored chain must end at the backup checkpoint.
 A mismatched checkpoint, missing row or extra event fails the review.
 
+The [`shapebox audit review-restored-source` command](../operator/audit.md#review-the-restored-source)
+uses the combined review to check signatures and count event ages in one
+read-only snapshot. It requires the same source trust inputs as
+`verify-checkpoints` plus a single signed record in `--backup-checkpoint`.
+`--backup-sha256` pins the bytes of that file. The operator must independently
+associate that record with the verified backup manifest. Neither file digest
+proves this association. A passing review can report overdue events and
+later source signatures. It never expires events or initializes a new epoch.
+
 Both this review and [ReviewRestoredSourceRetention](../reports/audit-restore-retention-2026-12-16.md) report later signed checkpoints as
 `LostWithSource`. The count and sequence range refer to checkpoints.
 The review cannot verify the omitted rows, establish that the source

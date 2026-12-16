@@ -661,14 +661,29 @@ For sparse counters and gauges, a missing series counts as zero.
 `shapebox_operations` exports only non-zero type/status counts, and
 `shapebox_http_streams_active` has no series before the first stream, so
 an idle baseline has no `status="pending"` or `status="running"` operation
-series, and work left active at the end still fails. A series cannot vanish
-silently because the exporter failed: refused series raise
-`shapebox_metrics_series_refused_total` (checked below) and unreadable
-process or node gauges are exported as NaN, which fails the check. A check
-whose metric is absent from both samples is omitted for that target, but a
-target without a successful baseline and final sample fails `leak_checks`,
+series, and work left active at the end still fails. A sparse series absent at both endpoints
+is omitted. Refused series raise `shapebox_metrics_series_refused_total`.
+A target without a successful baseline and final sample fails `leak_checks`,
 and the run fails `control_plane_accounting` unless some target exports the
 control-plane machine count at both points.
+
+**Process evidence is required for every target.** Every successful scrape
+must include one unlabelled reading for each of the four process gauges
+listed below. Open descriptor counts must be integers from 0 to 65,535.
+Goroutine counts and resident bytes must be positive integers. The GC
+pause percentile must be finite and nonnegative. It covers the process
+lifetime and can be zero before the first collection. Use Linux targets
+that can read their own resident memory and descriptor counts.
+
+The scraper omits a duplicated or nonfinite process gauge while retaining
+unrelated observations. The resulting missing reading fails
+`process_evidence` even within the scrape failure tolerance. A later
+tenant's clean final sample cannot repair another tenant's missing
+measurement. Simultaneous readings for the same target and phase at a
+selected endpoint must agree. On failure the report omits the four
+process comparisons. Older recordings without complete process readings
+also fail on replay. Replaying a recording cannot reveal duplicate values
+already overwritten by an older collector. Older collectors capped descriptor counts at 65,536. Replay rejects that ambiguous value even when an updated collector counted exactly 65,536.
 
 The refusal and OOM checks compare consecutive successful scrapes from the
 selected baseline through the final sample, using the joint endpoints for
@@ -711,6 +726,7 @@ malformed scrapes and older recordings.
 | `holds_<kind>`, `holds_disk_mib_<kind>` | Hold count and disk MiB by kind | Either value exceeds baseline after drain, even when total disk use falls |
 | `active_operations` | `shapebox_operations{status=pending\|running}` | final > baseline (stuck operations) |
 | `active_sessions`, `open_streams` | `shapebox_sessions_active`, `shapebox_http_streams_active` | final > baseline |
+| `process_evidence` | Descriptor count, goroutines, resident bytes and GC p99 | Missing, invalid or conflicting process readings |
 | `open_fds`, `goroutines` | `shapebox_process_open_fds`, `shapebox_go_goroutines` | final > baseline + tolerance |
 | `resident_growth_ratio` | `shapebox_process_resident_memory_bytes` (Linux) | final/baseline − 1 > tolerance |
 | `gc_pause_p99` | `shapebox_go_gc_pause_p99_seconds` | final > tolerance |

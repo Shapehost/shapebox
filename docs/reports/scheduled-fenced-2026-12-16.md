@@ -93,3 +93,26 @@ SHAPEBOX_TEST_RECOVERY_STARTUP=1 go test -tags integration -race -v \
   -count=3 -timeout=5m -run '^Test(ScheduledFencedStartup|LabSchedule.*)$' \
   ./internal/cprecovery
 ```
+
+## Replacement enrollment after recovery
+
+A separate clean export of `363c5e4da` repeated the three recovery points
+three times with the race detector. Each of the nine restored control
+planes passed the [enrollment checks](../../internal/cprecovery/scheduled_enrollment_integration_test.go)
+after reaching readiness. The test kept the old client key and pending
+ticket in memory for negative checks.
+
+- The source ticket returned HTTP 409 with `unavailable`. Presenting the
+  source certificate failed during TLS negotiation with an unknown CA.
+  This refusal occurred before application authorization.
+- The fixture administrator issued a new ticket through the target store.
+  HTTPS redemption returned a fresh node ID and the target CA. Repeating
+  the same certificate request preserved the ID, pool, certificate and
+  CA. A different request returned HTTP 409 with `conflict`.
+- A heartbeat over mutual TLS advanced the replacement sequence to 1.
+  The source node remained revoked at sequence 0.
+
+The selected schedule and startup tests took 42.421 seconds together.
+Both local PostgreSQL clusters stopped. A test client sent the heartbeat.
+Installed agent enrollment, host qualification, independent custody,
+a second physical host and guest recovery remain open.

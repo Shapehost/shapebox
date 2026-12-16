@@ -3517,3 +3517,59 @@ and supply the ID from the matching run.
 All four client packages and the shared user client passed three times
 under the race detector. Four fault matrix pin checks passed. These checks
 used local fixtures. Installed L2, J1 and warm recovery remain open.
+
+### Helper memory and reboot inventory on 16 December
+
+For INS-04, a matching unit limit and PID alone could pass when the
+process was outside the limited hierarchy. At `ba275577a`, the opt-in
+[readback](../../../internal/serviceinstall/helper_memory_test.go)
+requires the ready helper in the delegated supervisor leaf. The earlier
+unit-root allowance failed the new regression. The service installation
+package passed under the race detector. No live OOM was induced.
+
+For CKP-06, [pinned inventory checks](../../../internal/hostruntime/reboot_inventory_qualification_linux_test.go)
+at `20e8ea536` accepted an unchanged graph and returned no graph after
+an equal-size edit, identical replacement, late entry or cancellation.
+The first container lacked permission to set fixture ownership. With
+CHOWN, DAC_OVERRIDE and FOWNER on disposable storage, all five cases
+and the service memory tests passed three times on isolated Linux ARM64
+at `ba275577a`. No new record family or installed reboot is qualified.
+
+### Restored source review on 16 December
+
+The [read-only audit command](../../reports/audit-restore-retention-2026-12-16.md#restored-source-command)
+passed three PostgreSQL repetitions at `6c198a0cb`. It distinguishes later
+signed checkpoints from expired events present in the restored database.
+SEC-07 remains open for independent export, custody and retention enforcement.
+The operator must associate the backup checkpoint with the verified manifest.
+
+### Upgrade, recovery and Android inputs on 16 December
+
+The [locked upgrade review](../../design/upgrade-interruption-review.md#backup-comparison-under-the-installation-lock)
+at `d47151839` checked backup and live file observations against six
+interruption stages. An independent isolated Linux ARM64 run selected
+`^TestUpgrade(Interrupt|Backup|RollbackPhase)`. All 13 top-level tests
+passed three times without skips. The file observations were synthetic.
+The [recovery rehearsal](../../reports/scheduled-fenced-2026-12-16.md#replacement-enrollment-after-recovery)
+at `363c5e4da` verified replacement enrollment and heartbeat after nine
+restores. Neither exercise qualifies a production host.
+
+The [Android inventory](../../runbooks/release-n-lab02-install-tooling.md#inventory-android-inputs-before-booking-hardware)
+matched all ten inputs against the disposable B.1 build at `2e0940f2`
+and the reviewed pins at `ffab6d04d`. These included the kernel,
+ReDroid archive, builder, guest agent, BusyBox, text IME, probe and
+three sample APKs. The separate streaming check verified the
+2,097,311,744-byte AMD64 archive and its layer without loading it.
+
+The Linux AMD64 guest agents built with Go 1.27.3 from clean exports
+of public `3f7ad9f89` and queued `ffab6d04d` matched the B.1 binary byte
+for byte. SHA-256 was `5214cae0ba696b202422da2e9e34975384a8b8d9f57d165defe4036bf96beb7c`.
+The [15 December disks](../../reports/android-builder-2026-12-15.md)
+contain the older agent. Build a fresh pair from the selected release
+before qualification. This inventory establishes no hardware admission,
+APK installation or lifecycle cycle.
+
+The [process evidence checks](../../reports/operations-2026-12-16.md#process-evidence-across-a-soak)
+at `82e609e7a` rejected missing readings and ambiguous descriptor counts.
+An isolated Linux process verified the real descriptor limit. The installed
+72-hour soak and representative baseline remain open.
