@@ -762,12 +762,20 @@ historical recovery. A flat counter can also mean no rows are eligible.
 
 ### Artifact failures
 
-The helper logs one local `runtime_artifacts_failed`
-event for a failure in `runtime_artifacts`, including a deadline, excluding
-cancellations. The fields include `path` (`start` or `resume`), `elapsed_ms`
-for the entire stage and `step` for the work in progress when it failed.
-The timer starts on stage entry and stops before session cleanup. The log
-is written after cleanup returns, even if cleanup failed.
+When artifact preparation ends early, the helper writes one local event
+after cleanup returns. If the final error includes `context.Canceled`,
+the event is `runtime_artifacts_canceled`. Other failures, including a
+deadline alone, emit `runtime_artifacts_failed`. Both report `path`
+(`start` or `resume`) and `step` for the work in progress at interruption.
+
+- `entry_budget_ms` is the remaining launch context budget on entering
+  the stage. An expired deadline gives zero and no deadline gives -1.
+- `elapsed_ms` measures stage entry through the start of session cleanup.
+  A blocking system call can take this beyond the remaining budget.
+- `unwind_ms` measures cleanup entry through the final deferred timing
+  call, including error handling. It does not confirm cleanup succeeded
+  or measure later reconciliation. Verify ownership and reservation
+  release separately.
 
 Each step accumulates time across all its calls during this launch.
 The event reports whole milliseconds, so rounding down the individual

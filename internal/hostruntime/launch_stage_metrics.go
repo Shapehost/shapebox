@@ -103,6 +103,7 @@ type launchStageTimer struct {
 	now              func() time.Time
 	done             bool
 	artifactFailedAt time.Time
+	artifactBudgetMS int64
 	artifactPart     artifactStep
 	artifactSince    time.Time
 	artifactTime     [artifactStepCount]time.Duration
@@ -161,6 +162,17 @@ func (t *launchStageTimer) completeLocked(now time.Time) {
 	s.Nanoseconds += uint64(d)
 }
 
+// Read the existing launch deadline without retaining the request context.
+func (t *launchStageTimer) artifactBudget(ctx context.Context) {
+	if t == nil {
+		return
+	}
+	t.artifactBudgetMS = -1
+	if deadline, ok := ctx.Deadline(); ok {
+		t.artifactBudgetMS = max(0, deadline.Sub(t.at).Milliseconds())
+	}
+}
+
 // Accumulate repeated work (copies, syncs) within one launch. Time from
 // stage entry until the first step belongs to setup.
 func (t *launchStageTimer) artifact(step artifactStep) {
@@ -214,9 +226,15 @@ func (t *launchStageTimer) finish(err error) {
 		t.m.snap.Launches[t.path][1]++
 	}
 	t.m.mu.Unlock()
-	if err != nil && !canceled && !t.artifactFailedAt.IsZero() {
+	if err != nil && !t.artifactFailedAt.IsZero() {
+		event := "runtime_artifacts_failed"
+		if canceled {
+			event = "runtime_artifacts_canceled"
+		}
+		unwindMS := max(0, now.Sub(t.artifactFailedAt).Milliseconds())
 		elapsed := max(0, t.artifactFailedAt.Sub(t.at))
-		t.logger.Info("runtime_artifacts_failed", "path", LaunchPaths[t.path], "elapsed_ms", elapsed.Milliseconds(),
+		t.logger.Info(event, "path", LaunchPaths[t.path], "elapsed_ms", elapsed.Milliseconds(),
+			"entry_budget_ms", t.artifactBudgetMS, "unwind_ms", unwindMS,
 			"step", artifactStepNames[t.artifactPart], "setup_ms", t.artifactTime[artifactSetup].Milliseconds(),
 			"copy_ms", t.artifactTime[artifactCopy].Milliseconds(), "clone_ms", t.artifactTime[artifactClone].Milliseconds(),
 			"root_verify_ms", t.artifactTime[artifactRootVerify].Milliseconds(), "data_verify_ms", t.artifactTime[artifactDataVerify].Milliseconds(),
