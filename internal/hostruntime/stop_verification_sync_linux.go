@@ -17,12 +17,12 @@ func stopVerificationLive(now, created, deadline time.Time, approval executiongr
 		now.Before(created.Add(executiongrant.MaxLifetime)) && now.Before(deadline)
 }
 
-// Private barrier only. The caller holds m.mu and the original workspace
-// lock. Success does not authorize publication.
+// Private barrier only. The caller holds f.mu, then m.mu and the original
+// workspace lock. Never resolve a missing manager through a new route. Success does not authorize publication.
 // Generic cleanup can also mark the slot spent, so only a successful spend
 // in this call permits any verification I/O.
-func (m *PersistentManager) verifyStopStorageLocked(ctx context.Context, public string, approval executiongrant.StopVerificationApproval) (result error) {
-	if m == nil {
+func (f *PersistentFleet) verifyStopStorageLocked(ctx context.Context, m *PersistentManager, public string, approval executiongrant.StopVerificationApproval) (result error) {
+	if f == nil || m == nil || f.managers[approval.Request.OperationID] != m {
 		return ErrRecoveryRequired
 	}
 	s, ok := m.session.(*persistentSession)
@@ -41,8 +41,19 @@ func (m *PersistentManager) verifyStopStorageLocked(ctx context.Context, public 
 	if !live() {
 		return ErrRecoveryRequired
 	}
-	p, err := a.pinBindingLocked()
+	route, err := f.pinStopRouteLocked(a)
 	if err != nil || !live() {
+		return ErrRecoveryRequired
+	}
+	// Recheck the retained route after closing the verification descriptors.
+	// A successful disk comparison alone cannot establish fleet ownership.
+	defer func() {
+		if result == nil && (!live() || !route.namedLocked() || !live()) {
+			result = ErrRecoveryRequired
+		}
+	}()
+	p, err := a.pinBindingLocked()
+	if err != nil || !live() || !route.namedLocked() || !live() {
 		return ErrRecoveryRequired
 	}
 
@@ -81,7 +92,7 @@ func (m *PersistentManager) verifyStopStorageLocked(ctx context.Context, public 
 	// A sync may block. Compare both open descriptors and the named
 	// ownership, launch and shutdown records before and after each sync.
 	current := func() bool {
-		if !live() || p.recheckLocked() != nil {
+		if !live() || !route.namedLocked() || !live() || p.recheckLocked() != nil || !live() || !route.namedLocked() {
 			return false
 		}
 		for i, fd := range disks {
@@ -120,6 +131,11 @@ func (m *PersistentManager) verifyStopStorageLocked(ctx context.Context, public 
 	if unix.Fstat(work, &st) != nil || !inventorySameStat(st, p.owner.work) || !current() ||
 		durableSyncFD(work, "stop-verification-work") != nil || !current() ||
 		durableSyncFD(int(p.lock.Fd()), "stop-verification-workspace") != nil || !current() || !resourcesAbsent() || !current() {
+		return ErrRecoveryRequired
+	}
+	// A full fleet scan can block. Keep the disk descriptors open and
+	// compare their identities again after the scan.
+	if route.recheckLocked() != nil || !current() {
 		return ErrRecoveryRequired
 	}
 	return nil

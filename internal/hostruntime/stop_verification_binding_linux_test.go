@@ -13,12 +13,51 @@ import (
 // Both comparators share one real workspace and the same simulated stop.
 func stopBindingFixture(t *testing.T) (*stopVerificationAttempt, *authorizedShutdownFake) {
 	t.Helper()
+	return stopBindingForFleet(t, nil)
+}
+
+// Hold the fleet lock before the manager lock through the last comparison.
+func stopFleetBindingFixture(t *testing.T) (*PersistentFleet, *stopVerificationAttempt, *authorizedShutdownFake) {
+	t.Helper()
+	requirePoolTransactionLock(t)
+	f := fleetTestFixture(t)
+	ownershipMust(t, os.Chmod(f.p.Workspace, 0700))
+	f.mu.Lock()
+	t.Cleanup(f.mu.Unlock)
+	lock := func(path string) *os.File {
+		l, err := persistentLock(path)
+		ownershipMust(t, err)
+		t.Cleanup(func() { l.Close() })
+		return l
+	}
+	f.runtimeLock = lock(f.p.Workspace)
+	f.lock = lock(f.dir)
+	f.identityLock = lock(t.TempDir())
+	a, guest := stopBindingForFleet(t, f)
+	return f, a, guest
+}
+
+func stopBindingForFleet(t *testing.T, f *PersistentFleet) (*stopVerificationAttempt, *authorizedShutdownFake) {
+	t.Helper()
 	check := func(err error) { t.Helper(); ownershipMust(t, err) }
 	m, s, _ := stopVerificationFixture(t)
 	m.mu.Lock()
 	t.Cleanup(m.mu.Unlock)
 	base, o := ownershipFixture(t)
-	ws := filepath.Join(base, "ws")
+	sources, _ := smokeSourcePair(t)
+	if f == nil {
+		s.p = sources
+		s.p.Workspace, s.p.UID, s.p.GID = filepath.Join(base, "ws"), o.RuntimeUID, o.RuntimeGID
+	} else {
+		f.p.RootFS, f.p.DataDisk = sources.RootFS, sources.DataDisk
+		v := fleetTestRoute(t, f, s.id, s.id)
+		f.managers[s.id] = m
+		s.p = f.ownerProfile(v)
+		o.RuntimeUID, o.RuntimeGID, o.CommandSHA256 = v.RuntimeUID, v.RuntimeGID, v.CommandSHA256
+		m.active.CommandSHA256, m.active.Evidence.RuntimeUID = v.CommandSHA256, v.RuntimeUID
+		s.evidence = m.active.Evidence
+	}
+	ws := s.p.Workspace
 	s.cg = filepath.Join(persistentCgroup, s.id)
 	s.namespace = "ac-persistent-" + s.id
 	s.ns = "/run/netns/" + s.namespace
@@ -34,8 +73,6 @@ func stopBindingFixture(t *testing.T) (*stopVerificationAttempt, *authorizedShut
 	check(err)
 	t.Cleanup(func() { lock.Close() })
 	m.lock = lock
-	s.p, _ = smokeSourcePair(t)
-	s.p.Workspace, s.p.UID, s.p.GID = ws, o.RuntimeUID, o.RuntimeGID
 	m.p = s.p
 	o.ProfileSHA256 = profileHash(m.p)
 	o.RuntimeProfileSHA256 = m.p.RuntimeShape().SHA256()

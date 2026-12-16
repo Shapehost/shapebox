@@ -21,6 +21,13 @@ func TestStopVerificationDiskSync(t *testing.T) {
 		spent bool
 	}{
 		{"exact", 2, true},
+		{"checkpoint", 0, true},
+		{"successor", 0, true},
+		{"replace_route_after_root", 1, true},
+		{"replace_route_after_workspace", 2, true},
+		{"change_disk_final_scan_after_workspace", 2, true},
+		{"cancel_route_after_workspace", 2, true},
+		{"expire_route_after_workspace", 2, true},
 		{"wrong_challenge", 0, false},
 		{"expired", 0, false},
 		{"retired", 0, true},
@@ -45,7 +52,7 @@ func TestStopVerificationDiskSync(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				a, guest := stopBindingFixture(t)
+				f, a, guest := stopFleetBindingFixture(t)
 				m, s := a.manager, a.session
 				check := func(err error) { t.Helper(); ownershipMust(t, err) }
 				raw, err := executiongrant.GenerateKey()
@@ -62,6 +69,10 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				defer cancel()
 				data := filepath.Join(s.jail, "data.ext4")
 				switch tc.name {
+				case "checkpoint":
+					f.checkpointActivities = map[string]*fleetCheckpointActivity{s.id: {}}
+				case "successor":
+					fleetTestRoute(t, f, s.id, strings.Repeat("c", 32))
 				case "expired":
 					time.Sleep(executiongrant.MaxLifetime)
 				case "retired":
@@ -72,12 +83,41 @@ func TestStopVerificationDiskSync(t *testing.T) {
 					check(os.Remove(data))
 				}
 
+				path := filepath.Join(f.dir, s.id+".json")
+				replaceRoute := func() {
+					raw, err := os.ReadFile(path)
+					check(err)
+					check(os.WriteFile(path+".tmp", raw, 0600))
+					check(os.Rename(path+".tmp", path))
+				}
+				oldOpen := fleetOpenedHook
+				defer func() { fleetOpenedHook = oldOpen }()
+				afterWorkspace, finalScan := false, false
+				fleetOpenedHook = func(_ *os.File) {
+					if !a.spent {
+						t.Fatal("route read before spend")
+					}
+					if finalScan {
+						switch tc.name {
+						case "cancel_route_after_workspace":
+							cancel()
+						case "expire_route_after_workspace":
+							time.Sleep(executiongrant.MaxLifetime)
+						}
+					}
+				}
 				prev := durableHook
 				defer func() { durableHook = prev }()
 				syncs, workSyncs, workspaceSyncs := 0, 0, 0
 				durableHook = func(op durableOp) error {
 					if !a.spent {
 						t.Fatal("verification I/O before approval spend")
+					}
+					if afterWorkspace && op.Done && op.Label == "read:"+s.id+".json" {
+						finalScan = true
+						if tc.name == "change_disk_final_scan_after_workspace" {
+							check(os.Chtimes(data, time.Unix(1, 0), time.Unix(1, 0)))
+						}
 					}
 					if op.Kind != "fsync" && op.Kind != "dirfsync" {
 						t.Fatal("unexpected journal mutation", op)
@@ -91,8 +131,14 @@ func TestStopVerificationDiskSync(t *testing.T) {
 							if tc.name == "workspace_error" {
 								return unix.EIO
 							}
-						} else if tc.name == "expire_after_workspace" {
-							time.Sleep(executiongrant.MaxLifetime)
+						} else {
+							afterWorkspace = true
+							switch tc.name {
+							case "expire_after_workspace":
+								time.Sleep(executiongrant.MaxLifetime)
+							case "replace_route_after_workspace":
+								replaceRoute()
+							}
 						}
 						return nil
 					}
@@ -141,6 +187,8 @@ func TestStopVerificationDiskSync(t *testing.T) {
 					check(op.Err)
 					if syncs == 1 {
 						switch tc.name {
+						case "replace_route_after_root":
+							replaceRoute()
 						case "cancel_after_root":
 							cancel()
 						case "expire_after_root":
@@ -165,11 +213,14 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				}
 				metrics := new(GenerationMetrics)
 				_, err = metrics.Measure(ctx, "stop", func(run context.Context) (GenerationObservation, error) {
-					return GenerationObservation{}, m.verifyStopStorageLocked(run, signer.PublicKey(), approval)
+					return GenerationObservation{}, f.verifyStopStorageLocked(run, m, signer.PublicKey(), approval)
 				})
+				if (tc.name == "exact" || tc.name == "cancel_route_after_workspace" || tc.name == "expire_route_after_workspace" || tc.name == "change_disk_final_scan_after_workspace") && !finalScan {
+					t.Fatal("missing final fleet scan")
+				}
 				expectedWork := 0
 				expectedWorkspace := 0
-				if tc.name == "exact" || tc.name == "workspace_error" || tc.name == "expire_after_workspace" {
+				if tc.name == "exact" || tc.name == "workspace_error" || strings.HasSuffix(tc.name, "_after_workspace") {
 					expectedWorkspace = 1
 				}
 				if workspaceSyncs != expectedWorkspace {
@@ -198,7 +249,7 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				if tc.spent {
 					fresh, err := signer.SignStopVerification(a.request, time.Now())
 					check(err)
-					if err := m.verifyStopStorageLocked(t.Context(), signer.PublicKey(), fresh); err != ErrRecoveryRequired {
+					if err := f.verifyStopStorageLocked(t.Context(), m, signer.PublicKey(), fresh); err != ErrRecoveryRequired {
 						t.Fatal("replayed challenge", err)
 					}
 				}

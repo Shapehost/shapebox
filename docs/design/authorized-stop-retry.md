@@ -389,8 +389,9 @@ capabilities dropped. Only the disposable container creates the file at
 ## Syncing the retained disk pair under one approval
 
 The [private Linux barrier](../../internal/hostruntime/stop_verification_sync_linux.go)
-consumes a signed challenge under the manager lock before checking the
-journals or opening disks. A slot retired by cleanup cannot authorize
+requires the existing manager under the fleet lock, then consumes a
+signed challenge under the manager lock before reading the route,
+checking journals or opening disks. A slot retired by cleanup cannot authorize
 a sync. The helper holds both regular files open under the original jail
 descriptor. It compares their metadata and rechecks the owner, launch
 and journals before the first sync, between syncs and after the second.
@@ -406,7 +407,8 @@ uses a disposable signing key, simulated time, two local files and a
 simulated guest. It checks the ordered sync targets, rejection of a
 different challenge, expiry, cancellation, disk replacement, changed
 launch evidence, sync failures and replay. Run on disposable Linux as
-root with permission to change fixture ownership.
+root with permission to change fixture ownership and take the network
+transaction lock in a disposable /run.
 
 ```sh
 go test -count=3 -shuffle=on -run '^TestStopVerificationDiskSync$' -v ./internal/hostruntime
@@ -463,6 +465,24 @@ now refuse. The fixture cannot prove the identity lease on an installed
 host, exclude intervening changes between reads or establish the absence
 of every conflicting journal. This check has no production caller, spends
 no approval and cannot publish a terminal.
+
+### Rechecking the same route during storage verification
+
+The storage comparison now retains one route pin across both disk syncs,
+the joined source reads and both directory syncs. It checks the named
+route around journal comparisons. The final durable fleet scan runs
+while both disk descriptors are open. Disk and journal checks follow
+that scan because a disk can change while the scan blocks. After closing
+the descriptors the helper checks the route name and deadlines again.
+
+Three shuffled Linux ARM64 runs passed all ten untagged stop verification
+tests, including 29 disk sync cases per run. The fixture refused a
+checkpoint, a successor, byte-identical route replacement after the root
+or workspace sync, a disk change during the final route scan and cancellation
+or expiry during that scan. The simulated guest received one shutdown
+request. Re-signing a spent challenge did not permit another attempt.
+Even a successful comparison left the shutdown fenced. This rehearsal
+did not measure installed timing or issue a terminal.
 
 ## Remaining limits
 
