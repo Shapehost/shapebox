@@ -4539,3 +4539,8 @@ compared two physical EPYC hosts. Both rental keys and servers were
 verified absent. The owner capped the full two-host window at 24 hours
 including cleanup and approved this shorter inventory only. M0-01
 remains open for boot differences and installed class evidence.
+
+At `b08f6cf35` all 28 inventory tests passed on both Python versions.
+The [boot template check](../../reports/lw18-paris-inventory-2026-12-16.md#follow-up-for-future-hosts)
+requires new observations. The Paris boot and firmware differences remain
+unresolved.

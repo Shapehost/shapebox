@@ -97,3 +97,13 @@ the full product compatibility class before making a pool decision.
 Recheck storage, network isolation and installed behavior separately.
 L18 and L18R remain held. The [G0 review](g0-gap-review-2026-12-14.md)
 still needs the installed report and human decision.
+
+## Follow-up for future hosts
+
+At `b08f6cf35` all 28 inventory tests passed with warnings treated as
+errors on Python 3.9.6 and 3.12.13. The [boot template check](../runbooks/lw18-preinstall-inventory.md#compare-the-boot-layout-on-the-same-boot)
+uses synthetic UUID readings in those tests. A read-only Linux container
+with util-linux 2.38.1 accepted the query but returned only a newline for
+its overlay root. That result cannot supply a UUID. A positive comparison
+still needs a pinned host with a filesystem UUID and a template reviewed
+before collection. Neither Paris worksheet supports a retrospective match.
