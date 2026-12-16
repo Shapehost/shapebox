@@ -4214,6 +4214,12 @@ All 19 [desktop comparison](../../runbooks/desktop-comparison.md) tests
 passed. A separate shell check preserved an existing capture and wrote
 a fresh file. Historical loader records are still required.
 
+At `b135cb4d4`, all 12 focused diagnostics and fork tests passed with
+the race detector. On disposable loopback PostgreSQL 16.16, revoking the
+runtime role’s aggregate read permission made required reads fail while
+preserving the redacted bundle. Restoring the permission allowed the
+same check to pass. The fixture shut down after the tests.
+
 ### Stop and recovery verification on 16 December
 
 The [pending stop checks](../../reports/m2-lifecycle-review-2026-12-14.md)
