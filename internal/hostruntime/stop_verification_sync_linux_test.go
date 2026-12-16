@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +22,13 @@ func TestStopVerificationDiskSync(t *testing.T) {
 		spent bool
 	}{
 		{"exact", 2, true},
+		{"queued_command", 0, true},
+		{"queued_process", 0, true},
+		{"queued_late_command", 0, true},
+		{"queued_jail", 0, true},
+		{"queued_launch", 0, true},
+		{"queued_prepared", 0, true},
+		{"queued_network", 0, true},
 		{"checkpoint", 0, true},
 		{"successor", 0, true},
 		{"replace_route_after_root", 1, true},
@@ -52,7 +60,7 @@ func TestStopVerificationDiskSync(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				f, a, guest := stopFleetBindingFixture(t)
+				f, a, guest := stopFleetBindingFixture(t, tc.name != "queued_late_command")
 				m, s := a.manager, a.session
 				check := func(err error) { t.Helper(); ownershipMust(t, err) }
 				raw, err := executiongrant.GenerateKey()
@@ -69,6 +77,25 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				defer cancel()
 				data := filepath.Join(s.jail, "data.ext4")
 				switch tc.name {
+				case "queued_command":
+					s.command = &exec.Cmd{Process: s.command.Process}
+				case "queued_process":
+					s.command.Process = &os.Process{Pid: s.command.Process.Pid}
+				case "queued_jail":
+					duplicate, err := unix.Dup(s.jailfd)
+					check(err)
+					defer unix.Close(duplicate)
+					s.jailfd = duplicate
+				case "queued_launch":
+					// The journal and session agree on the same PID and a
+					// different launch, but the original challenge does not.
+					s.launched.Process.StartTicks++
+					check(os.Remove(filepath.Join(s.p.Workspace, "persistent-ownership", s.id+".launched.json")))
+					check(writePersistentLaunched(s.p.Workspace, s.ownership, s.launched))
+				case "queued_prepared":
+					s.ownership.Helper.StartTicks++
+				case "queued_network":
+					s.network = &PersistentNetwork{}
 				case "checkpoint":
 					f.checkpointActivities = map[string]*fleetCheckpointActivity{s.id: {}}
 				case "successor":
@@ -94,6 +121,9 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				defer func() { fleetOpenedHook = oldOpen }()
 				afterWorkspace, finalScan := false, false
 				fleetOpenedHook = func(_ *os.File) {
+					if strings.HasPrefix(tc.name, "queued_") {
+						t.Fatal("read fleet after queued owner substitution")
+					}
 					if !a.spent {
 						t.Fatal("route read before spend")
 					}
@@ -110,6 +140,9 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				defer func() { durableHook = prev }()
 				syncs, workSyncs, workspaceSyncs := 0, 0, 0
 				durableHook = func(op durableOp) error {
+					if strings.HasPrefix(tc.name, "queued_") {
+						t.Fatal("verification I/O after queued owner substitution", op)
+					}
 					if !a.spent {
 						t.Fatal("verification I/O before approval spend")
 					}
@@ -226,7 +259,7 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				if workspaceSyncs != expectedWorkspace {
 					t.Fatalf("workspace sync count %d want %d", workspaceSyncs, expectedWorkspace)
 				}
-				if expectedWorkspace == 1 || strings.HasSuffix(tc.name, "work") || tc.name == "work_error" {
+				if expectedWorkspace == 1 || strings.HasSuffix(tc.name, "_after_work") || tc.name == "work_error" {
 					expectedWork = 1
 					checks := metrics.Snapshot().Artifacts[generationOperationIndex("stop")]
 					for _, role := range []int{rootDiskRole, dataDiskRole} {

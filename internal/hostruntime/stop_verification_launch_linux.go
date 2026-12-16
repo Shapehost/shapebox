@@ -8,6 +8,31 @@ import (
 	"strconv"
 )
 
+// Save the original helper's in-memory identities before waiting for
+// approval. The command's Process field can change independently of the
+// command pointer. An object first observed on delivery cannot fill a gap
+// in the original challenge, even when the ownership journals agree.
+type stopChallengeOwner struct {
+	prepared PersistentOwnership
+	launch   LaunchedOwnership
+	command  *exec.Cmd
+	process  *os.Process
+	jailfd   int
+	network  *PersistentNetwork
+}
+
+func (s *persistentSession) challengeOwnerLocked() stopChallengeOwner {
+	o := stopChallengeOwner{prepared: s.ownership, launch: s.launched, command: s.command, jailfd: s.jailfd, network: s.network}
+	if o.command != nil && o.command.Process != nil && !s.unspawned && o.command.Process.Pid == o.launch.Process.PID {
+		o.process = o.command.Process
+	}
+	return o
+}
+
+func (o *stopChallengeOwner) matchesLocked(s *persistentSession) bool {
+	return o.process != nil && *o == s.challengeOwnerLocked()
+}
+
 // Compare the two durable ownership records with the same helper's retained
 // session. Never inspect a live PID after exit or infer original launch
 // ticks or executable identity from the first journal read.
