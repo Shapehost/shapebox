@@ -526,6 +526,38 @@ A database rollback must be checked against the external witness before
 accepting approvals. Paired-only histories have no ordinary assignment
 head to refresh.
 
+#### Approved handoff to the read-only comparator
+
+The private [handoff](../../internal/machines/teardown_inventory_handoff.go)
+keeps the original inventory inside the issuer until the audited release
+and successor comparison both succeed. It covers ordinary assignments
+and mixed histories. The two administrators receive the scoped digest
+statement. Both signatures must verify before the issuer rechecks the
+witness and external revision and conditionally appends the event. The
+same witness key covers the four initial challenges, the check after
+approval and the two challenges for the new head. The restricted reader
+has no write grants.
+
+The issuer refreshes the external revision after the last witness
+challenge and before the reader's final snapshot. It then rebuilds the
+inventory against the new head. The assignment reader alone cannot
+observe a restored disk reservation. The [refusal tests](../../internal/machines/teardown_inventory_handoff_integration_test.go)
+restore that reservation, disable the second administrator, change the
+revision or withhold the witness response after commit. Each leaves one
+event, no returned bytes and no reusable approval. A missing signature
+or changed revision before commit leaves no event.
+
+The [portable node tests](../../internal/machines/teardown_inventory_bridge_integration_test.go)
+compare the exact released bytes and use the successor for fresh node
+challenges. The [isolated Linux runner](../../scripts/lab/teardown-joint-test.sh)
+passed single and restarted ordinary histories with this flow. The paired,
+warm and four-owner fixtures also passed the two-signature release check.
+Those three use journal evidence without an ordinary assignment head.
+All five cases used disposable PostgreSQL 16.16 databases and local
+fixture keys. The simulated witness follows the database tip. These
+tests cannot establish independent publication, production transfer,
+apply-time freshness or permission to delete anything.
+
 ### Request fields
 
 | Request field | Authoritative source and checks |

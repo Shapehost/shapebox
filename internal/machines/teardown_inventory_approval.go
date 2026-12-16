@@ -24,17 +24,24 @@ type teardownExportPins struct {
 
 const teardownExportDomain = "shapebox/teardown-export-approval/v1\x00"
 
-func (p teardownExportPins) statement(review teardownAssignmentReview) ([]byte, error) {
+func (p teardownExportPins) valid() bool {
 	scope := p.Scope
 	if !scope.valid() || !reviewIdentity.MatchString(p.SecondAdmin) || scope.Actor == p.SecondAdmin ||
 		p.Keys[0] == p.Keys[1] || !p.Tip.WithinReviewLimit() || p.Tip.Seq >= audit.MaxAssignmentRows || p.Tip.Hash == [32]byte{} ||
 		p.Tip.NodeID != scope.NodeID || p.Tip.GenerationSHA256 != scope.GenerationSHA256 || p.Tip.InstallPlanSHA256 != scope.InstallPlanSHA256 {
-		return nil, ErrUnauthorized
+		return false
 	}
 	for _, key := range p.Keys {
 		if key == [32]byte{} || key == scope.Key {
-			return nil, ErrUnauthorized
+			return false
 		}
+	}
+	return true
+}
+
+func (p teardownExportPins) statement(review teardownAssignmentReview) ([]byte, error) {
+	if !p.valid() {
+		return nil, ErrUnauthorized
 	}
 	// Paired-only histories have no assignment head. Both modes require
 	// the independent audit tip, and any assignment review must use it too.
