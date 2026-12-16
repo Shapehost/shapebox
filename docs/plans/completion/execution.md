@@ -3421,3 +3421,38 @@ checked the restored event ages and signed backup in one database snapshot.
 The [release CLI](../../reports/release-metadata-2026-12-16.md) verified
 eight documents without an executable archive. Installed access, enforced
 expiry, external component coverage and production key custody remain open.
+
+### Reboot, storage and host controls on 16 December
+
+The [reboot regression](../../reports/reboot-collection-2026-12-16.md)
+at `d2c63071c` held two requests at the same node lock. One command
+won and the other was refused. This prevents a second owner from
+starting collection against a graph the first owner will change.
+Previously admitted overlaps and installed recovery remain open.
+
+The [MinIO check](../../testing/s3-contract-suite.md#retained-payloads-on-disposable-minio)
+at `d2620c3fc` verified five retained versions and two stable delete
+markers across replay. The [OOM comparison](../../runbooks/lw7-oom-drill.md#offline-control-plane-comparison-for-b-and-c)
+at `355f24979` rejects a changed peer reservation or the wrong exit
+class. The ten Python observer and comparison tests passed locally.
+No live pressure was applied and no provider was qualified.
+
+Clean clones of `5e9f85d62` passed the Node and Python suite policies.
+All 423 Node tests passed. Python reported 3,463 tests, 88 skips and
+two listed failures for the frozen M3 and M5 pre-R8 installation names.
+Seven archived files and the root-only APT fixture were excluded.
+
+At `89e10451a` both Linux source and host path guards passed. Two
+race-enabled [host inventory runs](../../../cmd/shapebox/host_inventory_browser_integration_test.go)
+passed in 62.45 and 62.52 seconds on Chromium 151.0.7922.34 with
+PostgreSQL 16.16. The [browser](../../../cmd/shapebox/testdata/host_inventory.mjs)
+displayed the 60-second enrollment secret once. No URL, cookie or
+storage snapshot exposed it. Chromium reported no local or session
+storage additions or updates during issuance, dismissal or reload.
+The CLI withdrew the ticket. Cancelling host revocation sent no
+request and the host remained Ready. After administrator logout,
+the viewer saw no host controls. Listing nodes, issuing a ticket
+and revoking the node each returned HTTP 403 with `unauthorized`.
+The database still contained just the redeemed and withdrawn tickets.
+The local HTTPS fixture uses synthetic qualification. Installed R5 and
+its screenshot evidence remain open.
