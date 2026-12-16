@@ -27,6 +27,12 @@ production restore is credited.
   until independent records of later reservations and withdrawals agree
   with the restored history. Recheck ownership, installation identity,
   suffix policy and all gateways before serving a domain.
+- **[Customer proof history](upgrade.md#customer-preview-proofs-0105).**
+  Schema 105 also retains challenge commitments, validity windows and
+  verification receipts. Compare all generations and later revocations
+  against independent evidence. A restored pending challenge can have
+  been spent after the backup. Require a fresh binding generation and
+  new proof before any activation.
 - **[Publication key ID reports](upgrade.md#publication-key-id-reports-0103).**
   From schema 103 the metadata dump can include SHA-256 digests of access
   key IDs. Treat these as sensitive identifiers. A restored report records

@@ -214,8 +214,32 @@ existing project can receive a new generation.
 The site claim, generation and audit event commit together. The final
 audit update checks the session deadline. Superseded names stay in the
 history. No reservation authorizes a guest wake, route, DNS edit or TLS
-change. The [proof fixture](#postgresql-proof-consumption-on-16-december)
-still uses an isolated schema. Before exposing requests, bind proof and
-operator approval to the current reservation and define how to handle
-unverified claims without allowing a project to monopolize an unrelated
-registration. A restore needs independent evidence of later changes.
+change. The [original proof fixture](#postgresql-proof-consumption-on-16-december)
+still uses an isolated schema. The internal implementation below now
+uses the current reservation.
+
+## Reservation proof transactions on 16 December
+
+The [control plane store](../../internal/machines/preview_customer_proof.go)
+uses the same project lock as a rebind. It checks an active platform
+administrator and session on both issuance and verification, reads the
+latest reservation and recomputes the registration from the configured
+origins. A different installation, stale generation or changed registration
+cannot use the old proof. The caller supplies the challenge lifetime and
+must obtain an independent authoritative observation outside the transaction.
+
+Each binding has at most one challenge and one receipt. Issuance returns the
+TXT value only after the commitment and audit event commit. Loss of that
+response or expiry requires a new generation. A receipt must reference
+the exact opening and closing times on the challenge. The observation
+must be at or after issuance and no later than verification. Verification
+must precede expiry. The last database clock check at the audit update
+requires both the session and challenge to remain valid. It cannot
+guarantee delivery before expiry.
+
+This code accepts a supplied observation. It has no live resolver, public
+handler or activation path. Before exposing requests, define how the
+operator approves the domain and handles unverified claims without
+letting a project monopolize an unrelated registration. Bind every
+gateway to that decision. Keep restored installations fenced pending
+independent reconciliation and a new generation.

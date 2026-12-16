@@ -4720,3 +4720,22 @@ audit failure each left no claim. The disposable servers stopped. Both
 vet configurations passed for the affected packages. L17 remains open.
 The [pending store](../../design/customer-preview-domains.md#pending-reservations-on-16-december)
 has no public entry point and the installed gateway remains unverified.
+
+## Customer proof history on 16 December
+
+At `2f39b6cea` the previeworigin tests passed three times with the race
+detector. [Migration 0105](../../operator/upgrade.md#customer-preview-proofs-0105)
+at `0c3666f5a` passed the 104 upgrade, interruption, replay, prior plan
+refusal, retention, time bounds and role checks. A local role-split backup
+and fenced restore retained one consumed challenge and one pending challenge
+on separate generations. This synthetic history makes no claim about
+current DNS ownership.
+
+At `9bd1fb55f` the [reservation proof test](../../../internal/machines/preview_customer_proof_integration_test.go)
+passed three times with PostgreSQL 16.16 and the race detector in 16.110
+seconds. Only one of two concurrent verifications committed. Rebinding
+the same origin invalidated the previous challenge. Expiry during the
+audit write rolled back issuance and verification in separate cases.
+Audit and migration unit tests and both vet configurations passed. The
+disposable servers stopped. [L17 still needs installed evidence](../../design/customer-preview-domains.md#reservation-proof-transactions-on-16-december)
+including authoritative collection and gateway behavior.

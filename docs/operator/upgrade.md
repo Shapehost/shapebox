@@ -1052,3 +1052,24 @@ A schema 103 control plane refuses a database at 104. To roll back, restore
 the verified pre-upgrade backup into a fresh matching installation. Keep
 traffic fenced until every claim and revocation since that backup is
 reconciled. Never clear a reservation to make an older binary start.
+
+## Customer preview proofs (0105)
+
+[Migration 0105](../../migrations/0105_preview_customer_proofs.sql)
+retains challenge commitments and proof receipts for the
+[existing reservations](#customer-preview-reservations-0104).
+It creates no proofs for older reservations. The control plane still
+has no public customer binding endpoint. No DNS configuration is needed
+for an upgrade.
+
+Use the [control plane procedure](#control-plane) with a signed release
+that declares `cp_min_schema_version` of at least 105. Before upgrading,
+take and verify a backup using the installed release. Keep its matching
+recovery tool. With separate database roles, migrate as owner before
+starting the runtime. Check that the runtime can only read and append to
+the new tables. A schema 104 binary refuses the upgraded ledger.
+
+For rollback, restore the verified pre-upgrade backup into a fresh matching
+installation. Keep preview traffic fenced during reconciliation. A backup
+can predate a successful proof or a later withdrawal. Never authorize a
+domain from a restored receipt or reuse a restored pending challenge.
