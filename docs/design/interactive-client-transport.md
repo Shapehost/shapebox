@@ -89,13 +89,18 @@ budget still covers both directions together.
 
 Idle checks run every 500 ms. Each traffic or idle check has a 500 ms
 deadline. A timeout cancels the request even if the store has yet to
-return. Cleanup joins outstanding work. Each check adds a database
+return. A separate timer enforces the last lease acknowledged by the
+node, even when the relay sets a later socket write deadline. A renewal
+must finish before that lease expires. Cleanup joins outstanding work.
+
+Each check adds a database
 transaction. Measure latency and database load under the planned workload
 before using these results for capacity estimates.
 
 After a successful open, the [relay](../../internal/previewrelay/broker.go)
 requires a close acknowledgement from the same node connection for that
 attachment. A draining owner can still answer. A replacement cannot.
+A terminal close consumes the owner record even when the relay is busy.
 Local capacity returns on cleanup, but a missing acknowledgement leaves
 the database lease charged until expiry.
 

@@ -478,18 +478,28 @@ func Unsent(err error) bool {
 // connection carries maxRetired unanswered requests, and ErrUnavailable when
 // the node has no connection.
 func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x509.Certificate, error) {
-	return b.call(ctx, node, q, false)
+	return b.call(ctx, node, q, nil)
 }
 
 // CloseOwned requires acknowledgement from the connection that answered Open.
 // A replacement may acknowledge an unknown attachment while its original
 // stream is still draining. Without an owner, leave the lease to expire.
 func (b *Broker) CloseOwned(ctx context.Context, node, attachment string) error {
-	_, _, err := b.call(ctx, node, Request{Close: attachment}, true)
+	// Consume the terminal attempt before capacity checks. There is no
+	// retry after the gateway joins its workers, even on an unsent call.
+	key := node + "/" + attachment
+	b.mu.Lock()
+	owner := b.owners[key]
+	delete(b.owners, key)
+	b.mu.Unlock()
+	if owner == nil {
+		return unsent(ErrUnavailable)
+	}
+	_, _, err := b.call(ctx, node, Request{Close: attachment}, owner)
 	return err
 }
 
-func (b *Broker) call(ctx context.Context, node string, q Request, requireOwner bool) (Response, *x509.Certificate, error) {
+func (b *Broker) call(ctx context.Context, node string, q Request, closing *peer) (Response, *x509.Certificate, error) {
 	select {
 	case b.slots <- struct{}{}:
 		defer func() { <-b.slots }()
@@ -505,8 +515,8 @@ func (b *Broker) call(ctx context.Context, node string, q Request, requireOwner 
 	}
 	b.mu.Lock()
 	p := b.peers[node]
-	if requireOwner {
-		p = b.owners[key]
+	if closing != nil {
+		p = closing
 	} else if o := b.owners[key]; key != "" && q.Open == nil && o != nil {
 		p = o
 	}
@@ -602,7 +612,7 @@ func (b *Broker) call(ctx context.Context, node string, q Request, requireOwner 
 			}
 		}
 	}
-	if key != "" {
+	if key != "" && closing == nil {
 		b.mu.Lock()
 		b.ownLocked(node, key, p, q, r.OK)
 		b.mu.Unlock()

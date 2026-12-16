@@ -10,7 +10,7 @@ import (
 )
 
 func TestCloseOwnedDuringReplacement(t *testing.T) {
-	for _, scenario := range []string{"draining", "lost", "refused", "wrong attachment"} {
+	for _, scenario := range []string{"draining", "lost", "busy close", "refused", "wrong attachment"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -43,7 +43,21 @@ func TestCloseOwnedDuringReplacement(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
-			if scenario == "lost" {
+			if scenario == "busy close" {
+				for range cap(b.slots) {
+					b.slots <- struct{}{}
+				}
+				err := b.CloseOwned(ctx, d.NodeID, id)
+				for range cap(b.slots) {
+					<-b.slots
+				}
+				b.mu.Lock()
+				retained := b.owners[d.NodeID+"/"+id] != nil
+				b.mu.Unlock()
+				if !Unsent(err) || retained {
+					t.Fatal("terminal close did not retire the owner", err, retained)
+				}
+			} else if scenario == "lost" {
 				old.CloseNow()
 				select {
 				case <-owner.done:

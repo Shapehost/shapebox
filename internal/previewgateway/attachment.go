@@ -170,6 +170,10 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm adm
 		closeOwner()
 		return nil, nil, errUnavailable
 	}
+	// Relay writes set their own socket deadline. Independently enforce
+	// the last lease acknowledged by the node, including during renewal.
+	leaseEnd := a.ExpiresAt
+	leaseTimer := time.AfterFunc(time.Until(leaseEnd), cancel)
 	joined := make(chan struct{})
 	checked := make(chan struct{})
 	go func() {
@@ -189,6 +193,7 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm adm
 	}()
 	go func() {
 		defer close(joined)
+		defer leaseTimer.Stop()
 		tick := time.NewTicker(10 * time.Second)
 		defer tick.Stop()
 		for {
@@ -213,10 +218,12 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm adm
 				e = errUnavailable
 			}
 			end()
-			if e != nil {
+			if e != nil || !next.ExpiresAt.After(leaseEnd) || !leaseTimer.Stop() || !time.Now().Before(leaseEnd) {
 				cancel()
 				return
 			}
+			leaseEnd = next.ExpiresAt
+			leaseTimer.Reset(time.Until(leaseEnd))
 		}
 	}()
 	finish := func() {
@@ -234,7 +241,6 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm adm
 	return conn, finish, nil
 }
 
-const previewBatch = 32 << 10
 const previewCheckInterval = 500 * time.Millisecond
 
 // The aggregate budget includes request and response bytes, not just bodies.
@@ -275,8 +281,8 @@ func (c *boundedConn) Read(p []byte) (int, error) {
 		return 0, net.ErrClosed
 	}
 	defer c.io.Done()
-	if len(p) > previewBatch {
-		p = p[:previewBatch]
+	if len(p) > previewrelay.MaxChunk {
+		p = p[:previewrelay.MaxChunk]
 	}
 	n, e := c.Conn.Read(p)
 	if n > 0 && (!c.take(n) || !c.check()) {
@@ -301,7 +307,7 @@ func (c *boundedConn) Write(p []byte) (int, error) {
 			c.Conn.Close()
 			return sent, errUnavailable
 		}
-		batch := p[:min(len(p), previewBatch)]
+		batch := p[:min(len(p), previewrelay.MaxChunk)]
 		n, err := c.Conn.Write(batch)
 		sent += n
 		if err != nil {
