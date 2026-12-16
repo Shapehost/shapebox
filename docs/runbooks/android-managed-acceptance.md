@@ -436,10 +436,19 @@ successful status and ordered assertions. A 100-cycle run must include
 100 suspend, resume and resume-to-frame samples and 99 collections.
 Collection starts in cycle 2. Suspend, resume and collection durations must
 match their per-cycle entries. Teardown must have completed successfully.
-Check that each cycle's `resume_operation_id` appears once, in cycle order,
-in `teardown.operations`. The observer must echo the exact operation list,
-including creation and cold-start operations. After the final cycle the
-report must show checkpoint retirement followed by a clean leak scan.
+The driver records the start admission before polling. A cold restart
+keeps the original disk owner and advances the machine generation with a
+fresh operation and assignment. The running inventory must match that
+admission, including the assignment epoch and admitted node generation.
+
+In `identity`, find `source_create_operation_id`, `fork_restore_operation_id`
+and `cold_restart_operation_id`. Each must occur once in `teardown.operations`,
+in that order, followed by every cycle's distinct `resume_operation_id` in
+cycle order. Polling can also observe other runtime operations. The
+observer must echo the entire requested list in order, including those
+additional operations. The driver compares this echo before issuing a
+verdict. After the final cycle the report must show checkpoint retirement
+followed by a clean leak scan.
 See the [cleanup regressions](../reports/s31-android-fork-write-2026-12-14.md#resume-operations-and-final-cleanup).
 A final consistency failure appears under `checkpoint_cycles` in the
 failure list. The [offline rehearsal](../reports/m0-10-checkpoint-identity-2026-12-14.md#cycle-completion-and-input-continuity)
@@ -481,7 +490,8 @@ manifest for collection and final cleanup. If suspension supplied no
 trustworthy digest, cleanup can still run but remains unverified.
 
 When the machine already reports `deleted`, the driver sends no further
-stop or delete request. It reads the retained checkpoint and checks for
+stop or delete request. The leak scan still includes the runtime observed
+in that final inventory read. The driver reads the retained checkpoint and checks for
 a retired record, a valid receipt for the machine's lifecycle operation
 and the original manifest pin. A clean leak scan cannot replace this
 evidence. Investigate missing evidence before deciding on further action.
