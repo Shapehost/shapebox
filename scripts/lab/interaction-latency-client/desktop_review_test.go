@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -177,6 +178,73 @@ func TestReviewDesktopTraffic(t *testing.T) {
 			if _, ok := review(r); ok {
 				t.Fatal("invalid traffic accepted")
 			}
+		})
+	}
+}
+
+// Exercise the live RFB parser, receipt writer and offline CLI with distinct
+// WebSocket messages cutting through both headers and the last 16-bit pixel.
+func TestReviewFragmentedDesktop(t *testing.T) {
+	for _, name := range []string{"complete", "truncated"} {
+		t.Run(name, func(t *testing.T) {
+			g, ca := newGateway(t)
+			g.rfb.bpp = 16
+			g.rfb.noise, g.rfb.trailing = true, true
+			const hit = 4 + 12 + 16*16*2
+			const cycleBytes = (4 + 12 + 2*2*2) + hit + (4 + 12 + 3*3*2)
+			hits := 0
+			g.rfb.writeUpdate = func(c net.Conn, msg []byte) {
+				c.Write([]byte{2}) // Bell contributes only to the whole stream.
+				c.Write(msg[:2])
+				c.Write(msg[2:9])
+				c.Write(msg[9 : len(msg)-1])
+				if len(msg) == hit {
+					hits++
+					// Setup, warmup, first measurement, then a short second hit.
+					if name == "truncated" && hits == 4 {
+						c.Close()
+						return
+					}
+				}
+				c.Write(msg[len(msg)-1:])
+			}
+			code, r, raw := runWith(t, g, ca, map[string]any{"mode": "desktop", "samples": 2, "warmup": 1})
+			var out bytes.Buffer
+			review := invoke([]string{"--check-desktop-receipt", "2"}, strings.NewReader(raw), &out)
+			if r.Revoked == nil || !*r.Revoked {
+				t.Fatal("missing session cleanup")
+			}
+			if name == "truncated" {
+				if code != 1 || r.Completed || r.Stage != "measure" || len(r.Samples) != 2 || r.Summary.Count != 1 || review != 1 || out.Len() != 0 {
+					t.Fatalf("truncated measurement: code=%d stage=%s measured=%d review=%d", code, r.Stage, r.Summary.Count, review)
+				}
+				return
+			}
+			var got desktopRanks
+			if code != 0 || review != 0 || json.Unmarshal(out.Bytes(), &got) != nil || got.Traffic == nil || len(r.Samples) != 3 {
+				t.Fatalf("fragmented measurement: code=%d stage=%s review=%d", code, r.Stage, review)
+			}
+			// Setup includes one pointer movement and a full screen. All 13
+			// server updates have a Bell, excluded from every cycle.
+			const streamBytes = 4*cycleBytes + 4 + 12 + 320*200*2 + 13
+			if displayCount(r.Display, "bytes_read") != streamBytes || displayCount(r.Display, "updates") != 13 {
+				t.Fatal(r.Display)
+			}
+			var elapsed int64
+			for i, s := range r.Samples {
+				if s.Warmup != (i == 0) || s.Updates != 2 || s.Cycle == nil || s.Cycle.Updates != 3 || s.Cycle.Bytes != cycleBytes || s.Cycle.ElapsedNS < s.CompleteNS+int64(desktopQuiet+20*time.Millisecond) {
+					t.Fatalf("sample %d: %+v cycle=%+v", i, s, s.Cycle)
+				}
+				if i > 0 {
+					elapsed += s.Cycle.ElapsedNS
+				}
+			}
+			seconds := time.Duration(elapsed).Seconds()
+			want := rfbRates{rfbCycle{elapsed, 6, 2 * cycleBytes}, 6 / seconds, 2 * cycleBytes / seconds}
+			if *got.Traffic != want || got.Header.Count != 2 || got.Complete.Count != 2 {
+				t.Fatal(out.String())
+			}
+			t.Logf("synthetic loopback review %s", out.Bytes())
 		})
 	}
 }
