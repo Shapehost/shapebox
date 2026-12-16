@@ -29,6 +29,7 @@ type Stop struct{ OperationID string }
 type Delete struct{ OperationID string }
 type Plan struct{ Digest string }
 type Review struct {
+	Revalidation                   teardownproof.Revalidation
 	Signed                         teardownproof.SignedReview
 	Actor, Challenge, ExportSHA256 string
 	Snapshot                       uint64
@@ -36,7 +37,14 @@ type Review struct {
 	Head                           teardownproof.AssignmentHead
 	Witness                        []byte
 }
-type Challenge struct{ Nonce [32]byte }
+type Challenge struct {
+	Nonce   [32]byte
+	Refresh bool
+}
+type RefreshResponse struct {
+	Observation teardownproof.Revalidation
+	Signature   []byte
+}
 type Response struct {
 	Tip       teardownproof.AssignmentAnchor
 	Signature []byte
