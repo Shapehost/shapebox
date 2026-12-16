@@ -29,9 +29,13 @@ guest readiness, clock synchronization, network rebind, block probe, network
 qualification, runtime inspection, runtime identity, result validation and
 running-ownership/receipt publication. Wrapped backend errors preserve the
 inner stage even when cleanup adds another error. Classes are fixed enums;
-unrecognized errors are `unknown`. The optional probe is the qualification
-routine's reported substage; a failed network restoration may replace an earlier
-probe label. It is not a complete ordered trace of all failures.
+unrecognized errors are `unknown`. During `network_probe`, `deny-probe-table` means the
+host could not prepare the temporary deny counter table. `deny-probe-cleanup`
+means its removal failed, possibly after an earlier probe failure. Cleanup or
+network restoration can replace a previous label. A single event records only
+the reported substage. Older helpers can omit these labels, and the frozen M5
+observer treats them as unlisted. Use the command-bound summary below for a
+current helper.
 
 ## The typed cause
 

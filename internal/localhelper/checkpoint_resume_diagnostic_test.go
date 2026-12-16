@@ -54,15 +54,16 @@ func diagnosticResumeFixture(t *testing.T) (machines.Command, hostruntime.Genera
 	return c, g
 }
 func TestCheckpointResumeFailureLoggedAtHTTPBoundary(t *testing.T) {
-	for _, scenario := range []string{"typed", "unknown", "invalid-result", "denied", "success"} {
+	for _, scenario := range []string{"http-allow", "deny-probe-table", "deny-probe-cleanup", "unknown", "invalid-result", "denied", "success"} {
 		t.Run(scenario, func(t *testing.T) {
 			c, observation := diagnosticResumeFixture(t)
 			r := *c.CheckpointResume
 			secret := "GUEST_SECRET_DO_NOT_LOG /private/path bearer-token"
 			cause := fmt.Errorf("%s: %w", secret, context.DeadlineExceeded)
 			failure := error(errors.New(secret))
-			if scenario == "typed" {
-				failure = errors.Join(fmt.Errorf("%w", &hostruntime.CheckpointResumeFailure{Stage: "network_probe", Probe: "http-allow", Err: cause}), hostruntime.ErrRecoveryRequired)
+			typed := scenario == "http-allow" || scenario == "deny-probe-table" || scenario == "deny-probe-cleanup"
+			if typed {
+				failure = errors.Join(fmt.Errorf("%w", &hostruntime.CheckpointResumeFailure{Stage: "network_probe", Probe: scenario, Err: cause}), hostruntime.ErrRecoveryRequired)
 			}
 			if scenario == "invalid-result" || scenario == "success" {
 				failure = nil
@@ -125,9 +126,10 @@ func TestCheckpointResumeFailureLoggedAtHTTPBoundary(t *testing.T) {
 				t.Fatal("missing bound structured event", logs.String())
 			}
 			expectedStage, expectedClass := "unknown", "unknown"
-			if scenario == "typed" {
+			if typed {
 				expectedStage, expectedClass = "network_probe", "deadline_exceeded"
-				if event["probe"] != "http-allow" {
+				header, ok := decodeFailureCause(response.Result().Header.Values(FailureCauseHeader))
+				if !ok || header.Stage != expectedStage || header.Class != expectedClass || header.Message != "" || header.Probe != scenario || event["probe"] != scenario {
 					t.Fatal("lost probe stage")
 				}
 			}
