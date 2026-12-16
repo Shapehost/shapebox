@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/publicationconfig"
+	"github.com/shapehost/shapebox/internal/servicecredentials"
 )
 
 func TestPublicationFreshProtectedInputs(t *testing.T) {
@@ -138,5 +141,61 @@ func TestPublicationCAFreshProtectedInputs(t *testing.T) {
 	}
 	if _, err := buildPublicationPlan(config); err == nil {
 		t.Fatal("CA symlink accepted")
+	}
+}
+
+func TestPublicationManagedAccessKeyIDReportOptIn(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-protected /run fixture required")
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir, err := os.MkdirTemp("/run", "shapebox-publication-report-")
+	must(err)
+	defer os.RemoveAll(dir)
+	p := publicationPlanFixture(t)
+	identity := p.Publication.Identity
+	source := p.Publication.Source
+	source.CredentialsFile = filepath.Join(dir, "secret.json")
+	source.Role = "collector"
+	source.ReportAccessKeyIDSHA256 = true
+	backend, err := json.Marshal(source)
+	must(err)
+	p.Config.Publication.BackendFile = filepath.Join(dir, "backend.json")
+	must(os.WriteFile(p.Config.Publication.BackendFile, backend, 0600))
+	secret := []byte(`{"access_key_id":"fixture-access","secret_access_key":"fixture-secret","session_token":"fixture-token"}`)
+	must(os.WriteFile(source.CredentialsFile, secret, 0600))
+
+	p.Publication, err = buildPublicationPlan(*p.Config.Publication)
+	must(err)
+	encoded, err := json.Marshal(SealPlan(p))
+	must(err)
+	var applied Plan
+	must(decode(encoded, &applied))
+	must(ValidatePlan(applied))
+	if applied.Publication.Source != source {
+		t.Fatal("plan lost explicit credential report opt-in")
+	}
+	files, err := publicationInputFiles(applied.Publication)
+	must(err)
+	if len(files) != 2 || !files[1].ticket || !bytes.Equal(files[1].data, secret) {
+		t.Fatal("credential was not staged separately")
+	}
+	managed, got, err := publicationconfig.ParseFile(files[0].data)
+	must(err)
+	source.CredentialsFile = servicecredentials.PublicationCredentialsPath
+	if managed != source || got != identity {
+		t.Fatal("managed generation changed report settings or destination identity")
+	}
+	for _, value := range [][]byte{[]byte("fixture-access"), []byte("fixture-secret"), []byte("fixture-token"), secret} {
+		for _, public := range [][]byte{encoded, files[0].data} {
+			if bytes.Contains(public, value) || bytes.Contains(public, []byte(hash(value))) {
+				t.Fatal("plan or generated backend exposed credential material or its digest")
+			}
+		}
 	}
 }
