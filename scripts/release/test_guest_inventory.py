@@ -172,6 +172,7 @@ class Inventory(unittest.TestCase):
             self.assertEqual(len(result['documentDescribes']), 8)
             self.assertEqual(len(result['packages']), 8)
             self.assertNotIn(str(self.root), json.dumps(result))
+            self.check_disk_set_changes(check, disks, result)
             for directory in disks:
                 for name in sizes[directory.name]:
                     path = directory / name
@@ -195,6 +196,43 @@ class Inventory(unittest.TestCase):
                 check()
         for path, data in originals.items():
             path.write_bytes(data)
+
+    def check_disk_set_changes(self, check, disks, result):
+        verify = guest_spdx.check_disk
+
+        def refuse_after(count, change):
+            reads = 0
+
+            def after_read(*args):
+                nonlocal reads
+                verify(*args)
+                reads += 1
+                if reads == count:
+                    change()
+
+            with patch.object(guest_spdx, 'check_disk', after_read):
+                with self.assertRaisesRegex(inv.EvidenceError, 'disk set changed during comparison'):
+                    check()
+            self.assertEqual(reads, 4)
+
+        first = disks[0] / 'root.ext4'
+        original = first.read_bytes()
+        refuse_after(4, lambda: first.write_bytes(original[:-1] + b'1'))
+        first.write_bytes(original)
+
+        # Also pin the last file before hashing the first. Its replacement
+        # has the same digest, so a fresh open and hash would accept it.
+        last = disks[1] / 'data.ext4'
+        replacement = self.root / 'replacement'
+        replacement.write_bytes(last.read_bytes())
+        refuse_after(1, lambda: replacement.replace(last))
+
+        def replace_directory():
+            saved = disks[0].rename(self.root / 'saved-minimal')
+            shutil.copytree(saved, disks[0])
+
+        refuse_after(4, replace_directory)
+        self.assertEqual(check(), result)
 
     def test_disk_cli_requires_runtime(self):
         result = subprocess.run([sys.executable, '-IB', HERE / 'guest_spdx.py', '--companion', EVIDENCE,
