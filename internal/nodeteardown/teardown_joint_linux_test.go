@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -305,6 +306,19 @@ func jointComparator(t *testing.T, history jointHistory) {
 				candidate, err := Build(ctx, candidateEnv, in)
 				if err != nil || !result.matchesPlan(candidate) || result.matchesPlan(plan) {
 					t.Fatal("review and independent planner evidence disagree", err, candidate.Unattributed)
+				}
+				// Even this independently rebuilt, applicable v1 plan cannot
+				// authorize an inventory-backed teardown.
+				encoded, err := Encode(candidate)
+				must(err)
+				candidateEnv.Systemctl = func(context.Context, string, ...string) error {
+					t.Fatal("unexpected service mutation")
+					return nil
+				}
+				checked, err := Apply(ctx, candidateEnv, ApplyInput{Input: in, PlanBytes: encoded, PlanSHA256: FileSHA256(encoded), Confirm: candidate.Host.Hostname, Check: true})
+				var refusal *Refusal
+				if !errors.As(err, &refusal) || refusal.Reason != RefusalInventoryAuthorityRequired || refusal.Path != ws || checked.Status != "" {
+					t.Fatal("inventory plan passed check without fresh authority", err)
 				}
 			} else if err != errInventoryPreview || !reflect.DeepEqual(plan, Plan{}) || !reflect.DeepEqual(result, pairedInventoryReview{}) {
 				t.Fatal("paired refusal exposed evidence", name, err)

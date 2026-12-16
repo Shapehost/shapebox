@@ -790,17 +790,42 @@ lookup cannot reserve a name or authorize a write.
 Output remains future work. Emit only the deterministic request, at most
 4 MiB, via [exclusive protected output](../../internal/nodeteardown/output_linux.go)
 under trusted parents outside installation and workspace trees, root-owned
-`0600`. Report counts and exact-byte SHA-256 only. Supply identical
-`--inventory-request` and `--inventory-request-sha256` inputs to plan, check and
-apply. Verify the plan binds both request and graph digests.
+`0600`. Report counts and exact-byte SHA-256 only. The current v1 plan binds
+the request and graph digests. [Check and apply](../operator/node-teardown-apply.md#inventory-authority)
+refuse inventory-backed plans. A future implementation must require
+identical `--inventory-request` and `--inventory-request-sha256` inputs
+at all three stages and enforce the binding and freshness rule below.
+
+### Binding and freshness before apply
+
+On 16 December 2026 the owner required the teardown plan to bind the
+exact signed export, the original installation and the reviewed workspace
+history. Immediately before apply, while holding the exclusive DATA lock,
+obtain a fresh control-plane check that both approving administrators
+remain active platform administrators and that the reviewed history
+remains unchanged. The decision grants no authority to alter archives.
+
+For verification, vary the signed body and signature separately. Keep the
+request and graph constant while substituting another installation or
+approval. Exercise loss of either administrator, a changed history,
+an expired or replayed response, an unreachable authority and loss of
+the original lock. Each case must stop before any mutation. A response
+from plan or check cannot be reused at apply.
+
+The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
+checks the candidate against the blocked plan, request and workspace graph.
+The current v1 plan does not bind the exact signed export. The
+[preview refresh](teardown-freshness.md) does not cover apply.
+Keep this path disabled until both requirements are implemented and
+verified on an installed candidate.
 
 ## Decisions and release gates
 
 - Verify deployment of the two-administrator export and transfer contract
   against the [installation boundaries](#installation-boundaries-after-reinstall).
   Refuse unresolved prior-install history. The existing CLI cannot enforce
-  issuer provenance or freshness. Decide how to bind the export to the plan
-  and revalidate it before apply. A signed CP readiness statement remains T5.
+  issuer provenance or freshness. Implement and test the [owner rule](#binding-and-freshness-before-apply)
+  before enabling apply. A signed CP readiness statement remains T5.
 - Test admin denial, cross-project completeness, compacted qualifications,
   conflicting generations, swapped node, changed profile or limits, mount
   substitution, duplicate keys and pin drift. Reproduce the mixed drill with
