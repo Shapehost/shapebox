@@ -1,0 +1,140 @@
+package hostruntime
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestStopVerificationFleetRoute(t *testing.T) {
+	for _, name := range []string{"exact", "closed", "missing_manager", "replaced_manager", "checkpoint", "session", "profile", "network_workspace", "runtime_lock", "identity_lock", "owner_lock", "fleet_lock", "owner_replaced", "fleet_replaced", "route_replaced", "link", "restart", "wrong_command", "restore", "cancel_final_open", "close_final_open", "during_read"} {
+		t.Run(name, func(t *testing.T) {
+			f := fleetTestFixture(t)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			check := func(err error) { t.Helper(); ownershipMust(t, err) }
+			lock := func(path string) *os.File {
+				l, err := persistentLock(path)
+				check(err)
+				t.Cleanup(func() { l.Close() })
+				return l
+			}
+			f.lock = lock(f.dir)
+			f.runtimeLock = lock(f.p.Workspace)
+			f.identityLock = lock(t.TempDir())
+			m, s, _ := stopVerificationFixture(t)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			id := s.id
+			v := fleetTestRoute(t, f, id, id)
+			m.p = f.ownerProfile(v)
+			m.active.ProfileSHA256 = profileHash(m.p)
+			m.active.CommandSHA256 = v.CommandSHA256
+			m.active.Evidence.RuntimeUID = v.RuntimeUID
+			m.lock = lock(m.p.Workspace)
+			s.p = m.p
+			s.ownership.CommandSHA256 = v.CommandSHA256
+			f.managers[id] = m
+			guest := &authorizedShutdownFake{}
+			stop := strings.Repeat("d", 32)
+			proof, err := guest.Shutdown(t.Context(), ShutdownEvidence{Version: 1, StartOperationID: id, StartCommandSHA256: v.CommandSHA256, GuestBootID: m.active.GuestBootID, StopOperationID: stop}, func(string, ShutdownEvidence) error { return nil })
+			check(err)
+			_, err = s.challengeStopVerificationLocked(m, "node", strings.Repeat("f", 64), stop, proof, ErrPersistentSourceTimeout)
+			check(err)
+			a := s.verification
+			pin, err := f.pinStopRouteLocked(a)
+			check(err)
+			path := filepath.Join(f.dir, id+".json")
+			replace := func() { check(os.Remove(path)); check(writeExclusive(f.dir, id+".json", v)) }
+			switch name {
+			case "closed":
+				f.closed = true
+			case "missing_manager":
+				delete(f.managers, id)
+			case "replaced_manager":
+				f.managers[id] = &PersistentManager{}
+			case "checkpoint":
+				f.checkpointActivities = map[string]*fleetCheckpointActivity{id: {}}
+			case "session":
+				m.session = nil
+			case "profile":
+				m.p.UID++
+			case "network_workspace":
+				s.p.networkWorkspace = ""
+			case "runtime_lock":
+				f.runtimeLock = lock(t.TempDir())
+			case "identity_lock":
+				check(f.identityLock.Close())
+			case "owner_lock":
+				m.lock = lock(t.TempDir())
+			case "fleet_lock":
+				f.lock = lock(t.TempDir())
+			case "owner_replaced":
+				check(os.Rename(m.p.Workspace, m.p.Workspace+".old"))
+				check(os.Mkdir(m.p.Workspace, 0700))
+			case "fleet_replaced":
+				check(os.Rename(f.dir, f.dir+".old"))
+				check(os.Mkdir(f.dir, 0700))
+			case "route_replaced":
+				replace()
+			case "link":
+				check(os.Link(path, filepath.Join(t.TempDir(), "alias")))
+			case "restart":
+				fleetTestRoute(t, f, id, strings.Repeat("b", 32))
+			case "wrong_command":
+				v.CommandSHA256 = strings.Repeat("c", 64)
+				replace()
+			case "restore":
+				v.RestoreManifestSHA256 = strings.Repeat("c", 64)
+				replace()
+			case "cancel_final_open", "close_final_open":
+				ctx, cancel := context.WithCancel(f.ctx)
+				defer cancel()
+				f.ctx = ctx
+				old := fleetOpenedHook
+				defer func() { fleetOpenedHook = old }()
+				opens := 0
+				fleetOpenedHook = func(_ *os.File) {
+					opens++
+					if opens == 3 {
+						if name == "cancel_final_open" {
+							cancel()
+						} else {
+							check(f.runtimeLock.Close())
+						}
+					}
+				}
+				defer func() {
+					if opens != 3 {
+						t.Fatalf("expected 3 fleet opens, got %d", opens)
+					}
+				}()
+			case "during_read":
+				previous := durableHook
+				defer func() { durableHook = previous }()
+				changed := false
+				durableHook = func(op durableOp) error {
+					if !changed && op.Label == "read:"+id+".json" {
+						changed = true
+						replace()
+					}
+					return nil
+				}
+			}
+			if (pin.recheckLocked() == nil) != (name == "exact") {
+				t.Fatal("unexpected route recheck")
+			}
+			switch name {
+			case "restart", "wrong_command", "restore", "link", "missing_manager", "checkpoint":
+				if _, err := f.pinStopRouteLocked(a); err == nil {
+					t.Fatal("accepted inconsistent initial route")
+				}
+			}
+			if a.spent || guest.calls != 1 || !m.unfinishedShutdown {
+				t.Fatal("route review changed shutdown state")
+			}
+		})
+	}
+}

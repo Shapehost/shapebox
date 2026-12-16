@@ -445,6 +445,25 @@ process identity, temporary journals and simulated network observations.
 The checks cannot exclude changes between observations. They provide no
 live guest, network enforcement or shutdown timing evidence.
 
+## Comparing the original fleet route
+
+The [private comparison](../../internal/hostruntime/stop_verification_route_linux.go)
+covers a first ordinary start. Hold the fleet mutex and then the original
+manager mutex throughout the comparison. The check uses the existing
+manager and locked directories. It scans the durable routes and compares
+the exact original start, command, network mode, runtime identity and
+profile. It refuses restore manifests, successor routes, manager changes,
+checkpoint activity and even byte-identical route replacement. A change
+to the enclosing directory metadata can also refuse the comparison.
+
+The [Linux fixture](../../internal/hostruntime/stop_verification_route_linux_test.go)
+uses temporary locks and a simulated shutdown. Cancellation and closing
+the runtime lock during the final directory open initially passed. Both
+now refuse. The fixture cannot prove the identity lease on an installed
+host, exclude intervening changes between reads or establish the absence
+of every conflicting journal. This check has no production caller, spends
+no approval and cannot publish a terminal.
+
 ## Remaining limits
 
 - Before connecting the private methods, exercise launch retention on a
