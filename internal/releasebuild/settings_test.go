@@ -73,6 +73,12 @@ func TestOfflineBinarySettings(t *testing.T) {
 	notices := os.Getenv("SHAPEBOX_TEST_RELEASE_NOTICES") == "1"
 	var commit string
 	if notices {
+		// Match the producer's checkout root before checking packaged
+		// parents. On macOS /tmp itself may be a symlink.
+		repo, err = filepath.EvalSymlinks(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
 		commit, err = cleanHead(t.Context(), command, repo)
 		if err != nil {
 			t.Fatal(err)
