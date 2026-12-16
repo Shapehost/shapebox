@@ -68,7 +68,9 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 	var dest recoveryDestination
 	var status cprecovery.ScheduleStatus
 	sealed := filepath.Join(retained, "backup.sealed")
+	var skipped bool
 	if !t.Run("schedule", func(t *testing.T) {
+		defer func() { skipped = t.Skipped() }()
 		dsn, socket, system := scheduledCluster(t)
 		sourceSocket, sourceSystem = socket, system
 		t.Setenv("SHAPEBOX_TEST_DATABASE_URL", dsn)
@@ -99,6 +101,9 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 		}
 	}) {
 		return
+	}
+	if skipped {
+		t.Skip("source scheduling fixture unavailable")
 	}
 	for _, path := range []string{sourceSocket, sourceDir, root} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
@@ -181,7 +186,7 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	rehashRecoveryPair(t, store, set.References[0])
-	t.Logf("restored %d tables and %d rows, both 128 MiB disks rehashed after source removal in %s including refusal and target setup", status.RestoreCheck.Tables, status.RestoreCheck.Rows, time.Since(start))
+	t.Logf("scheduled scratch check covered %d tables and %d rows, both 128 MiB disks rehashed after source removal in %s including refusal and target setup", status.RestoreCheck.Tables, status.RestoreCheck.Rows, time.Since(start))
 }
 
 func rehashRecoveryPair(t *testing.T, store snapshotpublication.Backend, recovered cprecovery.ArtifactReference) {
