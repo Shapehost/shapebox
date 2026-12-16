@@ -61,9 +61,9 @@ func (p teardownExportPins) statement(review teardownAssignmentReview) ([]byte, 
 
 // Keep only the signed event bindings across witness callbacks.
 type approvedTeardownExport struct {
-	pins                teardownExportPins
-	inventory, approval string
-	issued, expires     int64
+	pins                               teardownExportPins
+	inventory, approval, qualification string
+	issued, expires                    int64
 }
 
 func (p teardownExportPins) verify(review teardownAssignmentReview, approvals [2][]byte) (*approvedTeardownExport, error) {
@@ -88,7 +88,7 @@ func (p teardownExportPins) verify(review teardownAssignmentReview, approvals [2
 		return nil, ErrConflict
 	}
 	digest, approval := sha256.Sum256(inv.Body), sha256.Sum256(statement)
-	return &approvedTeardownExport{pins: p, inventory: hex.EncodeToString(digest[:]), approval: hex.EncodeToString(approval[:]), issued: c.IssuedAt, expires: c.ExpiresAt}, nil
+	return &approvedTeardownExport{pins: p, inventory: hex.EncodeToString(digest[:]), approval: hex.EncodeToString(approval[:]), qualification: c.QualificationReceiptSHA256, issued: c.IssuedAt, expires: c.ExpiresAt}, nil
 }
 
 // Private final release check for a completed internal journal or witnessed
