@@ -4531,3 +4531,11 @@ installations use identical plans. Unassigned history blocks teardown.
   refused loss of either administrator before or during signing. The
   reviewer refused a stale plan response and a simulated disconnect.
   These fixture results do not authorize apply.
+
+### Two dedicated hosts on 16 December
+
+At `feb5d6241` the [Paris inventory](../../reports/lw18-paris-inventory-2026-12-16.md)
+compared two physical EPYC hosts. Both rental keys and servers were
+verified absent. The owner capped the full two-host window at 24 hours
+including cleanup and approved this shorter inventory only. M0-01
+remains open for boot differences and installed class evidence.

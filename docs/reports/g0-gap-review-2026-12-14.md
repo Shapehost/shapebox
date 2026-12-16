@@ -16,6 +16,15 @@ are in the [input table](release-n-lw8-disk-2026-12-13.md#inputs).
 The [locally staged archive](format4-rebuild-2026-12-14.md#retirement-refusal-build)
 at `2eade2ab7` has no installed credit from that run.
 
+## Follow-up on 16 December
+
+The [Paris comparison](lw18-paris-inventory-2026-12-16.md) fills the initial
+hardware columns for M0-01. Two dedicated machines agreed on CPU features,
+microcode, kernel image and KVM settings. BIOS versions and boot argument
+digests differed. Both machines and keys were removed. The installed
+class, workload measurements and human decision remain open. The tables
+below preserve the 14 December assessment.
+
 ## Exit assertions and task evidence
 
 | Exit assertion | Result | Missing evidence |
