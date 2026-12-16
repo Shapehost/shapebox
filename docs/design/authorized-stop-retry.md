@@ -288,6 +288,26 @@ files, exchanged disks, a FIFO, links and a replacement work directory
 containing the original jail. These are temporary files and a simulated
 guest. Installed recovery remains open.
 
+## Checking both observations under the same lock
+
+The [combined comparison](../../internal/hostruntime/stop_verification_binding_linux.go)
+requires the caller to keep the manager mutex and original workspace lock.
+It checks both disks and their directories before and after each journal
+scan, including the first scan. Both checks must see the same workspace.
+A later comparison uses the original observations and requires the same
+manager, session, lock, attempt, request, evidence digest, creation time
+and spending state. A match does not establish approval or freshness.
+The comparison cannot rule out a change after the last observation.
+
+The [Linux test](../../internal/hostruntime/stop_verification_binding_linux_test.go)
+uses a simulated guest and real temporary files. It changes disk metadata
+or the challenge during the last journal directory sync on both the
+initial scan and the recheck. Each change causes refusal. The other cases
+cover session and manager replacement, lock and attempt changes, an
+identical replacement record and changed evidence. All 15 cases passed
+three times on isolated Linux ARM64. The comparator has no runtime caller.
+It never requests shutdown, spends an approval or clears the fence.
+
 ## Remaining limits
 
 - Before connecting the private methods, verify durable prepared and
