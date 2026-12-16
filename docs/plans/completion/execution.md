@@ -3727,3 +3727,19 @@ retains the original exit and filesystem evidence and checks the running
 observation again before spending approval. Four Linux ARM64 tests
 passed three times, including changes to retained evidence. No second
 shutdown or disk verification runs. Installed timing and recovery remain open.
+
+### Inventory handoff, rollback and audit age on 16 December 2026
+
+- At `645138d97`, the [issuer](../../design/teardown-inventory-issuer.md)
+  held back inventory bytes through both approvals and the audit append.
+  Ordinary histories also required the witnessed successor and a final
+  reservation check. Six PostgreSQL tests and five isolated Linux cases
+  passed with a simulated witness. Independent publication and L14 remain open.
+- At `da675a029`, six [interruption cases](../../design/upgrade-interruption-review.md)
+  that previously returned a backup comparison now refuse missing, corrupt
+  or replaced agents. All 80 Linux ARM64 upgrade tests passed three times.
+  The tests authorize no live recovery.
+- At `59e5cd9c3`, the [audit commands](../../operator/audit.md) can require
+  an exact 400-day boundary. A future event, removal of a younger event
+  or retention of an expired event refuses the requested proof. Three
+  PostgreSQL race runs passed. Holds and automatic expiry remain open.
