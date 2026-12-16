@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -304,5 +305,67 @@ func TestContractSweepCollectsCanceledUploadDebtOnRealS3(t *testing.T) {
 	}
 	if report, e = engine.Collect(ctx, env.store, plan); e != nil || report.DeletedChunks != 0 {
 		t.Fatal("replay", report, e)
+	}
+}
+
+// S3 permits simultaneous upload IDs and an already committed object under
+// the same key. Cleanup must distinguish all three.
+func TestContractMultipartConcurrentIDsOnRealS3(t *testing.T) {
+	env := contract(t)
+	ctx := t.Context()
+	data := []byte("existing committed chunk")
+	rel := key(data)
+	object := env.root + rel
+	if err := env.store.PutIfAbsent(ctx, rel, bytes.NewReader(data), int64(len(data))); err != nil {
+		t.Fatal(err)
+	}
+	ids := make(map[string]bool)
+	for range 2 {
+		upload, err := env.raw.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(env.bucket), Key: aws.String(object)})
+		if err != nil {
+			t.Fatal("create concurrent multipart", err)
+		}
+		id := aws.ToString(upload.UploadId)
+		if id == "" || ids[id] {
+			t.Fatal("missing or reused multipart identity")
+		}
+		ids[id] = true
+		t.Cleanup(func() {
+			env.raw.AbortMultipartUpload(context.Background(), &s3.AbortMultipartUploadInput{Bucket: aws.String(env.bucket), Key: aws.String(object), UploadId: aws.String(id)})
+		})
+	}
+	check := func(want int) {
+		t.Helper()
+		list, err := env.raw.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{Bucket: aws.String(env.bucket), Prefix: aws.String(object)})
+		if err != nil || list.IsTruncated == nil || *list.IsTruncated || len(list.Uploads) != want {
+			t.Fatal("unexpected multipart inventory", want, err)
+		}
+		seen := map[string]bool{}
+		for _, u := range list.Uploads {
+			id := aws.ToString(u.UploadId)
+			if aws.ToString(u.Key) != object || !ids[id] || seen[id] {
+				t.Fatal("unexpected upload identity")
+			}
+			seen[id] = true
+		}
+	}
+	check(2)
+	for i, want := range []struct{ listed, aborted int }{{2, 0}, {2, 2}, {0, 0}} {
+		if i == 1 {
+			env.store.now = func() time.Time { return time.Now().Add(2 * MinMultipartAge) }
+		}
+		report, err := env.store.AbortStaleMultipartUploads(ctx, MinMultipartAge)
+		if err != nil || report.Aborted != want.aborted || report.Listed != want.listed || report.AlreadyAbsent != 0 || report.Truncated || report.SkippedRecent != want.listed-want.aborted {
+			t.Fatalf("sweep %d: %+v %v", i, report, err)
+		}
+		check(report.SkippedRecent)
+	}
+	r, err := env.store.Open(ctx, rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(io.LimitReader(r, int64(len(data)+1)))
+	if closeErr := r.Close(); err != nil || closeErr != nil || !bytes.Equal(got, data) {
+		t.Fatal("committed object changed", err, closeErr)
 	}
 }
