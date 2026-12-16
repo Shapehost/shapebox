@@ -49,7 +49,29 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 	if deleted < 1 || deleted+1 >= len(control.Assertions) || control.Assertions[deleted-1].ID != "teardown.checkpoint_delete" || control.Assertions[deleted+1].ID != "teardown.leaks" {
 		t.Fatal("expected source deletion between checkpoint cleanup and leak scan")
 	}
+	lastInput := slices.IndexFunc(control.Assertions, func(a Assertion) bool {
+		return a.Cycle == 100 && a.ID == "M0-10.input_after_resume"
+	})
+	if lastInput < 1 || control.Assertions[lastInput-1].AtSecond <= 0 {
+		t.Fatal("expected final input after app state")
+	}
 	for name, damage := range map[string]func(*Report){
+		"unassigned duplicate input": func(r *Report) {
+			a := r.Assertions[lastInput]
+			a.Cycle = 0
+			r.Assertions = slices.Insert(r.Assertions, lastInput, a)
+		},
+		"unassigned collection after teardown": func(r *Report) {
+			r.Assertions = append(r.Assertions, Assertion{ID: "M0-10.collect", Passed: true, AtSecond: r.FinishedAt.Sub(r.StartedAt).Seconds()})
+		},
+		"input before app state": func(r *Report) {
+			r.Assertions[lastInput].AtSecond = r.Assertions[lastInput-1].AtSecond / 2
+		},
+		"negative setup time": func(r *Report) { r.Assertions[0].AtSecond = -1 },
+		"missing input time":  func(r *Report) { r.Assertions[lastInput].AtSecond = math.NaN() },
+		"leak check after finish": func(r *Report) {
+			r.Assertions[deleted+1].AtSecond = r.FinishedAt.Sub(r.StartedAt).Seconds() + 1
+		},
 		"missing creation scan": func(r *Report) {
 			r.Teardown["operations"] = r.Teardown["operations"].([]string)[1:]
 		},
