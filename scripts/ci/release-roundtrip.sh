@@ -27,6 +27,14 @@ rm "$work/key"
 auth=(--trusted-key "$work/pub" --manifest "$base.manifest.json" --signature "$base.manifest.sig")
 python3 -IB scripts/release/verify-bootstrap-v4.py "${auth[@]}" \
     --companion "$base.shapebox" --version "$version" --openssl /usr/bin/openssl
+# Exercise the published shell chain with a fresh non-executable copy.
+# A unittest skip must not count as a native extraction.
+HOME="$work" SHAPEBOX_TEST_OPENSSL=/usr/bin/openssl \
+    SHAPEBOX_TEST_RELEASE_DIR="$work/out" SHAPEBOX_TEST_RELEASE_KEY="$work/pub" \
+    SHAPEBOX_TEST_EXECUTE_COMPANION=1 \
+    python3 -IB scripts/release/test_verify_bootstrap_v4.py -v \
+    RealBuild.test_readme_extracts_verified_companion 2>&1 | tee "$work/readme-test"
+grep -Fxq 'OK' "$work/readme-test"
 chmod 700 "$base.shapebox"
 args=("${auth[@]}" --archive "$base.tar.gz" --os linux --arch amd64)
 mkdir "$work/scratch"
