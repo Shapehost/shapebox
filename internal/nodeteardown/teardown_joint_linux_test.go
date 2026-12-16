@@ -128,8 +128,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 	}
 	// This fixture runs under /root on tmpfs. Bind its observed host
 	// separately from the production original-DATA identity check.
-	send(teardownproof.Installation{NodeID: q.NodeID, PlanDigest: ip.Digest, PlanFile: before.Install.InstallPlanFileSHA256,
-		Intent: before.Install.IntentSHA256, Complete: before.Install.CompleteSHA256, DataIdentity: sha256.Sum256(dvJSON(t, before.Host))})
+	originalInstall := teardownproof.Installation{NodeID: q.NodeID, PlanDigest: ip.Digest, PlanFile: before.Install.InstallPlanFileSHA256,
+		Intent: before.Install.IntentSHA256, Complete: before.Install.CompleteSHA256, DataIdentity: sha256.Sum256(dvJSON(t, before.Host))}
+	send(originalInstall)
 	var supplied jointtest.Review
 	receive(&supplied)
 	signed := supplied.Signed
@@ -289,14 +290,33 @@ func jointComparator(t *testing.T, history jointHistory) {
 				})
 				locked()
 				if name == "fresh comparison" {
-					evidence, compareErr := result.planEvidence(candidate)
-					if err != nil || compareErr != nil || evidence != retained || !p.installationLockMatches(host) {
-						t.Fatal("locked plan comparison failed", err, compareErr)
+					must(err)
+					fetch := func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+						locked()
+						refreshes++
+						if refreshes != 7 || ctx.Err() != nil {
+							t.Fatal("plan challenge order")
+						}
+						send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding})
+						var response jointtest.PairedRefreshResponse
+						receive(&response)
+						return response.Observation, response.Signature, nil
 					}
-					// Challenge again after comparing the plan and the final graph.
-					if _, err := review.pairedRefresh.refresh(ctx, authority); err != nil || !p.installationLockMatches(host) {
-						t.Fatal("final authority comparison", err)
+					confirm := func(expected pairedPlanEvidence) error {
+						return p.confirmPairedPlan(ctx, host, candidate, originalInstall, expected, *review.pairedRefresh, authority, fetch)
 					}
+					scope := p.pairedOutput
+					p.pairedOutput = nil
+					if confirm(retained) == nil || refreshes != 6 {
+						t.Fatal("detached review reached authority")
+					}
+					p.pairedOutput = scope
+					changed := retained
+					changed.binding.Plan[0] ^= 1
+					if confirm(changed) == nil || refreshes != 6 {
+						t.Fatal("changed plan reached authority")
+					}
+					must(confirm(retained))
 				}
 				if !slices.Equal(p.unattributed, blockers) {
 					t.Fatal("changed planner blockers")
@@ -337,7 +357,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 				if !errors.As(err, &refusal) || refusal.Reason != RefusalInventoryAuthorityRequired || refusal.Path != ws || checked.Status != "" {
 					t.Fatal("inventory plan passed check without fresh authority", err)
 				}
-				retained, err = result.planEvidence(candidate)
+				retained, err = result.planEvidence(candidate, originalInstall)
 				must(err)
 				for _, change := range []string{"body", "signature", "approval", "administrator", "successor", "response key", "no refresh"} {
 					altered := result
@@ -359,7 +379,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 					case "no refresh":
 						altered.responseKey = [32]byte{}
 					}
-					if got, failure := altered.planEvidence(candidate); failure == nil && got == retained {
+					if got, failure := altered.planEvidence(candidate, originalInstall); failure == nil && got == retained {
 						t.Fatal("accepted changed review", change)
 					}
 				}

@@ -271,7 +271,31 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					t.Fatal("expected second administrator", err)
 				}
 			}
-			observation, sig, err := refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
+			var observation teardownproof.PairedRevalidation
+			var sig []byte
+			if (challenge.Plan != nil) != (i == 6) {
+				t.Fatal("wrong paired challenge type", i)
+			}
+			if challenge.Plan != nil {
+				answer := func(binding teardownproof.PairedPlan, signer teardownReviewSigner) (teardownproof.PairedRevalidation, []byte, error) {
+					return refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, challenge.Nonce, binding)
+				}
+				for k := 0; k < 6; k++ {
+					changed := *challenge.Plan
+					fields := []*[32]byte{&changed.PlanFile, &changed.Intent, &changed.Complete, &changed.DataIdentity, &changed.Signature, &changed.ResponseKey}
+					fields[k][0] ^= 1
+					got, bad, err := answer(changed, func(context.Context, []byte) ([]byte, error) {
+						t.Fatal("changed installation reached signer")
+						return nil, nil
+					})
+					if err == nil || got != (teardownproof.PairedRevalidation{}) || bad != nil {
+						t.Fatal("changed plan pins returned evidence")
+					}
+				}
+				observation, sig, err = answer(*challenge.Plan, sign)
+			} else {
+				observation, sig, err = refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
+			}
 			if i == 8 {
 				if err == nil || observation != (teardownproof.PairedRevalidation{}) || len(sig) != 0 || ctx.Err() != nil {
 					t.Fatal("paired demotion failed to stop disclosure", err)

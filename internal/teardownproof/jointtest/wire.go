@@ -39,6 +39,7 @@ type Review struct {
 	Witness                        []byte
 }
 type Challenge struct {
+	Plan    *teardownproof.PairedPlan `json:",omitempty"`
 	Nonce   [32]byte
 	Refresh bool
 }
