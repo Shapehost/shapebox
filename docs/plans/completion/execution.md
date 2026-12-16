@@ -3804,3 +3804,37 @@ At `ff733f525`, both record files and their directory are synced in each
 family. Injected I/O errors at all six barriers refused the comparison.
 Ten Linux ARM64 tests including both journal guards passed three times
 without skips. No live retry was attempted.
+
+### Android candidate and stopped-node checks on 16 December 2026
+
+At `a5c99d848`, the [disposable builder](../../runbooks/release-n-lab02-install-tooling.md#prepare-a-disposable-android-build-guest-offline)
+compared the exact verification output with the independently recorded
+candidate name and reviewed manifest. The test exercised the real CLI
+formatter with simulated files. All 56 offline builder, admission and
+Android release tests passed. The [failed install](../../reports/android-builder-2026-12-16.md)
+still has no candidate disks. Disk readback and node qualification remain open.
+
+At `a825b8299`, the [upgrade continuity review](../../design/node-service-upgrade.md)
+refused 24 cases that previously accepted unexpected cgroups or freezer
+state. All 81 Linux ARM64 upgrade tests passed three times with synthetic
+observations. Installed service health, freeze, drain and interruption
+recovery remain open.
+
+The [retained receipt replay](../../reports/android-builder-2026-12-16.md#replay-of-the-retained-15-december-receipt)
+also matched the 15 December archive and all 14 payload hashes.
+It provides no evidence of a current Android installation.
+
+At `62ac40068`, the [stop verification check](../../design/authorized-stop-retry.md)
+compared the prepared disks, workspace, work directory and original jail
+descriptor. Four Linux ARM64 tests passed three times with 24 ownership
+cases per run. The broader suite passed 76 checks and skipped a real boot.
+Metadata cannot prove uninterrupted ownership. Retry remains disabled.
+
+### Revocation persistence on 16 December 2026
+
+At `65f07ff25`, the [Linux restart test](../../reports/m1-inventory-2026-12-14.md#revocation-marker-write-interruption-on-16-december-2026)
+injected errors before and after the marker rename. A fresh client
+received the refusal again when the marker was absent and stopped
+locally when it was visible. Three runs of the three selected tests
+passed with a simulated control plane. Installed restart policy and
+power loss remain unverified.

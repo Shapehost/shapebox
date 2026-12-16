@@ -456,21 +456,29 @@ complete two independent checks and stop on any mismatch.
    `bin/guest-agent` pin. The candidate check hashes the disk as a whole
    and never opens its filesystem.
 
-For the first check, copy only the verified manifest to a single-link
-regular file with mode 0600 on the Mac outside the plan bundle. Set `MANIFEST` to its absolute
-path and `MANIFEST_SHA256` to the `pins.SHA256SUMS` value from the separate
-`candidate-verify` receipt. Use the original release and bundle variables.
+For the first check, retain the exact `candidate-verify` stdout including
+the final newline. Copy it and the verified manifest into two private,
+single-link regular files with mode 0600 on the Mac outside the bundle.
+Set `CANDIDATE_RECEIPT` and `MANIFEST` to their respective absolute paths.
+Set `CANDIDATE_NAME` from the directory basename recorded independently
+when the build finished and `MANIFEST_SHA256` from `pins.SHA256SUMS` in
+the separate verification output. Use the original release and bundle variables.
 
 ```sh
 python3 -IB scripts/lab/android_disposable_builder.py verify \
   --rev "$REV" --day "$DAY" --tools "$TOOLS" \
   --record-sha256 "$RECORD_SHA256" --directory "$BUNDLE" \
   --plan-sha256 "$PLAN_SHA256" --candidate-manifest "$MANIFEST" \
-  --candidate-manifest-sha256 "$MANIFEST_SHA256"
+  --candidate-manifest-sha256 "$MANIFEST_SHA256" \
+  --candidate-receipt "$CANDIDATE_RECEIPT" --candidate-name "$CANDIDATE_NAME"
 ```
 
-Check that the receipt includes the expected `candidate_manifest_sha256`
-and still says `qualified: false`.
+Compare `candidate_receipt_sha256` and `candidate_manifest_sha256` against
+the two retained files. The result must still say `qualified: false`.
+This offline comparison reconstructs the exact B.3a output from the
+reviewed manifest, candidate name, release agent and kernel pin. It
+cannot establish who produced the receipt or verify disk contents.
+Older manifest-only checks omit the receipt digest.
 
 For the second check, keep the image unmounted and free of writers on
 the disposable build guest. Use Bash with `debugfs` from the trusted
