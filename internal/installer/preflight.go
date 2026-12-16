@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -216,9 +217,15 @@ func parseMount(data []byte, path string) (id, fs string, err error) {
 		if !ok {
 			return "", "", errors.New("malformed mountinfo")
 		}
-		fields, tail := strings.Fields(left), strings.Fields(right)
-		if len(fields) < 6 || len(tail) < 3 {
-			return "", "", errors.New("short mountinfo")
+		// mountinfo uses ASCII spaces as separators. Unicode whitespace
+		// in the mount root or mount point is part of the path.
+		fields, tail := strings.Split(left, " "), strings.Split(right, " ")
+		if len(fields) < 6 || len(tail) != 3 || slices.Contains(fields, "") || slices.Contains(tail, "") ||
+			strings.ContainsAny(line, "\x00\t") {
+			return "", "", errors.New("malformed mountinfo fields")
+		}
+		if mountID, err := strconv.ParseUint(fields[0], 10, 64); err != nil || mountID == 0 {
+			return "", "", errors.New("invalid mount ID")
 		}
 		mount, e := unescapeMount(fields[4])
 		if e != nil {

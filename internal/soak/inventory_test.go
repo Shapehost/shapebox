@@ -123,6 +123,17 @@ func TestCollectInventoryReadsEveryKind(t *testing.T) {
 	}
 }
 
+func TestInventoryMountPathWhitespace(t *testing.T) {
+	f := newNodeFixture(t)
+	base := f.collect("lab02")
+	raw := readFile(t, filepath.Join(f.root, "proc/self/mountinfo"))
+	f.file("proc/self/mountinfo", raw+"300 25 8:1 /other\u00a0/run/user/0 /work\u2003dir rw - ext4 /dev/vol\u00a0name rw\n")
+	diff := CompareInventories(base, f.collect("lab02"))
+	if diff.Status != InventoryLeaked || !reflect.DeepEqual(diff.Leaked[KindMount], []string{"/work\u2003dir ext4 /dev/vol\u00a0name"}) {
+		t.Fatalf("missing mount: %+v", diff)
+	}
+}
+
 func TestCompareInventoriesTyped(t *testing.T) {
 	f := newNodeFixture(t)
 	f.addVM(1)

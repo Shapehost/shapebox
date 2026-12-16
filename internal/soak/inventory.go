@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -219,8 +220,10 @@ func mounts(path string) ([]string, error) {
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	for sc.Scan() {
 		pre, post, ok := strings.Cut(sc.Text(), " - ")
-		a, b := strings.Fields(pre), strings.Fields(post)
-		if !ok || len(a) < 5 || len(b) < 2 {
+		// Unicode whitespace in the bind source must not shift the target
+		// into a different inventory class or into the login ignore list.
+		a, b := strings.Split(pre, " "), strings.Split(post, " ")
+		if !ok || len(a) < 6 || len(b) < 3 || slices.Contains(a, "") || slices.Contains(b, "") {
 			return nil, errors.New("malformed mountinfo line")
 		}
 		out = append(out, a[4]+" "+b[0]+" "+b[1])
