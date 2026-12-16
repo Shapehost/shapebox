@@ -92,9 +92,19 @@ func TestAuditReviewRetained(t *testing.T) {
 		}
 		return *report.ProposedCut
 	}
-	if r := verify(); r.Events != 4 || r.PreviousBoundary != 2 || r.Boundary != 4 || r.WouldRemoveYounger != 1 || r.WouldKeepExpired != 1 || r.Future != 1 || r.Expired != 2 || r.DeletionAuthorized || r.HoldStatus != "unknown" {
+	baseline := verify()
+	if r := baseline; r.Events != 4 || r.PreviousBoundary != 2 || r.Boundary != 4 || r.WouldRemoveYounger != 1 || r.WouldKeepExpired != 1 || r.Future != 1 || r.Expired != 2 || r.DeletionAuthorized || r.HoldStatus != "unknown" {
 		t.Fatal(r)
 	}
+	// Exact byte pins also work for a retained suffix without a final LF.
+	trimmed := strings.TrimSuffix(data, "\n")
+	values["rows-sha256"] = write(rows, trimmed)
+	values["rows-bytes"] = fmt.Sprint(len(trimmed))
+	if got := verify(); got != baseline {
+		t.Fatal("retained suffix changed with optional final LF omitted", got)
+	}
+	delete(values, "rows-bytes")
+	values["rows-sha256"] = write(rows, data)
 	reject := func(extra ...string) {
 		t.Helper()
 		if err := command(extra...); err == nil || out.Len() != 0 || strings.Contains(err.Error(), "sensitive-actor") || strings.Contains(err.Error(), dir) {
