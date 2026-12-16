@@ -66,7 +66,7 @@ installed assignment retains its own prerequisites and approval scope.
 ## L01H observer preparation
 
 The [offline derivation](../../scripts/lab/ckp22_format4.py) at
-`a4dc92da9` checks the original observer's full SHA-256 before applying
+`8c92db0cd` checks the original observer's full SHA-256 before applying
 single-occurrence substitutions. It derives one read-only candidate per
 [format 4 data layout](../runbooks/release-n-format4.md#bind-the-lab-data-mount).
 Each candidate admits exactly one state directory. Both use the installed
@@ -81,8 +81,9 @@ any diagnostics as private. Even a complete observation can show an
 inactive unit or a disagreement between the observer and control plane.
 It does not establish health, freshness, host approval or stack sanction.
 
-Run these checks in the trusted checkout. The command-line tool prints
-only the candidate digests and has no transport.
+Run the Python checks with each interpreter in the trusted checkout.
+Compare the output with the current rows below. The command-line tool
+prints only the candidate digests and has no transport.
 
 ```sh
 python3 -IB scripts/lab/test_ckp22_lab02_pins.py
@@ -91,12 +92,22 @@ python3 -IB scripts/lab/ckp22_format4.py
 go test -count=1 ./internal/hoststack
 ```
 
-| Layout | Candidate SHA-256 for comparison only |
+| Layout and revision | Candidate SHA-256 for comparison only |
 | --- | --- |
-| Default | `b1d4a6c390e930f429c6fba3e8de0cc2c6526c90c98a3fcb66cb89daaf0a3b09` |
-| Lab XFS | `a7a35acd0422d594f3b428deef5b144ea4f7401cb36a067ddfa6fb902aa4fa76` |
+| Default, current `8c92db0cd` | `2a679b1ba0a9a6b88903cb76915ebbd400628b2b7437e295cc1b9122f6e1feff` |
+| Lab XFS, current `8c92db0cd` | `67e4d774b779d5e860a68f31dc043bc4156a5c9450dd09d0d52fccf37684637a` |
+| Default, historical `a4dc92da9` | `b1d4a6c390e930f429c6fba3e8de0cc2c6526c90c98a3fcb66cb89daaf0a3b09` |
+| Lab XFS, historical `a4dc92da9` | `a7a35acd0422d594f3b428deef5b144ea4f7401cb36a067ddfa6fb902aa4fa76` |
 
-Python 3.9.6 and 3.12.13 produced identical digests and passed all four
+On 16 December, Python 3.9.6 and 3.12.13 produced identical current
+digests and each passed all six fixture tests and four original pin tests.
+The Go hoststack tests passed. The two new tests cover mountinfo parsing.
+Both layouts preserved exact mount target matches when paths contained
+Unicode separators, carriage returns or invalid UTF-8. On the default
+layout, empty, truncated or malformed input caused a refusal and left
+both artifacts' mount-point status unknown.
+
+At `a4dc92da9`, the same interpreters agreed on the historical digests and passed all four
 [fixture tests](../../scripts/lab/test_ckp22_format4.py). The tests used
 a relocated tree, fake PostgreSQL and systemd commands, and synthetic
 host inputs. Both layouts rejected the wrong root, host and user. A
