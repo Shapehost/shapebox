@@ -28,6 +28,13 @@ type RetentionReport struct {
 	Chain              string    `json:"chain"`
 }
 
+// Retention requires a nonzero event time represented exactly by the
+// signed Unix microseconds. Extra precision can change the cutoff decision
+// without changing the row hash. Hash-only replay has no age policy.
+func validRetentionTime(at time.Time) bool {
+	return !at.IsZero() && at.Equal(time.UnixMicro(at.UnixMicro()))
+}
+
 func (r *RetentionReport) observe(at time.Time) {
 	switch {
 	case !at.After(r.Cutoff):

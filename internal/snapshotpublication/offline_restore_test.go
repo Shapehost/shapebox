@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/snapshotexport"
@@ -161,6 +162,89 @@ func TestOfflineRestoreRequiresBackendCacheScope(t *testing.T) {
 			restore(first, "first", nil)
 			clear(first.objects)
 			restore(second, "second", ErrNotFound)
+		})
+	}
+}
+
+// A second pinned manifest can describe the same verified chunks but claim a
+// different whole-disk digest. Even a restore with only cache hits must hash
+// the bytes it writes and withhold the publication on a mismatch.
+func TestOfflineRestoreRechecksDiskDigestOnCacheHits(t *testing.T) {
+	for _, version := range []int{snapshotexport.Version, snapshotexport.VersionV2} {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			b, spec, pin, _ := interruptedPublication(t, version)
+			engine, err := New(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cache, err := snapshotexport.NewChunkCache(2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opt := snapshotexport.Options{Cache: cache, Scope: "replica"}
+			restore := func(s snapshotexport.SourceSpec, id, expectedPin string, want error) VersionedPublication {
+				t.Helper()
+				root := memoryOutput(make([]byte, spec.Root.Bytes))
+				data := memoryOutput(make([]byte, spec.Data.Bytes))
+				p, err := engine.RestoreVersionedPinnedToScratchWith(t.Context(), s, id, version, expectedPin, root, data, opt)
+				if !errors.Is(err, want) || len(b.puts) != 0 {
+					t.Fatalf("restore %s: error %v, want %v, puts %v", id, err, want, b.puts)
+				}
+				// Full-disk verification follows the last scratch write. An
+				// earlier manifest or chunk refusal would leave different bytes.
+				if digest(root) != spec.Root.SHA256 || digest(data) != spec.Data.SHA256 {
+					t.Fatal("scratch disks did not receive the original chunks")
+				}
+				if want != nil {
+					if p != (VersionedPublication{}) {
+						t.Fatal("failed restore returned a publication")
+					}
+				} else if p.ID != id || p.Version != version || p.ManifestSHA256 != expectedPin {
+					t.Fatal("wrong publication after successful restore")
+				}
+				return p
+			}
+
+			warm := restore(spec, publicationID, pin, nil)
+			const otherID = "44444444444444444444444444444444"
+			changed := spec
+			changed.Data.SHA256 = digest([]byte("different disk"))
+			var raw []byte
+			if version == snapshotexport.Version {
+				warm.V1.Data.SHA256 = changed.Data.SHA256
+				raw, err = warm.V1.Canonical()
+			} else {
+				warm.V2.Data.SHA256 = changed.Data.SHA256
+				raw, err = warm.V2.Canonical()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.objects[manifestKey(spec.ProjectID, otherID)] = raw
+
+			// Each subsequent restore must open exactly its own manifest.
+			// Refuse any attempt to fetch either chunk again.
+			for _, tc := range []struct {
+				spec    snapshotexport.SourceSpec
+				id, pin string
+				want    error
+			}{
+				{changed, otherID, digest(raw), snapshotexport.ErrIntegrity},
+				{spec, publicationID, pin, nil},
+			} {
+				opens := 0
+				b.openHook = func(key string) (io.ReadCloser, error) {
+					opens++
+					if key != manifestKey(tc.spec.ProjectID, tc.id) {
+						return nil, errInjected
+					}
+					return io.NopCloser(bytes.NewReader(b.objects[key])), nil
+				}
+				restore(tc.spec, tc.id, tc.pin, tc.want)
+				if opens != 1 {
+					t.Fatalf("restore %s: got %d opens, want one manifest", tc.id, opens)
+				}
+			}
 		})
 	}
 }

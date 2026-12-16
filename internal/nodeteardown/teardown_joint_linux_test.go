@@ -269,6 +269,16 @@ func jointComparator(t *testing.T, history jointHistory) {
 					result.requestSHA256 != sum(dvJSON(t, q)) || result.graphSHA256 != graph.SHA256() || result.checkpointSHA256 != "" {
 					t.Fatal("paired joint evidence mismatch", err)
 				}
+				// Independently supply the existing synthetic request to the
+				// normal read-only planner. The preview never exports one.
+				candidateEnv := f.env
+				candidateEnv.Inventory = ProductionEnvironment().Inventory
+				candidateEnv.InventoryRequest = &q
+				candidateEnv.InventoryRequestSHA256 = sum(dvJSON(t, q))
+				candidate, err := Build(ctx, candidateEnv, in)
+				if err != nil || !result.matchesPlan(candidate) || result.matchesPlan(plan) {
+					t.Fatal("review and independent planner evidence disagree", err, candidate.Unattributed)
+				}
 			} else if err != errInventoryPreview || !reflect.DeepEqual(plan, Plan{}) || !reflect.DeepEqual(result, pairedInventoryReview{}) {
 				t.Fatal("paired refusal exposed evidence", name, err)
 			}

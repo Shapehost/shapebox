@@ -2,18 +2,19 @@ package serviceinstall
 
 import (
 	"context"
+	"os"
 	"reflect"
 	"time"
 )
 
 // checkLockedNext is a read-only rehearsal. The operator supplies a protected
-// DATA path independently of the proposal. The lock ends with this review,
-// so a successful result cannot be reused as authorization for a later write.
-func (w upgradeIssuerWitness) checkLockedNext(ctx context.Context, path string, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, observe func(context.Context) (upgradeGenesisObservation, error)) error {
+// DATA path and pinned /opt descriptor independently of the proposal.
+// The lock ends with this review. Success cannot authorize a later write.
+func (w upgradeIssuerWitness) checkLockedNext(ctx context.Context, path string, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, observe func(context.Context) (upgradeGenesisObservation, error)) error {
 	if next.Review != "" {
 		return ErrRecoveryRequired
 	}
-	return w.checkLockedProposal(ctx, path, s, prior, rows, next, reviewed, nil, observe)
+	return w.checkLockedProposal(ctx, path, opt, s, prior, rows, next, reviewed, nil, observe)
 }
 
 // The operator supplies these separately from the proposal. DocumentSHA256
@@ -24,16 +25,16 @@ type upgradeProjectionApproval struct {
 	DocumentSHA256   string
 }
 
-func (w upgradeIssuerWitness) checkLockedProjectedNext(ctx context.Context, path string, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval upgradeProjectionApproval, observe func(context.Context) (upgradeGenesisObservation, error)) error {
+func (w upgradeIssuerWitness) checkLockedProjectedNext(ctx context.Context, path string, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval upgradeProjectionApproval, observe func(context.Context) (upgradeGenesisObservation, error)) error {
 	if next.Review == "" || len(next.Review) > maxUpgradeReview {
 		return ErrRecoveryRequired
 	}
-	return w.checkLockedProposal(ctx, path, s, prior, rows, next, reviewed, &approval, observe)
+	return w.checkLockedProposal(ctx, path, opt, s, prior, rows, next, reviewed, &approval, observe)
 }
 
 // Keep the same DATA lock across projection reconstruction, both witness
 // challenges, the live probe and the final journal comparison.
-func (w upgradeIssuerWitness) checkLockedProposal(ctx context.Context, path string, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval *upgradeProjectionApproval, observe func(context.Context) (upgradeGenesisObservation, error)) error {
+func (w upgradeIssuerWitness) checkLockedProposal(ctx context.Context, path string, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval *upgradeProjectionApproval, observe func(context.Context) (upgradeGenesisObservation, error)) error {
 	if upgradeReviewExpired(ctx) || observe == nil || next.Clock == nil || len(next.Observation) > 128<<10 || len(next.Plan) > maxJSON {
 		return ErrRecoveryRequired
 	}
@@ -51,6 +52,10 @@ func (w upgradeIssuerWitness) checkLockedProposal(ctx context.Context, path stri
 	defer data.Close()
 	root, err := lockedUpgradeDataStamp(data)
 	if err != nil || root.Dev != evidence.Host.DataDevice || root.Ino != evidence.Host.DataInode {
+		return ErrRecoveryRequired
+	}
+	destination, err := upgradeDestination(opt, plan.Binding.TargetAgentSHA256)
+	if err != nil {
 		return ErrRecoveryRequired
 	}
 	before, err := scanUpgradeJournal(data, nil)
@@ -96,6 +101,10 @@ func (w upgradeIssuerWitness) checkLockedProposal(ctx context.Context, path stri
 	// The issuer, journal and clock callbacks span more than the scanner's
 	// own double read. Compare identities as well as file contents.
 	after, err := scanUpgradeJournal(data, nil)
+	current, destErr := upgradeDestination(opt, plan.Binding.TargetAgentSHA256)
+	if destErr != nil || current != destination {
+		return ErrRecoveryRequired
+	}
 	final, statErr := lockedUpgradeDataStamp(data)
 	if err != nil || statErr != nil || root != final || !reflect.DeepEqual(before, after) || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired

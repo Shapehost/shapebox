@@ -183,7 +183,7 @@ func newLockedCatalogFixture(t *testing.T, name string) lockedCatalogFixture {
 }
 
 func TestUpgradeCatalogLockedReview(t *testing.T) {
-	for _, name := range []string{"initial", "after rollback", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "omitted consumption", "missing issuance"} {
+	for _, name := range []string{"initial", "after rollback", "installed and retained", "leftover directory", "leftover file", "dangling target", "missing releases", "linked releases", "unsafe releases", "detached opt", "replaced releases", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "omitted consumption", "missing issuance"} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newLockedCatalogFixture(t, name)
 			j, f, s, pin, prior, rows, w, raw := fixture.j, fixture.f, fixture.s, fixture.pin, fixture.prior, fixture.rows, fixture.w, fixture.raw
@@ -201,7 +201,28 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 			journalOK(t, json.Unmarshal([]byte(next.Review), &doc))
 			doc.Digest = ""
 			approval := upgradeProjectionApproval{Release: pin, DocumentSHA256: hash(upgradeJSON(t, doc))}
+			opt := upgradeFixtureOpt(t)
+			releases := filepath.Join(opt.Name(), filepath.Base(releaseRoot), "releases")
+			target := filepath.Join(releases, f.b.TargetAgentSHA256)
 			switch name {
+			case "installed and retained":
+				fixtureRetainedReleases(t, opt, f)
+			case "leftover directory":
+				journalOK(t, os.Mkdir(target, 0755))
+			case "leftover file":
+				journalOK(t, os.WriteFile(target, []byte("partial"), 0600))
+			case "dangling target":
+				journalOK(t, os.Symlink("missing", target))
+			case "missing releases":
+				journalOK(t, os.Remove(releases))
+			case "linked releases":
+				journalOK(t, os.Rename(releases, releases+".real"))
+				journalOK(t, os.Symlink(releases+".real", releases))
+			case "detached opt":
+				journalOK(t, os.Rename(opt.Name(), opt.Name()+".detached"))
+				journalOK(t, os.MkdirAll(releases, 0755))
+			case "unsafe releases":
+				journalOK(t, os.Chmod(releases, 0777))
 			case "changed approval":
 				reviewed = hash(nil)
 			case "changed document pin":
@@ -215,26 +236,35 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 			}
 			observe := func(context.Context) (upgradeGenesisObservation, error) {
 				probes++
+				if name == "replaced releases" {
+					journalOK(t, os.Rename(releases, releases+".old"))
+					upgradeFixtureReleaseDir(t, releases)
+				}
 				if *fixture.reads != 2 {
 					t.Fatal("probe outside challenges")
 				}
 				return upgradeGenesisObservation{NodeID: node, RuntimeTrustSHA256: hash(f.e.RuntimeTrust), CertificateExpires: f.e.CertificateExpires, Host: f.e.Host, Helper: hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: f.e.Generation, SHA256: f.e.Generation.SHA256()}}, nil
 			}
 			if name == "journal only" {
-				err = w.checkLockedNext(t.Context(), root, s, prior, rows, next, reviewed, observe)
+				err = w.checkLockedNext(t.Context(), root, opt, s, prior, rows, next, reviewed, observe)
 			} else {
-				err = w.checkLockedProjectedNext(t.Context(), root, s, prior, rows, next, reviewed, approval, observe)
+				err = w.checkLockedProjectedNext(t.Context(), root, opt, s, prior, rows, next, reviewed, approval, observe)
 			}
 			wantReads, wantProbes := 4, 1
 			switch name {
-			case "initial", "after rollback":
+			case "initial", "after rollback", "installed and retained":
 				journalOK(t, err)
 			default:
 				if err != ErrRecoveryRequired {
 					t.Fatal("accepted inconsistent review", err)
 				}
 				switch name {
-				case "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only":
+				case "leftover directory", "leftover file", "dangling target":
+					wantReads, wantProbes = 0, 0
+					if _, err := os.Lstat(target); err != nil {
+						t.Fatal("removed unrecorded destination", err)
+					}
+				case "missing releases", "linked releases", "unsafe releases", "detached opt", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only":
 					wantReads, wantProbes = 0, 0
 				case "archive drift":
 					wantReads, wantProbes = 2, 0

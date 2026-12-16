@@ -177,5 +177,5 @@ func (p *planner) reviewOrdinaryInventoryLocked(signed inventoryExport, review i
 	if err != nil || !checkpointLive(p.ctx) || request.walks != 3 || !hexDigest.MatchString(request.digest) || !hexDigest.MatchString(graphDigest) {
 		return zero, errInventoryPreview
 	}
-	return pairedInventoryReview{verifiedInventory: verified, requestSHA256: request.digest, graphSHA256: graphDigest}, nil
+	return pairedInventoryReview{verifiedInventory: verified, inventoryPlanBinding: inventoryPlanBinding{requestSHA256: request.digest, graphSHA256: graphDigest}}, nil
 }

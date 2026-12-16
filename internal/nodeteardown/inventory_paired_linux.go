@@ -102,7 +102,7 @@ func (p *planner) comparePairedInventoryLocked(signed inventoryExport, review in
 // An empty checkpoint digest denotes journal-only attribution.
 type pairedInventoryReview struct {
 	verifiedInventory
-	requestSHA256, graphSHA256 string
+	inventoryPlanBinding
 }
 
 func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inventoryReview, local inventoryObservation, host Host, revalidate func() bool) (pairedInventoryReview, error) {
@@ -229,5 +229,16 @@ func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inv
 	if err != nil || !checkpointLive(p.ctx) || request.walks != 3 || !hexDigest.MatchString(request.digest) || !hexDigest.MatchString(graphDigest) {
 		return pairedInventoryReview{}, errInventoryPreview
 	}
-	return pairedInventoryReview{verifiedInventory: verified, requestSHA256: request.digest, graphSHA256: graphDigest}, nil
+	binding := inventoryPlanBinding{requestSHA256: request.digest, graphSHA256: graphDigest}
+	if p.blockedDigest != "" {
+		var st unix.Stat_t
+		if unix.Fstat(pin.children[len(pin.children)-1], &st) != nil || st.Nlink == 0 || !checkpointLive(p.ctx) {
+			return pairedInventoryReview{}, errInventoryPreview
+		}
+		binding.blockedDigest = p.blockedDigest
+		binding.workspace = pin.descriptor.Components[len(pin.descriptor.Components)-1].Path
+		binding.identity = *identityOf(st)
+		binding.blockers = slices.Clone(p.unattributed)
+	}
+	return pairedInventoryReview{verifiedInventory: verified, inventoryPlanBinding: binding}, nil
 }

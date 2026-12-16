@@ -12,6 +12,11 @@ import (
 )
 
 func reflinkPinned(ctx context.Context, a Artifact, dest string, uid, gid uint32, clone func(int, int) error, limits ...int64) error {
+	return reflinkPinnedTimed(ctx, a, dest, uid, gid, clone, nil, artifactRootVerify, limits...)
+}
+
+func reflinkPinnedTimed(ctx context.Context, a Artifact, dest string, uid, gid uint32, clone func(int, int) error, launch *launchStageTimer, verify artifactStep, limits ...int64) error {
+	launch.artifact(artifactSetup)
 	maximum, e := artifactBound(limits)
 	if e != nil {
 		return e
@@ -35,21 +40,26 @@ func reflinkPinned(ctx context.Context, a Artifact, dest string, uid, gid uint32
 	}
 	defer out.Close()
 	// No full-copy fallback: a successful qualification must exercise FICLONE.
+	launch.artifact(artifactClone)
 	if e = clone(int(out.Fd()), int(src.Fd())); e != nil {
 		return e
 	}
+	launch.artifact(artifactSync)
 	if e = out.Sync(); e != nil {
 		return e
 	}
+	launch.artifact(verify)
 	if e = verifyArtifact(ctx, Artifact{Path: dest, SHA256: a.SHA256}, maximum); e != nil {
 		return e
 	}
+	launch.artifact(artifactSetup)
 	if e = out.Chown(int(uid), int(gid)); e != nil {
 		return e
 	}
 	if e = out.Chmod(0600); e != nil {
 		return e
 	}
+	launch.artifact(artifactSync)
 	if e = out.Sync(); e != nil {
 		return e
 	}

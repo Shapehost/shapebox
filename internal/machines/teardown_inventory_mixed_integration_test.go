@@ -327,6 +327,10 @@ func checkMixedSnapshotOwners(t *testing.T, history string, inspect mixedReview)
 	refuseMutation("original stop after restart acknowledgment", lateStop, fork.OperationID, 1)
 	refuseMutation("intermediate stop after restart acknowledgment", lateStop, fork.OperationID, 2)
 	refuseMutation("final stop after deletion", lateStop, fork.OperationID, 3)
+	refuseMutation("fork head stop request digest", `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex')
+ WHERE id=(SELECT operation_id FROM machine_stops WHERE create_operation_id=$1)`, head.OperationID)
+	refuseMutation("fork head stop extra field", `UPDATE operations SET desired_state=desired_state || '{"extra":true}'::jsonb
+ WHERE id=(SELECT operation_id FROM machine_stops WHERE create_operation_id=$1)`, head.OperationID)
 	for name, query := range map[string]string{
 		"stop completion owner":     `UPDATE machine_stops SET completion=jsonb_set(completion,'{machine_id}',to_jsonb(operation_id)) WHERE create_operation_id=$1`,
 		"stop completion time":      `UPDATE machine_stops SET completed_at=completed_at+interval '1 second' WHERE create_operation_id=$1`,

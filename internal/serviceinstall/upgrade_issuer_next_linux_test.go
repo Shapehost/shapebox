@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,11 +13,77 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func upgradeFixtureReleaseDir(t *testing.T, dir string) {
+	t.Helper()
+	journalOK(t, mkdirOwned(dir, 0755))
+	journalOK(t, os.Chown(dir, 0, 0))
+}
+
+func upgradeFixtureOpt(t *testing.T) *os.File {
+	t.Helper()
+	root := t.TempDir()
+	journalOK(t, os.Chown(root, 0, 0))
+	journalOK(t, os.Chmod(root, 0700))
+	service := filepath.Join(root, filepath.Base(releaseRoot))
+	for _, dir := range []string{service, filepath.Join(service, "releases")} {
+		upgradeFixtureReleaseDir(t, dir)
+	}
+	opt, err := os.Open(root)
+	journalOK(t, err)
+	t.Cleanup(func() { opt.Close() })
+	return opt
+}
+
+// Only the target agent digest must be absent. Match Apply's installed
+// hierarchy, including the 0555 executable and the archived "old" bytes
+// used by initialUpgradeFixture. No executable is started.
+func fixtureRetainedReleases(t *testing.T, opt *os.File, f *upgradeFixture) {
+	t.Helper()
+	releases := filepath.Join(opt.Name(), filepath.Base(releaseRoot), "releases")
+	if hash([]byte("old")) != f.e.Installed.Agent.SHA256 {
+		t.Fatal("installed agent fixture changed")
+	}
+	for _, content := range []string{"old", "retained"} {
+		digest := hash([]byte(content))
+		if digest == f.b.TargetAgentSHA256 {
+			t.Fatal("expected a fresh target release")
+		}
+		dir := filepath.Join(releases, digest)
+		upgradeFixtureReleaseDir(t, dir)
+		path := filepath.Join(dir, "node-agent")
+		journalOK(t, exclusive(path, []byte(content), 0555))
+		journalOK(t, os.Chown(path, 0, 0))
+		var before unix.Stat_t
+		journalOK(t, unix.Lstat(path, &before))
+		t.Cleanup(func() {
+			var after unix.Stat_t
+			journalOK(t, unix.Lstat(path, &after))
+			if after.Dev != before.Dev || after.Ino != before.Ino || after.Ctim != before.Ctim ||
+				after.Mode != unix.S_IFREG|0555 || after.Uid != 0 || after.Gid != 0 {
+				t.Fatal("review changed retained agent", digest)
+			}
+			raw, err := os.ReadFile(path)
+			journalOK(t, err)
+			if hash(raw) != digest {
+				t.Fatal("retained agent digest changed")
+			}
+		})
+	}
+	t.Cleanup(func() {
+		entries, err := os.ReadDir(releases)
+		journalOK(t, err)
+		if len(entries) != 2 {
+			t.Fatal("review changed release directory contents")
+		}
+	})
+}
+
 func TestUpgradeIssuerLockedNext(t *testing.T) {
-	for _, name := range []string{"stable", "missing runtime", "stable policy only", "policy only memory drift", "wrong DATA", "competing owner", "pending", "first refresh", "last refresh", "last clock", "short grant", "short certificate", "unreviewed", "stale", "future", "different trust", "different helper", "certificate changed", "different node", "different boot", "probe failure", "probe mutation", "probe rollback", "missing probe"} {
+	for _, name := range []string{"stable", "installed and retained", "missing runtime", "stable policy only", "policy only memory drift", "wrong DATA", "competing owner", "pending", "first refresh", "last refresh", "last clock", "late staging", "short grant", "short certificate", "unreviewed", "stale", "future", "different trust", "different helper", "certificate changed", "different node", "different boot", "probe failure", "probe mutation", "probe rollback", "missing probe"} {
 		t.Run(name, func(t *testing.T) {
 			j := newUpgradeJournal(t, 0)
 			root := j.data.Name()
+			opt := upgradeFixtureOpt(t)
 			journalOK(t, os.Chmod(root, 0700))
 			var st unix.Stat_t
 			journalOK(t, unix.Fstat(int(j.data.Fd()), &st))
@@ -45,6 +112,9 @@ func TestUpgradeIssuerLockedNext(t *testing.T) {
 			f.b.FromPlanSHA256 = p.Digest
 			f, catalog := archiveUpgrade(t, f, "new")
 			initialUpgradeFixture(t, f, catalog)
+			if name == "installed and retained" {
+				fixtureRetainedReleases(t, opt, f)
+			}
 			intent := installIntentBytes(*p)
 			complete := root + "/service-install/complete.json"
 			journalOK(t, os.WriteFile(root+"/service-install/intent.json", intent, 0600))
@@ -88,6 +158,9 @@ func TestUpgradeIssuerLockedNext(t *testing.T) {
 				}
 				if calls == 1 && name == "first refresh" || calls == 2 && name == "last refresh" {
 					replace()
+				}
+				if calls == 2 && name == "late staging" {
+					journalOK(t, os.Mkdir(filepath.Join(opt.Name(), filepath.Base(releaseRoot), "releases", f.b.TargetAgentSHA256), 0755))
 				}
 				if calls == 2 && name == "pending" {
 					pending()
@@ -167,14 +240,14 @@ func TestUpgradeIssuerLockedNext(t *testing.T) {
 			if name == "missing probe" {
 				observe = nil
 			}
-			err = w.checkLockedNext(t.Context(), root, s, head, []string{raw}, next, reviewed, observe)
+			err = w.checkLockedNext(t.Context(), root, opt, s, head, []string{raw}, next, reviewed, observe)
 			if name != "unreviewed" && name != "wrong DATA" && name != "missing probe" && name != "competing owner" && probes != 1 {
 				t.Fatal("missing probe", probes)
 			}
 			if (name == "policy only memory drift" || name == "missing runtime") && calls != 1 {
 				t.Fatal("invalid host evidence must stop review before the issuer refresh", calls)
 			}
-			if name == "stable" || name == "stable policy only" {
+			if name == "stable" || name == "stable policy only" || name == "installed and retained" {
 				journalOK(t, err)
 				if calls != 2 {
 					t.Fatal("missing refresh")
@@ -185,7 +258,7 @@ func TestUpgradeIssuerLockedNext(t *testing.T) {
 			if (name == "first refresh" || name == "last refresh" || name == "last clock") && !replaced {
 				t.Fatal("mutation not reached")
 			}
-			if (name == "pending" || name == "short grant" || name == "short certificate") && calls != 2 {
+			if (name == "pending" || name == "late staging" || name == "short grant" || name == "short certificate") && calls != 2 {
 				t.Fatal("missing refresh", calls)
 			}
 			if name != "competing owner" {

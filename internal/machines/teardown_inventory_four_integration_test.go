@@ -162,7 +162,7 @@ func TestTeardownFourOwnerSnapshotReview(t *testing.T) {
 
 	// Redirect just the warm fork to the other, equally real, deleted pair.
 	// A stale export must be withheld even if the substitution occurs during signing.
-	redirect := func(from, to string) {
+	redirect := func(t *testing.T, from, to string) {
 		t.Helper()
 		res, err := s.db.ExecContext(ctx, "UPDATE snapshot_restore_references SET snapshot_id=$1 WHERE snapshot_id=$2 AND operation_id=$3", to, from, warmFork.OperationID)
 		if err != nil {
@@ -177,20 +177,49 @@ func TestTeardownFourOwnerSnapshotReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	scope := teardownReviewScope{Schema: schema, Actor: "admin", NodeID: node, GenerationSHA256: q.GenerationSHA256, QualificationChallengeID: q.OperationID, InstallPlanSHA256: strings.Repeat("a", 64), Challenge: strings.Repeat("b", 64), Snapshot: 1, Key: [32]byte(pub)}
-	for _, during := range []bool{true, false} {
-		signed := false
-		got, err := s.reviewTeardownJournal(ctx, func(context.Context) (teardownReviewScope, error) { return scope, nil }, func(_ context.Context, b []byte) ([]byte, error) {
-			if !during || signed {
-				t.Fatal("invalid history reached signer")
+	// Each change is visible to the second transaction. Repeat the review
+	// with that same change in place so the first read must also refuse it.
+	refuse := func(t *testing.T, change func()) {
+		t.Helper()
+		for _, during := range []bool{true, false} {
+			signed := false
+			got, err := s.reviewTeardownJournal(ctx, func(context.Context) (teardownReviewScope, error) { return scope, nil }, func(_ context.Context, b []byte) ([]byte, error) {
+				if !during || signed {
+					t.Fatal("invalid history reached signer")
+				}
+				signed = true
+				change()
+				return ed25519.Sign(key, b), nil
+			}, time.Now)
+			if got != nil || !errors.Is(err, ErrConflict) || signed != during {
+				t.Fatal("changed history", during, signed, err)
 			}
-			signed = true
-			redirect(warmFork.SnapshotID, ordinaryFork.SnapshotID)
-			return ed25519.Sign(key, b), nil
-		}, time.Now)
-		if got != nil || !errors.Is(err, ErrConflict) || signed != during {
-			t.Fatal("crossed restore references", during, signed, err)
 		}
 	}
-	redirect(ordinaryFork.SnapshotID, warmFork.SnapshotID)
+	t.Run("crossed restore references", func(t *testing.T) {
+		refuse(t, func() { redirect(t, warmFork.SnapshotID, ordinaryFork.SnapshotID) })
+		redirect(t, ordinaryFork.SnapshotID, warmFork.SnapshotID)
+	})
+	for name, fork := range map[string]Command{"ordinary": ordinaryFork, "warm": warmFork} {
+		t.Run(name+" live reference", func(t *testing.T) {
+			var released time.Time
+			const reference = " WHERE operation_id=$1 AND snapshot_id=$2"
+			if err := s.db.QueryRowContext(ctx, "SELECT released_at FROM snapshot_restore_references"+reference, fork.OperationID, fork.SnapshotID).Scan(&released); err != nil {
+				t.Fatal(err)
+			}
+			setRelease := func(at any) {
+				t.Helper()
+				res, err := s.db.ExecContext(ctx, "UPDATE snapshot_restore_references SET released_at=$3"+reference, fork.OperationID, fork.SnapshotID, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := res.RowsAffected(); err != nil || n != 1 {
+					t.Fatal("expected one reference", n, err)
+				}
+			}
+			refuse(t, func() { setRelease(nil) })
+			setRelease(released)
+		})
+	}
 	checkSignedPairedReview(t, s, ctx, node, q.OperationID, proof)
 }

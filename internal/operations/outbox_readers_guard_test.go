@@ -38,6 +38,13 @@ const runtimeAgePrebuild = "CREATE INDEX CONCURRENTLY outbox_runtime_age ON outb
 var knownOutboxStatements = []outboxStatement{
 	{"migrations/upgrade_check.go", "outbox_events", "upgrade relation size from catalog only", true},
 	{"migrations/upgrade_check.go", runtimeAgePrebuild, "0101 index advice only", true},
+	{"internal/machines/teardown_assignment_read.go", `SELECT a.id,c.node_id,o.operation_id,d.operation_id
+ FROM auth_users a, node_capacities c, outbox_events o, machine_deletions d LIMIT 0`, "assignment schema pin (F7a): reader locks with zero rows", true},
+	{"internal/machines/teardown_assignment_read.go", `SELECT pg_catalog.count(*)=4
+ FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname::text=$1 AND c.relkind='r' AND c.relpersistence='p'
+ AND c.relname IN ('auth_users','node_capacities','outbox_events','machine_deletions')
+ AND c.oid=pg_catalog.to_regclass(pg_catalog.quote_ident(c.relname))`, "assignment schema pin (F7a): resolved table identities only", true},
 	{"internal/machines/teardown_assignment_read.go", `SELECT pg_catalog.set_config('search_path',
  pg_catalog.quote_ident(n.nspname) || ', pg_temp', true)
  FROM pg_catalog.pg_namespace n

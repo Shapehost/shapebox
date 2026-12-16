@@ -27,6 +27,30 @@ func (s *Store) readTeardownAssignments(ctx context.Context, actor, expectedSche
 	return s.readTeardownAssignmentsWithRefresh(ctx, actor, expectedSchema, authority, nil)
 }
 
+// Keep the four preflighted relations bound until this snapshot ends.
+// LOCK TABLE would require table-level grants on auth_users and
+// node_capacities. A zero-row projection takes ACCESS SHARE locks using
+// only the columns already granted to the reader. Check each resolved OID
+// against the expected permanent table after acquiring those locks.
+func pinTeardownAssignmentTables(ctx context.Context, tx *sql.Tx, schema string) error {
+	if _, err := tx.ExecContext(ctx, `SELECT a.id,c.node_id,o.operation_id,d.operation_id
+ FROM auth_users a, node_capacities c, outbox_events o, machine_deletions d LIMIT 0`); err != nil {
+		return err
+	}
+	var pinned bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.count(*)=4
+ FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname::text=$1 AND c.relkind='r' AND c.relpersistence='p'
+ AND c.relname IN ('auth_users','node_capacities','outbox_events','machine_deletions')
+ AND c.oid=pg_catalog.to_regclass(pg_catalog.quote_ident(c.relname))`, schema).Scan(&pinned); err != nil {
+		return err
+	}
+	if !pinned {
+		return ErrConflict
+	}
+	return nil
+}
+
 // Finish all external review before taking the second snapshot. An audit
 // append during that review invalidates the signed head even if unrelated
 // to this node. No database transaction is held across the callback.
@@ -75,6 +99,9 @@ func (s *Store) readTeardownAssignmentsWithRefresh(ctx context.Context, actor, e
 		}
 		if assignmentReviewExpired(ctx) {
 			return nil, ErrConflict
+		}
+		if err := pinTeardownAssignmentTables(ctx, tx, expectedSchema); err != nil {
+			return nil, err
 		}
 		var admin, cordoned bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM auth_users WHERE id=$1 AND platform_admin AND disabled_at IS NULL),

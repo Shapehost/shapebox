@@ -75,7 +75,11 @@ has not booted in either drill.
 
 [Local verification on 16 December](execution.md#local-verification-on-16-december)
 covers guarded membership changes, retained audit review, Android upload
-recovery and the ordinary teardown planner. The shared lab remains off
+recovery and the ordinary teardown planner. Later checks covered a
+[second audit cutoff](execution.md#audit-retention-rehearsal-on-16-december-2026),
+[stop requests](execution.md#stop-and-deletion-evidence-on-16-december-2026)
+and [release extraction and cached restores](execution.md#local-release-and-restore-evidence-on-16-december-2026).
+The shared lab remains off
 limits pending a new window. The 32 archive markers are still protected.
 
 The [native ARM64 browser run](../../reports/s10-compose-arm64-2026-12-15.md)

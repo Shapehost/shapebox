@@ -2711,3 +2711,86 @@ The [R4 controller rehearsal](../../reports/m1-format4-2026-12-13.md#offline-reh
 at `82409e5c1` separated two simulated inventory reads by 120.004492334
 seconds on a monotonic clock. Strict review rejected a one-nanosecond
 shortfall and altered evidence. Installed revocation remains open.
+
+### Locked review follow-up on 16 December 2026
+
+- S04 compared [separate planner evidence](../../reports/joint-inventory-2026-12-16.md#separate-candidate-plan-comparison)
+  in three complete joint runs. The [output parent tests](../../../internal/nodeteardown/inventory_output_linux_test.go)
+  at `59ab41775` passed three times on isolated Linux ARM64 using tmpfs.
+  No request was issued or file reserved. Independent authority, transfer
+  and installed teardown remain open.
+- S08 exercised the [release destination check](../../../internal/serviceinstall/upgrade_destination_linux.go)
+  at `4535dc69d` on isolated Linux ARM64. Both locked review suites passed
+  three times with 47 subtests per run. A second set at `7048e0c59`
+  passed three times with 49 subtests per run, including an installed
+  agent and a retained older release. These fixtures used temporary
+  directories and synthetic observations. Installed staging, interruption
+  and rollback remain open.
+
+The [alias checks](../../../internal/nodeteardown/inventory_output_linux_test.go)
+at `2811cb895` passed three times on Linux ARM64. They covered existing
+and missing protected roots using directory descriptors and simulated
+mount paths. No bind mount was created. The [artifact timing changes](../../observability.md)
+at `afd9f0727` passed ten focused Linux tests three times. The source
+order test required the complete Go source fixture. This did not exercise
+a live launch or identify the earlier interruption. LNX-25 stays open.
+
+### Audit retention rehearsal on 16 December 2026
+
+At `2ae1efeb6`, the opt-in PostgreSQL 16 [cadence test](../../../internal/audit/checkpoint_cadence_integration_test.go)
+verified 115,200 events against 58,756,095 bytes of signed checkpoints.
+The simulated five-minute schedule covered 400 days of checkpoint times.
+Event ages came from the database clock. Starting after sequence 57,601
+left 57,599 events. The [proposed cut](../../operator/audit.md#rehearse-a-later-cut-in-postgresql)
+through 57,701 flagged all 100 younger events. A conflicting signed head
+returned no coverage. The separate input capacity test verified 115,200
+synthetic signatures. The [zero timestamp test](../../../internal/audit/retention_time_integration_test.go)
+at `d67f9fa88` refused retention evidence. These tests left every row in
+place. Automatic expiry, erasure and independent custody remain open.
+
+### Stop and deletion evidence on 16 December 2026
+
+At `ea4b2f01b`, 26 PostgreSQL teardown tests passed with race detection.
+The [delete-triggered stop test](../../../internal/machines/teardown_inventory_implicit_integration_test.go)
+used the normal writer and rejected a different deletion ID even when
+the body, idempotency key and digest agreed with each other. A wrong
+key, wrong digest and extra field also failed. Explicit stop checks
+covered restarted owners, restored forks and a resumed source without
+a snapshot. Spontaneous stops retained their separate treatment.
+
+The four opt-in joint tests ran separately three times with the same
+source. All passed, including the combined four-owner case. This remains
+a private review with synthetic trust and no teardown authority.
+The [nine compression measurements](../../compressed-publications-memory.md)
+used separate macOS processes. They leave the installed memory gate open.
+
+### Local release and restore evidence on 16 December 2026
+
+At `8423abe48aabe1c81ff2aa2249bdeebedb4e7e3f`, the macOS ARM64 builder
+produced two identical Linux AMD64 format 4 packages for
+`v0.0.0-drill.1` with Go 1.27.3. Both builds used the same checkout,
+cache and disposable Ed25519 key. This checks repeatability on one
+builder. The key and temporary build trees were removed.
+
+| [Build-side comparison](../../runbooks/r8-fresh-install-drill.md#compare-the-transfer-before-installation) | SHA-256 |
+| --- | --- |
+| Archive | `f5577df7e9c217957f0769059eedd6a785bf1ea52ef8248e43b7a3997765a294` |
+| Authenticated manifest | `202385db1c59587442e9b3dcddcd2a3f7073760f5caa106f084c2f541389603e` |
+
+The native CLI verified and extracted the archive. The received-tree
+check verified 17 files without executing the Linux companion. Five
+[extraction replays](../../../internal/release/drill_replay_test.go)
+passed. All 19 Python bootstrap tests passed, including the opt-in check
+of this build.
+Both implementations refused printable backslash-x-zero-zero in place
+of the raw NUL. The offline settings test rebuilt five binaries and
+identified 29 distinct components. The guest agent digest matched the
+15 December Android disks. No release was published. Owner key custody,
+separate Linux transfer verification and installed acceptance remain open.
+
+[Read-ahead measurements](../../compressed-publications-memory.md)
+covered six additional cases without a cache. Independently, the
+[offline restore test](../../../internal/snapshotpublication/offline_restore_test.go)
+at `a6e7514c5` rejected a changed whole-disk digest with every chunk
+already cached. Both manifest formats passed the original replay.
+These checks do not qualify installed memory or independent storage.
