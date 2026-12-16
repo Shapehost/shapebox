@@ -46,12 +46,6 @@ func scanDeletion(row scanner) (Deletion, error) {
 	d.RequestedAt = d.RequestedAt.UTC()
 	return d, e
 }
-
-func deleteStopRequestBytes(machine, operation string) []byte {
-	raw, _ := json.Marshal(map[string]string{"machine_id": machine, "delete_operation_id": operation})
-	return raw
-}
-
 func (s *Store) Delete(ctx context.Context, actor, project, machine, key string) (result Deletion, replay bool, admissionErr error) {
 	var empty Deletion
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
@@ -411,4 +405,9 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 		return empty, false, e
 	}
 	return result, false, nil
+}
+
+func deleteStopRequestBytes(machine, operation string) []byte {
+	raw, _ := json.Marshal(map[string]string{"machine_id": machine, "delete_operation_id": operation})
+	return raw
 }
