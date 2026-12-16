@@ -164,3 +164,33 @@ of non-reclaimable memory. The renderer failure was recorded after
 The probe removed its fixture and the VM contained no remaining
 containers. The VM and its Docker context were removed. The original
 Docker context remained selected. Installed acceptance stays open.
+
+## PR 1188 package replay
+
+The ten [executor sources](../runbooks/m3-loopback-origin.md#current-executor-pins)
+matched merge `b955ba9fb7aad05b7f89e3e72fa9395034b72480`. The four
+[runner files](../runbooks/m3-loopback-origin.md#current-runner-pins)
+still matched `667b6e2347c19117119a3347dd42d25f7c3d1917`. All 27 runner
+tests passed. A disposable ARM64 Colima VM used four CPUs, 6 GiB RAM,
+a 16 GiB disk and the verified UID 501 image. Only the private work
+directory was shared. Colima logged that the host checkout path was
+unavailable inside the VM. The staged files were accessible.
+
+| Package | Staging manifest SHA-256 | Wrapper checks |
+| --- | --- | --- |
+| W1 | `c7376df032b38763524ee66bb373f3f94ed2f4f3f36514b96e729531529b0114` | 7/7 |
+| [BRW-27](../runbooks/m3-cold-navigation.md#reviewed-cold-package) | `ea0f9fca2a64eeb83aea52c130db31a519fb0ca7c9264c4ae587e2ef07122e77` | 7/7 |
+
+Both packages reproduced the independently staged template and manifest.
+All seven payload hashes per package matched. No live configuration was
+created. The standard synthetic workflow acknowledged initial startup,
+cold restart and deletion. It peaked at 505.7 MiB total and 480.1 MiB
+non-reclaimable. In the separate renderer termination case the adapter
+recorded failure during desktop control within 0.12 seconds, with peaks
+of 331.8 and 329.1 MiB respectively. Neither scenario recorded a cgroup
+OOM event or kill. Both guardian checks passed.
+
+The fixtures were removed and the dedicated Docker daemon reported no
+remaining containers. The VM and its context were removed. The original
+context stayed selected. Installed navigation, human review of the loaded
+page and real guest workflows remain open.
