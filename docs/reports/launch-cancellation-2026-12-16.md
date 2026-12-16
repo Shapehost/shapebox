@@ -197,3 +197,27 @@ go test -count=3 -shuffle=on -run "$pattern" ./internal/hostruntime
 
 This does not prove that cancellation can interrupt an in-flight write.
 Installed guest launch, exit recovery and physical reclamation remain open.
+
+## Cancelled repair of an incomplete restore route
+
+At `2ea23adfb`, a cancelled restore returned cancellation but removed
+the zero-length route before reaching admission. The [regression test](../../internal/hostruntime/persistent_snapshot_restore_liveness_linux_test.go)
+failed when it inspected the missing file. The same revision passed ten
+shuffled race runs each of the Unix disconnect, launch context and launch
+budget tests on macOS ARM64.
+
+At `77e39ccaf`, restore checks cancellation after taking the fleet lock
+and validating the request. It checks again immediately before unlinking
+a torn route. The test exercised both checks, found the empty file still
+present and completed replay with a fresh context. Once unlink begins,
+directory sync still runs to completion.
+
+Three shuffled runs of both tests below passed on Linux ARM64 with Go
+1.27.3. The isolated container used a temporary filesystem and copied
+the small disks because cloning was unavailable. The image had no machine
+ID. Neither selected test required host generation observation. The
+container was removed. Installed recovery remains open.
+
+```sh
+go test -count=3 -shuffle=on -run '^Test(SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords|FleetCanceledSnapshotRestoreRoute)$' ./internal/hostruntime
+```
