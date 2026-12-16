@@ -442,3 +442,37 @@ The fixture uses the same simulated enrollment and tmpfs identity as
 the preceding comparison. It does not persist a new plan format, supply
 independent signing custody or authorize an apply. Version 1 inventory
 plans still refuse execution.
+
+## Reload after the review writer exits
+
+At `360263269` the paired, warm and four-owner fixtures retained a
+[private record](../../internal/nodeteardown/inventory_plan_record_linux.go)
+containing a versioned header, a 32-byte
+[review digest](../../internal/teardownproof/paired_plan.go) and the canonical
+candidate plan. The digest covers all nine plan fields and the expected
+authority observation. The record carries no signed inventory body,
+administrator approvals or usable challenge response. The normal v1
+decoder rejected it.
+
+A [separate writer](../../internal/nodeteardown/inventory_plan_restart_linux_test.go)
+received the bounded bytes on stdin and wrote a new file on private
+tmpfs. After the writer exited the parent verified the single link,
+root ownership, mode 0600 and exact bytes. It cleared its candidate and
+comparison result. Under a new DATA lock the parent compared an external
+file hash and reconstructed the review from the current observations.
+The plan-specific challenge still had to succeed.
+
+The [record tests](../../internal/nodeteardown/inventory_plan_record_linux_test.go)
+rejected substituted plans, malformed bytes and changed authority,
+installation or workspace pins. The locked reload returned no plan or
+evidence for a wrong external pin, a changed review digest even with a
+recalculated file hash, or a different original DATA identity. None
+reached the final challenge.
+
+All seven joint scenarios passed in 18.807 seconds with the host race
+detector. PostgreSQL stopped. Both Go packages passed race tests on
+macOS and integration vet for Linux ARM64. The parent retained the
+external hash, original installation inputs and signed inventory.
+The writer exited, while the reviewer remained running. The test does
+not cover reviewer restart, independent custody, disk durability after
+power loss, production output or apply.

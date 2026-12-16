@@ -4506,3 +4506,19 @@ installations use identical plans. Unassigned history blocks teardown.
   the network pool. The corrected fixture uses an owner-only workspace.
   The final fleet scan precedes the last disk comparison. No automatic
   retry, second shutdown or terminal publication was enabled.
+
+### Installation review and apply restrictions on 16 December
+
+- At `3af9bc6dc` the [enrolled cases](../../reports/joint-inventory-2026-12-16.md#installation-baseline-before-redemption)
+  captured the original journal before redemption. At `487421d67`
+  [inventory-backed v1 apply](../../reports/joint-inventory-2026-12-16.md#inventory-backed-v1-apply-refusal)
+  refused fresh and interrupted runs while preserving completed receipt
+  checks. The [owner decision](../../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply)
+  requires the exact signed export, installation and workspace history
+  plus a fresh check of both administrators and unchanged history.
+- At `15d62065d` the private [plan-specific response](../../reports/joint-inventory-2026-12-16.md#plan-specific-control-plane-response)
+  covered the candidate and reviewed pins. At `360263269` the
+  [writer exit exercise](../../reports/joint-inventory-2026-12-16.md#reload-after-the-review-writer-exits)
+  required another locked review before the final challenge. The SQL
+  authority and workspace remain fixtures. INS-46 and L14 stay open.
+  No installed archive was changed.
