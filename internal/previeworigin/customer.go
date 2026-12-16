@@ -27,6 +27,7 @@ func reviewCustomerSites(dashboard string, bases []customerBase, reviews map[str
 	}
 	policies := make(map[string]Policy, len(bases))
 	sites := make(map[string]bool, len(bases))
+	registrations := make(map[string]bool, len(bases))
 	for _, base := range bases {
 		if _, exists := policies[base.project]; exists || !routeLabel.MatchString(base.project) {
 			return customerSites{}, ErrInvalid
@@ -43,6 +44,11 @@ func reviewCustomerSites(dashboard string, bases []customerBase, reviews map[str
 		if err != nil || site != review.site {
 			return customerSites{}, ErrInvalid
 		}
+		registration, err := p.customerRegistration("")
+		if err != nil || registrations[registration] {
+			return customerSites{}, ErrInvalid
+		}
+		registrations[registration] = true
 		// Ports and sibling names do not separate sites. Also reject
 		// overlapping allocations across a private public suffix.
 		for previous := range sites {
