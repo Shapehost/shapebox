@@ -180,6 +180,41 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 				}
 			}
 		},
+		"collection assertion outside final cycle": func(r *Report) {
+			var suspend float64
+			for i, a := range r.Assertions {
+				if a.Cycle == 100 && a.ID == "M0-10.suspend" {
+					suspend = a.AtSecond
+				}
+				if a.Cycle == 100 && a.ID == "M0-10.collect" {
+					delay := suspend + r.Cycles[99].TotalSeconds + 1 - a.AtSecond
+					for j := i; j < len(r.Assertions); j++ {
+						r.Assertions[j].AtSecond += delay
+					}
+					r.FinishedAt = r.FinishedAt.Add(time.Duration(math.Ceil(delay)) * time.Second)
+					return
+				}
+			}
+			t.Fatal("missing collection assertion")
+		},
+		"frame after app state": func(r *Report) {
+			var suspend float64
+			for _, a := range r.Assertions {
+				if a.Cycle != 100 {
+					continue
+				}
+				switch a.ID {
+				case "M0-10.suspend":
+					suspend = a.AtSecond
+				case "M0-10.app_state":
+					frames := slices.Clone(r.samples["checkpoint_resume_to_frame"])
+					frames[99] = a.AtSecond - suspend - r.Cycles[99].DwellSeconds + 1e-6
+					r.samples["checkpoint_resume_to_frame"] = frames
+					return
+				}
+			}
+			t.Fatal("missing app state assertion")
+		},
 		"frame before running": func(r *Report) {
 			frames := slices.Clone(r.samples["checkpoint_resume_to_frame"])
 			frames[99] = r.Cycles[99].ResumeSeconds / 2

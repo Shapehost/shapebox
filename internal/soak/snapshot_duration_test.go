@@ -20,7 +20,7 @@ func pressureEvent(origin time.Time, worker int, start, end time.Duration) Event
 }
 
 func TestSnapshotOverlapDuration(t *testing.T) {
-	info := RunInfo{Workers: 5, SteadyStart: at(0), DrainStart: at(1), Mix: Mix{Snapshot: 1, StoragePressure: 1}}
+	info := RunInfo{Workers: 5, MaxMachines: 5, SteadyStart: at(0), DrainStart: at(1), Mix: Mix{Snapshot: 1, StoragePressure: 1}}
 	// Three waits, two pressure commands. The intervals [2,8) and [3,7)
 	// each count once, including when several pairs or commands overlap.
 	events := []Event{
@@ -32,6 +32,13 @@ func TestSnapshotOverlapDuration(t *testing.T) {
 	}
 	got := snapshotWaits(info, events)
 	if got.Status != "measured" || got.Peak != 3 || got.DuringPressure != 3 || got.Overlap != 6 || got.OverlapDuringPressure != 4 {
+		t.Fatal(got)
+	}
+	// The five-way overlap ends before the reported interval, but still
+	// invalidates the run when the fleet could hold only four machines.
+	limited := info
+	limited.MaxMachines = 4
+	if got := snapshotWaitsBetween(limited, events, 6, 8); got.Status != "inconsistent" || got.Overlap != 0 {
 		t.Fatal(got)
 	}
 	clipped := snapshotWaitsBetween(info, events, 6, 8)

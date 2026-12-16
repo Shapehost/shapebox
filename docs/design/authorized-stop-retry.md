@@ -247,7 +247,7 @@ changed the project, desired state, request digest, observed result,
 revision or one of the three resource quantities. Each previously
 returned a signed approval. Each now returns a conflict and no approval.
 Restoring the original rows permits the pending request again.
-These tests use separate fixtures.
+These earlier tests used separate fixtures. The [joint test](#one-approval-across-processes) connects them.
 They do not retry disk I/O, publish a terminal or establish eligibility
 of any installed failure.
 
@@ -492,7 +492,7 @@ did not measure installed timing or issue a terminal.
 
 ## Remaining limits
 
-- Before connecting the private methods, exercise launch retention on a
+- Before connecting the private methods in production, exercise launch retention on a
   live guest and verify owner routing, network and cgroup absence, disk
   sync, source hashes and workspace sync. Implement approval
   delivery, current-key verification and publication barriers above.
@@ -561,5 +561,43 @@ mounts. Disk ownership fixtures required file ownership and access
 capabilities. Separately, three race-enabled PostgreSQL 16.16 runs of
 the [approval test](../../internal/machines/stop_verification_integration_test.go)
 passed, including all eight changes to the pending operation and its
-reservation. The database stopped. These tests did not deliver an approval
+reservation. The database stopped. These earlier runs did not deliver an approval
 between processes or enable production retry.
+
+## One approval across processes
+
+From the repository root, run
+`bash scripts/lab/stop-verification-joint-test.sh LOCAL_CONTEXT` as a
+non-root user with PostgreSQL 16 tools, Go and the pinned Alpine image
+already available in a local Docker context. The [runner](../../scripts/lab/stop-verification-joint-test.sh)
+creates a private Unix socket database and a Linux container without
+network or host mounts. It requires the named tests to pass and removes
+the disposable resources on exit.
+
+The [Linux fixture](../../internal/hostruntime/stop_verification_joint_linux_test.go)
+retains one helper session through a simulated shutdown and source timeout.
+The [parent](../../internal/machines/stop_verification_joint_integration_test.go)
+reconstructs the shutdown digest and checks the full challenge before
+requesting a signature against the pending stop. Only the public key,
+fixture identifiers, challenge, timing and approval cross the test pipes.
+The helper refuses a modified approval without spending the attempt.
+It spends the exact approval once, syncs both files, checks both sources,
+syncs the work directory and workspace, checks the fleet route again
+and refuses replay. The guest received one shutdown request. PostgreSQL
+still reported a pending stop and all reservations held.
+
+The first run refused an approval dated 1.69 ms before the challenge.
+The fixture now waits up to one second for the slower clock before
+requesting or checking a signature. It never rewrites signed times.
+A separate deterministic case verifies that even a valid signature dated
+one millisecond too early cannot spend the attempt or start storage I/O.
+Production time checks are unchanged.
+
+The [database tests](../../internal/machines/stop_verification_race_integration_test.go)
+also exercise lost commit acknowledgements, both orderings of approval
+and stopped observation, and commit or rollback of reservation changes
+and node revocation. They verify lock waits through PostgreSQL and require
+an empty approval on error. Approval before a stopped observation can
+succeed. Approval after that observation must fail. This ordering still
+requires a fresh publication check. The fixture does not establish
+installed timing, key rotation, production delivery or terminal publication.

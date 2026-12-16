@@ -160,7 +160,9 @@ func summarize(name string, values []float64) Measurement {
 		p := percentile(v, 95)
 		m.P95 = &p
 	}
-	if len(v) <= 10 {
+	// Frame latency is the only checkpoint duration not stored in Cycle.
+	// Retain the original order so each frame can be checked on replay.
+	if len(v) <= 10 || name == "checkpoint_resume_to_frame" {
 		m.Values = values
 	}
 	return m
