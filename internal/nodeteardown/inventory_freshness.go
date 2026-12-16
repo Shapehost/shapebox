@@ -27,8 +27,9 @@ type inventoryWitness struct {
 // observation is sufficient only when the journal and warm manifests
 // identify every owner. pairedAssignmentsMatch checks that exact set.
 type inventoryReview struct {
-	observe func(context.Context) (inventoryAuthority, error)
-	witness *inventoryWitness
+	observe      func(context.Context) (inventoryAuthority, error)
+	witness      *inventoryWitness
+	revalidation *inventoryRevalidation
 }
 
 // Keep the verified bytes themselves. Re-encoding the preview would lose
@@ -54,7 +55,10 @@ func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExpo
 	signed.Signature = bytes.Clone(signed.Signature)
 	// The unverified expiry can only narrow the independent deadline.
 	// verifyInventoryPreview authenticates the complete canonical body.
-	var window struct{ ExpiresAt int64 }
+	var window struct {
+		IssuedAt, ExpiresAt        int64
+		QualificationReceiptSHA256 string
+	}
 	deadline, bounded := ctx.Deadline()
 	if !bounded || deadline.After(time.Now().Add(5*time.Minute)) || json.Unmarshal(signed.Body, &window) != nil || deadline.After(time.Unix(window.ExpiresAt, 0)) {
 		return verifiedInventory{}, errInventoryPreview
@@ -70,6 +74,9 @@ func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExpo
 		}
 		return current, nil
 	}
+	if r.revalidation != nil && r.witness == nil {
+		return verifiedInventory{}, errInventoryPreview
+	}
 	var checkpointSHA256 string
 	var confirmCheckpoint func() bool
 	if r.witness != nil {
@@ -83,7 +90,26 @@ func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExpo
 		// Pass the same pinned witness key to the installed trust check,
 		// even if a callback later reuses the caller's key buffer.
 		walk.witnessKey = base64.RawURLEncoding.EncodeToString(w.key)
+		observe := r.observe
 		var initial teardownproof.AssignmentHead
+		if r.revalidation != nil {
+			v := *r.revalidation
+			e := v.expected
+			if !inventoryKeyPresent(v.key) || v.fetch == nil || bytes.Equal(v.key, w.key) || bytes.Equal(v.key, e.InventoryKey[:]) ||
+				e.IssuedAt != window.IssuedAt || e.ExpiresAt != window.ExpiresAt || e.QualificationReceiptSHA256 != window.QualificationReceiptSHA256 ||
+				e.ExportSHA256 != FileSHA256(signed.Body) {
+				return verifiedInventory{}, errInventoryPreview
+			}
+			v.key = bytes.Clone(v.key)
+			walk.revalidationKey = base64.RawURLEncoding.EncodeToString(v.key)
+			observe = func(ctx context.Context) (inventoryAuthority, error) {
+				current, err := r.observe(ctx)
+				if err != nil {
+					return inventoryAuthority{}, errInventoryPreview
+				}
+				return v.refresh(ctx, current, initial)
+			}
+		}
 		check := func() bool {
 			if expired() {
 				return false
@@ -103,7 +129,7 @@ func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExpo
 			if !check() {
 				return inventoryAuthority{}, errInventoryPreview
 			}
-			return w.source(ctx, r.observe, initial)()
+			return w.source(ctx, observe, initial)()
 		}
 		// Recheck the file after the last complete local comparison.
 		confirmCheckpoint = check
