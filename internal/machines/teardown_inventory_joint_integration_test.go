@@ -257,12 +257,9 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		// around fleet drift, journal drift and plan file replacement. Revoke one administrator
 		// between the first and second walks of another review.
 		var reviewed teardownproof.PairedPlan
-		// Model independent custody in supervisor memory. The second reviewer
-		// receives only the file digest and cannot set the original commitment.
-		var retained [32]byte
-		readCommitment := func(ctx context.Context) ([32]byte, error) {
-			return retained, ctx.Err()
-		}
+		// The restarted reviewer gets only the record digest. Its challenge
+		// cannot choose the supervisor's verification key or commitment.
+		var custody jointCustody
 		demote := pins.SecondAdmin
 		if starts[0].Warm {
 			demote = pins.Scope.Actor
@@ -287,18 +284,27 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				if !commandHash.MatchString(saved.Record) || !commandHash.MatchString(saved.Commitment) {
 					t.Fatal("invalid review record or plan digest")
 				}
-				if _, err := hex.Decode(retained[:], []byte(saved.Commitment)); err != nil || retained == [32]byte{} {
-					t.Fatal("missing original plan commitment")
+				var record, commitment [32]byte
+				if _, err := hex.Decode(record[:], []byte(saved.Record)); err != nil {
+					t.Fatal(err)
 				}
+				if _, err := hex.Decode(commitment[:], []byte(saved.Commitment)); err != nil {
+					t.Fatal(err)
+				}
+				custody = writeJointCustody(t, ctx, refresh.expected, record, commitment)
 				var reopened teardownproof.Installation
 				receive(&reopened)
 				if reopened != plan {
 					t.Fatal("installation changed across reviewer restart")
 				}
+				reloaded, _, err := custody.read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
 				send(struct {
 					Review jointtest.Review
 					Record string
-				}{review, saved.Record})
+				}{review, hex.EncodeToString(reloaded[:])})
 			}
 			var challenge jointtest.Challenge
 			receive(&challenge)
@@ -316,7 +322,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 			if challenge.Plan != nil {
 				answer := func(binding teardownproof.PairedPlan, signer teardownReviewSigner) (teardownproof.PairedRevalidation, []byte, error) {
-					return refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, challenge.Nonce, binding, readCommitment)
+					return refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, challenge.Nonce, binding, custody.commitment)
 				}
 				changed := *challenge.Plan
 				for k, field := range []*[32]byte{&changed.PlanFile, &changed.Intent, &changed.Complete, &changed.DataIdentity, &changed.Signature, &changed.ResponseKey, &changed.Plan, &changed.Request, &changed.Graph} {
@@ -367,6 +373,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("unexpected response to refused plan", failure)
 			}
 		}
+		readCommitment := custody.commitment
 		probe(readCommitment, func(context.Context, []byte) ([]byte, error) {
 			t.Fatal("demoted administrator reached plan signer")
 			return nil, nil
@@ -376,15 +383,22 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			t.Fatal("missing or changed custody reached signer")
 			return nil, nil
 		}
-		original := retained
+		original, err := readCommitment(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
 		probe(nil, noSign, false)
-		retained = [32]byte{}
-		probe(readCommitment, noSign, false)
-		retained = original
-		retained[0] ^= 1
-		probe(readCommitment, noSign, false)
-		retained = original
+		probe(func(context.Context) ([32]byte, error) { return [32]byte{}, nil }, noSign, false)
+		changed := original
+		changed[0] ^= 1
+		probe(func(context.Context) ([32]byte, error) { return changed, nil }, noSign, false)
 		probe(func(context.Context) ([32]byte, error) { return original, ErrConflict }, noSign, false)
+		wrong := custody
+		wrong.scope[0] ^= 1
+		probe(wrong.commitment, noSign, false)
+		wrong = custody
+		wrong.key[0] ^= 1
+		probe(wrong.commitment, noSign, false)
 		// Change only the read following each witnessed SQL scan. The first
 		// refusal must precede signing. The second must discard the signature.
 		for _, tc := range []struct{ read, signs int }{{2, 0}, {4, 1}} {
@@ -404,14 +418,46 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatalf("custody drift at read %d: %d reads and %d signatures", tc.read, reads, signs)
 			}
 		}
+		// Corrupt the signed commitment in place, then lose the signature
+		// during signing. Only the original complete record may recover.
+		envelope, err := os.ReadFile(custody.path)
+		if err != nil || len(envelope) != jointCustodySize {
+			t.Fatal("custody fixture", err)
+		}
+		overwrite := func(data []byte) {
+			t.Helper()
+			if err := os.WriteFile(custody.path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Neither a missing file nor a byte-identical copy at the same
+		// path can stand in for the writer's original file.
+		aside := custody.path + ".original"
+		if err := os.Rename(custody.path, aside); err != nil {
+			t.Fatal(err)
+		}
+		probe(readCommitment, noSign, false)
+		overwrite(envelope)
+		probe(readCommitment, noSign, false)
+		if err := os.Rename(aside, custody.path); err != nil {
+			t.Fatal(err)
+		}
+		probe(readCommitment, sign, true)
+		corrupt := bytes.Clone(envelope)
+		corrupt[jointCustodyBody-1] ^= 1
+		overwrite(corrupt)
+		probe(readCommitment, noSign, false)
+		overwrite(envelope)
+		truncated := false
 		probe(readCommitment, func(ctx context.Context, b []byte) ([]byte, error) {
-			retained[0] ^= 1
+			overwrite(envelope[:jointCustodyBody])
+			truncated = true
 			return sign(ctx, b)
 		}, false)
-		if retained == original {
+		if !truncated {
 			t.Fatal("missed custody change during signing")
 		}
-		retained = original
+		overwrite(envelope)
 		probe(readCommitment, sign, true)
 		// Change the same fixture role while the external signer holds the message.
 		calls := 0
