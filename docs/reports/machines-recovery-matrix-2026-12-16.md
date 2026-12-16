@@ -44,6 +44,10 @@ recovery objectives, a guest boot or independent host recovery.
 At `3bad69cde3b3f88a44261bdd98ee8c6b021d269d` both outage cases
 passed inside the full machines command using password-authenticated
 loopback PostgreSQL 16.16. The proxy had a TCP endpoint for the outage.
+The command passed in 2,085.438 seconds with 830 top-level passes,
+nine skips and zero failures. No test schemas remained. Each skipped
+test name matched a separate pass on this revision using the fixtures
+below. These runs used macOS ARM64 and isolated local services.
 
 Separate runs on the same revision passed publication collection,
 scheduled disk recovery and control plane recovery. Each passed the

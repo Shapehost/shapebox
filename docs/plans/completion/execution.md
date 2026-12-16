@@ -4182,7 +4182,9 @@ The [pending stop checks](../../reports/m2-lifecycle-review-2026-12-14.md)
 require the admitted operation and reservation before releasing compute.
 A resumed machine retained its storage holds and replayed the historical
 stop after cleanup. The [local restore repeat](../../reports/machines-recovery-matrix-2026-12-16.md#repeat-with-loopback-postgresql)
-covered the two database outage cases and a disposable managed restore.
+passed 830 top-level tests including both database outage cases. All
+nine skipped tests passed separately on the same revision, including
+the disposable managed restore seed.
 
 At `72f084342` seven recovery account tests passed, including collection
 under restricted PostgreSQL grants. At `35b45c22d` all 46 release source
