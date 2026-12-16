@@ -1,0 +1,50 @@
+# Linux guest agent comparison, 16 December 2026
+
+**M2-02 remains in progress.** Both [15 December Linux templates](desktop-rebuild-2026-12-15.md)
+contain the previous guest agent. Rebuild minimal and desktop from the selected release
+before using either for installed acceptance.
+
+| Agent source | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Minimal and desktop inventories at `4b4fd2469` | 7,951,955 | `3ef8ab89a22bc9bb6f79c70878422afb021351fdc603ca3b26d16cef19942567` |
+| Local build at `3814e4fca43e2b99a00538623b8d6368ff7de005` | 7,952,131 | `5214cae0ba696b202422da2e9e34975384a8b8d9f57d165defe4036bf96beb7c` |
+
+The [minimal and desktop inventory commands](desktop-rebuild-2026-12-15.md#offline-software-inventories)
+reproduced both SPDX documents byte for byte from the retained records.
+This comparison did not read disk images. The new agent matches the
+[public revision used for Android preparation](android-builder-2026-12-16.md#release-and-inputs).
+The shared [Android mount parser](../../internal/guestprotocol/android_linux.go)
+changed between revisions. The digest change alone says nothing about wire compatibility.
+
+## Source checks
+
+From the repository root at `3814e4fca`, run with Go 1.27.3 on macOS ARM64.
+
+```sh
+set -eu
+out=$(mktemp -d)
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath \
+  -buildvcs=false -ldflags=-buildid= -o "$out/agent" ./cmd/guest-agent
+wc -c < "$out/agent"
+shasum -a 256 "$out/agent"
+rm "$out/agent"
+rmdir "$out"
+go test -p 1 -race -v -count=1 ./internal/runtimeprofile ./internal/guestprotocol ./internal/guestbootstrap ./internal/guestdesktop
+```
+
+All 26 top-level tests passed without skips. The race tests ran on macOS.
+The Linux agent was cross-compiled only. Both [minimal](../../scripts/lab/build-linux-rootfs.sh)
+and [desktop](../../scripts/lab/build-desktop-rootfs.sh) builders are unchanged since
+`4b4fd2469`. Each writes an ext4 mount for `/dev/vdb` at `/data`.
+Desktop uses `/data/home/desktop`. The [runtime profile](../../internal/hostruntime/profile.go)
+requires distinct pinned artifact paths and verifies SHA-256 digests.
+
+## Installed evidence still needed
+
+The [earlier minimal peers](m2-qualified-linux-base-2026-11-13.md#two-peer-actual-acceptance)
+shared a host. The [desktop cold restart](m3-lab02-step3-rerun9-2026-11-19.md)
+used an earlier release. For each new pair, bind the release and embedded agent,
+exercise the guest protocol, verify separate writable root and data disks,
+check package and file persistence across cold restart, recheck immutable
+sources and verify cleanup. Check desktop home placement in the running guest.
+Independent two-host qualification remains open.
