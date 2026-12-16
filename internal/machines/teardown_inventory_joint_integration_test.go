@@ -253,8 +253,23 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		seen := map[[32]byte]bool{}
 		sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(refreshSigner, b), nil }
 		// Two reviews with three fresh walks each, one final challenge
-		// after plan comparison, then revoke the second administrator
+		// after plan comparison, then revoke one administrator
 		// between the first and second walks of another review.
+		var reviewed teardownproof.PairedPlan
+		demote := pins.SecondAdmin
+		if starts[0].Warm {
+			demote = pins.Scope.Actor
+		}
+		setAdmin := func(active bool) {
+			t.Helper()
+			result, err := db.ExecContext(ctx, "UPDATE auth_users SET platform_admin=$2 WHERE id=$1 AND platform_admin<>$2", demote, active)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := result.RowsAffected(); err != nil || n != 1 {
+				t.Fatal("expected one administrator transition", err)
+			}
+		}
 		for i := 0; i < 9; i++ {
 			if i == 3 {
 				// Keep the record digest outside the reviewer's scratch directory.
@@ -282,13 +297,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 			seen[challenge.Nonce] = true
 			if i == 8 {
-				result, err := db.ExecContext(ctx, "UPDATE auth_users SET platform_admin=false WHERE id=$1 AND platform_admin", pins.SecondAdmin)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if n, err := result.RowsAffected(); err != nil || n != 1 {
-					t.Fatal("expected second administrator", err)
-				}
+				setAdmin(false)
 			}
 			var observation teardownproof.PairedRevalidation
 			var sig []byte
@@ -311,7 +320,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 						t.Fatal("changed plan pins returned evidence")
 					}
 				}
-				observation, sig, err = answer(*challenge.Plan, sign)
+				reviewed = *challenge.Plan
+				observation, sig, err = answer(reviewed, sign)
 			} else {
 				observation, sig, err = refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
 			}
@@ -324,6 +334,44 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 			send(jointtest.PairedRefreshResponse{Observation: observation, Signature: sig})
 		}
+		// Reuse every previously accepted plan field with a fresh challenge.
+		// The issuer must check both administrators again before signing.
+		probe := func(signer teardownReviewSigner, want bool) {
+			t.Helper()
+			var fresh [32]byte
+			rand.Read(fresh[:])
+			if fresh == [32]byte{} || seen[fresh] || reviewed == (teardownproof.PairedPlan{}) {
+				t.Fatal("missing fresh plan challenge")
+			}
+			seen[fresh] = true
+			got, signature, failure := refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, fresh, reviewed)
+			if want {
+				msg, err := refresh.expected.PlanMessage(reviewed, fresh)
+				if err != nil || failure != nil || got != refresh.expected || !ed25519.Verify(refreshKey, msg, signature) {
+					t.Fatal("plan control failed", err, failure)
+				}
+			} else if failure != ErrConflict || got != (teardownproof.PairedRevalidation{}) || signature != nil || ctx.Err() != nil {
+				t.Fatal("plan accepted after administrator demotion", failure)
+			}
+		}
+		probe(func(context.Context, []byte) ([]byte, error) {
+			t.Fatal("demoted administrator reached plan signer")
+			return nil, nil
+		}, false)
+		setAdmin(true)
+		probe(sign, true)
+		// Change the same fixture role while the external signer holds the message.
+		calls := 0
+		probe(func(ctx context.Context, b []byte) ([]byte, error) {
+			calls++
+			setAdmin(false)
+			return sign(ctx, b)
+		}, false)
+		if calls != 1 {
+			t.Fatal("missed administrator transition during signing")
+		}
+		setAdmin(true)
+		probe(sign, true)
 	} else {
 		set, _ := fixtureAssignment(scope, first)
 		set.Owners[0].HeadOperationID = head.OperationID

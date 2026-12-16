@@ -232,7 +232,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 		if history == jointMixed {
 			cases = append(cases, comparison{"crossed fork terminals", 1, 0, 0})
 		}
-		cases = append(cases, comparison{"replayed refresh", 1, 0, 0}, comparison{"second admin demoted", 2, 0, 1})
+		cases = append(cases, comparison{"replayed refresh", 1, 0, 0}, comparison{"admin demoted", 2, 0, 1})
 		refreshKey, err := hex.DecodeString(os.Getenv("SHAPEBOX_TEST_REFRESH_KEY"))
 		must(err)
 		var previous jointtest.PairedRefreshResponse
@@ -258,7 +258,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 				}
 				return current, nil
 			}}
-			if name == "stable" || name == "fresh comparison" || name == "replayed refresh" || name == "second admin demoted" {
+			if name == "stable" || name == "fresh comparison" || name == "replayed refresh" || name == "admin demoted" {
 				review.pairedRefresh = &pairedInventoryRevalidation{expected: supplied.PairedRefresh, key: refreshKey,
 					fetch: func(ctx context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
 						locked()
@@ -344,6 +344,8 @@ func jointComparator(t *testing.T, history jointHistory) {
 					refuseRecord(record, recordPin, replaced)
 					candidate, retained, err = p.reopenPairedRecord(record, recordPin, originalInstall)
 					must(err)
+					var accepted jointtest.PairedRefreshResponse
+					var acceptedNonce [32]byte
 					fetch := func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
 						locked()
 						refreshes++
@@ -351,9 +353,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 							t.Fatal("plan challenge order")
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding})
-						var response jointtest.PairedRefreshResponse
-						receive(&response)
-						return response.Observation, response.Signature, nil
+						receive(&accepted)
+						acceptedNonce = nonce
+						return accepted.Observation, accepted.Signature, nil
 					}
 					confirm := func(expected pairedPlanEvidence) error {
 						return p.confirmPairedPlan(ctx, host, candidate, originalInstall, expected, *review.pairedRefresh, authority, fetch)
@@ -370,6 +372,25 @@ func jointComparator(t *testing.T, history jointHistory) {
 						t.Fatal("changed plan reached authority")
 					}
 					must(confirm(retained))
+					// Neither the last successful plan response nor a lost connection
+					// can establish authority for a new check under the same DATA lock.
+					for _, offline := range []bool{false, true} {
+						calls := 0
+						fetch = func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+							locked()
+							calls++
+							if nonce == acceptedNonce || nonce == [32]byte{} || binding != retained.binding || ctx.Err() != nil {
+								t.Fatal("wrong follow-up challenge")
+							}
+							if offline {
+								return teardownproof.PairedRevalidation{}, nil, io.ErrUnexpectedEOF
+							}
+							return accepted.Observation, accepted.Signature, nil
+						}
+						if confirm(retained) != errInventoryPreview || calls != 1 || refreshes != 7 {
+							t.Fatal("invalid follow-up plan check", offline)
+						}
+					}
 				}
 				if !slices.Equal(p.unattributed, blockers) {
 					t.Fatal("changed planner blockers")
