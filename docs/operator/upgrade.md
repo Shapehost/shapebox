@@ -1026,3 +1026,29 @@ and runtime UID/GID allocation. For a profile change, preserve the old
 workspace, verify it independently and use a separately reviewed clean
 workspace. The [local rehearsal](../reports/m1-fleet-preflight-2026-12-14.md)
 covers the selected workspace only. An install replay uses its own checks.
+
+## Customer preview reservations (0104)
+
+[Migration 0104](../../migrations/0104_preview_customer_reservations.sql)
+adds two empty tables for customer site claims and reservation history.
+It leaves existing preview routes and retired hosts alone. Standalone
+installations need no customer domain or extra listener. This migration
+does not enable customer routing.
+
+1. Run the target release's [upgrade check](#control-plane). A release
+   containing this migration needs `cp_min_schema_version` of at least
+   104 in its signed compatibility record.
+2. Before upgrading a schema 103 installation, take and verify a backup
+   with the matching schema 103 tool. Retain the old release and recovery
+   tool. Complete the [role split](audit.md#database-role-split) migration
+   as the owner before starting a split-role control plane. The runtime
+   role gets only SELECT and INSERT on both new tables.
+3. Verify the migration ledger and runtime grants. Check that the existing
+   dashboard and single preview base still work with customer routing off.
+   Keep the [customer binding lifecycle](../design/customer-preview-domains.md)
+   disabled until all gateways and restore procedures enforce it.
+
+A schema 103 control plane refuses a database at 104. To roll back, restore
+the verified pre-upgrade backup into a fresh matching installation. Keep
+traffic fenced until every claim and revocation since that backup is
+reconciled. Never clear a reservation to make an older binary start.

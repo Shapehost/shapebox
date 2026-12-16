@@ -22,6 +22,7 @@ no event.
 | `auth.login`, `auth.logout` | user | method `password`, `oidc` or `bootstrap`; the auth session ID, never a token |
 | `exec.start` | user | the command's SHA-256 only, never argv, environment or output |
 | `terminal.attach`, `preview.attach` | user | method `ticket`; IDs only, never the ticket |
+| `preview.customer.reserve` | project owner or administrator | Internal pending reservation only. The event names the project, binding, generation and authorizing session. It excludes the origin and proof material. |
 | `qualification.accept` | node | the SHA-256 of the node's certificate |
 | `authority.node_ca.stage`, `authority.node_ca.cutover`, `authority.node_ca.retire` | administrator | the rotation generation and public CA identities only (SHA-256 of the certificate DER and of its key); cutover also counts the non-revoked nodes, the ready nodes and the exclusions; retire also records the phase it left ([nodes](nodes.md#node-ca-rotation)) |
 | `authority.node_ca.cutover_exclusion` | administrator | one per node excluded from a cut-over: the node ID (target), the generation, the successor CA's SHA-256 and the node's report class (`no_report`, `unknown_report`, `not_trusted`, or `ready`) |

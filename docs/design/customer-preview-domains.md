@@ -190,3 +190,32 @@ in-memory verifier supplies a comparison result independently. A live
 deployment must use a single authority. Production issuance, authorized
 binding changes, DNS observation, database recovery and revocation across
 gateways remain open. No route can use the fixture to activate a domain.
+
+## Pending reservations on 16 December
+
+The [internal store](../../internal/machines/preview_customer_reservation.go)
+can reserve a customer subdomain in schema 104. No public handler calls it.
+The installation fingerprint, product origin and optional operator preview
+base must come from trusted configuration. The project owner or administrator
+needs a live session. An operator who can open an existing route cannot
+reserve a registration.
+
+The [registration comparison](../../internal/previeworigin/customer_registration.go)
+uses the label above the ICANN suffix, even when private suffix rules
+give two children different browser sites. It rejects an unknown suffix,
+the registration itself as a customer base, and collisions with the
+dashboard or operator preview registration. In a transaction the store
+serializes changes per project and potential overlaps per top-level
+domain. It rejects a changed installation, stale generation and a retained
+ancestor or descendant, ignoring ports. Historical registration boundaries
+that overlap a new key require reconciliation. A sibling under a site's
+existing project can receive a new generation.
+
+The site claim, generation and audit event commit together. The final
+audit update checks the session deadline. Superseded names stay in the
+history. No reservation authorizes a guest wake, route, DNS edit or TLS
+change. The [proof fixture](#postgresql-proof-consumption-on-16-december)
+still uses an isolated schema. Before exposing requests, bind proof and
+operator approval to the current reservation and define how to handle
+unverified claims without allowing a project to monopolize an unrelated
+registration. A restore needs independent evidence of later changes.

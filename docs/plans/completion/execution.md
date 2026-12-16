@@ -4697,3 +4697,26 @@ seconds. Both ordinary and integration vet passed for previeworigin.
 The disposable server stopped. The database comparison exercised one
 current row across independent sessions. L17 still requires the installed
 binding lifecycle and public gateway tests.
+
+## Pending preview reservations on 16 December
+
+At `b651a0a63` previeworigin passed three race-enabled runs. At
+`71dbeb0d1` the administrator inventory tracks the existing check in
+`refreshBound` after the paired teardown helper split. The audit package
+and migration unit tests passed with the race detector.
+
+[Schema 104](../../operator/upgrade.md#customer-preview-reservations-0104)
+at `0d047caba` passed the populated 103 upgrade, rollback, replay, prior
+migration plan refusal, runtime privilege and history drift tests on disposable
+PostgreSQL 16.16. The role-split backup and fenced restore preserved two
+generations and refused runtime edits. The transfer and reboot inventory
+checks passed. This was a local restore with synthetic records.
+
+At `25710794b` the [reservation test](../../../internal/machines/preview_customer_reservation_integration_test.go)
+passed three times with the race detector in 8.637 seconds. Two projects
+competed for a registration, then one project raced two rebinds. Only
+one transaction won each race. Expiry during a site lock wait and an
+audit failure each left no claim. The disposable servers stopped. Both
+vet configurations passed for the affected packages. L17 remains open.
+The [pending store](../../design/customer-preview-domains.md#pending-reservations-on-16-december)
+has no public entry point and the installed gateway remains unverified.

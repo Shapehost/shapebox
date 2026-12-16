@@ -20,6 +20,13 @@ production restore is credited.
   `verify-backup` and `restore` compare the backup's migration list with
   their own. A tool built for schema 103 refuses a schema 102 backup and
   vice versa. Restore with the matching release into a fresh installation.
+- **[Customer preview reservations](upgrade.md#customer-preview-reservations-0104).**
+  Schema 104 preserves customer registrations, origins and prior binding
+  generations. Protect the backup as customer metadata. A restored claim
+  cannot establish current domain control. Keep customer previews off
+  until independent records of later reservations and withdrawals agree
+  with the restored history. Recheck ownership, installation identity,
+  suffix policy and all gateways before serving a domain.
 - **[Publication key ID reports](upgrade.md#publication-key-id-reports-0103).**
   From schema 103 the metadata dump can include SHA-256 digests of access
   key IDs. Treat these as sensitive identifiers. A restored report records
