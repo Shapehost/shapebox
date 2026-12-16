@@ -472,8 +472,9 @@ successful status and ordered assertions. A 100-cycle run must include
 100 suspend, resume and resume-to-frame samples and 99 collections.
 Collection starts in cycle 2. Suspend, resume and collection durations must
 match their per-cycle entries. Each resume-to-frame duration must be at
-least the time to observe the machine running in that cycle. Teardown
-must have completed successfully.
+least the time to observe the machine running in that cycle. The frame must
+arrive by the app state assertion for that cycle. Teardown must have
+completed successfully.
 The driver records the start admission before polling. A cold restart
 keeps the original disk owner and advances the machine generation with a
 fresh operation and assignment. The running inventory must match that
@@ -539,11 +540,14 @@ wall time. They cannot establish guest uptime.
 
 The reviewer checks cycle order, operation coverage, phase timing and final
 cleanup assertions. It recomputes cycle, suspend, resume and collection
-summaries from the individual durations. For runs above ten cycles, the
-driver omits individual resume-to-frame samples. The reviewer checks that
-the reported minimum, median, maximum and (from 20 cycles) p95 fit within
-the corresponding ranked bounds from resume time and available cycle time.
-It cannot recover the individual frame timings or replay the observer scan. A two-cycle pilot
+summaries from the individual durations. The driver also retains every
+`checkpoint_resume_to_frame` value in cycle order, even above ten cycles.
+The reviewer recomputes that summary and checks each frame against the
+resume duration and the time available in its cycle. The final input and
+collection assertions must fall within one cycle duration of the suspend
+assertion. Reports missing individual frame times cannot pass this review.
+
+The reviewer cannot replay the observer scan. A two-cycle pilot
 reports `m0_10_count_met=false`. Even a consistent 100-cycle report yields
 `installed_acceptance=false` because this check alone cannot establish
 installed provenance or qualify the guest.
