@@ -1,6 +1,6 @@
 # Completion work, 13 December 2026
 
-**The shared Linux window ended on 15 December.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 7 completed tasks including [M1-02](../../reports/m1-identity-2026-12-16.md) and [M1-03](../../reports/m1-packaging-2026-12-16.md), 41 tasks in progress and 2 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
+**The 16 December [Linux window](../../reports/desktop-rebuild-2026-12-16.md) covers only image builds and cleanup.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 7 completed tasks including [M1-02](../../reports/m1-identity-2026-12-16.md) and [M1-03](../../reports/m1-packaging-2026-12-16.md), 41 tasks in progress and 2 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
 
 ## Batch one
 
@@ -4025,3 +4025,30 @@ The isolated Linux container ran Python 3.12.16 as UID 0 with all
 capabilities dropped, networking disabled and temporary filesystems
 for the synthetic bundles. No host paths were mounted. The launchers
 used fixture entry points. No installed cycle ran.
+
+### Identity, retention and acceptance review on 16 December
+
+- [Login configuration](../../operator/authentication-policy.md) at
+  `98cd15f95` rejects issuer spellings that cannot survive account
+  binding. The loopback tenant test checks the callback and refuses
+  another issuer using the same key. Deployment MFA evidence remains open.
+- [Audit retention](../../operator/audit.md) at `02db8a6ac` can warn
+  before the 400-day deadline measured from each event. Three PostgreSQL
+  race runs passed. This query cannot delete data or enforce expiry.
+  The administrator guard at `85c06d122` checks the read-only lookup
+  of both export approvers. The export still requires a committed event.
+- [Stop verification](../../design/authorized-stop-retry.md) at
+  `88933c49a` refused eight changes to the admitted stop or reservation.
+  A separate PostgreSQL rehearsal verified eligibility after guest exit
+  before a terminal report and refusal after recorded completion.
+  No retry was enabled. Delivery and installed timing remain open.
+- The [inventory signature rehearsal](../../reports/rel12-inventory-signature-2026-12-16.md)
+  at `69de85088` verified four retained records under a disposable key.
+  Production key custody remains outstanding.
+- The [disk loop](../../runbooks/release-n-linux-100-cycle.md) at
+  `ac00be56b` keeps both original backing files open during collection
+  and replay. The repeated identical-byte replacement case failed on
+  Linux OverlayFS before the fix. All nine historical loop tests passed
+  five times afterward. With `ac190afcc` validating the timing breakdown,
+  93 combined Linux tests passed using tmpfs for root-owned bundles.
+  OverlayFS alone refused the launcher's temporary-file operation.
