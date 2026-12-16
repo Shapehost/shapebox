@@ -3573,3 +3573,39 @@ The [process evidence checks](../../reports/operations-2026-12-16.md#process-evi
 at `82e609e7a` rejected missing readings and ambiguous descriptor counts.
 An isolated Linux process verified the real descriptor limit. The installed
 72-hour soak and representative baseline remain open.
+
+### Lab ownership and recovery evidence on 16 December
+
+The [timing harness](../../../scripts/lab/boot_timing.py) at `d8dd70437`
+and `9f7c6e6dd` reserves each run and checks directory, cgroup and
+namespace identity before cleanup. If cgroup removal fails, it retains
+the namespace and work files. Fake-host tests exercised collisions,
+replacement and unsuccessful cleanup. The installed jailer still needs
+a repeat on an admitted host.
+
+At `a5b7c6d0d` the [managed loop](../../../scripts/lab/managed_checkpoint_fixture.py)
+compared the suspend and resume manifests and read both current backing
+files locally against their SHA-256 values. The previous loop accepted a
+same-size edit to either file after predecessor collection in a two-cycle
+fixture. The updated loop refused both. The disk and joint network
+launchers require this evidence per cycle. Older progress remains
+readable as metadata only. The [December disk result](../../reports/release-n-lw8-disk-2026-12-13.md#restore-evidence-review)
+is unchanged. No installed interruption or new cycle campaign ran.
+
+The [R2 inventory reviewer](../../runbooks/m1-follow-on-release-n.md#cross-check-r2-workstation-inventory)
+at `841f2ac12` checked records from the published writer with simulated
+observations. Its heartbeat check covers the two rediscoveries because
+the initial record lacks a sequence. An isolated Linux ARM64 container
+ran 129 Python tests without skips across the boot, disk, network,
+cleanup and inventory suites. No lab machine was powered on.
+
+At `4afff3419` the [relay integration test](../../../internal/httpapi/relay_revocation_integration_test.go)
+used disposable PostgreSQL and TLS 1.3 desktop and preview control
+connections. Both identities answered pings during overlap. The new
+connections survived retirement of the old certificate. Revocation then
+released both replacement slots. All denied reconnects returned HTTP 401.
+An independent race run observed both old disconnects 4.967 seconds
+after acknowledgement began and both new disconnects 13.36 milliseconds
+after revocation began. Timer phase affects these measurements. They
+are not latency bounds. Credential operations used the enrollment store.
+Data channels and installed nodes remain unverified.
