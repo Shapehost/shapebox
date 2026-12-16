@@ -98,6 +98,31 @@ function harness() {
   });
   return { ui, el, calls, revoked, downloads, controller };
 }
+for (const [action, method] of [
+  ["put", "upload"],
+  ["get", "download"],
+]) {
+  test(`${method} validates the workspace filename without trimming`, async () => {
+    const h = harness();
+    const field = h.el("file-transfer-name");
+    h.el("file-transfer-input").files = [{ size: 1 }];
+    for (const edge of [" ", "\t", "\u00a0", "\uFEFF"]) {
+      for (const name of [edge + "report.txt", "report.txt" + edge]) {
+        field.value = name;
+        await h.ui.start(action);
+        assert.equal(h.calls.length, 0, JSON.stringify(name));
+        assert.equal(field.value, name);
+        assert.match(h.el("file-transfer-status").textContent, /workspace filename/);
+      }
+    }
+    const valid = "Report_1-".padEnd(124, "a") + ".txt";
+    field.value = valid;
+    await h.ui.start(action);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.calls[0][0], method);
+    assert.equal(h.calls[0][1].name, valid);
+  });
+}
 test("workspace basename and64MiB limit rejectbeforecontroller", async () => {
   const h = harness();
   h.el("file-transfer-name").value = "../secret";
