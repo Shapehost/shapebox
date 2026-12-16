@@ -178,7 +178,7 @@ one same-boot transition on installed lab02 services:
 
 | Piece | Where | What it gives an upgrade |
 |---|---|---|
-| Release verification | `shapebox release verify\|extract` (`cmd/shapebox/release.go:22-89`); `internal/release/archive.go:81`, `:224` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No automatic anti-rollback check. An operator can assert a floor with `--min-security-epoch N`. Node and CP floors are reported, not enforced (REL-05 A0–A3) (`docs/supported-versions.md:27`; `cmd/shapebox/release.go:35-39`) |
+| Release verification | `shapebox release verify\|extract` (`cmd/shapebox/release.go:22-107`); `internal/release/archive.go:94`, `:251` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No automatic anti-rollback check. An operator can assert a floor with `--min-security-epoch N`. Node and CP floors are reported, not enforced (REL-05 A0–A3) (`docs/supported-versions.md:27`; `cmd/shapebox/release.go:40-44`) |
 | Trust bootstrap | `scripts/release/verify-bootstrap-v4.py` (format 4, the shapebox release; `verify-bootstrap-v3.py`, formats 1–3, and `verify-bootstrap.py`, format 1 only, are kept for pre-rename releases); `docs/signed-release-archives.md:105` | Authenticates the `shapebox` companion before it runs |
 | Installer lock | `internal/serviceinstall/platform_linux.go:53-64` | Excludes a concurrent install, sanction or disarm |
 | Drain verifier | `internal/serviceinstall/forwarding_runtime_linux.go:256-312` and the three history verifiers it calls | Proves that the workspace holds only terminal, verified, collected history. r4 uses the same verifier |
@@ -669,7 +669,7 @@ New commands, all local root on the node unless marked CP:
 ### 3.2 Release input and the compatibility record
 
 The release is verified and extracted by the existing `release.Extract` into a new protected
-directory (`internal/release/archive.go:224`). The plan records:
+directory (`internal/release/archive.go:251`). The plan records:
 
 - the manifest digest and signature digest;
 - the trusted key ID;

@@ -71,7 +71,7 @@ Known limits:
 - The project is licensed Apache-2.0 ([LICENSE](../LICENSE), [NOTICE](../NOTICE); owner decision G4, 2026-12-05). Releases built before this change (all M5 lab releases) carry neither file and say in `THIRD_PARTY_NOTICES` that the project has no licence file; they stay valid. Format 4 inherits the mandatory licence files from format 3.
 - The owner chose public GitHub publication for the modified MPL-2.0 noVNC source. See the [source publication checklist](#source-publication-checklist) and [NOTICE](../NOTICE). The builder does not create a source archive.
 - SBOMs describe what the binaries link, not the guest images, Compose images, PostgreSQL, Firecracker or kernel artifacts; those are out of scope here.
-- SBOMs and notices are unsigned beyond the manifest: they are authenticated only as archive entries after verification, and there is no standalone detached SBOM signature or attestation format (REL-02/REL-11 remainder). Format 2 binds each SBOM to its binary, but it does not check that the listed components are complete or true.
+- [Separate metadata verification](#verify-metadata-without-the-archive) checks the supplied SBOMs and notices against the signed format 4 manifest. There is no independent SBOM signature or attestation. Subject binding cannot establish the completeness or truth of the listed components.
 - [SECURITY.md](../SECURITY.md) explains private reporting. Under the [beta policy](supported-versions.md#beta-release-policy), only the latest beta receives fixes. Planned Linux host or Firecracker support withdrawals get 30 days’ notice. Urgent security changes get immediate notice.
 
 ## Operator sequence
@@ -234,3 +234,45 @@ inventory. It creates no archive or signature.
 GOPROXY=off GOTOOLCHAIN=local SHAPEBOX_TEST_RELEASE_SETTINGS=1 \
   go test -count=1 -v -run '^TestOfflineBinarySettings$' ./internal/releasebuild
 ```
+
+## Verify metadata without the archive
+
+Use an independently authenticated Shapebox CLI and public key. If a
+publisher supplies the format 4 documents separately, you can review
+them before downloading executable payloads. Keep the manifest, raw
+signature, key and receipt outside the metadata directory.
+
+Stage exactly the following entries, preserving their relative paths.
+
+- `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`
+- `sbom/<name>.spdx.json` for every `bin/<name>` in the signed manifest
+- `share/shapebox/compat.json` only when listed
+
+Use absolute, normalized paths without symlinks. Protect the staging
+area from concurrent writers. The directory tree and files must belong
+to root or the caller, with no group or world write access and no special
+mode bits. Use ordinary non-executable files with one link each. A private
+directory with mode 0700 and copies with mode 0600 works. The receipt
+reports the signed archive modes.
+
+```sh
+shapebox release verify-metadata \
+  --manifest "$manifest" --signature "$signature" \
+  --trusted-key "$trusted_public_key" --metadata-dir "$metadata_dir" \
+  --version "$version" --os linux --arch amd64 \
+  --min-security-epoch "$minimum_epoch"
+```
+
+Set the version and optional epoch floor independently of the download.
+Omit the floor flag to skip that policy check. A missing compatibility
+record has epoch zero. A successful JSON receipt says
+`"operation":"verify-metadata"` and `"archive_verified":false`.
+It identifies the documents checked, the source revision, key, manifest
+and signature digests. The CLI compares each SPDX subject with its signed
+binary entry. It never reads the binaries in this mode.
+
+For installation, follow the [operator sequence](#operator-sequence)
+including full archive verification. The builder still emits the complete
+archive. A publisher can copy the entries above from a separately verified
+extraction. The [disposable rehearsal](reports/release-metadata-2026-12-16.md)
+checks this workflow without a production key.

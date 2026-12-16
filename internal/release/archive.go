@@ -29,27 +29,40 @@ func (r contextReader) Read(b []byte) (int, error) {
 	}
 	return r.r.Read(b)
 }
-func verifiedArchive(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, *os.File, Digests, error) {
+func verifiedManifest(ctx context.Context, mp, sp string, pub ed25519.PublicKey, want Expectation) (Manifest, Digests, error) {
 	var zero Manifest
 	if ctx == nil || len(pub) != ed25519.PublicKeySize || !validVersion(want.Version) || want.OS != "linux" || want.Arch != "amd64" || want.MinSecurityEpoch < 0 || want.MinSecurityEpoch > MaxSecurityEpoch {
-		return zero, nil, Digests{}, ErrInvalid
+		return zero, Digests{}, ErrInvalid
 	}
 	if e := ctx.Err(); e != nil {
-		return zero, nil, Digests{}, e
+		return zero, Digests{}, e
 	}
 	b, e := readBounded(mp, MaxManifestBytes)
 	if e != nil {
-		return zero, nil, Digests{}, e
+		return zero, Digests{}, e
 	}
 	m, e := decodeCanonical(b)
 	if e != nil {
-		return zero, nil, Digests{}, e
+		return zero, Digests{}, e
 	}
 	sig, e := readBounded(sp, ed25519.SignatureSize)
 	if e != nil || len(sig) != ed25519.SignatureSize || !ed25519.Verify(pub, append([]byte(domain), b...), sig) {
-		return zero, nil, Digests{}, ErrInvalid
+		return zero, Digests{}, ErrInvalid
 	}
-	if m.KeyID != KeyID(pub) || m.Version != want.Version || m.OS != want.OS || m.Arch != want.Arch || filepath.Base(ap) != m.Archive.Name {
+	if m.KeyID != KeyID(pub) || m.Version != want.Version || m.OS != want.OS || m.Arch != want.Arch {
+		return zero, Digests{}, ErrInvalid
+	}
+	mh, sh := sha256.Sum256(b), sha256.Sum256(sig)
+	return m, Digests{ManifestSHA256: hex.EncodeToString(mh[:]), SignatureSHA256: hex.EncodeToString(sh[:])}, nil
+}
+
+func verifiedArchive(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, *os.File, Digests, error) {
+	var zero Manifest
+	m, digests, e := verifiedManifest(ctx, mp, sp, pub, want)
+	if e != nil {
+		return zero, nil, Digests{}, e
+	}
+	if filepath.Base(ap) != m.Archive.Name {
 		return zero, nil, Digests{}, ErrInvalid
 	}
 	f, e := openRegular(ap, MaxArchiveBytes)
@@ -69,8 +82,7 @@ func verifiedArchive(ctx context.Context, mp, sp, ap string, pub ed25519.PublicK
 		f.Close()
 		return zero, nil, Digests{}, e
 	}
-	mh, sh := sha256.Sum256(b), sha256.Sum256(sig)
-	return m, f, Digests{ManifestSHA256: hex.EncodeToString(mh[:]), SignatureSHA256: hex.EncodeToString(sh[:])}, nil
+	return m, f, digests, nil
 }
 
 // Verify authenticates compressed bytes before decompressing and validates every

@@ -55,6 +55,11 @@ func TestRetentionPostgreSQLZeroEventTime(t *testing.T) {
 			t.Fatalf("expected no age evidence and invalid row 2, empty=%v err=%v", empty, err)
 		}
 	}
+	if got, err := ReviewRestoredSource(ctx, f.Runtime, id, pin, history, history[1]); err != nil || got.BackupSeq != 2 {
+		t.Fatal("ordinary source review", got, err)
+	}
+	restored, err := ReviewRestoredSourceRetention(ctx, f.Runtime, id, pin, history, history[1])
+	refuse(restored == (RestoredSourceRetentionReview{}), err)
 	report, err := CheckRetention(ctx, f.Runtime)
 	refuse(report == (RetentionReport{}), err)
 	full, err := ReviewDatabaseExpiryBoundary(ctx, f.Runtime, id, pin, history, 2)
