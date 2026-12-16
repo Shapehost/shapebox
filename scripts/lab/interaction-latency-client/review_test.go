@@ -57,6 +57,7 @@ func TestReviewTerminalRanksAndEvidence(t *testing.T) {
 		"wrong summary":     func(r *Receipt) { r.Summary.P90NS++ },
 		"short window":      func(r *Receipt) { r.FinishedAt = "2026-12-15T00:00:07Z" },
 		"wrong mode":        func(r *Receipt) { r.Mode = "desktop" },
+		"desktop traffic":   func(r *Receipt) { r.Samples[2].Cycle = &rfbCycle{1e9, 1, 18} },
 		"desktop field":     func(r *Receipt) { r.Samples[2].Updates = 1 },
 	} {
 		t.Run(name, func(t *testing.T) {

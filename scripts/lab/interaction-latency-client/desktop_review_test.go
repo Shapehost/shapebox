@@ -12,6 +12,7 @@ import (
 func TestReviewLoopbackDesktop(t *testing.T) {
 	g, ca := newGateway(t)
 	g.rfb.w, g.rfb.h = maxDesktopWidth, maxDesktopHeight
+	g.rfb.noise = true
 	code, r, raw := runWith(t, g, ca, map[string]any{"mode": "desktop", "samples": 4, "warmup": 1})
 	var out bytes.Buffer
 	if code != 0 || invoke([]string{"--check-desktop-receipt", "4"}, strings.NewReader(raw), &out) != 0 {
@@ -21,6 +22,13 @@ func TestReviewLoopbackDesktop(t *testing.T) {
 	if json.Unmarshal(out.Bytes(), &got) != nil || got.Header.Count != 4 || got.Complete.Count != 4 ||
 		got.Header.P50 != r.Summary.P50NS || got.Header.P95 != r.Summary.MaxNS || got.Complete.P50 != r.CompleteSummary.P50NS ||
 		got.Complete.P99 != r.CompleteSummary.MaxNS || strings.Contains(out.String(), g.srv.URL) {
+		t.Fatal(out.String())
+	}
+	// One far 2x2 rectangle and one 16x16 pointer update per move.
+	// Exclude the full initial screen and the warmup move.
+	const perMove = 2*(4+12) + (2*2+16*16)*4
+	if got.Traffic == nil || got.Traffic.Updates != 8 || got.Traffic.Bytes != 4*perMove ||
+		got.Traffic.ElapsedNS < int64(4*(desktopQuiet+20*time.Millisecond)) {
 		t.Fatal(out.String())
 	}
 	for _, args := range [][]string{{"--check-terminal-receipt", "4"}, {"--check-desktop-receipt", "3"}, {"--check-desktop-receipt", "0"}, {"--check-desktop-receipt"}} {
@@ -52,7 +60,7 @@ func TestReviewDesktopEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := reviewDesktop(bytes.NewReader(data), 100); !ok || got.Header != (latencyRanks{100, 50000, 95000, 99000}) || got.Complete != (latencyRanks{100, 150000, 195000, 199000}) {
+	if got, ok := reviewDesktop(bytes.NewReader(data), 100); !ok || got.Traffic != nil || got.Header != (latencyRanks{100, 50000, 95000, 99000}) || got.Complete != (latencyRanks{100, 150000, 195000, 199000}) {
 		t.Fatal(got, ok)
 	}
 	for name, change := range map[string]func(*Receipt){
@@ -117,5 +125,58 @@ func TestReviewDesktopLifetime(t *testing.T) {
 		if _, ok := reviewDesktop(bytes.NewReader(raw), 179); ok != (ms < 9845) {
 			t.Fatalf("interval %d accepted=%v", ms, ok)
 		}
+	}
+}
+
+func TestReviewDesktopTraffic(t *testing.T) {
+	fixture := func() Receipt {
+		r := desktopFixture()
+		// 5.2 seconds warmup and 100 cycles totalling 18 seconds.
+		// Include one extra empty update during the first settle.
+		r.Samples[0].Cycle = &rfbCycle{5_200_000_000, 1, 18}
+		for i := 1; i <= 100; i++ {
+			r.Samples[i].Cycle = &rfbCycle{180_000_000, 1, 18}
+		}
+		r.Samples[1].Cycle.Updates++
+		r.Samples[1].Cycle.Bytes += 4
+		r.Display["updates"] = 103
+		r.Display["bytes_read"] = r.Display["bytes_read"].(int) + 4
+		return r
+	}
+	review := func(r Receipt) (desktopRanks, bool) {
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reviewDesktop(bytes.NewReader(data), 100)
+	}
+	got, ok := review(fixture())
+	if !ok || got.Traffic == nil || *got.Traffic != (rfbRates{rfbCycle{18e9, 101, 1804}, 101.0 / 18, 1804.0 / 18}) {
+		t.Fatal(got.Traffic, ok)
+	}
+	for name, change := range map[string]func(*Receipt){
+		"missing warmup cycle":   func(r *Receipt) { r.Samples[0].Cycle = nil },
+		"missing measured cycle": func(r *Receipt) { r.Samples[1].Cycle = nil },
+		"short quiet":            func(r *Receipt) { r.Samples[1].Cycle.ElapsedNS = 170e6 },
+		"short receipt":          func(r *Receipt) { r.FinishedAt = "2026-12-16T00:00:23Z" },
+		"oversized duration":     func(r *Receipt) { r.Samples[1].Cycle.ElapsedNS = 1<<63 - 1 },
+		"extra update":           func(r *Receipt) { r.Samples[2].Cycle.Updates++ },
+		"missing update":         func(r *Receipt) { r.Samples[1].Updates = 3 },
+		"oversized updates":      func(r *Receipt) { r.Samples[1].Cycle.Updates = 1<<63 - 1 },
+		"partial pixel": func(r *Receipt) {
+			r.Display["bytes_read"] = r.Display["bytes_read"].(int) + 1
+			r.Samples[1].Cycle.Bytes++
+		},
+		"short payload":       func(r *Receipt) { r.Samples[1].Cycle.Bytes-- },
+		"missing setup bytes": func(r *Receipt) { r.Samples[1].Cycle.Bytes += 2 },
+		"oversized bytes":     func(r *Receipt) { r.Samples[1].Cycle.Bytes = 1<<63 - 1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := fixture()
+			change(&r)
+			if _, ok := review(r); ok {
+				t.Fatal("invalid traffic accepted")
+			}
+		})
 	}
 }

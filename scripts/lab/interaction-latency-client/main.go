@@ -106,14 +106,22 @@ func parseConfig(line []byte) (config, error) {
 // Sample is one timed interaction. LatencyNS is the measured value; the other
 // fields disclose how it was observed.
 type Sample struct {
-	Index      int   `json:"index"`
-	Warmup     bool  `json:"warmup"`
-	LatencyNS  int64 `json:"latency_ns"`
-	AckNS      int64 `json:"ack_ns,omitempty"`
-	Polls      int   `json:"polls,omitempty"`
-	LastPollNS int64 `json:"last_poll_ns,omitempty"`
-	CompleteNS int64 `json:"complete_ns,omitempty"`
-	Updates    int   `json:"updates,omitempty"`
+	Index      int       `json:"index"`
+	Warmup     bool      `json:"warmup"`
+	LatencyNS  int64     `json:"latency_ns"`
+	AckNS      int64     `json:"ack_ns,omitempty"`
+	Polls      int       `json:"polls,omitempty"`
+	LastPollNS int64     `json:"last_poll_ns,omitempty"`
+	CompleteNS int64     `json:"complete_ns,omitempty"`
+	Updates    int       `json:"updates,omitempty"`
+	Cycle      *rfbCycle `json:"rfb_cycle,omitempty"`
+}
+
+// One pointer move through the end of its post-interval settle.
+type rfbCycle struct {
+	ElapsedNS int64 `json:"elapsed_ns"`
+	Updates   int64 `json:"updates"`
+	Bytes     int64 `json:"update_bytes"`
 }
 
 type Summary struct {
@@ -641,6 +649,7 @@ type display struct {
 	events        chan update
 	bytes         atomic.Int64
 	updates       int
+	updateBytes   int64
 	now           func() time.Time
 	sleep         func(time.Duration)
 	quiet         time.Duration
@@ -649,6 +658,7 @@ type display struct {
 type rect struct{ x, y, w, h int }
 
 type update struct {
+	size   int64
 	header time.Time
 	done   time.Time
 	rects  []rect
@@ -751,7 +761,7 @@ func (d *display) reader() {
 				d.events <- update{err: e}
 				return
 			}
-			u := update{header: d.now()}
+			u := update{header: d.now(), size: 4}
 			n := int(binary.BigEndian.Uint16(h[1:]))
 			for i := 0; i < n; i++ {
 				rh, e := readFull(d.conn, 12)
@@ -774,6 +784,7 @@ func (d *display) reader() {
 					return
 				}
 				d.bytes.Add(12 + size)
+				u.size += 12 + size
 				u.rects = append(u.rects, r)
 			}
 			d.bytes.Add(4)
@@ -834,7 +845,10 @@ func (d *display) next(ctx context.Context, wait time.Duration) (update, bool, e
 		if u.err != nil {
 			return u, false, errors.New("desktop stream failed: " + u.err.Error())
 		}
+		// Attribute only complete updates consumed here. The reader may
+		// already be parsing the next message.
 		d.updates++
+		d.updateBytes += u.size
 		return u, true, d.request(true)
 	case <-timer.C:
 		return update{}, false, nil
@@ -985,6 +999,7 @@ func (d *display) measure(ctx context.Context, warmup, samples int, interval tim
 	for i := 0; i < warmup+samples; i++ {
 		x, y := points[i%2][0], points[i%2][1]
 		s := Sample{Index: i, Warmup: i < warmup}
+		before, count, start := d.updateBytes, d.updates, d.now()
 		if err := d.pointerSample(ctx, &s, x, y); err != nil {
 			return out, err
 		}
@@ -992,6 +1007,11 @@ func (d *display) measure(ctx context.Context, warmup, samples int, interval tim
 		d.sleep(interval)
 		if e := d.settle(ctx, false); e != nil {
 			return out, e
+		}
+		out[len(out)-1].Cycle = &rfbCycle{
+			ElapsedNS: d.now().Sub(start).Nanoseconds(),
+			Updates:   int64(d.updates - count),
+			Bytes:     d.updateBytes - before,
 		}
 	}
 	return out, nil

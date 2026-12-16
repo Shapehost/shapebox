@@ -11,7 +11,7 @@ records both measurements as "not measured".
 | Tool | Measures | Runs on | Receipt |
 |---|---|---|---|
 | [`scripts/lab/boot_timing.py`](../../scripts/lab/boot_timing.py) | Jailed boot from VMM launch to each serial mark, in (cold, cached) pairs. Image preparation is timed separately | A pinned lab node, as root | `m0-boot-timing/v1` |
-| [`scripts/lab/interaction-latency-client`](../../scripts/lab/interaction-latency-client/main.go) | Terminal keystroke-to-echo latency and desktop pointer-to-frame latency through the product's browser routes | Any operator machine that reaches the CP origin | `m0-interaction-latency/v1` |
+| [`scripts/lab/interaction-latency-client`](../../scripts/lab/interaction-latency-client/main.go) | Terminal keystroke-to-echo latency and desktop pointer-to-frame latency and RFB update traffic through the product's browser routes | Any operator machine that reaches the CP origin | `m0-interaction-latency/v1` |
 
 Where they are used:
 
@@ -226,7 +226,13 @@ cover late updates. The receipt includes these fields.
 - `latency_ns`: from just before the PointerEvent to the header of the first
   FramebufferUpdate that has a rectangle within 32 px of the new position;
 - `complete_ns`: when that update's pixels were fully read;
-- `updates`: the updates read in the sample, including unrelated ones.
+- `updates` counts updates consumed up to and including the pointer hit.
+- `rfb_cycle` spans the move, sleep interval and following quiet check.
+  `elapsed_ns` uses the client monotonic clock. `updates` counts complete
+  framebuffer updates consumed in this cycle, including empty and unrelated
+  updates. `update_bytes` includes the four-byte update headers, twelve-byte
+  rectangle headers and raw pixels. The client attributes a queued update
+  to the cycle that consumes it.
 
 This relies on the VNC server drawing the cursor into the framebuffer, which
 it does because the gateway allows no Cursor pseudo-encoding. If the image
@@ -305,6 +311,21 @@ The reviewer excludes warmups from both distributions and checks the
 saved summaries against the raw samples. Use the complete time to
 describe arrival of the last pixel byte in the update. Browser paint
 time and display refresh remain unmeasured.
+
+For a traffic baseline require `rfb_traffic` in the review output. The
+reviewer sums the measured cycles and divides each total by the sum of
+their durations in seconds. The output includes those totals,
+`updates_per_second` and `update_bytes_per_second`. Both rates exclude
+setup and warmups. Keep the requested interval, geometry and pixel depth
+with the results. Earlier receipts without cycles give latency ranks only.
+Mixed receipts fail review.
+
+These rates describe RFB traffic during paced pointer movements. One
+update may cover only a few pixels. Browser frame rate requires separate
+paint measurements. Network bandwidth requires independent byte counters
+covering both directions and transport overhead. The run-wide
+`display.bytes_read` includes setup and other server messages and has
+no corresponding measurement interval.
 
 Review requires confirmed session revocation, a valid display format,
 at least one setup update and enough bytes for a full initial frame
