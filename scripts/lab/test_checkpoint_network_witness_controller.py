@@ -76,7 +76,7 @@ def joint_disk_fixture(product, count):
         for j, phase in enumerate(('before', 'after')):
             ack = 2*i+j+2
             digest.update(record(ack))
-            now = 1794700800 + i*10 + j*5
+            now = 1794700800 + i*10 + (4 if j == 0 else 12)
             writer[phase] = dict(pid=79, start_ticks=90, boot_id=BOOT, ack=ack,
                                  unix_time=now, host_before=now - 0.1, host_after=now + 0.1,
                                  root_sha256=digest.hexdigest(), data_sha256=digest.hexdigest(),

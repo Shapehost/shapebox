@@ -55,6 +55,12 @@ def generate(directory, count):
     net.progress['disk_workload'] = disk.progress
     net.upload = Mock(side_effect=['/data/workspace/client', '/data/workspace/key'])
 
+    # Match the order of the managed fixture around the real disk strategy.
+    def counter(sample):
+        now = time.time()
+        return dict(sample, unix_time=int(now), host_before=now, host_after=now)
+
+    prior = None
     for i, cycle in enumerate(product['managed_checkpoint']['cycles']):
         row = responses[i]
         net.observe = Mock(side_effect=[controller.client(row['before']['sequence'] - 1),
@@ -73,8 +79,10 @@ def generate(directory, count):
             return dict(checkpoint=dict(id=cycle['checkpoint_id'], resume_command={},
                                         suspend_receipt=dict(manifest=source)))
 
+        cycle['before'] = prior or counter(cycle['before'])
         suspended = net.suspend(i, cli, {})
         net.resume(i, cli, suspended)
+        prior = cycle['after'] = counter(cycle['after'])
         net.after_resume(i, cycle['machine'])
 
     values['report_raw'] = json.dumps(report, indent=2).encode()

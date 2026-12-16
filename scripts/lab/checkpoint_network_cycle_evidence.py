@@ -105,6 +105,7 @@ def check_cycles(product, proof):
     checkpoints, operations, assignments = set(), set(), set()
     previous_network = None
     prior = process = payload_size = None
+    last_probe = None
     sequence = length = 0
     for i, (cycle, net) in enumerate(zip(managed['cycles'], network['cycles']), 1):
         runtime, machine = cycle['resume_runtime'], cycle['machine']
@@ -120,6 +121,16 @@ def check_cycles(product, proof):
                 and op == machine['current_operation_id'] == request['resume_operation_id']
                 and runtime['command_sha256'] == request['resume_command_sha256'], 'Cycle identity mismatch')
         check_counter(cycle, prior, request['guest_boot_id'])
+        # The managed counter is read before each writer probe. Its post-resume
+        # reading doubles as the next baseline, so only visit that sample once.
+        writer = product['checkpoint_io_reliability']['cycles'][i-1]
+        if last_probe is None:
+            last_probe = cycle['before']
+        for probe in (writer['before'], cycle['after'], writer['after']):
+            require(last_probe['host_after'] <= probe['host_before']
+                    and last_probe['unix_time'] <= probe['unix_time'],
+                    'Inconsistent managed probe order')
+            last_probe = probe
         previous_network = check_restore(net['network_restore'], runtime, net['before'], previous_network)
         assignments.add(machine['assignment_id'])
         checkpoints.add(checkpoint)
