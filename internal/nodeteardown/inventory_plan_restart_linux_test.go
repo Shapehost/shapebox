@@ -30,9 +30,9 @@ func requirePairedScratch(t *testing.T) {
 	}
 }
 
-// The writer receives only the bounded record on stdin. The original
-// process must reopen the file after the writer exits, with no shared fd.
-func restartPairedRecord(t *testing.T, ctx context.Context, raw []byte) []byte {
+// The writer receives only the bounded record on stdin. A fresh
+// reviewer must reopen the file after the writer exits, with no shared fd.
+func writePairedRecord(t *testing.T, ctx context.Context, dir string, raw []byte) {
 	t.Helper()
 	requirePairedScratch(t)
 	if len(raw) == 0 || len(raw) > maxPairedRecordBytes {
@@ -45,20 +45,29 @@ func restartPairedRecord(t *testing.T, ctx context.Context, raw []byte) []byte {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestPairedRecordWriter$", "-test.v")
-	cmd.Dir = t.TempDir()
+	cmd.Dir = filepath.Join(dir, "record")
+	if err := os.Mkdir(cmd.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	cmd.Env = []string{"TMPDIR=/root", "SHAPEBOX_TEST_ISOLATED_TEARDOWN=1", "SHAPEBOX_TEST_PAIRED_WRITER=1"}
 	cmd.Stdin = bytes.NewReader(raw)
 	out, err := cmd.Output()
 	if err != nil || !bytes.Contains(out, []byte("\n--- PASS: TestPairedRecordWriter (")) {
 		t.Fatal("paired record writer did not pass", err)
 	}
-	path := filepath.Join(cmd.Dir, "review")
+	if !bytes.Equal(readPairedRecord(t, dir), raw) {
+		t.Fatal("writer changed review")
+	}
+}
+func readPairedRecord(t *testing.T, dir string) []byte {
+	t.Helper()
+	path := filepath.Join(dir, "record", "review")
 	var st unix.Stat_t
 	if unix.Lstat(path, &st) != nil || st.Mode != unix.S_IFREG|0600 || st.Uid != 0 || st.Gid != 0 || st.Nlink != 1 {
 		t.Fatal("unexpected paired record metadata")
 	}
 	got, err := ReadProtectedFile(path, int64(maxPairedRecordBytes))
-	if err != nil || !bytes.Equal(got, raw) {
+	if err != nil || len(got) == 0 {
 		t.Fatal("paired record readback failed", err)
 	}
 	return got
@@ -70,7 +79,7 @@ func TestPairedRecordWriter(t *testing.T) {
 	}
 	requirePairedScratch(t)
 	dir, err := os.Getwd()
-	if err != nil || filepath.Dir(filepath.Dir(dir)) != "/root" || !trustedChain(dir) {
+	if err != nil || filepath.Base(dir) != "record" || filepath.Dir(filepath.Dir(filepath.Dir(dir))) != "/root" || !trustedChain(dir) {
 		t.Fatal("expected a disposable review directory")
 	}
 	mount, err := statxMountID(unix.AT_FDCWD, "/root")

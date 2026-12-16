@@ -20,7 +20,7 @@ import (
 // The inventory reader needs the real /proc/self/fd to reopen O_PATH
 // pins. Require the read-only container and private mounts before writing
 // any synthetic installed file, then remove only the fixture's paths.
-func guardComposedInstall(t *testing.T, data string, checkpointInputs bool) {
+func guardedComposedPaths(t *testing.T, data string) []string {
 	t.Helper()
 	var root unix.Statfs_t
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" || unix.Statfs("/", &root) != nil || root.Flags&unix.ST_RDONLY == 0 ||
@@ -37,7 +37,12 @@ func guardComposedInstall(t *testing.T, data string, checkpointInputs bool) {
 			t.Fatal("requires separate private tmpfs", dir)
 		}
 	}
-	paths := []string{"/etc/systemd", "/etc/source", serviceinstall.TeardownConfigRoot, serviceinstall.TeardownReleaseRoot, serviceinstall.TeardownMountTarget}
+	return []string{"/etc/systemd", "/etc/source", serviceinstall.TeardownConfigRoot, serviceinstall.TeardownReleaseRoot, serviceinstall.TeardownMountTarget}
+}
+
+func guardComposedInstall(t *testing.T, data string, checkpointInputs bool) {
+	t.Helper()
+	paths := guardedComposedPaths(t, data)
 	for _, p := range paths {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
 			t.Fatal("requires fresh fixture path", p)
@@ -54,6 +59,11 @@ func guardComposedInstall(t *testing.T, data string, checkpointInputs bool) {
 	}
 	if err != nil || len(entries) != 1 || entries[0].Name() != "runtime" || !entries[0].IsDir() {
 		t.Fatal("requires fresh DATA fixture")
+	}
+	// The paired fixture spans two processes. Its private mounts disappear
+	// with the disposable container, even if the second review fails.
+	if os.Getenv("SHAPEBOX_TEST_JOINT_PHASE") == "first" {
+		return
 	}
 	t.Cleanup(func() {
 		for _, p := range paths {

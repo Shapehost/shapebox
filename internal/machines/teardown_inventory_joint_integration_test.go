@@ -256,6 +256,25 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		// after plan comparison, then revoke the second administrator
 		// between the first and second walks of another review.
 		for i := 0; i < 9; i++ {
+			if i == 3 {
+				// Keep the record digest outside the reviewer's scratch directory.
+				// Wait for the new process to identify the original installation
+				// before returning the same approved export and digest.
+				var saved struct{ Record string }
+				receive(&saved)
+				if !commandHash.MatchString(saved.Record) {
+					t.Fatal("invalid review record digest")
+				}
+				var reopened teardownproof.Installation
+				receive(&reopened)
+				if reopened != plan {
+					t.Fatal("installation changed across reviewer restart")
+				}
+				send(struct {
+					Review jointtest.Review
+					Record string
+				}{review, saved.Record})
+			}
 			var challenge jointtest.Challenge
 			receive(&challenge)
 			if !challenge.Refresh || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {

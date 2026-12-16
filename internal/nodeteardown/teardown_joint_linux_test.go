@@ -84,7 +84,16 @@ func jointComparator(t *testing.T, history jointHistory) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	f := composedInstall(t, q, input.Public, warm)
+	phase, dir := os.Getenv("SHAPEBOX_TEST_JOINT_PHASE"), os.Getenv("SHAPEBOX_TEST_JOINT_DIR")
+	if paired {
+		requirePairedScratch(t)
+		if (phase != "first" && phase != "second") || dir == "" {
+			t.Fatal("missing reviewer handoff")
+		}
+	} else if phase != "" || dir != "" {
+		t.Fatal("unexpected reviewer handoff")
+	}
+	f := jointInstall(t, q, input.Public, warm, dir, phase)
 	ip := f.ip
 	ws := q.FleetProfile.Workspace
 	graph, err := hostruntime.InspectTeardownInventory(ctx, q)
@@ -132,7 +141,23 @@ func jointComparator(t *testing.T, history jointHistory) {
 		Intent: before.Install.IntentSHA256, Complete: before.Install.CompleteSHA256, DataIdentity: sha256.Sum256(dvJSON(t, before.Host))}
 	send(originalInstall)
 	var supplied jointtest.Review
-	receive(&supplied)
+	var recordPin [32]byte
+	if phase == "second" {
+		var recovered struct {
+			Review jointtest.Review
+			Record string
+		}
+		receive(&recovered)
+		if len(recovered.Record) != hex.EncodedLen(len(recordPin)) {
+			t.Fatal("wrong review pin size")
+		}
+		if _, err := hex.Decode(recordPin[:], []byte(recovered.Record)); err != nil {
+			t.Fatal("invalid review pin")
+		}
+		supplied = recovered.Review
+	} else {
+		receive(&supplied)
+	}
 	signed := supplied.Signed
 	originalBody, originalSignature := bytes.Clone(signed.Body), bytes.Clone(signed.Signature)
 	// The SQL signer may already be in the next Unix second. This unverified
@@ -213,9 +238,13 @@ func jointComparator(t *testing.T, history jointHistory) {
 		var previous jointtest.PairedRefreshResponse
 		var candidate Plan
 		var retained pairedPlanEvidence
-		var record []byte
-		var recordPin [32]byte
 		refreshes := 0
+		if phase == "first" {
+			cases = cases[:1]
+		} else {
+			cases = cases[1:]
+			refreshes = 3
+		}
 		for _, tc := range cases {
 			name := tc.name
 			locks, builds, drains, reads = 0, 0, 0, 0
@@ -303,6 +332,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 							t.Fatal("invalid reload exposed a result")
 						}
 					}
+					record := readPairedRecord(t, dir)
 					wrong := recordPin
 					wrong[0] ^= 1
 					refuseRecord(record, wrong, originalInstall)
@@ -410,8 +440,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 				raw, err := encodePairedRecord(candidate, retained)
 				must(err)
 				recordPin = sha256.Sum256(raw)
-				record = restartPairedRecord(t, ctx, raw)
-				candidate, retained = Plan{}, pairedPlanEvidence{}
+				writePairedRecord(t, ctx, dir, raw)
 			} else if name == "fresh comparison" {
 				if err != nil || !reflect.DeepEqual(plan, before) {
 					t.Fatal("fresh comparison changed blocked plan", err)
@@ -423,6 +452,13 @@ func jointComparator(t *testing.T, history jointHistory) {
 			if err != nil || !reflect.DeepEqual(after, before) {
 				t.Fatal("blocked plan changed after joint review", name, err)
 			}
+		}
+		if phase == "first" {
+			if refreshes != 3 || !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {
+				t.Fatal("invalid initial review")
+			}
+			send(struct{ Record string }{hex.EncodeToString(recordPin[:])})
+			return
 		}
 		if refreshes != 9 {
 			t.Fatal("unexpected paired refresh count", refreshes)
