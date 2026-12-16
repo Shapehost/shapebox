@@ -545,6 +545,15 @@ the paired-only history, and installed verification remain open.
 
 ### Cold snapshot history for one installation
 
+At `9228ff300`, the paired comparison ignored a successful stop from
+the reviewed node when its target had no deletion record. At `2d9edc063`
+the shared lifecycle reader requires that stop to match a reviewed
+machine. The paired fixture refused the unassigned stop and accepted
+an unrelated node's stop for an unrelated machine. Ten selected tests
+passed under the race detector on PostgreSQL 16.16 at `b5aac0323`,
+including both the ordinary assignment and paired enrollment histories.
+This does not establish installed ownership or permit removal.
+
 The [private comparison](../../internal/machines/teardown_paired_audit.go)
 replays the chain from genesis to a supplied witness tip. It checks the
 selected enrollment and qualification before comparing machine owners,

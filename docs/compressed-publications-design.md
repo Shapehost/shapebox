@@ -176,6 +176,12 @@ and publication counts were unchanged.
 
 ### Restore target comparison on 16 December 2026
 
+At `9228ff300`, a target advertising the legacy shape passed comparison
+even when the template explicitly bound a profile that the snapshot
+omitted. At `b5aac0323` the comparison also requires matching runtime
+profile digests. The PostgreSQL fixture refused the changed template and
+accepted the original after restoration. Compressed admission stays off.
+
 The [read-only comparison](../internal/machines/publication_v2_restore_readiness.go)
 checks a historical compressed publication, its completed export, backend
 and source snapshot against one proposed destination. It requires a distinct
