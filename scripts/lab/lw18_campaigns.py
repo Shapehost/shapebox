@@ -1,0 +1,122 @@
+"""Offline cross-check of the five cycle rows in the lab qualification report.
+
+One bounded JSON array on stdin, in run order. References are opaque and are
+never opened or printed. An internally consistent ledger may record only
+failed or interrupted attempts. It cannot establish acceptance or admission.
+"""
+import json
+import re
+import sys
+
+
+LIMIT = 1 << 20
+BUDGET = {'linux_disk_100': 100, 'linux_network_2': 2, 'linux_network_100': 100,
+          'android_2': 2, 'android_100': 100}
+FIRST = {'linux_network_100': 'linux_network_2', 'android_100': 'android_2'}
+COUNTS = ('attempted', 'passed', 'failed', 'unverified')
+REFERENCES = ('host', 'profile', 'release', 'harness', 'run', 'assertions', 'cleanup')
+OPTIONAL = {'failure', 'diagnosis', 'rerun_of'}
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def unique(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, 'duplicate field')
+        result[key] = value
+    return result
+
+
+def reference(value):
+    return (type(value) is str and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}', value)
+            and value.lower() not in ('pending', 'unknown', 'none', 'null'))
+
+
+def check_row(row):
+    require(type(row) is dict and type(row.get('campaign')) is str
+            and row['campaign'] in BUDGET, 'unknown campaign')
+    campaign = row['campaign']
+    required = {'campaign', 'cleanup_ok', *REFERENCES, *COUNTS}
+    if campaign == 'android_2':
+        required.add('cold_ready')
+    require(required <= row.keys() <= required | OPTIONAL, 'missing or unexpected field')
+    require(all(reference(row[key]) for key in (*REFERENCES, *OPTIONAL.intersection(row))),
+            'invalid reference')
+    require(type(row['cleanup_ok']) is bool and type(row.get('cold_ready', True)) is bool,
+            'invalid readiness or cleanup result')
+    require(all(type(row[k]) is int and 0 <= row[k] <= BUDGET[campaign] for k in COUNTS),
+            'invalid cycle count')
+    require(row['attempted'] == row['passed'] + row['failed'] + row['unverified'],
+            'cycle counts do not reconcile')
+    complete = (row['passed'] == BUDGET[campaign] and row['cleanup_ok']
+                and row.get('cold_ready', True))
+    require(complete or 'failure' in row, 'missing failure or interruption reference')
+    require('diagnosis' not in row or 'failure' in row, 'diagnosis without a finding')
+    return complete and 'failure' not in row
+
+
+def review(stream):
+    raw = stream.read(LIMIT + 1)
+    require(len(raw) <= LIMIT, 'oversize ledger')
+    try:
+        rows = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        raise ValueError('invalid JSON or duplicate field') from None
+    require(type(rows) is list and rows, 'expected a nonempty array')
+    runs, assertions = {}, set()
+    complete, contexts = set(), set()
+    incomplete = undiagnosed = missing_context = 0
+    for number, row in enumerate(rows, 1):
+        try:
+            finished = check_row(row)
+            campaign = row['campaign']
+            require(row['run'] not in runs, 'reused run')
+            require(row['assertions'] not in assertions, 'reused run evidence')
+            if 'rerun_of' in row:
+                previous = runs.get(row['rerun_of'])
+                require(previous is not None and previous['campaign'] == campaign,
+                        'missing or unrelated earlier attempt')
+                require('diagnosis' in previous, 'rerun without earlier diagnosis')
+        except ValueError as exc:
+            raise ValueError(f'row {number}: {exc}') from None
+
+        runs[row['run']] = row
+        assertions.add(row['assertions'])
+        # Context differences need review, e.g. a new release after a fix.
+        # Neither an earlier attempt nor another host contributes any cycles.
+        context = (row['host'], row['profile'], row['release'], row['harness'])
+        if campaign in FIRST and (FIRST[campaign], context) not in contexts:
+            missing_context += 1
+        if finished:
+            contexts.add((campaign, context))
+            complete.add(campaign)
+        else:
+            incomplete += 1
+            if 'diagnosis' not in row:
+                undiagnosed += 1
+    return dict(scope='campaign_consistency_only', runs=len(runs), incomplete_runs=incomplete,
+                undiagnosed_runs=undiagnosed, missing_prior_two_cycle_context=missing_context,
+                campaigns_without_complete_run=sorted(BUDGET.keys() - complete),
+                admission=False, qualification=False)
+
+
+def main(argv, stream):
+    try:
+        require(not argv, 'expected stdin only')
+        result = review(stream)
+    except ValueError as exc:
+        print(f'Campaign review refused: {exc}', file=sys.stderr)
+        return 1
+    except OSError:
+        print('Cannot read campaign ledger.', file=sys.stderr)
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:], sys.stdin.buffer))
