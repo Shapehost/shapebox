@@ -50,6 +50,7 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 	}
 	var original, local, sourceDir, nodeID, pendingID string
 	var sourceKeys KeyIdentity
+	var prior scheduledSourceNode
 	if !t.Run("schedule", func(t *testing.T) {
 		s := testServer(t)
 		server, name := publicSourceDB(t, s)
@@ -81,7 +82,7 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, csr, err := nodepki.GenerateAgentCSR()
+		agentKey, csr, err := nodepki.GenerateAgentCSR()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,6 +96,7 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 			t.Fatal(err)
 		}
 		pendingID = pending.ID
+		prior = scheduledSourceNode{identity, agentKey, pending.Token}
 		role, password := s.role(managedVerifyRole)
 		verify := filepath.Join(privateDir(t), "verify.url")
 		writeSecret(t, verify, []byte(s.url("postgres", role, password, "")+"\n"))
@@ -205,7 +207,7 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 			t.Fatal("restored contents", err)
 		}
 		if binary != "" {
-			scheduledStartup(t, binary, fresh)
+			scheduledStartup(t, binary, fresh, db, prior)
 		}
 		t.Logf("point=%d tables=%d rows=%d revoked=%d snapshot age at source removal=%s open through checks=%s", i, p.RestoreCheck.Tables, p.RestoreCheck.Rows, r.Fencing.RevokedSessions, loss.Sub(*p.SnapshotAt), time.Since(start))
 	}

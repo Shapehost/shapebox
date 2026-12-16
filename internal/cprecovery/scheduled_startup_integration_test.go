@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -22,7 +23,7 @@ import (
 // Start the actual restored control plane. Keep the receipt-bound origin,
 // but route the probe only to this fixture's loopback listener. A fresh
 // certificate per launch prevents a different listener from proving readiness.
-func scheduledStartup(t *testing.T, binary string, fresh restoreTarget) {
+func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode) {
 	t.Helper()
 	cfg := fresh.cfg
 	origin, err := url.Parse(cfg.ExternalOrigin)
@@ -124,6 +125,7 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget) {
 			if err != nil || resp.StatusCode != http.StatusOK || string(body) != "{\"status\":\"ready\"}\n" {
 				t.Fatal("unexpected restored control plane readiness response", resp.StatusCode, err)
 			}
+			scheduledEnrollment(t, ctx, db, prior, cfg, client, transport)
 			return
 		}
 	}
