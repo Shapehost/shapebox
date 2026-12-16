@@ -467,6 +467,25 @@ trusted scope. It cannot infer an installation from machine rows alone.
 Require independent installation and enrollment evidence before enabling
 delivery. The 32 retained markers remain outside this approval.
 
+The [offline enrollment comparison](../../internal/machines/teardown_installation_audit.go)
+covers one reserved ticket and one unchanged node certificate. It checks
+the issuing administrator, reservation, lifetime, redemption, CSR digest
+and certificate against independent inputs. The selected qualification
+must match the challenge, generation and receipt and precede every
+reconstructed machine admission. A later renewal for the same generation
+can coexist with that challenge. Recompute the assignments from genesis
+against the same witnessed audit head.
+
+The [mixed history fixture](../../internal/machines/teardown_installation_audit_test.go)
+checks 23 cases. A final rotation originally passed because its actor used
+the predecessor certificate. The comparison now refuses rotation and
+recovery redemption for this node. Three shuffled race runs of the
+machine package's teardown unit tests passed. These synthetic rows cannot
+establish custody of the original directory. Before use, reconcile the
+consumed ticket, authenticate the witness head, bind those inputs to the
+locked installation and carry that binding through both approvals and
+revalidation. The comparison has no live caller.
+
 ### Two administrators for each export
 
 The owner requires **two distinct active platform administrators** to

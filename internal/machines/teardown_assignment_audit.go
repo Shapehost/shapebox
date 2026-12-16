@@ -108,6 +108,10 @@ func assignmentReceipt(r audit.Row, node string) string {
 // from the anchored history, without trusting the issuer's owner selection.
 // Only return a digest for a nonempty set. No history is a refusal.
 func teardownAssignmentDigest(anchor teardownAssignmentAnchor, rows []audit.Row, records teardownAssignmentRecords) (string, error) {
+	return teardownAssignmentDigestAfter(anchor, rows, records, 0)
+}
+
+func teardownAssignmentDigestAfter(anchor teardownAssignmentAnchor, rows []audit.Row, records teardownAssignmentRecords, qualified int64) (string, error) {
 	if !text(anchor.NodeID, 128) || !commandHash.MatchString(anchor.InstallPlanSHA256) ||
 		!commandHash.MatchString(anchor.GenerationSHA256) || anchor.Seq < 1 || anchor.Seq > audit.MaxAssignmentRows || int64(len(rows)) != anchor.Seq {
 		return "", ErrConflict
@@ -217,7 +221,7 @@ func teardownAssignmentDigest(anchor teardownAssignmentAnchor, rows []audit.Row,
 		if m == nil {
 			continue
 		}
-		if m.deleteAdmitted || m.capture != "" || r.ProjectID != m.completion.ProjectID || r.ActorKind != "user" || r.ActorID == "" || r.Seq >= m.completion.Seq ||
+		if r.Seq <= qualified || m.deleteAdmitted || m.capture != "" || r.ProjectID != m.completion.ProjectID || r.ActorKind != "user" || r.ActorID == "" || r.Seq >= m.completion.Seq ||
 			!commandID.MatchString(r.OperationID) || seen[r.OperationID] {
 			return "", ErrConflict
 		}
