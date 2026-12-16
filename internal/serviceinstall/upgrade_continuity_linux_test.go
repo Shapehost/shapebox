@@ -22,6 +22,8 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 			"node pid", "active", "dropin", "node populated", "smoke populated", "persistent frozen",
 			"node link", "missing limit", "node swap", "unit limit", "wrong path", "unproven absence",
 			"threaded", "ancestor drift", "boot drift", "memory drift", "late replacement", "lost envelope",
+			"foreign branch", "supervisor child", "persistent child", "smoke child", "node child", "unknown link",
+			"ancestor freezing", "frozen helper", "supervisor freezing", "node freezing", "late branch", "excess entries",
 			"other stage", "expired", "cancelled", "late expiry", "journal drift", "late process", "false hierarchy",
 		} {
 			t.Run("stage"+strconv.Itoa(prefix+2)+"/"+name, func(t *testing.T) {
@@ -47,7 +49,12 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					write(path+"/memory.max", group.MemoryMax+"\n")
 					write(path+"/memory.swap.max", group.MemorySwapMax+"\n")
 					write(path+"/cgroup.type", "domain\n")
-					write(path+"/cgroup.events", "populated 0\nfrozen 0\n")
+					write(path+"/cgroup.freeze", "0\n")
+					populated := "0"
+					if group.Path == "/system.slice" || group.Path == helperMemoryCgroup || group.Path == helperMemoryCgroup+"/supervisor" {
+						populated = "1"
+					}
+					write(path+"/cgroup.events", "populated "+populated+"\nfrozen 0\n")
 					write(path+"/cgroup.procs", "")
 				}
 				write(helper+"/supervisor/cgroup.procs", strconv.Itoa(proc.pid)+"\n")
@@ -87,6 +94,31 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					o.process.start = 9
 				case "wrong supervisor":
 					write(helper+"/supervisor/cgroup.procs", "8503\n")
+				case "foreign branch", "supervisor child":
+					path := helper
+					if name == "supervisor child" {
+						path += "/supervisor"
+					}
+					journalOK(t, os.Mkdir(path+"/foreign", 0755))
+					write(path+"/foreign/cgroup.procs", "9999\n")
+				case "persistent child", "smoke child":
+					journalOK(t, os.Mkdir(helper+"/"+strings.TrimSuffix(name, " child")+"/empty", 0755))
+				case "node child":
+					journalOK(t, os.Mkdir(node+"/empty", 0755))
+				case "unknown link":
+					journalOK(t, os.Symlink("persistent", helper+"/unknown"))
+				case "ancestor freezing":
+					write(dir+"/system.slice/cgroup.freeze", "1\n")
+				case "frozen helper":
+					write(helper+"/cgroup.events", "populated 1\nfrozen 1\n")
+				case "supervisor freezing":
+					write(helper+"/supervisor/cgroup.freeze", "1\n")
+				case "node freezing":
+					write(node+"/cgroup.freeze", "1\n")
+				case "excess entries":
+					for i := range 257 {
+						write(node+"/extra"+strconv.Itoa(i), "")
+					}
 				case "node pid":
 					o.node.MainPID = 9000
 				case "active":
@@ -132,9 +164,11 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 						case "late replacement":
 							journalOK(t, os.Rename(node, node+".old"))
 							journalOK(t, os.Mkdir(node, 0755))
-							for _, file := range []string{"memory.max", "memory.swap.max", "cgroup.type", "cgroup.events", "cgroup.procs"} {
+							for _, file := range []string{"memory.max", "memory.swap.max", "cgroup.type", "cgroup.freeze", "cgroup.events", "cgroup.procs"} {
 								journalOK(t, os.Rename(node+".old/"+file, node+"/"+file))
 							}
+						case "late branch":
+							journalOK(t, os.Mkdir(helper+"/unexpected", 0755))
 						case "late expiry":
 							now = f.a.ExpiresAt
 						case "journal drift":

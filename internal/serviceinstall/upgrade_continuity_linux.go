@@ -182,26 +182,68 @@ func readStoppedUpgradeGroups(root *os.File, groups [7]hostruntime.ResourceCgrou
 			continue
 		}
 		if !stoppedGroupValue(fd, "memory.max", group.MemoryMax+"\n") || !stoppedGroupValue(fd, "memory.swap.max", group.MemorySwapMax+"\n") ||
-			!stoppedGroupValue(fd, "cgroup.type", "domain\n") {
+			!stoppedGroupValue(fd, "cgroup.type", "domain\n") || !stoppedGroupValue(fd, "cgroup.freeze", "0\n") {
 			return ids, ErrRecoveryRequired
 		}
-		switch group.Path {
-		case helperMemoryCgroup:
-			if !stoppedGroupValue(fd, "cgroup.procs", "") {
-				return ids, ErrRecoveryRequired
-			}
-		case helperMemoryCgroup + "/supervisor":
-			if !stoppedGroupValue(fd, "cgroup.procs", strconv.Itoa(pid)+"\n") {
-				return ids, ErrRecoveryRequired
-			}
-		case nodeMemoryCgroup, helperMemoryCgroup + "/persistent", helperMemoryCgroup + "/smoke":
-			if (group.Path == nodeMemoryCgroup && control != nodeMemoryCgroup) ||
-				!stoppedGroupValue(fd, "cgroup.procs", "") || !stoppedGroupValue(fd, "cgroup.events", "populated 0\nfrozen 0\n") {
-				return ids, ErrRecoveryRequired
-			}
+		// A freeze request can precede the frozen event. Check both even
+		// on the slice, where a freeze affects all descendants.
+		populated := "0"
+		if group.Path == "/system.slice" || group.Path == helperMemoryCgroup || group.Path == helperMemoryCgroup+"/supervisor" {
+			populated = "1"
+		}
+		if !stoppedGroupValue(fd, "cgroup.events", "populated "+populated+"\nfrozen 0\n") {
+			return ids, ErrRecoveryRequired
+		}
+		if group.Path == "/system.slice" {
+			continue // unrelated services can share the slice
+		}
+		want := ""
+		if group.Path == helperMemoryCgroup+"/supervisor" {
+			want = strconv.Itoa(pid) + "\n"
+		}
+		if (group.Path == nodeMemoryCgroup && control != nodeMemoryCgroup) ||
+			!stoppedGroupValue(fd, "cgroup.procs", want) || !stoppedGroupChildren(fd, group.Path == helperMemoryCgroup) {
+			return ids, ErrRecoveryRequired
 		}
 	}
 	return ids, nil
+}
+
+// cgroup.procs lists direct members only. Only the helper may have child
+// groups, and only the three whose identities and limits we check separately.
+// Match the runtime's 256-entry bound and inspect names relative to the pin.
+func stoppedGroupChildren(fd int, helper bool) bool {
+	n, err := interruptedOpen(fd, ".", unix.O_DIRECTORY)
+	if err != nil {
+		return false
+	}
+	dir := os.NewFile(uintptr(n), ".")
+	defer dir.Close()
+	names, err := dir.Readdirnames(257)
+	if (err != nil && err != io.EOF) || len(names) > 256 {
+		return false
+	}
+	expected := map[string]bool{}
+	if helper {
+		expected = map[string]bool{"persistent": true, "smoke": true, "supervisor": true}
+	}
+	for _, name := range names {
+		var st unix.Stat_t
+		if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+			return false
+		}
+		switch st.Mode & unix.S_IFMT {
+		case unix.S_IFREG:
+		case unix.S_IFDIR:
+			if !expected[name] {
+				return false
+			}
+			delete(expected, name)
+		default:
+			return false
+		}
+	}
+	return len(expected) == 0
 }
 
 func stoppedGroupDir(st unix.Stat_t, device uint64) bool {
