@@ -109,3 +109,55 @@ The parent passed the nested VMX check, KVM API version 12 check and
 creation of a disposable VM handle. These checks cover builder capacity
 only. A second release-mode build of the guest agent at `5cafc5c77`
 still matched the staged B.1 bytes.
+
+### Replacement disk verification
+
+The parent verified the signed Ubuntu image. The nested builder rebooted
+on `6.8.0-155-generic` with eight CPUs, 32,275,272 KiB available RAM
+and 314 GiB free on the 320 GiB data volume. XFS reported reflink
+support, project accounting and enforcement. A writable clone passed
+the isolation check. Setup finished at 11:44:37 UTC. The builder staged
+2,161,940,480 bytes and admitted the six build inputs at 11:46:49.
+
+The build finished at 11:51:51. APT reported downloads as root because
+`_apt` could not access some paths and a terminal logging error involving
+`/dev/pts`. Candidate verification passed at 11:52:59. Capture completed
+at 11:55:23. The first local receipt lookup used a relative path after
+the verifier changed directories. Supplying the absolute receipt path
+verified the same transfer at 11:55:47 without repeating capture.
+The coordinator checked gzip integrity, both disk sizes, all 14 payload
+hashes, the admission history and the pins below.
+
+| Replacement output | SHA-256 |
+| --- | --- |
+| Root disk | `1c955a2fd4e889035250a9bb95f1de2a690ddc5370d783d339a8cd3331e8943b` |
+| Data disk | `cce707ca0be84db4556559a1781ca30554d058c37334399fb01f771c4746c928` |
+| Profile | `d983ed1d34365037e5f8ee959eb6bf253f4e38956e62e85bbed7047fb70f59e3` |
+| Candidate manifest | `9d6601bd892520b4359da4e318da49b00b47753cd7e8d1d9100714d660e1ae22` |
+| Compressed transfer | `068ea01982e270285348f2da9719723c4ab464b4f72d013e896dc377727db3d4` |
+
+The builder rehashed the unmounted root disk. Reading the guest agent
+with debugfs 1.47.0 reproduced the B.1 digest. The manifest review
+matched the builder and B.1 agent and returned `qualified=false`.
+
+### Builder cleanup
+
+After nested guest shutdown and removal, the provider reported the
+server and temporary key absent at 11:57:34 UTC, 42 minutes 18 seconds
+after allocation began. An independent query found no servers across
+six zones and no project SSH keys. The matching local keypair was
+removed. The Amsterdam EPYC 8124P offer had no stock at the separate
+11:56 UTC check. No qualification host was ordered.
+
+### Independent offline disk review
+
+After cleanup, an isolated Linux container with networking disabled
+extracted just the two disks into a temporary volume. The same receipt
+lookup needed the absolute path before extraction. A second container
+read the volume read-only. The 4 GiB root and 8 GiB data disk sizes and
+digests matched. Both passed `e2fsck -fn`. Debugfs reproduced the pinned
+digests for the guest agent, Android profile, text IME, BusyBox and the
+ReDroid archive. The temporary volume was removed.
+
+This completes the replacement build and disk checks for `099cfea86`.
+Node qualification, registration and all 100 installed cycles remain open.
