@@ -209,25 +209,33 @@ func TestPrivateInputRefusesUnsafeFiles(t *testing.T) {
 	// The remaining checks concern the file itself; shared temp roots are 1777.
 	ancestry = func(string) error { return nil }
 	t.Cleanup(func() { ancestry = protectedAncestry })
-	var err error
-	good := filepath.Join(dir, "good")
-	if err = os.WriteFile(good, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
+	write := func(name, content string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
+	good := write("good", "x")
 	if raw, err := privateInput(good, 16); err != nil || string(raw) != "x" {
 		t.Fatal(raw, err)
 	}
-	open := filepath.Join(dir, "open")
-	_ = os.WriteFile(open, []byte("x"), 0o644)
-	big := filepath.Join(dir, "big")
-	_ = os.WriteFile(big, []byte("xxxx"), 0o600)
+	open := write("open", "x")
+	// A restrictive umask can strip the read bits at creation.
+	if err := os.Chmod(open, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	big := write("big", "xxxx")
 	link := filepath.Join(dir, "link")
-	_ = os.Symlink(good, link)
-	hard := filepath.Join(dir, "hard")
-	_ = os.WriteFile(hard, []byte("x"), 0o600)
-	_ = os.Link(hard, filepath.Join(dir, "hard2"))
-	empty := filepath.Join(dir, "empty")
-	_ = os.WriteFile(empty, nil, 0o600)
+	if err := os.Symlink(good, link); err != nil {
+		t.Fatal(err)
+	}
+	hard := write("hard", "x")
+	if err := os.Link(hard, filepath.Join(dir, "hard2")); err != nil {
+		t.Fatal(err)
+	}
+	empty := write("empty", "")
 	for _, p := range []string{open, link, hard, empty, "relative", filepath.Join(dir, "missing")} {
 		if _, err := privateInput(p, 16); err == nil {
 			t.Fatal("accepted", p)
