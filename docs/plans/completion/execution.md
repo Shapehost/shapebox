@@ -4394,3 +4394,17 @@ All 27 selected Linux test executions passed after providing the inventory
 fixture with a temporary home. The [Unix socket cases](../../reports/launch-cancellation-2026-12-16.md#unix-socket-disconnect-during-generation-verification)
 also passed five race-enabled runs at `2a72c7a66`. Installed acceptance
 remains open.
+
+### Retained disks and offline qualification on 16 December 2026
+
+At `13e935495`, the [private stop verification](../../design/authorized-stop-retry.md#syncing-the-retained-disk-pair-under-one-approval)
+spent a fresh approval, synced the retained pair, checked both source
+digests and synced the operation directory and workspace. All 13 selected
+Linux ARM64 stop verification and source tests passed three shuffled runs
+in an isolated root container. The disk test covered 22 cases each time.
+No second shutdown was requested. The tests used small files and simulated
+guest evidence. Approval delivery, installed timing and publication remain
+open. Retry stays disabled.
+
+The [Android archive reader](../../reports/android-builder-2026-12-16.md#compressed-artifact-review-on-16-december)
+also passed private workflow replay. No installed qualification ran.

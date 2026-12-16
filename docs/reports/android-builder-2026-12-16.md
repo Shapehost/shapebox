@@ -199,3 +199,16 @@ a simulated size for the first byte over 512 MiB in the runtime limit test.
 This confirms the package contents only. The private qualification workflow
 still needs to pass the same archive pin through input review, service plan
 review and capture replay. No installed qualification or cycle passed here.
+
+### Private review integration
+
+A separate private driver now supplies the independently retained archive
+digest to the input, service plan and capture reviews. It preserves the
+original package and uses the updated receipt verifier for the preflight
+kernel comparison. All 19 original files and seven review files matched
+their manifests. The real release and archived candidate passed the
+offline comparison. Seventeen wrapper tests and two driver tests passed.
+They exercised synthetic input, plan and capture replay, including refusal
+of changed pins and ambiguous loose disks. The simulated capture used
+substitute verifier responses. The Go receipt verifier passed its own
+package tests. No host was booked and no installed receipt was accepted.
