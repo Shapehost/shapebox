@@ -503,11 +503,29 @@ sequence ranges in memory and performs no database operations.
 The [genesis review](../../internal/audit/expiry.go) needs the entire
 initial epoch from genesis, an independently trusted observation time
 and complete, fresh checkpoint history pinned to the installation and
-initial public key. Both the proposed last removed sequence and the
-export head must be signed. Boundary zero models keeping everything.
+initial public key. The export head and any nonzero proposed last removed
+sequence must be signed. Boundary zero models keeping everything.
 The verifier streams rows once, with the same checkpoint count limit
 as the detached file reader. A successful replay can still report
 age violations. The `chain` field covers hashes alone.
+
+Use `--genesis` for the first cut. Supply every row from sequence 1
+through the signed head. Use the [same file format and independent
+pins](#review-a-retained-suffix-offline) as for a retained suffix.
+
+```sh
+shapebox audit review-retained \
+  --installation-id "${installation_id:?}" --public-key "${initial_public_key:?}" \
+  --checkpoints /protected/checkpoints.ndjson --sha256 "${current_set_sha256:?}" \
+  --rows /protected/full.jsonl --rows-sha256 "${rows_sha256:?}" \
+  --head-seq "${head_seq:?}" --head-hash "${head_hash:?}" \
+  --genesis --proposed-cut "${proposed_cut:?}" --checked-at "${checked_at:?}"
+```
+
+Choose exactly one of `--genesis` and `--previous-boundary N`. Only
+`--genesis` accepts `--proposed-cut 0`. It counts every supplied event
+and omits `previous_boundary` from the report. Check `would_remove_younger`,
+`would_keep_expired` and `future_dated` even when verification passes.
 
 For acceptance, establish the export’s provenance and clock accuracy,
 resolve holds separately, and test expiry across mixed-age partitions
@@ -554,10 +572,10 @@ standard base64 strings or `null` for nil. Use UTC `OccurredAt` with
 microsecond precision or coarser. Separate objects with LF. A final LF
 is optional. Unknown, duplicate or reordered fields fail the check.
 See the [synthetic example](../../cmd/shapebox/audit_retained_test.go)
-or run `go test ./cmd/shapebox -run '^TestAuditReviewRetained$'`.
+or run `go test ./cmd/shapebox -run '^TestAuditReviewRetained'`.
 
-Use positive decimal sequences without leading zeros. The previous last
-removed event, proposed last removed event and head must all be signed,
+For a retained suffix, use positive decimal sequences without leading zeros.
+The previous boundary, proposed boundary and head must all be signed,
 in that order. Equal boundaries keep the entire suffix. Supply every row
 after the previous boundary through the head in sequence, or a zero-byte
 row file when that boundary equals the head. The previous boundary must

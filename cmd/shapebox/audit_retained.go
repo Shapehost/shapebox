@@ -16,7 +16,7 @@ import (
 	"github.com/shapehost/shapebox/internal/audit"
 )
 
-const retainedUsage = "usage: shapebox audit review-retained --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX --rows FILE --rows-sha256 HEX --head-seq N --head-hash HEX --previous-boundary N --proposed-cut N --checked-at UTC"
+const retainedUsage = "usage: shapebox audit review-retained --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX --rows FILE --rows-sha256 HEX --head-seq N --head-hash HEX (--genesis | --previous-boundary N) --proposed-cut N --checked-at UTC"
 
 var errRetainedInput = errors.New("retained audit evidence invalid or does not match independent pins")
 
@@ -28,6 +28,14 @@ func auditReviewRetained(args []string, out io.Writer) error {
 	var checkpoints, rows string
 	var id, key, checkpointPin, rowPin, headHash [32]byte
 	var head, previous, cut int64
+	var genesis bool
+	flags.BoolFunc("genesis", "", func(value string) error {
+		if genesis || value != "true" {
+			return usage
+		}
+		genesis = true
+		return nil
+	})
 	var checked time.Time
 	for name, dest := range map[string]*string{"checkpoints": &checkpoints, "rows": &rows} {
 		flags.Func(name, "", func(value string) error {
@@ -50,11 +58,13 @@ func auditReviewRetained(args []string, out io.Writer) error {
 		})
 	}
 	for name, dest := range map[string]*int64{"head-seq": &head, "previous-boundary": &previous, "proposed-cut": &cut} {
+		seen := false // Zero is a valid explicit cut from genesis.
 		flags.Func(name, "", func(value string) error {
 			n, err := strconv.ParseInt(value, 10, 64)
-			if err != nil || n <= 0 || *dest != 0 || strconv.FormatInt(n, 10) != value {
+			if err != nil || seen || n < 0 || (n == 0 && name != "proposed-cut") || strconv.FormatInt(n, 10) != value {
 				return usage
 			}
+			seen = true
 			*dest = n
 			return nil
 		})
@@ -67,7 +77,10 @@ func auditReviewRetained(args []string, out io.Writer) error {
 		checked = t
 		return nil
 	})
-	if flags.Parse(args) != nil || flags.NArg() != 0 || flags.NFlag() != 11 || previous > cut || cut > head {
+	if flags.Parse(args) != nil || flags.NArg() != 0 || flags.NFlag() != 11 {
+		return usage
+	}
+	if genesis == (previous > 0) || previous > cut || cut > head {
 		return usage
 	}
 	raw, err := readOwnedFileBounds(checkpoints, 1, audit.MaxCheckpointBytes, 0077, errRetainedInput)
@@ -87,7 +100,12 @@ func auditReviewRetained(args []string, out io.Writer) error {
 	if err != nil || sha256.Sum256(data) != rowPin {
 		return errRetainedInput
 	}
-	review, err := audit.ReviewRetainedExpiryBoundary(context.Background(), id, key, history, checked, previous, cut, retainedRows(data))
+	var review audit.ExpiryReview
+	if genesis {
+		review, err = audit.ReviewExpiryBoundary(context.Background(), id, key, history, checked, cut, retainedRows(data))
+	} else {
+		review, err = audit.ReviewRetainedExpiryBoundary(context.Background(), id, key, history, checked, previous, cut, retainedRows(data))
+	}
 	if err != nil {
 		return errRetainedInput
 	}

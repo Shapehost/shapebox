@@ -133,3 +133,77 @@ func TestAuditReviewRetained(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestAuditReviewRetainedGenesis(t *testing.T) {
+	key, id, sign := checkpointTestSigner(t)
+	dir := t.TempDir()
+	rows, checkpoints := filepath.Join(dir, "rows"), filepath.Join(dir, "checkpoints")
+	now := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-400 * 24 * time.Hour)
+	var prev [32]byte
+	var lines, signed []string
+	for i, at := range []time.Time{cutoff, cutoff.Add(time.Microsecond), cutoff.Add(-time.Hour)} {
+		r := audit.Row{Seq: int64(i + 1), OccurredAt: at, Schema: audit.Schema, PrevHash: prev[:], Details: []byte("{}")}
+		r.RowHash = audit.Hash(r, r.PrevHash)
+		line, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(line)+"\n")
+		prev = [32]byte(r.RowHash)
+		if r.Seq != 2 {
+			signed = append(signed, sign(uint64(r.Seq), prev[:]))
+		}
+	}
+	write := func(path string, parts []string) string {
+		t.Helper()
+		data := []byte(strings.Join(parts, ""))
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	rowPin := write(rows, lines)
+	historyPin := write(checkpoints, signed)
+	var out bytes.Buffer
+	command := func(extra ...string) error {
+		out.Reset()
+		args := []string{"audit", "review-retained", "--rows", rows, "--rows-sha256", rowPin,
+			"--checkpoints", checkpoints, "--sha256", historyPin, "--installation-id", fmt.Sprintf("%x", id),
+			"--public-key", fmt.Sprintf("%x", key), "--head-seq", "3", "--head-hash", fmt.Sprintf("%x", prev),
+			"--checked-at", now.Format(time.RFC3339)}
+		return run(append(args, extra...), &out)
+	}
+	for _, tc := range []struct{ cut, younger, overdue int64 }{{0, 0, 2}, {1, 0, 1}, {3, 1, 0}} {
+		var report checkpointReport
+		if err := command("--genesis", "--proposed-cut", fmt.Sprint(tc.cut)); err != nil ||
+			json.Unmarshal(out.Bytes(), &report) != nil || report.Result != audit.ResultPass || report.ProposedCut == nil {
+			t.Fatal("missing genesis report", err)
+		}
+		r := report.ProposedCut
+		if r.PreviousBoundary != 0 || r.Boundary != tc.cut || r.Events != 3 || r.Expired != 2 ||
+			r.ExpiredPrefix != 1 || r.BlockedExpired != 1 || r.WouldRemoveYounger != tc.younger ||
+			r.WouldKeepExpired != tc.overdue || r.DeletionAuthorized || r.HoldStatus != "unknown" {
+			t.Fatal(r)
+		}
+	}
+	reject := func(args ...string) {
+		t.Helper()
+		if err := command(args...); err == nil || out.Len() != 0 {
+			t.Fatalf("expected refusal without report for %v", args)
+		}
+	}
+	reject("--genesis")
+	reject("--proposed-cut=0")
+	reject("--previous-boundary=0", "--proposed-cut=0")
+	reject("--previous-boundary=1", "--proposed-cut=0")
+	reject("--genesis", "--previous-boundary=1", "--proposed-cut=1")
+	reject("--genesis=false", "--proposed-cut=1")
+	reject("--genesis", "--genesis", "--proposed-cut=1")
+	reject("--genesis", "--proposed-cut=0", "--proposed-cut=1")
+	for _, cut := range []string{"-1", "00", "+1", "2", "4"} {
+		reject("--genesis", "--proposed-cut="+cut)
+	}
+	rowPin = write(rows, lines[1:]) // A valid suffix cannot stand in for the full chain.
+	reject("--genesis", "--proposed-cut=1")
+}
