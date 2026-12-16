@@ -2780,7 +2780,8 @@ builder. The key and temporary build trees were removed.
 The native CLI verified and extracted the archive. The received-tree
 check verified 17 files without executing the Linux companion. Five
 [extraction replays](../../../internal/release/drill_replay_test.go)
-passed. All 19 Python bootstrap checks passed with the real test build.
+passed. All 19 Python bootstrap tests passed, including the opt-in check
+of this build.
 Both implementations refused printable backslash-x-zero-zero in place
 of the raw NUL. The offline settings test rebuilt five binaries and
 identified 29 distinct components. The guest agent digest matched the
