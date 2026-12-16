@@ -284,15 +284,13 @@ func verifyHelperMemoryValues(b []byte, pid int, limit uint64, read func(string)
 	if strings.TrimSpace(string(got)) != strconv.FormatUint(limit, 10) {
 		return errors.New("helper effective memory policy mismatch")
 	}
-	// The helper starts in the unit root and moves to the supervisor leaf
-	// when preparing delegated cgroups. Guest leaves are never valid here.
+	// Opted-in plans require a runtime profile. The helper moves into the
+	// supervisor leaf before notifying systemd that it is ready.
 	membership, e := read("/proc/" + strconv.Itoa(pid) + "/cgroup")
 	if e != nil {
 		return e
 	}
-	switch strings.TrimSuffix(string(membership), "\n") {
-	case "0::" + helperMemoryCgroup, "0::" + helperMemoryCgroup + "/supervisor":
-	default:
+	if strings.TrimSuffix(string(membership), "\n") != "0::"+helperMemoryCgroup+"/supervisor" {
 		return errors.New("helper process cgroup mismatch")
 	}
 	return nil
