@@ -1177,6 +1177,39 @@ class InstallerNegative(unittest.TestCase):
                 self.assertEqual((r.returncode, doc(r)['verdict']), (4, 'observer-error'))
                 self.assertFalse(any(c.startswith('shapebox') for c in f.calls()))
 
+    def test_block_observation_field_types(self):
+        for key, value in (('size', None), ('size', -1), ('size', True), ('size', '2.5'),
+                           ('mountpoints', 'invalid'), ('mountpoints', [False]),
+                           ('fstype', 1), ('uuid', {}), ('label', [])):
+            with self.subTest(key=key, value=value):
+                f = self.fixture()
+                path = f.fake / 'lsblk.json'
+                disks = json.loads(path.read_text())
+                parent = disks['blockdevices'][0]
+                parent['children'] = [dict(parent, **{key: value})]
+                write(path, json.dumps(disks))
+                r = f.run('m1f-installer-negative.sh', self.values(f, 'preflight-unmounted'))
+                self.assertEqual((r.returncode, doc(r)['verdict']), (4, 'observer-error'))
+                self.assertFalse(any(c.startswith('shapebox') for c in f.calls()))
+        f = self.fixture()
+        path = f.fake / 'lsblk.json'
+        disks = json.loads(path.read_text())
+        disks['blockdevices'][0].update(size='4096', fstype='xfs', label='data', mountpoints=['/data', None])
+        write(path, json.dumps(disks))
+        r = f.run('m1f-installer-negative.sh', self.values(f, 'preflight-unmounted'))
+        self.assertEqual((r.returncode, doc(r)['verdict']), (0, 'pass'))
+
+    def test_existing_drop_in_content_change(self):
+        f = self.fixture()
+        drop_in = f.root / 'etc/systemd/system/shapebox-node.service.d/override.conf'
+        write(drop_in, '[Service]\nRestartSec=1\n')
+        cli = f.root / 'opt/shapebox/bin/shapebox'
+        hook = "    if beh.get('apply_damage'):"
+        write(cli, cli.read_text().replace(hook, "    open(%r, 'w').write('[Service]\\nRestartSec=2\\n')\n" % str(drop_in) + hook), 0o755)
+        r = f.run('m1f-installer-negative.sh', self.values(f))
+        self.assertEqual((r.returncode, doc(r)['verdict']), (1, 'fail'))
+        self.assertEqual(doc(r)['compare']['files_changed'], [str(drop_in)])
+
     def test_apply_digest_failures(self):
         for beh, verdict, check in (({'apply_accepts': True}, 'fail', 'refused_recovery_required'),
                                     ({'apply_damage': True}, 'fail', 'unchanged'),

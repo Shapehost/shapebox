@@ -256,7 +256,7 @@ def snapshot(d):
     for u in ('node', 'helper', 'network'):
         p = '/etc/systemd/system/shapebox-%s.service' % u
         files[p] = entry(p)
-        files[p + '.d'] = entry(p + '.d', content=False)
+        files.update(tree(p + '.d'))
     files[PLAN] = entry(PLAN)
     files[SHAPEBOX_CLI] = entry(SHAPEBOX_CLI)
     units = {u: show(u) for u in UNITS}
@@ -349,6 +349,13 @@ def lsblk():
                 or not all(isinstance(row[k], str) and row[k] for k in ('name', 'kname', 'type'))
                 or not isinstance(row.get('children', []), list)):
             raise ValueError('incomplete block device observation')
+        size = row['size']
+        if not ((type(size) is int and size >= 0) or (isinstance(size, str) and re.fullmatch(r'[0-9]+', size))):
+            raise ValueError('invalid block device size')
+        if (not isinstance(row['mountpoints'], list)
+                or any(v is not None and not isinstance(v, str) for v in row['mountpoints'])
+                or any(row[k] is not None and not isinstance(row[k], str) for k in ('fstype', 'uuid', 'label'))):
+            raise ValueError('invalid block device metadata')
         pending.extend(row.get('children', []))
     return r.stdout
 
