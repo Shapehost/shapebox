@@ -3039,3 +3039,34 @@ The combined Python replay, registration and campaign suite passed 110
 tests. The Go qualification and service plan protocol tests passed.
 The campaign checker counts distinct aliases for complete Linux disk
 runs. Physical host independence still requires review.
+
+### Harness cleanup and release checks on 16 December 2026
+
+**M0-02.** In a simulation, a host firewall table or link was created
+before its command timed out. The driver had no ownership flag and
+could incorrectly report verified cleanup. At `1a3109663` the
+[boot harness](../../../scripts/lab/README.md#cleanup) records an
+unconfirmed creation, leaves that object untouched and preserves network
+protection if the link might exist. The boot timing check at `06cdecfad`
+and checkpoint and Android smoke tests at `094538a42` also refuse to
+credit cleanup on an unconfirmed namespace. A lost deletion reply cannot
+authorize a second deletion in the shared checkpoint runtime. Use all
+modules from the same reviewed checkout. A network-isolated Linux arm64
+run passed 45 tests across the four harness suites. Host operations were
+simulated. The clean repeat on dedicated equipment is still outstanding.
+
+**S09 and S31.** At `c5b6da7c1` the [staging tools](../../runbooks/release-n-staging.md)
+use the same 4096-byte limit for each Android metadata file before
+transfer. The six staging, installation, qualification and registration
+suites passed 144 tests in an isolated Linux arm64 container. The local
+run including campaign checks passed 153. Python CI on a clean clone
+ran 3,431 tests with 87 skips, two listed historical installer failures
+and no retries.
+
+**S39.** The macOS race run at `ef421444e` failed 17 host-runtime
+tests. All 16 Linux-dependent cases passed on Linux arm64 at `0f57b47f1`
+without added capabilities. The remaining desktop smoke test called a
+removed reviewer function. After reproducing the error, `03237a073`
+switched to the active format 4 profile builder and passed the test
+three times with Python 3.12 and the Go race detector. These focused
+reruns do not establish a full privileged host-runtime pass.
