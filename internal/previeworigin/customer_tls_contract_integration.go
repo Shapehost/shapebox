@@ -3,6 +3,7 @@
 package previeworigin
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -13,12 +14,15 @@ import (
 	"errors"
 	"math/big"
 	"net"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
 
 // CustomerTLSFixture publishes a single synthetic binding. Each call checks a
-// new handshake against the same snapshot and the caller's current decision.
+// new handshake and an HTTP request on the first successful connection
+// against the same snapshot and the caller's current decision.
 func CustomerTLSFixture(t *testing.T, project, origin string, generation int64, current func(string, string, int64) bool) func(want bool) {
 	t.Helper()
 	const base = "https://apps.example.org"
@@ -82,13 +86,30 @@ func CustomerTLSFixture(t *testing.T, project, origin string, generation int64, 
 	if err := listener.publish(1, sites, [][]byte{dashboard}, pairs, roots, now, now.Add(5*time.Minute)); err != nil {
 		t.Fatal("publish fixture", err)
 	}
-	config := listener.config()
-	clientConfig := &tls.Config{ServerName: project + ".apps.example.org", RootCAs: roots, Time: listener.now, MinVersion: tls.VersionTLS13}
+	machine := strings.Repeat("b", 32)
+	host, err := sites.byProject[project].RouteHost(project, machine, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientConfig := &tls.Config{ServerName: host, RootCAs: roots, Time: listener.now, MinVersion: tls.VersionTLS13}
+	var request func(bool)
 	return func(want bool) {
 		t.Helper()
+		if request != nil {
+			request(want)
+		}
 		sc, cc := net.Pipe()
-		defer sc.Close()
-		defer cc.Close()
+		keep := false
+		closePair := func() { sc.Close(); cc.Close() }
+		defer func() {
+			if !keep {
+				closePair()
+			}
+		}()
+		server, err := listener.accept(sc)
+		if err != nil {
+			t.Fatal(err)
+		}
 		deadline := time.Now().Add(5 * time.Second)
 		if err := sc.SetDeadline(deadline); err != nil {
 			t.Fatal(err)
@@ -97,7 +118,7 @@ func CustomerTLSFixture(t *testing.T, project, origin string, generation int64, 
 			t.Fatal(err)
 		}
 		done := make(chan error, 1)
-		go func() { done <- tls.Server(sc, config).Handshake() }()
+		go func() { done <- server.conn.Handshake() }()
 		client := tls.Client(cc, clientConfig)
 		clientErr := client.Handshake()
 		var serverErr error
@@ -119,6 +140,41 @@ func CustomerTLSFixture(t *testing.T, project, origin string, generation int64, 
 		state := client.ConnectionState()
 		if state.DidResume || len(state.VerifiedChains) == 0 || len(state.PeerCertificates) == 0 || !bytes.Equal(state.PeerCertificates[0].Raw, leaf) {
 			t.Fatal("expected full handshake with the verified fixture leaf")
+		}
+
+		if request == nil {
+			t.Cleanup(closePair)
+			keep = true
+			reader := bufio.NewReader(server.conn)
+			request = func(allow bool) {
+				t.Helper()
+				deadline := time.Now().Add(5 * time.Second)
+				if sc.SetDeadline(deadline) != nil || cc.SetDeadline(deadline) != nil {
+					t.Fatal("request deadline")
+				}
+				req, err := http.NewRequest(http.MethodGet, "https://"+host+"/", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				written := make(chan error, 1)
+				go func() { written <- req.Write(client) }()
+				got, err := http.ReadRequest(reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got.Body.Close()
+				if err := <-written; err != nil {
+					t.Fatal(err)
+				}
+				if got.Host != host || got.Proto != "HTTP/1.1" || got.Close {
+					t.Fatal("unexpected preview request")
+				}
+				err = server.checkRoute(project, machine, "app", generation, got.Host)
+				if (err == nil) != allow {
+					t.Fatalf("existing connection: want allowed=%v, got %v", allow, err)
+				}
+			}
+			request(true)
 		}
 	}
 }
