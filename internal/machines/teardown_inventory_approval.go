@@ -87,6 +87,19 @@ func (p teardownExportPins) verify(review teardownAssignmentReview, approvals [2
 		c.IssuedAt <= 0 || c.ExpiresAt <= c.IssuedAt || c.ExpiresAt-c.IssuedAt > 300 {
 		return nil, ErrConflict
 	}
+	// One approval pair covers one installation. Signatures over the
+	// envelope cannot make a missing or foreign owner part of that scope.
+	// These labels still require independent local attribution and a fresh
+	// reconstruction of the entire inventory before release.
+	if len(c.Machines) == 0 || len(c.Machines) > 1024 {
+		return nil, ErrConflict
+	}
+	for _, machine := range c.Machines {
+		if machine.NodeID != scope.NodeID || machine.InstallPlanSHA256 != scope.InstallPlanSHA256 ||
+			machine.Evidence.GenerationSHA256 != scope.GenerationSHA256 {
+			return nil, ErrConflict
+		}
+	}
 	digest, approval := sha256.Sum256(inv.Body), sha256.Sum256(statement)
 	return &approvedTeardownExport{pins: p, inventory: hex.EncodeToString(digest[:]), approval: hex.EncodeToString(approval[:]), qualification: c.QualificationReceiptSHA256, issued: c.IssuedAt, expires: c.ExpiresAt}, nil
 }

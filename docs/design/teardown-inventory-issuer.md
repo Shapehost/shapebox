@@ -447,6 +447,26 @@ before returning the original bytes. Journal-only review requires a paired
 history with no ordinary assignments. Live transfer, independent custody
 and freshness through apply remain open.
 
+### Installation boundaries after reinstall
+
+**Owner decision, 16 December 2026.** Keep each installation separate.
+Use only that installation's original, verified DATA directory under
+its exclusive lock as the trusted parent for the review. Each export
+requires its own [two-administrator approval](#two-administrators-for-each-export)
+and audit event. Never reuse either approval across installations.
+
+Require independent attribution of every retained record to the original
+node and installation. A matching hostname, path or repeated plan digest
+alone cannot establish that attribution. A later installation cannot adopt
+older records. If any record is unassigned or ambiguous, preserve it and
+block teardown. Separate reviews cannot be combined into an authorization
+to clear mixed history. This decision permits no archive changes.
+
+The private issuer currently receives the installation digest from its
+trusted scope. It cannot infer an installation from machine rows alone.
+Require independent installation and enrollment evidence before enabling
+delivery. The 32 retained markers remain outside this approval.
+
 ### Two administrators for each export
 
 The owner requires **two distinct active platform administrators** to
@@ -658,7 +678,7 @@ Require `typed_teardown_completed` for this proof.
   profile would lose evidence of repeated fields.
   Take `FleetLimits` from `Plan.Config.Runtime.Capacity`, checked
   against installed `helper.json`. Exclude the qualification reserve.
-- Propose verified DATA as `Root.AllowedParent` for this teardown only.
+- Use the [original verified DATA](#installation-boundaries-after-reinstall) as `Root.AllowedParent` for this teardown review only.
   Capture a [version 1 descriptor](../../internal/hostruntime/reboot_retirement.go)
   through the pinned fleet workspace, component by component without following
   links. Record path, live device, inode, UID, GID, mode and filesystem type
@@ -776,8 +796,8 @@ apply. Verify the plan binds both request and graph digests.
 
 ## Decisions and release gates
 
-- Review deployment of the two-administrator export and transfer contract,
-  DATA parent policy and how to scope retained evidence across reinstalls.
+- Verify deployment of the two-administrator export and transfer contract
+  against the [installation boundaries](#installation-boundaries-after-reinstall).
   Refuse unresolved prior-install history. The existing CLI cannot enforce
   issuer provenance or freshness. Decide how to bind the export to the plan
   and revalidate it before apply. A signed CP readiness statement remains T5.
