@@ -20,6 +20,11 @@ storage acceptance. The variables are parsed by
 `internal/snapshotstore/contract_env_test.go`. Errors name variables only and
 never print the endpoint's credentials or file contents.
 
+The separate [Linux node worker contract](../reports/m4-recovery-2026-12-16.md#reproduction)
+requires a never-versioned disposable loopback bucket, integration tags
+and `SHAPEBOX_TEST_S3_MIXED_WORKER=1`. Its publication and restore
+exercise uses a synthetic dispatch. Do not combine it with a storage-full run.
+
 ## Loopback mode (default)
 
 A disposable local provider on plaintext loopback, as before.

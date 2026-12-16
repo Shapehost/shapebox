@@ -1,6 +1,6 @@
 # Completion work, 13 December 2026
 
-**The shared Linux window ended on 15 December.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 6 completed tasks including [M1-02](../../reports/m1-identity-2026-12-16.md), 41 tasks in progress and 3 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
+**The shared Linux window ended on 15 December.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 6 completed tasks including [M1-02](../../reports/m1-identity-2026-12-16.md), 42 tasks in progress and 2 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
 
 ## Batch one
 
@@ -3377,3 +3377,12 @@ and a 65,536-byte retirement request submitted to a loopback fixture.
   root expectations predate R8. The runner returned success with those
   two exceptions. Seven archived files and the root-only APT fixture
   were excluded as in the earlier run.
+
+### Snapshot recovery on 16 December
+
+The [M4 review](../../reports/m4-recovery-2026-12-16.md) reproduced and
+fixed a deadlock between deletion and restore. Both admission orders
+preserved charges and rejected the losing operation. The Linux worker
+published and imported mixed raw and compressed disks through a local
+S3 service with simulated control-plane and helper responses. M4-02
+is in progress. L09 and L18 still require installed proof.

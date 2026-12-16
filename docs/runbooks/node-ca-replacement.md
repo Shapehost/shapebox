@@ -336,7 +336,7 @@ For every project that used the node, `shapebox user snapshots --project P` list
 no snapshot on it whose `state` is not `deleted`. The list returns every row of
 the project, whatever its state (`internal/machines/snapshot.go:90`), and a
 typed snapshot delete keeps the row with `state='deleted'` and its node ID
-(`internal/machines/snapshot_delivery.go:450`). So the snapshots you deleted in
+(`internal/machines/snapshot_delivery.go:483`). So the snapshots you deleted in
 [§3.2](#32-evacuate-or-accept-the-loss) stay listed; only a non-deleted one
 blocks the revocation. The plan reads the database only. It is not evidence that a
 runtime stopped ([maintenance plan](../operator/upgrade.md#maintenance-plan)).

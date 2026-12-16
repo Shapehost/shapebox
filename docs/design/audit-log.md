@@ -117,7 +117,7 @@ stop application bugs, not the role that owns the table.
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
 | Snapshot create | `internal/machines/snapshot.go:152`, `:291`, `:294`, `:334` | `operations` `snapshot.create`, `disk_snapshots`, `snapshot_operations` (`migrations/0020_disk_snapshots.sql:2`, `:24`) | **none** | no actor column on any of the three |
-| Snapshot delete | `internal/machines/snapshot_delivery.go:53`, `:110` | `operations`, `snapshot_operations` action `delete`, `disk_snapshots.deleted_at` | **none** | as above |
+| Snapshot delete | `internal/machines/snapshot_delivery.go:53`, `:128` | `operations`, `snapshot_operations` action `delete`, `disk_snapshots.deleted_at` | **none** | as above |
 | Snapshot restore (into a new machine) | `internal/machines/snapshot_restore.go:17` | `operations`, `snapshot_restore_references` | **none** | as above |
 | Snapshot read (get and list) | `internal/machines/snapshot.go:62`, `:81` | none | — | reads are not recorded (§2.5 decides which reads to audit) |
 | Snapshot download | — | not implemented: the CP serves no snapshot bytes. Off-host access is publication plus publication restore | — | n/a; reserve `snapshot.download` |
