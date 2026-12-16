@@ -9,6 +9,7 @@ LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 sys.path.insert(0, str(LAB))
 import release_source_notices as check  # noqa: E402
+from test_release_source_go import creation  # noqa: E402
 
 COMMIT = 'abcde12345' * 4
 LINK = f'https://github.com/Shapehost/shapebox/blob/{COMMIT}/internal/httpapi/vendor/novnc/core/rfb.js'
@@ -30,7 +31,7 @@ class SourceNotices(unittest.TestCase):
         root = 'SPDXRef-Root'
         owners = {}
         packages = [{'name': 'bin/control-plane', 'SPDXID': root,
-                     'sourceInfo': f'Go main module example built from source commit {COMMIT} with go1.27.3'}]
+                     'sourceInfo': f'Go main module github.com/shapehost/shapebox built from source commit {COMMIT} with go1.27.3 (CGO disabled, trimpath).'}]
         files = []
         for path, name, version, licence in (
             ('novnc/LICENSE.txt', 'noVNC', '1.7.0', 'MPL-2.0'),
@@ -61,7 +62,7 @@ class SourceNotices(unittest.TestCase):
                           'checksums': [{'algorithm': 'SHA256', 'checksumValue': digest}]})
             relationships.append(dict(spdxElementId=owners[owner], relationshipType='CONTAINS',
                                       relatedSpdxElement=file_id))
-        self.spdx = {'spdxVersion': 'SPDX-2.3', 'SPDXID': 'SPDXRef-DOCUMENT',
+        self.spdx = {'creationInfo': creation(COMMIT), 'spdxVersion': 'SPDX-2.3', 'SPDXID': 'SPDXRef-DOCUMENT',
                      'packages': packages, 'files': files, 'relationships': relationships}
 
     def verify(self, **changes):

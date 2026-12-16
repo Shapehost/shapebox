@@ -11,10 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_source_go import check_go_notices
 from release_source_licences import check_texts
 from release_source_manifest import BINARIES, _read, check_manifest, git, read_manifest
-from release_source_notices import _document, _index
-
-MODULE = 'github.com/shapehost/shapebox'
-TOOLCHAIN = 'go1.27.3'
+from release_source_notices import MODULE, TOOLCHAIN, _document, _index
 
 
 def modules(binary, info):

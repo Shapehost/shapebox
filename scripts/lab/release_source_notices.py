@@ -7,6 +7,8 @@ import hashlib
 import json
 import re
 
+MODULE = 'github.com/shapehost/shapebox'
+TOOLCHAIN = 'go1.27.3'
 REPOSITORY = 'https://github.com/Shapehost/shapebox'
 VENDOR = 'internal/httpapi/vendor/'
 NOVNC = VENDOR + 'novnc/'
@@ -179,6 +181,21 @@ def _check_browser_ownership(doc, packages, files, hashes, versions):
         raise ValueError('missing browser SPDX ownership')
 
 
+def check_binary_source(doc, binary, commit):
+    # The current producer records its revision twice. A substring match
+    # would allow a second, conflicting revision in the same statement.
+    creation = doc.get('creationInfo')
+    expected = (f'Go main module {MODULE} built from source commit {commit} '
+                f'with {TOOLCHAIN} (CGO disabled, trimpath).')
+    comment = ('Generated from the Go build info embedded in the binary and from vendored-library '
+               f'provenance files in the clean source checkout at {commit}. '
+               'The timestamp is a fixed epoch for reproducibility, not the build time. '
+               'Licenses are not legal conclusions.')
+    if (doc.get('spdxVersion') != 'SPDX-2.3' or binary.get('sourceInfo') != expected
+            or not isinstance(creation, dict) or creation.get('comment') != comment):
+        raise ValueError('SPDX source mismatch')
+
+
 def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: bytes) -> dict:
     """Check THIRD_PARTY_NOTICES and control-plane SPDX against public bytes."""
     if not isinstance(commit, str) or not re.fullmatch('[0-9a-f]{40}', commit):
@@ -202,10 +219,7 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
     doc = _document(spdx)
     packages = _index(doc.get('packages'), 'name')
     binary = packages.get('bin/control-plane', {})
-    source = binary.get('sourceInfo')
-    if (doc.get('spdxVersion') != 'SPDX-2.3' or not isinstance(source, str)
-            or f' built from source commit {commit} with ' not in source):
-        raise ValueError('control-plane SPDX source mismatch')
+    check_binary_source(doc, binary, commit)
     versions = _source_versions(public, hashes)
     for component, version in versions.items():
         if packages.get(component, {}).get('versionInfo') != version:

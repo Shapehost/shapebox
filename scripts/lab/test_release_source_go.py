@@ -19,9 +19,16 @@ NOTICE = (RULE + b'COMPONENTS\n' + RULE
           + b'  go go1.27.3 (LICENSE)\nRecognized as: BSD-3-Clause\n' + RULE + b'shared text\n')
 
 
+def creation(commit):
+    return {'comment': ('Generated from the Go build info embedded in the binary and from vendored-library '
+                        f'provenance files in the clean source checkout at {commit}. '
+                        'The timestamp is a fixed epoch for reproducibility, not the build time. '
+                        'Licenses are not legal conclusions.')}
+
+
 def inventory(name):
     packages = [dict(name='bin/' + name, SPDXID='root',
-                     sourceInfo=f'Go main module example built from source commit {REV} with go1.27.3 (CGO disabled, trimpath).'),
+                     sourceInfo=f'Go main module github.com/shapehost/shapebox built from source commit {REV} with go1.27.3 (CGO disabled, trimpath).'),
                 dict(name='go', versionInfo='go1.27.3', SPDXID='stdlib')]
     if name in ('node-agent', 'shapebox'):
         packages.append(dict(name='example.org/dep', versionInfo='v1.2.3', SPDXID='dep',
@@ -31,7 +38,7 @@ def inventory(name):
                        comment='License file(s) recognized by heuristic text match, not legal review: BSD-3-Clause.')
     edges = [dict(relationshipType='STATIC_LINK', spdxElementId='root', relatedSpdxElement=p['SPDXID'])
              for p in packages[1:]]
-    return dict(SPDXID='document', spdxVersion='SPDX-2.3', packages=packages, relationships=edges)
+    return dict(creationInfo=creation(REV), SPDXID='document', spdxVersion='SPDX-2.3', packages=packages, relationships=edges)
 
 
 class GoNotices(unittest.TestCase):
@@ -60,6 +67,26 @@ class GoNotices(unittest.TestCase):
                 doc = inventory(binary)
                 doc['packages'][index][field] = value
                 with self.subTest(binary=binary, field=field), self.assertRaises(ValueError):
+                    self.check(**{binary: doc})
+
+    def test_contradictory_source_revisions(self):
+        for binary in BINS:
+            for field in ('missing', 'wrong checkout', 'second checkout', 'second source', 'wrong module'):
+                doc = inventory(binary)
+                if field == 'missing':
+                    del doc['creationInfo']
+                elif field == 'wrong checkout':
+                    doc['creationInfo'] = creation('b' * 40)
+                elif field == 'second checkout':
+                    doc['creationInfo']['comment'] += creation('b' * 40)['comment']
+                else:
+                    root = doc['packages'][0]
+                    source = root['sourceInfo']
+                    if field == 'second source':
+                        root['sourceInfo'] += ' ' + source.replace(REV, 'b' * 40)
+                    else:
+                        root['sourceInfo'] = source.replace('shapebox', 'other')
+                with self.subTest(binary=binary, field=field), self.assertRaisesRegex(ValueError, 'SPDX source'):
                     self.check(**{binary: doc})
 
     def test_missing_duplicate_or_wrong_static_link(self):

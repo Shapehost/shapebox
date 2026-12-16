@@ -224,7 +224,10 @@ release commit. It checks the source link, patch list, control-plane
 SPDX entries and attributed licence text in the notices.
 
 The [Go comparison](../scripts/lab/release_source_go.py) checks all five
-programs against `go.sum` from local Git at the release commit. Each Go module
+programs against `go.sum` from local Git at the release commit. Each
+document must match the current producer's source statements in both
+`creationInfo.comment` and the binary package's `sourceInfo`. A second
+revision in either statement fails comparison. Each Go module
 must have its full module hash, a matching static link in each consuming
 program's SPDX document and a matching combined notice row. The standard
 library must appear for every program. The checker compares recognized

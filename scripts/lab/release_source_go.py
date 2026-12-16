@@ -2,11 +2,11 @@
 import re
 
 from release_source_manifest import BINARIES
-from release_source_notices import LICENCES, _document, _index
+from release_source_notices import LICENCES, TOOLCHAIN, _document, _index, check_binary_source
 
 _BROWSER = {component for component, _ in LICENCES.values()}
 _RULE = b'=' * 78 + b'\n'
-_STDLIB = ('go', 'go1.27.3')
+_STDLIB = ('go', TOOLCHAIN)
 
 
 def _sums(data):
@@ -29,11 +29,9 @@ def _linked(doc, binary, commit, sums):
     packages = _index(doc.get('packages'), 'name')
     _index([doc, *packages.values()], 'SPDXID')
     root = packages.pop('bin/' + binary, {})
-    source = root.get('sourceInfo')
+    check_binary_source(doc, root, commit)
     edges = doc.get('relationships')
-    if (doc.get('spdxVersion') != 'SPDX-2.3' or not isinstance(edges, list)
-            or not isinstance(source, str) or f' built from source commit {commit} with {_STDLIB[1]} ' not in source
-            or 'go' not in packages):
+    if not isinstance(edges, list) or 'go' not in packages:
         raise ValueError('unexpected binary source or missing Go package')
     linked = {}
     for name, row in packages.items():
