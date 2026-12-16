@@ -418,11 +418,11 @@ Private files (sessions, CA, passwords, tickets, shapebox state) stay in
 
 ## Pins of the M1 follow-on files
 
-**P-PINS pending.** Do not dispatch these payloads. The R3 observer
+**Source merge** `6568dfae1960eb329c61ad8696fcd1143a3013be`. Dispatch still requires the separate pins merge and all prerequisites. The R3 observer
 now refuses incomplete snapshots, including identical failures on both
 reads. If the final read fails, preserve temporary objects for review.
-Recompute all five digests after the reviewed source merge and publish
-them separately. Earlier pins cannot authorize this revision.
+The five digests below cover the reviewed source merge. Earlier pins
+cannot authorize this revision.
 
 After publication, set `SOURCE_MERGE` and `PINS_MERGE` to the new reviewed
 merge commits. From the clean checkout require all three commands to succeed.
@@ -440,11 +440,11 @@ new pins in a separate PR. Update both merge references here after it lands.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m1_followon/m1f-restart.sh` (R2, mutating) | `<pinned at merge>` |
-| `scripts/lab/m1_followon/m1f-installer-negative.sh` (R3, refused mutation) | `<pinned at merge>` |
-| `scripts/lab/m1_followon/m1f-revoked.sh` (R4 watch read-only; start mutating) | `<pinned at merge>` |
-| `scripts/lab/m1_followon/m1f_live.py` (Mac, shapebox) | `<pinned at merge>` |
-| `scripts/lab/test_m1_followon.py` (fake-tree tests) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f-restart.sh` (R2, mutating) | `8c2bad5dc7ec853e807612b8b2e188eb211447665ce10c0430f18974473d2b01` |
+| `scripts/lab/m1_followon/m1f-installer-negative.sh` (R3, refused mutation) | `969f138cb0a9d9bf77006e0e682766cf6de3efb05f6615c4268fad323cbe1919` |
+| `scripts/lab/m1_followon/m1f-revoked.sh` (R4 watch read-only; start mutating) | `96d03b2e3b93d2eee8c8d8640c2593e825addc17799b455a12cff50b82442f18` |
+| `scripts/lab/m1_followon/m1f_live.py` (Mac, shapebox) | `01079087a577a735ced0eaee1a5193fe2c3f4ea54ea89e12c17ea04bb688c474` |
+| `scripts/lab/test_m1_followon.py` (fake-tree tests) | `18762d041d2bb4b0dee21e30495950a173ce785d933731ca525baeb08448fa12` |
 
 ## Historical pins from PR 1178
 
