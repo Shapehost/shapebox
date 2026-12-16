@@ -279,6 +279,33 @@ GOPROXY=off GOTOOLCHAIN=local SHAPEBOX_TEST_RELEASE_SETTINGS=1 \
   go test -count=1 -v -run '^TestOfflineBinarySettings$' ./internal/releasebuild
 ```
 
+### Rehearse source and notices offline
+
+To include all eight unsigned documents, run the same test from a clean
+checkout with no ignored or untracked files. Use Python 3.9 or newer,
+the pinned Go toolchain and its populated default module cache including
+ZIPs. Keep both tools on `PATH`.
+
+```sh
+GOPROXY=off GOTOOLCHAIN=local SHAPEBOX_TEST_RELEASE_SETTINGS=1 \
+  SHAPEBOX_TEST_RELEASE_NOTICES=1 go test -count=2 -v \
+  -run '^TestOfflineBinarySettings$' ./internal/releasebuild
+```
+
+Compare the two sets of SHA-256 values by filename. The test stages the
+project licence, project notice, combined notices and five SPDX documents
+in temporary storage using version `v0.0.0-offline`. The
+[offline reader](../scripts/lab/release_source_smoke.py) compares the
+project files and ten source inputs with local Git at the tested commit.
+It checks each document's program hash, version and licence declarations,
+the embedded module inventory, the browser records and the licence texts
+from the module ZIPs and toolchain. The build information reader also
+rejects version control stamps, matching the producer.
+
+No key, manifest, archive or public source request is involved. Keep the
+[public comparison](#automated-comparison-for-a-release-on-main) and
+authenticated archive verification as separate release steps.
+
 ## Verify metadata without the archive
 
 Use an independently authenticated Shapebox CLI and public key. If a

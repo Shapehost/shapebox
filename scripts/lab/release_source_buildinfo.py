@@ -25,6 +25,8 @@ def modules(binary, info):
             or not isinstance(deps, list)):
         raise ValueError('unexpected build identity')
     settings = _index(info.get('Settings'), 'Key')
+    if any(key == 'vcs' or key.startswith('vcs.') for key in settings):
+        raise ValueError('unexpected version control stamp')
     for key, value in {'GOOS': 'linux', 'GOARCH': 'amd64', 'CGO_ENABLED': '0', '-trimpath': 'true'}.items():
         if settings.get(key, {}).get('Value') != value:
             raise ValueError('unexpected build setting')
