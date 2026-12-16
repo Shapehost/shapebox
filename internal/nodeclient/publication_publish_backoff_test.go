@@ -61,6 +61,7 @@ func (b *callCountingBackend) Open(ctx context.Context, key string) (io.ReadClos
 
 type publishBackoffFixture struct {
 	c               *Client
+	open            func()
 	dir             string
 	command         hostruntime.ExportCommand
 	store           *outageBackend
@@ -176,23 +177,7 @@ func newPublishBackoffFixtureForCommand(t *testing.T, command hostruntime.Export
 		}
 	}))
 	f.dir = dir
-	f.c = open()
-	t.Cleanup(func() { f.c.Close() })
-	f.c.mu.Lock()
-	f.c.cfg.PublicationReconciliation = true
-	f.c.cfg.HelperSocket = "/tmp/test-helper"
-	f.c.mu.Unlock()
-	f.c.publicationPublishClock = func() time.Time {
-		f.clockMu.Lock()
-		defer f.clockMu.Unlock()
-		return f.now
-	}
-	if e = f.c.SetPublicationBackend(machines.PublicationBackend{ID: command.BackendID, ConfigSHA256: command.BackendConfigSHA256, Scope: command.BackendScope, Enabled: true}, func(context.Context) (snapshotpublication.Backend, func(), error) {
-		return f.backend, func() {}, nil
-	}); e != nil {
-		t.Fatal(e)
-	}
-	if e = f.c.SetPublicationRuntime(PublicationRuntime{
+	runtime := PublicationRuntime{
 		Lookup: func(context.Context, string, hostruntime.ExportCommand) (hostruntime.ExportStatus, bool, error) {
 			if o := f.helperOverride.Load(); o != nil {
 				return *o, true, nil
@@ -221,9 +206,29 @@ func newPublishBackoffFixtureForCommand(t *testing.T, command hostruntime.Export
 			helper = &status
 			return status, nil
 		},
-	}); e != nil {
-		t.Fatal(e)
 	}
+	f.open = func() {
+		f.c = open()
+		t.Cleanup(f.c.Close)
+		f.c.mu.Lock()
+		f.c.cfg.PublicationReconciliation = true
+		f.c.cfg.HelperSocket = "/tmp/test-helper"
+		f.c.mu.Unlock()
+		f.c.publicationPublishClock = func() time.Time {
+			f.clockMu.Lock()
+			defer f.clockMu.Unlock()
+			return f.now
+		}
+		if e := f.c.SetPublicationBackend(machines.PublicationBackend{ID: command.BackendID, ConfigSHA256: command.BackendConfigSHA256, Scope: command.BackendScope, Enabled: true}, func(context.Context) (snapshotpublication.Backend, func(), error) {
+			return f.backend, func() {}, nil
+		}); e != nil {
+			t.Fatal(e)
+		}
+		if err := f.c.SetPublicationRuntime(runtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.open()
 	return f
 }
 
@@ -433,5 +438,72 @@ func TestPublicationWorkerStorageFullRedactionAndRetry(t *testing.T) {
 				t.Fatalf("recovery failed: %v", err)
 			}
 		})
+	}
+}
+
+// A rejected manifest write leaves two uncommitted chunks. On restart a
+// missing chunk can be recreated, but a conflicting one must never be
+// overwritten or referenced by a newly published manifest.
+func TestPublicationWorkerInterruptedBeforeManifestWithDamagedChunks(t *testing.T) {
+	command := nodePublicationCommand()
+	command.Version = 2
+	command.PublicationFormat = nodeV2Format()
+	f := newPublishBackoffFixtureForCommand(t, command)
+	ctx := t.Context()
+	prefix := "projects/" + command.ProjectID + "/chunks/raw/"
+	root, data := prefix+command.Source.Root.SHA256, prefix+command.Source.Data.SHA256
+
+	checkInterrupted := func() {
+		t.Helper()
+		err, _, reads := f.pass(ctx)
+		if err == nil || errors.Is(err, errPublicationPublishDeferred) || reads != 2 {
+			t.Fatal("expected failure after reading both disks", err, reads)
+		}
+		records, err := f.c.readPublications(ctx)
+		r := records[command.PublicationID]
+		if err != nil || len(records) != 1 || r.CommandSHA256 != command.SHA256() || !r.Intent || r.Prepared == nil || r.Result != nil || r.Completion != nil || r.Released != nil {
+			t.Fatal("worker advanced or lost the prepared publication", err)
+		}
+		if f.complete.Load() != 0 || f.store.manifestPresent() || len(f.store.objects) != 2 {
+			t.Fatal("incomplete publication became visible")
+		}
+		f.c.Close()
+	}
+	checkInterrupted()
+	if string(f.store.objects[root]) != "root" || string(f.store.objects[data]) != "data" {
+		t.Fatal("expected both original chunks before interruption")
+	}
+	delete(f.store.objects, root)
+	const damaged = "bad!" // Same size as the source data.
+	f.store.objects[data] = []byte(damaged)
+	f.backend.refuseManifest.Store(false)
+	f.open()
+	checkInterrupted()
+	if f.store.puts != 3 || string(f.store.objects[root]) != "root" || string(f.store.objects[data]) != damaged {
+		t.Fatal("expected only the missing root to be written")
+	}
+
+	// Simulate independent removal of the corrupt object. The next fresh
+	// worker must fill only the missing data and commit exactly once.
+	delete(f.store.objects, data)
+	f.open()
+	if err, _, _ := f.pass(ctx); err != nil {
+		t.Fatal("recovery", err)
+	}
+	if err, calls, reads := f.pass(ctx); err != nil || calls != 0 || reads != 0 {
+		t.Fatal("completed worker repeated byte work", err, calls, reads)
+	}
+	records, err := f.c.readPublications(ctx)
+	r := records[command.PublicationID]
+	if err != nil || len(records) != 1 || r.CommandSHA256 != command.SHA256() || r.Released == nil || f.complete.Load() != 1 || f.store.puts != 5 {
+		t.Fatal("expected one released publication after recovery", err, f.complete.Load(), f.store.puts)
+	}
+	engine, err := snapshotpublication.New(f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := engine.VerifyVersioned(ctx, command.Source, command.PublicationID, command.EffectiveManifestVersion())
+	if err != nil || pub.ManifestSHA256 != r.Released.Decision.ManifestSHA256 {
+		t.Fatal("recovered bytes do not match the released manifest", err)
 	}
 }

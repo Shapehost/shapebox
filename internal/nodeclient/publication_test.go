@@ -34,24 +34,33 @@ func nodePublicationCommand() hostruntime.ExportCommand {
 type publicationTestBackend struct {
 	mu          sync.Mutex
 	objects     map[string][]byte
+	store       snapshotpublication.Backend
+	storedKeys  []string
 	ambiguous   bool
 	failRead    bool
 	puts        int
 	putAttempts int
 }
 
-func (b *publicationTestBackend) PutIfAbsent(_ context.Context, key string, body io.Reader, size int64) error {
+func (b *publicationTestBackend) PutIfAbsent(ctx context.Context, key string, body io.Reader, size int64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.putAttempts++
-	if _, ok := b.objects[key]; ok {
-		return snapshotpublication.ErrConflict
+	if b.store != nil {
+		if err := b.store.PutIfAbsent(ctx, key, body, size); err != nil {
+			return err
+		}
+		b.storedKeys = append(b.storedKeys, key)
+	} else {
+		if _, ok := b.objects[key]; ok {
+			return snapshotpublication.ErrConflict
+		}
+		raw, e := io.ReadAll(io.LimitReader(body, size+1))
+		if e != nil || int64(len(raw)) != size {
+			return errors.New("bad body")
+		}
+		b.objects[key] = raw
 	}
-	raw, e := io.ReadAll(io.LimitReader(body, size+1))
-	if e != nil || int64(len(raw)) != size {
-		return errors.New("bad body")
-	}
-	b.objects[key] = raw
 	b.puts++
 	if b.ambiguous && strings.HasSuffix(key, "/manifest-v1.json") {
 		b.ambiguous = false
@@ -60,12 +69,15 @@ func (b *publicationTestBackend) PutIfAbsent(_ context.Context, key string, body
 	}
 	return nil
 }
-func (b *publicationTestBackend) Open(_ context.Context, key string) (io.ReadCloser, error) {
+func (b *publicationTestBackend) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.failRead && strings.HasSuffix(key, "/manifest-v1.json") {
 		b.failRead = false
 		return nil, errors.New("readback unavailable")
+	}
+	if b.store != nil {
+		return b.store.Open(ctx, key)
 	}
 	raw, ok := b.objects[key]
 	if !ok {
@@ -94,245 +106,272 @@ func (r publicationTestReader) ReadAt(b []byte, off int64) (int, error) {
 func TestPublicationWorkerRecoversLostManifestAndAcknowledgements(t *testing.T) {
 	for _, failure := range []string{"manifest", "complete", "lost_journal", "release_reply", "released", "manifest_v2", "complete_v2", "lost_journal_v2", "release_reply_v2", "released_v2", "damaged_gzip_v2"} {
 		t.Run(failure, func(t *testing.T) {
-			command := nodePublicationCommand()
-			root := []byte("root")
-			damaged := failure == "damaged_gzip_v2"
-			if damaged {
-				// Lose the manifest PUT reply, then damage the stored root
-				// before the restarted worker can verify it.
-				failure = "manifest_v2"
-				root = bytes.Repeat(root, 16384)
-				command.Source.Root = snapshotexport.DiskSpec{Bytes: int64(len(root)), SHA256: publicationHash(root)}
-			}
-			if strings.HasSuffix(failure, "_v2") {
-				command.Version = 2
-				command.PublicationFormat = nodeV2Format()
-				failure = strings.TrimSuffix(failure, "_v2")
-			}
-			raw, e := executiongrant.GenerateKey()
-			if e != nil {
-				t.Fatal(e)
-			}
-			signer, e := executiongrant.NewSigner(raw)
-			if e != nil {
-				t.Fatal(e)
-			}
-			backend := &publicationTestBackend{objects: map[string][]byte{}, ambiguous: failure == "manifest"}
-			var reads, beginCalls, releaseCalls, backendCalls, beginGrants, completeCalls, releaseAckCalls atomic.Int32
-			var helperMu sync.Mutex
-			var helper *hostruntime.ExportStatus
-			var completionMu sync.Mutex
-			var completion *machines.PublicationCompletion
-			var dir string
-			open, stateDir := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get":
-					json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
-				case "/v1/nodes/publications/next":
-					json.NewEncoder(w).Encode(map[string]any{"command": command})
-				case "/v1/nodes/publications/authorize":
-					var in struct {
-						PublicationID string `json:"publication_id"`
-						CommandSHA256 string `json:"command_sha256"`
-						Scope         string `json:"scope"`
-					}
-					if json.NewDecoder(r.Body).Decode(&in) != nil || in.PublicationID != command.PublicationID || in.CommandSHA256 != command.SHA256() {
-						t.Error("wrong authority request")
-						http.Error(w, "bad", 400)
-						return
-					}
-					hash := command.SHA256()
-					if in.Scope == executiongrant.SnapshotExportBeginScope {
-						beginGrants.Add(1)
-						completionMu.Lock()
-						terminal := completion != nil
-						completionMu.Unlock()
-						if terminal {
-							http.Error(w, "already terminal", 409)
-							return
-						}
-					}
-					if in.Scope == executiongrant.SnapshotExportReleaseScope {
-						completionMu.Lock()
-						if completion == nil {
-							completionMu.Unlock()
-							t.Error("release before completion")
-							http.Error(w, "bad", 400)
-							return
-						}
-						hash = completion.Decision.SHA256()
-						completionMu.Unlock()
-					}
-					grant, e := signer.SignSnapshotExport(in.Scope, hash, command.NodeID, command.NodeGenerationSHA256, command.OperationID, time.Now().UTC())
-					if e != nil {
-						t.Error(e)
-					}
-					json.NewEncoder(w).Encode(machines.PublicationAuthorization{Grant: grant})
-				case "/v1/nodes/publications/complete":
-					var in machines.PublicationResult
-					if json.NewDecoder(r.Body).Decode(&in) != nil || !in.Valid() || in.Command.SHA256() != command.SHA256() {
-						t.Error("wrong completion")
-						http.Error(w, "bad", 400)
-						return
-					}
-					saved, e := readFileState(filepath.Join(dir, "publications", command.PublicationID+".json"))
-					var state publicationState
-					if e != nil || json.Unmarshal(saved, &state) != nil || state.Result == nil {
-						t.Error("result not durable before ACK")
-					}
-					completionMu.Lock()
-					if completion == nil {
-						completion = &machines.PublicationCompletion{PublicationID: command.PublicationID, OperationID: command.OperationID, CommandSHA256: command.SHA256(), State: "verified", Decision: hostruntime.ExportDecision{Version: 1, PublicationID: command.PublicationID, OperationID: command.OperationID, CommandSHA256: command.SHA256(), Outcome: "verified", ManifestSHA256: in.ManifestSHA256}, CompletedAt: time.Now().UTC()}
-					}
-					reply := *completion
-					completionMu.Unlock()
-					if completeCalls.Add(1) == 1 && (failure == "complete" || failure == "lost_journal") {
-						http.Error(w, "committed reply lost", 503)
-						return
-					}
-					json.NewEncoder(w).Encode(map[string]any{"completion": reply, "replayed": false})
-				case "/v1/nodes/publications/released":
-					var status hostruntime.ExportStatus
-					if json.NewDecoder(r.Body).Decode(&status) != nil || !status.ValidFor(command) || status.State != "released" {
-						t.Error("invalid released receipt")
-					}
-					saved, e := readFileState(filepath.Join(dir, "publications", command.PublicationID+".json"))
-					var state publicationState
-					if e != nil || json.Unmarshal(saved, &state) != nil || state.HelperReleased == nil {
-						t.Error("release not durable before ACK")
-					}
-					completionMu.Lock()
-					completion.State = "released"
-					if completion.ReleasedAt == nil {
-						now := time.Now().UTC()
-						completion.ReleasedAt = &now
-					}
-					reply := *completion
-					completionMu.Unlock()
-					if releaseAckCalls.Add(1) == 1 && failure == "released" {
-						http.Error(w, "committed reply lost", 503)
-						return
-					}
-					json.NewEncoder(w).Encode(map[string]any{"completion": reply, "replayed": false})
-				default:
-					t.Error("unexpected path", r.URL.Path)
-					http.Error(w, "missing", 404)
-				}
-			}))
-			dir = stateDir
-			configure := func(c *Client) {
-				c.mu.Lock()
-				c.cfg.PublicationReconciliation = true
-				c.cfg.HelperSocket = "/tmp/test-helper"
-				c.mu.Unlock()
-				if e := c.SetPublicationBackend(machines.PublicationBackend{ID: command.BackendID, ConfigSHA256: command.BackendConfigSHA256, Scope: command.BackendScope, Enabled: true}, func(context.Context) (snapshotpublication.Backend, func(), error) {
-					backendCalls.Add(1)
-					return backend, func() {}, nil
-				}); e != nil {
-					t.Fatal(e)
-				}
-				runtime := PublicationRuntime{
-					Lookup: func(context.Context, string, hostruntime.ExportCommand) (hostruntime.ExportStatus, bool, error) {
-						helperMu.Lock()
-						defer helperMu.Unlock()
-						if helper == nil {
-							return hostruntime.ExportStatus{}, false, nil
-						}
-						return *helper, true, nil
-					},
-					Begin: func(_ context.Context, _ string, c hostruntime.ExportCommand, _ executiongrant.Grant) (hostruntime.ExportStatus, error) {
-						beginCalls.Add(1)
-						helperMu.Lock()
-						defer helperMu.Unlock()
-						status := hostruntime.ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "prepared"}
-						helper = &status
-						return status, nil
-					},
-					Reader: func(ctx context.Context, _ string, c hostruntime.ExportCommand, role string, refresh func(context.Context) (executiongrant.Grant, error)) (io.ReaderAt, error) {
-						if c.SHA256() != command.SHA256() {
-							t.Error("source changed")
-						}
-						if role == "root" {
-							return publicationTestReader{ctx, root, refresh, &reads}, nil
-						}
-						return publicationTestReader{ctx, []byte(role), refresh, &reads}, nil
-					},
-					Release: func(_ context.Context, _ string, c hostruntime.ExportCommand, d hostruntime.ExportDecision, g executiongrant.Grant) (hostruntime.ExportStatus, error) {
-						if executiongrant.VerifySnapshotExportFor(signer.PublicKey(), g, executiongrant.SnapshotExportReleaseScope, d.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, time.Now()) != nil {
-							t.Error("wrong release authority")
-						}
-						helperMu.Lock()
-						status := hostruntime.ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "released", Decision: &d}
-						helper = &status
-						helperMu.Unlock()
-						if releaseCalls.Add(1) == 1 && failure == "release_reply" {
-							return hostruntime.ExportStatus{}, errors.New("release reply lost")
-						}
-						return status, nil
-					},
-				}
-				if e := c.SetPublicationRuntime(runtime); e != nil {
-					t.Fatal(e)
-				}
-			}
-			c := open()
-			configure(c)
-			if e = c.ReconcilePublications(context.Background()); e == nil {
-				t.Fatal("injected failure ignored")
-			}
-			firstReads, firstBackend, firstGrants := reads.Load(), backendCalls.Load(), beginGrants.Load()
-			c.Close()
-			var originalPin string
-			if damaged {
-				probe := open()
-				configure(probe)
-				originalPin = checkDamagedGzipRetry(t, probe, backend, command)
-				probe.Close()
-				if completeCalls.Load() != 0 || releaseCalls.Load() != 0 || reads.Load() != firstReads || beginGrants.Load() != firstGrants {
-					t.Fatal("damaged publication completed, released or requested source access")
-				}
-			}
-			if failure == "lost_journal" {
-				if e = os.Remove(filepath.Join(dir, "publications", command.PublicationID+".json")); e != nil {
-					t.Fatal(e)
-				}
-			}
-			c = open()
-			defer c.Close()
-			configure(c)
-			if failure != "manifest" && failure != "lost_journal" {
-				c.mu.Lock()
-				c.publicationBackend.Identity.Enabled = false
-				c.mu.Unlock()
-			}
-			if e = c.ReconcilePublications(context.Background()); e != nil {
-				t.Fatal("recovery", e)
-			}
-			records, e := c.readPublications(context.Background())
-			if e != nil || len(records) != 1 || records[command.PublicationID].Released == nil {
-				t.Fatal("terminal journal", e)
-			}
-			if reads.Load() != firstReads || reads.Load() != 2 || beginCalls.Load() != 1 || releaseCalls.Load() != 1 {
-				t.Fatalf("replayed source/mutation: reads=%d begin=%d release=%d", reads.Load(), beginCalls.Load(), releaseCalls.Load())
-			}
-			if failure != "manifest" && failure != "lost_journal" && (backendCalls.Load() != firstBackend || beginGrants.Load() != firstGrants) {
-				t.Fatal("historical recovery requested fresh backend/source")
-			}
-			backend.mu.Lock()
-			puts := backend.puts
-			backend.mu.Unlock()
-			if puts != 3 {
-				t.Fatal("publication identity changed", puts)
-			}
-			if damaged {
-				pin := records[command.PublicationID].Released.Decision.ManifestSHA256
-				if pin != originalPin || backend.putAttempts != 3 || completeCalls.Load() != 1 {
-					t.Fatal("gzip recovery changed pin or repeated writes or completion")
-				}
-				checkRecoveredGzipDisks(t, backend, command, pin, root)
-			}
+			runPublicationRecovery(t, failure, nodePublicationCommand(), &publicationTestBackend{objects: map[string][]byte{}}, []byte("root"), []byte("data"))
 		})
 	}
+}
+
+// Each fixture disk fits one chunk. For a lost manifest acknowledgement,
+// erase both source buffers before reopening the client on its journal.
+func runPublicationRecovery(t *testing.T, failure string, command hostruntime.ExportCommand, backend *publicationTestBackend, root, data []byte) string {
+	t.Helper()
+	if len(root) == 0 || len(data) == 0 {
+		t.Fatal("empty fixture disk")
+	}
+	command.Source.Root = snapshotexport.DiskSpec{Bytes: int64(len(root)), SHA256: publicationHash(root)}
+	command.Source.Data = snapshotexport.DiskSpec{Bytes: int64(len(data)), SHA256: publicationHash(data)}
+	command.RemoteMiB = (command.Source.Root.Bytes + command.Source.Data.Bytes + (1 << 20) - 1) >> 20
+	damaged := failure == "damaged_gzip_v2"
+	if damaged {
+		// Lose the manifest PUT reply, then damage the stored root
+		// before the restarted worker can verify it.
+		failure = "manifest_v2"
+		root = bytes.Repeat(root, 16384)
+		command.Source.Root = snapshotexport.DiskSpec{Bytes: int64(len(root)), SHA256: publicationHash(root)}
+	}
+	if strings.HasSuffix(failure, "_v2") {
+		command.Version = 2
+		command.PublicationFormat = nodeV2Format()
+		failure = strings.TrimSuffix(failure, "_v2")
+	}
+	raw, e := executiongrant.GenerateKey()
+	if e != nil {
+		t.Fatal(e)
+	}
+	signer, e := executiongrant.NewSigner(raw)
+	if e != nil {
+		t.Fatal(e)
+	}
+	backend.ambiguous = failure == "manifest"
+	var reads, beginCalls, releaseCalls, backendCalls, beginGrants, completeCalls, releaseAckCalls atomic.Int32
+	var helperMu sync.Mutex
+	var helper *hostruntime.ExportStatus
+	var completionMu sync.Mutex
+	var completion *machines.PublicationCompletion
+	var dir string
+	open, stateDir := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get":
+			json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
+		case "/v1/nodes/publications/next":
+			json.NewEncoder(w).Encode(map[string]any{"command": command})
+		case "/v1/nodes/publications/authorize":
+			var in struct {
+				PublicationID string `json:"publication_id"`
+				CommandSHA256 string `json:"command_sha256"`
+				Scope         string `json:"scope"`
+			}
+			if json.NewDecoder(r.Body).Decode(&in) != nil || in.PublicationID != command.PublicationID || in.CommandSHA256 != command.SHA256() {
+				t.Error("wrong authority request")
+				http.Error(w, "bad", 400)
+				return
+			}
+			hash := command.SHA256()
+			if in.Scope == executiongrant.SnapshotExportBeginScope {
+				beginGrants.Add(1)
+				completionMu.Lock()
+				terminal := completion != nil
+				completionMu.Unlock()
+				if terminal {
+					http.Error(w, "already terminal", 409)
+					return
+				}
+			}
+			if in.Scope == executiongrant.SnapshotExportReleaseScope {
+				completionMu.Lock()
+				if completion == nil {
+					completionMu.Unlock()
+					t.Error("release before completion")
+					http.Error(w, "bad", 400)
+					return
+				}
+				hash = completion.Decision.SHA256()
+				completionMu.Unlock()
+			}
+			grant, e := signer.SignSnapshotExport(in.Scope, hash, command.NodeID, command.NodeGenerationSHA256, command.OperationID, time.Now().UTC())
+			if e != nil {
+				t.Error(e)
+			}
+			json.NewEncoder(w).Encode(machines.PublicationAuthorization{Grant: grant})
+		case "/v1/nodes/publications/complete":
+			var in machines.PublicationResult
+			if json.NewDecoder(r.Body).Decode(&in) != nil || !in.Valid() || in.Command.SHA256() != command.SHA256() {
+				t.Error("wrong completion")
+				http.Error(w, "bad", 400)
+				return
+			}
+			saved, e := readFileState(filepath.Join(dir, "publications", command.PublicationID+".json"))
+			var state publicationState
+			if e != nil || json.Unmarshal(saved, &state) != nil || state.Result == nil {
+				t.Error("result not durable before ACK")
+			}
+			completionMu.Lock()
+			if completion == nil {
+				completion = &machines.PublicationCompletion{PublicationID: command.PublicationID, OperationID: command.OperationID, CommandSHA256: command.SHA256(), State: "verified", Decision: hostruntime.ExportDecision{Version: 1, PublicationID: command.PublicationID, OperationID: command.OperationID, CommandSHA256: command.SHA256(), Outcome: "verified", ManifestSHA256: in.ManifestSHA256}, CompletedAt: time.Now().UTC()}
+			}
+			reply := *completion
+			completionMu.Unlock()
+			if completeCalls.Add(1) == 1 && (failure == "complete" || failure == "lost_journal") {
+				http.Error(w, "committed reply lost", 503)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"completion": reply, "replayed": false})
+		case "/v1/nodes/publications/released":
+			var status hostruntime.ExportStatus
+			if json.NewDecoder(r.Body).Decode(&status) != nil || !status.ValidFor(command) || status.State != "released" {
+				t.Error("invalid released receipt")
+			}
+			saved, e := readFileState(filepath.Join(dir, "publications", command.PublicationID+".json"))
+			var state publicationState
+			if e != nil || json.Unmarshal(saved, &state) != nil || state.HelperReleased == nil {
+				t.Error("release not durable before ACK")
+			}
+			completionMu.Lock()
+			completion.State = "released"
+			if completion.ReleasedAt == nil {
+				now := time.Now().UTC()
+				completion.ReleasedAt = &now
+			}
+			reply := *completion
+			completionMu.Unlock()
+			if releaseAckCalls.Add(1) == 1 && failure == "released" {
+				http.Error(w, "committed reply lost", 503)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"completion": reply, "replayed": false})
+		default:
+			t.Error("unexpected path", r.URL.Path)
+			http.Error(w, "missing", 404)
+		}
+	}))
+	dir = stateDir
+	configure := func(c *Client) {
+		c.mu.Lock()
+		c.cfg.PublicationReconciliation = true
+		c.cfg.HelperSocket = "/tmp/test-helper"
+		c.mu.Unlock()
+		if e := c.SetPublicationBackend(machines.PublicationBackend{ID: command.BackendID, ConfigSHA256: command.BackendConfigSHA256, Scope: command.BackendScope, Enabled: true}, func(context.Context) (snapshotpublication.Backend, func(), error) {
+			backendCalls.Add(1)
+			return backend, func() {}, nil
+		}); e != nil {
+			t.Fatal(e)
+		}
+		runtime := PublicationRuntime{
+			Lookup: func(context.Context, string, hostruntime.ExportCommand) (hostruntime.ExportStatus, bool, error) {
+				helperMu.Lock()
+				defer helperMu.Unlock()
+				if helper == nil {
+					return hostruntime.ExportStatus{}, false, nil
+				}
+				return *helper, true, nil
+			},
+			Begin: func(_ context.Context, _ string, c hostruntime.ExportCommand, _ executiongrant.Grant) (hostruntime.ExportStatus, error) {
+				beginCalls.Add(1)
+				helperMu.Lock()
+				defer helperMu.Unlock()
+				status := hostruntime.ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "prepared"}
+				helper = &status
+				return status, nil
+			},
+			Reader: func(ctx context.Context, _ string, c hostruntime.ExportCommand, role string, refresh func(context.Context) (executiongrant.Grant, error)) (io.ReaderAt, error) {
+				if c.SHA256() != command.SHA256() {
+					t.Error("source changed")
+				}
+				if role == "root" {
+					return publicationTestReader{ctx, root, refresh, &reads}, nil
+				}
+				if role != "data" {
+					return nil, errors.New("unknown source disk")
+				}
+				return publicationTestReader{ctx, data, refresh, &reads}, nil
+			},
+			Release: func(_ context.Context, _ string, c hostruntime.ExportCommand, d hostruntime.ExportDecision, g executiongrant.Grant) (hostruntime.ExportStatus, error) {
+				if executiongrant.VerifySnapshotExportFor(signer.PublicKey(), g, executiongrant.SnapshotExportReleaseScope, d.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, time.Now()) != nil {
+					t.Error("wrong release authority")
+				}
+				helperMu.Lock()
+				status := hostruntime.ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "released", Decision: &d}
+				helper = &status
+				helperMu.Unlock()
+				if releaseCalls.Add(1) == 1 && failure == "release_reply" {
+					return hostruntime.ExportStatus{}, errors.New("release reply lost")
+				}
+				return status, nil
+			},
+		}
+		if e := c.SetPublicationRuntime(runtime); e != nil {
+			t.Fatal(e)
+		}
+	}
+	c := open()
+	configure(c)
+	if e = c.ReconcilePublications(context.Background()); e == nil {
+		t.Fatal("injected failure ignored")
+	}
+	firstReads, firstBackend, firstGrants := reads.Load(), backendCalls.Load(), beginGrants.Load()
+	c.Close()
+	if failure == "manifest" {
+		if completeCalls.Load() != 0 || releaseCalls.Load() != 0 || firstReads != 2 {
+			t.Fatal("ambiguous manifest advanced before recovery")
+		}
+		if !damaged {
+			clear(root)
+			clear(data)
+		}
+	}
+	var originalPin string
+	if damaged {
+		probe := open()
+		configure(probe)
+		originalPin = checkDamagedGzipRetry(t, probe, backend, command)
+		probe.Close()
+		if completeCalls.Load() != 0 || releaseCalls.Load() != 0 || reads.Load() != firstReads || beginGrants.Load() != firstGrants {
+			t.Fatal("damaged publication completed, released or requested source access")
+		}
+	}
+	if failure == "lost_journal" {
+		if e = os.Remove(filepath.Join(dir, "publications", command.PublicationID+".json")); e != nil {
+			t.Fatal(e)
+		}
+	}
+	c = open()
+	defer c.Close()
+	configure(c)
+	if failure != "manifest" && failure != "lost_journal" {
+		c.mu.Lock()
+		c.publicationBackend.Identity.Enabled = false
+		c.mu.Unlock()
+	}
+	if e = c.ReconcilePublications(context.Background()); e != nil {
+		t.Fatal("recovery", e)
+	}
+	records, e := c.readPublications(context.Background())
+	if e != nil || len(records) != 1 || records[command.PublicationID].Released == nil {
+		t.Fatal("terminal journal", e)
+	}
+	if reads.Load() != firstReads || reads.Load() != 2 || beginCalls.Load() != 1 || releaseCalls.Load() != 1 {
+		t.Fatalf("replayed source/mutation: reads=%d begin=%d release=%d", reads.Load(), beginCalls.Load(), releaseCalls.Load())
+	}
+	if failure != "manifest" && failure != "lost_journal" && (backendCalls.Load() != firstBackend || beginGrants.Load() != firstGrants) {
+		t.Fatal("historical recovery requested fresh backend/source")
+	}
+	backend.mu.Lock()
+	puts := backend.puts
+	backend.mu.Unlock()
+	if failure == "manifest" && (backend.putAttempts != 3 || completeCalls.Load() != 1 || beginGrants.Load() != firstGrants) {
+		t.Fatal("manifest recovery repeated writes, completion or source authorization")
+	}
+	if puts != 3 {
+		t.Fatal("publication identity changed", puts)
+	}
+	if damaged {
+		pin := records[command.PublicationID].Released.Decision.ManifestSHA256
+		if pin != originalPin || backend.putAttempts != 3 || completeCalls.Load() != 1 {
+			t.Fatal("gzip recovery changed pin or repeated writes or completion")
+		}
+		checkRecoveredGzipDisks(t, backend, command, pin, root)
+	}
+	return records[command.PublicationID].Released.Decision.ManifestSHA256
 }
 
 // The manifest remains readable throughout. Only an independent read of

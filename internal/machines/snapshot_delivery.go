@@ -84,6 +84,18 @@ func (s *Store) DeleteSnapshot(ctx context.Context, actor, project, snapshot, ke
 		}
 		return confirmedRelease(r, true, tx.Commit())
 	}
+	// Restore locks the node before the snapshot. Take the key-share lock
+	// required by the snapshot_operations foreign key in that same order,
+	// so inserting the delete command cannot wait on a competing restore.
+	var node string
+	e = tx.QueryRowContext(ctx, `SELECT n.id FROM disk_snapshots d JOIN nodes n ON n.id=d.node_id
+ WHERE d.id=$1 AND d.project_id=$2 FOR KEY SHARE OF n`, snapshot, project).Scan(&node)
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrUnauthorized
+	}
+	if e != nil {
+		return empty, false, e
+	}
 	r, e := scanSnapshot(tx.QueryRowContext(ctx, `SELECT `+snapshotColumns+` FROM disk_snapshots WHERE id=$1 AND project_id=$2 FOR UPDATE`, snapshot, project))
 	if errors.Is(e, sql.ErrNoRows) {
 		return empty, false, ErrUnauthorized
@@ -91,7 +103,7 @@ func (s *Store) DeleteSnapshot(ctx context.Context, actor, project, snapshot, ke
 	if e != nil {
 		return empty, false, e
 	}
-	if r.State != "ready" {
+	if r.NodeID != node || r.State != "ready" {
 		return empty, false, ErrConflict
 	}
 	if e = requireSnapshotBacking(ctx, tx, r); e != nil {
