@@ -663,3 +663,44 @@ With the signed file, all six top-level tests in
 22.405 seconds of Go test time with the host race detector, PostgreSQL 16
 and disposable Linux ARM64 fixtures. PostgreSQL stopped afterward.
 Linux ARM64 integration vet passed for machines and nodeteardown.
+
+## Authority changes during custody reads
+
+At `2dd059d06`, the [issuer](../../internal/machines/teardown_inventory_paired_revalidation.go)
+repeats the witnessed inventory comparison after the last custody read
+on each side of signing. A custody lookup can take time even when it
+returns the original commitment. The prior check could reach the signer
+after the installation identity changed or an administrator lost authority.
+When either change occurred on the fourth read, the issuer returned a
+signed response.
+
+The joint regression changes the DATA identity or demotes one reviewer
+on read two or four, while keeping the custody bytes valid. The paired,
+warm and four-owner fixtures reproduced all four cases before the fix.
+Afterward, a change on read two prevented signing. A change on read four
+discarded the signature. Each refusal returned no observation. Restoring
+the original state allowed a fresh challenge to succeed.
+
+## Fresh reader with independently supplied reference data
+
+At `95e4f9bd1`, the [custody message](../../internal/teardownproof/paired_custody.go)
+binds the digest of the typed observation, the review record digest, the
+plan commitment and the public key under a separate signing domain.
+The writer sends its public key and the digest of the entire signed
+envelope to the supervisor separately from the file. The supervisor
+compares the recovered values with the first locked review.
+
+A [new process](../../internal/machines/teardown_inventory_custody_integration_test.go)
+receives the original observation, expected file path, device and inode,
+verification key and envelope digest. It must recover both pins from the
+signed file. The host checks both values before returning the record
+digest to the restarted Linux reviewer. A changed envelope digest and
+a byte-identical file at a different inode both produced explicit refusal.
+
+All six top-level joint tests passed in 28.062 seconds of Go test time
+with the host race detector, disposable Linux ARM64 fixtures and PostgreSQL
+16.16. The server stopped afterward. The live supervisor remains the
+source of trust. This run cannot establish independent durable custody,
+recovery after supervisor loss or atomicity across the database and
+filesystem. Apply stays disabled. A fresh check under the original DATA
+lock immediately before apply is still required.

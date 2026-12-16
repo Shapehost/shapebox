@@ -5071,3 +5071,22 @@ with the race detector on PostgreSQL 16.16. The disposable server stopped.
 The origin race suite and both vet configurations for origin and machines
 passed. This in-memory stream does not exercise installed HTTP framing,
 WebSocket negotiation, relay release or withdrawal across replicas.
+
+### Paired review freshness and release inventory
+
+At `95e4f9bd1`, all six [joint tests](../../reports/joint-inventory-2026-12-16.md#authority-changes-during-custody-reads)
+passed with the host race detector. A fresh reader verified the record
+and plan commitment after the writer exited. The three paired scenarios
+refused both administrator and installation drift during the last custody
+read before signing and the last read before returning the signature.
+Five separate PostgreSQL and clock tests passed under race detection.
+Ordinary and integration vet passed for machines and teardownproof.
+INS-46 remains open for independent custody, recovery after supervisor
+loss and fresh verification under the original DATA lock before apply.
+No retained history was accessed.
+
+At `491fe0dc9`, all 21 guest inventory tests passed. The [runtime
+comparison](../../reports/rel12-inventory-signature-2026-12-16.md)
+checked four package records against the companion and both image
+inventories. Seven altered records failed comparison. The check used
+recorded metadata. Joint runtime and disk verification remains open.
