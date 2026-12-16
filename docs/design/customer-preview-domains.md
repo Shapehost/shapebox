@@ -201,14 +201,13 @@ needs a live session. An operator who can open an existing route cannot
 reserve a registration.
 
 Keep this operation internal. It creates a permanent claim before TXT
-proof. A project administrator could otherwise reserve a registration
-belonging to another customer. For a bounded pilot, a proposed safeguard
-is to match a trusted operator assignment for the exact installation,
-project, dedicated registration and canonical origin before inserting a
-claim. Recheck that assignment under the reservation locks and again at
-proof and activation. This safeguard remains unimplemented. An open
-self-service flow would need a way to prove ownership before making an
-exclusive claim.
+proof. For a bounded pilot, the store requires an independent static
+operator assignment. Under the project and registration locks it checks
+the installation fingerprint, dashboard and optional shared origins,
+project, dedicated registration, exact customer origin including port,
+next generation and expiry. A caller that copies project request fields
+into the assignment defeats this protection. Open self-service would
+need ownership proof before the exclusive claim.
 
 The [registration comparison](../../internal/previeworigin/customer_registration.go)
 uses the label above the ICANN suffix, even when private suffix rules
@@ -222,7 +221,7 @@ that overlap a new key require reconciliation. A sibling under a site's
 existing project can receive a new generation.
 
 The site claim, generation and audit event commit together. The final
-audit update checks the session deadline. Superseded names stay in the
+audit update checks both the session and assignment deadlines. Superseded names stay in the
 history. No reservation authorizes a guest wake, route, DNS edit or TLS
 change. The [original proof fixture](#postgresql-proof-consumption-on-16-december)
 still uses an isolated schema. The internal implementation below now
@@ -235,7 +234,9 @@ uses the same project lock as a rebind. It checks an active platform
 administrator and session on both issuance and verification, reads the
 latest reservation and recomputes the registration from the configured
 origins. A different installation, stale generation or changed registration
-cannot use the old proof. The caller supplies the challenge lifetime and
+cannot use the old proof. The store matches the supplied assignment to
+the locked reservation. Issuance refuses a challenge that would outlast
+the assignment. The caller supplies the challenge lifetime and
 must obtain an independent authoritative observation outside the transaction.
 
 Each binding has at most one challenge and one receipt. Issuance returns the
@@ -244,14 +245,20 @@ response or expiry requires a new generation. A receipt must reference
 the exact opening and closing times on the challenge. The observation
 must be at or after issuance and no later than verification. Verification
 must precede expiry. The last database clock check at the audit update
-requires both the session and challenge to remain valid. It cannot
+requires the session, assignment and challenge to remain valid. It cannot
 guarantee delivery before expiry.
 
 The transaction accepts a supplied observation. The direct reader below
-remains internal. There is no public handler or activation path. Before exposing requests, define how the
-operator approves the domain and handles unverified claims without
-letting a project monopolize an unrelated registration. Bind every
-gateway to that decision. Keep restored installations fenced pending
+remains internal. The reader uses the same assignment value before and
+after the lookup and limits the wait to the remaining authorization time.
+Each call assumes a fixed assignment. The database does not record an
+operator configuration version or bind the assignment deadline across
+calls. The store cannot detect a configuration replacement or live
+revocation during a lookup. There is no public handler or activation path.
+
+Before exposure, establish who controls the assignments, enforce their
+continuity across calls and bind each gateway to the current decision.
+Keep restored installations fenced pending
 independent reconciliation and a new generation.
 
 ## Direct TXT observation on 16 December

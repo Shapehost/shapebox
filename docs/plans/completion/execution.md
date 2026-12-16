@@ -4771,3 +4771,18 @@ release. A substitute host, a repeated alias or two partial runs could
 not supply missing coverage. The legacy array report stayed unchanged.
 These synthetic ledgers establish no physical independence or installed
 results. G0 still needs the two reviewed hosts and original receipts.
+
+## Internal customer assignments on 16 December
+
+At `7e3acd088`, three race-enabled PostgreSQL 16.16 runs covered
+[assignment refusals](../../../internal/machines/preview_customer_assignment_integration_test.go),
+reservation, proof, observation and the staging release race in 42.672
+seconds. Expiry during a blocked site insert left no site, reservation
+or audit event. The restore race exercised both commit and rollback.
+
+At `f42076707`, three further proof and observation runs passed under
+the race detector in 31.908 seconds. A sibling assignment prevented
+lookup. A reply at the assignment deadline yielded no receipt. Both
+machines vet configurations passed and the temporary databases stopped.
+The [static assignment limits](../../design/customer-preview-domains.md#reservation-proof-transactions-on-16-december)
+keep L17 open. No live DNS or gateway changes were made.
