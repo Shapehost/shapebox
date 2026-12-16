@@ -92,15 +92,17 @@ type ClockSample struct {
 // Identity holds SHA-256 digests of guest platform and Android identifiers;
 // raw identifier values never leave the node observer.
 type Identity struct {
-	Version     int    `json:"version"`
-	Verb        string `json:"verb"`
-	MachineID   string `json:"machine_id"`
-	OSMachineID string `json:"os_machine_id_sha256"`
-	Hostname    string `json:"hostname_sha256"`
-	SSHHostKeys string `json:"ssh_host_keys_sha256"`
-	AndroidID   string `json:"android_id_sha256"`
-	ADBKeys     string `json:"adb_keys_sha256"`
-	ContainerID string `json:"container_id"`
+	RuntimeOperations
+	AndroidDataInode uint64 `json:"android_data_inode"`
+	Version          int    `json:"version"`
+	Verb             string `json:"verb"`
+	MachineID        string `json:"machine_id"`
+	OSMachineID      string `json:"os_machine_id_sha256"`
+	Hostname         string `json:"hostname_sha256"`
+	SSHHostKeys      string `json:"ssh_host_keys_sha256"`
+	AndroidID        string `json:"android_id_sha256"`
+	ADBKeys          string `json:"adb_keys_sha256"`
+	ContainerID      string `json:"container_id"`
 }
 
 // PrivilegeThread is one VMM thread's identity, seccomp mode and capability
@@ -445,7 +447,7 @@ func (o ExternalObserver) Clock(ctx context.Context, m MachineRef) (ClockSample,
 func (o ExternalObserver) Identity(ctx context.Context, m MachineRef) (Identity, error) {
 	var r Identity
 	e := o.run(ctx, &r, "identity", machineArgs(m)...)
-	if e == nil && (r.Version != 1 || r.Verb != "identity" || r.MachineID != m.ID) {
+	if e == nil && (r.Version != 1 || r.Verb != "identity" || r.MachineID != m.ID || !r.matches(m)) {
 		e = errors.New("observer identity envelope differs")
 	}
 	return r, e
