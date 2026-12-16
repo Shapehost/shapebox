@@ -3220,3 +3220,22 @@ The CI script returned success. Gitleaks reported zero findings in
 each of the range, merge resolution, tracked tree and full history
 passes at `f83c0af94`. This scan predates the last database test and
 does not replace final checks after integration.
+
+For the same B.1 revision, a separate Go 1.27.3 build with an empty
+cache reproduced the 6,440,546-byte guest bootstrap byte for byte.
+The source revision matched and the build recorded no modifications.
+The [initrd procedure](../../reports/android-initrd-2026-12-15.md)
+on macOS and isolated Linux arm64 produced identical 6,441,472-byte
+archives with SHA-256
+`a39e7a87c5e6967a27d8093cc0efdd81f2a8244dbcd185172439d4b0cdec61d8`.
+Readback listed only dev, proc, newroot and init, all mode 0755.
+Extracted init matched the bootstrap. Regenerate for the selected release
+and compare against the installed node before approval.
+
+At `bd5c277b7` the Android inventory reader distinguishes explicit
+release from an absent or null reservation flag on a deleted row.
+A duplicate reservation field or duplicate target row also fails.
+The focused decoder test passed with the race detector and the full
+package passed without it. At `dcf4d30a1` three shuffled CLI race runs
+included an exact byte pin on a retained suffix without a final newline
+and a 65,536-byte retirement request submitted to a loopback fixture.
