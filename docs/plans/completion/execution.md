@@ -2883,7 +2883,7 @@ the old comparison. The replacement also detects changed roots, IDs and
 options. An uncertain final observation retains the objects for review.
 The reader matched all 24 records in an isolated Linux process. This
 exercised the reader alone. The source merge (#1177, `0857e2bb1`)
-precedes the separate [publication of all five pins](../../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
+precedes the separate [publication of all five pins](../../runbooks/m1-follow-on-release-n.md#historical-pins-from-pr-1178)
 (#1178, `54c9bdc08`). Both merges precede the verification
 checkout. All five blobs matched at all three revisions. Both pin checks,
 the plan digest check, 47 installer tests and 75 fake-tree tests passed
@@ -4166,6 +4166,16 @@ distinguishes partial reads from empty results. The [installer](../../operator/i
 requires exact v1 intent bytes on replay. The isolated Linux test covered
 both layouts twice through the service health check. The fixture lacked
 systemd. Live service health and installed restart remain open.
+
+At `4d304b1e9`, both [native reconnect cases](../../../internal/httpapi/operation_events.md#verify-native-browser-resume)
+passed three times under the race detector in 26.314 seconds with
+Chromium 151.0.7922.34, Playwright 1.62.1 and PostgreSQL 16.16. The
+dashboard selected an operation from a synthetic catalog and machine
+row. The same watch accepted two new frames after revision zero.
+Its display stayed pending until the delayed GET confirmed success at
+revision two. Both handlers released their slots. The disposable database
+stopped. Installed process restart and machine lifecycle evidence remain
+separate.
 
 The same `5f21976f3` run passed 429 Node tests across 29 files with
 no skips. Python ran 277 of 285 tracked files and reported 3,550 cases,
