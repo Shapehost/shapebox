@@ -109,7 +109,7 @@ class BackupPlan(unittest.TestCase):
                 policy = dict(self.budget['retention'], **{key: value})
                 self.check(budget_pin=write(self.policy, encoded(dict(self.budget, retention=policy))))
         for key, value in [('free_bytes', (5 << 30)-1), ('entry_bytes', (1 << 30)+1),
-                           ('staging_bytes', (1 << 30)-1), ('entry_bytes', True),
+                           ('staging_bytes', 1 << 30), ('staging_bytes', (2 << 30)-1), ('entry_bytes', True),
                            ('reserve_bytes', 0), ('free_bytes', 1 << 63), ('key', 'private-marker')]:
             with self.subTest(key=key):
                 self.check(budget_pin=write(self.policy, encoded(dict(self.budget, **{key: value}))))

@@ -12,7 +12,7 @@ directory with no other writers and exactly two 0400 or 0600 files:
   and reserve_bytes. Supply the independent file hash as --budget-sha256.
   See test_release_n_backup_plan.py for a complete synthetic budget.
 
-Use conservative upper bounds for one sealed entry including metadata and
+Use conservative upper bounds for either copy of one entry including metadata and
 for the peak additional working space during one run including plaintext
 and sealed copies. Supply available bytes on the empty backup filesystem
 and the headroom to preserve. Account for other users, failed entries and
@@ -55,7 +55,9 @@ def check_capacity(budget):
     require(all(type(budget[k]) is int and 0 < budget[k] < 1 << 63 for k in sizes), 'invalid size')
     cap = policy['max_total_bytes']
     require(cap >= 2 * budget['entry_bytes'], 'two entries exceed cap')
-    require(budget['staging_bytes'] >= budget['entry_bytes'], 'staging too small')
+    # Sealing writes the entire encrypted copy before removing plaintext.
+    # Both coexist with the retained set until the verification step ends.
+    require(budget['staging_bytes'] >= 2 * budget['entry_bytes'], 'staging too small')
     required = cap + budget['staging_bytes'] + budget['reserve_bytes']
     require(required <= budget['free_bytes'], 'insufficient backup headroom')
     return {**{k: budget[k] for k in sizes}, 'required_free_bytes': required}
