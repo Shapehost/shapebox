@@ -150,131 +150,161 @@ type pairedInventoryReview struct {
 	inventoryPlanBinding
 }
 
+type pairedHistoryWalk struct {
+	pin         *pairedRootPin
+	graphDigest string
+	request     pairedRequestPin
+	original    []hostruntime.TeardownTerminal
+}
+
+func (w *pairedHistoryWalk) inspect(p *planner, host Host, local inventoryObservation, v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, qualification inventoryWalkKeys, assignments string) (inventoryPairedIndex, bool) {
+	var empty inventoryPairedIndex
+	if p.env.Root != "/" || p.env.RootUID != 0 || p.env.heldData == nil || p.env.Drain == nil || p.shape != ShapeComplete || host.MachineIDHash != local.MachineIDHash || host.Hostname != local.Hostname ||
+		p.ip.Digest != v.InstallPlanSHA256 || !pairedDecisionMatches(p.cp, local) || p.workload != WorkloadTeardownCompleted ||
+		p.ip.SmokeProfile == nil || p.ip.Config.Runtime == nil {
+		return empty, false
+	}
+	raw := p.profileBytes(serviceinstall.TeardownConfigRoot+"/smoke-profile.json", *p.ip.SmokeProfile)
+	profile, err := inventorycodec.DecodeTeardownProfile(raw, maxConfigFile)
+	if err != nil {
+		return empty, false
+	}
+	current, err := p.pinPairedRoot(host, profile.Workspace)
+	if err != nil {
+		return empty, false
+	}
+	if w.pin == nil {
+		w.pin = current
+	} else {
+		defer current.close()
+		if current.mount != w.pin.mount || current.descriptor.SHA256() != w.pin.descriptor.SHA256() {
+			return empty, false
+		}
+	}
+	if !p.pairedServicesStopped() || p.env.Drain(p.ctx, profile) != nil {
+		return empty, false
+	}
+	root := w.pin.descriptor
+	ws := root.Components[len(root.Components)-1]
+	// The graph copies owner identities from its request. First compare
+	// the signed source and fork subset against the actual local journal,
+	// using a duplicate of the pinned descriptor rather than a path.
+	fd, err := unix.FcntlInt(uintptr(w.pin.children[len(w.pin.children)-1]), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return empty, false
+	}
+	workspace := os.NewFile(uintptr(fd), ws.Path)
+	defer workspace.Close()
+	if p.ip.RuntimeTrust == nil {
+		return empty, false
+	}
+	trust, ok := p.rootRecord(serviceinstall.TeardownConfigRoot+"/runtime-trust.json", maxConfigFile, 0600)
+	if !ok || sum(trust) != p.ip.RuntimeTrust.SHA256 || !qualification.trustedBy(trust, v.NodeID) {
+		return empty, false
+	}
+	generation, err := hostruntime.VerifyAcceptedQualificationGenerationAt(p.ctx, workspace, profile, v.NodeID, qualification.ExecutionPublicKey, qualification.QualificationChallengeID, v.QualificationReceiptSHA256)
+	if err != nil || generation != v.OldGeneration.SHA256() {
+		return empty, false
+	}
+	observed, err := hostruntime.VerifyDeletedSnapshotOwnersAt(p.ctx, workspace)
+	if err != nil || len(journal) == 0 || !slices.Equal(observed, journal) {
+		return empty, false
+	}
+	ids := make([]string, len(v.Owners))
+	for n, o := range v.Owners {
+		ids[n] = o.OwnerOperationID
+	}
+	terminals, err := inventoryTerminals(p.ctx, workspace)
+	if err != nil || !pairedTerminalsMatch(v.NodeID, generation, local.Owners, terminals) ||
+		!pairedAssignmentsMatch(v, observed, terminals, assignments) {
+		return empty, false
+	}
+	if w.original == nil {
+		w.original = slices.Clone(terminals)
+	} else if !slices.Equal(w.original, terminals) {
+		return empty, false
+	}
+	q, ok := w.request.compose(v, root, profile, p.ip.Config.Runtime.Capacity)
+	if !ok {
+		return empty, false
+	}
+	graph, err := hostruntime.InspectTeardownPreviewLocked(p.ctx, q, p.env.heldData)
+	if err != nil || !pairedOwnerResultsMatch(local.Owners, graph) {
+		return empty, false
+	}
+	// Identical snapshot and fork sets alone do not rule out a change
+	// elsewhere in the graph while the authority source was refreshed.
+	digest := graph.SHA256()
+	if digest == "" || (w.graphDigest != "" && w.graphDigest != digest) {
+		return empty, false
+	}
+	w.graphDigest = digest
+	proofs, ok := p.pairedOwnerReceipts(ws.Path, ids)
+	if !ok || !checkpointDeletesMatch(proofs, graph) {
+		return empty, false
+	}
+	bindings, exports, aborts := hostruntime.RebootNodeHeldBindings(graph)
+	if len(exports) != 0 || len(aborts) != 0 {
+		return empty, false
+	}
+	id := &Identity{Device: ws.Identity.Device, Inode: ws.Identity.Inode}
+	history := p.deletedSnapshotHistory(ws.Path, id, q, graph, bindings)
+	if history == nil {
+		return empty, false
+	}
+	actual := inventoryPairedIndex{map[string]inventorySnapshotProof{}, hostruntime.RebootRestoreBindings(graph)}
+	for _, item := range history {
+		actual.snapshots[item.Binding.SnapshotID] = inventorySnapshotProof{Binding: item.Binding, CaptureSHA256: item.Capture.SHA256(), DeleteSHA256: item.Delete.SHA256()}
+	}
+	if len(actual.snapshots) != len(history) || p.ctx.Err() != nil {
+		return empty, false
+	}
+	// Check the workspace name and terminal records again after the
+	// graph walk, including the walk following the plan rebuild.
+	if !w.pin.terminalsUnchanged(p.ctx, w.original) {
+		return empty, false
+	}
+	after, err := p.pinPairedRoot(host, ws.Path)
+	if err != nil {
+		return empty, false
+	}
+	defer after.close()
+	return actual, after.mount == w.pin.mount && after.descriptor.SHA256() == root.SHA256()
+}
+
 func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inventoryReview, local inventoryObservation, host Host, revalidate func() bool) (pairedInventoryReview, error) {
 	if p.pairedOutput != nil {
 		// A failed repeat review must not leave the previous result available.
 		p.pairedOutput.close()
 	}
-	var pin *pairedRootPin
-	var graphDigest string
-	var request pairedRequestPin
-	var original []hostruntime.TeardownTerminal
+	var walk pairedHistoryWalk
 	defer func() {
-		if pin != nil {
-			pin.close()
+		if walk.pin != nil {
+			walk.pin.close()
 		}
 	}()
+	var repeat func() bool
 	verified, err := review.verify(p.ctx, signed, local, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, qualification inventoryWalkKeys, assignments string) (inventoryPairedIndex, bool) {
-		var empty inventoryPairedIndex
-		if p.env.Root != "/" || p.env.RootUID != 0 || p.env.heldData == nil || p.env.Drain == nil || p.shape != ShapeComplete || host.MachineIDHash != local.MachineIDHash || host.Hostname != local.Hostname ||
-			p.ip.Digest != v.InstallPlanSHA256 || !pairedDecisionMatches(p.cp, local) || p.workload != WorkloadTeardownCompleted ||
-			p.ip.SmokeProfile == nil || p.ip.Config.Runtime == nil {
-			return empty, false
-		}
-		raw := p.profileBytes(serviceinstall.TeardownConfigRoot+"/smoke-profile.json", *p.ip.SmokeProfile)
-		profile, err := inventorycodec.DecodeTeardownProfile(raw, maxConfigFile)
-		if err != nil {
-			return empty, false
-		}
-		current, err := p.pinPairedRoot(host, profile.Workspace)
-		if err != nil {
-			return empty, false
-		}
-		if pin == nil {
-			pin = current
-		} else {
-			defer current.close()
-			if current.mount != pin.mount || current.descriptor.SHA256() != pin.descriptor.SHA256() {
-				return empty, false
+		index, ok := walk.inspect(p, host, local, v, journal, qualification, assignments)
+		if ok && walk.request.walks == 3 && p.pairedOutput != nil && p.blockedDigest != "" {
+			// The verifier supplies an isolated decoded scope for each walk.
+			// Retain the third scope only while this planner holds DATA.
+			observed := local
+			observed.Owners = slices.Clone(local.Owners)
+			observed.Decision = slices.Clone(local.Decision)
+			pinned := walk
+			repeat = func() bool {
+				// A new one-walk comparison cannot advance or reset the
+				// original three-walk verification.
+				next := pairedHistoryWalk{pin: pinned.pin, original: pinned.original}
+				current, ok := next.inspect(p, host, observed, v, journal, qualification, assignments)
+				return ok && next.request.walks == 1 && next.request.digest == pinned.request.digest &&
+					next.graphDigest == pinned.graphDigest && current.matches(index)
 			}
 		}
-		if !p.pairedServicesStopped() || p.env.Drain(p.ctx, profile) != nil {
-			return empty, false
-		}
-		root := pin.descriptor
-		ws := root.Components[len(root.Components)-1]
-		// The graph copies owner identities from its request. First compare
-		// the signed source and fork subset against the actual local journal,
-		// using a duplicate of the pinned descriptor rather than a path.
-		fd, err := unix.FcntlInt(uintptr(pin.children[len(pin.children)-1]), unix.F_DUPFD_CLOEXEC, 0)
-		if err != nil {
-			return empty, false
-		}
-		workspace := os.NewFile(uintptr(fd), ws.Path)
-		defer workspace.Close()
-		if p.ip.RuntimeTrust == nil {
-			return empty, false
-		}
-		trust, ok := p.rootRecord(serviceinstall.TeardownConfigRoot+"/runtime-trust.json", maxConfigFile, 0600)
-		if !ok || sum(trust) != p.ip.RuntimeTrust.SHA256 || !qualification.trustedBy(trust, v.NodeID) {
-			return empty, false
-		}
-		generation, err := hostruntime.VerifyAcceptedQualificationGenerationAt(p.ctx, workspace, profile, v.NodeID, qualification.ExecutionPublicKey, qualification.QualificationChallengeID, v.QualificationReceiptSHA256)
-		if err != nil || generation != v.OldGeneration.SHA256() {
-			return empty, false
-		}
-		observed, err := hostruntime.VerifyDeletedSnapshotOwnersAt(p.ctx, workspace)
-		if err != nil || len(journal) == 0 || !slices.Equal(observed, journal) {
-			return empty, false
-		}
-		ids := make([]string, len(v.Owners))
-		for n, o := range v.Owners {
-			ids[n] = o.OwnerOperationID
-		}
-		terminals, err := inventoryTerminals(p.ctx, workspace)
-		if err != nil || !pairedTerminalsMatch(v.NodeID, generation, local.Owners, terminals) ||
-			!pairedAssignmentsMatch(v, observed, terminals, assignments) {
-			return empty, false
-		}
-		if original == nil {
-			original = slices.Clone(terminals)
-		} else if !slices.Equal(original, terminals) {
-			return empty, false
-		}
-		q, ok := request.compose(v, root, profile, p.ip.Config.Runtime.Capacity)
-		if !ok {
-			return empty, false
-		}
-		graph, err := hostruntime.InspectTeardownPreviewLocked(p.ctx, q, p.env.heldData)
-		if err != nil || !pairedOwnerResultsMatch(local.Owners, graph) {
-			return empty, false
-		}
-		// Identical snapshot and fork sets alone do not rule out a change
-		// elsewhere in the graph while the authority source was refreshed.
-		digest := graph.SHA256()
-		if digest == "" || (graphDigest != "" && graphDigest != digest) {
-			return empty, false
-		}
-		graphDigest = digest
-		proofs, ok := p.pairedOwnerReceipts(ws.Path, ids)
-		if !ok || !checkpointDeletesMatch(proofs, graph) {
-			return empty, false
-		}
-		bindings, exports, aborts := hostruntime.RebootNodeHeldBindings(graph)
-		if len(exports) != 0 || len(aborts) != 0 {
-			return empty, false
-		}
-		id := &Identity{Device: ws.Identity.Device, Inode: ws.Identity.Inode}
-		history := p.deletedSnapshotHistory(ws.Path, id, q, graph, bindings)
-		if history == nil {
-			return empty, false
-		}
-		actual := inventoryPairedIndex{map[string]inventorySnapshotProof{}, hostruntime.RebootRestoreBindings(graph)}
-		for _, item := range history {
-			actual.snapshots[item.Binding.SnapshotID] = inventorySnapshotProof{Binding: item.Binding, CaptureSHA256: item.Capture.SHA256(), DeleteSHA256: item.Delete.SHA256()}
-		}
-		if len(actual.snapshots) != len(history) || p.ctx.Err() != nil {
-			return empty, false
-		}
-		// Check the workspace name and terminal records again after the
-		// graph walk, including the walk following the plan rebuild.
-		after, err := p.pinPairedRoot(host, ws.Path)
-		if err != nil {
-			return empty, false
-		}
-		defer after.close()
-		return actual, after.mount == pin.mount && after.descriptor.SHA256() == root.SHA256() && pin.terminalsUnchanged(p.ctx, original)
+		return index, ok
 	}, revalidate)
+	pin, request, graphDigest := walk.pin, walk.request, walk.graphDigest
 	if err != nil || !checkpointLive(p.ctx) || request.walks != 3 || !hexDigest.MatchString(request.digest) || !hexDigest.MatchString(graphDigest) {
 		return pairedInventoryReview{}, errInventoryPreview
 	}
@@ -294,10 +324,12 @@ func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inv
 		// Keep the original chain pinned until the locked planner callback
 		// returns. No descriptor escapes in the returned comparison result.
 		p.pairedOutput.root = pin
-		p.pairedOutput.terminals = slices.Clone(original)
+		p.pairedOutput.terminals = slices.Clone(walk.original)
+		p.pairedOutput.rebuild = revalidate
+		p.pairedOutput.repeat = repeat
 		p.pairedOutput.review = result
 		p.pairedOutput.review.blockers = slices.Clone(binding.blockers)
-		pin = nil
+		walk.pin = nil
 	}
 	return result, nil
 }

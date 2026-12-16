@@ -68,7 +68,11 @@ func (p *planner) confirmPairedPlan(ctx context.Context, host Host, candidate Pl
 		// A stable root alone cannot establish that the fleet and terminal
 		// receipts survived the authority round trip. Resolve the name again
 		// after scanning through the original descriptor.
-		if !root.terminalsUnchanged(ctx, scope.terminals) {
+		live := func() bool {
+			return p.pairedOutput == scope && scope.root == root && p.installationLockMatches(host) && refresh.liveAt(ctx, time.Now())
+		}
+		if scope.rebuild == nil || scope.repeat == nil || !root.terminalsUnchanged(ctx, scope.terminals) ||
+			!live() || !scope.rebuild() || !live() || !scope.repeat() || !live() {
 			return false
 		}
 		currentRoot, err := p.pinPairedRoot(host, scope.review.workspace)

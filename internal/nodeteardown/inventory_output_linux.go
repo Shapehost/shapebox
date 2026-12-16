@@ -56,9 +56,10 @@ func inventoryOutputName(path, data, workspace string) bool {
 // Scoped to buildForReview's locked paired callback. The workspace cannot
 // be recycled between the final graph walk and the first exclusion walk.
 type pairedOutputReview struct {
-	root      *pairedRootPin
-	review    pairedInventoryReview
-	terminals []hostruntime.TeardownTerminal
+	root            *pairedRootPin
+	review          pairedInventoryReview
+	terminals       []hostruntime.TeardownTerminal
+	rebuild, repeat func() bool
 }
 
 func (r *pairedOutputReview) close() {
