@@ -869,7 +869,10 @@ manifest against these SHA-256 values before creating a live configuration.
 
 ### Current runner pins
 
-Use PR #1174 merge `667b6e2347c19117119a3347dd42d25f7c3d1917`.
+**AWAITING a separate pin update after merge.** Do not stage a new drill
+until the reviewed merge and hashes below include the persistence check
+after reconnect. The #1174 runner did not perform that check.
+
 Set `RUNNER_SHA256` to the first row and match `runner_sha256` in the
 result. Check both imports and run `python3 -B -m unittest discover -s
 scripts/lab -p test_persistent_user_workflow.py` with the run interpreter.
@@ -878,7 +881,7 @@ Require the [lifecycle and persistence evidence](linux-user-workflow.md#executab
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/persistent_user_workflow.py` | `e80041f8ac5fd48b3d51d6d0b5cde2ed7e564509aab1480157c4a5b90a811356` |
-| `scripts/lab/test_persistent_user_workflow.py` | `8994bb27eb991b5d0ef965c399f9416b3e1afccc5638ab6bc5fe95cb1b981a76` |
+| `scripts/lab/persistent_user_workflow.py` | `AWAITING` |
+| `scripts/lab/test_persistent_user_workflow.py` | `AWAITING` |
 | `scripts/lab/desktop_fixture.py` | `c827366b8145f9fcc12d8e8649d904e7cf6ee97a175664aef66d8824bb12fa27` |
 | `scripts/lab/file_stream_browser_fixture.py` | `368a643fcaed409dfff6e3bea7e78a039aa8db3b1f83795690abd397995fa2b5` |

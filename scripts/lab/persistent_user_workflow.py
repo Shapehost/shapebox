@@ -408,6 +408,10 @@ class Workflow:
             self.check_persistence('initial')
             self.cli('machines', self.scope(), role='foreign', denied=True)
             self.browser('initial', first['generation'])
+            self.stage('reconnected_persistence')
+            self.report['guest_boot_ids']['reconnected'] = self.guest_boot('reconnected')
+            require(self.report['guest_boot_ids']['reconnected'] == first_boot, 'Guest boot changed across reconnect')
+            self.check_persistence('reconnected')
             self.stage('cold_restart')
             if self.browser_worker is not None:
                 self.browser_worker.barrier('stop', secrets.token_hex(16), self.seconds(30))
