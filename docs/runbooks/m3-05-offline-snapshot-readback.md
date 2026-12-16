@@ -61,6 +61,12 @@ observation must match the runtime profile and network mode. A warm
 resume must also identify the resumed guest. The unforced
 `guest_shutdown_observed` receipt must cover both filesystems.
 
+The source machine must still hold the disk reservation recorded in its
+start command. Compute can be released at stop. A separate disk release
+or a changed disk charge blocks capture even when the machine reservation
+row still exists. Each transaction locks that charge while checking the
+source. The snapshot pair has its own reservation.
+
 These checks run again before dispatch, authorization and first completion.
 If the evidence conflicts before admission, the driver records
 `step_FAILED` at stage `snapshot`. A conflict after admission leaves the
@@ -70,7 +76,10 @@ the original request can still return that pending capture. Require
 
 The [PostgreSQL regressions](../../internal/machines/snapshot_stop_evidence_integration_test.go)
 exercise contradictory start and stop records, including a changed command
-acknowledgement after admission. The installed readback below separately
+acknowledgement after admission. They also cover source disk release and
+charge changes before and after admission. A second connection checks
+that the source charge stays locked until commit.
+The installed readback below separately
 checks both disks on the fork.
 
 ## Driver
