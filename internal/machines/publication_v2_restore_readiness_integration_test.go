@@ -3,10 +3,13 @@
 package machines
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 func TestPublicationV2RestoreReadiness(t *testing.T) {
@@ -58,6 +61,22 @@ func TestPublicationV2RestoreReadiness(t *testing.T) {
 	}
 	before := counts()
 	check("current target with stale source", p, nil)
+	// The target can run the legacy shape, but an explicit template
+	// binding cannot replace the omitted profile in the snapshot command.
+	if snap.Command.RuntimeProfileSHA256 != "" {
+		t.Fatal("expected an unbound legacy snapshot")
+	}
+	shape := runtimeprofile.Legacy()
+	raw, err := json.Marshal(shape)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update(`UPDATE nodes SET capabilities=capabilities || jsonb_build_object(
+ 'runtime_profiles_generation_sha256',reported_generation,'runtime_profiles',jsonb_build_array($1::text)) WHERE id='node-b'`, shape.SHA256())
+	update(`UPDATE machine_templates SET runtime_profile=$1,runtime_profile_sha256=$2 WHERE id=$3`, string(raw), shape.SHA256(), snap.TemplateID)
+	check("runtime profile binding changed", p, ErrNoCapacity)
+	update(`UPDATE machine_templates SET runtime_profile=NULL,runtime_profile_sha256=NULL WHERE id=$1`, snap.TemplateID)
+	check("original runtime profile restored", p, nil)
 	if _, replay, err := s.RestorePublication(ctx, "operator", "project", id, "compressed-restore", remote); !errors.Is(err, ErrNoCapacity) || replay {
 		t.Fatal("compressed admission", replay, err)
 	}

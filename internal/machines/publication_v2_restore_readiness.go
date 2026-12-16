@@ -76,7 +76,9 @@ func (s *Store) checkPublicationV2RestoreTarget(ctx context.Context, pins public
 	if snap.Command.InitrdSHA256 == "" {
 		return ErrSnapshotInitramfsRequired
 	}
-	if spec.ArtifactPolicyID != snap.Command.ArtifactPolicyID {
+	// Equivalent effective shapes can have different command identities.
+	// Preserve the distinction between omitted and explicit legacy profiles.
+	if spec.ArtifactPolicyID != snap.Command.ArtifactPolicyID || spec.RuntimeProfileSHA256 != snap.Command.RuntimeProfileSHA256 {
 		return ErrNoCapacity
 	}
 	if err = qualifiedRuntimeProfile(ctx, tx, target.NodeID, spec); err != nil {
