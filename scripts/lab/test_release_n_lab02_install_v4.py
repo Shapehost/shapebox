@@ -2,6 +2,7 @@
 """Offline S05 fixtures. Run python3 -I -B scripts/lab/test_release_n_lab02_install_v4.py."""
 import base64
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -11,6 +12,7 @@ import re
 import runpy
 import struct
 import sys
+import tarfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -398,6 +400,64 @@ class ReviewTests(unittest.TestCase):
                                          data_disk_sha256=profile['data_disk']['sha256']))
         self.pin_smoke(json.dumps(profile).encode())
         return cfg, profile, sizes
+
+    def package(self, names):
+        path = self.directory.parent / 'disks.tar.gz'
+        with tarfile.open(path, 'w:gz') as package:
+            for name in names:
+                package.add(self.directory / name, arcname=name)
+        path.chmod(0o600)
+        return path, fixtures.sha(path.read_bytes())
+
+    def test_android_archive_stream(self):
+        pins = self.approval['artifacts']
+        self.enterContext(patch('android_persistent_acceptance.GEOMETRY',
+                                {'root.ext4': 6, 'data.ext4': 9}))
+        path, pin = self.package(pins)
+        sizes = tool.archive_sizes(path, pin, pins)
+        self.assertEqual(sizes, {name: (self.directory / name).stat().st_size for name in pins})
+        for bad_pin, bad_pins in [('0' * 64, pins), (pin, dict(pins, data_disk='0' * 64))]:
+            with self.assertRaises(tool.Refused):
+                tool.archive_sizes(path, bad_pin, bad_pins)
+        with patch('android_persistent_acceptance.GEOMETRY', {'root.ext4': 5, 'data.ext4': 9}):
+            with self.assertRaisesRegex(tool.Refused, 'wrong Android archive size'):
+                tool.archive_sizes(path, pin, pins)
+        for names in [list(pins)[:-1], ['rootfs', *pins], [*pins, 'kernel'], [*pins, 'approval.json']]:
+            path, pin = self.package(names)
+            with self.assertRaises(tool.Refused):
+                tool.archive_sizes(path, pin, pins)
+        path, pin = self.package(pins)
+        path.write_bytes(path.read_bytes()[:-7])
+        with self.assertRaises(tool.Refused):
+            tool.archive_sizes(path, fixtures.sha(path.read_bytes()), pins)
+
+    def test_android_archive_review(self):
+        _, _, disks = self.android_services()
+        direct = self.review()
+        path, pin = self.package(self.approval['artifacts'])
+        args = ('--android-archive', str(path), '--android-archive-sha256', pin)
+        self.review(*args[:2], refused='required together')
+        self.review(*args[2:], refused='required together')
+        self.review(*args, refused='absent loose disks')
+        for name in disks:
+            (self.directory / name).unlink()
+        self.review(*args, refused='wrong Android archive size')
+        # Stream the real tiny fixture and substitute logical disk lengths
+        # only at the smoke profile boundary, as in the direct-file test.
+        original = tool.check_smoke_profile
+
+        def smoke(profile, plan, sizes):
+            self.assertEqual({name: sizes[name] for name in disks}, {'rootfs': 6, 'data_disk': 9})
+            original(profile, plan, sizes | disks)
+
+        with patch('android_persistent_acceptance.GEOMETRY', {'root.ext4': 6, 'data.ext4': 9}), \
+                patch.object(tool, 'check_smoke_profile', smoke):
+            plan = self.review(*args)
+            self.assertEqual(plan['android_archive_sha256'], pin)
+            self.review(*args, '--replay-sha256', direct['review_sha256'], refused='changed on replay')
+            self.assertEqual(self.review(*args, '--replay-sha256', plan['review_sha256']), plan)
+            write(self.directory / 'kernel', b'changed')
+            self.review(*args, refused='candidate digest mismatch')
 
     def test_android_review_binds_cycles_and_requires_pinned_inputs(self):
         self.android_services()
@@ -1134,9 +1194,24 @@ class ReviewTests(unittest.TestCase):
                     stream.truncate(512 << 20)
                 self.review()
                 self.assertEqual(reads, [path])
-                with path.open('wb') as stream:
-                    stream.truncate((512 << 20) + 1)
-                self.review(refused='artifact size outside bounds')
+                try:
+                    with path.open('r+b') as stream:
+                        stream.truncate((512 << 20) + 1)
+                except OSError as exc:
+                    if exc.errno != errno.EFBIG:
+                        raise
+                    # Some build environments cap each file at exactly
+                    # 512 MiB. Keep checking the first disallowed size.
+                    original_private = tool.private
+
+                    def oversized(source, **kwargs):
+                        st = original_private(source, **kwargs)
+                        return SimpleNamespace(st_size=(512 << 20) + 1) if source == path else st
+
+                    with patch.object(tool, 'private', oversized):
+                        self.review(refused='artifact size outside bounds')
+                else:
+                    self.review(refused='artifact size outside bounds')
                 self.assertEqual(reads, [path])
             write(path, data)
 

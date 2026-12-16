@@ -17,6 +17,7 @@ For repeat review pass --replay-sha256 from the earlier dry run's stdout.
 import argparse
 import base64
 from datetime import datetime
+import gzip
 import hashlib
 import json
 import os
@@ -26,7 +27,9 @@ import runpy
 import stat
 import subprocess
 import sys
+import tarfile
 import uuid
+import zlib
 
 LAB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LAB))
@@ -131,7 +134,71 @@ def check_observation(approval, observed):
             'ticket reservation, node and runtime trust disagree')
 
 
-def check_artifacts(directory, approval, cfg, record):
+def archive_options(parser):
+    parser.add_argument('--android-archive', type=Path, help='external private gzip tar of all six Android artifacts')
+    parser.add_argument('--android-archive-sha256', help='independently retained compressed digest')
+
+
+def archive_identity(path):
+    st = private(path)
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def archive_sizes(path, pin, pins):
+    """Authenticate before decoding. Never extract files or trust member paths."""
+    from android_persistent_acceptance import GEOMETRY
+    geometry = {'rootfs': GEOMETRY['root.ext4'], 'data_disk': GEOMETRY['data.ext4']}
+    before = archive_identity(path)
+    require(before[2] <= sum(geometry.values()) + 5 * MAX_NON_DISK_BYTES, 'oversize Android archive')
+    sizes = {}
+    with path.open('rb') as raw:
+        opened = os.fstat(raw.fileno())
+        require(before[:2] == (opened.st_dev, opened.st_ino)
+                and hashlib.file_digest(raw, 'sha256').hexdigest() == pin, 'Android archive digest mismatch')
+        raw.seek(0)
+        try:
+            with gzip.GzipFile(fileobj=raw) as stream:
+                # Bound extension records as well as payloads. tarfile in
+                # streaming mode reads one record ahead and may skip padding.
+                class Reader:
+                    remaining = 1 << 20
+
+                    def read(self, n):
+                        require(0 < n <= self.remaining, 'excess Android archive metadata')
+                        block = stream.read(n)
+                        self.remaining -= len(block)
+                        return block
+
+                source = Reader()
+                with tarfile.open(fileobj=source, mode='r|') as archive:
+                    for member in archive:
+                        name = member.name
+                        require(name in pins and name not in sizes and member.type == tarfile.REGTYPE
+                                and not member.linkname and member.sparse is None
+                                and member.pax_headers.keys() <= {'mtime', 'size'}, 'unexpected Android archive member')
+                        require(member.size == geometry[name] if name in geometry
+                                else 0 < member.size <= MAX_NON_DISK_BYTES, 'wrong Android archive size')
+                        source.remaining += member.size
+                        with archive.extractfile(member) as payload:
+                            require(hashlib.file_digest(payload, 'sha256').hexdigest() == pins[name],
+                                    'Android archive member digest mismatch for ' + name)
+                        sizes[name] = member.size
+                        if sizes.keys() == pins.keys():
+                            # Include tarfile's read-ahead bytes, padding and
+                            # both end records. Reject any subsequent member.
+                            trailer = archive.fileobj.read(65537)
+                            require(1024 + (-member.size % 512) <= len(trailer) <= 65536
+                                    and len(trailer) % 512 == -member.size % 512 and not any(trailer),
+                                    'unexpected Android archive trailer')
+                            break
+                require(sizes.keys() == pins.keys(), 'incomplete Android archive')
+        except (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile) as exc:
+            raise Refused('invalid Android archive') from exc
+    require(before == archive_identity(path), 'Android archive changed')
+    return sizes
+
+
+def check_artifacts(directory, approval, cfg, record, archive=None, archive_pin=None):
     require(approval['guest_agent_sha256'] == record['manifest_files']['bin/guest-agent'],
             'guest agent differs from the release')
     restore, pins = approval['restore'], approval['artifacts']
@@ -141,9 +208,19 @@ def check_artifacts(directory, approval, cfg, record):
         require(not os.path.lexists(directory / 'initrd'), 'unapproved initrd in non-restore fixture')
     for name, expected in RUNTIME_PINS.items():
         require(pins[name] == expected, 'v1.16.0 runtime pin mismatch for ' + name)
+    sizes = {}
+    if archive is not None:
+        require(restore and 'android' in approval and archive.is_absolute()
+                and not archive.resolve().is_relative_to(directory.resolve())
+                and all(not os.path.lexists(directory / name) for name in DISK_ROLES),
+                'external Android archive requires restore and absent loose disks')
+        sizes = archive_sizes(archive, archive_pin, pins)
     for name, pin in pins.items():
+        if archive is not None and name in DISK_ROLES:
+            continue
         path = directory / name
         size = private(path).st_size
+        sizes[name] = size
         require(name in DISK_ROLES or size <= MAX_NON_DISK_BYTES, 'artifact size outside bounds for ' + name)
         require(build.sha_file(path) == pin, 'candidate digest mismatch for ' + name)
     if restore:
@@ -156,6 +233,7 @@ def check_artifacts(directory, approval, cfg, record):
         require(digest(binary) == record['guest_bootstrap_sha256']
                 and digest(encoder['archive'](binary)) == pins['initrd'],
                 'initrd does not match the release bootstrap')
+    return sizes
 
 
 def check_android_candidate(directory, approval):
@@ -451,7 +529,7 @@ def check_services(config, installer, plan, snapshot):
     check_service_resources(config['runtime'], config['resource_policy'], snapshot['memory_total_bytes'], managed)
 
 
-def check_service_inputs(directory, approval, plan, snapshot):
+def check_service_inputs(directory, approval, plan, snapshot, sizes):
     """Project the fresh colocated Linux node inputs, never a service plan."""
     require('preflight' in plan, 'service inputs require the complete preflight capture')
     policy = approval['service_inputs']
@@ -509,7 +587,6 @@ def check_service_inputs(directory, approval, plan, snapshot):
     if 'services.json' in docs:
         check_services(docs['services.json'], docs['preflight.json'], plan, snapshot)
     if 'smoke-profile.json' in docs:
-        sizes = {name: private(directory / name).st_size for name in plan['artifacts']}
         check_smoke_profile(docs['smoke-profile.json'], plan, sizes)
     return dict(policy, relay_project_percent=percent), docs.get('services.json')
 
@@ -591,8 +668,15 @@ def review(args, runner):
     # this review already includes a preflight observation.
     agent_size = verified_agent_size(cfg, record)
     copies = staged_binaries(directory, cfg, record, agent_size)
-    check_artifacts(directory, approval, cfg, record)
+    archive = getattr(args, 'android_archive', None)
+    pin = getattr(args, 'android_archive_sha256', None)
+    require((archive is None) == (pin is None) and (pin is None or build.SHA_RE.fullmatch(pin)),
+            'Android archive and independent digest required together')
+    identity = archive_identity(archive) if archive is not None else None
+    sizes = check_artifacts(directory, approval, cfg, record, archive, pin)
     plan = layout(record, approval, observed)
+    if archive is not None:
+        plan['android_archive_sha256'] = pin
     if 'android' in approval:
         request = approval['android']
         fields(request, {'cycles', 'guest_profile_sha256', 'candidate_manifest_sha256'}, 'Android review')
@@ -616,7 +700,7 @@ def review(args, runner):
     if 'preflight' in approval:
         plan['preflight'], snapshot = check_snapshot(directory, approval, observed, plan, agent_size)
     if 'service_inputs' in approval:
-        plan['service_inputs'], config = check_service_inputs(directory, approval, plan, snapshot)
+        plan['service_inputs'], config = check_service_inputs(directory, approval, plan, snapshot, sizes)
     else:
         require(not any(os.path.lexists(directory / name) for name in SERVICE_INPUTS),
                 'unapproved service inputs')
@@ -636,6 +720,8 @@ def review(args, runner):
     plan['review_sha256'] = digest(build.record_text(plan).encode())
     if args.replay_sha256 is not None:
         require(args.replay_sha256 == plan['review_sha256'], 'review inputs changed on replay')
+    if archive is not None:
+        require(archive_identity(archive) == identity, 'Android archive changed during review')
     require(fixture_metadata(directory) == before, 'fixture changed during review')
     return plan
 
@@ -648,6 +734,7 @@ def main(argv=None, runner=None):
     parser.add_argument('--plan-verifier', type=Path, help='trusted offline Go service plan verifier')
     parser.add_argument('--openssl', default=build.MAC_OPENSSL)
     parser.add_argument('--replay-sha256', help='prior review_sha256 for repeat review')
+    archive_options(parser)
     args = parser.parse_args(argv)
     try:
         plan = review(args, runner or build.Runner())
