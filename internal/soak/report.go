@@ -546,6 +546,19 @@ func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 // Workload evidence belongs to the individual runner even when control
 // plane metrics are pooled across tenants.
 func (rep *Report) addWorkloadChecks(info RunInfo, events []Event) {
+	if info.SnapshotBudget != 0 {
+		// Count refusals and uncertain outcomes too. Only a stop that
+		// failed before the capture request returns its reserved slot.
+		attempts := 0
+		for _, e := range events {
+			if e.Action == "snapshot_create" {
+				attempts++
+			}
+		}
+		rep.Checks = append(rep.Checks, Check{Name: "run_snapshot_budget", Target: info.RunID,
+			Status: statusOf(attempts == info.SnapshotAttempts && attempts <= int(info.SnapshotBudget)),
+			Final:  float64(attempts), Limit: fmt.Sprintf("matches %d attempts and at most %d", info.SnapshotAttempts, info.SnapshotBudget)})
+	}
 	if info.Mix.Snapshot > 0 || info.Mix.SnapshotRestore > 0 {
 		rep.SnapshotWaits = append(rep.SnapshotWaits, snapshotWaits(info, events))
 	}

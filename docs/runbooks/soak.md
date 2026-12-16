@@ -423,11 +423,11 @@ Limits of the stream action:
 With `"preserve_on_failure": true`, the run's **first** failed action
 (any action, including a session exec, a drain resume or delete, or a drain
 snapshot delete, which counts as the failure of the snapshot's machine) changes
-the run (`internal/soak/runner.go:411-417`, `internal/soak/preserve.go:93-111`):
+the run (`internal/soak/runner.go:451-457`, `internal/soak/preserve.go:93-111`):
 
 - the machine that action ran on is **kept**: the harness sends it no further
   action of any kind. The drain neither resumes, stops nor deletes it, and
-  leaves its harness snapshots in place (`internal/soak/runner.go:815-888`);
+  leaves its harness snapshots in place (`internal/soak/runner.go:871-944`);
 - the steady phase ends at once. Actions already running on other machines
   finish. A later failure on another machine does not keep that machine;
 - every other harness machine and snapshot is drained as usual, and
@@ -453,7 +453,7 @@ earlier failure drains everything, as without the option. Before a wait cut
 short by the signal (or by `action_timeout`) counts as cancelled, the harness
 lists the machines once more without the cut; a machine already in a bad
 state such as `recovery_required` is then a failure and is kept
-(`internal/soak/runner.go:465-481`). A failure after the
+(`internal/soak/runner.go:505-521`). A failure after the
 signal (for example a drain resume that fails) is the first failure and keeps
 its machine. A second signal still aborts at once.
 
@@ -1032,3 +1032,33 @@ configured `snapshot_budget` when supplied. Compare the attempt count
 with `snapshot_create` events. A fresh process starts with a fresh
 budget. Reconcile interrupted runs and uncertain admissions against
 control-plane records before allocating more slots.
+
+With a budget configured, the `run_snapshot_budget` check compares the
+number of recorded capture attempts with the runner's count and limit.
+A mismatch fails the individual and combined reports. A matching count
+cannot establish how many requests the control plane accepted.
+
+## Reading snapshot concurrency
+
+For a run with either capture weight enabled, review `snapshot_waits` in
+the JSON report or the client snapshot waits table in Markdown. Each row
+describes one runner. The harness records monotonic offsets from steady
+start in `client_window`. A snapshot interval begins after admission,
+just before polling, and ends when the client observes readiness. A
+pressure interval spans the guest command request through its result.
+Only successful steady events count. Intervals that just touch do not
+overlap. The report keeps tenants separate even when their clocks agree.
+
+- `peak_waits` counts the largest number of simultaneous snapshot waits
+  on distinct workers and machines.
+- `peak_waits_during_pressure` counts the largest such number while
+  another worker waited for a successful pressure command.
+- `unavailable` means no successful wait or missing timing records.
+  `inconsistent` means the records contradict the expected timing or
+  ownership constraints. Neither status supports a concurrency claim.
+
+These observations describe outstanding client requests. A ready
+snapshot may already exist when polling begins. The [fleet snapshot
+path](../../internal/hostruntime/persistent_snapshot_store.go) serializes
+capture on one node. Simultaneous physical copies would require separate
+nodes and independent measurements around their actual clone operations.

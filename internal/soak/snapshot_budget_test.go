@@ -150,3 +150,48 @@ func TestSnapshotBudgetSavedInRunInfo(t *testing.T) {
 		t.Fatalf("budget %d attempts %d error %v", info.SnapshotBudget, info.SnapshotAttempts, err)
 	}
 }
+
+func TestSnapshotAttemptReconciliation(t *testing.T) {
+	a, b := overlapping()
+	a.events = []Event{
+		{Time: at(4), Phase: PhaseSteady, Action: "snapshot_create", Worker: 1, Machine: "m00001", Outcome: "failure", Error: "timeout", Seconds: 2},
+		{Time: at(5), Phase: PhaseSteady, Action: "snapshot_create", Worker: 2, Machine: "m00002", Outcome: "success", Seconds: 1},
+		{Time: at(6), Phase: PhaseSteady, Action: "snapshot_delete", Worker: 2, Machine: "m00002", Outcome: "success", Seconds: 1},
+	}
+	a.snapshot = true
+	da, db := writeRun(t, a), writeRun(t, b)
+	info, err := readRunInfo(da)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		attempts int
+		budget   SnapshotBudget
+		want     string
+	}{
+		{2, 2, "pass"}, {2, 1, "fail"}, {1, 2, "fail"}, {3, 3, "fail"},
+	} {
+		info.SnapshotAttempts, info.SnapshotBudget = tc.attempts, tc.budget
+		data, err := json.Marshal(info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(da, RunFile), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		one, err := BuildReport(da)
+		if err != nil {
+			t.Fatal(err)
+		}
+		both, err := Combine([]string{db, da})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range []Report{one, both} {
+			c := check(r, "run_snapshot_budget")
+			if c == nil || c.Target != a.id || c.Final != 2 || c.Status != tc.want {
+				t.Errorf("%+v: %+v", tc, c)
+			}
+		}
+	}
+}
