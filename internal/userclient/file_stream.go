@@ -109,6 +109,23 @@ func validateTransfer(t FileTransfer, project, machine, id string) error {
 	return nil
 }
 
+// ErrTransferBinding indicates a mismatch with a previously validated
+// transfer. Authentication and local request storage failures are separate.
+var ErrTransferBinding = errors.New("transfer binding changed; inspect transfer before retry")
+
+// TransferPersistenceError reports a fresh, validated admission whose local
+// record could not be updated. Only that ID may be used for best-effort
+// cancellation. Replays and unverified replies never return this error.
+type TransferPersistenceError struct {
+	TransferID string
+	cause      error
+}
+
+func (e *TransferPersistenceError) Error() string {
+	return "could not save admitted transfer; retry the same request"
+}
+func (e *TransferPersistenceError) Unwrap() error { return e.cause }
+
 // Older stream records contain only fileRequestIdentity. Keep the same
 // request key and extend that record as discovery and preparation finish.
 type streamRequestIdentity struct {
@@ -124,13 +141,13 @@ func streamInputHash(in FileTransferInput) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s streamRequestIdentity) matches(c *Client, project, machine, hash string) bool {
+func (s streamRequestIdentity) matches(c *Client, project, machine string) bool {
 	validHex := func(value string) bool {
 		raw, err := hex.DecodeString(value)
 		return err == nil && len(raw) == sha256.Size && hex.EncodeToString(raw) == value
 	}
 	return validHex(s.Key) && s.Version == 1 && s.Kind == "file_stream" &&
-		s.Origin == c.cfg.Origin && s.UserID == c.session.UserID && s.Project == project && s.Machine == machine && s.InputSHA256 == hash &&
+		s.Origin == c.cfg.Origin && s.UserID == c.session.UserID && s.Project == project && s.Machine == machine && validHex(s.InputSHA256) &&
 		(s.TransferID == "" || identifier.MatchString(s.TransferID)) &&
 		(s.CommandSHA256 == "" || (s.TransferID != "" && validHex(s.CommandSHA256))) &&
 		(s.DescriptorSHA256 == "" || (s.CommandSHA256 != "" && validHex(s.DescriptorSHA256)))
@@ -156,7 +173,7 @@ func (s streamRequestIdentity) pin(store *storage, file string, t FileTransfer) 
 	if (s.TransferID != "" && s.TransferID != t.ID) ||
 		(s.CommandSHA256 != "" && (t.Command == nil || s.CommandSHA256 != next.CommandSHA256)) ||
 		(s.DescriptorSHA256 != "" && (t.Descriptor == nil || s.DescriptorSHA256 != next.DescriptorSHA256)) {
-		return errors.New("transfer binding changed; inspect transfer before retry")
+		return ErrTransferBinding
 	}
 	if next == s {
 		return nil
@@ -178,11 +195,11 @@ func (c *Client) PinFileTransfer(request, project, machine string, t FileTransfe
 	if err := c.store.read(file, &saved); err != nil {
 		return err
 	}
-	if saved.TransferID == "" || !saved.matches(c, project, machine, streamInputHash(t.Input)) {
-		return errors.New("request name bound to different transfer or identity")
+	if saved.TransferID == "" || !saved.matches(c, project, machine) {
+		return errors.New("missing or invalid saved transfer identity")
 	}
-	if err := validateTransfer(t, project, machine, saved.TransferID); err != nil {
-		return err
+	if saved.InputSHA256 != streamInputHash(t.Input) || validateTransfer(t, project, machine, saved.TransferID) != nil {
+		return ErrTransferBinding
 	}
 	return saved.pin(c.store, file, t)
 }
@@ -203,7 +220,8 @@ func (c *Client) CreateFileTransfer(ctx context.Context, request, project, machi
 	file := "request-stream-" + request + ".json"
 	var saved streamRequestIdentity
 	e = c.store.read(file, &saved)
-	if errors.Is(e, os.ErrNotExist) {
+	fresh := errors.Is(e, os.ErrNotExist)
+	if fresh {
 		if e = c.store.requestBudget(); e != nil {
 			return out, e
 		}
@@ -218,7 +236,7 @@ func (c *Client) CreateFileTransfer(ctx context.Context, request, project, machi
 	} else if e != nil {
 		return out, e
 	}
-	if !saved.matches(c, project, machine, hash) {
+	if !saved.matches(c, project, machine) || saved.InputSHA256 != hash {
 		return out, errors.New("request name bound to different transfer or identity")
 	}
 	body, _ := json.Marshal(struct {
@@ -231,18 +249,24 @@ func (c *Client) CreateFileTransfer(ctx context.Context, request, project, machi
 	}
 	var result struct {
 		Transfer FileTransfer `json:"transfer"`
+		Replayed *bool        `json:"replayed"`
 	}
 	if json.Unmarshal(data, &result) != nil {
 		return out, errors.New("invalid transfer response")
 	}
 	out = result.Transfer
 	if out.Input != in {
-		return FileTransfer{}, errors.New("admitted transfer input differs")
+		return FileTransfer{}, ErrTransferBinding
 	}
 	if e = validateTransfer(out, project, machine, ""); e != nil {
 		return FileTransfer{}, e
 	}
 	if e = saved.pin(c.store, file, out); e != nil {
+		// The production API explicitly identifies a newly created row.
+		// A missing replay flag or legacy retry conveys no cleanup authority.
+		if fresh && result.Replayed != nil && !*result.Replayed && out.Phase == "pending_discovery" && out.Command == nil && !errors.Is(e, ErrTransferBinding) {
+			return FileTransfer{}, &TransferPersistenceError{TransferID: out.ID, cause: e}
+		}
 		return FileTransfer{}, e
 	}
 	return out, nil

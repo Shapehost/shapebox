@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/guestfile"
@@ -59,6 +60,14 @@ type fileSession struct {
 	sum  string
 }
 
+func (f *fileSession) bindingError(err error) error {
+	if errors.Is(err, userclient.ErrTransferBinding) {
+		f.r.IntegrityFailures++
+		return errIntegrity
+	}
+	return err
+}
+
 // transfer runs one upload (get=false) or download (get=true) through its
 // whole lifecycle, as shapebox user file-upload and file-download do.
 func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
@@ -70,12 +79,16 @@ func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 	}
 	request := "stream-" + token(12)
 	t, err := f.c.CreateFileTransfer(ctx, request, f.spec.Project, f.spec.Machine, in)
-	if err != nil {
-		return err
-	}
-	// An unsuccessful action may return an empty record. Keep the ID
-	// from admission for cleanup even when a later reply is lost.
+	// A local pin write may fail after the server creates the transfer.
+	// Never infer cleanup authority from an arbitrary failed response.
 	id := t.ID
+	if err != nil {
+		var persistence *userclient.TransferPersistenceError
+		if !errors.As(err, &persistence) || persistence.TransferID == "" {
+			return f.bindingError(err)
+		}
+		id = persistence.TransferID
+	}
 	releaseNeeded := true
 	defer func() {
 		if !releaseNeeded {
@@ -86,6 +99,9 @@ func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 		defer end()
 		f.c.FileTransferAction(cleanup, f.spec.Project, f.spec.Machine, id, "release")
 	}()
+	if err != nil {
+		return err
+	}
 	t, err = f.c.FileTransferAction(ctx, f.spec.Project, f.spec.Machine, id, "prepare")
 	if err != nil {
 		return err
@@ -97,8 +113,7 @@ func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 	// incarnation. Extend the admission record before attaching, then verify
 	// the terminal reply against the same command and descriptor.
 	if err := f.c.PinFileTransfer(request, f.spec.Project, f.spec.Machine, t); err != nil {
-		f.r.IntegrityFailures++
-		return errIntegrity
+		return f.bindingError(err)
 	}
 	ws, err := f.c.AttachFileTransfer(ctx, f.spec.Project, f.spec.Machine, t)
 	if err != nil {
@@ -171,8 +186,7 @@ func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 		}
 	}
 	if err := f.c.PinFileTransfer(request, f.spec.Project, f.spec.Machine, t); err != nil {
-		f.r.IntegrityFailures++
-		return errIntegrity
+		return f.bindingError(err)
 	}
 	releaseNeeded = false
 	return nil
