@@ -27,7 +27,7 @@ before enabling output.
 
 - The owner requires [two distinct active platform administrators](../../design/teardown-inventory-issuer.md#two-administrators-for-each-export) to approve each combined export. Scope it to one node and installation and audit every disclosure. Production transfer authentication and installed verification remain open.
 - On 16 December the owner [kept installations separate](../../design/teardown-inventory-issuer.md#installation-boundaries-after-reinstall). Verify each original locked DATA directory, independent attribution and two new approvals per export. Unassigned records block teardown. Preserve all 32 retained markers.
-- Decide how to bind the export to the plan and recheck authority and freshness before apply. Matching request and graph digests alone cannot establish freshness.
+- On 16 December the owner required [exact plan binding and a fresh control-plane check](../../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply) under the DATA lock before apply. Verify both administrators and unchanged history. Implementation and installed verification remain open.
 
 [U3](../../decisions-brief.md#upgrade-and-release) retains the reviewed
 `cp_unverified` decision. [L14](delegation.md#l14) still needs product-issued

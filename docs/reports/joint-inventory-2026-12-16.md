@@ -342,3 +342,16 @@ The child received the node ID and test commands. It did not receive
 the signed inventory or reproduce the SQL workload locally. The parent
 controlled both the witness and signing keys. These cases do not prove
 historical custody, ownership of retained archives or readiness to apply.
+
+### Installation baseline before redemption
+
+At `3af9bc6dc` all seven scenarios passed in 16.688 seconds with the
+host race detector. PostgreSQL stopped. The new enrolled cases now
+capture the plan, intent, completion and DATA identity under lock after
+the ticket reservation and before redemption. The Linux child releases
+that lock. After redemption the parent waits for a new locked comparison
+against the retained pins before qualification. The review lock stays
+held until the final refusal. This replaces the late baseline in the
+previous run. The two processes still share a test operator and the
+fixture uses the reserved ID in a simulated agent identity. Durable
+independent custody and installed verification remain open.
