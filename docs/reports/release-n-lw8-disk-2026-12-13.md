@@ -358,3 +358,50 @@ measurements omit the VMM records required for this stronger comparison.
 The installed result remains scoped to the original harness. M0-09 still
 requires dedicated-host evidence and the network campaign has its own
 witness requirement.
+
+## Installed disk headroom replay on 16 December
+
+The [offline replay](../../scripts/lab/test_checkpoint_xfs_measure.py)
+checks the retained [cycle rows](evidence/release-n-lw8-disk-2026-12-13/full2-rows.csv)
+and [post-exit samples](evidence/release-n-lw8-disk-2026-12-13/post-free.csv).
+Run `python3 -IB scripts/lab/test_checkpoint_xfs_measure.py -v` from the
+repository root. These measurements belong to the successful second
+attempt only. The fixture at `3e72b3cff` sampled available bytes on the
+workspace filesystem after resume verification and again after checking
+predecessor removal and reservations. Cycle one had no predecessor.
+
+| Observation | Bytes |
+| --- | ---: |
+| Lowest of 200 cycle readings, before collection at cycle 99 | 69,281,046,528 |
+| Free space gained across the first collection, cycle 2 | 3,309,051,904 |
+| Free space gained across each collection, cycles 3–100 | 6,490,046,464 to 6,558,580,736 |
+| Free space consumed from each cycle’s last reading to the next cycle’s first | 6,490,050,560 to 6,563,917,824 |
+| Available after each collection, cycles 2–100 | 75,806,158,848 to 75,869,380,608 |
+| Net decline from the end of cycle 2 to the end of cycle 100 | 23,822,336 |
+
+The lowest reading exceeded the 64 GiB installation preflight threshold
+by 561,569,792 bytes. That threshold applies at entry. Samples cannot
+exclude lower values during a cycle. The 99 collection operations took
+7.173177 to 11.325994 seconds from admission request to observed retirement.
+Those durations do not measure when XFS reclaimed space.
+
+By the first post-exit reading the mount had 9,938,210,816 more available
+bytes than at the end of cycle 100. All 31 readings agreed over 60,008 ms
+with gaps at most 2,001 ms. There is no sample at removal that ties this
+increase to a specific deletion. The figures include unrelated mount
+activity and cannot establish per-clone growth or a reclamation deadline.
+
+### Scope of M0-05 evidence
+
+The [November control](m0-storage-clock-2026-11-06.md) recorded a fully
+allocated 32 MiB copy matching its seed. A write to the reflink increased
+its reported allocation by 4,558,848 bytes. The immediate post-cleanup
+sample showed no increase in free space. The later [paired fixture](#paired-disk-growth-and-cleanup-on-14-december)
+covered independent writes, matching generations and timed reclamation
+on synthetic disks. The [installed run](#restore-evidence-review) checked
+both markers, writer continuity and peer isolation. Dense copies were
+experimental controls. The runtime still requires reflink support.
+
+M0-05 remains in progress. Measure from removal through stable reclamation
+on the installed workload and repeat the storage checks on the
+[dedicated host volumes](../runbooks/lw18-two-host-lab.md).
