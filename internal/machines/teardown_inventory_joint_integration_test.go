@@ -391,15 +391,54 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		probe(func(context.Context) ([32]byte, error) { return changed, nil }, noSign, false)
 		probe(func(context.Context) ([32]byte, error) { return original, ErrConflict }, noSign, false)
 		wrong := custody
-		wrong.Digest[0] ^= 1
+		wrong.Pin[0] ^= 1
 		wrong.reload(t, ctx, false)
 		probe(wrong.commitment, noSign, false)
 		wrong = custody
 		wrong.Observation.Snapshot++
 		probe(wrong.commitment, noSign, false)
-		wrong = custody
-		wrong.Key[0] ^= 1
-		probe(wrong.commitment, noSign, false)
+		ref, err := custody.reference()
+		if err != nil {
+			t.Fatal(err)
+		}
+		originalRef, err := custody.Observation.ReferenceMessage(ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeRef := func(raw []byte) {
+			t.Helper()
+			if err := os.WriteFile(custody.Reference, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Even a self-consistent substitute reference must agree with
+		// both the independent witness pin and the signed envelope.
+		for _, field := range []string{"key", "digest", "inode"} {
+			changedRef := ref
+			switch field {
+			case "key":
+				changedRef.Key[0] ^= 1
+			case "digest":
+				changedRef.Digest[0] ^= 1
+			case "inode":
+				changedRef.Inode ^= 2
+			}
+			raw, err := custody.Observation.ReferenceMessage(changedRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeRef(raw)
+			custody.reload(t, ctx, false)
+			probe(readCommitment, noSign, false)
+			wrong = custody
+			wrong.Pin = sha256.Sum256(raw)
+			probe(wrong.commitment, noSign, false)
+		}
+		writeRef(originalRef[:len(originalRef)-1])
+		custody.reload(t, ctx, false)
+		probe(readCommitment, noSign, false)
+		writeRef(originalRef)
+		probe(readCommitment, sign, true)
 		// Change only the read following each witnessed SQL scan. The first
 		// refusal must precede signing. The second must discard the signature.
 		for _, tc := range []struct{ read, signs int }{{2, 0}, {4, 1}} {

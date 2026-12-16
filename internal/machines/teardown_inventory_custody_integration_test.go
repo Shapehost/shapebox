@@ -29,13 +29,17 @@ type jointCustodyInput struct {
 	Record, Commitment [32]byte
 }
 
-// These public pins come from the supervisor, never from the reviewer's
-// challenge or from the file being checked. No signing key is retained.
+// The witness retains the reference digest outside both custody files.
+// Paths are supplied by the test harness, never by the Linux reviewer.
 type jointCustody struct {
-	Path          string
-	Device, Inode uint64
-	Key, Digest   [32]byte
-	Observation   teardownproof.PairedRevalidation
+	Path, Reference string
+	Pin             [32]byte
+	Observation     teardownproof.PairedRevalidation
+}
+
+type jointSupervisorInput struct {
+	Path, Reference string
+	Input           jointCustodyInput
 }
 
 func jointCustodyFile(f *os.File, size int64) (os.FileInfo, error) {
@@ -92,11 +96,58 @@ func TestJointCustodyWriter(t *testing.T) {
 
 func writeJointCustody(t *testing.T, ctx context.Context, expected teardownproof.PairedRevalidation, record, commitment [32]byte) jointCustody {
 	t.Helper()
-	body, err := json.Marshal(jointCustodyInput{expected, record, commitment})
+	c := jointCustody{Path: filepath.Join(t.TempDir(), "custody"), Reference: filepath.Join(t.TempDir(), "reference"), Observation: expected}
+	raw, err := json.Marshal(jointSupervisorInput{c.Path, c.Reference, jointCustodyInput{expected, record, commitment}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := jointCustody{Path: filepath.Join(t.TempDir(), "custody"), Observation: expected}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var result bytes.Buffer
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestJointCustodySupervisor$")
+	cmd.Env = []string{"SHAPEBOX_TEST_CUSTODY_SUPERVISOR=1", "GORACE=atexit_sleep_ms=0"}
+	cmd.Stdin = bytes.NewReader(raw)
+	cmd.Stderr = &result
+	if err := cmd.Run(); err != nil || result.Len() != len(c.Pin) {
+		t.Fatal("custody supervisor failed", err)
+	}
+	copy(c.Pin[:], result.Bytes())
+	return c
+}
+
+func syncCustodyDirectory(t *testing.T, path string) {
+	t.Helper()
+	d, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = d.Sync()
+	if closeErr := d.Close(); err != nil || closeErr != nil {
+		t.Fatal("custody directory sync", err, closeErr)
+	}
+}
+
+// The first supervisor exits before the new reader is launched. Only
+// the pinned digest crosses the process boundary back to the witness.
+func TestJointCustodySupervisor(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_CUSTODY_SUPERVISOR") != "1" {
+		t.Skip("one-shot joint fixture child")
+	}
+	var request jointSupervisorInput
+	if err := json.NewDecoder(io.LimitReader(os.Stdin, 8192)).Decode(&request); err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(request.Input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := jointCustody{Path: request.Path, Reference: request.Reference, Observation: request.Input.Observation}
+	var ref teardownproof.PairedReference
+	ctx := t.Context()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -116,31 +167,65 @@ func writeJointCustody(t *testing.T, ctx context.Context, expected teardownproof
 	runErr := child.Run()
 	info, err := jointCustodyFile(f, int64(jointCustodySize))
 	closeErr := f.Close()
-	if runErr != nil || err != nil || closeErr != nil || pub.Len() != len(c.Key)+len(c.Digest) {
+	if runErr != nil || err != nil || closeErr != nil || pub.Len() != len(ref.Key)+len(ref.Digest) {
 		t.Fatal("custody writer failed", runErr, err, closeErr)
 	}
-	d, err := os.Open(filepath.Dir(c.Path))
+	syncCustodyDirectory(t, c.Path)
+	stat := info.Sys().(*syscall.Stat_t)
+	ref.Device, ref.Inode = uint64(stat.Dev), uint64(stat.Ino)
+	copy(ref.Key[:], pub.Bytes())
+	copy(ref.Digest[:], pub.Bytes()[len(ref.Key):])
+	raw, err := c.Observation.ReferenceMessage(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = d.Sync()
-	if closeErr := d.Close(); err != nil || closeErr != nil {
-		t.Fatal("custody directory sync", err, closeErr)
+	rf, err := os.OpenFile(c.Reference, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
 	}
-	stat := info.Sys().(*syscall.Stat_t)
-	c.Device, c.Inode = uint64(stat.Dev), uint64(stat.Ino)
-	copy(c.Key[:], pub.Bytes())
-	copy(c.Digest[:], pub.Bytes()[len(c.Key):])
+	if _, err := rf.Write(raw); err != nil {
+		rf.Close()
+		t.Fatal(err)
+	}
+	err = rf.Sync()
+	if closeErr := rf.Close(); err != nil || closeErr != nil {
+		t.Fatal("reference sync", err, closeErr)
+	}
+	syncCustodyDirectory(t, c.Reference)
+	c.Pin = sha256.Sum256(raw)
 	got, pin, err := c.read(ctx)
-	if err != nil || got != record || pin != commitment {
+	if err != nil || got != request.Input.Record || pin != request.Input.Commitment {
 		t.Fatal("custody readback mismatch", err)
 	}
-	return c
+	if _, err := os.Stderr.Write(c.Pin[:]); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (c jointCustody) reference() (teardownproof.PairedReference, error) {
+	var zero teardownproof.PairedReference
+	f, err := os.OpenFile(c.Reference, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return zero, ErrConflict
+	}
+	defer f.Close()
+	if _, err := jointCustodyFile(f, int64(teardownproof.PairedReferenceSize)); err != nil {
+		return zero, ErrConflict
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, int64(teardownproof.PairedReferenceSize)+1))
+	if err != nil {
+		return zero, ErrConflict
+	}
+	return c.Observation.RecoverReference(raw, c.Pin)
 }
 
 func (c jointCustody) read(ctx context.Context) ([32]byte, [32]byte, error) {
 	var zero [32]byte
-	if ctx.Err() != nil || c.Inode == 0 || c.Key == zero || c.Digest == zero {
+	if ctx.Err() != nil || c.Pin == zero {
+		return zero, zero, ErrConflict
+	}
+	ref, err := c.reference()
+	if err != nil {
 		return zero, zero, ErrConflict
 	}
 	f, err := os.OpenFile(c.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -153,15 +238,16 @@ func (c jointCustody) read(ctx context.Context) ([32]byte, [32]byte, error) {
 		return zero, zero, ErrConflict
 	}
 	stat := info.Sys().(*syscall.Stat_t)
-	if uint64(stat.Dev) != c.Device || uint64(stat.Ino) != c.Inode {
+	if uint64(stat.Dev) != ref.Device || uint64(stat.Ino) != ref.Inode {
 		return zero, zero, ErrConflict
 	}
 	data, err := io.ReadAll(io.LimitReader(f, int64(jointCustodySize)+1))
 	if err != nil {
 		return zero, zero, ErrConflict
 	}
-	record, commitment, err := c.Observation.VerifyCustody(data, c.Key, c.Digest)
-	if err != nil || ctx.Err() != nil {
+	record, commitment, err := c.Observation.VerifyCustody(data, ref.Key, ref.Digest)
+	after, checkErr := c.reference()
+	if err != nil || checkErr != nil || after != ref || ctx.Err() != nil {
 		return zero, zero, ErrConflict
 	}
 	return record, commitment, nil
@@ -172,7 +258,7 @@ func (c jointCustody) commitment(ctx context.Context) ([32]byte, error) {
 	return pin, err
 }
 
-// A new process receives only supervisor-held reference data. In particular
+// A new process receives the witness pin, original observation and paths. In particular
 // it does not inherit the writer's file descriptor or either recovered pin.
 func TestJointCustodyReader(t *testing.T) {
 	if os.Getenv("SHAPEBOX_TEST_CUSTODY_READER") != "1" {
