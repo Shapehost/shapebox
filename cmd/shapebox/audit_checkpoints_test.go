@@ -42,6 +42,8 @@ func TestCheckpointCLITrustInputs(t *testing.T) {
 		}
 	}
 	for _, extra := range [][]string{
+		{"--require-exact-age-cut"}, {"--proposed-cut=1", "--require-exact-age-cut=false"},
+		{"--proposed-cut=1", "--require-exact-age-cut", "--require-exact-age-cut"},
 		{"--rows-pin"}, {"--rows-pin", "--retention-boundary"},
 		{"--rows-pin=false", "--proposed-cut=0"}, {"--rows-pin", "--rows-pin", "--proposed-cut=0"},
 		{"--previous-boundary=1"}, {"--previous-boundary=1", "--retention-boundary"},

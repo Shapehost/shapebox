@@ -15,14 +15,35 @@ import (
 	"github.com/shapehost/shapebox/internal/audit"
 )
 
-const checkpointUsage = "usage: shapebox audit verify-checkpoints --database-url-file FILE --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX [--timeout D] [--retention-boundary | --proposed-cut SEQ [--previous-boundary SEQ] [--rows-pin]]"
+const checkpointUsage = "usage: shapebox audit verify-checkpoints --database-url-file FILE --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX [--timeout D] [--retention-boundary | --proposed-cut SEQ [--previous-boundary SEQ] [--rows-pin] [--require-exact-age-cut]]"
 
 type checkpointRetention struct {
 	audit.RetentionReview
 	ExactBoundary bool `json:"exact_boundary"`
 }
 
+// Both commands apply this condition only after a complete signed replay.
+// A match says nothing about holds or permission to remove any event.
+var errAuditAgeCut = errors.New("proposed audit cut conflicts with event ages or the snapshot contains future events. Omit --require-exact-age-cut to review counts")
+
+func requireExactAgeCutFlag(flags *flag.FlagSet, usage string) *bool {
+	var enabled bool
+	flags.BoolFunc("require-exact-age-cut", "require the proposed cut to match the 400-day event cutoff", func(value string) error {
+		if enabled || value != "true" {
+			return errors.New(usage)
+		}
+		enabled = true
+		return nil
+	})
+	return &enabled
+}
+
+func exactAuditAgeCut(cut *audit.ExpiryReview) bool {
+	return cut != nil && cut.WouldRemoveYounger == 0 && cut.WouldKeepExpired == 0 && cut.Future == 0
+}
+
 type checkpointReport struct {
+	ExactAgeCut    bool                 `json:"exact_age_cut,omitempty"`
 	RowsPin        *audit.RowsPin       `json:"rows_pin,omitempty"`
 	ProposedCut    *audit.ExpiryReview  `json:"proposed_cut,omitempty"`
 	Retention      *checkpointRetention `json:"retention,omitempty"`
@@ -51,6 +72,7 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 		})
 	}
 	boundary := flags.Bool("retention-boundary", false, "compare the expired prefix in the same snapshot")
+	exactAge := requireExactAgeCutFlag(flags, checkpointUsage)
 	var pinRows bool
 	flags.BoolFunc("rows-pin", "compute the expected offline row digest", func(value string) error {
 		if pinRows || value != "true" {
@@ -80,7 +102,7 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 		return nil
 	})
 	timeout := flags.Duration("timeout", 10*time.Minute, "database verification timeout")
-	if flags.Parse(args) != nil || flags.NArg() != 0 || (*boundary && cut != nil) || (pinRows && cut == nil) || *timeout <= 0 || database == "" || path == "" {
+	if flags.Parse(args) != nil || flags.NArg() != 0 || (*boundary && cut != nil) || ((pinRows || *exactAge) && cut == nil) || *timeout <= 0 || database == "" || path == "" {
 		return errors.New(checkpointUsage)
 	}
 	if previous != 0 && (cut == nil || previous > *cut) {
@@ -155,6 +177,10 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 	case err != nil:
 		return errors.New("checkpoint verification could not read the chain")
 	default:
+		if *exactAge && !exactAuditAgeCut(proposed) {
+			return errAuditAgeCut
+		}
+		report.ExactAgeCut = *exactAge
 		report.RowsPin = rowsPin
 		report.ProposedCut = proposed
 		report.Retention = retention

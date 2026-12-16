@@ -427,6 +427,24 @@ the signatures pass. Escalate either count and any `future_dated` events.
 The database clock determines ages at the snapshot. Hold status remains
 unknown. This command never deletes events or authorizes deletion.
 
+### Require an exact match to the event ages
+
+For an automated rehearsal, add `--require-exact-age-cut` to
+`audit verify-checkpoints` or `audit review-retained` with
+`--proposed-cut`. After a successful signed replay, the command exits
+with status 1 and withholds the report and any row pin if the cut would
+remove a younger event, leave an expired event or if the snapshot
+contains a future event. Omit the option for diagnostic counts. Existing
+signature and chain failure handling still applies.
+
+Require exit status 0 and top-level `exact_age_cut: true` together.
+The check uses the snapshot clock or the offline `--checked-at` value.
+An event exactly 400 elapsed days old is due. A cut that keeps every
+supplied event can match when none are due. On a retained suffix, the
+check covers only events after the supplied previous boundary.
+A match cannot establish clock accuracy, export freshness or hold status.
+It never authorizes removal.
+
 ### Rehearse a later cut in PostgreSQL
 
 For an initial-epoch chain, add both `--previous-boundary N` and
