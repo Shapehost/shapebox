@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -41,6 +42,15 @@ func TestTransitionAdmissionAtomicReplayAndDebt(t *testing.T) {
 	if _, e = db.ExecContext(ctx, `UPDATE nodes SET capabilities=jsonb_build_object('runtime_profiles_generation_sha256',$1::text,'runtime_profiles',jsonb_build_array($2::text)) WHERE id=$3`, ev.TargetNodeGenerationSHA256, old.Template.EffectiveRuntimeProfile().SHA256(), old.NodeID); e != nil {
 		t.Fatal(e)
 	}
+	// Accepted preparation does not authorize a change to either reservation.
+	// Reuse the same key below after restoring the original charges.
+	checkSuspendedShape(t, ctx, db, old.MachineID, func(t *testing.T) error {
+		op, replayed, err := admitTransitionTest(ctx, s, db, old.MachineID, "admit", prep.ID)
+		if replayed || !reflect.ValueOf(op).IsZero() {
+			t.Fatal("reservation drift returned transition evidence")
+		}
+		return err
+	})
 	var before int64
 	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM operations`).Scan(&before); e != nil {
 		t.Fatal(e)
