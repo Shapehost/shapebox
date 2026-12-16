@@ -118,3 +118,20 @@ Physical allocation and installed host contention remain unmeasured.
 ```sh
 go test -race -tags=integration -run '^TestSnapshotLocalPairDiskBoundaries$' -count=3 -v ./internal/machines
 ```
+
+### Reusing disk reservations after deletion
+
+The same test against `4e0380bae` held both limits at 1,792 MiB.
+After the fork reported running, requesting removal of the original
+snapshot left all three charges in place. A second capture returned
+`ErrQuotaExceeded`. Completing snapshot deletion reduced usage to
+1,536 MiB. The same capture key then reserved 256 MiB for a new pair.
+
+After the fork stopped cleanly, requesting its deletion still left
+1,792 MiB charged. A restore from the new pair returned `ErrQuotaExceeded`.
+Completing fork deletion reduced usage to 1,024 MiB. Retrying with the
+same key admitted a new fork on the source node. After each replacement
+the test replayed the old deletion receipt and checked the three live
+reservations by ID as well as both usage totals. All three race-enabled
+runs passed on disposable PostgreSQL 16.16 using synthetic runtime and
+cleanup receipts.
