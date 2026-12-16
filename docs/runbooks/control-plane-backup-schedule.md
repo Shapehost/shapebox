@@ -6,10 +6,11 @@ metadata database: `control-plane-recovery scheduled-backup`, run daily by
 [disaster-recovery runbook](disaster-recovery.md), which stays authoritative
 for the backup format, key export and the fenced restore.
 
-**Status:** source implementation, tested against PostgreSQL 16 in a
-container (`TestScheduledBackupCycle`) and with retention, sealing and alert
-unit tests. No installed host has run the timer, and no
-[installed DR drill](control-plane-dr-drill.md) has used one of its backups.
+**Status.** The [R8 installation](../reports/r8-fresh-install-drill-2026-12-10.md#4-scheduled-backup-pass)
+verified a manually started, sealed backup with a local test hook.
+An automatic timer firing, delivery to independent storage and an
+[installed DR drill](control-plane-dr-drill.md) using retained scheduled
+entries still need evidence.
 The off-site destination (D-05) and the retention policy (D-06) are
 operator decisions this product does not make: the job ships with **no**
 retention defaults and **no** off-site destination.
@@ -56,6 +57,50 @@ retention defaults and **no** off-site destination.
 The command exits non-zero when the run did not produce a verified entry or
 the status could not be written. All output is fixed text and digests:
 no credentials, URLs, key material or row data.
+
+## Offline format 4 lab review
+
+For G-DR1, the [planner](../../scripts/lab/release_n_backup_plan.py) at
+`3ebe3a2da` checks a proposed schedule for a fresh lab installation.
+Use an absolute physical path to a private, reviewer-owned `0700` directory
+without concurrent writers. Include exactly two single-link regular files
+owned by the reviewer, each mode `0400` or `0600`.
+
+- `installer.json` (up to 1 MiB) holds the exact successful
+  [installer review](../../scripts/lab/release_n_lab02_install_v4.py) stdout.
+  Retain its `review_sha256` field independently.
+- `budget.json` (up to 4 KiB) holds the approved `rev`, `record_sha256`,
+  all five [retention fields](#3-schedule-configuration) under `retention`
+  and four positive integer byte counts below. Retain the SHA-256 of
+  this file independently. See the [synthetic budget](../../scripts/lab/test_release_n_backup_plan.py).
+
+Set `entry_bytes` high enough for the larger of one plaintext entry and
+its sealed copy, including metadata and filesystem overhead. Allow at
+least twice that bound in `staging_bytes`. Both copies coexist before
+pruning. On the empty backup filesystem,
+`free_bytes` must cover `max_total_bytes + staging_bytes + reserve_bytes`.
+Account separately for scratch databases, failed attempts and other users.
+
+Require `daily >= 2` and a cap of at least 1 GiB and twice `entry_bytes`.
+Confirm **two retained verified entries with distinct UTC dates** from the
+database `snapshot_at` values. Two same-day runs compete for one daily
+slot even when directory names or scheduler dates differ. The byte cap
+can still evict the older date. The [retention tests](../../internal/cprecovery/schedule_plan_test.go)
+cover both cases.
+
+```sh
+python3.12 -IB scripts/lab/release_n_backup_plan.py --fixture "$DIR" \
+  --review-sha256 "$REVIEW_SHA256" --budget-sha256 "$BUDGET_SHA256"
+python3.12 -IB scripts/lab/test_release_n_backup_plan.py
+go test -count=1 -run '^TestLabScheduleSnapshotDates$' ./internal/cprecovery
+```
+
+Only the nested [schedule](../../scripts/lab/testdata/release_n_backup_schedule.json)
+uses the product configuration schema. It specifies sealing and metrics,
+omitting the off-site hook and custody identity. The result remains
+`applicable: false`. It relies on the earlier release verification,
+measures no host capacity and installs nothing. G-DR1 still requires
+reviewed installation and rollback steps, independent pins and live evidence.
 
 ## Configure
 

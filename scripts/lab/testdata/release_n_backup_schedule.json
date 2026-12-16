@@ -1,0 +1,17 @@
+{
+  "backup_root": "/var/lib/shapebox-backup",
+  "encryption_key_file": "/etc/shapebox/backup.key",
+  "metrics_textfile": "/var/lib/shapebox-backup-metrics/shapebox_backup.prom",
+  "postgres_bin": "/usr/lib/postgresql/16/bin",
+  "retention": {
+    "daily": 2,
+    "keep_failed_attempts": 2,
+    "max_deletions_per_run": 16,
+    "max_total_bytes": 2147483648,
+    "weekly": 0
+  },
+  "server_config": "/etc/shapebox/control-plane.json",
+  "timeout": "1h",
+  "verify_database_url_file": "/etc/shapebox/backup-verify.url",
+  "version": 1
+}

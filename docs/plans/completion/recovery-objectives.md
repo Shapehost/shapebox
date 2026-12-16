@@ -141,3 +141,15 @@ at `39a63e9ed` took 0.865 seconds from declaration to serving after
 source removal. This used a fresh on-demand backup in isolated containers.
 The different environment and backup size preclude a direct comparison
 with workstation runs. D-06 and installed L12 remain open.
+
+## Scheduled points on 16 December
+
+The [scheduled recovery rehearsal](../../reports/scheduled-fenced-2026-12-16.md)
+restored two sealed entries in newer, older, newer order, three times.
+All nine fresh control planes answered the readiness probe over TLS.
+The fixture moved each entry to another directory before retention.
+In a separate check, two different scheduler dates produced only one
+retained entry when the snapshot timestamps shared a UTC date. Require
+distinct database dates and verify both entries still exist before
+selecting them for a drill. The local intervals include shutdown and
+exclude remote retrieval. D-06 and installed L12 remain open.

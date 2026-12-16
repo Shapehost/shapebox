@@ -101,6 +101,11 @@ and tested signing key mismatches. The [integrated restore tests](execution.md#i
 covered interrupted reads in both manifest formats. The [Android cleanup
 review](execution.md#mount-observations-and-android-cleanup-on-16-december-2026)
 records the limits of the simulated runs.
+The [scheduled recovery rehearsal](../../reports/scheduled-fenced-2026-12-16.md)
+verified nine local TLS startups after source database removal. The
+[stream checks](execution.md#scheduled-restore-and-transfer-checks-on-16-december)
+covered file retries and shared login budgets. Installed acceptance
+remains open.
 The [recovery worksheet](recovery-objectives.md) separates five
 local restore measurements from the outstanding scheduled backup,
 retention and recovery decisions. The shared lab remains off

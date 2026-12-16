@@ -69,6 +69,7 @@ type Client interface {
 	OpenDesktopStream(ctx context.Context, project, machine, id string) (*websocket.Conn, error)
 	RevokeDesktop(ctx context.Context, project, machine, id string) (json.RawMessage, error)
 	CreateFileTransfer(ctx context.Context, request, project, machine string, in userclient.FileTransferInput) (userclient.FileTransfer, error)
+	PinFileTransfer(request, project, machine string, t userclient.FileTransfer) error
 	FileTransferAction(ctx context.Context, project, machine, id, action string) (userclient.FileTransfer, error)
 	AttachFileTransfer(ctx context.Context, project, machine string, t userclient.FileTransfer) (*websocket.Conn, error)
 }

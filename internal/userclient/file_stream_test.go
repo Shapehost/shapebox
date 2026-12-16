@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -373,29 +374,38 @@ func TestFileTransferLegacyPinsAndWriteRefusal(t *testing.T) {
 	if err := c.store.write(name, legacy); err != nil {
 		t.Fatal(err)
 	}
-	admit := func(wantError bool) {
+	admit := func(wantError bool) error {
 		t.Helper()
 		got, err := c.CreateFileTransfer(t.Context(), "legacy", id, id, record.Input)
 		if (err != nil) != wantError || (wantError && got.ID != "") || (!wantError && got.ID != id) {
 			t.Fatalf("admission %d, want error %v, got %v", calls.Load(), wantError, err)
 		}
+		return err
 	}
 	// A refused replacement must not discard the synced legacy key.
 	block := filepath.Join(dir, name+".pending")
 	if err := os.Symlink(name, block); err != nil {
 		t.Fatal(err)
 	}
-	admit(true)
+	var persistence *TransferPersistenceError
+	if err := admit(true); errors.As(err, &persistence) || errors.Is(err, ErrTransferBinding) {
+		t.Fatal("legacy write failure classified as new admission or mismatched reply")
+	}
 	if err := os.Remove(block); err != nil {
 		t.Fatal(err)
 	}
 	admit(false)
-	admit(true) // changed ID before any command is available
+	if err := admit(true); !errors.Is(err, ErrTransferBinding) || errors.As(err, &persistence) {
+		t.Fatal("changed ID must never return cleanup authority")
+	}
 	if err := c.PinFileTransfer("legacy", id, id, record); err != nil {
 		t.Fatal(err)
 	}
-	admit(true) // changed GET spool under the same command
-	admit(true) // dropped descriptor
+	for _, reason := range []string{"changed GET spool", "dropped descriptor"} {
+		if err := admit(true); !errors.Is(err, ErrTransferBinding) {
+			t.Fatalf("%s: %v", reason, err)
+		}
+	}
 	admit(false)
 	var saved streamRequestIdentity
 	if err := c.store.read(name, &saved); err != nil {

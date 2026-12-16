@@ -199,12 +199,19 @@ func (r *Runner) stream(ctx context.Context, w int, m *fleetMachine, kind stream
 // meanwhile. Control-plane calls take the client lock one at a time; the
 // WebSocket itself runs outside it, so a long session never blocks others.
 func (a *UserAPI) Stream(ctx context.Context, spec streamdriver.Spec) streamdriver.Result {
-	c, err := a.pin(ctx, spec.Duration+streamLoginMargin)
+	if err := spec.Validate(); err != nil {
+		return streamdriver.Result{Kind: spec.Kind, Started: time.Now().UTC(), Error: "invalid_spec"}
+	}
+	slots := 0
+	if spec.Kind == streamdriver.File {
+		slots = spec.MaxTransfers
+	}
+	l, err := a.pin(ctx, spec.Duration+streamLoginMargin, slots)
 	if err != nil {
 		return streamdriver.Result{Kind: spec.Kind, Started: time.Now().UTC(), Error: "login_failed"}
 	}
-	defer a.unpin(c)
-	return streamdriver.Run(ctx, lockedClient{a, c}, spec)
+	defer l.unpin()
+	return streamdriver.Run(ctx, l, spec)
 }
 
 // streamLoginMargin is the login lifetime a stream session needs beyond its
@@ -215,10 +222,18 @@ const streamLoginMargin = 10 * time.Minute
 // when its request budget is spent or its login expires within need. A
 // session cannot log in again (its resources are bound to the login that
 // created them), and a desktop session's lifetime ends with its login.
-func (a *UserAPI) pin(ctx context.Context, need time.Duration) (*userclient.Client, error) {
+func (a *UserAPI) pin(ctx context.Context, need time.Duration, slots int) (*lockedClient, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.client == nil || a.requests >= requestsPerState || time.Until(a.client.LoginExpiresAt()) < need {
+	// Reserve all admissions before another session can pin this login.
+	// Userclient allows 1024 request files. Even counting two files per
+	// mutation (including exec identities), a 512-slot profile fits. Keep
+	// the usual 400-request rotation threshold for starting new work.
+	const maxReservedRequests = 1024 / 2
+	if slots < 0 || slots > maxReservedRequests {
+		return nil, errors.New("invalid file transfer reservation")
+	}
+	if a.client == nil || a.requests >= requestsPerState || a.requests+slots > maxReservedRequests || time.Until(a.client.LoginExpiresAt()) < need {
 		if err := a.rotateLocked(ctx); err != nil {
 			return nil, err
 		}
@@ -227,13 +242,20 @@ func (a *UserAPI) pin(ctx context.Context, need time.Duration) (*userclient.Clie
 		a.pins = map[*userclient.Client]int{}
 	}
 	a.pins[a.client]++
-	return a.client, nil
+	a.requests += slots
+	return &lockedClient{a: a, c: a.client, remaining: slots}, nil
 }
 
 // unpin ends a session's use of c, closing c if a rotation retired it.
-func (a *UserAPI) unpin(c *userclient.Client) {
+func (l *lockedClient) unpin() {
+	a, c := l.a, l.c
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// A retired client admits no new sessions. Never refund its unused
+	// reservations to the replacement profile.
+	if c == a.client {
+		a.requests -= l.remaining
+	}
 	if a.pins[c]--; a.pins[c] > 0 {
 		return
 	}
@@ -248,74 +270,84 @@ func (a *UserAPI) unpin(c *userclient.Client) {
 // client. It never logs in again: a new login could not act on the
 // session's resources, so an expired login fails the session.
 type lockedClient struct {
-	a *UserAPI
-	c *userclient.Client
+	a         *UserAPI
+	c         *userclient.Client
+	remaining int
 }
 
-func (l lockedClient) call(ctx context.Context, persists bool, fn func(c *userclient.Client) error) error {
+func (l *lockedClient) call(fn func(c *userclient.Client) error) error {
 	a := l.a
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if persists && l.c == a.client {
-		// A file transfer admission writes one request file, like a mutation.
-		a.requests++
-	}
 	return fn(l.c)
 }
 
-func (l lockedClient) CreateTerminal(ctx context.Context, project, machine, key string, spec guestpty.OpenSpec) (id string, err error) {
-	err = l.call(ctx, false, func(c *userclient.Client) (e error) {
+func (l *lockedClient) CreateTerminal(ctx context.Context, project, machine, key string, spec guestpty.OpenSpec) (id string, err error) {
+	err = l.call(func(c *userclient.Client) (e error) {
 		id, e = c.CreateTerminal(ctx, project, machine, key, spec)
 		return
 	})
 	return
 }
 
-func (l lockedClient) AttachTerminal(ctx context.Context, project, machine, id string) (ws *websocket.Conn, err error) {
-	err = l.call(ctx, false, func(c *userclient.Client) (e error) { ws, e = c.AttachTerminal(ctx, project, machine, id); return })
+func (l *lockedClient) AttachTerminal(ctx context.Context, project, machine, id string) (ws *websocket.Conn, err error) {
+	err = l.call(func(c *userclient.Client) (e error) { ws, e = c.AttachTerminal(ctx, project, machine, id); return })
 	return
 }
 
-func (l lockedClient) CreateDesktop(ctx context.Context, project, machine, key, mode, orientation string) (raw json.RawMessage, err error) {
-	err = l.call(ctx, false, func(c *userclient.Client) (e error) {
+func (l *lockedClient) CreateDesktop(ctx context.Context, project, machine, key, mode, orientation string) (raw json.RawMessage, err error) {
+	err = l.call(func(c *userclient.Client) (e error) {
 		raw, e = c.CreateDesktop(ctx, project, machine, key, mode, orientation)
 		return
 	})
 	return
 }
 
-func (l lockedClient) OpenDesktopStream(ctx context.Context, project, machine, id string) (ws *websocket.Conn, err error) {
-	err = l.call(ctx, false, func(c *userclient.Client) (e error) { ws, e = c.OpenDesktopStream(ctx, project, machine, id); return })
+func (l *lockedClient) OpenDesktopStream(ctx context.Context, project, machine, id string) (ws *websocket.Conn, err error) {
+	err = l.call(func(c *userclient.Client) (e error) { ws, e = c.OpenDesktopStream(ctx, project, machine, id); return })
 	return
 }
 
-func (l lockedClient) RevokeDesktop(ctx context.Context, project, machine, id string) (raw json.RawMessage, err error) {
-	err = l.call(ctx, false, func(c *userclient.Client) (e error) { raw, e = c.RevokeDesktop(ctx, project, machine, id); return })
+func (l *lockedClient) RevokeDesktop(ctx context.Context, project, machine, id string) (raw json.RawMessage, err error) {
+	err = l.call(func(c *userclient.Client) (e error) { raw, e = c.RevokeDesktop(ctx, project, machine, id); return })
 	return
 }
 
-func (l lockedClient) CreateFileTransfer(ctx context.Context, request, project, machine string, in userclient.FileTransferInput) (t userclient.FileTransfer, err error) {
-	err = l.call(ctx, true, func(c *userclient.Client) (e error) {
+func (l *lockedClient) CreateFileTransfer(ctx context.Context, request, project, machine string, in userclient.FileTransferInput) (t userclient.FileTransfer, err error) {
+	err = l.call(func(c *userclient.Client) (e error) {
+		if l.remaining == 0 {
+			return errors.New("file transfer reservation exhausted")
+		}
+		// Even a failed admission may have written its request identity.
+		l.remaining--
 		t, e = c.CreateFileTransfer(ctx, request, project, machine, in)
 		return
 	})
 	return
 }
 
-func (l lockedClient) FileTransferAction(ctx context.Context, project, machine, id, action string) (t userclient.FileTransfer, err error) {
-	err = l.call(ctx, false, func(c *userclient.Client) (e error) {
+// Pinning extends an existing request file on the original login. It does
+// not consume another request slot, even across a shared-client rotation.
+func (l *lockedClient) PinFileTransfer(request, project, machine string, t userclient.FileTransfer) error {
+	l.a.mu.Lock()
+	defer l.a.mu.Unlock()
+	return l.c.PinFileTransfer(request, project, machine, t)
+}
+
+func (l *lockedClient) FileTransferAction(ctx context.Context, project, machine, id, action string) (t userclient.FileTransfer, err error) {
+	err = l.call(func(c *userclient.Client) (e error) {
 		t, e = c.FileTransferAction(ctx, project, machine, id, action)
 		return
 	})
 	return
 }
 
-func (l lockedClient) AttachFileTransfer(ctx context.Context, project, machine string, t userclient.FileTransfer) (ws *websocket.Conn, err error) {
-	err = l.call(ctx, false, func(c *userclient.Client) (e error) { ws, e = c.AttachFileTransfer(ctx, project, machine, t); return })
+func (l *lockedClient) AttachFileTransfer(ctx context.Context, project, machine string, t userclient.FileTransfer) (ws *websocket.Conn, err error) {
+	err = l.call(func(c *userclient.Client) (e error) { ws, e = c.AttachFileTransfer(ctx, project, machine, t); return })
 	return
 }
 
-var _ streamdriver.Client = lockedClient{}
+var _ streamdriver.Client = (*lockedClient)(nil)
 
 // StreamStats summarises the stream sessions of one kind. Latency
 // quantiles are bucket upper bounds of the merged per-step histograms.

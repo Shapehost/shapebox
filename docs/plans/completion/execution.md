@@ -3465,3 +3465,35 @@ after a lost commit reply and distinct desktop closure reasons.
 The gateway expiry test ran separately. Installed proxy, guest and
 browser checks remain open. The browser packages require a separate
 post-merge review before changing the installed pins.
+
+### Scheduled restore and transfer checks on 16 December
+
+The [recovery rehearsal](../../reports/scheduled-fenced-2026-12-16.md)
+started nine control planes from sealed copies after source removal.
+The [offline backup plan](../../runbooks/control-plane-backup-schedule.md#offline-format-4-lab-review)
+now accounts for concurrent plaintext and sealed storage. Installed
+timer, custody and independent host evidence remain open.
+
+[APK upload retries](../../../internal/androidacceptance/upload_api_test.go)
+at `1ca93d66b` checked input bytes even when a prior commit removed the
+need to stream. Five cases reproduced incorrect acceptance or recovery
+before the fix. All eight loopback cases passed ten times under the race
+detector, including a lost acknowledgement and reopened client. No APK
+was installed. The [desktop runs](../../reports/stream-recovery-2026-12-16.md)
+verified synthetic initial, cold restart and deletion workflows on both
+Linux browser engines and macOS Chromium.
+
+At `6b42c801e` the [stream driver](../../../internal/streamdriver/file_binding_test.go)
+checked the original admission before attachment and after completion.
+Four cases previously accepted a changed name, command or descriptor,
+or a missing descriptor. At `c815823b6` local persistence errors no
+longer count as transfer corruption. If the first pin fails, the driver
+attempts cleanup only for a validated fresh admission that the server
+explicitly identified as new. Cleanup may fail if the service is down.
+
+At `cfdc02f15` the [soak client](../../../internal/soak/stream_test.go)
+reserved transfer slots before sharing a login. Two simultaneous
+512-transfer reservations use distinct profiles. Returning unused slots
+to a retired profile cannot credit its replacement. A prepared download
+continued to use the original login and a changed descriptor was refused.
+These tests do not establish installed guest integrity or a 72-hour soak.

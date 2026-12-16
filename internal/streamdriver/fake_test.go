@@ -43,8 +43,9 @@ type closeSpec struct {
 // exact subprotocol on the upgrade; the ticket as the first text message;
 // one-use tickets; typed close frames after the upgrade.
 type fakeGateway struct {
-	t      *testing.T
-	server *httptest.Server
+	mutateTransfer func(string, *userclient.FileTransfer)
+	t              *testing.T
+	server         *httptest.Server
 
 	mu       sync.Mutex
 	seq      int
@@ -347,6 +348,9 @@ func (g *fakeGateway) transferAction(w http.ResponseWriter, id, action string) {
 	default:
 		writeJSON(w, 405, map[string]string{"error": "method_not_allowed"})
 		return
+	}
+	if g.mutateTransfer != nil {
+		g.mutateTransfer(action, &x.t)
 	}
 	writeJSON(w, 200, x.t)
 }

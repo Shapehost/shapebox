@@ -1,0 +1,95 @@
+# Fenced recovery from two scheduled backup entries, 16 December 2026
+
+**Nine fresh control-plane processes reached readiness over verified TLS.**
+A clean export of `3ebe3a2da93ccc2dbe2b74949e70f4af7015154f` ran on
+macOS ARM64 with Go 1.27.3 and two disposable PostgreSQL 16.16 clusters
+on authenticated loopback. The clusters had distinct system identifiers
+on the same computer. OPS-03, OPS-19, D-06 and L12 remain open.
+
+## Method
+
+The [recovery test](../../internal/cprecovery/scheduled_fenced_integration_test.go)
+invoked the production scheduler twice per repetition, with a different
+temporary sealing key for each entry. Each run restored a scratch
+database as a non-superuser and checked its removal. The test moved
+each verified entry out of the scheduler's root before the next run.
+That preserved two recovery points for the exercise without asserting
+that normal retention would keep both.
+
+The fixture changed a project name and added a second session between
+backups. It wrote a third name after both. Before recovery it confirmed
+the source database, local backup root and source configuration directory
+were absent. The source PostgreSQL server itself remained available for
+this check. Only the two retained entries and separately held backup keys
+were needed for restore. The fixture retained public identities and
+verification results for comparison.
+
+Each repetition recovered the newer, older and newer point in order.
+Each restore used a fresh database and non-superuser owner on the second
+cluster. The other entry's sealing key and manifest digest were refused
+separately. All targets contained 127 tables. The older point had 118
+rows and one revoked session. The newer had 119 rows and two revoked
+sessions. The exact session IDs and project name matched the chosen
+point. No target contained the last name. Each target revoked the
+original node, retired its certificate and expired the outstanding
+enrollment ticket. All three targets used distinct new authority keys.
+
+The [startup check](../../internal/cprecovery/scheduled_startup_integration_test.go)
+derived a receipt pin from the successful restore result. It launched
+the built control plane using that pin and a unique TLS certificate,
+kept the restored origin and dialled only loopback. It required HTTP
+200 and the ready response from `/readyz` over TLS 1.3. Each child
+stopped before the next restore. Both database clusters stopped and
+their temporary storage was removed.
+
+## Measurements
+
+Times in seconds, rounded independently. Snapshot ages use the instant
+when source removal was confirmed. Each elapsed interval starts before
+unsealing and includes target creation, restore, verification, startup,
+the readiness probe and process shutdown. It excludes building the
+binary, the two refusal probes, detection, copying from external storage,
+replacement infrastructure and guest recovery.
+
+| Run | Newer age | Older age | Newer elapsed | Older elapsed | Newer repeat elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1.659 | 3.166 | 1.477 | 1.131 | 1.165 |
+| 2 | 1.355 | 2.914 | 1.292 | 1.061 | 1.132 |
+| 3 | 1.483 | 3.068 | 1.314 | 1.089 | 1.187 |
+
+These measurements do not establish recovery objectives. No live timer,
+remote publication, operator custody, independent host, re-enrollment
+or restored guest participated.
+
+## Retention and space
+
+The [plan checks](../../internal/cprecovery/schedule_plan_test.go)
+loaded the [offline example](../../scripts/lab/testdata/release_n_backup_schedule.json)
+with the production schedule reader. Only disposable paths were used
+for execution. In each repetition the scheduler clock advanced 24 hours
+while PostgreSQL recorded both snapshots on one UTC date. **Only one
+entry survived** even with two daily slots. The pruning tests separately
+kept two distinct database dates at the byte cap and removed the older
+one when their combined size exceeded it by one byte.
+
+The [offline planner](../../scripts/lab/release_n_backup_plan.py) originally
+allowed only one entry of staging space. Two boundary cases demonstrated
+the shortfall. At `aebb6b8f6` the planner requires space for both
+plaintext and sealed bytes before pruning. Five planner tests passed on
+Python 3.9 and 3.12. Follow the [format 4 review](../runbooks/control-plane-backup-schedule.md#offline-format-4-lab-review)
+before any installed drill. The example is a test budget only.
+
+## Reproduction
+
+Use two disposable PostgreSQL 16 test servers with separate system IDs
+and temporary administrator credentials for fixture setup. Set
+`SHAPEBOX_TEST_DATABASE_URL`, `SHAPEBOX_TEST_RESTORE_DATABASE_URL` and
+`SHAPEBOX_TEST_POSTGRES_BIN` to the two test endpoints and physical
+client tool directory. The opt-in test builds the control plane from
+the checkout. Confirm each named test actually ran.
+
+```sh
+SHAPEBOX_TEST_RECOVERY_STARTUP=1 go test -tags integration -race -v \
+  -count=3 -timeout=5m -run '^Test(ScheduledFencedStartup|LabSchedule.*)$' \
+  ./internal/cprecovery
+```
