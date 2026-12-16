@@ -46,6 +46,12 @@ func TestPublicationWorkerMixedRecoveryOnRealS3(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Plain DELETE and ListObjectsV2 cannot prove cleanup if a bucket
+	// retains hidden versions or delete markers, even with versioning suspended.
+	versioning, err := raw.GetBucketVersioning(ctx, &s3.GetBucketVersioningInput{Bucket: &bucket})
+	if err != nil || versioning.Status != "" {
+		t.Fatal("requires a never-versioned bucket", err)
+	}
 	root, data := bytes.Repeat([]byte{7}, int(snapshotexport.ChunkBytes)), make([]byte, snapshotexport.ChunkBytes)
 	rand.Read(data)
 	command := nodePublicationCommand()
