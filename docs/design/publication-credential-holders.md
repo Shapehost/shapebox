@@ -1,6 +1,6 @@
 # Publication credential holders (design, SNP-06 / SNP-13 / SEC-04)
 
-Status: **Proposed; slices S1 to S5 implemented**. S1 and S2 by
+**S1–S5 and optional Q4 reporting are implemented in source.** S1 and S2 by
 [#747](https://github.com/Shapehost/shapebox/pull/747) (migration `0081`, the holder table,
 `shapebox user publication-holder list|grant|revoke`, holder evidence in
 `publication-retention`, the optional backend-file `role` sent as `credential_role`, and the
@@ -14,8 +14,10 @@ deployable order in [bucket protection](../operator/bucket-protection.md#least-p
 `"enforce"`. S5 by [#948](https://github.com/Shapehost/shapebox/pull/948): the
 administrator-only rotation report and `rotated` command (§3.3, coordinator decision on its
 placement). With `"off"` selection, reassignment and the initial collector are unchanged.
-The installer is not implemented. Decisions that belong to the human owner are in §7, and every section that
-depends on one is marked **HUMAN**.
+The [owner decisions](../decisions-brief.md#storage-and-retention) cover
+Q2–Q6. The [operator guide](../operator/publications.md#optional-access-key-id-reports)
+describes the opt-in. Provider qualification and installed enforcement
+evidence remain open.
 
 Historical implementation notes at #747, before S4 and S5: the admin commands are under `shapebox user` (like
 `node-revoke`), not `shapebox node`. Withdrawal is `revoke --holder ID`. The `rotated_by` and
@@ -46,13 +48,13 @@ and `collector_holder_role` already do. Under `"enforce"` the `collector_node_id
 tombstone whose source is not eligible names the node S4 picked, so a member learns which
 pool node holds the collector credential for the destination, and the pick's tie-break
 counts live tombstones of every project, a coarse cross-project signal. Recorded as
-[SEC-89](../security/findings-register.md#sec-89) for the owner's acceptance.
+[SEC-89](../security/findings-register.md#sec-89) as accepted on 5 December 2026.
 
 Base: `codex/network-retention-integration` at `b1fe4124`. Citations were written
 against that commit, and were re-checked unchanged at `41da46d4` (the base when this note was
 reviewed). Unpinned `path:line` citations name current lines (re-mapped since 2026-12-06 with `scripts/ci/doc_citations.py` and by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
-Findings:
+Original findings:
 
 - [SNP-06](../security/findings-register.md#snp-06) (medium): collector credential holders
   are not recorded, and a reassigned collector is trusted by the identity it reports.
@@ -68,56 +70,52 @@ Findings:
 
 ## Summary
 
-- **Today.** Every node with `publication_reconciliation` holds one credential that can put,
-  get, list, abort and delete. The control plane (CP) can make any node in the project's pool
-  the collector. All it checks is the destination identity the node reports, and that
-  identity says nothing about credentials.
-- **Proposal.** Add an administrator-recorded **holder** table, keyed by node, destination
-  identity and role (`publisher` or `collector`). The record is the authority. A node's
-  self-reported role, read from its own backend file, is a consistency check and never a
-  grant. Under an opt-in CP setting, collection is handed out, reassigned and initially
-  assigned only to a fresh collector holder of the publication's destination. Nothing ever
-  falls back to a node that is not a holder. Then the publisher credential can lose
-  `s3:DeleteObject` and, if only collectors sweep, the multipart permissions too.
+- **Holder records.** A platform administrator records a node's role for
+  a destination. With `publication_collector_holders` set to `"enforce"`,
+  the control plane (CP) checks the grant, reported identity and role when
+  selecting collectors. The default remains `"off"` pending S3 lab evidence.
+- **Credential reports.** A node may also report the SHA-256 digest of its
+  access key ID. The administrator can compare reports across nodes. The
+  digest has no role in granting access, selecting a collector or clearing
+  a rotation warning.
 - **Lost source.** "Lost" stays **revoked**. No new node-lost state is added. Any collector
   holder in the pool may collect a lost source's publications once the lease rules allow it.
   The CP never deletes because of a timeout. With no collector holder, a delete request is
   still accepted, collection waits with a stranded reason, and an alert fires. Revoking a
-  node does not revoke its bucket credential, so the CP should report which credentials need
-  rotation.
-- **Rollout.** Five slices (§5). The first migration takes the next free number when it is
-  implemented: `0081` if #733's `0080` merges first (this base ends at `0079`). With the
-  setting off, behaviour is unchanged. A REV_S3 node reports no role, and §6 says how that
-  is treated.
+  node leaves its bucket credential valid. The operator rotates it within
+  24 hours of node revocation. A later reassignment requires an administrator.
+- **Rollout.** Migration 0081 added the holder records and reported role.
+  Migration 0103 adds optional access key ID evidence. See §6 for version skew.
 
 ## 1. Facts
 
 | # | Fact | Where |
 | --- | --- | --- |
-| F1 | Destination identity is SHA-256 over the `Destination` only (version, ID, scope, endpoint, bucket, prefix, region, loopback flag, contract). Credentials and CA are outside it: "trust material rather than destination identity". So two nodes with different credentials for one bucket report **the same** identity. | `internal/publicationconfig/config.go:25-35`, `:37-55`, `:70-76` |
-| F2 | The node reads that identity at start and opens the full credential only when it needs the store. | `cmd/node-agent/main.go:287-293`, `internal/publicationconfig/config.go:154` |
-| F3 | The CP's own identity comes from its config. A publication row records it at admission. | `internal/httpapi/server.go:128`, `internal/machines/publication_admission.go:181` |
+| F1 | Destination identity is SHA-256 over the `Destination` only (version, ID, scope, endpoint, bucket, prefix, region, loopback flag, contract). Credentials and CA are outside it: "trust material rather than destination identity". So two nodes with different credentials for one bucket report **the same** identity. | `internal/publicationconfig/config.go:25-35`, `:48-58`, `:73-80` |
+| F2 | The node reads destination settings at startup. When reporting is enabled, it also reads protected credentials before each collection poll. Store setup reads credentials separately. | `cmd/node-agent/main.go:298-325`, `internal/publicationconfig/config.go:190-216`, `:229-243` |
+| F3 | The CP's own identity comes from its config. A publication row records it at admission. | `internal/httpapi/server.go:128`, `internal/machines/publication_admission.go:184` |
 | F4 | A tombstone's first collector is the source node (`collector_node_id = node_id`). | `internal/machines/publication_retention.go:286` at `b1fe4124` |
-| F5 | Hand-out: a node that reports no identity gets only tombstones where it is still the source. A node that reports one gets only tombstones with the same identity. | `internal/machines/publication_collection_scale.go:290-292`, `:322` |
-| F6 | Each collection request records the reported identity (at most one write a minute, no secret). Retention derives `stranded_reason` from that record. | `internal/machines/publication_journal_retention.go:309-325`, `:274-279`, `migrations/0070_publication_journal_retention.sql:105-112` |
-| F7 | Reassignment (platform admin) accepts `source_revoked` (checked against node state) or `source_declared_lost` (not verified). The target must be enrolled, not revoked, in the project's pool and certified, and the CP must have the publication's identity. Nothing checks whether the target can delete. | `internal/machines/publication_collection_reassign.go:132`, `:141-143`, `:148-153`, `:159`, `internal/httpapi/publications.go:139` |
-| F8 | The `transfer_reference` deferral is waived only when the collector is not the source and the source is revoked. A declared-lost source keeps the wait. | `internal/machines/publication_retention.go:472`, `docs/operator/publications.md:154-160` |
-| F9 | Revocation is the only verified, irreversible node fence: a revoked node cannot authenticate. It is audited (`node.revoke`). The CP never contacts the bucket, so revocation does not touch the node's bucket credential. | `internal/enrollment/store.go:422`, `docs/operator/bucket-protection.md:24` |
-| F10 | When it has no collection, a node runs the stale-multipart sweep **at most every 6 h, for uploads older than 24 h**. The operator docs said "hourly" and "older than an hour" (the store's own floor, `internal/snapshotstore/maintenance.go:122`); they were corrected with this note. | `internal/nodeclient/publication_collection.go:21-24`, `:69`, `:232`, `:252`; `docs/security/cross-project-objects.md:100-104` |
-| F11 | The CP decodes node requests strictly. An unknown field answers 400. | `internal/httpapi/guest_file.go:15-23`, `internal/httpapi/publications.go:360-374` |
-| F12 | Object keys are already `projects/<project>/...`, and the credential file already accepts a session token. | `internal/snapshotpublication/engine.go:62-63`, `internal/publicationconfig/config.go:56-60` |
+| F5 | With enforcement off, a node reporting no identity can receive only its own source tombstones. A reported identity must match. Enforcement also requires the role and grant. | `internal/machines/publication_collection_scale.go:280-297`, `:326-332` |
+| F6 | An authenticated poll records the latest identity, role and optional digest per node. A change writes immediately, otherwise the report refreshes after a minute. Only the identity, role and freshness affect the report checks. | `internal/machines/publication_journal_retention.go:262-293`, `:309-325`, `migrations/0070_publication_journal_retention.sql:105-112` |
+| F7 | Reassignment (platform admin) accepts `source_revoked` (checked against node state) or `source_declared_lost` (not verified). The target must be enrolled, not revoked, in the project's pool and certified, and the CP must have the publication's identity. Nothing checks whether the target can delete. | `internal/machines/publication_collection_reassign.go:132`, `:141-143`, `:148-153`, `:159`, `internal/httpapi/publications.go:141` |
+| F8 | The `transfer_reference` deferral is waived only when the collector is not the source and the source is revoked. A declared-lost source keeps the wait. | `internal/machines/publication_retention.go:509-515`, `docs/operator/publications.md:154-160` |
+| F9 | Revocation is the only verified, irreversible node fence: a revoked node cannot authenticate. It is audited (`node.revoke`). The CP never contacts the bucket, so revocation does not touch the node's bucket credential. | `internal/enrollment/store.go:517-541`, `docs/operator/bucket-protection.md:24` |
+| F10 | When it has no collection, a node runs the stale-multipart sweep **at most every 6 h, for uploads older than 24 h**. The operator docs said "hourly" and "older than an hour" (the store's own floor, `internal/snapshotstore/maintenance.go:122`); they were corrected with this note. | `internal/nodeclient/publication_collection.go:21-24`, `:86-87`, `:246`, `:250`, `:276-279`; `docs/security/cross-project-objects.md:100-104` |
+| F11 | The CP decodes node requests strictly. An unknown field answers 400. | `internal/httpapi/guest_file.go:15-23`, `internal/httpapi/publications.go:377-401` |
+| F12 | Object keys are already `projects/<project>/...`, and the credential file already accepts a session token. | `internal/snapshotpublication/engine.go:62-63`, `internal/publicationconfig/config.go:59-63` |
 
 ## 2. Constraints
 
-- No new secret on the wire. Nothing that identifies a credential (key ID, secret or a
-  digest of either) is sent in the first slices. See §7 Q4.
+- S1–S5 send no credential identifier. Q4 adds only the optional access key
+  ID digest on the authenticated polling route. Keep it out of tenant
+  responses, audit details, grants, metrics and logs.
 - A role the node reports about itself is not evidence: a compromised node can claim
   anything. Only the administrator who handed out the credential can say which credential a
   node holds. The CP cannot prove delete rights without a delete. A probe `DeleteObject` on a
   key that does not exist leaves a delete marker on a versioned bucket, so it is not proposed.
 - A failure to collect must retain. A non-holder that is handed a collection gets 403 on its
   first delete. The run stops with progress recorded and the tombstone kept
-  (`internal/snapshotpublication/collect.go:299-300`, `internal/nodeclient/publication_collection.go:123-131`). So enforcement adds a safeguard and is not needed for integrity.
+  (`internal/snapshotpublication/collect.go:299-300`, `internal/nodeclient/publication_collection.go:141-150`). So enforcement adds a safeguard and is not needed for integrity.
 - `control-plane-recovery` (the verifier) runs while the CP may be down
   (`docs/operator/bucket-protection.md:23`). So it is not a CP-recorded holder. Its read-only
   credential is an installation artifact.
@@ -137,7 +135,7 @@ A **holder** is one row: (node, destination identity triple, role). The roles ar
 Table `snapshot_publication_credential_holders(node_id → nodes, backend_id, backend_config_sha256,
 backend_scope, role, granted_by, granted_at, revoked_by, revoked_at, rotated_by, rotated_at)`. It has one live row per
 (node, identity) and the same CHECKs as `0070`. An admin-only API records and withdraws rows
-(`shapebox node publication-holder grant|revoke|list`), and each change writes an `audit_events`
+(`shapebox user publication-holder grant|revoke|list`), and each change writes an `audit_events`
 row (SEC-07). Revoking a node withdraws its rows in the same transaction.
 
 **How the CP learns the role without a new secret.** The backend file gets an optional
@@ -149,6 +147,31 @@ in a new nullable column of `snapshot_publication_collector_reports`. The field 
 the request, next to `backend` and `paged`. `recordCollectorReport` adds `credential_role` to its
 `IS DISTINCT FROM` test, so a changed role is written at once and not after the one-minute
 refresh. The CP never trusts it on its own.
+
+**Optional key ID reporting (Q4).** The protected backend option
+`report_access_key_id_sha256` defaults to false. It requires a named role
+when enabled. The [reader](../../internal/publicationconfig/config.go)
+checks the current backend against the startup settings before each poll
+and hashes only the decoded access key ID bytes. An unavailable credential
+or changed configuration stops that poll before transmission. The earlier
+report can remain visible until a later accepted poll replaces it.
+
+The [node](../../internal/nodeclient/publication_collection.go) sends
+`access_key_id_sha256` alongside `backend`, `paged: true` and
+`credential_role` on `POST /v1/nodes/publications/collection-next`.
+The [handler](../../internal/httpapi/publications.go) and
+[store](../../internal/machines/publication_collection_scale.go) require
+a valid destination, a named role and 64 lowercase hexadecimal characters
+for a supplied digest. Omission clears prior evidence immediately, including
+on a legacy poll. The report commits separately from work selection.
+
+[Administrator holder responses](../../internal/machines/publication_credential_holders.go)
+include `reported_access_key_id_sha256` when available. They join by node ID,
+so even a withdrawn holder row can show the latest report for a different
+destination. Compare `reported_backend`, `reported_role` and `reported_at`.
+This identifying metadata also enters protected [database backups](../operator/backup-restore.md).
+An unchanged ID can accompany a different secret or token. Neither matching
+nor changed digests prove which credential the provider accepted.
 
 **Eligible collector** for a publication P is a node N such that all of these hold:
 
@@ -176,7 +199,7 @@ With `publication_collector_holders: "enforce"` in CP config (default `"off"`):
 - **Reassignment** (F7): a target that is not eligible gets `409`. `source_declared_lost`
   stays allowed, but now only toward an eligible target.
 - **Runs in flight**: `collection-page`, `-progress` and `-complete` check only that the caller
-  is the current collector (`lockCollection`, `internal/machines/publication_retention.go:550`).
+  is the current collector (`lockCollection`, `internal/machines/publication_retention.go:590-602`).
   Under `"enforce"`, `lockCollection` also requires a live collector holder row (conditions 1
   and 3; the report in 2 was checked at hand-out). A holder withdrawn mid-run then stops at the
   node's next request, with progress recorded and the tombstone kept, as a 403 would. Without
@@ -192,19 +215,19 @@ With `publication_collector_holders: "enforce"` in CP config (default `"off"`):
 - **Multipart sweep**: a node whose own backend file says `role: publisher` skips the sweep.
   Then only collectors need the multipart permissions. This is node-local and needs no CP
   change. The sweep keeps #707's rules (owned keys only, at most every 6 h, uploads older than
-  24 h, F10) and runs only when the node has no collection. If no node is set to `collector`,
-  nothing sweeps: stale uploads cost space, never data.
+  24 h, F10) and runs only when the node has no collection. Legacy nodes
+  without a role also attempt the sweep. If all nodes are publishers,
+  stale uploads accumulate.
 
-With `"off"`, the holder table and reports are still recorded and shown in
-`publication-retention`, but selection is unchanged. That is the dry run before an operator
-narrows credentials.
+With `"off"`, selection stays unchanged. Project members can still see
+collector roles and counts in `publication-retention`. Holder records,
+key ID digests and per-row rotation status stay administrator-only.
 
 ### 3.3 After a source node is lost
 
 - **Lost means revoked.** No new state. `source_declared_lost` stays an audited administrator
   assertion. It moves collection but does not waive `transfer_reference` (F8), and it does not
-  fence the node. The operator doc should say: declare lost, then revoke if the node will not
-  return.
+  fence the node. Revoke the node if it will not return.
 - **Who may collect**: any eligible collector (3.1) for the publication's identity in the
   project's pool. Under `"enforce"` this is never the source unless the source is itself
   eligible.
@@ -217,20 +240,11 @@ narrows credentials.
   shows `stranded_reason = no_collector_holder`, counts in the existing
   `shapebox_publication_tombstones_stranded`, and its alert runbook says "grant a collector
   holder, then reassign". A reassignment with no eligible target gets `409`.
-- **Credential follow-up**: `credential_rotation_due` (`publication-retention` and a gauge)
-  lists every holder row of a revoked node with `rotated_at IS NULL`, whether the row was
-  withdrawn with the node or is still live. It is derived from node state
-  (`revoked_at IS NOT NULL OR state='Revoked'`, as reassignment checks,
-  `internal/machines/publication_collection_reassign.go:132`), so a fenced restore's bulk
-  revocation is covered too. An administrator clears a row with
-  `shapebox node publication-holder rotated` (audited). The bucket credential stays
-  valid at the provider until someone rotates it (F9). Under Q3 the operator
-  rotates it within 24 hours of node revocation.
-
-  **Coordinator decision (2026-12-05, S5): the report is administrator-only.** Tenants must not
-  see other nodes' revoked credential rows, and `publication-retention` is readable by every
-  project member. So, deviating from the placement above, `credential_rotation_due` is **not**
-  in `publication-retention`. It is a `rotation_due` flag on every row of
+- **Credential follow-up.** Each holder row of a revoked node with
+  `rotated_at IS NULL` counts as due, whether withdrawn or still live
+  after a fenced restore. The operator rotates the credential at the
+  provider within 24 hours of revocation. The administrator checks
+  `rotation_due` in
   `shapebox user publication-holder list` (route `GET /v1/publication-credential-holders`, with a
   strict `rotation_due=true` filter and [bounded continuation](../operator/publications.md#reading-all-holder-records)), and the gauge
   `shapebox_publication_credential_rotation_due`. The command is
@@ -240,10 +254,11 @@ narrows credentials.
   (`409 node_not_revoked`), because a mark made while the node is live would hide the row
   from the report after a later revocation. It is report only and blocks nothing (Q3).
 
-Automatic reassignment when a collector is revoked is deliberately left out of the first
-slices (§7 Q5).
+Revocation never reassigns an existing tombstone automatically. An
+administrator decides the move (Q5). The initial pick in §3.2 happens
+only when the tombstone is created.
 
-### 3.4 Per-project scoping (**HUMAN**, Q2)
+### 3.4 Per-project scoping (Q2)
 
 | Option | What it takes | Cost | Code support later |
 | --- | --- | --- | --- |
@@ -252,17 +267,11 @@ slices (§7 Q5).
 | C. One credential per project | provider automation for every project, and a node holds one key per project in its pool | credential count = projects × roles. Rotation and revocation per project. The sweep still lists across projects (abort can be scoped). | backend file `credentials_files: {project: path}` outside `Destination`, so the identity is unchanged; `Load` opens a store per project; holder rows gain `project_id` |
 | D. Short-lived scoped tokens (STS session policy per operation) | a broker holding provider admin rights | the biggest change, and provider-specific (D-05) | the session token is already read (F12). Something must refresh the file. |
 
-Recommendation: ship A. Keep C possible by not baking "one credential per node" into the
-holder key (it is keyed by identity and role, and a `project_id` column can be added). Options
-B, C and D follow from the provider choice (D-05).
+The owner selected A. Options B, C and D remain alternatives.
 
 ## 4. Migration
 
-There is one migration, at the next free number: `migrations.Version` + 1 on the base at
-implementation time (`0081` if #733's `0080` has merged, else `0080`). Migrations must be
-contiguous, so rebase and renumber if another migration lands first. Register it in
-`migrations/migrate.go` (embed, list entry, `Version`, and pin the previous migration's
-`VersionNNSHA256`). It contains:
+[Migration 0081](../../migrations/0081_publication_credential_holders.sql) contains:
 
 - `snapshot_publication_credential_holders` as in 3.1, with a partial unique index on
   `(node_id, backend_id, backend_config_sha256, backend_scope) WHERE revoked_at IS NULL`;
@@ -270,13 +279,19 @@ contiguous, so rebase and renumber if another migration lands first. Register it
 - `ALTER TABLE snapshot_publication_collector_reports ADD COLUMN credential_role text NULL
   CHECK (credential_role IN ('publisher','collector'))`;
 - `stranded_reason` values are derived in SQL (F6), so they need no schema change;
-- the assignment disposition `source_not_collector`: drop and re-add the unnamed column CHECK
-  from `migrations/0059_publication_collection_followups.sql:22` (PostgreSQL names it
-  `snapshot_publication_collection_assignments_disposition_check`).
+- the assignment disposition `source_not_collector`, added by replacing the
+  original disposition constraint in
+  `migrations/0081_publication_credential_holders.sql:68-69`.
 
 There is no backfill. Seeding holders automatically ("every node that ever reported this
 identity is a collector") would turn today's over-broad grant into a record, so the
 administrator grants holders explicitly before switching to `"enforce"`.
+
+[Migration 0103](../../migrations/0103_publication_access_key_id.sql) adds
+nullable `access_key_id_sha256` to `snapshot_publication_collector_reports`.
+Existing reports retain their original data and start with a null digest.
+The constraint permits a digest only with a backend and role. No raw key
+ID, secret or session token is added to the schema.
 
 ## 5. Slices (no decision needed)
 
@@ -291,13 +306,17 @@ administrator grants holders explicitly before switching to `"enforce"`.
 5. **S5, rotation report.** `credential_rotation_due` on node revocation, and the `rotated`
    command. A warning alerts the operator without blocking grants.
 
-After S3, update `docs/operator/bucket-protection.md` so the narrowed policies are deployable,
-with the order: grant holders, set `"enforce"`, narrow the credentials. Then move SEC-04's last
-step to done. Tests per slice: hand-out and reassignment refusals with mutants, and a lab
-PostgreSQL integration test (shapebox PG tests run with `--network container:<PG>`).
+The [deployment order](../operator/publications.md#enforcement) keeps
+credential narrowing separate from recording and checking holder grants.
 
 ## 6. Compatibility
 
+- **Q4 rollout.** Follow the [schema 103 compatibility order](../operator/upgrade.md#publication-key-id-reports-0103).
+  Upgrade the control plane before enabling reports. Older control planes
+  reject the extra request field. Omit the backend option entirely until
+  all readers understand it, including installers and recovery tools.
+  Older readers reject even an explicit `false`. A disabled agent sends
+  the same poll body as before.
 - **REV_S3 node agent**: it sends no `credential_role`, so its report records NULL.
   Under `"off"` nothing changes. Under `"enforce"`, NULL is **not** collector: an old node can
   still publish and restore, but it is not handed collections and is not a reassignment target.
@@ -307,10 +326,10 @@ PostgreSQL integration test (shapebox PG tests run with `--network container:<PG
   `credential_role`. The node sends the field only when its backend file sets `role`, and the
   operator sets `role` after the CP is upgraded. With no `role`, the request bytes are
   identical to today's.
-- **New CP and old node**: S1 and S2 add only optional fields. A node that ignores them is
-  unaffected.
+- **New CP and old node.** Legacy reports remain valid without a digest.
+  Missing roles still affect eligibility under `"enforce"`.
 - **Old backend files**: `role` is optional, and `ParseFile` keeps strict decoding
-  (`internal/publicationconfig/config.go:62-68`, `:121`), so a file
+  (`internal/publicationconfig/config.go:153-161`), so a file
   with `role` is refused by an old node. That is the point: an old binary cannot misread a
   narrowed credential as full. `control-plane-recovery` reads the same backend files today
   (`docs/operator/bucket-protection.md:23`), so it is upgraded before any file gets `role`.
@@ -321,19 +340,21 @@ PostgreSQL integration test (shapebox PG tests run with `--network container:<PG
 
 ## 7. Human questions
 
+The [5 December 2026 decisions](../decisions-brief.md#storage-and-retention)
+settled Q2–Q6.
+
+
 1. **Q1 (D-05), provider.** This decides the policy grammar, whether an `s3:ListBucket`
    limited by prefix still gives 404s, whether versioning and object lock are required, and so
    whether a compromised collector can destroy data (`docs/operator/bucket-protection.md:118-125`).
-2. **Q2, per-project credentials.** Option A, B, C or D in 3.4. A is the default.
+2. **Q2, per-project credentials.** Option A in §3.4, one credential per installation and role.
 3. **Q3, rotation.** [Decided 5 December 2026](../decisions-brief.md#storage-and-retention).
    The operator rotates the revoked node's credential within 24 hours of revocation.
    The [warning](../runbooks/alerts.md#shapeboxpublicationcredentialrotationdue) does
    not block grants.
-4. **Q4, credential fingerprint.** Should nodes report a digest of the access key ID, so the CP
-   can see that a rotation has happened and that two "holders" share one key? This is not a
-   secret, but it is credential-identifying metadata on the wire.
-5. **Q5, automatic reassignment.** Should the CP move collection on its own to an eligible
-   holder when the collector is **revoked**? The revocation is verified, but today every move
-   is an administrator's act.
-6. **Q6, default.** Should `"enforce"` become the default for new installations once S3 has
-   lab evidence?
+4. **Q4, credential fingerprint.** Report the SHA-256 digest of the access
+   key ID. The implementation is opt-in (§3.1).
+5. **Q5, automatic reassignment.** Only a platform administrator can
+   reassign an existing collection.
+6. **Q6, default.** Change the default to `"enforce"` only after S3 has lab
+   evidence. It remains `"off"` today.
