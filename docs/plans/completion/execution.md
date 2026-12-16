@@ -3243,3 +3243,32 @@ The focused decoder test passed with the race detector and the full
 package passed without it. At `dcf4d30a1` three shuffled CLI race runs
 included an exact byte pin on a retained suffix without a final newline
 and a 65,536-byte retirement request submitted to a loopback fixture.
+
+### December 16 follow-up on cancellation, access and offline evidence
+
+- LNX-25 at `3c6183ee7` and `89bc7a6db` checks request cancellation
+  before admission and before publishing a new route. Five Linux arm64
+  fixture cases passed in Colima. An existing reservation survives retry.
+  A recorded clean launch failure releases compute, while disk remains
+  reserved until a bound deletion receipt. No guest was launched. The
+  separate installed artifact delay remains open.
+- BRW-16 at `7bb8adecd` passed two PostgreSQL 16 HTTP integration tests
+  under the race detector. Foreign and unknown exec and job reads and job
+  cancellation receive equivalent denials. After operator removal, the
+  same session lost access to those resources without changing persistent
+  state and could still list machines in its other project. This covers
+  HTTP behavior only.
+- INS-01 at `e1cfc2519` covers interrupted rollback after the swap but
+  before helper startup. Two shuffled race runs passed. The installed
+  interruption and rollback drill remains open.
+- Android B.3a at `f2f7bb103` hashes the exact validated manifest bytes
+  and checks for changes across disk validation. The synthetic replacement
+  test caught a reorder. The related 92 offline tests passed. No rebuilt
+  image, installed qualification or cycle count follows from this.
+- At `b71506489` the [audit reader](../../operator/audit.md) can compute a
+  row digest and byte count in the same snapshot as the signed cut review.
+  PostgreSQL 16 and offline reviews agreed for two rows from genesis, one
+  retained row and an empty suffix. Removing the final LF failed closed.
+  The audit and CLI race suites passed locally. This supplies independent
+  verification inputs only. Export authorization, custody, holds and
+  deletion remain separate decisions.
