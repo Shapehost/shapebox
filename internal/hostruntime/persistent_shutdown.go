@@ -172,6 +172,12 @@ func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, 
 	if e := m.cancelGuestExec(); e != nil {
 		return m.active, e
 	}
+	// Guest calls can take seconds to drain. Honor cancellation here,
+	// before starting publication. Once publication starts, even a failed
+	// write may have left an intent and must retain the recovery fence.
+	if e := ctx.Err(); e != nil {
+		return m.active, e
+	}
 	evidence := ShutdownEvidence{Version: 1, StopOperationID: stopID, StartOperationID: id, StartCommandSHA256: commandSHA, GuestBootID: m.active.GuestBootID}
 	// The intent can be visible even when its write or sync fails.
 	// Fence generic cleanup before publication starts. Only a verified

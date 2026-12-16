@@ -193,13 +193,9 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 			return PersistentStatus{}, e
 		}
 	}
-	deadline := time.Now().Add(90 * time.Second)
-	if requestDeadline, ok := ctx.Deadline(); ok && requestDeadline.Before(deadline) {
-		deadline = requestDeadline
-	}
-	startCtx, cancel := context.WithDeadline(m.ctx, deadline)
+	startCtx, preflight, cancel := persistentLaunchContexts(m.ctx, ctx)
 	defer cancel()
-	if e = validateProfileWith(startCtx, m.p, profileWorkspace); e != nil {
+	if e = validateProfileWith(preflight, m.p, profileWorkspace); e != nil {
 		return PersistentStatus{}, e
 	}
 	retained, e := m.retainedCountAt(root, history)
@@ -207,6 +203,9 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 		return PersistentStatus{}, e
 	}
 	if e = persistentAdmission(m.p, retained, persistentBootInodes(m.p, restored)); e != nil {
+		return PersistentStatus{}, e
+	}
+	if e = launchAdmissionError(ctx, startCtx); e != nil {
 		return PersistentStatus{}, e
 	}
 	// LNX-01: a retry after an interrupted first start finds the directory
@@ -221,6 +220,9 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 		return PersistentStatus{}, e
 	}
 	status := PersistentStatus{CommandSHA256: commandSHA256, NetworkMode: persistentNetworkMode(m.p), RuntimeProfile: cloneRuntimeProfile(m.p.RuntimeProfile), RuntimeProfileSHA256: m.p.RuntimeProfileSHA256, Version: 1, Scope: "persistent_linux_runtime", OperationID: id, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
+	if e = launchAdmissionError(ctx, startCtx); e != nil {
+		return PersistentStatus{}, e
+	}
 	if e = writeExclusiveAt(dir, id+".intent.json", status); e != nil {
 		return status, e
 	}

@@ -109,3 +109,91 @@ These checks cannot interrupt a blocking system call or establish what
 happened after dispatch. No automatic retry or post-exit verification
 attempt was enabled. Installed cancellation, cleanup and interrupted stop
 recovery remain open.
+
+## Restart and local snapshot restore routes
+
+At `db70d1372`, cancellation inside the fleet capacity check still
+allowed a restart route to reserve compute. A local restore published a
+new route, a snapshot reference and an owner record. A restore retry
+with a route already present also wrote the reference and owner record.
+
+Restart and restore now recheck cancellation after admission and history
+checks before publishing a route. The [Linux fixture](../../internal/hostruntime/fleet_route_cancel_linux_test.go)
+verified that the stopped owner kept 768 MiB of disk with no added
+compute. An already published restart retained its existing compute
+reservation. A canceled restore left a prior route intact and wrote no
+new reference or owner record. A fresh request using the same restore
+specification reached reference publication and blocked snapshot deletion.
+
+Three shuffled runs of the following selection passed on Linux ARM64
+with Go 1.27.3. The isolated container ran as UID 0 for journal ownership
+with no capabilities, network or host mounts.
+
+```sh
+go test -count=3 -shuffle=on -run '^TestFleetCanceled(CreateReservations|RestartRoute|SnapshotRestoreRoute)$' ./internal/hostruntime
+```
+
+The container could not change cloned disk ownership. The retry fixture
+therefore stops before cloning. It covers neither an already prepared
+disk pair nor a completed guest launch. An in-flight route write can
+still finish after cancellation. Existing recovery rules apply.
+
+## Unix socket disconnect during generation verification
+
+The [Unix socket test](../../internal/localhelper/runtime_start_unix_test.go)
+sends a signed start request over HTTP to the runtime handler. A real
+client disconnect cancels the server request. When the start is the only
+waiter, the verifier receives cancellation and the handler waits for
+observer cleanup. The manager receives no start call.
+
+To exercise sharing, an earlier generation check holds the verifier while
+a start and a heartbeat queue for the next fresh check. Disconnecting the
+start leaves the heartbeat able to complete. Disconnecting the heartbeat
+leaves the start able to dispatch exactly once. Each case uses two checks
+in total, including the initial one.
+
+Ten shuffled runs passed with the race detector on macOS ARM64 using
+Go 1.27.3.
+
+```sh
+go test -race -count=10 -shuffle=on -run '^TestRuntimeStartUnix' ./internal/localhelper
+```
+
+The test uses the production coalescer and HTTP handlers with a scripted
+observer and a fake manager. The plain Unix listener does not exercise
+Linux peer credentials, installed disk verification or VM cleanup.
+HTTP carries the disconnect signal. The earlier deadline tests exercise
+the grant and request clocks inside the handler.
+
+## Disconnect during preflight and disk handoff
+
+The [launch contexts](../../internal/hostruntime/launch_context.go) keep
+the manager's runtime values and use the earliest of the request deadline,
+service deadline and 90-second limit. A caller disconnect cancels profile
+verification and initial disk sealing. The manager checks the request
+directly before writing an intent, even if the cancellation callback
+has yet to run. The same check follows restart disk handoff, before
+the launch marker. An ongoing handoff retains the original service
+and deadline limits. An already committed launch still records its outcome.
+
+At `511de63d0`, a Linux ARM64 test disconnected during the first of
+two file copies. Both successor files verified. The retired handoff had
+no launch marker and the next preparation reused the pair without another
+copy. This fixture uses ordinary copies instead of XFS reflinks.
+[Shutdown tests](../../internal/hostruntime/persistent_shutdown_linux_test.go)
+canceled the caller during file, job and exec drain. No shutdown intent
+was published and the existing recovery fence continued to refuse replay.
+
+The first combined run could not create the inventory fixture under a
+read-only home directory. With a temporary in-memory home, three shuffled
+runs passed all 27 top-level executions across the nine selected tests.
+The container had no network, capabilities or host mounts. It was removed.
+The two context tests also passed ten race-enabled runs on macOS ARM64.
+
+```sh
+pattern='^Test(FleetCanceled(CreateReservations|RestartRoute|SnapshotRestoreRoute)|AuthorizedStopCancellationDuringGuestDrain|PersistentLaunchContexts|PersistentLaunchBudgetNotRenewed|RestartDisconnectDuringHandoff|RestartHandoffPreservesBothRetainedImages|RestartPartialPairRebuildAndCommittedRetirementRecovery)$'
+go test -count=3 -shuffle=on -run "$pattern" ./internal/hostruntime
+```
+
+This does not prove that cancellation can interrupt an in-flight write.
+Installed guest launch, exit recovery and physical reclamation remain open.

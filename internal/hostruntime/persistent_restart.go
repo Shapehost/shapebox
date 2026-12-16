@@ -400,13 +400,9 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 	if len(history) >= 1024 {
 		return empty, ErrRecoveryRequired
 	}
-	deadline := time.Now().Add(90 * time.Second)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
-	runCtx, cancel := context.WithDeadline(m.ctx, deadline)
+	runCtx, preflight, cancel := persistentLaunchContexts(m.ctx, ctx)
 	defer cancel()
-	if e = validateProfile(runCtx, m.p); e != nil {
+	if e = validateProfile(preflight, m.p); e != nil {
 		return empty, e
 	}
 	retained, e := m.retainedCountAt(ws, history)
@@ -420,16 +416,25 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 		return empty, e
 	}
 	if !exists {
-		root, data, e := sealRetainedPair(runCtx, m.p, spec.PreviousOperationID)
+		root, data, e := sealRetainedPair(preflight, m.p, spec.PreviousOperationID)
 		if e != nil {
 			return empty, e
 		}
 		phase.Record = restartRecord{RuntimeProfile: cloneRuntimeProfile(m.p.RuntimeProfile), RuntimeProfileSHA256: m.p.RuntimeProfileSHA256, Version: 1, Scope: "persistent_linux_restart", Spec: spec, ProfileSHA256: profileHash(m.p), Root: root, Data: data, PreparedAt: time.Now().UTC()}
+		if e = launchAdmissionError(ctx, runCtx); e != nil {
+			return empty, e
+		}
 		if e = writeRestartPhase(m.p.Workspace, spec.OperationID+".intent.json", phase.Record); e != nil {
 			return empty, e
 		}
 	}
+	if e = launchAdmissionError(ctx, runCtx); e != nil {
+		return empty, e
+	}
 	if e = prepareRestartHandoff(runCtx, m.p, phase); e != nil {
+		return empty, e
+	}
+	if e = launchAdmissionError(ctx, runCtx); e != nil {
 		return empty, e
 	}
 	// The normal runtime intent and lineage launch marker are both durable before
