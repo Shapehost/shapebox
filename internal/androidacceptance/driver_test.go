@@ -981,6 +981,17 @@ func (o fakeObserver) Identity(ctx context.Context, m MachineRef) (Identity, err
 		f.m.AssignmentEpoch++
 	}
 	id := f.identity
+	id.RuntimeOperations = RuntimeOperations{m.OperationID, m.CurrentOperationID}
+	id.AndroidDataInode = 1234
+	if o.w.hit("identity_missing_inode") {
+		id.AndroidDataInode = 0
+	}
+	if o.w.hit("identity_changed_inode") {
+		id.AndroidDataInode++
+	}
+	if o.w.hit("identity_other_runtime") {
+		id.CurrentOperation = hexN(1212, 32)
+	}
 	id.Version, id.Verb, id.MachineID, id.ContainerID = 1, "identity", m.ID, f.container
 	if o.w.hit("identity_other_container") {
 		id.ContainerID = hexN(1212, 64)
@@ -1216,6 +1227,11 @@ var failureCases = []struct {
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_observer": -1}},
 	{"M6-05.no_public_adb", map[string]int{"public_adb": -1}},
 	{"M6-03.source_identity", map[string]int{"identity": 1}},
+	{"M6-03.source_identity", map[string]int{"identity_other_runtime": 1}},
+	{"M6-03.fork_identity", map[string]int{"identity_other_runtime": 2}},
+	{"M6-03.source_mounts", map[string]int{"identity_missing_inode": 1}},
+	{"M6-03.fork_mounts", map[string]int{"identity_missing_inode": 2}},
+	{"M6-03.fork_mounts", map[string]int{"identity_changed_inode": 2}},
 	{"M6-01.stop", map[string]int{"stop_hangs": -1}},
 	{"M6-03.snapshot", map[string]int{"snapshot_fails": -1}},
 	{"M6-03.snapshot", map[string]int{"snapshot_epoch": -1}},

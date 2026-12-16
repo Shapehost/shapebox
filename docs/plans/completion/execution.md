@@ -4136,3 +4136,15 @@ numbers and out-of-order timestamps. Managed Android still needs the
 installed run. At `69cc9d34f` the three offline persistence review tests
 and all 37 Linux boot timing tests passed. Complete boot marks on an
 open pipe no longer require a newline. Neither fixture boots a guest.
+
+### Local recovery matrix on 16 December
+
+The [machines integration run](../../reports/machines-recovery-matrix-2026-12-16.md)
+at `f989e0e48` had 821 passes, nine skips and two failures. All eleven
+exceptions passed with their separate fixtures. At `9b9c1aa41` all 26
+publication restore tests passed with PostgreSQL 16.16 and race detection.
+The [staging release test](../../reports/m4-recovery-2026-12-16.md)
+uses a simulated unavailable source. The [fork confirmation checks](../../reports/m4-03-fork-disclosure-2026-12-16.md)
+use desktop and mobile Chromium. At `96ac31398` all 25 Android observer
+tests passed. The [Android drill](../../runbooks/android-managed-acceptance.md)
+still requires installed mount and app persistence observations.

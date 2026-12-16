@@ -60,14 +60,24 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, str(Path('../../scripts/lab').resolve()))
-from test_android_acceptance_observer import observer, FakeRuntime, INSPECT, CONTAINER
-rt = FakeRuntime({INSPECT: CONTAINER, ('/bin/busybox', 'date', '+%s'): '1800000000'})
+from test_android_acceptance_observer import observer, FakeRuntime, INSPECT, CONTAINER, STORAGE
+rt = FakeRuntime({**STORAGE, INSPECT: CONTAINER,
+                  ('/usr/bin/cat', '/etc/machine-id'): 'machine', ('/usr/bin/cat', '/etc/hostname'): 'host',
+                  ('/bin/sh', '-c', 'cat /etc/ssh/ssh_host_*_key.pub 2>/dev/null || true'): '',
+                  ('/bin/busybox', 'date', '+%s'): '1800000000'})
 with patch.object(observer.os, 'geteuid', return_value=0), patch.object(observer, 'runtime', return_value=(rt, {})) as runtime, patch.object(observer, 'exposure', return_value={}):
     observer.main(['--workspace', '/workspace', *sys.argv[1:]])
     runtime.assert_called_once_with('/workspace', 'a' * 32, 'b' * 32)
 PY
 cat "$0.$1"`)
 	for verb, read := range map[string]func(ExternalObserver, MachineRef) error{
+		"identity": func(o ExternalObserver, m MachineRef) error {
+			id, err := o.Identity(t.Context(), m)
+			if err == nil && id.AndroidDataInode != 1234 {
+				t.Fatalf("unexpected Android data inode %d", id.AndroidDataInode)
+			}
+			return err
+		},
 		"readiness": func(o ExternalObserver, m MachineRef) error { _, err := o.Readiness(t.Context(), m); return err },
 		"exposure":  func(o ExternalObserver, m MachineRef) error { _, err := o.Exposure(t.Context(), m); return err },
 		"clock":     func(o ExternalObserver, m MachineRef) error { _, err := o.Clock(t.Context(), m); return err },

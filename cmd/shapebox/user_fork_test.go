@@ -115,7 +115,10 @@ func TestUserRestorePrintsForkDisclosure(t *testing.T) {
 }
 
 func TestForkDisclosureFallbackStatesCopiedCredentials(t *testing.T) {
-	for _, phrase := range []string{"application data and credentials", "byte for byte", "machine-id", "SSH host keys", "no fork disclosure"} {
+	if got := forkDisclosureNotice([]byte(`{"fork_disclosure":{"version":1,"summary":"\u200b\u001b"}}`)); got != forkDisclosureFallback {
+		t.Fatalf("invisible summary hid the fallback: %q", got)
+	}
+	for _, phrase := range []string{"application data and credentials", "byte for byte", "machine-id", "SSH host keys", "no fork disclosure", "Android forks", "device identifiers", "ADB keys"} {
 		if !strings.Contains(forkDisclosureFallback, phrase) {
 			t.Fatal("fallback misses", phrase)
 		}

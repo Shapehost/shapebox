@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -135,16 +136,51 @@ def clock(rt):
     return {'host_before_unix_ms': before, 'guest_unix_s': guest, 'host_after_unix_ms': after}
 
 
+def android_data_inode(rt, container):
+    """Check the live guest disks and bind, returning only the copied directory inode."""
+    if not re.fullmatch('[0-9a-f]{64}', container):
+        raise RuntimeError('Missing Android container for mount observation')
+    raw = out(rt, '/usr/bin/docker', 'inspect', '--format', '{{json .Mounts}}', container)
+    mounts = json.loads(raw)
+    if not isinstance(mounts, list) or len(mounts) != 1 or not isinstance(mounts[0], dict):
+        raise RuntimeError('Unexpected Android mount set')
+    bind = mounts[0]
+    if (bind.get('Type') != 'bind' or bind.get('Source') != '/data/android'
+            or bind.get('Destination') != '/data' or bind.get('Propagation') != 'rprivate'
+            or bind.get('RW') is not True):
+        raise RuntimeError('Unexpected Android writable bind')
+    # stat without -L also distinguishes a symlink from a directory or device.
+    raw = out(rt, '/usr/bin/stat', '-c', '%f %r %d %i', '/dev/vda', '/dev/vdb', '/', '/data', '/data/android')
+    rows = raw.splitlines()
+    # Linux modes fit in 16 bits. Bound all fields before integer conversion.
+    if len(rows) != 5 or any(not re.fullmatch(r'[0-9a-f]{4}(?: [0-9]{1,20}){3}', row) for row in rows):
+        raise RuntimeError('Malformed Android disk observation')
+    values = [(int(mode, 16), int(rdev), int(dev), int(ino)) for mode, rdev, dev, ino in
+              (row.split() for row in rows)]
+    root, data = values[0][1], values[1][1]
+    if (not root or not data or root == data or not all(stat.S_ISBLK(row[0]) for row in values[:2])
+            or not all(stat.S_ISDIR(row[0]) for row in values[2:])
+            or [row[2] for row in values[2:]] != [root, data, data]
+            or values[2][3] != 2 or values[3][3] != 2 or values[4][3] <= 2):
+        raise RuntimeError('Android paths differ from the ext4 snapshot disks')
+    inode = values[4][3]
+    # Use the same explicit Toybox applet and UID as internal/androidtext.
+    live = out(rt, '/usr/bin/docker', 'exec', '--user', '0', container,
+               '/system/bin/toybox', 'stat', '-c', '%d %i', '/data')
+    if live.strip() != f'{data} {inode}':
+        raise RuntimeError('Container data differs from guest Android directory')
+    return inode
+
+
 def identity(rt):
     container = container_id(rt)
-    android = ''
-    adb_keys = ''
-    if container:
-        android = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/settings', 'get', 'secure', 'android_id',
-                      allow_failure=True)
-        adb_keys = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/cat', '/data/misc/adb/adb_keys',
-                       allow_failure=True)
+    inode = android_data_inode(rt, container)
+    android = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/settings', 'get', 'secure', 'android_id',
+                  allow_failure=True)
+    adb_keys = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/cat', '/data/misc/adb/adb_keys',
+                   allow_failure=True)
     return {
+        'android_data_inode': inode,
         'os_machine_id_sha256': digest(out(rt, '/usr/bin/cat', '/etc/machine-id')),
         'hostname_sha256': digest(out(rt, '/usr/bin/cat', '/etc/hostname')),
         'ssh_host_keys_sha256': digest(out(rt, '/bin/sh', '-c', 'cat /etc/ssh/ssh_host_*_key.pub 2>/dev/null || true')),
@@ -374,7 +410,7 @@ def main(argv=None):
                   'privilege': lambda: privilege(rt, proof, a.owner_operation, a.current_operation),
                   'cpu': lambda: cpu(a.current_operation)}[a.verb]()
         body = {'version': 1, 'verb': a.verb, 'machine_id': a.machine, **values}
-        if a.verb in ('readiness', 'exposure', 'clock'):
+        if a.verb in ('readiness', 'exposure', 'clock', 'identity'):
             body.update(owner_operation=a.owner_operation, current_operation=a.current_operation)
     sys.stdout.write(json.dumps(body, separators=(',', ':')) + '\n')
 

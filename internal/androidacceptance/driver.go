@@ -827,8 +827,10 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 	sourceIdentity, e := d.Observer.Identity(ctx, refOf(d.source))
 	if e != nil {
 		d.fail("M6-03.source_identity", "fork identifiers", e)
-	} else if sourceIdentity.ContainerID != d.binding.ContainerID {
-		d.fail("M6-03.source_identity", "fork identifiers", errors.New("source observation names another container"))
+	} else if sourceIdentity.ContainerID != d.binding.ContainerID || sourceIdentity.MachineID != d.source.ID || !sourceIdentity.matches(refOf(d.source)) {
+		d.fail("M6-03.source_identity", "fork identifiers", errors.New("source observation names another runtime or container"))
+	} else {
+		d.check("M6-03.source_mounts", "snapshot disks", "source disk and writable bind checks returned an Android directory inode", sourceIdentity.AndroidDataInode > 2, fmt.Sprintf("inode=%d", sourceIdentity.AndroidDataInode))
 	}
 	if e = d.API.Lifecycle(ctx, d.name("stop-1"), "stop", d.source.ID); e != nil {
 		d.fail("M6-01.stop", "clean stop", e)
@@ -1006,9 +1008,12 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 		fi, e := d.Observer.Identity(ctx, refOf(fm))
 		if e != nil {
 			d.fail("M6-03.fork_identity", "fork identifiers", e)
-		} else if fi.ContainerID != r.ContainerID {
-			d.fail("M6-03.fork_identity", "fork identifiers", errors.New("fork observation names another container"))
+		} else if fi.ContainerID != r.ContainerID || fi.MachineID != fm.ID || !fi.matches(refOf(fm)) {
+			d.fail("M6-03.fork_identity", "fork identifiers", errors.New("fork observation names another runtime or container"))
 		} else {
+			// A disk clone preserves ext4 directory inodes. Device numbers are local to each boot.
+			d.check("M6-03.fork_mounts", "snapshot disks", "fork disk and writable bind checks preserve the source Android directory inode",
+				fi.AndroidDataInode > 2 && fi.AndroidDataInode == sourceIdentity.AndroidDataInode, fmt.Sprintf("inode=%d", fi.AndroidDataInode))
 			// A missing identifier on either side cannot prove regeneration.
 			machineReset := sourceIdentity.OSMachineID != "" && fi.OSMachineID != "" && fi.OSMachineID != sourceIdentity.OSMachineID
 			hostReset := sourceIdentity.Hostname != "" && fi.Hostname != "" && fi.Hostname != sourceIdentity.Hostname

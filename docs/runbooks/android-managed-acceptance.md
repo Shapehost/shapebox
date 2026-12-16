@@ -199,8 +199,8 @@ Known limits of the M6-04 evidence:
    reader and driver must agree on the exact cgroup
    `/system.slice/shapebox-helper.service/persistent/<current-operation>`.
    A matching operation suffix under another service does not qualify.
-   Stage the observer and driver together. For readiness, ADB exposure and
-   clock reads, the observer must return both `owner_operation` and
+   Stage the observer and driver together. For readiness, ADB exposure,
+   identity and clock reads, the observer must return both `owner_operation` and
    `current_operation` for the requested runtime. A machine ID and boot ID
    can remain unchanged across resumes.
    Refresh both observer and driver pins when staging this correction.
@@ -586,3 +586,28 @@ passed three race-enabled PostgreSQL runs checking stopped inventory and
 deleted capture identity. It exercises database records with a simulated
 node. Verifying the writable mounts and actual app data still requires
 the installed fork drill.
+
+
+### Live writable mounts in the fork drill
+
+Stage the matching observer and driver together. Before stopping the
+source and again after fork readiness, the identity observer reads guest
+device and inode numbers. It checks that `/` and `/data` are filesystem
+roots on distinct `/dev/vda` and `/dev/vdb` block devices. Docker must
+report exactly one writable private bind from `/data/android` to `/data`.
+The observer checks the container ID before any container command.
+Ubuntu GNU `stat -c '%f %r %d %i'` reports the hexadecimal file mode
+followed by decimal special device number, filesystem device number and
+inode. Inside Android the observer uses `/system/bin/toybox stat` as UID
+0, matching the [managed text probe](../../internal/androidtext/guest.go).
+Its `%d %i` output must match the guest directory's decimal filesystem
+device and inode. A missing container, missing tool, differing mount or
+failed mount read fails the identity step.
+
+`M6-03.source_mounts` records the directory inode.
+`M6-03.fork_mounts` requires the same inode on the disk clone. Device
+numbers are checked independently on each boot. Matching inode numbers
+cannot establish that file contents survived. Keep the existing package,
+Android identifier and optional M6-04 durable app checks separate. These
+checks use simulated devices and containers in local tests. The installed
+drill still needs to verify both stat implementations and actual data.
