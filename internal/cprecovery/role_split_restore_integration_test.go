@@ -84,6 +84,8 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 		`INSERT INTO preview_customer_proofs(binding_id,actor_id,issued_at,expires_at,observed_at,verified_at,receipt_digest)
          SELECT binding_id,'admin',issued_at,expires_at,1700000010,1700000020,sha256('receipt'::bytea)
          FROM preview_customer_challenges WHERE binding_id=repeat('1',32)`,
+		`INSERT INTO preview_customer_withdrawals(binding_id,actor_id,reason,withdrawn_at)
+         VALUES(repeat('1',32),'admin','delegation_changed',TIMESTAMPTZ '2026-01-02 03:04:05.123456+00')`,
 	} {
 		if _, err := runtime.ExecContext(ctx, q); err != nil {
 			t.Fatal(q, err)
@@ -189,6 +191,14 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
  FROM preview_customer_challenges c LEFT JOIN preview_customer_proofs p USING(binding_id)`).Scan(&proofs); err != nil || !proofs {
 		t.Fatal("restored preview proof history", err)
 	}
+	// Only the historical binding was withdrawn.
+	var withdrawals bool
+	if err := tgtRuntimeDB.QueryRowContext(ctx, `SELECT count(*)=1 AND
+ count(*) FILTER (WHERE binding_id=repeat('1',32) AND actor_id='admin'
+ AND reason='delegation_changed' AND withdrawn_at=TIMESTAMPTZ '2026-01-02 03:04:05.123456+00')=1
+ FROM preview_customer_withdrawals`).Scan(&withdrawals); err != nil || !withdrawals {
+		t.Fatal("restored preview withdrawal history", err)
+	}
 	var retained bool
 	if err := tgtRuntimeDB.QueryRowContext(ctx, `SELECT n.state='Revoked' AND h.sequence=1
  AND h.head_sha256=sha256(u.canonical_entry) AND u.envelope=decode('00ff01','hex')
@@ -198,7 +208,12 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
  JOIN nodes n ON n.id=h.node_id WHERE h.node_id=repeat('b',32)`).Scan(&retained); err != nil || !retained {
 		t.Fatal("restored issuer evidence or node fence", err)
 	}
-	for _, statement := range []string{"DELETE FROM preview_customer_challenges", "DELETE FROM preview_customer_proofs", "DELETE FROM preview_customer_sites", "UPDATE preview_customer_reservations SET origin=origin", "UPDATE node_service_upgrades SET envelope=envelope", "DELETE FROM node_upgrade_outcomes", "DELETE FROM node_upgrade_heads"} {
+	for _, statement := range []string{
+		"DELETE FROM preview_customer_challenges", "DELETE FROM preview_customer_proofs",
+		"DELETE FROM preview_customer_withdrawals", "UPDATE preview_customer_withdrawals SET reason=reason",
+		"DELETE FROM preview_customer_sites", "UPDATE preview_customer_reservations SET origin=origin",
+		"UPDATE node_service_upgrades SET envelope=envelope", "DELETE FROM node_upgrade_outcomes", "DELETE FROM node_upgrade_heads",
+	} {
 		var denied *pgconn.PgError
 		if _, err := tgtRuntimeDB.ExecContext(ctx, statement); !errors.As(err, &denied) || denied.Code != "42501" {
 			t.Fatal("restored issuer permissions", statement, err)

@@ -75,6 +75,9 @@ var historyTables = []struct {
 		"preview_customer_challenges": {"SELECT", "INSERT"},
 		"preview_customer_proofs":     {"SELECT", "INSERT"},
 	}},
+	{107, "preview", map[string][]string{
+		"preview_customer_withdrawals": {"SELECT", "INSERT"},
+	}},
 }
 
 func historyRuntimePrivileges(name string) []string {
