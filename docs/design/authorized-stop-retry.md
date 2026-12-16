@@ -1,8 +1,10 @@
 # Retrying source verification after an authorized stop
 
-**Proposal for [LNX-24](../security/findings-register.md#lnx-24), 15 December 2026.**
-The current implementation refuses this retry. This proposal grants no
-authority, changes no wire format and closes no finding. It covers one
+**Owner decision for [LNX-24](../security/findings-register.md#lnx-24), 16 December 2026.**
+One additional source verification requires fresh, single-use control-plane
+approval. The original helper must never repeat guest shutdown. Automatic
+retry remains disabled pending installed timing and recovery tests.
+The private approval mechanism has no delivery route. It covers one
 ordinary persistent guest whose original helper still owns the session.
 It excludes checkpoint paths, helper replacement and reboot.
 
@@ -80,13 +82,10 @@ An explicit absence of any unfinished stop selects the existing flow.
 An ineligible unfinished stop or any lookup error refuses the request.
 Never fall through from a refused retry to generic stop or guest shutdown.
 
-- Require a newly authorized delivery through
-  [AuthorizeStop](../../internal/machines/stop.go). Apply
-  [VerifyStopFor](../../internal/executiongrant/grant.go) with current
-  helper trust, stop scope, exact node ID, command's original generation,
-  start operation, command digest and original stop ID. A new signature
-  or expiry gives no permission to change these fields. Preserve stop
-  availability across readiness drift. Do not substitute a newer generation.
+- Require the [separate approval](#single-use-approval) for this post-exit
+  attempt. An ordinary stop grant or a later redelivery of one does not
+  authorize retry. Preserve the start command's original generation
+  across readiness drift.
 - Hold fleet then manager locks across selection, validation and commit.
   Recheck authority after waiting for locks and immediately before the
   first terminal write using the helper's verifier and current time.
@@ -185,13 +184,48 @@ expiry and fails at expiry. These tests cover ordinary dispatch only.
 They do not exercise a second source read, revalidation at publication
 or a real post-exit recovery. LNX-24 remains open.
 
-## Limits and decisions still open
+## Single-use approval
 
-- Decide whether the existing stop scope may authorize this continuation
-  or a separate signed scope is needed. A valid grant can be replayed
-  during its lifetime. Requiring a distinct issuance on the helper needs
-  an enforceable freshness rule beyond signature and expiry checks.
-- The proposed limit is one additional attempt per retained session.
+The [control-plane check](../../internal/machines/stop_verification.go)
+authenticates the node certificate and checks the original command and
+generation. It locks the current machine, pending stop, operation and
+held reservation. A stopped observation, completion, deletion, reboot
+fence or ongoing checkpoint collection blocks approval. The control
+plane can check the pending stop but cannot independently attest to
+the helper's local timeout or guest request.
+
+The [signed request](../../internal/executiongrant/stop_verification.go)
+binds the node, generation, start operation, command digest, stop ID,
+shutdown request digest and a fresh 256-bit challenge under a dedicated
+Ed25519 signing domain. The [helper](../../internal/hostruntime/stop_verification_linux.go)
+holds a single challenge in memory on the original session. It checks
+the original manager, workspace lock object, observed shutdown, sole
+timeout and process state. Only the original shutdown return may supply
+the candidate. No request or journal can reconstruct a lost challenge.
+
+Under the manager lock, the helper spends the slot before any retry I/O.
+Another signature over the same challenge cannot reset it. Generic
+cleanup retires the slot even if cleanup fails. The approval must be
+issued at or after challenge creation and be valid at consumption.
+The caller deadline, approval expiry and local 90-second challenge
+lifetime each constrain the cutoff. Clock disagreement can cause refusal.
+The 90-second ceiling follows the execution-grant limit and does not
+set the disk-read budget.
+
+The [Linux test](../../internal/hostruntime/stop_verification_linux_test.go)
+raced sixteen deliveries against one session. Exactly one consumed the
+slot. A newly signed replay and an ordinary stop redelivery failed.
+The [PostgreSQL test](../../internal/machines/stop_verification_integration_test.go)
+accepted the pending stop and refused a changed binding, an observed
+terminal, completion and revocation. These tests use separate fixtures.
+They do not retry disk I/O, publish a terminal or establish eligibility
+of any installed failure.
+
+## Remaining limits
+
+- Before connecting the private methods, implement the retained
+  shutdown and journal evidence, physical ownership revalidation,
+  delivery, current-key verification and publication barriers above.
   Select the retry delay and deadline from installed measurements. The
   [current budgets](../../internal/hostruntime/persistent_source_linux.go)
   allow 20 seconds for both reads within 23 seconds from backend Stop
