@@ -42,6 +42,8 @@ func TestCheckpointCLITrustInputs(t *testing.T) {
 		}
 	}
 	for _, extra := range [][]string{
+		{"--rows-pin"}, {"--rows-pin", "--retention-boundary"},
+		{"--rows-pin=false", "--proposed-cut=0"}, {"--rows-pin", "--rows-pin", "--proposed-cut=0"},
 		{"--previous-boundary=1"}, {"--previous-boundary=1", "--retention-boundary"},
 		{"--previous-boundary=1", "--proposed-cut=1", "--retention-boundary"},
 		{"--previous-boundary=1", "--previous-boundary=1", "--proposed-cut=1"},

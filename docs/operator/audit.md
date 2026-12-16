@@ -558,6 +558,24 @@ freshness separately, since stale files can match stale expectations.
 Supply a trusted UTC observation time in Go RFC3339Nano format, for example
 `2026-12-16T00:00:00Z`. The command cannot establish clock accuracy.
 
+To record independent expectations before checking a separately authorized
+export, add `--rows-pin` to the database `verify-checkpoints --proposed-cut`
+review. Use the same previous boundary for both commands, omitting it on
+the database side for genesis. A successful fully signed review returns
+`rows_pin.sha256`, `rows_pin.bytes` and `rows_pin.head_hash` for use with
+`--rows-sha256`, `--rows-bytes` and `--head-hash`. Use `last_signed_seq`
+and `proposed_cut.checked_at` for the head sequence and observation time.
+Retain the report independently. The digest covers every row after the
+previous boundary through the signed head, including any rows proposed
+for removal. It uses UTC timestamps, the original PostgreSQL `details::text`
+bytes and one LF after **each** object, including the last. An empty suffix
+uses the SHA-256 of zero bytes and omits the offline byte-count argument.
+
+The database command emits no events. Its digest describes a serialization
+computed in the same read-only snapshot. Checkpoint signatures cover chain
+hashes, so protect the report separately. This check grants no authority
+to export data, remove rows or override holds.
+
 Use absolute, clean paths to caller-owned single-link regular files with
 no group or other permissions (mode 0600). Keep the containing directories
 private. The file check refuses a symlink at the final component only.

@@ -15,7 +15,7 @@ import (
 	"github.com/shapehost/shapebox/internal/audit"
 )
 
-const checkpointUsage = "usage: shapebox audit verify-checkpoints --database-url-file FILE --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX [--timeout D] [--retention-boundary | --proposed-cut SEQ [--previous-boundary SEQ]]"
+const checkpointUsage = "usage: shapebox audit verify-checkpoints --database-url-file FILE --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX [--timeout D] [--retention-boundary | --proposed-cut SEQ [--previous-boundary SEQ] [--rows-pin]]"
 
 type checkpointRetention struct {
 	audit.RetentionReview
@@ -23,6 +23,7 @@ type checkpointRetention struct {
 }
 
 type checkpointReport struct {
+	RowsPin        *audit.RowsPin       `json:"rows_pin,omitempty"`
 	ProposedCut    *audit.ExpiryReview  `json:"proposed_cut,omitempty"`
 	Retention      *checkpointRetention `json:"retention,omitempty"`
 	Result         string               `json:"result"`
@@ -50,6 +51,14 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 		})
 	}
 	boundary := flags.Bool("retention-boundary", false, "compare the expired prefix in the same snapshot")
+	var pinRows bool
+	flags.BoolFunc("rows-pin", "compute the expected offline row digest", func(value string) error {
+		if pinRows || value != "true" {
+			return errors.New(checkpointUsage)
+		}
+		pinRows = true
+		return nil
+	})
 	var cut *int64
 	flags.Func("proposed-cut", "review a hypothetical cut through a signed sequence", func(value string) error {
 		seq, err := strconv.ParseInt(value, 10, 64)
@@ -71,7 +80,7 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 		return nil
 	})
 	timeout := flags.Duration("timeout", 10*time.Minute, "database verification timeout")
-	if flags.Parse(args) != nil || flags.NArg() != 0 || (*boundary && cut != nil) || *timeout <= 0 || database == "" || path == "" {
+	if flags.Parse(args) != nil || flags.NArg() != 0 || (*boundary && cut != nil) || (pinRows && cut == nil) || *timeout <= 0 || database == "" || path == "" {
 		return errors.New(checkpointUsage)
 	}
 	if previous != 0 && (cut == nil || previous > *cut) {
@@ -110,9 +119,14 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 	var review audit.CheckpointReview
 	var retention *checkpointRetention
 	var proposed *audit.ExpiryReview
+	var rowsPin *audit.RowsPin
 	if cut != nil {
 		var expiry audit.ExpiryReview
-		if previous == 0 {
+		if pinRows {
+			var rows audit.RowsPin
+			expiry, rows, err = audit.ReviewDatabaseExpiryWithRowsPin(ctx, db, id, first, records, previous, *cut)
+			rowsPin = &rows
+		} else if previous == 0 {
 			expiry, err = audit.ReviewDatabaseExpiryBoundary(ctx, db, id, first, records, *cut)
 		} else {
 			expiry, err = audit.ReviewDatabaseRetainedExpiryBoundary(ctx, db, id, first, records, previous, *cut)
@@ -141,6 +155,7 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 	case err != nil:
 		return errors.New("checkpoint verification could not read the chain")
 	default:
+		report.RowsPin = rowsPin
 		report.ProposedCut = proposed
 		report.Retention = retention
 		report.LastSignedSeq, report.UnsignedEvents = &review.LastSignedSeq, &review.UnsignedEvents
