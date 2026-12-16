@@ -382,3 +382,20 @@ A successful check covers that instant only. The test supplies trusted
 assignment data and a simulated DNS answer. It does not configure a
 production listener, consult a live operator authority, admit a route or
 terminate an existing stream.
+
+## Checking each request on an open connection
+
+The internal [connection check](../../internal/previeworigin/customer_request.go)
+pins the gateway publication before the TLS handshake. The caller owns
+the socket and must close it on refusal. For each request, the caller
+supplies the exact HTTP authority and a separately authorized project,
+machine, route key and generation. The generated hostname must match
+both the TLS server name and the authority with the configured port.
+The check rejects a change of publication even if it happens during
+the handshake or the current binding check. Clients then need a new
+connection.
+
+The fixture uses real TLS over in-memory connections and calls the check
+directly. The installed gateway still needs to supply the route record,
+enforce session authorization and drain withdrawn streams. This check
+alone cannot interrupt a request already in progress.

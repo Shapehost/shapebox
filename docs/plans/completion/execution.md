@@ -4848,3 +4848,18 @@ after proof expiry with an otherwise valid certificate. Mismatched receipt
 and revision checks failed as expected. The database stopped and both vet
 configurations passed. The [fixture limits](../../design/customer-preview-domains.md#checking-proof-history-during-a-handshake)
 leave L17 open.
+
+## L17 open connection rehearsal on 16 December
+
+At `d71b79d73`, three race-enabled PostgreSQL 16.16 withdrawal runs
+passed in 16.286 seconds. A writer caused refusal before the caller's
+one-second deadline. An expired proof remained stored while the assignment
+was still valid. The database stopped and both vet configurations passed.
+
+At `110a9a71d`, three race-enabled previeworigin runs passed in 2.514
+seconds and vet passed. The [connection tests](../../../internal/previeworigin/customer_tls_test.go)
+checked two projects and refused mismatched ports, routes and generations.
+A withdrawal affected only its own project. Publication changes between
+accept and handshake, during review and after handshake all invalidated
+requests on the older connection. The [remaining gateway work](../../design/customer-preview-domains.md#checking-each-request-on-an-open-connection)
+keeps L17 open.
