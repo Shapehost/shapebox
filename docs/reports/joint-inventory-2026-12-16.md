@@ -273,3 +273,46 @@ warm and four-owner fixtures exercised their existing journal checks.
 They do not exercise this ordinary assignment refresh. The test parent
 controls both the database and the witness. Independent custody, live
 transport, installed review and permission to remove data remain open.
+
+## Paired export after audit commit
+
+At `df5d4b763`, the [paired-only release](../../internal/machines/teardown_inventory_paired_release.go)
+verified both active administrators, the original inventory and the
+witnessed audit prefix before requesting approval. It required the next
+audit event to match both approvals. A restricted reader checked that
+successor against the witness. The issuer then reconstructed the exact
+inventory in a new snapshot at that tip. The assignment head stayed
+empty because the journals already identified every owner.
+
+Five selected PostgreSQL 16 tests passed with race detection. The seven
+paired release cases covered success, missing or stale witness responses,
+administrator demotion, a restored reservation, a changed scope revision
+and an extra audit event. Refusal after commit retained the event and
+returned no inventory. The joint test also passed all five scenarios
+using isolated Linux ARM64 children. Cold fixtures copied disk bytes
+because the test filesystem did not support reflinks. The test parent
+controlled both approval keys and the external witness simulation.
+No production endpoint or deletion authority was enabled.
+
+## Paired authority during locked inspection
+
+At `0b01a433c`, the [joint PostgreSQL fixture](../../internal/machines/teardown_inventory_joint_integration_test.go)
+and [Linux comparator](../../internal/nodeteardown/teardown_joint_linux_test.go)
+passed single boot, restart, paired snapshot, warm and four-owner cases.
+The database ran on a private socket. Cold fixtures copied disk bytes
+because reflinks were unavailable. For each of the last three cases,
+the Linux child held the DATA lock while it obtained three fresh signed
+responses. Replaying a prior signature failed before the first graph
+walk. In a separate attempt the parent removed the second administrator's
+role after the first graph walk. The issuer returned no signature and
+the child returned no preview. The original signed inventory and blocked
+plan remained unchanged. Earlier journal comparison cases still exercise
+their original offline path.
+
+All eight selected PostgreSQL integration tests passed with race detection.
+Five node and message tests passed three shuffled runs with race detection,
+including 20 paired cases per run. These checks cover only the
+[private comparison](../design/teardown-freshness.md#paired-histories-without-ordinary-assignments).
+The same test parent controls the database, signers and witness.
+Production key custody, authenticated delivery, installed tests and
+freshness at apply time remain open.

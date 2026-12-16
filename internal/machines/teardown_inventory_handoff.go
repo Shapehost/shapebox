@@ -121,7 +121,7 @@ func (s *Store) reviewAndReleaseTeardownAssignments(ctx context.Context, reader 
 	// The assignment reader cannot see all inventory holds. Reconstruct the
 	// original bytes after the last external callback and SQL assignment read.
 	body, err := s.teardownInventoryBody(ctx, p.Scope, head, checked.issued, checked.expires, checked)
-	if err != nil || !bytes.Equal(body, released.Body) || assignmentReviewExpired(ctx) || time.Now().Unix() >= checked.expires {
+	if err != nil || !bytes.Equal(body, released.Body) || !teardownExportLive(ctx, checked.issued, checked.expires, time.Now().Unix()) {
 		return nil, ErrConflict
 	}
 	return &teardownAssignmentHandoff{inventory: *released, successor: head, revalidation: teardownRevalidation{

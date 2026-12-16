@@ -72,9 +72,9 @@ func verifyInventoryPreview(signed inventoryExport, source inventoryAuthoritySou
 // A basic preview has no walk. A reviewed export selects exactly one
 // reader, and its signed proof section must agree with that choice.
 type inventoryWalk struct {
-	paired                      inventoryPairedReader
-	ordinary                    func(inventoryWalkKeys) (ordinaryObservation, error)
-	witnessKey, revalidationKey string
+	paired                                        inventoryPairedReader
+	ordinary                                      func(inventoryWalkKeys) (ordinaryObservation, error)
+	witnessKey, revalidationKey, pairedRefreshKey string
 }
 
 func verifyHistoryPreview(signed inventoryExport, source inventoryAuthoritySource, local inventoryObservation, clock func() time.Time, walk inventoryWalk, recheck, confirmCheckpoint func() bool) (inventoryPreview, error) {
@@ -194,7 +194,7 @@ func verifyHistoryPreview(signed inventoryExport, source inventoryAuthoritySourc
 		if err != nil {
 			return inventoryPreview{}, errInventoryPreview
 		}
-		keys := inventoryWalkKeys{witnessKey: walk.witnessKey, revalidationKey: walk.revalidationKey, inventoryQualification: current.Qualification, inventoryKey: base64.RawURLEncoding.EncodeToString(current.PublicKey)}
+		keys := inventoryWalkKeys{witnessKey: walk.witnessKey, revalidationKey: walk.revalidationKey, pairedRefreshKey: walk.pairedRefreshKey, inventoryQualification: current.Qualification, inventoryKey: base64.RawURLEncoding.EncodeToString(current.PublicKey)}
 		matchesLocal := func() bool {
 			var scope inventoryPreview
 			if !unchanged() || json.Unmarshal(raw, &scope) != nil {

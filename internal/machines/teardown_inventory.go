@@ -24,6 +24,12 @@ func teardownRequesterMatches(ctx context.Context, actor string) bool {
 // transaction as historical qualification, release, lineage and hold checks.
 // No caller receives partial proofs. A successful read does not fence new work.
 func (s *Store) teardownEvidenceSnapshot(ctx context.Context, scope teardownReviewScope, expected verifiedAssignmentHead, approved *approvedTeardownExport) (*teardownInventoryEvidence, error) {
+	return s.teardownEvidenceAt(ctx, scope, expected.Anchor, approved)
+}
+
+// A paired-only handoff has an authenticated audit tip but no ordinary
+// assignment head. Check the tip independently of assignment coverage.
+func (s *Store) teardownEvidenceAt(ctx context.Context, scope teardownReviewScope, tip teardownAssignmentAnchor, approved *approvedTeardownExport) (*teardownInventoryEvidence, error) {
 	expectedSchema, actor, node, generation, qualificationID := scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID
 	if !teardownRequesterMatches(ctx, actor) {
 		return nil, ErrUnauthorized
@@ -52,7 +58,8 @@ func (s *Store) teardownEvidenceSnapshot(ctx context.Context, scope teardownRevi
 	// snapshot begins. Check both pins here before rebuilding released bytes.
 	if approved != nil {
 		p := approved.pins
-		if !p.valid() || p.Scope != scope || expected.Anchor.Seq != p.Tip.Seq+1 {
+		if !p.valid() || p.Scope != scope || tip.Seq != p.Tip.Seq+1 ||
+			tip.NodeID != scope.NodeID || tip.InstallPlanSHA256 != scope.InstallPlanSHA256 || tip.GenerationSHA256 != scope.GenerationSHA256 {
 			return nil, ErrConflict
 		}
 		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM auth_users WHERE id=$1 AND platform_admin AND disabled_at IS NULL)`, p.SecondAdmin).Scan(&ok); err != nil {
@@ -61,7 +68,7 @@ func (s *Store) teardownEvidenceSnapshot(ctx context.Context, scope teardownRevi
 		if !ok {
 			return nil, ErrUnauthorized
 		}
-		if err := audit.CheckAssignmentTip(ctx, tx, expectedSchema, expected.Anchor.Seq, expected.Anchor.Hash); err != nil {
+		if err := audit.CheckAssignmentTip(ctx, tx, expectedSchema, tip.Seq, tip.Hash); err != nil {
 			return nil, err
 		}
 	}

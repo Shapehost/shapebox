@@ -29,6 +29,7 @@ type Stop struct{ OperationID string }
 type Delete struct{ OperationID string }
 type Plan struct{ Digest string }
 type Review struct {
+	PairedRefresh                  teardownproof.PairedRevalidation
 	Revalidation                   teardownproof.Revalidation
 	Signed                         teardownproof.SignedReview
 	Actor, Challenge, ExportSHA256 string
@@ -43,6 +44,10 @@ type Challenge struct {
 }
 type RefreshResponse struct {
 	Observation teardownproof.Revalidation
+	Signature   []byte
+}
+type PairedRefreshResponse struct {
+	Observation teardownproof.PairedRevalidation
 	Signature   []byte
 }
 type Response struct {

@@ -4408,3 +4408,42 @@ open. Retry stays disabled.
 
 The [Android archive reader](../../reports/android-builder-2026-12-16.md#compressed-artifact-review-on-16-december)
 also passed private workflow replay. No installed qualification ran.
+
+### Stop and inventory review on 16 December 2026
+
+The [retained resource checks](../../design/authorized-stop-retry.md#rechecking-the-original-helper-and-released-resources)
+passed at `3033d5c3c` in an isolated Linux fixture. Retry remains disabled.
+At `0b01a433c` the [paired export review](../../reports/joint-inventory-2026-12-16.md#paired-authority-during-locked-inspection)
+required both administrators through three locked observations. The
+disposable PostgreSQL and Linux fixtures stopped disclosure after
+demotion. This grants no permission to clear retained records.
+At `50b5de090`, all 56 offline install tests and seven Android wrapper
+tests passed. The truncated header case simulates the Python decoder
+error. The pinned private package and its reviewed code remain unchanged.
+
+### Baseline and retention replay on 16 December
+
+At `7156290d2`, three [baseline tests](../../reports/m0-baseline-2026-12-14.md#replay-on-16-december)
+reproduced the 12 reported measurements and checked rejection of changed
+inputs and tables. At `6424f291c`, ten focused Go tests passed under the
+race detector, including [both inventory response formats](../../design/teardown-inventory-issuer.md#review-clocks-on-16-december).
+
+At `f63d24c03`, the [audit reviewer](../../operator/audit.md) computed
+both the full comparison digest and the expected retained digest from
+one signed snapshot. Four focused tests passed with the race detector
+on disposable loopback PostgreSQL 16.16 after the checkpoint fixture
+refused a socket-only database. Nine age scenarios covered genesis,
+a later cut, keeping all rows, all rows expired, an already empty suffix,
+overdue rows, younger rows, a clock correction and a future event.
+The strict review withheld both pins on age conflicts and on an unsigned
+head. No fixture databases remained. The suffix replay uses synthetic
+rows. Independent custody, holds and actual expiry enforcement remain open.
+
+The broader audit run flagged a stale registration for the renamed
+owner reader and two unregistered paired checks. Independent review
+confirmed that the two SQL transactions are read-only and the node
+refresh issues no command. After updating the registrations, both
+administrator guards passed with integration tags. The audit and CLI
+packages passed under the race detector. Default and integration vet
+passed for machines, audit and the CLI. Export still requires the
+separately committed audit event.

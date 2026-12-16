@@ -43,7 +43,7 @@ func (r teardownRevalidation) answer(ctx context.Context, issuer, reader *Store,
 		return zero, nil, ErrConflict
 	}
 	message, err := expected.Message(nonce)
-	if err != nil || time.Now().Unix() < expected.IssuedAt || time.Now().Unix() >= expected.ExpiresAt {
+	if err != nil || !teardownExportLive(ctx, checked.issued, checked.expires, time.Now().Unix()) {
 		return zero, nil, ErrConflict
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(expected.ExpiresAt, 0))
@@ -59,16 +59,27 @@ func (r teardownRevalidation) answer(ctx context.Context, issuer, reader *Store,
 		body, err := issuer.teardownInventoryBody(ctx, p.Scope, head, expected.IssuedAt, expected.ExpiresAt, checked)
 		return err == nil && bytes.Equal(body, r.candidate.inventory.Body) && !assignmentReviewExpired(ctx)
 	}
-	if !check() {
-		return zero, nil, ErrConflict
-	}
-	sig, err := sign(ctx, bytes.Clone(message))
-	if err != nil || len(sig) != ed25519.SignatureSize || assignmentReviewExpired(ctx) {
-		return zero, nil, ErrConflict
-	}
-	sig = bytes.Clone(sig)
-	if !ed25519.Verify(key[:], message, sig) || !check() {
-		return zero, nil, ErrConflict
+	sig, err := checked.signRevalidation(ctx, key, message, sign, check, time.Now)
+	if err != nil {
+		return zero, nil, err
 	}
 	return expected, sig, nil
+}
+
+// Both response formats have the same lifetime. A shorter parent deadline
+// can use monotonic time even when wall time moves outside the signed window.
+func (a *approvedTeardownExport) signRevalidation(ctx context.Context, key [32]byte, message []byte, sign teardownReviewSigner, check func() bool, clock func() time.Time) ([]byte, error) {
+	live := func() bool { return teardownExportLive(ctx, a.issued, a.expires, clock().Unix()) }
+	if !live() || !check() || !live() {
+		return nil, ErrConflict
+	}
+	sig, err := sign(ctx, bytes.Clone(message))
+	if err != nil || len(sig) != ed25519.SignatureSize || !live() {
+		return nil, ErrConflict
+	}
+	sig = bytes.Clone(sig)
+	if !ed25519.Verify(key[:], message, sig) || !check() || !live() {
+		return nil, ErrConflict
+	}
+	return sig, nil
 }

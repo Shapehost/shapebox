@@ -15,7 +15,7 @@ import (
 	"github.com/shapehost/shapebox/internal/audit"
 )
 
-const checkpointUsage = "usage: shapebox audit verify-checkpoints --database-url-file FILE --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX [--timeout D] [--retention-boundary | --proposed-cut SEQ [--previous-boundary SEQ] [--rows-pin] [--require-exact-age-cut]]"
+const checkpointUsage = "usage: shapebox audit verify-checkpoints --database-url-file FILE --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX [--timeout D] [--retention-boundary | --proposed-cut SEQ [--previous-boundary SEQ] [--rows-pin] [--require-exact-age-cut] [--retained-rows-pin]] (retained-rows-pin requires both rows-pin and require-exact-age-cut)"
 
 type checkpointRetention struct {
 	audit.RetentionReview
@@ -43,18 +43,19 @@ func exactAuditAgeCut(cut *audit.ExpiryReview) bool {
 }
 
 type checkpointReport struct {
-	ExactAgeCut    bool                 `json:"exact_age_cut,omitempty"`
-	RowsPin        *audit.RowsPin       `json:"rows_pin,omitempty"`
-	ProposedCut    *audit.ExpiryReview  `json:"proposed_cut,omitempty"`
-	Retention      *checkpointRetention `json:"retention,omitempty"`
-	Result         string               `json:"result"`
-	Installation   string               `json:"installation_id"`
-	InitialKeyID   string               `json:"initial_key_id"`
-	Digest         string               `json:"checkpoints_sha256"`
-	MACChecked     bool                 `json:"mac_checked"`
-	LastSignedSeq  *int64               `json:"last_signed_seq,omitempty"`
-	UnsignedEvents *int64               `json:"unsigned_events,omitempty"`
-	Failure        *audit.Failure       `json:"failure,omitempty"`
+	ExactAgeCut     bool                 `json:"exact_age_cut,omitempty"`
+	RetainedRowsPin *audit.RowsPin       `json:"retained_rows_pin,omitempty"`
+	RowsPin         *audit.RowsPin       `json:"rows_pin,omitempty"`
+	ProposedCut     *audit.ExpiryReview  `json:"proposed_cut,omitempty"`
+	Retention       *checkpointRetention `json:"retention,omitempty"`
+	Result          string               `json:"result"`
+	Installation    string               `json:"installation_id"`
+	InitialKeyID    string               `json:"initial_key_id"`
+	Digest          string               `json:"checkpoints_sha256"`
+	MACChecked      bool                 `json:"mac_checked"`
+	LastSignedSeq   *int64               `json:"last_signed_seq,omitempty"`
+	UnsignedEvents  *int64               `json:"unsigned_events,omitempty"`
+	Failure         *audit.Failure       `json:"failure,omitempty"`
 }
 
 func auditVerifyCheckpoints(args []string, out io.Writer) error {
@@ -81,6 +82,14 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 		pinRows = true
 		return nil
 	})
+	var pinRetained bool
+	flags.BoolFunc("retained-rows-pin", "also hash the proposed retained suffix", func(value string) error {
+		if pinRetained || value != "true" {
+			return errors.New(checkpointUsage)
+		}
+		pinRetained = true
+		return nil
+	})
 	var cut *int64
 	flags.Func("proposed-cut", "review a hypothetical cut through a signed sequence", func(value string) error {
 		seq, err := strconv.ParseInt(value, 10, 64)
@@ -103,6 +112,9 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 	})
 	timeout := flags.Duration("timeout", 10*time.Minute, "database verification timeout")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || (*boundary && cut != nil) || ((pinRows || *exactAge) && cut == nil) || *timeout <= 0 || database == "" || path == "" {
+		return errors.New(checkpointUsage)
+	}
+	if pinRetained && (!pinRows || !*exactAge || cut == nil || *cut == math.MaxInt64) {
 		return errors.New(checkpointUsage)
 	}
 	if previous != 0 && (cut == nil || previous > *cut) {
@@ -141,10 +153,14 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 	var review audit.CheckpointReview
 	var retention *checkpointRetention
 	var proposed *audit.ExpiryReview
-	var rowsPin *audit.RowsPin
+	var rowsPin, retainedPin *audit.RowsPin
 	if cut != nil {
 		var expiry audit.ExpiryReview
-		if pinRows {
+		if pinRetained {
+			var rows, suffix audit.RowsPin
+			expiry, rows, suffix, err = audit.ReviewDatabaseExpiryWithRetainedPin(ctx, db, id, first, records, previous, *cut)
+			rowsPin, retainedPin = &rows, &suffix
+		} else if pinRows {
 			var rows audit.RowsPin
 			expiry, rows, err = audit.ReviewDatabaseExpiryWithRowsPin(ctx, db, id, first, records, previous, *cut)
 			rowsPin = &rows
@@ -182,6 +198,7 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 		}
 		report.ExactAgeCut = *exactAge
 		report.RowsPin = rowsPin
+		report.RetainedRowsPin = retainedPin
 		report.ProposedCut = proposed
 		report.Retention = retention
 		report.LastSignedSeq, report.UnsignedEvents = &review.LastSignedSeq, &review.UnsignedEvents
