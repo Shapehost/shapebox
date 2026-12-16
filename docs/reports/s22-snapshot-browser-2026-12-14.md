@@ -122,3 +122,35 @@ All 18 local driver tests and three pin checks passed. The simulated
 installation received no restore request after a mismatched manifest
 stop operation or generation. A fork on another node received no guest
 readback request. Neither retained R8 receipt was changed.
+
+## Separate M3-05 persistence evidence
+
+For the selected release, review the original private `result.json` from the
+[installed Linux workflow](../runbooks/m3-persistent-workflow-preparation.md)
+using its version 2 configuration and persistent browser worker. Supply
+the digest recorded when preserving that file, the independently approved
+runner, CLI and browser executable digests, the assigned project and template,
+the machine ID from the create response and the planned package and version.
+Use lowercase hex for digests and IDs. Keep this command and its inputs on
+the private review host.
+
+```sh
+python3 -I -B -W error scripts/lab/m3_05_persistence_review.py \
+  "$result_sha256" "$runner_sha256" "$vmctl_sha256" "$browser_executor_sha256" \
+  "$project_id" "$template_id" "$machine_id" "$package" "$package_version" \
+  < "$private_workflow_dir/result.json"
+```
+
+The [reviewer](../../scripts/lab/m3_05_persistence_review.py) accepts up to
+1 MiB in the original runner format. It compares the install outcome,
+lifecycle and command order, browser receipts and cleanup flags. Reconnect
+must keep the same guest boot ID. Stop and start must advance the generation
+by one and produce a different boot ID. All three observations must agree on
+the installed package version, marker verification and file digest.
+
+The runner records its comparisons. The reviewer cannot reconstruct the
+guest reads, authenticate the deployment or independently hash the downloads
+from this report. Keep the original artifacts for separate review. A pass
+provides no snapshot, host cleanup or installed release credit. The
+[offline tests](../../scripts/lab/test_m3_05_persistence_review.py) use
+simulated commands and browser responses. Installed persistence remains open.
