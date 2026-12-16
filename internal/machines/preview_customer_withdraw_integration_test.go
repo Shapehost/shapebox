@@ -248,9 +248,11 @@ func TestCustomerPreviewWithdrawal(t *testing.T) {
 	batchClosed := previeworigin.CustomerBatchFixture(t, project, origin, fresh.Generation, proofCurrent)
 	requestClosed := previeworigin.CustomerRequestBatchFixture(t, project, origin, fresh.Generation, proofCurrent)
 	idleClosed := previeworigin.CustomerIdleFixture(t, project, origin, fresh.Generation, proofCurrent)
+	duplexClosed := previeworigin.CustomerDuplexFixture(t, project, origin, fresh.Generation, proofCurrent)
 	if err := withdraw(admin, installation, fresh, "revoked"); err != nil {
 		t.Fatal(err)
 	}
+	duplexClosed()
 	checkWithdrawal(fresh)
 	batchClosed()
 	requestClosed()

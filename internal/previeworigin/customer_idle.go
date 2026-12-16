@@ -47,6 +47,12 @@ func (c *customerConnection) checkTraffic(ctx context.Context, stop context.Canc
 // The timer does not wait for them before cancelling the attachment.
 // Close the transport directly: a TLS close alert can block behind a write.
 func (c *customerConnection) monitorIdle(parent context.Context, route customerRoute, authorized func(context.Context) bool, cancel context.CancelFunc) {
+	c.monitorRoute(parent, route, authorized, cancel, nil)
+}
+
+// Start the traffic workers only after the first complete idle check.
+// Keep its original deadline for the next check.
+func (c *customerConnection) monitorRoute(parent context.Context, route customerRoute, authorized func(context.Context) bool, cancel context.CancelFunc, ready func()) {
 	ctx, stop := context.WithDeadline(parent, c.routeDeadline(route))
 	closed := make(chan struct{})
 	context.AfterFunc(ctx, func() {
@@ -60,6 +66,10 @@ func (c *customerConnection) monitorIdle(parent context.Context, route customerR
 		deadline, valid := c.checkTraffic(ctx, stop, route, authorized)
 		if !valid {
 			return
+		}
+		if ready != nil {
+			ready()
+			ready = nil
 		}
 		select {
 		case <-ctx.Done():
