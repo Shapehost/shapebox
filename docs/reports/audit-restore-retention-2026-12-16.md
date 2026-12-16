@@ -104,3 +104,26 @@ at the modeled count. It did not run for 400 days or perform a large restore.
 SHAPEBOX_TEST_AUDIT_CADENCE=1 go test -tags integration -timeout 20m \
   -count=1 -run '^TestCheckpointCadence' -v ./internal/audit
 ```
+
+## Restored source command
+
+At `6c198a0cb` the [operator command](../operator/audit.md#review-the-restored-source)
+and ordinary checkpoint verification each passed three times with the race
+detector in disposable PostgreSQL 16.16. The [command test](../../cmd/shapebox/audit_restore_integration_test.go)
+constructed an unpruned three-event snapshot. It supplied a separately
+pinned backup checkpoint at sequence 3 and the full signed history at
+3, 4 and 6. The review counted two later checkpoints. Of the three
+restored events, two were past the 400-day threshold. Only the first
+belonged to the expired prefix. The report withheld deletion authority.
+
+A writable role, conflicting signed backup, damaged later signature,
+wrong digest for either file and an extra signed event in the database
+each produced an error with no report. The test used constructed rows
+and temporary keys. The earlier restore rehearsal above exercised the
+library separately. Operators must still verify the manifest association
+and obtain fresh independent evidence before running the command.
+
+```sh
+go test -race -count=3 -tags integration -timeout=5m \
+  -run '^TestAudit(ReviewRestoredSource|VerifyCheckpoints)PostgreSQL$' ./cmd/shapebox
+```

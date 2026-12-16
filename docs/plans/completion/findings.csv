@@ -4,7 +4,7 @@ SEC-03,blocker,accepted-risk,S43,,G7,../../security/findings-register.md#sec-03,
 SEC-04,high,open,S23,L09,G7,../../security/findings-register.md#sec-04,Excluded prefixes refused locally - installed versioning pending,../../reports/s23-minio-bucket-protection-2026-12-14.md
 SEC-63,medium,fixed,G7,,G7,../../security/findings-register.md#sec-63,verify on impact,
 SEC-06,high,accepted-risk,S43,,G7,../../security/findings-register.md#sec-06,check scope,
-SEC-07,high,open,S37,,G7,../../security/findings-register.md#sec-07,Signed predecessor replay tested. Independent export and retention enforcement remain open.,../../design/audit-log.md#8-implementation-status
+SEC-07,high,open,S37,,G7,../../security/findings-register.md#sec-07,Signed predecessor replay and restored source command tested. Independent export and retention enforcement remain open.,../../reports/audit-restore-retention-2026-12-16.md#restored-source-command
 SEC-91,medium,fixed,G7,,G7,../../security/findings-register.md#sec-91,verify on impact,
 SEC-08,high,open,S21,L17,G7,../../security/findings-register.md#sec-08,offline origin diagnostic passed - public qualification pending,../../runbooks/preview-domain.md#check-two-proposed-origins-offline
 SEC-09,medium,fixed,G7,,G7,../../security/findings-register.md#sec-09,verify on impact,

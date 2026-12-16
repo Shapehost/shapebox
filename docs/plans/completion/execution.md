@@ -3534,3 +3534,11 @@ The first container lacked permission to set fixture ownership. With
 CHOWN, DAC_OVERRIDE and FOWNER on disposable storage, all five cases
 and the service memory tests passed three times on isolated Linux ARM64
 at `ba275577a`. No new record family or installed reboot is qualified.
+
+### Restored source review on 16 December
+
+The [read-only audit command](../../reports/audit-restore-retention-2026-12-16.md#restored-source-command)
+passed three PostgreSQL repetitions at `6c198a0cb`. It distinguishes later
+signed checkpoints from expired events present in the restored database.
+SEC-07 remains open for independent export, custody and retention enforcement.
+The operator must associate the backup checkpoint with the verified manifest.
