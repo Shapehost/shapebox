@@ -164,3 +164,36 @@ observer and a fake manager. The plain Unix listener does not exercise
 Linux peer credentials, installed disk verification or VM cleanup.
 HTTP carries the disconnect signal. The earlier deadline tests exercise
 the grant and request clocks inside the handler.
+
+## Disconnect during preflight and disk handoff
+
+The [launch contexts](../../internal/hostruntime/launch_context.go) keep
+the manager's runtime values and use the earliest of the request deadline,
+service deadline and 90-second limit. A caller disconnect cancels profile
+verification and initial disk sealing. The manager checks the request
+directly before writing an intent, even if the cancellation callback
+has yet to run. The same check follows restart disk handoff, before
+the launch marker. An ongoing handoff retains the original service
+and deadline limits. An already committed launch still records its outcome.
+
+At `511de63d0`, a Linux ARM64 test disconnected during the first of
+two file copies. Both successor files verified. The retired handoff had
+no launch marker and the next preparation reused the pair without another
+copy. This fixture uses ordinary copies instead of XFS reflinks.
+[Shutdown tests](../../internal/hostruntime/persistent_shutdown_linux_test.go)
+canceled the caller during file, job and exec drain. No shutdown intent
+was published and the existing recovery fence continued to refuse replay.
+
+The first combined run could not create the inventory fixture under a
+read-only home directory. With a temporary in-memory home, three shuffled
+runs passed all 27 top-level executions across the nine selected tests.
+The container had no network, capabilities or host mounts. It was removed.
+The two context tests also passed ten race-enabled runs on macOS ARM64.
+
+```sh
+pattern='^Test(FleetCanceled(CreateReservations|RestartRoute|SnapshotRestoreRoute)|AuthorizedStopCancellationDuringGuestDrain|PersistentLaunchContexts|PersistentLaunchBudgetNotRenewed|RestartDisconnectDuringHandoff|RestartHandoffPreservesBothRetainedImages|RestartPartialPairRebuildAndCommittedRetirementRecovery)$'
+go test -count=3 -shuffle=on -run "$pattern" ./internal/hostruntime
+```
+
+This does not prove that cancellation can interrupt an in-flight write.
+Installed guest launch, exit recovery and physical reclamation remain open.
