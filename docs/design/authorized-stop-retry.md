@@ -386,6 +386,34 @@ capabilities dropped. Only the disposable container creates the file at
 )
 ```
 
+## Syncing the retained disk pair under one approval
+
+The [private Linux barrier](../../internal/hostruntime/stop_verification_sync_linux.go)
+consumes a signed challenge under the manager lock before checking the
+journals or opening disks. A slot retired by cleanup cannot authorize
+a sync. The helper holds both regular files open under the original jail
+descriptor. It compares their metadata and rechecks the owner, launch
+and journals before the first sync, between syncs and after the second.
+If cancellation or expiry occurs during a blocking call, the helper
+refuses the result once the call returns. A failure after consumption
+leaves the challenge spent and the unfinished shutdown fenced.
+
+The [fixture](../../internal/hostruntime/stop_verification_sync_linux_test.go)
+uses a disposable signing key, simulated time, two local files and a
+simulated guest. It checks the ordered sync targets, rejection of a
+different challenge, expiry, cancellation, disk replacement, changed
+launch evidence, sync failures and replay. Run on disposable Linux as
+root with permission to change fixture ownership.
+
+```sh
+go test -count=3 -shuffle=on -run '^TestStopVerificationDiskSync$' -v ./internal/hostruntime
+```
+
+This method has no runtime caller. It neither reads the source images
+nor publishes a stop result. The same approval cannot be spent again
+for those later steps. A future implementation must keep all verification
+inside one attempt under the same deadline.
+
 ## Remaining limits
 
 - Before connecting the private methods, exercise launch retention on a

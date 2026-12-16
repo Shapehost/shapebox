@@ -1,0 +1,140 @@
+package hostruntime
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"golang.org/x/sys/unix"
+)
+
+func TestStopVerificationDiskSync(t *testing.T) {
+	requireRoot(t, "retained disk ownership and stop journal fixtures")
+	for _, tc := range []struct {
+		name  string
+		syncs int
+		spent bool
+	}{
+		{"exact", 2, true},
+		{"wrong_challenge", 0, false},
+		{"expired", 0, false},
+		{"retired", 0, true},
+		{"canceled_before", 0, false},
+		{"missing_data", 0, true},
+		{"root_error", 1, true},
+		{"data_error", 2, true},
+		{"cancel_after_root", 1, true},
+		{"expire_after_root", 1, true},
+		{"replace_data", 1, true},
+		{"change_launch", 1, true},
+		{"change_root_after_data", 2, true},
+		{"cancel_after_data", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a, guest := stopBindingFixture(t)
+				m, s := a.manager, a.session
+				check := func(err error) { t.Helper(); ownershipMust(t, err) }
+				raw, err := executiongrant.GenerateKey()
+				check(err)
+				signer, err := executiongrant.NewSigner(raw)
+				check(err)
+				request := a.request
+				if tc.name == "wrong_challenge" {
+					request.Challenge = strings.Repeat("e", 64)
+				}
+				approval, err := signer.SignStopVerification(request, time.Now())
+				check(err)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				data := filepath.Join(s.jail, "data.ext4")
+				switch tc.name {
+				case "expired":
+					time.Sleep(executiongrant.MaxLifetime)
+				case "retired":
+					a.spent = true
+				case "canceled_before":
+					cancel()
+				case "missing_data":
+					check(os.Remove(data))
+				}
+
+				prev := durableHook
+				defer func() { durableHook = prev }()
+				syncs := 0
+				durableHook = func(op durableOp) error {
+					if !a.spent {
+						t.Fatal("verification I/O before approval spend")
+					}
+					if op.Kind != "fsync" && op.Kind != "dirfsync" {
+						t.Fatal("unexpected journal mutation", op)
+					}
+					if !strings.HasPrefix(op.Label, "stop-verification:") {
+						return nil
+					}
+					if !op.Done {
+						if syncs >= 2 || op.Kind != "fsync" {
+							t.Fatal("unexpected sync", op)
+						}
+						want := [2]ObjectIdentity{s.ownership.RootDisk, s.ownership.DataDisk}
+						id, _, err := ownershipObjectFD(op.FD)
+						check(err)
+						if id != want[syncs] {
+							t.Fatal("wrong sync target", id)
+						}
+						syncs++
+						if tc.name == "root_error" && syncs == 1 || tc.name == "data_error" && syncs == 2 {
+							return unix.EIO
+						}
+						return nil
+					}
+					check(op.Err)
+					if syncs == 1 {
+						switch tc.name {
+						case "cancel_after_root":
+							cancel()
+						case "expire_after_root":
+							time.Sleep(executiongrant.MaxLifetime)
+						case "replace_data":
+							check(os.Rename(data, data+".old"))
+							check(os.WriteFile(data, make([]byte, 1024), 0600))
+							check(os.Chown(data, int(s.ownership.RuntimeUID), int(s.ownership.RuntimeGID)))
+						case "change_launch":
+							s.launched.Process.StartTicks++
+						}
+					} else if tc.name == "change_root_after_data" {
+						check(os.Chtimes(filepath.Join(s.jail, "root.ext4"), time.Unix(1, 0), time.Unix(1, 0)))
+					} else if tc.name == "cancel_after_data" {
+						cancel()
+					}
+					return nil
+				}
+				err = m.syncStopVerificationDisksLocked(ctx, signer.PublicKey(), approval)
+				if tc.name == "exact" {
+					check(err)
+				} else if err != ErrRecoveryRequired {
+					t.Fatal("expected recovery fence", err)
+				}
+				if a.spent != tc.spent {
+					t.Fatal("wrong spending state", a.spent)
+				}
+				if tc.spent {
+					fresh, err := signer.SignStopVerification(a.request, time.Now())
+					check(err)
+					if err := m.syncStopVerificationDisksLocked(t.Context(), signer.PublicKey(), fresh); err != ErrRecoveryRequired {
+						t.Fatal("replayed challenge", err)
+					}
+				}
+				if syncs != tc.syncs || guest.calls != 1 || !m.unfinishedShutdown || m.active.State != "running" ||
+					m.active.Shutdown != nil || s.stopped || s.verification != a {
+					t.Fatalf("unexpected stop state after %d syncs, want %d", syncs, tc.syncs)
+				}
+			})
+		})
+	}
+}
