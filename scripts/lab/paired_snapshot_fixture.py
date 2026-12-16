@@ -1,4 +1,5 @@
 """Bounded local paired snapshot acceptance; no remote durability claim."""
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +10,19 @@ import stat
 def check(value, message):
     if not value:
         raise RuntimeError(message)
+
+
+def restored_host_key(line):
+    """Match the exact ssh.MarshalAuthorizedKey output from guestbootstrap."""
+    algorithm, _, encoded = line.partition(' ')
+    check(algorithm == 'ssh-ed25519' and len(encoded) == 68, 'Unexpected restored SSH key format')
+    try:
+        blob = base64.b64decode(encoded, validate=True)
+    except ValueError as exc:
+        raise RuntimeError('Invalid restored SSH key encoding') from exc
+    check(len(blob) == 51 and blob.startswith(b'\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20'),
+          'Invalid restored SSH key framing')
+    return blob[19:]
 
 
 class ForkQueue:
@@ -186,7 +200,8 @@ cat /etc/hostname
         check(instance == observed, 'Tenant observer ran before reset metadata')
         values = exec_('cat /etc/machine-id; cat /etc/hostname; cat /etc/ssh/ssh_host_ed25519_key.pub',rid).splitlines()
         check(len(values)==3 and values[0]==instance['os_machine_id'] and values[1]==instance['hostname'], 'Restored OS identity differs')
-        check(values[0]!=source_identity[0] and values[1]!=source_identity[1] and values[2].startswith('ssh-ed25519 '), 'OS/SSH identity not replaced')
+        check(values[0]!=source_identity[0] and values[1]!=source_identity[1], 'OS identity not replaced')
+        restored_host_key(values[2])
         check(instance['restore']['machine_id']==rid and instance['restore']['snapshot_id']==sid, 'Bootstrap authority binding differs')
         check(exec_('cat /data/snapshot-observed/machine-id; cat /data/snapshot-observed/hostname; cat /data/snapshot-observed/ssh.pub',rid).splitlines()==values, 'Tenant observed stale identity')
         return instance, values
