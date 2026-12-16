@@ -297,7 +297,7 @@ func run(args []string) error {
 
 	var publicationIdentity machines.PublicationBackend
 	if cfg.PublicationReconciliation {
-		identity, role, e := publicationconfig.ReadIdentityAndRole(cfg.PublicationBackendFile)
+		identity, role, report, e := publicationconfig.ReadCollectionSettings(cfg.PublicationBackendFile)
 		if e != nil {
 			return e
 		}
@@ -317,6 +317,11 @@ func run(args []string) error {
 			return store, func() { store.Close() }, nil
 		}); e != nil {
 			return e
+		}
+		if report != nil {
+			if e = client.SetPublicationAccessKeyIDReporter(report); e != nil {
+				return e
+			}
 		}
 		if e = client.SetPublicationRuntime(nodeclient.PublicationRuntime{
 			Begin: func(ctx context.Context, path string, c hostruntime.ExportCommand, g executiongrant.Grant) (hostruntime.ExportStatus, error) {

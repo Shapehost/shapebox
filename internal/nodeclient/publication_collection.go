@@ -64,10 +64,22 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 	}
 	identity := settings.Identity
 	request := struct {
-		Backend        *machines.PublicationBackend `json:"backend"`
-		Paged          bool                         `json:"paged"`
-		CredentialRole string                       `json:"credential_role,omitempty"`
-	}{&identity, true, settings.Role}
+		Backend           *machines.PublicationBackend `json:"backend"`
+		Paged             bool                         `json:"paged"`
+		CredentialRole    string                       `json:"credential_role,omitempty"`
+		AccessKeyIDSHA256 string                       `json:"access_key_id_sha256,omitempty"`
+	}{Backend: &identity, Paged: true, CredentialRole: settings.Role}
+	if read := settings.accessKeyIDSHA256; read != nil {
+		if err := work.Err(); err != nil {
+			return err
+		}
+		digest, err := read()
+		if err != nil || !machines.ValidPublicationCredentialRole(settings.Role) || !qualificationHex64.MatchString(digest) {
+			// Neither the reader error nor a partial report may leave this process.
+			return errors.New("publication credential report unavailable")
+		}
+		request.AccessKeyIDSHA256 = digest
+	}
 	if e := c.publicationPost(work, "collection-next", request, &reply); e != nil {
 		return e
 	}
