@@ -2,10 +2,15 @@ package httpapi
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"math"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/streamlimit"
 )
 
@@ -83,5 +88,35 @@ func TestOperationStreamLimitsAndRelease(t *testing.T) {
 	}
 	if slots, users, projects := h.eventPool.InUse(); slots != 0 || users != 0 || projects != 0 || len(h.eventSessions) != 0 {
 		t.Fatal("leak", slots, users, projects, len(h.eventSessions))
+	}
+}
+
+// These are the exact wire examples consumed by the JavaScript tests.
+// Large values exercise cursor syntax only. A durable history has at most
+// 64 events, starting at revision zero.
+func TestOperationCursorBrowserVectors(t *testing.T) {
+	raw, err := os.ReadFile("testdata/operation_cursors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors []struct{ ID, Data string }
+	revs := []int64{0, 1, 63, 64, 1<<53 - 1, 1 << 53, 1<<53 + 1, math.MaxInt64}
+	if err = json.Unmarshal(raw, &vectors); err != nil || len(vectors) != len(revs) {
+		t.Fatal("cursor fixture", err)
+	}
+	for i, v := range vectors {
+		rev := revs[i]
+		kind := "operation.transitioned"
+		if rev == 0 {
+			kind = "operation.requested"
+		}
+		event := auth.OperationNotification{OperationID: "op1", Type: kind, Revision: rev, CreatedAt: time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)}
+		data, err := json.Marshal(event)
+		if err != nil || string(data) != v.Data || eventCursor("p1", "op1", rev) != v.ID {
+			t.Fatalf("wire mismatch at %d: %v", rev, err)
+		}
+		if got, err := parseEventCursor(v.ID, "p1", "op1"); err != nil || got != rev {
+			t.Fatal("cursor round trip", got, err)
+		}
 	}
 }

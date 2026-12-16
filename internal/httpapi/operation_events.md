@@ -34,6 +34,13 @@ notifications for the same selection preserves the highest event revision.
 
 The SSE `id` is `v1:<base64url-project>:<base64url-operation>:<decimal-revision>`.
 Base64 is unpadded and decimal revisions are canonical nonnegative int64 values.
+The parser accepts cursor syntax through `9223372036854775807`. The
+durable reader requires contiguous history starting at zero with at most
+64 events, so the only revisions it can emit are 0 through 63. Both
+clients enforce this limit across reconnects. A new connection resets
+the frame count and can replay the last verified cursor. It cannot add
+revision 64. The [shared examples](testdata/operation_cursors.json)
+include syntax-only values near the JavaScript precision boundary.
 Treat the cursor as opaque and send it unchanged in `Last-Event-ID`. A cursor is
 scoped to both project and operation. Without a cursor, replay begins with the
 requested event at revision zero. With a cursor, only strictly later revisions

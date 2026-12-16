@@ -583,3 +583,26 @@ func TestWatchRejectsSnapshotBehindResumedEvent(t *testing.T) {
 		t.Fatalf("watch accepted a snapshot behind the resumed event: reads=%d streams=%d emits=%d err=%v", reads.Load(), streams.Load(), emits, err)
 	}
 }
+
+func TestOperationEventHistoryLimitAcrossReconnect(t *testing.T) {
+	cursor, revision, calls := "", int64(-1), 0
+	refresh := func(int64) (bool, error) { calls++; return false, nil }
+	read := func(body string) error {
+		_, err := readOperationEvents(strings.NewReader(body), "p", "op", &cursor, &revision, refresh)
+		return err
+	}
+	var history strings.Builder
+	for i := 0; i < 64; i++ {
+		history.WriteString(eventFixture("p", "op", i))
+	}
+	if err := read(history.String()); err != nil || calls != 64 || revision != 63 {
+		t.Fatal("full history", err, calls, revision)
+	}
+	saved := cursor
+	if err := read(eventFixture("p", "op", 63)); err != nil || calls != 64 || cursor != saved {
+		t.Fatal("duplicate on reconnect", err, calls, cursor)
+	}
+	if err := read(eventFixture("p", "op", 64)); err == nil || calls != 64 || cursor != saved || revision != 63 {
+		t.Fatal("65th revision crossed connection boundary", err, calls, cursor)
+	}
+}

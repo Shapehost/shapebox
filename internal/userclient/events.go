@@ -218,6 +218,11 @@ func readOperationEvents(body io.Reader, project, operation string, cursor *stri
 				if e != nil || rev < 0 || strconv.FormatInt(rev, 10) != suffix {
 					return false, errors.New("invalid operation event cursor")
 				}
+				// The frame budget resets on reconnect. The durable history
+				// still starts at zero and cannot contain a 65th revision.
+				if rev >= 64 {
+					return false, errors.New("operation event history exceeds bound")
+				}
 				if !validNotification([]byte(data), operation, rev) {
 					return false, errors.New("invalid operation notification")
 				}
