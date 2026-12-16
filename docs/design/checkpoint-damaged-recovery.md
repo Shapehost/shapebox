@@ -62,7 +62,7 @@ The store has two verifiers:
 - `verifyLocked` (`internal/checkpoint/store.go:390-488`) is the ordinary, strict one.
   Its callers are `Verify` (`checkpoint/store.go:510`), `ClaimResume`
   (`internal/checkpoint/ownership.go:278`), `Retire` (`ownership.go:406`) and `Collect`
-  without integrity evidence (`internal/checkpoint/collection.go:269-270`). It refuses an export hold with
+  without integrity evidence (`internal/checkpoint/collection.go:273-274`). It refuses an export hold with
   `ErrBusy` and reports storage errors without assigning a damage class. Since
   [CKP-110](../security/findings-register.md#ckp-110) it also refuses a checkpoint whose
   `.provenance.json` is missing, invalid or does not name the directory and object identities
@@ -285,7 +285,7 @@ the held **bytes and holds** are released.
 
 ### 3.3 Typed damaged collection (extension of the existing path)
 
-`collectWithIntegrityAndDisposals` (`internal/checkpoint/collection.go:240`) gets a second
+`collectWithIntegrityAndDisposals` (`internal/checkpoint/collection.go:247`) gets a second
 evidence form, **`DamageEvidence`**. The current `Integrity *DiskRecoveryEvidence` v1
 stays unchanged: `sameIntegrity`, the receipt bytes and `ValidFor` are untouched.
 `DamageEvidence` binds the diagnosis hash, the fence hash and, per object, the identity

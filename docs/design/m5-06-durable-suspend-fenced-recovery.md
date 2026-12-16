@@ -107,7 +107,7 @@ the independent-host proof.
 | `Source.AssignmentEpoch == 1`; resume generation is source + 1; resume node generation must equal the source's | `internal/checkpoint/manifest.go:120`; `internal/checkpoint/ownership.go:72-74` | The ownership record cannot express a different target node. A new ownership version is needed |
 | Runtime identities bind `HostBootID == m.Compatibility.HostBootID` | `internal/checkpoint/ownership.go:66-67` | Same |
 | `ClaimResume` consumes the checkpoint durably before launch and compares compatibility exactly | `internal/checkpoint/ownership.go:278-318` | Reuse the claim discipline; replace only the comparison and the identity rule |
-| Collection needs ownership `retired`, which needs the resumed runtime's exit: the memory file stays pinned while it is mapped | `internal/checkpoint/collection.go:55`; `TestOwnershipSingleUseAndMemoryPin` (`internal/checkpoint/ownership_test.go:23`) | The target inherits this unchanged |
+| Collection needs ownership `retired`, which needs the resumed runtime's exit: the memory file stays pinned while it is mapped | `internal/checkpoint/collection.go:56`; `TestOwnershipSingleUseAndMemoryPin` (`internal/checkpoint/ownership_test.go:23`) | The target inherits this unchanged |
 | The suspend result carries the source exit proof the CP accepts | `internal/hostruntime/persistent_checkpoint.go:104-110` | The CP already holds proof that the **suspending** runtime exited. Only later authority on the source is open |
 | CP resume admission takes the node from `machines.node_id` and applies the CKP-22 guard first | `internal/machines/checkpoint_resume.go:17-27`, `:146` | Cross-host needs its own admission. Incarnations already record a node per incarnation (`internal/machines/checkpoint_resume.go:275`) |
 | CKP-22 guard: the node compares the observed host stack with a sanctioned baseline on every heartbeat; the CP refuses resumes while it is changed or unverified | `internal/hoststack/hoststack.go:1-10`, `:80-88`; `internal/machines/host_stack.go:58-69` | Reused on the target unchanged |
@@ -344,6 +344,11 @@ full-size transfer. Keep remote suspend disabled pending a reviewed
 protected format that accounts for ciphertext size in chunk boundaries,
 storage limits and reservations, and the separate deployment key manager.
 Never truncate the ciphertext or fall back to plaintext.
+
+A [16 December experiment](../reports/checkpoint-readiness-2026-12-16.md#full-encrypted-extents-with-a-separate-nonce-and-tag)
+moved nonce and tag bytes into a protected index for synthetic data.
+It preserved the object limit on loopback storage. The production format
+and key management decision remain unchanged.
 
 ### 2.6 Interrupted upload and retention
 
@@ -1189,7 +1194,7 @@ are the existing mechanisms, reading the imported record. On the CP, their recor
 attempt row, not off `machine_checkpoints`: K's row is M's and keeps `node_id = S`. So the
 cross-host lost-ACK, dead-resume and post-resume collection paths are new typed paths keyed by
 the attempt, and they deliver to T for M′ only. The memory file is pinned until the resumed
-runtime exits (`internal/checkpoint/collection.go:55`). After that, the imported K on T is
+runtime exits (`internal/checkpoint/collection.go:56`). After that, the imported K on T is
 collected through the attempt row, as a same-host checkpoint is after its resume. M′'s next
 suspend creates an ordinary `machine_checkpoints` row for M′ on T.
 

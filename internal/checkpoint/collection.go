@@ -260,11 +260,8 @@ func (s *Store) collectWithIntegrityAndDisposals(ctx context.Context, id, pin st
 				return ErrConflict
 			}
 			// A replayed receipt may still be only in the page cache.
-			if e = syncDir(root, "collect-replay-root"); e != nil {
-				return e
-			}
 			result = r
-			return nil
+			return confirmCollection(root, id, syncDir(root, "collect-replay-root"))
 		}
 		var in collectionIntent
 		exists, e := readCollectionJSON(root, id+".collection-intent.json", &in)
@@ -347,7 +344,7 @@ func (s *Store) collectWithIntegrityAndDisposals(ctx context.Context, id, pin st
 		if !result.Valid() {
 			return ErrRecoveryRequired
 		}
-		return writeCollectionJSON(root, id+".collected.json", result)
+		return confirmCollection(root, id, writeCollectionJSON(root, id+".collected.json", result))
 	})
 	if e != nil {
 		return CollectionReceipt{}, e
@@ -463,6 +460,16 @@ func removeCollectionPayload(ctx context.Context, root int, in collectionIntent,
 	}
 	if e = boundary("directory-absent"); e != nil {
 		return e
+	}
+	return requirePayloadAbsent(root, id)
+}
+
+// Both newly published and replayed receipts need a final check after the
+// durability barrier, while the store lock is still held. Leave published
+// evidence intact if a payload name has reappeared.
+func confirmCollection(root int, id string, err error) error {
+	if err != nil {
+		return err
 	}
 	return requirePayloadAbsent(root, id)
 }

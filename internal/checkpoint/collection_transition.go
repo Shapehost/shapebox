@@ -141,11 +141,8 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 			if r.Ownership.SHA256() != ownerSHA {
 				return ErrConflict
 			}
-			if e = syncDir(root, "transition-collect-replay-root"); e != nil {
-				return e
-			}
 			result = r
-			return nil
+			return confirmCollection(root, id, syncDir(root, "transition-collect-replay-root"))
 		}
 		var in transitionCollectionIntent
 		exists, e := readCollectionJSON(root, id+".collection-intent.json", &in)
@@ -304,7 +301,7 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 		if !result.Valid() {
 			return ErrRecoveryRequired
 		}
-		return writeCollectionJSON(root, id+".collected.json", result)
+		return confirmCollection(root, id, writeCollectionJSON(root, id+".collected.json", result))
 	})
 	if e != nil {
 		return TransitionCollectionReceipt{}, e

@@ -3393,3 +3393,11 @@ The [operations checks](../../reports/operations-2026-12-16.md) verified
 a separate non-superuser database restore, recovery after key installation
 failed and Docker cleanup ownership. The soak and latency tools now
 reject malformed observations. L07, L11, L12 and L18 remain held.
+
+### Checkpoint readiness on 16 December
+
+The [checkpoint tests](../../reports/checkpoint-readiness-2026-12-16.md)
+covered transition directory replacement, concurrent resume and deletion,
+and encrypted synthetic extents through loopback storage. The production
+object limit remains unchanged. Remote suspend stays disabled. G5 still
+requires installed interruption and recovery evidence.
