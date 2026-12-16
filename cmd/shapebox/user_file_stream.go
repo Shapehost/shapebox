@@ -113,7 +113,7 @@ func userFileStreamCommand(args []string, out io.Writer) (result error) {
 		// The admission metadata was encoded immediately above.
 		return nil
 	}
-	t, e = c.FileTransferAction(ctx, *project, *machine, t.ID, "prepare")
+	t, e = continueFileTransfer(ctx, c, *project, *machine, t, "prepare")
 	if e != nil {
 		return e
 	}
@@ -129,7 +129,7 @@ func userFileStreamCommand(args []string, out io.Writer) (result error) {
 		} else if t.Phase != "prepared" {
 			return errors.New("upload stage is not writable or prepared; inspect transfer")
 		}
-		t, e = c.FileTransferAction(ctx, *project, *machine, t.ID, "commit")
+		t, e = continueFileTransfer(ctx, c, *project, *machine, t, "commit")
 		if e != nil {
 			return e
 		}
@@ -137,6 +137,9 @@ func userFileStreamCommand(args []string, out io.Writer) (result error) {
 			return errors.New("upload commit not confirmed")
 		}
 	} else {
+		if t.Phase != "prepared" {
+			return errors.New("download not prepared; inspect transfer")
+		}
 		_, e = c.StreamFileTransfer(ctx, *project, *machine, t, nil, download.file)
 		if e != nil {
 			return e
@@ -146,7 +149,7 @@ func userFileStreamCommand(args []string, out io.Writer) (result error) {
 			// The verified spool belongs to this exact transfer. Cleanup has its
 			// own bounded context and still obtains current authorization.
 			cleanup, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			released, releaseErr := c.FileTransferAction(cleanup, *project, *machine, t.ID, "release")
+			released, releaseErr := continueFileTransfer(cleanup, c, *project, *machine, t, "release")
 			done()
 			if releaseErr != nil || released.Phase != "released" || released.Receipt == nil || released.Receipt.State != "released" {
 				return errors.New("download publication failed; guest staging may remain held, inspect/cancel transfer")
@@ -156,7 +159,7 @@ func userFileStreamCommand(args []string, out io.Writer) (result error) {
 			}
 			return publishErr
 		}
-		t, e = c.FileTransferAction(ctx, *project, *machine, t.ID, "release")
+		t, e = continueFileTransfer(ctx, c, *project, *machine, t, "release")
 		if e != nil {
 			return errors.New("download published; guest release unconfirmed, inspect/cancel transfer")
 		}
@@ -165,4 +168,20 @@ func userFileStreamCommand(args []string, out io.Writer) (result error) {
 		}
 	}
 	return json.NewEncoder(out).Encode(t)
+}
+
+// Discovery may add the command, and preparation may add the descriptor.
+// Once known, both must survive retries and terminal replies. The client
+// validates each reply on its own, including its receipt digests.
+func continueFileTransfer(ctx context.Context, c *userclient.Client, project, machine string, prior userclient.FileTransfer, action string) (userclient.FileTransfer, error) {
+	next, err := c.FileTransferAction(ctx, project, machine, prior.ID, action)
+	if err != nil {
+		return userclient.FileTransfer{}, err
+	}
+	if next.Input != prior.Input ||
+		(prior.Command != nil && (next.Command == nil || *next.Command != *prior.Command)) ||
+		(prior.Descriptor != nil && (next.Descriptor == nil || *next.Descriptor != *prior.Descriptor)) {
+		return userclient.FileTransfer{}, errors.New("transfer binding changed; inspect transfer before retry")
+	}
+	return next, nil
 }
