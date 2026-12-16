@@ -165,8 +165,9 @@ The collection hand-out skips, without writing anything, a tombstone its
 collector cannot be handed, and a revoked or silent collector asks for
 nothing. Such a tombstone has no `deferred_reason`. The control plane now
 records the destination identity each collector last reported with a
-collection request (at most one write a minute per node, in
-`snapshot_publication_collector_reports`; no endpoint or secret). From it,
+collection poll in `snapshot_publication_collector_reports`. A changed
+report writes immediately. An unchanged report refreshes after a minute.
+The report carries no endpoint or secret. From it,
 `publication-retention` derives `stranded_reason` for a live, uncollected
 tombstone past grace:
 
@@ -194,15 +195,18 @@ say no more than `collector_holders` and `collector_holder_role` below
 
 ## Credential holders
 
-SNP-06/SNP-13 slices S1 to S3
-([design](../design/publication-credential-holders.md)). A **holder** is a
+The [beta policy](../decisions-brief.md#storage-and-retention) uses one
+credential per installation and role, plus a separate read-only verifier
+credential. A **holder** is a
 platform administrator's record that one node holds the bucket credential of
 one role (`publisher` or `collector`) for one destination identity. The record
 is the authority. By default (`publication_collector_holders` `"off"`) it is
 **recorded and shown only**: the collection hand-out, reassignment, the initial
 collector and the stranded reasons are unchanged. The opt-in `"enforce"` mode
-is described under [enforcement](#enforcement). Whether `"enforce"` should
-become the default is an open human question (design §7 Q6).
+is described under [enforcement](#enforcement). The [Q6 decision](../design/publication-credential-holders.md#7-human-questions)
+requires lab evidence for S3 before enforcement becomes the default.
+Revocation leaves any existing collection assignment in place. Only a
+platform administrator can [reassign it](#collection-when-the-collector-node-is-lost).
 
 ```sh
 shapebox user publication-holder list --origin "$ORIGIN" [--node NODE] [--after CURSOR]
@@ -265,7 +269,7 @@ A node's publication backend file may name its credential role, outside
 {"destination": {...}, "credentials_file": "/etc/shapebox/publication/credentials.json", "role": "collector"}
 ```
 
-A node whose file names a role sends it with each collection request as
+A node whose file names a role sends it with each `collection-next` poll as
 `credential_role`. A node whose file names none sends exactly the request of
 `REV_S3`. The control plane records the role next to the reported identity and
 `list` compares them. **A reported role never grants anything**: a node that
@@ -281,15 +285,52 @@ reports `collector` without a holder row is handed nothing more than before.
 | `role_mismatch` | The node's file names the other role |
 
 A node whose file says `"role": "publisher"` skips the stale multipart sweep,
-because a narrowed publisher credential has no multipart abort permission. If
-no node is set to `collector`, nothing sweeps: stale uploads cost space, never
-data.
+because a narrowed publisher credential has no multipart abort permission.
+Collectors and legacy nodes without a role still attempt the sweep. If
+every node is a publisher, stale uploads accumulate.
 
 **Upgrade order.** Backend files are decoded strictly, so an older binary
 refuses a file that sets `role`, and an older control plane refuses a
 collection request that carries `credential_role` (`400`). Upgrade the control
 plane, `control-plane-recovery` (it reads the same backend files) and the node
 agent first, and only then set `role` in any backend file.
+
+### Optional access key ID reports
+
+To compare the key IDs nodes report, set `"report_access_key_id_sha256": true`
+beside `"role": "collector"` or `"role": "publisher"` in the protected
+backend file, outside `destination`. Reporting defaults to off and works
+independently of holder enforcement. Follow the [schema 103 compatibility
+order](upgrade.md#publication-key-id-reports-0103) first. Omit the option
+entirely while any older reader uses that file. Even `false` is an unknown
+field to those readers. Managed installations pin the backend file at
+installation. Replaying a plan cannot change it.
+
+The agent reads the setting at startup. On each paged `collection-next`
+poll it checks the backend settings again and reads the current protected
+credentials. It sends only the SHA-256 of the decoded access key ID as
+`access_key_id_sha256`. The ID, secret key and session token stay out of
+the report. A change to the backend settings requires an agent restart.
+If the settings no longer match or the credentials cannot be read and
+validated, the agent skips that poll with an error. Check the timestamp
+before relying on an earlier report.
+
+Use [the administrator listing](#reading-all-holder-records) and compare
+`reported_access_key_id_sha256` with `reported_backend`, `reported_role`
+and `reported_at`. Each holder row for a node shows that node's latest
+report, including on withdrawn rows and rows for a different destination.
+It does not identify the credential at grant time. A successful poll
+without a digest clears any earlier value, including when an older agent
+polls. A missing digest gives no evidence about the key.
+
+Treat the digest as sensitive identifying metadata. Keep holder output
+and [metadata backups](backup-restore.md) private. Project members cannot
+see the digest through `publication-retention`. Matching digests can help
+locate nodes reporting the same ID. Changing a secret or session token
+under that ID leaves the digest unchanged. The digest is self-reported and
+cannot prove provider access or [rotation](#credential-rotation-report).
+The digest itself does not change `rotation_due`, `report_status` or
+collector eligibility.
 
 ### Enforcement
 
@@ -338,8 +379,8 @@ With `"enforce"`:
   Project members read that field (and the delete response), so the pick
   tells them which node of the pool holds the collector credential, and its
   load count spans every project's tombstones
-  ([SEC-89](../security/findings-register.md#sec-89), pending the owner's
-  acceptance).
+  ([SEC-89](../security/findings-register.md#sec-89), accepted on
+  5 December 2026).
   With no eligible collector the source stays the collector and the tombstone
   strands with a holder reason once due. A pick does not waive the
   `transfer_reference` wait: only a revoked source does.
@@ -387,7 +428,9 @@ shapebox user publication-holder rotated --origin "$ORIGIN" --holder HOLDER_ID -
   (`GET /v1/publication-credential-holders?rotation_due=true`) lists only
   those rows. The gauge `shapebox_publication_credential_rotation_due`
   counts them.
-- After rotating (or deleting) the credential at the provider, record it with
+- Check for other authorized users of the shared credential before rotation.
+  Include nodes with missing or stale reports in that review. After rotating
+  (or deleting) the credential at the provider, record each affected row with
   `rotated` (`POST /v1/publication-credential-holders/rotated`). It refuses a
   row whose node is not revoked (`409 node_not_revoked`), and an unknown row
   (`409 holder_not_found`). A repeat answers `"replayed": true`. Each mark

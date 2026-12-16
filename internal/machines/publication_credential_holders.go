@@ -159,6 +159,9 @@ type PublicationCredentialHolder struct {
 	ReportedBackend *PublicationBackend `json:"reported_backend,omitempty"`
 	ReportedRole    string              `json:"reported_role,omitempty"`
 	ReportedAt      *time.Time          `json:"reported_at,omitempty"`
+	// The latest node report, scoped to ReportedBackend. It is not proof
+	// of which key was in use when this holder record was granted.
+	ReportedAccessKeyIDSHA256 string `json:"reported_access_key_id_sha256,omitempty"`
 	// ReportStatus is set for live rows only (PublicationHolderReportStatuses).
 	ReportStatus string `json:"report_status,omitempty"`
 }
@@ -218,16 +221,16 @@ func samePublicationIdentity(a, b PublicationBackend) bool {
 }
 
 const holderColumns = `h.id,h.node_id,h.backend_id,h.backend_config_sha256,h.backend_scope,h.role,h.granted_by,h.granted_at,h.revoked_by,h.revoked_at,h.rotated_by,h.rotated_at,
- n.revoked_at IS NOT NULL OR n.state='Revoked',cr.backend_id,cr.backend_config_sha256,cr.backend_scope,cr.credential_role,cr.reported_at`
+ n.revoked_at IS NOT NULL OR n.state='Revoked',cr.backend_id,cr.backend_config_sha256,cr.backend_scope,cr.credential_role,cr.reported_at,cr.access_key_id_sha256`
 
 const holderJoins = ` FROM snapshot_publication_credential_holders h JOIN nodes n ON n.id=h.node_id LEFT JOIN snapshot_publication_collector_reports cr ON cr.node_id=h.node_id`
 
 func scanHolder(row scanner, now time.Time) (PublicationCredentialHolder, error) {
 	var h PublicationCredentialHolder
-	var revokedBy, rotatedBy, reportedID, reportedConfig, reportedScope, reportedRole sql.NullString
+	var revokedBy, rotatedBy, reportedID, reportedConfig, reportedScope, reportedRole, reportedDigest sql.NullString
 	var revokedAt, rotatedAt, reportedAt sql.NullTime
 	if e := row.Scan(&h.ID, &h.NodeID, &h.Backend.ID, &h.Backend.ConfigSHA256, &h.Backend.Scope, &h.Role, &h.GrantedBy, &h.GrantedAt, &revokedBy, &revokedAt, &rotatedBy, &rotatedAt,
-		&h.NodeRevoked, &reportedID, &reportedConfig, &reportedScope, &reportedRole, &reportedAt); e != nil {
+		&h.NodeRevoked, &reportedID, &reportedConfig, &reportedScope, &reportedRole, &reportedAt, &reportedDigest); e != nil {
 		return h, e
 	}
 	h.GrantedAt = h.GrantedAt.UTC()
@@ -245,6 +248,7 @@ func scanHolder(row scanner, now time.Time) (PublicationCredentialHolder, error)
 		h.ReportedAt = &t
 	}
 	if reportedID.Valid {
+		h.ReportedAccessKeyIDSHA256 = reportedDigest.String
 		h.ReportedBackend = &PublicationBackend{ID: reportedID.String, ConfigSHA256: reportedConfig.String, Scope: reportedScope.String}
 	}
 	if h.RevokedAt == nil {

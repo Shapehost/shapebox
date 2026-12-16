@@ -31,7 +31,8 @@ type publicationBackendSettings struct {
 	// Role is the credential role the node's backend file names ("" for
 	// none). It is reported as evidence and decides only whether this node
 	// sweeps stale multipart uploads (SNP-06/SNP-13 S2).
-	Role string
+	Role              string
+	accessKeyIDSHA256 func() (string, error)
 }
 
 var publicationBackendID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -44,6 +45,9 @@ func (c *Client) SetPublicationBackend(identity machines.PublicationBackend, ope
 	defer c.publicationMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.publicationBackend.accessKeyIDSHA256 != nil {
+		return errors.New("publication reporting backend already bound")
+	}
 	c.publicationMultipartCursor = snapshotstore.MultipartCursor{}
 	c.publicationBackend = publicationBackendSettings{Identity: identity, Open: open, Role: c.publicationBackend.Role}
 	return nil
@@ -65,11 +69,30 @@ func (c *Client) SetPublicationCredentialRole(role string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.publicationBackend.Role != role {
+		if c.publicationBackend.accessKeyIDSHA256 != nil {
+			return errors.New("publication reporting role already bound")
+		}
 		c.publicationMultipartCursor = snapshotstore.MultipartCursor{}
 	}
 	c.publicationBackend.Role = role
 	return nil
 }
+
+// SetPublicationAccessKeyIDReporter binds an opt-in reader after backend
+// and role setup. Subsequent setters cannot silently drop or rebind it.
+func (c *Client) SetPublicationAccessKeyIDReporter(read func() (string, error)) error {
+	c.publicationMu.Lock()
+	defer c.publicationMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	b := &c.publicationBackend
+	if read == nil || b.accessKeyIDSHA256 != nil || !b.Identity.Enabled || b.Open == nil || !machines.ValidPublicationCredentialRole(b.Role) {
+		return errors.New("invalid publication credential report binding")
+	}
+	b.accessKeyIDSHA256 = read
+	return nil
+}
+
 func (c *Client) SetPublicationRuntime(runtime PublicationRuntime) error {
 	if runtime.Begin == nil || runtime.Lookup == nil || runtime.Reader == nil || runtime.Release == nil {
 		return errors.New("incomplete publication runtime")

@@ -216,7 +216,7 @@ func recordCollectionHandout(ctx context.Context, tx *sql.Tx, t PublicationTombs
 // recordCollectorRequest records, for an authenticated node, the identity it
 // reported with this request, so publication-retention can say why a due
 // tombstone it is not handed stays uncollected. It grants nothing.
-func (s *Store) recordCollectorRequest(ctx context.Context, leaf *x509.Certificate, reported *PublicationBackend, role string) error {
+func (s *Store) recordCollectorRequest(ctx context.Context, leaf *x509.Certificate, reported *PublicationBackend, role, accessKeyIDSHA256 string) error {
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -229,7 +229,7 @@ func (s *Store) recordCollectorRequest(ctx context.Context, leaf *x509.Certifica
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return e
 	}
-	if e = recordCollectorReport(ctx, tx, node, reported, role); e != nil {
+	if e = recordCollectorReport(ctx, tx, node, reported, role, accessKeyIDSHA256); e != nil {
 		return e
 	}
 	return tx.Commit()
@@ -238,11 +238,15 @@ func (s *Store) recordCollectorRequest(ctx context.Context, leaf *x509.Certifica
 // handOutPublicationCollection is the shared hand-out. pageLimit 0 hands out
 // a plan of any size (in-process callers); otherwise a plan needing more pages
 // than pageLimit is not started or renewed and nothing is handed out.
-func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend, role string, pageLimit int) (*PublicationCollectionPage, *PublicationCollection, error) {
+func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend, role, accessKeyIDSHA256 string, pageLimit int) (*PublicationCollectionPage, *PublicationCollection, error) {
 	if role != "" && !ValidPublicationCredentialRole(role) {
 		return nil, nil, ErrInvalid
 	}
-	if e := s.recordCollectorRequest(ctx, leaf, reported, role); e != nil {
+	if accessKeyIDSHA256 != "" && (pageLimit != 0 || !commandHash.MatchString(accessKeyIDSHA256) ||
+		reported == nil || !reported.valid() || role == "") {
+		return nil, nil, ErrInvalid
+	}
+	if e := s.recordCollectorRequest(ctx, leaf, reported, role, accessKeyIDSHA256); e != nil {
 		return nil, nil, e
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -385,7 +389,14 @@ func (s *Store) NextPublicationCollectionPage(ctx context.Context, leaf *x509.Ce
 // node's backend file names ("" for none). The role is evidence only: it is
 // shown next to the administrator's holder record and changes no hand-out.
 func (s *Store) NextPublicationCollectionPageWithRole(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend, role string) (*PublicationCollectionPage, error) {
-	page, _, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, role, 0)
+	return s.NextPublicationCollectionPageWithCredentialReport(ctx, leaf, backend, reported, role, "")
+}
+
+// NextPublicationCollectionPageWithCredentialReport stores optional node-reported
+// evidence for administrators. It never authenticates the credential, authorizes
+// a collector or establishes that the provider disabled an earlier credential.
+func (s *Store) NextPublicationCollectionPageWithCredentialReport(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend, role, accessKeyIDSHA256 string) (*PublicationCollectionPage, error) {
+	page, _, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, role, accessKeyIDSHA256, 0)
 	return page, e
 }
 
@@ -398,7 +409,7 @@ func (s *Store) NextPublicationCollectionSinglePage(ctx context.Context, leaf *x
 // NextPublicationCollectionSinglePageWithRole is NextPublicationCollectionSinglePage
 // that also records the reported credential role (evidence only).
 func (s *Store) NextPublicationCollectionSinglePageWithRole(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend, role string) (*PublicationCollection, error) {
-	_, c, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, role, 1)
+	_, c, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, role, "", 1)
 	return c, e
 }
 

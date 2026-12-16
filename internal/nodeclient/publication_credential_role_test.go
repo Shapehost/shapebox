@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -71,6 +72,9 @@ func TestPublicationCredentialRoleReportAndSweep(t *testing.T) {
 				t.Fatalf("%d collection requests", len(bodies))
 			}
 			body := bytes.TrimSpace(bodies[0])
+			if bytes.Contains(body, []byte("access_key_id_sha256")) {
+				t.Fatal("unexpected digest in legacy request")
+			}
 			// An older control plane decodes strictly without credential_role.
 			var old struct {
 				Backend *machines.PublicationBackend `json:"backend,omitempty"`
@@ -95,6 +99,98 @@ func TestPublicationCredentialRoleReportAndSweep(t *testing.T) {
 	for _, bad := range []string{"owner", "Collector", " publisher"} {
 		if cl.SetPublicationCredentialRole(bad) == nil {
 			t.Errorf("role %q accepted", bad)
+		}
+	}
+}
+
+func TestPublicationAccessKeyIDReport(t *testing.T) {
+	identity := machines.PublicationBackend{ID: "test-store", ConfigSHA256: strings.Repeat("1", 64), Scope: "local", Enabled: true}
+	var mu sync.Mutex
+	var bodies []string
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/nodes/publications/cancellation-next":
+			io.WriteString(w, `{"cancellation":null}`)
+		case "/v1/nodes/publications/next":
+			io.WriteString(w, `{"command":null}`)
+		case "/v1/nodes/publications/collection-next":
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			mu.Lock()
+			bodies = append(bodies, string(raw))
+			count := len(bodies)
+			mu.Unlock()
+			if count == 1 {
+				http.Error(w, "strict old control plane", 400)
+				return
+			}
+			io.WriteString(w, `{"collection_page":null}`)
+		default:
+			t.Error("unexpected request", r.URL.Path)
+		}
+	}))
+	c := open()
+	defer c.Close()
+	c.mu.Lock()
+	c.cfg.PublicationReconciliation = true
+	c.mu.Unlock()
+	factory := func(context.Context) (snapshotpublication.Backend, func(), error) {
+		t.Fatal("publisher should not open backend on idle poll")
+		return nil, nil, nil
+	}
+	reports := 0
+	value := strings.Repeat("a", 64)
+	var readErr error
+	read := func() (string, error) { reports++; return value, readErr }
+	if c.SetPublicationAccessKeyIDReporter(read) == nil {
+		t.Fatal("accepted unbound reader")
+	}
+	if err := c.SetPublicationBackend(identity, factory); err != nil {
+		t.Fatal(err)
+	}
+	if c.SetPublicationAccessKeyIDReporter(read) == nil {
+		t.Fatal("accepted reader without role")
+	}
+	if err := c.SetPublicationCredentialRole("publisher"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetPublicationAccessKeyIDReporter(read); err != nil {
+		t.Fatal(err)
+	}
+	if c.SetPublicationAccessKeyIDReporter(nil) == nil || c.SetPublicationCredentialRole("") == nil || c.SetPublicationBackend(identity, factory) == nil {
+		t.Fatal("silently dropped report binding")
+	}
+	if reports != 0 {
+		t.Fatal("read credentials at setup")
+	}
+	if err := c.ReconcilePublications(t.Context()); err == nil {
+		t.Fatal("old server rejection swallowed")
+	}
+	value = strings.Repeat("b", 64)
+	if err := c.ReconcilePublications(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", strings.Repeat("A", 64), "private-sentinel", strings.Repeat("a", 63), strings.Repeat("a", 65), strings.Repeat("c", 64)} {
+		value = bad
+		if value == strings.Repeat("c", 64) {
+			readErr = errors.New("private-sentinel")
+		}
+		if err := c.ReconcilePublications(t.Context()); err == nil || strings.Contains(err.Error(), "private-sentinel") {
+			t.Fatal("invalid report allowed or reader error exposed")
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if reports != 8 || len(bodies) != 2 {
+		t.Fatalf("unexpected reads %d or polls %d", reports, len(bodies))
+	}
+	backend, _ := json.Marshal(identity)
+	for i, digest := range []string{strings.Repeat("a", 64), strings.Repeat("b", 64)} {
+		want := `{"backend":` + string(backend) + `,"paged":true,"credential_role":"publisher","access_key_id_sha256":"` + digest + `"}`
+		if bodies[i] != want {
+			t.Fatal("unexpected report body or digest-less fallback")
 		}
 	}
 }
