@@ -2,7 +2,7 @@
 
 Supply the independently recorded digest of the authenticated manifest and
 the private, quiescent extraction directory. This offline reader checks the
-four files used for source comparison. Signature, archive and SPDX verification
+eight files used for source comparison. Signature, archive and SPDX verification
 remain the responsibility of the release verifier.
 """
 import hashlib
@@ -14,11 +14,12 @@ import stat
 
 
 _FIELDS = ('format', 'product', 'version', 'source_commit', 'go_version', 'os', 'arch', 'key_id', 'archive', 'files')
+BINARIES = ('control-plane', 'control-plane-recovery', 'guest-agent', 'node-agent', 'shapebox')
 _LIMITS = {
     'LICENSE': 64 << 10,
     'NOTICE': 64 << 10,
     'THIRD_PARTY_NOTICES': 128 << 20,
-    'sbom/control-plane.spdx.json': 4 << 20,
+    **{'sbom/' + name + '.spdx.json': 4 << 20 for name in BINARIES},
 }
 
 
@@ -61,11 +62,11 @@ def _entries(files):
         raise ValueError('oversized release or missing source evidence')
     binaries = {name[4:] for name in entries if name.startswith('bin/')}
     sboms = {name for name in entries if name.startswith('sbom/')}
-    if (any('/' in binary for binary in binaries)
+    if (binaries != set(BINARIES)
             or sboms != {'sbom/' + binary + '.spdx.json' for binary in binaries}):
         raise ValueError('manifest binary and SBOM entries differ')
     for name in sboms | _LIMITS.keys():
-        if entries[name]['mode'] != 0o644 or not 1 <= entries[name]['size'] <= _LIMITS.get(name, 4 << 20):
+        if entries[name]['mode'] != 0o644 or not 1 <= entries[name]['size'] <= _LIMITS[name]:
             raise ValueError('invalid evidence size or mode')
     return entries
 
@@ -85,7 +86,7 @@ def _read(directory, name, entry):
 
 
 def check_manifest(manifest: bytes, manifest_sha256: str, extracted: Path) -> tuple[str, dict[str, bytes]]:
-    """Return the full source commit and four byte strings or raise ValueError."""
+    """Return the full source commit and eight byte strings or raise ValueError."""
     if (not isinstance(manifest, bytes) or len(manifest) > 64 << 10 or not _digest(manifest_sha256)
             or hashlib.sha256(manifest).hexdigest() != manifest_sha256):
         raise ValueError('invalid authenticated manifest digest or size')
@@ -117,8 +118,10 @@ def check_manifest(manifest: bytes, manifest_sha256: str, extracted: Path) -> tu
             result = {name: _read(root, name, entries[name]) for name in _LIMITS if '/' not in name}
             sbom = os.open('sbom', flags, dir_fd=root)
             try:
-                name = 'sbom/control-plane.spdx.json'
-                result[name] = _read(sbom, 'control-plane.spdx.json', entries[name])
+                for binary in BINARIES:
+                    filename = binary + '.spdx.json'
+                    name = 'sbom/' + filename
+                    result[name] = _read(sbom, filename, entries[name])
             finally:
                 os.close(sbom)
         finally:

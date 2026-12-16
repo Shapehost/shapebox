@@ -181,13 +181,24 @@ python3 -IB scripts/lab/release_source_check.py \
 ```
 
 The checker supports the current Linux AMD64 format 4 and reviewed noVNC
-1.7.0 patch set. It checks four extracted files against the pinned
-manifest before contacting GitHub. It reads the public main reference
+1.7.0 patch set. Before contacting GitHub it compares eight extracted files
+with the authenticated manifest. These are the five SPDX documents,
+`LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`. It reads the public main reference
 and downloads ten files over anonymous HTTPS with no redirects.
 It compares the five files above, three additional licence files for
 pako, xterm.js and addon-fit, and two version records with Git at the
 release commit. It checks the source link, patch list, control-plane
 SPDX entries and attributed licence text in the notices.
+
+The [Go comparison](../scripts/lab/release_source_go.py) checks all five
+programs against `go.sum` from local Git at the release commit. Each Go module
+must have its full module hash, a matching static link in each consuming
+program's SPDX document and a matching combined notice row. The standard
+library must appear for every program. The checker compares recognized
+licence labels across the SPDX comments, notice inventory and attribution
+groups. Shared licence text can cover several modules. This comparison does
+not independently extract build information from the executables or verify
+upstream licence text. See the [local replay](reports/m7-05-go-notices-2026-12-16.md).
 
 Use `internal/httpapi/vendor/manifest.json` for the xterm.js and
 addon-fit versions and `internal/httpapi/vendor/novnc/vendor/pako/README.md`

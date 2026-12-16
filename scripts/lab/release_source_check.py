@@ -17,6 +17,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_source_manifest import check_manifest
+from release_source_go import check_go_notices
 from release_source_notices import PUBLIC_PATHS, check_notices
 
 REPO = 'Shapehost/shapebox'
@@ -48,6 +49,7 @@ def git(*args):
 
 def compare(manifest, pin, extracted):
     commit, files = check_manifest(manifest, pin, extracted)
+    go_checks = check_go_notices(commit, files, git('cat-file', 'blob', commit + ':go.sum'))
     ref = json.loads(fetch('api.github.com', '/repos/' + REPO + '/git/ref/heads/main'))
     if not isinstance(ref, dict) or ref.get('ref') != REF or not isinstance(ref.get('object'), dict):
         raise ValueError('unexpected public reference')
@@ -67,7 +69,7 @@ def compare(manifest, pin, extracted):
     checks = check_notices(commit, public, files['THIRD_PARTY_NOTICES'], files['sbom/control-plane.spdx.json'])
     return dict(checked_utc=datetime.now(timezone.utc).isoformat(), public_ref=REF, public_tip=tip,
                 source_commit=commit, source_url='https://github.com/' + REPO + '/commit/' + commit,
-                manifest_sha256=pin, review_required=True, notice_checks=checks,
+                manifest_sha256=pin, review_required=True, notice_checks=checks, go_checks=go_checks,
                 public_sha256={k: hashlib.sha256(v).hexdigest() for k, v in public.items()})
 
 
