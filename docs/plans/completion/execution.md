@@ -3857,3 +3857,16 @@ scenarios. The temporary VM was removed. Installed browser gates remain open.
   rejected incomplete cleanup and deletion evidence for an earlier
   resume. All 54 isolated Linux tests passed. Installed cycles and
   independent witness acceptance remain open.
+
+### M1 packaging and revocation review on 16 December 2026
+
+[M1-03](../../reports/m1-packaging-2026-12-16.md) met its implementation
+criteria at `9545c0926`. The Paris archive reproduced exactly. Interactive
+ARM64 Compose, extraction and dashboard asset comparisons also passed
+at `9bfc38418`. M1 exit and release signing custody remain open.
+
+At `ebc74b6ae`, the [R4 observer](../../reports/m1-format4-2026-12-13.md)
+reduced its pre-exit wait to 200 ms. A simulated 15 ms read now observed
+the exit in 214 ms instead of 264 ms. The acceptance limit remains
+250 ms. All 36 tests passed three times with race detection. Installed
+revocation, status 77 and controlled restart remain open.
