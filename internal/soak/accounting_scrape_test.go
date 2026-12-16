@@ -11,12 +11,23 @@ import (
 func TestAccountingScrapeEvidence(t *testing.T) {
 	valid := map[string]float64{"shapebox_capacity_reserved_machines": 1, "shapebox_observability_snapshot_timestamp_seconds": 100}
 	addResourceGauges(valid)
+	// A duplicate reporting an incident before the ordinary zero must
+	// survive the round trip as invalid evidence, never as a clean zero.
+	valid["shapebox_node_host_oom_kills_total"] = 0
+	valid["shapebox_node_helper_cgroup_oom_kills_total"] = 0
+	valid["shapebox_metrics_series_refused_total"] = 0
 	var body strings.Builder
 	for k, v := range valid {
 		fmt.Fprintf(&body, "%s %g\n", k, v)
 	}
 	for _, tc := range []struct{ name, extra, category, failed string }{
 		{"unrelated NaN", "unrelated NaN", "", ""},
+		{"hidden host kill", "shapebox_node_host_oom_kills_total 1", "invalid_host_oom_kills", "host_oom_kills"},
+		{"hidden helper kill", "shapebox_node_helper_cgroup_oom_kills_total 1", "invalid_helper_oom_kills", "helper_oom_kills"},
+		{"hidden refusal", "shapebox_metrics_series_refused_total 1", "invalid_series_refused", "series_refused"},
+		{"unreadable host counter", "shapebox_node_host_oom_kills_total NaN", "invalid_host_oom_kills", "host_oom_kills"},
+		{"unreadable helper counter", "shapebox_node_helper_cgroup_oom_kills_total +Inf", "invalid_helper_oom_kills", "helper_oom_kills"},
+		{"unreadable refusal counter", "shapebox_metrics_series_refused_total -Inf", "invalid_series_refused", "series_refused"},
 		{"conflicting count", `shapebox_storage_holds{kind="snapshot"} 2`, invalidHolds, "hold_evidence"},
 		{"zero overwrites disk", `shapebox_storage_holds_disk_mib{kind="snapshot"} 25`, invalidHolds, "hold_evidence"},
 		{"unexpected nonfinite kind", `shapebox_storage_holds{kind="other"} NaN`, invalidHolds, "hold_evidence"},
@@ -67,5 +78,32 @@ func TestAccountingScrapeEvidence(t *testing.T) {
 				t.Fatal(rep.Checks)
 			}
 		})
+	}
+}
+
+// A later tenant can supply a clean final observation for a shared target,
+// but cannot resolve a malformed counter in the first tenant's last scrape.
+func TestCombinedSoakInvalidIncidentScrape(t *testing.T) {
+	a, b := overlapping()
+	dir := writeRun(t, a)
+	editSamples(t, dir, func(samples []Sample) []Sample {
+		last := &samples[len(samples)-1]
+		last.OK, last.Values, last.Error = false, nil, "invalid_host_oom_kills"
+		return samples
+	})
+	peer := writeRun(t, b)
+	for _, order := range [][]string{{dir, peer}, {peer, dir}} {
+		rep, err := Combine(order)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := check(rep, "host_oom_kills"); c == nil || c.Status != "fail" || rep.Pass {
+			t.Fatalf("malformed counter hidden by peer: %+v", rep.Checks)
+		}
+		for _, c := range rep.Checks {
+			if c.Status == "fail" && c.Name != "host_oom_kills" {
+				t.Fatalf("unexpected failure: %+v", c)
+			}
+		}
 	}
 }

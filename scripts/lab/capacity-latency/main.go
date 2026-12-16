@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/metrics"
 	"github.com/shapehost/shapebox/internal/soak"
@@ -54,7 +55,8 @@ func clients(info soak.RunInfo, events []soak.Event) ([]latency, error) {
 				continue
 			}
 			if e.Phase != soak.PhaseSteady || e.Time.Before(info.SteadyStart) || e.Time.After(info.DrainStart) ||
-				e.Seconds < 0 || e.Seconds > info.DrainStart.Sub(info.SteadyStart).Seconds() || (e.Outcome != "success" && e.Outcome != "failure") {
+				e.Seconds < 0 || e.Seconds > e.Time.Sub(info.SteadyStart).Seconds() ||
+				(e.Outcome != "failure" && (e.Outcome != "success" || e.Error != "")) {
 				return nil, invalid
 			}
 			if e.Outcome == "success" {
@@ -232,55 +234,50 @@ func sameJSON(actual any, recorded jsontext.Value) bool {
 // order. Require a real steady observation for every configured target,
 // as recorded_run does, and bracket the chosen HTTP window with the run.
 func observed(info soak.RunInfo, samples []soak.Sample, target string) bool {
-	steady := make(map[string]bool)
+	type cursor struct {
+		last   time.Time
+		phase  int
+		steady bool
+	}
+	byTarget := make(map[string]*cursor)
 	for _, name := range info.Targets {
-		if _, exists := steady[name]; exists || name == "" {
+		if byTarget[name] != nil || name == "" {
 			return false
 		}
-		steady[name] = false
+		byTarget[name] = &cursor{last: info.Started}
 	}
-	last := info.Started
+	// A failed scrape still occupies a position in the target's sequence.
+	phases := map[string]int{soak.PhaseBaseline: 1, soak.PhaseSteady: 2, soak.PhaseDrain: 3, soak.PhaseFinal: 4}
 	for _, s := range samples {
-		if _, exists := steady[s.Target]; !exists {
+		c := byTarget[s.Target]
+		phase := phases[s.Phase]
+		if c == nil || phase == 0 || phase < c.phase || s.Time.Before(c.last) || s.Time.After(info.Finished) ||
+			(s.OK && s.Error != "") {
+			return false
+		}
+		c.last, c.phase = s.Time, phase
+		if s.Phase == soak.PhaseBaseline && s.Time.After(info.SteadyStart) ||
+			s.Phase != soak.PhaseBaseline && s.Time.Before(info.SteadyStart) {
 			return false
 		}
 		if !s.OK {
 			continue
 		}
-		if s.Phase == soak.PhaseSteady && len(s.Values) > 0 &&
-			!s.Time.Before(info.SteadyStart) && !s.Time.After(info.DrainStart) {
-			steady[s.Target] = true
+		if s.Phase == soak.PhaseSteady && len(s.Values) > 0 && !s.Time.After(info.DrainStart) {
+			c.steady = true
 		}
-		if s.Target != target {
-			continue
-		}
-		if len(s.Values) == 0 || s.Time.Before(last) || s.Time.After(info.Finished) {
-			return false
-		}
-		last = s.Time
-		switch s.Phase {
-		case soak.PhaseBaseline:
-			if s.Time.After(info.SteadyStart) {
-				return false
-			}
-		case soak.PhaseSteady:
-			if s.Time.Before(info.SteadyStart) || s.Time.After(info.DrainStart) {
-				return false
-			}
-		case soak.PhaseDrain, soak.PhaseFinal:
-			if s.Time.Before(info.DrainStart) {
-				return false
-			}
-		default:
+		if s.Target == target && (len(s.Values) == 0 ||
+			s.Phase == soak.PhaseSteady && s.Time.After(info.DrainStart) ||
+			(s.Phase == soak.PhaseDrain || s.Phase == soak.PhaseFinal) && s.Time.Before(info.DrainStart)) {
 			return false
 		}
 	}
-	for _, ok := range steady {
-		if !ok {
+	for _, c := range byTarget {
+		if !c.steady {
 			return false
 		}
 	}
-	return steady[target]
+	return byTarget[target] != nil
 }
 
 func measure(dir, target string) (appendix, error) {
