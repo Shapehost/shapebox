@@ -50,13 +50,19 @@ The CLI expects one each of `id`, `event` and `data` in a notification
 frame. The JSON payload requires exactly the four fields shown above,
 with an explicit revision even for the first event. A malformed complete
 frame leaves the last verified cursor unchanged. An incomplete frame at
-EOF remains eligible for redelivery.
+EOF remains eligible for redelivery. The CLI counts the actual wire bytes
+toward the 2 KiB frame limit, including both bytes of CRLF. A fragment
+without a final newline carries no extra terminator charge.
 
 The dashboard checks the original EventSource data before deduplicating
 by cursor. For this flat four-field payload, it checks the decoded field
 names and counts the four JSON member separators outside quoted strings.
-This catches repeated names even when escaped. A change to nested payloads
-or extra fields requires updating both clients. Native EventSource exposes
+This catches repeated names even when escaped. Both clients require the
+original revision token to match the cursor's canonical decimal number.
+For example, the dashboard rejects `1e-500` even though JavaScript converts
+it to zero and could otherwise discard it as a replay of revision zero.
+A change to nested payloads or extra fields requires updating both clients.
+Native EventSource exposes
 the parsed event, so the dashboard cannot inspect repeated SSE header
 lines that the browser has already combined or discarded.
 

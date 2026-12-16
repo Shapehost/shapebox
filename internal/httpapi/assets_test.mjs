@@ -729,6 +729,23 @@ test('SSE validates the original four fields before deduplicating a notification
  }
 });
 
+test('SSE reconnect refuses a replay whose numeric token rounds to the last revision',async()=>{
+ for(const token of ['-0','0.0','0e0','1e-500']){
+  const {a,m}=await watchedApp(),stream=a.streams[0];
+  queueWatch(a,m);notify(stream,0);await settle();
+  queueWatch(a,m);stream.onerror();await settle();
+  const raw=String.raw`{"operation_id":"op1","type":"operation.requested","created_at":"2026-11-11T12:00:00Z","\u0072evision": ${token} }`;
+  assert.equal(JSON.parse(raw).revision===0,true);
+  queueWatch(a,m);
+  stream.handlers.operation({data:raw,lastEventId:'v1:cDE:b3Ax:0'});
+  await settle();
+  assert.equal(stream.closed,true,token);
+  assert.match(a.get('machine-message').textContent,/history could not be verified/);
+  assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/op1');
+  assert.equal(a.run('operationDone'),false);
+ }
+});
+
 test('operation notification shape check counts only unquoted separators within the payload bound',async()=>{
  const a=app();await settle();
  const parse=raw=>a.run('parseOperationNotification('+JSON.stringify(raw)+')');

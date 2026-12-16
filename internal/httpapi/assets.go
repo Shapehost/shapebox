@@ -420,7 +420,13 @@ function parseOperationNotification(raw){
  for(let i=0;i<raw.length;i++){
   if(quoted&&raw[i]==='\\'){i++;continue;}
   if(raw[i]==='"')quoted=!quoted;
-  else if(!quoted&&raw[i]===':')members++;
+  else if(!quoted&&raw[i]===':'){
+   if(++members>4)throw Error();
+   // Only revision is unquoted. Check its original decimal token before
+   // rounding or underflow can turn a malformed replay into a duplicate.
+   const value=raw.slice(i+1).trimStart();
+   if(value[0]!=='"'&&value.split(/[\s,}]/,1)[0]!==String(data.revision))throw Error();
+  }
  }
  if(members!==4)throw Error();
  return data;

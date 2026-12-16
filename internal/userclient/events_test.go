@@ -96,6 +96,34 @@ func TestOperationEventMalformedCompletedLinesAndOversizeTail(t *testing.T) {
 	}
 }
 
+func TestOperationEventWireSizeAcrossReconnect(t *testing.T) {
+	first := eventFixture("p", "op", 0)
+	second := strings.ReplaceAll(eventFixture("p", "op", 1), "\n", "\r\n")
+	// Count both bytes of every CRLF, including the final blank line.
+	padded := ":" + strings.Repeat("x", 2048-len(second)-3) + "\r\n" + second
+	for _, tc := range []struct {
+		name, tail string
+		invalid    bool
+	}{
+		{"oversize CRLF frame", ":" + padded, true},
+		{"unfinished line at bound", ":" + strings.Repeat("x", 2047), false},
+		{"unfinished line above bound", ":" + strings.Repeat("x", 2048), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, revision, calls := "", int64(-1), 0
+			refresh := func(int64) (bool, error) { calls++; return false, nil }
+			_, err := readOperationEvents(strings.NewReader(first+tc.tail), "p", "op", &cursor, &revision, refresh)
+			if (err != nil) != tc.invalid || errors.Is(err, errEventTransport) || cursor != "v1:cA:b3A:0" || revision != 0 || calls != 1 {
+				t.Fatalf("tail bytes=%d cursor=%q revision=%d refreshes=%d err=%v", len(tc.tail), cursor, revision, calls, err)
+			}
+			_, err = readOperationEvents(strings.NewReader(padded), "p", "op", &cursor, &revision, refresh)
+			if err != nil || cursor != "v1:cA:b3A:1" || revision != 1 || calls != 2 {
+				t.Fatalf("exact fit replay: cursor=%q revision=%d refreshes=%d err=%v", cursor, revision, calls, err)
+			}
+		})
+	}
+}
+
 func TestOperationEventCursorAdvancesOnlyAfterSnapshot(t *testing.T) {
 	cursor := ""
 	revision := int64(-1)
