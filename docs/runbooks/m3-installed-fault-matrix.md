@@ -380,6 +380,16 @@ SHAPEBOX_TEST_PTY_WRITE_PROBE=pipe go test -count=1 -race \
   -run '^TestPTYWriteProbe$' ./internal/guestprotocol
 ```
 
+In both opt-in Go tests, the peer copies its two encoded replies into
+memory as it writes them. Python acknowledges completion of the timed
+observation with a single `!` after the two challenges. This marker belongs
+only to the test harness. During test cleanup Go sends the SHA-256 and
+the original reply bytes through a separate inherited pipe. Python
+compares them with its host record using `review_pair`. A refusal fails
+the Go test. The Linux test checks the 750 ms bound and finishes both
+PTY operations before this transfer. The two-second process deadline
+includes transcript review.
+
 Both pipe variants simulate process status. Matching the wire format
 does not authenticate a peer or prove a write was pending at a service
 exit. No installed drill is enabled by these tests.

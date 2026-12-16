@@ -169,12 +169,26 @@ def check_go_probe():
     probe = witness.PipeProbe(1, 0)
     child = Mock(spec=witness.subprocess.Popen, pid=123, returncode=-9)
     child.poll.side_effect = [None, None, -9]
+    deadline = time.monotonic_ns() + 10**9
     finish = witness.before_exit(child, probe, guest_boot_id=boot, request_sha256=digest,
-                                 deadline_ns=time.monotonic_ns()+10**9)
+                                 deadline_ns=deadline)
     result = finish()
     witness.require(result['write_id'] == invocation)
     for flag in ('brw25_complete', 'pending_at_exit_verified', 'installed_crash_verified'):
         witness.require(result[flag] is False)
+    # This marker ends the timed exchange. Go sends the exact peer bytes
+    # on a separate inherited pipe only at test cleanup.
+    witness.require(os.write(1, b'!') == 1)
+    raw = witness.record_line(result)
+    with os.fdopen(3, 'rb') as records:
+        pin = records.readline(66)
+        witness.require(len(pin) == 65 and pin.endswith(b'\n'))
+        transcript = records.read(1025)
+    reviewed = witness.review_pair(raw, transcript, report_sha256=hashlib.sha256(raw).hexdigest(),
+                                   transcript_sha256=pin[:-1].decode('ascii'), old_pid=child.pid,
+                                   guest_boot_id=boot, request_sha256=digest, deadline_ns=deadline)
+    witness.require(reviewed == dict(scope='observer_probe_consistency_only', brw25_complete=False,
+                                    pending_at_exit_verified=False, installed_crash_verified=False))
 
 
 if __name__ == '__main__':
