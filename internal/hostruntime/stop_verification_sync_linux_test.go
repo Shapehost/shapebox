@@ -29,11 +29,14 @@ func TestStopVerificationDiskSync(t *testing.T) {
 		{"queued_launch", 0, true},
 		{"queued_prepared", 0, true},
 		{"queued_network", 0, true},
+		{"pending_route", 0, true},
+		{"pending_identity_lock", 0, true},
 		{"checkpoint", 0, true},
 		{"successor", 0, true},
 		{"replace_route_after_root", 1, true},
 		{"replace_route_after_workspace", 2, true},
 		{"change_disk_final_scan_after_workspace", 2, true},
+		{"change_cgroup_final_scan_after_workspace", 2, true},
 		{"cancel_route_after_workspace", 2, true},
 		{"expire_route_after_workspace", 2, true},
 		{"wrong_challenge", 0, false},
@@ -117,6 +120,15 @@ func TestStopVerificationDiskSync(t *testing.T) {
 					check(os.WriteFile(path+".tmp", raw, 0600))
 					check(os.Rename(path+".tmp", path))
 				}
+				switch tc.name {
+				case "pending_route":
+					replaceRoute()
+				case "pending_identity_lock":
+					replacement, err := persistentLock(t.TempDir())
+					check(err)
+					defer replacement.Close()
+					f.identityLock = replacement
+				}
 				oldOpen := fleetOpenedHook
 				defer func() { fleetOpenedHook = oldOpen }()
 				afterWorkspace, finalScan := false, false
@@ -148,6 +160,9 @@ func TestStopVerificationDiskSync(t *testing.T) {
 					}
 					if afterWorkspace && op.Done && op.Label == "read:"+s.id+".json" {
 						finalScan = true
+						if tc.name == "change_cgroup_final_scan_after_workspace" {
+							s.cg = ""
+						}
 						if tc.name == "change_disk_final_scan_after_workspace" {
 							check(os.Chtimes(data, time.Unix(1, 0), time.Unix(1, 0)))
 						}
@@ -248,7 +263,7 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				_, err = metrics.Measure(ctx, "stop", func(run context.Context) (GenerationObservation, error) {
 					return GenerationObservation{}, f.verifyStopStorageLocked(run, m, signer.PublicKey(), approval)
 				})
-				if (tc.name == "exact" || tc.name == "cancel_route_after_workspace" || tc.name == "expire_route_after_workspace" || tc.name == "change_disk_final_scan_after_workspace") && !finalScan {
+				if (tc.name == "exact" || tc.name == "cancel_route_after_workspace" || tc.name == "expire_route_after_workspace" || strings.HasSuffix(tc.name, "_final_scan_after_workspace")) && !finalScan {
 					t.Fatal("missing final fleet scan")
 				}
 				expectedWork := 0

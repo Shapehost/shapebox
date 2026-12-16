@@ -121,7 +121,11 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bo
 	if !commandAtChallenge {
 		s.command = nil
 	}
-	_, err = s.challengeStopVerificationLocked(m, "node", strings.Repeat("f", 64), stop, proof, ErrPersistentSourceTimeout)
+	challenge := s.challengeStopVerificationLocked
+	if f != nil {
+		challenge = f.challengeStopStorageLocked
+	}
+	_, err = challenge(m, "node", strings.Repeat("f", 64), stop, proof, ErrPersistentSourceTimeout)
 	check(err)
 	s.command = command
 	return s.verification, guest

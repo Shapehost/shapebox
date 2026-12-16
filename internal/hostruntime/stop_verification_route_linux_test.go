@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 func TestStopVerificationFleetRoute(t *testing.T) {
-	for _, name := range []string{"exact", "closed", "missing_manager", "replaced_manager", "checkpoint", "session", "profile", "network_workspace", "runtime_lock", "identity_lock", "owner_lock", "fleet_lock", "owner_replaced", "fleet_replaced", "route_replaced", "link", "restart", "wrong_command", "restore", "cancel_final_open", "close_final_open", "during_read"} {
+	for _, name := range []string{"exact", "checkpoint_before_challenge", "closed", "missing_manager", "replaced_manager", "checkpoint", "session", "profile", "network_workspace", "runtime_lock", "identity_lock", "owner_lock", "fleet_lock", "owner_replaced", "fleet_replaced", "route_replaced", "link", "restart", "wrong_command", "restore", "cancel_final_open", "close_final_open", "during_read"} {
 		t.Run(name, func(t *testing.T) {
 			f := fleetTestFixture(t)
 			f.mu.Lock()
@@ -41,6 +43,20 @@ func TestStopVerificationFleetRoute(t *testing.T) {
 			stop := strings.Repeat("d", 32)
 			proof, err := guest.Shutdown(t.Context(), ShutdownEvidence{Version: 1, StartOperationID: id, StartCommandSHA256: v.CommandSHA256, GuestBootID: m.active.GuestBootID, StopOperationID: stop}, func(string, ShutdownEvidence) error { return nil })
 			check(err)
+			if name == "checkpoint_before_challenge" {
+				f.checkpointActivities = map[string]*fleetCheckpointActivity{id: {}}
+				for i := 0; i < 2; i++ {
+					request, err := f.challengeStopStorageLocked(m, "node", strings.Repeat("f", 64), stop, proof, ErrPersistentSourceTimeout)
+					if err != ErrRecoveryRequired || request != (executiongrant.StopVerificationRequest{}) {
+						t.Fatal("returned a challenge despite failed initial route pin", i, err)
+					}
+					if a := s.verification; a == nil || !a.spent || a.route != nil || guest.calls != 1 || !m.unfinishedShutdown {
+						t.Fatal("failed route pin did not retire the attempt")
+					}
+					delete(f.checkpointActivities, id)
+				}
+				return
+			}
 			_, err = s.challengeStopVerificationLocked(m, "node", strings.Repeat("f", 64), stop, proof, ErrPersistentSourceTimeout)
 			check(err)
 			a := s.verification

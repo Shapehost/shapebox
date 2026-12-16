@@ -17,6 +17,32 @@ func stopVerificationLive(now, created, deadline time.Time, approval executiongr
 		now.Before(created.Add(executiongrant.MaxLifetime)) && now.Before(deadline)
 }
 
+// Keep the route observed by the original helper before handing out the
+// challenge. Hold fleet.mu then manager.mu. A failed pin retires the slot
+// and cannot be repaired by constructing a new challenge on delivery.
+func (f *PersistentFleet) challengeStopStorageLocked(m *PersistentManager, node, generation, stop string, result ShutdownEvidence, failure error) (executiongrant.StopVerificationRequest, error) {
+	var zero executiongrant.StopVerificationRequest
+	if f == nil || m == nil {
+		return zero, ErrRecoveryRequired
+	}
+	s, ok := m.session.(*persistentSession)
+	if !ok || s == nil || f.managers[s.id] != m {
+		return zero, ErrRecoveryRequired
+	}
+	r, err := s.challengeStopVerificationLocked(m, node, generation, stop, result, failure)
+	if err != nil {
+		return zero, err
+	}
+	a := s.verification
+	route, err := f.pinStopRouteLocked(a)
+	if err != nil || !time.Now().Before(a.created.Add(executiongrant.MaxLifetime)) {
+		a.spent = true
+		return zero, ErrRecoveryRequired
+	}
+	a.route = route
+	return r, nil
+}
+
 // Private barrier only. The caller holds f.mu, then m.mu and the original
 // workspace lock. Never resolve a missing manager through a new route. Success does not authorize publication.
 // Generic cleanup can also mark the slot spent, so only a successful spend
@@ -45,8 +71,8 @@ func (f *PersistentFleet) verifyStopStorageLocked(ctx context.Context, m *Persis
 	if !live() {
 		return ErrRecoveryRequired
 	}
-	route, err := f.pinStopRouteLocked(a)
-	if err != nil || !live() {
+	route := a.route
+	if route == nil || route.fleet != f || route.attempt != a || route.recheckLocked() != nil || !live() {
 		return ErrRecoveryRequired
 	}
 	// Recheck the retained route after closing the verification descriptors.
@@ -137,8 +163,8 @@ func (f *PersistentFleet) verifyStopStorageLocked(ctx context.Context, m *Persis
 		return ErrRecoveryRequired
 	}
 	// A full fleet scan can block. Keep the disk descriptors open and
-	// compare their identities again after the scan.
-	if route.recheckLocked() != nil || !current() {
+	// compare disk identities and released resources again after the scan.
+	if route.recheckLocked() != nil || !current() || !resourcesAbsent() || !current() {
 		return ErrRecoveryRequired
 	}
 	return nil

@@ -20,6 +20,7 @@ type stopVerificationAttempt struct {
 	session  *persistentSession
 	lock     *os.File
 	original stopChallengeOwner
+	route    *stopRoutePin
 	request  executiongrant.StopVerificationRequest
 	proof    ShutdownEvidence
 	binding  [sha256.Size]byte
