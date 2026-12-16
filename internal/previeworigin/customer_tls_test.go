@@ -217,12 +217,91 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 		t.Fatal("late publication stalled")
 	}
 	handshake(hostA, renewedDER)
+	// Keep two connections open across withdrawal and a new publication.
+	open := func(project string, generation int64, port string, rotate bool) (*customerConnection, string) {
+		t.Helper()
+		host, err := sites.byProject[project].RouteHost(project, a, "app")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sc, cc := net.Pipe()
+		t.Cleanup(func() { sc.Close(); cc.Close() })
+		deadline := time.Now().Add(5 * time.Second)
+		if sc.SetDeadline(deadline) != nil || cc.SetDeadline(deadline) != nil {
+			t.Fatal("deadline")
+		}
+		c, err := listener.accept(sc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authority := host + port
+		if c.checkRoute(project, a, "app", generation, authority) == nil {
+			t.Fatal("accepted before handshake")
+		}
+		if rotate {
+			if err := publish(7, renewed, second); err != nil {
+				t.Fatal(err)
+			}
+		}
+		done := make(chan error, 1)
+		go func() { done <- c.conn.Handshake() }()
+		client := tls.Client(cc, &tls.Config{ServerName: host, RootCAs: roots, Time: listener.now})
+		clientErr := client.Handshake()
+		if serverErr := <-done; clientErr != nil || serverErr != nil {
+			t.Fatalf("handshake %v %v", clientErr, serverErr)
+		}
+		if err := c.checkRoute(project, a, "app", generation, authority); (err != nil) != rotate {
+			t.Fatalf("rotation=%v route error=%v", rotate, err)
+		}
+		return c, authority
+	}
+	left, leftHost := open(a, 11, "", false)
+	right, rightHost := open(b, 22, ":8443", false)
+	for _, err := range []error{
+		left.checkRoute(b, a, "app", 22, rightHost),
+		left.checkRoute(a, b, "app", 11, leftHost),
+		left.checkRoute(a, a, "other", 11, leftHost),
+		left.checkRoute(a, a, "app", 12, leftHost),
+		left.checkRoute(a, a, "app", 11, leftHost+":443"),
+		right.checkRoute(b, a, "app", 22, strings.TrimSuffix(rightHost, ":8443")),
+	} {
+		if err == nil {
+			t.Fatal("accepted mismatched request")
+		}
+	}
 	withdrawn = true
+	if left.checkRoute(a, a, "app", 11, leftHost) == nil || right.checkRoute(b, a, "app", 22, rightHost) != nil {
+		t.Fatal("withdrawal scope")
+	}
 	if err := publish(6, first, second); err == nil {
 		t.Fatal("withdrawn project published")
 	}
 	handshake(hostA, nil)
 	handshake(hostB, secondDER)
+	withdrawn = false
+	if err := publish(6, renewed, second); err != nil {
+		t.Fatal(err)
+	}
+	if right.checkRoute(b, a, "app", 22, rightHost) == nil {
+		t.Fatal("old connection survived publication")
+	}
+	open(b, 22, ":8443", true)
+	right, rightHost = open(b, 22, ":8443", false)
+	current := listener.current
+	listener.current = func(project, origin string, generation int64) bool {
+		listener.current = current
+		if err := publish(8, renewed, second); err != nil {
+			t.Fatal(err)
+		}
+		return current(project, origin, generation)
+	}
+	if right.checkRoute(b, a, "app", 22, rightHost) == nil {
+		t.Fatal("publication changed during review")
+	}
+	right, rightHost = open(b, 22, ":8443", false)
 	now = end
+	if right.checkRoute(b, a, "app", 22, rightHost) == nil {
+		t.Fatal("expired connection accepted")
+	}
 	handshake(hostB, nil)
 }
