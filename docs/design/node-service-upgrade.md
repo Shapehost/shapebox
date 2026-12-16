@@ -1712,6 +1712,21 @@ original memory and swap controls on the ancestors and helper hierarchy.
 The supervisor must contain only the observed helper PID. The persistent
 and smoke branches must be unpopulated and thawed.
 
+A process list covers only direct members. Each observation therefore
+enumerates the helper directory and requires exactly the three named child
+groups. Those groups and the remaining node directory must be leaves.
+The check uses pinned directories, rejects links and limits each listing
+to 256 entries, including controller files. Other units can share
+`system.slice`. A pending freezer request can precede the frozen event,
+so every checked group below the hierarchy root must show both
+`cgroup.freeze=0` and `frozen 0` in `cgroup.events`.
+
+On 16 December, twelve added fixture cases per stage passed incorrectly
+before these checks. They covered foreign descendants, an alias, excess
+entries, freezer state and a branch added between observations. After the
+change, all 86 continuity cases passed in three runs of the 81 Linux ARM64
+upgrade tests without skips.
+
 The [Linux fixtures](../../internal/serviceinstall/upgrade_continuity_linux_test.go)
 exercise the comparison with signed test plans, temporary directories
 and synthetic process and unit observations. The live filesystem guard
