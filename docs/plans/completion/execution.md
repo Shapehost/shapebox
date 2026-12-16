@@ -4259,6 +4259,12 @@ window separately, including overlap during pressure commands. The
 72-hour recording was synthetic. Installed soak and simultaneous
 physical copy evidence remain open.
 
+The soak race suite passed after reproducing four invalid reports.
+One capture started before the steady phase. Three others reused a
+worker, source machine or machine slot during admission. The checks
+allow reuse at the exact end of a claim and reject excess occupancy
+outside a clipped observation window.
+
 Across the soak, harness and guest protocol packages, 513 tests and
 subtests passed with the race detector. Both skipped Linux canaries
 passed twice in isolated Linux ARM64 alongside pressure and snapshot

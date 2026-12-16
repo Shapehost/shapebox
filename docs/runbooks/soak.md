@@ -1057,10 +1057,13 @@ overlap. The report keeps tenants separate even when their clocks agree.
   `inconsistent` means the records contradict the expected timing or
   ownership constraints. Neither status supports a concurrency claim.
 
-Concurrent waits and pressure commands need distinct machines within
-`max_machines`. If only restore actions create snapshots, each wait also
-reserves one slot for the fork. Mixed runs record both kinds of wait as
-`snapshot_create`, so the report can count only the distinct machines.
+A snapshot occupies its worker and source machine throughout admission
+and polling. The report checks those claims against pressure commands
+and other snapshots from the start of the steady phase, even outside
+the shared window. Only polling contributes to wait overlap. For runs
+where only restores create snapshots, each capture also reserves one
+fork slot under `max_machines`. In mixed runs the shared `snapshot_create`
+label identifies only the source machines.
 
 These observations describe outstanding client requests. A ready
 snapshot may already exist when polling begins. The [fleet snapshot

@@ -33,6 +33,7 @@ func TestSnapshotWaitEvidence(t *testing.T) {
 		"same worker":         func(e *Event) { e.Worker = 1 },
 		"same machine":        func(e *Event) { e.Machine = first.Machine },
 		"duplicate operation": func(e *Event) { e.Operation = first.Operation },
+		"before steady":       func(e *Event) { e.Seconds = 421 },
 		"duration":            func(e *Event) { e.Seconds = 1 },
 		"negative":            func(e *Event) { e.ClientWindow = &ClientWindow{-1, int64(time.Minute)} },
 		"after drain":         func(e *Event) { e.ClientWindow = &ClientWindow{9 * int64(time.Minute), 11 * int64(time.Minute)} },
@@ -53,7 +54,27 @@ func TestSnapshotWaitEvidence(t *testing.T) {
 	// Admission may overlap the previous readiness wait. Their waits touch only.
 	adjacent := other
 	adjacent.ClientWindow = &ClientWindow{5 * int64(time.Minute), 7 * int64(time.Minute)}
-	info.MaxMachines = 2
+	if got := snapshotWaits(info, []Event{first, adjacent}); got.Status != "measured" || got.DuringPressure != 0 || got.Peak != 1 || got.Overlap != 0 {
+		t.Fatalf("admission counted as pressure or wait: %+v", got)
+	}
+	for _, reuse := range []string{"worker", "machine", "slot"} {
+		run, next := info, adjacent
+		switch reuse {
+		case "worker":
+			next.Worker = first.Worker
+		case "machine":
+			next.Machine = first.Machine
+		case "slot":
+			run.MaxMachines = 2
+		}
+		if got := snapshotWaits(run, []Event{next, first, write}); got.Status != "inconsistent" {
+			t.Errorf("overlapping admission on %s: %+v", reuse, got)
+		}
+		next.Seconds = 120
+		if got := snapshotWaits(run, []Event{next, first, write}); got.Status != "measured" || got.Peak != 1 {
+			t.Errorf("adjacent admission on %s: %+v", reuse, got)
+		}
+	}
 	if got := snapshotWaits(info, []Event{adjacent, first, write}); got.Peak != 1 || got.DuringPressure != 1 {
 		t.Fatal(got)
 	}
