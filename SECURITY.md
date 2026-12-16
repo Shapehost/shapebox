@@ -24,7 +24,9 @@ Affected component and version (release tag and source commit from the signed ma
 
 ## Scope
 
-In scope are the control plane, node agent, guest agent, `shapebox`, the release/verification tooling and the packaging in this repository, when run on a [supported version combination](docs/supported-versions.md). Issues in upstream components (Firecracker, the Linux kernel, Go, PostgreSQL, Go modules and the vendored browser libraries) should also be reported upstream; the per-binary SBOMs and `THIRD_PARTY_NOTICES` in each release archive identify the exact versions shipped.
+In scope are the control plane, node agent, guest agent, `shapebox`, the release/verification tooling and the packaging in this repository, when run on a [supported version combination](docs/supported-versions.md). Please also report issues in upstream components to their maintainers.
+
+The [signed release archive](docs/signed-release-archives.md) includes per-binary SBOMs and `THIRD_PARTY_NOTICES` for Go, linked modules and vendored browser libraries. For Firecracker, jailer, Linux kernels and PostgreSQL, include the versions actually deployed. Distinguish the host kernel from the guest kernel. The [lab version records](docs/supported-versions.md#version-pins-recorded-in-the-repository) describe the test systems only.
 
 Tenant-visible limitations that are accepted for the beta are listed in [limitations for tenants](docs/tenant-limitations.md). Reports that one of them is worse than described are in scope.
 

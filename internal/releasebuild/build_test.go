@@ -69,7 +69,7 @@ func newSupplyFixture(t *testing.T, root, repo string) *supplyFixture {
 	}
 	raw, _ := json.Marshal(manifest)
 	writeTree(t, vendor, map[string]string{"manifest.json": string(raw)})
-	nv := map[string]string{"LICENSE.txt": "noVNC core files are licensed under the MPL 2.0.\n" + fixtureLicense, "core/rfb.js": "rfb", "vendor/pako/LICENSE": fixtureLicense, "vendor/pako/README.md": "based on pako version 1.0.3\n"}
+	nv := map[string]string{"LICENSE.txt": "noVNC core files are licensed under the MPL 2.0.\n" + fixtureLicense, "core/rfb.js": "rfb", "vendor/pako/LICENSE": fixtureLicense, "vendor/pako/README.md": "https://github.com/nodeca/pako, based on pako version 1.0.3.\n"}
 	writeTree(t, filepath.Join(vendor, "novnc"), nv)
 	hashes := map[string]string{}
 	for name, text := range nv {

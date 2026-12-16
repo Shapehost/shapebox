@@ -335,7 +335,7 @@ var xtermFiles = map[string]string{
 	"addon-fit.js": "@xterm/addon-fit", "addon-fit-LICENSE": "@xterm/addon-fit",
 }
 var xtermVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
-var pakoVersion = regexp.MustCompile(`(?m)\bbased on pako version ([0-9]+\.[0-9]+\.[0-9]+)\.?$`)
+var pakoVersion = regexp.MustCompile(`(?m)^https://github\.com/nodeca/pako, based on pako version ([0-9]+\.[0-9]+\.[0-9]+)\.$`)
 
 // vendoredComponents reads and verifies the vendored xterm.js/addon-fit and noVNC/pako provenance.
 func vendoredComponents(repo string) ([]*component, error) {
