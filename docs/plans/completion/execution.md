@@ -4191,3 +4191,32 @@ under restricted PostgreSQL grants. At `35b45c22d` all 46 release source
 tests passed. The [offline comparison](../../reports/m7-05-go-notices-2026-12-16.md#offline-build-information)
 verified 24 module ZIPs and 28 attributions across 12 distinct texts.
 Installed recovery and production signing remain open.
+
+### Android cycle timing, fork observations and soak coverage on 16 December
+
+At `eed8cb74a` the [Android acceptance driver](../../runbooks/android-managed-acceptance.md#reading-the-checkpoint-cycle-measurement)
+and CLI passed 78 top-level tests with and without race detection. A
+simulated two-cycle pilot accounted for a seven-second suspended wait
+per cycle and collection in the second cycle. Its timing cannot establish
+a window for installed Android. The 100 installed cycles remain open.
+
+At `79ded1ce8` 13 focused CLI tests passed under race detection, including
+[partial diagnostics](../../operator/diagnostics.md) and [fork refusal
+guidance](../../fork-semantics.md). At `2cdb94eb7` 20 desktop comparison
+tests passed, including [replay of both Linux profiles](../../runbooks/desktop-comparison.md).
+The original metadata differences remain unresolved.
+
+At `e695f5395` all 13 paired snapshot and publication restore fixture
+tests passed in an isolated Linux ARM64 container with Python 3.12 and
+e2fsprogs 1.47.0. Two ext4 images retained the queue after the source
+and fork diverged. The [identity checks](../../reports/m4-fork-queue-2026-12-14.md)
+used simulated guest reads. Installed boot and restart remain open.
+
+The [soak harness](../../runbooks/soak.md) and CLI passed 157 top-level
+tests with race detection on macOS ARM64. Both skipped Linux canary
+tests passed twice in the isolated container, as did the pressure command
+length test. Two runs of the actual default pressure command on tmpfs
+each produced a 268435456-byte file. These logical lengths do not
+measure physical disk pressure. The observation tests use synthetic
+timestamps. The 30-minute pilot and uninterrupted 72-hour run still
+require an installed environment and review.
