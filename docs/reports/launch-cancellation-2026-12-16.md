@@ -137,3 +137,30 @@ The container could not change cloned disk ownership. The retry fixture
 therefore stops before cloning. It covers neither an already prepared
 disk pair nor a completed guest launch. An in-flight route write can
 still finish after cancellation. Existing recovery rules apply.
+
+## Unix socket disconnect during generation verification
+
+The [Unix socket test](../../internal/localhelper/runtime_start_unix_test.go)
+sends a signed start request over HTTP to the runtime handler. A real
+client disconnect cancels the server request. When the start is the only
+waiter, the verifier receives cancellation and the handler waits for
+observer cleanup. The manager receives no start call.
+
+To exercise sharing, an earlier generation check holds the verifier while
+a start and a heartbeat queue for the next fresh check. Disconnecting the
+start leaves the heartbeat able to complete. Disconnecting the heartbeat
+leaves the start able to dispatch exactly once. Each case uses two checks
+in total, including the initial one.
+
+Ten shuffled runs passed with the race detector on macOS ARM64 using
+Go 1.27.3.
+
+```sh
+go test -race -count=10 -shuffle=on -run '^TestRuntimeStartUnix' ./internal/localhelper
+```
+
+The test uses the production coalescer and HTTP handlers with a scripted
+observer and a fake manager. The plain Unix listener does not exercise
+Linux peer credentials, installed disk verification or VM cleanup.
+HTTP carries the disconnect signal. The earlier deadline tests exercise
+the grant and request clocks inside the handler.
