@@ -3960,3 +3960,22 @@ invalid attribution cases and the vendored copy were checked. Release
 builder race tests, vet and documentation tests passed. The updated
 synthetic fixture changed only the control plane SPDX file under the
 prior builder. This does not establish production signing custody.
+
+### Disk and interaction evidence on 16 December 2026
+
+The [harness](../../../scripts/lab/README.md) records staged input
+hashes and retains network protection until cgroup removal is confirmed
+(`1a3ba6209`, M0-02). The smoke and XFS suites passed 17 tests locally.
+The [headroom replay](../../reports/release-n-lw8-disk-2026-12-13.md)
+at `1bfc21a16` covers 100 installed cycles and 31 post-exit readings.
+They span 60.008448 seconds but do not time reclamation (M0-05).
+The [disk review](../../reports/m0-09-disk-review-2026-12-16.md)
+at `5a6e66fb6` separates this run from the earlier incomplete resume,
+the network campaign and independent-host evidence (M0-09).
+
+The [interaction client](../../runbooks/m0-baseline-measurement-tools.md)
+at `8f647057e` verifies desktop receipts offline. It rejects clipped
+pointer geometry and checks session lifetime, quiet intervals and
+latency ranks. Three shuffled race runs passed 84 top-level test
+executions and vet passed. The loopback display supplies no installed
+latency baseline (M0-11). All four tasks remain in progress.
