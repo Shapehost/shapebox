@@ -4016,3 +4016,12 @@ twice. Ten Python tests required root-owned launcher bundles and
 were skipped. The tmpfs clone probe refused reflinks with EOPNOTSUPP.
 This covers the refusal path only. The Go checks exercised checkpoint
 clocks, guest handshakes, mixed replies, partial frames and deadlines.
+
+A follow-up at `0b5596b78` passed all 25 tests in
+[the disk launcher suite](../../../scripts/lab/test_checkpoint_disk_cycle_launcher.py)
+and [the network launcher suite](../../../scripts/lab/test_checkpoint_network_two_cycle_launcher.py)
+combined. Ten of these exercise the root-owned bundles skipped above.
+The isolated Linux container ran Python 3.12.16 as UID 0 with all
+capabilities dropped, networking disabled and temporary filesystems
+for the synthetic bundles. No host paths were mounted. The launchers
+used fixture entry points. No installed cycle ran.

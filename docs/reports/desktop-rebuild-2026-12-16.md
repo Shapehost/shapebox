@@ -36,3 +36,13 @@ At `07ba3d795af42322325a3ce9be2a5b31576f2674` the
 using Go 1.27.3 and GOAMD64 v1 produced the same size and SHA-256
 as the signed input above. A byte comparison with the agent staged
 for the replacement Android build passed. This covers the agent only.
+
+## First desktop build
+
+At 09:30:08 UTC the monitor observed a successful exit for
+`candidate-SDjdN59j`. The [desktop verification record](evidence/desktop-rebuild-2026-12-16/check-a.txt)
+confirms the embedded agent, enabled file stream service, 15 retained
+APT indexes and checksum list. The 4 GiB root digest changed from
+[15 December](evidence/desktop-rebuild-2026-12-15/check-a.txt).
+The 1 GiB data digest matched. This first check covers image contents
+only. No desktop session or guest workload ran.
