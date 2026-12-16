@@ -250,9 +250,13 @@ function machineControls(){const locked=!!machineRequest||machineBusy||!!recover
  el('machine-next').disabled=locked||!machineNext;
  el('machine-page').textContent='Page '+machinePages.length;
 }
-const forkFallback='No fork disclosure is available for this template or answer. A restore copies the root and data disks byte for byte, including application data and credentials; only platform identity (machine-id, hostname, SSH host keys) is reset.';
-function forkDisclosureText(d){return d&&typeof d==='object'&&d.version===1&&typeof d.summary==='string'&&d.summary.trim()?d.summary:forkFallback;}
-function templateFork(id){const t=templates.find(t=>t.id===id);return forkDisclosureText(t?.fork_disclosure??t?.android?.fork_disclosure);}
+const forkFallback='No fork disclosure is available for this template or answer. A restore cold-boots a new machine in the same project. It copies the root and data disks byte for byte, including application data and credentials such as tokens, private keys and user SSH keys. Android forks also copy device identifiers, signed-in accounts, keystore keys and ADB keys. Only platform identity is reset (machine-id, hostname, D-Bus machine-id, systemd random seed and SSH host keys). Memory and running processes are excluded.';
+function forkDisclosureText(d,fallback=forkFallback){
+ if(!d||d.version!==1||typeof d.summary!=='string')return fallback;
+ const summary=d.summary.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,' ');
+ return summary.trim()?summary:fallback;
+}
+function templateFork(id){const t=templates.find(t=>t.id===id);return forkDisclosureText(t?.fork_disclosure,forkDisclosureText(t?.android?.fork_disclosure));}
 function androidInfo(id){const t=templates.find(t=>t.id===id);return t?.android&&typeof t.android==='object'?t.android:null;}
 function androidLimitationsText(a){const l=a?.limitations;if(!l||l.version!==1||!Array.isArray(l.statements))return '';return '\nAndroid limitations:\n'+l.statements.filter(v=>typeof v==='string').slice(0,16).map(v=>'· '+v).join('\n');}
 function templateInfo(){const t=templates.find(t=>t.id===el('machine-template').value);if(!t){el('template-info').textContent='No templates are available in this project.';return;}const s=t.spec;el('template-info').textContent=s.vcpus+' vCPU · '+s.memory_mib+' MiB guest RAM\n'+s.overhead_mib+' MiB reserved runtime overhead · '+s.disk_mib+' MiB disk reservation'+(s.snapshot_mib?' · '+s.snapshot_mib+' MiB snapshot reservation':'')+'\nNetwork: '+(s.network_mode==='restricted_ipv4_egress'?'Restricted IPv4 egress; private networks and peer machines blocked':s.network_mode?'Unsupported network mode':'No network interface')+networkLimitsText(t.effective_network_limits)+androidLimitationsText(t.android);}

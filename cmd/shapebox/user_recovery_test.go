@@ -93,3 +93,25 @@ func TestSnapshotRecoveryHumanHistoricalDiskSizes(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestSnapshotRecoveryHumanForkDisclosureBeforeActions(t *testing.T) {
+	for _, raw := range []string{
+		`{"snapshots":[{"snapshot":{"id":"s"},"actions":{"restore":{"eligible":true}}}]}`,
+		`{"publications":[{"publication":{"id":"p"},"actions":{"restore":{"eligible":true}}}]}`,
+	} {
+		var out bytes.Buffer
+		if err := printSnapshotRecovery(&out, []byte(raw)); err != nil {
+			t.Fatal(err)
+		}
+		before, _, ok := strings.Cut(out.String(), "restore: request available")
+		if !ok || strings.Count(before, "Fork disclosure:") != 1 {
+			t.Fatal(out.String())
+		}
+		for _, phrase := range []string{"cold-boots", "same project", "root and data disks", "application data and credentials",
+			"user SSH keys", "Android forks", "device identifiers", "ADB keys", "Only platform identity", "SSH host keys", "Memory and running processes"} {
+			if !strings.Contains(before, phrase) {
+				t.Errorf("missing %q before restore in %s", phrase, out.String())
+			}
+		}
+	}
+}

@@ -15,6 +15,9 @@ func printSnapshotRecovery(out io.Writer, raw json.RawMessage) error {
 		return err
 	}
 	fmt.Fprintf(out, "Snapshot recovery — project %s\nObserved: %s\nCurrent reservations are MiB, not measured object sizes. Retention: manual; no automatic expiry.\nDeleting a local snapshot leaves its publications and their remote reservations in place.\nActions are advisory; admission rechecks access, readiness and capacity. Live capture unavailable.\n", v.ProjectID, v.ObservedAt.Format("2006-01-02T15:04:05Z07:00"))
+	if len(v.Snapshots) > 0 || len(v.Publications) > 0 {
+		fmt.Fprintln(out, "Fork disclosure:", forkScope)
+	}
 	actions := func(a map[string]machines.RecoveryAction) {
 		keys := make([]string, 0, len(a))
 		for key := range a {

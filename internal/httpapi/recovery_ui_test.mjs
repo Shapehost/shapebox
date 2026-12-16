@@ -38,10 +38,19 @@ test('recovery rows show the fork disclosure of each template, with a fixed fall
  a.run("projectID='project';canManage=true;templates="+JSON.stringify([{id:'linux',spec:{},fork_disclosure:linuxFork},{id:'android-old',spec:{},android:{fork_disclosure:androidFork}},{id:'android-new',spec:{},fork_disclosure:androidFork,android:{fork_disclosure:{version:1,summary:'nested ignored'}}},{id:'future',spec:{},fork_disclosure:{version:2,summary:'future'}},{id:'blank',spec:{},fork_disclosure:{version:1,summary:'  '}}])+";recoveryData="+JSON.stringify({restores:[],snapshots:[{snapshot:{id:'s-linux',state:'ready',template_id:'linux'}},{snapshot:{id:'s-old',state:'ready',template_id:'android-old'}},{snapshot:{id:'s-new',state:'ready',template_id:'android-new'}},{snapshot:{id:'s-gone',state:'ready',template_id:'gone'}},{snapshot:{id:'s-future',state:'ready',template_id:'future'}},{snapshot:{id:'s-blank',state:'ready',template_id:'blank'}}],publications:[{publication:{id:'p-linux',state:'verified',snapshot_id:'s-linux'}},{publication:{id:'p-orphan',state:'verified',snapshot_id:'deleted'}}]})+";renderRecovery()");
  const rows=a.get('recovery-list').children,fallback=a.run('forkFallback');
  assert.match(fallback,/application data and credentials/);assert.match(fallback,/byte for byte/);
+ for(const phrase of ['same project','Android forks','device identifiers','ADB keys','Only platform identity','SSH host keys','Memory and running processes'])assert.ok(fallback.includes(phrase),phrase);
  assert.deepEqual(rows.map(r=>[r.children[0].textContent,field(r,'Fork disclosure')]),[
   ['Snapshot s-linux',linuxFork.summary],['Snapshot s-old',androidFork.summary],['Snapshot s-new',androidFork.summary],['Snapshot s-gone',fallback],['Snapshot s-future',fallback],['Snapshot s-blank',fallback],
   ['Publication p-linux',linuxFork.summary],['Publication p-orphan',fallback]]);
  assert.equal(rows.some(r=>field(r,'Android fork disclosure')!==undefined),false);
+});
+test('an unusable template summary preserves the older Android disclosure',async()=>{
+ const a=app();await settle();
+ for(const summary of ['   ','\u200b\u001b',42]){
+  a.run('templates='+JSON.stringify([{id:'android',fork_disclosure:{version:1,summary},android:{fork_disclosure:androidFork}}]));
+  assert.equal(a.run("templateFork('android')"),androidFork.summary);
+  assert.equal(a.run('forkDisclosureText(templates[0].fork_disclosure)'),a.run('forkFallback'));
+ }
 });
 test('restore answers show the returned fork disclosure; other recovery actions do not',async()=>{
  const refresh=()=>({status:200,ok:true,json:async()=>({project_id:'project',snapshots:[],publications:[],restores:[]})});

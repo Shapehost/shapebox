@@ -105,16 +105,23 @@ Every place you start a fork states what it copies:
   carries `fork_disclosure` on each template. Both fields are additive; older
   clients ignore them. A replayed restore (same idempotency key) returns the
   same disclosure.
-- **CLI:** `shapebox user snapshot-restore` and `publication-restore` print the
+- **CLI:** Before restoring, use `shapebox user snapshot-recovery --project PROJECT`.
+  When snapshots or publications are present, the human-readable catalog
+  explains what both Linux and Android forks copy before listing any actions.
+  The `--json` option returns the API view unchanged.
+  `shapebox user snapshot-restore` and `publication-restore` print the
   server's JSON answer unchanged on standard output and one
   `Fork disclosure: …` line on standard error.
 - **Dashboard:** each snapshot and publication row in the recovery view shows
   **Fork disclosure**, and the message after a restore starts with it.
 
-If the control plane is older and sends no disclosure, the CLI and dashboard
-show a fixed fallback that says the same thing: disks are copied byte for
-byte, including application data and credentials, and only platform identity
-is reset.
+The dashboard can use the older Android template disclosure when the
+top-level template summary is missing or unusable. When no usable summary
+is available, including when a publication has no matching source row,
+the dashboard shows a general warning. The CLI uses the same warning for
+restore answers without a usable summary. It covers copied credentials,
+Android device identifiers and keys, and the platform identity reset.
+The Android details apply only to Android forks.
 
 ## What to do before you fork
 
