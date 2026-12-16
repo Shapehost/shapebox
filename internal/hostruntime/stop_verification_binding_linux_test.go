@@ -13,11 +13,20 @@ import (
 // Both comparators share one real workspace and the same simulated stop.
 func stopBindingFixture(t *testing.T) (*stopVerificationAttempt, *authorizedShutdownFake) {
 	t.Helper()
-	return stopBindingForFleet(t, nil, true)
+	return stopBindingForFleet(t, nil, true, nil)
+}
+
+func stopFleetBindingFixture(t *testing.T, commandAtChallenge bool) (*PersistentFleet, *stopVerificationAttempt, *authorizedShutdownFake) {
+	t.Helper()
+	return stopFleetBindingWithIDs(t, commandAtChallenge, nil)
+}
+
+type stopBindingIDs struct {
+	Node, Generation, Start, Command, Stop, Boot string
 }
 
 // Hold the fleet lock before the manager lock through the last comparison.
-func stopFleetBindingFixture(t *testing.T, commandAtChallenge bool) (*PersistentFleet, *stopVerificationAttempt, *authorizedShutdownFake) {
+func stopFleetBindingWithIDs(t *testing.T, commandAtChallenge bool, ids *stopBindingIDs) (*PersistentFleet, *stopVerificationAttempt, *authorizedShutdownFake) {
 	t.Helper()
 	requirePoolTransactionLock(t)
 	f := fleetTestFixture(t)
@@ -33,11 +42,11 @@ func stopFleetBindingFixture(t *testing.T, commandAtChallenge bool) (*Persistent
 	f.runtimeLock = lock(f.p.Workspace)
 	f.lock = lock(f.dir)
 	f.identityLock = lock(t.TempDir())
-	a, guest := stopBindingForFleet(t, f, commandAtChallenge)
+	a, guest := stopBindingForFleet(t, f, commandAtChallenge, ids)
 	return f, a, guest
 }
 
-func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bool) (*stopVerificationAttempt, *authorizedShutdownFake) {
+func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bool, ids *stopBindingIDs) (*stopVerificationAttempt, *authorizedShutdownFake) {
 	t.Helper()
 	check := func(err error) { t.Helper(); ownershipMust(t, err) }
 	m, s, _ := stopVerificationFixture(t)
@@ -45,12 +54,24 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bo
 	t.Cleanup(m.mu.Unlock)
 	base, o := ownershipFixture(t)
 	sources, _ := smokeSourcePair(t)
+	node, generation, stop := "node", strings.Repeat("f", 64), strings.Repeat("d", 32)
+	commandHash := strings.Repeat("a", 64)
+	if ids != nil {
+		if f == nil || !operationPattern.MatchString(ids.Start) || !operationPattern.MatchString(ids.Stop) ||
+			ids.Start == ids.Stop || !digestPattern.MatchString(ids.Command) || !digestPattern.MatchString(ids.Generation) ||
+			!bootIDPattern.MatchString(ids.Boot) {
+			t.Fatal("invalid stop fixture binding")
+		}
+		node, generation, stop, commandHash = ids.Node, ids.Generation, ids.Stop, ids.Command
+		s.id, m.active.OperationID, o.OperationID = ids.Start, ids.Start, ids.Start
+		m.active.GuestBootID, m.active.Evidence.GuestBootID = ids.Boot, ids.Boot
+	}
 	if f == nil {
 		s.p = sources
 		s.p.Workspace, s.p.UID, s.p.GID = filepath.Join(base, "ws"), o.RuntimeUID, o.RuntimeGID
 	} else {
 		f.p.RootFS, f.p.DataDisk = sources.RootFS, sources.DataDisk
-		v := fleetTestRoute(t, f, s.id, s.id)
+		v := fleetTestRouteWithCommand(t, f, s.id, s.id, commandHash)
 		f.managers[s.id] = m
 		s.p = f.ownerProfile(v)
 		o.RuntimeUID, o.RuntimeGID, o.CommandSHA256 = v.RuntimeUID, v.RuntimeGID, v.CommandSHA256
@@ -111,7 +132,6 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bo
 	intent.State, intent.GuestBootID, intent.Evidence = "starting", "", Evidence{}
 	check(writeExclusive(start, s.id+".intent.json", intent))
 	check(writeExclusive(start, s.id+".started.json", m.active))
-	stop := strings.Repeat("d", 32)
 	e := ShutdownEvidence{Version: 1, StartOperationID: s.id, StartCommandSHA256: m.active.CommandSHA256, GuestBootID: m.active.GuestBootID, StopOperationID: stop}
 	check(m.recordShutdown("intent", e))
 	guest := &authorizedShutdownFake{}
@@ -125,8 +145,11 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bo
 	if f != nil {
 		challenge = f.challengeStopStorageLocked
 	}
-	_, err = challenge(m, "node", strings.Repeat("f", 64), stop, proof, ErrPersistentSourceTimeout)
+	request, err := challenge(m, node, generation, stop, proof, ErrPersistentSourceTimeout)
 	check(err)
+	if s.verification == nil || request != s.verification.request {
+		t.Fatal("challenge did not match retained request")
+	}
 	s.command = command
 	return s.verification, guest
 }
