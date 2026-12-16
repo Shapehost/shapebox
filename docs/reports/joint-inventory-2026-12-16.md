@@ -528,3 +528,31 @@ All seven joint scenarios passed in 19.111 seconds with the host race
 detector. PostgreSQL stopped. Linux ARM64 integration vet passed for
 machines and nodeteardown. This checks the private responder and reviewer.
 Installed apply stays disabled for inventory-backed plans.
+
+## Fleet changes during plan confirmation
+
+At `285db79a5` the private [plan comparison](../../internal/nodeteardown/inventory_plan_evidence_linux.go)
+retained a copy of the terminal observations for the lifetime of the locked
+review. Before and after the signed response it enumerated the fleet again,
+reread terminal receipts through the original descriptor and checked that
+the workspace name still resolved to that root. The final checks covered
+the installation lock, context deadline and signed time window.
+
+The paired fixture now uses eleven exchanges. Six reconstruct the two
+reviews across restart. An extra owner present before confirmation stopped
+the request locally. Challenge seven succeeded with the original fleet.
+For challenge eight the disposable child introduced the extra owner after
+receiving a fresh signature and before returning it to the reviewer. The
+reviewer refused. After the fixture removed only that extra directory,
+challenge nine succeeded with a fresh nonce and identical plan binding.
+The last two exchanges retained the administrator demotion test.
+
+All seven joint scenarios passed in 19.133 seconds with the host race
+detector and disposable PostgreSQL 16.16. PostgreSQL stopped. The paired
+revalidation and clock tests passed three times with the race detector.
+Linux ARM64 integration vet passed for machines and nodeteardown.
+
+These observations do not establish continuous exclusion of concurrent
+writers. They do not reconstruct every graph, journal or trust input
+around the final request. Installed proof and independent custody remain
+open. Inventory-backed apply stays disabled. No retained archive was used.

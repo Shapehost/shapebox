@@ -4564,3 +4564,10 @@ origins even with fresh file digests. The proposed sibling origins also
 failed the product diagnostic. L17 still requires a separate dedicated
 preview site, verified gateway ownership, complete public DNS and TLS
 evidence and the approved browser window.
+
+At `285db79a5` all seven joint scenarios passed with the host race detector
+and disposable PostgreSQL. [An unassigned fleet owner](../../reports/joint-inventory-2026-12-16.md#fleet-changes-during-plan-confirmation)
+blocked confirmation both before a request and during a valid signed
+response. Fresh confirmation passed after restoring the synthetic fleet.
+INS-46 remains open for complete history checks, independent custody and
+installed recovery. Inventory-backed apply stays disabled.
