@@ -4408,3 +4408,15 @@ open. Retry stays disabled.
 
 The [Android archive reader](../../reports/android-builder-2026-12-16.md#compressed-artifact-review-on-16-december)
 also passed private workflow replay. No installed qualification ran.
+
+### Stop and inventory review on 16 December 2026
+
+The [retained resource checks](../../design/authorized-stop-retry.md#rechecking-the-original-helper-and-released-resources)
+passed at `3033d5c3c` in an isolated Linux fixture. Retry remains disabled.
+At `0b01a433c` the [paired export review](../../reports/joint-inventory-2026-12-16.md#paired-authority-during-locked-inspection)
+required both administrators through three locked observations. The
+disposable PostgreSQL and Linux fixtures stopped disclosure after
+demotion. This grants no permission to clear retained records.
+At `50b5de090`, all 56 offline install tests and seven Android wrapper
+tests passed. The truncated header case simulates the Python decoder
+error. The pinned private package and its reviewed code remain unchanged.

@@ -293,3 +293,26 @@ using isolated Linux ARM64 children. Cold fixtures copied disk bytes
 because the test filesystem did not support reflinks. The test parent
 controlled both approval keys and the external witness simulation.
 No production endpoint or deletion authority was enabled.
+
+## Paired authority during locked inspection
+
+At `0b01a433c`, the [joint PostgreSQL fixture](../../internal/machines/teardown_inventory_joint_integration_test.go)
+and [Linux comparator](../../internal/nodeteardown/teardown_joint_linux_test.go)
+passed single boot, restart, paired snapshot, warm and four-owner cases.
+The database ran on a private socket. Cold fixtures copied disk bytes
+because reflinks were unavailable. For each of the last three cases,
+the Linux child held the DATA lock while it obtained three fresh signed
+responses. Replaying a prior signature failed before the first graph
+walk. In a separate attempt the parent removed the second administrator's
+role after the first graph walk. The issuer returned no signature and
+the child returned no preview. The original signed inventory and blocked
+plan remained unchanged. Earlier journal comparison cases still exercise
+their original offline path.
+
+All eight selected PostgreSQL integration tests passed with race detection.
+Five node and message tests passed three shuffled runs with race detection,
+including 20 paired cases per run. These checks cover only the
+[private comparison](../design/teardown-freshness.md#paired-histories-without-ordinary-assignments).
+The same test parent controls the database, signers and witness.
+Production key custody, authenticated delivery, installed tests and
+freshness at apply time remain open.
