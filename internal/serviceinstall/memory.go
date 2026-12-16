@@ -252,9 +252,8 @@ func verifyMemoryCredentials(b []byte) error {
 	return nil
 }
 
-// verifyHelperMemoryValues checks one systemctl show of the helper unit and
-// the kernel's effective helper cgroup limit (INS-04). Only the main
-// process is pinned: the helper moves itself into its supervisor leaf.
+// verifyHelperMemoryValues checks the helper unit, its effective cgroup limit
+// and the main process's membership in the limited hierarchy (INS-04).
 func verifyHelperMemoryValues(b []byte, pid int, limit uint64, read func(string) ([]byte, error)) error {
 	if len(b) > 4096 {
 		return errors.New("oversized helper memory properties")
@@ -284,6 +283,17 @@ func verifyHelperMemoryValues(b []byte, pid int, limit uint64, read func(string)
 	}
 	if strings.TrimSpace(string(got)) != strconv.FormatUint(limit, 10) {
 		return errors.New("helper effective memory policy mismatch")
+	}
+	// The helper starts in the unit root and moves to the supervisor leaf
+	// when preparing delegated cgroups. Guest leaves are never valid here.
+	membership, e := read("/proc/" + strconv.Itoa(pid) + "/cgroup")
+	if e != nil {
+		return e
+	}
+	switch strings.TrimSuffix(string(membership), "\n") {
+	case "0::" + helperMemoryCgroup, "0::" + helperMemoryCgroup + "/supervisor":
+	default:
+		return errors.New("helper process cgroup mismatch")
 	}
 	return nil
 }
