@@ -179,11 +179,8 @@ func (s *Store) collectOrdinaryTerminal(ctx context.Context, id, pin string, aut
 					return ErrRecoveryRequired
 				}
 			}
-			if e = syncDir(root, "ordinary-collect-replay-root"); e != nil {
-				return e
-			}
 			result = r
-			return nil
+			return confirmCollection(root, id, syncDir(root, "ordinary-collect-replay-root"))
 		}
 		var in ordinaryTerminalCollectionIntent
 		exists, e := readCollectionJSON(root, id+".ordinary-collection-intent.json", &in)
@@ -342,7 +339,7 @@ func (s *Store) collectOrdinaryTerminal(ctx context.Context, id, pin string, aut
 		if !result.Valid() {
 			return ErrRecoveryRequired
 		}
-		return writeOrdinaryPublication(root, id, authority, "receipt", &result, hook)
+		return confirmCollection(root, id, writeOrdinaryPublication(root, id, authority, "receipt", &result, hook))
 	})
 	if e != nil {
 		return OrdinaryTerminalCollectionReceipt{}, e
