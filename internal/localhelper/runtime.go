@@ -251,7 +251,14 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "runtime generation unavailable", 409)
 			return
 		}
-		g, err := h.generation(r.Context())
+		// Generation checks and launch share the earlier of caller and grant deadlines.
+		startCtx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
+		defer cancel()
+		if startCtx.Err() != nil {
+			http.Error(w, "runtime start canceled", http.StatusConflict)
+			return
+		}
+		g, err := h.generation(startCtx)
 		var artifacts hostruntime.RuntimeArtifacts
 		if err != nil || !g.Valid() || g.SHA256 != c.NodeGeneration || json.Unmarshal(c.Artifacts, &artifacts) != nil || g.Generation.Artifacts == nil || artifacts != *g.Generation.Artifacts {
 			http.Error(w, "runtime generation changed", 409)
@@ -266,8 +273,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "start grant expired", 403)
 			return
 		}
-		startCtx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
-		defer cancel()
+		if startCtx.Err() != nil {
+			http.Error(w, "runtime start canceled", http.StatusConflict)
+			return
+		}
 		if c.Version == 4 {
 			manager, ok := h.manager.(runtimePublicationImporter)
 			spec, err := c.PublicationRestoreSpec()
