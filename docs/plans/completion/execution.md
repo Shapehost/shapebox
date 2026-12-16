@@ -3542,3 +3542,29 @@ passed three PostgreSQL repetitions at `6c198a0cb`. It distinguishes later
 signed checkpoints from expired events present in the restored database.
 SEC-07 remains open for independent export, custody and retention enforcement.
 The operator must associate the backup checkpoint with the verified manifest.
+
+### Upgrade, recovery and Android inputs on 16 December
+
+The [locked upgrade review](../../design/upgrade-interruption-review.md#backup-comparison-under-the-installation-lock)
+at `d47151839` checked backup and live file observations against six
+interruption stages. An independent isolated Linux ARM64 run selected
+`^TestUpgrade(Interrupt|Backup|RollbackPhase)`. All 13 top-level tests
+passed three times without skips. The file observations were synthetic.
+The [recovery rehearsal](../../reports/scheduled-fenced-2026-12-16.md#replacement-enrollment-after-recovery)
+at `363c5e4da` verified replacement enrollment and heartbeat after nine
+restores. Neither exercise qualifies a production host.
+
+The [Android inventory](../../runbooks/release-n-lab02-install-tooling.md#inventory-android-inputs-before-booking-hardware)
+matched all ten inputs against the disposable B.1 build at `2e0940f2`
+and the reviewed pins at `ffab6d04d`. These included the kernel,
+ReDroid archive, builder, guest agent, BusyBox, text IME, probe and
+three sample APKs. The separate streaming check verified the
+2,097,311,744-byte AMD64 archive and its layer without loading it.
+
+The Linux AMD64 guest agents built with Go 1.27.3 from clean exports
+of public `3f7ad9f89` and queued `ffab6d04d` matched the B.1 binary byte
+for byte. SHA-256 was `5214cae0ba696b202422da2e9e34975384a8b8d9f57d165defe4036bf96beb7c`.
+The [15 December disks](../../reports/android-builder-2026-12-15.md)
+contain the older agent. Build a fresh pair from the selected release
+before qualification. This inventory establishes no hardware admission,
+APK installation or lifecycle cycle.

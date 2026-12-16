@@ -102,7 +102,11 @@ covered interrupted reads in both manifest formats. The [Android cleanup
 review](execution.md#mount-observations-and-android-cleanup-on-16-december-2026)
 records the limits of the simulated runs.
 The [scheduled recovery rehearsal](../../reports/scheduled-fenced-2026-12-16.md)
-verified nine local TLS startups after source database removal. The
+verified nine local TLS startups after source database removal.
+A [later run](../../reports/scheduled-fenced-2026-12-16.md#replacement-enrollment-after-recovery)
+verified replacement enrollment and authenticated heartbeats.
+The [Android input check](execution.md#upgrade-recovery-and-android-inputs-on-16-december)
+matched ten hashes. The older disks still require a rebuild. The
 [stream checks](execution.md#scheduled-restore-and-transfer-checks-on-16-december)
 covered file retries and shared login budgets. Installed acceptance
 remains open.

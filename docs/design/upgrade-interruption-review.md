@@ -137,8 +137,9 @@ allows inspection.
 
 The result identifies which files match the replacement. It cannot
 establish write order. Any missing or unrecognized file, failed observation,
-cancellation, loss of the lock or change detected by the final journal
-scan discards the entire result. Ordinary replay still refuses an
+cancellation, detected lock loss or change detected by the final journal
+scan discards the entire result. The caller must retain the lock continuously
+between checks. Ordinary replay still refuses an
 unfinished attempt.
 
 The [combination tests](../../internal/serviceinstall/upgrade_backup_forms_test.go)
