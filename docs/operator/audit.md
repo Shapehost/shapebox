@@ -453,6 +453,51 @@ result says nothing about the contents or erasure of the first 100 events.
 It grants no deletion authority. For a local file instead, use the
 [offline review](#review-a-retained-suffix-offline).
 
+### Review the restored source
+
+Keep the restored database fenced. Run this review before any new append
+and only for the initial unpruned source epoch. Use the source installation
+ID, initial public key and complete current checkpoint history from
+[trusted custody](#compare-detached-checkpoints). Include signatures made
+after the backup. Point the read-only connection at the restored database.
+
+**Independently verify the backup manifest and establish which signed
+checkpoint belongs to that backup.** If the association is uncertain, stop.
+Never infer the checkpoint from the restored database. Supply exactly
+that one record in a separate file (at most 4,096 bytes plus optional
+LF or CRLF). Both checkpoint paths must be clean absolute paths to
+caller-owned regular files with one link, no final symlink and no group
+or other permissions. Obtain the backup checkpoint file's SHA-256 digest
+from independent custody. `--backup-sha256` covers the checkpoint file bytes,
+including line endings. The manifest digest cannot substitute for it.
+Shapebox does not read the manifest or establish this association.
+
+```sh
+shapebox audit review-restored-source \
+  --database-url-file /protected/restored-audit-reader.url \
+  --installation-id "${installation_id:?}" --public-key "${initial_public_key:?}" \
+  --checkpoints /protected/checkpoints.ndjson --sha256 "${current_set_sha256:?}" \
+  --backup-checkpoint /protected/backup-checkpoint.ndjson \
+  --backup-sha256 "${backup_checkpoint_sha256:?}"
+```
+
+The optional `--timeout` defaults to `10m` for signature and database
+checks after reading the inputs. A `pass` (exit 0) means the restored
+chain ends at `backup_seq` and the supplied signatures verified. Check
+`checkpoints_sha256` and `backup_sha256` against your independent pins.
+Review `lost_with_source` and `retention` even on success. For a backup
+at sequence 3 with later signatures at 4 and 6, the count is **two
+checkpoints**, with `first_seq` 4 and `last_seq` 6. All three fields are
+zero when there are no later signatures. The review cannot establish how
+many events were lost. Event ages cover only restored rows. Escalate
+overdue or future-dated events. `mac_checked` stays false.
+
+On verification failure (exit 4), preserve both files and investigate
+the mismatch. For an input, role, database or I/O error (exit 1), correct
+the problem and repeat. Discard incomplete output. Never shorten the
+history to obtain a pass. The command neither starts a new epoch nor
+authorizes expiry or deletion.
+
 ### Review evidence before expiry
 
 The [400-day approval](../design/audit-log.md#44-personal-data-and-gdpr-style-deletion)
@@ -466,7 +511,7 @@ Other personal data needs separate review. Automatic expiry remains open.
 | Is the exact boundary signed? | Check `exact_boundary` in the comparison above. | A signature on the head alone can leave this boundary unverified. |
 | Would a proposed cut respect every event’s age? | The [offline rehearsal](../../internal/audit/expiry_test.go) checks the entire signed export and counts younger events in the proposed cut and overdue events left behind. | Any nonzero count or future event needs review. This library check cannot authorize deletion. |
 | Would the retained events still verify? | [Offline tests](../../internal/audit/checkpoint_test.go) detected a rewritten chain at the next signed checkpoint and rejected loss of signed events. | This is a library test. An unsigned tail may change undetected. |
-| Are later source checkpoints missing from a backup? | The [restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go) checks sequences four and six separately after restoring through three. | Both source reviews are library-only and need a trusted backup checkpoint. The [combined review](../reports/audit-restore-retention-2026-12-16.md) also counts event ages in the same snapshot. Never shorten the supplied checkpoint history to make ordinary verification pass. |
+| Are later source checkpoints missing from a backup? | The [restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go) checks sequences four and six separately after restoring through three. | Use the [restored source review](#review-the-restored-source) with an independently identified backup checkpoint. The [combined review](../reports/audit-restore-retention-2026-12-16.md) also counts event ages in the same snapshot. Never shorten the supplied checkpoint history to make ordinary verification pass. |
 | Is deletion permitted? | Every current retention report returns `deletion_authorized: false`. | Do not remove rows. Independent export, hold review, restored epoch isolation and enforced expiry are still outstanding. |
 
 ### Rehearse a proposed expiry boundary offline
