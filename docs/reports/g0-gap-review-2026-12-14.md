@@ -134,3 +134,18 @@ inventories and receipts and establish physical independence. The
 [review record](../lab-qualification-report-template.md#gate-decision)
 still needs separate Linux, Android, storage and checkpoint decisions
 from the reviewer and owner, plus a revised delivery estimate.
+
+**M0-02 follow-up, 16 December 2026.** The [sixth R8 drill](r8-fresh-install-drill-2026-12-15-sixth.md#installed-observations)
+at `9545c0926` passed steps 1–11 on one nested guest, including reboot,
+teardown and reinstall. The [transcript and cleanup review](r8-fresh-install-drill-2026-12-15-sixth.md#private-evidence-and-cleanup)
+covered 77 wrapper commands. All four filtered sweeps had zero residual
+lines. The exact subtype of one backup journal match remains unknown.
+
+The later [boot cleanup checks](../../scripts/lab/README.md#cleanup)
+at `1a3109663`, [timing tests](../../scripts/lab/test_boot_timing.py) at
+`06cdecfad` and [checkpoint and Android tests](../../scripts/lab/test_checkpoint_namespace_cleanup.py)
+at `094538a42` cover a command timing out after creating a resource.
+The harness leaves objects of uncertain ownership untouched and reports
+cleanup as unverified. These checks ran offline. L01 still needs a clean
+repeat after review of the [32 retained markers](release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check).
+The dedicated L18 pair still needs separate setup, run and cleanup records.
