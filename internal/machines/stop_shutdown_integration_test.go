@@ -163,3 +163,98 @@ func TestShutdownLostObservationAndCompletionCommits(t *testing.T) {
 		t.Fatal("persisted receipt changed")
 	}
 }
+
+func TestShutdownCompletionAfterRollbackRequiresPendingStop(t *testing.T) {
+	s, db, ctx, cert, c := observationFixture(t)
+	running := runtimeReport(c, "running", true)
+	if _, _, err := s.ObserveRuntime(ctx, cert, running); err != nil {
+		t.Fatal(err)
+	}
+	stop, _, err := s.Stop(ctx, "operator", "project", c.MachineID, "shutdown-rollback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := shutdownObservation(t, c, running, stop.OperationID)
+	if _, _, err = s.ObserveRuntime(ctx, cert, stopped); err != nil {
+		t.Fatal(err)
+	}
+	input := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}
+	if got, replay, err := unconfirmedRelease(t, ctx, s, false).CompleteStop(ctx, cert, input); !errors.Is(err, errReleaseCommit) || replay || got != (StopCompletion{}) {
+		t.Fatal("rolled back completion", got, replay, err)
+	}
+	t.Run("premature_compute_release", func(t *testing.T) {
+		var released time.Time
+		if err := db.QueryRowContext(ctx, `UPDATE machine_reservations SET compute_released_at=clock_timestamp()
+ WHERE machine_id=$1 AND compute_released_at IS NULL RETURNING compute_released_at`, c.MachineID).Scan(&released); err != nil {
+			t.Fatal(err)
+		}
+		if got, replay, err := s.CompleteStop(ctx, cert, input); !errors.Is(err, ErrConflict) || replay || got != (StopCompletion{}) {
+			t.Fatal("accepted prematurely released compute", got, replay, err)
+		}
+		var unchanged bool
+		if err := db.QueryRowContext(ctx, `SELECT s.completed_at IS NULL AND s.receipt_sha256 IS NULL AND o.status='pending' AND o.revision=0
+ AND r.compute_released_at=$2 AND r.disk_released_at IS NULL AND r.released_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM operation_transitions WHERE operation_id=$1)
+ AND NOT EXISTS (SELECT 1 FROM outbox_events WHERE operation_id=$1 AND event_type='operation.transitioned')
+ FROM machine_stops s JOIN machine_reservations r ON r.machine_id=s.machine_id
+ JOIN operations o ON o.id=s.operation_id WHERE s.operation_id=$1`, stop.OperationID, released).Scan(&unchanged); err != nil || !unchanged {
+			t.Fatal("premature release changed pending stop", err)
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE machine_reservations SET compute_released_at=NULL WHERE machine_id=$1`, c.MachineID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	checkPendingStopDrift(t, ctx, db, c, stop, func(t *testing.T) {
+		if got, replay, err := s.CompleteStop(ctx, cert, input); !errors.Is(err, ErrConflict) || replay || got != (StopCompletion{}) {
+			t.Fatal("accepted inconsistent stop", got, replay, err)
+		}
+		var retained bool
+		if err := db.QueryRowContext(ctx, `SELECT s.completed_at IS NULL AND r.compute_released_at IS NULL AND r.released_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM operation_transitions WHERE operation_id=$1)
+ AND NOT EXISTS (SELECT 1 FROM outbox_events WHERE operation_id=$1 AND event_type='operation.transitioned')
+ FROM machine_stops s JOIN machine_reservations r ON r.machine_id=s.machine_id WHERE s.operation_id=$1`, stop.OperationID).Scan(&retained); err != nil || !retained {
+			t.Fatal("partial completion", err)
+		}
+	})
+	done, replay, err := s.CompleteStop(ctx, cert, input)
+	if err != nil || replay || !done.ComputeReleased || !done.ReservationsHeld {
+		t.Fatal(done, replay, err)
+	}
+	if got, replay, err := s.CompleteStop(ctx, cert, input); err != nil || !replay || got != done {
+		t.Fatal("replay", got, replay, err)
+	}
+	var revision int
+	if err := db.QueryRowContext(ctx, `SELECT revision FROM operations WHERE id=$1 AND status='succeeded'`, stop.OperationID).Scan(&revision); err != nil || revision != 2 {
+		t.Fatal("revision", revision, err)
+	}
+}
+
+func TestFailedStartupStopKeepsOriginalComputeRelease(t *testing.T) {
+	s, db, ctx, cert, c := observationFixture(t)
+	failed := runtimeReport(c, "stopped", false)
+	if _, _, err := s.ObserveRuntime(ctx, cert, failed); err != nil {
+		t.Fatal(err)
+	}
+	release := func() time.Time {
+		t.Helper()
+		var at time.Time
+		if err := db.QueryRowContext(ctx, `SELECT compute_released_at FROM machine_reservations
+ WHERE machine_id=$1 AND disk_released_at IS NULL AND released_at IS NULL`, c.MachineID).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	initial := release()
+	stop, _, err := s.Stop(ctx, "operator", "project", c.MachineID, "failed-stop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: failed.Status}
+	done, replay, err := s.CompleteStop(ctx, cert, input)
+	if err != nil || replay || !done.ComputeReleased || !done.ReservationsHeld || !release().Equal(initial) {
+		t.Fatal("failed boot settlement", done, replay, err)
+	}
+	if got, replay, err := s.CompleteStop(ctx, cert, input); err != nil || !replay || got != done || !release().Equal(initial) {
+		t.Fatal("failed boot replay", got, replay, err)
+	}
+}

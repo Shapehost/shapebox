@@ -4185,3 +4185,31 @@ Go event stream tests under the race detector passed. At `10a2b9e44`
 all six offline account comparison tests passed. At `7eadfd4e9` all
 41 source comparison tests passed and the [public release comparison](../../reports/public-release-87927b25-2026-12-16.md#public-source-comparison)
 matched all five executables to their dependency inventories.
+
+### Stop and recovery verification on 16 December
+
+The [pending stop checks](../../reports/m2-lifecycle-review-2026-12-14.md)
+require the admitted operation and reservation before releasing compute.
+A resumed machine retained its storage holds and replayed the historical
+stop after cleanup. The [local restore repeat](../../reports/machines-recovery-matrix-2026-12-16.md#repeat-with-loopback-postgresql)
+passed 830 top-level tests including both database outage cases. All
+nine skipped tests passed separately on the same revision, including
+the disposable managed restore seed.
+
+At `b1538f398`, 16 stop and recovery tests passed under the race
+detector in 12.634 seconds on PostgreSQL 16.16. The [shutdown cases](../../../internal/machines/stop_shutdown_integration_test.go)
+refused premature compute release after a successful boot and preserved
+the original release timestamp on failed startup and replay. The run
+included resumed checkpoint cleanup and concurrent stop and delete.
+The disposable database stopped.
+
+At `16e241830`, all seven recovery account tests passed with a temporary
+directory containing a space. The restricted-grant inventory ran against
+a disposable PostgreSQL cluster with its socket inside the data directory.
+All 46 release source tests also passed.
+
+At `72f084342` seven recovery account tests passed, including collection
+under restricted PostgreSQL grants. At `35b45c22d` all 46 release source
+tests passed. The [offline comparison](../../reports/m7-05-go-notices-2026-12-16.md#offline-build-information)
+verified 24 module ZIPs and 28 attributions across 12 distinct texts.
+Installed recovery and production signing remain open.

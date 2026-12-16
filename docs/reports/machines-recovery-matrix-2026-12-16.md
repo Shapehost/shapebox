@@ -38,3 +38,27 @@ Cleanup reported zero owned containers and removal of the network and
 volumes. The volume inventory and running container IDs matched before
 and after the drill. These local timings do not establish installed
 recovery objectives, a guest boot or independent host recovery.
+
+## Repeat with loopback PostgreSQL
+
+At `3bad69cde3b3f88a44261bdd98ee8c6b021d269d` both outage cases
+passed inside the full machines command using password-authenticated
+loopback PostgreSQL 16.16. The proxy had a TCP endpoint for the outage.
+The command passed in 2,085.438 seconds with 830 top-level passes,
+nine skips and zero failures. No test schemas remained. Each skipped
+test name matched a separate pass on this revision using the fixtures
+below. These runs used macOS ARM64 and isolated local services.
+
+Separate runs on the same revision passed publication collection,
+scheduled disk recovery and control plane recovery. Each passed the
+concurrent multipart check on its own MinIO store. All four joint
+inventory cases and the fenced upgrade reconciliation passed too.
+
+The managed restore repeated the drill seed and all six refusal cases.
+It verified the restore role, one pre-backup project and one restorable
+publication. No post-backup markers, active node identities or unrevoked
+sessions remained. Target creation took 0.072 seconds, the restore CLI
+1.940 seconds and startup 0.059 seconds. The measured total was 2.070
+seconds. Cleanup removed the drill network and volumes and left no owned
+containers. Running container IDs and volume names matched the original
+inventory. This was a local exercise on one host.

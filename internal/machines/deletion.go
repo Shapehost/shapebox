@@ -142,7 +142,7 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 			if err != nil {
 				return empty, false, err
 			}
-			stopRaw, _ := json.Marshal(map[string]string{"machine_id": machine, "delete_operation_id": op})
+			stopRaw := deleteStopRequestBytes(machine, op)
 			stopHash := sha256.Sum256(stopRaw)
 			if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.stop',$3,$4,$5)`, stopID, project, "delete:"+op, stopHash[:], string(stopRaw)); e != nil {
 				return empty, false, e
@@ -405,4 +405,9 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 		return empty, false, e
 	}
 	return result, false, nil
+}
+
+func deleteStopRequestBytes(machine, operation string) []byte {
+	raw, _ := json.Marshal(map[string]string{"machine_id": machine, "delete_operation_id": operation})
+	return raw
 }

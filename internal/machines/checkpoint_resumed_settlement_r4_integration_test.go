@@ -127,8 +127,18 @@ func TestResumedCheckpointStopAndDeleteSettlesForR4(t *testing.T) {
 	if _, _, e = s.ObserveRuntime(ctx, cert, observed); e != nil {
 		t.Fatal(e)
 	}
-	if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: current.SHA256(), Status: observed.Status}); e != nil {
-		t.Fatal(e)
+	input := StopResult{StopOperationID: stop.OperationID, CommandSHA256: current.SHA256(), Status: observed.Status}
+	completion, replay, e := s.CompleteStop(ctx, cert, input)
+	if e != nil || replay || !completion.ComputeReleased || !completion.ReservationsHeld || completion.CreateOperationID != current.OperationID {
+		t.Fatal("resumed stop", completion, replay, e)
+	}
+	var held bool
+	if e = db.QueryRowContext(ctx, `SELECT r.compute_released_at=s.completed_at AND r.disk_released_at IS NULL
+ AND r.released_at IS NULL AND cr.released_at IS NULL
+ FROM machine_reservations r JOIN machine_stops s ON s.machine_id=r.machine_id
+ JOIN machine_checkpoint_reservations cr ON cr.checkpoint_id=$2
+ WHERE s.operation_id=$1`, stop.OperationID, r.ID).Scan(&held); e != nil || !held {
+		t.Fatal("resumed stop must retain both storage reservations", e)
 	}
 	// S.3: checkpoint-delete pins exactly the consumed checkpoint, with the
 	// resume as the start operation and the original disk owner.
@@ -151,6 +161,11 @@ func TestResumedCheckpointStopAndDeleteSettlesForR4(t *testing.T) {
 	receipt := hostruntime.CheckpointCleanupResult{Version: 1, Command: *cc, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: cc.StartOperationID, CommandSHA256: cc.StartCommandSHA256, DeleteOperationID: cc.OperationID, ProfileSHA256: cc.ProfileSHA256, DeletedAt: done, RuntimeStopped: true, DisksRemoved: true}, CompletedAt: done, ArtifactsRemoved: true}
 	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, receipt); e != nil {
 		t.Fatal(e)
+	}
+	// The receipt still describes the original stop even though cleanup
+	// has since released the retained disk and checkpoint reservations.
+	if got, replay, err := s.CompleteStop(ctx, cert, input); err != nil || !replay || got != completion {
+		t.Fatal("historical resumed stop", got, replay, err)
 	}
 	checkpointDeletedMachine(t, ctx, db, current.MachineID, current.OperationID, cc.OperationID)
 	// S.4: everything released, the checkpoint retired, the machine deleted.
