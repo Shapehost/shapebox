@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
@@ -59,16 +60,24 @@ func (p *planner) confirmPairedPlan(ctx context.Context, host Host, candidate Pl
 		if ctx.Err() != nil || p.pairedOutput != scope || scope.root != root || scope.review.blockedDigest != p.blockedDigest || !p.installationLockMatches(host) {
 			return false
 		}
+		fresh, err := scope.review.planEvidence(candidate, original)
+		if err != nil || fresh != retained || fresh.authority != refresh.expected || !inventoryKeyPresent(refresh.key) ||
+			[32]byte(refresh.key) != fresh.binding.ResponseKey || !refresh.liveAt(ctx, time.Now()) {
+			return false
+		}
+		// A stable root alone cannot establish that the fleet and terminal
+		// receipts survived the authority round trip. Resolve the name again
+		// after scanning through the original descriptor.
+		if !root.terminalsUnchanged(ctx, scope.terminals) {
+			return false
+		}
 		currentRoot, err := p.pinPairedRoot(host, scope.review.workspace)
 		if err != nil {
 			return false
 		}
 		defer currentRoot.close()
-		if currentRoot.mount != root.mount || currentRoot.descriptor.SHA256() != root.descriptor.SHA256() {
-			return false
-		}
-		fresh, err := scope.review.planEvidence(candidate, original)
-		return err == nil && fresh == retained && fresh.authority == refresh.expected && inventoryKeyPresent(refresh.key) && [32]byte(refresh.key) == fresh.binding.ResponseKey
+		return currentRoot.mount == root.mount && currentRoot.descriptor.SHA256() == root.descriptor.SHA256() &&
+			p.installationLockMatches(host) && refresh.liveAt(ctx, time.Now())
 	}
 	if !matches() {
 		return errInventoryPreview

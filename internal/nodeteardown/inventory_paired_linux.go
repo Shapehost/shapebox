@@ -294,6 +294,7 @@ func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inv
 		// Keep the original chain pinned until the locked planner callback
 		// returns. No descriptor escapes in the returned comparison result.
 		p.pairedOutput.root = pin
+		p.pairedOutput.terminals = slices.Clone(original)
 		p.pairedOutput.review = result
 		p.pairedOutput.review.blockers = slices.Clone(binding.blockers)
 		pin = nil

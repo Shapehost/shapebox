@@ -19,6 +19,17 @@ type pairedInventoryRevalidation struct {
 	fetch    func(context.Context, [32]byte) (teardownproof.PairedRevalidation, []byte, error)
 }
 
+// A context deadline may shorten the signed window but never extend it.
+// Check both clocks again after local work, including plan serialization.
+func (r pairedInventoryRevalidation) liveAt(ctx context.Context, now time.Time) bool {
+	if ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && now.Before(deadline) && !deadline.After(time.Unix(r.expected.ExpiresAt, 0)) &&
+		now.Unix() >= r.expected.IssuedAt && now.Unix() < r.expected.ExpiresAt
+}
+
 // Challenge the independent response signer before each graph walk.
 // A fresh reply confirms the original window and cannot extend it.
 func (r pairedInventoryRevalidation) refresh(ctx context.Context, current inventoryAuthority) (inventoryAuthority, error) {
@@ -32,12 +43,7 @@ func (r pairedInventoryRevalidation) refreshBound(ctx context.Context, current i
 	}
 	r.key = bytes.Clone(r.key)
 	e := r.expected
-	deadline, ok := ctx.Deadline()
-	currentTime := func() bool {
-		now := time.Now()
-		return ctx.Err() == nil && now.Before(deadline) && now.Unix() >= e.IssuedAt && now.Unix() < e.ExpiresAt
-	}
-	if !ok || !currentTime() || deadline.After(time.Unix(e.ExpiresAt, 0)) ||
+	if !r.liveAt(ctx, time.Now()) ||
 		!current.PlatformAdmin || current.Disabled || !current.independentKeys() ||
 		current.Actor != e.Actor || current.NodeID != e.NodeID || current.InstallPlanSHA256 != e.InstallPlanSHA256 ||
 		current.Snapshot != e.Snapshot || current.Challenge != e.Challenge || current.ExportSHA256 != e.ExportSHA256 ||
@@ -59,11 +65,11 @@ func (r pairedInventoryRevalidation) refreshBound(ctx context.Context, current i
 		}
 		message, err = e.PlanMessage(*plan, nonce)
 	}
-	if err != nil || !currentTime() {
+	if err != nil || !r.liveAt(ctx, time.Now()) {
 		return zero, errInventoryPreview
 	}
 	observed, signature, err := r.fetch(ctx, nonce)
-	if err != nil || observed != e || !ed25519.Verify(r.key, message, signature) || !currentTime() {
+	if err != nil || observed != e || !ed25519.Verify(r.key, message, signature) || !r.liveAt(ctx, time.Now()) {
 		return zero, errInventoryPreview
 	}
 	return current, nil

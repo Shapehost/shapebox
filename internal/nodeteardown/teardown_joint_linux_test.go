@@ -266,7 +266,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 							return previous.Observation, previous.Signature, nil
 						}
 						refreshes++
-						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 9 {
+						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 11 {
 							t.Fatal("invalid paired challenge", refreshes)
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true})
@@ -349,7 +349,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 					fetch := func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
 						locked()
 						refreshes++
-						if refreshes != 7 || ctx.Err() != nil {
+						if refreshes < 7 || refreshes > 9 || ctx.Err() != nil {
 							t.Fatal("plan challenge order")
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding})
@@ -371,7 +371,16 @@ func jointComparator(t *testing.T, history jointHistory) {
 					if confirm(changed) == nil || refreshes != 6 {
 						t.Fatal("changed plan reached authority")
 					}
+					// Only this disposable child owns the fleet. A new, unassigned
+					// owner must stop the check before any request is sent.
+					extra := ws + "/fleet/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+					must(os.Mkdir(extra, 0700))
+					if confirm(retained) != errInventoryPreview || refreshes != 6 {
+						t.Fatal("unreviewed owner reached plan challenge")
+					}
+					must(os.Remove(extra))
 					must(confirm(retained))
+					liveFetch := fetch
 					// Neither the last successful plan response nor a lost connection
 					// can establish authority for a new check under the same DATA lock.
 					for _, offline := range []bool{false, true} {
@@ -390,6 +399,25 @@ func jointComparator(t *testing.T, history jointHistory) {
 						if confirm(retained) != errInventoryPreview || calls != 1 || refreshes != 7 {
 							t.Fatal("invalid follow-up plan check", offline)
 						}
+					}
+					// Return the genuine fresh signature after introducing drift.
+					// Neither the response nor a stable root can excuse it.
+					fetch = func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+						reply, sig, err := liveFetch(ctx, nonce, binding)
+						must(err)
+						locked()
+						must(os.Mkdir(extra, 0700))
+						return reply, sig, nil
+					}
+					if confirm(retained) != errInventoryPreview || refreshes != 8 {
+						t.Fatal("new fleet owner across signed response accepted")
+					}
+					locked()
+					must(os.Remove(extra))
+					fetch = liveFetch
+					must(confirm(retained))
+					if refreshes != 9 {
+						t.Fatal("restored fleet did not obtain a new signature")
 					}
 				}
 				if !slices.Equal(p.unattributed, blockers) {
@@ -481,7 +509,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 			send(struct{ Record string }{hex.EncodeToString(recordPin[:])})
 			return
 		}
-		if refreshes != 9 {
+		if refreshes != 11 {
 			t.Fatal("unexpected paired refresh count", refreshes)
 		}
 		if !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {

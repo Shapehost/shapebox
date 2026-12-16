@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shapehost/shapebox/internal/fsidentity"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/inventorycodec"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"golang.org/x/sys/unix"
@@ -55,8 +56,9 @@ func inventoryOutputName(path, data, workspace string) bool {
 // Scoped to buildForReview's locked paired callback. The workspace cannot
 // be recycled between the final graph walk and the first exclusion walk.
 type pairedOutputReview struct {
-	root   *pairedRootPin
-	review pairedInventoryReview
+	root      *pairedRootPin
+	review    pairedInventoryReview
+	terminals []hostruntime.TeardownTerminal
 }
 
 func (r *pairedOutputReview) close() {

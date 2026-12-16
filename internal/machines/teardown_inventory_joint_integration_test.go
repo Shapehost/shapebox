@@ -252,8 +252,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		authority.Retained = pins.Tip
 		seen := map[[32]byte]bool{}
 		sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(refreshSigner, b), nil }
-		// Two reviews with three fresh walks each, one final challenge
-		// after plan comparison, then revoke one administrator
+		// Two reviews with three fresh walks each, then plan challenges
+		// before, during and after fleet drift. Revoke one administrator
 		// between the first and second walks of another review.
 		var reviewed teardownproof.PairedPlan
 		demote := pins.SecondAdmin
@@ -270,7 +270,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("expected one administrator transition", err)
 			}
 		}
-		for i := 0; i < 9; i++ {
+		for i := 0; i < 11; i++ {
 			if i == 3 {
 				// Keep the record digest outside the reviewer's scratch directory.
 				// Wait for the new process to identify the original installation
@@ -296,12 +296,12 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("unexpected paired refresh", i)
 			}
 			seen[challenge.Nonce] = true
-			if i == 8 {
+			if i == 10 {
 				setAdmin(false)
 			}
 			var observation teardownproof.PairedRevalidation
 			var sig []byte
-			if (challenge.Plan != nil) != (i == 6) {
+			if (challenge.Plan != nil) != (i >= 6 && i <= 8) {
 				t.Fatal("wrong paired challenge type", i)
 			}
 			if challenge.Plan != nil {
@@ -320,12 +320,15 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 						t.Fatal("changed plan pins returned evidence")
 					}
 				}
+				if i > 6 && reviewed != *challenge.Plan {
+					t.Fatal("plan binding changed between comparisons")
+				}
 				reviewed = *challenge.Plan
 				observation, sig, err = answer(reviewed, sign)
 			} else {
 				observation, sig, err = refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
 			}
-			if i == 8 {
+			if i == 10 {
 				if err == nil || observation != (teardownproof.PairedRevalidation{}) || len(sig) != 0 || ctx.Err() != nil {
 					t.Fatal("paired demotion failed to stop disclosure", err)
 				}
