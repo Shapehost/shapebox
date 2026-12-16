@@ -284,7 +284,7 @@ docker() {
                 path.unlink()
             result = subprocess.run([BASH, '-eu', '-c', fake + block], text=True, capture_output=True,
                                     env=dict(PATH='/usr/bin:/bin', work=str(self.tmp), mode=mode, creation=str(creation),
-                                             src='source', dst='dest', src_pw='src', dst_pw='admin', pgbin='pg',
+                                             src_host='source', dst_host='dest', dst='dest', src_pw='src', dst_pw='admin', pgbin='pg',
                                              s3_key='key', s3_secret='secret'), timeout=10)
             if creation:
                 self.assertNotEqual(result.returncode, 0)
