@@ -20,19 +20,22 @@ import (
 )
 
 const (
-	jointCustodyDomain = "shapebox/joint-test/paired-custody/v1\x00"
-	jointCustodyBody   = len(jointCustodyDomain) + 3*sha256.Size
-	jointCustodySize   = jointCustodyBody + ed25519.SignatureSize
+	jointCustodySize = teardownproof.PairedCustodySize
+	jointCustodyBody = jointCustodySize - ed25519.SignatureSize
 )
 
-// A disposable writer exits before the supervisor can use the record. The
-// supervisor still holds the verification key and the approved observation
-// across reviewer restarts. This is not a production key or recovery path.
+type jointCustodyInput struct {
+	Observation        teardownproof.PairedRevalidation
+	Record, Commitment [32]byte
+}
+
+// These public pins come from the supervisor, never from the reviewer's
+// challenge or from the file being checked. No signing key is retained.
 type jointCustody struct {
-	path  string
-	file  os.FileInfo
-	key   [ed25519.PublicKeySize]byte
-	scope [32]byte
+	Path          string
+	Device, Inode uint64
+	Key, Digest   [32]byte
+	Observation   teardownproof.PairedRevalidation
 }
 
 func jointCustodyFile(f *os.File, size int64) (os.FileInfo, error) {
@@ -58,15 +61,21 @@ func TestJointCustodyWriter(t *testing.T) {
 	if _, err := jointCustodyFile(f, 0); err != nil {
 		t.Fatal(err)
 	}
-	body, err := io.ReadAll(io.LimitReader(os.Stdin, int64(jointCustodyBody)+1))
-	if err != nil || len(body) != jointCustodyBody || !bytes.HasPrefix(body, []byte(jointCustodyDomain)) {
-		t.Fatal("invalid custody input")
+	var input jointCustodyInput
+	if err := json.NewDecoder(io.LimitReader(os.Stdin, 8192)).Decode(&input); err != nil {
+		t.Fatal(err)
 	}
 	pub, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.Write(append(body, ed25519.Sign(key, body)...)); err != nil {
+	body, err := input.Observation.CustodyMessage(input.Record, input.Commitment, [32]byte(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope := append(body, ed25519.Sign(key, body)...)
+	digest := sha256.Sum256(envelope)
+	if _, err = f.Write(envelope); err != nil {
 		t.Fatal(err)
 	}
 	if err = f.Sync(); err != nil {
@@ -76,27 +85,23 @@ func TestJointCustodyWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Go's test harness writes its own status on stdout.
-	if _, err = os.Stderr.Write(pub); err != nil {
+	if _, err = os.Stderr.Write(append(pub, digest[:]...)); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func writeJointCustody(t *testing.T, ctx context.Context, expected teardownproof.PairedRevalidation, record, commitment [32]byte) jointCustody {
 	t.Helper()
-	scope, err := json.Marshal(expected)
-	if err != nil || record == [32]byte{} || commitment == [32]byte{} {
-		t.Fatal("missing original custody pins", err)
+	body, err := json.Marshal(jointCustodyInput{expected, record, commitment})
+	if err != nil {
+		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	c := jointCustody{path: filepath.Join(dir, "custody"), scope: sha256.Sum256(scope)}
-	body := append([]byte(jointCustodyDomain), c.scope[:]...)
-	body = append(body, record[:]...)
-	body = append(body, commitment[:]...)
+	c := jointCustody{Path: filepath.Join(t.TempDir(), "custody"), Observation: expected}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.OpenFile(c.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(c.Path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,12 +114,12 @@ func writeJointCustody(t *testing.T, ctx context.Context, expected teardownproof
 	child.Stdin = bytes.NewReader(body)
 	child.Stderr = &pub
 	runErr := child.Run()
-	c.file, err = jointCustodyFile(f, int64(jointCustodySize))
+	info, err := jointCustodyFile(f, int64(jointCustodySize))
 	closeErr := f.Close()
-	if runErr != nil || err != nil || closeErr != nil || pub.Len() != len(c.key) {
+	if runErr != nil || err != nil || closeErr != nil || pub.Len() != len(c.Key)+len(c.Digest) {
 		t.Fatal("custody writer failed", runErr, err, closeErr)
 	}
-	d, err := os.Open(dir)
+	d, err := os.Open(filepath.Dir(c.Path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +127,10 @@ func writeJointCustody(t *testing.T, ctx context.Context, expected teardownproof
 	if closeErr := d.Close(); err != nil || closeErr != nil {
 		t.Fatal("custody directory sync", err, closeErr)
 	}
-	copy(c.key[:], pub.Bytes())
+	stat := info.Sys().(*syscall.Stat_t)
+	c.Device, c.Inode = uint64(stat.Dev), uint64(stat.Ino)
+	copy(c.Key[:], pub.Bytes())
+	copy(c.Digest[:], pub.Bytes()[len(c.Key):])
 	got, pin, err := c.read(ctx)
 	if err != nil || got != record || pin != commitment {
 		t.Fatal("custody readback mismatch", err)
@@ -132,26 +140,28 @@ func writeJointCustody(t *testing.T, ctx context.Context, expected teardownproof
 
 func (c jointCustody) read(ctx context.Context) ([32]byte, [32]byte, error) {
 	var zero [32]byte
-	if ctx.Err() != nil || c.file == nil || c.key == zero {
+	if ctx.Err() != nil || c.Inode == 0 || c.Key == zero || c.Digest == zero {
 		return zero, zero, ErrConflict
 	}
-	f, err := os.OpenFile(c.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(c.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return zero, zero, ErrConflict
 	}
 	defer f.Close()
 	info, err := jointCustodyFile(f, int64(jointCustodySize))
-	if err != nil || !os.SameFile(info, c.file) {
+	if err != nil {
+		return zero, zero, ErrConflict
+	}
+	stat := info.Sys().(*syscall.Stat_t)
+	if uint64(stat.Dev) != c.Device || uint64(stat.Ino) != c.Inode {
 		return zero, zero, ErrConflict
 	}
 	data, err := io.ReadAll(io.LimitReader(f, int64(jointCustodySize)+1))
-	if err != nil || len(data) != jointCustodySize || !bytes.HasPrefix(data, []byte(jointCustodyDomain)) ||
-		!ed25519.Verify(c.key[:], data[:jointCustodyBody], data[jointCustodyBody:]) {
+	if err != nil {
 		return zero, zero, ErrConflict
 	}
-	pins := data[len(jointCustodyDomain):jointCustodyBody]
-	record, commitment := [32]byte(pins[32:64]), [32]byte(pins[64:])
-	if [32]byte(pins[:32]) != c.scope || record == zero || commitment == zero || ctx.Err() != nil {
+	record, commitment, err := c.Observation.VerifyCustody(data, c.Key, c.Digest)
+	if err != nil || ctx.Err() != nil {
 		return zero, zero, ErrConflict
 	}
 	return record, commitment, nil
@@ -160,4 +170,63 @@ func (c jointCustody) read(ctx context.Context) ([32]byte, [32]byte, error) {
 func (c jointCustody) commitment(ctx context.Context) ([32]byte, error) {
 	_, pin, err := c.read(ctx)
 	return pin, err
+}
+
+// A new process receives only supervisor-held reference data. In particular
+// it does not inherit the writer's file descriptor or either recovered pin.
+func TestJointCustodyReader(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_CUSTODY_READER") != "1" {
+		t.Skip("one-shot joint fixture child")
+	}
+	var c jointCustody
+	if err := json.NewDecoder(io.LimitReader(os.Stdin, 8192)).Decode(&c); err != nil {
+		t.Fatal(err)
+	}
+	record, commitment, err := c.read(t.Context())
+	if err != nil {
+		if record != [32]byte{} || commitment != [32]byte{} {
+			t.Fatal("refusal returned custody data")
+		}
+		// An explicit refusal is distinguishable from a failed launch.
+		if _, err := os.Stderr.Write([]byte{0}); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if _, err := os.Stderr.Write(append(record[:], commitment[:]...)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (c jointCustody) reload(t *testing.T, ctx context.Context, want bool) [32]byte {
+	t.Helper()
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var result bytes.Buffer
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestJointCustodyReader$")
+	cmd.Env = []string{"SHAPEBOX_TEST_CUSTODY_READER=1", "GORACE=atexit_sleep_ms=0"}
+	cmd.Stdin = bytes.NewReader(raw)
+	cmd.Stderr = &result
+	if err := cmd.Run(); err != nil {
+		t.Fatal("custody reader failed", err)
+	}
+	if !want {
+		if !bytes.Equal(result.Bytes(), []byte{0}) {
+			t.Fatal("fresh reader did not refuse custody")
+		}
+		return [32]byte{}
+	}
+	record, commitment, err := c.read(ctx)
+	if err != nil || !bytes.Equal(result.Bytes(), append(record[:], commitment[:]...)) {
+		t.Fatal("fresh reader disagreed with supervisor", err)
+	}
+	return [32]byte(result.Bytes()[:32])
 }

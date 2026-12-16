@@ -297,10 +297,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				if reopened != plan {
 					t.Fatal("installation changed across reviewer restart")
 				}
-				reloaded, _, err := custody.read(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
+				reloaded := custody.reload(t, ctx, true)
 				send(struct {
 					Review jointtest.Review
 					Record string
@@ -394,10 +391,14 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		probe(func(context.Context) ([32]byte, error) { return changed, nil }, noSign, false)
 		probe(func(context.Context) ([32]byte, error) { return original, ErrConflict }, noSign, false)
 		wrong := custody
-		wrong.scope[0] ^= 1
+		wrong.Digest[0] ^= 1
+		wrong.reload(t, ctx, false)
 		probe(wrong.commitment, noSign, false)
 		wrong = custody
-		wrong.key[0] ^= 1
+		wrong.Observation.Snapshot++
+		probe(wrong.commitment, noSign, false)
+		wrong = custody
+		wrong.Key[0] ^= 1
 		probe(wrong.commitment, noSign, false)
 		// Change only the read following each witnessed SQL scan. The first
 		// refusal must precede signing. The second must discard the signature.
@@ -465,31 +466,32 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		}
 		// Corrupt the signed commitment in place, then lose the signature
 		// during signing. Only the original complete record may recover.
-		envelope, err := os.ReadFile(custody.path)
+		envelope, err := os.ReadFile(custody.Path)
 		if err != nil || len(envelope) != jointCustodySize {
 			t.Fatal("custody fixture", err)
 		}
 		overwrite := func(data []byte) {
 			t.Helper()
-			if err := os.WriteFile(custody.path, data, 0600); err != nil {
+			if err := os.WriteFile(custody.Path, data, 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
 		// Neither a missing file nor a byte-identical copy at the same
 		// path can stand in for the writer's original file.
-		aside := custody.path + ".original"
-		if err := os.Rename(custody.path, aside); err != nil {
+		aside := custody.Path + ".original"
+		if err := os.Rename(custody.Path, aside); err != nil {
 			t.Fatal(err)
 		}
 		probe(readCommitment, noSign, false)
 		overwrite(envelope)
+		custody.reload(t, ctx, false)
 		probe(readCommitment, noSign, false)
-		if err := os.Rename(aside, custody.path); err != nil {
+		if err := os.Rename(aside, custody.Path); err != nil {
 			t.Fatal(err)
 		}
 		probe(readCommitment, sign, true)
 		corrupt := bytes.Clone(envelope)
-		corrupt[jointCustodyBody-1] ^= 1
+		corrupt[jointCustodyBody-ed25519.PublicKeySize-1] ^= 1
 		overwrite(corrupt)
 		probe(readCommitment, noSign, false)
 		overwrite(envelope)
