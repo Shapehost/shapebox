@@ -171,7 +171,14 @@ func TestUpgradePlanProjectionNeedsSeparateReview(t *testing.T) {
 		return head, ed25519.Sign(ikey, append(msg, upgradeJSON(t, stmt)...)), nil
 	}}
 	pin := upgradeReleasePin{f.b.ManifestSHA256, f.e.Manifest.Version, f.e.Manifest.KeyID}
-	next, err := w.projectNext(t.Context(), s, pin, string(raw), string(upgradeJSON(t, f.e)), upgradeAcknowledgements{}, func() time.Time { return f.now })
+	// Projection work spans two seconds. A verifier clock between those
+	// samples is later than the initial read but has already rolled back.
+	projectTime := f.now
+	next, err := w.projectNext(t.Context(), s, pin, string(raw), string(upgradeJSON(t, f.e)), upgradeAcknowledgements{}, func() time.Time {
+		now := projectTime
+		projectTime = f.now.Add(2 * time.Second)
+		return now
+	})
 	if err != nil || calls != 0 {
 		t.Fatal("construction challenged issuer", err, calls)
 	}
@@ -211,7 +218,11 @@ func TestUpgradePlanProjectionNeedsSeparateReview(t *testing.T) {
 	if _, err := verify(early, document); err == nil || calls != 0 {
 		t.Fatal("future document reached witness")
 	}
-	next.Clock = func() time.Time { return f.now.Add(time.Second) }
+	early.Clock = func() time.Time { return projectTime.Add(-time.Nanosecond) }
+	if got, err := verify(early, document); err != ErrRecoveryRequired || got != (upgradeIssuerHead{}) || calls != 0 {
+		t.Fatal("clock rollback across projection reached witness", got, err, calls)
+	}
+	next.Clock = func() time.Time { return projectTime }
 	if got, err := verify(next, document); err != nil || got != head || calls != 2 {
 		t.Fatal("combined review", err, calls)
 	}
