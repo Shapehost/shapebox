@@ -103,6 +103,8 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 	if err := f.Owner.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
 		t.Fatal(err)
 	}
+	pub, installation, sign := checkpointTestSigner(t)
+	var history string
 	var boundary audit.CheckpointCandidate
 	prev := make([]byte, 32)
 	ages := make([]int, audit.PageSize-1)
@@ -127,6 +129,10 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		prev = hash
+		// Sign the earlier boundary, exact cut and each subsequent head.
+		if row.Seq == 1 || row.Seq >= audit.PageSize-1 && i != len(ages)-1 {
+			history += sign(uint64(row.Seq), hash)
+		}
 		switch i + 1 - audit.PageSize {
 		case -1:
 			boundary = audit.CheckpointCandidate{Seq: row.Seq, RowHash: fmt.Sprintf("%x", hash)}
@@ -134,16 +140,29 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 		case 0:
 			boundary.FirstRetainedSeq = row.Seq
 			checkSignedRetentionBoundary(t, file, boundary, hash)
+			for _, c := range []ageCutCase{
+				{name: "genesis", cut: boundary.Seq},
+				{name: "retained", previous: 1, cut: boundary.Seq},
+				{name: "retained_overdue", previous: 1, cut: 1, overdue: boundary.Seq - 1},
+				{name: "retained_younger", previous: 1, cut: row.Seq, younger: 1},
+				{name: "empty", previous: row.Seq, cut: row.Seq},
+			} {
+				checkAgeCutReplay(t, f.Owner, file, history, installation, pub, hash, row.Seq, c)
+			}
 			candidate(1, true, &boundary)
 			if r := check(1, true); r.Events != audit.PageSize || r.ExpiredPrefix != audit.PageSize-1 || r.BlockedExpired != 0 || r.Future != 0 {
 				t.Fatal(r)
 			}
 		case 1:
+			checkAgeCutReplay(t, f.Owner, file, history, installation, pub, hash, row.Seq,
+				ageCutCase{name: "corrected_clock", previous: 1, cut: boundary.FirstRetainedSeq, younger: 1, overdue: 1})
 			candidate(1, true, &boundary)
 			if r := check(1, true); r.Events != audit.PageSize+1 || r.Expired != audit.PageSize || r.BlockedExpired != 1 || r.Future != 0 {
 				t.Fatal(r)
 			}
 		case 2:
+			checkAgeCutReplay(t, f.Owner, file, history, installation, pub, hash, row.Seq,
+				ageCutCase{name: "future", previous: row.Seq - 1, cut: row.Seq - 1, future: 1})
 			candidate(1, true, &boundary)
 			if r := check(1, true); r.Events != audit.PageSize+2 || r.Expired != audit.PageSize || r.BlockedExpired != 1 || r.Future != 1 {
 				t.Fatal(r)
