@@ -55,3 +55,21 @@ A fresh build still requires a disposable KVM guest and a fresh UUID.
 Use a new [builder plan](../runbooks/release-n-lab02-install-tooling.md#prepare-a-disposable-android-build-guest-offline).
 Keep the previous candidate tied to its original B.1 release. Node
 qualification, registration and all 100 managed cycles remain open.
+
+## Replay of the retained 15 December receipt
+
+At `a5c99d848`, the offline comparison accepted the unmodified B.3a
+receipt for the [15 December build](android-builder-2026-12-15.md).
+The retained B.1 record matched its plan pin, and regenerating the
+disposable script and plan reproduced the builder receipt. The compressed
+archive matched the published transfer digest. A streaming read checked
+all 14 payload hashes against the separately pinned manifest without
+extracting the disks. The candidate name came from the completed build
+record. The verification output matched the reconstructed bytes including
+the final newline, with SHA-256
+`d5148c4096950929789294dc44e49316e4bed4b78dc0b35a7dfd9641056a1ad8`.
+
+This replay used the retained record and the comparison functions.
+It did not repeat signing, boot, filesystem readback or installation.
+The disks still contain the agent from `eb0a239a3`. They cannot qualify
+the new release.

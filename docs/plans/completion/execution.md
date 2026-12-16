@@ -3819,3 +3819,13 @@ refused 24 cases that previously accepted unexpected cgroups or freezer
 state. All 81 Linux ARM64 upgrade tests passed three times with synthetic
 observations. Installed service health, freeze, drain and interruption
 recovery remain open.
+
+The [retained receipt replay](../../reports/android-builder-2026-12-16.md#replay-of-the-retained-15-december-receipt)
+also matched the 15 December archive and all 14 payload hashes.
+It provides no evidence of a current Android installation.
+
+At `62ac40068`, the [stop verification check](../../design/authorized-stop-retry.md)
+compared the prepared disks, workspace, work directory and original jail
+descriptor. Four Linux ARM64 tests passed three times with 24 ownership
+cases per run. The broader suite passed 76 checks and skipped a real boot.
+Metadata cannot prove uninterrupted ownership. Retry remains disabled.
