@@ -4326,3 +4326,24 @@ at `5cafc5c77` passed 534 tests and subtests under the race detector
 across the measurement client, Android driver and CLI. The desktop
 fixture used loopback RFB and the Android reports were simulated.
 Installed display measurements and the Android lifecycle run remain open.
+
+## Offline review of measurements on 16 December
+
+The [Android clock reviewer](../../runbooks/android-managed-acceptance.md)
+at `c97ca3723` recomputes checkpoint summaries from cycle timings.
+Long runs omit the individual resume-to-frame samples. The reviewer can
+bound published ranks but cannot reconstruct the frame associated with
+each cycle. The CLI and driver passed 447 race-enabled tests and subtests
+with simulated reports.
+
+At `e5a5cad73` a clean checkout passed all 434 Node tests across 30 files
+with Playwright 1.62.1. The [canvas test](../../../scripts/lab/m0_canvas_fps_test.mjs)
+used synthetic noVNC drawing in Chromium. It measured frames presented
+to a video element from the canvas. A browser receiving real guest
+updates still needs a separate measurement. The test does not establish
+physical refresh rate or network throughput.
+
+The [paired inventory comparison](../../runbooks/lw18-preinstall-inventory.md)
+at `3e7f94ef2` passed 25 offline cases with Python 3.12. The comparison
+includes VMX controls where present and validates microcode revisions.
+Two independent physical inventories and the joint review remain open.
