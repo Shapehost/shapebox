@@ -146,6 +146,10 @@ func (s *Store) teardownInventoryBody(ctx context.Context, scope teardownReviewS
 	if err != nil {
 		return nil, err
 	}
+	return encodeTeardownInventory(scope, expected, issued, deadline, evidence)
+}
+
+func encodeTeardownInventory(scope teardownReviewScope, expected verifiedAssignmentHead, issued, deadline int64, evidence *teardownInventoryEvidence) ([]byte, error) {
 	if !evidence.matchesAssignments(scope, expected) {
 		return nil, ErrConflict
 	}

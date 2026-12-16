@@ -308,19 +308,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		// Linux child only receives the bytes returned by the audited release.
 		authority, tip, _ := testAssignmentAuthority(t, db, pool, ctx, scope)
 		pins, approve := testExportApprovals(t, db, scope, tip)
-		candidate := teardownAssignmentReview{inventory: review.Signed}
-		statement, err := pins.statement(candidate)
-		if err != nil {
-			t.Fatal(err)
-		}
-		approvals, err := approve(ctx, statement)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if current, err := authority.current(ctx); err != nil || current != tip {
-			t.Fatal("paired witness", err)
-		}
-		released, err := s.releaseTeardownExport(ctx, pins, candidate, approvals)
+		source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+		released, err := s.releaseTeardownPairs(ctx, NewStore(pool), authority, pins, source, review.Signed, approve)
 		if err != nil || released == nil || !bytes.Equal(released.Body, review.Signed.Body) || !bytes.Equal(released.Signature, review.Signed.Signature) {
 			t.Fatal("paired approval", err)
 		}
