@@ -119,3 +119,36 @@ func TestSuspendRequiresRunningReservation(t *testing.T) {
 	}
 	assertCapacityInvariant(t, db, ctx)
 }
+
+func TestResumeRequiresCapacityForRetainedDisk(t *testing.T) {
+	s, db, ctx, cert, c, _ := execStoreFixture(t)
+	collectionResumeAttempt(t, s, ctx, cert, c, "retained", nil, true)
+	resume := func() (CheckpointOperation, bool, error) {
+		return s.Resume(ctx, "operator", execProject, c.MachineID, "resume-retained")
+	}
+	// Simulate restoring ceilings from an older database while both
+	// reservation rows still match the running command and checkpoint.
+	held := c.ReservedDiskMiB + 3*(c.Template.MemoryMiB+c.Template.DiskMiB+64)
+	for _, tc := range []struct {
+		query, id string
+		want      error
+	}{
+		{`UPDATE project_quotas SET disk_mib=$2 WHERE project_id=$1`, execProject, ErrQuotaExceeded},
+		{`UPDATE node_capacities SET disk_mib=$2 WHERE node_id=$1`, c.NodeID, ErrNoCapacity},
+	} {
+		if _, err := db.ExecContext(ctx, tc.query, tc.id, held-1); err != nil {
+			t.Fatal(err)
+		}
+		if op, replay, err := resume(); !errors.Is(err, tc.want) || replay || !reflect.ValueOf(op).IsZero() {
+			t.Fatalf("%s one MiB short: got %v, replay=%v, want %v", tc.id, err, replay, tc.want)
+		}
+		if _, err := db.ExecContext(ctx, tc.query, tc.id, held); err != nil {
+			t.Fatal(err)
+		}
+	}
+	op, replay, err := resume()
+	if err != nil || replay || op.ResumeCommand == nil {
+		t.Fatal("exact fit with original key", err, replay)
+	}
+	assertCapacityInvariant(t, db, ctx)
+}

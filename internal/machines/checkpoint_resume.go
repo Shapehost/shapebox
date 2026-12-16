@@ -203,12 +203,14 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 	additionalDisk := int64(0)
 	if retry {
 		additionalDisk = old.Template.MemoryMiB + old.Template.DiskMiB + 64
-		if additionalDisk > q.DiskMiB-pu.DiskMiB {
-			return empty, false, ErrQuotaExceeded
-		}
-		if additionalDisk > cap.DiskMiB-nu.DiskMiB {
-			return empty, false, ErrNoCapacity
-		}
+	}
+	// The first attempt already owns its copy. Its retained reservations
+	// must still fit both current ceilings even when the new charge is zero.
+	if additionalDisk > q.DiskMiB-pu.DiskMiB {
+		return empty, false, ErrQuotaExceeded
+	}
+	if additionalDisk > cap.DiskMiB-nu.DiskMiB {
+		return empty, false, ErrNoCapacity
 	}
 	operation, e := id()
 	if e != nil {
