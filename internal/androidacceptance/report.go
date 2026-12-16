@@ -33,6 +33,8 @@ type Cycle struct {
 	Cycle             int      `json:"cycle"`
 	CheckpointID      string   `json:"checkpoint_id,omitempty"`
 	ResumeOperationID string   `json:"resume_operation_id,omitempty"`
+	DwellSeconds      float64  `json:"dwell_seconds,omitempty"`
+	TotalSeconds      float64  `json:"total_seconds,omitempty"`
 	SuspendSeconds    float64  `json:"suspend_seconds,omitempty"`
 	ResumeSeconds     float64  `json:"resume_seconds,omitempty"`
 	VerifySeconds     float64  `json:"verify_seconds,omitempty"`
@@ -102,6 +104,7 @@ var metricInfo = map[string][2]string{
 	"android_api_describe":       {"s", "machine admission to first completed typed describe, cold"},
 	"android_first_frame":        {"s", "machine admission to first complete native 720x1280 viewer frame, cold"},
 	"android_cold_restart_ready": {"s", "start admission to node staged readiness 'ready' after clean stop"},
+	"checkpoint_cycle":           {"s", "complete successful cycle including suspended dwell, verification and any previous checkpoint collection"},
 	"checkpoint_suspend":         {"s", "suspend admission to checkpoint state 'suspended' and machine 'suspended'"},
 	"checkpoint_resume":          {"s", "resume admission to checkpoint 'running' and machine 'running'"},
 	"checkpoint_resume_to_frame": {"s", "resume admission to first complete viewer frame showing the restored probe state"},
@@ -129,6 +132,11 @@ func (r *Report) finish(now time.Time) {
 		}
 		sort.Float64s(v)
 		m := Measurement{Metric: name, Unit: metricInfo[name][0], Conditions: metricInfo[name][1], Samples: len(v), Min: v[0], Max: v[len(v)-1], Median: percentile(v, 50)}
+		// Include both pilot cycles in the planning median. Only the
+		// second cycle has collection work. Keep historical metrics unchanged.
+		if name == "checkpoint_cycle" && len(v)%2 == 0 {
+			m.Median = (v[len(v)/2-1] + v[len(v)/2]) / 2
+		}
 		if len(v) >= 20 {
 			p := percentile(v, 95)
 			m.P95 = &p

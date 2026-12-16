@@ -1116,13 +1116,16 @@ func (d *Driver) stepCycles(ctx context.Context) error {
 		d.cycle = i
 		mark := len(d.r.Failures)
 		c := Cycle{Cycle: i}
+		started := d.Now()
 		e := d.runCycle(ctx, &c)
+		c.TotalSeconds = d.Now().Sub(started).Seconds()
 		c.Failures = append([]string(nil), d.r.Failures[mark:]...)
 		c.Passed = e == nil && len(c.Failures) == 0
 		d.r.Cycles = append(d.r.Cycles, c)
 		if !c.Passed {
 			return errStop
 		}
+		d.r.sample("checkpoint_cycle", c.TotalSeconds)
 	}
 	return nil
 }
@@ -1150,10 +1153,12 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	d.checkpoint.ManifestSHA256 = cp.SuspendReceipt.Manifest.SHA256()
 	c.SuspendSeconds = d.Now().Sub(t).Seconds()
 	d.r.sample("checkpoint_suspend", c.SuspendSeconds)
+	dwell := d.Now()
 	if e = d.Sleep(ctx, d.Config.SuspendDwell); e != nil {
 		return e
 	}
 	t = d.Now()
+	c.DwellSeconds = t.Sub(dwell).Seconds()
 	if cp, e = d.API.CheckpointAction(ctx, d.name(fmt.Sprintf("resume-%d", c.Cycle)), "resume", d.source.ID); e != nil {
 		d.fail("M0-10.resume", "restore", e)
 		return errStop

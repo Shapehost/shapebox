@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestResumeFramesMustBelongToTheirRead(t *testing.T) {
@@ -161,6 +162,24 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 			frames := slices.Clone(r.samples["checkpoint_resume_to_frame"])
 			frames[99] = r.Cycles[99].ResumeSeconds / 2
 			r.samples["checkpoint_resume_to_frame"] = frames
+		},
+		"missing dwell":           func(r *Report) { r.Cycles[99].DwellSeconds = 0 },
+		"dwell longer than cycle": func(r *Report) { r.Cycles[99].DwellSeconds = r.Cycles[99].TotalSeconds },
+		"missing total sample": func(r *Report) {
+			r.samples["checkpoint_cycle"] = r.samples["checkpoint_cycle"][:99]
+		},
+		"wrong total": func(r *Report) { r.Cycles[99].TotalSeconds++ },
+		"shorter than phases": func(r *Report) {
+			r.Cycles[99].TotalSeconds = r.Cycles[99].SuspendSeconds
+			v := slices.Clone(r.samples["checkpoint_cycle"])
+			v[99] = r.Cycles[99].TotalSeconds
+			r.samples["checkpoint_cycle"] = v
+		},
+		"longer than entire run": func(r *Report) {
+			r.Cycles[99].TotalSeconds = r.FinishedAt.Sub(r.StartedAt).Seconds()
+			v := slices.Clone(r.samples["checkpoint_cycle"])
+			v[99] = r.Cycles[99].TotalSeconds
+			r.samples["checkpoint_cycle"] = v
 		},
 		"missing frame sample": func(r *Report) {
 			r.samples["checkpoint_resume_to_frame"] = r.samples["checkpoint_resume_to_frame"][:99]
@@ -421,4 +440,30 @@ func TestLastCycleRejectsEarlierRuntimeObservations(t *testing.T) {
 			t.Errorf("credited earlier observation for %s", id)
 		}
 	}
+}
+
+func TestPilotCycleDuration(t *testing.T) {
+	d := driver(newWorld(), 2)
+	d.Config.SuspendDwell = 7 * time.Second
+	r := d.Run(context.Background())
+	if !r.Passed {
+		t.Fatal(r.Failures)
+	}
+	var totals []float64
+	for _, c := range r.Cycles {
+		want := c.SuspendSeconds + 7 + c.ResumeSeconds + c.VerifySeconds + c.CollectSeconds
+		if c.DwellSeconds != 7 || math.Abs(c.TotalSeconds-want) > 1e-9 {
+			t.Fatalf("cycle %d measured %v, want %v", c.Cycle, c.TotalSeconds, want)
+		}
+		totals = append(totals, c.TotalSeconds)
+	}
+	for _, m := range r.Measurements {
+		if m.Metric == "checkpoint_cycle" {
+			if m.Samples != 2 || !slices.Equal(m.Values, totals) || m.P95 != nil || m.Median != (totals[0]+totals[1])/2 || totals[0] == totals[1] {
+				t.Fatalf("unexpected pilot measurement %+v", m)
+			}
+			return
+		}
+	}
+	t.Fatal("missing pilot measurement")
 }

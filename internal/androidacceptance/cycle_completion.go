@@ -39,7 +39,7 @@ func (r *Report) checkCycleEvidence() error {
 		}
 		previous = position
 	}
-	for _, metric := range []string{"checkpoint_suspend", "checkpoint_resume", "checkpoint_resume_to_frame", "checkpoint_collect"} {
+	for _, metric := range []string{"checkpoint_cycle", "checkpoint_suspend", "checkpoint_resume", "checkpoint_resume_to_frame", "checkpoint_collect"} {
 		want := n
 		if metric == "checkpoint_collect" {
 			want--
@@ -73,6 +73,7 @@ func (r *Report) checkCycleEvidence() error {
 	finalSteps := []string{"teardown.checkpoint_delete", "teardown.deleted", "teardown.leaks"}
 	seen := map[string]bool{}
 	cursor := 0
+	cycleTime := 0.0
 	for i, c := range r.Cycles {
 		if c.Cycle != i+1 || c.CheckpointID == "" || seen[c.CheckpointID] || !c.Passed || len(c.Failures) != 0 || c.ClockSkewMS == nil {
 			return fmt.Errorf("incomplete or repeated evidence at cycle %d", i+1)
@@ -91,6 +92,17 @@ func (r *Report) checkCycleEvidence() error {
 			return fmt.Errorf("missing or out-of-order resume operation at cycle %d", c.Cycle)
 		}
 		previous = scanPosition[c.ResumeOperationID]
+		// All phases are sequential. Resume-to-frame overlaps verification,
+		// so it bounds the total separately instead of being added twice.
+		// Allow one nanosecond per cycle for conversion to float seconds.
+		cycleTime += c.TotalSeconds
+		active := max(c.ResumeSeconds+c.VerifySeconds, r.samples["checkpoint_resume_to_frame"][i])
+		if c.TotalSeconds != r.samples["checkpoint_cycle"][i] ||
+			c.DwellSeconds <= 0 || math.IsNaN(c.DwellSeconds) ||
+			c.TotalSeconds+1e-9 < c.SuspendSeconds+c.DwellSeconds+active+c.CollectSeconds ||
+			cycleTime > duration+float64(i+1)*1e-9 {
+			return fmt.Errorf("inconsistent total duration at cycle %d", i+1)
+		}
 		if c.SuspendSeconds != r.samples["checkpoint_suspend"][i] || c.ResumeSeconds != r.samples["checkpoint_resume"][i] ||
 			r.samples["checkpoint_resume_to_frame"][i] < c.ResumeSeconds ||
 			c.VerifySeconds <= 0 || math.IsNaN(c.VerifySeconds) || math.IsInf(c.VerifySeconds, 0) ||

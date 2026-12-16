@@ -286,7 +286,11 @@ cat /ABS/PRIVATE/operator-password /ABS/PRIVATE/foreign-password | \
 `--state-dir` and `--output` must not already exist. Every run gets fresh client
 state and fresh evidence. For M0-10, repeat with `"cycles": 100` and new
 directories. The driver has no overall deadline. Plan the 100-cycle window from
-the per-cycle median of the 2-cycle run; do not estimate it in advance.
+the `checkpoint_cycle` median of a successful installed 2-cycle run on the
+same configuration. The two-sample median is the midpoint of the two
+durations. Only cycle 2 collects an earlier checkpoint. Check the longer
+sample and allow for 99 collections, setup, teardown and timing variation
+before reserving a window. A failed trial or simulation cannot size it.
 
 ## Expected output
 
@@ -302,7 +306,7 @@ and the same files. The output directory contains:
 - `report.json`: run identity (origin, project, template, machine/fork/snapshot
   IDs, node, APK/observer pins, driver VCS revision), every assertion with its
   observed value and time, staged readiness timings per phase (`cold`, `fork`,
-  `cold_restart`), per-cycle suspend/resume/verify/collect seconds, clock samples and skew,
+  `cold_restart`), per-cycle suspend/dwell/resume/verify/collect and total seconds, clock samples and skew,
   measurements, skipped steps, failures in order, and the teardown result.
 - `report.md`: the "Runtime and correctness results", staged readiness,
   "Measurements" and "Failure analysis and cleanup" sections of
@@ -323,12 +327,22 @@ Measurements, which fill the M0-11 Android baseline gaps when reviewed:
 stage, i.e. `sys.boot_completed`), `android_ready`, `android_api_describe`,
 `android_first_frame` (time to first frame), `android_cold_restart_ready`,
 `checkpoint_suspend`, `checkpoint_resume`, `checkpoint_resume_to_frame`,
-`checkpoint_collect`, `fork_restore_running`, and with `m6_04` also
+`checkpoint_collect`, `checkpoint_cycle`, `fork_restore_running`, and with `m6_04` also
 `graphics_swipe_to_frame`, `graphics_frame_interval`,
 `graphics_node_cpu_cores` and `concurrent_swipe_to_all_confirmed`.
 Each has min/median/max. p95 is
 given only with at least 20 samples. All values come from a single run on a
 single host, and the report must say so.
+
+### Reading the checkpoint cycle measurement
+
+`total_seconds` runs from just before the suspend request through the
+last input check and any collection. It includes the measured suspended
+wait (`dwell_seconds`). Resume-to-frame overlaps verification, so adding
+that measurement again would overstate elapsed time. Only successful
+cycles contribute to `checkpoint_cycle`. For an even sample count this
+metric averages the middle two sorted values. Existing metrics retain
+their nearest-rank convention. Older reports lack the cycle totals.
 
 ### Reading the M6-04 measurements
 
