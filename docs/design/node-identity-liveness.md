@@ -3,7 +3,8 @@
 Use the [M1 follow-on runbook](../runbooks/m1-follow-on-release-n.md) for
 preconditions, stop rules and evidence handling. This checklist records what
 to compare. It grants no live authorization. The runbook and
-`scripts/lab/m1_followon` use legacy `vmctl` and `agents-cloud-*` names.
+`scripts/lab/m1_followon` use the `shapebox` CLI. The payloads still check
+the lab hostname and store action records under `/run/agents-cloud-lab/m1f/`.
 Check names, digests and service plan against the reviewed candidate before
 use. Hold a mismatched step for reviewed tooling.
 

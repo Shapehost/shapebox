@@ -382,8 +382,11 @@ Private files (sessions, CA, passwords, tickets, shapebox state) stay in
 
 ## Pins of the M1 follow-on files
 
-**P-PINS is on hold.** The R3 mountinfo change awaits source merge and
-a separate pins PR. The previous publication (source #1073 at
+**P-PINS published.** The reviewed R3 source
+merged in #1177 at `0857e2bb17ba7356fd33e118b2b9d48d30f73a2d`.
+All five pins merged separately in #1178 at
+`54c9bdc081623763980a639b056d5711487d32a6`.
+The source precedes the pin publication in Git history. The previous publication (source #1073 at
 `505382c842d1145806ae4014d957c1502d368ff2`, pins #1077 at
 `d3639ae8a476e9598978b2a531826567899ef444`) covers the earlier files only.
 
@@ -397,17 +400,17 @@ python3 -IB scripts/lab/test_m1_followon_pins.py --require-published
 ```
 
 The [offline check](../reports/m1-followon-publication-2026-12-14.md)
-covers the reviewed payloads. If a pinned file changes, restore the
+covers the earlier payloads. If a pinned file changes, restore the
 placeholders and set `AWAITING = True`. After source merge, publish the
 new pins in a separate PR. Update both merge references here after it lands.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m1_followon/m1f-restart.sh` (R2, mutating) | `<pinned at merge>` |
-| `scripts/lab/m1_followon/m1f-installer-negative.sh` (R3, refused mutation) | `<pinned at merge>` |
-| `scripts/lab/m1_followon/m1f-revoked.sh` (R4 watch read-only; start mutating) | `<pinned at merge>` |
-| `scripts/lab/m1_followon/m1f_live.py` (Mac, shapebox) | `<pinned at merge>` |
-| `scripts/lab/test_m1_followon.py` (fake-tree tests) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f-restart.sh` (R2, mutating) | `8c2bad5dc7ec853e807612b8b2e188eb211447665ce10c0430f18974473d2b01` |
+| `scripts/lab/m1_followon/m1f-installer-negative.sh` (R3, refused mutation) | `c530f60260a18d489fcc4ca208e716b4f1402b2f811a5da59c017cc968b445dd` |
+| `scripts/lab/m1_followon/m1f-revoked.sh` (R4 watch read-only; start mutating) | `96d03b2e3b93d2eee8c8d8640c2593e825addc17799b455a12cff50b82442f18` |
+| `scripts/lab/m1_followon/m1f_live.py` (Mac, shapebox) | `01079087a577a735ced0eaee1a5193fe2c3f4ea54ea89e12c17ea04bb688c474` |
+| `scripts/lab/test_m1_followon.py` (fake-tree tests) | `135eb95b45f417501acdf004f81742062ceffde8dbd17df1fa394bdd3c29ae10` |
 
 ## Validation of this page
 
