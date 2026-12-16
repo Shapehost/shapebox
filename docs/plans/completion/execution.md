@@ -4298,3 +4298,31 @@ capabilities. The new cases cover supervisor directory replacement,
 a change in certificate margin, backward time and ambiguous process
 start ticks at stages five and ten. This exercise used fixtures.
 Installed upgrade and rollback remain open.
+
+## Linux multipart retry and measurement checks on 16 December
+
+The stacked race run at `46e195359` passed 138 packages on macOS. This
+run excluded hostruntime, checkpoint and nodeclient, and skipped the nested
+mount case. The separate Linux ARM64 nodeclient run at `573110739` found
+a failing multipart retry test. Its provider fixture used the number of
+aborts as the page number. A collector that validates the entire bounded
+window before aborting saw the same upload twice and refused the sweep.
+
+At `5cafc5c77` the [fixture](../../../internal/nodeclient/publication_multipart_retry_test.go)
+advances listings independently, checks the continuation markers, requires
+ten pages before the first abort and verifies a fresh listing for the
+eleventh upload. The collector stayed unchanged. Ten focused repetitions
+passed on Linux ARM64 and ten under the race detector on macOS. The
+full isolated Linux nodeclient rerun passed 476 top-level tests. One
+child-only entry point skipped direct invocation. No provider storage was
+modified by these tests.
+
+The [XFS replay](../../../scripts/lab/checkpoint_xfs_writes.py) at
+`a6ecc9fcd` checks 16 writes and eight paired disk digests. The historical
+trace has no isolated write times. The five replay tests passed. The
+[desktop measurement](../../runbooks/m0-baseline-measurement-tools.md)
+and [Android clock review](../../runbooks/android-managed-acceptance.md)
+at `5cafc5c77` passed 534 tests and subtests under the race detector
+across the measurement client, Android driver and CLI. The desktop
+fixture used loopback RFB and the Android reports were simulated.
+Installed display measurements and the Android lifecycle run remain open.
