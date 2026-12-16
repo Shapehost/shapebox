@@ -297,9 +297,8 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 		if e = boundary("directory-absent"); e != nil {
 			return e
 		}
-		var st unix.Stat_t
-		if unix.Fstatat(root, id, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
-			return ErrRecoveryRequired
+		if err := requirePayloadAbsent(root, id); err != nil {
+			return err
 		}
 		result = TransitionCollectionReceipt{Version: 3, Manifest: in.Manifest, Ownership: in.Ownership, CollectedAt: time.Now().UTC()}
 		if !result.Valid() {
@@ -307,7 +306,10 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 		}
 		return writeCollectionJSON(root, id+".collected.json", result)
 	})
-	return result, e
+	if e != nil {
+		return TransitionCollectionReceipt{}, e
+	}
+	return result, nil
 }
 
 // ReadTransitionOwnershipMetadata preserves accounting/fencing discovery during

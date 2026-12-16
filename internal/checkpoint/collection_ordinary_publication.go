@@ -232,6 +232,11 @@ func writeOrdinaryPublication(root int, id string, a OrdinaryTerminalCollectionA
 	if unix.Fstat(int(f.Fd()), &held) != nil || unix.Fstatat(root, stage, &named, unix.AT_SYMLINK_NOFOLLOW) != nil || held.Dev != named.Dev || held.Ino != named.Ino || held.Nlink != 1 {
 		return ErrRecoveryRequired
 	}
+	if kind == "receipt" {
+		if err := requirePayloadAbsent(root, id); err != nil {
+			return err
+		}
+	}
 	if err = namespaceOp("rename", "ordinary-publication-"+kind, func() error { return publishDirectory(root, stage, target) }); err != nil {
 		return err
 	}

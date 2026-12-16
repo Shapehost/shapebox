@@ -263,7 +263,7 @@ func (s *Store) collectOrdinaryTerminal(ctx context.Context, id, pin string, aut
 		if e == nil {
 			defer unix.Close(dir)
 			actual, e := collectionStat(dir)
-			if e != nil || actual.Device != in.Directory.Device || actual.Inode != in.Directory.Inode {
+			if e != nil || !samePublicationDirectory(actual, in.Directory) {
 				return ErrRecoveryRequired
 			}
 			names, e := inventory(dir, 5)
@@ -306,6 +306,9 @@ func (s *Store) collectOrdinaryTerminal(ctx context.Context, id, pin string, aut
 				if e != nil || st != in.Files[j] {
 					return ErrRecoveryRequired
 				}
+				if !linkedCollectionEntry(root, id, in.Directory) || !linkedCollectionEntry(dir, name, in.Files[j]) {
+					return ErrRecoveryRequired
+				}
 				if e = namespaceOp("unlink", "ordinary-collect-payload:"+name, func() error { return unix.Unlinkat(dir, name, 0) }); e != nil {
 					return e
 				}
@@ -316,12 +319,11 @@ func (s *Store) collectOrdinaryTerminal(ctx context.Context, id, pin string, aut
 					return e
 				}
 			}
-			var linked unix.Stat_t
-			if e = unix.Fstatat(root, id, &linked, unix.AT_SYMLINK_NOFOLLOW); e != nil || uint64(linked.Dev) != in.Directory.Device || linked.Ino != in.Directory.Inode || linked.Mode&unix.S_IFMT != unix.S_IFDIR {
-				return ErrRecoveryRequired
-			}
 			if e = boundary("before-rmdir"); e != nil {
 				return e
+			}
+			if !linkedCollectionEntry(root, id, in.Directory) {
+				return ErrRecoveryRequired
 			}
 			if e = namespaceOp("rmdir", "ordinary-collect-directory", func() error { return unix.Unlinkat(root, id, unix.AT_REMOVEDIR) }); e != nil {
 				return e
@@ -333,13 +335,19 @@ func (s *Store) collectOrdinaryTerminal(ctx context.Context, id, pin string, aut
 		if e = boundary("directory-absent"); e != nil {
 			return e
 		}
+		if err := requirePayloadAbsent(root, id); err != nil {
+			return err
+		}
 		result = OrdinaryTerminalCollectionReceipt{Version: 1, Manifest: in.Manifest, Ownership: in.Ownership, Authority: in.Authority, CollectedAt: time.Now().UTC()}
 		if !result.Valid() {
 			return ErrRecoveryRequired
 		}
 		return writeOrdinaryPublication(root, id, authority, "receipt", &result, hook)
 	})
-	return result, e
+	if e != nil {
+		return OrdinaryTerminalCollectionReceipt{}, e
+	}
+	return result, nil
 }
 
 // ordinaryTerminalOwnershipMetadata preserves the original claimed ownership

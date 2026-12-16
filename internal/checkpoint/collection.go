@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -143,6 +144,12 @@ func writeCollectionJSON(root int, name string, v any) error {
 		return e
 	}
 	boundaryFault("metadata-temp-synced:" + name)
+	// Receipt staging and fsync can outlive the earlier absence check.
+	if id, receipt := strings.CutSuffix(name, ".collected.json"); receipt {
+		if err := requirePayloadAbsent(root, id); err != nil {
+			return err
+		}
+	}
 	if e = namespaceOp("link", "metadata-record:"+name, func() error { return unix.Linkat(root, temp, root, name, 0) }); e != nil {
 		return e
 	}
@@ -342,7 +349,10 @@ func (s *Store) collectWithIntegrityAndDisposals(ctx context.Context, id, pin st
 		}
 		return writeCollectionJSON(root, id+".collected.json", result)
 	})
-	return result, e
+	if e != nil {
+		return CollectionReceipt{}, e
+	}
+	return result, nil
 }
 
 func sameIntegrity(a, b *DiskRecoveryEvidence) bool {
@@ -454,6 +464,10 @@ func removeCollectionPayload(ctx context.Context, root int, in collectionIntent,
 	if e = boundary("directory-absent"); e != nil {
 		return e
 	}
+	return requirePayloadAbsent(root, id)
+}
+
+func requirePayloadAbsent(root int, id string) error {
 	var st unix.Stat_t
 	if unix.Fstatat(root, id, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
 		return ErrRecoveryRequired
