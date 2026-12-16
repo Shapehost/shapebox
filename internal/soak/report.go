@@ -80,18 +80,19 @@ type Capacity struct {
 
 // Report is the full soak result.
 type Report struct {
-	Pass           bool             `json:"pass"`
-	RunID          string           `json:"run_id"`
-	Started        time.Time        `json:"started"`
-	Finished       time.Time        `json:"finished"`
-	SteadySeconds  float64          `json:"steady_seconds"`
-	Actions        []ActionStats    `json:"actions"`
-	Latencies      []LatencyStats   `json:"latencies"`
-	Capacity       Capacity         `json:"capacity"`
-	Trends         []Trend          `json:"trends"`
-	Checks         []Check          `json:"checks"`
-	Samples        map[string]int   `json:"samples_by_phase"`
-	SteadyCoverage []SteadyCoverage `json:"steady_coverage,omitempty"`
+	Pass           bool               `json:"pass"`
+	RunID          string             `json:"run_id"`
+	Started        time.Time          `json:"started"`
+	Finished       time.Time          `json:"finished"`
+	SteadySeconds  float64            `json:"steady_seconds"`
+	Actions        []ActionStats      `json:"actions"`
+	Latencies      []LatencyStats     `json:"latencies"`
+	Capacity       Capacity           `json:"capacity"`
+	Trends         []Trend            `json:"trends"`
+	Checks         []Check            `json:"checks"`
+	Samples        map[string]int     `json:"samples_by_phase"`
+	SteadyCoverage []SteadyCoverage   `json:"steady_coverage,omitempty"`
+	Observation    *ObservationWindow `json:"observation_window,omitempty"`
 	// Streams summarises stream sessions by kind (mix.stream).
 	Streams []StreamStats `json:"streams,omitempty"`
 	// StateLoss is the typed canary result; nil when canaries were off.
@@ -128,6 +129,7 @@ func BuildReport(dir string) (Report, error) {
 	}
 	rep := Evaluate(info, samples, events)
 	rep.Checks = append(rep.Checks, rep.recordedRunCheck(info, samples, events))
+	rep.Observation = observationWindow([]recordedRun{{info: info, samples: samples}})
 	addKernel(&rep, inv)
 	addStorage(&rep, []recordedRun{{dir: dir, info: info}})
 	addStreams(&rep, info, streams)
@@ -1035,6 +1037,15 @@ func Markdown(r Report) string {
 	b.WriteString("## Checks\n\n| Check | Target | Status | Baseline | Final | Limit | Detail |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, c := range r.Checks {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n", c.Name, c.Target, strings.ToUpper(c.Status), f3(c.Baseline), f3(c.Final), c.Limit, c.Detail)
+	}
+	if o := r.Observation; o != nil {
+		fmt.Fprintf(&b, "\n## Shared workload observation window\n\n%s to %s (%s). ", o.Start.Format(time.RFC3339Nano), o.End.Format(time.RFC3339Nano), o.Shared)
+		if o.MaxGap == 0 {
+			b.WriteString("72-hour coverage was not requested.\n")
+		} else {
+			fmt.Fprintf(&b, "72-hour coverage requested with a maximum gap of %s.\n", o.MaxGap)
+		}
+		fmt.Fprintf(&b, "\nLongest shared-window gap across all runs and targets is %s.\n", o.Longest)
 	}
 	if len(r.SteadyCoverage) > 0 {
 		b.WriteString("\n## Steady scrape coverage\n\n| Run | Target | Successful nonempty scrapes | Longest gap | From | To |\n| --- | --- | --- | --- | --- | --- |\n")

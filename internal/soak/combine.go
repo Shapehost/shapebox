@@ -232,6 +232,7 @@ func Combine(dirs []string) (Report, error) {
 			rep.Checks = append(rep.Checks, Check{Name: "run_stream_sessions", Target: r.info.RunID, Status: statusOf(n > 0), Final: float64(n), Limit: "> 0 verified sessions when mix.stream > 0"})
 		}
 	}
+	rep.Observation = observationWindow(runs)
 	addKernel(&rep, mergeInventories(runs))
 	addStorage(&rep, runs)
 	addStreamChecks(&rep, info, streams, verified)
