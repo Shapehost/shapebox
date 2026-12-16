@@ -54,20 +54,31 @@ func (s *Store) Create(ctx context.Context, actor, project, key, templateID stri
 // retryContendedPlacement runs one whole admission transaction per attempt.
 // An attempt that returns errPlacementContended has rolled back and released
 // every lock; it is retried after a short jittered pause. Any other result,
-// including a genuine ErrNoCapacity, is returned unchanged. Retrying stops at
-// the caller's context (ctx.Err()) or once budget has elapsed (ErrNoCapacity),
-// so contention can delay an admission but never overcommit or wait forever.
+// including a genuine ErrNoCapacity, is returned unchanged. The budget limits
+// the start of retries, even when a pause wakes late. The initial attempt and
+// in-flight transactions use the caller's context.
 func retryContendedPlacement(ctx context.Context, budget time.Duration, once func() (Machine, bool, error)) (Machine, bool, error) {
 	deadline := time.Now().Add(budget)
 	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return Machine{}, false, err
+		}
+		if attempt > 1 && time.Until(deadline) <= 0 {
+			return Machine{}, false, ErrNoCapacity
+		}
 		m, replayed, e := once()
 		if !errors.Is(e, errPlacementContended) {
 			return m, replayed, e
 		}
-		if time.Now().After(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			if err := ctx.Err(); err != nil {
+				return Machine{}, false, err
+			}
 			return Machine{}, false, ErrNoCapacity
 		}
-		pause := time.NewTimer(time.Duration(attempt%8+1)*5*time.Millisecond + rand.N(5*time.Millisecond))
+		backoff := time.Duration(attempt%8+1)*5*time.Millisecond + rand.N(5*time.Millisecond)
+		pause := time.NewTimer(min(backoff, remaining))
 		select {
 		case <-ctx.Done():
 			pause.Stop()
