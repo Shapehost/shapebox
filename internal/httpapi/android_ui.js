@@ -185,7 +185,12 @@ export class AndroidUI {
   }
   async submitText() {
     const text = this.text.value;
-    if (!text || new TextEncoder().encode(text).length > 4096 || text.includes("\0") || text !== new TextDecoder("utf-8", {fatal:true}).decode(new TextEncoder().encode(text))) throw Error("Use 1–4096 UTF-8 bytes without NUL or malformed Unicode");
+    const bytes = new TextEncoder().encode(text);
+    // A leading U+FEFF is literal input. Preserve it when checking for unpaired surrogates.
+    if (!bytes.length || bytes.length > 4096 || text.includes("\0") ||
+        text !== new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes)) {
+      throw Error("Use 1–4096 UTF-8 bytes without NUL or malformed Unicode");
+    }
     if (this.pending || !this.binding || !this.display?.ready) throw Error("Connect and resolve the current operation first");
     this.text.value = "";
     await this.submit("text", {text,display_epoch:this.display.epoch});

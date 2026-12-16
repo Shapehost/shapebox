@@ -35,11 +35,22 @@ test('foreign uninstall package cannot remove UI selection',async()=>{
  const ui=fixture({status:'completed',result:{exit_code:0,stdout:Buffer.from(JSON.stringify({operation_id:'b'.repeat(32),device_id:'a'.repeat(32),action:'uninstall',package:'org.other.app',binding:{}})).toString('base64')}});ui.pending={action:'uninstall',package:'org.example.app',binding:{}};await assert.rejects(ui.recover(),/identity mismatch/);assert.ok(ui.pending);
 });
 
-test('literal Unicode and percent text is submitted unchanged and field cleared',async()=>{
- const ui=fixture({});const value='literal %s 中文 😀\nnext';ui.text={value};ui.binding={version:2};ui.display={ready:true,epoch:'e'.repeat(32)};ui.pending=null;let call;ui.submit=async(action,extra)=>{call={action,extra}};await ui.submitText();assert.deepEqual(call,{action:'text',extra:{text:value,display_epoch:'e'.repeat(32)}});assert.equal(ui.text.value,'');
+test('literal Unicode, including a leading U+FEFF at the UTF-8 limit, is submitted unchanged', async () => {
+  for (const value of ['literal %s 中文 😀\nnext', '\uFEFF', '\uFEFF' + 'a'.repeat(4093)]) {
+    const ui = fixture({});
+    ui.text = {value};
+    ui.binding = {version:2};
+    ui.display = {ready:true, epoch:'e'.repeat(32)};
+    ui.pending = null;
+    let call;
+    ui.submit = async (action, extra) => { call = {action, extra}; };
+    await ui.submitText();
+    assert.deepEqual(call, {action:'text', extra:{text:value, display_epoch:ui.display.epoch}});
+    assert.equal(ui.text.value, '');
+  }
 });
 test('text rejects NUL malformed Unicode and oversized UTF8 before admission',async()=>{
- for(const value of ['','\0','\ud800','😀'.repeat(1025)]){const ui=fixture({});ui.text={value};ui.binding={version:2};ui.pending=null;ui.submit=async()=>assert.fail('invalid text admitted');await assert.rejects(ui.submitText(),/UTF-8/);assert.equal(ui.text.value,value)}
+ for(const value of ['','\0','\ud800','😀'.repeat(1025),'\uFEFF'+'a'.repeat(4094)]){const ui=fixture({});ui.text={value};ui.binding={version:2};ui.pending=null;ui.submit=async()=>assert.fail('invalid text admitted');await assert.rejects(ui.submitText(),/UTF-8/);assert.equal(ui.text.value,value)}
 });
 test('unknown text operation is never replaced or echoed in status',async()=>{
  const ui=fixture({status:'unknown'});ui.pending={key:'original-text',action:'text',text:'private payload'};await ui.recover();await ui.recover();assert.equal(ui.calls.filter(c=>c.method==='POST').length,1);assert.equal(ui.pending.key,'original-text');assert.ok(!ui.status.textContent.includes('private payload'));
