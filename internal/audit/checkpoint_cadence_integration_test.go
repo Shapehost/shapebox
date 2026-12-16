@@ -83,6 +83,16 @@ func TestCheckpointCadencePostgreSQL(t *testing.T) {
 	}
 	t.Logf("verified %d events and %d checkpoint bytes with no unsigned tail", got.LastSignedSeq, data.Len())
 
+	// Signed checkpoint timestamps model the proposed cadence. Event ages
+	// must use the restored rows and database clock, even at this scale.
+	review, err := ReviewRestoredSourceRetention(ctx, f.Runtime, id, pin, checkpoints, checkpoints[count-1])
+	if err != nil || review.BackupSeq != count || review.LostWithSource.Count != 0 ||
+		review.Events != count || review.Expired != 0 || review.Future != 0 ||
+		review.Candidate != nil || review.HoldStatus != "unknown" || review.DeletionAuthorized {
+		t.Fatal("restored source cadence", review, err)
+	}
+	t.Logf("verified backup sequence %d with %d current events", review.BackupSeq, review.Events)
+
 	// The earlier rows remain intact. Start after a signed checkpoint
 	// that is deliberately not aligned to the verifier's page size.
 	const previous, proposed = count/2 + 1, count/2 + 101
@@ -104,4 +114,8 @@ func TestCheckpointCadencePostgreSQL(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	t.Logf("refused %v with no coverage", failure)
+	review, err = ReviewRestoredSourceRetention(ctx, f.Runtime, id, pin, checkpoints, *last)
+	if !errors.Is(err, ErrCheckpointMismatch) || review != (RestoredSourceRetentionReview{}) {
+		t.Fatal("conflicting backup returned evidence", review, err)
+	}
 }
