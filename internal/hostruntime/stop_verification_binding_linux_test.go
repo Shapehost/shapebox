@@ -19,6 +19,14 @@ func stopBindingFixture(t *testing.T) (*stopVerificationAttempt, *authorizedShut
 	t.Cleanup(m.mu.Unlock)
 	base, o := ownershipFixture(t)
 	ws := filepath.Join(base, "ws")
+	s.cg = filepath.Join(persistentCgroup, s.id)
+	s.namespace = "ac-persistent-" + s.id
+	s.ns = "/run/netns/" + s.namespace
+	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	check(err)
+	o.BootID = strings.TrimSpace(string(boot))
+	o.Helper, err = ownershipProcess(os.Getpid())
+	check(err)
 	s.work = filepath.Join(ws, "persistent-disks", s.id)
 	s.jail = filepath.Join(s.work, "jails", "firecracker", s.id, "root")
 	check(os.MkdirAll(s.jail, 0700))

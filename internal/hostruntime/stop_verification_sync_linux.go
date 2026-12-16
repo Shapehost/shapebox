@@ -46,6 +46,19 @@ func (m *PersistentManager) verifyStopStorageLocked(ctx context.Context, public 
 		return ErrRecoveryRequired
 	}
 
+	attemptCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	stop := context.AfterFunc(m.ctx, cancel)
+	defer stop()
+	network := s.network
+	resourcesAbsent := func() bool {
+		return live() && s.network == network && s.p.networkWorkspace == m.p.networkWorkspace &&
+			s.stopResourcesAbsent(attemptCtx) && live()
+	}
+	if !resourcesAbsent() {
+		return ErrRecoveryRequired
+	}
+
 	// Acquire both files before flushing either one. The inventory opener
 	// compares an O_PATH pin before reopening that exact regular file.
 	names := [...]string{"root.ext4", "data.ext4"}
@@ -89,11 +102,7 @@ func (m *PersistentManager) verifyStopStorageLocked(ctx context.Context, public 
 	}
 	// The signed deadline bounds both fresh reads. Neither worker can
 	// outlive this call, even on cancellation or a digest mismatch.
-	readCtx, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
-	stop := context.AfterFunc(m.ctx, cancel)
-	defer stop()
-	if verifyPersistentSources(readCtx, a.session.p) != nil || !current() {
+	if verifyPersistentSources(attemptCtx, a.session.p) != nil || !current() || !resourcesAbsent() || !current() {
 		return ErrRecoveryRequired
 	}
 	// Sync the same per-operation work directory as ordinary Stop,
@@ -110,7 +119,7 @@ func (m *PersistentManager) verifyStopStorageLocked(ctx context.Context, public 
 	var st unix.Stat_t
 	if unix.Fstat(work, &st) != nil || !inventorySameStat(st, p.owner.work) || !current() ||
 		durableSyncFD(work, "stop-verification-work") != nil || !current() ||
-		durableSyncFD(int(p.lock.Fd()), "stop-verification-workspace") != nil || !current() {
+		durableSyncFD(int(p.lock.Fd()), "stop-verification-workspace") != nil || !current() || !resourcesAbsent() || !current() {
 		return ErrRecoveryRequired
 	}
 	return nil
