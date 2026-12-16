@@ -3789,3 +3789,12 @@ charges, incompatible upgrades and lock lifetime through admission.
 The local control plane used synthetic checkpoint receipts. M5-06
 remains open for encrypted, fenced recovery on a compatible second
 host. Remote suspend remains disabled.
+
+### Stop verification journals on 16 December 2026
+
+At `0110242a4`, the [private comparator](../../design/authorized-stop-retry.md)
+checked four journal records against the original session. Eight Linux
+ARM64 tests passed three times without skips, including 21 journal cases
+per run. The fixture used a private writable root directory. Physical
+ownership, delivery of the single-use approval and installed timing remain
+open. Verification retry remains disabled.
