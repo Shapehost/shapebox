@@ -3206,3 +3206,17 @@ Three shuffled race repetitions and an isolated Linux arm64 run passed
 afterward. The inventory reports deleted rows as current by construction.
 That field alone cannot establish cleanup or freshness. The B.1 build
 above predates this change.
+
+The full Android acceptance package passed with the race detector
+after the reservation fix. At `ec2115e7f`, two PostgreSQL integration
+tests checked the machine inventory used by that reviewer. Both the
+ordinary and interrupted commit cases retained the hold after a bad
+receipt and showed a deleted machine with no hold and a matching
+cleanup command after confirmed completion. No Android device ran.
+
+The clean Python run at `3e5872737` executed 3,452 tests with 87 skips,
+two listed historical installer failures (M3 and M5) and no retries.
+The CI script returned success. Gitleaks reported zero findings in
+each of the range, merge resolution, tracked tree and full history
+passes at `f83c0af94`. This scan predates the last database test and
+does not replace final checks after integration.
