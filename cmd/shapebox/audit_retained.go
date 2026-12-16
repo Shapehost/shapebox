@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -16,7 +17,7 @@ import (
 	"github.com/shapehost/shapebox/internal/audit"
 )
 
-const retainedUsage = "usage: shapebox audit review-retained --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX --rows FILE --rows-sha256 HEX --head-seq N --head-hash HEX (--genesis | --previous-boundary N) --proposed-cut N --checked-at UTC"
+const retainedUsage = "usage: shapebox audit review-retained --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX --rows FILE --rows-sha256 HEX [--rows-bytes N] --head-seq N --head-hash HEX (--genesis | --previous-boundary N) --proposed-cut N --checked-at UTC"
 
 var errRetainedInput = errors.New("retained audit evidence invalid or does not match independent pins")
 
@@ -28,6 +29,15 @@ func auditReviewRetained(args []string, out io.Writer) error {
 	var checkpoints, rows string
 	var id, key, checkpointPin, rowPin, headHash [32]byte
 	var head, previous, cut int64
+	var exactBytes int64
+	flags.Func("rows-bytes", "", func(value string) error {
+		n, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || n <= 0 || n > 64<<30 || exactBytes != 0 || strconv.FormatInt(n, 10) != value {
+			return usage
+		}
+		exactBytes = n
+		return nil
+	})
 	var genesis bool
 	flags.BoolFunc("genesis", "", func(value string) error {
 		if genesis || value != "true" {
@@ -77,7 +87,14 @@ func auditReviewRetained(args []string, out io.Writer) error {
 		checked = t
 		return nil
 	})
-	if flags.Parse(args) != nil || flags.NArg() != 0 || flags.NFlag() != 11 {
+	if flags.Parse(args) != nil || flags.NArg() != 0 {
+		return usage
+	}
+	required := 11
+	if exactBytes != 0 {
+		required++
+	}
+	if flags.NFlag() != required {
 		return usage
 	}
 	if genesis == (previous > 0) || previous > cut || cut > head {
@@ -96,16 +113,27 @@ func auditReviewRetained(args []string, out io.Writer) error {
 		return errRetainedInput
 	}
 
-	data, err := readOwnedFileBounds(rows, 0, 64<<20, 0077, errRetainedInput)
-	if err != nil || sha256.Sum256(data) != rowPin {
-		return errRetainedInput
+	minimum, limit := int64(0), int64(64<<20)
+	if exactBytes != 0 {
+		minimum, limit = exactBytes, exactBytes
 	}
+	// Never emit a report until the streamed bytes, signed chain and final
+	// descriptor metadata all match the independently supplied evidence.
 	var review audit.ExpiryReview
-	if genesis {
-		review, err = audit.ReviewExpiryBoundary(context.Background(), id, key, history, checked, cut, retainedRows(data))
-	} else {
-		review, err = audit.ReviewRetainedExpiryBoundary(context.Background(), id, key, history, checked, previous, cut, retainedRows(data))
-	}
+	err = withOwnedFileBounds(rows, minimum, limit, 0077, errRetainedInput, func(input io.Reader) error {
+		digest := sha256.New()
+		events := retainedRows(io.TeeReader(input, digest))
+		var scanErr error
+		if genesis {
+			review, scanErr = audit.ReviewExpiryBoundary(context.Background(), id, key, history, checked, cut, events)
+		} else {
+			review, scanErr = audit.ReviewRetainedExpiryBoundary(context.Background(), id, key, history, checked, previous, cut, events)
+		}
+		if scanErr != nil || !bytes.Equal(digest.Sum(nil), rowPin[:]) {
+			return errRetainedInput
+		}
+		return nil
+	})
 	if err != nil {
 		return errRetainedInput
 	}
@@ -126,9 +154,19 @@ func auditReviewRetained(args []string, out io.Writer) error {
 
 // Require exactly json.Marshal(audit.Row), including zero fields. This rejects
 // aliases, duplicates, unknown keys and alternate representations of bytes.
-func retainedRows(raw []byte) iter.Seq2[audit.Row, error] {
+func retainedRows(input io.Reader) iter.Seq2[audit.Row, error] {
 	return func(yield func(audit.Row, error) bool) {
-		for line := range bytes.Lines(raw) {
+		// ScanLines would silently strip CR from noncanonical CRLF input.
+		r := bufio.NewReaderSize(input, (64<<10)+1)
+		for {
+			line, readErr := r.ReadSlice('\n')
+			if readErr == io.EOF && len(line) == 0 {
+				return
+			}
+			if readErr != nil && readErr != io.EOF {
+				yield(audit.Row{}, errRetainedInput)
+				return
+			}
 			line = bytes.TrimSuffix(line, []byte("\n"))
 			var row audit.Row
 			if len(line) > 64<<10 || json.Unmarshal(line, &row) != nil || row.OccurredAt.Location() != time.UTC {
@@ -140,7 +178,7 @@ func retainedRows(raw []byte) iter.Seq2[audit.Row, error] {
 				yield(audit.Row{}, errRetainedInput)
 				return
 			}
-			if !yield(row, nil) {
+			if !yield(row, nil) || readErr == io.EOF {
 				return
 			}
 		}

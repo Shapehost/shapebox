@@ -562,9 +562,16 @@ Use absolute, clean paths to caller-owned single-link regular files with
 no group or other permissions (mode 0600). Keep the containing directories
 private. The file check refuses a symlink at the final component only.
 Use the checkpoint format and limits above, including the full
-history before the previous cut. Both files must fit in memory.
+history before the previous cut. The checkpoints must fit in memory.
 
-The row file is limited to 64 MiB with at most 64 KiB per JSON object.
+The CLI streams the rows, with a default file limit of 64 MiB. For larger
+exports add `--rows-bytes N` to either command. Use the exact positive byte
+count from the independent export record, in decimal without leading zeros,
+up to 64 GiB. A supplied count must match even for smaller exports. Omit
+it for an empty suffix. The SHA-256 pin is still required. No report is
+written until the chain, byte count, digest and file metadata pass.
+
+Each JSON object is limited to 64 KiB, excluding the LF separator.
 Encode each [audit.Row](../../internal/audit/canonical.go) exactly as Go
 `json.Marshal` emits it, in declaration order with all fields, including
 zero values. Byte slices such as `Details`, `PrevHash` and `RowHash` use

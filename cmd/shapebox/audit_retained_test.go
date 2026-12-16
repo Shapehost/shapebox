@@ -194,6 +194,15 @@ func TestAuditReviewRetainedGenesis(t *testing.T) {
 		}
 	}
 	reject("--genesis")
+	size := fmt.Sprint(len(strings.Join(lines, "")))
+	reject("--genesis", "--rows-bytes", size)
+	reject("--genesis", "--proposed-cut=0", "--rows-bytes", size, "--rows-bytes", size)
+	for _, bad := range []string{"0", "+" + size, "0" + size, "-1", "68719476737"} {
+		reject("--genesis", "--proposed-cut=0", "--rows-bytes", bad)
+	}
+	rowPin = write(rows, []string{strings.ReplaceAll(strings.Join(lines, ""), "\n", "\r\n")})
+	reject("--genesis", "--proposed-cut=0")
+	rowPin = write(rows, lines)
 	reject("--proposed-cut=0")
 	reject("--previous-boundary=0", "--proposed-cut=0")
 	reject("--previous-boundary=1", "--proposed-cut=0")
@@ -206,4 +215,32 @@ func TestAuditReviewRetainedGenesis(t *testing.T) {
 	}
 	rowPin = write(rows, lines[1:]) // A valid suffix cannot stand in for the full chain.
 	reject("--genesis", "--proposed-cut=1")
+}
+
+func TestRetainedRowFraming(t *testing.T) {
+	row := audit.Row{OccurredAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.ActorID = strings.Repeat("x", (64<<10)-len(raw))
+	raw, err = json.Marshal(row)
+	if err != nil || len(raw) != 64<<10 {
+		t.Fatal(len(raw), err)
+	}
+	for _, suffix := range []string{"", "\n", " ", "\r\n", "\n\n"} {
+		n := 0
+		refused := false
+		for _, err := range retainedRows(strings.NewReader(string(raw) + suffix)) {
+			if err != nil {
+				refused = true
+				break
+			}
+			n++
+		}
+		valid := suffix == "" || suffix == "\n"
+		if refused == valid || (valid && n != 1) {
+			t.Fatalf("suffix %q: count %d refusal %v", suffix, n, refused)
+		}
+	}
 }

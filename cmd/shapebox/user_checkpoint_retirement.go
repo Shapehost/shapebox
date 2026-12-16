@@ -25,31 +25,47 @@ func readOwnedFile(path string, limit int64, fail error) ([]byte, error) {
 	return readOwnedFileBounds(path, 1, limit, 0022, fail)
 }
 
-// Apply size and permission checks to the same descriptor used for the read.
 func readOwnedFileBounds(path string, minimum, limit int64, forbidden os.FileMode, fail error) ([]byte, error) {
+	var raw []byte
+	err := withOwnedFileBounds(path, minimum, limit, forbidden, fail, func(r io.Reader) error {
+		var err error
+		raw, err = io.ReadAll(r)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// withOwnedFileBounds checks the same descriptor before and after consumption.
+// The caller must wait for success before using any results from consume.
+func withOwnedFileBounds(path string, minimum, limit int64, forbidden os.FileMode, fail error, consume func(io.Reader) error) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return nil, fail
+		return fail
 	}
 	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if e != nil {
-		return nil, fail
+		return fail
 	}
 	f := os.NewFile(uintptr(fd), "retirement-input")
 	defer f.Close()
 	var before, after unix.Stat_t
 	if unix.Fstat(fd, &before) != nil || before.Mode&unix.S_IFMT != unix.S_IFREG || before.Uid != uint32(os.Geteuid()) || before.Nlink != 1 || os.FileMode(before.Mode)&forbidden != 0 || before.Size < minimum || before.Size > limit {
-		return nil, fail
+		return fail
 	}
-	raw, e := io.ReadAll(io.LimitReader(f, limit+1))
-	if e != nil || int64(len(raw)) > limit || int64(len(raw)) != before.Size || unix.Fstat(fd, &after) != nil {
-		return nil, fail
+	// Reserve one extra byte to detect growth. Exactly that byte must remain.
+	r := &io.LimitedReader{R: f, N: before.Size + 1}
+	if consume(r) != nil || r.N != 1 || unix.Fstat(fd, &after) != nil {
+		return fail
 	}
 	before.Atim = after.Atim // Reading may update access time; identity/content metadata must stay fixed.
 	if before != after {
-		return nil, fail
+		return fail
 	}
-	return raw, nil
+	return nil
 }
+
 func userCheckpointRetirementCommand(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("user checkpoint-resume-retire", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
