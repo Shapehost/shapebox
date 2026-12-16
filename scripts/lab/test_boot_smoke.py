@@ -43,6 +43,8 @@ class BootReceiptTests(unittest.TestCase):
             'filename': 'kernel', 'sha256': sha(b'kernel'), 'provenance': 'private-origin'}}))
         script = self.base / 'boot_smoke.py'
         script.write_bytes(b'script')
+        (self.base / 'network.py').write_bytes(b'network')
+        (self.base / 'lab_identity.py').write_bytes(b'private-identity')
         stack.enter_context(patch.multiple(smoke, BASE=self.base, CGROUP=self.cg.parent, RUNTIME=self.base,
                                           NETNS=self.base / 'netns', PINS=pins, BUSYBOX=self.base / 'busybox', BUSYBOX_SHA=sha(b'busybox'),
                                           __file__=str(script)))
@@ -81,6 +83,8 @@ class BootReceiptTests(unittest.TestCase):
         self.assertFalse(self.work.exists())
         self.assertEqual(self.commands[-1], ('ip', 'netns', 'del', 'm0-test'))
         self.assertEqual(summary['runtime_sha256'], smoke.PINS)
+        self.assertEqual(summary['staged_sha256'], {name: sha((self.base / name).read_bytes())
+                         for name in ('boot_smoke.py', 'network.py', 'lab_identity.py', 'artifacts.json')})
         self.assertEqual(summary['guest_agent_sha256'], sha(b'agent'))
         self.assertEqual(summary['busybox_sha256'], sha(b'busybox'))
         self.assertEqual(summary['prelaunch_sha256']['vmlinux'], sha(b'kernel'))
@@ -198,6 +202,62 @@ class BootReceiptTests(unittest.TestCase):
         self.assertFalse(summary['cleanup_verified'])
         self.assertIn('cgroup inspection failed', private['cleanup_errors'][0])
         self.assertTrue(self.work.exists())
+        self.assertEqual(self.commands[-1], ('ip', 'netns', 'add', 'm0-test'))
+
+    def test_empty_cgroup_that_cannot_be_removed_retains_namespace_and_work(self):
+        def exited_launch(*args, **kwargs):
+            self.cg.mkdir(parents=True)
+            # Fake cgroup files prevent ordinary rmdir, as a busy leaf would.
+            (self.cg / 'cgroup.procs').write_bytes(b'')
+            return Namespace(poll=lambda: 1)
+
+        self.launch.side_effect = exited_launch
+        with self.assertRaisesRegex(RuntimeError, 'cleanup incomplete'):
+            smoke.boot(self.options, self.lock)
+        summary, private = self.receipts()
+        self.assertFalse(summary['cleanup_verified'])
+        self.assertIn('cgroup removal', private['cleanup_errors'][0])
+        self.assertTrue(self.work.exists())
+        self.assertEqual(self.commands[-1], ('ip', 'netns', 'add', 'm0-test'))
+
+    def test_confirmed_cgroup_removal_precedes_namespace_and_file_cleanup(self):
+        def exited_launch(*args, **kwargs):
+            self.cg.mkdir(parents=True)
+            (self.cg / 'cgroup.procs').write_bytes(b'')
+            return Namespace(poll=lambda: 1)
+
+        self.launch.side_effect = exited_launch
+        rmdir = Path.rmdir
+
+        def remove(path):
+            self.assertEqual(path, self.cg)
+            self.assertTrue(self.work.exists())
+            self.assertEqual(self.commands[-1], ('ip', 'netns', 'add', 'm0-test'))
+            (path / 'cgroup.procs').unlink()
+            rmdir(path)
+
+        with patch.object(Path, 'rmdir', remove), self.assertRaisesRegex(RuntimeError, 'before readiness'):
+            smoke.boot(self.options, self.lock)
+        summary, _ = self.receipts()
+        self.assertTrue(summary['cleanup_verified'])
+        self.assertFalse(self.work.exists())
+        self.assertFalse(self.cg.exists())
+        self.assertEqual(self.commands[-1], ('ip', 'netns', 'del', 'm0-test'))
+
+    def test_empty_cgroup_without_launch_handle_is_not_adopted(self):
+        def failed_launch(*args, **kwargs):
+            self.cg.mkdir(parents=True)
+            (self.cg / 'cgroup.procs').write_bytes(b'')
+            raise OSError('private-launch-error')
+
+        self.launch.side_effect = failed_launch
+        with self.assertRaisesRegex(RuntimeError, 'cleanup incomplete'):
+            smoke.boot(self.options, self.lock)
+        summary, private = self.receipts()
+        self.assertFalse(summary['cleanup_verified'])
+        self.assertIn('unconfirmed cgroup', private['cleanup_errors'][0])
+        self.assertTrue(self.work.exists())
+        self.assertTrue(self.cg.exists())
         self.assertEqual(self.commands[-1], ('ip', 'netns', 'add', 'm0-test'))
 
     def test_existing_namespace_link_blocks_launch_without_removal(self):

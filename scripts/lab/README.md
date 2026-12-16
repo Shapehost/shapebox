@@ -30,7 +30,10 @@ for the jail and data disk are present and true. Check the vsock and
 restricted network flags as well when those options were requested.
 
 The summary records the Python version, verified runtime and BusyBox pins,
-harness digest and, once staging completes, SHA-256 digests of the kernel,
+harness digest and the four setup file hashes in `staged_sha256`. Compare
+these hashes to the reviewed checkout even for networkless runs. They
+describe files on disk and cannot attest to the Python interpreter's
+loaded modules. Once staging completes, `prelaunch_sha256` covers the kernel,
 config and both disks before launch. The optional agent digest covers the
 copy inserted into the root tree. Compare disk digests only to those exact
 prelaunch images. A rebuild or a boot can change the bytes. A missing
@@ -38,9 +41,12 @@ summary, including a failure before a run ID is allocated, gives no pass.
 
 ### Cleanup
 
-If the cgroup still holds a process or cannot be inspected, the harness
-records incomplete cleanup and retains the run files and namespace for
-inspection. Stop and review the private receipt before another run.
+If the cgroup still holds a process, cannot be inspected or remains
+without a launch handle, the harness records incomplete cleanup. For an
+empty leaf after process exit, removal and an absence check must both
+succeed before releasing the network and run files. On uncertainty,
+retain the namespace, network protection and files for inspection. Stop and
+review the private receipt before another run.
 
 For restricted networking, an unconfirmed namespace, firewall table or
 link creation also leaves cleanup incomplete. A command may have created
