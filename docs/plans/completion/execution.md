@@ -5090,3 +5090,18 @@ comparison](../../reports/rel12-inventory-signature-2026-12-16.md)
 checked four package records against the companion and both image
 inventories. Seven altered records failed comparison. The check used
 recorded metadata. Joint runtime and disk verification remains open.
+
+### Custody recovery and binary metadata
+
+At `220539fbe`, all six [joint tests](../../reports/joint-inventory-2026-12-16.md#recovery-after-the-custody-supervisor-exits)
+passed after separating the custody supervisor from the recovery reader.
+The reference, custody, paired plan and observation tests passed under
+race detection, as did both audit checks. Ordinary and integration vet
+passed for machines and teardownproof. The harness retained the reference
+digest. Independent custody and installed recovery remain open.
+
+At `32138fc8e`, 53 release source tests passed, including comparisons
+of SPDX binary sizes and licence text for five synthetic programs.
+The [offline readers](../../signed-release-archives.md) compare the
+byte count with the manifest or staged program. No release archive was
+built or authenticated in this run.

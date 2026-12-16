@@ -704,3 +704,29 @@ source of trust. This run cannot establish independent durable custody,
 recovery after supervisor loss or atomicity across the database and
 filesystem. Apply stays disabled. A fresh check under the original DATA
 lock immediately before apply is still required.
+
+## Recovery after the custody supervisor exits
+
+At `220539fbe`, a disposable supervisor starts the writer and waits for
+it to exit. The supervisor stores a [reference](../../internal/teardownproof/paired_reference.go)
+separately from the signed envelope. It binds the original observation,
+custody public key, envelope digest, device and inode. The supervisor
+syncs both files and their directories, checks both recovered values
+against the first review and returns only the reference digest to the
+test harness. The supervisor exits before the recovery reader starts.
+
+The harness supplies the original observation, both file paths and the
+retained digest. The new reader opens the reference and checks it against
+that digest before and after reading the envelope. Neither file supplies
+its own trust anchor. The reader refused changes to the key, envelope
+digest or inode and a truncated reference. Even with a recomputed
+reference digest the changed fields failed the envelope or file check.
+Restoring the original reference allowed a fresh challenge to succeed.
+
+The six joint tests passed in 29.561 seconds of Go test time with the
+host race detector, disposable Linux ARM64 fixtures and PostgreSQL 16.16.
+The database stopped afterward. The harness simulated the witness on the
+same host and the SQL issuer stayed live. This was an orderly process
+exit. Independent off-host custody, power loss, issuer recovery and
+fresh verification under the original DATA lock before apply remain
+open. Inventory-backed apply stays disabled.

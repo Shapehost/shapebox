@@ -179,7 +179,10 @@ python3 -IB scripts/lab/release_source_buildinfo.py \
 ```
 
 The [offline checker](../scripts/lab/release_source_buildinfo.py) hashes
-the five executables against the authenticated manifest. It runs the
+the five executables against the authenticated manifest. For each program
+it compares the SPDX digest, version and byte count with the manifest.
+It also checks the declared and concluded licences and the exact binary
+comment from the [producer](../internal/releasebuild/sbom.go). It runs the
 trusted tool's `go version -m -json` on a temporary, non-executable copy
 of each verified binary. It compares each program's embedded module paths,
 versions and sums with its SPDX inventory, the combined notices and local
@@ -303,7 +306,7 @@ project licence, project notice, combined notices and five SPDX documents
 in temporary storage using version `v0.0.0-offline`. The
 [offline reader](../scripts/lab/release_source_smoke.py) compares the
 project files and ten source inputs with local Git at the tested commit.
-It checks each document's program hash, version and licence declarations,
+It checks each document's program hash, byte count, version and licence declarations,
 the embedded module inventory, the browser records and the licence texts
 from the module ZIPs and toolchain. The build information reader also
 rejects version control stamps, matching the producer.
