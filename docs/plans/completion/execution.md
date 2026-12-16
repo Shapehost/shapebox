@@ -4804,3 +4804,21 @@ one nanosecond prevented proof use. The fixed commitment vector and
 both vet configurations passed. Temporary PostgreSQL servers stopped.
 These checks do not establish live operator approval, revocation during
 lookup or gateway activation. L17 remains open.
+
+## Customer preview withdrawal on 16 December
+
+The [schema 107 migration](../../operator/upgrade.md#customer-preview-withdrawals-0107)
+at `abcd4a928` passed seven focused race-enabled PostgreSQL 16.16 tests
+in 4.484 seconds, including the runtime grants and both fence inventories.
+The role-split backup and restore run passed in 3.791 seconds. It retained
+the original withdrawal actor, reason, binding and timestamp.
+
+At `00947317b`, six preview integration tests passed three times with
+the race detector in 52.774 seconds. The [withdrawal test](../../../internal/machines/preview_customer_withdraw_integration_test.go)
+committed a withdrawal during a simulated lookup. The correct answer
+produced no receipt and a later attempt never reached the reader.
+Withdrawal after verification preserved the old receipt. An audit failure
+or session expiry during audit rolled the withdrawal back. Audit and
+migration unit tests and both vet configurations passed. All temporary
+PostgreSQL servers stopped. Live gateway removal, browser session closure
+and operator integration still require [separate evidence](../../design/customer-preview-domains.md#withdrawing-proof-authority).

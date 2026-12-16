@@ -265,10 +265,29 @@ claims without a commitment still reserve their names.
 This check cannot establish that the caller has supplied the current
 revision. A stale caller could still present the original assignment.
 Before exposure, connect the store and each gateway to the operator's
-current decision and handle withdrawals during a lookup. There is no
-public handler or activation path.
-Keep restored installations fenced pending
-independent reconciliation and a new generation.
+current decision. Keep restored installations fenced pending independent
+reconciliation and a new generation.
+
+## Withdrawing proof authority
+
+The [internal store](../../internal/machines/preview_customer_withdraw.go)
+accepts a withdrawal from an active platform administrator with a live
+session for the exact installation, project, binding and current generation.
+It needs no DNS answer or unexpired assignment. The withdrawal and
+[audit event](../operator/audit.md) commit together under the same project
+lock used by reservations and proof checks. A duplicate or stale request
+returns a conflict.
+
+A committed withdrawal prevents issuance, lookup authorization and
+verification. A lookup already authorized can finish. If withdrawal
+commits before verification takes the project lock, the answer cannot
+produce a receipt. If verification wins, its receipt remains in history
+alongside the withdrawal. Neither outcome releases the registration.
+A new generation needs a fresh assignment and proof.
+
+There is no public handler or activation path. Detecting operator changes,
+submitting withdrawals, invalidating tickets and closing live streams on
+all gateways remain separate requirements.
 
 ## Direct TXT observation on 16 December
 

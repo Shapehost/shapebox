@@ -1092,3 +1092,21 @@ The migration requires no new grants. A schema 105 binary refuses the
 new ledger. For rollback, restore the verified backup into a fresh
 installation with its matching recovery tool. Keep previews fenced
 until independent reconciliation of claims, proofs and withdrawals.
+
+## Customer preview withdrawals (0107)
+
+[Migration 0107](../../migrations/0107_preview_customer_withdrawals.sql)
+records withdrawal of proof authority for a single binding. It starts
+empty and preserves all reservations, challenges and receipts. An empty
+ledger cannot establish that an operator still approves an assignment.
+
+Use the [control plane procedure](#control-plane) with a signed release
+declaring a minimum schema of at least 107. Verify a backup with the
+installed release before migrating. With separate database roles,
+migrate as owner and check the runtime has only SELECT and INSERT on
+the new table. A schema 106 binary refuses the upgraded ledger.
+
+For rollback, restore the verified backup into a fresh matching
+installation. Reconcile withdrawals independently before admitting
+traffic. A restored receipt can predate a withdrawal. Preserve both
+records and require a new generation with fresh proof.
