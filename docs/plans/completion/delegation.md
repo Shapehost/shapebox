@@ -641,7 +641,7 @@ All these roles are held. One operator owns each mutable lab environment. The co
 
 ### L18 · LW18 independent hosts
 
-- **Requires** — S07 S14 S23 S24 · Two independent approved hosts, matching candidate and storage, several days
+- **Requires** — S07 S14 S23 S24 · Two independent approved hosts, matching candidate and storage. The owner caps the entire window at 24 hours including cleanup. The first Paris pair has a shorter four-hour inventory-only limit.
 - **Procedure** — [lw18-two-host-lab](../../runbooks/lw18-two-host-lab.md)
 - **Evidence routes** — LNX-03 OPS-02 INS-06 INS-18 SNP-10 INS-03 LNX-05 LNX-17 SNP-04
 - **Assignment** — Compare host fingerprints, place workloads under contention, verify isolation and restore a verified disk snapshot with the source unavailable. Include failure and cleanup cases.

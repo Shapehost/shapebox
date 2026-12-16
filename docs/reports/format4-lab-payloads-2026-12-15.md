@@ -117,7 +117,9 @@ a failed query produced refusals. The four original pin tests and Go
 hoststack tests passed.
 
 The eleven original mismatches above remain. These candidates have
-no published dispatch pins. Independent review, separate pin publication,
+[separate offline comparison pins](../runbooks/ckp22-format4-observer-pins.md).
+Independent comparison of the source edits at merge `607396f94`
+reproduced both current hashes. Dispatch still requires published pins,
 a matching approved installation, and the missing G2 and G3 tooling
 in the [CKP-22 runbook](../runbooks/ckp22-host-stack-drill.md#gaps-before-this-drill-can-run)
 are still required. No live inspection, stack change or sanction occurred.
@@ -185,9 +187,10 @@ All fifteen [fixture tests](../../scripts/lab/test_lw_observers_format4.py)
 passed on Python 3.9.6 and 3.12.13 with identical candidate digests.
 They used relocated files, fake commands and a loopback HTTP server.
 The three historical pin tests, two inventory tests and selected node
-tests passed. The eleven original findings remain. Independent review,
-separate pin publication after merge and an approved matching installation
-are still required. No live observation, configuration change or fault
+tests passed. The eleven original findings remain. The
+[offline comparison pins](../runbooks/lw-format4-observer-pins.md) record
+independent review of all three host observers. Dispatch still requires
+separate approval, publication and a matching installation. No live observation, configuration change or fault
 injection took place.
 
 ## L07 control-plane exit observer
@@ -219,8 +222,9 @@ python3 -IB scripts/lab/lw7_cp_format4.py
 The six [fixture tests](../../scripts/lab/test_lw7_cp_format4.py) used a
 relocated filesystem and fake database commands. They passed alongside
 the historical pin tests on Python 3.9.6 and 3.12.13. No live database
-or lab was contacted. Independent review, a separate pin after merge
-and an approved matching installation remain necessary before use.
+or lab was contacted. The fourth [offline comparison pin](../runbooks/lw-format4-observer-pins.md)
+covers this SQL observer. Dispatch still requires a separate pin and an
+approved matching installation.
 
 ## Export private L04, L06 and L07 copies for offline review
 
@@ -255,4 +259,18 @@ parent. The exporter never removes or replaces a destination.
 
 These are non-executable review copies. This step neither publishes
 dispatch pins nor changes the runbook sources. Keep the existing hold
-until independent review and separate post-merge pin publication.
+until independent dispatch review and separate publication of the dispatch pins.
+
+## Comparison recheck on 16 December
+
+The two [CKP-22 comparison rows](../runbooks/ckp22-format4-observer-pins.md)
+matched on Python 3.9.6 and 3.12.13. Both interpreters passed four original
+pin tests, six relocated observer tests, two new comparison tests and the
+four-row LW observer comparison. The Go hoststack suite passed.
+
+The historical fixture inserts its resolved path into a shell pattern
+and checks the state directory group against the invoking group. A path
+with spaces failed shell parsing, including through a symlink. A scratch
+directory inheriting another group failed the identity check. The rerun
+used a private, space-free temporary parent with the invoking group.
+No historical payload or fixture changed. All observations were offline.

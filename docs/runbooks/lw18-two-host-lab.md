@@ -67,8 +67,22 @@ Rows are credited only when a merged report from a drilled run cites them.
 
 ## §0 Human gates
 
-The delegate records each answer verbatim in the report and stops if one is
-missing.
+On 16 December 2026 the owner limited the two-host window to **24 hours
+including cleanup**. Apply any shorter rental or cost limit first. Start
+the clock at the first allocation request. Reserve cleanup time for both
+hosts and their keys. Stop before starting any case that cannot finish
+and be cleaned up inside the remaining window. Report unrun cases as
+pending. The separate continuous 72-hour soak cannot fit here.
+
+The first Paris pair is approved for at most four hours total elapsed
+and €8.12 before VAT including cleanup. Only Ubuntu setup on the OS
+drive and read-only inventory are in scope. Do not format a data drive,
+change firewalls, reboot for tests, fence, install Shapebox or run workloads.
+This scope permits the initial §1 worksheet. The pinned collector still
+requires §2. No rental authority carries over to another pair.
+
+Record each applicable gate in the report. Stop before a step if its
+required approval or evidence is missing.
 
 | Gate | Question | Needed by |
 |---|---|---|
@@ -76,7 +90,7 @@ missing.
 | H-HOST-A | Tier 1 only: does lab02 on P count as host A for M0? (audit, M0 (c)) | §7 |
 | H-PIN | Approval of the reviewed `lab_identity.py` pin for host B (§2) | §3 onward, every harness |
 | H-TUN | Authorization for the tunnel end on P or lab02 (P is shared, so its firewall is not ours to change unasked) | §4 |
-| H-OBJ | The object store: MinIO on a separate small VM (decisions brief recommendation) or a provider bucket; versioning on. For the M5-06 cases also object lock with a default retention, kept at least as long as the CP backup retention (the consumption marker's preconditions, M5-06 §4.6 and Q8) | §5, §8 M4 and M5 cases |
+| H-OBJ | Use [the selected MinIO VM](../decisions-brief.md#storage-and-retention) with versioning enabled, independent of both hosts. Verify the actual endpoint and retention settings before use. For the M5-06 cases also object lock with a default retention, kept at least as long as the CP backup retention (the consumption marker's preconditions, M5-06 §4.6 and Q8) | §5, §8 M4 and M5 cases |
 | H-PWR | Power control of the source host for the fence drills: `virsh destroy` for lab02, BMC or provider reset API for host B | §6, §8 |
 | M5-06 Q3, Q4 | **Blocked.** Keep remote suspend off. Before any real guest memory upload, including a canary, verify source encryption and the deployment's own external key manager, separate from storage. Use synthetic data to prove storage access cannot release keys and to test revocation, rotation and recovery ([design §2.5](../design/m5-06-durable-suspend-fenced-recovery.md#25-encryption-and-key-custody)) | §8 M5 RAM cases |
 | M5-06 Q1, Q2 | M5-06 owner questions: whether lab03 counts as same-class, and who may attest fence evidence (design §10) | §6, §8 M5 cases |

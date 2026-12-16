@@ -2883,7 +2883,7 @@ the old comparison. The replacement also detects changed roots, IDs and
 options. An uncertain final observation retains the objects for review.
 The reader matched all 24 records in an isolated Linux process. This
 exercised the reader alone. The source merge (#1177, `0857e2bb1`)
-precedes the separate [publication of all five pins](../../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
+precedes the separate [publication of all five pins](../../runbooks/m1-follow-on-release-n.md#historical-pins-from-pr-1178)
 (#1178, `54c9bdc08`). Both merges precede the verification
 checkout. All five blobs matched at all three revisions. Both pin checks,
 the plan digest check, 47 installer tests and 75 fake-tree tests passed
@@ -4531,3 +4531,27 @@ installations use identical plans. Unassigned history blocks teardown.
   refused loss of either administrator before or during signing. The
   reviewer refused a stale plan response and a simulated disconnect.
   These fixture results do not authorize apply.
+
+### Two dedicated hosts on 16 December
+
+At `feb5d6241` the [Paris inventory](../../reports/lw18-paris-inventory-2026-12-16.md)
+compared two physical EPYC hosts. Both rental keys and servers were
+verified absent. The owner capped the full two-host window at 24 hours
+including cleanup and approved this shorter inventory only. M0-01
+remains open for boot differences and installed class evidence.
+
+At `b08f6cf35` all 28 inventory tests passed on both Python versions.
+The [boot template check](../../reports/lw18-paris-inventory-2026-12-16.md#follow-up-for-future-hosts)
+requires new observations. The Paris boot and firmware differences remain
+unresolved.
+
+At `3ec929142` the [L01H sanction candidate](../../runbooks/ckp22-sanction-review.md)
+passed 12 offline tests on macOS with Python 3.9.6 and 3.12.13 and in an
+unprivileged, networkless Linux container with Python 3.12. The temporary
+CLI exercised arm, confirmation, disarm and rearm. Timeout, invalid output,
+command failure and missing readback consumed the attempt. Focused Go
+tests in `cmd/shapebox` and `internal/serviceinstall` passed, including
+refusal of a baseline that appeared during drain. The installer checks the
+expected action and digest under its lock. L01H remains held for independent
+pins, an eligible installation, change and restore tooling and an approved
+drill. No lab command ran.
