@@ -110,7 +110,7 @@ REL-17,low,fixed,G7,,G7,../../security/findings-register.md#rel-17,verify on imp
 INS-01,blocker,open,S03,L10,G1,../../security/findings-register.md#ins-01,Signed plan and locked memory observations checked. Installed upgrade outstanding. e1cfc2519 tested the data floor after an interrupted swap.,../../design/node-service-upgrade.md
 INS-02,high,open,S11,L03,G1,../../security/findings-register.md#ins-02,9ef971478 checks exact OIDC strength and authorized party names. Provider testing pending.,../../design/identity-access-matrix.md
 INS-03,high,open,S07,L18,G1,../../security/findings-register.md#ins-03,inventory reviewed - retain baseline status,../../reports/hardware-admission-2026-12-13.md
-INS-04,high,open,S16,L07,G1,../../security/findings-register.md#ins-04,pending,
+INS-04,high,open,S16,L07,G1,../../security/findings-register.md#ins-04,Ready helper membership verified locally. Live OOM drill open.,execution.md#helper-memory-and-reboot-inventory-on-16-december
 INS-05,high,open,S11,L03,G1,../../security/findings-register.md#ins-05,local access review - retain baseline status,../../design/identity-access-matrix.md
 INS-06,medium,open,S07,L07 L18,G1,../../security/findings-register.md#ins-06,inventory reviewed - retain baseline status,../../reports/hardware-admission-2026-12-13.md
 INS-07,medium,open,S05,L01,G1,../../security/findings-register.md#ins-07,Control-plane unit and account setup remain manual without installer replay.,../../operator/known-gaps.md#install
@@ -321,7 +321,7 @@ CKP-02,high,open,S01,L14,G5,../../security/findings-register.md#ckp-02,pending,
 CKP-03,high,open,S25,L05 L13,G5,../../security/findings-register.md#ckp-03,Local retry injection and process death passed - installed faults pending,../../reports/ckp03-retry-faults-2026-12-14.md
 CKP-04,high,open,S29,L08D L08N,G5,../../security/findings-register.md#ckp-04,Installed disk 100/100 and cleanup passed. Network continuity and the resume 13 cause remain open.,execution.md#checkpoint-hardware-and-rehearsal-evidence
 CKP-05,high,open,S26,L13,G5,../../security/findings-register.md#ckp-05,pending,
-CKP-06,high,open,S26,L13,G5,../../security/findings-register.md#ckp-06,pending,
+CKP-06,high,open,S26,L13,G5,../../security/findings-register.md#ckp-06,Pinned qualification revalidation tested locally. New record families and installed proof remain open.,execution.md#helper-memory-and-reboot-inventory-on-16-december
 CKP-07,high,open,S26,L13,G5,../../security/findings-register.md#ckp-07,pending,
 CKP-08,high,open,S27,L18R,G5,../../security/findings-register.md#ckp-08,Remote suspend disabled pending key management. Encrypt before any real guest memory upload. Fencing and second-host proof outstanding.,execution.md#remote-suspend-decision
 CKP-09,high,open,S03,L10,G5,../../security/findings-register.md#ckp-09,signed head and canonical records tested - installed upgrade outstanding,execution.md#source-verification

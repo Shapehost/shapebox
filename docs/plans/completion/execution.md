@@ -3517,3 +3517,20 @@ and supply the ID from the matching run.
 All four client packages and the shared user client passed three times
 under the race detector. Four fault matrix pin checks passed. These checks
 used local fixtures. Installed L2, J1 and warm recovery remain open.
+
+### Helper memory and reboot inventory on 16 December
+
+For INS-04, a matching unit limit and PID alone could pass when the
+process was outside the limited hierarchy. At `ba275577a`, the opt-in
+[readback](../../../internal/serviceinstall/helper_memory_test.go)
+requires the ready helper in the delegated supervisor leaf. The earlier
+unit-root allowance failed the new regression. The service installation
+package passed under the race detector. No live OOM was induced.
+
+For CKP-06, [pinned inventory checks](../../../internal/hostruntime/reboot_inventory_qualification_linux_test.go)
+at `20e8ea536` accepted an unchanged graph and returned no graph after
+an equal-size edit, identical replacement, late entry or cancellation.
+The first container lacked permission to set fixture ownership. With
+CHOWN, DAC_OVERRIDE and FOWNER on disposable storage, all five cases
+and the service memory tests passed three times on isolated Linux ARM64
+at `ba275577a`. No new record family or installed reboot is qualified.
