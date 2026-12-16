@@ -4863,3 +4863,16 @@ A withdrawal affected only its own project. Publication changes between
 accept and handshake, during review and after handshake all invalidated
 requests on the older connection. The [remaining gateway work](../../design/customer-preview-domains.md#checking-each-request-on-an-open-connection)
 keeps L17 open.
+
+## L17 retained TLS connection on 16 December
+
+At `657e0f6ae`, three race-enabled PostgreSQL 16.16 withdrawal runs
+passed in 16.768 seconds. Both vet configurations passed and the database
+stopped. The [fixture](../../../internal/previeworigin/customer_tls_contract_integration.go)
+sent HTTP/1.1 requests through the first verified TLS connection and
+checked each parsed authority against the route and current proof.
+A writer blocked admission until rollback. Withdrawal, replacement by a
+pending generation and proof expiry each prevented admission on an open
+connection and prevented a new handshake. The fixture sends no HTTP
+responses. Installed forwarding, idle stream closure and browser evidence
+remain outstanding.
