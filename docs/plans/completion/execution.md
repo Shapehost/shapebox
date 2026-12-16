@@ -3371,3 +3371,9 @@ and a 65,536-byte retirement request submitted to a loopback fixture.
   new node open. The owner retained access. These tests use loopback
   with synthetic preview TLS metadata. Installed A1–A3, V1/V2 and
   public trust on a separate registrable site remain open.
+- The clean Python rerun at `1a61a6016` included the README test
+  addition. Python 3.12.13 ran 3,456 tests with 88 skips, zero retries
+  and two listed failures. The historical M3 unit name and M5 release
+  root expectations predate R8. The runner returned success with those
+  two exceptions. Seven archived files and the root-only APT fixture
+  were excluded as in the earlier run.
