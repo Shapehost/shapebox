@@ -88,6 +88,14 @@ func TestImportedIdentity(t *testing.T) {
 			x.OwnerOperationID = s.DiskOwnerOperationID
 			y.StoreOwnerOperationID = x.OwnerOperationID
 		},
+		"zero boot": func(x *ImportBinding, y *ImportObservation) {
+			x.HostBootID = "00000000-0000-0000-0000-000000000000"
+			y.HostBootID = x.HostBootID
+		},
+		"reserved boot": func(x *ImportBinding, y *ImportObservation) {
+			x.HostBootID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+			y.HostBootID = x.HostBootID
+		},
 		"source boot": func(x *ImportBinding, y *ImportObservation) {
 			x.HostBootID = e.Local.Compatibility.HostBootID
 			y.HostBootID = x.HostBootID

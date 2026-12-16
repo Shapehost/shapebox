@@ -174,3 +174,18 @@ func TestFailoverSourceFence(t *testing.T) {
 	f.i.RevokedAt = time.Time{}
 	check(boot, ErrFenceRequired)
 }
+
+func TestFailoverRejectsReservedSourceBoot(t *testing.T) {
+	for _, boot := range []string{"00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"} {
+		f := plannedFence(t)
+		f.h.Reachable = false
+		f.i.RelinquishOperationID = ""
+		f.i.RevokedAt = f.i.ClosedAt
+		f.m.Compatibility.HostBootID = boot
+		f.i.BootID = boot
+		f.i.LocalManifestSHA256 = f.m.SHA256()
+		if err := CheckSourceFence(f.m, f.pin, f.i, f.h, validPowerEvidence(f.i)); err != ErrFenceContradicted {
+			t.Errorf("reserved source boot %s: %v", boot, err)
+		}
+	}
+}

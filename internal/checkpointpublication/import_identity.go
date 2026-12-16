@@ -63,7 +63,7 @@ func (b ImportBinding) destination(m checkpoint.Manifest, obs ImportObservation)
 	s := m.Source
 	source := ClassMember{s.NodeID, m.Compatibility.HostID}
 	if !source.valid() || !obs.Target.valid() || obs.Target != (ClassMember{b.NodeID, b.HostID}) ||
-		!fenceBootID.MatchString(b.HostBootID) || obs.HostBootID != b.HostBootID ||
+		!validFenceBoot(b.HostBootID) || !validFenceBoot(m.Compatibility.HostBootID) || obs.HostBootID != b.HostBootID ||
 		!publicationDigest.MatchString(b.NodeGenerationSHA256) || obs.NodeGenerationSHA256 != b.NodeGenerationSHA256 {
 		return ErrImportIdentity
 	}
