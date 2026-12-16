@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 	"io"
@@ -148,9 +149,39 @@ func (c *Client) checkReportedStop(status hostruntime.PersistentStatus, command 
 	return nil
 }
 
+// A same-RAM resume must still identify the guest that was suspended.
+// ValidObservation checks that the helper's fields agree with each other,
+// but a different boot can supply internally consistent readiness evidence.
+// Cold recovery starts a new boot. A cleaned failed start carries no boot
+// identity and must remain reportable as a terminal observation.
+func matchesCheckpointRuntime(s hostruntime.PersistentStatus, command machines.Command) bool {
+	if s.GuestBootID == "" {
+		return true
+	}
+	var m *checkpoint.Manifest
+	var profile string
+	var issued time.Time
+	switch {
+	case command.CheckpointResume != nil:
+		r := command.CheckpointResume
+		m, profile, issued = &r.Manifest, r.ProfileSHA256, r.IssuedAt
+	case command.CheckpointTransition != nil:
+		r := command.CheckpointTransition
+		m, profile, issued = &r.Manifest, r.ProfileSHA256, r.IssuedAt
+	default:
+		return true
+	}
+	return s.GuestBootID == m.Source.GuestBootID && s.NetworkMode == m.Source.NetworkMode &&
+		s.ProfileSHA256 == profile && !s.StartedAt.Before(issued) &&
+		s.RuntimeProfile != nil && *s.RuntimeProfile == m.Resources && s.RuntimeProfileSHA256 == m.Source.RuntimeProfileSHA256
+}
+
 func (c *Client) flushRuntimeReport(ctx context.Context, r runtimeReportState, command machines.Command) (runtimeReportState, error) {
 	if r.Receipt != nil {
 		return r, nil
+	}
+	if !matchesCheckpointRuntime(r.Report.Status, command) {
+		return r, errors.New("runtime observation differs from checkpoint resume")
 	}
 	if err := c.checkReportedStop(r.Report.Status, command); err != nil {
 		return r, err
@@ -176,7 +207,7 @@ func (c *Client) flushRuntimeReport(ctx context.Context, r runtimeReportState, c
 }
 func (c *Client) reportRuntime(ctx context.Context, status hostruntime.PersistentStatus, command machines.Command) error {
 	capturedAt := time.Now().UTC()
-	if !status.ValidObservation() || status.CommandSHA256 != command.SHA256() || status.OperationID != command.OperationID {
+	if !status.ValidObservation() || status.CommandSHA256 != command.SHA256() || status.OperationID != command.OperationID || !matchesCheckpointRuntime(status, command) {
 		return errors.New("invalid runtime evidence")
 	}
 	commands, receipts, e := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))

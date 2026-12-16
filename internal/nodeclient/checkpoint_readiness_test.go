@@ -1,0 +1,98 @@
+package nodeclient
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/machines"
+)
+
+func TestCheckpointRuntimeObservationBinding(t *testing.T) {
+	ordinary, resumed := checkpointLifecycleFixture(t)
+	transition, transitioned := transitionNodeCommand(t)
+	for _, tc := range []struct {
+		name    string
+		command machines.Command
+		status  hostruntime.PersistentStatus
+		issued  time.Time
+	}{
+		{"ordinary", ordinary, resumed.Status, resumed.Command.IssuedAt},
+		{"transition", transition, transitioned.Status, transitioned.Command.IssuedAt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.URL.Path != "/v1/nodes/commands/observe" {
+					t.Error("unexpected request", r.URL.Path)
+				}
+				acceptRuntimeReport(t, w, r, tc.command)
+			}))
+			c := open()
+			defer c.Close()
+			seedRuntimeInbox(t, c, tc.command)
+			changed := tc.status
+			changed.GuestBootID = "abcdefff-1111-2222-3333-444455556666"
+			changed.Evidence.GuestBootID = changed.GuestBootID
+			wrongProfile := tc.status
+			wrongProfile.ProfileSHA256 = strings.Repeat("9", 64)
+			stale := tc.status
+			stale.StartedAt = tc.issued.Add(-time.Nanosecond)
+			stoppedAt := tc.status.StartedAt.Add(time.Second)
+			stopped := changed
+			stopped.State, stopped.StoppedAt, stopped.Evidence.CleanupVerified = "stopped", &stoppedAt, true
+			for name, status := range map[string]hostruntime.PersistentStatus{
+				"guest reboot": changed, "wrong profile": wrongProfile,
+				"pre-resume startup": stale, "foreign stopped guest": stopped,
+			} {
+				if !status.ValidObservation() {
+					t.Fatal(name, "must be independently valid")
+				}
+				if err := c.reportRuntime(t.Context(), status, tc.command); err == nil {
+					t.Error(name, "accepted as resumed runtime")
+				}
+			}
+			// A stopped failed start has no guest readiness evidence to bind.
+			stopped.GuestBootID = ""
+			stopped.Evidence = hostruntime.Evidence{CleanupVerified: true}
+			if !stopped.ValidObservation() || !matchesCheckpointRuntime(stopped, tc.command) {
+				t.Fatal("cleaned failed start must remain reportable")
+			}
+			commands := map[string]machines.Command{tc.command.OperationID: tc.command}
+			if records, err := c.readRuntimeReports(commands); err != nil || len(records) != 0 || calls.Load() != 0 {
+				t.Fatal("invalid resume observation entered outbox or reached control plane", err, calls.Load())
+			}
+			if err := c.reportRuntime(t.Context(), tc.status, tc.command); err != nil || calls.Load() != 1 {
+				t.Fatal("matching readiness observation refused", err)
+			}
+			// A pending observation from a previous agent must pass the same
+			// check before replay. Do not silently drop it on refusal.
+			pending := runtimeReportState{Version: 1, Report: machines.RuntimeObservation{
+				ReportKey: strings.Repeat("4", 32), OperationID: tc.command.OperationID, CommandSHA256: tc.command.SHA256(),
+				ObservedAt: time.Now().UTC(), Status: changed,
+			}}
+			if err := c.saveRuntimeReport(pending); err != nil {
+				t.Fatal(err)
+			}
+			c.Close()
+			c = open()
+			defer c.Close()
+			c.cfg.HelperSocket = "/fixture"
+			c.SetRuntimeLookup(func(context.Context, string, string) (*hostruntime.PersistentStatus, error) {
+				return nil, nil
+			})
+			if err := c.ReconcileRuntimes(t.Context()); err == nil || calls.Load() != 1 {
+				t.Fatal("replayed a different guest boot", err)
+			}
+			records, err := c.readRuntimeReports(commands)
+			if err != nil || len(records) != 1 || !sameCheckpointJSON(records[tc.command.OperationID], pending) {
+				t.Fatal("pending evidence changed", err)
+			}
+		})
+	}
+}
