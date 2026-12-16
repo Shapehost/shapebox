@@ -36,6 +36,48 @@ other. Follow the [deployment checklist](#operator-and-human-decisions)
 for ownership, browser support, DNS and TLS. Skip this check when previews
 are disabled.
 
+## Compare the preview DNS export offline
+
+Use the [DNS review tool](../../scripts/lab/preview-dns-review/main.go)
+after choosing separate sites. A successful comparison cannot establish
+who controls a domain, whether an address is still assigned to the gateway,
+or whether public resolvers and browsers see the expected configuration.
+
+Prepare two private files. Each contains one compact JSON object in the
+field order shown, with one final LF. These examples use documentation
+addresses. Obtain the expected origins and addresses independently from
+the approved deployment and verify every address against current allocation
+records. Keep the dashboard and preview certificate keys separate.
+
+```json
+{"dashboard":"https://console.example.com","base":"https://preview.example.net","addresses":["192.0.2.1"]}
+```
+
+Export all pages of the provider zone. Include every record below the
+preview base, including unexpected names, delegations and aliases. Use
+absolute lowercase DNS names without a trailing dot, uppercase types and
+canonical address text. If any record cannot be represented, stop.
+Review the apex, parent delegation, CAA and DNSSEC separately. Preserve
+the original export privately for that review.
+
+```json
+{"records":[{"name":"*.preview.example.net","type":"A","value":"192.0.2.1"}]}
+```
+
+Verify the SHA-256 of each file against the corresponding independent
+review, including its LF. The combined size limit is 1 MiB.
+
+```sh
+cat expected.json inventory.json | go run ./scripts/lab/preview-dns-review "$EXPECTED_SHA256" "$INVENTORY_SHA256"
+```
+
+The check requires exactly one wildcard A or AAAA record per expected
+address. Order may vary. A mismatch exits nonzero. The receipt contains
+both pins, address counts, the compiled suffix decision and
+`admission=false`. Complete the [operator checks](#operator-and-human-decisions)
+and collect independent public DNS, TLS and browser evidence before L17
+can pass.
+
 ## What the source enforces
 
 The dashboard uses the HTTPS origin returned when the route is admitted.
