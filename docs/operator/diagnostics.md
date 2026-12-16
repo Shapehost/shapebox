@@ -68,7 +68,7 @@ without an installation or database. It cannot verify public DNS or TLS.
 ## Redacted diagnostics bundles
 
 ```sh
-shapebox diagnostics --config /etc/shapebox/control-plane.json [--operations 0..200] [--offline]
+shapebox diagnostics --config /etc/shapebox/control-plane.json [--operations 0..200] [--offline | --require-reads]
 node-agent diagnostics --config /PATH/node.json
 ```
 
@@ -85,7 +85,7 @@ The control-plane bundle's `release` object shows both REL-05 epochs:
 `security_epoch`, compiled into this `shapebox`, and `security_floor`, the
 control plane's floor (null when skipped or unavailable).
 
-A successful diagnostics command means the bundle was built. With
+By default, success means the bundle was built. With
 `--offline`, expect `database.status=skipped` and `database.schema=unknown`.
 After [migration](install.md#2-control-plane), run
 `shapebox diagnostics --config /etc/shapebox/control-plane.json --operations 0`
@@ -99,6 +99,20 @@ fields in the `database` object.
 | `security_floor_read` | `ok` | The runtime role could read the release floor. |
 | `aggregates_read` | `ok` | The command obtained the capacity and state summary. |
 | `recent_operations_read` | `disabled` | The command used `--operations 0`. |
+
+For an automated pre-bootstrap check, require all requested reads.
+
+```sh
+shapebox diagnostics --config /etc/shapebox/control-plane.json --operations 0 --require-reads
+```
+
+With `--require-reads`, the command also requires a known server version.
+If a database check fails, it prints the partial JSON on stdout and exits
+with status 1. Keep stdout separate from stderr. A positive operations
+limit requires a successful recent operations query, even when it returns
+no rows. Combining this option with `--offline` is a usage error.
+A successful read check leaves database writability, node readiness and
+release compatibility to their respective checks.
 
 A reachable database can still
 have missing migrations (`incomplete`), a mismatched migration name or

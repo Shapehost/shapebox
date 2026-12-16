@@ -471,7 +471,7 @@ that still carry their attributes.
 ## Diagnostics bundles
 
 ```sh
-shapebox diagnostics --config /etc/shapebox/control-plane.json [--operations 50] [--offline]
+shapebox diagnostics --config /etc/shapebox/control-plane.json [--operations 50] [--offline | --require-reads]
 node-agent diagnostics --config /etc/shapebox/node.json
 ```
 
@@ -818,7 +818,9 @@ deployment boundary.
 
 ## Partial control-plane diagnostics
 
-A successful `shapebox diagnostics` command can produce a partial bundle.
+By default, `shapebox diagnostics` can succeed with a partial bundle.
+For automation, [require database reads](operator/diagnostics.md#redacted-diagnostics-bundles)
+with `--require-reads` to receive a nonzero exit status alongside partial JSON.
 The `database.status` field reports the connection outcome and
 `database.schema` reports the migration ledger check. Even with
 `reachable` and `current`, individual queries can fail.

@@ -17,7 +17,7 @@ import (
 	"github.com/shapehost/shapebox/migrations"
 )
 
-const diagnosticsUsage = "usage: shapebox diagnostics --config FILE [--operations 0..200] [--offline]"
+const diagnosticsUsage = "usage: shapebox diagnostics --config FILE [--operations 0..200] [--offline | --require-reads]"
 
 // controlPlaneBundle never holds raw errors, DSNs, request payloads, project
 // or user identifiers; database problems are reported as fixed categories.
@@ -66,7 +66,8 @@ func diagnosticsCommand(args []string, out io.Writer) error {
 	path := flags.String("config", "", "control-plane configuration")
 	limit := flags.Int("operations", 50, "recent operation summaries (0..200)")
 	offline := flags.Bool("offline", false, "do not contact PostgreSQL")
-	if flags.Parse(args) != nil || flags.NArg() != 0 || *path == "" || *limit < 0 || *limit > 200 {
+	requireReads := flags.Bool("require-reads", false, "fail after writing the bundle if a requested database read is unavailable")
+	if flags.Parse(args) != nil || (*offline && *requireReads) || flags.NArg() != 0 || *path == "" || *limit < 0 || *limit > 200 {
 		return errors.New(diagnosticsUsage)
 	}
 	c, err := config.Load(*path)
@@ -86,7 +87,24 @@ func diagnosticsCommand(args []string, out io.Writer) error {
 	bundle := buildControlPlaneBundle(ctx, c, db, status, *limit, time.Now(), "/proc/sys")
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
-	return enc.Encode(bundle)
+	if err := enc.Encode(bundle); err != nil {
+		return err
+	}
+	if *requireReads && !bundle.Database.readsComplete(*limit) {
+		return errors.New("incomplete database diagnostics; check the database section of the bundle")
+	}
+	return nil
+}
+
+// An empty result and an unavailable read have the same legacy JSON payload.
+func (d databaseDiagnostics) readsComplete(limit int) bool {
+	recent := "ok"
+	if limit == 0 {
+		recent = "disabled"
+	}
+	return d.Status == "reachable" && d.Schema == "current" &&
+		d.ServerVersion != "" && d.ServerVersion != "unknown" &&
+		d.SecurityFloorRead == "ok" && d.AggregatesRead == "ok" && d.RecentOperationsRead == recent
 }
 
 // openDiagnosticsDatabase is read-only: it never migrates or repairs.
