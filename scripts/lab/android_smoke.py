@@ -115,8 +115,7 @@ def publish_cache(runtime, source, images, report):
 
 class AndroidRuntime(Runtime):
     def launch(self, boot=True):
-        run('ip', 'netns', 'add', self.name)
-        self.net_created = True
+        self._create_namespace()
         args = [str(RUNTIME / 'jailer-v1.16.0-x86_64'), '--id', self.name,
                 '--exec-file', str(FC), '--uid', str(UID), '--gid', str(UID),
                 '--chroot-base-dir', str(self.work), '--netns', str(self.namespace),
