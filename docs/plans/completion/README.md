@@ -69,7 +69,10 @@ passed offline checks. The disposable guest, Paris server and temporary
 SSH key were removed. A [separate Paris qualification preflight](../../reports/android-qualification-2026-12-15.md)
 verified all six artifact hashes and stopped on staging time before
 enrollment. The second server and key were also removed. Managed Android
-has not booted in either drill.
+has not booted in either drill. The [16 December guest build](execution.md#guest-build-comparison-on-16-december-2026)
+changed the agent after [mount verification fixes](execution.md#mount-and-android-evidence-on-16-december-2026).
+The 15 December disks remain tied to their earlier build. A fresh pair is
+required to exercise the updated agent.
 
 ## Capability status
 
