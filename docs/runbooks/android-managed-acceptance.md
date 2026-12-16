@@ -595,9 +595,14 @@ source and again after fork readiness, the identity observer reads guest
 device and inode numbers. It checks that `/` and `/data` are filesystem
 roots on distinct `/dev/vda` and `/dev/vdb` block devices. Docker must
 report exactly one writable private bind from `/data/android` to `/data`.
-The observer runs `/system/bin/stat` inside the identified Android
-container and requires the same device and inode as the guest directory.
-A missing tool, differing mount or failed read fails the identity step.
+The observer checks the container ID before any container command.
+Ubuntu GNU `stat -c '%f %r %d %i'` reports the hexadecimal file mode
+followed by decimal special device number, filesystem device number and
+inode. Inside Android the observer uses `/system/bin/toybox stat` as UID
+0, matching the [managed text probe](../../internal/androidtext/guest.go).
+Its `%d %i` output must match the guest directory's decimal filesystem
+device and inode. A missing container, missing tool, differing mount or
+failed mount read fails the identity step.
 
 `M6-03.source_mounts` records the directory inode.
 `M6-03.fork_mounts` requires the same inode on the disk clone. Device

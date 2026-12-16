@@ -2,6 +2,9 @@ import contextlib
 import hashlib
 import io
 import json
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -51,7 +54,7 @@ INSPECT = ('/usr/bin/timeout', '8', '/usr/bin/docker', 'inspect', '--format', '{
 
 MOUNTS = ('/usr/bin/docker', 'inspect', '--format', '{{json .Mounts}}', CONTAINER)
 DISKS = ('/usr/bin/stat', '-c', '%f %r %d %i', '/dev/vda', '/dev/vdb', '/', '/data', '/data/android')
-ANDROID = ('/usr/bin/docker', 'exec', CONTAINER, '/system/bin/stat', '-c', '%d %i', '/data')
+ANDROID = ('/usr/bin/docker', 'exec', '--user', '0', CONTAINER, '/system/bin/toybox', 'stat', '-c', '%d %i', '/data')
 BIND = dict(Type='bind', Source='/data/android', Destination='/data', Propagation='rprivate', RW=True)
 STATS = '61b0 64768 5 1\n61b0 64784 5 2\n41ed 0 64768 2\n41ed 0 64784 2\n41f9 0 64784 1234\n'
 STORAGE = {MOUNTS: json.dumps([BIND]), DISKS: STATS, ANDROID: '64784 1234\n'}
@@ -117,6 +120,37 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(body['ssh_host_keys_sha256'], '')
         self.assertEqual(body['adb_keys_sha256'], '')
         self.assertNotIn('abcdef', json.dumps(body))
+
+    def test_identity_requires_a_container_before_any_exec(self):
+        for outputs in ({}, {INSPECT: ''}, {INSPECT: 'not-an-id'}, {INSPECT: CONTAINER + '\n' + CONTAINER}):
+            rt = FakeRuntime(outputs)
+            with self.subTest(outputs=outputs), patch.object(rt, 'command', wraps=rt.command) as command:
+                with self.assertRaisesRegex(RuntimeError, 'Missing Android container'):
+                    observer.identity(rt)
+                command.assert_called_once_with(*INSPECT, allow_failure=True, allow_timeout=True)
+
+    def test_guest_stat_units_against_local_coreutils(self):
+        # The guest uses GNU stat. A Mac can run the same format via gstat.
+        binary = shutil.which('gstat') or (shutil.which('stat') if sys.platform == 'linux' else None)
+        if not binary or 'GNU coreutils' not in subprocess.run(
+                [binary, '--version'], capture_output=True, text=True).stdout:
+            self.skipTest('GNU stat required')
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            observed = path.stat()
+            raw = subprocess.check_output([binary, '-c', DISKS[2], temp], text=True)
+            self.assertEqual(raw, f'{observed.st_mode:x} {observed.st_rdev} {observed.st_dev} {observed.st_ino}\n')
+            raw = subprocess.check_output([binary, '-c', '%r', '/dev/null'], text=True)
+            self.assertEqual(raw, f"{Path('/dev/null').stat().st_rdev}\n")
+
+    def test_data_mount_refuses_foreign_units(self):
+        for raw in (STATS.replace('61b0', '25008'), STATS.replace('64784', 'fd10'),
+                    STATS.replace('64784', '253:16'), STATS.replace('1234', '0x4d2')):
+            with self.subTest(raw=raw), self.assertRaises(RuntimeError):
+                observer.android_data_inode(FakeRuntime({**STORAGE, DISKS: raw}), CONTAINER)
+        for live in ('fd10 1234', '253:16 1234', '64784 0x4d2', '64784 1234\n64784 1234'):
+            with self.subTest(live=live), self.assertRaises(RuntimeError):
+                observer.android_data_inode(FakeRuntime({**STORAGE, ANDROID: live}), CONTAINER)
 
     def test_data_mount_requires_the_reviewed_live_bind(self):
         for mounts in ([], [BIND, BIND], [dict(BIND, RW=False)], [dict(BIND, RW=1)],

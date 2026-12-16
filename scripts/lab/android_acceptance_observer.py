@@ -152,7 +152,8 @@ def android_data_inode(rt, container):
     # stat without -L also distinguishes a symlink from a directory or device.
     raw = out(rt, '/usr/bin/stat', '-c', '%f %r %d %i', '/dev/vda', '/dev/vdb', '/', '/data', '/data/android')
     rows = raw.splitlines()
-    if len(rows) != 5 or any(not re.fullmatch(r'[0-9a-f]+ [0-9]+ [0-9]+ [0-9]+', row) for row in rows):
+    # Linux modes fit in 16 bits. Bound all fields before integer conversion.
+    if len(rows) != 5 or any(not re.fullmatch(r'[0-9a-f]{4}(?: [0-9]{1,20}){3}', row) for row in rows):
         raise RuntimeError('Malformed Android disk observation')
     values = [(int(mode, 16), int(rdev), int(dev), int(ino)) for mode, rdev, dev, ino in
               (row.split() for row in rows)]
@@ -163,7 +164,9 @@ def android_data_inode(rt, container):
             or values[2][3] != 2 or values[3][3] != 2 or values[4][3] <= 2):
         raise RuntimeError('Android paths differ from the ext4 snapshot disks')
     inode = values[4][3]
-    live = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/stat', '-c', '%d %i', '/data')
+    # Use the same explicit Toybox applet and UID as internal/androidtext.
+    live = out(rt, '/usr/bin/docker', 'exec', '--user', '0', container,
+               '/system/bin/toybox', 'stat', '-c', '%d %i', '/data')
     if live.strip() != f'{data} {inode}':
         raise RuntimeError('Container data differs from guest Android directory')
     return inode
@@ -171,15 +174,13 @@ def android_data_inode(rt, container):
 
 def identity(rt):
     container = container_id(rt)
-    android = ''
-    adb_keys = ''
-    if container:
-        android = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/settings', 'get', 'secure', 'android_id',
-                      allow_failure=True)
-        adb_keys = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/cat', '/data/misc/adb/adb_keys',
-                       allow_failure=True)
+    inode = android_data_inode(rt, container)
+    android = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/settings', 'get', 'secure', 'android_id',
+                  allow_failure=True)
+    adb_keys = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/cat', '/data/misc/adb/adb_keys',
+                   allow_failure=True)
     return {
-        'android_data_inode': android_data_inode(rt, container),
+        'android_data_inode': inode,
         'os_machine_id_sha256': digest(out(rt, '/usr/bin/cat', '/etc/machine-id')),
         'hostname_sha256': digest(out(rt, '/usr/bin/cat', '/etc/hostname')),
         'ssh_host_keys_sha256': digest(out(rt, '/bin/sh', '-c', 'cat /etc/ssh/ssh_host_*_key.pub 2>/dev/null || true')),
