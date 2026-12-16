@@ -21,6 +21,7 @@ func fixture(t *testing.T) request {
 func profileFixture(t *testing.T, retry bool) request {
 	t.Helper()
 	g := transitiontest.QualificationLane()
+	g.Kernel = "6.8.0-155-generic #155-Ubuntu SMP"
 	shape := hostruntime.AndroidRuntimeShape()
 	g.RuntimeProfile = &shape
 	g.RuntimeProfileSHA256 = shape.SHA256()
@@ -51,7 +52,7 @@ func profileFixture(t *testing.T, retry bool) request {
 	start := transitiontest.QualificationAt.UnixMicro()
 	node := strings.Repeat("a", 32)
 	return request{
-		Expected: expected{Profile: profile, Node: node, Machine: g.MachineIDHash, Boot: g.BootID, Filesystem: g.WorkspaceFilesystemUUID, Device: g.WorkspaceDevice, Artifacts: *g.Artifacts, From: start - 1, Until: start + 300000000},
+		Expected: expected{HostKernelRelease: "6.8.0-155-generic", Profile: profile, Node: node, Machine: g.MachineIDHash, Boot: g.BootID, Filesystem: g.WorkspaceFilesystemUUID, Device: g.WorkspaceDevice, Artifacts: *g.Artifacts, From: start - 1, Until: start + 300000000},
 		Capture: capture{Node: node, Pool: "lab-android", Current: true, Active: true, Qualification: r.OperationID, Epoch: 1, Generation: r.GenerationSHA256,
 			Observed: start + 10000000, Heartbeat: start + 4000000, Deadline: start + 905000000, Challenge: r.OperationID, Owner: node, ChallengeEpoch: 1, ChallengeGeneration: r.GenerationSHA256,
 			Issued: start, Expires: start + 300000000, Accepted: start + 5000000, ValidUntil: start + 905000000, ReceiptSHA: marshaledDigest(t, r), Receipt: r},
@@ -99,6 +100,28 @@ func TestQualificationProfile(t *testing.T) {
 		in.Capture.ReceiptSHA = marshaledDigest(t, in.Capture.Receipt)
 		if !in.Capture.Receipt.ValidQualificationEvidence() || valid(in.Expected, in.Capture) != retry {
 			t.Fatalf("incorrect retry evidence decision for retry=%t", retry)
+		}
+	}
+}
+
+func TestRehashedHostKernel(t *testing.T) {
+	for _, kernel := range []string{
+		"6.8.0-156-generic #156-Ubuntu SMP",
+		"6.8.0-155-generic-extra #155-Ubuntu SMP",
+		"6.8.0-155-generic",
+		"6.8.0-155-generic   ",
+	} {
+		in := fixture(t)
+		c := &in.Capture
+		g := *c.Receipt.HostGeneration
+		g.Kernel = kernel
+		c.Receipt = transitiontest.QualificationReceipt(g, c.Challenge)
+		c.Generation = c.Receipt.GenerationSHA256
+		c.ChallengeGeneration = c.Generation
+		c.ReceiptSHA = marshaledDigest(t, c.Receipt)
+		var out bytes.Buffer
+		if !c.Receipt.ValidQualificationEvidence() || verify(bytes.NewReader(payload(t, in)), &out) || out.Len() != 0 {
+			t.Errorf("wrong host kernel decision for %q", kernel)
 		}
 	}
 }

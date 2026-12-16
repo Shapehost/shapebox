@@ -45,7 +45,9 @@ target=dict(machine_id_hash=expected['machine'],boot_id=expected['boot'],
 artifacts=expected['artifacts']
 helper=artifacts.pop('helper')
 del artifacts['architecture']
-plan=dict(review_sha256='1'*64,restore=True,service_plan={},
+snapshot=fixture/'preflight-snapshot.json'
+preflight=dict(snapshot_sha256=write(snapshot,dict(kernel=expected['host_kernel_release'])))
+plan=dict(preflight=preflight,review_sha256='1'*64,restore=True,service_plan={},
           android=dict(cycles=2, candidate_manifest_sha256='b'*64, guest_profile_sha256=expected['profile']['android_boot']['guest_profile_sha256']),
           node=dict(expected_node_id=expected['node'],artifact=dict(sha256=helper),data_dir=tool.v4.DATA),
           artifacts={k:dict(sha256=v,path=tool.v4.DATA+'/inputs/'+k) for k,v in artifacts.items()})
@@ -67,6 +69,16 @@ with patch.object(tool.v4,'review',return_value=plan):
     result=tool.review(args,None)
     if result['applicable'] or result['initrd_sha256']!=artifacts['initrd']:
         raise AssertionError('unexpected review')
+    # A different approved preflight on its own cannot change the
+    # host kernel in the captured generation.
+    preflight['snapshot_sha256']=write(snapshot,dict(kernel='6.8.0-156-generic'))
+    try:
+        tool.review(args,None)
+    except tool.Refused:
+        pass
+    else:
+        raise AssertionError('foreign host kernel accepted')
+    preflight['snapshot_sha256']=write(snapshot,dict(kernel=expected['host_kernel_release']))
     # Explicit false and absence have the same Go encoding.
     pin=plan['service_inputs']
     for retry in (False, True):

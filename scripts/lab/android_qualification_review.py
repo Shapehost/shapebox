@@ -30,7 +30,7 @@ def review(args, runner):
             and SHA_RE.fullmatch(capture['receipt_sha256']), 'invalid capture')
     approval = v4.document(args.fixture / 'approval.json', args.approval_sha256)
     plan = v4.review(args, runner)
-    require('android' in plan and plan['restore'] and 'service_plan' in plan
+    require('android' in plan and plan['restore'] and 'service_plan' in plan and 'preflight' in plan
             and plan['review_sha256'] == args.replay_sha256, 'complete Android replay required')
     # Replay verified this file against the projected Android profile. Read
     # the pinned copy again to retain the optional qualification retry flag.
@@ -38,11 +38,12 @@ def review(args, runner):
     # Go marshals the typed bool with omitempty, even for an explicit false.
     if profile.get('qualification_allow_probe_retry') is False:
         del profile['qualification_allow_probe_retry']
+    snapshot = v4.document(args.fixture / 'preflight-snapshot.json', plan['preflight']['snapshot_sha256'])
     target = approval['target']
     artifacts = {name: item['sha256'] for name, item in plan['artifacts'].items()}
     artifacts.update(architecture='amd64', helper=plan['node']['artifact']['sha256'])
     expected = dict(node=plan['node']['expected_node_id'], machine=target['machine_id_hash'],
-                    boot=target['boot_id'], filesystem=target['filesystem_uuid'],
+                    host_kernel_release=snapshot['kernel'], boot=target['boot_id'], filesystem=target['filesystem_uuid'],
                     device=target['data_device'], artifacts=artifacts, profile=profile)
     expected.update({'from': args.start_us, 'until': args.end_us})
     # v4.document refuses duplicate keys, including within the JSONB receipt.

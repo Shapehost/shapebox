@@ -36,7 +36,11 @@ class Review(unittest.TestCase):
         self.profile = fixture / 'smoke-profile.json'
         self.profile.write_text(json.dumps(dict(uid=61001, qualification_allow_probe_retry=False)))
         self.profile.chmod(0o600)
-        self.plan = dict(service_inputs=dict(smoke_profile_sha256=tool.v4.build.sha_file(self.profile)),
+        self.snapshot = fixture / 'preflight-snapshot.json'
+        self.snapshot.write_text(json.dumps(dict(kernel='6.8.0-155-generic')))
+        self.snapshot.chmod(0o600)
+        self.plan = dict(preflight=dict(snapshot_sha256=tool.v4.build.sha_file(self.snapshot)),
+                         service_inputs=dict(smoke_profile_sha256=tool.v4.build.sha_file(self.profile)),
                          android=android, service_plan={}, restore=True, review_sha256='a'*64,
                          node=dict(expected_node_id='private-node', artifact=dict(sha256='b'*64)),
                          artifacts=dict(initrd=dict(sha256='c'*64)))
@@ -75,9 +79,14 @@ class Review(unittest.TestCase):
         self.assertEqual(raw, json.dumps(data, sort_keys=True, separators=(',', ':')).encode())
         expected = data['expected']
         self.assertEqual(expected['profile'], {'uid': 61001})
+        self.assertEqual(expected['host_kernel_release'], '6.8.0-155-generic')
         self.assertEqual(expected['machine'], 'private-machine')
         self.assertEqual(expected['device'], 2**63+3)
         self.assertEqual(expected['artifacts'], dict(helper='b'*64, initrd='c'*64, architecture='amd64'))
+
+    def test_changed_preflight_refused_before_verifier(self):
+        self.snapshot.write_text(json.dumps(dict(kernel='6.8.0-156-generic')))
+        self.invoke(False).assert_not_called()
 
     def test_changed_profile_refused_and_pinned_retry_preserved(self):
         self.profile.write_text(json.dumps(dict(uid=61001, qualification_allow_probe_retry=True)))
@@ -107,7 +116,7 @@ class Review(unittest.TestCase):
         self.invoke(False).assert_not_called()
 
     def test_incomplete_replay(self):
-        for key in ('service_plan', 'android'):
+        for key in ('service_plan', 'android', 'preflight'):
             value = self.plan.pop(key)
             self.invoke(False).assert_not_called()
             self.plan[key] = value
