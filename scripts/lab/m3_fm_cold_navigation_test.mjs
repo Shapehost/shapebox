@@ -25,13 +25,22 @@ async function fixture(t, phase='cold_restart') {
   t.mock.method(performance, 'now', () => clock);
   const fixture = {dir,q,checks,adapter,png,lines:[],frames:0};
   const sockets = [];
+  function close(record, outcome) {
+    assert.equal(record.socket.readyState, 1);
+    record.socket.readyState = 3;
+    record.closed = true;
+    record[outcome] = true;
+  }
   const canvas = {width:1280,height:800,toDataURL:()=>{
     fixture.frames++;
     return 'data:image/png;base64,'+png.toString('base64');
   }};
   fixture.canvas = canvas;
   const page = {
-    locator:()=>({click:async()=>{sockets.at(-1).closed=true;},waitFor:async()=>{}}),
+    locator:selector=>({click:async()=>{
+      assert.equal(selector,'#desktop-disconnect');
+      close(sockets.at(-1),'clientClose');
+    },waitFor:async()=>{}}),
     keyboard:{type:async line=>fixture.lines.push(line),press:async()=>{}},
     waitForTimeout:async ms=>{clock+=ms; fixture.onWait?.(sockets);},
     evaluateHandle:async (fn,arg) => {
@@ -56,13 +65,23 @@ async function fixture(t, phase='cold_restart') {
   };
   adapter.pages = {operator:page,viewer:page};
   adapter.row = ()=>({getByRole:()=>({click:async()=>{}})});
-  adapter.attachDesktop = async()=>sockets.push({url:'wss://example.test/desktops/a/attach',
-    opened:true,closed:false,messages:1,socket:{readyState:1,send(){}}});
+  adapter.attachDesktop = async()=>{
+    const record = {url:'wss://example.test/desktops/a/attach',opened:true,closed:false,
+      clientClose:false,messages:1,socket:{readyState:1,send(bytes){
+        if(bytes[0]===4) close(record,fixture.viewerClose ?? 'relayEnded');
+      }}};
+    sockets.push(record);
+  };
   adapter.desktopTerminal = async()=>({center:[1,1]});
   adapter.clickFrame = adapter.select = async()=>{};
   adapter.poll = async()=>true;
-  adapter.closedSocket = async(_,index)=>{sockets[index].closed=true;};
-  adapter.api = async()=>({status:200});
+  adapter.closedSocket = async(_,index)=>assert.equal(sockets[index].closed,true);
+  adapter.api = async(_,path,method,body,index)=>{
+    assert.equal(method,'DELETE');
+    assert.equal(path,'/desktops/a');
+    close(sockets[index],fixture.revokeClose ?? 'revoked');
+    return {status:200};
+  };
   fixture.run = ()=>adapter.desktops(q,checks);
   return fixture;
 }
@@ -94,6 +113,8 @@ test('one cold frame after renewal, private and bound to the exact run for manua
 });
 
 for (const [name,mutate,error] of [
+  ['viewer revoked instead of refused',f=>{f.viewerClose='revoked';},/unexpected desktop closure/],
+  ['relay ended instead of revoked',f=>{f.revokeClose='relayEnded';},/unexpected desktop closure/],
   ['old generation',f=>{f.q.generation=1;},/cold restart/],
   ['missing stale ticket check',f=>{f.checks.stale_generation_refused=false;},/cold restart/],
   ['replacement socket',f=>{f.onWait=s=>s.push({...s[0]});},/renewed cold/],
