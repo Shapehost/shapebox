@@ -10,7 +10,18 @@ import (
 	"github.com/shapehost/shapebox/internal/checkpoint"
 )
 
-func TestImportedClaimMarker(t *testing.T) {
+type importedMarkerFixture struct {
+	e                  Evidence
+	b                  ImportBinding
+	obs                ImportObservation
+	dcm, local, record []byte
+	claimed, running   checkpoint.Ownership
+	expected           ConsumptionMarker
+	until              time.Time
+}
+
+func importedMarkerCase(t *testing.T) importedMarkerFixture {
+	t.Helper()
 	e, b, obs, dcm, local := importFixture(t)
 	record, err := json.Marshal(importRecord{1, b, e.Local.CreatedAt.Add(time.Minute)})
 	if err != nil {
@@ -28,14 +39,24 @@ func TestImportedClaimMarker(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	until := now.Add(48 * time.Hour)
-	key := markerKey(b.ProjectID, b.CheckpointID)
 	expected := ConsumptionMarker{
 		CheckpointID: b.CheckpointID, DurableManifestSHA256: b.DurableManifestSHA256, Time: now,
 		Consumer: MarkerConsumer{MachineID: b.SuccessorID, NodeID: b.NodeID, Kind: "cross_host", TransferAttemptID: b.AttemptID},
 	}
+	return importedMarkerFixture{e, b, obs, dcm, local, record, claimed, running, expected, until}
+}
+
+func (f importedMarkerFixture) replay(ctx context.Context, s markerReader, pin MarkerReceipt, owner checkpoint.Ownership) error {
+	return checkImportedClaimMarker(ctx, s, f.until, pin, f.e, f.b, f.dcm, f.local, f.record, f.obs, owner)
+}
+
+func TestImportedClaimMarker(t *testing.T) {
+	f := importedMarkerCase(t)
+	expected, until, claimed, running := f.expected, f.until, f.claimed, f.running
+	key := markerKey(f.b.ProjectID, f.b.CheckpointID)
 	stage := func(t *testing.T, s *markerStore, m ConsumptionMarker) MarkerReceipt {
 		t.Helper()
-		pin, err := CheckMarker(t.Context(), s, b.ProjectID, m, until)
+		pin, err := CheckMarker(t.Context(), s, f.b.ProjectID, m, until)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +65,7 @@ func TestImportedClaimMarker(t *testing.T) {
 	verify := func(t *testing.T, s *markerStore, pin MarkerReceipt, owner checkpoint.Ownership, want error) {
 		t.Helper()
 		puts := s.puts
-		if got := checkImportedClaimMarker(t.Context(), s, until, pin, e, b, dcm, local, record, obs, owner); got != want || s.puts != puts {
+		if got := f.replay(t.Context(), s, pin, owner); got != want || s.puts != puts {
 			t.Fatalf("got %v want %v, additional writes %d", got, want, s.puts-puts)
 		}
 	}
@@ -76,7 +97,7 @@ func TestImportedClaimMarker(t *testing.T) {
 	for name, change := range map[string]func(*ConsumptionMarker){
 		"local resume":  func(m *ConsumptionMarker) { m.Consumer.Kind = "local_resume"; m.Consumer.TransferAttemptID = "" },
 		"other machine": func(m *ConsumptionMarker) { m.Consumer.MachineID = strings.Repeat("8", 32) },
-		"other node":    func(m *ConsumptionMarker) { m.Consumer.NodeID = e.Local.Source.NodeID },
+		"other node":    func(m *ConsumptionMarker) { m.Consumer.NodeID = f.e.Local.Source.NodeID },
 		"other attempt": func(m *ConsumptionMarker) { m.Consumer.TransferAttemptID = strings.Repeat("9", 32) },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -92,7 +113,7 @@ func TestImportedClaimMarker(t *testing.T) {
 		pin := stage(t, s, expected)
 		obj := s.objects[pin.VersionID]
 		changed := expected
-		changed.Time = now.Add(time.Second)
+		changed.Time = expected.Time.Add(time.Second)
 		obj.Body, _ = changed.canonical()
 		s.objects[pin.VersionID] = obj
 		verify(t, s, pin, claimed, ErrMarkerUnavailable)
@@ -132,7 +153,7 @@ func TestImportedClaimMarker(t *testing.T) {
 		verify(t, s, MarkerReceipt{}, claimed, ErrMarkerUnavailable)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if got := checkImportedClaimMarker(ctx, s, until, pin, e, b, dcm, local, record, obs, claimed); got != context.Canceled {
+		if got := f.replay(ctx, s, pin, claimed); got != context.Canceled {
 			t.Fatal(got)
 		}
 	})
