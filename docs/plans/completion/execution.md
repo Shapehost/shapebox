@@ -4373,3 +4373,17 @@ The [replacement Android disks](../../reports/android-builder-2026-12-16.md#inde
 for `099cfea86` passed both builder verification and offline readback.
 The temporary server, key and local verification volume were removed.
 M0-10 remains open pending qualification and installed cycles.
+
+## Public source and observer checks on 16 December 2026
+
+The [signed lab source replay](../../reports/m7-05-offline-metadata-2026-12-16.md#signed-lab-release-and-public-sources)
+matched all 67 selected files in the public archive and all 63 vendor
+checksums in the signed control-plane SPDX document. The disposable
+signature covers the lab release only.
+
+At `db70d1372`, five race-enabled runs of the Go pipe tests passed.
+The [pending-write observer](../../runbooks/m3-installed-fault-matrix.md#comparing-private-observer-and-probe-records)
+compares the two ordered replies retained by the peer with the observer
+record. Eight separate Linux ARM64 runs used blocked PTY writes with
+simulated process status. BRW-25 still needs an installed service crash
+during a pending write, subsequent recovery and cleanup.
