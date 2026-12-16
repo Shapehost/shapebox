@@ -69,6 +69,16 @@ and [Linux tests](../../internal/serviceinstall/upgrade_interruption_linux_test.
 use synthetic evidence. The Linux tests use temporary directories, local
 witnesses and signed test releases. They cover lock ownership, interruption
 after a rollback, pending marker transitions, cancellation and replacement of
-files with identical bytes. Neither reader detects evidence removed before
+files with identical bytes.
+
+The [locked interruption tests](../../internal/serviceinstall/upgrade_interruption_risk_linux_test.go)
+check helper startup writes and the current data floor at quiescence. They
+also check the target rollback floor on either side of the swap and confirm
+that reopen intent takes precedence. At reopen intent and at completion
+without a receipt, the reader accepts a matching pending marker and refuses
+a well-formed completion report for the same plan and authorization. Each
+case checks that ordinary replay stays closed and the evidence is unchanged.
+
+Neither reader detects evidence removed before
 observation or verifies backups, service health or workspace safety. Installed
 crash drills and a separate recovery procedure remain outstanding.
