@@ -90,3 +90,47 @@ approved candidate and scope, and sign the [review record](../implementation-tra
 - **Android — revise the host allocation.** The [current lab](lab-feasibility-2026-12-13.md) falls short of 6 vCPU, 20.5 GiB available memory and 196.375 GiB free disk together. Confirm a named eligible target and window before L15.
 - **Storage — proceed with local qualification only.** Obtain independent storage, recovery target and custody evidence for the wider scope. Retain explicit deletion and preserve the unresolved installation history.
 - **Checkpoints — revise the qualification schedule.** Reserve a separate empty-host slot after L07 and S29, an independent witness for L08N and an isolated, explicitly authorized L13 window after L12. Keep remote suspend disabled pending deployment-controlled external key management and encryption before any real RAM upload. Same-host evidence gives no cross-host RAM restore credit.
+
+## Evidence supplement, 16 December 2026
+
+**G0 remains on hold.** This desk review at `0f57b47f1` adds evidence to
+the 14 December assessment. All task and gate statuses remain unchanged.
+
+**M0-08 and M0-09 share one installed disk pass.** The
+[interrupted attempt](evidence/release-n-lw8-disk-2026-12-13/failed.csv)
+ended after 20 verified cycles when the harness counted live helper
+intents without accounting for a retirement. The
+[fresh attempt](evidence/release-n-lw8-disk-2026-12-13/full2-rows.csv)
+contains cycles 1 through 100 in order, 99 predecessor collections and
+zero recorded failed events. The [terminal checks](release-n-lw8-disk-2026-12-13.md#terminal-verification)
+verified process continuity, persistent writes, peer isolation, deletion
+and release of reservations.
+
+- **M0-08.** The [backing checks](release-n-lw8-disk-2026-12-13.md#restore-evidence-review)
+  compared device, inode, size and mode across collection. The harness
+  did not rehash the current backing afterward. L13 still needs installed
+  power loss during collection. L08N must correlate the network witness
+  with guest clock correction, reconnect and session recovery.
+- **M0-09.** The pass covers the nested disk profile. Repeat it on
+  representative dedicated hardware. The [earlier network attempt](network-hundred-cycle-d03d-failure-2026-11-17.md#observed-boundary)
+  completed 12 cycles and lacks a completion receipt for resume 13.
+  Its cause remains unknown. Preserve that failure and investigate it
+  before the [separate witnessed campaign](../runbooks/network-checkpoint-witness-controller.md#separate-100-cycle-acceptance).
+
+**M0-10.** At `a2f01c2d6`, the [Android report checks](../plans/completion/execution.md#integrated-restore-checks-on-16-december-2026)
+required verified source deletion after checkpoint retirement and before
+the leak scan. JSON and Markdown both recorded a failed run when deletion
+failed after 100 successful simulated cycles. At `bff451cef`, the
+[offline build comparison](../plans/completion/execution.md#release-and-qualification-checks-on-16-december-2026)
+accepted the 15 December candidate metadata with its original guest agent
+and rejected the newer agent against the same recorded disk hashes.
+L15 still needs an installed 100-cycle run with display, ADB, Binder,
+app state, clock and cleanup evidence.
+
+**M0-12.** At `2b3bf89b7`, the [campaign checker](../lab-qualification-report-template.md#optional-offline-check-of-cycle-rows)
+counts distinct host aliases with a complete Linux disk run. Repeating
+a run on B counts once. For tier 2, verify A and B against their original
+inventories and receipts and establish physical independence. The
+[review record](../lab-qualification-report-template.md#gate-decision)
+still needs separate Linux, Android, storage and checkpoint decisions
+from the reviewer and owner, plus a revised delivery estimate.
