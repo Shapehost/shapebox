@@ -4624,3 +4624,25 @@ gateway ownership, DNS, public TLS, renewal and installed browser tests.
 - At `f5fbf0f95` the [pending approval checks](../../design/authorized-stop-retry.md#ownership-while-the-approval-is-pending)
   refused seven launch substitutions. LNX-24 remains open and the
   production retry is disabled.
+
+## Android timing and shared snapshot waits
+
+At `e76dc1ebf` the [Android reviewer](../../runbooks/android-managed-acceptance.md)
+and live sequence check required the entire measured dwell between
+suspend and resume assertions. The Android package and CLI passed.
+The 100-cycle synthetic report test also passed after tightening the
+excessive interval fixture. Flattened times and an interval one
+microsecond short failed review. M0-10 still needs installed cycles.
+
+At `c491e1e77` the [optional replay check](../../runbooks/soak.md#require-overlap-when-reviewing-a-recorded-run)
+required positive client wait overlap during pressure for each runner
+with a snapshot workload. The soak package and CLI passed. Synthetic
+replays rejected an empty workload, incomplete evidence and overlap
+outside the shared window. Go vet passed for both packages and both
+commands. No host workload ran. M7-04 still needs installed measurements
+and an uninterrupted 72-hour run.
+
+All 104 observer tests for the G5 revision at `9bab7e8b3` passed together
+on macOS with Bash 3.2 when the relocated fixture used a private temporary
+directory without spaces. The observer payload stayed unchanged. This
+test result grants no lab access or installed verification.
