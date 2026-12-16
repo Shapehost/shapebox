@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
@@ -278,4 +279,48 @@ func TestDetachedSyntheticTransport(t *testing.T) {
 }
 func TestDetachedSyntheticMinIO(t *testing.T) {
 	withSyntheticMinIO(t, func(b checkpointMinIO, _ string, _ aws.Credentials) { exerciseDetached(t, b) })
+}
+
+// Size the dense case without allocating guest memory. These are placeholder
+// metadata bytes only. No chunk or payload is generated at this scale.
+func TestDetachedSyntheticIndexBound(t *testing.T) {
+	fixture, _ := publicationFixture()
+	h, _, err := fixture.header()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shape := fixture.Local.Resources
+	shape.MemoryMiB = 65536
+	if !shape.Valid() {
+		t.Fatal("maximum memory shape refused")
+	}
+	shape.MemoryMiB++
+	if shape.Valid() {
+		t.Fatal("update synthetic memory bound")
+	}
+	spec := snapshotexport.SourceSpec{
+		ProjectID: h.ProjectID, SnapshotID: h.CheckpointID, SourceManifestSHA256: h.LocalManifestSHA256,
+		Root: snapshotexport.DiskSpec{Bytes: 64 << 30, SHA256: fixture.Local.Artifacts.Memory.SHA256},
+		Data: snapshotexport.DiskSpec{Bytes: checkpoint.MaxStateBytes, SHA256: fixture.Local.Artifacts.State.SHA256},
+	}
+	aad, inner, err := detachedContext(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := 0
+	for role, size := range map[string]int64{"memory": spec.Root.Bytes, "state": spec.Data.Bytes} {
+		chunks := int((size-1)/snapshotexport.ChunkBytes + 1)
+		key := func(i int) string { return chunkKey(spec.ProjectID, spec.SnapshotID, role, i, spec.Root.SHA256) }
+		if key(chunks-1) == "" || key(chunks) != "" {
+			t.Fatal("unexpected object boundary", role)
+		}
+		records += chunks
+	}
+	key := ephemeralCheckpointKey(t)
+	sealed := key.Seal(nil, nil, make([]byte, inner+records*detachedOverhead), aad)
+	limit, _, err := ObjectLimit(manifestKey(spec.ProjectID, spec.SnapshotID))
+	if err != nil || len(sealed) != records*(syntheticRecordBytes+detachedOverhead)+2*detachedOverhead || int64(len(sealed)) > limit {
+		t.Fatalf("dense index size=%d limit=%d err=%v", len(sealed), limit, err)
+	}
+	t.Logf("dense records=%d index bytes=%d limit=%d", records, len(sealed), limit)
 }
