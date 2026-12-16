@@ -4826,6 +4826,22 @@ wrong names, key reuse and extra or reordered issuers. Both ordinary
 and integration-tagged vet passed. L17 remains open pending live
 [certificate and gateway evidence](../../design/customer-preview-domains.md#certificate-coverage-for-a-planned-window).
 
+## Preview review and recovery on 17 December
+
+At `9fa2e03f2`, 27 top-level race tests passed across preview origins,
+machines, migrations, role-separated recovery and audit. PostgreSQL
+16.16 restored the reservation and proof history, then stopped.
+All 12 campaign checks passed on synthetic ledgers.
+
+At `7d178588d`, the preview origin package passed three race-enabled
+runs. Before the fix a dashboard certificate could name a customer's
+registration, and a leaf restricted to key encipherment passed the
+[window check](../../design/customer-preview-domains.md#certificate-coverage-for-a-planned-window).
+Both cases now fail. A leaf without the optional Key Usage extension
+still passes with a valid chain and server authentication usage.
+The fixtures establish no public trust, key possession or installed
+gateway behavior.
+
 ## Selected host coverage on 16 December
 
 At `e1c8393ec`, all 12 [campaign checker tests](../../../scripts/lab/test_lw18_campaigns.py)
