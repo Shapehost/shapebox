@@ -313,3 +313,53 @@ func TestShutdownFilesystemCheckRequiresExactEmptyGroupBeforeOpeningDisks(t *tes
 		t.Fatal("replacement cgroup accepted", e)
 	}
 }
+
+// No privileged workspace, durable writes or real guest required. The
+// outstanding call only acknowledges its drain after the caller cancels.
+func TestAuthorizedStopCancellationDuringGuestDrain(t *testing.T) {
+	for _, kind := range []string{"file", "job", "exec"} {
+		t.Run(kind, func(t *testing.T) {
+			running := observationFixture()
+			backend := &authorizedShutdownFake{}
+			m := &PersistentManager{p: Profile{Workspace: t.TempDir()}, ctx: t.Context(), session: backend, active: running}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			draining, done := make(chan struct{}), make(chan struct{})
+			drain := func() { close(draining) }
+			switch kind {
+			case "file":
+				m.fileStreamCall = &fileStreamCall{cancel: drain, done: done}
+			case "job":
+				m.jobCalls = map[*guestJobCall]struct{}{{cancel: drain, done: done}: {}}
+			case "exec":
+				m.execActive = &guestExecActivity{cancel: drain, done: done}
+			}
+			go func() {
+				select {
+				case <-draining:
+					cancel()
+				case <-ctx.Done():
+				}
+				close(done)
+			}()
+			stopID := strings.Repeat("d", 32)
+			got, err := m.StopAuthorized(ctx, running.OperationID, running.CommandSHA256, stopID)
+			if !errors.Is(err, context.Canceled) || !reflect.DeepEqual(got, running) || !reflect.DeepEqual(m.active, running) {
+				t.Fatalf("canceled drain changed active status or lost caller error: %v", err)
+			}
+			if m.fileStreamCall != nil || len(m.jobCalls) != 0 || m.execActive != nil || m.unfinishedShutdown || m.session != backend || backend.calls != 0 || backend.stops != 0 {
+				t.Fatal("drain incomplete or shutdown started")
+			}
+			entries, err := os.ReadDir(m.p.Workspace)
+			if err != nil || len(entries) != 0 {
+				t.Fatal("unexpected shutdown publication", entries, err)
+			}
+			// A previous attempt that already started publishing intent must
+			// still refuse replay, even when the new caller has canceled.
+			m.unfinishedShutdown = true
+			if _, err = m.StopAuthorized(ctx, running.OperationID, running.CommandSHA256, stopID); !errors.Is(err, ErrRecoveryRequired) || !m.unfinishedShutdown || backend.calls != 0 {
+				t.Fatal("lost existing shutdown fence", err)
+			}
+		})
+	}
+}
