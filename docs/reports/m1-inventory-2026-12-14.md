@@ -198,3 +198,35 @@ used only a Unix socket. Zero test schemas remained before shutdown.
 This checks the API and node client journal. The handler restarted within
 the same test process. Installed service restarts, live guest rediscovery
 and an operator viewing that guest on the dashboard remain open.
+
+## Revocation marker write interruption on 16 December 2026
+
+At `65f07ff25`, the [node client test](../../internal/nodeclient/revocation_persistence_linux_test.go)
+injected an I/O error at each sync while saving a verified refusal from
+a simulated control plane over loopback mutual TLS. The ticket had been
+removed after enrollment. Both errors stopped the client immediately.
+Neither another heartbeat nor rotation reached the server from that client.
+
+| Failed sync | Observation from a fresh process |
+| --- | --- |
+| Temporary file before rename | No marker existed. One more authenticated heartbeat received the same refusal and saved a marker for the original certificate. |
+| State directory after rename | The marker was visible. Opening the client returned the revocation error without another request. |
+
+With a visible marker and the server configured to accept heartbeats
+again, a fresh process stopped locally in both cases. Identity bytes and
+marker fields stayed unchanged.
+
+Run on Linux with a filesystem supporting the node journal.
+
+```sh
+go test -count=3 -v ./internal/nodeclient \
+  -run '^Test(RevocationSyncFailureAcrossProcesses|UnpersistedRevocationStillStops|VerifiedRevocationStopsAndPersists)$'
+```
+
+All nine parent runs and six sync subtests passed without skips on Linux
+ARM64 with Go 1.27.3, CGO disabled and no race instrumentation. The
+container used private tmpfs and no external network. Linux vet passed.
+The client requires Linux openat2, which prevented the macOS baseline
+from opening its state directory. This checks visibility on process
+restart only. Power loss, installed systemd behavior and live inventory
+still need separate evidence.
