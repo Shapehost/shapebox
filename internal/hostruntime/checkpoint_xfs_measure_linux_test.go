@@ -190,14 +190,21 @@ func measureXFSRestore(t *testing.T) {
 		}
 	}
 	verifyPair()
+	previous := copied
 	for generation := 1; generation <= disk/step; generation++ {
 		for i := range full {
 			off := (generation - 1) * step
 			block := want[i][off : off+step]
 			// Each block identifies both the disk and the paired round.
 			copy(block, bytes.Repeat([]byte{byte(16*generation + i)}, step))
-			write(filepath.Join(jail, dest[i]), block, int64(off), false)
-			sample(fmt.Sprintf("write_%d_disk_%d", generation, i))
+			path := filepath.Join(jail, dest[i])
+			duration, current := xfsTimedWrite(
+				func() { write(path, block, int64(off), false) },
+				func() xfsSpaceSample { return sample(fmt.Sprintf("write_%d_disk_%d", generation, i)) },
+			)
+			t.Logf("XFS_WRITE generation=%d disk=%d offset_bytes=%d length_bytes=%d synced_write_us=%d mount_delta_bytes=%d",
+				generation, i, off, len(block), duration.Microseconds(), previous-current.available)
+			previous = current.available
 			verifyPair()
 		}
 		t.Logf("XFS_PAIR generation=%d bytes_written_per_disk=%d root_sha256=%x data_sha256=%x",

@@ -131,11 +131,26 @@ class XFSMeasurement(unittest.TestCase):
         self.assertEqual((clone_delta, copy_delta), (before - cloned, cloned - copied))
         self.assertTrue(0 < clone_us <= times[2] - times[1])
         self.assertTrue(0 < copy_us <= times[3] - times[2])
+        previous = copied
+        deltas, cumulative = [], []
         for generation in range(1, 9):
-            sample(f'write_{generation}_disk_0')
-            sample(f'write_{generation}_disk_1')
+            root = sample(f'write_{generation}_disk_0')
+            data = sample(f'write_{generation}_disk_1')
+            deltas.extend((previous - root, root - data))
+            cumulative.append(copied - data)
+            previous = data
             self.assertEqual(read('PAIR', 'generation bytes_written_per_disk root_sha256 data_sha256'),
                              [generation, generation * STEP, expected_disk(0, generation), expected_disk(1, generation)])
+
+        # Mount-wide differences can be smaller than the synced writes.
+        # The intervals also include verification and other filesystem work.
+        self.assertEqual((min(deltas), max(deltas)), (4_169_728, 4_395_008))
+        self.assertEqual((sum(deltas[::2]), sum(deltas[1::2])), (34_000_896, 33_853_440))
+        self.assertEqual(cumulative, [8_437_760, 17_059_840, 25_452_544, 33_841_152,
+                                      42_270_720, 50_663_424, 59_273_216, 67_854_336])
+        self.assertEqual(sum(deltas) - len(deltas) * STEP, 745_472)
+        self.assertEqual(baseline - before + clone_delta + copy_delta + sum(deltas),
+                         baseline - min(space))
 
         self.assertLess(sample('before_cleanup'), baseline)
         pre = times[-1]
