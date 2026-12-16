@@ -1057,7 +1057,7 @@ with the pinned helpers. Rerun 9 used the historical runner `cdfef15d…`,
 adapter `e6c1c60d…` and `stage.py` `10c4c857…`. For a new drill, verify the
 [runner](m3-loopback-origin.md#current-runner-pins) and
 [executor](m3-loopback-origin.md#current-executor-pins)
-against the PR #1174 tables. Needs P-8 and A.
+against their respective current tables. Needs P-8 and A.
 
 1. In `$K`, check the helper and executor pins, then run the suites under the
    run's interpreters (watch the Mac power log if a suite stalls; a stall is
