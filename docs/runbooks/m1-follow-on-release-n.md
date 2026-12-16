@@ -240,7 +240,10 @@ the R2 approval.
    - the before and after snapshots are equal (`files_changed: []`,
      `units_changed: []`): the units, the service-install journal, the
      service-network and services directories, and the unit files and
-     drop-ins;
+     drop-ins, including regular file contents. Each tree allows at most
+     400 entries including the root. An unreadable file, a failed scan,
+     an incomplete service response or a larger tree invalidates the
+     observation. Two identical failures cannot establish equality;
    - the changed plan file is removed.
 
    `inconclusive`: a refusal for another reason, or a failed control. Record it
@@ -253,7 +256,9 @@ the R2 approval.
    (tmpfs, no XFS mount) and runs `shapebox node install --preflight` once. Pass:
    - a non-zero exit with the finding `storage.filesystem` `Blocked` ("no
      format or mount attempted");
-   - `lsblk` and the mount table unchanged. R3 compares sorted, complete
+   - `lsblk` and the mount table unchanged. Check every nested block
+     device for a byte size, typed mount point list and complete metadata.
+     R3 compares sorted, complete
      mountinfo records byte for byte and checks the target separately.
      Only LF and ASCII space delimit records and fields.
      An empty inventory, incomplete final line, size over 4 MiB or
