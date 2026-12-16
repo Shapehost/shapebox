@@ -6,20 +6,24 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"github.com/shapehost/shapebox/internal/streamlimit"
-
-	"github.com/coder/websocket"
-	"github.com/shapehost/shapebox/internal/auth"
-	"github.com/shapehost/shapebox/internal/guestpreview"
-	"github.com/shapehost/shapebox/internal/machines"
-	"github.com/shapehost/shapebox/internal/previeworigin"
-	"github.com/shapehost/shapebox/internal/previewrelay"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/guestpreview"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/previewgateway"
+	"github.com/shapehost/shapebox/internal/previeworigin"
+	"github.com/shapehost/shapebox/internal/previewrelay"
+	"github.com/shapehost/shapebox/internal/streamlimit"
 )
 
 func TestPreviewHTTPOriginSessionCSRFAndNodeBoundary(t *testing.T) {
@@ -324,6 +328,7 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 	}
 	defer node.CloseNow()
 	done := make(chan struct{})
+	unexpectedOpen := make(chan struct{})
 	go func() {
 		defer close(done)
 		for {
@@ -333,6 +338,7 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 			}
 			_, hash, e := q.Binding()
 			if e != nil || q.Discovery == nil {
+				close(unexpectedOpen)
 				return
 			}
 			result := guestpreview.DiscoveryResult{Version: 1, Discovery: *q.Discovery, RequestSHA256: hash, Epochs: guestpreview.Epochs{GuestBootID: "01234567-89ab-cdef-0123-456789abcdef", AgentEpoch: strings.Repeat("a", 32)}}
@@ -365,15 +371,112 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 	if !replay.Replayed || replay.Preview.ID != created.Preview.ID {
 		t.Fatal("unstablereplay")
 	}
-	var ticket struct {
-		Origin string `json:"origin"`
-		Token  string `json:"ticket"`
-		URL    string `json:"bootstrap_url"`
+	issue := func() string {
+		t.Helper()
+		var ticket struct {
+			Origin string `json:"origin"`
+			Token  string `json:"ticket"`
+			URL    string `json:"bootstrap_url"`
+		}
+		terminalPOST(t, f, base+"/"+route.ID+"/bootstrap-tickets", f.token, `{}`, 201, &ticket)
+		if ticket.Token == "" || ticket.Origin != created.Origin || ticket.URL != created.Origin+"/_agents/bootstrap" || strings.Contains(ticket.URL, ticket.Token) {
+			t.Fatal("unsafe bootstrap")
+		}
+		return ticket.Token
 	}
-	terminalPOST(t, f, base+"/"+created.Preview.ID+"/bootstrap-tickets", f.token, `{}`, 201, &ticket)
-	if ticket.Token == "" || ticket.Origin != created.Origin || ticket.URL != created.Origin+"/_agents/bootstrap" || strings.Contains(ticket.URL, ticket.Token) {
-		t.Fatal("unsafebootstrap")
+	// Exercise the real gateway and store with synthetic TLS metadata. Only
+	// the management API receives the dashboard session cookie.
+	gateway, e := previewgateway.New(ctx, policy, f.handler.machines, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview)
+	if e != nil {
+		t.Fatal(e)
 	}
-	terminalPOST(t, f, base+"/"+created.Preview.ID+"/revoke", f.token, `{}`, 200, nil)
-	terminalPOST(t, f, base+"/"+created.Preview.ID+"/bootstrap-tickets", f.token, `{}`, 409, nil)
+	host, origin := route.ExpectedHost, policy.DashboardOrigin()
+	other, e := policy.RouteHost(f.project, machine, "other")
+	if e != nil || other == host {
+		t.Fatal("invalid alternate route")
+	}
+	redeem := func(token, authority, sni string, origins ...string) *httptest.ResponseRecorder {
+		body := url.Values{"token": {token}}.Encode()
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, previewgateway.BootstrapPath, strings.NewReader(body))
+		r.Host = authority + ":8443"
+		r.TLS = &tls.ConnectionState{ServerName: sni}
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, o := range origins {
+			r.Header.Add("Origin", o)
+		}
+		w := httptest.NewRecorder()
+		gateway.ServeHTTP(w, r)
+		return w
+	}
+	refused := func(w *httptest.ResponseRecorder, want int) {
+		t.Helper()
+		if w.Code != want || len(w.Header().Values("Set-Cookie")) != 0 || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("unsafe preview refusal, status %d want %d", w.Code, want)
+		}
+	}
+	token := issue()
+	refused(redeem(token, host, host), 403)
+	refused(redeem(token, host, host, "https://other.control.test"), 403)
+	refused(redeem(token, host, host, origin, origin), 403)
+	refused(redeem(token, host, other, origin), 421)
+	refused(redeem(token, other, other, origin), 403)
+
+	// Refused attempts leave the ticket usable exactly once.
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() { results <- redeem(token, host, host, origin) }()
+	}
+	winner, replayed := <-results, <-results
+	if winner.Code != http.StatusOK {
+		winner, replayed = replayed, winner
+	}
+	refused(replayed, 403)
+	cookies := winner.Result().Cookies()
+	if winner.Code != http.StatusOK || winner.Header().Get("Cache-Control") != "no-store" ||
+		len(winner.Header().Values("Set-Cookie")) != 1 || len(cookies) != 1 {
+		t.Fatalf("expected one successful bootstrap, status %d", winner.Code)
+	}
+	cookie := cookies[0]
+	if cookie.Name != previewgateway.CookieName || cookie.Value == "" || cookie.Value == token || cookie.Value == f.token ||
+		cookie.Domain != "" || cookie.Path != "/" || !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode ||
+		strings.Contains(winner.Body.String(), cookie.Value) || strings.Contains(winner.Body.String(), token) {
+		t.Fatal("unsafe preview cookie or response body")
+	}
+	// Prove the returned cookie authorized this route before revocation.
+	attachment, e := f.handler.machines.AttachPreview(ctx, cookie.Value, host)
+	if e != nil || attachment.Identity.RouteID != route.ID {
+		t.Fatal("preview cookie did not authorize attachment", e)
+	}
+	outstanding := issue()
+	if outstanding == token {
+		t.Fatal("reissued consumed ticket")
+	}
+	terminalPOST(t, f, base+"/"+route.ID+"/revoke", f.token, `{}`, 200, nil)
+	terminalPOST(t, f, base+"/"+route.ID+"/bootstrap-tickets", f.token, `{}`, 409, nil)
+	refused(redeem(outstanding, host, host, origin), 403)
+	if _, err := f.handler.machines.CheckPreviewAttachment(ctx, cookie.Value, host, attachment.Identity.AttachmentID); !errors.Is(err, machines.ErrConflict) {
+		t.Fatal("expected revoked attachment", err)
+	}
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	r.Host = host + ":8443"
+	r.TLS = &tls.ConnectionState{ServerName: host}
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	r.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	gateway.ServeHTTP(w, r)
+	refused(w, 409)
+	select {
+	case <-unexpectedOpen:
+		t.Fatal("revoked preview reached the node")
+	default:
+	}
+	var sessions, attachments, revoked int
+	if e := f.db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM preview_browser_sessions WHERE preview_id=$1),
+		count(*), count(revoked_at) FROM preview_attachments WHERE preview_id=$1`, route.ID).Scan(&sessions, &attachments, &revoked); e != nil {
+		t.Fatal(e)
+	}
+	if sessions != 1 || attachments != 1 || revoked != 1 {
+		t.Fatalf("sessions=%d attachments=%d revoked=%d", sessions, attachments, revoked)
+	}
 }
