@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 	"golang.org/x/sys/unix"
 )
 
@@ -102,7 +103,7 @@ func TestOriginalInstallationReview(t *testing.T) {
 			called := false
 			plan, err := buildForReview(ctx, f.env, in, nil, func(p *planner, host Host, recheck func() bool) error {
 				called = true
-				ok := p.compareOriginalInstallation(raw, expected, host, func() bool {
+				observed, ok := p.compareOriginalInstallation(raw, expected, host, func() bool {
 					if !recheck() {
 						t.Fatal("unchanged review")
 					}
@@ -122,6 +123,13 @@ func TestOriginalInstallationReview(t *testing.T) {
 					}
 					return true
 				})
+				var want teardownproof.Installation
+				if ok {
+					want = teardownproof.Installation{NodeID: fxNodeID, PlanDigest: ip.Digest, PlanFile: FileSHA256(raw), Intent: before.Install.IntentSHA256, Complete: before.Install.CompleteSHA256, DataIdentity: data}
+				}
+				if observed != want {
+					t.Fatal("partial or incorrect installation observation")
+				}
 				if ok != (name == "stable" || name == "locked after reboot") {
 					t.Fatal("comparison", ok)
 				}

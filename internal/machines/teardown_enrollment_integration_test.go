@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/pem"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/enrollment"
 	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
 func TestTeardownEnrollmentDigest(t *testing.T) {
@@ -61,7 +63,64 @@ func TestTeardownEnrollmentDigest(t *testing.T) {
 	if initial == [32]byte{} {
 		t.Fatal("empty digest")
 	}
+	scope.Installation = fixtureInstallationPins()
 	scope.Installation.Enrollment = initial
+	pins := scope.Installation
+	local := teardownproof.Installation{NodeID: scope.NodeID, PlanDigest: scope.InstallPlanSHA256,
+		PlanFile: hex.EncodeToString(pins.PlanFile[:]), Intent: hex.EncodeToString(pins.Intent[:]),
+		Complete: hex.EncodeToString(pins.Complete[:]), DataIdentity: pins.DataIdentity}
+	revision := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+	observe := func(context.Context, teardownReviewScope) (teardownproof.Installation, *teardownInventoryEvidence, error) {
+		return local, &evidence, nil
+	}
+	source := pin.installationSource(nodes, want, scope, revision, observe)
+	for _, change := range []string{"node", "plan digest", "plan file", "intent", "complete", "DATA", "qualification", "revision", "observer error", "cancelled"} {
+		t.Run("second observation "+change, func(t *testing.T) {
+			c, cancel := context.WithCancel(ctx)
+			defer cancel()
+			calls := 0
+			current := scope
+			read := func(context.Context) (teardownReviewScope, error) { return current, nil }
+			refresh := pin.installationSource(nodes, want, scope, read, func(context.Context, teardownReviewScope) (teardownproof.Installation, *teardownInventoryEvidence, error) {
+				calls++
+				l, e := local, evidence
+				if calls == 2 {
+					switch change {
+					case "node":
+						l.NodeID = "other"
+					case "plan digest":
+						l.PlanDigest = strings.Repeat("a", 64)
+					case "plan file":
+						l.PlanFile = l.Intent
+					case "intent":
+						l.Intent = l.Complete
+					case "complete":
+						l.Complete = l.PlanFile
+					case "DATA":
+						l.DataIdentity[0] ^= 1
+					case "qualification":
+						e.QualificationReceiptSHA256 = strings.Repeat("e", 64)
+					case "revision":
+						current.Snapshot++
+					case "observer error":
+						return l, &e, ErrConflict
+					case "cancelled":
+						cancel()
+					}
+				}
+				return l, &e, nil
+			})
+			if got, err := refresh(c); err != nil || got != scope {
+				t.Fatal("initial comparison", err)
+			}
+			if got, err := refresh(c); err == nil || got != (teardownReviewScope{}) || calls != 2 {
+				t.Fatal("stale comparison", calls, err)
+			}
+		})
+	}
+	if got, err := source(ctx); err != nil || got != scope {
+		t.Fatal("before revocation", err)
+	}
 	for _, name := range []string{"issuer", "ticket", "pool", "request", "expiry", "ttl", "no CSR", "different signed CSR", "certificate", "node", "plan", "challenge", "relabelled challenge", "foreign lookup", "receipt", "generation"} {
 		t.Run(name, func(t *testing.T) {
 			p, w, s, e := pin, want, scope, evidence
@@ -121,6 +180,9 @@ func TestTeardownEnrollmentDigest(t *testing.T) {
 		t.Fatal("same issuance changed")
 	}
 	must(nodes.Revoke(ctx, "admin", pin.NodeID))
+	if got, err := source(ctx); err == nil || got != (teardownReviewScope{}) {
+		t.Fatal("reused comparison after revocation")
+	}
 	revoked, err := pin.enrollmentDigest(ctx, nodes, want, scope, &evidence)
 	must(err)
 	if revoked == initial || revoked == [32]byte{} {

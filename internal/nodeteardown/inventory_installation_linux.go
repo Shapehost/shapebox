@@ -8,6 +8,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 	"golang.org/x/sys/unix"
 )
 
@@ -63,20 +64,20 @@ func (p *planner) installationLockMatches(host Host) bool {
 
 // Only for the ordinary planner callback. Never issue an applicable plan,
 // consume approvals, or infer enrollment ownership from the local node ID.
-func (p *planner) compareOriginalInstallation(raw []byte, expected installationObservation, host Host, revalidate func() bool) bool {
+func (p *planner) compareOriginalInstallation(raw []byte, expected installationObservation, host Host, revalidate func() bool) (teardownproof.Installation, bool) {
 	if revalidate == nil || p.installation != expected.Journal || p.shape != ShapeComplete || p.cp.Enrollment != EnrollmentEnrolled || p.cp.Binding != BindingDecisionRecord ||
 		p.cp.NodeID == "" || p.cp.NodeID != expected.NodeID || p.workload != WorkloadTeardownCompleted || len(p.unattributed) != 0 ||
 		expected.Journal.Shape != ShapeComplete || expected.Journal.PlanDigest != p.ip.Digest || len(raw) > maxConfigFile ||
 		FileSHA256(raw) != expected.Journal.InstallPlanFileSHA256 {
-		return false
+		return teardownproof.Installation{}, false
 	}
 	canonical, err := json.MarshalIndent(p.ip, "", "  ")
 	if err != nil || !bytes.Equal(raw, append(canonical, '\n')) {
-		return false
+		return teardownproof.Installation{}, false
 	}
 	digest, ok := originalDataDigest(p.ip, host)
 	if !ok || digest != expected.DataIdentity || !p.installationLockMatches(host) {
-		return false
+		return teardownproof.Installation{}, false
 	}
 	read := func() bool {
 		scratch := planner{ip: p.ip, fs: p.fs, env: p.env, layout: p.layout, objects: map[string]Object{}}
@@ -84,5 +85,9 @@ func (p *planner) compareOriginalInstallation(raw []byte, expected installationO
 		got.InstallPlanFileSHA256 = FileSHA256(raw)
 		return err == nil && got == expected.Journal
 	}
-	return read() && revalidate() && p.installationLockMatches(host) && read() && p.installationLockMatches(host) && checkpointLive(p.ctx)
+	if !read() || !revalidate() || !p.installationLockMatches(host) || !read() || !p.installationLockMatches(host) || !checkpointLive(p.ctx) {
+		return teardownproof.Installation{}, false
+	}
+	j := expected.Journal
+	return teardownproof.Installation{NodeID: expected.NodeID, PlanDigest: j.PlanDigest, PlanFile: j.InstallPlanFileSHA256, Intent: j.IntentSHA256, Complete: j.CompleteSHA256, DataIdentity: digest}, true
 }

@@ -513,7 +513,8 @@ lock. It rechecks exclusion before rereading the journal after the final
 planner reconstruction. The DATA digest covers the original path and
 snapshot identity, including the original boot, mount and device numbers.
 A new boot may renumber the device or mount when machine, filesystem UUID
-and inode still agree. The comparison returns only a match result.
+and inode still agree. On success the comparison returns the matched node, plan digest,
+journal hashes and original DATA digest. Failure returns an empty value.
 
 The [Linux fixture](../../internal/nodeteardown/inventory_installation_linux_test.go)
 passed 19 cases and a separately encoded Python digest example in three
@@ -563,6 +564,29 @@ detection on PostgreSQL 16.16. This fixture supplies neither an independent
 witness nor an independent stop digest. Both approval refreshes still need
 to join the original locked directory with issuer evidence for that same
 installation. No archive or removal authority changed.
+
+### Comparing installation evidence at each refresh
+
+The [private source](../../internal/machines/teardown_installation_source.go)
+checks the independently retained review revision before and after each
+comparison. It requires the [local observation](../../internal/teardownproof/installation.go)
+to match the node, plan digest, file hash, intent, completion and original
+DATA identity. It reconciles the consumed ticket again using the selected
+qualification. A previous match cannot carry a later call through revocation.
+
+Three shuffled Linux ARM64 runs passed all 19 original installation cases,
+including empty output on failed comparisons. The PostgreSQL 16.16 race
+run passed 15 selected tests. The enrollment test used a real disposable
+ticket with simulated local and qualification observations. Ten repeat-read
+cases refused changed inputs, cancellation or observer failure. A separate
+read after revocation also failed.
+
+These tests exercised the two ends separately. The observer still needs
+authenticated transport, a live directory lock and fresh issuer reconstruction
+against the independently witnessed history. Before export that history ends
+at the approved tip. After export it must include the exact authorized
+successor. Neither approval path currently invokes this source in production.
+Each installation still needs its own two administrators and its own review.
 
 ### Two administrators for each export
 
