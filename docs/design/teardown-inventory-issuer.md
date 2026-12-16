@@ -456,6 +456,14 @@ candidate and all project history internal until the [release check](../../inter
 succeeds. The original signed inventory review alone cannot authorize
 disclosure. This private path has no live endpoint.
 
+Before opening either the assignment or inventory snapshot, check any
+attached request against the pinned requester. It must identify that
+administrator and carry session authentication with a 32-character
+lowercase hexadecimal session ID. The second approver cannot substitute
+their session for the requester's. Private offline reviews may omit the
+request context. These checks enforce attribution consistency. A live
+endpoint would still need to authenticate the session.
+
 1. Select one installation and cordoned node. Supply the two registered
    administrator identities and their Ed25519 verification keys through
    independently trusted configuration. Neither key can be the inventory
@@ -490,7 +498,8 @@ The [PostgreSQL test](../../internal/machines/teardown_inventory_approval_integr
 uses a mixed ordinary and paired history, local signing keys and a
 fixture audit head. It rejects a missing signature, shared identity or
 key, scope changes, inactive administrators, missing assignments and an
-unconfirmed tip. A session with asynchronous commits returns no inventory
+unconfirmed tip. A second approver's session or malformed request metadata
+also blocks disclosure. A session with asynchronous commits returns no inventory
 and leaves the audit head unchanged. After the setting is restored,
 concurrent attempts yield one release and one event.
 The test grants no deletion authority.
@@ -511,7 +520,11 @@ complete chain in two read-only snapshots, with two fresh witness
 challenges outside the transactions. Both snapshots must show both
 administrators still active, the node still cordoned and exactly one new
 event. Check its predecessor hash, time, actor, node, challenge and exact
-canonical details. The witnessed tip must match the new head and the
+canonical details. Accept session attribution with a well-formed session
+ID or offline attribution (`none`) with no session ID. Reject a node
+certificate in either case. This historical check does not require the
+original session to remain active.
+The witnessed tip must match the new head and the
 reconstructed assignment digest must remain unchanged. An unrelated audit
 append requires a new review. This comparison returns only a head and
 cannot repeat disclosure or authorize removal.

@@ -60,6 +60,9 @@ func (s *Store) readTeardownAssignmentsWithRefresh(ctx context.Context, actor, e
 	if ctx == nil || assignmentReviewExpired(ctx) || expectedSchema == "" || s == nil || s.db == nil || !reviewIdentity.MatchString(actor) || !authority.validForRead() {
 		return zero, ErrConflict
 	}
+	if !teardownRequesterMatches(ctx, actor) {
+		return zero, ErrUnauthorized
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	authority.Witness = bytes.Clone(authority.Witness)

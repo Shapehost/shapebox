@@ -17,6 +17,13 @@ func (a *approvedTeardownExport) matches(history []audit.Row) bool {
 		return false
 	}
 	r := history[len(history)-1]
+	// A user disclosure has either the authenticated session attribution
+	// recorded by the HTTP layer or the private review's empty context.
+	session := r.AuthnMethod == string(audit.AuthnSession) && commandID.MatchString(r.AuthSessionID)
+	offline := r.AuthnMethod == string(audit.AuthnNone) && r.AuthSessionID == ""
+	if len(r.NodeCertFingerprint) != 0 || (!session && !offline) {
+		return false
+	}
 	// All keys and values are restricted ASCII, so map key order matches JCS.
 	actual, err := audit.CanonicalJSON(r.Details)
 	if err != nil {

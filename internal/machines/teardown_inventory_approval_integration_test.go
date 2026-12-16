@@ -145,6 +145,21 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 				t.Fatal("recorded an asynchronous export", events, err)
 			}
 		})
+		// The signatures authorize a specific requester. Even the other
+		// active approver cannot substitute their session for that actor.
+		session := strings.Repeat("a", 32)
+		for _, req := range []audit.Request{
+			{UserID: pins.SecondAdmin, AuthnMethod: audit.AuthnSession, AuthSessionID: session},
+			{UserID: scope.Actor, AuthnMethod: audit.AuthnSession},
+			{UserID: scope.Actor, AuthnMethod: audit.AuthnNodeMTLS},
+			{UserID: scope.Actor, AuthnMethod: audit.AuthnSession, AuthSessionID: "bad"},
+			{},
+		} {
+			if out, err := s.releaseTeardownExport(audit.WithRequest(ctx, req), pins, review, signed); out != nil || !errors.Is(err, ErrUnauthorized) {
+				t.Fatal("export did not refuse conflicting authenticated requester", err)
+			}
+		}
+		ctx = audit.WithRequest(ctx, audit.Request{UserID: scope.Actor, AuthnMethod: audit.AuthnSession, AuthSessionID: session})
 		// Two simultaneous claimants must produce just one disclosure.
 		type result struct {
 			out *teardownSignedReview
@@ -173,7 +188,7 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 		}
 		var count int
 		digest := sha256.Sum256(candidate.Body)
-		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE action='node.inventory.export' AND platform_admin AND actor_id=$1 AND target_id=$2 AND operation_id=$3 AND project_id='' AND details->>'second_admin_id'=$4 AND details->>'install_plan_sha256'=$5 AND details->>'inventory_sha256'=$6`, scope.Actor, scope.NodeID, scope.Challenge, pins.SecondAdmin, scope.InstallPlanSHA256, hex.EncodeToString(digest[:])).Scan(&count); err != nil || count != 1 {
+		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE action='node.inventory.export' AND platform_admin AND actor_id=$1 AND target_id=$2 AND operation_id=$3 AND project_id='' AND details->>'second_admin_id'=$4 AND details->>'install_plan_sha256'=$5 AND details->>'inventory_sha256'=$6 AND authn_method='session' AND auth_session_id=$7`, scope.Actor, scope.NodeID, scope.Challenge, pins.SecondAdmin, scope.InstallPlanSHA256, hex.EncodeToString(digest[:]), session).Scan(&count); err != nil || count != 1 {
 			t.Fatal("export event", count, err)
 		}
 	})
