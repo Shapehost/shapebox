@@ -185,3 +185,17 @@ and manifest to the builder receipt. The timing profile digest was
 The Amsterdam offer still had no stock at 12:00 UTC. No installed timing
 sample or qualification receipt was produced. Registration and lifecycle
 runs are outside this qualification attempt.
+
+### Compressed artifact review on 16 December
+
+At `5231058b8`, the [offline archive reader](../runbooks/release-n-lab02-install-tooling.md#review-android-disks-without-expanding-them)
+checked a retained qualification package against its independent compressed
+digest and all six artifact pins. It streamed 4,294,967,296 root bytes and
+8,589,934,592 data bytes without writing either disk. The format 4 suite
+passed 55 tests and the Android qualification reviewer passed seven.
+The replay test used small synthetic disks. The local file limit required
+a simulated size for the first byte over 512 MiB in the runtime limit test.
+
+This confirms the package contents only. The private qualification workflow
+still needs to pass the same archive pin through input review, service plan
+review and capture replay. No installed qualification or cycle passed here.
