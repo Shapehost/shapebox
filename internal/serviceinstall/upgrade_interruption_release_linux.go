@@ -1,0 +1,153 @@
+package serviceinstall
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+
+	"golang.org/x/sys/unix"
+)
+
+// The caller independently pins and protects /opt and continuously holds
+// the DATA lock. A complete target before staged.json is evidence of a
+// possible interrupted write, never permission to reuse or remove a release.
+func (w upgradeIssuerWitness) reviewInterruptedReleasesLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string) (upgradeDisposition, bool, error) {
+	releases := &interruptedReleases{opt: opt}
+	result, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil, releases)
+	if err != nil {
+		return upgradeRetainUnknown, false, ErrRecoveryRequired
+	}
+	return result, releases.present, nil
+}
+
+type interruptedReleases struct {
+	opt     *os.File
+	present bool
+}
+
+type interruptedReleaseStamps struct {
+	parents           [3]upgradeJournalStamp
+	installed, target [2]upgradeJournalStamp
+	targetPresent     bool
+}
+
+func interruptedStamp(st unix.Stat_t) upgradeJournalStamp {
+	return upgradeJournalStamp{uint64(st.Dev), st.Ino, st.Ctim, st.Size}
+}
+
+func interruptedOpen(parent int, name string, flags int) (int, error) {
+	return unix.Openat2(parent, name, &unix.OpenHow{
+		Flags:   uint64(flags | unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_NOCTTY),
+		Resolve: drainResolve | unix.RESOLVE_NO_XDEV,
+	})
+}
+
+func (r *interruptedReleases) scan(ctx context.Context, tail upgradeInterruptedTail, verify bool) (interruptedReleaseStamps, error) {
+	var out interruptedReleaseStamps
+	var plan upgradeJournalPlan
+	if r.opt == nil || upgradeReviewExpired(ctx) || !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) ||
+		hash([]byte(tail.Records["plan.json"])) != tail.Reviewed {
+		return out, ErrRecoveryRequired
+	}
+	old, target := tail.Proof.Installed.Agent.SHA256, plan.Binding.TargetAgentSHA256
+	if !validHash(target) || old == target {
+		return out, ErrRecoveryRequired
+	}
+	defer runtime.KeepAlive(r.opt)
+	parent := int(r.opt.Fd())
+	var st, named unix.Stat_t
+	if unix.Fstat(parent, &st) != nil || unix.Lstat(r.opt.Name(), &named) != nil ||
+		st.Dev != named.Dev || st.Ino != named.Ino || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Uid != 0 || st.Mode&0022 != 0 {
+		return out, ErrRecoveryRequired
+	}
+	out.parents[0] = interruptedStamp(st)
+	for i, name := range [...]string{filepath.Base(releaseRoot), "releases"} {
+		fd, err := interruptedOpen(parent, name, unix.O_DIRECTORY)
+		if err != nil {
+			return out, ErrRecoveryRequired
+		}
+		defer unix.Close(fd)
+		if unix.Fstat(fd, &st) != nil || st.Mode != unix.S_IFDIR|0755 || st.Uid != 0 || st.Gid != 0 {
+			return out, ErrRecoveryRequired
+		}
+		out.parents[i+1] = interruptedStamp(st)
+		parent = fd
+	}
+	var err error
+	out.installed, err = interruptedAgent(ctx, parent, old, verify)
+	if err != nil {
+		return out, ErrRecoveryRequired
+	}
+	// Only absence of the digest directory itself can represent a target
+	// that has not been staged. An empty directory is always ambiguous.
+	if _, staged := tail.Records["staged.json"]; !staged && unix.Fstatat(parent, target, &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT {
+		return out, nil
+	}
+	out.target, err = interruptedAgent(ctx, parent, target, verify)
+	if err != nil || out.target[1].Size != plan.Binding.TargetAgentSize {
+		return out, ErrRecoveryRequired
+	}
+	out.targetPresent = true
+	return out, nil
+}
+
+func interruptedAgent(ctx context.Context, parent int, digest string, verify bool) ([2]upgradeJournalStamp, error) {
+	var out [2]upgradeJournalStamp
+	if !validHash(digest) || upgradeReviewExpired(ctx) {
+		return out, ErrRecoveryRequired
+	}
+	fd, err := interruptedOpen(parent, digest, unix.O_DIRECTORY)
+	if err != nil {
+		return out, ErrRecoveryRequired
+	}
+	dir := os.NewFile(uintptr(fd), digest)
+	defer dir.Close()
+	var st, listed unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode != unix.S_IFDIR|0755 || st.Uid != 0 || st.Gid != 0 {
+		return out, ErrRecoveryRequired
+	}
+	out[0] = interruptedStamp(st)
+	names, err := journalNames(dir, 1)
+	if err != nil || len(names) != 1 || names[0] != "node-agent" ||
+		unix.Fstatat(fd, "node-agent", &listed, unix.AT_SYMLINK_NOFOLLOW) != nil ||
+		listed.Mode != unix.S_IFREG|0555 || listed.Uid != 0 || listed.Gid != 0 || listed.Nlink != 1 ||
+		listed.Size <= 0 || listed.Size > 512<<20 {
+		return out, ErrRecoveryRequired
+	}
+	out[1] = interruptedStamp(listed)
+	if !verify {
+		return out, nil
+	}
+	agent, err := interruptedOpen(fd, "node-agent", 0)
+	if err != nil {
+		return out, ErrRecoveryRequired
+	}
+	f := os.NewFile(uintptr(agent), "node-agent")
+	defer f.Close()
+	if unix.Fstat(agent, &st) != nil || interruptedStamp(st) != out[1] || st.Mode != listed.Mode ||
+		st.Uid != 0 || st.Gid != 0 || st.Nlink != 1 {
+		return out, ErrRecoveryRequired
+	}
+	h := sha256.New()
+	b := make([]byte, 128<<10)
+	for remaining := st.Size; remaining > 0; {
+		if upgradeReviewExpired(ctx) {
+			return out, ErrRecoveryRequired
+		}
+		n, err := io.ReadFull(f, b[:min(int64(len(b)), remaining)])
+		if err != nil {
+			return out, ErrRecoveryRequired
+		}
+		h.Write(b[:n])
+		remaining -= int64(n)
+	}
+	if hex.EncodeToString(h.Sum(nil)) != digest || unix.Fstat(agent, &st) != nil || interruptedStamp(st) != out[1] ||
+		unix.Fstat(fd, &st) != nil || interruptedStamp(st) != out[0] {
+		return out, ErrRecoveryRequired
+	}
+	return out, nil
+}
