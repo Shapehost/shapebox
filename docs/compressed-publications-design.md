@@ -166,3 +166,10 @@ This comparison cannot establish installed encoder memory requirements or prove
 that a particular snapshot can be exported or restored. Admission would need
 fresh checks under placement locks. The managed publication, removal and boot
 drill remains open.
+
+The 16 December follow-up ran the readiness test three times under the
+race detector on PostgreSQL 16.16. Full maintenance refused the source.
+Drain-only maintenance accepted the same current source for comparison
+and refused it after heartbeat expiry. Compressed creation remained
+disabled even with current drain-only evidence. The operation, outbox
+and publication counts were unchanged.
