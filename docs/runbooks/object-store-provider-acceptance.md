@@ -43,7 +43,7 @@ The delegate records each answer verbatim and stops if one is missing.
   `scope: "independent_unqualified"` over HTTPS. Its CA goes in `ca_file`,
   which replaces the system roots (`internal/publicationconfig/config.go:37-55`).
 - **The contract tests** take their endpoint from `loadContractSettings`
-  (`internal/snapshotstore/contract_integration_test.go:35` and
+  (`internal/snapshotstore/contract_integration_test.go:36` and
   `internal/snapshotstore/protection_integration_test.go:33`;
   `internal/snapshotstore/contract_env_test.go:134-141`). By default only an
   `http://127.0.0.1:` endpoint is accepted (`:144-147`). Since
@@ -79,9 +79,10 @@ The suite (all `-tags integration`):
 
 | Test | Checks |
 | --- | --- |
-| `TestContractCollectionRetainsSharedChunksOnRealS3` (`internal/snapshotstore/contract_integration_test.go:129`) | collection deletes only unreferenced chunks, manifest last |
-| `TestContractMultipartCleanupOwnedOnlyOnRealS3` (`internal/snapshotstore/contract_integration_test.go:193`) | the stale multipart sweep aborts only owned keys under the prefix, and how the provider lists multipart uploads ([provider behaviour table](../operator/bucket-protection.md#stale-multipart-sweep)) |
-| `TestContractSweepCollectsCanceledUploadDebtOnRealS3` (`internal/snapshotstore/contract_integration_test.go:259`) | sweep collection of a canceled upload's chunks (SNP-28) |
+| `TestContractCollectionRetainsSharedChunksOnRealS3` (`internal/snapshotstore/contract_integration_test.go:130`) | collection deletes only unreferenced chunks, manifest last |
+| `TestContractMultipartCleanupOwnedOnlyOnRealS3` (`internal/snapshotstore/contract_integration_test.go:194`) | the stale multipart sweep aborts only owned keys under the prefix, and how the provider lists multipart uploads ([provider behaviour table](../operator/bucket-protection.md#stale-multipart-sweep)) |
+| `TestContractMultipartConcurrentIDsOnRealS3` (`internal/snapshotstore/contract_integration_test.go:313`) | distinct uploads under one key expire independently of the committed object |
+| `TestContractSweepCollectsCanceledUploadDebtOnRealS3` (`internal/snapshotstore/contract_integration_test.go:260`) | sweep collection of a canceled upload's chunks (SNP-28) |
 | `TestContractBucketProtectionReportsProvider` (`internal/snapshotstore/protection_integration_test.go:88`) | versioning and object-lock reads, including unknown |
 | `TestContractBucketWriterOnVersionedBucket` (`internal/snapshotstore/protection_integration_test.go:126`) | tamper and rollback refused on pinned reads; delete-marker removal recovers the pinned publication |
 
