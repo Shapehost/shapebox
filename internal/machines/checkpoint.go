@@ -217,6 +217,21 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 	if e = tx.QueryRowContext(ctx, `SELECT vcpus,memory_mib,disk_mib,maintenance FROM node_capacities WHERE node_id=$1 FOR UPDATE`, c.NodeID).Scan(&cap.VCPUs, &cap.MemoryMiB, &cap.DiskMiB, &cap.Maintenance); e != nil {
 		return empty, false, e
 	}
+	// The checkpoint peak is additional to the running command's full
+	// reservation. Lock that charge through admission so an undercount
+	// cannot turn insufficient disk headroom into an apparent fit.
+	var held bool
+	e = tx.QueryRowContext(ctx, `SELECT true FROM machine_reservations
+ WHERE machine_id=$1 AND project_id=$2 AND node_id=$3
+ AND released_at IS NULL AND compute_released_at IS NULL AND disk_released_at IS NULL
+ AND vcpus=$4 AND memory_mib=$5 AND disk_mib=$6 FOR UPDATE`,
+		machine, project, c.NodeID, c.ReservedVCPUs, c.ReservedMemoryMiB, c.ReservedDiskMiB).Scan(&held)
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrConflict
+	}
+	if e != nil {
+		return empty, false, e
+	}
 	// Capture, immutable store, and private resume copies may coexist. Do not
 	// count reflink sharing as released capacity or infer cleanup from process exit.
 	disk := 3 * (c.Template.MemoryMiB + c.Template.DiskMiB + 64)

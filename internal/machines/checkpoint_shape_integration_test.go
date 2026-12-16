@@ -81,3 +81,41 @@ func TestSuspendedResumeRequiresOriginalShape(t *testing.T) {
 		t.Fatal("original shape did not resume", err)
 	}
 }
+
+func TestSuspendRequiresRunningReservation(t *testing.T) {
+	s, db, ctx, _, c, _ := execStoreFixture(t)
+	suspend := func() (CheckpointOperation, bool, error) {
+		return s.Suspend(ctx, "operator", execProject, c.MachineID, "suspend-shape")
+	}
+	// A one-MiB undercharge would turn a refusal into an exact fit.
+	need := c.ReservedDiskMiB + 3*(c.Template.MemoryMiB+c.Template.DiskMiB+64)
+	cap := Capacity{VCPUs: 10, MemoryMiB: 10000, DiskMiB: need - 1}
+	if err := s.ConfigureCapacity(ctx, "admin", c.NodeID, cap); err != nil {
+		t.Fatal(err)
+	}
+	set := func(cpu, mem, disk int64) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, `UPDATE machine_reservations SET vcpus=$2,memory_mib=$3,disk_mib=$4 WHERE machine_id=$1`, c.MachineID, cpu, mem, disk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, drift := range []struct{ cpu, mem, disk int64 }{{0, 0, -1}, {0, -1, 0}, {1, 0, 0}} {
+		set(c.ReservedVCPUs+drift.cpu, c.ReservedMemoryMiB+drift.mem, c.ReservedDiskMiB+drift.disk)
+		if op, replay, err := suspend(); !errors.Is(err, ErrConflict) || replay || !reflect.ValueOf(op).IsZero() {
+			t.Fatalf("reservation drift %+v: %v, replay=%v", drift, err, replay)
+		}
+	}
+	set(c.ReservedVCPUs, c.ReservedMemoryMiB, c.ReservedDiskMiB)
+	if _, _, err := suspend(); !errors.Is(err, ErrNoCapacity) {
+		t.Fatal("one MiB short", err)
+	}
+	cap.DiskMiB = need
+	if err := s.ConfigureCapacity(ctx, "admin", c.NodeID, cap); err != nil {
+		t.Fatal(err)
+	}
+	op, replay, err := suspend()
+	if err != nil || replay || op.ID == "" {
+		t.Fatal("exact fit with original key", err, replay)
+	}
+	assertCapacityInvariant(t, db, ctx)
+}
