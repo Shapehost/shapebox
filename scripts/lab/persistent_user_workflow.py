@@ -548,6 +548,31 @@ class Workflow:
         require(final['status'] == 'install ok installed', 'Package not installed after job success')
         require(final['version'] == version, 'Installed package version differs')
 
+    def guest_storage(self, phase):
+        # GNU stat without -L reports each final component itself. Compare
+        # filesystem st_dev with the guest block nodes' st_rdev, never host IDs.
+        name = 'workflow-' + self.report['run_id']
+        paths = ['/dev/vda', '/dev/vdb', '/', '/data', '/data/workspace',
+                 '/data/.agents-cloud-file-stream', '/data/' + name, '/data/workspace/' + name]
+        output = self.execute(['/usr/bin/stat', '-c', '%f %d %r', '--', *paths], 'storage-' + phase)
+        require(re.fullmatch(r'(?:[0-9a-f]{4} [0-9]{1,20} [0-9]{1,20}\n){8}', output),
+                'Malformed guest storage observation')
+        devices = {}
+        for path, line in zip(paths, output.splitlines()):
+            mode, dev, rdev = line.split()
+            kind = stat.S_IFMT(int(mode, 16))
+            expected = stat.S_IFDIR
+            if path.startswith('/dev/'):
+                expected = stat.S_IFBLK
+            elif path.endswith(name):
+                expected = stat.S_IFREG
+            require(kind == expected, 'Unexpected guest storage object')
+            devices[path] = int(rdev if kind == stat.S_IFBLK else dev)
+        root, data = devices['/dev/vda'], devices['/dev/vdb']
+        require(0 < root < 2**64 and 0 < data < 2**64 and root != data and devices['/'] == root
+                and all(devices[path] == data for path in paths[3:]), 'Guest storage placement differs')
+        return devices
+
     def check_persistence(self, phase):
         package = self.package_status('package-' + phase)
         require(package['status'] == 'install ok installed', 'Package no longer installed')
@@ -558,10 +583,13 @@ class Workflow:
             self.report['file_sha256'] = hashlib.sha256(payload.read_bytes()).hexdigest()
             uploaded = self.cli('file-upload', self.machine_args() + ['--request', self.request('upload'), '--name', 'workflow-' + self.report['run_id'], '--input', payload])
             require(uploaded.get('phase') == 'committed', 'Upload not committed')
+        devices = self.guest_storage(phase)
+        if phase == 'reconnected':
+            require(devices == self.report['persistence']['initial']['guest_devices'], 'Guest storage changed on reconnect')
         target = self.work / ('download-' + phase + '.bin')
         downloaded = self.cli('file-download', self.machine_args() + ['--request', self.request('download-' + phase), '--name', 'workflow-' + self.report['run_id'], '--output', target])
         require(downloaded.get('phase') == 'released' and hashlib.sha256(protected(str(target)).read_bytes()).hexdigest() == self.report['file_sha256'], 'Download hash/release differs')
-        self.report.setdefault('persistence', {})[phase] = {'package_version': package['version'], 'package_status': package['status'], 'marker_verified': True, 'file_sha256': self.report['file_sha256']}
+        self.report.setdefault('persistence', {})[phase] = {'package_version': package['version'], 'package_status': package['status'], 'marker_verified': True, 'guest_devices': devices, 'file_sha256': self.report['file_sha256']}
         save(self.path, self.report)
 
 

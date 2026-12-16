@@ -108,10 +108,19 @@ def review(raw, pin, runner, vmctl, executor, project, template, machine, packag
     require(boots.keys() == PHASES and all(BOOT.fullmatch(v) for v in boots.values()))
     require(boots['initial'] == boots['reconnected'] != boots['cold'])
     require(data['persistence'].keys() == PHASES)
+    name = 'workflow-' + run
+    paths = {'/data', '/data/workspace', '/data/.agents-cloud-file-stream',
+             '/data/' + name, '/data/workspace/' + name}
     for row in data['persistence'].values():
+        devices = row['guest_devices']
+        require(devices.keys() == paths | {'/', '/dev/vda', '/dev/vdb'})
+        require(all(type(v) is int and 0 < v < 2**64 for v in devices.values()))
+        require(devices['/'] == devices['/dev/vda'] != devices['/dev/vdb'])
+        require(all(devices[path] == devices['/dev/vdb'] for path in paths))
         require(row['marker_verified'] is True and row['file_sha256'] == data['file_sha256'])
         require(row['package_status'] == INSTALLED and row['package_version'] == version)
 
+    require(data['persistence']['initial']['guest_devices'] == data['persistence']['reconnected']['guest_devices'])
     check_steps(data['steps'], data['package_install']['polls'])
 
 
@@ -152,6 +161,7 @@ def check_steps(steps, polls):
             take('exec')
         if phase == 'initial':
             take('file-upload')
+        take('exec')  # guest storage placement
         take('file-download')
         if phase == 'initial':
             take('machines', 'foreign', denied=True)

@@ -15,6 +15,9 @@ P, FOREIGN, TEMPLATE, MACHINE, OP, STOP, START, DELETE = [c * 32 for c in 'abcde
 BOOT = '5eaa26a0-4bdf-455a-b1c0-f503eb6996c'
 
 
+STORAGE = ('61b0 5 64512\n61b0 5 64528\n41ed 64512 0\n' + '41ed 64528 0\n' * 3 + '81a4 64528 0\n' * 2)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -203,6 +206,10 @@ class Fixture(Base):
                     if failure == 'reconnect_package' and suffix == 'package-reconnected': return 'install ok installed\t2.10-4'
                     if failure == 'removed' and suffix == 'package-cold': return 'deinstall ok config-files\t2.10-3'
                     return 'install ok installed\t2.10-3'
+                if suffix.startswith('storage-'):
+                    if failure == 'reconnect_storage' and suffix == 'storage-reconnected':
+                        return STORAGE.replace('64528', '64529')
+                    return STORAGE
                 if suffix.startswith('marker-'):
                     if failure == 'reconnect_marker' and suffix == 'marker-reconnected': return 'other'
                     return '' if failure == 'persistence' and suffix == 'marker-cold' else self.report['run_id']
@@ -253,7 +260,7 @@ class Fixture(Base):
 
     def test_reconnect_drift_retains_running_machine_before_stop(self):
         for failure, reason in [('reconnect_boot', 'Guest boot changed'), ('reconnect_package', 'version differs'),
-                                ('reconnect_marker', 'marker differs'), ('reconnect_file', 'Download hash/release differs')]:
+                                ('reconnect_storage', 'storage changed'), ('reconnect_marker', 'marker differs'), ('reconnect_file', 'Download hash/release differs')]:
             with self.subTest(failure=failure):
                 path = self.work / 'result.json'
                 path.unlink(missing_ok=True)
@@ -275,6 +282,45 @@ class Fixture(Base):
         self.assertFalse(run.report['cleanup_completed'])
         self.assertTrue(run.report['machine_may_remain'])
         self.assertEqual(sum(call[0] == 'delete' for call in run.calls), 1)
+
+    def test_documented_linux_templates_require_data_and_ship_no_engine_packages(self):
+        lab = Path(__file__).resolve().parent
+        records = lab.parents[1] / 'docs/reports/evidence'
+        for builder, image, count in [('linux', 'minimal', 126), ('desktop', 'desktop', 332)]:
+            with self.subTest(image=image):
+                doc = json.loads((records / ('rel12-' + image + '-5c2bfd537-2026-12-14.spdx.json')).read_bytes())
+                debs = {p['name'] for p in doc['packages'] if p['SPDXID'].startswith('SPDXRef-deb-')}
+                self.assertEqual(len(debs), count)
+                self.assertIn('coreutils', debs)
+                self.assertFalse(debs & {'docker.io', 'docker-ce', 'containerd', 'containerd.io', 'podman'})
+                source = (lab / ('build-' + builder + '-rootfs.sh')).read_text()
+                self.assertIn(r"""printf '/dev/vdb /data ext4 defaults 0 0\n' > "$root/etc/fstab" """.strip(), source)
+                for unit in ('guest-agent', 'guest-file-stream'):
+                    block = source.split('cat > "$root/etc/systemd/system/' + unit + '.service"', 1)[1]
+                    lines = block.split('[Service]', 1)[0].splitlines()
+                    for key in ('Requires=data.mount', 'After=local-fs.target data.mount', 'RequiresMountsFor=/data'):
+                        self.assertIn(key, lines)
+
+    def test_guest_storage_requires_distinct_block_devices_and_data_backing(self):
+        run = self.fake_run()
+        name = 'workflow-' + run.report['run_id']
+        with patch.object(run, 'execute', return_value=STORAGE) as execute:
+            self.assertEqual(run.guest_storage('initial')['/data/workspace/' + name], 64528)
+            execute.assert_called_once_with(['/usr/bin/stat', '-c', '%f %d %r', '--', '/dev/vda', '/dev/vdb', '/',
+                                             '/data', '/data/workspace', '/data/.agents-cloud-file-stream',
+                                             '/data/' + name, '/data/workspace/' + name], 'storage-initial')
+            for bad in [STORAGE[:-1], STORAGE + STORAGE, STORAGE.replace('64528', '64512'),
+                        STORAGE.replace('61b0', '81b0'), STORAGE.replace('64512 0', '64528 0')]:
+                execute.return_value = bad
+                with self.assertRaises(RuntimeError):
+                    run.guest_storage('initial')
+            for i in range(3, 8):
+                for replacement in ['a1ff 64528 0', '81a4 64512 0' if i >= 6 else '41ed 64512 0']:
+                    rows = STORAGE.splitlines()
+                    rows[i] = replacement
+                    execute.return_value = '\n'.join(rows) + '\n'
+                    with self.subTest(i=i, replacement=replacement), self.assertRaises(RuntimeError):
+                        run.guest_storage('cold')
 
     def test_version_alone_cannot_prove_package_persistence(self):
         run = f.Workflow(self.c, self.work)

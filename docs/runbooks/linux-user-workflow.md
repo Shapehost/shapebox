@@ -381,6 +381,31 @@ Inspect the private `result.json` for the following evidence.
   `install ok installed` and the requested `package_version`. A package
   removed with configuration files left behind may still have the same version.
 
+### Guest storage placement
+
+Each persistence entry must also contain `guest_devices`. After the first
+upload and before each download the runner uses one ordinary guest exec
+of GNU `stat` without `-L`. It compares the block device numbers of
+`/dev/vda` and `/dev/vdb` with the filesystem device numbers of the
+following guest objects.
+
+| Guest objects | Required backing |
+| --- | --- |
+| Root directory | `/dev/vda` |
+| `/data`, `/data/workspace`, `/data/.agents-cloud-file-stream` | Distinct `/dev/vdb` |
+| The run's marker and its uploaded workspace file | Regular files on the same `/dev/vdb` |
+
+The numbers must remain stable on reconnect. After a cold boot they may
+change, so compare them with that boot's block devices. The check rejects
+a symlink at any sampled path. It observes the guest's own view and cannot
+prove mount topology, quota enforcement or what a modified guest reports.
+Never mount a tenant disk on the host for this check.
+
+The [Linux templates](../operator/known-gaps.md#linux-guest-container-layers)
+have no managed container layer store. A workspace measurement gives no
+placement or usage evidence for tenant-installed engines. Qualify any
+future development image separately against the storage guide.
+
 For an installed drill, verify the [runner and fixture pins](m3-loopback-origin.md#current-runner-pins)
 against the reviewed checkout before staging.
 Historical receipts cannot establish the added checks.

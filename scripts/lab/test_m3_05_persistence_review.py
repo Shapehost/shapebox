@@ -101,6 +101,11 @@ class Review(fixture.Base):
             steps.remove(next(step for step in steps if step['action'] == action))
             cases.append(('steps', steps))
         for phase in review.PHASES:
+            devices = self.data['persistence'][phase]['guest_devices']
+            for path in devices:
+                wrong = dict(devices)
+                wrong[path] = True if path == '/' else 42
+                cases.append(('persistence.' + phase + '.guest_devices', wrong))
             for field, value in [('marker_verified', 1), ('file_sha256', '0'*64),
                                  ('package_version', 'old'), ('package_status', 'install ok unpacked')]:
                 cases.append(('persistence.' + phase + '.' + field, value))
