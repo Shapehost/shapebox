@@ -74,9 +74,10 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 		`INSERT INTO projects(id,name) VALUES('project','Project')`,
 		`INSERT INTO preview_customer_sites(registration,project_id,installation)
          VALUES('example.net','project',sha256('installation'::bytea))`,
-		`INSERT INTO preview_customer_reservations(binding_id,project_id,installation,registration,generation,origin,actor_id)
+		`INSERT INTO preview_customer_reservations(binding_id,project_id,installation,registration,generation,origin,actor_id,assignment_hash)
          SELECT repeat(n::text,32),'project',sha256('installation'::bytea),'example.net',n,
-                'https://app'||n||'.example.net','admin' FROM generate_series(1,2) n`,
+                'https://app'||n||'.example.net','admin',
+                CASE WHEN n=2 THEN sha256('assignment'::bytea) END FROM generate_series(1,2) n`,
 		`INSERT INTO preview_customer_challenges(binding_id,actor_id,issued_at,expires_at,challenge_hash)
          SELECT binding_id,'admin',1700000000,1700000060,sha256(binding_id::bytea)
          FROM preview_customer_reservations`,
@@ -172,7 +173,8 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 	var reservations bool
 	if err := tgtRuntimeDB.QueryRowContext(ctx, `SELECT count(*)=2 AND
      bool_and(binding_id=repeat(generation::text,32) AND actor_id='admin'
-       AND origin='https://app'||generation||'.example.net')
+       AND origin='https://app'||generation||'.example.net'
+       AND assignment_hash IS NOT DISTINCT FROM CASE WHEN generation=2 THEN sha256('assignment'::bytea) END)
      FROM preview_customer_reservations JOIN preview_customer_sites
      USING(registration,project_id,installation) WHERE registration='example.net'
        AND project_id='project' AND installation=sha256('installation'::bytea)
