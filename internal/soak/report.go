@@ -558,17 +558,30 @@ func (rep *Report) addWorkloadChecks(info RunInfo, events []Event) {
 }
 
 // Runner.exec records a successful guest command only on exit zero. The
-// configured argv may differ from the default, so this cannot attest bytes.
+// event log can interleave worker completions. Include both edges of the
+// run when measuring time without a successful command.
 func runPressureCheck(info RunInfo, events []Event) Check {
-	n := 0
+	var times []time.Time
 	for _, e := range events {
 		if e.Action == "storage_pressure" && e.Outcome == "success" && e.Error == "" &&
 			info.duringSteady(e.Phase, e.Time) && e.Worker > 0 && e.Worker <= info.Workers &&
 			validMachineLabel(e.Machine) && e.Step == "" && e.Operation == "" {
-			n++
+			times = append(times, e.Time)
 		}
 	}
-	return Check{Name: "run_storage_pressure", Target: info.RunID, Status: statusOf(n > 0),
+	slices.SortFunc(times, time.Time.Compare)
+	last, longest := info.SteadyStart, time.Duration(0)
+	for _, at := range times {
+		longest = max(longest, at.Sub(last))
+		last = at
+	}
+	longest = max(longest, info.DrainStart.Sub(last))
+	n := len(times)
+	detail := fmt.Sprintf("longest gap between successes including steady boundaries %s", longest)
+	if n > 0 && info.PressureSizeCheck {
+		detail += ", each success checked a 268435456-byte guest file"
+	}
+	return Check{Detail: detail, Name: "run_storage_pressure", Target: info.RunID, Status: statusOf(n > 0),
 		Final: float64(n), Limit: "> 0 successful steady storage pressure commands when mix.storage_pressure > 0"}
 }
 

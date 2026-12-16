@@ -12,6 +12,7 @@ import (
 	mathrand "math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -38,6 +39,8 @@ type RunInfo struct {
 	SessionWorkers int      `json:"session_workers"`
 	MaxMachines    int      `json:"max_machines"`
 	Mix            Mix      `json:"mix"`
+	// PressureSizeCheck identifies the built-in command without storing custom argv.
+	PressureSizeCheck bool `json:"pressure_size_check,omitempty"`
 	// Stream echoes the stream action's configuration when one is set.
 	Stream     *StreamConfig `json:"stream,omitempty"`
 	Targets    []string      `json:"targets"`
@@ -289,6 +292,7 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	r.signal = ctx
 	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]string{}}
 	r.info = RunInfo{RecordVersion: 1, RunID: runID, Started: time.Now().UTC(), Duration: r.Cfg.Duration, Workers: r.Cfg.Workers, SessionWorkers: r.Cfg.SessionWorkers, MaxMachines: r.Cfg.MaxMachines, Mix: r.Cfg.Mix, Stream: r.Cfg.Stream, Tolerances: r.Cfg.Tolerances, PreserveOnFailure: r.Cfg.PreserveOnFailure, StateCanary: r.Cfg.StateCanary != nil}
+	r.info.PressureSizeCheck = r.Cfg.Mix.StoragePressure > 0 && slices.Equal(r.Cfg.StoragePressureArgv, defaultPressureCommand())
 	for _, t := range r.Cfg.Targets {
 		r.info.Targets = append(r.info.Targets, t.Name)
 	}
