@@ -1,6 +1,7 @@
 package cprecovery
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -16,14 +17,20 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/securityepoch"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // Start the actual restored control plane. Keep the receipt-bound origin,
 // but route the probe only to this fixture's loopback listener. A fresh
 // certificate per launch prevents a different listener from proving readiness.
-func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode) {
+func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor int) {
 	t.Helper()
 	cfg := fresh.cfg
 	origin, err := url.Parse(cfg.ExternalOrigin)
@@ -61,6 +68,16 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		t.Fatal(err)
 	}
 	cfg.Listen = listener.Addr().String()
+	metrics, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		listener.Close()
+		t.Fatal(err)
+	}
+	cfg.Metrics = &config.MetricsConfig{Listen: metrics.Addr().String()}
+	if err = metrics.Close(); err != nil {
+		listener.Close()
+		t.Fatal(err)
+	}
 	if err = listener.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +100,8 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "--config", fresh.configPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -99,6 +118,20 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		if err := <-done; err != nil {
 			t.Error("restored control plane shutdown", err)
 		}
+		// Wait joined the stderr copier. Never print child diagnostics.
+		log := stderr.String()
+		want := 0
+		if floor > securityepoch.Current {
+			want = 1
+			warning := migrations.SecurityFloorObservation{Epoch: securityepoch.Current, Floor: floor}
+			if !strings.Contains(warning.Message(), "report only") || !strings.Contains(log, warning.Message()+"\n") {
+				t.Error("missing restored release floor warning")
+			}
+		}
+		if strings.Count(log, migrations.BelowSecurityFloorCode) != want {
+			t.Error("unexpected restored release floor warning count")
+		}
+		t.Logf("compiled epoch=%d restored floor=%d warnings=%d", securityepoch.Current, floor, strings.Count(log, migrations.BelowSecurityFloorCode))
 	}()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
@@ -125,8 +158,45 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 			if err != nil || resp.StatusCode != http.StatusOK || string(body) != "{\"status\":\"ready\"}\n" {
 				t.Fatal("unexpected restored control plane readiness response", resp.StatusCode, err)
 			}
+			if !restoredFloorMetrics(t, ctx, cfg.Metrics.Listen, floor, now) {
+				continue
+			}
 			scheduledEnrollment(t, ctx, db, prior, cfg, client, transport)
 			return
 		}
 	}
+}
+
+// The initial gauges are zero. Require a completed database snapshot even
+// when both expected values are zero. Retry only while the snapshot is pending.
+func restoredFloorMetrics(t *testing.T, ctx context.Context, address string, floor int, started time.Time) bool {
+	t.Helper()
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/metrics", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		t.Fatal("restored metrics unavailable", err)
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil || response.StatusCode != http.StatusOK || len(data) >= 1<<20 {
+		t.Fatal("invalid restored metrics response")
+	}
+	values := map[string]string{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if key, value, ok := strings.Cut(line, " "); ok {
+			values[key] = value
+		}
+	}
+	stamp, err := strconv.ParseFloat(values["shapebox_observability_snapshot_timestamp_seconds"], 64)
+	if err != nil || !(stamp >= float64(started.Unix()) && stamp <= float64(time.Now().Unix())) {
+		return false
+	}
+	if values["shapebox_release_security_epoch"] != strconv.Itoa(securityepoch.Current) || values["shapebox_release_security_floor"] != strconv.Itoa(floor) {
+		t.Fatal("restored release metrics differ from binary or archived floor")
+	}
+	return true
 }
