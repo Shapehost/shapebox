@@ -4739,3 +4739,17 @@ audit write rolled back issuance and verification in separate cases.
 Audit and migration unit tests and both vet configurations passed. The
 disposable servers stopped. [L17 still needs installed evidence](../../design/customer-preview-domains.md#reservation-proof-transactions-on-16-december)
 including authoritative collection and gateway behavior.
+
+## Direct preview TXT checks on 16 December
+
+At `092071633` the previeworigin package passed three race-enabled runs
+using in-memory DNS servers. The reader rejected conflicting, malformed,
+cancelled and stalled responses. At `132ae9d68` the
+[observation test](../../../internal/machines/preview_customer_observe_integration_test.go)
+passed three times under the race detector with PostgreSQL 16.16 in
+10.723 seconds. A rebind, administrator demotion or session revocation
+during the lookup prevented a receipt. A database wait through challenge
+expiry prevented the lookup itself. PostgreSQL stopped and both vet
+configurations passed for previeworigin and machines. No public DNS
+traffic or changes occurred. The [live checks](../../design/customer-preview-domains.md#direct-txt-observation-on-16-december)
+remain open for L17.

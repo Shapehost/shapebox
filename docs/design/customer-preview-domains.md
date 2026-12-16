@@ -237,9 +237,38 @@ must precede expiry. The last database clock check at the audit update
 requires both the session and challenge to remain valid. It cannot
 guarantee delivery before expiry.
 
-This code accepts a supplied observation. It has no live resolver, public
-handler or activation path. Before exposing requests, define how the
+The transaction accepts a supplied observation. The direct reader below
+remains internal. There is no public handler or activation path. Before exposing requests, define how the
 operator approves the domain and handles unverified claims without
 letting a project monopolize an unrelated registration. Bind every
 gateway to that decision. Keep restored installations fenced pending
 independent reconciliation and a new generation.
+
+## Direct TXT observation on 16 December
+
+The [reader](../../internal/previeworigin/customer_txt.go) asks each
+operator-selected server for the same TXT owner over TCP port 53.
+It accepts one to eight distinct public addresses and gives the entire
+lookup five seconds at most. Each response must fit in 4096 bytes,
+match the question and request ID, set the authoritative answer flag
+and contain one direct TXT record. The reader joins the strings in that
+record and requires the same value from every server. It refuses aliases,
+truncation, redirects, extra records and trailing bytes. Even ordinary
+authority or glue records cause refusal. Confirm the provider's response
+format before using this path.
+
+The [store](../../internal/machines/preview_customer_observe.go) takes a
+reviewed installation, project, binding, origin and address set. It checks
+the administrator session, current reservation and pending challenge
+before the lookup. It releases the database locks, checks the remaining
+time with the database clock and contacts only the configured addresses.
+It timestamps the complete response, then repeats the authorization and
+generation checks in the transaction that consumes the proof. A failed
+lookup returns no TXT data or server diagnostics.
+
+The caller must independently verify the complete authority set and its
+continued approval. The authoritative answer flag does not authenticate
+delegation or validate DNSSEC. The tests used in-memory connections and
+an injected reader. Live provider responses, independent delegation
+review, changes to operator approvals during lookup, public wildcard
+TLS and gateway activation still require separate evidence.
