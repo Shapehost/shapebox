@@ -554,7 +554,7 @@ and keeps command hashes separate. A paired-only history cannot stand in
 for an ordinary assignment. Checkpoint activity involving the reviewed
 node or machines requires separate review.
 
-The [PostgreSQL fixture](../../internal/machines/teardown_paired_audit_integration_test.go)
+The initial PostgreSQL fixture at `92f90f5ab`
 used restricted-reader rows from a mixed-owner rehearsal. The original
 chain lacked enrollment and failed comparison. A simulated enrollment
 and qualification prefix with a recomputed witness passed. The test
@@ -587,6 +587,35 @@ against the independently witnessed history. Before export that history ends
 at the approved tip. After export it must include the exact authorized
 successor. Neither approval path currently invokes this source in production.
 Each installation still needs its own two administrators and its own review.
+
+### Enrolled node handoff on 16 December 2026
+
+The [disposable node](../../internal/machines/teardown_enrolled_node_integration_test.go)
+now obtains a ticket, redeems a signed certificate request and uses the
+returned certificate for the heartbeat, challenge, qualification and
+lifecycle calls. The qualification receipt describes a simulated host.
+The application writes the complete audit chain in PostgreSQL. The
+restricted reader observes that chain without inserting an enrollment
+prefix. The owner projection now uses the issued challenge ID. Its old
+fixture constant rejected the enrolled node.
+
+The [ordinary](../../internal/machines/teardown_ordinary_enrolled_integration_test.go)
+and [cold snapshot](../../internal/machines/teardown_paired_audit_integration_test.go)
+cases each check the enrollment and local pins across signing, two
+administrator approvals and handoff. Each export produced exactly one
+authorization event. Revalidation succeeded with stable observations.
+Changing DATA identity during signing withheld the response. Another
+request with that changed identity failed before signing.
+
+The cold case also removes issuance, redemption and qualification acceptance
+one at a time from copies of the history. Each copy passes lifecycle and
+chain validation under its recalculated tip, then fails enrollment review.
+
+Sixteen selected tests passed with race detection on PostgreSQL 16.16.
+The signing keys, directory observation, guest and external witness are
+fixtures. The witness signs the database tip for this exercise. This
+does not establish independent custody, installed ownership or permission
+to adopt or remove any retained record.
 
 ### Two administrators for each export
 
