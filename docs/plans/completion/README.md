@@ -116,7 +116,8 @@ verified nine local TLS startups after source database removal.
 A [later run](../../reports/scheduled-fenced-2026-12-16.md#replacement-enrollment-after-recovery)
 verified replacement enrollment and authenticated heartbeats.
 The [Android input check](execution.md#upgrade-recovery-and-android-inputs-on-16-december)
-matched ten hashes. The older disks still require a rebuild. The
+matched ten hashes. The [replacement qualification package](../../reports/android-builder-2026-12-16.md#offline-qualification-package)
+passed offline review. The
 [stream checks](execution.md#scheduled-restore-and-transfer-checks-on-16-december)
 covered file retries and shared login budgets. Installed acceptance
 remains open.
@@ -137,7 +138,7 @@ last column. No single installed build has passed this combined scope.
 
 | Area | Verified scope | Outstanding acceptance |
 | --- | --- | --- |
-| Installation | [AMD64 Compose](../../reports/s10-amd64-compose-2026-12-14.md) and [ARM64 Compose](../../reports/s10-browser-compose-2026-12-14.md) passed browser setup, dashboard-only renewal, recreation and session persistence. [Both image pairs](../../reports/desktop-rebuild-2026-12-15.md) reproduced byte for byte with the staged `4b4fd2469` guest agent. | Verify the selected release and both templates together in an installed workflow. Check interrupted shutdown recovery. |
+| Installation | [AMD64 Compose](../../reports/s10-amd64-compose-2026-12-14.md) and [ARM64 Compose](../../reports/s10-browser-compose-2026-12-14.md) passed browser setup, dashboard-only renewal, recreation and session persistence. [Both disk pairs](../../reports/desktop-rebuild-2026-12-16.md) reproduced byte for byte for `099cfea86`. Six desktop metadata files differed. | Verify the selected release and both templates together in an installed workflow. Check interrupted shutdown recovery. |
 | Sign-in and previews | [Local sign-in and mobile recovery](../../reports/s39-dashboard-suite-2026-12-14.md) passed with synthetic accounts. [OIDC process restart](../../reports/oidc-process-restart-2026-12-15.md) passed with a test provider. [Local preview TLS](../../reports/s21-preview-root-rotation-2026-12-14.md) covered overlapping roots. | Each deployment chooses its own login, dashboard and preview settings. Public previews need a separate browser site and trusted TLS. Provider MFA is unverified. |
 | Machine lifecycle | [Installed create, renewal, stop, deletion and reboot](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md) passed for one Linux guest. [Competing placement retries](../../reports/placement-2026-12-16.md) preserved one admission in disposable PostgreSQL. [CLI watch survived a control-plane restart](../../reports/s42-machine-replay-2026-12-14.md#local-control-plane-restart-and-cli-precision) with a synthetic operation. [Reboot checks](../../reports/reboot-readiness-2026-12-13.md) include cross-boot restart refusal. | [Installed launch cancellation and serial evidence](../../reports/m2-lifecycle-review-2026-12-14.md), physical cleanup and a qualified second host. |
 | Desktop, terminal and files | [Desktop retry timing](../../reports/s20-desktop-busy-2026-12-14.md), [browser lifecycle](../../reports/s20-browser-lifecycle-2026-12-14.md), [PR 1188 packages](../../reports/memory-probe-parity-2026-12-16.md#pr-1188-package-replay) and [Linux file transfers](../../design/scoped-file-access.md#local-recheck-on-14-december-2026) passed in fixtures. | Installed real-guest workflows, active revocation and cleanup. Delegated file access stays disabled. |
