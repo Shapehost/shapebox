@@ -1,8 +1,9 @@
 """Offline cross-check of the five cycle rows in the lab qualification report.
 
-One bounded JSON array on stdin, in run order. References are opaque and are
-never opened or printed. An internally consistent ledger may record only
-failed or interrupted attempts. It cannot establish acceptance or admission.
+Read a bounded JSON array in run order, optionally wrapped with a tier 2
+pair selection. References are opaque and are never opened or printed.
+An internally consistent ledger may record only failed or interrupted
+attempts. It cannot establish acceptance or admission.
 """
 import json
 import re
@@ -16,6 +17,7 @@ FIRST = {'linux_network_100': 'linux_network_2', 'android_100': 'android_2'}
 COUNTS = ('attempted', 'passed', 'failed', 'unverified')
 REFERENCES = ('host', 'profile', 'release', 'harness', 'run', 'assertions', 'cleanup')
 OPTIONAL = {'failure', 'diagnosis', 'rerun_of'}
+CONFIGURATION = ('profile', 'release', 'harness')
 
 
 def require(condition, reason):
@@ -34,6 +36,10 @@ def unique(pairs):
 def reference(value):
     return (type(value) is str and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}', value)
             and value.lower() not in ('pending', 'unknown', 'none', 'null'))
+
+
+def configuration_key(record):
+    return tuple(record[field] for field in CONFIGURATION)
 
 
 def check_row(row):
@@ -66,6 +72,14 @@ def review(stream):
         rows = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
     except (ValueError, RecursionError):
         raise ValueError('invalid JSON or duplicate field') from None
+    selection = None
+    if type(rows) is dict:
+        require(rows.keys() == {'selection', 'runs'}, 'invalid ledger envelope')
+        selection, rows = rows['selection'], rows['runs']
+        require(type(selection) is dict
+                and selection.keys() == {'host_a', 'host_b', *CONFIGURATION}
+                and all(reference(value) for value in selection.values())
+                and selection['host_a'] != selection['host_b'], 'invalid pair selection')
     require(type(rows) is list and rows, 'expected a nonempty array')
     runs, assertions = {}, set()
     complete, contexts = set(), set()
@@ -92,7 +106,7 @@ def review(stream):
         assertions.add(row['assertions'])
         # Context differences need review, e.g. a new release after a fix.
         # Neither an earlier attempt nor another host contributes any cycles.
-        configuration = (row['profile'], row['release'], row['harness'])
+        configuration = configuration_key(row)
         context = (row['host'], *configuration)
         if campaign in FIRST and (FIRST[campaign], context) not in contexts:
             missing_context += 1
@@ -106,12 +120,17 @@ def review(stream):
             incomplete += 1
             if 'diagnosis' not in row:
                 undiagnosed += 1
-    return dict(scope='campaign_consistency_only', runs=len(runs), incomplete_runs=incomplete,
-                undiagnosed_runs=undiagnosed, missing_prior_two_cycle_context=missing_context,
-                campaigns_without_complete_run=sorted(BUDGET.keys() - complete),
-                linux_disk_100_complete_host_aliases=len(disk_hosts),
-                linux_disk_100_max_host_aliases_per_context=max(map(len, disk_hosts_by_context.values()), default=0),
-                admission=False, qualification=False)
+    result = dict(scope='campaign_consistency_only', runs=len(runs), incomplete_runs=incomplete,
+                  undiagnosed_runs=undiagnosed, missing_prior_two_cycle_context=missing_context,
+                  campaigns_without_complete_run=sorted(BUDGET.keys() - complete),
+                  linux_disk_100_complete_host_aliases=len(disk_hosts),
+                  linux_disk_100_max_host_aliases_per_context=max(map(len, disk_hosts_by_context.values()), default=0),
+                  admission=False, qualification=False)
+    if selection is not None:
+        pair = {selection['host_a'], selection['host_b']}
+        matching = disk_hosts_by_context.get(configuration_key(selection), set())
+        result['selected_linux_disk_100_complete_host_count'] = len(pair & matching)
+    return result
 
 
 def main(argv, stream):

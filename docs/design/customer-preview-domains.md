@@ -190,3 +190,110 @@ in-memory verifier supplies a comparison result independently. A live
 deployment must use a single authority. Production issuance, authorized
 binding changes, DNS observation, database recovery and revocation across
 gateways remain open. No route can use the fixture to activate a domain.
+
+## Pending reservations on 16 December
+
+The [internal store](../../internal/machines/preview_customer_reservation.go)
+can reserve a customer subdomain in schema 104. No public handler calls it.
+The installation fingerprint, product origin and optional operator preview
+base must come from trusted configuration. The project owner or administrator
+needs a live session. An operator who can open an existing route cannot
+reserve a registration.
+
+Keep this operation internal. It creates a permanent claim before TXT
+proof. A project administrator could otherwise reserve a registration
+belonging to another customer. For a bounded pilot, a proposed safeguard
+is to match a trusted operator assignment for the exact installation,
+project, dedicated registration and canonical origin before inserting a
+claim. Recheck that assignment under the reservation locks and again at
+proof and activation. This safeguard remains unimplemented. An open
+self-service flow would need a way to prove ownership before making an
+exclusive claim.
+
+The [registration comparison](../../internal/previeworigin/customer_registration.go)
+uses the label above the ICANN suffix, even when private suffix rules
+give two children different browser sites. It rejects an unknown suffix,
+the registration itself as a customer base, and collisions with the
+dashboard or operator preview registration. In a transaction the store
+serializes changes per project and potential overlaps per top-level
+domain. It rejects a changed installation, stale generation and a retained
+ancestor or descendant, ignoring ports. Historical registration boundaries
+that overlap a new key require reconciliation. A sibling under a site's
+existing project can receive a new generation.
+
+The site claim, generation and audit event commit together. The final
+audit update checks the session deadline. Superseded names stay in the
+history. No reservation authorizes a guest wake, route, DNS edit or TLS
+change. The [original proof fixture](#postgresql-proof-consumption-on-16-december)
+still uses an isolated schema. The internal implementation below now
+uses the current reservation.
+
+## Reservation proof transactions on 16 December
+
+The [control plane store](../../internal/machines/preview_customer_proof.go)
+uses the same project lock as a rebind. It checks an active platform
+administrator and session on both issuance and verification, reads the
+latest reservation and recomputes the registration from the configured
+origins. A different installation, stale generation or changed registration
+cannot use the old proof. The caller supplies the challenge lifetime and
+must obtain an independent authoritative observation outside the transaction.
+
+Each binding has at most one challenge and one receipt. Issuance returns the
+TXT value only after the commitment and audit event commit. Loss of that
+response or expiry requires a new generation. A receipt must reference
+the exact opening and closing times on the challenge. The observation
+must be at or after issuance and no later than verification. Verification
+must precede expiry. The last database clock check at the audit update
+requires both the session and challenge to remain valid. It cannot
+guarantee delivery before expiry.
+
+The transaction accepts a supplied observation. The direct reader below
+remains internal. There is no public handler or activation path. Before exposing requests, define how the
+operator approves the domain and handles unverified claims without
+letting a project monopolize an unrelated registration. Bind every
+gateway to that decision. Keep restored installations fenced pending
+independent reconciliation and a new generation.
+
+## Direct TXT observation on 16 December
+
+The [reader](../../internal/previeworigin/customer_txt.go) asks each
+operator-selected server for the same TXT owner over TCP port 53.
+It accepts one to eight distinct public addresses and gives the entire
+lookup five seconds at most. Each response must fit in 4096 bytes,
+match the question and request ID, set the authoritative answer flag
+and contain one direct TXT record. The reader joins the strings in that
+record and requires the same value from every server. It refuses aliases,
+truncation, redirects, extra records and trailing bytes. Even ordinary
+authority or glue records cause refusal. Confirm the provider's response
+format before using this path.
+
+The [store](../../internal/machines/preview_customer_observe.go) takes a
+reviewed installation, project, binding, origin and address set. It checks
+the administrator session, current reservation and pending challenge
+before the lookup. It releases the database locks, checks the remaining
+time with the database clock and contacts only the configured addresses.
+It timestamps the complete response, then repeats the authorization and
+generation checks in the transaction that consumes the proof. A failed
+lookup returns no TXT data or server diagnostics.
+
+The caller must independently verify the complete authority set and its
+continued approval. The authoritative answer flag does not authenticate
+delegation or validate DNSSEC. The tests used in-memory connections and
+an injected reader. Live provider responses, independent delegation
+review, changes to operator approvals during lookup, public wildcard
+TLS and gateway activation still require separate evidence.
+
+## Certificate coverage for a planned window
+
+The [offline check](../../internal/previeworigin/customer_certificate_window.go)
+takes leaf-first DER chains for the existing dashboard and every customer,
+plus a dedicated trust pool built from reviewed anchors. For each host,
+one server-authentication path must cover the whole planned interval,
+including the root. The root may be omitted from the supplied chain.
+Unrelated certificates, reordered issuers and two paths that each cover
+only part of the window fail the check.
+
+The customer wildcard and separate public key checks still apply.
+Dashboard hostname verification allows additional names on its certificate.
+Review those names separately. A snapshot cannot prove key possession,
+revocation status, renewal or which chain a live gateway serves.

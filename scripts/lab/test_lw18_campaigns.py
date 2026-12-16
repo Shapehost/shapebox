@@ -99,6 +99,59 @@ class Campaigns(unittest.TestCase):
         self.assertEqual(report['linux_disk_100_complete_host_aliases'], 3)
         self.assertEqual(report[key], 2)
 
+    def test_selected_disk_hosts_in_exact_context(self):
+        selection = dict(host_a='private-A', host_b='private-B', profile='desktop',
+                         release='release-n', harness='commit-a')
+        key = 'selected_linux_disk_100_complete_host_count'
+        first = row('linux_disk_100', 'first', host='private-A')
+        second = row('linux_disk_100', 'second', host='private-B')
+        third = row('linux_disk_100', 'third', host='private-C')
+
+        def check(rows, expected):
+            legacy = self.invoke(rows, True)
+            self.assertNotIn(key, legacy)
+            selected = self.invoke(dict(selection=selection, runs=rows), True)
+            self.assertEqual(selected, {**legacy, key: expected})
+
+        for field in ('release', 'profile', 'harness'):
+            with self.subTest(field=field):
+                stale = [dict(r, **{field: 'private-old'}) for r in (first, second)]
+                check(stale, 0)
+                # The selected context has two hosts too, but C cannot replace B.
+                check(stale + [row('linux_disk_100', 'fresh', host='private-A'), third], 1)
+
+        repeat = row('linux_disk_100', 'repeat', host='private-B')
+        check([second, repeat, third], 1)
+        failed = row('linux_disk_100', 'old', host='private-B', cleanup_ok=False,
+                     failure='incident', diagnosis='review')
+        split = [row('linux_disk_100', run, host='private-B', attempted=50,
+                     passed=50, failure='interrupted') for run in ('part1', 'part2')]
+        rows = [first, third, failed, *split, row('linux_network_100', 'net', host='private-B')]
+        check(rows, 1)
+        check(rows + [dict(second, rerun_of='old'), repeat], 2)
+
+    def test_selected_disk_input_refusals(self):
+        selection = dict(host_a='private-A', host_b='private-B', profile='desktop',
+                         release='release-n', harness='commit-a')
+        runs = [row('linux_disk_100', 'private')]
+        payload = dict(selection=selection, runs=runs)
+        for field in selection:
+            with self.subTest(field=field):
+                missing = selection.copy()
+                del missing[field]
+                self.invoke(dict(payload, selection=missing))
+                for bad in (None, True, [], '', 'UNKNOWN', 'private/path', 'x' * 129):
+                    self.invoke(dict(payload, selection=dict(selection, **{field: bad})))
+        for bad in (None, [], dict(selection, host_b=selection['host_a']),
+                    dict(selection, extra='private')):
+            self.invoke(dict(payload, selection=bad))
+        for bad in (dict(selection=selection), dict(runs=runs), dict(payload, extra=True),
+                    dict(payload, runs=[]), dict(payload, runs=runs[0]), dict(payload, runs=runs * 2)):
+            self.invoke(bad)
+        raw = json.dumps(payload).encode()
+        self.invoke(raw.replace(b'"host_a":', b'"host_a":"private-C","host_a":'))
+        self.invoke(raw + b' ' * (ledger.LIMIT + 1 - len(raw)))
+
     def test_unverified_and_diagnosed_rerun(self):
         prior = row('linux_network_100', 'old', attempted=14, passed=12, failed=1,
                     unverified=1, failure='incident', diagnosis='review')
