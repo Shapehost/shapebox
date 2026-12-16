@@ -211,6 +211,20 @@ files or prove process continuity. Preserve the independent observations
 and checks above. A refusal leaves R2 open. Never repeat a restart to
 replace missing evidence.
 
+After closing the recording session, run the [cleanup reviewer](../../scripts/lab/m1_restart_cleanup_review.py)
+with the same inventory arguments plus `--delete-operation` from the
+independent delete receipt and `--cli-sha256` from the B.1 Mac CLI check.
+If step 8 was attempted, also supply `--helper-restart` with its exact
+restart second. Require exit zero, `consistent: true` and scope
+`R2-workstation-cleanup-only`. The review compares delete and settlement
+records, the drained plan, the final step list and the pass file. The
+optional helper observation needs an advancing heartbeat sequence after
+restart. The original create remains the current operation on the
+deleted machine. The writer omits the lifecycle operation ID, the settled
+operation ID and the plan's machine list. Compare those separately and
+retain the independent process observations. Never rerun a mutation to
+repair a missing record.
+
 ## R3. Installer negatives (G2, G5)
 
 After R2 step 7 (the payload refuses while any VMM, persistent leaf or smoke
