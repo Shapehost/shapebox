@@ -3925,3 +3925,24 @@ The UI waits for a fresh rotation receipt before allowing text input.
 The [sample app checks](../../android-sample-apps.md) cover fixture
 inputs and native architecture. These checks do not qualify an installed
 Android template, prove writable mount persistence or count as lifecycle runs.
+
+### Launch ownership and export checks on 16 December
+
+At `b7e37ccd6`, 13 race-enabled teardown tests passed using disposable
+PostgreSQL 16. The [issuer](../../design/teardown-inventory-issuer.md)
+checks both administrators before requesting signatures and checks them
+again during approval and handoff. INS-46 still needs independent custody
+and installed recovery evidence.
+
+At `84a80061c`, 11 Linux ARM64 tests passed three times in shuffled order.
+The first container lacked permission to change fixture disk ownership.
+The repeat kept the source read-only and the network disabled and added
+CHOWN, DAC_OVERRIDE and FOWNER for the disposable fixture. Six tests covered
+[stop verification](../../design/authorized-stop-retry.md), including the
+prepared and launched records and the original session. Five covered
+[launch timing](../../observability.md), including cancellation and
+unwind time. All 76 selected unprivileged source checks passed. The
+separate privileged transition boot test skipped. No production retry was
+enabled. LNX-24 still needs independent launch provenance and recovery
+after an interrupted verification. LNX-25 still needs an installed
+cancellation with verified resource release.
