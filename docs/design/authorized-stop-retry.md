@@ -330,20 +330,29 @@ A never-spawned marker conflicts with a launch.
 
 The launch PID must agree with the retained child process and its saved
 proc path. The check never looks up an exited process by PID. It compares
-the same command and process objects across reads. The helper has no
-separate retained copy of the launch ticks and executable identity.
-A matching first read cannot establish their original values.
+the same command and process objects across reads. The [launch writer](../../internal/hostruntime/persistent_ownership_linux.go)
+keeps the original launch record by value after its durable write and
+final live pidfd check succeed. The first comparison and every recheck
+require that exact record, including the process start ticks, executable
+device and inode, and launch timestamp. A restarted helper cannot recover
+this private copy from the journal.
 
 The [Linux fixtures](../../internal/hostruntime/stop_verification_binding_linux_test.go)
 use temporary records and a simulated child. They cover a wrong prepared
 digest, missing or replaced records, a failed directory sync and replacement
-of the process object with the same PID. Each refusal keeps the original
-shutdown fence without spending approval or repeating shutdown.
+of the process object with the same PID. At `853faf747`, the first scan
+accepted three individually changed records with the same PID and
+prepared digest. The new cases require refusal when the start ticks,
+executable inode or launch time changes or the retained copy is missing.
+Each refusal keeps the original shutdown fence without spending approval
+or repeating shutdown. All 15 launch cases passed three times on isolated
+Linux ARM64. The fixture supplies the in-memory copy and does not
+exercise a live Firecracker launch.
 
 ## Remaining limits
 
-- Before connecting the private methods, independently bind the original
-  launch ticks and executable, verify owner routing, network and cgroup absence, disk
+- Before connecting the private methods, exercise launch retention on a
+  live guest and verify owner routing, network and cgroup absence, disk
   sync, source hashes and workspace sync. Implement approval
   delivery, current-key verification and publication barriers above.
   Select the retry delay and deadline from installed measurements. The

@@ -299,7 +299,13 @@ func (s *persistentSession) recordLaunchedOwnership() error {
 	if e = writePersistentLaunched(s.p.Workspace, s.ownership, r); e != nil {
 		return e
 	}
-	return ownershipPIDAlive(s.pidfd)
+	if e = ownershipPIDAlive(s.pidfd); e != nil {
+		return e
+	}
+	// Keep the live observation by value only after durable publication.
+	// An exited process cannot supply this identity again.
+	s.launched = r
+	return nil
 }
 
 func (s *persistentSession) ownershipNetworkClaim(ctx context.Context) (string, error) {
