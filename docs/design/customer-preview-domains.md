@@ -360,3 +360,25 @@ A valid server name alone cannot authorize a request. Enforce HTTP authority
 and project checks on every request and close existing connections when a
 binding is withdrawn. Live HTTP/2 behavior, browser trust and rotation across
 gateways still need evidence.
+
+## Checking proof history during a handshake
+
+The [integration fixture](../../internal/previeworigin/customer_tls_contract_integration.go)
+connects a private test CA and an in-memory TLS client to the
+[proof check](../../internal/machines/preview_customer_current.go).
+The check takes a shared project lock without waiting for a writer.
+It then reads the latest generation under a fresh statement snapshot.
+The installation, project, registration, origin, assignment commitment,
+binding ID and pinned receipt must match. A withdrawal disqualifies the
+binding even though the receipt remains in history.
+
+The check limits database work to two seconds and refuses a clock
+reading before verification. In this rehearsal the original challenge
+expiry also bounds proof use. The final database round trip counts
+against the remaining lifetime. This conservative limit does not set
+the production revalidation interval.
+
+A successful check covers that instant only. The test supplies trusted
+assignment data and a simulated DNS answer. It does not configure a
+production listener, consult a live operator authority, admit a route or
+terminate an existing stream.

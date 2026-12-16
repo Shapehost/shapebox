@@ -4836,3 +4836,15 @@ ticket was cached. The dashboard name checks refused overlapping DNS names.
 The existing single-base listener passed 16 focused control-plane and
 10 gateway tests under the race detector. Both previeworigin vet
 configurations passed. L17 remains open for the [installed checks](../../design/customer-preview-domains.md#customer-tls-handshakes).
+
+## PostgreSQL and TLS preview rehearsal on 16 December
+
+At `28f9c98c8`, [TestCustomerPreviewWithdrawal](../../../internal/machines/preview_customer_withdraw_integration_test.go)
+passed three race-enabled runs against PostgreSQL 16.16 in 16.202 seconds.
+A verified in-memory TLS handshake failed while a writer held the project
+lock and succeeded again after rollback. Subsequent handshakes failed
+after withdrawal, after a new pending generation on the same origin and
+after proof expiry with an otherwise valid certificate. Mismatched receipt
+and revision checks failed as expected. The database stopped and both vet
+configurations passed. The [fixture limits](../../design/customer-preview-domains.md#checking-proof-history-during-a-handshake)
+leave L17 open.
