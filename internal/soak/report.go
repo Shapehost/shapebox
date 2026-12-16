@@ -1065,10 +1065,10 @@ func Markdown(r Report) string {
 		fmt.Fprintf(&b, "\nLongest shared-window gap across all runs and targets is %s.\n", o.Longest)
 	}
 	if len(r.SnapshotWaits) > 0 {
-		b.WriteString("\n## Client snapshot waits after admission\n\nOverlap counts time with at least two waits. These intervals cannot establish concurrent disk copies.\n\n| Scope | Run | Successful waits | Peak waits | Peak during pressure command | Overlap | Overlap during pressure | Evidence |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+		b.WriteString("\n## Client snapshot waits after admission\n\nOverlap counts time with at least two waits. These intervals cannot establish concurrent disk copies.\n\n| Scope | Run | Successful waits | Peak waits | Peak during pressure command | Overlap | Overlap during pressure | Max local clock difference | Evidence |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 		writeWaits := func(scope string, waits []SnapshotWaits) {
 			for _, w := range waits {
-				fmt.Fprintf(&b, "| %s | %s | %d | %d | %d | %s | %s | %s |\n", scope, w.RunID, w.Waits, w.Peak, w.DuringPressure, w.Overlap, w.OverlapDuringPressure, w.Status)
+				fmt.Fprintf(&b, "| %s | %s | %d | %d | %d | %s | %s | %s | %s |\n", scope, w.RunID, w.Waits, w.Peak, w.DuringPressure, w.Overlap, w.OverlapDuringPressure, w.MaxLocalClockDifference, w.Status)
 			}
 		}
 		writeWaits("Full steady", r.SnapshotWaits)

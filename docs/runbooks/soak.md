@@ -1087,6 +1087,15 @@ from each runner's steady start and clips the intervals to those offsets.
 It counts a successful wait if any portion falls inside. Waits ending
 exactly at the start or starting at the end contribute nothing. A zero
 count can mean all successful waits fell outside the common window.
+
+For each measured runner, `max_local_clock_difference_ns` shows the
+largest absolute difference between elapsed wall time and the recorded
+monotonic end offset since steady start. It includes successful timed
+snapshot waits and pressure commands before clipping, so both rows for
+a runner show the same value. Investigate differences large enough to
+move an event across a shared boundary. The value is diagnostic and
+does not change the overlap verdict. A constant clock offset cancels
+out, so even zero cannot prove that two hosts agreed on the time.
 Check clock agreement independently before comparing hosts. The report
 never combines waiting workers across runners.
 

@@ -14,13 +14,14 @@ type ClientWindow struct {
 }
 
 type SnapshotWaits struct {
-	RunID                 string        `json:"run_id"`
-	Waits                 int           `json:"successful_waits"`
-	Peak                  int           `json:"peak_waits"`
-	DuringPressure        int           `json:"peak_waits_during_pressure"`
-	Overlap               time.Duration `json:"overlap_ns"`
-	OverlapDuringPressure time.Duration `json:"overlap_during_pressure_ns"`
-	Status                string        `json:"status"`
+	MaxLocalClockDifference time.Duration `json:"max_local_clock_difference_ns"`
+	RunID                   string        `json:"run_id"`
+	Waits                   int           `json:"successful_waits"`
+	Peak                    int           `json:"peak_waits"`
+	DuringPressure          int           `json:"peak_waits_during_pressure"`
+	Overlap                 time.Duration `json:"overlap_ns"`
+	OverlapDuringPressure   time.Duration `json:"overlap_during_pressure_ns"`
+	Status                  string        `json:"status"`
 }
 
 // Only successful waits and successful pressure commands can contribute.
@@ -74,6 +75,10 @@ func snapshotWaitsBetween(info RunInfo, events []Event, from, to int64) Snapshot
 		} else if e.Operation != "" || info.Mix.StoragePressure <= 0 || time.Duration(w.End-w.Start).Seconds() != e.Seconds {
 			return invalid
 		}
+		// Compare elapsed wall and monotonic time from this runner's
+		// steady start before clipping. A constant host offset cancels.
+		delta := e.Time.UTC().Sub(info.SteadyStart.UTC()) - time.Duration(w.End)
+		out.MaxLocalClockDifference = max(out.MaxLocalClockDifference, delta.Abs())
 		// The runner owns the worker and machine throughout admission.
 		// Find the shortest possible recorded duration without rounding
 		// floating-point seconds back into an earlier claim.

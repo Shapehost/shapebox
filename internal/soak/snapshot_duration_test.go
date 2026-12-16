@@ -111,7 +111,7 @@ func TestSnapshotOverlapInsideShared72Hours(t *testing.T) {
 		y.RunID != "B" || y.Peak != 1 || y.Overlap != 0 {
 		t.Fatal(rep.SnapshotWaits, x, y)
 	}
-	if md := Markdown(rep); !strings.Contains(md, "| Shared window | A | 2 | 2 | 0 | 1m0s | 0s | measured |") || strings.Contains(md, a.events[0].Operation) {
+	if md := Markdown(rep); !strings.Contains(md, "| Shared window | A | 2 | 2 | 0 | 1m0s | 0s | 0s | measured |") || strings.Contains(md, a.events[0].Operation) {
 		t.Fatal("shared overlap missing or private operation exposed")
 	}
 }
