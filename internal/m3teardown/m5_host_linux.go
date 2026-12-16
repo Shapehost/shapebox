@@ -23,30 +23,6 @@ import (
 
 var loopDevice = regexp.MustCompile(`^/dev/loop[0-9]{1,3}$`)
 
-// parseMountinfo returns every entry of a /proc/self/mountinfo text.
-func parseMountinfo(text string) ([]struct {
-	Point string
-	LabMount
-}, error) {
-	r := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
-	var out []struct {
-		Point string
-		LabMount
-	}
-	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
-		left, right, ok := strings.Cut(line, " - ")
-		f, t := strings.Fields(left), strings.Fields(right)
-		if !ok || len(f) < 6 || len(t) < 3 {
-			return nil, errors.New("invalid mount inventory")
-		}
-		out = append(out, struct {
-			Point string
-			LabMount
-		}{r.Replace(f[4]), LabMount{MountID: f[0], Device: f[2], Source: r.Replace(t[1]), FSType: t[0], Options: strings.Split(f[5], ","), SuperOptions: strings.Split(t[2], ",")}})
-	}
-	return out, nil
-}
-
 func (linuxHost) LabFS(ctx context.Context) (LabFSState, error) {
 	var s LabFSState
 	if m5() == nil || !loopDevice.MatchString(m5().LoopDevice) {
