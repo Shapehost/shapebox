@@ -558,6 +558,34 @@ fixture keys. The simulated witness follows the database tip. These
 tests cannot establish independent publication, production transfer,
 apply-time freshness or permission to delete anything.
 
+#### Rechecking an approved export during node review
+
+The issuer retains the original candidate, approvals and independent
+witness pin in memory. A private [read-only responder](../../internal/machines/teardown_inventory_revalidation.go)
+accepts a fresh 32-byte nonce from the node. Its
+[signing message](../../internal/teardownproof/revalidation.go) binds
+the nonce, both administrators, node and installation, generation,
+challenge, revision, inventory verification key, qualification ID and
+receipt digest, export and approval digests, witnessed successor and
+original validity window. Pin the response key independently. The issuer
+rejects reuse of the export, administrator or witness keys for this role.
+
+Before and after signing, the issuer checks the committed audit event
+against the restricted reader and witness, refreshes the external scope
+and reconstructs the exact inventory in a read-only snapshot. An
+unrelated audit append or changed evidence withholds the reply. The
+signer runs outside SQL. A separate [PostgreSQL test](../../internal/machines/teardown_inventory_revalidation_integration_test.go)
+demotes the second administrator or restores a disk reservation during
+signing. Neither reply leaves the reviewer. A later challenge also
+refuses before signing. One export event remains throughout.
+
+The reply cannot extend the inventory lifetime or authorize another
+export. It establishes an observation at review time. It cannot freeze
+state after the final read or authorize apply. Journal-only histories
+without ordinary assignments need a separate authority protocol.
+Independent key custody, installation-specific trust pins and production
+transport remain open.
+
 ### Request fields
 
 | Request field | Authoritative source and checks |

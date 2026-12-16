@@ -1,0 +1,107 @@
+//go:build integration
+
+package machines
+
+import (
+	"context"
+	"crypto/ed25519"
+	"database/sql"
+	"testing"
+
+	"github.com/shapehost/shapebox/internal/teardownproof"
+)
+
+func TestTeardownInventoryRevalidation(t *testing.T) {
+	f, _, pool := assignmentReaderFixture(t)
+	prior := machinesDatabase
+	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, t.Context() }
+	defer func() { machinesDatabase = prior }()
+	checkMixedSnapshotOwners(t, "ordinary assignment", func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, ordinary Command) {
+		authority, tip, nonces := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
+		p, approve := testExportApprovals(t, f.Owner, scope, tip)
+		source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+		reader := NewStore(pool)
+		handoff, err := s.reviewAndReleaseTeardownAssignments(ctx, reader, authority, p, source, func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(key, b), nil }, approve)
+		if err != nil || handoff == nil {
+			t.Fatal(err)
+		}
+		authority.Retained = tip
+		response := handoff.revalidation
+		public, private, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pk := [32]byte(public)
+		signs := 0
+		var during func()
+		sign := func(_ context.Context, b []byte) ([]byte, error) {
+			if pool.Stats().InUse != 0 || f.Owner.Stats().InUse != 0 {
+				t.Fatal("SQL connection held while signing")
+			}
+			signs++
+			sig := ed25519.Sign(private, b)
+			if during != nil {
+				during()
+				during = nil
+			}
+			return sig, nil
+		}
+		exec := func(q string, args ...any) {
+			t.Helper()
+			res, err := f.Owner.ExecContext(ctx, q, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := res.RowsAffected(); n != 1 || err != nil {
+				t.Fatal(n, err)
+			}
+		}
+		refuse := func(name string, r teardownRevalidation, nonce, verification [32]byte, expectedSigns int) {
+			t.Helper()
+			n := signs
+			got, sig, err := r.answer(ctx, s, reader, authority, source, verification, sign, nonce)
+			if err == nil || sig != nil || got != (teardownproof.Revalidation{}) || signs != n+expectedSigns {
+				t.Fatal("unexpected response", name, signs-n, err)
+			}
+		}
+		// Simulate the handoff recipient overwriting the delivered buffer.
+		handoff.inventory.Body[0] ^= 1
+		handoff.inventory.Signature[0] ^= 1
+		before := len(nonces)
+		got, sig, err := response.answer(ctx, s, reader, authority, source, pk, sign, [32]byte{1})
+		if err != nil || got != response.expected || got.Successor != handoff.successor || signs != 1 || len(nonces) != before+4 {
+			t.Fatal("response", err)
+		}
+		msg, err := got.Message([32]byte{1})
+		if err != nil || !ed25519.Verify(public, msg, sig) {
+			t.Fatal("wrong detached signature", err)
+		}
+		replay, err := got.Message([32]byte{2})
+		if err != nil || ed25519.Verify(public, replay, sig) {
+			t.Fatal("accepted replay", err)
+		}
+		refuse("zero nonce", response, [32]byte{}, pk, 0)
+		for _, other := range [][32]byte{p.Scope.Key, p.Keys[0], p.Keys[1], response.witness, {}} {
+			refuse("shared verification role", response, [32]byte{3}, other, 0)
+		}
+		changed := response
+		changed.expected.SecondAdmin = "other"
+		refuse("wrong approver", changed, [32]byte{4}, pk, 0)
+		changed = response
+		changed.expected.Successor.Anchor.Hash[0] ^= 1
+		refuse("wrong checkpoint", changed, [32]byte{5}, pk, 0)
+		during = func() { exec("UPDATE auth_users SET platform_admin=false WHERE id='second'") }
+		refuse("demotion during signing", response, [32]byte{6}, pk, 1)
+		refuse("demoted", response, [32]byte{7}, pk, 0)
+		exec("UPDATE auth_users SET platform_admin=true WHERE id='second'")
+		during = func() {
+			exec("UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1", ordinary.MachineID)
+		}
+		refuse("reservation during signing", response, [32]byte{8}, pk, 1)
+		refuse("reservation restored", response, [32]byte{9}, pk, 0)
+		var count int
+		if err := f.Owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&count); err != nil || count != 1 {
+			t.Fatal("unexpected audit count", count, err)
+		}
+	})
+}

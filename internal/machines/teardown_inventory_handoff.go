@@ -15,8 +15,9 @@ type teardownExportApprover func(context.Context, []byte) ([2][]byte, error)
 // A handoff carries the *new* independently witnessed assignment head. It
 // cannot substitute for the pre-commit review that both administrators signed.
 type teardownAssignmentHandoff struct {
-	inventory teardownSignedReview
-	successor verifiedAssignmentHead
+	inventory    teardownSignedReview
+	successor    verifiedAssignmentHead
+	revalidation teardownRevalidation
 }
 
 // Private composition for ordinary and mixed histories. The issuer alone
@@ -90,5 +91,7 @@ func (s *Store) reviewAndReleaseTeardownAssignments(ctx context.Context, reader 
 	if err != nil || !bytes.Equal(body, released.Body) || assignmentReviewExpired(ctx) || time.Now().Unix() >= checked.expires {
 		return nil, ErrConflict
 	}
-	return &teardownAssignmentHandoff{*released, head}, nil
+	return &teardownAssignmentHandoff{inventory: *released, successor: head, revalidation: teardownRevalidation{
+		pins: p, candidate: *candidate, approvals: signatures, witness: witness, expected: checked.observation(head),
+	}}, nil
 }

@@ -21,12 +21,15 @@ import (
 // Only the integration test can send the review to the node comparator.
 // Independent scope and observations stay outside the signed bytes.
 type InventoryTestProjection struct {
-	Scope        teardownReviewScope
-	ExportSHA256 string
-	Evidence     *teardownInventoryEvidence
-	Head         teardownproof.AssignmentHead
-	Assignments  teardownproof.Assignments
-	Authority    teardownAssignmentAuthority
+	Scope           teardownReviewScope
+	ExportSHA256    string
+	Evidence        *teardownInventoryEvidence
+	Head            teardownproof.AssignmentHead
+	Assignments     teardownproof.Assignments
+	Authority       teardownAssignmentAuthority
+	Revalidation    teardownproof.Revalidation
+	RevalidationKey ed25519.PublicKey
+	Revalidate      func(context.Context, [32]byte) (teardownproof.Revalidation, []byte, error)
 }
 type inventoryConsumer = func(teardownproof.SignedReview, InventoryTestProjection)
 
@@ -115,7 +118,7 @@ func testAssignmentAuthority(t *testing.T, owner, pool *sql.DB, ctx context.Cont
 	return authority, tip, nonces
 }
 
-func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, set teardownproof.Assignments, consume inventoryConsumer) {
+func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, set teardownproof.Assignments, consume inventoryConsumer, revalidationKey ...ed25519.PrivateKey) {
 	t.Helper()
 	authority, tip, nonces := testAssignmentAuthority(t, owner, pool, ctx, scope)
 	pins, approve := testExportApprovals(t, owner, scope, tip)
@@ -139,9 +142,26 @@ func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx co
 		t.Fatal(err)
 	}
 	authority.Retained = tip
+	var private ed25519.PrivateKey
+	switch len(revalidationKey) {
+	case 0:
+		_, private, err = ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+	case 1:
+		private = bytes.Clone(revalidationKey[0])
+	default:
+		t.Fatal("expected at most one revalidation key")
+	}
+	pub := private.Public().(ed25519.PublicKey)
+	revalidate := func(ctx context.Context, nonce [32]byte) (teardownproof.Revalidation, []byte, error) {
+		return result.revalidation.answer(ctx, s, NewStore(pool), authority, func(context.Context) (teardownReviewScope, error) { return scope, nil }, [32]byte(pub), func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(private, b), nil }, nonce)
+	}
 	consume(result.inventory, InventoryTestProjection{
 		Scope: scope, ExportSHA256: fmt.Sprintf("%x", sha256.Sum256(body)), Evidence: independent,
 		Head: result.successor, Assignments: set, Authority: authority,
+		Revalidation: result.revalidation.expected, RevalidationKey: pub, Revalidate: revalidate,
 	})
 }
 
