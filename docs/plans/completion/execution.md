@@ -3829,3 +3829,12 @@ compared the prepared disks, workspace, work directory and original jail
 descriptor. Four Linux ARM64 tests passed three times with 24 ownership
 cases per run. The broader suite passed 76 checks and skipped a real boot.
 Metadata cannot prove uninterrupted ownership. Retry remains disabled.
+
+### Revocation persistence on 16 December 2026
+
+At `65f07ff25`, the [Linux restart test](../../reports/m1-inventory-2026-12-14.md#revocation-marker-write-interruption-on-16-december-2026)
+injected errors before and after the marker rename. A fresh client
+received the refusal again when the marker was absent and stopped
+locally when it was visible. Three runs of the three selected tests
+passed with a simulated control plane. Installed restart policy and
+power loss remain unverified.
