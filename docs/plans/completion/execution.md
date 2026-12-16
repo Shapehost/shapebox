@@ -2936,3 +2936,12 @@ role and time. A later poll without a digest clears the value. The report
 cannot prove which credential a historical holder used or whether the
 provider disabled it. The [rotation procedure](../../operator/publications.md#credential-rotation-report)
 still applies. Installed rotation and enforcement checks remain open.
+
+Two disposable PostgreSQL 16.16 clusters passed 106 recovery tests with
+the race detector after the harness supplied the physical binary directory.
+The first attempt refused a symlink during preflight. The separate history
+test backed up 127 tables and 340,610 rows under schema 103. After source
+removal, the restored database matched 50,000 operations, 100,000
+transitions, 150,000 delivered events and 20,000 project memberships.
+Both clusters shut down. This local run does not measure recovery on a
+second physical host.
