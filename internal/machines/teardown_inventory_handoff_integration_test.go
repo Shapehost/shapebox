@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"database/sql"
+	"errors"
 	"testing"
 )
 
@@ -25,6 +26,9 @@ func testExportApprovals(t *testing.T, db *sql.DB, scope teardownReviewScope, ti
 		p.Keys[i], keys[i] = [32]byte(pub), key
 	}
 	return p, func(_ context.Context, b []byte) ([2][]byte, error) {
+		if db.Stats().InUse != 0 {
+			t.Fatal("held issuer connection during approval")
+		}
 		if !bytes.HasPrefix(b, []byte(teardownExportDomain)) || bytes.Contains(b, []byte(`"Machines"`)) {
 			t.Fatal("expected scoped digest statement")
 		}
@@ -35,7 +39,7 @@ func testExportApprovals(t *testing.T, db *sql.DB, scope teardownReviewScope, ti
 // A final read of assignment rows alone cannot see a restored disk hold.
 // An audit event may therefore exist even when no review reaches the node.
 func TestTeardownAssignmentHandoffRefusal(t *testing.T) {
-	for _, name := range []string{"revision", "second admin", "reservation", "missing witness"} {
+	for _, name := range []string{"inactive approver", "demotion during approval", "revision", "second admin", "reservation", "missing witness"} {
 		t.Run(name, func(t *testing.T) {
 			f, _, pool := assignmentReaderFixture(t)
 			prior := machinesDatabase
@@ -54,6 +58,39 @@ func TestTeardownAssignmentHandoffRefusal(t *testing.T) {
 					}
 				}
 				source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+				if name == "inactive approver" {
+					if _, err := f.Owner.ExecContext(ctx, "UPDATE auth_users SET disabled_at=now() WHERE id='second'"); err != nil {
+						t.Fatal(err)
+					}
+					called := false
+					inactive := func(context.Context, []byte) ([2][]byte, error) {
+						called = true
+						return [2][]byte{}, ErrUnauthorized
+					}
+					got, err := s.reviewAndReleaseTeardownAssignments(ctx, reader, authority, pins, source, sign, inactive)
+					if got != nil || !errors.Is(err, ErrUnauthorized) || called {
+						t.Fatal("sent statement to inactive approver", called, err)
+					}
+					events(0)
+					return
+				}
+				if name == "demotion during approval" {
+					called := false
+					demote := func(ctx context.Context, b []byte) ([2][]byte, error) {
+						called = true
+						pair, err := approve(ctx, b)
+						if _, e := f.Owner.ExecContext(ctx, "UPDATE auth_users SET platform_admin=false WHERE id='second'"); e != nil {
+							t.Fatal(e)
+						}
+						return pair, err
+					}
+					got, err := s.reviewAndReleaseTeardownAssignments(ctx, reader, authority, pins, source, sign, demote)
+					if got != nil || !errors.Is(err, ErrUnauthorized) || !called {
+						t.Fatal("expected release refusal after demotion", called, err)
+					}
+					events(0)
+					return
+				}
 				if name == "revision" {
 					// Exercise refusal before the commit on this same unchanged history.
 					bad := func(ctx context.Context, b []byte) ([2][]byte, error) {
