@@ -16,6 +16,7 @@ import (
 	"github.com/shapehost/shapebox/internal/userclient"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,17 @@ func TestTransitionLaunchHTTPAndOrdinaryLifecycle(t *testing.T) {
 	}
 	actor := principal.User.ID
 	s := f.handler.machines
+	// The target generation differs. The ordinary maintenance API must
+	// block an upgrade while the retryable checkpoint still owns the disks.
+	planRequest := httptest.NewRequest("GET", f.server.URL+"/v1/nodes/"+evidence.NodeID+"/maintenance-plan", nil)
+	planRequest.AddCookie(&http.Cookie{Name: f.handler.cookie, Value: f.token})
+	planResponse := httptest.NewRecorder()
+	f.handler.ServeHTTP(planResponse, planRequest)
+	var plan machines.NodeMaintenancePlan
+	if planResponse.Code != 200 || json.Unmarshal(planResponse.Body.Bytes(), &plan) != nil || plan.Upgrade.Allowed ||
+		!slices.Contains(plan.Upgrade.Blockers, machine) || !slices.Contains(plan.Upgrade.Reasons, machines.RefuseCheckpointIncompatible) {
+		t.Fatal("missing incompatible upgrade refusal", planResponse.Code, plan.Upgrade)
+	}
 	if e = s.ApproveCheckpointTransitionPolicy(f.ctx, actor, "lab", "policy", policy); e != nil {
 		t.Fatal(e)
 	}
@@ -74,6 +86,33 @@ func TestTransitionLaunchHTTPAndOrdinaryLifecycle(t *testing.T) {
 	}
 	admissionPath := "/v1/projects/" + f.project + "/machines/" + machine + "/checkpoint-transition-resume"
 	input := map[string]string{"key": "launch", "preparation_id": prep.ID}
+	for _, field := range []string{"vcpus", "memory_mib", "disk_mib", "runtime_profile"} {
+		for _, action := range []string{"resume", "checkpoint-cold-recover", "checkpoint-transition-resume"} {
+			attempt := map[string]any{"key": "launch", field: 2}
+			if action == "checkpoint-cold-recover" {
+				attempt["acknowledge_process_loss"] = true
+			}
+			if action == "checkpoint-transition-resume" {
+				attempt["preparation_id"] = prep.ID
+			}
+			request("/v1/projects/"+f.project+"/machines/"+machine+"/"+action, attempt, 400, nil)
+		}
+	}
+	// Even an otherwise valid approved preparation cannot reactivate
+	// compute with a different reservation from the saved command.
+	changeMemory := func(delta int) {
+		t.Helper()
+		result, err := f.db.ExecContext(f.ctx, `UPDATE machine_reservations SET memory_mib=memory_mib+$2 WHERE machine_id=$1 AND compute_released_at IS NOT NULL AND released_at IS NULL`, machine, delta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			t.Fatal("suspended reservation missing", n, err)
+		}
+	}
+	changeMemory(-1)
+	request(admissionPath, input, 409, nil)
+	changeMemory(1)
 	request(admissionPath, input, 202, &admitted)
 	request(admissionPath, input, 202, &admitted)
 	if !admitted.Replayed {

@@ -222,17 +222,36 @@ func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff ti
 			in.UploadIdMarker = aws.String(resume.id)
 		}
 	}
+	// Validate the whole bounded window before sending any abort. A later
+	// page can repeat an upload with a different age. Retain only bounded
+	// owned identities, never entire listing responses or foreign names.
+	type identity struct{ key, id string }
+	type action uint8
+	const (
+		outside action = iota
+		foreign
+		recent
+		abort
+	)
+	type decision struct {
+		upload identity
+		action action
+	}
+	seen := make(map[identity]bool)
+	var decisions []decision
 	returned := 0
+	var continuation MultipartCursor
+pages:
 	for page := 0; ; page++ {
 		if page >= maxMultipartPages {
 			// A successful abort shrinks the backlog. Only carry a marker
 			// across intervals when an unchanged leading range blocks progress.
 			key, id := aws.ToString(in.KeyMarker), aws.ToString(in.UploadIdMarker)
-			if cursor != nil && out.Aborted == 0 && strings.HasPrefix(key, s.prefix) && len(key) <= 1024 && len(id) <= maxMultipartUploadID {
-				*cursor = MultipartCursor{bucket: s.bucket, prefix: s.prefix, endpoint: s.endpoint, region: s.region, key: key, id: id, fallback: unprefixed}
+			if cursor != nil && strings.HasPrefix(key, s.prefix) && len(key) <= 1024 && len(id) <= maxMultipartUploadID {
+				continuation = MultipartCursor{bucket: s.bucket, prefix: s.prefix, endpoint: s.endpoint, region: s.region, key: key, id: id, fallback: unprefixed}
 			}
 			out.Truncated = true
-			return returned, nil
+			break pages
 		}
 		list, e := api.ListMultipartUploads(ctx, in)
 		if e != nil {
@@ -249,7 +268,7 @@ func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff ti
 			aws.ToString(list.Delimiter) != "" || (!unprefixed && len(list.Uploads) > maxMultipartPerPage) {
 			return returned, ErrUnavailable
 		}
-		// Check the page cursor before aborting any upload on this page.
+		// Reject an inconsistent cursor before accepting this page.
 		next, nextUpload := list.NextKeyMarker, list.NextUploadIdMarker
 		if *list.IsTruncated && (aws.ToString(next) == "" || len(*next) > 1024 ||
 			aws.ToString(nextUpload) == "" || len(*nextUpload) > maxMultipartUploadID ||
@@ -270,23 +289,49 @@ func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff ti
 		for _, upload := range list.Uploads {
 			if unprefixed && returned >= maxMultipartInspected {
 				out.Truncated = true
-				return returned, nil
+				break pages
 			}
 			returned++
-			if !strings.HasPrefix(aws.ToString(upload.Key), s.prefix) {
-				out.SkippedOutside++
-				continue
+			switch {
+			case !strings.HasPrefix(aws.ToString(upload.Key), s.prefix):
+				decisions = append(decisions, decision{action: outside})
+			case !s.ownedMultipart(upload):
+				decisions = append(decisions, decision{action: foreign})
+			default:
+				u := identity{*upload.Key, *upload.UploadId}
+				if seen[u] || (upload.Initiated != nil && upload.Initiated.IsZero()) {
+					return returned, ErrUnavailable
+				}
+				seen[u] = true
+				if upload.Initiated == nil || !upload.Initiated.Before(cutoff) {
+					decisions = append(decisions, decision{action: recent})
+				} else {
+					decisions = append(decisions, decision{action: abort, upload: u})
+				}
 			}
-			out.Listed++
-			if !s.ownedMultipart(upload) {
-				out.SkippedForeign++
-				continue
-			}
-			if upload.Initiated == nil || !upload.Initiated.Before(cutoff) {
-				out.SkippedRecent++
-				continue
-			}
-			_, e := api.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String(s.bucket), Key: upload.Key, UploadId: upload.UploadId})
+		}
+		if !*list.IsTruncated || (unprefixed && !strings.HasPrefix(*next, s.prefix)) {
+			break
+		}
+		in.KeyMarker, in.UploadIdMarker = next, nextUpload
+	}
+
+	for _, d := range decisions {
+		if err := ctx.Err(); err != nil {
+			return returned, err
+		}
+		if d.action == outside {
+			out.SkippedOutside++
+			continue
+		}
+		out.Listed++
+		switch d.action {
+		case foreign:
+			out.SkippedForeign++
+		case recent:
+			out.SkippedRecent++
+		case abort:
+			_, e := api.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String(s.bucket), Key: aws.String(d.upload.key), UploadId: aws.String(d.upload.id)})
 			if e != nil {
 				e = cleanErrorFor(ctx, e, "NoSuchUpload")
 				if !errors.Is(e, snapshotpublication.ErrNotFound) {
@@ -297,14 +342,14 @@ func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff ti
 			}
 			out.Aborted++
 		}
-		if !*list.IsTruncated {
-			return returned, ctx.Err()
-		}
-		if unprefixed && !strings.HasPrefix(*next, s.prefix) {
-			return returned, ctx.Err() // A key-ordered listing has passed the owned range.
-		}
-		in.KeyMarker, in.UploadIdMarker = next, nextUpload
 	}
+	if err := ctx.Err(); err != nil {
+		return returned, err
+	}
+	if cursor != nil && out.Aborted == 0 {
+		*cursor = continuation
+	}
+	return returned, nil
 }
 
 func (s *Store) ownedMultipart(upload types.MultipartUpload) bool {

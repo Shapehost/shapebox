@@ -34,7 +34,7 @@ credential must be allowed to delete.
 | --- | --- | --- |
 | `PutObject` with `If-None-Match: *` (never overwrites) | chunk, then manifest last | `internal/snapshotstore/s3.go:280`; callers `internal/snapshotpublication/engine.go:97`, `:118`, `versioned.go:63`, `:82` |
 | `DeleteObject` (one exact key, absence is success) | unreferenced chunks, then the target manifest last | `internal/snapshotstore/maintenance.go:96`; callers `internal/snapshotpublication/collect.go:299`, `:320`, `sweep.go:306`, `:342` |
-| `AbortMultipartUpload` (owned keys, older than 24 h) | stale multipart uploads; collectors and nodes without a named role, at most every 6 h, when it has no collection | `internal/snapshotstore/maintenance.go:220`; caller `internal/nodeclient/publication_collection.go:279`, cadence and age `:21-24`, `:246-250` |
+| `AbortMultipartUpload` (owned keys, older than 24 h) | stale multipart uploads; collectors and nodes without a named role, at most every 6 h, when it has no collection | `internal/snapshotstore/maintenance.go:334`; caller `internal/nodeclient/publication_collection.go:279`, cadence and age `:21-24`, `:246-250` |
 
 The product itself never overwrites an object. The only deletions are
 collections, which the control plane plans and pins.
@@ -282,7 +282,7 @@ and lifecycle expiration is performed by the provider, not by a principal.
 
 At most every 6 h, when it has no collection, a collector or a node with no named role aborts multipart uploads older than 24 hours whose keys are under
 the destination prefix and have the publication shape
-(`internal/snapshotstore/maintenance.go:148`; cadence and age `internal/nodeclient/publication_collection.go:21-24`, `:246-250`; the store itself refuses an age under one hour). The product never makes
+(`internal/snapshotstore/maintenance.go:156`; cadence and age `internal/nodeclient/publication_collection.go:21-24`, `:246-250`; the store itself refuses an age under one hour). The product never makes
 multipart uploads itself, so this only reclaims space left by interrupted
 third-party tooling. A key under a look-alike prefix (`PREFIXd/...`, `PREFIX`
 without its slash, a sibling installation) is never aborted.
@@ -295,6 +295,12 @@ the same ownership rule (SNP-55). Keys are compared byte for byte as listed:
 the sweep never asks for URL-encoded keys and does not decode them, so a
 provider that encodes them anyway gets nothing aborted. The sweep reports only
 counts and logs no key names.
+
+Before sending any abort, the collector checks the bounded window for
+duplicate owned key and upload ID pairs and for zero initiation times.
+Either condition stops the pass. A missing initiation time leaves that
+upload untouched. Distinct uploads can share a key with each other and
+with a [committed object](../testing/s3-contract-suite.md#multipart-cleanup-with-conflicting-ages).
 
 If a listing reaches the page or inspection limit with more work pending,
 the node records a publication worker error and logs the generic

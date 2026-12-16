@@ -112,6 +112,15 @@ func testColdRecoveryTransactions(t *testing.T, lifecycle, integrity, inject boo
 		return store.ColdRecoverCheckpoint(ctx, "operator", execProject, current.MachineID, "cold", true)
 	}
 	initial := auditCount(t, ctx, db)
+	if !inject && !lifecycle && !integrity {
+		checkSuspendedShape(t, ctx, db, current.MachineID, func(t *testing.T) error {
+			got, replay, err := admit(s)
+			if replay || !reflect.ValueOf(got).IsZero() {
+				t.Fatal("drift returned cold recovery evidence")
+			}
+			return err
+		})
+	}
 	var operation string
 	check := func(admitted, running bool) {
 		t.Helper()

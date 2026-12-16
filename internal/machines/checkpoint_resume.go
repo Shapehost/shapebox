@@ -182,12 +182,8 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 	if e != nil {
 		return empty, false, e
 	}
-	var held bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND released_at IS NULL AND compute_released_at IS NOT NULL)`, machine).Scan(&held); e != nil {
+	if e = lockSuspendedReservations(ctx, tx, r, old); e != nil {
 		return empty, false, e
-	}
-	if !held {
-		return empty, false, ErrConflict
 	}
 	pu, e := usage(ctx, tx, "project_id", project)
 	if e != nil {

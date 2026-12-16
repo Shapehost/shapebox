@@ -786,3 +786,24 @@ A zero can mean skipped work or less than a millisecond. The last step
 does not identify the cause of a deadline. Earlier source validation is
 outside the stage. The event carries no identifiers or error text.
 With concurrent launches, avoid assigning it to an individual machine.
+
+## Concurrent scrapes
+
+The node and control plane each allow four concurrent `GET /metrics`
+responses per registry. This leaves room for two monitoring replicas,
+one soak sampler and one operator request. All callers share the slots.
+A slot covers both rendering and writing the response. A slow reader
+can occupy one until the write returns or times out.
+
+Additional requests receive HTTP 503 with `Retry-After: 1` immediately.
+`HEAD /metrics` checks the route without rendering, so a successful HEAD
+does not establish that a scrape succeeded. Prometheus counts a refused
+scrape as a failed scrape. If the [down alerts](#alerting-minimum) fire,
+check for overlapping scrapers and slow readers before restarting the
+service. Reduce overlap and confirm that a GET returns HTTP 200 and a
+complete body. Scrape refusals do not affect the series refusal counter.
+
+The [local pressure test](reports/s34-scrape-pressure-2026-12-16.md)
+checked saturation and recovery. The limit covers HTTP response buffers.
+The listener still needs network protection and connection limits at the
+deployment boundary.

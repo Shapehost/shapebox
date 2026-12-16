@@ -3764,3 +3764,43 @@ observer, freeze and drain, service health and installed recovery remain
 open. At `8a570587f` the [audit tests](../../operator/audit.md) compared seven
 signed cases across PostgreSQL and offline review with the same row pins.
 These commands provide no automatic retention enforcement.
+
+### Admission crashes, multipart cleanup and scrape pressure on 16 December 2026
+
+- Five [control-plane crash runs](../../reports/m2-create-crash-2026-12-16.md)
+  at `26f8f8d6a` confirmed rollback during admission and replay of the
+  committed request after restart. No live node acknowledged the command.
+- At `1a4134f36` a [bounded multipart listing](../../testing/s3-contract-suite.md#multipart-cleanup-with-conflicting-ages)
+  refused duplicate owned upload identities and zero initiation times
+  before sending an abort. At `717b33249` all twelve selected MinIO
+  contracts passed. Two stale uploads shared a key with a committed chunk.
+  The chunk remained readable after cleanup and replay.
+- At `113853ef9` the [metrics pressure check](../../reports/s34-scrape-pressure-2026-12-16.md)
+  held four writes open. All 32 further GETs returned HTTP 503 with
+  a one-second retry hint and triggered no additional renders. A new
+  request returned updated data after the writers exited. The budget
+  applies to each registry. The 72-hour installed soak remains open.
+
+### Suspended admission accounting on 16 December 2026
+
+The [reservation tests](../../reports/checkpoint-shape-2026-12-16.md)
+at `3a0b328c2` and `fb03e48bb` cover changed machine and checkpoint
+charges, incompatible upgrades and lock lifetime through admission.
+The local control plane used synthetic checkpoint receipts. M5-06
+remains open for encrypted, fenced recovery on a compatible second
+host. Remote suspend remains disabled.
+
+### Stop verification journals on 16 December 2026
+
+At `0110242a4`, the [private comparator](../../design/authorized-stop-retry.md)
+checked four journal records against the original session. Eight Linux
+ARM64 tests passed three times without skips, including 21 journal cases
+per run. The fixture used a private writable root directory. Physical
+ownership, delivery of the single-use approval and installed timing remain
+open. Verification retry remains disabled.
+
+The broader source guard exposed a missing directory sync after the read.
+At `ff733f525`, both record files and their directory are synced in each
+family. Injected I/O errors at all six barriers refused the comparison.
+Ten Linux ARM64 tests including both journal guards passed three times
+without skips. No live retry was attempted.

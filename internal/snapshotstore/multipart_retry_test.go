@@ -88,3 +88,83 @@ func TestAbortStaleMultipartRetryAfterAmbiguousResponse(t *testing.T) {
 		}
 	}
 }
+
+// An upload identity has only one initiation time. Never use an ambiguous
+// listing to abort the upload, even if its first observation looks stale.
+func TestMultipartConflictingAge(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		for _, name := range []string{"stale first", "recent first", "zero time", "same age"} {
+			t.Run(fmt.Sprintf("fallback=%t/%s", fallback, name), func(t *testing.T) {
+				s, f := newMaintenanceFixture(t)
+				f.minioUploads = fallback
+				f.pageSize = 1000
+				now := time.Now().UTC().Truncate(time.Second)
+				s.now = func() time.Time { return now }
+				chunk := "lab/snapshots/" + key([]byte("retained"))
+				stale := multipartUpload{chunk, "shared", now.Add(-2 * MinMultipartAge)}
+				recent := multipartUpload{chunk, "shared", now}
+				switch name {
+				case "stale first":
+					f.uploads = []multipartUpload{stale, recent}
+				case "recent first":
+					f.uploads = []multipartUpload{recent, stale}
+				case "zero time":
+					f.uploads = []multipartUpload{{chunk, "unknown", time.Time{}}}
+				case "same age":
+					f.uploads = []multipartUpload{stale, stale}
+				}
+				var cursor MultipartCursor
+				r, err := s.SweepMultipart(t.Context(), MinMultipartAge, &cursor)
+				if !errors.Is(err, ErrUnavailable) || r.Aborted != 0 || len(f.aborted) != 0 || cursor != (MultipartCursor{}) {
+					t.Fatalf("untrusted age led to %+v, %v, %d aborts", r, err, len(f.aborted))
+				}
+			})
+		}
+	}
+}
+
+func TestMultipartConflictingAgeAcrossPages(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fallback=%t", fallback), func(t *testing.T) {
+			chunk := "lab/snapshots/" + key([]byte("retained"))
+			now := time.Now().UTC().Truncate(time.Second)
+			var pages, mutations atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					mutations.Add(1)
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				q := r.URL.Query()
+				w.Header().Set("Content-Type", "application/xml")
+				fmt.Fprint(w, "<ListMultipartUploadsResult>")
+				defer fmt.Fprint(w, "</ListMultipartUploadsResult>")
+				if fallback && q.Has("prefix") {
+					fmt.Fprint(w, "<IsTruncated>false</IsTruncated>")
+					return
+				}
+				pages.Add(1)
+				stamp := now
+				if !q.Has("upload-id-marker") {
+					stamp = now.Add(-2 * MinMultipartAge)
+					fmt.Fprintf(w, "<IsTruncated>true</IsTruncated><NextKeyMarker>%s</NextKeyMarker><NextUploadIdMarker>shared</NextUploadIdMarker>", chunk)
+				} else {
+					fmt.Fprint(w, "<IsTruncated>false</IsTruncated>")
+				}
+				fmt.Fprintf(w, "<Upload><Key>%s</Key><UploadId>shared</UploadId><Initiated>%s</Initiated></Upload>", chunk, stamp.Format(time.RFC3339))
+			}))
+			defer server.Close()
+			s, err := New(config(server.URL), credentials())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			s.now = func() time.Time { return now }
+			var cursor MultipartCursor
+			report, err := s.SweepMultipart(t.Context(), MinMultipartAge, &cursor)
+			if !errors.Is(err, ErrUnavailable) || pages.Load() != 2 || mutations.Load() != 0 || report.Aborted != 0 || cursor != (MultipartCursor{}) {
+				t.Fatal(report, err, pages.Load(), mutations.Load())
+			}
+		})
+	}
+}

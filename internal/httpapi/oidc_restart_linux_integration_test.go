@@ -3,10 +3,12 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -81,13 +83,10 @@ func TestOIDCRestartDatabaseGuard(t *testing.T) {
 	}
 }
 
-// The issuer and database outlive the first control-plane process. No session
-// cookie or flow state is handed to the replacement outside the normal callback.
-func TestOIDCPendingProcessRestart(t *testing.T) {
-	bin := os.Getenv("SHAPEBOX_TEST_OIDC_CONTROL_PLANE")
-	if bin == "" {
-		t.Skip("supply a locally built Linux control plane")
-	}
+// Use the same database isolation, TLS and process cleanup for both
+// crash fixtures. Only the test can set the child's configuration.
+func restartProcessFixture(t *testing.T, bin string) (*sql.DB, context.Context, config.Config, *http.Client, func(string, []byte) string) {
+	t.Helper()
 	dsn := os.Getenv("SHAPEBOX_TEST_DATABASE_URL")
 	u := oidcRestartURL(dsn)
 	if u == nil || !filepath.IsAbs(bin) {
@@ -136,6 +135,55 @@ func TestOIDCPendingProcessRestart(t *testing.T) {
 		t.Fatal("release port")
 	}
 	origin := "https://" + addr
+	cert, key, roots := oidcRestartTLS(t)
+	cfg := config.Config{
+		Listen: addr, ExternalOrigin: origin, DatabaseURLFile: write("db", []byte(u.String())),
+		TLSCertFile: write("tls.pem", cert), TLSKeyFile: write("tls.key", key),
+	}
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}, Timeout: 5 * time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client.CheckRedirect = noRedirect
+	return db, ctx, cfg, client, write
+}
+
+func restartProcess(t *testing.T, ctx context.Context, bin, path string, client *http.Client, ready string, env ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, bin, "--config", path)
+	cmd.Env = append([]string{"GOMAXPROCS=2"}, env...)
+	if cmd.Start() != nil {
+		t.Fatal("start control plane")
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	})
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		resp, e := client.Get(ready)
+		if e == nil {
+			resp.Body.Close()
+			if resp.StatusCode == 200 {
+				return cmd
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("control plane did not become ready")
+	return nil
+}
+
+// The issuer and database outlive the first control-plane process. No session
+// cookie or flow state is handed to the replacement outside the normal callback.
+func TestOIDCPendingProcessRestart(t *testing.T) {
+	bin := os.Getenv("SHAPEBOX_TEST_OIDC_CONTROL_PLANE")
+	if bin == "" {
+		t.Skip("supply a locally built Linux control plane")
+	}
+	db, ctx, cfg, client, write := restartProcessFixture(t, bin)
+	origin := cfg.ExternalOrigin
 	secret := rand.Text()
 	idp, exchanges := oidcFixtureIssuer(t, origin+"/v1/oidc/callback", secret, rand.Text)
 	defer idp.Close()
@@ -150,48 +198,16 @@ func TestOIDCPendingProcessRestart(t *testing.T) {
 		t.Fatal("seed account")
 	}
 
-	cert, key, roots := oidcRestartTLS(t)
-	cfg := config.Config{
-		Listen: addr, ExternalOrigin: origin, DatabaseURLFile: write("db", []byte(u.String())),
-		TLSCertFile: write("tls.pem", cert), TLSKeyFile: write("tls.key", key),
-		OIDC: &config.OIDCConfig{Issuer: idp.URL, ClientID: "fixture-client", ClientSecretFile: write("secret", []byte(secret))},
-	}
+	cfg.OIDC = &config.OIDCConfig{Issuer: idp.URL, ClientID: "fixture-client", ClientSecretFile: write("secret", []byte(secret))}
 	raw, err := json.Marshal(cfg)
 	if err != nil || cfg.Validate() != nil {
 		t.Fatal("fixture configuration")
 	}
 	path := write("config.json", raw)
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}, Timeout: 5 * time.Second}
-	defer client.CloseIdleConnections()
-	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	client.CheckRedirect = noRedirect
-	idp.Client().CheckRedirect = noRedirect
+	idp.Client().CheckRedirect = client.CheckRedirect
 	idp.Client().Timeout = 5 * time.Second
 	start := func() *exec.Cmd {
-		cmd := exec.CommandContext(ctx, bin, "--config", path)
-		cmd.Env = []string{"SSL_CERT_FILE=" + issuerCA, "GOMAXPROCS=2"}
-		if cmd.Start() != nil {
-			t.Fatal("start control plane")
-		}
-		t.Cleanup(func() {
-			if cmd.ProcessState == nil {
-				cmd.Process.Kill()
-				cmd.Wait()
-			}
-		})
-		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) && ctx.Err() == nil {
-			resp, e := client.Get(origin + "/v1/oidc/config")
-			if e == nil {
-				resp.Body.Close()
-				if resp.StatusCode == 200 {
-					return cmd
-				}
-			}
-			time.Sleep(25 * time.Millisecond)
-		}
-		t.Fatal("control plane did not become ready")
-		return nil
+		return restartProcess(t, ctx, bin, path, client, origin+"/v1/oidc/config", "SSL_CERT_FILE="+issuerCA)
 	}
 	flowCount := func(want int) {
 		var n int

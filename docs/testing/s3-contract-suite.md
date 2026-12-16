@@ -5,7 +5,7 @@ restore, retention and bucket protection against an S3-compatible provider.
 
 | Test | File |
 | --- | --- |
-| `TestContractCollectionRetainsSharedChunksOnRealS3`, `TestContractMultipartCleanupOwnedOnlyOnRealS3`, `TestContractSweepCollectsCanceledUploadDebtOnRealS3` | `contract_integration_test.go` |
+| `TestContractCollectionRetainsSharedChunksOnRealS3`, `TestContractMultipartCleanupOwnedOnlyOnRealS3`, `TestContractMultipartConcurrentIDsOnRealS3`, `TestContractSweepCollectsCanceledUploadDebtOnRealS3` | `contract_integration_test.go` |
 | `TestContractPairedReplicaRecovery` (two loopback stores) | [paired_replica_integration_test.go](../../internal/snapshotstore/paired_replica_integration_test.go) |
 | `TestContractPairedProcessLoss` (loopback only) | [paired_process_integration_test.go](../../internal/snapshotstore/paired_process_integration_test.go) |
 | `TestContractPairedDiskRestoreWithoutSourceOnRealS3` | `contract_restore_integration_test.go` |
@@ -249,3 +249,43 @@ pinned protector is current. Both cases must refuse without further deletion.
 After the fixture removes that version, the original must become current.
 Retry and replay must leave exactly two delete markers and five retained
 object versions, and the live publication must restore against its pin.
+
+## Multipart cleanup with conflicting ages
+
+The [HTTP fixtures](../../internal/snapshotstore/multipart_retry_test.go)
+at `898f7e6e2` with the new regression tests overlaid reproduced eight
+failures. A provider could list the same key and upload ID as both recent
+and stale. Cleanup still sent an abort, regardless of which observation
+appeared first in the prefixed response. An all-zero initiation time also
+counted as stale, and duplicate stale rows caused duplicate requests.
+
+At `1a4134f36` the sweeper checks the bounded listing before sending the
+first abort. A repeated owned identity or a zero timestamp refuses the
+window. An absent timestamp still skips that upload. Different upload IDs
+on the same object are independent. The existing limit of ten pages and
+10,000 inspected entries applies to one pass. A truncated pass cannot
+establish consistency with unseen entries or a later listing. An abort
+that loses its response still requires a fresh listing.
+
+Fourteen focused tests passed three times with the race detector,
+including conflicts across pages in both prefix and fallback mode.
+Run the following from the repository root.
+
+```sh
+go test -count=3 -race -run 'Multipart|IncompleteMaintenancePages' ./internal/snapshotstore
+```
+
+At `717b33249`, twelve selected contract tests passed under the race
+detector with disposable loopback MinIO. The concurrent-ID test wrote a
+committed chunk, opened two uploads at its key and checked both IDs.
+Neither was aborted at the real clock. After advancing only the store
+clock, cleanup aborted both, a repeat aborted none, and reading the chunk
+returned its original bytes. Use the loopback settings above to repeat.
+
+```sh
+go test -race -tags integration -count=1 -run '^TestContractMultipart' ./internal/snapshotstore
+```
+
+Only the fixtures supplied contradictory listings. The provider test
+does not qualify an independent store, installed collector or real-time
+retention interval.
