@@ -3105,3 +3105,22 @@ recorded a real renewal under load. L01 remains open.
 At `3853e3c94` the report and witness fixtures also set permissions
 explicitly. Their 21 Python tests passed with both 022 and 077 on Python
 3.12.13. The checks exercise file modes in temporary directories.
+
+**S39 Linux repeat.** At `71fa3649a` an isolated Linux arm64 run of
+`internal/nodeclient` passed 472 top-level tests, including all 330 names
+that failed on macOS. The child-only journal retention entry skipped
+when invoked directly. The container used a read-only root, no network,
+temporary writable fixtures and CHOWN, FOWNER, DAC_OVERRIDE and MKNOD
+for permission tests. Earlier runs with fewer capabilities failed during
+fixture preparation. This cross-compiled binary ran without the race
+detector. Together with the 17 host-runtime checks and the two corrected
+lab client tests, focused reruns account for all 349 macOS failures.
+The original suite remains a failed run.
+
+**M5-06.** The [encrypted size boundary](../../design/m5-06-durable-suspend-fenced-recovery.md)
+at `aac6ff16f` refused a full encrypted synthetic extent before any
+credential lookup. At `33ef83ede` two simulated deployments sharing
+wrapping material still rejected each other's grants and wrapped keys.
+The checkpoint publication package passed locally with the race detector.
+Neither test used guest memory or a deployment key service. Remote
+suspend remains disabled.
