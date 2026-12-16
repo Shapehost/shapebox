@@ -280,6 +280,41 @@ code and reason, journal ranges, the replay outcome, the leak check; the
 does not establish (one host, nested VM, test signing key). It does not edit
 the tracker or the register; the row updates are a separate reviewed PR.
 
+## Observing a disposable gateway exit for BRW-25
+
+The [host observer](../../scripts/lab/m3_pending_write.py) is an offline
+component for a future drill. It has no installed caller and sends no
+signals. The existing gateway drill's unanswered frame and the U1
+timeout receipt both lack a guest observation of a pending write.
+
+The fixture must retain the original gateway child handle from launch.
+Call `before_exit` with that live child, the guest boot ID, the digest
+from [guestpty.Request.SHA256](../../internal/guestpty/contract.go) for
+the exact inert input, and an absolute host monotonic deadline in
+nanoseconds. After the first probe reply the observer must still see
+the child alive. Refusal ends the attempt before injection. After the
+fixture has confirmed the same child's exit, invoke the returned callback
+once, before replacement. It checks the child's SIGKILL status before
+requesting another sample with a fresh challenge. Even a failed callback
+consumes the observation. The observer uses the earlier of the caller's
+deadline and one second from the first check. A late reply cannot count.
+The probe must itself honor that deadline.
+
+An independent guest probe is still missing. It must sample the actual
+[PTY write](../../internal/guestprotocol/pty_linux.go) after each challenge
+and bind both observations to the same invocation using a unique
+`write_id`, guest boot ID and request digest. A consumed sequence alone
+is insufficient because the manager advances it before writing. Retain
+only private identifiers and timing, never a writer lease or input bytes.
+The observer cannot authenticate a probe, detect fabricated samples or
+prove the write stayed pending. Its host timestamps record observation
+order, not the kernel's exact exit time.
+
+The [tests](../../scripts/lab/test_m3_pending_write.py) use a disposable
+Python stdin reader and synthetic probe replies. No installed service,
+guest or browser participates. A future run still needs the guest probe,
+reviewed driver pins, independent recovery observations and cleanup.
+
 ## Review of the U1 timeout receipt
 
 Use the [read-only reviewer](../../scripts/lab/m3_u1_review.py) on a private
