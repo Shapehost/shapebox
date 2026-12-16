@@ -53,3 +53,45 @@ stopped and removed.
 
 This verifies transactional decisions against declared capacities.
 M2-01 remains open for measured capacity and installed host enforcement.
+
+## Reservation checks on 16 December 2026
+
+At `32c374797`, eight top-level tests passed with Go 1.27.3 on macOS ARM64
+and PostgreSQL 16.16 over a private Unix socket. No fixture schemas remained.
+The tests use synthetic runtime observations and real transactions.
+
+- [Suspend and first resume](../../internal/machines/checkpoint_shape_integration_test.go)
+  both fit at 2,496 MiB of disk in this fixture. Before `5ab552c20`, reducing
+  the running machine's charge by 1 MiB allowed suspend at 2,495 MiB.
+  Suspend now locks the charge and refuses changed CPU, memory or disk
+  values. Repairing the row still leaves a 1 MiB shortfall. Raising the
+  limit by 1 MiB admits the original key.
+- Before `8d3b62468`, first resume could succeed with a project limit below
+  retained usage. The test simulates inconsistent restored limits directly
+  in SQL. A 1 MiB shortfall now returns the corresponding project or node
+  refusal. Restoring both limits admits the original key without a second
+  copy charge. [Retry accounting](../../internal/machines/checkpoint_resume_retirement_integration_test.go)
+  still charges a new private copy after retirement.
+- [Stopped snapshot checks](../../internal/machines/snapshot_stop_evidence_integration_test.go)
+  at `ed54d0558` require the original held source disk through completion.
+  In the [queued grant test](../../internal/machines/snapshot_charge_race_integration_test.go)
+  at `32c374797`, committing a concurrent disk release blocked the grant.
+  Rolling it back allowed the grant. Queued delete and start requests
+  both conflicted while capture was pending.
+
+Use the same disposable database setup as above.
+
+```sh
+go test -tags=integration -race -v -count=1 \
+  -run '^Test(ResumeRequiresCapacityForRetainedDisk|SuspendRequiresRunningReservation|SuspendedResumeRequiresOriginalShape|ClaimedResumeRetirementRetryAccounting|SchedulingResumeBehindUnconfirmedCreate|SnapshotGrantWaitsForSourceDiskChange|SnapshotRechecksSourceDiskReservation|SnapshotHoldsSourceDiskChargeDuringCheck)$' \
+  ./internal/machines
+```
+
+For [installed acceptance](../scheduling-capacity-evidence.md#still-requires-two-physical-hosts-m2-gate),
+record concurrent placement on independently qualified hosts, including
+the final slot and the next refusal. Correlate each admission with the
+host's available memory, cgroup limits and observed runtime usage. Record
+free XFS bytes and inodes before capture, during staging and publication,
+on resume and after cleanup. Reconcile retained copies with the database
+and verify refusal under insufficient headroom. The fixture's 2,496 MiB
+is the scheduler charge for one shape. The host minimum remains unmeasured.
