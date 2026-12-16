@@ -386,3 +386,31 @@ The workspace uses a disposable tmpfs host digest and simulated enrollment.
 The separate pre-redemption cases above do not run the same workspace.
 The test parent operates the witness. No durable binding, independent
 authority, installed apply or archive change was exercised.
+
+## Inventory-backed v1 apply refusal
+
+At `487421d67` the [Linux apply path](../../internal/nodeteardown/apply_linux.go)
+checks the reviewed runtime object's inventory evidence under the DATA
+lock. Version 1 cannot distinguish a manually supplied request from one
+derived from an approved export. Both lack the signed binding and fresh
+control-plane check. The [operator instructions](../operator/node-teardown-apply.md#inventory-authority)
+cover the hold, including an interrupted attempt with no request on retry.
+
+Ten selected Linux ARM64 tests passed three shuffled runs in disposable
+containers. An earlier invocation lacked the v3 contract fixture. The
+repeat included it and verified the typed v3 refusals. The
+[apply cases](../../internal/nodeteardown/inventory_apply_linux_test.go)
+checked six journal states with and without a request, in check and apply
+modes. Fresh, creating, committed and partially executed attempts refused
+with `inventory_authority_required`. A valid completed receipt returned
+`already_applied`. An invalid receipt required recovery. Every combination
+preserved the filesystem snapshot and service and rollback call counts.
+An unused request still allowed an empty workspace check. Ordinary
+drain-verified teardown and idempotent rerun also passed.
+
+All seven joint scenarios passed with race detection on the PostgreSQL
+side in 18.771 seconds. The paired, warm and four-owner cases each
+submitted an independently rebuilt, applicable v1 candidate to check.
+Each refused on inventory authority. PostgreSQL stopped. This is a
+refusal test. Product issuance, durable signed plan binding, fresh
+authorization at apply and installed L14 remain open.

@@ -964,8 +964,10 @@ The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
 checks the candidate against the blocked plan, request and workspace graph.
 The current v1 plan does not bind the exact signed export. The
 [preview refresh](teardown-freshness.md) does not cover apply.
-Keep this path disabled until both requirements are implemented and
-verified on an installed candidate.
+[Check and apply refuse inventory-backed v1 plans](../reports/joint-inventory-2026-12-16.md#inventory-backed-v1-apply-refusal)
+even after an interruption. Completed receipt verification remains
+available. Keep inventory-backed apply disabled until both requirements
+are implemented and verified on an installed candidate.
 
 ## Decisions and release gates
 
