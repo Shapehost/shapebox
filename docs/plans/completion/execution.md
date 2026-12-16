@@ -4176,6 +4176,34 @@ all six offline account comparison tests passed. At `7eadfd4e9` all
 41 source comparison tests passed and the [public release comparison](../../reports/public-release-87927b25-2026-12-16.md#public-source-comparison)
 matched all five executables to their dependency inventories.
 
+### Android timing review on 16 December
+
+At `6eb7e1696`, four focused race-enabled timing tests passed in 35.975
+seconds. The [clock review](../../../internal/androidacceptance/clock_review_test.go)
+used eight synthetic reports covering 463 cycles, including checks on
+the final suspend and resume timestamps. The pilot verified the median
+of two complete cycles including collection. The Android CLI package,
+ten focused diagnostics and fork tests and 19 desktop comparison tests
+passed. The full local race run reached its four-minute timeout in
+`TestM604IndependentFindingsDoNotSkipLaterSteps`. That test passed
+in 15.63 seconds on its own under the race detector. The focused run
+does not establish a full package pass. Installed pilot timing and the
+100-cycle Android run remain open.
+
+### Android frame timing review on 16 December
+
+The [Android report](../../runbooks/android-managed-acceptance.md) lost
+individual frame times above ten cycles. Offline review now checks every
+frame against its own resume and app state assertion and recomputes the
+summary. Five focused race tests passed, including simulated reports of
+1, 2, 10, 11, 19, 20, 100 and 300 cycles. The final cycle regressions
+rejected a late frame and collection outside the cycle. The installed
+pilot and 100-cycle run remain open.
+
+All 19 [desktop comparison](../../runbooks/desktop-comparison.md) tests
+passed. A separate shell check preserved an existing capture and wrote
+a fresh file. Historical loader records are still required.
+
 ### Stop and recovery verification on 16 December
 
 The [pending stop checks](../../reports/m2-lifecycle-review-2026-12-14.md)
@@ -4235,6 +4263,12 @@ tests retained the spent slot. Individual and combined reports rejected
 an over-budget count and missing or extra recorded attempts. Client
 overlap cannot establish simultaneous clone operations or a 72-hour soak.
 
+A follow-up race run of `internal/soak` passed after reproducing two
+impossible overlaps. Two snapshot waits plus a pressure command now
+require at least three machine slots, or five when both waits must
+reserve restore forks. Adjacent waits can reuse a slot. Mixed runs
+cannot identify which waits reserved forks.
+
 At `7ce335b13` all 39 [boot timing](../../runbooks/m0-baseline-measurement-tools.md)
 and 16 [pending-write](../../runbooks/m3-installed-fault-matrix.md)
 tests passed with Python 3.12 in isolated Linux ARM64. A separate
@@ -4252,6 +4286,12 @@ admission. It reports each runner's full steady interval and the shared
 window separately, including overlap during pressure commands. The
 72-hour recording was synthetic. Installed soak and simultaneous
 physical copy evidence remain open.
+
+The soak race suite passed after reproducing four invalid reports.
+One capture started before the steady phase. Three others reused a
+worker, source machine or machine slot during admission. The checks
+allow reuse at the exact end of a claim and reject excess occupancy
+outside a clipped observation window.
 
 Across the soak, harness and guest protocol packages, 513 tests and
 subtests passed with the race detector. Both skipped Linux canaries
