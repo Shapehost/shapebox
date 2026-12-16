@@ -22,7 +22,7 @@ This review covers the changed rows only.
 | [TST-146](../security/findings-register.md#tst-146) | The [M5 stat record](../../internal/m5purge/fs_linux.go#L392) still includes ctime and mtime. [awaitCtimeTick](../../internal/m5purge/purge_linux_test.go#L1168) waits on a probe before the ctime-only changes in `TestRetainedAnchorsAreDiscovered` and `TestChangeAfterVerifyRefuses`. The register updates a line reference. No new coarse-clock Linux run. |
 | [TST-147](../security/findings-register.md#tst-147) | The [M3](../../internal/m3purge/fixture_linux_test.go#L334) and [M5](../../internal/m5purge/fixture_linux_test.go#L666) crash fixtures keep a hard link to the planned inode across unlink so a parallel test cannot reuse that inode number. The production holder checks remain in place. No new parallel Linux crash-resume run. |
 
-At the endpoint the TST-002 register citation to `driver_test.go:1442`
+At the endpoint the TST-002 register citation to line 1442 of the Android driver test
 lands in the orientation test. TST-004 cites line 1411 in the hundred-cycle
 test. The links above point to the respective cancellation and orientation
 test declarations.

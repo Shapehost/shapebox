@@ -28,7 +28,7 @@ behavior or approve any risk.
 ## Further checks
 
 At the same source revision for the packages below, four HTTP route
-tests and six collector and report tests passed with the race detector
+tests and seven collector and report tests passed with the race detector
 on two disposable PostgreSQL 16.16 clusters. The tests included
 project-level digest exclusion, collector selection versus revocation,
 and withdrawal during paging. Both clusters stopped. Use a separate

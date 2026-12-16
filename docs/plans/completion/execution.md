@@ -3166,3 +3166,43 @@ the key bytes. Twenty-two Linux tests passed across the two restore
 fixtures and campaign review, including the ext4 test unavailable in
 the pinned Go container. No guest boot or physical independence was
 established.
+
+### Release rehearsal on 16 December 2026
+
+At `3e5872737307b857324d6bc3af82c4872cef68c8`, two local format 4 drill
+builds matched. Twenty bootstrap checks, five Go extraction replays and
+five executable settings checks passed. The separate B.1 build used an
+offline module mirror, two network-disabled containers and disposable
+signing material. The two B.1 outputs matched. The independent build
+record, archive and manifest digests were
+
+| Input | SHA-256 |
+| --- | --- |
+| B.1 stdout | `5cc0fe5975b6ea1df5434e95297f9298657784d21ceec710ef8bc5b143408e61` |
+| B.1 archive | `b4c5c0e6906be43f67f6a7f505712ddb0fe2edf3bac9e6e50e8205c191579a53` |
+| B.1 manifest | `f4f07cf2824a5d91a8a65338c6c7a2256a812d673666c1da75a7971cb434e5de` |
+| Linux CLI | `fba9547be737bbbdd07ff9dd7528556d94319109a11fd5b06f3fbb9e6d00c703` |
+
+Both verification and extraction refused security floor 1 for the
+epoch-zero archive. No destination appeared on refusal. With the expected
+version and key the received tree check verified all 17 files. LICENSE
+and NOTICE matched the checkout. The CLI and guest agent matched the
+separate Go build. An isolated Linux arm64 VM ran the extracted AMD64
+CLI under emulation against a five-event signed synthetic export. It
+reported one younger event at risk, one expired event retained and no
+deletion authority. Changed size, row digest and head digest each failed
+with empty stdout. This is a local rehearsal, with no production key,
+installed service, provider authorization or public availability claim.
+
+Clean Node CI passed all 423 tests without skips. The Linux source and
+host-path checks passed at `d728ef40c` with the privileged real-boot
+test skipped. The [G2 comparison](../../reports/g2-integration-delta-2026-12-16.md)
+records the remaining review limits.
+
+The later Android change at `73329e71f` rejects a deleted machine with
+a checkpoint reservation still held. Source deletion, an already deleted
+source and fork deletion each passed incorrectly before this change.
+Three shuffled race repetitions and an isolated Linux arm64 run passed
+afterward. The inventory reports deleted rows as current by construction.
+That field alone cannot establish cleanup or freshness. The B.1 build
+above predates this change.
