@@ -44,23 +44,31 @@ func TestOIDCAccessMatrixSignedClaims(t *testing.T) {
 		{"missing-time", "urn:test:phr", []string{"hwk", "mfa"}, nil, authpolicy.AuthTimeMissing, ""},
 		{"stale", "urn:test:phr", []string{"hwk", "mfa"}, now - 3600, "", ""},
 	}
+	// A deployment can share a provider host with other tenants. Discovery,
+	// signed issuer and endpoint paths must preserve the configured tenant.
+	const tenant = "/realms/Team"
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		issuer := "https://" + r.Host
+		issuer := "https://" + r.Host + tenant
 		w.Header().Set("Content-Type", "application/json")
 		enc := json.NewEncoder(w)
 		switch r.URL.Path {
-		case "/.well-known/openid-configuration":
+		case tenant + "/.well-known/openid-configuration":
 			enc.Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/auth", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys", "id_token_signing_alg_values_supported": []string{"ES256"}})
-		case "/keys":
+		case tenant + "/keys":
 			enc.Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, Algorithm: "ES256", Use: "sig"}}})
-		case "/token":
+		case tenant + "/token":
 			user, secret, ok := r.BasicAuth()
 			if !ok || user != "client" || secret != "secret" || r.PostFormValue("code_verifier") != verifier {
 				w.WriteHeader(401)
 				return
 			}
+			code := r.PostFormValue("code")
+			if code == "other-tenant" {
+				issuer = "https://" + r.Host + "/realms/Other"
+				code = "both"
+			}
 			for _, tc := range tests {
-				if tc.code != r.PostFormValue("code") {
+				if tc.code != code {
 					continue
 				}
 				raw, err := jwt.Signed(signer).Claims(map[string]any{
@@ -87,14 +95,23 @@ func TestOIDCAccessMatrixSignedClaims(t *testing.T) {
 		PasswordSessions:       config.PasswordSessionsRefusePlatformAdmin,
 		MaxAuthAgeSeconds:      900,
 	})
-	cfg := config.OIDCConfig{Issuer: srv.URL, ClientID: "client", ClientSecretFile: "/secret"}
+	cfg := config.OIDCConfig{Issuer: srv.URL + tenant, ClientID: "client", ClientSecretFile: "/secret"}
+	wrong := cfg
+	wrong.Issuer += "/"
+	if _, err := newProvider(t.Context(), wrong, "https://dashboard.test", []byte("secret"), srv.Client().Transport); err != ErrProvider {
+		t.Fatal("discovery accepted an issuer with different trailing slash")
+	}
 	p, err := newProviderOptions(t.Context(), cfg, "https://dashboard.test", []byte("secret"), srv.Client().Transport, Options{MaxAgeSeconds: 900})
 	if err != nil {
 		t.Fatal(err)
 	}
 	u, err := url.Parse(p.AuthURL(nonce, nonce, verifier))
-	if err != nil || u.Query().Get("max_age") != "900" {
-		t.Fatal("missing max_age")
+	if err != nil || u.Scheme+"://"+u.Host+u.Path != cfg.Issuer+"/auth" ||
+		u.Query().Get("max_age") != "900" || u.Query().Get("redirect_uri") != "https://dashboard.test/v1/oidc/callback" {
+		t.Fatal("incorrect tenant authorization URL, max_age or dashboard callback")
+	}
+	if id, err := p.VerifyIdentity(t.Context(), "other-tenant", nonce, verifier); err != ErrIdentity || id.Subject != "" {
+		t.Fatal("accepted a different tenant on the same host with the same signing key")
 	}
 	for _, tc := range tests {
 		t.Run(tc.code, func(t *testing.T) {
