@@ -328,7 +328,9 @@ class Fixture:
         write(self.root / 'etc/shapebox-input/server-ca.pem', 'fixture CA')
         write(self.bin / 'curl', FAKE_CURL, 0o755)
         write(self.bin / 'lsblk', FAKE_LSBLK, 0o755)
-        write(self.fake / 'lsblk.json', '{"blockdevices":[{"name":"vda"},{"name":"vdb"}]}\n')
+        disks = [dict(name=name, kname=name, type='disk', size=4096, fstype=None, uuid=None,
+                      label=None, mountpoints=[None]) for name in ('vda', 'vdb')]
+        write(self.fake / 'lsblk.json', json.dumps({'blockdevices': disks}) + '\n')
         write(self.root / 'opt/shapebox/bin/shapebox', FAKE_SHAPEBOX_CLI.replace('#!PYTHON', '#!' + PY), 0o755)
         base = {'LoadState': 'loaded', 'ActiveState': 'active', 'SubState': 'running', 'Result': 'success', 'NRestarts': '0'}
         self.units = units or {
@@ -1098,6 +1100,82 @@ class InstallerNegative(unittest.TestCase):
         self.assertGreater(d['compare']['files_compared'], 5)
         r = f.run('m1f-installer-negative.sh', self.values(f))
         self.assertIn('already recorded', doc(r)['refused'])
+
+    def test_incomplete_snapshot_stops_before_request(self):
+        for case in ('apply-digest', 'preflight-unmounted'):
+            for fault in ('overflow', 'unreadable', 'walk', 'unit-exit', 'unit-missing', 'unit-duplicate', 'unit-invalid'):
+                with self.subTest(case=case, fault=fault):
+                    f = self.fixture()
+                    if fault == 'overflow':
+                        for n in range(400):
+                            (f.data / 'service-install' / str(n)).mkdir()
+                    elif fault in ('unreadable', 'walk'):
+                        # Inject a read failure even under root. Only the fake tree is affected.
+                        compose = f.compose
+                        if fault == 'unreadable':
+                            hook = 'def sha(path, limit=1 << 30):'
+                            injected = "    if path.endswith('/helper.json'): raise PermissionError()"
+                        else:
+                            hook = 'def snapshot(d):'
+                            injected = ("    real_scan = os.scandir\n"
+                                        "    def fail_scan(path):\n"
+                                        "        if str(path).endswith('/service-install'): raise PermissionError()\n"
+                                        "        return real_scan(path)\n"
+                                        "    os.scandir = fail_scan")
+                        f.compose = lambda name, values: compose(name, values).replace(hook, hook + '\n' + injected)
+                    elif fault == 'unit-exit':
+                        f.behave({'show_rc': 1, 'show_rc_unit': 'shapebox-node.service'})
+                    else:
+                        path = f.bin / 'systemctl'
+                        hook = '    for p in props:'
+                        injected = {'unit-missing': "    props.remove('MainPID')",
+                                    'unit-duplicate': "    props.append('MainPID')",
+                                    'unit-invalid': "    st['InvocationID'] = 'invalid'"}[fault]
+                        write(path, path.read_text().replace(hook, injected + '\n' + hook), 0o755)
+                    r = f.run('m1f-installer-negative.sh', self.values(f, case))
+                    self.assertEqual((r.returncode, doc(r)['verdict']), (4, 'observer-error'))
+                    self.assertFalse(any(c.startswith('shapebox') for c in f.calls()))
+
+    def test_optional_forwarding_unit_absence(self):
+        for managed in (False, True):
+            with self.subTest(managed=managed):
+                f = self.fixture()
+                del f.units['shapebox-network.service']
+                f.save_units()
+                if managed:
+                    plan = f.root / 'root/service-plan.json'
+                    data = json.loads(plan.read_text())
+                    data['config']['managed_ipv4_forwarding'] = True
+                    plan.write_text(json.dumps(data))
+                r = f.run('m1f-installer-negative.sh', self.values(f, 'preflight-unmounted'))
+                self.assertEqual((r.returncode, doc(r)['verdict']), (4, 'observer-error') if managed else (0, 'pass'))
+                self.assertEqual(any(c.startswith('shapebox') for c in f.calls()), not managed)
+
+    def test_failed_final_unit_observation_retains_objects(self):
+        for case in ('apply-digest', 'preflight-unmounted'):
+            with self.subTest(case=case):
+                f = self.fixture()
+                path = f.bin / 'systemctl'
+                hook = "if a[0] == 'show':"
+                write(path, path.read_text().replace(hook, hook + "\n"
+                      "    if 'shapebox node ' in open(os.path.join(fake, 'calls.log')).read(): sys.exit(1)"), 0o755)
+                r = f.run('m1f-installer-negative.sh', self.values(f, case))
+                self.assertEqual((r.returncode, doc(r)['verdict']), (4, 'observer-error'))
+                self.assertTrue(any(c.startswith('shapebox') for c in f.calls()))
+                if case == 'apply-digest':
+                    self.assertTrue(f.state(RUN, 'service-plan-changed.json').exists())
+                else:
+                    self.assertTrue(f.state(RUN, 'unmounted-data').is_dir())
+                    self.assertTrue(f.state(RUN, 'preflight-unmounted-config.json').exists())
+
+    def test_incomplete_block_observation_stops_before_preflight(self):
+        for raw in ('', '{}', '{"blockdevices": []}', '{"blockdevices": [null]}'):
+            with self.subTest(raw=raw):
+                f = self.fixture()
+                write(f.fake / 'lsblk.json', raw)
+                r = f.run('m1f-installer-negative.sh', self.values(f, 'preflight-unmounted'))
+                self.assertEqual((r.returncode, doc(r)['verdict']), (4, 'observer-error'))
+                self.assertFalse(any(c.startswith('shapebox') for c in f.calls()))
 
     def test_apply_digest_failures(self):
         for beh, verdict, check in (({'apply_accepts': True}, 'fail', 'refused_recovery_required'),
