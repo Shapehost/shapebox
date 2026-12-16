@@ -3,8 +3,10 @@
 package machines
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -96,8 +98,62 @@ func TestPublicationCredentialKeyReport(t *testing.T) {
 	}
 }
 
-func TestPublicationCredentialKeyReportCollectorWithdrawal(t *testing.T) {
+func TestPublicationCredentialKeyReportDestinationChange(t *testing.T) {
 	s, db, ctx, cert, _, pub, backend := publicationRestoreFixture(t)
+	if err := s.SetPublicationCollectorHolders(PublicationCollectorHoldersEnforce); err != nil {
+		t.Fatal(err)
+	}
+	old, _, err := s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", backend, PublicationRolePublisher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.RevokePublicationCredentialHolder(ctx, "admin", old.ID); err != nil {
+		t.Fatal(err)
+	}
+	live, _, err := s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", backend, PublicationRoleCollector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poll := func(reported PublicationBackend, digest, status string) {
+		t.Helper()
+		page, err := s.NextPublicationCollectionPageWithCredentialReport(ctx, cert, backend, &reported, PublicationRoleCollector, digest)
+		if err != nil || page != nil {
+			t.Fatal("unexpected collection hand-out", err)
+		}
+		list, err := s.ListPublicationCredentialHolders(ctx, "admin", "node-a")
+		if err != nil || len(list.Holders) != 2 {
+			t.Fatal("unexpected holder inventory", err)
+		}
+		for _, h := range list.Holders {
+			if !samePublicationIdentity(h.Backend, backend) || h.ReportedBackend == nil ||
+				!samePublicationIdentity(*h.ReportedBackend, reported) || h.ReportedRole != PublicationRoleCollector ||
+				h.ReportedAccessKeyIDSHA256 != digest || h.ReportedAt == nil {
+				t.Fatal("holder did not pair the latest destination with its key evidence")
+			}
+		}
+		withdrawn, active := holderByID(t, list, old.ID), holderByID(t, list, live.ID)
+		if withdrawn.RevokedAt == nil || withdrawn.ReportStatus != "" || active.RevokedAt != nil ||
+			active.ReportStatus != status || !withdrawn.ReportedAt.Equal(*active.ReportedAt) {
+			t.Fatal("inconsistent evidence on live and withdrawn holders")
+		}
+	}
+	poll(backend, strings.Repeat("12", 32), HolderReportConsistent)
+	if _, _, err := s.TombstonePublication(ctx, "operator", "project", pub.ID, "delete", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	expireGrace(t, db, ctx, pub.ID)
+	// Even a live collector cannot collect the original destination when
+	// the same backend ID now reports a different configuration.
+	other := backend
+	other.ConfigSHA256 = strings.Repeat("b", 64)
+	poll(other, strings.Repeat("ab", 32), HolderReportIdentityMismatch)
+}
+
+func TestPublicationCredentialKeyReportCollectorWithdrawal(t *testing.T) {
+	s, db, _, cert, _, pub, backend := publicationRestoreFixture(t)
+	manyProtectors(t, s, db, cert, backend, 90)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
 	if err := s.SetPublicationCollectorHolders(PublicationCollectorHoldersEnforce); err != nil {
 		t.Fatal(err)
 	}
@@ -126,19 +182,25 @@ func TestPublicationCredentialKeyReportCollectorWithdrawal(t *testing.T) {
 	}
 	first := strings.Repeat("12", 32)
 	page := poll(first)
-	if page == nil || page.PublicationID != pub.ID || page.Attempt != 1 {
-		t.Fatal("expected first collection hand-out")
+	if page == nil || page.PublicationID != pub.ID || page.Attempt != 1 || page.Pages < 2 {
+		t.Fatal("expected a multi-page collection hand-out")
 	}
 	raw, err := json.Marshal(page)
 	if err != nil || strings.Contains(string(raw), first) || strings.Contains(string(raw), "access_key_id") {
 		t.Fatal("key evidence in collection hand-out", err)
 	}
-	run, err := AssemblePublicationCollection([]PublicationCollectionPage{*page})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Fetch all pages while authorized, then retry a known valid page.
+	run := fetchCollectionRun(t, s, ctx, cert, page)
 	if _, _, err := s.RevokePublicationCredentialHolder(ctx, "admin", holder.ID); err != nil {
 		t.Fatal(err)
+	}
+	request := PublicationCollectionPageRequest{
+		PublicationID: pub.ID, TombstoneOperationID: page.TombstoneOperationID,
+		PlanSHA256: page.PlanSHA256, Attempt: page.Attempt, Index: 1,
+	}
+	if next, err := s.PublicationCollectionPage(ctx, cert, request); !errors.Is(err, errCollectorNotHolder) ||
+		!errors.Is(err, ErrConflict) || !reflect.ValueOf(next).IsZero() {
+		t.Fatal("page after withdrawal", err)
 	}
 	progress := PublicationCollectionProgressReport{
 		PublicationID: pub.ID, TombstoneOperationID: page.TombstoneOperationID,
