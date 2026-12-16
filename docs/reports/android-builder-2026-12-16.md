@@ -73,3 +73,26 @@ This replay used the retained record and the comparison functions.
 It did not repeat signing, boot, filesystem readback or installation.
 The disks still contain the agent from `eb0a239a3`. They cannot qualify
 the new release.
+
+## Second Paris builder
+
+A separate hourly EM-B111X-SATA in Paris zone 1 used the same price and
+four-hour limit as the zone 2 attempt. The two hard disks are for the
+disposable build only. This machine cannot satisfy the independent NVMe
+host requirement. The cleanup watchdog was armed before allocation at
+11:15:16 UTC. The project had no servers in the six checked zones and no
+SSH keys before the request.
+
+The replacement plan used a fresh guest UUID. All 41 rental and cleanup
+tests and 14 packaging tests passed. The coordinator checked the release
+record, both transfer archives and all 816 staged checksums. A separate
+Linux AMD64 build of the guest agent at `853faf747` with Go 1.27.3 and
+the [release flags](../../internal/releasebuild/build.go) matched the B.1
+agent byte for byte. This comparison covers the agent only.
+
+| Replacement input | SHA-256 |
+| --- | --- |
+| Builder plan | `2269bf16501fbe6c6d6ac10fac017698a2481672392b5c2d2f95733f7f987ddf` |
+| Build script | `6c8c55509f4bd58d229a5a388d86bf1ce8dd2ada17c59441148b6499a17bb873` |
+| Parent archive | `86a1efb2a700c21579b33ab048526a698bc691217f52bfebd86db5cfe2cd6444` |
+| Guest archive | `6aaabb81d6a514b3935adf0798ae6ce110eac3a105104d4144e4a69faca028c8` |
