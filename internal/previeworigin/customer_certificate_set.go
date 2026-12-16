@@ -2,8 +2,26 @@ package previeworigin
 
 import (
 	"crypto/x509"
+	"strings"
 	"time"
 )
+
+// A customer reserves the whole registration, even when a private suffix
+// separates its browser sites. A parent wildcard also covers the apex.
+func (p Policy) checkDashboardNames(names []string) error {
+	registration, err := p.customerRegistration("")
+	if err != nil {
+		return ErrInvalid
+	}
+	_, parent, _ := strings.Cut(registration, ".")
+	for _, raw := range names {
+		name, wildcard := strings.CutPrefix(strings.TrimSuffix(strings.ToLower(raw), "."), "*.")
+		if within(name, registration) || (wildcard && name == parent) {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
 
 // checkCertificateSet compares a single offline snapshot at a caller-supplied
 // time. It does not check chain trust, revocation, key possession or what a
@@ -37,7 +55,7 @@ func (s customerSites) checkCertificateSet(dashboardDER []byte, byProject map[st
 	leaves := make(map[string]*x509.Certificate, len(byProject))
 	for project, policy := range s.byProject {
 		origin, err := canonical(policy.dashboard)
-		if err != nil || dashboard.VerifyHostname(origin.Hostname()) != nil {
+		if err != nil || dashboard.VerifyHostname(origin.Hostname()) != nil || policy.checkDashboardNames(dashboard.DNSNames) != nil {
 			return ErrInvalid
 		}
 		leaf, err := parseUnique(byProject[project])

@@ -46,6 +46,38 @@ func TestCustomerCertificateSet(t *testing.T) {
 	two := issue(newKey(), start, end, second)
 	pair := func(x, y []byte) map[string][]byte { return map[string][]byte{a: x, b: y} }
 	valid := pair(one, two)
+	t.Run("dashboard SANs", func(t *testing.T) {
+		unrelated := issue(dashboardKey, start, end, dash, "www.example.com", "*.unrelated.org", "notexample.net", "example.net.unrelated.org")
+		if err := sites.checkCertificateSet(unrelated, valid, start); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{
+			"example.net", "preview.example.net", "other.example.net", a + ".preview.example.net",
+			first, second, "*.EXAMPLE.NET.", "Other.Example.Org.", "*.net",
+		} {
+			overlap := issue(dashboardKey, start, end, dash, name)
+			if sites.checkCertificateSet(overlap, valid, start) != ErrInvalid {
+				t.Errorf("accepted dashboard SAN %q", name)
+			}
+		}
+	})
+	t.Run("dashboard SAN under private suffix", func(t *testing.T) {
+		const origin = "https://a.github.io"
+		private, err := reviewCustomerSites("https://example.com", []customerBase{{a, origin}}, map[string]customerReview{
+			a: {origin, "a.github.io", true, true},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaves := map[string][]byte{a: issue(customerKey, start, end, "*.a.github.io")}
+		if err := private.checkCertificateSet(dashboard, leaves, start); err != nil {
+			t.Fatal(err)
+		}
+		overlap := issue(dashboardKey, start, end, dash, "b.github.io")
+		if private.checkCertificateSet(overlap, leaves, start) != ErrInvalid {
+			t.Fatal("accepted sibling under the same registration")
+		}
+	})
 	for _, now := range []time.Time{start, end.Add(-time.Nanosecond)} {
 		if err := sites.checkCertificateSet(dashboard, valid, now); err != nil {
 			t.Fatal(err)
