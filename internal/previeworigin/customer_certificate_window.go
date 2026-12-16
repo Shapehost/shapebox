@@ -58,6 +58,13 @@ func coversCertificateWindow(chain [][]byte, host string, roots *x509.CertPool, 
 			return false
 		}
 		if i == 0 {
+			// TLS 1.3 requires digitalSignature when Key Usage is present
+			// (RFC 8446 section 4.4.2.2). Verify checks extended usage.
+			for _, ext := range cert.Extensions {
+				if ext.Id.Equal([]int{2, 5, 29, 15}) && cert.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+					return false
+				}
+			}
 			leaf = cert
 		} else {
 			opts.Intermediates.AddCert(cert)

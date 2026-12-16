@@ -293,7 +293,11 @@ including the root. The root may be omitted from the supplied chain.
 Unrelated certificates, reordered issuers and two paths that each cover
 only part of the window fail the check.
 
+For TLS 1.3, a leaf with a Key Usage extension must permit digital
+signatures. The server authentication extended usage alone cannot
+establish this. Dashboard DNS names must stay outside every customer
+registration, including sites separated by a private suffix.
+
 The customer wildcard and separate public key checks still apply.
-Dashboard hostname verification allows additional names on its certificate.
-Review those names separately. A snapshot cannot prove key possession,
-revocation status, renewal or which chain a live gateway serves.
+A snapshot cannot prove key possession, revocation status, renewal or
+which chain a live gateway serves.

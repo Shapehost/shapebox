@@ -74,6 +74,17 @@ func TestCustomerCertificateWindow(t *testing.T) {
 	const server = x509.ExtKeyUsageServerAuth
 	const first, second = "*.preview.example.net", "*.apps.example.org"
 	firstKey := key()
+	withUsage := func(name string, usage x509.KeyUsage) [][]byte {
+		t.Helper()
+		k := key()
+		template := issue(name, k, ca, intermediateKey, start, end, server)
+		template.KeyUsage = usage
+		der, err := x509.CreateCertificate(rand.Reader, template, ca, k.Public(), intermediateKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [][]byte{der, ca.Raw}
+	}
 	dash := leaf("example.com", key(), end, server)
 	one, two := leaf(first, firstKey, end, server), leaf(second, key(), end, server)
 	projects := func(x, y [][]byte) map[string][][]byte { return map[string][][]byte{a: x, b: y} }
@@ -83,6 +94,9 @@ func TestCustomerCertificateWindow(t *testing.T) {
 		if err := sites.checkCertificateWindow(dash, projects(chain, two), roots, start, end); err != nil {
 			t.Fatal("rejected exact validity interval", err)
 		}
+	}
+	if err := sites.checkCertificateWindow(dash, projects(withUsage(first, 0), two), roots, start, end); err != nil {
+		t.Fatal("rejected leaf with omitted key usage", err)
 	}
 	// Reissue with the same subjects and keys so the signatures still match.
 	// Two roots may cover opposite ends without either covering the full window.
@@ -112,6 +126,8 @@ func TestCustomerCertificateWindow(t *testing.T) {
 		"customer expires":     {dash, projects(leaf(first, firstKey, mid, server), two), roots, start, end},
 		"wrong dashboard":      {leaf("other.example.com", key(), end, server), valid, roots, start, end},
 		"wrong customer":       {dash, projects(two, one), roots, start, end},
+		"customer cannot sign": {dash, projects(withUsage(first, x509.KeyUsageKeyEncipherment), two), roots, start, end},
+		"dashboard no signing": {withUsage("example.com", x509.KeyUsageKeyEncipherment), valid, roots, start, end},
 		"client only":          {dash, projects(leaf(first, firstKey, end, x509.ExtKeyUsageClientAuth), two), roots, start, end},
 		"reused key":           {dash, projects(one, leaf(second, firstKey, end, server)), roots, start, end},
 		"missing issuer":       {dash, projects(one[:1], two), roots, start, end},
