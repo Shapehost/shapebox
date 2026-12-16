@@ -426,6 +426,25 @@ approval is spent even if the source comparison fails. Future publication
 must remain within this attempt and deadline. It cannot consume the
 approval again.
 
+## Rechecking the original helper and released resources
+
+At `3033d5c3c`, the [resource check](../../internal/hostruntime/stop_verification_resources_linux.go)
+compared the current boot, helper PID and start ticks with prepared
+ownership. It required absence of the operation's cgroup and network
+namespace before disk sync, after reading the sources and after syncing
+the workspace. An isolated owner with a shared pool must have no records
+for this operation. A restricted owner needs its own released allocation,
+including matching intent, active and release bytes. The claim cannot
+postdate preparation. The check compares the journal on both sides of
+kernel observation and does not remove a reused link or namespace.
+
+Fifteen Linux ARM64 tests covering the source and stop checks passed
+three shuffled runs. They included 17 resource cases, 22 disk cases and
+six independent clock comparisons. The fixtures use a real helper
+process identity, temporary journals and simulated network observations.
+The checks cannot exclude changes between observations. They provide no
+live guest, network enforcement or shutdown timing evidence.
+
 ## Remaining limits
 
 - Before connecting the private methods, exercise launch retention on a
