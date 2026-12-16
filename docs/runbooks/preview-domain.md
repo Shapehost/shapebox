@@ -267,3 +267,29 @@ both pins, address counts, the compiled suffix decision and
 `admission=false`. Complete the [operator checks](#operator-and-human-decisions)
 and collect independent public DNS, TLS and browser evidence before L17
 can pass.
+
+## Testing one customer domain with an existing product
+
+An operator can keep the existing product origin, for example
+`https://example.com`, when testing origin separation. No new public
+dashboard hostname is required for that check. The product owns its UI.
+The [server integration](../plans/completion/integrations.md) needs its
+own authorization and compatibility tests. An origin check does not
+qualify an iframe, a path prefix or delegated access.
+
+For a single test customer with a dedicated site, set the candidate
+base to `https://preview.example.net`. The current gateway has one
+base per installation. Restrict this test deployment to that customer.
+The [route API](../../internal/httpapi/preview.go) takes a key and port.
+Shapebox generates a 32-character hexadecimal label under the base.
+Configure DNS and TLS for `*.preview.example.net` only after verifying
+the gateway destination and completing the operator checks above.
+A customer-chosen alias cannot replace the generated hostname.
+
+Do not send other customers through this customer's domain. Supporting
+different bases on one installation requires verified control of each
+domain, an authorized project binding, certificate selection for that
+binding and checks at route creation, browser bootstrap and request time.
+Test cross-project refusal, loss of DNS control, certificate renewal and
+revocation of old sessions before changing a binding. Retired hosts
+must never be reassigned.

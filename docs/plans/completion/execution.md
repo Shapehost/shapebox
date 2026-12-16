@@ -4587,13 +4587,17 @@ at apply. No archive or installed node was changed.
 
 ## L17 domain review on 16 December
 
-The owner selected a preview subdomain on a separate registrable site.
-The preview origin diagnostic accepted the proposed dashboard and base.
-Tenant hosts still share a browser site. The corrected domain delegates
-to the DNS provider and serves an existing application. The preview
-base and a sample route returned NXDOMAIN. This does not establish
-zone availability. The [operator checklist](../../runbooks/preview-domain.md#operator-and-human-decisions)
-requires exclusive use of the registrable domain for previews.
-The candidate fails that requirement. The gateway target, wildcard
-DNS, TLS renewal, public suffix status and installed browser tests
-remain unverified. L17 stays held.
+The owner selected the existing product origin and a dedicated test
+site representing one customer. This replaces the earlier shared-site
+candidate. The operator configures previews for each deployment.
+The product integration requires customer-owned subdomains. The
+[current single-base test](../../runbooks/preview-domain.md#testing-one-customer-domain-with-an-existing-product)
+does not establish multi-customer domain selection.
+
+The product diagnostic passed site separation. Route hosts still share
+a browser site. Both authoritative servers returned NXDOMAIN for the
+base, wildcard and DNS challenge name before configuration. This does
+not verify zone contents or domain control. Thirteen focused local tests
+passed across previeworigin, previewgateway and httpapi, including
+refusal of another base and a customer alias. L17 remains held pending
+gateway ownership, DNS, public TLS, renewal and installed browser tests.
