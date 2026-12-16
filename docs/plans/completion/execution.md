@@ -3998,3 +3998,8 @@ recovery remain open for M0-08.
   against each read and resume. The Android acceptance package passed
   locally, including invalid frame times at simulated cycles 1 and 100.
   Installed Android cycles remain outstanding.
+
+The [timing replay](../../reports/m0-11-checkpoint-intervals-2026-12-16.md)
+at `aa68a8bd5` attributes 33.34% of the measured cycle time to the
+interval after observing running. It includes a deliberate guest sleep.
+The interval cannot establish downtime or interactive readiness.

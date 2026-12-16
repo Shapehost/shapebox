@@ -28,3 +28,11 @@ for `candidate-u9YLNuHQ` confirms the embedded agent, signed Ubuntu
 snapshot, file stream service and disk sizes. Compared with [15 December](desktop-rebuild-2026-12-15.md#candidate-evidence),
 the root digest changed and the data digest stayed the same. A single
 build cannot establish reproducibility. The candidate is unqualified.
+
+## Agent comparison after the acceptance changes
+
+At `07ba3d795af42322325a3ce9be2a5b31576f2674` the
+[agent build command](m2-image-review-2026-12-16.md#source-checks)
+using Go 1.27.3 and GOAMD64 v1 produced the same size and SHA-256
+as the signed input above. A byte comparison with the agent staged
+for the replacement Android build passed. This covers the agent only.
