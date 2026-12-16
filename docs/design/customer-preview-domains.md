@@ -399,3 +399,22 @@ The fixture uses real TLS over in-memory connections and calls the check
 directly. The installed gateway still needs to supply the route record,
 enforce session authorization and drain withdrawn streams. This check
 alone cannot interrupt a request already in progress.
+
+## Monitoring a dedicated connection while idle
+
+The internal [monitor](../../internal/previeworigin/customer_idle.go)
+takes one dedicated TLS connection, the admitted route and an independent
+attachment check. The caller supplies the earliest proof, session or
+attachment deadline. The monitor caps that lifetime at the certificate
+review window and respects parent cancellation. Renewal cannot extend this
+connection. Every half second it checks the attachment and the route.
+A separate timer cancels the attachment and closes the underlying transport
+if a check takes half a second. Closing the transport avoids waiting for
+a TLS close alert while a write is blocked. The monitor still needs bounded
+callbacks to finish joining.
+
+The installed gateway must provide the deadline, recheck before each
+traffic batch, discard pending bytes on refusal and release only the
+matching attachment after the node acknowledges closure. The dedicated
+connection fixture does not establish HTTP/2 multiplexing behavior or
+gateway coordination.

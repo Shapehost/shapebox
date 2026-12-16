@@ -4876,3 +4876,15 @@ pending generation and proof expiry each prevented admission on an open
 connection and prevented a new handshake. The fixture sends no HTTP
 responses. Installed forwarding, idle stream closure and browser evidence
 remain outstanding.
+
+## L17 idle connection rehearsal on 16 December
+
+At `866ff0db2`, three race-enabled previeworigin runs passed in 5.951
+seconds. Both vet configurations passed. The [idle fixture](../../../internal/previeworigin/customer_idle_test.go)
+used a verified TLS connection with concurrent reads and writes. It
+checked withdrawal on the second review, a stale generation, expiry,
+parent cancellation and a stalled callback. In the stall case the test
+withheld the callback result until the socket operations ended and the
+attachment was cancelled. The two-second test bound checks eventual
+closure. Precise installed latency and the [gateway checks](../../design/customer-preview-domains.md#monitoring-a-dedicated-connection-while-idle)
+remain open.
