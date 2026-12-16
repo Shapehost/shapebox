@@ -661,6 +661,10 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 		if e = f.rootHistoryAdmission(); e != nil {
 			return zero, e
 		}
+		// A successor route reserves compute against the retained owner.
+		if e = ctx.Err(); e != nil {
+			return zero, e
+		}
 		if e = f.writeRouteAt(fleet, s.OperationID, want); e != nil {
 			return zero, e
 		}

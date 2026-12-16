@@ -279,6 +279,9 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 				if e = f.admissionAt(fleet, entries, s.OperationID, false, s.RuntimeProfile); e != nil {
 					return z, e
 				}
+				if e = ctx.Err(); e != nil {
+					return z, e
+				}
 				return start(m)
 			}
 			if !os.IsNotExist(readErr) {
@@ -323,6 +326,13 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 			return z, e
 		}
 		v = snapshotRestoreRoute(f.p, s, uid, f.limits.GIDBase+uid-f.limits.UIDBase)
+	}
+	// Recheck after admission and history reads, before reserving a new
+	// route or advancing a previously interrupted restore.
+	if e = ctx.Err(); e != nil {
+		return z, e
+	}
+	if !exists {
 		if e = f.writeRouteAt(fleet, s.OperationID, v); e != nil {
 			return z, e
 		}

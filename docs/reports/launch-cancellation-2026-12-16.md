@@ -109,3 +109,31 @@ These checks cannot interrupt a blocking system call or establish what
 happened after dispatch. No automatic retry or post-exit verification
 attempt was enabled. Installed cancellation, cleanup and interrupted stop
 recovery remain open.
+
+## Restart and local snapshot restore routes
+
+At `db70d1372`, cancellation inside the fleet capacity check still
+allowed a restart route to reserve compute. A local restore published a
+new route, a snapshot reference and an owner record. A restore retry
+with a route already present also wrote the reference and owner record.
+
+Restart and restore now recheck cancellation after admission and history
+checks before publishing a route. The [Linux fixture](../../internal/hostruntime/fleet_route_cancel_linux_test.go)
+verified that the stopped owner kept 768 MiB of disk with no added
+compute. An already published restart retained its existing compute
+reservation. A canceled restore left a prior route intact and wrote no
+new reference or owner record. A fresh request using the same restore
+specification reached reference publication and blocked snapshot deletion.
+
+Three shuffled runs of the following selection passed on Linux ARM64
+with Go 1.27.3. The isolated container ran as UID 0 for journal ownership
+with no capabilities, network or host mounts.
+
+```sh
+go test -count=3 -shuffle=on -run '^TestFleetCanceled(CreateReservations|RestartRoute|SnapshotRestoreRoute)$' ./internal/hostruntime
+```
+
+The container could not change cloned disk ownership. The retry fixture
+therefore stops before cloning. It covers neither an already prepared
+disk pair nor a completed guest launch. An in-flight route write can
+still finish after cancellation. Existing recovery rules apply.
