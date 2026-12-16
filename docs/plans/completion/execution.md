@@ -1,6 +1,6 @@
 # Completion work, 13 December 2026
 
-**The 16 December [Linux window](../../reports/desktop-rebuild-2026-12-16.md) covers only image builds and cleanup.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 7 completed tasks including [M1-02](../../reports/m1-identity-2026-12-16.md) and [M1-03](../../reports/m1-packaging-2026-12-16.md), 41 tasks in progress and 2 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
+**The 16 December [Linux window](../../reports/desktop-rebuild-2026-12-16.md) ended after image builds and cleanup.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 7 completed tasks including [M1-02](../../reports/m1-identity-2026-12-16.md) and [M1-03](../../reports/m1-packaging-2026-12-16.md), 41 tasks in progress and 2 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
 
 ## Batch one
 
@@ -3949,10 +3949,12 @@ cancellation with verified resource release.
 
 ### Release provenance and Linux images on 16 December
 
-The [first minimal build](../../reports/desktop-rebuild-2026-12-16.md)
-passed the candidate verifier on lab02. The six-hour window covers
-building the images and cleanup. Installed workflow and independent
-two-host checks remain open.
+The [four Linux builds](../../reports/desktop-rebuild-2026-12-16.md)
+at `099cfea86` passed the candidate verifier. Each template reproduced
+both disks, the package list and APT inputs. The desktop comparison
+returned 1 on six metadata differences. The [inventory rehearsal](../../reports/rel12-inventory-signature-2026-12-16.md)
+used disposable keys. Lab02 was off by 09:54 UTC with all 32 markers
+preserved. Installed workflow and independent two-host checks remain open.
 
 At `501f55a62` the [release builder](../../../internal/releasebuild/supplychain.go)
 required the upstream pako attribution in the bundled README. Four

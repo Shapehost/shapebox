@@ -1,8 +1,10 @@
 # Linux guest agent comparison, 16 December 2026
 
 **M2-02 remains in progress.** Both [15 December Linux templates](desktop-rebuild-2026-12-15.md)
-contain the previous guest agent. Rebuild minimal and desktop from the selected release
-before using either for installed acceptance.
+contain the previous guest agent. The [16 December rebuilds](desktop-rebuild-2026-12-16.md)
+at `099cfea86` used the updated agent. Minimal and desktop each produced
+matching disk pairs twice. Six desktop metadata files differed. Verify
+the selected release against these candidates before installed acceptance.
 
 | Agent source | Bytes | SHA-256 |
 | --- | ---: | --- |

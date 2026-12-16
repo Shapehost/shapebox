@@ -54,3 +54,15 @@ The command does not change release format 4 or authorize installation.
 It makes no freshness claim. [REL-12](../security/findings-register.md#rel-12)
 remains open for production signatures, installed coverage and independent
 verification against the selected release.
+
+## Updated guest and both Compose architectures
+
+At `429fe729e`, repeating the example with
+`source_id=099cfea86a52a515d07a9c2e60eaacddbbc9894c` verified six
+records. The four [Linux documents](desktop-rebuild-2026-12-16.md#inventory-replay)
+precede the AMD64 and ARM64 Compose PostgreSQL inventories, in that
+order. The binary message had SHA-256
+`86bf9456581357562126f9fe1add264211fa2429303180d83477707d8f2dbd6a`.
+Both directions of signature substitution between the two revisions
+failed in three race runs. The disposable key and signature were removed.
+This rehearsal does not supply production signatures.
