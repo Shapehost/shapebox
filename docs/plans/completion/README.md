@@ -71,8 +71,16 @@ verified all six artifact hashes and stopped on staging time before
 enrollment. The second server and key were also removed. Managed Android
 has not booted in either drill. The [16 December guest build](execution.md#guest-build-comparison-on-16-december-2026)
 changed the agent after [mount verification fixes](execution.md#mount-and-android-evidence-on-16-december-2026).
-The 15 December disks remain tied to their earlier build. A fresh pair is
-required to exercise the updated agent.
+The earlier pair contains `3ef8ab89…`. The diagnostic build at `70acc5126`
+produced `5214cae0…`. [Metadata replay](execution.md#release-and-qualification-checks-on-16-december-2026)
+rejected pairing the old disk hashes with the agent from `7b0977342`.
+
+For M0-10, build a fresh B.3a disk pair and regenerate the initrd from
+the selected B.1 release. [Compare the retained manifest](../../runbooks/release-n-lab02-install-tooling.md#check-the-staged-disposable-build-guest)
+with the UUID-specific builder and B.1 agent. This check never opens
+the disks. Separately verify the root disk hash and read back the embedded
+agent against B.1. Only a synthetic ext4 image exercised this new readback
+procedure. All 100 installed Android cycles remain outstanding.
 
 ## Capability status
 
@@ -277,7 +285,7 @@ replacement has been authorized for dispatch.
 |---|---|
 | New Linux windows and equipment | The dual-boot parent is shared. Confirm power, time, resource reserve, current jobs and target ownership. Preserve unrelated VMs. The previous window does not carry over. |
 | Sustained test slots | [Lab02 cannot yield an automatic soak allocation](../../reports/release-n-capacity-2026-12-13.md#soak-allocation-preflight-on-14-december) with the current ladder and reserve. Earlier estimates allow 1–2 days per cycle run and about 3.5 days for smoke, review, 72 hours of uninterrupted load and reporting. Reserve cleanup time separately. Never splice shorter tests into a full soak. |
-| Android capacity | [All ten inputs matched offline](../../reports/m6-android-plan-2026-12-14.md#recovered-inputs-for-5319f8aec) for `5319f8aec`. The [new pair](../../reports/android-builder-2026-12-15.md) passed build and readback for `eb0a239a3`. Qualifying-node initrd evidence, installation and managed cycles are still required. Current contract minimum is 6 vCPU, 20.5 GiB available memory and 196.375 GiB free disk. Recalculate before allocation. The assessed lab cannot meet it. Sparse disks do not provide physical headroom. |
+| Android capacity | [All ten inputs matched offline](../../reports/m6-android-plan-2026-12-14.md#recovered-inputs-for-5319f8aec) for `5319f8aec`. The [15 December pair](../../reports/android-builder-2026-12-15.md) passed build and readback for `eb0a239a3`. The updated agent requires a fresh pair, qualifying-node initrd evidence, installation and managed cycles. Current contract minimum is 6 vCPU, 20.5 GiB available memory and 196.375 GiB free disk. Recalculate before allocation. The assessed lab cannot meet it. Sparse disks do not provide physical headroom. |
 | Second compute host | Confirm an independent physical failure domain, CPU compatibility, storage headroom, fencing and host identity. A sibling VM can test coordination only. |
 | Storage, witness and recovery | Prepare the agreed MinIO environment, a distinct recovery target, independent witness, disposable test credentials and wrapped off-host custody. Keep production credentials outside agent briefs. |
 | Identity and preview | Keep local sign-in available. Verify MFA after provider selection. Check [the preview base](../../runbooks/preview-domain.md), certificate and public suffix plan separately for each deployment. No external exposure during preparation. |
