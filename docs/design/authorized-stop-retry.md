@@ -264,9 +264,35 @@ refusal. No check writes a record, spends approval, retries guest disk
 reads or clears the fence.
 Reboot inventory still refuses an unfinished shutdown.
 
+## Retained disk and directory comparison
+
+The [private ownership check](../../internal/hostruntime/stop_verification_owner_linux.go)
+compares the original helper's in-memory prepared record with the running
+observation, both profiles, the locked workspace and the retained jail
+descriptor. It checks the workspace name for drift and walks beneath the
+lock to the work directory, jail and both disks without crossing mounts or
+following links. Each disk must be the prepared device and inode with
+the recorded size, runtime UID and GID, mode 0600 and a single link.
+Metadata-only descriptors avoid disk reads and device I/O.
+
+Two walks must agree. Keep the first observation under the original lock
+and compare it again after blocking work. The comparison ignores access
+times. It can detect metadata changes between reads but cannot prove
+contents, exclude a later swap or establish uninterrupted ownership before
+the first read. No runtime path calls it or spends a retry.
+
+The [Linux fixtures](../../internal/hostruntime/stop_verification_owner_linux_test.go)
+exercise the unchanged pair and refusal after directory, descriptor,
+profile, metadata or session changes. Cases include identical replacement
+files, exchanged disks, a FIFO, links and a replacement work directory
+containing the original jail. These are temporary files and a simulated
+guest. Installed recovery remains open.
+
 ## Remaining limits
 
-- Before connecting the private methods, implement physical ownership revalidation,
+- Before connecting the private methods, verify durable prepared and
+  launched records, owner routing, network and cgroup absence, disk
+  sync, source hashes and workspace sync. Implement approval
   delivery, current-key verification and publication barriers above.
   Select the retry delay and deadline from installed measurements. The
   [current budgets](../../internal/hostruntime/persistent_source_linux.go)
