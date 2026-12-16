@@ -76,15 +76,8 @@ class BuildInfo(unittest.TestCase):
                 review.modules('shapebox', data)
 
     def test_programs_match_manifest_before_binary_inspection(self):
-        entries = []
-        for number, binary in enumerate(fixture.BINS, 1):
-            entries.append(dict(path='bin/' + binary, size=number, sha256='c' * 64))
-            doc = fixture.inventory(binary)
-            doc['packages'][0].update(
-                licenseDeclared='Apache-2.0', licenseConcluded='NOASSERTION',
-                comment=(f"Shipped binary, {number} bytes. The project's own source is licensed Apache-2.0 "
-                         "(LICENSE and NOTICE at the archive root); the components below keep their own licences."))
-            self.files['sbom/' + binary + '.spdx.json'] = json.dumps(doc).encode()
+        entries, documents = fixture.program_documents()
+        self.files.update(documents)
 
         def compare(version='v1.0.0', files=entries):
             manifest = json.dumps(dict(version=version, files=files)).encode()
@@ -98,6 +91,11 @@ class BuildInfo(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'program identity'):
                 compare(version='v1.0.1')
             for index, binary in enumerate(fixture.BINS):
+                for field, value in [('size', 0), ('mode', 0o644)]:
+                    changed = deepcopy(entries)
+                    changed[index][field] = value
+                    with self.subTest(binary=binary, field=field), self.assertRaisesRegex(ValueError, 'manifest entry'):
+                        compare(files=changed)
                 for field, value in [('size', 100), ('sha256', 'd' * 64)]:
                     changed = deepcopy(entries)
                     changed[index][field] = value

@@ -1,4 +1,5 @@
 """Local Git and staged program checks for the unsigned smoke test."""
+from contextlib import ExitStack
 import hashlib
 import json
 from pathlib import Path
@@ -13,6 +14,40 @@ import release_source_smoke as smoke
 
 
 class LocalSource(unittest.TestCase):
+    def test_vendor_payloads_use_staged_control_plane_and_selected_git_source(self):
+        head = 'a' * 40
+        source = {path: path.encode() for path in smoke.PUBLIC_PATHS}
+
+        def git(*args):
+            if args == ('rev-parse', 'HEAD'):
+                return head.encode()
+            return args[2].removeprefix(head + ':').encode()
+
+        with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+            stage = Path(work)
+            (stage / 'sbom').mkdir()
+            for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES', *smoke.BINARIES):
+                (stage / name).write_bytes(name.encode())
+            for name in smoke.BINARIES:
+                (stage / 'sbom' / (name + '.spdx.json')).write_bytes((name + '-spdx').encode())
+            stack.enter_context(patch.object(smoke, 'git', side_effect=git))
+            stack.enter_context(patch.object(subprocess, 'run')).return_value.stdout = b'{"GOMODCACHE":"m","GOROOT":"g"}'
+            for name in ('check_program', 'modules', 'check_go_notices', 'check_texts'):
+                stack.enter_context(patch.object(smoke, name))
+            notices = stack.enter_context(patch.object(smoke, 'check_notices', return_value={'browser_licences': 4}))
+            vendor = stack.enter_context(patch.object(smoke, 'check_vendor', return_value=63))
+            notices.side_effect = ValueError('notice mismatch')
+            with self.assertRaisesRegex(ValueError, 'notice mismatch'):
+                smoke.compare(head, stage, stage)
+            vendor.assert_not_called()
+            notices.side_effect = None
+            result = smoke.compare(head, stage, stage)
+            vendor.assert_called_once_with(head, source, b'control-plane-spdx')
+            self.assertEqual(result['vendor_payloads'], 63)
+            vendor.side_effect = ValueError('vendor mismatch')
+            with self.assertRaisesRegex(ValueError, 'vendor mismatch'):
+                smoke.compare(head, stage, stage)
+
     def test_require_exact_checkout_before_inspection(self):
         head = 'a' * 40
         with patch.object(smoke, 'git', return_value=(head + '\n').encode()) as git:

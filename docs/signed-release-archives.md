@@ -191,6 +191,15 @@ both generated documents. No shipped program runs. The check is separate
 from public availability, licence review and signature verification.
 See the [local results](reports/m7-05-go-notices-2026-12-16.md#offline-build-information).
 
+If you retained the eight metadata files but removed the extracted programs,
+append `--archive "$ARCHIVE"` to the same command. Keep `--extracted`
+pointing to the verified metadata directory. The [archive reader](../scripts/lab/release_source_archive.py)
+checks the compressed size and SHA-256 before inspection. It streams the
+ordered USTAR entries, checks their headers, contents and padding against
+the release format and manifest, and rejects trailing data. It writes one
+temporary program at a time and removes it after inspection. Keep both
+inputs unchanged throughout the check.
+
 To check Go licence and NOTICE text too, append
 `--module-cache "$GOMODCACHE"` with an absolute path to the populated
 local Go module cache. Use an intact trusted Go installation with
@@ -219,7 +228,8 @@ python3 -IB scripts/lab/release_source_check.py \
 The checker supports the current Linux AMD64 format 4 and reviewed noVNC
 1.7.0 patch set. Before contacting GitHub it compares eight extracted files
 with the authenticated manifest. These are the five SPDX documents,
-`LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`. It reads the public main reference
+`LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`. It compares each SPDX program with the manifest, including the version,
+size, digest and licence declarations. It reads the public main reference
 and downloads ten files over anonymous HTTPS with no redirects.
 It compares the five files above, three additional licence files for
 pako, xterm.js and addon-fit, and two version records with Git at the
@@ -254,8 +264,12 @@ or a different upstream URL stops the build even if the README matches
 the digest in the provenance file. Repeat the publication check against
 the public source for the selected release.
 
-The checker verifies the pako README digest against that provenance and compares
-the README and five manifest digests with SPDX. The two generated
+The [vendor comparison](../scripts/lab/release_source_vendor.py) reads
+the full browser directory from local Git at the release commit. It checks
+the two provenance records and compares every listed payload with its
+recorded digest and SPDX entry. Missing or extra paths fail the check.
+`vendor_payloads` counts those payloads, excluding the two records.
+Only the ten public inputs above are downloaded. The two generated
 outputs can agree on an incorrect version, so both must match source.
 Each browser component must appear exactly once across all `Applies to:`
 groups, even when another heading lists a different version.

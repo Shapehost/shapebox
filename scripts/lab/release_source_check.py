@@ -14,9 +14,11 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_source_buildinfo import check_manifest_programs
 from release_source_manifest import check_manifest, git, read_manifest
 from release_source_go import check_go_notices
 from release_source_notices import PUBLIC_PATHS, check_notices
+from release_source_vendor import check_vendor
 
 REPO = 'Shapehost/shapebox'
 REF = 'refs/heads/main'
@@ -41,6 +43,7 @@ def fetch(host, path):
 
 def compare(manifest, pin, extracted):
     commit, files = check_manifest(manifest, pin, extracted)
+    check_manifest_programs(manifest, files)
     go_checks = check_go_notices(commit, files, git('cat-file', 'blob', commit + ':go.sum'))
     ref = json.loads(fetch('api.github.com', '/repos/' + REPO + '/git/ref/heads/main'))
     if not isinstance(ref, dict) or ref.get('ref') != REF or not isinstance(ref.get('object'), dict):
@@ -59,9 +62,11 @@ def compare(manifest, pin, extracted):
     if any(public[name] != files[name] for name in ('LICENSE', 'NOTICE')):
         raise ValueError('release differs from public source')
     checks = check_notices(commit, public, files['THIRD_PARTY_NOTICES'], files['sbom/control-plane.spdx.json'])
+    vendor_payloads = check_vendor(commit, public, files['sbom/control-plane.spdx.json'])
     return dict(checked_utc=datetime.now(timezone.utc).isoformat(), public_ref=REF, public_tip=tip,
                 source_commit=commit, source_url='https://github.com/' + REPO + '/commit/' + commit,
                 manifest_sha256=pin, review_required=True, notice_checks=checks, go_checks=go_checks,
+                vendor_payloads=vendor_payloads,
                 public_sha256={k: hashlib.sha256(v).hexdigest() for k, v in public.items()})
 
 
