@@ -3,8 +3,10 @@
 The [offline command](../../scripts/release/inventory-signature/main.go)
 verifies a detached Ed25519 signature over four reviewed SPDX records.
 The [15 December guest build](desktop-rebuild-2026-12-15.md) supplies
-minimal and desktop inventories and a companion with the disk digests
-and historical runtime. The [Compose PostgreSQL record](rel12-compose-postgres-2026-12-14.md)
+minimal and desktop inventories with root image digests and a runtime
+comparison covering the kernel, Firecracker, jailer and guest agent.
+The four-record signature excludes the separate root and data disk
+companion. The [Compose PostgreSQL record](rel12-compose-postgres-2026-12-14.md)
 covers a separate ARM64 development image. These records do not describe
 a single installed system. Android is outside this set.
 
