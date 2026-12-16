@@ -751,6 +751,22 @@ class Format4Registration(unittest.TestCase):
         self.invoke(refused=True)
         self.invoke('template-v4', refused=True)
 
+    def test_template_rechecks_release_agent_and_initrd_after_policy_registration(self):
+        result = self.invoke(directory='specs')
+        policy = ra.read_json(self.root / 'specs/artifact-policy.json')
+        policy.update(id='policy', manifest_sha256=result['manifest_sha256'])
+        self.write(self.receipt, json.dumps(policy).encode())
+        self.invoke('template-v4', directory='matched')
+
+        # Keep the original valid receipt while only the replay changes.
+        with patch.dict(self.plan, guest_agent_sha256=H('d')):
+            self.invoke('template-v4', refused=True)
+        with patch.dict(self.plan['artifacts'], initrd={'sha256': H('e')}):
+            self.invoke('template-v4', refused=True)
+        with patch.dict(self.plan['artifacts']):
+            del self.plan['artifacts']['initrd']
+            self.invoke('template-v4', refused=True)
+
     def test_rejects_cross_release_and_cross_node_inputs(self):
         for obj, key, wrong in [(self.plan, 'guest_agent_sha256', H('d')), (self.plan, 'restore', False),
                                 (self.plan['node'], 'expected_node_id', 'b' * 32),
