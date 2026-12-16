@@ -21,6 +21,7 @@ type stopVerificationPin struct {
 	spent    bool
 	owner    *stopOwnerPin
 	journals *stopJournalPin
+	launch   stopLaunchPin
 }
 
 func (p *stopVerificationPin) currentLocked() bool {
@@ -46,9 +47,13 @@ func (a *stopVerificationAttempt) pinBindingLocked() (*stopVerificationPin, erro
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
+	p.launch, err = p.readLaunchLocked()
+	if err != nil || !p.launchMatchesLocked() {
+		return nil, ErrRecoveryRequired
+	}
 	p.journals, err = a.pinJournalsLocked()
 	if err != nil || !inventorySameStat(p.owner.workspace, p.journals.root) ||
-		p.owner.recheckLocked() != nil || !p.currentLocked() {
+		!p.recheckLaunchLocked() || p.owner.recheckLocked() != nil || !p.currentLocked() {
 		return nil, ErrRecoveryRequired
 	}
 	return p, nil
@@ -57,8 +62,8 @@ func (a *stopVerificationAttempt) pinBindingLocked() (*stopVerificationPin, erro
 func (p *stopVerificationPin) recheckLocked() error {
 	if !p.currentLocked() || p.owner == nil || p.journals == nil ||
 		p.owner.attempt != p.attempt || p.journals.attempt != p.attempt ||
-		p.owner.recheckLocked() != nil || p.journals.recheckLocked() != nil ||
-		p.owner.recheckLocked() != nil || !p.currentLocked() {
+		p.owner.recheckLocked() != nil || !p.recheckLaunchLocked() || p.journals.recheckLocked() != nil ||
+		!p.recheckLaunchLocked() || p.owner.recheckLocked() != nil || !p.currentLocked() {
 		return ErrRecoveryRequired
 	}
 	return nil
