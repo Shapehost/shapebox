@@ -45,6 +45,7 @@ type Driver struct {
 	admitted               time.Time
 	forkAdmission          machines.Machine
 	forkUnverified         bool
+	templatePolicyID       string
 	snapshotManifestSHA256 string
 	snapshotID             string
 	snapshotCommandSHA256  string
@@ -538,7 +539,10 @@ func (d *Driver) stepTemplate(ctx context.Context) error {
 		return errStop
 	}
 	shape := hostruntime.AndroidRuntimeShape()
-	d.check("M6-01.template_shape", "template discovery", "pinned Android runtime shape", t.Spec.RuntimeProfile != nil && *t.Spec.RuntimeProfile == shape, fmt.Sprintf("%+v", t.Spec.RuntimeProfile))
+	d.check("M6-01.template_shape", "template discovery", "pinned Android runtime shape and a declared artifact policy",
+		t.Spec.ArtifactPolicyID != "" && t.Spec.ValidRuntimeProfile() && t.Spec.RuntimeProfile != nil && *t.Spec.RuntimeProfile == shape,
+		fmt.Sprintf("%+v", t.Spec.RuntimeProfile))
+	d.templatePolicyID = t.Spec.ArtifactPolicyID
 	l := t.Android.Limitations
 	d.check("M6-05.limitations", "ADB exposure policy", "raw_adb=false, adb_exposure=guest_loopback_only, x86_64 only, no Google services", !l.RawADB && l.ADBExposure == "guest_loopback_only" && reflect.DeepEqual(l.NativeABIs, []string{"x86_64"}) && !l.GooglePlayServices && !l.ARMTranslation, fmt.Sprintf("raw_adb=%t exposure=%s abis=%v", l.RawADB, l.ADBExposure, l.NativeABIs))
 	d.check("M6-03.template_disclosure", "fork disclosure", "fixed fork disclosure, snapshot disks and writable mounts", reflect.DeepEqual(t.Android.ForkDisclosure, androidruntime.AndroidForkDisclosure()) && reflect.DeepEqual(t.Android.SnapshotDisks, androidruntime.SnapshotDisks()) && reflect.DeepEqual(t.Android.WritableMounts, androidruntime.WritableMounts()), fmt.Sprintf("copied=%v disks=%v", t.Android.ForkDisclosure.Copied, t.Android.SnapshotDisks))
@@ -872,6 +876,8 @@ func (d *Driver) snapshotMatches(s machines.Snapshot) bool {
 	}
 	c := s.Command
 	return c.Valid() && c.Action == "create" && s.ID == d.snapshotID && c.SnapshotID == s.ID &&
+		c.ArtifactPolicyID == d.templatePolicyID && c.KernelSHA256 == hostruntime.AndroidKernelSHA256 &&
+		c.RuntimeProfile != nil && *c.RuntimeProfile == hostruntime.AndroidRuntimeShape() &&
 		s.SourceMachineID == d.source.ID && c.SourceMachineID == s.SourceMachineID &&
 		s.ProjectID == d.Config.Project && c.ProjectID == s.ProjectID &&
 		s.NodeID == c.SourceNodeID && s.CreateOperationID == c.OperationID &&
@@ -906,7 +912,12 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 		if !d.snapshotMatches(s) {
 			return false, "", errors.New("snapshot does not match admitted capture")
 		}
-		if s.State == "ready" && (s.Manifest == nil || !s.Manifest.Valid() || s.Manifest.SHA256() != s.ManifestSHA256 || s.Manifest.Command.SHA256() != d.snapshotCommandSHA256) {
+		// The generic manifest checks the combined budget. The persistent
+		// Android builder fixes each logical disk size independently
+		// (scripts/lab/android_persistent_acceptance.py, GEOMETRY).
+		if s.State == "ready" && (s.Manifest == nil || !s.Manifest.Valid() ||
+			s.Manifest.Root.Bytes != 4<<30 || s.Manifest.Data.Bytes != 8<<30 ||
+			s.Manifest.SHA256() != s.ManifestSHA256 || s.Manifest.Command.SHA256() != d.snapshotCommandSHA256) {
 			return false, "", errors.New("snapshot disk manifest does not match capture")
 		}
 		if s.State == "deleted" || s.State == "deleting" {
