@@ -12,11 +12,15 @@ import (
 )
 
 func TestReleaseMetadataWithoutArchive(t *testing.T) {
-	files := completeReceiptFiles([]receiptFile{{"bin/node-agent", 0755, []byte("node agent\n")}})
+	const service = "share/systemd/shapebox-control-plane.service"
+	files := completeReceiptFiles([]receiptFile{
+		{"bin/node-agent", 0755, []byte("node agent\n")},
+		{service, 0644, []byte("[Unit]\n")},
+	})
 	args, m := signedReceiptRelease(t, files)
 	dir := filepath.Join(filepath.Dir(args[2]), "metadata")
 	for _, f := range files {
-		if strings.HasPrefix(f.path, "bin/") {
+		if strings.HasPrefix(f.path, "bin/") || f.path == service {
 			continue
 		}
 		path := filepath.Join(dir, f.path)
@@ -46,8 +50,8 @@ func TestReleaseMetadataWithoutArchive(t *testing.T) {
 		t.Fatalf("unexpected metadata receipt: %v %s", err, out.String())
 	}
 	for _, f := range got.Files {
-		if strings.HasPrefix(f.Path, "bin/") {
-			t.Fatal("executable reported as verified")
+		if strings.HasPrefix(f.Path, "bin/") || f.Path == service {
+			t.Fatal("payload reported as verified")
 		}
 	}
 	refuse := func(a []string) {
