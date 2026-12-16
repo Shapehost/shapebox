@@ -472,8 +472,9 @@ successful status and ordered assertions. A 100-cycle run must include
 100 suspend, resume and resume-to-frame samples and 99 collections.
 Collection starts in cycle 2. Suspend, resume and collection durations must
 match their per-cycle entries. Each resume-to-frame duration must be at
-least the time to observe the machine running in that cycle. Teardown
-must have completed successfully.
+least the time to observe the machine running in that cycle. The frame must
+arrive by the app state assertion for that cycle. Teardown must have
+completed successfully.
 The driver records the start admission before polling. A cold restart
 keeps the original disk owner and advances the machine generation with a
 fresh operation and assignment. The running inventory must match that
@@ -513,6 +514,43 @@ when the interval is wide.
 The driver repeats these checks before issuing a pass. Older version 1
 reports without the sample remain readable, but the skew alone cannot
 reconstruct the host interval. See the [clock tests](../reports/m0-10-checkpoint-identity-2026-12-14.md#resume-clock-evidence).
+
+For an offline consistency check, use the original driver output (up to
+8 MiB, including its final newline). Supply the digest recorded at capture,
+the run and admission IDs from independent records, and the planned values
+from the reviewed configuration. Use zero for omitted dwell or tolerance.
+
+```sh
+go run ./cmd/android-acceptance review-clock \
+  --report-sha256 "$REPORT_SHA256" --run "$RUN_ID" \
+  --machine "$MACHINE_ID" --owner "$SOURCE_CREATE_OPERATION_ID" \
+  --cycles 100 --dwell-seconds 5 --tolerance-ms 5000 < "$OUTPUT/report.json"
+```
+
+The driver and reviewer require each recorded dwell to reach the configured
+minimum (five seconds by default). The interval between the suspend
+and resume assertions must contain the entire measured dwell. The cycle
+must still leave time for verification and collection after the resume
+assertion. Both comparisons allow one nanosecond for rounding. A sequence
+of identical assertion timestamps cannot establish the dwell.
+Negative or overflowing dwell settings
+are refused. Both compare the expected tolerance and observed signed skew
+in each clock assertion with the raw sample. These readings measure guest
+wall time. They cannot establish guest uptime.
+
+The reviewer checks cycle order, operation coverage, phase timing and final
+cleanup assertions. It recomputes cycle, suspend, resume and collection
+summaries from the individual durations. The driver also retains every
+`checkpoint_resume_to_frame` value in cycle order, even above ten cycles.
+The reviewer recomputes that summary and checks each frame against the
+resume duration and the time available in its cycle. The final input and
+collection assertions must fall within one cycle duration of the suspend
+assertion. Reports missing individual frame times cannot pass this review.
+
+The reviewer cannot replay the observer scan. A two-cycle pilot
+reports `m0_10_count_met=false`. Even a consistent 100-cycle report yields
+`installed_acceptance=false` because this check alone cannot establish
+installed provenance or qualify the guest.
 
 ### Checkpoint receipt validation
 
