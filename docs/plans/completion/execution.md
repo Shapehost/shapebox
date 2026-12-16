@@ -2920,3 +2920,19 @@ passed Prometheus 2.55.1 and 3.7.3 rule tests and the example warning
 route check. The warning starts after a minute above zero. The 24-hour
 operator deadline starts at revocation. No credential was rotated and
 no notification was delivered. Both holder findings remain open.
+
+### Publication credential reports
+
+**S24, SNP-06 and SNP-13.** The [holder inventory](../../reports/s24-holder-inventory-2026-12-14.md)
+now supports an optional access key ID digest. Migration 0103 adds a nullable
+field without populating historical rows. Local PostgreSQL 16.16 runs with
+the race detector passed 17 migration tests and 93 publication tests.
+The [upgrade guide](../../operator/upgrade.md) covers the order of deployment.
+The managed installer test verified that the plan and generated backend
+exclude credential bytes and their digests.
+
+Administrators can compare the latest node report with its reported backend,
+role and time. A later poll without a digest clears the value. The report
+cannot prove which credential a historical holder used or whether the
+provider disabled it. The [rotation procedure](../../operator/publications.md#credential-rotation-report)
+still applies. Installed rotation and enforcement checks remain open.
