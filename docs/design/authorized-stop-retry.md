@@ -409,10 +409,19 @@ root with permission to change fixture ownership.
 go test -count=3 -shuffle=on -run '^TestStopVerificationDiskSync$' -v ./internal/hostruntime
 ```
 
-This method has no runtime caller. It neither reads the source images
-nor publishes a stop result. The same approval cannot be spent again
-for those later steps. A future implementation must keep all verification
-inside one attempt under the same deadline.
+After both syncs, the helper reads both source images under the earlier
+of the signed deadline, caller deadline and ordinary source budget.
+It joins both workers before returning, checks the retained pair again,
+then syncs the pinned operation directory and locked workspace. A change
+during either directory sync refuses the result. The successful fixture
+measures one complete read of each small source. Separate cases change
+each source after the retained disk syncs and verify that neither
+directory barrier runs.
+
+This method has no runtime caller and publishes no stop result. The
+approval is spent even if the source comparison fails. Future publication
+must remain within this attempt and deadline. It cannot consume the
+approval again.
 
 ## Remaining limits
 

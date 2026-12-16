@@ -9,10 +9,10 @@ import (
 )
 
 // Private barrier only. The caller holds m.mu and the original workspace
-// lock. Success proves neither source integrity nor permission to publish.
+// lock. Success does not authorize publication.
 // Generic cleanup can also mark the slot spent, so only a successful spend
 // in this call permits any verification I/O.
-func (m *PersistentManager) syncStopVerificationDisksLocked(ctx context.Context, public string, approval executiongrant.StopVerificationApproval) (result error) {
+func (m *PersistentManager) verifyStopStorageLocked(ctx context.Context, public string, approval executiongrant.StopVerificationApproval) (result error) {
 	if m == nil {
 		return ErrRecoveryRequired
 	}
@@ -77,6 +77,32 @@ func (m *PersistentManager) syncStopVerificationDisksLocked(ctx context.Context,
 		if durableSyncFD(fd, "stop-verification:"+names[i]) != nil || !current() {
 			return ErrRecoveryRequired
 		}
+	}
+	// The signed deadline bounds both fresh reads. Neither worker can
+	// outlive this call, even on cancellation or a digest mismatch.
+	readCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	stop := context.AfterFunc(m.ctx, cancel)
+	defer stop()
+	if verifyPersistentSources(readCtx, a.session.p) != nil || !current() {
+		return ErrRecoveryRequired
+	}
+	// Sync the same per-operation work directory as ordinary Stop,
+	// resolving beneath the retained workspace lock rather than a path.
+	work, err := deleteOpen(int(p.lock.Fd()), "persistent-disks/"+p.session.id)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	defer func() {
+		if unix.Close(work) != nil || !live() {
+			result = ErrRecoveryRequired
+		}
+	}()
+	var st unix.Stat_t
+	if unix.Fstat(work, &st) != nil || !inventorySameStat(st, p.owner.work) || !current() ||
+		durableSyncFD(work, "stop-verification-work") != nil || !current() ||
+		durableSyncFD(int(p.lock.Fd()), "stop-verification-workspace") != nil || !current() {
+		return ErrRecoveryRequired
 	}
 	return nil
 }

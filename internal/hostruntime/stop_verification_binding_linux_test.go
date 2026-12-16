@@ -26,7 +26,8 @@ func stopBindingFixture(t *testing.T) (*stopVerificationAttempt, *authorizedShut
 	check(err)
 	t.Cleanup(func() { lock.Close() })
 	m.lock = lock
-	s.p = Profile{Workspace: ws, UID: o.RuntimeUID, GID: o.RuntimeGID}
+	s.p, _ = smokeSourcePair(t)
+	s.p.Workspace, s.p.UID, s.p.GID = ws, o.RuntimeUID, o.RuntimeGID
 	m.p = s.p
 	o.ProfileSHA256 = profileHash(m.p)
 	o.RuntimeProfileSHA256 = m.p.RuntimeShape().SHA256()

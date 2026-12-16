@@ -34,6 +34,14 @@ func TestStopVerificationDiskSync(t *testing.T) {
 		{"change_launch", 1, true},
 		{"change_root_after_data", 2, true},
 		{"cancel_after_data", 2, true},
+		{"root_digest", 2, true},
+		{"data_digest", 2, true},
+		{"work_error", 2, true},
+		{"workspace_error", 2, true},
+		{"expire_after_workspace", 2, true},
+		{"cancel_after_work", 2, true},
+		{"expire_after_work", 2, true},
+		{"change_data_after_work", 2, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -66,13 +74,50 @@ func TestStopVerificationDiskSync(t *testing.T) {
 
 				prev := durableHook
 				defer func() { durableHook = prev }()
-				syncs := 0
+				syncs, workSyncs, workspaceSyncs := 0, 0, 0
 				durableHook = func(op durableOp) error {
 					if !a.spent {
 						t.Fatal("verification I/O before approval spend")
 					}
 					if op.Kind != "fsync" && op.Kind != "dirfsync" {
 						t.Fatal("unexpected journal mutation", op)
+					}
+					if op.Label == "stop-verification-workspace" {
+						if !op.Done {
+							workspaceSyncs++
+							if workSyncs != 1 || op.Kind != "dirfsync" || op.FD != int(a.lock.Fd()) {
+								t.Fatal("wrong workspace sync")
+							}
+							if tc.name == "workspace_error" {
+								return unix.EIO
+							}
+						} else if tc.name == "expire_after_workspace" {
+							time.Sleep(executiongrant.MaxLifetime)
+						}
+						return nil
+					}
+					if op.Label == "stop-verification-work" {
+						if !op.Done {
+							workSyncs++
+							id, _, err := ownershipObjectFD(op.FD)
+							check(err)
+							if op.Kind != "dirfsync" || syncs != 2 || id != s.ownership.Work {
+								t.Fatal("wrong work directory or sync order")
+							}
+							if tc.name == "work_error" {
+								return unix.EIO
+							}
+						} else {
+							switch tc.name {
+							case "cancel_after_work":
+								cancel()
+							case "expire_after_work":
+								time.Sleep(executiongrant.MaxLifetime)
+							case "change_data_after_work":
+								check(os.Chtimes(data, time.Unix(1, 0), time.Unix(1, 0)))
+							}
+						}
+						return nil
 					}
 					if !strings.HasPrefix(op.Label, "stop-verification:") {
 						return nil
@@ -109,12 +154,39 @@ func TestStopVerificationDiskSync(t *testing.T) {
 						}
 					} else if tc.name == "change_root_after_data" {
 						check(os.Chtimes(filepath.Join(s.jail, "root.ext4"), time.Unix(1, 0), time.Unix(1, 0)))
+					} else if tc.name == "root_digest" {
+						check(os.WriteFile(s.p.RootFS.Path, []byte("ROOT"), 0600))
+					} else if tc.name == "data_digest" {
+						check(os.WriteFile(s.p.DataDisk.Path, []byte("DATA"), 0600))
 					} else if tc.name == "cancel_after_data" {
 						cancel()
 					}
 					return nil
 				}
-				err = m.syncStopVerificationDisksLocked(ctx, signer.PublicKey(), approval)
+				metrics := new(GenerationMetrics)
+				_, err = metrics.Measure(ctx, "stop", func(run context.Context) (GenerationObservation, error) {
+					return GenerationObservation{}, m.verifyStopStorageLocked(run, signer.PublicKey(), approval)
+				})
+				expectedWork := 0
+				expectedWorkspace := 0
+				if tc.name == "exact" || tc.name == "workspace_error" || tc.name == "expire_after_workspace" {
+					expectedWorkspace = 1
+				}
+				if workspaceSyncs != expectedWorkspace {
+					t.Fatalf("workspace sync count %d want %d", workspaceSyncs, expectedWorkspace)
+				}
+				if expectedWorkspace == 1 || strings.HasSuffix(tc.name, "work") || tc.name == "work_error" {
+					expectedWork = 1
+					checks := metrics.Snapshot().Artifacts[generationOperationIndex("stop")]
+					for _, role := range []int{rootDiskRole, dataDiskRole} {
+						if c := checks[role]; c.Count != 1 || c.Outcomes[0] != 1 || c.Bytes != 4 {
+							t.Fatalf("incomplete source check %d: %+v", role, c)
+						}
+					}
+				}
+				if workSyncs != expectedWork {
+					t.Fatalf("work sync count %d want %d", workSyncs, expectedWork)
+				}
 				if tc.name == "exact" {
 					check(err)
 				} else if err != ErrRecoveryRequired {
@@ -126,7 +198,7 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				if tc.spent {
 					fresh, err := signer.SignStopVerification(a.request, time.Now())
 					check(err)
-					if err := m.syncStopVerificationDisksLocked(t.Context(), signer.PublicKey(), fresh); err != ErrRecoveryRequired {
+					if err := m.verifyStopStorageLocked(t.Context(), signer.PublicKey(), fresh); err != ErrRecoveryRequired {
 						t.Fatal("replayed challenge", err)
 					}
 				}
