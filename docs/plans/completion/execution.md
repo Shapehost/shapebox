@@ -2984,3 +2984,17 @@ The local Linux installer regression exercised the plan reader with
 explicit false, null, duplicate, case-variant and escaped options.
 The lab verifier also rejects a destination change between its namespace
 check and reopening the backend. No provider operation ran.
+
+### Integrated restore checks on 16 December 2026
+
+At `56c40552f` the restore tests interrupt a manifest read after one byte
+during the first lookup and again in a separate case after scratch creation.
+Both formats reported an unreadable store on each of five attempts. No
+failure counted toward abort. No disk write, seal or startup was allowed.
+Restoring normal reads produced one sealed disk pair.
+
+At `026660032` an isolated Linux arm64 run passed 48 top-level tests
+without skips. These covered restore, collection, credential reporting
+and backend configuration. The combined source passed register counts,
+documentation tests and native and Linux AMD64 vet. This leaves M4-02
+open for recovery on another host while the first is unavailable.
