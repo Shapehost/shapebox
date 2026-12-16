@@ -2945,3 +2945,17 @@ removal, the restored database matched 50,000 operations, 100,000
 transitions, 150,000 delivered events and 20,000 project memberships.
 Both clusters shut down. This local run does not measure recovery on a
 second physical host.
+
+Two additional PostgreSQL tests at `b12729138` passed with the race
+detector. A collector received work without the key ID digest in its
+handoff. Withdrawal blocked progress and completion and preserved the
+remote hold. The administrator still saw the last reported digest after
+withdrawal. The audit rows for the holder changes excluded both the
+digest and the key ID field name.
+
+The installer and standalone backend now reject ambiguous reporting
+options before decoding can discard duplicate or aliased fields.
+The local Linux installer regression exercised the plan reader with
+explicit false, null, duplicate, case-variant and escaped options.
+The lab verifier also rejects a destination change between its namespace
+check and reopening the backend. No provider operation ran.
