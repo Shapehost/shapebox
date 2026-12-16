@@ -42,7 +42,9 @@ func ins45Run() {
 		}
 		return strings.ReplaceAll(e.Error(), " ", "_")
 	}
-	ins45RunMounts(os.Stdout, selfProbeMounts())
+	if err := ins45RunMounts(os.Stdout, selfProbeMounts()); err != nil {
+		failUnitProbeMounts(err)
+	}
 	socket := os.Getenv(ins45RunSocket)
 	for _, dir := range strings.Fields(os.Getenv(ins45RunCreate)) {
 		path := filepath.Join(dir, fmt.Sprintf("ins45-%d", os.Getpid()))
@@ -370,21 +372,30 @@ func rootMountShared(t *testing.T) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return mounts.top["/"].shared
+	root, err := mounts.topAt("/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root.shared
 }
 
-func ins45RunMounts(w io.Writer, mounts unitProbeMounts) {
+func ins45RunMounts(w io.Writer, mounts unitProbeMounts) error {
 	for _, point := range mounts.order {
 		if point != "/run" && !strings.HasPrefix(point, "/run/") {
 			continue
 		}
-		opts := mounts.top[point].options
+		m, err := mounts.topAt(point)
+		if err != nil {
+			return err
+		}
+		opts := m.options
 		state := "ro"
 		if strings.Contains(","+opts+",", ",rw,") {
 			state = "writable"
 		}
 		fmt.Fprintf(w, "%srun-mount %s %s %s\n", ins42ProbeMarker, state, point, opts)
 	}
+	return nil
 }
 
 func TestINS45MountInfoRun(t *testing.T) {
@@ -399,7 +410,9 @@ func TestINS45MountInfoRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	ins45RunMounts(&out, mounts)
+	if err := ins45RunMounts(&out, mounts); err != nil {
+		t.Fatal(err)
+	}
 	out.WriteString(ins42ProbeMarker + "run-create /run EROFS\n")
 	out.WriteString(ins42ProbeMarker + "run-connect ok\n")
 	out.WriteString(ins42ProbeMarker + "run-credential /run/credentials/probe ok\n")
@@ -412,13 +425,45 @@ func TestINS45MountInfoRun(t *testing.T) {
 func TestINS45MountInfoSharedRoot(t *testing.T) {
 	const shared = "1 0 0:1 /bind\u2028root / rw shared:42 - ext4 root rw\n"
 	const private = "2 1 0:2 / / rw - tmpfs shared:42 rw\n"
-	for raw, want := range map[string]bool{shared: true, shared + private: false} {
+	for raw, want := range map[string]bool{shared: true, shared + private: false, private + shared: false} {
 		mounts, err := parseUnitProbeMounts([]byte(raw))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := mounts.top["/"].shared; got != want {
+		root, err := mounts.topAt("/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := root.shared; got != want {
 			t.Errorf("root shared=%t, want %t for %q", got, want, raw)
+		}
+	}
+}
+
+func TestINS45MountInfoAmbiguousTargets(t *testing.T) {
+	for _, point := range []string{"/", "/run", "/run/lock", "/runner"} {
+		raw := "1 0 0:1 / " + point + " rw shared:1 - ext4 root rw\n" +
+			"2 0 0:2 / " + point + " ro - tmpfs tmpfs ro\n"
+		if point != "/" {
+			raw += "3 0 0:3 / / ro - ext4 root ro\n"
+		}
+		if point != "/run" {
+			raw += "4 3 0:4 / /run rw - tmpfs tmpfs rw\n"
+		}
+		mounts, err := parseUnitProbeMounts([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mounts.topAt("/"); (err != nil) != (point == "/") {
+			t.Errorf("root lookup with duplicate %q: %v", point, err)
+		}
+		var out strings.Builder
+		err = ins45RunMounts(&out, mounts)
+		if (err != nil) != (point == "/run" || point == "/run/lock") {
+			t.Errorf("run probe with duplicate %q: %v", point, err)
+		}
+		if err == nil && out.String() != ins42ProbeMarker+"run-mount writable /run rw\n" {
+			t.Errorf("unexpected run inventory with duplicate %q: %q", point, out.String())
 		}
 	}
 }
