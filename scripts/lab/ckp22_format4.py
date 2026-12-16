@@ -32,6 +32,35 @@ def derive(original, data_dir):
         (profile.replace('shapebox', previous), profile),
         (helper.replace('shapebox', previous), helper),
         (node.replace('shapebox', previous), node),
+        # Parse mountinfo before decoding paths. A Unicode line separator or
+        # carriage return can occur in a bind root or target.
+        ("raw = read_bounded(MOUNTINFO, 4 << 20, follow=True).decode('utf-8', 'replace')",
+         "return parse_mount_points(read_bounded(MOUNTINFO, 4 << 20, follow=True))"),
+        ("""    points = set()
+    for line in raw.splitlines():
+        parts = line.split(' ')
+        if len(parts) > 4:
+            # No octal escape to decode: PATH admits none of the characters mountinfo escapes.
+            points.add(parts[4])
+    return points""", r"""
+
+def parse_mount_points(raw):
+    if not raw.endswith(b'\n'):
+        raise ValueError('incomplete mountinfo')
+    points = set()
+    for line in raw[:-1].split(b'\n'):
+        head, sep, tail = line.partition(b' - ')
+        left = head.split(b' ')
+        right = tail.split(b' ', 2)
+        if (not sep or b'\x00' in line or b'\t' in line or len(left) < 6 or b'' in left
+                or not left[0].isdigit() or not left[1].isdigit() or not re.fullmatch(rb'\d+:\d+', left[2])
+                or not left[3].startswith(b'/') or not left[4].startswith(b'/')
+                or left[5].split(b',', 1)[0] not in (b'ro', b'rw')
+                or len(right) != 3 or b'' in right):
+            raise ValueError('malformed mountinfo')
+        # PATH excludes every character escaped by mountinfo.
+        points.add(os.fsdecode(left[4]))
+    return points"""),
         # Keep database diagnostics private. A missing unit must not look
         # like a complete observation even when systemctl exits zero.
         ("    doc['psql_tail'] = clean(rows[-300:])\n", ''),
