@@ -3,6 +3,7 @@ package soak
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"github.com/shapehost/shapebox/internal/guestpty"
 	"github.com/shapehost/shapebox/internal/streamdriver"
 	"github.com/shapehost/shapebox/internal/userclient"
@@ -441,20 +443,20 @@ func TestStreamSessionKeepsItsLoginAcrossRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer api.Close()
-	pinned, err := api.pin(context.Background(), time.Minute)
+	pinned, err := api.pin(context.Background(), time.Minute, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := lockedClient{api, pinned}
+	l := pinned
 	// Another worker rotates the shared client while the session runs.
 	api.mu.Lock()
 	if err = api.rotateLocked(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	current := api.client
-	retired := api.retired[pinned]
+	retired := api.retired[pinned.c]
 	api.mu.Unlock()
-	if current == pinned || !retired {
+	if current == pinned.c || !retired {
 		t.Fatal("rotation did not retire the pinned client")
 	}
 	key, _ := userclient.NewStreamKey()
@@ -463,13 +465,13 @@ func TestStreamSessionKeepsItsLoginAcrossRotation(t *testing.T) {
 		t.Fatal("conflict accepted")
 	}
 	// The pinned session still speaks as the first login; new work uses the second.
-	if _, err = (lockedClient{api, current}).CreateTerminal(context.Background(), p, m, key, terminalOpenSpec); err == nil {
+	if _, err = (&lockedClient{a: api, c: current}).CreateTerminal(context.Background(), p, m, key, terminalOpenSpec); err == nil {
 		t.Fatal("conflict accepted")
 	}
 	if len(seen) != 2 || seen[0] != "login-1" || seen[1] != "login-2" {
 		t.Fatalf("cookies %v", seen)
 	}
-	api.unpin(pinned)
+	pinned.unpin()
 	api.mu.Lock()
 	left := len(api.retired) + len(api.pins)
 	api.mu.Unlock()
@@ -494,28 +496,29 @@ func TestStreamPinRotatesALoginThatWouldExpireMidSession(t *testing.T) {
 	}
 	defer api.Close()
 	// Each login of the fake lasts an hour.
-	short, err := api.pin(context.Background(), 25*time.Minute+streamLoginMargin)
+	short, err := api.pin(context.Background(), 25*time.Minute+streamLoginMargin, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	api.unpin(short)
-	long, err := api.pin(context.Background(), 55*time.Minute+streamLoginMargin)
+	short.unpin()
+	long, err := api.pin(context.Background(), 55*time.Minute+streamLoginMargin, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer api.unpin(long)
+	defer long.unpin()
 	api.mu.Lock()
 	rotation := api.rotation
 	api.mu.Unlock()
-	if short == long || rotation != 2 || time.Until(long.LoginExpiresAt()) < 55*time.Minute {
-		t.Fatalf("rotation %d, same client %v", rotation, short == long)
+	if short.c == long.c || rotation != 2 || time.Until(long.c.LoginExpiresAt()) < 55*time.Minute {
+		t.Fatalf("rotation %d, same client %v", rotation, short.c == long.c)
 	}
 }
 
-func TestStreamFilePinFollowsOriginalLoginAcrossRotation(t *testing.T) {
+func fileStreamAPI(t *testing.T) *UserAPI {
+	t.Helper()
 	logins := 0
 	srv := fakeControlPlane(t, &logins)
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 	cfg := testConfig(t, Target{Name: "cp", URL: "http://127.0.0.1:9464/metrics"})
 	cfg.Origin, cfg.DevLoopback = srv.URL, true
 	state, err := filepath.EvalSymlinks(t.TempDir())
@@ -531,20 +534,39 @@ func TestStreamFilePinFollowsOriginalLoginAcrossRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer api.Close()
-	pinned, err := api.pin(ctx, time.Minute)
+	t.Cleanup(api.Close)
+	return api
+}
+
+func TestStreamFilePinFollowsOriginalLoginAcrossRotation(t *testing.T) {
+	api := fileStreamAPI(t)
+	ctx := t.Context()
+	l, err := api.pin(ctx, time.Minute, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer api.unpin(pinned)
-	l := lockedClient{api, pinned}
+	defer l.unpin()
 	p, m := strings.Repeat("a", 32), strings.Repeat("b", 32)
 	const request = "stream-test"
 	transfer, err := l.CreateFileTransfer(ctx, request, p, m, userclient.FileTransferInput{Action: "get", Name: "fixture", MaxBytes: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = l.PinFileTransfer(request, p, m, transfer); err != nil || api.requests != 1 {
+	now := time.Now().UTC()
+	h := strings.Repeat("c", 64)
+	transfer.Phase = "prepared"
+	transfer.Command = &fs.Command{Version: fs.Version, Runtime: fs.Runtime{
+		GuestBootID: "11111111-1111-4111-8111-111111111111", AgentEpoch: strings.Repeat("e", 32),
+		ProjectID: p, MachineID: m, AssignmentID: strings.Repeat("1", 32),
+		StartOperationID: strings.Repeat("2", 32), StartCommandSHA256: h,
+		NodeID: "node-1", NodeGenerationSHA256: h, MachineGeneration: 1, AssignmentEpoch: 1,
+	}, TransferID: transfer.ID, Action: "get", Name: "fixture", MaxBytes: 10, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	ch, err := transfer.Command.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfer.Descriptor = &fs.Descriptor{Version: fs.Version, TransferID: transfer.ID, CommandSHA256: ch, Size: 5, ContentSHA256: h}
+	if err = l.PinFileTransfer(request, p, m, transfer); err != nil || api.requests != 2 || l.remaining != 1 {
 		t.Fatalf("first pin: err=%v requests=%d", err, api.requests)
 	}
 	api.mu.Lock()
@@ -556,8 +578,93 @@ func TestStreamFilePinFollowsOriginalLoginAcrossRotation(t *testing.T) {
 	if err = l.PinFileTransfer(request, p, m, transfer); err != nil || api.requests != 0 {
 		t.Fatalf("pin after rotation: err=%v requests=%d", err, api.requests)
 	}
+	transfer.Descriptor.ContentSHA256 = strings.Repeat("d", 64)
+	if err = l.PinFileTransfer(request, p, m, transfer); !errors.Is(err, userclient.ErrTransferBinding) {
+		t.Fatal("changed descriptor not rejected as binding drift", err)
+	}
+	transfer.Descriptor.ContentSHA256 = h
 	transfer.Input.Name = "other"
 	if err = l.PinFileTransfer(request, p, m, transfer); err == nil {
 		t.Fatal("different transfer accepted")
+	}
+}
+
+func TestStreamConcurrentFileReservationsSurviveRotation(t *testing.T) {
+	api := fileStreamAPI(t)
+	ctx := t.Context()
+	// Even one leftover request plus two maximum sessions would need
+	// more than 1024 request files if they shared this login.
+	api.requests = requestsPerState - 1
+	original := api.client
+	type result struct {
+		pin *lockedClient
+		err error
+	}
+	ready := make(chan result, 2)
+	for range 2 {
+		go func() {
+			l, err := api.pin(ctx, time.Minute, streamdriver.MaxTransfers)
+			ready <- result{l, err}
+		}()
+	}
+	a, b := <-ready, <-ready
+	if a.err != nil || b.err != nil {
+		t.Fatal(a.err, b.err)
+	}
+	first, second := a.pin, b.pin
+	if first.c == api.client {
+		first, second = second, first
+	}
+	if first.c == original || second.c != api.client || !api.retired[first.c] || api.requests != streamdriver.MaxTransfers {
+		t.Fatal("maximum sessions did not reserve separate profiles")
+	}
+	p, m := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	input := userclient.FileTransferInput{Action: "get", Name: "fixture", MaxBytes: 10}
+	for _, session := range []*lockedClient{first, second} {
+		if _, err := session.CreateFileTransfer(ctx, "stream-one", p, m, input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first.unpin()
+	if api.requests != streamdriver.MaxTransfers || len(api.retired) != 0 {
+		t.Fatal("retired session changed current budget or stayed open")
+	}
+	second.unpin()
+	if api.requests != 1 || len(api.pins) != 0 {
+		t.Fatal("unused slots not returned", api.requests)
+	}
+}
+
+func TestStreamFileReservationCannotBorrowPeerSlots(t *testing.T) {
+	api := fileStreamAPI(t)
+	ctx := t.Context()
+	a, err := api.pin(ctx, time.Minute, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := api.pin(ctx, time.Minute, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.c != b.c || api.requests != 4 {
+		t.Fatal("small sessions should share a profile")
+	}
+	p, m := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	input := userclient.FileTransferInput{Action: "get", Name: "fixture", MaxBytes: 10}
+	for _, name := range []string{"stream-first", "stream-second"} {
+		if _, err = a.CreateFileTransfer(ctx, name, p, m, input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = a.CreateFileTransfer(ctx, "stream-third", p, m, input); err == nil {
+		t.Fatal("admitted past reservation")
+	}
+	a.unpin()
+	if api.requests != 4 || b.remaining != 2 {
+		t.Fatal("peer budget changed")
+	}
+	b.unpin()
+	if api.requests != 2 {
+		t.Fatal("used slots returned", api.requests)
 	}
 }
