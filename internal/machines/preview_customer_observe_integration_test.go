@@ -43,7 +43,7 @@ func TestObserveCustomerProof(t *testing.T) {
 		t.Helper()
 		short, cancel := context.WithTimeout(request(owner), 5*time.Second)
 		defer cancel()
-		b, err := s.reserveCustomerPreview(short, owner, installation, dashboard, shared, project, origin, expected)
+		b, err := s.reserveCustomerPreview(short, owner, installation, dashboard, shared, project, origin, expected, customerPreviewFixtureAssignment(installation, dashboard, shared, project, origin, expected))
 		if err != nil {
 			t.Fatal(err)
 		}

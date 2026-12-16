@@ -47,7 +47,7 @@ func TestCustomerPreviewProof(t *testing.T) {
 	}
 	reserve := func(expected int64) customerReservation {
 		t.Helper()
-		b, err := s.reserveCustomerPreview(request(owner), owner, installation, dashboard, shared, project, "https://apps.example.org", expected)
+		b, err := s.reserveCustomerPreview(request(owner), owner, installation, dashboard, shared, project, "https://apps.example.org", expected, customerPreviewFixtureAssignment(installation, dashboard, shared, project, "https://apps.example.org", expected))
 		if err != nil {
 			t.Fatal(err)
 		}

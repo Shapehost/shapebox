@@ -12,7 +12,17 @@ import (
 
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/previeworigin"
 )
+
+func customerPreviewFixtureAssignment(installation [32]byte, dashboard, shared, project, origin string, expectedGeneration int64) customerPreviewAssignment {
+	registration, _ := previeworigin.CustomerRegistration(dashboard, shared, origin)
+	return customerPreviewAssignment{
+		Installation: installation, Dashboard: dashboard, Shared: shared,
+		Project: project, Origin: origin, Registration: registration,
+		Generation: expectedGeneration + 1, Expires: time.Now().Add(time.Hour),
+	}
+}
 
 func TestCustomerPreviewReservation(t *testing.T) {
 	db, ctx := machinesDatabase(t)
@@ -50,7 +60,7 @@ func TestCustomerPreviewReservation(t *testing.T) {
 	}
 	reserve := func(r request, generation int64) (customerReservation, error) {
 		c := audit.WithRequest(ctx, audit.Request{UserID: r.p.User.ID, AuthnMethod: audit.AuthnSession, AuthSessionID: r.p.SessionID})
-		return s.reserveCustomerPreview(c, r.p, installation, dashboard, shared, r.project, r.origin, generation)
+		return s.reserveCustomerPreview(c, r.p, installation, dashboard, shared, r.project, r.origin, generation, customerPreviewFixtureAssignment(installation, dashboard, shared, r.project, r.origin, generation))
 	}
 	reject := func(r request, generation int64, want error) {
 		t.Helper()
@@ -223,7 +233,7 @@ func TestCustomerPreviewReservation(t *testing.T) {
 	counts(1)
 	left := request{winner.p, winner.project, "https://apps.example.org"}
 	right := request{winner.p, winner.project, "https://apps.example.co.uk"}
-	if got, err := s.reserveCustomerPreview(ctx, winner.p, [32]byte{2}, dashboard, "", winner.project, left.origin, 1); !errors.Is(err, ErrConflict) || got != (customerReservation{}) {
+	if got, err := s.reserveCustomerPreview(ctx, winner.p, [32]byte{2}, dashboard, "", winner.project, left.origin, 1, customerPreviewFixtureAssignment([32]byte{2}, dashboard, "", winner.project, left.origin, 1)); !errors.Is(err, ErrConflict) || got != (customerReservation{}) {
 		t.Fatalf("changed installation returned %+v, %v", got, err)
 	}
 	counts(1)

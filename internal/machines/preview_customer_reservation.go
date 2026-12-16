@@ -19,10 +19,28 @@ type customerReservation struct {
 	Generation int64
 }
 
+// customerPreviewAssignment is one static operator assignment for the next
+// generation. Load it independently of the project request and keep it fixed
+// for the transaction. It authorizes a pending claim only, never activation.
+type customerPreviewAssignment struct {
+	Installation                                     [32]byte
+	Dashboard, Shared, Project, Origin, Registration string
+	Generation                                       int64
+	Expires                                          time.Time
+}
+
+// Match exact canonical origins, including ports. Recompute the registration
+// independently so a suffix change cannot silently widen the assignment.
+func (a customerPreviewAssignment) matches(installation [32]byte, dashboard, shared, project, origin, registration string, generation int64) bool {
+	return a.Installation == installation && a.Dashboard == dashboard && a.Shared == shared &&
+		a.Project == project && a.Origin == origin && a.Registration == registration &&
+		a.Generation == generation && !a.Expires.IsZero()
+}
+
 // The installation fingerprint and both operator origins must come from
 // trusted configuration. Keep this internal until the operator review,
 // proof, withdrawal and upgrade paths can enforce the same generation.
-func (s *Store) reserveCustomerPreview(ctx context.Context, p auth.Principal, installation [32]byte, dashboard, shared, project, origin string, expectedGeneration int64) (customerReservation, error) {
+func (s *Store) reserveCustomerPreview(ctx context.Context, p auth.Principal, installation [32]byte, dashboard, shared, project, origin string, expectedGeneration int64, assignment customerPreviewAssignment) (customerReservation, error) {
 	var zero customerReservation
 	if installation == [32]byte{} || !commandID.MatchString(project) || expectedGeneration < 0 || expectedGeneration >= 1<<53-1 {
 		return zero, ErrInvalid
@@ -65,6 +83,14 @@ func (s *Store) reserveCustomerPreview(ctx context.Context, p auth.Principal, in
 	// different keys. Unrelated top-level domains do not share this lock.
 	if err = execLock(ctx, tx, "preview-registration:"+registration[strings.LastIndexByte(registration, '.')+1:]); err != nil {
 		return zero, err
+	}
+	if !assignment.matches(installation, dashboard, shared, project, origin, registration, expectedGeneration+1) {
+		return zero, ErrUnauthorized
+	}
+	// Use the tighter deadline for both the locked check and the final
+	// audit update, even if a later insert blocks. Round down to SQL precision.
+	if deadline := assignment.Expires.Truncate(time.Microsecond); deadline.Before(expires) {
+		expires = deadline
 	}
 	var checked time.Time
 	if err = tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&checked); err != nil {
