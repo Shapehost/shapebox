@@ -31,16 +31,19 @@ import (
 // A new administrator path without an entry fails the guard; so does an
 // entry whose action literal, recorder or read-only shape is gone.
 var adminSites = map[string]string{
+	"internal/machines/teardown_inventory_paired_release.go pairedExportTip": "read: compare both active approvers and the audit tip in a read-only snapshot before and after the separately audited export",
+	"internal/nodeteardown/inventory_paired_revalidation.go refresh":         "read: compare the paired review administrator before challenging the issuer without issuing a command",
+
 	"internal/machines/teardown_inventory_handoff.go checkTeardownApprovers":           "read: verify both recipients before sending the digest, releaseTeardownExport locks both again and records the export",
 	"internal/machines/teardown_inventory_approval.go releaseTeardownExport":           "node.inventory.export",
 	"internal/machines/teardown_inventory_successor.go matches":                        "read: compare the platform administrator flag on the witnessed export event",
 	"internal/machines/teardown_assignment_read.go readTeardownAssignmentsWithRefresh": "read: read-only audit and assignment preimages under an independent witness review",
 
-	"internal/machines/upgrade_maintenance.go lockUpgradeMaintenance":  "read: locks the administrator, node and capacity for assessment without issuing an upgrade",
-	"internal/nodeteardown/inventory_revalidation.go refresh":          "read: compare pinned administrator status before verifying a fresh signed observation, without issuing a command",
-	"internal/nodeteardown/inventory_freshness.go source":              "read: offline witness checks current administrator status before challenging the audit tip, without issuing a command",
-	"internal/machines/teardown_inventory.go teardownEvidenceSnapshot": "read: REPEATABLE READ owner review cannot use admin's FOR SHARE in a read-only transaction",
-	"internal/nodeteardown/inventory_issuer.go verifyHistoryPreview":   "read: offline preview checks independent current authority, without issuing a teardown command",
+	"internal/machines/upgrade_maintenance.go lockUpgradeMaintenance": "read: locks the administrator, node and capacity for assessment without issuing an upgrade",
+	"internal/nodeteardown/inventory_revalidation.go refresh":         "read: compare pinned administrator status before verifying a fresh signed observation, without issuing a command",
+	"internal/nodeteardown/inventory_freshness.go source":             "read: offline witness checks current administrator status before challenging the audit tip, without issuing a command",
+	"internal/machines/teardown_inventory.go teardownEvidenceAt":      "read: REPEATABLE READ owner review cannot use admin's FOR SHARE in a read-only transaction",
+	"internal/nodeteardown/inventory_issuer.go verifyHistoryPreview":  "read: offline preview checks independent current authority, without issuing a teardown command",
 
 	"internal/nodeteardown/inventory_contract_integration.go checkInventoryFixture": "read: integration-only simulated administrator for offline history verification",
 
@@ -383,6 +386,9 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 // (design §8, Q1). The other files read the flag without authorizing an
 // action.
 var adminFlagFiles = map[string]string{
+	"internal/machines/teardown_inventory_paired_release.go": "read-only paired audit history, covered by adminSites",
+	"internal/nodeteardown/inventory_paired_revalidation.go": "offline paired nonce review only, covered by adminSites",
+
 	"internal/machines/teardown_inventory_handoff.go":         "read-only check of both approval recipients, covered by adminSites",
 	"internal/nodeteardown/inventory_contract_integration.go": "integration-only simulated authority, covered by adminSites",
 
