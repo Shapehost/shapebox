@@ -38,6 +38,7 @@ type auditedAssignment struct {
 // Snapshot deletion is independent of the source and fork lifetimes.
 // A running fork can already have released its reference.
 type auditedSnapshot struct {
+	results         pairedAuditResults
 	source          *auditedAssignment
 	ready           bool
 	deleteOperation string
@@ -108,200 +109,19 @@ func assignmentReceipt(r audit.Row, node string) string {
 // from the anchored history, without trusting the issuer's owner selection.
 // Only return a digest for a nonempty set. No history is a refusal.
 func teardownAssignmentDigest(anchor teardownAssignmentAnchor, rows []audit.Row, records teardownAssignmentRecords) (string, error) {
-	if !text(anchor.NodeID, 128) || !commandHash.MatchString(anchor.InstallPlanSHA256) ||
-		!commandHash.MatchString(anchor.GenerationSHA256) || anchor.Seq < 1 || anchor.Seq > audit.MaxAssignmentRows || int64(len(rows)) != anchor.Seq {
-		return "", ErrConflict
-	}
-	v := audit.NewVerifier(1)
-	machines := map[string]*auditedAssignment{}
-	for _, r := range rows {
-		v.Add(r)
-		if v.Failed() {
-			return "", ErrConflict
-		}
-		if r.Action != "machine.delete" || r.Outcome != "succeeded" || r.ActorID != anchor.NodeID {
-			continue
-		}
-		if assignmentReceipt(r, anchor.NodeID) == "" ||
-			r.TargetKind != "machine" || !commandID.MatchString(r.ProjectID) || !commandID.MatchString(r.TargetID) ||
-			!commandID.MatchString(r.OperationID) || machines[r.TargetID] != nil || len(machines) >= 1024 {
-			return "", ErrConflict
-		}
-		machines[r.TargetID] = &auditedAssignment{completion: r}
-	}
-	if v.Finish(anchor.Seq, anchor.Hash[:]).Failure != nil || len(machines) == 0 {
-		return "", ErrConflict
-	}
+	return teardownAssignmentDigestAfter(anchor, rows, records, 0)
+}
 
-	// The actor on an admission is the user. Match by target even if the
-	// project is different, so a change of project cannot hide a prior start.
-	seen := map[string]bool{}
-	captures := map[string]*auditedSnapshot{}
-	for _, r := range rows {
-		if r.Outcome == "succeeded" {
-			switch r.Action {
-			case "machine.stop":
-				if m := machines[r.TargetID]; m != nil {
-					if r.TargetKind != "machine" || r.ProjectID != m.completion.ProjectID || r.Seq >= m.completion.Seq ||
-						m.pendingStop == "" || r.OperationID != m.pendingStop || assignmentReceipt(r, anchor.NodeID) == "" {
-						return "", ErrConflict
-					}
-					m.pendingStop, m.stopped = "", true
-				}
-			case "machine.delete":
-				if m := machines[r.TargetID]; m != nil && m.completion.Seq != r.Seq {
-					return "", ErrConflict
-				}
-			case "snapshot.create", "snapshot.delete":
-				snap := captures[r.TargetID]
-				if snap == nil && r.ActorID != anchor.NodeID {
-					continue
-				}
-				if snap == nil || snap.deleted || r.TargetKind != "snapshot" || r.ProjectID != snap.source.completion.ProjectID ||
-					assignmentReceipt(r, anchor.NodeID) == "" {
-					return "", ErrConflict
-				}
-				if r.Action == "snapshot.create" {
-					if snap.ready || snap.source.capture == "" || r.OperationID != snap.source.capture {
-						return "", ErrConflict
-					}
-					snap.source.capture = ""
-					snap.ready = true
-				} else {
-					if snap.deleteOperation == "" || r.OperationID != snap.deleteOperation {
-						return "", ErrConflict
-					}
-					snap.deleted = true
-				}
-			}
-			continue
-		}
-		if r.Outcome != "accepted" {
-			continue
-		}
-		machine := r.TargetID
-		switch r.Action {
-		case "snapshot.delete":
-			snap := captures[r.TargetID]
-			if snap == nil {
-				continue
-			}
-			if !decodeAssignmentObject(r.Details, &struct{}{}) || !snap.ready || snap.deleteOperation != "" || r.TargetKind != "snapshot" || r.ProjectID != snap.source.completion.ProjectID ||
-				r.ActorKind != "user" || r.ActorID == "" || !commandID.MatchString(r.OperationID) || seen[r.OperationID] {
-				return "", ErrConflict
-			}
-			snap.deleteOperation = r.OperationID
-			seen[r.OperationID] = true
-			continue
-		case "snapshot.create", "snapshot.restore":
-			var details struct {
-				MachineID string `json:"machine_id"`
-			}
-			if r.TargetKind != "snapshot" || !decodeAssignmentObject(r.Details, &details) || !commandID.MatchString(details.MachineID) {
-				return "", ErrConflict
-			}
-			machine = details.MachineID
-			// A local restore runs on the capture node. Its own deletion
-			// must be in this history before we can set the fork aside.
-			if r.Action == "snapshot.restore" && captures[r.TargetID] != nil && machines[machine] == nil {
-				return "", ErrConflict
-			}
-		case "machine.create", "machine.start", "machine.stop", "machine.delete":
-			if r.TargetKind != "machine" {
-				return "", ErrConflict
-			}
-		default:
-			continue
-		}
-		m := machines[machine]
-		if m == nil {
-			continue
-		}
-		if m.deleteAdmitted || m.capture != "" || r.ProjectID != m.completion.ProjectID || r.ActorKind != "user" || r.ActorID == "" || r.Seq >= m.completion.Seq ||
-			!commandID.MatchString(r.OperationID) || seen[r.OperationID] {
-			return "", ErrConflict
-		}
-		seen[r.OperationID] = true
-		switch r.Action {
-		case "machine.create", "snapshot.restore":
-			if len(m.admissions) != 0 {
-				return "", ErrConflict
-			}
-			if r.Action == "machine.create" {
-				var details struct {
-					TemplateID string `json:"template_id"`
-				}
-				if !decodeAssignmentObject(r.Details, &details) || !text(details.TemplateID, 128) {
-					return "", ErrConflict
-				}
-			} else {
-				snap := captures[r.TargetID]
-				if snap == nil || !snap.ready || snap.deleteOperation != "" || snap.source.completion.ProjectID != r.ProjectID {
-					return "", ErrConflict
-				}
-				m.journal = true
-			}
-		case "machine.stop":
-			if !decodeAssignmentObject(r.Details, &struct{}{}) || len(m.admissions) == 0 || m.pendingStop != "" || m.stopped {
-				return "", ErrConflict
-			}
-			m.pendingStop = r.OperationID
-			continue
-		case "machine.start":
-			if !decodeAssignmentObject(r.Details, &struct{}{}) || !m.stopped {
-				return "", ErrConflict
-			}
-			m.stopped = false
-		case "snapshot.create":
-			if !m.stopped || !commandID.MatchString(r.TargetID) || captures[r.TargetID] != nil {
-				return "", ErrConflict
-			}
-			m.journal = true
-			m.capture = r.OperationID
-			captures[r.TargetID] = &auditedSnapshot{source: m}
-			continue
-		case "machine.delete":
-			var details struct {
-				Stop *string `json:"stop_operation_id"`
-			}
-			if len(m.admissions) == 0 || r.OperationID != m.completion.OperationID || !decodeAssignmentObject(r.Details, &details) {
-				return "", ErrConflict
-			}
-			// Delete can admit its own stop, inherit an outstanding user stop,
-			// or find an already stopped machine with no stop operation.
-			if details.Stop != nil {
-				if !commandID.MatchString(*details.Stop) || seen[*details.Stop] || m.pendingStop != "" || m.stopped {
-					return "", ErrConflict
-				}
-				m.pendingStop = *details.Stop
-				seen[*details.Stop] = true
-			}
-			m.deleteAdmitted = true
-			continue
-		}
-		if len(m.admissions) >= 1024 {
-			return "", ErrConflict
-		}
-		m.admissions = append(m.admissions, r)
-	}
-	for _, snap := range captures {
-		if !snap.deleted {
-			return "", ErrConflict
-		}
+func teardownAssignmentDigestAfter(anchor teardownAssignmentAnchor, rows []audit.Row, records teardownAssignmentRecords, qualified int64) (string, error) {
+	machines, _, err := auditedLifecycles(anchor, rows, qualified)
+	if err != nil {
+		return "", err
 	}
 	set := teardownproof.Assignments{Kind: teardownproof.AssignmentsKind, NodeID: anchor.NodeID,
 		InstallPlanSHA256: anchor.InstallPlanSHA256, GenerationSHA256: anchor.GenerationSHA256}
 	assignments := map[string]bool{}
 	for _, m := range machines {
-		if !m.deleteAdmitted || m.pendingStop != "" || m.capture != "" {
-			return "", ErrConflict
-		}
 		if m.journal {
-			// A spontaneous terminal stop is unsupported for a fork, even
-			// if the corresponding deletion succeeded.
-			if m.admissions[0].Action == "snapshot.restore" && !m.stopped {
-				return "", ErrConflict
-			}
 			continue
 		}
 		a, ok := m.ordinary(anchor, records, assignments)
@@ -363,4 +183,206 @@ func (m *auditedAssignment) ordinary(anchor teardownAssignmentAnchor, records te
 	}
 	return teardownproof.Assignment{OwnerOperationID: owner, ProjectID: done.ProjectID, MachineID: done.TargetID,
 		HeadOperationID: previous, CommandSHA256: hash}, true
+}
+
+// Both comparisons require the complete anchored chain. A journal-only
+// history still cannot produce an ordinary assignment digest.
+func auditedLifecycles(anchor teardownAssignmentAnchor, rows []audit.Row, qualified int64) (map[string]*auditedAssignment, map[string]*auditedSnapshot, error) {
+	if !text(anchor.NodeID, 128) || !commandHash.MatchString(anchor.InstallPlanSHA256) ||
+		!commandHash.MatchString(anchor.GenerationSHA256) || anchor.Seq < 1 || anchor.Seq > audit.MaxAssignmentRows || int64(len(rows)) != anchor.Seq {
+		return nil, nil, ErrConflict
+	}
+	v := audit.NewVerifier(1)
+	machines := map[string]*auditedAssignment{}
+	for _, r := range rows {
+		v.Add(r)
+		if v.Failed() {
+			return nil, nil, ErrConflict
+		}
+		if r.Action != "machine.delete" || r.Outcome != "succeeded" || r.ActorID != anchor.NodeID {
+			continue
+		}
+		if assignmentReceipt(r, anchor.NodeID) == "" ||
+			r.TargetKind != "machine" || !commandID.MatchString(r.ProjectID) || !commandID.MatchString(r.TargetID) ||
+			!commandID.MatchString(r.OperationID) || machines[r.TargetID] != nil || len(machines) >= 1024 {
+			return nil, nil, ErrConflict
+		}
+		machines[r.TargetID] = &auditedAssignment{completion: r}
+	}
+	if v.Finish(anchor.Seq, anchor.Hash[:]).Failure != nil || len(machines) == 0 {
+		return nil, nil, ErrConflict
+	}
+
+	// The actor on an admission is the user. Match by target even if the
+	// project is different, so a change of project cannot hide a prior start.
+	seen := map[string]bool{}
+	captures := map[string]*auditedSnapshot{}
+	for _, r := range rows {
+		if r.Outcome == "succeeded" {
+			switch r.Action {
+			case "machine.stop":
+				if m := machines[r.TargetID]; m != nil {
+					if r.TargetKind != "machine" || r.ProjectID != m.completion.ProjectID || r.Seq >= m.completion.Seq ||
+						m.pendingStop == "" || r.OperationID != m.pendingStop || assignmentReceipt(r, anchor.NodeID) == "" {
+						return nil, nil, ErrConflict
+					}
+					m.pendingStop, m.stopped = "", true
+				}
+			case "machine.delete":
+				if m := machines[r.TargetID]; m != nil && m.completion.Seq != r.Seq {
+					return nil, nil, ErrConflict
+				}
+			case "snapshot.create", "snapshot.delete":
+				snap := captures[r.TargetID]
+				if snap == nil && r.ActorID != anchor.NodeID {
+					continue
+				}
+				if snap == nil || snap.deleted || r.TargetKind != "snapshot" || r.ProjectID != snap.source.completion.ProjectID ||
+					assignmentReceipt(r, anchor.NodeID) == "" {
+					return nil, nil, ErrConflict
+				}
+				if r.Action == "snapshot.create" {
+					if snap.ready || snap.source.capture == "" || r.OperationID != snap.source.capture {
+						return nil, nil, ErrConflict
+					}
+					snap.source.capture = ""
+					snap.results.captureID, snap.results.captureHash = r.OperationID, assignmentReceipt(r, anchor.NodeID)
+					snap.ready = true
+				} else {
+					if snap.deleteOperation == "" || r.OperationID != snap.deleteOperation {
+						return nil, nil, ErrConflict
+					}
+					snap.results.deleteID, snap.results.deleteHash = r.OperationID, assignmentReceipt(r, anchor.NodeID)
+					snap.deleted = true
+				}
+			}
+			continue
+		}
+		if r.Outcome != "accepted" {
+			continue
+		}
+		machine := r.TargetID
+		switch r.Action {
+		case "snapshot.delete":
+			snap := captures[r.TargetID]
+			if snap == nil {
+				continue
+			}
+			if !decodeAssignmentObject(r.Details, &struct{}{}) || !snap.ready || snap.deleteOperation != "" || r.TargetKind != "snapshot" || r.ProjectID != snap.source.completion.ProjectID ||
+				r.ActorKind != "user" || r.ActorID == "" || !commandID.MatchString(r.OperationID) || seen[r.OperationID] {
+				return nil, nil, ErrConflict
+			}
+			snap.deleteOperation = r.OperationID
+			seen[r.OperationID] = true
+			continue
+		case "snapshot.create", "snapshot.restore":
+			var details struct {
+				MachineID string `json:"machine_id"`
+			}
+			if r.TargetKind != "snapshot" || !decodeAssignmentObject(r.Details, &details) || !commandID.MatchString(details.MachineID) {
+				return nil, nil, ErrConflict
+			}
+			machine = details.MachineID
+			// A local restore runs on the capture node. Its own deletion
+			// must be in this history before we can set the fork aside.
+			if r.Action == "snapshot.restore" && captures[r.TargetID] != nil && machines[machine] == nil {
+				return nil, nil, ErrConflict
+			}
+		case "machine.create", "machine.start", "machine.stop", "machine.delete":
+			if r.TargetKind != "machine" {
+				return nil, nil, ErrConflict
+			}
+		default:
+			continue
+		}
+		m := machines[machine]
+		if m == nil {
+			continue
+		}
+		if r.Seq <= qualified || m.deleteAdmitted || m.capture != "" || r.ProjectID != m.completion.ProjectID || r.ActorKind != "user" || r.ActorID == "" || r.Seq >= m.completion.Seq ||
+			!commandID.MatchString(r.OperationID) || seen[r.OperationID] {
+			return nil, nil, ErrConflict
+		}
+		seen[r.OperationID] = true
+		switch r.Action {
+		case "machine.create", "snapshot.restore":
+			if len(m.admissions) != 0 {
+				return nil, nil, ErrConflict
+			}
+			if r.Action == "machine.create" {
+				var details struct {
+					TemplateID string `json:"template_id"`
+				}
+				if !decodeAssignmentObject(r.Details, &details) || !text(details.TemplateID, 128) {
+					return nil, nil, ErrConflict
+				}
+			} else {
+				snap := captures[r.TargetID]
+				if snap == nil || !snap.ready || snap.deleteOperation != "" || snap.source.completion.ProjectID != r.ProjectID {
+					return nil, nil, ErrConflict
+				}
+				m.journal = true
+			}
+		case "machine.stop":
+			if !decodeAssignmentObject(r.Details, &struct{}{}) || len(m.admissions) == 0 || m.pendingStop != "" || m.stopped {
+				return nil, nil, ErrConflict
+			}
+			m.pendingStop = r.OperationID
+			continue
+		case "machine.start":
+			if !decodeAssignmentObject(r.Details, &struct{}{}) || !m.stopped {
+				return nil, nil, ErrConflict
+			}
+			m.stopped = false
+		case "snapshot.create":
+			if !m.stopped || !commandID.MatchString(r.TargetID) || captures[r.TargetID] != nil {
+				return nil, nil, ErrConflict
+			}
+			m.journal = true
+			m.capture = r.OperationID
+			captures[r.TargetID] = &auditedSnapshot{source: m}
+			continue
+		case "machine.delete":
+			var details struct {
+				Stop *string `json:"stop_operation_id"`
+			}
+			if len(m.admissions) == 0 || r.OperationID != m.completion.OperationID || !decodeAssignmentObject(r.Details, &details) {
+				return nil, nil, ErrConflict
+			}
+			// Delete can admit its own stop, inherit an outstanding user stop,
+			// or find an already stopped machine with no stop operation.
+			if details.Stop != nil {
+				if !commandID.MatchString(*details.Stop) || seen[*details.Stop] || m.pendingStop != "" || m.stopped {
+					return nil, nil, ErrConflict
+				}
+				m.pendingStop = *details.Stop
+				seen[*details.Stop] = true
+			}
+			m.deleteAdmitted = true
+			continue
+		}
+		if len(m.admissions) >= 1024 {
+			return nil, nil, ErrConflict
+		}
+		m.admissions = append(m.admissions, r)
+	}
+	for _, snap := range captures {
+		if !snap.deleted {
+			return nil, nil, ErrConflict
+		}
+	}
+	for _, m := range machines {
+		if !m.deleteAdmitted || m.pendingStop != "" || m.capture != "" {
+			return nil, nil, ErrConflict
+		}
+		if m.journal {
+			// A spontaneous terminal stop is unsupported for a fork, even
+			// if the corresponding deletion succeeded.
+			if m.admissions[0].Action == "snapshot.restore" && !m.stopped {
+				return nil, nil, ErrConflict
+			}
+		}
+
+	}
+	return machines, captures, nil
 }

@@ -282,6 +282,7 @@ func TestTeardownAssignmentDigest(t *testing.T) {
 			if tc == "mixed" {
 				// Exercise the challenged producer against the same immutable
 				// vector the node consumes, without exposing either verifier.
+				checkEnrollmentHistory(t, rows, records, want.SHA256(), seal)
 				public, key, keyErr := ed25519.GenerateKey(nil)
 				if keyErr != nil {
 					t.Fatal(keyErr)

@@ -96,6 +96,9 @@ func TestTeardownPairedRevalidation(t *testing.T) {
 		authority.Witness = public
 		refuse("changed witness", *state, [32]byte{8}, pk, 0)
 		authority.Witness = witness
+		during = func() { scope.Installation.Complete[0] ^= 1 }
+		refuse("completion changed during signing", *state, [32]byte{15}, pk, 1)
+		scope.Installation.Complete[0] ^= 1
 		during = func() { scope.Snapshot++ }
 		refuse("changed scope", *state, [32]byte{9}, pk, 1)
 		scope.Snapshot--

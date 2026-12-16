@@ -92,6 +92,9 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 		changed = response
 		changed.expected.Successor.Anchor.Hash[0] ^= 1
 		refuse("wrong checkpoint", changed, [32]byte{5}, pk, 0)
+		during = func() { scope.Installation.Complete[0] ^= 1 }
+		refuse("completion changed during signing", response, [32]byte{15}, pk, 1)
+		scope.Installation.Complete[0] ^= 1
 		during = func() { exec("UPDATE auth_users SET platform_admin=false WHERE id='second'") }
 		refuse("demotion during signing", response, [32]byte{6}, pk, 1)
 		refuse("demoted", response, [32]byte{7}, pk, 0)

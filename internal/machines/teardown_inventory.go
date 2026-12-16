@@ -130,7 +130,7 @@ func (s *Store) teardownEvidenceAt(ctx context.Context, scope teardownReviewScop
 	if err != nil {
 		return nil, err
 	}
-	evidence := &teardownInventoryEvidence{Generation: g, QualificationReceiptSHA256: receiptSHA}
+	evidence := &teardownInventoryEvidence{Generation: g, QualificationReceiptSHA256: receiptSHA, qualificationNode: node, qualificationChallenge: qualificationID}
 	if err = evidence.teardownDeletedOwners(ctx, tx, node, g, owners); err != nil {
 		return nil, err
 	}
@@ -154,8 +154,10 @@ func (evidence *teardownInventoryEvidence) teardownDeletedOwners(ctx context.Con
 	forks := make(map[string]hostruntime.RecoveryRestoreBinding)
 	if len(snapshots) > 0 {
 		evidence.Paired = &teardownPairedProofs{Version: 1}
+		evidence.snapshotResults = make(map[string]pairedAuditResults)
 	}
 	for _, snap := range snapshots {
+		evidence.snapshotResults[snap.Binding.SnapshotID] = snap.results
 		evidence.Paired.Snapshots = append(evidence.Paired.Snapshots, teardownSnapshotProof{Binding: snap.Binding, CaptureSHA256: snap.Capture.SHA256(), DeleteSHA256: snap.Delete.SHA256()})
 		id := snap.Capture.DiskOwnerOperationID
 		captures[id] = append(captures[id], snap)

@@ -72,8 +72,18 @@ func TestPublicationV2Readiness(t *testing.T) {
 	refuse("above envelope", p)
 	update(`UPDATE node_capacities SET memory_mib=4096,maintenance=true WHERE node_id='node-a'`)
 	refuse("maintenance", p)
-	update(`UPDATE node_capacities SET maintenance=false WHERE node_id='node-a';
- UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '3 minutes' WHERE id='node-a'`)
+	// Drain-only maintenance permits checking a source for export, but
+	// cannot turn a readiness observation into compressed admission.
+	update(`UPDATE node_capacities SET drain_only=true WHERE node_id='node-a'`)
+	if err := s.checkPublicationV2Source(ctx, p); err != nil {
+		t.Fatal("drain-only source", err)
+	}
+	if _, replay, err := s.CreatePublicationWithFormat(ctx, "operator", "project", snap.ID, "compressed-drain", backend, &p.Format); !errors.Is(err, ErrNoCapacity) || replay {
+		t.Fatal("drain-only compressed admission", replay, err)
+	}
+	update(`UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '3 minutes' WHERE id='node-a'`)
+	refuse("stale drain-only source", p)
+	update(`UPDATE node_capacities SET maintenance=false,drain_only=false WHERE node_id='node-a'`)
 	refuse("stale heartbeat", p)
 	update(`UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id='node-a'`)
 	if err := s.checkPublicationV2Source(ctx, p); err != nil {

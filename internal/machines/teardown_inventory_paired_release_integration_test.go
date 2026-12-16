@@ -15,7 +15,7 @@ import (
 )
 
 func TestTeardownPairedRelease(t *testing.T) {
-	for _, name := range []string{"exact", "missing witness", "stale witness", "demotion", "reservation", "revision", "extra append"} {
+	for _, name := range []string{"exact", "missing witness", "stale witness", "demotion", "reservation", "installation", "revision", "extra append"} {
 		t.Run(name, func(t *testing.T) {
 			f, _, pool := assignmentReaderFixture(t)
 			prior := machinesDatabase
@@ -125,6 +125,8 @@ func TestTeardownPairedRelease(t *testing.T) {
 							change("UPDATE auth_users SET platform_admin=false WHERE id='second'")
 						case "reservation":
 							change("UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1", source.MachineID)
+						case "installation":
+							out.Installation.DataIdentity[0] ^= 1
 						case "revision":
 							out.Snapshot++
 						case "extra append":

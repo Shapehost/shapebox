@@ -71,6 +71,34 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 			})
 		}
 		signed := sign(pins, review)
+		for name, field := range map[string]func(*teardownInstallationPins) *[32]byte{
+			"plan file":  func(p *teardownInstallationPins) *[32]byte { return &p.PlanFile },
+			"intent":     func(p *teardownInstallationPins) *[32]byte { return &p.Intent },
+			"completion": func(p *teardownInstallationPins) *[32]byte { return &p.Complete },
+			"DATA":       func(p *teardownInstallationPins) *[32]byte { return &p.DataIdentity },
+			"enrollment": func(p *teardownInstallationPins) *[32]byte { return &p.Enrollment },
+		} {
+			t.Run(name, func(t *testing.T) {
+				changed := pins
+				value := field(&changed.Scope.Installation)
+				value[0] ^= 0xff
+				if _, err := changed.statement(review); err != nil {
+					t.Fatal(err)
+				}
+				fresh := sign(changed, review)
+				for i := range fresh {
+					pair := fresh
+					pair[i] = signed[i]
+					if out, err := changed.verify(review, pair); out != nil || !errors.Is(err, ErrUnauthorized) {
+						t.Fatal("reused approval", i, err)
+					}
+				}
+				*value = [32]byte{}
+				if b, err := changed.statement(review); b != nil || !errors.Is(err, ErrUnauthorized) {
+					t.Fatal("missing installation evidence", err)
+				}
+			})
+		}
 		// Both administrators can agree on bytes that still combine histories.
 		// Reject before treating the signed statement as a scoped approval.
 		for _, name := range []string{"prior plan", "unassigned plan", "other node", "unassigned node", "other generation", "no owners"} {
