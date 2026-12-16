@@ -255,6 +255,7 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 		}
 		return c, authority
 	}
+	testCustomerIdle(t, start, a, func() (*customerConnection, string) { return open(a, 11, "", false) })
 	left, leftHost := open(a, 11, "", false)
 	right, rightHost := open(b, 22, ":8443", false)
 	for _, err := range []error{
