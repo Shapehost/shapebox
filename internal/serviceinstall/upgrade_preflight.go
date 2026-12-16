@@ -36,7 +36,7 @@ func upgradePreflight(ctx context.Context, p Plan) error {
 	if p.SmokeProfile == nil {
 		return nil
 	}
-	profile, e := hostruntime.LoadProfileForInspection(p.SmokeProfile.Path)
+	profile, e := hostruntime.LoadPinnedProfileForInspection(p.SmokeProfile.Path, p.SmokeProfile.SHA256)
 	if e != nil {
 		return e
 	}

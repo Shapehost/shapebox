@@ -4,11 +4,14 @@ package serviceinstall
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // M5-06/M7-02 upgrade preflight: the installer refuses to install a runtime
@@ -75,4 +78,46 @@ func TestRuntimeUpgradePreflightRefusesCheckpointDependency(t *testing.T) {
 			t.Fatal("undrained runtime not refused as typed", e)
 		}
 	})
+}
+
+func TestUpgradePreflightPinsSmokeProfile(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-owned /run fixture required")
+	}
+	dir, err := os.MkdirTemp("/run", "sb-upgrade-pin-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	ws := filepath.Join(dir, "workspace")
+	if err := os.Mkdir(ws, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profile := hostruntime.Profile{Version: 1, Workspace: ws, UID: 61001, GID: 61001}
+	for name, artifact := range map[string]*hostruntime.Artifact{
+		"fc": &profile.Firecracker, "jailer": &profile.Jailer, "kernel": &profile.Kernel,
+		"root": &profile.RootFS, "data": &profile.DataDisk,
+	} {
+		artifact.Path = filepath.Join(dir, name)
+		artifact.SHA256 = hash([]byte(name))
+	}
+	raw, err := json.Marshal(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "profile.json")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	plan := Plan{Config: Config{SmokeProfileFile: path}, SmokeProfile: &Pin{Path: path, SHA256: hash(raw)}}
+	if err := upgradePreflight(t.Context(), plan); err != nil {
+		t.Fatal("matching profile with drained workspace", err)
+	}
+	// The profile still decodes identically, but its source pin has changed.
+	if err := os.WriteFile(path, append(raw, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgradePreflight(t.Context(), plan); err == nil {
+		t.Fatal("accepted changed smoke profile")
+	}
 }

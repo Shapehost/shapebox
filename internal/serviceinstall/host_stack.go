@@ -198,10 +198,7 @@ func SanctionHostStack(ctx context.Context, p Plan) (HostStackSanction, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	installed := configRoot + "/smoke-profile.json"
-	if _, e = readPinned(Pin{Path: installed, SHA256: p.SmokeProfile.SHA256}, maxJSON); e != nil {
-		return r, errors.New("installed qualification profile differs from the plan")
-	}
-	profile, e := hostruntime.LoadProfileForInspection(installed)
+	profile, e := hostruntime.LoadPinnedProfileForInspection(installed, p.SmokeProfile.SHA256)
 	if e != nil {
 		return r, e
 	}

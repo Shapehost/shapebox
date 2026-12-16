@@ -4,6 +4,8 @@ package hostruntime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -32,6 +34,20 @@ func TestInspectionLoaderDoesNotRequireArtifactFiles(t *testing.T) {
 	file := filepath.Join(dir, "profile.json")
 	if e = os.WriteFile(file, data, 0600); e != nil {
 		t.Fatal(e)
+	}
+	sum := sha256.Sum256(data)
+	pin := hex.EncodeToString(sum[:])
+	if got, err := LoadPinnedProfileForInspection(file, pin); err != nil || got.Workspace != dir {
+		t.Fatal("matching pin", err)
+	}
+	if _, err := LoadPinnedProfileForInspection(file, ""); err == nil {
+		t.Fatal("missing pin accepted")
+	}
+	if e = os.WriteFile(file, append(data, '\n'), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if got, err := LoadPinnedProfileForInspection(file, pin); err == nil || got.Workspace != "" {
+		t.Fatal("changed bytes returned inspection metadata", err)
 	}
 	loaded, e := LoadProfileForInspection(file)
 	if e != nil {
