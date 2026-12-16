@@ -146,3 +146,23 @@ include engine readback, and [worker reconciliation](reports/s23-compressed-work
 covers a damaged gzip object in a simulated store. The staging disk
 reservation does not enforce a node memory limit. See the [admission
 review](reports/s23-compressed-admission-2026-12-15.md) for the remaining gates.
+
+## Source qualification review on 16 December 2026
+
+The private [source check](../internal/machines/publication_v2_readiness.go)
+compares a proposed v2 selector, node, generation, executable and resource
+policy with current Linux qualification and configured capacity in one database
+read. The helper and worker must match the same expected binary. The capacity
+must carry an explicit policy pin and fit the qualified envelope. Drain-only
+maintenance follows the existing export rule. The check has no production caller.
+
+The [PostgreSQL test](../internal/machines/publication_v2_readiness_integration_test.go)
+uses synthetic evidence. It accepts a matching source and rejects stale heartbeats,
+missing evidence, mismatched pins and capacity above the envelope. Fresh v2
+creation still fails with no publication, reservation, transfer reference or
+dispatch and no new operation or outbox event.
+
+This comparison cannot establish installed encoder memory requirements or prove
+that a particular snapshot can be exported or restored. Admission would need
+fresh checks under placement locks. The managed publication, removal and boot
+drill remains open.
