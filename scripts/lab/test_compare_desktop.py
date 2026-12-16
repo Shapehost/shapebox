@@ -140,7 +140,7 @@ class Desktop(unittest.TestCase):
         return result
 
     def test_identical_and_metadata(self):
-        self.run_cli(0)
+        self.assertEqual(self.run_cli(0)['ldd_comparison'], 'identical')
         (self.right / 'mke2fs-ldd.txt').write_text('/lib/a (0xcd)\n')
         update_json(self.right / 'data.ext4.normalization.json', image_before_sha256='6'*64)
         reseal(self.right)
@@ -148,7 +148,33 @@ class Desktop(unittest.TestCase):
         self.assertEqual(result['image_differences'], [])
         self.assertEqual(result['input_differences'], [])
         self.assertIn('mke2fs-ldd.txt', result['metadata_differences'])
+        self.assertEqual(result['ldd_comparison'], 'addresses_only')
         self.assertEqual(result['normalization_differences']['data.ext4'], ['image_before_sha256'])
+
+    def test_loader_metadata_preserves_everything_but_addresses(self):
+        left = '\tlinux-vdso.so.1 (0x1234)\n\tliba.so => /lib/a (0xabcd)\n'
+        (self.left / 'mke2fs-ldd.txt').write_bytes(left.encode())
+        reseal(self.left)
+        moved = left.replace('1234', 'FF').replace('abcd', '56789')
+        for change, listing in (
+            ('addresses_only', moved),
+            ('other_differences', moved.replace('liba.so', 'libb.so')),
+            ('other_differences', moved.replace('so.1', 'so.2')),
+            ('other_differences', ''.join(reversed(moved.splitlines(keepends=True)))),
+            ('other_differences', moved.replace('\n', '\r\n')),
+            ('other_differences', moved.rstrip()),
+            ('other_differences', moved.replace('\t', ' ')),
+        ):
+            with self.subTest(listing=listing):
+                (self.right / 'mke2fs-ldd.txt').write_bytes(listing.encode())
+                reseal(self.right)
+                result = self.run_cli(1)
+                self.assertEqual(result['ldd_comparison'], change)
+                self.assertEqual(result['image_differences'], [])
+                self.assertIn('mke2fs-ldd.txt', result['metadata_differences'])
+        (self.right / 'mke2fs-ldd.txt').write_text(moved.replace('/lib/a', '/lib/b'))
+        reseal(self.right)
+        self.assertIn('ldd dependency mismatch', self.run_cli(2))
 
     def test_changed_bytes_and_stale_report(self):
         image = self.right / 'data.ext4'

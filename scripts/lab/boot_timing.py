@@ -50,7 +50,7 @@ HEX = re.compile(r'^[0-9a-f]{64}$')
 LIMITATIONS = [
     'Drops only this node\'s page cache. On a nested lab the parent host still caches the guest disk, so a cold sample there is cold for the node only (parent_cache_controlled=false).',
     'A clone drive is a fresh reflink per sample and has no page cache of its own, as on the product path; only the kernel, initrd and shared-ro drives can be cached between samples.',
-    'Marks are first-seen times of literal serial lines, read through a pipe; console output buffering in the guest delays them by an unmeasured amount.',
+    'Marks are first-seen times of complete serial literals read through a pipe; console output buffering in the guest delays them by an unmeasured amount.',
     'Not a latency SLO and not a capacity figure (D-06). Nested numbers must be re-measured on dedicated hosts (LW18).',
 ]
 
@@ -193,12 +193,13 @@ def load_profile(path, trusted_uid=0):
     marks = prof.get('marks')
     if not isinstance(marks, list) or not 1 <= len(marks) <= 8:
         raise Refusal('marks must list 1..8 [name, literal] pairs')
-    names = set()
+    names, literals = set(), set()
     for m in marks:
         if not (isinstance(m, list) and len(m) == 2 and isinstance(m[0], str) and NAME.match(m[0]) and m[0] not in names
-                and isinstance(m[1], str) and 1 <= len(m[1]) <= 64 and all(32 <= ord(c) < 127 for c in m[1])):
+                and isinstance(m[1], str) and m[1] not in literals and 1 <= len(m[1]) <= 64 and all(32 <= ord(c) < 127 for c in m[1])):
             raise Refusal('each mark is a unique [name, printable literal]')
         names.add(m[0])
+        literals.add(m[1])
     deadline = prof.get('deadline_seconds', 60)
     if type(deadline) is not int or not 5 <= deadline <= 600:
         raise Refusal('deadline_seconds must be 5..600')
@@ -263,7 +264,7 @@ def summarize(samples, marks):
 
 
 class Serial(threading.Thread):
-    """Reads the VMM's console pipe and stamps the first line holding each mark."""
+    """Stamp the first read completing each literal on the VMM console pipe."""
 
     def __init__(self, stream, log, marks, t0):
         super().__init__(daemon=True)
@@ -272,23 +273,43 @@ class Serial(threading.Thread):
         self.ready = threading.Event()
 
     def run(self):
+        marks = [(name, literal.encode()) for name, literal in self.marks]
+        carry = max(len(literal) for _, literal in marks) - 1
+        tail = b''
+        end = 0
         try:
             while True:
-                line = self.stream.readline(65536)
+                # The guest can leave the pipe open after a mark with no
+                # trailing newline. Never wait for another byte to stamp it.
+                remaining = SERIAL_LIMIT - self.size
+                chunk = self.stream.read1(min(65536, remaining or 1))
                 now = time.monotonic_ns()
-                if not line:
+                if not chunk:
                     self.eof = True
                     return
-                self.size += len(line)
-                if self.size > SERIAL_LIMIT:
+                if len(chunk) > remaining:
                     self.error = 'serial output exceeded 2 MiB'
-                    self.ready.set()
                     return
-                self.log.write(line)
-                for name, literal in self.marks:
-                    if name not in self.seen and literal.encode() in line:
-                        self.seen[name] = (now - self.t0) / 1e9
-                        self.order.append(name)
+                self.log.write(chunk)
+                # Search across reads with at most 63 bytes of carry.
+                # Absolute offsets preserve order and overlap detection.
+                base = self.size - len(tail)
+                self.size += len(chunk)
+                window = tail + chunk
+                tail = window[-carry:] if carry else b''
+                found = []
+                for name, literal in marks:
+                    if name not in self.seen:
+                        offset = window.find(literal)
+                        if offset >= 0:
+                            found.append((base + offset, name, len(literal)))
+                for offset, name, length in sorted(found):
+                    if offset < end:
+                        self.error = 'overlapping serial marks'
+                        return
+                    end = offset + length
+                    self.seen[name] = (now - self.t0) / 1e9
+                    self.order.append(name)
                 if self.marks[-1][0] in self.seen:
                     self.ready.set()
         except (OSError, ValueError) as exc:

@@ -41,6 +41,28 @@ and [desktop](../../scripts/lab/build-desktop-rootfs.sh) builders are unchanged 
 Desktop uses `/data/home/desktop`. The [runtime profile](../../internal/hostruntime/profile.go)
 requires distinct pinned artifact paths and verifies SHA-256 digests.
 
+## Reservation and image review at `32c374797`
+
+Repeating the source checks above produced the same 7,952,131-byte agent
+and SHA-256 as the [four builds](desktop-rebuild-2026-12-16.md).
+All 26 top-level race tests passed without skips. The [reservation changes](m2-capacity-admission-2026-12-14.md#reservation-checks-on-16-december-2026)
+affect the control plane. Matching the guest executable establishes only
+that component's identity.
+
+With PostgreSQL 16.16 tools on PATH as a non-root user, run
+
+```sh
+python3 -IB -m unittest discover -s scripts/lab -p test_linux_candidate_reservations.py
+python3 -IB -m unittest discover -s scripts/lab -p test_compare_desktop.py
+python3 -IB -m unittest discover -s scripts/release -p 'test*inventory.py'
+```
+
+Both [candidate reservation tests](g2-sample-runtime-2026-12-15.md#lnx-15-follow-up),
+17 desktop comparison tests and 44 inventory tests passed. The
+[disk companion replay](desktop-rebuild-2026-12-16.md#inventory-replay)
+matched byte for byte. These checks use fixture tables and retained records.
+They leave the six recorded desktop metadata differences unresolved.
+
 ## Installed evidence still needed
 
 The [earlier minimal peers](m2-qualified-linux-base-2026-11-13.md#two-peer-actual-acceptance)
@@ -49,4 +71,9 @@ used an earlier release. For each new pair, bind the release and embedded agent,
 exercise the guest protocol, verify separate writable root and data disks,
 check package and file persistence across cold restart, recheck immutable
 sources and verify cleanup. Check desktop home placement in the running guest.
+For each template record the live mount source and device identity for
+`/` and `/data`. Write distinct markers on both, check a peer cannot
+read them and verify each on its original disk after cold restart.
+Match the machine's reservation to the selected profile, verify the disk
+hold survives stop and reconcile final release with the delete receipt.
 Independent two-host qualification remains open.

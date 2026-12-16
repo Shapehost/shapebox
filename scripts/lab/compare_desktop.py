@@ -218,12 +218,18 @@ def libraries(root):
     require(sums(root / 'mke2fs-libraries.sha256') == unique((r['resolved_path'], r['sha256']) for r in records),
             'library checksum set mismatch')
     observed = set()
-    for line in read(root / 'mke2fs-ldd.txt').splitlines():
+    layout = []
+    for line in read(root / 'mke2fs-ldd.txt').splitlines(keepends=True):
         match = re.fullmatch(r'(?:\S+ => )?(/\S+|linux-vdso\.so\.\d+) \(0x[0-9a-fA-F]+\)', line.strip())
         require(match, 'unknown ldd record')
+        # Mask only the validated trailing address. Preserve even line
+        # endings, whitespace, sonames, row order and the virtual DSO.
+        prefix, _, address = line.rpartition(' (0x')
+        layout.append((prefix, address.partition(')')[2]))
         if match[1].startswith('/'):
             observed.add(match[1])
     require(observed == loaders, 'ldd dependency mismatch')
+    return layout
 
 
 def normalization(path, digest):
@@ -268,11 +274,11 @@ def candidate(root, agent):
         # verify() already checked the candidate checksum against the file bytes.
         require(apt[name] == pins[key]['sha256'] and (root / name).stat().st_size == pins[key]['bytes'],
                 f'snapshot pin mismatch {key}')
-    libraries(root)
+    layout = libraries(root)
     reports = {name: normalization(root / (name + '.normalization.json'), checks[name]) for name in IMAGES}
     for name in ('SHA256SUMS', 'build-manifest.json'):
         digests[name] = hashlib.sha256(read(root / name).encode()).hexdigest()
-    return digests, reports, apt
+    return digests, reports, apt, layout
 
 
 def changes(a, b):
@@ -292,12 +298,15 @@ def compare(left, right, agent):
         except ValueError as error:
             raise ValueError(f'{root.name}: {error}') from error
 
-    a, ar, aa = checked(left)
-    b, br, ba = checked(right)
+    a, ar, aa, al = checked(left)
+    b, br, ba, bl = checked(right)
     diff = set(changes(a, b))
     metadata = REPORTS | {'SHA256SUMS', 'build-manifest.json', 'build-inputs.sha256',
                           'mke2fs-ldd.txt', 'apt-inputs.sha256'}
     apt_diff = changes(aa, ba)
+    ldd = 'identical'
+    if 'mke2fs-ldd.txt' in diff:
+        ldd = 'addresses_only' if al == bl else 'other_differences'
     return {
         'qualified': False, 'reproducibility_verified': False,
         'candidates': {left.name: a, right.name: b},
@@ -305,6 +314,7 @@ def compare(left, right, agent):
         'input_differences': sorted(diff - metadata - IMAGES.keys()),
         'apt_differences': apt_diff,
         'metadata_differences': sorted(diff & metadata),
+        'ldd_comparison': ldd,
         'normalization_differences': {k: changes(ar[k], br[k]) for k in IMAGES},
         'identical': not diff and not apt_diff,
     }

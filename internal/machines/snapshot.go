@@ -167,6 +167,8 @@ func snapshotStopped(ctx context.Context, tx *sql.Tx, m Machine, c Command) (Sto
 	// a capture or reserve the pair. Require the exact acknowledged source
 	// incarnation as well. Loading its command only verifies the outbox
 	// payload, not that this assignment actually started successfully.
+	// Keep the source disk charge locked separately from the capture's
+	// own reservation. Storage can be released before the machine row.
 	var raw, digest, completion, report, reportDigest, receipt []byte
 	var stopID string
 	var completed time.Time
@@ -188,14 +190,16 @@ func snapshotStopped(ctx context.Context, tx *sql.Tx, m Machine, c Command) (Sto
    AND o.observed_state=s.runtime_receipt AND o.request_sha256=$7
  JOIN machine_reservations r ON r.machine_id=s.machine_id AND r.node_id=s.node_id
    AND r.project_id=$3 AND r.compute_released_at IS NOT NULL AND r.released_at IS NULL
+   AND r.disk_released_at IS NULL AND r.disk_mib=$13
  JOIN machine_runtime_observations v ON v.machine_id=s.machine_id AND v.node_id=s.node_id
    AND v.operation_id=s.create_operation_id AND v.applied_revision=$4
    AND s.requested_at<=v.received_at AND v.received_at<=s.completed_at
    AND v.report_key=v.report->>'report_key' AND v.report->'status'=s.runtime_receipt->'status'
  WHERE s.machine_id=$1 AND s.create_operation_id=$2 AND s.node_id=$5
-   AND s.command_sha256=$6 AND s.completed_at IS NOT NULL`,
+   AND s.command_sha256=$6 AND s.completed_at IS NOT NULL
+ FOR SHARE OF r`,
 		m.ID, c.OperationID, m.ProjectID, m.ObservedRevision, m.NodeID, command, stopRequest[:],
-		c.AssignmentID, c.Epoch, c.Generation, c.NodeGeneration, c.Action).Scan(
+		c.AssignmentID, c.Epoch, c.Generation, c.NodeGeneration, c.Action, c.ReservedDiskMiB).Scan(
 		&stopID, &raw, &digest, &completion, &completed, &report, &reportDigest, &receipt, &received)
 	if errors.Is(e, sql.ErrNoRows) {
 		return result, ErrConflict

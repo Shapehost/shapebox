@@ -11,11 +11,23 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
+// An authenticated request must identify the pinned requester, even if
+// another active administrator supplied one of the approvals. The recorder
+// deliberately omits mismatched request metadata, so check before reading
+// either history. Private offline reviews have no attached HTTP request.
+func teardownRequesterMatches(ctx context.Context, actor string) bool {
+	req, ok := audit.RequestFrom(ctx)
+	return !ok || (req.UserID == actor && req.AuthnMethod == audit.AuthnSession && commandID.MatchString(req.AuthSessionID))
+}
+
 // teardownEvidenceSnapshot captures terminal projections in the same read-only
 // transaction as historical qualification, release, lineage and hold checks.
 // No caller receives partial proofs. A successful read does not fence new work.
 func (s *Store) teardownEvidenceSnapshot(ctx context.Context, scope teardownReviewScope, expected verifiedAssignmentHead, approved *approvedTeardownExport) (*teardownInventoryEvidence, error) {
 	expectedSchema, actor, node, generation, qualificationID := scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID
+	if !teardownRequesterMatches(ctx, actor) {
+		return nil, ErrUnauthorized
+	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return nil, err

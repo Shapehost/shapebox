@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/audit"
 )
 
 // Refuse at the connection boundary. A valid request reaches the reader,
@@ -126,5 +128,33 @@ func TestTeardownAssignmentReaderBeforeSQL(t *testing.T) {
 				t.Fatalf("head=%v err=%v audit attempts=%d", result, err, probe.attempts)
 			}
 		})
+	}
+}
+
+func TestTeardownInventoryRequesterBeforeSQL(t *testing.T) {
+	witness, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority := teardownAssignmentAuthority{
+		Retained: teardownAssignmentAnchor{NodeID: "node-a", InstallPlanSHA256: strings.Repeat("a", 64), GenerationSHA256: strings.Repeat("b", 64), Seq: 1, Hash: [32]byte{1}},
+		Witness:  witness,
+		Fetch: func(context.Context, string, [32]byte) (teardownAssignmentAnchor, []byte, error) {
+			t.Fatal("unexpected witness call")
+			return teardownAssignmentAnchor{}, nil, ErrConflict
+		},
+	}
+	probe := new(reviewConnectionProbe)
+	reader := NewStore(sql.OpenDB(probe))
+	defer reader.db.Close()
+	ctx := audit.WithRequest(t.Context(), audit.Request{UserID: "other", AuthnMethod: audit.AuthnSession, AuthSessionID: strings.Repeat("a", 32)})
+	if head, err := reader.readTeardownAssignments(ctx, "reviewer", "fixture", authority); head != (verifiedAssignmentHead{}) || !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("assignment reader", err)
+	}
+	if evidence, err := reader.teardownEvidenceSnapshot(ctx, teardownReviewScope{Actor: "reviewer"}, verifiedAssignmentHead{}, nil); evidence != nil || !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("inventory reader", err)
+	}
+	if probe.attempts != 0 {
+		t.Fatal("opened database for a different requester")
 	}
 }

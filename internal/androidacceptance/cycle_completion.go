@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 )
 
 // checkCycleEvidence is the final cross-check on a candidate pass. The
@@ -55,6 +56,20 @@ func (r *Report) checkCycleEvidence() error {
 	}
 
 	steps := []string{"suspend", "resume", "binder_display_ready", "same_incarnation", "adb_loopback_only", "clock", "display", "app_state", "input_after_resume", "collect"}
+	// The driver records elapsed time synchronously. Equal timestamps are
+	// possible at the clock's resolution. Setup and teardown have no cycle
+	// number, but a checkpoint step must never be skipped as setup or teardown.
+	duration := r.FinishedAt.Sub(r.StartedAt).Seconds()
+	elapsed := 0.0
+	for _, a := range r.Assertions {
+		if math.IsNaN(a.AtSecond) || a.AtSecond < elapsed || a.AtSecond > duration {
+			return fmt.Errorf("invalid assertion time for %s at cycle %d", a.ID, a.Cycle)
+		}
+		elapsed = a.AtSecond
+		if step, ok := strings.CutPrefix(a.ID, "M0-10."); ok && a.Cycle == 0 && slices.Contains(steps, step) {
+			return fmt.Errorf("missing cycle number for %s", a.ID)
+		}
+	}
 	finalSteps := []string{"teardown.checkpoint_delete", "teardown.deleted", "teardown.leaks"}
 	seen := map[string]bool{}
 	cursor := 0

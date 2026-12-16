@@ -18,6 +18,8 @@ func TestSnapshotRequiresConsistentStopEvidence(t *testing.T) {
  FROM machine_runtime_observations v JOIN machines m ON m.id=v.machine_id AND v.applied_revision=m.observed_revision
  WHERE s.machine_id=m.id AND s.create_operation_id=v.operation_id`
 	for name, query := range map[string]string{
+		"released source disks":  `UPDATE machine_reservations SET disk_released_at=clock_timestamp()`,
+		"reduced source disk":    `UPDATE machine_reservations SET disk_mib=disk_mib-1`,
 		"premature completion":   earlyCompletion,
 		"late stop request":      `UPDATE machine_stops SET requested_at=completed_at+interval '1 microsecond'`,
 		"late stop operation":    `UPDATE operations SET created_at=(SELECT requested_at+interval '1 microsecond' FROM machine_stops) WHERE action='machine.stop'`,
@@ -56,6 +58,44 @@ func TestSnapshotRequiresConsistentStopEvidence(t *testing.T) {
 				t.Fatalf("capture left work or charges: %v", err)
 			}
 		})
+	}
+}
+
+func TestSnapshotHoldsSourceDiskChargeDuringCheck(t *testing.T) {
+	_, db, ctx, _, c := snapshotFixture(t, false, true)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	m, err := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 FOR SHARE`, c.MachineID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshotStopped(ctx, tx, m, c); err != nil {
+		t.Fatal(err)
+	}
+	// A second connection cannot take the lock needed to change the charge.
+	const probe = `SELECT disk_mib FROM machine_reservations WHERE machine_id=$1 FOR NO KEY UPDATE NOWAIT`
+	var charge int64
+	var pg interface{ SQLState() string }
+	if err := db.QueryRowContext(ctx, probe, c.MachineID).Scan(&charge); !errors.As(err, &pg) || pg.SQLState() != "55P03" {
+		t.Fatalf("source reservation not locked: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, probe, c.MachineID).Scan(&charge); err != nil || charge != c.ReservedDiskMiB {
+		t.Fatalf("unexpected source reservation after commit: %v", err)
+	}
+}
+
+func TestSnapshotRechecksSourceDiskReservation(t *testing.T) {
+	for name, query := range map[string]string{
+		"released": `UPDATE machine_reservations SET disk_released_at=clock_timestamp() WHERE machine_id=(SELECT machine_id FROM machine_stops WHERE operation_id=$1)`,
+		"changed":  `UPDATE machine_reservations SET disk_mib=disk_mib+1 WHERE machine_id=(SELECT machine_id FROM machine_stops WHERE operation_id=$1)`,
+	} {
+		t.Run(name, func(t *testing.T) { checkSnapshotEvidenceDrift(t, query) })
 	}
 }
 

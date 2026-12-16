@@ -40,9 +40,15 @@ final images. Inspect `input_differences` and `apt_differences` for package,
 archive, library or trust input changes. `metadata_differences` includes
 derived checksum files, manifest bytes, raw loader listings and normalization
 reports. `normalization_differences` names the differing report fields.
-For example, loader addresses may vary between processes and pre-normalization
-hashes may differ even when final image hashes match. Inspect the records
-before attributing a cause. No difference is silently waived.
+Pre-normalization hashes may differ even when final image hashes match.
+
+Use `ldd_comparison` to interpret the retained `mke2fs-ldd.txt` listings.
+`identical` means the raw digests match. `addresses_only` means only the
+trailing hexadecimal load addresses differ. Changes to library names,
+row order, whitespace or line endings yield `other_differences` if both
+listings pass validation. Both kinds of difference still return exit 1.
+Check library inputs and normalization reports separately. Older reports
+without this field require inspection of the original listings.
 
 Before scheduling L02, check the candidate named in any invalid-evidence
 diagnostic. Compare the retained inputs against these prerequisites.

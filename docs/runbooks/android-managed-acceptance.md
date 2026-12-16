@@ -313,6 +313,11 @@ and the same files. The output directory contains:
   write, before and after the fork write, after cold restart and after the
   final warm resume. Their SHA-256s are in the report.
 
+Before issuing a pass, the driver checks that assertion times never
+decrease and fall within the run, from setup through the final leak check.
+Equal timestamps are allowed. Each checkpoint assertion must carry its
+cycle number, even if a duplicate appears among setup or teardown records.
+
 Measurements, which fill the M0-11 Android baseline gaps when reviewed:
 `android_boot_completed` (admission → first node observation past the `android`
 stage, i.e. `sys.boot_completed`), `android_ready`, `android_api_describe`,

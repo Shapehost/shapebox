@@ -81,3 +81,74 @@ func TestSuspendedResumeRequiresOriginalShape(t *testing.T) {
 		t.Fatal("original shape did not resume", err)
 	}
 }
+
+func TestSuspendRequiresRunningReservation(t *testing.T) {
+	s, db, ctx, _, c, _ := execStoreFixture(t)
+	suspend := func() (CheckpointOperation, bool, error) {
+		return s.Suspend(ctx, "operator", execProject, c.MachineID, "suspend-shape")
+	}
+	// A one-MiB undercharge would turn a refusal into an exact fit.
+	need := c.ReservedDiskMiB + 3*(c.Template.MemoryMiB+c.Template.DiskMiB+64)
+	cap := Capacity{VCPUs: 10, MemoryMiB: 10000, DiskMiB: need - 1}
+	if err := s.ConfigureCapacity(ctx, "admin", c.NodeID, cap); err != nil {
+		t.Fatal(err)
+	}
+	set := func(cpu, mem, disk int64) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, `UPDATE machine_reservations SET vcpus=$2,memory_mib=$3,disk_mib=$4 WHERE machine_id=$1`, c.MachineID, cpu, mem, disk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, drift := range []struct{ cpu, mem, disk int64 }{{0, 0, -1}, {0, -1, 0}, {1, 0, 0}} {
+		set(c.ReservedVCPUs+drift.cpu, c.ReservedMemoryMiB+drift.mem, c.ReservedDiskMiB+drift.disk)
+		if op, replay, err := suspend(); !errors.Is(err, ErrConflict) || replay || !reflect.ValueOf(op).IsZero() {
+			t.Fatalf("reservation drift %+v: %v, replay=%v", drift, err, replay)
+		}
+	}
+	set(c.ReservedVCPUs, c.ReservedMemoryMiB, c.ReservedDiskMiB)
+	if _, _, err := suspend(); !errors.Is(err, ErrNoCapacity) {
+		t.Fatal("one MiB short", err)
+	}
+	cap.DiskMiB = need
+	if err := s.ConfigureCapacity(ctx, "admin", c.NodeID, cap); err != nil {
+		t.Fatal(err)
+	}
+	op, replay, err := suspend()
+	if err != nil || replay || op.ID == "" {
+		t.Fatal("exact fit with original key", err, replay)
+	}
+	assertCapacityInvariant(t, db, ctx)
+}
+
+func TestResumeRequiresCapacityForRetainedDisk(t *testing.T) {
+	s, db, ctx, cert, c, _ := execStoreFixture(t)
+	collectionResumeAttempt(t, s, ctx, cert, c, "retained", nil, true)
+	resume := func() (CheckpointOperation, bool, error) {
+		return s.Resume(ctx, "operator", execProject, c.MachineID, "resume-retained")
+	}
+	// Simulate restoring ceilings from an older database while both
+	// reservation rows still match the running command and checkpoint.
+	held := c.ReservedDiskMiB + 3*(c.Template.MemoryMiB+c.Template.DiskMiB+64)
+	for _, tc := range []struct {
+		query, id string
+		want      error
+	}{
+		{`UPDATE project_quotas SET disk_mib=$2 WHERE project_id=$1`, execProject, ErrQuotaExceeded},
+		{`UPDATE node_capacities SET disk_mib=$2 WHERE node_id=$1`, c.NodeID, ErrNoCapacity},
+	} {
+		if _, err := db.ExecContext(ctx, tc.query, tc.id, held-1); err != nil {
+			t.Fatal(err)
+		}
+		if op, replay, err := resume(); !errors.Is(err, tc.want) || replay || !reflect.ValueOf(op).IsZero() {
+			t.Fatalf("%s one MiB short: got %v, replay=%v, want %v", tc.id, err, replay, tc.want)
+		}
+		if _, err := db.ExecContext(ctx, tc.query, tc.id, held); err != nil {
+			t.Fatal(err)
+		}
+	}
+	op, replay, err := resume()
+	if err != nil || replay || op.ResumeCommand == nil {
+		t.Fatal("exact fit with original key", err, replay)
+	}
+	assertCapacityInvariant(t, db, ctx)
+}

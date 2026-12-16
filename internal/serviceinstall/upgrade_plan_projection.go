@@ -89,12 +89,18 @@ func (w upgradeIssuerWitness) projectNext(ctx context.Context, s upgradeCurrentS
 	if validateUpgradePlanAuthority(b, raw, e, start) != nil {
 		return zero, ErrRecoveryRequired
 	}
-	review, err := projectUpgradeReview(e, b, a, digests, s.Initial, start.UTC())
+	doc, err := projectUpgradeReview(e, b, a, digests, s.Initial)
 	if err != nil || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
 	end := clock().Round(0)
 	if end.Before(start) || upgradeReviewExpired(ctx) || validateUpgradePlanAuthority(b, raw, e, end) != nil {
+		return zero, ErrRecoveryRequired
+	}
+	// Bind the last validated sample into the reviewed digest. Otherwise
+	// a fresh verifier can accept a rollback between start and end.
+	review, err := doc.seal(end.UTC())
+	if err != nil || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
 	return upgradeProposal{Plan: string(plan), Observation: observation, Clock: clock, Review: review}, nil
@@ -154,17 +160,17 @@ type upgradeFileChange struct {
 // Build the complete diff by construction. The only caller has verified
 // the class, grant, release and starting plan. No caller-supplied target,
 // path list or replacement file can expand the class (ii) allowlist.
-func projectUpgradeReview(e upgradePlanEvidence, b upgradePlanBinding, a upgradeAuthorizationPayload, digests release.Digests, initial upgradeInitialInstall, created time.Time) (string, error) {
+func projectUpgradeReview(e upgradePlanEvidence, b upgradePlanBinding, a upgradeAuthorizationPayload, digests release.Digests, initial upgradeInitialInstall) (upgradeReviewProjection, error) {
 	p, m := e.Installed, e.Manifest
 	target, ok := upgradedPlan(p, m)
 	if !ok {
-		return "", ErrRecoveryRequired
+		return upgradeReviewProjection{}, ErrRecoveryRequired
 	}
 	before, after, ok := upgradedPreflights(p, target, initial)
 	if !ok || bytes.Equal(before, after) {
-		return "", ErrRecoveryRequired
+		return upgradeReviewProjection{}, ErrRecoveryRequired
 	}
-	r := upgradeReviewProjection{Version: 1, CreatedAt: created, Class: "ii", Target: target, Acknowledgements: []string{}}
+	r := upgradeReviewProjection{Version: 1, Class: "ii", Target: target, Acknowledgements: []string{}}
 	r.From.PlanSHA256, r.From.ReceiptSHA256 = b.FromPlanSHA256, b.FromReceiptSHA256
 	r.From.Release, r.From.HelperSHA256, r.From.GenerationSHA256 = e.InstalledRelease, p.Agent.SHA256, b.GenerationSHA256
 	r.Release.ManifestSHA256, r.Release.SignatureSHA256 = digests.ManifestSHA256, digests.SignatureSHA256
@@ -194,12 +200,18 @@ func projectUpgradeReview(e upgradePlanEvidence, b upgradePlanBinding, a upgrade
 		from, oldOK := InstalledFileBytes(p, path)
 		to, newOK := InstalledFileBytes(target, path)
 		if !oldOK || !newOK || bytes.Equal(from, to) {
-			return "", ErrRecoveryRequired
+			return upgradeReviewProjection{}, ErrRecoveryRequired
 		}
 		r.Changes = append(r.Changes, upgradeFileChange{path, hash(from), hash(to), "unit"})
 	}
 	r.Changes = append(r.Changes, upgradeFileChange{configRoot + "/preflight.json", hash(before), hash(after), "preflight"})
 
+	return r, nil
+}
+
+func (r upgradeReviewProjection) seal(created time.Time) (string, error) {
+	r.CreatedAt = created
+	r.Digest = ""
 	// Like planHash, hash canonical JSON with only the outer digest empty.
 	body, err := json.Marshal(r)
 	if err != nil {

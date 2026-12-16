@@ -56,11 +56,14 @@ Neither tool produces a capacity figure or an SLO (D-06 stays open).
    - *Launch:* the jailer with the `boot_smoke.py` shape (UID/GID 61000, its
      own network namespace, cgroup v2 child with `memory.max` = guest RAM +
      512 MiB, `cpu.max` = vCPUs × 100 ms per 100 ms, `pids.max=64`). The serial
-     console is read through a pipe. Each line is timestamped when read, and
-     the first line that holds each mark's literal sets
-     `marks_seconds[name]`, measured from just before launch. Once the ready
-     mark is seen, `fincore` runs again on the kernel, initrd and `shared-ro`
-     drives (`resident_after_ready`) before teardown starts.
+     console is read through a pipe. The first read that completes each
+     mark's literal sets `marks_seconds[name]`, measured from just before
+     launch. No trailing newline is required. A partial literal cannot
+     satisfy readiness. Marks completed in one read share a timestamp.
+     Byte offsets determine their order. Overlapping first matches fail
+     the sample. Once the ready mark is seen, `fincore` runs again on the
+     kernel, initrd and `shared-ro` drives (`resident_after_ready`) before
+     teardown starts.
    - *Ready* is the last mark. The deadline runs from just before launch.
      A timeout or a late mark fails the sample. Missing earlier marks,
      VMM exit before ready, serial capture errors and output over 2 MiB
@@ -95,8 +98,9 @@ on the data mount. Linked inputs (the kernel, the initrd and `shared-ro`
 drives) must be world-readable, because the VMM user reads them in place.
 There are 1–4 drives and exactly one root drive, listed first. `boot_args`
 is printable ASCII, at most 1,024 characters, and includes `console=ttyS0`.
-vCPUs are 1–8, RAM is 128–16,384 MiB, marks are 1–8 unique
+vCPUs are 1–8, RAM is 128–16,384 MiB, marks are 1–8
 `[name, literal]` pairs, and the deadline is 5–600 s (default 60).
+Both names and literals must be unique.
 
 The audit asks for three images. Use one profile per image:
 
@@ -144,9 +148,9 @@ and printed on stdout. Each sample's console log sits beside it as
 - The cache drop is node-wide: it evicts every process's clean page cache,
   and it is the tool's one effect outside its own jails, namespaces and
   cgroups. Run it on an otherwise idle node.
-- Marks are first-seen times of serial lines. Console buffering in the guest
-  adds an unmeasured delay. The guest kernel's own timestamps can be added as a
-  mark literal if the image prints them.
+- Marks are first-seen times of complete serial literals. Console buffering
+  in the guest adds an unmeasured delay. The guest kernel's own timestamps
+  can be added as a mark literal if the image prints them.
 - The tool admits only the two pinned labs. A dedicated host needs a reviewed
   `lab_identity.py` pin first. This change adds no pin: the owner has not
   approved lab03 or a second host.

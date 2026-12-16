@@ -68,7 +68,16 @@ if mode == 'flood':
     for _ in range(3000):
         out.write('x' * 1000 + '\n')
     out.flush()
-if mode == 'out_of_order':
+if mode in ('no_newline', 'partial_ready'):
+    out.write('Linux version Run /init M0_GUEST_READ')
+    out.flush()
+    if mode == 'no_newline':
+        time.sleep(0.01)
+        out.write('Y')
+        out.flush()
+elif mode == 'reversed_line':
+    say('M0_GUEST_READY Run /init Linux version')
+elif mode == 'out_of_order':
     say('Run /init as init process'); say('Linux version 6.1'); say('M0_GUEST_READY')
 elif mode not in ('silent', 'flood'):
     say('Linux version 6.1.155'); say('noise'); say('Run /init as init process'); say('M0_GUEST_READY uptime=0.31')
@@ -314,6 +323,7 @@ class ProfileTests(Fixture):
         self.refused('1..8', marks=[])
         self.refused('1..8', marks=[[f'm{i}', 'x'] for i in range(9)])
         self.refused('unique', marks=[['a', 'x'], ['a', 'y']])
+        self.refused('unique', marks=[['a', 'x'], ['b', 'x']])
         self.refused('unique', marks=[['a', 'x' * 65]])
         self.refused('unique', marks=[['a', '']])
         self.refused('unique', marks=[['a', 'x\ty']])
@@ -381,6 +391,40 @@ class PureTests(unittest.TestCase):
         self.assertEqual(s['cached']['invalid_samples'], 1)
         self.assertEqual(s['cached']['marks_seconds']['ready'], {'count': 2, 'min': 0.5, 'p50': 0.5, 'p95': 0.7, 'max': 0.7})
         self.assertEqual(s['cached']['prepare_seconds']['count'], 2)
+
+    def test_serial_first_occurrences_in_byte_order(self):
+        marks = [('init', 'INIT'), ('ready', 'READY')]
+        for line, order in [(b'READY INIT READY\n', ['ready', 'init']),
+                            (b'x' * 65534 + b'INIT READY\n', ['init', 'ready'])]:
+            with self.subTest(order=order):
+                r = bt.Serial(io.BytesIO(line), io.BytesIO(), marks, time.monotonic_ns())
+                r.run()
+                self.assertEqual(list(r.seen), order)
+                self.assertEqual(r.seen['init'], r.seen['ready'])
+        r = bt.Serial(io.BytesIO(b'ABC\n'), io.BytesIO(), [('a', 'AB'), ('b', 'BC')], 0)
+        r.run()
+        self.assertIn('overlap', r.error)
+
+    def test_unterminated_limit_and_late_overflow(self):
+        data = b'x' * (bt.SERIAL_LIMIT - 5) + b'READY'
+        for extra in (b'', b'!'):
+            with self.subTest(extra=extra):
+                log = io.BytesIO()
+                r = bt.Serial(io.BytesIO(data + extra), log, [('ready', 'READY')], 0)
+                r.run()
+                self.assertIn('ready', r.seen)
+                self.assertEqual(log.getvalue(), data)
+                if extra:
+                    self.assertIn('2 MiB', r.error)
+                else:
+                    self.assertTrue(r.eof)
+                    self.assertIsNone(r.error)
+
+    def test_overlap_across_serial_reads(self):
+        data = b'x' * 65534 + b'ABC'
+        r = bt.Serial(io.BytesIO(data), io.BytesIO(), [('a', 'AB'), ('b', 'BC')], 0)
+        r.run()
+        self.assertIn('overlap', r.error)
 
     def test_serial_reader_stamps_first_lines_and_bounds_output(self):
         log = io.BytesIO()
@@ -503,6 +547,18 @@ class RunTests(Fixture):
         code, exc, rec = self.main(pairs='1')
         self.assertEqual(code, 1)
         self.assertEqual([s['valid'] for s in rec['samples']], [True, False])
+
+    def test_reversed_serial_line_excluded_from_both_summaries(self):
+        os.environ['FAKE_MODE'] = 'reversed_line'
+        code, exc, rec = self.main(pairs='1')
+        self.assertIsNone(exc)
+        self.assertEqual(code, 1)
+        self.assertFalse(rec['passed'])
+        self.assertEqual(len(rec['samples']), 2)
+        for sample in rec['samples']:
+            self.assertTrue(sample['completed'] and sample['cleanup_verified'])
+            self.assertFalse(sample['marks_in_order'] or sample['valid'])
+            self.assertEqual(rec['summary'][sample['kind']]['valid_samples'], 0)
 
     def test_out_of_order_marks_complete_but_invalid(self):
         os.environ['FAKE_MODE'] = 'out_of_order'
@@ -669,6 +725,21 @@ class RunTests(Fixture):
         self.assertTrue(rec['host']['nested'])
         self.assertFalse(rec['host']['cpu']['hypervisor_flag'])
         self.assertFalse(rec['parent_cache_controlled'])
+
+    def test_open_console_needs_no_trailing_newline(self):
+        os.environ['FAKE_MODE'] = 'no_newline'
+        code, exc, rec = self.main(pairs='1')
+        self.assertEqual(code, 0, exc)
+        self.assertTrue(rec['passed'])
+        for sample in rec['samples']:
+            self.assertTrue(sample['valid'] and sample['cleanup_verified'])
+            log = self.host.base / 'reports' / rec['run_id'] / (sample['id'] + '.serial.log')
+            self.assertEqual(log.read_bytes(), b'Linux version Run /init M0_GUEST_READY')
+
+    def test_partial_ready_times_out_with_earlier_marks(self):
+        _, sample = self.failed('partial_ready', 'ready mark deadline exceeded')
+        self.assertEqual(set(sample['marks_seconds']), {'kernel', 'init'})
+        self.assertTrue(sample['cleanup_verified'])
 
     def test_timeout_wins_over_marks_published_after_wait(self):
         original = bt.Serial.start
