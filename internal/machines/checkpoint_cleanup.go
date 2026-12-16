@@ -521,6 +521,18 @@ func checkpointCleanupExecOne(ctx context.Context, tx *sql.Tx, query string, arg
 	return nil
 }
 
+// CleanupMatchesMachine checks inventory identities against a checkpoint
+// cleanup command. Callers must verify the removal receipt separately.
+func (r CheckpointOperation) CleanupMatchesMachine(m Machine) bool {
+	c := r.CleanupCommand
+	if c == nil || c.MachineID != m.ID || c.NodeID != m.NodeID ||
+		c.DiskOwnerOperationID != m.OperationID || c.OperationID != m.LifecycleOperationID {
+		return false
+	}
+	current, _ := checkpointCleanupMachineCommand(r, *c)
+	return current != "" && current == m.CurrentOperationID
+}
+
 // checkpointCleanupMachineCommand is the machine's current operation, and its
 // command digest, that the cleanup anchored by anchor completes. A retryable
 // delete (CKP-112) names the source start as StartOperationID, but its machine
