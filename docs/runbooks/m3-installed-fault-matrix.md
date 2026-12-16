@@ -280,6 +280,38 @@ code and reason, journal ranges, the replay outcome, the leak check; the
 does not establish (one host, nested VM, test signing key). It does not edit
 the tracker or the register; the row updates are a separate reviewed PR.
 
+## Review of the U1 timeout receipt
+
+Use the [read-only reviewer](../../scripts/lab/m3_u1_review.py) on a private
+copy of the original receipt. Supply the receipt digest recorded at capture,
+the intended run, project, machine and guest boot ID, and the two binary
+hashes recorded at preflight. Keep those values independent of the file
+under review. From the repository root run
+
+```sh
+python3 -I -B scripts/lab/m3_u1_review.py "$RECEIPT_SHA256" "$RUN" "$PROJECT" \
+  "$MACHINE" "$GUEST_BOOT_ID" "$CLIENT_SHA256" "$VMCTL_SHA256" \
+  < "$EVIDENCE/U1-$RUN.json"
+```
+
+A zero exit verifies internal consistency against the supplied pins.
+The reviewer expects this driver version's exact JSON encoding and a new
+terminal starting at sequence one. One setup frame precedes the accepted
+fill frames. The first UNKNOWN consumes the next sequence. Both UNKNOWN
+responses must close with 4422, both later attachments must report the
+same session and epoch, and final closure must use 4000. The boot probes
+must succeed on both sides. A mismatch requires review of the original
+records. Do not retry the injection to repair a receipt.
+
+The [offline regression](../../scripts/lab/test_m3_u1_review.py) uses the
+pinned driver with fake executables. Even its success receipt passes
+these consistency checks. The output always leaves crash verification,
+pending-write proof and BRW-25 completion false. A real drill still needs
+independent evidence identifying the installed process and guest PTY,
+showing that the same write was pending across the confirmed exit and
+checking recovery and duplicate suppression. U1's timeout and close codes
+cannot establish those facts.
+
 ## Pins of the B1, L3, U1 and J2 drivers
 
 Source merge: `fec02d80751941f5ba0ff022734545b9dc7211bc`.
