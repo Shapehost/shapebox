@@ -129,6 +129,7 @@ var rebootFenceExemptTables = map[string]string{
 	"preview_customer_sites":        "project registration claim, no machine lineage",
 	"preview_customer_reservations": "project origin history, no machine lineage",
 	"preview_customer_challenges":   "domain challenge for a project reservation, no machine lineage",
+	"preview_customer_withdrawals":  "retired project preview authority, no machine lineage",
 	"preview_customer_proofs":       "domain verification receipt, no machine lineage",
 	// Revoke checkpoint hold records (0090, CKP-104) count, at a node's
 	// revoke, the holds that revoke leaves charged: node scoped, immutable,

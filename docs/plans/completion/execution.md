@@ -4850,3 +4850,131 @@ release. A substitute host, a repeated alias or two partial runs could
 not supply missing coverage. The legacy array report stayed unchanged.
 These synthetic ledgers establish no physical independence or installed
 results. G0 still needs the two reviewed hosts and original receipts.
+
+## Internal customer assignments on 16 December
+
+At `7e3acd088`, three race-enabled PostgreSQL 16.16 runs covered
+[assignment refusals](../../../internal/machines/preview_customer_assignment_integration_test.go),
+reservation, proof, observation and the staging release race in 42.672
+seconds. Expiry during a blocked site insert left no site, reservation
+or audit event. The restore race exercised both commit and rollback.
+
+At `f42076707`, three further proof and observation runs passed under
+the race detector in 31.908 seconds. A sibling assignment prevented
+lookup. A reply at the assignment deadline yielded no receipt. Both
+machines vet configurations passed and the temporary databases stopped.
+The [static assignment limits](../../design/customer-preview-domains.md#reservation-proof-transactions-on-16-december)
+keep L17 open. No live DNS or gateway changes were made.
+
+## Customer assignment continuity on 16 December
+
+At `2dafdcf30`, [migration 106](../../operator/upgrade.md#customer-preview-assignments-0106)
+passed the upgrade, rollback, replay, prior-reader and runtime-role checks
+with PostgreSQL 16.16. Four race-enabled migration tests took 3.365
+seconds. The role-split backup and restore run took 4.018 seconds and
+preserved both the legacy null and the assigned digest. Migration unit
+tests passed.
+
+At `1b2aea121`, five preview tests passed three times with the race
+detector in 47.018 seconds. The [legacy case](../../../internal/machines/preview_customer_legacy_integration_test.go)
+retained the original claim but refused issuance and verification.
+Changing the assignment revision, operator origins or expiry by even
+one nanosecond prevented proof use. The fixed commitment vector and
+both vet configurations passed. Temporary PostgreSQL servers stopped.
+These checks do not establish live operator approval, revocation during
+lookup or gateway activation. L17 remains open.
+
+## Customer preview withdrawal on 16 December
+
+The [schema 107 migration](../../operator/upgrade.md#customer-preview-withdrawals-0107)
+at `abcd4a928` passed seven focused race-enabled PostgreSQL 16.16 tests
+in 4.484 seconds, including the runtime grants and both fence inventories.
+The role-split backup and restore run passed in 3.791 seconds. It retained
+the original withdrawal actor, reason, binding and timestamp.
+
+At `00947317b`, six preview integration tests passed three times with
+the race detector in 52.774 seconds. The [withdrawal test](../../../internal/machines/preview_customer_withdraw_integration_test.go)
+committed a withdrawal during a simulated lookup. The correct answer
+produced no receipt and a later attempt never reached the reader.
+Withdrawal after verification preserved the old receipt. An audit failure
+or session expiry during audit rolled the withdrawal back. Audit and
+migration unit tests and both vet configurations passed. All temporary
+PostgreSQL servers stopped. Live gateway removal, browser session closure
+and operator integration still require [separate evidence](../../design/customer-preview-domains.md#withdrawing-proof-authority).
+
+## Customer TLS selection on 16 December
+
+At `65b36200b`, three race-enabled previeworigin runs passed in 2.423
+seconds. The [TLS fixture](../../../internal/previeworigin/customer_tls_test.go)
+used two projects, in-memory connections and a private test CA. It checked
+the actual leaf served before and after renewal. Invalid names, stale
+selections, a mismatched key and a delayed competing publication were
+refused. Withdrawal of one project left the other available. No client
+ticket was cached. The dashboard name checks refused overlapping DNS names.
+
+The existing single-base listener passed 16 focused control-plane and
+10 gateway tests under the race detector. Both previeworigin vet
+configurations passed. L17 remains open for the [installed checks](../../design/customer-preview-domains.md#customer-tls-handshakes).
+
+## PostgreSQL and TLS preview rehearsal on 16 December
+
+At `28f9c98c8`, [TestCustomerPreviewWithdrawal](../../../internal/machines/preview_customer_withdraw_integration_test.go)
+passed three race-enabled runs against PostgreSQL 16.16 in 16.202 seconds.
+A verified in-memory TLS handshake failed while a writer held the project
+lock and succeeded again after rollback. Subsequent handshakes failed
+after withdrawal, after a new pending generation on the same origin and
+after proof expiry with an otherwise valid certificate. Mismatched receipt
+and revision checks failed as expected. The database stopped and both vet
+configurations passed. The [fixture limits](../../design/customer-preview-domains.md#checking-proof-history-during-a-handshake)
+leave L17 open.
+
+## L17 open connection rehearsal on 16 December
+
+At `d71b79d73`, three race-enabled PostgreSQL 16.16 withdrawal runs
+passed in 16.286 seconds. A writer caused refusal before the caller's
+one-second deadline. An expired proof remained stored while the assignment
+was still valid. The database stopped and both vet configurations passed.
+
+At `110a9a71d`, three race-enabled previeworigin runs passed in 2.514
+seconds and vet passed. The [connection tests](../../../internal/previeworigin/customer_tls_test.go)
+checked two projects and refused mismatched ports, routes and generations.
+A withdrawal affected only its own project. Publication changes between
+accept and handshake, during review and after handshake all invalidated
+requests on the older connection. The [remaining gateway work](../../design/customer-preview-domains.md#checking-each-request-on-an-open-connection)
+keeps L17 open.
+
+## L17 retained TLS connection on 16 December
+
+At `657e0f6ae`, three race-enabled PostgreSQL 16.16 withdrawal runs
+passed in 16.768 seconds. Both vet configurations passed and the database
+stopped. The [fixture](../../../internal/previeworigin/customer_tls_contract_integration.go)
+sent HTTP/1.1 requests through the first verified TLS connection and
+checked each parsed authority against the route and current proof.
+A writer blocked admission until rollback. Withdrawal, replacement by a
+pending generation and proof expiry each prevented admission on an open
+connection and prevented a new handshake. The fixture sends no HTTP
+responses. Installed forwarding, idle stream closure and browser evidence
+remain outstanding.
+
+## L17 idle connection rehearsal on 16 December
+
+At `866ff0db2`, three race-enabled previeworigin runs passed in 5.951
+seconds. Both vet configurations passed. The [idle fixture](../../../internal/previeworigin/customer_idle_test.go)
+used a verified TLS connection with concurrent reads and writes. It
+checked withdrawal on the second review, a stale generation, expiry,
+parent cancellation and a stalled callback. In the stall case the test
+withheld the callback result until the socket operations ended and the
+attachment was cancelled. The two-second test bound checks eventual
+closure. Precise installed latency and the [gateway checks](../../design/customer-preview-domains.md#monitoring-a-dedicated-connection-while-idle)
+remain open.
+
+## L17 idle connection and PostgreSQL on 16 December
+
+At `436feb8e3`, three race-enabled [withdrawal runs](../../../internal/machines/preview_customer_withdraw_integration_test.go)
+passed in 17.168 seconds with PostgreSQL 16.16. Both vet configurations
+passed and the temporary database stopped. A separate idle TLS connection
+observed an accepted proof and then a refusal during withdrawal while
+the simulated attachment was still active. The attachment was cancelled
+and the client saw EOF. The refusal may occur while the writer holds the
+project lock. After commit, the retained HTTP request and fresh handshake
+also failed. This fixture has no installed gateway, node or browser.

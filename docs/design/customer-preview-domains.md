@@ -164,7 +164,10 @@ The [offline set comparison](../../internal/previeworigin/customer_certificate_s
 parses DER leaves for the dashboard and every project at one explicit time.
 It verifies the dashboard hostname, applies the customer name rules and
 rejects a repeated public key even across certificates with different
-serial numbers. The review time must be at or after each certificate's
+serial numbers. The dashboard certificate may name unrelated hosts.
+It cannot name a customer registration, a name beneath it or a parent
+wildcard that covers the registration. This comparison includes siblings
+under private suffixes. The review time must be at or after each certificate's
 `NotBefore` and strictly before its `NotAfter`. Repeat the comparison
 on renewal. A passing snapshot cannot establish validity throughout
 an exposure window, chain trust, revocation status or key possession.
@@ -194,21 +197,20 @@ gateways remain open. No route can use the fixture to activate a domain.
 ## Pending reservations on 16 December
 
 The [internal store](../../internal/machines/preview_customer_reservation.go)
-can reserve a customer subdomain in schema 104. No public handler calls it.
+uses schema 106 for new reservations. No public handler calls it.
 The installation fingerprint, product origin and optional operator preview
 base must come from trusted configuration. The project owner or administrator
 needs a live session. An operator who can open an existing route cannot
 reserve a registration.
 
 Keep this operation internal. It creates a permanent claim before TXT
-proof. A project administrator could otherwise reserve a registration
-belonging to another customer. For a bounded pilot, a proposed safeguard
-is to match a trusted operator assignment for the exact installation,
-project, dedicated registration and canonical origin before inserting a
-claim. Recheck that assignment under the reservation locks and again at
-proof and activation. This safeguard remains unimplemented. An open
-self-service flow would need a way to prove ownership before making an
-exclusive claim.
+proof. For a bounded pilot, the store requires an independent static
+operator assignment. Under the project and registration locks it checks
+the installation fingerprint, dashboard and optional shared origins,
+project, dedicated registration, exact customer origin including port,
+next generation, review revision and expiry. A caller that copies project request fields
+into the assignment defeats this protection. Open self-service would
+need ownership proof before the exclusive claim.
 
 The [registration comparison](../../internal/previeworigin/customer_registration.go)
 uses the label above the ICANN suffix, even when private suffix rules
@@ -222,7 +224,7 @@ that overlap a new key require reconciliation. A sibling under a site's
 existing project can receive a new generation.
 
 The site claim, generation and audit event commit together. The final
-audit update checks the session deadline. Superseded names stay in the
+audit update checks both the session and assignment deadlines. Superseded names stay in the
 history. No reservation authorizes a guest wake, route, DNS edit or TLS
 change. The [original proof fixture](#postgresql-proof-consumption-on-16-december)
 still uses an isolated schema. The internal implementation below now
@@ -235,7 +237,9 @@ uses the same project lock as a rebind. It checks an active platform
 administrator and session on both issuance and verification, reads the
 latest reservation and recomputes the registration from the configured
 origins. A different installation, stale generation or changed registration
-cannot use the old proof. The caller supplies the challenge lifetime and
+cannot use the old proof. The store matches the supplied assignment to
+the locked reservation. Issuance refuses a challenge that would outlast
+the assignment. The caller supplies the challenge lifetime and
 must obtain an independent authoritative observation outside the transaction.
 
 Each binding has at most one challenge and one receipt. Issuance returns the
@@ -244,15 +248,49 @@ response or expiry requires a new generation. A receipt must reference
 the exact opening and closing times on the challenge. The observation
 must be at or after issuance and no later than verification. Verification
 must precede expiry. The last database clock check at the audit update
-requires both the session and challenge to remain valid. It cannot
+requires the session, assignment and challenge to remain valid. It cannot
 guarantee delivery before expiry.
 
 The transaction accepts a supplied observation. The direct reader below
-remains internal. There is no public handler or activation path. Before exposing requests, define how the
-operator approves the domain and handles unverified claims without
-letting a project monopolize an unrelated registration. Bind every
-gateway to that decision. Keep restored installations fenced pending
-independent reconciliation and a new generation.
+remains internal. The reader uses the same assignment value before and
+after the lookup and limits the wait to the remaining authorization time.
+Each call assumes a fixed assignment.
+
+[Schema 106](../operator/upgrade.md#customer-preview-assignments-0106)
+stores a SHA-256 commitment with the reservation. It includes the random
+binding ID, all assignment fields, the nonzero 32-byte revision of the
+operator review and the exact expiry instant. The store compares the
+commitment under the project lock before issuing a challenge, starting
+a lookup or accepting a receipt. A different configuration revision or
+a one-nanosecond deadline change requires a new generation. Legacy
+claims without a commitment still reserve their names.
+
+This check cannot establish that the caller has supplied the current
+revision. A stale caller could still present the original assignment.
+Before exposure, connect the store and each gateway to the operator's
+current decision. Keep restored installations fenced pending independent
+reconciliation and a new generation.
+
+## Withdrawing proof authority
+
+The [internal store](../../internal/machines/preview_customer_withdraw.go)
+accepts a withdrawal from an active platform administrator with a live
+session for the exact installation, project, binding and current generation.
+It needs no DNS answer or unexpired assignment. The withdrawal and
+[audit event](../operator/audit.md) commit together under the same project
+lock used by reservations and proof checks. A duplicate or stale request
+returns a conflict.
+
+A committed withdrawal prevents issuance, lookup authorization and
+verification. A lookup already authorized can finish. If withdrawal
+commits before verification takes the project lock, the answer cannot
+produce a receipt. If verification wins, its receipt remains in history
+alongside the withdrawal. Neither outcome releases the registration.
+A new generation needs a fresh assignment and proof.
+
+There is no public handler or activation path. Detecting operator changes,
+submitting withdrawals, invalidating tickets and closing live streams on
+all gateways remain separate requirements.
 
 ## Direct TXT observation on 16 December
 
@@ -301,3 +339,87 @@ registration, including sites separated by a private suffix.
 The customer wildcard and separate public key checks still apply.
 A snapshot cannot prove key possession, revocation status, renewal or
 which chain a live gateway serves.
+
+## Customer TLS handshakes
+
+The [internal TLS selector](../../internal/previeworigin/customer_tls.go)
+loads a complete reviewed set of certificate and key pairs. It requires a
+matching private key for each project and checks every chain against the
+reviewed time window and trust anchors. Renewal publishes the entire set
+in one operation. An invalid pair leaves the previous set in place. A
+slower concurrent reviewer cannot overwrite a newer publication.
+
+The listener requires TLS 1.3, disables session tickets and has no default
+certificate. It uses the exact server name to choose a project certificate.
+The name must have a single generated route label under the configured
+base. The selector checks the project, exact origin and generation through
+a supplied callback at selection, certificate retrieval and server
+verification. It checks the time and snapshot revision again after the
+callback. A handshake rejected late may already have sent its certificate.
+
+The [fixture](../../internal/previeworigin/customer_tls_test.go) uses an
+in-memory authority callback. The selector is separate from the installed
+single-base listener. Before enabling it, bind the callback to the current
+installation, reservation, proof, operator decision and withdrawal records.
+A valid server name alone cannot authorize a request. Enforce HTTP authority
+and project checks on every request and close existing connections when a
+binding is withdrawn. Live HTTP/2 behavior, browser trust and rotation across
+gateways still need evidence.
+
+## Checking proof history during a handshake
+
+The [integration fixture](../../internal/previeworigin/customer_tls_contract_integration.go)
+connects a private test CA and an in-memory TLS client to the
+[proof check](../../internal/machines/preview_customer_current.go).
+The check takes a shared project lock without waiting for a writer.
+It then reads the latest generation under a fresh statement snapshot.
+The installation, project, registration, origin, assignment commitment,
+binding ID and pinned receipt must match. A withdrawal disqualifies the
+binding even though the receipt remains in history.
+
+The check limits database work to two seconds and refuses a clock
+reading before verification. In this rehearsal the original challenge
+expiry also bounds proof use. The final database round trip counts
+against the remaining lifetime. This conservative limit does not set
+the production revalidation interval.
+
+A successful check covers that instant only. The test supplies trusted
+assignment data and a simulated DNS answer. It does not configure a
+production listener, consult a live operator authority, admit a route or
+terminate an existing stream.
+
+## Checking each request on an open connection
+
+The internal [connection check](../../internal/previeworigin/customer_request.go)
+pins the gateway publication before the TLS handshake. The caller owns
+the socket and must close it on refusal. For each request, the caller
+supplies the exact HTTP authority and a separately authorized project,
+machine, route key and generation. The generated hostname must match
+both the TLS server name and the authority with the configured port.
+The check rejects a change of publication even if it happens during
+the handshake or the current binding check. Clients then need a new
+connection.
+
+The fixture uses real TLS over in-memory connections and calls the check
+directly. The installed gateway still needs to supply the route record,
+enforce session authorization and drain withdrawn streams. This check
+alone cannot interrupt a request already in progress.
+
+## Monitoring a dedicated connection while idle
+
+The internal [monitor](../../internal/previeworigin/customer_idle.go)
+takes one dedicated TLS connection, the admitted route and an independent
+attachment check. The caller supplies the earliest proof, session or
+attachment deadline. The monitor caps that lifetime at the certificate
+review window and respects parent cancellation. Renewal cannot extend this
+connection. Every half second it checks the attachment and the route.
+A separate timer cancels the attachment and closes the underlying transport
+if a check takes half a second. Closing the transport avoids waiting for
+a TLS close alert while a write is blocked. The monitor still needs bounded
+callbacks to finish joining.
+
+The installed gateway must provide the deadline, recheck before each
+traffic batch, discard pending bytes on refusal and release only the
+matching attachment after the node acknowledges closure. The dedicated
+connection fixture does not establish HTTP/2 multiplexing behavior or
+gateway coordination.

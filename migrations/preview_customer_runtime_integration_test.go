@@ -32,8 +32,8 @@ func TestRuntimeRolePreviewCustomerReservations(t *testing.T) {
 			t.Fatal(query, err)
 		}
 	}
-	// Each pair becomes mandatory only once its own migration commits.
-	for _, version := range []int{103, 104} {
+	// Each history table becomes mandatory only once its migration commits.
+	for _, version := range []int{103, 104, 106} {
 		if err := applyWith(ctx, f.Owner, migrationPlan()[:version], func(ctx context.Context, tx *sql.Tx) error {
 			return grantRuntime(ctx, tx, f.RuntimeRole)
 		}); err != nil {
@@ -53,7 +53,9 @@ func TestRuntimeRolePreviewCustomerReservations(t *testing.T) {
  INSERT INTO preview_customer_challenges(binding_id,actor_id,issued_at,expires_at,challenge_hash)
  SELECT binding_id,actor_id,1700000000,1700000060,decode(repeat('c',64),'hex') FROM preview_customer_reservations;
  INSERT INTO preview_customer_proofs(binding_id,actor_id,observed_at,verified_at,receipt_digest,issued_at,expires_at)
- SELECT binding_id,actor_id,1700000030,1700000040,decode(repeat('d',64),'hex'),issued_at,expires_at FROM preview_customer_challenges`); err != nil {
+ SELECT binding_id,actor_id,1700000030,1700000040,decode(repeat('d',64),'hex'),issued_at,expires_at FROM preview_customer_challenges;
+ INSERT INTO preview_customer_withdrawals(binding_id,actor_id,reason)
+ SELECT binding_id,actor_id,'revoked' FROM preview_customer_reservations`); err != nil {
 		t.Fatal("runtime append", err)
 	}
 	drift := func(reason string) {
@@ -67,6 +69,7 @@ func TestRuntimeRolePreviewCustomerReservations(t *testing.T) {
 		{"preview_customer_reservations", "registration", "first.test"},
 		{"preview_customer_challenges", "actor_id", "admin"},
 		{"preview_customer_proofs", "actor_id", "admin"},
+		{"preview_customer_withdrawals", "actor_id", "admin"},
 	} {
 		name, column := table.name, table.column
 		// Check actual role privileges independently of the retention
