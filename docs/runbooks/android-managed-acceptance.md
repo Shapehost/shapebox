@@ -35,7 +35,7 @@ always runs, unless `--keep-on-failure` is given.
 
 | Step | Assertions (report `id`) |
 |---|---|
-| Template discovery | `M6-01.template`, `M6-01.template_shape` (pinned Android shape), `M6-05.limitations` (complete decoded limitations match the driver release, including guest-only ADB, x86_64 only, no Google services and the reviewed acceptance label), `M6-03.template_disclosure` |
+| Template discovery | `M6-01.template` (exactly one matching ID), `M6-01.template_shape` (pinned Android shape), `M6-05.limitations` (complete decoded limitations match the driver release, including guest-only ADB, x86_64 only, no Google services and the reviewed acceptance label), `M6-03.template_disclosure` (exact snapshot disks, writable mounts and Android fork disclosure in the Android block and at top level when present) |
 | Create and cold readiness | `M6-01.create`, `M6-01.cold_readiness`: the CP reports running, then the node observer reports typed stages `agent → container → storage → android → binder → adb → display → ready`. Each stage's first-seen and completed time is recorded. |
 | Describe and first frame | `M6-01.describe`, `M6-01.binding_matches_node` (API boot/container equals the node's), `M6-02.first_frame` (complete native 720×1280 RFB frame through the gateway) |
 | APK | `M6-02.apk_upload` (file stream), `M6-02.apk_install` (installed base APK hash equals the pinned probe), `M6-02.apk_list`, `M6-02.apk_launch` |
