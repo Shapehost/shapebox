@@ -1,6 +1,6 @@
 # Cold Firefox navigation review (BRW-27)
 
-**Source only.** The [dedicated adapter](../../scripts/lab/m3_fm_cold_navigation.mjs)
+**Offline package reviewed. Installed navigation remains open.** The [dedicated adapter](../../scripts/lab/m3_fm_cold_navigation.mjs)
 collects a frame for human review. The [ordinary workflow](m3-installed-fault-matrix.md)
 still opens `about:blank` and checks for a content process. Preserve its
 pinned executor, receipts and the [earlier loading frame](../reports/m3-desktop-integration-2026-11-14.md#attempt-12-cold-receipt-passed--normal-teardown-pending).
@@ -88,3 +88,31 @@ Two fresh cold packages matched byte for byte with staging manifest SHA-256
 All seven staging tests passed on Python 3.9 and 3.12. All 28 companion,
 workflow and navigation tests passed on Node 22.22.3. Installed pins still
 require separate review after merge.
+
+## Reviewed cold package
+
+Use PR #1174 merge `667b6e2347c19117119a3347dd42d25f7c3d1917`.
+The [stager](../../scripts/lab/m3_browser_executor/stage_cold_navigation.py)
+generates a separate entry point, executor and validator for BRW-27.
+Check the source column before staging and the staged column afterward.
+Use the staged executor digest for this case. Keep W1 unchanged.
+
+| File | Source SHA-256 | Staged SHA-256 |
+| --- | --- | --- |
+| `stage_cold_navigation.py` | `502bf7f25e573f1e48801bd5e1e1504725f77f5f343de6fee9ef5f4a21031d5c` | — |
+| `entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` | `25aba96ec018457478622f9fd2806842a984602937111bf77b00c2c5e9a6caec` |
+| `executor.py` | `2b8dbde3efc1c257afce42518a82467d199c3407b1550deecad1730064918a99` | `57838555b8c7d243698cd37e2632c537f53e16244821e84a86dc0341551706ce` |
+| `guardian.py` | `77faf7c5b3852b430f82fbe9673f03ed63fb29a15a035521eaa8f06168709d27` | `77faf7c5b3852b430f82fbe9673f03ed63fb29a15a035521eaa8f06168709d27` |
+| `validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` | `572955367e0ca822444e6ee4356c484c6b4934838cec04a234327e2a5ec616bf` |
+| `persistent_workflow_browser.mjs` | `5704e972a6fc96500f4c4270e6a2cdb88a6b5cf553bb4901b6e20ec12a3dca7b` | `5704e972a6fc96500f4c4270e6a2cdb88a6b5cf553bb4901b6e20ec12a3dca7b` |
+| `snapshot_recovery_browser.mjs` | `f75c5ae94d0bc95f95cd89e853d5180f0e334b2023a168639bceb8c35ec9deab` | `f75c5ae94d0bc95f95cd89e853d5180f0e334b2023a168639bceb8c35ec9deab` |
+| `m3_fm_cold_navigation.mjs` | `270c806af179557e5d0c7f7c0634d4ce934158d3aaf580836d5fe734791f7e1a` | `270c806af179557e5d0c7f7c0634d4ce934158d3aaf580836d5fe734791f7e1a` |
+| `config.template.json` | — | `b6309a46c1a541ac0eee86f3139533778d2b97d14982d6ddafa61563ea8f36d8` |
+| `staging-manifest.json` | — | `e08e7904d11cdfabf0a6f29ebcd6a710a0cf0c3a5fbaaf97327de7fa950a04e8` |
+
+All seven synthetic checks passed in a fresh temporary VM with the
+[reviewed image](m3-loopback-origin.md#browser-handoff). No live
+configuration was created. Repeat validation in the approved environment,
+review the actual configuration and include these hashes in the run
+inventory. The [installed scope](#before-an-installed-run) and
+[human review](#review-the-private-frame) remain required.
