@@ -3751,6 +3751,12 @@ passed three times. The child refused both administrator demotion and a
 restored disk reservation after the first inspection. The witness remained
 simulated. The tests leave INS-46 and L14 open.
 
+At `e299ca9fe`, the [issuer](../../design/teardown-inventory-issuer.md)
+rechecked both administrators and the witnessed audit tip in the same
+snapshot as the final inventory read. Two PostgreSQL race tests passed,
+including refusal after a demotion, a later event or a changed tip hash.
+This check covers the snapshot only. It grants no deletion authority.
+
 At `0d9f40a6c`, the [upgrade continuity check](../../design/node-service-upgrade.md)
 covered stages 5 and 10 with temporary cgroups and synthetic service
 observations. The 81 Linux ARM64 upgrade tests passed three times. A real
@@ -3783,3 +3789,18 @@ charges, incompatible upgrades and lock lifetime through admission.
 The local control plane used synthetic checkpoint receipts. M5-06
 remains open for encrypted, fenced recovery on a compatible second
 host. Remote suspend remains disabled.
+
+### Stop verification journals on 16 December 2026
+
+At `0110242a4`, the [private comparator](../../design/authorized-stop-retry.md)
+checked four journal records against the original session. Eight Linux
+ARM64 tests passed three times without skips, including 21 journal cases
+per run. The fixture used a private writable root directory. Physical
+ownership, delivery of the single-use approval and installed timing remain
+open. Verification retry remains disabled.
+
+The broader source guard exposed a missing directory sync after the read.
+At `ff733f525`, both record files and their directory are synced in each
+family. Injected I/O errors at all six barriers refused the comparison.
+Ten Linux ARM64 tests including both journal guards passed three times
+without skips. No live retry was attempted.

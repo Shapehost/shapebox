@@ -90,7 +90,7 @@ func (s *Store) reviewTeardownInventory(ctx context.Context, source teardownRevi
 		return nil
 	}
 	read := func() ([]byte, error) {
-		return s.teardownInventoryBody(ctx, scope, expected, start.Unix(), deadline)
+		return s.teardownInventoryBody(ctx, scope, expected, start.Unix(), deadline, nil)
 	}
 	body, err := read()
 	if err != nil {
@@ -138,11 +138,11 @@ func (s *Store) reviewTeardownInventory(ctx context.Context, source teardownRevi
 	return &teardownSignedReview{Body: body, Signature: signature}, nil
 }
 
-func (s *Store) teardownInventoryBody(ctx context.Context, scope teardownReviewScope, expected verifiedAssignmentHead, issued, deadline int64) ([]byte, error) {
+func (s *Store) teardownInventoryBody(ctx context.Context, scope teardownReviewScope, expected verifiedAssignmentHead, issued, deadline int64, approved *approvedTeardownExport) ([]byte, error) {
 	if assignmentReviewExpired(ctx) {
 		return nil, ErrConflict
 	}
-	evidence, err := s.teardownEvidence(ctx, scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID)
+	evidence, err := s.teardownEvidenceSnapshot(ctx, scope, expected, approved)
 	if err != nil {
 		return nil, err
 	}

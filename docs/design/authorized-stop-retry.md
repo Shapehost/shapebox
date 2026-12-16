@@ -236,10 +236,37 @@ terminal, completion and revocation. These tests use separate fixtures.
 They do not retry disk I/O, publish a terminal or establish eligibility
 of any installed failure.
 
+## Private journal comparison
+
+The [read-only check](../../internal/hostruntime/stop_verification_journal_linux.go)
+uses the original session and workspace lock. It opens both journals
+under that descriptor and compares four records with the bytes the
+ordinary writers produce. The start intent and started status must match
+the retained running observation. The shutdown intent and request must
+match the original exit evidence, including the agent epoch and request
+digest. Any extra phase for this start, even an empty stop intent or
+terminal, prevents a match. Records for other starts require separate
+history review.
+
+A second read compares the workspace, journal and record metadata with
+the first read, excluding access times. This detects identical replacements
+between checks. It cannot prove identity before the first read or exclude
+a later change. The caller must retain the original pin throughout the
+attempt. There is no runtime caller.
+
+The [Linux cases](../../internal/hostruntime/stop_verification_journal_linux_test.go)
+use a simulated guest and real temporary journals. They cover missing
+and conflicting records, changed bindings, duplicate JSON fields, links,
+directory exchange during inspection and session replacement. Each scan
+syncs both files in each journal and then its pinned directory. The test
+injects an error at each of these six barriers and requires immediate
+refusal. No check writes a record, spends approval, retries guest disk
+reads or clears the fence.
+Reboot inventory still refuses an unfinished shutdown.
+
 ## Remaining limits
 
-- Before connecting the private methods, implement exact shutdown
-  journal matching, physical ownership revalidation,
+- Before connecting the private methods, implement physical ownership revalidation,
   delivery, current-key verification and publication barriers above.
   Select the retry delay and deadline from installed measurements. The
   [current budgets](../../internal/hostruntime/persistent_source_linux.go)
