@@ -1,4 +1,5 @@
 """Offline regression tests for the PostgreSQL 16 inventory."""
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -25,6 +26,23 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(len(ids), 147)
         self.assertEqual(ids - set(doc["documentDescribes"]),
                          {r["relatedSpdxElement"] for r in doc["relationships"]})
+
+    def test_native_amd64_replay(self):
+        receipt = (DIR / "s10-amd64-compose-2026-12-14.json").read_bytes()
+        base = DIR / "rel12-compose-postgres-amd64-2026-12-16"
+        capture = base.with_suffix(".txt").read_bytes()
+        doc = inv.inventory(receipt, capture)
+        raw = (json.dumps(doc, sort_keys=True, indent=2) + "\n").encode()
+        self.assertEqual(raw, base.with_suffix(".spdx.json").read_bytes())
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         "39e15db8eb7b1f22ef2d5c7c80cca64f46d23b4755e0ef24247356b3f8165d6f")
+        self.assertEqual(len(doc["packages"]), 146)
+        self.assertEqual(doc["files"][0]["checksums"][0]["checksumValue"],
+                         "c4b73b872b60d9b3aaf0316e6a59c7ef46f9132953de8eb90cd3cc1d4c4acb43")
+        for record, data in ((receipt, CAPTURE), (RECEIPT, capture),
+                             (receipt, capture.replace(b"\tamd64\t", b"\tarm64\t", 1))):
+            with self.assertRaises(ValueError):
+                inv.inventory(record, data)
 
     def test_bad_receipts(self):
         for key, value in (("architecture", "amd64"), ("accepted", 1), ("stage", "partial"),
