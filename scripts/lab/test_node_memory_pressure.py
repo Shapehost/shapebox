@@ -5,6 +5,26 @@ from unittest.mock import patch
 import node_memory_pressure as m
 
 class MemoryPressureTests(unittest.TestCase):
+    def test_mount_targets_are_exact_and_unique(self):
+        proc = '1 2 0:1 / /proc rw - proc proc rw\n'
+        cg = '3 2 0:2 / /sys/fs/cgroup rw - cgroup2 none rw\n'
+        m.check_mounts(proc + cg)
+        for sep in ('\u00a0', '\u2028', '\r'):
+            m.check_mounts(proc.replace('/ /proc', '/a' + sep + '/root /proc') + cg)
+            with self.assertRaises(RuntimeError):
+                m.check_mounts(proc.replace('/ /proc', '/a' + sep + '/proc /other') + cg)
+        for bad in (proc + proc, '', proc.replace('- proc', '- tmpfs'), proc + 'bad'):
+            with self.assertRaises(RuntimeError):
+                m.check_mounts(cg + bad)
+
+    def test_short_reads_cannot_hide_a_later_mount(self):
+        with patch.object(m.os, 'open', return_value=42), patch.object(m.os, 'close'):
+            with patch.object(m.os, 'read', side_effect=[b'abc', b'd', b'']):
+                self.assertEqual(m.read('mountinfo', 4), 'abcd')
+            with patch.object(m.os, 'read', side_effect=[b'abc', b'de']):
+                with self.assertRaisesRegex(RuntimeError, 'Oversized'):
+                    m.read('mountinfo', 4)
+
     def test_exact_victim_attribution_required(self):
         scoped={'MESSAGE':'oom-kill:constraint=CONSTRAINT_MEMCG,oom_memcg='+m.CG+',task_memcg='+m.CG+',task=node-agent,pid=123,uid=61002','__CURSOR':'cursor1'}
         killed={'MESSAGE':'Memory cgroup out of memory: Killed process 123 (node-agent) total-vm:1kB','__CURSOR':'cursor2'}

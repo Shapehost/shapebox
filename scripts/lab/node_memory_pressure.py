@@ -32,7 +32,12 @@ def check(ok, message):
 def read(path, maximum=65536):
     fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
-        b = os.read(fd, maximum+1)
+        b = bytearray()
+        while len(b) <= maximum:
+            chunk = os.read(fd, maximum + 1 - len(b))
+            if not chunk:
+                break
+            b.extend(chunk)
         check(len(b) <= maximum, 'Oversized observation')
         return b.decode()
     finally:
@@ -58,10 +63,24 @@ def host_guard():
     check(read('/sys/class/dmi/id/product_uuid').strip().lower() == UUID, 'Wrong lab UUID')
     check(hasattr(os, 'pidfd_open') and hasattr(signal, 'pidfd_send_signal'), 'pidfd unavailable')
     check(read('/proc/self/cgroup').strip() != '0::'+CG, 'Supervisor must remain outside node cgroup')
-    mounts={}
-    for line in read('/proc/self/mountinfo').splitlines():
-        left,right=line.split(' - ',1);mounts[left.split()[4]]=right.split()[0]
-    check(mounts.get('/proc')=='proc' and mounts.get('/sys/fs/cgroup')=='cgroup2','Trusted procfs and unified cgroup mounts required')
+    check_mounts(read('/proc/self/mountinfo'))
+
+
+def check_mounts(raw):
+    required = {'/proc': 'proc', '/sys/fs/cgroup': 'cgroup2'}
+    seen = set()
+    for line in raw.removesuffix('\n').split('\n'):
+        fields = line.split(' ')
+        check('-' in fields and '' not in fields, 'Invalid mount inventory')
+        sep = fields.index('-')
+        check(sep >= 6 and len(fields) >= sep + 4 and fields[4].startswith('/'),
+              'Invalid mount inventory')
+        target = fields[4]
+        if target in required:
+            check(target not in seen and fields[sep + 1] == required[target],
+                  'Ambiguous or unexpected system mount')
+            seen.add(target)
+    check(seen == required.keys(), 'Trusted procfs and unified cgroup mounts required')
 
 
 def properties(with_policy=False):
