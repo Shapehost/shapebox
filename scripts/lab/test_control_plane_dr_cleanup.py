@@ -18,6 +18,12 @@ docker() {
     # Never permit fallback to a name, even on a failed create.
     echo "$*" >>"$work/commands"
     case "$*" in
+        "context show") echo fixture ;;
+        "info --format {{.ID}}")
+            if [[ $mode == switched && -f $work/seen ]]; then echo different; else echo original; fi
+            touch "$work/seen" ;;
+        "inspect --type container --format "*" $container") if [[ $mode == inspect_error ]]; then return 1; fi; echo volume ;;
+        "volume ls -q") if [[ $mode == retained ]]; then echo volume; fi ;;
         "ps -aq --no-trunc --filter label=$owner")
             if [[ $mode == unavailable ]]; then return 1; fi
             if [[ $mode != collision && ! -f $work/removed ]]; then echo "$container"; fi ;;
@@ -69,6 +75,22 @@ class DrillCleanup(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertEqual(report["remaining_owned_containers"], 1)
         self.assertFalse(report["network_removed"])
+
+    def test_failed_inventory_keeps_volume_result_unknown(self):
+        rc, report, _ = self.exercise("inspect_error")
+        self.assertNotEqual(rc, 0)
+        self.assertIsNone(report["volumes_removed"])
+
+    def test_retained_volume_fails_cleanup(self):
+        rc, report, _ = self.exercise("retained")
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(report["volumes_removed"])
+
+    def test_changed_daemon_cannot_prove_cleanup(self):
+        rc, report, commands = self.exercise("switched")
+        self.assertNotEqual(rc, 0)
+        self.assertIsNone(report["network_removed"])
+        self.assertNotIn("rm ", commands)
 
     def test_daemon_error_is_unknown(self):
         rc, report, commands = self.exercise("unavailable")
