@@ -2900,6 +2900,28 @@ when writable cloning was unavailable. The checks do not prove XFS
 device renumbering across boots, grant authority to write an inventory
 or establish that retained lab history may be removed.
 
+### Mount observations and Android cleanup on 16 December 2026
+
+The [format 4 observer](../../reports/format4-lab-payloads-2026-12-15.md)
+at `8c92db0cd` keeps a Unicode line separator in a bind root from hiding
+a mount. The cold disposal and memory fixtures at `de5d23668` preserve
+the kernel's record boundaries. The memory check reads to EOF within
+its existing bound and rejects duplicate system mount targets. All 41
+focused Python checks passed. Both readers accepted the same 25 records
+in an isolated Linux container. The systemd probe tests at `273ef9e82`
+use mount parent IDs to distinguish a single chain from ambiguous stacks.
+Six synthetic tests passed on Linux arm64. No installed systemd probe ran.
+
+The [Android driver](../../runbooks/android-managed-acceptance.md)
+previously accepted an observed deletion while the desired state still
+said running. A simulated 100-cycle case reproduced this. At `4a19f596e`
+the driver checks both states, a current inventory record and the original
+source and cleanup identities. It checks retained deletion evidence
+without issuing another deletion. The Android workflow keeps its original
+disk owner. Other workflows can change disk ownership during cold recovery.
+The Android acceptance and machine packages passed locally. M0-10 still
+requires 100 installed cycles.
+
 ### Follow-up checks on 16 December 2026
 
 At `837f0b143`, the paired review retained the original workspace
