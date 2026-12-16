@@ -120,6 +120,20 @@ func readDestination(path string) (File, machines.PublicationBackend, error) {
 	return f, identity, nil
 }
 
+// UnmarshalJSON checks the original field names even when File is embedded
+// in a service installation plan. Re-encoding the decoded source before
+// checking the option would erase duplicates, null and case aliases.
+func (f *File) UnmarshalJSON(raw []byte) error {
+	type plainFile File
+	var parsed plainFile
+	if strict(raw, &parsed) != nil || !validReportOption(raw) ||
+		((parsed.Role != "" || parsed.ReportAccessKeyIDSHA256) && !machines.ValidPublicationCredentialRole(parsed.Role)) {
+		return errUnavailable
+	}
+	*f = File(parsed)
+	return nil
+}
+
 // Only the opt-in needs stricter treatment than legacy fields. encoding/json
 // folds case, merges duplicates and silently accepts null for a bool.
 func validReportOption(raw []byte) bool {
@@ -152,11 +166,11 @@ func validReportOption(raw []byte) bool {
 // ParseFile validates bounded backend bytes without reading credentials or making network requests.
 func ParseFile(raw []byte) (File, machines.PublicationBackend, error) {
 	var f File
-	if len(raw) == 0 || len(raw) > 16384 || strict(raw, &f) != nil || !validReportOption(raw) {
+	if len(raw) == 0 || len(raw) > 16384 || f.UnmarshalJSON(raw) != nil {
 		return File{}, machines.PublicationBackend{}, errUnavailable
 	}
 	identity, err := f.Destination.Identity()
-	if err != nil || !filepath.IsAbs(f.CredentialsFile) || filepath.Clean(f.CredentialsFile) != f.CredentialsFile || !validCAFile(f, "") || ((f.Role != "" || f.ReportAccessKeyIDSHA256) && !machines.ValidPublicationCredentialRole(f.Role)) {
+	if err != nil || !filepath.IsAbs(f.CredentialsFile) || filepath.Clean(f.CredentialsFile) != f.CredentialsFile || !validCAFile(f, "") {
 		return File{}, machines.PublicationBackend{}, errUnavailable
 	}
 	provider := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {

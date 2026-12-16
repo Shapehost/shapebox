@@ -123,8 +123,17 @@ func TestPublicationReportOptionStrict(t *testing.T) {
 	}
 	prefix := strings.TrimSuffix(string(raw), "}") + ","
 	const option = `"report_access_key_id_sha256":`
+	// The install plan embeds File under "source". A strict outer decoder
+	// must refuse ambiguity before validating the re-encoded source.
+	decodeSource := func(raw string) (File, error) {
+		var plan struct {
+			Source File `json:"source"`
+		}
+		err := strict([]byte(`{"source":`+raw+`}`), &plan)
+		return plan.Source, err
+	}
 	for _, bad := range []string{
-		option + "null", option + `"true"`, option + "0",
+		option + "null", option + `"true"`, option + "0", `"unknown":true`,
 		option + "true," + option + "false", option + "false," + option + "true", option + "false," + option + "false",
 		`"REPORT_ACCESS_KEY_ID_SHA256":true`, `"Report_access_key_id_sha256":false`,
 		`"report_acceſs_key_id_sha256":true`,
@@ -132,14 +141,27 @@ func TestPublicationReportOptionStrict(t *testing.T) {
 		option + `true,"report_access_key_id_sha\u003256":false`,
 		option + `true,"REPORT_ACCESS_KEY_ID_SHA256":false`,
 	} {
+		if _, err := decodeSource(prefix + bad + "}"); err == nil {
+			t.Errorf("embedded source accepted ambiguous reporting option %s", bad)
+		}
 		if _, _, err := ParseFile([]byte(prefix + bad + "}")); err != errUnavailable {
 			t.Errorf("accepted ambiguous reporting option %s", bad)
+		}
+	}
+	for _, role := range []string{"", "unsupported"} {
+		candidate := strings.Replace(prefix, `"role":"publisher"`, `"role":"`+role+`"`, 1) + option + "true}"
+		if _, err := decodeSource(candidate); err == nil {
+			t.Fatal("embedded report accepted without a named role")
 		}
 	}
 	for _, v := range []string{"true", "false"} {
 		// Existing case folding for unrelated legacy fields is unchanged.
 		candidate := strings.Replace(prefix, `"role"`, `"Role"`, 1) + option + "  " + v + "}"
 		parsed, _, err := ParseFile([]byte(candidate))
+		embedded, decodeErr := decodeSource(candidate)
+		if decodeErr != nil || embedded != parsed {
+			t.Fatal("embedded and standalone options differ")
+		}
 		if err != nil || parsed.ReportAccessKeyIDSHA256 != (v == "true") || parsed.Role != f.Role {
 			t.Fatal("valid option or legacy field refused", err)
 		}
