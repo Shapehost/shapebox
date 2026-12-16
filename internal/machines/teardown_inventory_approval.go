@@ -109,7 +109,7 @@ func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins,
 	defer cancel()
 	// Waiting for approvals can outlast the original observations. Rebuild
 	// the exact signed bytes from a fresh read, including assignment coverage.
-	body, err := s.teardownInventoryBody(ctx, scope, review.head, approved.issued, approved.expires)
+	body, err := s.teardownInventoryBody(ctx, scope, review.head, approved.issued, approved.expires, nil)
 	if err != nil {
 		return nil, err
 	}

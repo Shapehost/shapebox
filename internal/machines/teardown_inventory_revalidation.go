@@ -56,7 +56,7 @@ func (r teardownRevalidation) answer(ctx context.Context, issuer, reader *Store,
 		if err != nil || head != expected.Successor || assignmentReviewExpired(ctx) {
 			return false
 		}
-		body, err := issuer.teardownInventoryBody(ctx, p.Scope, head, expected.IssuedAt, expected.ExpiresAt)
+		body, err := issuer.teardownInventoryBody(ctx, p.Scope, head, expected.IssuedAt, expected.ExpiresAt, checked)
 		return err == nil && bytes.Equal(body, r.candidate.inventory.Body) && !assignmentReviewExpired(ctx)
 	}
 	if !check() {

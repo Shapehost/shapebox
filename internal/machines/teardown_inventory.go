@@ -6,14 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/enrollment"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
-// teardownEvidence captures terminal projections in the same read-only
+// teardownEvidenceSnapshot captures terminal projections in the same read-only
 // transaction as historical qualification, release, lineage and hold checks.
 // No caller receives partial proofs. A successful read does not fence new work.
-func (s *Store) teardownEvidence(ctx context.Context, expectedSchema, actor, node, generation, qualificationID string) (*teardownInventoryEvidence, error) {
+func (s *Store) teardownEvidenceSnapshot(ctx context.Context, scope teardownReviewScope, expected verifiedAssignmentHead, approved *approvedTeardownExport) (*teardownInventoryEvidence, error) {
+	expectedSchema, actor, node, generation, qualificationID := scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -33,6 +35,23 @@ func (s *Store) teardownEvidence(ctx context.Context, expectedSchema, actor, nod
 	}
 	if !ok {
 		return nil, ErrUnauthorized
+	}
+	// A successful restricted read can be stale by the time this issuer
+	// snapshot begins. Check both pins here before rebuilding released bytes.
+	if approved != nil {
+		p := approved.pins
+		if !p.valid() || p.Scope != scope || expected.Anchor.Seq != p.Tip.Seq+1 {
+			return nil, ErrConflict
+		}
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM auth_users WHERE id=$1 AND platform_admin AND disabled_at IS NULL)`, p.SecondAdmin).Scan(&ok); err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, ErrUnauthorized
+		}
+		if err := audit.CheckAssignmentTip(ctx, tx, expectedSchema, expected.Anchor.Seq, expected.Anchor.Hash); err != nil {
+			return nil, err
+		}
 	}
 	if node == "" || !commandHash.MatchString(generation) {
 		return nil, ErrConflict

@@ -540,7 +540,15 @@ has no write grants.
 
 The issuer refreshes the external revision after the last witness
 challenge and before the reader's final snapshot. It then rebuilds the
-inventory against the new head. The assignment reader alone cannot
+inventory against the new head. In that same repeatable-read inventory
+snapshot the issuer checks that both administrators remain active and
+that the audit head and final event still have the witnessed sequence
+and hash. This also applies to both reconstructions during nonce review.
+A [split-snapshot test](../../internal/machines/teardown_inventory_revalidation_integration_test.go)
+retains the successful reader result while demoting the second administrator
+or appending an unrelated event. Both changes withhold the inventory,
+as does a different hash at the same sequence. The restricted reader
+still verifies the full chain. The assignment reader alone cannot
 observe a restored disk reservation. The [refusal tests](../../internal/machines/teardown_inventory_handoff_integration_test.go)
 restore that reservation, disable the second administrator, change the
 revision or withhold the witness response after commit. Each leaves one
