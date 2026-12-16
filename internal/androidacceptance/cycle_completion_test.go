@@ -144,6 +144,54 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 	}
 }
 
+// Check the public report.json fields against the already finalized run.
+// The observer echo and raw timing samples are private to the driver.
+func checkSavedTeardown(t *testing.T, r *Report, want []string) {
+	t.Helper()
+	raw, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		Passed   *bool
+		Identity map[string]string
+		Cycles   []struct {
+			Cycle             int
+			ResumeOperationID string `json:"resume_operation_id"`
+		}
+		Assertions []Assertion
+		Failures   []string
+		Teardown   struct {
+			Attempted  bool
+			Passed     *bool
+			Operations []string
+		}
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Passed == nil || *saved.Passed != r.Passed || !saved.Teardown.Attempted ||
+		saved.Teardown.Passed == nil || *saved.Teardown.Passed != r.Teardown["passed"] {
+		t.Fatal("saved report lost the run or teardown verdict")
+	}
+	if !slices.Equal(saved.Teardown.Operations, want) {
+		t.Fatalf("saved teardown operations %v, want %v", saved.Teardown.Operations, want)
+	}
+	if !maps.Equal(saved.Identity, r.Identity) || len(saved.Cycles) != len(r.Cycles) {
+		t.Fatal("saved report lost setup identity or cycles")
+	}
+	for i, cycle := range saved.Cycles {
+		if cycle.Cycle != i+1 || cycle.ResumeOperationID != r.Cycles[i].ResumeOperationID {
+			t.Fatalf("saved resume at cycle %d: %+v", i+1, cycle)
+		}
+	}
+	// Preserve the exact order, including final checkpoint retirement and
+	// the subsequent leak assertion even when the observer scan failed.
+	if !slices.Equal(saved.Assertions, r.Assertions) || !slices.Equal(saved.Failures, r.Failures) {
+		t.Fatal("saved report changed ordered assertions or failures")
+	}
+}
+
 // Even a transient operation seen while the machine is pending must reach
 // the final leak scan, without displacing any confirmed runtime.
 func TestTeardownScansAdditionalObservedRuntime(t *testing.T) {
@@ -156,6 +204,7 @@ func TestTeardownScansAdditionalObservedRuntime(t *testing.T) {
 	if !slices.Equal(r.scannedOperations, want) || !slices.Equal(r.Teardown["operations"].([]string), want) {
 		t.Fatalf("scan %v, teardown %v, want %v", r.scannedOperations, r.Teardown["operations"], want)
 	}
+	checkSavedTeardown(t, r, want)
 }
 
 type partialLeakObserver struct{ Observer }
@@ -178,6 +227,7 @@ func TestTeardownRefusesPartialRuntimeScan(t *testing.T) {
 	if !slices.Contains(report.Teardown["operations"].([]string), w.lastRuntime) {
 		t.Fatal("lost the requested runtime from the failed report")
 	}
+	checkSavedTeardown(t, report, report.Teardown["operations"].([]string))
 }
 
 func TestResumeClockEvidence(t *testing.T) {
