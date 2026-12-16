@@ -205,7 +205,7 @@ The planning baseline is local commit `b2451d8c31d976fb1fc10512e52e651671520a81`
 
 | Measure | Current state | Completion test |
 |---|---|---|
-| Required tasks | 50 total, 6 done, 42 in progress, 2 TODO | Require reviewed evidence for every criterion. [M1-01](../../reports/m1-component-review-2026-12-14.md), [M1-02](../../reports/m1-identity-2026-12-16.md) and [M4-05](../../reports/s22-snapshot-browser-2026-12-14.md#source-disk-size-and-retention) join the bounded M0-03, M0-06 and M5-04 results. |
+| Required tasks | 50 total, 7 done, 41 in progress, 2 TODO | Require reviewed evidence for every criterion. [M1-01](../../reports/m1-component-review-2026-12-14.md), [M1-02](../../reports/m1-identity-2026-12-16.md), [M1-03](../../reports/m1-packaging-2026-12-16.md) and [M4-05](../../reports/s22-snapshot-browser-2026-12-14.md#source-disk-size-and-retention) join the bounded M0-03, M0-06 and M5-04 results. |
 | Milestone gates | 0 of 8 formally closed | Named review, precise candidate, evidence, residual risks and decision for each gate |
 | Findings requiring action | 121 open, 50 needing lab proof, 1 proposed exception | Every row has an explicit supported disposition. No confirmed blocker remains unresolved. |
 | Other findings | 475 fixed and 55 accepted risks | Verify affected fixes and confirm that each exception still applies to the target release. |

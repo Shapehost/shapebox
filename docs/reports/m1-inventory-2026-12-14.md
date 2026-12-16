@@ -121,8 +121,13 @@ They took 61.92 and 61.69 seconds. No fixture databases or roles remained
 before shutdown. The private socket cluster was stopped and removed.
 
 This rehearsal exercises portions of [R5](../runbooks/m1-follow-on-release-n.md#r5-node-overview-checklist-m1-06-on-the-installed-release)
-U1–U3 and U7. The fixture does not establish hardware readiness, exercise
-U4–U6 or supply the required screenshots from an installed release.
+U1–U3 and U7. That revision did not exercise U4–U6.
+The [later checks](../plans/completion/execution.md#reboot-storage-and-host-controls-on-16-december)
+covered ticket withdrawal, cancelled revocation and viewer denials.
+At `9bfc38418` two more race-enabled runs passed on Chromium 151.0.7922.34
+in 62.30 and 61.97 seconds with a disposable PostgreSQL cluster. The
+fixture cannot establish hardware readiness or supply the required
+screenshots from an installed release.
 
 ## Remaining installed evidence
 
