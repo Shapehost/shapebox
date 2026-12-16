@@ -355,3 +355,34 @@ held until the final refusal. This replaces the late baseline in the
 previous run. The two processes still share a test operator and the
 fixture uses the reserved ID in a simulated agent identity. Durable
 independent custody and installed verification remain open.
+
+## Exact plan comparison across locked reviews
+
+At `213ec491a` all seven joint scenarios passed in 17.630 seconds with
+the host race detector. PostgreSQL stopped. The node teardown and
+teardown proof packages also passed with race detection on macOS.
+Integration vet passed for machines and node teardown on macOS.
+
+The paired, warm and four-owner cases each compared the
+[canonical plan and signed export](../../internal/nodeteardown/inventory_plan_evidence_linux.go)
+under a second DATA lock after the first review released its lock.
+The SQL approval used the Linux fixture's plan file, intent and completion
+hashes. The comparison covered the exact body and signature, approval,
+audit successor, response key and candidate plan including its workspace
+request and graph. Changing the body, signature, approval, second
+administrator, successor or response key broke equality. Removing the
+refresh key failed the comparison.
+
+Each of those three scenarios sent nine distinct challenges. Two locked
+reviews each used three fresh responses. The second review requested one
+more after comparing the plan and final graph, then checked the lock.
+A separate replay failed locally. Another review obtained one response,
+then lost the second administrator and received no signature on its
+second challenge. The blocked plan stayed unchanged.
+
+This is an in-memory rehearsal of the
+[owner rule](../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply).
+The workspace uses a disposable tmpfs host digest and simulated enrollment.
+The separate pre-redemption cases above do not run the same workspace.
+The test parent operates the witness. No durable binding, independent
+authority, installed apply or archive change was exercised.
