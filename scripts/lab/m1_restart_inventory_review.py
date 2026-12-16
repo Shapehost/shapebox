@@ -65,8 +65,9 @@ def check_machine(m, args):
             and m['desired_state'] == m['observed_state'] == 'running' and m['runtime_current'] is True)
     require(re.fullmatch('[0-9a-f]{32}', m['assignment_id'])
             and re.fullmatch('[0-9a-f]{64}', m['node_generation_sha256']))
-    positive(m['generation'])
-    positive(m['assignment_epoch'])
+    # R2 follows the initial machine.create assignment through service
+    # restarts. A later incarnation cannot belong to that same create.
+    require(positive(m['generation']) == 1 and positive(m['assignment_epoch']) == 1)
     positive(m['observed_revision'])
     require(stamp(m['runtime_started_at']) <= stamp(m['observed_at']))
 

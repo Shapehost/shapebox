@@ -33,7 +33,7 @@ try{
  await page.locator('#password').fill(password);
 
  let initialHeartbeat,host;
- for(let step=0;step<5;step++){
+ for(let step=0;step<8;step++){
   host=await receive();
   stage='inventory response';
   const refresh=page.waitForResponse(r=>new URL(r.url()).pathname==='/v1/nodes');

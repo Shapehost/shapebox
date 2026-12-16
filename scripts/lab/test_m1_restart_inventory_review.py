@@ -101,6 +101,21 @@ class Inventory(unittest.TestCase):
                 self.verify()
                 path.write_bytes(saved)
 
+    def test_later_incarnation_consistent_across_records(self):
+        # Agreement across all three inventory snapshots is insufficient.
+        # R2 follows one create without a machine restart or reassignment.
+        for field in ('generation', 'assignment_epoch'):
+            with self.subTest(field=field):
+                for step in ('running', 'rediscovered-cp', 'rediscovered-node'):
+                    path = self.directory / (step+'.json')
+                    row = json.loads(path.read_bytes())
+                    snapshots = [row['machine']] if step == 'running' else [row['before'], row['after']['machine']]
+                    for machine in snapshots:
+                        machine['generation'] = machine['assignment_epoch'] = 1
+                        machine[field] = 2
+                    path.write_text(json.dumps(row))
+                self.verify()
+
     def test_untrusted_files(self):
         path = self.directory / 'running.json'
         saved = path.read_bytes()
