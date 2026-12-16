@@ -51,7 +51,7 @@ class ReplayTests(unittest.TestCase):
                     self.assertEqual((directory/'collected-witness-samples.jsonl').read_bytes(), values['samples_raw'])
 
     def test_long_controller_and_replay(self):
-        for case in ('valid', 'network', 'counter', 'collection'):
+        for case in ('valid', 'network', 'counter', 'collection', 'cleanup'):
             values = synthetic(100)
             directory = self.directory.parent / case
             if case != 'valid':
@@ -59,6 +59,8 @@ class ReplayTests(unittest.TestCase):
                 product = report['linux_product_candidate']
                 if case == 'network':
                     product['checkpoint_network']['cycles'][49]['after']['sequence'] -= 1
+                elif case == 'cleanup':
+                    product['reservations_released'] = False
                 elif case == 'collection':
                     del product['managed_checkpoint']['cycles'][49]['previous_collection']
                 else:
@@ -79,6 +81,9 @@ class ReplayTests(unittest.TestCase):
                     self.assertEqual((directory/'gate-released.json').read_bytes(), values['gate_raw'])
                     self.assertEqual((directory/'collected-witness-samples.jsonl').read_bytes(), values['samples_raw'])
 
+    def test_replay_refuses_resealed_missing_source_cleanup(self):
+        self.check_resealed_omission(None, 'source_images_unchanged', 'joint cleanup')
+
     def test_replay_refuses_resealed_missing_managed_counter(self):
         self.check_resealed_omission(0, 'after', 'managed counter')
 
@@ -91,7 +96,9 @@ class ReplayTests(unittest.TestCase):
     def check_resealed_omission(self, index, field, reason):
         # Recompute the public digests as an older controller would have done.
         report = json.loads((self.directory/'lab-result.json').read_bytes())
-        row = report['linux_product_candidate']['managed_checkpoint']['cycles'][index]
+        row = report['linux_product_candidate']
+        if index is not None:
+            row = row['managed_checkpoint']['cycles'][index]
         *parents, key = field.split('.')
         for parent in parents:
             row = row[parent]

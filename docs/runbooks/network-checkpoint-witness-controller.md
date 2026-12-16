@@ -139,6 +139,18 @@ after each resume and any predecessor collection. Require `sha256-v1`,
 a true `backing_rehashed` flag and a nonnegative read duration per cycle.
 The proof checks these records. It does not read guest memory remotely.
 
+Before clearing forwarding state, the [joint verifier](../../scripts/lab/checkpoint_network_cycle_count.py)
+requires the candidate and managed records to agree on the machine and
+its distinct peer. Both must report completed cleanup and released
+reservations. Require unchanged source images and a typed deletion
+receipt for the final resumed runtime. Its operation, command digest and
+profile must agree with the cleanup command. Even a matching command
+and receipt for an earlier resume cannot satisfy the final stop.
+Recovery retention or cleanup errors invalidate the report. The launcher
+and controller also require the final host cleanup flag, which comes
+after forwarding cleanup. Replay applies the same checks to retained
+reports. Preserve missing or inconsistent evidence for review.
+
 The launcher retains its historical `checkpoint_network_two_cycle_launcher.py`
 name. Keep the RAM client running across cycles. A 100-cycle run requires
 a new run ID, endpoint state, protected configuration, independently pinned
