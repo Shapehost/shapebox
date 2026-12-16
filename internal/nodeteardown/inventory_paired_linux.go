@@ -106,6 +106,10 @@ type pairedInventoryReview struct {
 }
 
 func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inventoryReview, local inventoryObservation, host Host, revalidate func() bool) (pairedInventoryReview, error) {
+	if p.pairedOutput != nil {
+		// A failed repeat review must not leave the previous result available.
+		p.pairedOutput.close()
+	}
 	var pin *pairedRootPin
 	var graphDigest string
 	var request pairedRequestPin
@@ -240,5 +244,14 @@ func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inv
 		binding.identity = *identityOf(st)
 		binding.blockers = slices.Clone(p.unattributed)
 	}
-	return pairedInventoryReview{verifiedInventory: verified, inventoryPlanBinding: binding}, nil
+	result := pairedInventoryReview{verifiedInventory: verified, inventoryPlanBinding: binding}
+	if p.pairedOutput != nil && binding.blockedDigest != "" {
+		// Keep the original chain pinned until the locked planner callback
+		// returns. No descriptor escapes in the returned comparison result.
+		p.pairedOutput.root = pin
+		p.pairedOutput.review = result
+		p.pairedOutput.review.blockers = slices.Clone(binding.blockers)
+		pin = nil
+	}
+	return result, nil
 }

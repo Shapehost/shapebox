@@ -574,6 +574,22 @@ the borrowed descriptor, checks that their mount IDs match and probes
 for the caller’s exclusive lock. It validates the install plan, matches
 its digest to the verified preview and reads the workspace from the
 pinned smoke profile.
+
+For paired history, the planner keeps the reviewed workspace and its
+ancestors open until the locked callback returns. The paired preflight
+requires a separately supplied candidate matching the review, the same
+blocked plan digest and blockers, and the same workspace path. Each walk
+checks the reviewed and newly opened workspace against the recorded
+identity and mount. Ending or repeating the review invalidates the old
+pin. The ordinary preflight refuses paired evidence and blocked plans.
+The [paired tests](../../internal/nodeteardown/inventory_output_paired_linux_test.go)
+use a synthetic comparison and real directory descriptors on tmpfs.
+They cover workspace replacement before and after pinning, changed
+permissions and link count, altered plan evidence and lock loss. The
+joint SQL fixture deliberately uses a read-only root, so it cannot
+exercise a successful output check. These separate observations do not
+freeze workspace contents or establish freshness after the callback.
+
 When [reboot recovery](../../internal/serviceinstall/reboot_recovery.go)
 is configured, the state directory and every allowed parent must exist.
 Each walk compares their inodes, owners, groups, permission bits and

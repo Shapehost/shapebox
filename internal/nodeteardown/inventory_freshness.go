@@ -35,6 +35,7 @@ type inventoryReview struct {
 // the signed machine and snapshot evidence. The checkpoint digest is from
 // the independent witness configuration, never the signed body.
 type verifiedInventory struct {
+	paired           bool
 	preview          inventoryPreview
 	signed           inventoryExport
 	checkpointSHA256 string
@@ -114,7 +115,7 @@ func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExpo
 	if err != nil || expired() {
 		return verifiedInventory{}, errInventoryPreview
 	}
-	return verifiedInventory{preview: preview, signed: signed, checkpointSHA256: checkpointSHA256}, nil
+	return verifiedInventory{paired: walk.paired != nil, preview: preview, signed: signed, checkpointSHA256: checkpointSHA256}, nil
 }
 
 // Use as the source for comparePairedInventoryLocked. Each observation

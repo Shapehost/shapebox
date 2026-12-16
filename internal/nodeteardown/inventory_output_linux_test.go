@@ -7,8 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
+
+// Exercise filesystem checks independently of a planner review.
+func pinInventoryOutputDirectories(ctx context.Context, root *fsys, path, data, workspace string, recovery []serviceinstall.InstallRecord, heldData *os.File) (*inventoryOutputParent, error) {
+	return (&inventoryOutputParent{path: path, data: data, workspace: workspace, recovery: recovery, heldData: heldData}).pin(ctx, root)
+}
 
 func TestInventoryOutputName(t *testing.T) {
 	const data, ws = "/data", "/workspace"
