@@ -304,9 +304,9 @@ func (s *Store) strandedReasonSQL() string {
 // recordCollectorReport stores the identity an authenticated collector
 // reported, and the credential role its own backend file names (empty: none,
 // as every REV_S3 node). A role is recorded only with an identity. It writes
-// only when the identity or role changed or the last write is older than
+// only when the identity, role or reported key ID digest changed or the last write is older than
 // publicationCollectorReportRefresh. The role is evidence and grants nothing.
-func recordCollectorReport(ctx context.Context, tx *sql.Tx, node string, reported *PublicationBackend, credentialRole string) error {
+func recordCollectorReport(ctx context.Context, tx *sql.Tx, node string, reported *PublicationBackend, credentialRole, accessKeyIDSHA256 string) error {
 	var id, config, scope, role any
 	if reported != nil {
 		if !reported.valid() {
@@ -319,8 +319,8 @@ func recordCollectorReport(ctx context.Context, tx *sql.Tx, node string, reporte
 			}
 		}
 	}
-	_, e := tx.ExecContext(ctx, `INSERT INTO snapshot_publication_collector_reports AS r(node_id,backend_id,backend_config_sha256,backend_scope,credential_role,reported_at) VALUES($1,$2,$3,$4,$6,clock_timestamp())
- ON CONFLICT(node_id) DO UPDATE SET backend_id=EXCLUDED.backend_id,backend_config_sha256=EXCLUDED.backend_config_sha256,backend_scope=EXCLUDED.backend_scope,credential_role=EXCLUDED.credential_role,reported_at=EXCLUDED.reported_at
- WHERE r.backend_id IS DISTINCT FROM EXCLUDED.backend_id OR r.backend_config_sha256 IS DISTINCT FROM EXCLUDED.backend_config_sha256 OR r.backend_scope IS DISTINCT FROM EXCLUDED.backend_scope OR r.credential_role IS DISTINCT FROM EXCLUDED.credential_role OR r.reported_at<EXCLUDED.reported_at-$5*interval '1 second'`, node, id, config, scope, int64(publicationCollectorReportRefresh/time.Second), role)
+	_, e := tx.ExecContext(ctx, `INSERT INTO snapshot_publication_collector_reports AS r(node_id,backend_id,backend_config_sha256,backend_scope,credential_role,access_key_id_sha256,reported_at) VALUES($1,$2,$3,$4,$6,NULLIF($7,''),clock_timestamp())
+ ON CONFLICT(node_id) DO UPDATE SET backend_id=EXCLUDED.backend_id,backend_config_sha256=EXCLUDED.backend_config_sha256,backend_scope=EXCLUDED.backend_scope,credential_role=EXCLUDED.credential_role,access_key_id_sha256=EXCLUDED.access_key_id_sha256,reported_at=EXCLUDED.reported_at
+ WHERE r.backend_id IS DISTINCT FROM EXCLUDED.backend_id OR r.backend_config_sha256 IS DISTINCT FROM EXCLUDED.backend_config_sha256 OR r.backend_scope IS DISTINCT FROM EXCLUDED.backend_scope OR r.credential_role IS DISTINCT FROM EXCLUDED.credential_role OR r.access_key_id_sha256 IS DISTINCT FROM EXCLUDED.access_key_id_sha256 OR r.reported_at<EXCLUDED.reported_at-$5*interval '1 second'`, node, id, config, scope, int64(publicationCollectorReportRefresh/time.Second), role, accessKeyIDSHA256)
 	return e
 }

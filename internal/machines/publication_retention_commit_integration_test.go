@@ -74,7 +74,7 @@ func TestPublicationCollectionDispatchCommitConfirmation(t *testing.T) {
 		}
 		// Commit collector reporting and candidate selection normally.
 		fault := unconfirmedAfter(t, ctx, s, commit, 2)
-		page, plan, err := fault.handOutPublicationCollection(ctx, cert, backend, &backend, "", 0)
+		page, plan, err := fault.handOutPublicationCollection(ctx, cert, backend, &backend, "", "", 0)
 		if !errors.Is(err, errReleaseCommit) || page != nil || plan != nil {
 			t.Errorf("commit=%v page=%v plan=%v err=%v", commit, page != nil, plan != nil, err)
 		}
