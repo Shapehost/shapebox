@@ -228,3 +228,34 @@ func TestCheckpointNetworkObservationEnvelope(t *testing.T) {
 		})
 	}
 }
+
+// The failed d03d run retained a bound generation-13 rebind and an active
+// claim. Neither establishes that the later packet checks succeeded.
+func TestCheckpointNetworkActivationWithoutQualification(t *testing.T) {
+	c, p := networkRestoreProofFixture()
+	c.Manifest.Network.RebindSequence = 12
+	c.ManifestSHA256 = c.Manifest.SHA256()
+	p.Request.Generation = 13
+	p.Request.ResumeCommandSHA256 = c.SHA256()
+	p.Acknowledgement.Generation = 13
+	p.Acknowledgement.RequestSHA256 = p.Request.SHA256()
+	if !checkpointNetworkProofValid(c, p) {
+		t.Fatal("expected a valid thirteenth rebind")
+	}
+	e := Evidence{NetworkRebind: true, CheckpointNetwork: &p}
+	if checkpointNetworkResumeValid(c, e) {
+		t.Fatal("activation alone was credited as packet qualification")
+	}
+	e.Network = networkPassedFixture()
+	if !checkpointNetworkResumeValid(c, e) {
+		t.Fatal("exact rebind and packet evidence rejected")
+	}
+	// A self-consistent request and acknowledgement for generation 12
+	// cannot satisfy the successor even with a passing packet result.
+	p.Request.Generation--
+	p.Acknowledgement.Generation--
+	p.Acknowledgement.RequestSHA256 = p.Request.SHA256()
+	if p.Acknowledgement.ValidateFor(p.Request) != nil || checkpointNetworkProofValid(c, p) || checkpointNetworkResumeValid(c, e) {
+		t.Fatal("stale rebind was not rejected by the source generation check")
+	}
+}

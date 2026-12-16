@@ -81,3 +81,76 @@ read-only observation. Sanitized evidence:
 `peer-recovery-metadata-1/sanitized-observation.json`, SHA-256
 `7c247ee1f480b23c8f853aeda684e7cd97c7d09fb35657837eb95ddf999876b1`,
 under the same private run directory.
+
+## Offline review of resume 13 on 16 December
+
+**The cause remains unknown.** The retained guest acknowledgement matches
+the requested thirteenth network rebind. Host activation and the combined
+guest and host record precede network release. The evidence ends before a
+successful resume receipt. [CKP-01](../security/findings-register.md#ckp-01)
+and the witnessed network part of M0-09 remain open.
+
+### Retained bytes
+
+The terminal report matched the SHA-256 above. The review used the
+protected decoded records from the original collection. The following
+SHA-256 values identify the five inputs to the Go comparison.
+
+| Record | SHA-256 |
+| --- | --- |
+| Resume intent | `711c7178b930fdf873b34190972745057fa3c4447ed648e8e06b7adb693fb097` |
+| Checkpoint ownership | `4106ab8dc468b068fb7e10773105186f1a6bcccae1bf1b8089645ed9ffb84bb9` |
+| Rebind request record | `abd1ff8743fad03f7257d509a119f959722c17fc18bb3473fc7d2ccd71a2d1d4` |
+| Guest acknowledgement | `2ccc1a271bd9fb5a0a24ceaee33deeb018a361ddcb430daedaedac5bb47a09c1` |
+| Combined activation | `40ef4db202ab89c78161b95d36cc9dc8f26bd545fcae11119570b7743e236302` |
+
+A temporary package test read these files on macOS ARM64 with Go 1.27.3.
+It ran once against the [deployed source](network-hundred-cycle-d03d-launch-2026-11-17.md)
+at `e6c21ba5b` and once against `1a3ba6209`. Both gave the same results.
+
+- The resume command validated and its digest matched the intent bytes.
+  The ownership record validated against the manifest and matched
+  `ResumeIdentity()`. That method replaces the nested identity's command
+  hash with the hash of the full resume command.
+- The request record named the same manifest. Its stage and request and the
+  separately retained acknowledgement matched the combined activation.
+  The [network proof check](../../internal/hostruntime/checkpoint_network.go)
+  accepted the transition from sequence 12 to generation 13, including
+  the guest boot, agent epoch, interface index and target configuration.
+- With only the rebind capability and the combined activation, the network
+  resume check returned false. The review supplied no packet qualification
+  result. This comparison cannot determine whether any packet probe ran.
+
+The four filesystem timestamps distinguish the two activation records.
+The host claim became active at 09:36:17.567120190 UTC. The combined
+checkpoint record followed at 09:36:17.571120137 UTC, then the host release
+at 09:36:24.252032251 UTC. The last two timestamps differ by 6.680912114
+seconds. File modification times cannot establish durability or a timeout.
+
+### What can still explain the failure
+
+The deployed session startup checks guest readiness, clock synchronization
+and boot identity before rebind. It next checks a data-disk write and read,
+then network policy and runtime inspection. Startup errors can trigger
+cleanup before the manager records a running resume. A file can also exist
+before its final sync succeeds. These records do not distinguish those cases.
+
+All 16 entries in the retained helper error selection named
+`/v1/linux-runtime/inspect`. The two additional helper journal excerpts
+also showed only that route among their local runtime errors. None supplied
+a failing resume stage bound to this command. Treating an inspection error
+near network release as the cause would be speculative. Later
+[witness retirement](failed-d03-witness-retirement-phase3-retry-2026-11-17.md#archive-receipt)
+did not change the original result.
+
+The [public regression](../../internal/hostruntime/checkpoint_network_test.go)
+uses synthetic records. It accepts a valid generation 13 activation, requires
+separate packet evidence and rejects an internally consistent generation 12
+request and acknowledgement against the same source. Three race runs passed.
+
+```sh
+go test -race -count=3 -run '^TestCheckpointNetwork(ActivationWithoutQualification|ProofExactBindings|AckDurabilityPrecedesActivation)$' ./internal/hostruntime
+```
+
+A fresh witnessed run must preserve the [bound failure diagnostics](../runbooks/checkpoint-resume-diagnostics.md#after-a-failure)
+if it fails. The later Linux disk pass cannot resolve this network failure.
