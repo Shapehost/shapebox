@@ -1,0 +1,220 @@
+//go:build integration
+
+package machines
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/auth"
+)
+
+func TestObserveCustomerProof(t *testing.T) {
+	db, ctx := machinesDatabase(t)
+	s := NewStore(db)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		short, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if _, err := db.ExecContext(short, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := strings.Repeat("a", 32)
+	ownerID, adminID := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	exec(`INSERT INTO projects(id,name) VALUES($1,'A')`, project)
+	exec(`INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES
+ ($1,'owner@example.test','unused',false),($2,'admin@example.test','unused',true)`, ownerID, adminID)
+	exec(`INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,$2,'owner')`, project, ownerID)
+	owner := terminalTestPrincipal(t, db, ctx, ownerID)
+	admin := terminalTestPrincipal(t, db, ctx, adminID)
+	admin.User.PlatformAdmin = true
+	const dashboard, shared = "https://example.com", "https://shared.example.net"
+	const origin = "https://apps.example.org:8443"
+	installation := [32]byte{1}
+	request := func(p auth.Principal) context.Context {
+		return audit.WithRequest(ctx, audit.Request{UserID: p.User.ID, AuthnMethod: audit.AuthnSession, AuthSessionID: p.SessionID})
+	}
+	reserve := func(expected int64) customerReservation {
+		t.Helper()
+		short, cancel := context.WithTimeout(request(owner), 5*time.Second)
+		defer cancel()
+		b, err := s.reserveCustomerPreview(short, owner, installation, dashboard, shared, project, origin, expected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	issue := func(b customerReservation) string {
+		t.Helper()
+		c, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, b, 300)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Value
+	}
+
+	// A nil test reader means the lookup must never be reached. Always pass a
+	// non-nil callback to the store so the preflight refusal is observable.
+	observe := func(p auth.Principal, b customerReservation, read func() (string, error)) ([32]byte, error) {
+		t.Helper()
+		calls := 0
+		receipt, err := s.observeCustomerProof(request(p), p, installation, dashboard, shared, project, b, func(c context.Context, base string) (string, error) {
+			calls++
+			if c.Err() != nil || base != origin {
+				t.Fatal("reader received a cancelled context or incorrect origin")
+			}
+			if read == nil || calls > 1 {
+				t.Fatal("unexpected TXT lookup")
+			}
+			return read()
+		})
+		if read != nil && calls != 1 {
+			t.Fatalf("expected one TXT lookup, got %d: %v", calls, err)
+		}
+		return receipt, err
+	}
+	refuse := func(p auth.Principal, b customerReservation, read func() (string, error)) error {
+		t.Helper()
+		receipt, err := observe(p, b, read)
+		if err == nil || receipt != ([32]byte{}) {
+			t.Fatal("unexpected observation success or nonempty receipt")
+		}
+		return err
+	}
+
+	first := reserve(0)
+	refuse(admin, first, nil) // no challenge
+	oldValue := issue(first)
+	refuse(owner, first, nil)
+	badSession := admin
+	badSession.SessionID = owner.SessionID
+	refuse(badSession, first, nil)
+
+	// The reader must run outside the project lock. Change only the generation
+	// while it runs, leaving the canonical origin identical.
+	var current customerReservation
+	refuse(admin, first, func() (string, error) {
+		current = reserve(first.Generation)
+		return oldValue, nil
+	})
+	refuse(admin, first, nil)
+	value := issue(current)
+	refuse(admin, current, func() (string, error) {
+		exec(`UPDATE auth_users SET platform_admin=false WHERE id=$1`, adminID)
+		return value, nil
+	})
+	refuse(admin, current, nil)
+	exec(`UPDATE auth_users SET platform_admin=true WHERE id=$1`, adminID)
+
+	revoked := terminalTestPrincipal(t, db, ctx, adminID)
+	revoked.User.PlatformAdmin = true
+	refuse(revoked, current, func() (string, error) {
+		exec("UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1", revoked.SessionID)
+		return value, nil
+	})
+	refuse(revoked, current, nil)
+
+	// A partial reply accompanied by an error is unusable, and resolver
+	// diagnostics must not be forwarded or exposed through error wrapping.
+	diagnostic := errors.New("private-resolver-diagnostic")
+	err := refuse(admin, current, func() (string, error) { return value, diagnostic })
+	if errors.Is(err, diagnostic) || strings.Contains(err.Error(), diagnostic.Error()) || strings.Contains(err.Error(), value) {
+		t.Fatal("reader error or TXT reply exposed")
+	}
+	refuse(admin, current, func() (string, error) { return oldValue, nil })
+	var count int
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM preview_customer_proofs`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("proofs after refusals: %d, %v", count, err)
+	}
+
+	var before int64
+	receipt, err := observe(admin, current, func() (string, error) {
+		if err := db.QueryRowContext(ctx, `SELECT floor(extract(epoch FROM clock_timestamp()))::bigint`).Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		return value, nil
+	})
+	if err != nil || receipt == ([32]byte{}) {
+		t.Fatalf("current observation failed: %v", err)
+	}
+	refuse(admin, current, nil) // spent
+	var stored bool
+	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM preview_customer_proofs WHERE binding_id=$1
+ AND actor_id=$2 AND receipt_digest=$3 AND observed_at >= $4 AND observed_at <= verified_at
+ AND verified_at <= floor(extract(epoch FROM clock_timestamp()))::bigint)`, current.BindingID, adminID, receipt[:], before).Scan(&stored)
+	if err != nil || !stored {
+		t.Fatalf("missing receipt or invalid observation window: %v", err)
+	}
+	wantAudit(t, ctx, db, "preview.customer.verify", adminID, project, current.BindingID, "")
+	if len(auditEvents(t, ctx, db, "preview.customer.verify", first.BindingID)) != 0 {
+		t.Fatal("verified a superseded generation")
+	}
+
+	// Stall the pending challenge read after the first clock sample. No
+	// authority may be contacted when the lookup window has already closed.
+	next := reserve(current.Generation)
+	challenge, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, next, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if _, err = lock.ExecContext(ctx, "LOCK TABLE preview_customer_challenges IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err = lock.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	called := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.observeCustomerProof(request(admin), admin, installation, dashboard, shared, project, next, func(context.Context, string) (string, error) {
+			called <- struct{}{}
+			return challenge.Value, nil
+		})
+		done <- err
+	}()
+	wait, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	for {
+		var blocked bool
+		if err = db.QueryRowContext(wait, "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))", pid).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case early := <-done:
+			t.Fatal("challenge read did not block", early)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	var remaining float64
+	if err = lock.QueryRowContext(wait, "SELECT $1::bigint-extract(epoch FROM clock_timestamp())", challenge.ExpiresAt).Scan(&remaining); err != nil || remaining <= 0 {
+		t.Fatal("challenge already expired", err)
+	}
+	if _, err = lock.ExecContext(wait, "SELECT pg_sleep($1)", remaining+0.01); err != nil {
+		t.Fatal(err)
+	}
+	if err = lock.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err = <-done:
+		if !errors.Is(err, ErrConflict) || len(called) != 0 {
+			t.Fatal("expired challenge reached the DNS reader", err)
+		}
+	case <-wait.Done():
+		t.Fatal("observation did not return after release")
+	}
+}

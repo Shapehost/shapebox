@@ -113,6 +113,30 @@ func (s *Store) issueCustomerProof(ctx context.Context, p auth.Principal, instal
 	return customerProofChallenge{Name: name, Value: value, IssuedAt: issued, ExpiresAt: expires}, nil
 }
 
+type pendingCustomerProof struct {
+	issued, expires int64
+	hash            [32]byte
+}
+
+func (a customerProofAuthority) pending(ctx context.Context, tx *sql.Tx) (pendingCustomerProof, error) {
+	var zero pendingCustomerProof
+	var issued, expires int64
+	var hash []byte
+	err := tx.QueryRowContext(ctx, `SELECT issued_at,expires_at,challenge_hash FROM preview_customer_challenges
+ WHERE binding_id=$1 AND NOT EXISTS (SELECT FROM preview_customer_proofs WHERE binding_id=$1)`, a.scope.Binding).Scan(&issued, &expires, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return zero, ErrConflict
+	}
+	if err != nil {
+		return zero, err
+	}
+	now := a.checked.Unix()
+	if len(hash) != 32 || now < issued || now >= expires || expires > 1<<53-1 {
+		return zero, ErrConflict
+	}
+	return pendingCustomerProof{issued, expires, [32]byte(hash)}, nil
+}
+
 // The observation must come from an independent authoritative resolver
 // before opening the transaction. A receipt does not enable traffic.
 func (s *Store) verifyCustomerProof(ctx context.Context, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation, answer previeworigin.TXTObservation) ([32]byte, error) {
@@ -126,21 +150,13 @@ func (s *Store) verifyCustomerProof(ctx context.Context, p auth.Principal, insta
 	if err != nil {
 		return zero, err
 	}
-	var issued, expires int64
-	var hash []byte
-	err = tx.QueryRowContext(ctx, `SELECT issued_at,expires_at,challenge_hash FROM preview_customer_challenges
- WHERE binding_id=$1 AND NOT EXISTS (SELECT FROM preview_customer_proofs WHERE binding_id=$1)`, b.BindingID).Scan(&issued, &expires, &hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return zero, ErrConflict
-	}
+	pending, err := a.pending(ctx, tx)
 	if err != nil {
 		return zero, err
 	}
 	now := a.checked.Unix()
-	if len(hash) != 32 || now < issued || now >= expires || expires > 1<<53-1 {
-		return zero, ErrConflict
-	}
-	digest, err := previeworigin.CompareControlProof(dashboard, a.scope, issued, expires, [32]byte(hash), answer, now)
+	issued, expires := pending.issued, pending.expires
+	digest, err := previeworigin.CompareControlProof(dashboard, a.scope, issued, expires, pending.hash, answer, now)
 	if err != nil {
 		return zero, ErrInvalid
 	}
