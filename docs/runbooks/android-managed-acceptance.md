@@ -533,8 +533,12 @@ in each clock assertion with the raw sample. These readings measure guest
 wall time. They cannot establish guest uptime.
 
 The reviewer checks cycle order, operation coverage, phase timing and final
-cleanup assertions. It cannot replay the observer scan or recover individual
-resume-to-frame samples from summaries above ten cycles. A two-cycle pilot
+cleanup assertions. It recomputes cycle, suspend, resume and collection
+summaries from the individual durations. For runs above ten cycles, the
+driver omits individual resume-to-frame samples. The reviewer checks that
+the reported minimum, median, maximum and (from 20 cycles) p95 fit within
+the corresponding ranked bounds from resume time and available cycle time.
+It cannot recover the individual frame timings or replay the observer scan. A two-cycle pilot
 reports `m0_10_count_met=false`. Even a consistent 100-cycle report yields
 `installed_acceptance=false` because this check alone cannot establish
 installed provenance or qualify the guest.
