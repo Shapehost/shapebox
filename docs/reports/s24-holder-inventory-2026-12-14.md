@@ -38,5 +38,24 @@ go test -p 1 -race -v -count=3 -tags integration -timeout=5m \
 
 At `b1e323f02` the administrator audit check, default and integration vet,
 24 runtime guards and the host-path inventory passed. The CLI tests at
-`3e6ccc035` used a local HTTP fixture. The real provider, installed holder
-inventory and rotation policy remain open. No enforcement default changed.
+`3e6ccc035` used a local HTTP fixture. The real provider and installed holder
+inventory remain open. No enforcement default changed.
+
+## Rotation warning, 16 December 2026
+
+The [S2 decision](../decisions-brief.md#storage-and-retention) assigns the
+operator 24 hours from node revocation to rotate the bucket credential.
+[ShapeboxPublicationCredentialRotationDue](../runbooks/alerts.md#shapeboxpublicationcredentialrotationdue)
+warns after one minute with a positive count on a control-plane instance.
+That leaves time to act. The count measures outstanding holder rows and
+cannot establish the age of a particular revocation. Grants remain unchanged.
+
+Both Prometheus 2.55.1 and 3.7.3 passed all three rule checks and synthetic
+test suites with networking disabled. The new case covers a brief increase,
+an unrelated scrape job, a changing positive count and recovery to zero.
+All 33 control-plane rules, 20 node rules and 8 backup rules had named
+test cases. The control-plane alert and dashboard Go tests passed.
+The [offline route check](../../scripts/ci/check-alert-routes.sh) passed
+with amtool 0.35.1. The beta configuration routes warnings to `no-page`.
+No notification was sent. Provider rotation and installed verification
+remain open.

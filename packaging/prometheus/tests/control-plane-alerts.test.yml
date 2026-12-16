@@ -980,3 +980,32 @@ tests:
               summary: "The control-plane metrics registry refused series"
               description: "A label combination exceeded a series cap or was invalid; some metric values are missing. This is a bug to report."
               runbook_url: docs/runbooks/alerts.md#metrics-series-refused
+
+  # Changes to the holder count do not restart the warning for this instance.
+  - interval: 30s
+    input_series:
+      - series: 'shapebox_publication_credential_rotation_due{job="shapebox-control-plane",instance="cp"}'
+        values: '0 1 1 2 0'
+      - series: 'shapebox_publication_credential_rotation_due{job="shapebox-control-plane",instance="brief"}'
+        values: '1 1 0 0 0'
+      - series: 'shapebox_publication_credential_rotation_due{job="other",instance="cp"}'
+        values: '3x4'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ShapeboxPublicationCredentialRotationDue
+        exp_alerts: []
+      - eval_time: 1m30s
+        alertname: ShapeboxPublicationCredentialRotationDue
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: shapebox-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "Revoked nodes have outstanding publication credential rotations"
+              description: "2 holder rows still need confirmation. Rotate or disable affected bucket credentials at the provider within 24 hours of node revocation, then record each rotation."
+              runbook_url: docs/runbooks/alerts.md#shapeboxpublicationcredentialrotationdue
+      - eval_time: 2m
+        alertname: ShapeboxPublicationCredentialRotationDue
+        exp_alerts: []

@@ -304,6 +304,17 @@ groups:
           description: "Reserved/allocatable disk is {{ $value | humanizePercentage }}; new machines, snapshots and checkpoints will be refused for capacity."
           runbook_url: docs/runbooks/alerts.md#shapeboxcapacitydisknearlyfull
 
+      - alert: ShapeboxPublicationCredentialRotationDue
+        expr: shapebox_publication_credential_rotation_due{job="shapebox-control-plane"} > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "Revoked nodes have outstanding publication credential rotations"
+          description: "{{ $value }} holder rows still need confirmation. Rotate or disable affected bucket credentials at the provider within 24 hours of node revocation, then record each rotation."
+          runbook_url: docs/runbooks/alerts.md#shapeboxpublicationcredentialrotationdue
+
       - alert: ShapeboxPublicationTombstonesStranded
         expr: sum by (job, instance) (shapebox_publication_tombstones_stranded) > 0
         for: 1h

@@ -395,9 +395,10 @@ shapebox user publication-holder rotated --origin "$ORIGIN" --holder HOLDER_ID -
   once and never cleared.
 - The report is for administrators only. It is not shown in
   `publication-retention`, which project members read.
-- It is a report: it blocks nothing, and no alert fires. Who rotates, how
-  quickly, and whether a due rotation should block anything is an open human
-  question (design §7 Q3).
+- The [operator decision](../decisions-brief.md#storage-and-retention) requires
+  rotation within 24 hours of node revocation. A nonzero count for one minute
+  triggers [a warning](../runbooks/alerts.md#shapeboxpublicationcredentialrotationdue).
+  It does not block grants or rotate credentials automatically.
 
 ## Node publication journal retention
 

@@ -224,8 +224,8 @@ narrows credentials.
   `internal/machines/publication_collection_reassign.go:132`), so a fenced restore's bulk
   revocation is covered too. An administrator clears a row with
   `shapebox node publication-holder rotated` (audited). The bucket credential stays
-  valid at the provider until someone rotates it (F9). **HUMAN** (Q3): who rotates, and whether
-  that gates anything.
+  valid at the provider until someone rotates it (F9). Under Q3 the operator
+  rotates it within 24 hours of node revocation.
 
   **Coordinator decision (2026-12-05, S5): the report is administrator-only.** Tenants must not
   see other nodes' revoked credential rows, and `publication-retention` is readable by every
@@ -289,7 +289,7 @@ administrator grants holders explicitly before switching to `"enforce"`.
    alert and the runbook.
 4. **S4, initial pick.** Initial collector selection when the source is not eligible.
 5. **S5, rotation report.** `credential_rotation_due` on node revocation, and the `rotated`
-   command. Report only; whether it blocks anything is Q3.
+   command. A warning alerts the operator without blocking grants.
 
 After S3, update `docs/operator/bucket-protection.md` so the narrowed policies are deployable,
 with the order: grant holders, set `"enforce"`, narrow the credentials. Then move SEC-04's last
@@ -325,9 +325,10 @@ PostgreSQL integration test (shapebox PG tests run with `--network container:<PG
    limited by prefix still gives 404s, whether versioning and object lock are required, and so
    whether a compromised collector can destroy data (`docs/operator/bucket-protection.md:118-125`).
 2. **Q2, per-project credentials.** Option A, B, C or D in 3.4. A is the default.
-3. **Q3, rotation.** Who rotates a revoked node's credential, how quickly, and whether
-   `credential_rotation_due` should block anything (for example new grants for that identity)
-   or only alert.
+3. **Q3, rotation.** [Decided 5 December 2026](../decisions-brief.md#storage-and-retention).
+   The operator rotates the revoked node's credential within 24 hours of revocation.
+   The [warning](../runbooks/alerts.md#shapeboxpublicationcredentialrotationdue) does
+   not block grants.
 4. **Q4, credential fingerprint.** Should nodes report a digest of the access key ID, so the CP
    can see that a rotation has happened and that two "holders" share one key? This is not a
    secret, but it is credential-identifying metadata on the wire.

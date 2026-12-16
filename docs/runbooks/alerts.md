@@ -994,6 +994,26 @@ and the [publication journal](#shapeboxnodepublicationjournal).
 
 ## Publications
 
+### ShapeboxPublicationCredentialRotationDue
+
+A control-plane instance has reported outstanding credential rotations for
+one minute. This warning goes to `no-page` in the beta example. Check it
+during every node revocation and fenced restore. The operator has **24 hours
+from node revocation** to rotate or disable the affected bucket credentials
+at the provider ([S2](../decisions-brief.md#storage-and-retention)).
+
+1. As an administrator, [list all due holder records](../operator/publications.md#reading-all-holder-records)
+   with `--rotation-due`. Check the revocation time in the node's audit or
+   restore record. The gauge counts rows, so it cannot identify individual
+   credentials or tell how long a row has been due.
+2. Identify any other users of each credential. Coordinate replacement on
+   authorized nodes and verify the provider has disabled the old credential.
+   Revoking a node alone leaves its provider access intact.
+3. [Record each completed rotation](../operator/publications.md#credential-rotation-report)
+   and repeat the listing from the beginning. Check that the warning clears
+   after a fresh metrics snapshot reports zero. If the count is stale,
+   check [database snapshot freshness](#shapeboxdatabasesnapshotstale).
+
 ### ShapeboxPublicationTombstonesStranded
 
 Live, uncollected publication tombstones past grace that the collection
