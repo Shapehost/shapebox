@@ -44,7 +44,12 @@ Neither tool produces a capacity figure or an SLO (D-06 stays open).
    - *Cold only:* `sync`, then write `3` to `/proc/sys/vm/drop_caches`
      (`drop_seconds`).
    - *Residency:* `fincore` for the kernel, initrd, `shared-ro` drives, clones
-     and the Firecracker binary, just before launch. A cold sample needs every
+     and the Firecracker binary, just before launch. Both residency checks
+     require one row per distinct input path, unique fields, nonnegative
+     integer byte counts and a file size matching the input. Resident bytes
+     may include the whole final page. A malformed reading fails the sample
+     and stops the run before a cached boot can inherit an invalid count.
+     A cold sample needs every
      kernel, initrd and `shared-ro` input at 0 resident bytes. A cached sample
      needs each of them at least as resident as right after the previous
      (cold) boot reached ready (`resident_after_ready`), and the kernel and

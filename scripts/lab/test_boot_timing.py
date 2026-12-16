@@ -444,6 +444,47 @@ class PureTests(unittest.TestCase):
 
 
 class RunTests(Fixture):
+    def test_fincore_rejects_ambiguous_or_impossible_counts(self):
+        path = self.kernel
+        size = path.stat().st_size
+        page = os.sysconf('SC_PAGE_SIZE')
+        rounded = ((size + page - 1) // page) * page
+        row = dict(file=str(path), size=str(size), res=str(rounded))
+        with patch.object(bt, 'run', return_value=json.dumps({'fincore': [row]})):
+            self.assertEqual(self.host.residency([path]), {str(path): (rounded, size)})
+        duplicate = json.dumps({'fincore': [row]}).replace('"res":', '"res": 0, "res":')
+        with patch.object(bt, 'run', return_value=duplicate):
+            with self.assertRaisesRegex(RuntimeError, 'duplicate fincore field'):
+                self.host.residency([path])
+        for bad in ([], [row, dict(row, res=0)], [dict(row, size=size + 1)],
+                    [dict(row, res=rounded + 1)], [dict(row, res=-1)],
+                    [dict(row, res=False)], [dict(row, res=0.5)],
+                    [dict(row, size=float(size))], [dict(row, res=None)]):
+            with self.subTest(rows=bad), patch.object(bt, 'run', return_value=json.dumps({'fincore': bad})):
+                with self.assertRaisesRegex(RuntimeError, 'fincore'):
+                    self.host.residency([path])
+
+    def test_invalid_after_ready_counts_cannot_seed_cached_boot(self):
+        real_run = bt.run
+
+        def observe(*args, **kwargs):
+            result = real_run(*args, **kwargs)
+            if args[0] == 'fincore' and self.jlog.exists():
+                report = json.loads(result)
+                report['fincore'][0]['res'] = -1
+                return json.dumps(report)
+            return result
+
+        with patch.object(bt, 'run', side_effect=observe):
+            _, exc, rec = self.main(pairs='1')
+        self.assertIsInstance(exc, RuntimeError)
+        self.assertIn('fincore', str(exc))
+        self.assertFalse(rec['passed'])
+        self.assertTrue(rec['cleanup_verified'])
+        self.assertEqual(len(self.jailer_calls()), 1)
+        self.assertEqual(rec['summary']['cold']['invalid_samples'], 1)
+        self.assertEqual(rec['summary']['cached']['valid_samples'], 0)
+
     def test_pairs_receipt_and_cleanup(self):
         code, exc, rec = self.main()
         self.assertIsNone(exc)
