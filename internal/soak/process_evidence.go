@@ -69,7 +69,9 @@ func validProcessGauge(metric string, v float64) bool {
 	case processPause:
 		return true
 	case processFDs:
-		return math.Trunc(v) == v
+		// Older unversioned readings saturated at 65536. A recording
+		// at that boundary cannot establish the true descriptor count.
+		return v < 65536 && math.Trunc(v) == v
 	default:
 		return v > 0 && math.Trunc(v) == v
 	}

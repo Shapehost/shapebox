@@ -45,6 +45,9 @@ func TestProcessEvidence(t *testing.T) {
 		{"negative GC", func(s []Sample) { s[2].Values[gc] = -1 }, false},
 		{"nonfinite GC", func(s []Sample) { s[1].Values[gc] = math.NaN() }, false},
 		{"labelled", func(s []Sample) { s[1].Values[fds+`{extra="x"}`] = 0 }, false},
+		{"last exact legacy FD count", func(s []Sample) { s[1].Values[fds] = 65535 }, true},
+		{"legacy saturated FD count", func(s []Sample) { s[1].Values[fds] = 65536 }, false},
+		{"above FD bound", func(s []Sample) { s[1].Values[fds] = 65537 }, false},
 		{"fractional", func(s []Sample) { s[1].Values[goroutines] = 0.5 }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

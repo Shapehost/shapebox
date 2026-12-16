@@ -669,7 +669,7 @@ control-plane machine count at both points.
 
 **Process evidence is required for every target.** Every successful scrape
 must include one unlabelled reading for each of the four process gauges
-listed below. Open descriptor counts must be nonnegative integers.
+listed below. Open descriptor counts must be integers from 0 to 65,535.
 Goroutine counts and resident bytes must be positive integers. The GC
 pause percentile must be finite and nonnegative. It covers the process
 lifetime and can be zero before the first collection. Use Linux targets
@@ -683,7 +683,7 @@ measurement. Simultaneous readings for the same target and phase at a
 selected endpoint must agree. On failure the report omits the four
 process comparisons. Older recordings without complete process readings
 also fail on replay. Replaying a recording cannot reveal duplicate values
-already overwritten by an older collector.
+already overwritten by an older collector. Older collectors capped descriptor counts at 65,536. Replay rejects that ambiguous value even when an updated collector counted exactly 65,536.
 
 The refusal and OOM checks compare consecutive successful scrapes from the
 selected baseline through the final sample, using the joint endpoints for
