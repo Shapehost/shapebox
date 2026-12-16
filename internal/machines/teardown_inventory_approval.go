@@ -113,7 +113,7 @@ func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins,
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(body, inv.Body) {
+	if !bytes.Equal(body, inv.Body) || !teardownExportLive(ctx, approved.issued, approved.expires, time.Now().Unix()) {
 		return nil, ErrConflict
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -151,7 +151,7 @@ func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins,
 	if err = audit.RecordAndCommit(ctx, tx, event); err != nil {
 		return nil, err
 	}
-	if assignmentReviewExpired(ctx) {
+	if !teardownExportLive(ctx, approved.issued, approved.expires, time.Now().Unix()) {
 		return nil, ErrConflict
 	}
 	return &inv, nil

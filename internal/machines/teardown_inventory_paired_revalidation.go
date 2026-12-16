@@ -3,7 +3,6 @@ package machines
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/teardownproof"
@@ -47,7 +46,7 @@ func (r pairedRevalidation) answer(ctx context.Context, issuer, reader *Store, a
 		return zero, nil, ErrConflict
 	}
 	message, err := expected.Message(nonce)
-	if err != nil || !pairedExportLive(ctx, checked.issued, checked.expires, time.Now().Unix()) {
+	if err != nil || !teardownExportLive(ctx, checked.issued, checked.expires, time.Now().Unix()) {
 		return zero, nil, ErrConflict
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(checked.expires, 0))
@@ -57,16 +56,9 @@ func (r pairedRevalidation) answer(ctx context.Context, issuer, reader *Store, a
 		head, err := issuer.checkPairedHandoff(ctx, reader, authority, source, checked, r.candidate.inventory.Body)
 		return err == nil && head == expected.Successor
 	}
-	if !check() {
-		return zero, nil, ErrConflict
-	}
-	sig, err := sign(ctx, bytes.Clone(message))
-	if err != nil || len(sig) != ed25519.SignatureSize || !pairedExportLive(ctx, checked.issued, checked.expires, time.Now().Unix()) {
-		return zero, nil, ErrConflict
-	}
-	sig = bytes.Clone(sig)
-	if !ed25519.Verify(key[:], message, sig) || !check() {
-		return zero, nil, ErrConflict
+	sig, err := checked.signRevalidation(ctx, key, message, sign, check, time.Now)
+	if err != nil {
+		return zero, nil, err
 	}
 	return expected, sig, nil
 }

@@ -1053,3 +1053,18 @@ A [later joint run](../reports/joint-inventory-2026-12-16.md#four-owners-in-one-
 at `b7061bc71` compared both paired histories in a single review three
 times. The fixture supplied trust and simulated qualification. Independent
 custody and installed comparison remain open.
+
+### Review clocks on 16 December
+
+The private ordinary, mixed and paired responders now check the original
+signed wall-time interval on both sides of each read and signature. A
+shorter caller deadline can use monotonic time and remain live after the
+wall clock leaves that interval. The ordinary handoff also checks both
+bounds after reconstructing the inventory. No change extends the lifetime.
+
+Ten [clock cases](../../internal/machines/teardown_inventory_window_test.go)
+cover issuance, expiry and clock changes during either read or signing.
+The focused race run passed ten top-level tests with disposable PostgreSQL
+16.16, including two-administrator release, mixed owners, paired review
+and issuer snapshot changes. The clock cases use an injected clock.
+Installed timekeeping and apply-time freshness remain unverified.

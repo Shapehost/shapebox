@@ -175,12 +175,12 @@ func TestTeardownPairedReleaseClock(t *testing.T) {
 		now  int64
 		want bool
 	}{{99, false}, {100, true}, {199, true}, {200, false}, {201, false}} {
-		if got := pairedExportLive(ctx, 100, 200, tc.now); got != tc.want {
+		if got := teardownExportLive(ctx, 100, 200, tc.now); got != tc.want {
 			t.Fatalf("valid at %d = %t", tc.now, got)
 		}
 	}
 	cancel()
-	if pairedExportLive(ctx, 100, 200, 150) {
+	if teardownExportLive(ctx, 100, 200, 150) {
 		t.Fatal("canceled caller accepted")
 	}
 }

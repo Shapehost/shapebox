@@ -61,7 +61,7 @@ func (s *Store) pairedExportTip(ctx context.Context, p teardownExportPins, retai
 
 // A shorter caller deadline may use a monotonic clock. Independently
 // recheck both signed wall-time bounds after every external observation.
-func pairedExportLive(ctx context.Context, issued, expires, now int64) bool {
+func teardownExportLive(ctx context.Context, issued, expires, now int64) bool {
 	return !assignmentReviewExpired(ctx) && issued <= now && now < expires
 }
 
@@ -95,7 +95,7 @@ func (s *Store) releaseTeardownPairsWithRefresh(ctx context.Context, reader *Sto
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(c.ExpiresAt, 0))
 	defer cancel()
-	live := func() bool { return pairedExportLive(ctx, c.IssuedAt, c.ExpiresAt, time.Now().Unix()) }
+	live := func() bool { return teardownExportLive(ctx, c.IssuedAt, c.ExpiresAt, time.Now().Unix()) }
 	refresh := func() bool {
 		scope, err := source(ctx)
 		return err == nil && scope == p.Scope && live()
@@ -154,7 +154,7 @@ func (s *Store) releaseTeardownPairsWithRefresh(ctx context.Context, reader *Sto
 // retained prefix as well as the exact predecessor approved for release.
 func (reader *Store) witnessedPairedTip(ctx context.Context, authority teardownAssignmentAuthority, p teardownExportPins, source teardownReviewSource, issued, expires int64, approved *approvedTeardownExport) (teardownAssignmentAnchor, error) {
 	var zero teardownAssignmentAnchor
-	live := func() bool { return pairedExportLive(ctx, issued, expires, time.Now().Unix()) }
+	live := func() bool { return teardownExportLive(ctx, issued, expires, time.Now().Unix()) }
 	before, err := reader.pairedExportTip(ctx, p, authority.Retained, approved)
 	if err != nil || !live() {
 		return zero, ErrConflict
@@ -190,7 +190,7 @@ func (s *Store) checkPairedHandoff(ctx context.Context, reader *Store, authority
 		return zero, err
 	}
 	body, err := encodeTeardownInventory(p.Scope, verifiedAssignmentHead{}, approved.issued, approved.expires, evidence)
-	if err != nil || !bytes.Equal(body, expected) || !pairedExportLive(ctx, approved.issued, approved.expires, time.Now().Unix()) {
+	if err != nil || !bytes.Equal(body, expected) || !teardownExportLive(ctx, approved.issued, approved.expires, time.Now().Unix()) {
 		return zero, ErrConflict
 	}
 	return successor, nil
