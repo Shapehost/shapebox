@@ -1,0 +1,159 @@
+package nodeteardown
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/teardownproof"
+)
+
+func TestPairedInventoryRevalidation(t *testing.T) {
+	raw, err := os.ReadFile("../hostruntime/testdata/reboot-v3-contract.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Registration hostruntime.RecoveryRootRegistration
+	}
+	if err = json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	g := fixture.Registration.OldGeneration
+	marshal := func(v any) []byte {
+		b, e := json.Marshal(v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	digest := func(v string) string { return FileSHA256([]byte(v)) }
+	id := func(v string) string { return digest(v)[:32] }
+	key := func(b byte) ed25519.PrivateKey { return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{b}, 32)) }
+	issuer, signer := key(1), key(2)
+	encode := base64.RawURLEncoding.EncodeToString
+	public := signer.Public().(ed25519.PublicKey)
+	execution := encode(key(3).Public().(ed25519.PublicKey))
+	owner := hostruntime.RecoveryOwnerClaim{OwnerOperationID: id("operation"), ProjectID: id("project"), MachineID: id("source")}
+	evidence := inventoryOwnerEvidence{Owner: owner, HeadOperationID: owner.OwnerOperationID, GenerationSHA256: g.SHA256(), StopSHA256: digest("stop"), DeleteSHA256: digest("delete")}
+	decision := Decision{Version: DecisionVersion, Kind: DecisionKind, Use: UseLabDrill, Hostname: "host", MachineIDHash: g.MachineIDHash, InstallPlanDigest: digest("plan"), Enrollment: EnrollmentEnrolled, NodeID: "node", WorkloadTeardown: WorkloadTeardownCompleted, Reason: "drill", DecidedBy: "reviewer", Reference: "test"}
+	local := inventoryObservation{NodeID: "node", Hostname: "host", MachineIDHash: g.MachineIDHash, InstallPlanSHA256: digest("plan"), AcceptedGenerationSHA256: g.SHA256(), Decision: marshal(decision), Owners: []inventoryOwnerEvidence{evidence}}
+	pair := inventorySnapshotProof{Binding: hostruntime.RecoverySnapshotBinding{SnapshotID: id("snapshot"), SourceMachineID: owner.MachineID, ProjectID: owner.ProjectID, ManifestSHA256: digest("manifest"), State: hostruntime.RecoverySnapshotDeleted, DiskMiB: 64}, CaptureSHA256: digest("capture"), DeleteSHA256: digest("deleted")}
+	claims := inventoryClaims{Kind: inventoryExportKind, Actor: "admin", NodeID: "node", InstallPlanSHA256: digest("plan"), Challenge: digest("challenge"), Snapshot: 7, Generation: g, QualificationChallengeID: id("qualification"), QualificationReceiptSHA256: digest("receipt"), IssuedAt: time.Now().Unix()}
+	claims.ExpiresAt = claims.IssuedAt + 120
+	claims.Machines = []inventoryMachine{{NodeID: "node", InstallPlanSHA256: digest("plan"), Deleted: true, ReservationReleased: true, Evidence: evidence}}
+	claims.Paired = &inventoryPairedProofs{Version: 1, Snapshots: []inventorySnapshotProof{pair}}
+	body := marshal(claims)
+	signed := inventoryExport{Body: body, Signature: ed25519.Sign(issuer, body)}
+	for name, want := range map[string]int{"valid": 3, "second replay": 1, "final replay": 2, "changed audit tip": 2, "changed approval": 2, "changed admin": 2, "demotion": 1, "canceled": 2, "failed fetch": 1, "wrong key": 0, "missing fetch": 0, "assignment witness": 0, "ordinary refresh": 0, "ordinary head": 0, "same admin": 0, "execution key": 0, "inventory key": 0, "different receipt": 0, "different generation": 0, "expiry extension": 0} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			current := inventoryAuthority{Actor: claims.Actor, NodeID: claims.NodeID, InstallPlanSHA256: claims.InstallPlanSHA256, Challenge: claims.Challenge, Snapshot: claims.Snapshot, PlatformAdmin: true, PublicKey: issuer.Public().(ed25519.PublicKey), ExportSHA256: FileSHA256(body), Qualification: inventoryQualification{claims.QualificationChallengeID, execution}}
+			anchor := teardownproof.AssignmentAnchor{NodeID: "node", InstallPlanSHA256: digest("plan"), GenerationSHA256: g.SHA256(), Seq: 9, Hash: [32]byte{1}}
+			expected := teardownproof.PairedRevalidation{Actor: current.Actor, SecondAdmin: "second", NodeID: current.NodeID, InstallPlanSHA256: current.InstallPlanSHA256, GenerationSHA256: g.SHA256(),
+				Challenge: current.Challenge, ExportSHA256: current.ExportSHA256, ApprovalSHA256: digest("approval"), QualificationChallengeID: claims.QualificationChallengeID, QualificationReceiptSHA256: claims.QualificationReceiptSHA256,
+				Snapshot: claims.Snapshot, IssuedAt: claims.IssuedAt, ExpiresAt: claims.ExpiresAt, InventoryKey: [32]byte(current.PublicKey), Successor: anchor}
+			v := &pairedInventoryRevalidation{expected: expected, key: bytes.Clone(public)}
+			walks, observations := 0, 0
+			seen := map[[32]byte]bool{}
+			var first []byte
+			review := inventoryReview{pairedRefresh: v, observe: func(context.Context) (inventoryAuthority, error) {
+				observations++
+				if name == "demotion" && observations == 2 {
+					current.PlatformAdmin = false
+				}
+				if name == "valid" {
+					clear(v.key)
+					v.expected.Actor = "changed"
+				}
+				return current, nil
+			}}
+			v.fetch = func(request context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
+				if request != ctx || seen[nonce] || nonce == [32]byte{} || len(seen) != walks || observations != walks+1 {
+					t.Fatal("unexpected paired refresh")
+				}
+				seen[nonce] = true
+				reply := expected
+				switch {
+				case name == "second replay" && walks == 1, name == "final replay" && walks == 2:
+					return reply, first, nil
+				case name == "changed audit tip" && walks == 2:
+					reply.Successor.Seq++
+				case name == "changed approval" && walks == 2:
+					reply.ApprovalSHA256 = digest("other")
+				case name == "changed admin" && walks == 2:
+					reply.SecondAdmin = "third"
+				case name == "failed fetch" && walks == 1:
+					return reply, nil, errInventoryPreview
+				case name == "canceled" && walks == 2:
+					cancel()
+				}
+				msg, e := reply.Message(nonce)
+				if e != nil {
+					t.Fatal(e)
+				}
+				sig := ed25519.Sign(signer, msg)
+				if walks == 0 {
+					first = sig
+				}
+				return reply, sig, nil
+			}
+			switch name {
+			case "wrong key":
+				v.key = key(4).Public().(ed25519.PublicKey)
+			case "missing fetch":
+				v.fetch = nil
+			case "assignment witness":
+				review.witness = &inventoryWitness{}
+			case "ordinary refresh":
+				review.revalidation = &inventoryRevalidation{}
+			case "ordinary head":
+				current.OrdinaryAssignments.Anchor = anchor
+			case "same admin":
+				v.expected.SecondAdmin = current.Actor
+			case "execution key":
+				v.key = key(3).Public().(ed25519.PublicKey)
+			case "inventory key":
+				v.key = current.PublicKey
+			case "different receipt":
+				v.expected.QualificationReceiptSHA256 = digest("other")
+			case "different generation":
+				v.expected.GenerationSHA256 = digest("other")
+				v.expected.Successor.GenerationSHA256 = v.expected.GenerationSHA256
+			case "expiry extension":
+				v.expected.ExpiresAt++
+			}
+			result, err := review.verify(ctx, signed, local, func(p inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, k inventoryWalkKeys, pin string) (inventoryPairedIndex, bool) {
+				walks++
+				if len(seen) != walks || len(journal) != 1 || journal[0] != owner || pin != "" || k.witnessKey != "" || k.revalidationKey != "" || k.pairedRefreshKey != encode(public) {
+					t.Fatal("incorrect paired walk")
+				}
+				trust := func(active, retired string) bool {
+					return k.trustedBy(marshal(map[string]any{"node_id": "node", "public_key": active, "retired_public_keys": []string{retired}}), "node")
+				}
+				if !trust(execution, encode(key(5).Public().(ed25519.PublicKey))) || trust(execution, encode(public)) || trust(encode(public), execution) {
+					t.Fatal("paired refresh key must stay independent of all installed execution keys")
+				}
+				return pairedIndex(*claims.Paired, p.Owners)
+			}, func() bool { return true })
+			if walks != want {
+				t.Fatalf("walks = %d, want %d, error %v", walks, want, err)
+			}
+			if name == "valid" {
+				if err != nil || !result.paired || result.checkpointSHA256 != "" || result.preview.ExportSHA256 != current.ExportSHA256 {
+					t.Fatal("paired-only observation refused", err)
+				}
+			} else if err != errInventoryPreview || !reflect.DeepEqual(result, verifiedInventory{}) {
+				t.Fatal("unexpected paired preview", err)
+			}
+		})
+	}
+}

@@ -68,23 +68,30 @@ func pairedExportLive(ctx context.Context, issued, expires, now int64) bool {
 // Accept only an internal signed journal review. The event consumes both
 // approvals even if later checks fail. No node-side apply authority follows.
 func (s *Store) releaseTeardownPairs(ctx context.Context, reader *Store, authority teardownAssignmentAuthority, p teardownExportPins, source teardownReviewSource, inv teardownSignedReview, approve teardownExportApprover) (*teardownSignedReview, error) {
+	released, _, err := s.releaseTeardownPairsWithRefresh(ctx, reader, authority, p, source, inv, approve)
+	return released, err
+}
+
+// Only the issuer retains the revalidation state. Never return it to the
+// node or reconstruct it from a disclosure event.
+func (s *Store) releaseTeardownPairsWithRefresh(ctx context.Context, reader *Store, authority teardownAssignmentAuthority, p teardownExportPins, source teardownReviewSource, inv teardownSignedReview, approve teardownExportApprover) (*teardownSignedReview, *pairedRevalidation, error) {
 	if ctx == nil || assignmentReviewExpired(ctx) || s == nil || s.db == nil || reader == nil || reader.db == nil || reader.db == s.db ||
 		source == nil || approve == nil || !authority.validForRead() || !p.valid() || !teardownRequesterMatches(ctx, p.Scope.Actor) ||
 		len(inv.Body) > 4<<20 || len(inv.Signature) != ed25519.SignatureSize {
-		return nil, ErrConflict
+		return nil, nil, ErrConflict
 	}
 	pin := authority.Retained
 	authority.Witness = bytes.Clone(authority.Witness)
 	witness := [32]byte(authority.Witness)
 	if pin.NodeID != p.Scope.NodeID || pin.InstallPlanSHA256 != p.Scope.InstallPlanSHA256 || pin.GenerationSHA256 != p.Scope.GenerationSHA256 ||
 		pin.Seq > p.Tip.Seq || witness == p.Scope.Key || witness == p.Keys[0] || witness == p.Keys[1] {
-		return nil, ErrConflict
+		return nil, nil, ErrConflict
 	}
 	inv = teardownSignedReview{Body: bytes.Clone(inv.Body), Signature: bytes.Clone(inv.Signature)}
 	var c teardownproof.Claims
 	if !ed25519.Verify(p.Scope.Key[:], inv.Body, inv.Signature) || json.Unmarshal(inv.Body, &c) != nil || c.Paired == nil ||
 		c.IssuedAt <= 0 || c.ExpiresAt <= c.IssuedAt || c.ExpiresAt-c.IssuedAt > 300 || time.Now().Unix() < c.IssuedAt {
-		return nil, ErrConflict
+		return nil, nil, ErrConflict
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(c.ExpiresAt, 0))
 	defer cancel()
@@ -93,80 +100,98 @@ func (s *Store) releaseTeardownPairs(ctx context.Context, reader *Store, authori
 		scope, err := source(ctx)
 		return err == nil && scope == p.Scope && live()
 	}
-	// Bracket fresh witness challenges with separate snapshots. Verify the
-	// retained prefix as well as the exact predecessor approved for release.
-	check := func(approved *approvedTeardownExport) (teardownAssignmentAnchor, error) {
-		var zero teardownAssignmentAnchor
-		before, err := reader.pairedExportTip(ctx, p, pin, approved)
-		if err != nil || !live() {
-			return zero, ErrConflict
-		}
-		for range 2 {
-			tip, err := authority.current(ctx)
-			if err != nil || tip != before || !live() {
-				return zero, ErrConflict
-			}
-		}
-		if !refresh() {
-			return zero, ErrConflict
-		}
-		after, err := reader.pairedExportTip(ctx, p, pin, approved)
-		if err != nil || before != after || !live() {
-			return zero, ErrConflict
-		}
-		return after, nil
-	}
 	if !live() || !refresh() {
-		return nil, ErrConflict
+		return nil, nil, ErrConflict
 	}
-	if _, err := check(nil); err != nil {
-		return nil, err
+	if _, err := reader.witnessedPairedTip(ctx, authority, p, source, c.IssuedAt, c.ExpiresAt, nil); err != nil {
+		return nil, nil, err
 	}
 	body, err := s.teardownInventoryBody(ctx, p.Scope, verifiedAssignmentHead{}, c.IssuedAt, c.ExpiresAt, nil)
 	if err != nil || !bytes.Equal(body, inv.Body) {
-		return nil, ErrConflict
+		return nil, nil, ErrConflict
 	}
 	review := teardownAssignmentReview{inventory: inv}
 	statement, err := p.statement(review)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err = s.checkTeardownApprovers(ctx, p); err != nil || !live() {
-		return nil, ErrConflict
+		return nil, nil, ErrConflict
 	}
 	sigs, err := approve(ctx, statement)
 	if err != nil || !live() {
-		return nil, ErrConflict
+		return nil, nil, ErrConflict
 	}
 	for i, sig := range sigs {
 		if len(sig) != ed25519.SignatureSize {
-			return nil, ErrUnauthorized
+			return nil, nil, ErrUnauthorized
 		}
 		sigs[i] = bytes.Clone(sig)
 	}
 	approved, err := p.verify(review, sigs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tip, err := authority.current(ctx)
 	if err != nil || tip != p.Tip || !refresh() {
-		return nil, ErrConflict
+		return nil, nil, ErrConflict
 	}
 	released, err := s.releaseTeardownExport(ctx, p, review, sigs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	successor, err := check(approved)
+
+	successor, err := s.checkPairedHandoff(ctx, reader, authority, source, approved, released.Body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	return released, &pairedRevalidation{
+		pins: p, candidate: review, approvals: sigs, witness: witness, expected: approved.pairedObservation(successor),
+	}, nil
+}
+
+// Bracket fresh witness challenges with separate snapshots. Verify the
+// retained prefix as well as the exact predecessor approved for release.
+func (reader *Store) witnessedPairedTip(ctx context.Context, authority teardownAssignmentAuthority, p teardownExportPins, source teardownReviewSource, issued, expires int64, approved *approvedTeardownExport) (teardownAssignmentAnchor, error) {
+	var zero teardownAssignmentAnchor
+	live := func() bool { return pairedExportLive(ctx, issued, expires, time.Now().Unix()) }
+	before, err := reader.pairedExportTip(ctx, p, authority.Retained, approved)
+	if err != nil || !live() {
+		return zero, ErrConflict
+	}
+	for range 2 {
+		tip, err := authority.current(ctx)
+		if err != nil || tip != before || !live() {
+			return zero, ErrConflict
+		}
+	}
+	scope, err := source(ctx)
+	if err != nil || scope != p.Scope || !live() {
+		return zero, ErrConflict
+	}
+	after, err := reader.pairedExportTip(ctx, p, authority.Retained, approved)
+	if err != nil || before != after || !live() {
+		return zero, ErrConflict
+	}
+	return after, nil
+}
+
+// The restricted reader cannot observe restored reservations. Rebuild the
+// exact inventory in a separate issuer snapshot bound to the witnessed tip.
+func (s *Store) checkPairedHandoff(ctx context.Context, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, approved *approvedTeardownExport, expected []byte) (teardownAssignmentAnchor, error) {
+	var zero teardownAssignmentAnchor
+	p := approved.pins
+	successor, err := reader.witnessedPairedTip(ctx, authority, p, source, approved.issued, approved.expires, approved)
+	if err != nil {
+		return zero, err
 	}
 	evidence, err := s.teardownEvidenceAt(ctx, p.Scope, successor, approved)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
-	body, err = encodeTeardownInventory(p.Scope, verifiedAssignmentHead{}, c.IssuedAt, c.ExpiresAt, evidence)
-	if err != nil || !bytes.Equal(body, released.Body) || !live() {
-		return nil, ErrConflict
+	body, err := encodeTeardownInventory(p.Scope, verifiedAssignmentHead{}, approved.issued, approved.expires, evidence)
+	if err != nil || !bytes.Equal(body, expected) || !pairedExportLive(ctx, approved.issued, approved.expires, time.Now().Unix()) {
+		return zero, ErrConflict
 	}
-	return released, nil
+	return successor, nil
 }

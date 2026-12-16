@@ -140,12 +140,12 @@ func TestTeardownPairedRelease(t *testing.T) {
 					}
 					return out, nil
 				}
-				got, err := s.releaseTeardownPairs(ctx, reader, authority, p, refresh, *signed, approve)
+				got, state, err := s.releaseTeardownPairsWithRefresh(ctx, reader, authority, p, refresh, *signed, approve)
 				if name == "exact" {
-					if err != nil || got == nil || !bytes.Equal(got.Body, signed.Body) || !bytes.Equal(got.Signature, signed.Signature) {
+					if err != nil || got == nil || state == nil || !bytes.Equal(got.Body, signed.Body) || !bytes.Equal(got.Signature, signed.Signature) {
 						t.Fatal("exact release", err)
 					}
-				} else if got != nil || err == nil {
+				} else if got != nil || state != nil || err == nil {
 					t.Fatal("unexpected release")
 				}
 				wantReads, wantNonces := 4, 5
