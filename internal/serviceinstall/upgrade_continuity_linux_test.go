@@ -25,6 +25,7 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 			"foreign branch", "supervisor child", "persistent child", "smoke child", "node child", "unknown link",
 			"ancestor freezing", "frozen helper", "supervisor freezing", "node freezing", "late branch", "excess entries",
 			"other stage", "expired", "cancelled", "late expiry", "journal drift", "late process", "false hierarchy",
+			"late supervisor replacement", "late certificate margin", "clock reversal", "ambiguous start",
 		} {
 			t.Run("stage"+strconv.Itoa(prefix+2)+"/"+name, func(t *testing.T) {
 				f := newUpgradeFixture(t)
@@ -71,6 +72,9 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 				if name == "other stage" {
 					count++
 				}
+				if name == "late certificate margin" {
+					f.e.CertificateExpires = f.now.Add(31 * time.Minute)
+				}
 				prior, tail := interruptedUpgradeFixture(t, f, count)
 				state := "disabled"
 				if f.e.Installed.Config.Installer.EnableService {
@@ -90,6 +94,14 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 				switch name {
 				case "wrong helper":
 					o.process.digest = hash([]byte("other"))
+				case "ambiguous start":
+					// Matching the PID and executable is insufficient for stage 5.
+					// A new PID at the old tick cannot prove a later start at stage 10.
+					if prefix == 3 {
+						o.process.start++
+					} else {
+						o.process.start = original.start
+					}
 				case "wrong start":
 					o.process.start = 9
 				case "wrong supervisor":
@@ -161,6 +173,22 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					if calls == 2 {
 						o.meminfo += "MemFree: 1 kB\n"
 						switch name {
+						case "late supervisor replacement":
+							// Same parent, limits, controller files and PID. Only the
+							// supervisor directory's identity differs across scans.
+							path := helper + "/supervisor"
+							old := filepath.Join(dir, "retained-supervisor")
+							journalOK(t, os.Rename(path, old))
+							journalOK(t, os.Mkdir(path, 0755))
+							entries, err := os.ReadDir(old)
+							journalOK(t, err)
+							for _, entry := range entries {
+								journalOK(t, os.Rename(filepath.Join(old, entry.Name()), filepath.Join(path, entry.Name())))
+							}
+						case "late certificate margin":
+							now = now.Add(2 * time.Minute) // Grant still valid, certificate has 29 minutes left.
+						case "clock reversal":
+							now = now.Add(-time.Second)
 						case "late replacement":
 							journalOK(t, os.Rename(node, node+".old"))
 							journalOK(t, os.Mkdir(node, 0755))
@@ -188,6 +216,12 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					return
 				}
 				err = r.compare(ctx, root, prior, tail)
+				switch name {
+				case "late supervisor replacement", "late certificate margin", "clock reversal":
+					if calls != 2 {
+						t.Fatalf("refused before the second observation: %d calls", calls)
+					}
+				}
 				if name == "empty" || name == "absent" || (prefix == 8 && name == "recreated helper") {
 					if err != nil || calls != 2 {
 						t.Fatalf("expected two checks, got %d: %v", calls, err)

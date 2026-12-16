@@ -1727,6 +1727,14 @@ entries, freezer state and a branch added between observations. After the
 change, all 86 continuity cases passed in three runs of the 81 Linux ARM64
 upgrade tests without skips.
 
+Four more cases per stage cover a replaced supervisor directory with
+identical files and PID, a backward clock step, a certificate falling
+below the 30-minute margin while the grant remains valid, and ambiguous
+process start times. Stage 5 refuses a later start with the original PID.
+Stage 10 refuses a new PID with the original start tick. All 94 cases
+passed three times on Linux ARM64 with all container capabilities
+dropped. The clock and certificate tests use simulated time.
+
 The [Linux fixtures](../../internal/serviceinstall/upgrade_continuity_linux_test.go)
 exercise the comparison with signed test plans, temporary directories
 and synthetic process and unit observations. The live filesystem guard
