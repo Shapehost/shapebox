@@ -1684,10 +1684,43 @@ The pre-intent check requires the helper cgroup device and inode. With
 a resource envelope, the observed generation must also match the policy,
 host memory, capacity and qualification reserve. The
 [envelope probe](../../internal/hostruntime/resource_envelope_linux.go)
-needs the running node process. Stages 5 and 10 therefore need a separate
-reviewed continuity check while the node is stopped. Repeat the full probe
-after startup before admission reopens. Until the stopped-node check exists,
-those stages remain blocked.
+needs the running node process. Always repeat it after startup before
+admission reopens.
+
+### Resource continuity with the node stopped
+
+The [private Linux diagnostic](../../internal/serviceinstall/upgrade_continuity_linux.go)
+checks class (ii) installations with a verified pre-intent resource envelope.
+It returns no generation, qualification or authority to proceed. It derives
+the phase from the authenticated journal prefix and checks grant and
+certificate deadlines through the second observation.
+
+| Last record | Required helper |
+|---|---|
+| `admission_closed` before stage 5 | Original PID, process start time, executable digest and delegated cgroup device and inode |
+| `helper_started` before stage 10 | Later process start and exact target digest. The delegated cgroup can survive or be recreated on the same cgroup filesystem. |
+
+Both observations require the original boot and host memory total, the
+expected unit files without drop-ins, a running helper and an inactive,
+dead node with zero main PID. The node's configured memory and swap limits
+must still match. If systemd removes the node cgroup, require an empty
+`ControlGroup` and direct evidence that the directory is absent under the
+same `system.slice`. A remaining node cgroup must have its expected path,
+effective limits, empty process list and no populated or frozen subtree.
+The reader compares the cgroup identities across reads and checks the
+original memory and swap controls on the ancestors and helper hierarchy.
+The supervisor must contain only the observed helper PID. The persistent
+and smoke branches must be unpopulated and thawed.
+
+The [Linux fixtures](../../internal/serviceinstall/upgrade_continuity_linux_test.go)
+exercise the comparison with signed test plans, temporary directories
+and synthetic process and unit observations. The live filesystem guard
+rejects these directories. An installed observer must still independently
+pin the helper process and executable, authenticate the journal and
+maintain the installer lock. Two reads cannot exclude changes between
+samples. The frozen task inventory, drain, helper health check and
+installed interruption drill remain mandatory. Stages 5 and 10 stay
+blocked for apply.
 
 ### Recovery outcomes required of S08
 

@@ -1,0 +1,220 @@
+package serviceinstall
+
+import (
+	"context"
+	"io"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"golang.org/x/sys/unix"
+)
+
+// Private diagnostic for class (ii) resource-envelope installations only.
+// The trusted observer must pin the helper process and executable, check
+// its hash against the installed file, and sample procfs and systemd.
+// No stopped observation can be used as a running generation.
+type upgradeHelperProcess struct {
+	pid    int
+	start  uint64
+	digest string
+}
+
+type stoppedUpgradeUnits struct {
+	node, helper                ServiceState
+	process                     upgradeHelperProcess
+	bootID, meminfo, nodeMemory string
+}
+
+type upgradeResourceReview struct {
+	original upgradeHelperProcess
+	observe  func(context.Context) (stoppedUpgradeUnits, error)
+	clock    func() time.Time
+}
+
+// The operator must independently protect and pin the unified hierarchy,
+// the intent-time observation and the complete journal under the DATA lock.
+func (r upgradeResourceReview) review(ctx context.Context, root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail) error {
+	if !stoppedUpgradeRoot(root) || r.compare(ctx, root, prior, tail) != nil || !stoppedUpgradeRoot(root) {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+func stoppedUpgradeRoot(root *os.File) bool {
+	defer runtime.KeepAlive(root)
+	var fs unix.Statfs_t
+	var named, opened unix.Stat_t
+	const path = "/sys/fs/cgroup"
+	if root == nil || rootPath(path, true) != nil || unix.Lstat(path, &named) != nil ||
+		unix.Fstat(int(root.Fd()), &opened) != nil || opened.Dev != named.Dev || opened.Ino != named.Ino ||
+		unix.Fstatfs(int(root.Fd()), &fs) != nil || fs.Type != unix.CGROUP2_SUPER_MAGIC {
+		return false
+	}
+	return true
+}
+
+func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail) error {
+	if upgradeReviewExpired(ctx) || root == nil || r.observe == nil || r.clock == nil || r.original.pid <= 1 || r.original.start == 0 {
+		return ErrRecoveryRequired
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	// The historical classifier checks the entire prefix and the exact
+	// grant at intent. Do not select the phase from observer input.
+	disposition, err := classifyUpgradeInterruption(prior, tail)
+	var plan upgradeJournalPlan
+	g := tail.Proof.Generation
+	env := g.ResourceEnvelope
+	if err != nil || !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) ||
+		env == nil || len(env.Cgroups) != 7 || r.original.digest != g.HelperSHA256 {
+		return ErrRecoveryRequired
+	}
+	groups := [7]hostruntime.ResourceCgroup(env.Cgroups)
+	hostTotal := env.HostTotalBytes
+	records := len(tail.Records)
+	_, started := tail.Records["helper_started.json"]
+	if started {
+		if disposition != upgradeInspectBackups || records != 9 {
+			return ErrRecoveryRequired
+		}
+	} else if disposition != upgradeInspectAdmission || records != 4 {
+		return ErrRecoveryRequired
+	}
+	if limit, ok := helperMemoryLimit(tail.Proof.Installed); ok && groups[2].MemoryMax != strconv.FormatUint(limit, 10) {
+		return ErrRecoveryRequired
+	}
+	unitState := "disabled"
+	if tail.Proof.Installed.Config.Installer.EnableService {
+		unitState = "enabled"
+	}
+	node := ServiceState{LoadState: "loaded", ActiveState: "inactive", SubState: "dead", FragmentPath: unitPath(nodeUnitName), UnitFileState: unitState}
+	helper := ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "running", FragmentPath: unitPath(helperUnitName), UnitFileState: unitState}
+	grant := plan.Authorization.Payload.ExpiresAt
+	timer := upgradeReviewClock{clock: r.clock}
+	if timer.sample().Before(tail.Proof.IntentTime) || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil {
+		return ErrRecoveryRequired
+	}
+	var first stoppedUpgradeUnits
+	var identities [7]uint64
+	for pass := range 2 {
+		o, err := r.observe(ctx)
+		if err != nil || upgradeReviewExpired(ctx) || o.bootID != g.BootID || o.process.pid <= 1 || len(o.meminfo) > 65536 || len(o.nodeMemory) > 4096 {
+			return ErrRecoveryRequired
+		}
+		total, err := memoryTotal([]byte(o.meminfo))
+		o.meminfo = "" // Other /proc/meminfo counters change between reads.
+		if err != nil || total != hostTotal || (pass == 1 && o != first) {
+			return ErrRecoveryRequired
+		}
+		first = o
+		helper.MainPID = o.process.pid
+		if o.node != node || o.helper != helper {
+			return ErrRecoveryRequired
+		}
+		if started {
+			// systemd may retain or recreate the helper cgroup. The
+			// process, however, must be newer and use the exact target.
+			if o.process.start <= r.original.start || o.process.digest != plan.Binding.TargetAgentSHA256 {
+				return ErrRecoveryRequired
+			}
+		} else if o.process != r.original {
+			return ErrRecoveryRequired
+		}
+		properties, err := memoryProperties([]byte(o.nodeMemory))
+		if err != nil || properties["MainPID"] != "0" || properties["MemoryMax"] != groups[6].MemoryMax || properties["MemorySwapMax"] != "0" {
+			return ErrRecoveryRequired
+		}
+		current, err := readStoppedUpgradeGroups(root, groups, g.CgroupDevice, o.process.pid, properties["ControlGroup"])
+		if err != nil || (!started && current[2] != g.CgroupInode) || (pass == 1 && current != identities) {
+			return ErrRecoveryRequired
+		}
+		identities = current
+	}
+	// Include elapsed time through both scans and reject a wall-clock
+	// jump or journal change during observation.
+	if timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil || timer.sample().IsZero() {
+		return ErrRecoveryRequired
+	}
+	again, err := classifyUpgradeInterruption(prior, tail)
+	if err != nil || again != disposition || len(tail.Records) != records || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+// readStoppedUpgradeGroups reads through the pinned hierarchy. ENOENT on
+// the node directory itself is distinct from a missing controller file.
+func readStoppedUpgradeGroups(root *os.File, groups [7]hostruntime.ResourceCgroup, device uint64, pid int, control string) ([7]uint64, error) {
+	defer runtime.KeepAlive(root)
+	var ids [7]uint64
+	var st unix.Stat_t
+	for i, group := range groups {
+		path := strings.TrimPrefix(group.Path, "/")
+		if path == "" {
+			path = "."
+		}
+		fd, err := interruptedOpen(int(root.Fd()), path, unix.O_DIRECTORY)
+		if group.Path == nodeMemoryCgroup && control == "" && err == unix.ENOENT {
+			// Require the independently verified parent to still exist.
+			if unix.Fstatat(int(root.Fd()), "system.slice", &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Ino != ids[1] || !stoppedGroupDir(st, device) {
+				return ids, ErrRecoveryRequired
+			}
+			continue
+		}
+		if err != nil {
+			return ids, ErrRecoveryRequired
+		}
+		defer unix.Close(fd)
+		if unix.Fstat(fd, &st) != nil || !stoppedGroupDir(st, device) {
+			return ids, ErrRecoveryRequired
+		}
+		ids[i] = st.Ino
+		if i == 0 {
+			for _, name := range []string{"memory.max", "memory.swap.max"} {
+				if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
+					return ids, ErrRecoveryRequired
+				}
+			}
+			continue
+		}
+		if !stoppedGroupValue(fd, "memory.max", group.MemoryMax+"\n") || !stoppedGroupValue(fd, "memory.swap.max", group.MemorySwapMax+"\n") ||
+			!stoppedGroupValue(fd, "cgroup.type", "domain\n") {
+			return ids, ErrRecoveryRequired
+		}
+		switch group.Path {
+		case helperMemoryCgroup:
+			if !stoppedGroupValue(fd, "cgroup.procs", "") {
+				return ids, ErrRecoveryRequired
+			}
+		case helperMemoryCgroup + "/supervisor":
+			if !stoppedGroupValue(fd, "cgroup.procs", strconv.Itoa(pid)+"\n") {
+				return ids, ErrRecoveryRequired
+			}
+		case nodeMemoryCgroup, helperMemoryCgroup + "/persistent", helperMemoryCgroup + "/smoke":
+			if (group.Path == nodeMemoryCgroup && control != nodeMemoryCgroup) ||
+				!stoppedGroupValue(fd, "cgroup.procs", "") || !stoppedGroupValue(fd, "cgroup.events", "populated 0\nfrozen 0\n") {
+				return ids, ErrRecoveryRequired
+			}
+		}
+	}
+	return ids, nil
+}
+
+func stoppedGroupDir(st unix.Stat_t, device uint64) bool {
+	return uint64(st.Dev) == device && st.Ino != 0 && st.Mode&unix.S_IFMT == unix.S_IFDIR && st.Uid == 0 && st.Mode&0022 == 0
+}
+
+func stoppedGroupValue(fd int, name, want string) bool {
+	n, err := interruptedOpen(fd, name, 0)
+	if err != nil {
+		return false
+	}
+	f := os.NewFile(uintptr(n), name)
+	defer f.Close()
+	got, err := io.ReadAll(io.LimitReader(f, int64(len(want)+1)))
+	return err == nil && string(got) == want
+}
