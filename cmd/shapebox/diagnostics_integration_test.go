@@ -64,9 +64,34 @@ func TestDiagnosticsPostgreSQLExcludesTenantData(t *testing.T) {
 		t.Fatal("open owned fixture")
 	}
 	defer db.Close()
+	path := writeDiagnosticsConfig(t, u.String())
+	check := func(limit, ledger, floor, aggregates, recent string, count int) {
+		t.Helper()
+		var out bytes.Buffer
+		if err := run([]string{"diagnostics", "--config", path, "--operations", limit}, &out); err != nil {
+			t.Fatal(err)
+		}
+		assertNoDiagnosticsSecrets(t, out.String(), parsed.Password, schema, "SQLSTATE", "does not exist")
+		var result controlPlaneBundle
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		d := result.Database
+		if d.Status != "reachable" || d.Schema != ledger || d.SecurityFloorRead != floor ||
+			d.AggregatesRead != aggregates || d.RecentOperationsRead != recent {
+			t.Fatalf("unexpected read statuses: %+v", d)
+		}
+		if (result.Release.SecurityFloor != nil) != (floor == "ok") ||
+			(result.Aggregates != nil) != (aggregates == "ok") ||
+			result.RecentOperations == nil || len(result.RecentOperations) != count {
+			t.Fatal("data inconsistent with read statuses")
+		}
+	}
+	check("10", "incomplete", "not_run", "not_run", "not_run", 0)
 	if err = migrations.Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
+	check("10", "current", "ok", "ok", "ok", 0)
 	for _, stmt := range []string{
 		`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after) VALUES('node-` + diagnosticsSentinel + `','lab','1',decode(repeat('aa',32),'hex'),clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour')`,
 		`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,observed_state,status) VALUES
@@ -77,7 +102,6 @@ func TestDiagnosticsPostgreSQLExcludesTenantData(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	path := writeDiagnosticsConfig(t, u.String())
 	var out bytes.Buffer
 	if err = run([]string{"diagnostics", "--config", path, "--operations", "10"}, &out); err != nil {
 		t.Fatal(err)
@@ -116,4 +140,22 @@ func TestDiagnosticsPostgreSQLExcludesTenantData(t *testing.T) {
 	if strings.Contains(out.String(), "admin:") {
 		t.Fatal("admin actor leaked")
 	}
+
+	check("0", "current", "ok", "ok", "disabled", 0)
+	// Exercise failed reads independently in this test's private schema.
+	// The ledger remains current, so status and schema alone are insufficient.
+	rename := func(statement string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatal("fixture column rename failed")
+		}
+	}
+	rename("ALTER TABLE operations RENAME COLUMN revision TO unavailable_revision")
+	check("10", "current", "ok", "ok", "failed", 0)
+	rename("ALTER TABLE operations RENAME COLUMN unavailable_revision TO revision")
+	rename("ALTER TABLE outbox_events RENAME COLUMN delivered_at TO unavailable_delivery")
+	check("10", "current", "ok", "failed", "ok", 2)
+	rename("ALTER TABLE outbox_events RENAME COLUMN unavailable_delivery TO delivered_at")
+	rename("ALTER TABLE release_security_floor RENAME COLUMN raised_at TO unavailable_raised_at")
+	check("10", "current", "failed", "ok", "ok", 2)
 }

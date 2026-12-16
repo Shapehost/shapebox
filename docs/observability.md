@@ -504,7 +504,7 @@ Each bundle contains:
 - **Node facts:** whether the KVM device, helper socket and state directory are
   present, and command-inbox record counts.
 
-Database problems are reported only as fixed categories
+Database problems use fixed [read statuses](#partial-control-plane-diagnostics) and categories
 (`credential_unreadable`, `configuration_invalid`, `unavailable`, plus
 `schema: current|incomplete|drift|unknown`). Raw driver errors and DSNs are
 never printed.
@@ -815,3 +815,26 @@ The [local pressure test](reports/s34-scrape-pressure-2026-12-16.md)
 checked saturation and recovery. The limit covers HTTP response buffers.
 The listener still needs network protection and connection limits at the
 deployment boundary.
+
+## Partial control-plane diagnostics
+
+A successful `shapebox diagnostics` command can produce a partial bundle.
+The `database.status` field reports the connection outcome and
+`database.schema` reports the migration ledger check. Even with
+`reachable` and `current`, individual queries can fail.
+
+Check `database.security_floor_read`, `database.aggregates_read` and
+`database.recent_operations_read` before using the corresponding sections.
+
+| Value | Meaning |
+| --- | --- |
+| `ok` | The read succeeded. An empty operations list means the query returned no rows. |
+| `failed` | The read failed. Treat that section as unavailable. Other reads may have succeeded. |
+| `not_run` | The command ran offline, could not connect or could not verify a current migration ledger. |
+| `disabled` | The operator selected `--operations 0`. This applies only to recent operations. |
+
+If a read fails, check the database role, schema and connectivity before
+retrying. The bundle preserves the existing empty list for unavailable
+recent operations and null values for an unavailable security floor or
+aggregates. Older bundles without the read statuses cannot distinguish a
+failed operations query from a successful empty result.
