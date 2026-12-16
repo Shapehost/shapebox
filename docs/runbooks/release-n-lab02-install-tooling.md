@@ -456,6 +456,39 @@ complete two independent checks and stop on any mismatch.
    `bin/guest-agent` pin. The candidate check hashes the disk as a whole
    and never opens its filesystem.
 
+For the first check, copy only the verified manifest to a single-link
+regular file with mode 0600 on the Mac outside the plan bundle. Set `MANIFEST` to its absolute
+path and `MANIFEST_SHA256` to the `pins.SHA256SUMS` value from the separate
+`candidate-verify` receipt. Use the original release and bundle variables.
+
+```sh
+python3 -IB scripts/lab/android_disposable_builder.py verify \
+  --rev "$REV" --day "$DAY" --tools "$TOOLS" \
+  --record-sha256 "$RECORD_SHA256" --directory "$BUNDLE" \
+  --plan-sha256 "$PLAN_SHA256" --candidate-manifest "$MANIFEST" \
+  --candidate-manifest-sha256 "$MANIFEST_SHA256"
+```
+
+Check that the receipt includes the expected `candidate_manifest_sha256`
+and still says `qualified: false`.
+
+For the second check, keep the image unmounted and free of writers on
+the disposable build guest. Use Bash with `debugfs` from the trusted
+e2fsprogs package. Set `ROOT_SHA256` from the verified `root.ext4` pin
+and `AGENT_SHA256` from the independent B.1 release. Stop on any error
+or unexpected diagnostic. The version banner is normal.
+
+```bash
+set -euo pipefail
+disk="${ANDROID_IMAGE_DIR:?}/root.ext4"
+[[ ${AGENT_SHA256:?} =~ ^[0-9a-f]{64}$ ]]
+[[ ${ROOT_SHA256:?} =~ ^[0-9a-f]{64}$ ]]
+printf '%s  %s\n' "$ROOT_SHA256" "$disk" | sha256sum --strict -c -
+actual=$(debugfs -R 'cat /usr/local/bin/guest-agent' "$disk" | sha256sum)
+test "$actual" = "$AGENT_SHA256  -"
+printf '%s\n' "$AGENT_SHA256"
+```
+
 Retain both comparisons, the receipt, build log and verified candidate
 evidence for the separate pin review. Preserve all required artifacts
 before removing only the new guest and its disposable files.

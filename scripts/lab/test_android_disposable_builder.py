@@ -13,6 +13,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import android_disposable_builder as tool  # noqa: E402
+import android_persistent_acceptance as candidate  # noqa: E402
 import test_release_n_build as fixtures  # noqa: E402
 
 
@@ -26,10 +27,11 @@ class DisposableBuilder(unittest.TestCase):
         self.host.argvs.clear()
         self.pin = fixtures.sha(fixtures.tool.record_text(self.record).encode())
 
-    def invoke(self, digest=None, refused=None):
+    def invoke(self, digest=None, refused=None, extra=()):
         argv = ['prepare'] if digest is None else ['verify', '--plan-sha256', digest]
         argv += ['--tools', str(self.cfg.tools), '--rev', self.cfg.rev, '--day', self.cfg.day,
                  '--record-sha256', self.pin, '--directory', str(self.directory)]
+        argv.extend(extra)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = tool.main(argv, self.host)
@@ -63,6 +65,41 @@ class DisposableBuilder(unittest.TestCase):
         other = self.invoke()
         for key in ('smbios_uuid', 'builder_sha256', 'plan_sha256'):
             self.assertNotEqual(other[key], receipt[key])
+
+    def test_compare_verified_candidate_manifest(self):
+        receipt = self.invoke()
+        plan = receipt['plan_sha256']
+        path = self.directory.parent / 'SHA256SUMS'
+        rows = dict.fromkeys(candidate.FILES | candidate.PROFILE_FILES, 'a' * 64)
+        rows.update({'guest-agent': self.record['manifest_files']['bin/guest-agent'],
+                     'build-script.sh': receipt['builder_sha256'], 'busybox': tool.release.BUSYBOX_SHA,
+                     'android-text-ime.apk': tool.release.TEXT_IME_SHA})
+
+        def manifest(values, suffix=b''):
+            raw = ''.join(f'{v}  {k}\n' for k, v in values.items()).encode() + suffix
+            path.write_bytes(raw)
+            path.chmod(0o600)
+            return ['--candidate-manifest', str(path), '--candidate-manifest-sha256', fixtures.sha(raw)]
+
+        args = manifest(rows)
+        self.assertEqual(self.invoke(plan, extra=args), dict(receipt, candidate_manifest_sha256=args[-1]))
+        for partial in (args[:2], args[2:]):
+            self.invoke(plan, 'requires verify', partial)
+        self.invoke(None, 'requires verify', args)
+        other = fixtures.sha(tool.builder(str(uuid.uuid4())).encode())
+        for wrong in (other, tool.release.BUILDER_SHA):
+            self.invoke(plan, 'candidate builder differs', manifest({**rows, 'build-script.sh': wrong}))
+        self.invoke(plan, 'guest agent differs', manifest({**rows, 'guest-agent': 'b' * 64}))
+        self.invoke(plan, 'managed inputs differ', manifest({k: v for k, v in rows.items() if k != 'busybox'}))
+        self.invoke(plan, 'invalid candidate manifest', manifest({k: v for k, v in rows.items() if k != 'build-script.sh'}))
+        duplicate = f"{receipt['builder_sha256']}  build-script.sh\n".encode()
+        self.invoke(plan, 'invalid candidate manifest', manifest(rows, duplicate))
+        manifest({**rows, 'root.ext4': 'b' * 64})
+        self.invoke(plan, 'candidate-verify pin', args)
+        path.unlink()
+        path.symlink_to(self.directory / 'plan.json')
+        self.invoke(plan, 'unexpected bundle file', args)
+        self.assertEqual(self.invoke(plan), receipt)
 
     def test_only_new_kvm_guest_passes_guard(self):
         identity = str(uuid.uuid4())
