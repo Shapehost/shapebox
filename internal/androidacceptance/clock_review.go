@@ -64,7 +64,6 @@ func (r *Report) reviewMeasurements() ([]float64, bool) {
 		measurements[m.Metric] = m
 	}
 	series := map[string][]float64{}
-	var lower, upper []float64
 	for i, c := range r.Cycles {
 		series["checkpoint_cycle"] = append(series["checkpoint_cycle"], c.TotalSeconds)
 		series["checkpoint_suspend"] = append(series["checkpoint_suspend"], c.SuspendSeconds)
@@ -72,8 +71,6 @@ func (r *Report) reviewMeasurements() ([]float64, bool) {
 		if i > 0 {
 			series["checkpoint_collect"] = append(series["checkpoint_collect"], c.CollectSeconds)
 		}
-		lower = append(lower, c.ResumeSeconds)
-		upper = append(upper, c.TotalSeconds+1e-9-c.SuspendSeconds-c.DwellSeconds-c.CollectSeconds)
 	}
 	for name, values := range series {
 		if !reflect.DeepEqual(measurements[name], summarize(name, values)) {
@@ -86,20 +83,5 @@ func (r *Report) reviewMeasurements() ([]float64, bool) {
 	if !ok || len(measurements) != 1 || m.Samples != len(r.Cycles) {
 		return nil, false
 	}
-	if m.Samples <= 10 {
-		return m.Values, len(m.Values) == m.Samples && reflect.DeepEqual(m, summarize(frame, m.Values))
-	}
-	// Long runs omit individual frame values. Since each frame is bounded
-	// between resume and the available time, sorting preserves those bounds
-	// at every rank. The actual frame-to-cycle pairing cannot be recovered.
-	lo, hi := summarize(frame, lower), summarize(frame, upper)
-	if m.Values != nil || m.Unit != lo.Unit || m.Conditions != lo.Conditions ||
-		m.Min < lo.Min || m.Min > hi.Min || m.Max < lo.Max || m.Max > hi.Max ||
-		m.Median < m.Min || m.Median > m.Max || m.Median < lo.Median || m.Median > hi.Median {
-		return nil, false
-	}
-	if lo.P95 == nil {
-		return nil, m.P95 == nil
-	}
-	return nil, m.P95 != nil && *m.P95 >= m.Median && *m.P95 <= m.Max && *m.P95 >= *lo.P95 && *m.P95 <= *hi.P95
+	return m.Values, len(m.Values) == m.Samples && reflect.DeepEqual(m, summarize(frame, m.Values))
 }
