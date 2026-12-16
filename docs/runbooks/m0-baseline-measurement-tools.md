@@ -336,11 +336,49 @@ session limit. The login may expire earlier. Check the client clock,
 server identity and run plan separately. A consistent receipt cannot
 prove that the pointer caused an update.
 
+### Optional browser canvas capture
+
+For a separate Chromium measurement, call the
+[canvas helper](../../scripts/lab/m0_canvas_fps.mjs) from an operator
+Playwright script in the checkout root. Use an already connected desktop
+page. Keep the same visible canvas and workload throughout startup, warmup
+and sampling. Record the workload, client location, browser version,
+headless setting, viewport, display geometry and background activity with
+the receipt. Leave pinned acceptance drivers unchanged.
+
+```js
+import {measureCanvasFPS} from './scripts/lab/m0_canvas_fps.mjs';
+
+const receipt = await measureCanvasFPS(page, 10000);
+console.log(JSON.stringify(receipt));
+```
+
+The helper starts a local canvas stream and feeds a detached muted video.
+It waits up to ten seconds for a frame. A static desktop may need a
+visible change during startup before the first frame arrives. The
+helper allows one second of warmup after the first callback, then
+samples for the requested 1,000 to 60,000 ms. It stops the track on
+completion or error. No pixels leave the page through the helper.
+A hidden tab, replaced canvas or interrupted stream invalidates the run.
+Use a separate outer timeout for a frozen browser.
+
+The `m0-canvas-capture/v1` receipt reports the difference between the
+latest `requestVideoFrameCallback` presented-frame counters at the two
+boundaries. Divide `presented_frames` by `elapsed_ms / 1000` for
+`capture_fps`. A callback may cover several submitted frames, and
+callback delay can shift observations across either boundary. An idle
+canvas can give zero. Such a result provides no evidence of an active
+workload. Capture adds overhead and can combine changes. This measures
+the browser's canvas capture path only. Keep the result separate from
+RFB update rates, physical screen refresh, visible paint timing and
+guest rendering speed.
+
 ## Validation
 
 ```sh
 python3 -B -m unittest discover -s scripts/lab -p test_boot_timing.py
 go test -race -count=1 ./scripts/lab/interaction-latency-client
+node --test scripts/lab/m0_canvas_fps_test.mjs
 ```
 
 The Python tests use a fake jailer, a fake `fincore` (residency comes from a
@@ -348,3 +386,8 @@ fake page cache that the fake jailer fills and the cold drop empties), and
 fake `cp` and `ip`. The Go tests use a fake echoing shell, a fake RFB server
 over `net.Pipe`, and an `httptest` TLS gateway that implements login, session
 creation, tickets and both attach protocols.
+
+The [Chromium test](../../scripts/lab/m0_canvas_fps_test.mjs) loads the
+vendored noVNC display from local files through Playwright routing with
+network access disabled. It exercises synthetic drawing, idle capture
+and canvas replacement. This supplies no installed performance baseline.
