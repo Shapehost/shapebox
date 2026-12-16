@@ -414,3 +414,31 @@ submitted an independently rebuilt, applicable v1 candidate to check.
 Each refused on inventory authority. PostgreSQL stopped. This is a
 refusal test. Product issuance, durable signed plan binding, fresh
 authorization at apply and installed L14 remain open.
+
+## Plan-specific control-plane response
+
+At `15d62065d` the seventh challenge in each paired, warm and four-owner
+case used a [distinct signing message](../../internal/teardownproof/paired_plan.go).
+The node compared its current locked review with the retained candidate
+and rechecked the pinned workspace path and DATA lock after the reply.
+A detached review and a changed plan stopped before requesting a signature.
+
+The [issuer](../../internal/machines/teardown_inventory_paired_revalidation.go)
+checked the approved export signature digest, original plan file, intent,
+completion, DATA identity and response key. Altering any one of these
+six inputs stopped before signing. The node supplies the candidate,
+request and graph digests. The control plane binds those three values
+to the observation without independently validating the filesystem.
+The existing two-administrator and witnessed history checks bracket
+signing. An ordinary preview signature cannot satisfy this challenge.
+
+All seven joint scenarios passed in 19.476 seconds with race detection
+on the host. The private PostgreSQL server stopped. The teardown proof
+and node teardown packages passed with race detection on macOS, including
+the signing format, changed pins and replay checks. Integration vet
+passed on macOS for machines and node teardown.
+
+The fixture uses the same simulated enrollment and tmpfs identity as
+the preceding comparison. It does not persist a new plan format, supply
+independent signing custody or authorize an apply. Version 1 inventory
+plans still refuse execution.
