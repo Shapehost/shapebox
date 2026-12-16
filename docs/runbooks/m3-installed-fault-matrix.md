@@ -300,7 +300,10 @@ consumes the observation. The observer uses the earlier of the caller's
 deadline and one second from the first check. A late reply cannot count.
 The probe must itself honor that deadline.
 
-An independent guest probe is still missing. It must sample the actual
+A [test-only guest probe](../../internal/guestprotocol/pty_write_probe_linux_test.go)
+distinguishes a blocked writer from a queued retry on a private Linux PTY.
+See the [offline results](../reports/m3-terminal-desktop-review-2026-12-14.md#binding-a-probe-to-one-write-invocation).
+An independent installed probe is still missing. It must sample the actual
 [PTY write](../../internal/guestprotocol/pty_linux.go) after each challenge
 and bind both observations to the same invocation using a unique
 `write_id`, guest boot ID and request digest. A consumed sequence alone
@@ -312,7 +315,7 @@ order, not the kernel's exact exit time.
 
 The [tests](../../scripts/lab/test_m3_pending_write.py) use a disposable
 Python stdin reader and synthetic probe replies. No installed service,
-guest or browser participates. A future run still needs the guest probe,
+guest or browser participates. A future run still needs authenticated guest observations,
 reviewed driver pins, independent recovery observations and cleanup.
 
 ## Review of the U1 timeout receipt

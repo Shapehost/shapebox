@@ -172,3 +172,39 @@ go test -race -v -count=3 \
   -run '^TestPTY(ResizeReattachAndExit|ResizeAndSessionIsolation|ReconnectRetainsCwdAndInputRetryHasOneSideEffect|ExitedLeaderIsReapedWithoutRecreation)$' \
   ./internal/guestprotocol
 ```
+
+## Binding a probe to one write invocation
+
+On 16 December, a [Linux test](../../internal/guestprotocol/pty_write_probe_linux_test.go)
+used the production PTY manager with a private raw PTY and no shell.
+It assigned a random ID to each invocation and passed a copy of the input
+to the manager. Two invocations of the same request had the same request
+digest. Only the first was writing. The second was waiting for the
+session mutex. A check based on the request digest or a consumed sequence
+alone could confuse them.
+
+For each challenge the test observed a fresh goroutine profile in memory.
+It required the invocation label, manager call, file write and runtime
+poll wait on one stack. The response used the five fields expected by
+the [host observer](../../scripts/lab/m3_pending_write.py). The blocked
+writer answered both challenges. The queued retry had no pending-write
+response. Cancellation returned UNKNOWN for both requests and neither
+invocation qualified afterward. A temporary mutation accepting the manager
+frame alone failed on the queued retry.
+
+Five regular runs and three race runs passed on Linux ARM64 with Go 1.27.3.
+The unprivileged containers had no external network, no host mounts and a
+read-only root filesystem. The race build used the selected source files
+and cached dependencies in an isolated GOPATH. Linux ARM64 and AMD64 vet
+and the AMD64 test build passed. To repeat on a disposable Linux host use
+
+```sh
+SHAPEBOX_TEST_PTY_WRITE_PROBE=1 go test -race -count=3 \
+  -run '^TestPTYWriteProbe$' ./internal/guestprotocol
+```
+
+Profile text depends on the Go runtime. The test trusts its own process
+and uses the container's kernel boot ID. No profile leaves the test.
+There is no installed guest transport, authenticated sample, service exit
+or browser interaction here. The host observer ran separately. BRW-25
+still requires the [installed drill](../runbooks/m3-installed-fault-matrix.md#observing-a-disposable-gateway-exit-for-brw-25).
