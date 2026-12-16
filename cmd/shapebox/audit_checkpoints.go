@@ -8,13 +8,14 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"math"
 	"strconv"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
 )
 
-const checkpointUsage = "usage: shapebox audit verify-checkpoints --database-url-file FILE --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX [--timeout D] [--retention-boundary | --proposed-cut SEQ]"
+const checkpointUsage = "usage: shapebox audit verify-checkpoints --database-url-file FILE --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX [--timeout D] [--retention-boundary | --proposed-cut SEQ [--previous-boundary SEQ]]"
 
 type checkpointRetention struct {
 	audit.RetentionReview
@@ -58,8 +59,22 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 		cut = &seq
 		return nil
 	})
+	// A retained suffix begins after a positive signed predecessor. Its
+	// successor must be representable even when the suffix is empty.
+	var previous int64
+	flags.Func("previous-boundary", "independently retained last removed sequence", func(value string) error {
+		seq, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || seq <= 0 || seq == math.MaxInt64 || strconv.FormatInt(seq, 10) != value || previous != 0 {
+			return errors.New(checkpointUsage)
+		}
+		previous = seq
+		return nil
+	})
 	timeout := flags.Duration("timeout", 10*time.Minute, "database verification timeout")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || (*boundary && cut != nil) || *timeout <= 0 || database == "" || path == "" {
+		return errors.New(checkpointUsage)
+	}
+	if previous != 0 && (cut == nil || previous > *cut) {
 		return errors.New(checkpointUsage)
 	}
 	var id, first, pin [32]byte
@@ -97,9 +112,14 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 	var proposed *audit.ExpiryReview
 	if cut != nil {
 		var expiry audit.ExpiryReview
-		expiry, err = audit.ReviewDatabaseExpiryBoundary(ctx, db, id, first, records, *cut)
-		// Successful cut reviews always require a fully signed head.
-		review.LastSignedSeq = expiry.Events
+		if previous == 0 {
+			expiry, err = audit.ReviewDatabaseExpiryBoundary(ctx, db, id, first, records, *cut)
+		} else {
+			expiry, err = audit.ReviewDatabaseRetainedExpiryBoundary(ctx, db, id, first, records, previous, *cut)
+		}
+		// Cut reviews require a fully signed head. Only the events after
+		// the previous boundary count towards the retention report.
+		review.LastSignedSeq = expiry.PreviousBoundary + expiry.Events
 		proposed = &expiry
 	} else if *boundary {
 		var combined audit.RetentionCheckpointReview

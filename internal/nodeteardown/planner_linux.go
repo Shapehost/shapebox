@@ -54,6 +54,8 @@ type planner struct {
 	// (enrolled shape), empty without one. The drain-verified workspace
 	// rule checks it against the owners on disk (ownersRetained).
 	workload string
+	// Set only for private review of the still-blocked paired plan.
+	blockedDigest string
 }
 
 // Build observes one installation and returns its teardown plan, or a typed
@@ -218,6 +220,7 @@ func buildForReview(ctx context.Context, env Environment, in Input, review, ordi
 			next, err := Build(ctx, locked, in)
 			return err == nil && !next.Applicable && next.Digest == plan.Digest
 		}
+		p.blockedDigest = plan.Digest
 		if err := review(p, host, revalidate); err != nil {
 			return empty, err
 		}

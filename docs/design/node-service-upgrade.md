@@ -1986,8 +1986,17 @@ bytes on every attempt. Completion advances that digest and rollback preserves
 it. The input file stays pinned to its original bytes. Witnessed replay and
 proposal review reject destinations retained from the initial installation
 or any recorded staging, including a rolled-back attempt (§3.6), even for an
-acknowledged downgrade. Live staging still has to check for leftovers created
-before the staging record became durable.
+acknowledged downgrade.
+
+The [Linux destination check](../../internal/serviceinstall/upgrade_destination_linux.go)
+also covers a crash before the staging record became durable. The caller
+independently pins and protects the installation’s `/opt` directory. Under
+the DATA lock, the proposal reviewer opens both root-owned release parents
+without crossing mounts or following links. It requires the target agent
+digest entry to be absent before and after the callbacks and compares parent
+identities and metadata. Even an empty directory or dangling symlink requires
+recovery. This read-only check reserves no path. Live staging still needs
+exclusive creation under lock.
 
 The [combined verifier](../../internal/serviceinstall/upgrade_projected_review.go)
 requires independent approval of both the private journal SHA-256 and the

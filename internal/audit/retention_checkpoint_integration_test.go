@@ -148,6 +148,19 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 		}
 		return got
 	}
+	retained := func(db *sql.DB, previous, proposed int64, want error, cs ...SignedCheckpoint) ExpiryReview {
+		t.Helper()
+		got, err := ReviewDatabaseRetainedExpiryBoundary(ctx, db, id, pin, cs, previous, proposed)
+		if !errors.Is(err, want) || (err != nil && got != (ExpiryReview{})) {
+			t.Fatalf("retained %d to %d: got %+v err %v, want %v", previous, proposed, got, err, want)
+		}
+		if err == nil && (got.PreviousBoundary != previous || got.Boundary != proposed ||
+			got.Events != cs[len(cs)-1].Seq-previous || got.HoldStatus != "unknown" || got.DeletionAuthorized ||
+			!got.Cutoff.Equal(got.CheckedAt.Add(-eventRetention))) {
+			t.Fatal("invalid retained review", got)
+		}
+		return got
+	}
 	// Replay a simulated retained export. Only the SELECT lower bound
 	// changes. The original rows and head stay intact in PostgreSQL.
 	replay := func(c SignedCheckpoint, after int64) Receipt {
@@ -192,6 +205,10 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 		got.Events != 0 || got.FirstSeq != 0 || got.LastSeq != 0 || got.HeadSeq != boundary.Seq || got.Anchor != "none" {
 		t.Fatal("empty suffix at expired head", got)
 	}
+	if got := retained(f.Runtime, boundary.Seq, boundary.Seq, nil, boundary); got.Expired != 0 || got.WouldKeepExpired != 0 || got.WouldRemoveYounger != 0 {
+		t.Fatal("empty retained history", got)
+	}
+	retained(f.Owner, boundary.Seq, boundary.Seq, ErrWriterRole, boundary)
 	review(f.Owner, ErrWriterRole, boundary)
 	review(f.Runtime, ErrCheckpointSignature)
 	cfg := f.RuntimeConfig()
@@ -299,6 +316,13 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 	}
 	review(f.Runtime, ErrCheckpointMismatch, badBoundary, blocked)
 	cut(f.Runtime, boundary.Seq, ErrCheckpointMismatch, badBoundary, blocked)
+	retained(f.Runtime, boundary.Seq, later.Seq, ErrBrokenChain, badBoundary, later, blocked)
+	retained(f.Runtime, boundary.Seq, later.Seq, ErrCheckpointMismatch, later, blocked)
+	retained(f.Runtime, boundary.Seq, later.Seq, ErrCheckpointMismatch, boundary, blocked)
+	retained(f.Runtime, boundary.Seq, later.Seq, ErrCheckpointSignature, rotate, boundary, rotatedCut, rotatedHead)
+	if got := retained(f.Runtime, first.Seq, later.Seq, nil, rotate, rotatedCut, rotatedHead); got.WouldRemoveYounger != 1 || got.WouldKeepExpired != 1 || got.ExpiredPrefix != PageSize-1 {
+		t.Fatal("rotated retained history", got)
+	}
 	bad := blocked
 	bad.RowHash[0] ^= 1
 	review(f.Runtime, ErrCheckpointSignature, boundary, bad)
@@ -308,6 +332,10 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 	missing.Seq++
 	signFixture(&missing, key)
 	review(f.Runtime, ErrCheckpointMismatch, boundary, missing)
+	retained(f.Runtime, missing.Seq, missing.Seq, ErrBrokenChain, boundary, missing)
+	if _, err := VerifyDatabase(ctx, f.Runtime, missing.Seq+1, false); !errors.Is(err, ErrFromSeqBeyondHead) {
+		t.Fatalf("unsigned start beyond head: %v", err)
+	}
 	// A concurrent append cannot change the signed head in the current
 	// review. The next review must require a signature for the new head.
 	var concurrent SignedCheckpoint
@@ -321,7 +349,21 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 	if got := cut(f.Runtime, later.Seq, nil, later, blocked, concurrent); got.Future != 1 {
 		t.Fatal("missing future event", got)
 	}
+	// Start at a signed predecessor and force another append between
+	// pages. Only the next snapshot can see the newly expired event.
+	trace.pages = 0
+	var appended SignedCheckpoint
+	trace.appendEvent = func() { appended = appendRows(1, old, false) }
+	suffix := retained(traced, first.Seq, boundary.Seq, nil, first, boundary, concurrent)
+	if trace.pages != 2 || appended.Seq != concurrent.Seq+1 || suffix.WouldKeepExpired != 1 || suffix.WouldRemoveYounger != 0 || suffix.Future != 1 {
+		t.Fatal("retained review crossed snapshots", trace.pages, suffix)
+	}
+	retained(f.Runtime, first.Seq, boundary.Seq, ErrCheckpointMismatch, first, boundary, concurrent)
+	if got := retained(f.Runtime, first.Seq, boundary.Seq, nil, first, boundary, concurrent, appended); got.WouldKeepExpired != 2 || got.ExpiredPrefix != PageSize-1 {
+		t.Fatal("missing later expired event", got)
+	}
 	corrupt := appendRows(1, time.Hour, true)
+	retained(f.Runtime, boundary.Seq, later.Seq, ErrBrokenChain, boundary, later, corrupt)
 	review(f.Runtime, ErrBrokenChain, boundary)
 	cut(f.Runtime, later.Seq, ErrBrokenChain, later, corrupt)
 }

@@ -42,6 +42,14 @@ func TestCheckpointCLITrustInputs(t *testing.T) {
 		}
 	}
 	for _, extra := range [][]string{
+		{"--previous-boundary=1"}, {"--previous-boundary=1", "--retention-boundary"},
+		{"--previous-boundary=1", "--proposed-cut=1", "--retention-boundary"},
+		{"--previous-boundary=1", "--previous-boundary=1", "--proposed-cut=1"},
+		{"--previous-boundary=0", "--proposed-cut=1"}, {"--previous-boundary=2", "--proposed-cut=1"},
+		{"--previous-boundary=-1", "--proposed-cut=1"}, {"--previous-boundary=+1", "--proposed-cut=1"},
+		{"--previous-boundary=01", "--proposed-cut=1"}, {"--previous-boundary=", "--proposed-cut=1"},
+		{"--previous-boundary=9223372036854775807", "--proposed-cut=9223372036854775807"},
+		{"--previous-boundary=9223372036854775808", "--proposed-cut=1"},
 		{"--proposed-cut", "0", "--proposed-cut", "1"}, {"--retention-boundary", "--proposed-cut=1"},
 		{"--proposed-cut=-1"}, {"--proposed-cut=01"}, {"--proposed-cut=+1"}, {"--proposed-cut="}, {"--proposed-cut=9223372036854775808"},
 	} {
@@ -53,6 +61,11 @@ func TestCheckpointCLITrustInputs(t *testing.T) {
 	out.Reset()
 	if err := auditCommand(append(args, "--proposed-cut=0"), &out); !errors.Is(err, errAuditVerifyFailed) || bytes.Contains(out.Bytes(), []byte("proposed_cut")) {
 		t.Fatalf("invalid signature exposed cut: %v", err)
+	}
+	out.Reset()
+	if err := auditCommand(append(args, "--previous-boundary=1", "--proposed-cut=1"), &out); !errors.Is(err, errAuditVerifyFailed) ||
+		bytes.Contains(out.Bytes(), []byte("proposed_cut")) || bytes.Contains(out.Bytes(), []byte("last_signed_seq")) {
+		t.Fatalf("invalid signature exposed retained coverage: %v", err)
 	}
 	for _, bad := range []string{strings.ToUpper(pin), strings.Repeat("0", 64), pin[:60], key} {
 		args[len(args)-1] = bad

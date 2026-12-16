@@ -216,6 +216,13 @@ func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 }
 
 func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter bool, retention *retentionScan, check func(Row) error) (Receipt, error) {
+	return verifyDatabaseFrom(ctx, db, NewVerifier(fromSeq), allowWriter, retention, check)
+}
+
+// Derive the first page from the verifier itself so a retained replay
+// cannot accidentally skip the row following its signed predecessor.
+func verifyDatabaseFrom(ctx context.Context, db *sql.DB, v *Verifier, allowWriter bool, retention *retentionScan, check func(Row) error) (Receipt, error) {
+	fromSeq := v.last + 1
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return Receipt{}, err
@@ -257,8 +264,7 @@ func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 		retention.CheckedAt = retention.CheckedAt.UTC()
 		retention.Cutoff = retention.CheckedAt.Add(-eventRetention)
 	}
-	v := NewVerifier(fromSeq)
-	after := max(fromSeq, 1) - 1
+	after := v.last
 	for !v.Failed() {
 		rows, err := tx.QueryContext(ctx, `SELECT `+rowColumns+` FROM `+t.events+` WHERE seq>$1 ORDER BY seq LIMIT $2`, after, PageSize)
 		if err != nil {
@@ -270,6 +276,10 @@ func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 			if err != nil {
 				rows.Close()
 				return Receipt{}, err
+			}
+			if retention != nil && !v.Failed() && !validRetentionTime(r.OccurredAt) {
+				rows.Close()
+				return Receipt{}, checkpointError(r.Seq, KindRowInvalid, ErrBrokenChain)
 			}
 			v.Add(r)
 			if retention != nil && !v.Failed() {
@@ -294,7 +304,11 @@ func verifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 			break
 		}
 	}
-	if headSeq < math.MaxInt64 && fromSeq > headSeq+1 && v.receipt.Events == 0 {
+	// A retained cut starts after a verified signed predecessor. A head
+	// behind it is evidence of a mismatch, so let Finish report the first
+	// missing sequence. An unsigned --from-seq can simply be a typo.
+	signedPrevious := retention != nil && retention.previousBoundary > 0
+	if !signedPrevious && headSeq < math.MaxInt64 && fromSeq > headSeq+1 && v.receipt.Events == 0 {
 		return Receipt{}, &FromSeqBeyondHeadError{FromSeq: fromSeq, HeadSeq: headSeq}
 	}
 	receipt := v.Finish(headSeq, headHash)

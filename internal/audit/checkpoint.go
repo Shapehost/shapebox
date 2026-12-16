@@ -111,13 +111,16 @@ func verifyCheckpoints(ctx context.Context, db *sql.DB, installation, firstKey [
 	if err := verifySignatures(ctx, installation, firstKey, checkpoints); err != nil {
 		return RetentionCheckpointReview{}, err
 	}
+	v := NewVerifier(1)
+	remaining := checkpointCursor(checkpoints)
 	if retention != nil {
-		if err := retention.requireBoundary(checkpoints); err != nil {
+		var err error
+		v, remaining, err = retention.replay(checkpoints)
+		if err != nil {
 			return RetentionCheckpointReview{}, err
 		}
 	}
-	remaining := checkpointCursor(checkpoints)
-	receipt, err := verifyDatabase(ctx, db, 1, false, retention, remaining.check)
+	receipt, err := verifyDatabaseFrom(ctx, db, v, false, retention, remaining.check)
 	if err != nil {
 		return RetentionCheckpointReview{}, err
 	}
@@ -132,10 +135,10 @@ func verifyCheckpoints(ctx context.Context, db *sql.DB, installation, firstKey [
 		if err != nil {
 			return RetentionCheckpointReview{}, err
 		}
-		// Every supplied checkpoint has now matched the verified row at its
-		// sequence. Only a signature on the final expired row is exact.
+		// Only a signature on the final expired row is exact. The prefix
+		// count excludes events through any previous cut.
 		for i := range checkpoints {
-			if checkpoints[i].Seq == out.ExpiredPrefix {
+			if out.Candidate != nil && checkpoints[i].Seq == out.Candidate.Seq {
 				out.ExactBoundary = true
 				break
 			}

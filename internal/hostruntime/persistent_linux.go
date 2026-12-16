@@ -219,6 +219,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 	}()
 	stage = launch.enter("runtime_artifacts")
+	launch.artifact(artifactCopy)
 	fc, jailer := filepath.Join(s.work, "firecracker"), filepath.Join(s.work, "jailer")
 	for _, item := range []struct {
 		a    Artifact
@@ -228,6 +229,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, e
 		}
 	}
+	launch.artifact(artifactSetup)
 	base := filepath.Join(s.work, "jails")
 	s.jail = filepath.Join(base, "firecracker", id, "root")
 	if e = os.MkdirAll(s.jail, 0700); e != nil {
@@ -236,14 +238,20 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	for _, item := range bootArtifacts(p) {
 		dest := filepath.Join(s.jail, item.name)
 		if item.name == "vmlinux" || item.name == "initrd" {
+			launch.artifact(artifactCopy)
 			e = copyPinned(ctx, item.a, dest, 0600, p.UID, p.GID)
 		} else if !prepared {
-			e = reflinkPinned(ctx, item.a, dest, p.UID, p.GID, unix.IoctlFileClone, artifactLimit(p, item.a))
+			verify := artifactRootVerify
+			if item.name == "data.ext4" {
+				verify = artifactDataVerify
+			}
+			e = reflinkPinnedTimed(ctx, item.a, dest, p.UID, p.GID, unix.IoctlFileClone, launch, verify, artifactLimit(p, item.a))
 		}
 		if e != nil {
 			return nil, e
 		}
 	}
+	launch.artifact(artifactSync)
 	for dir := s.jail; ; dir = filepath.Dir(dir) {
 		if e = syncDir(dir); e != nil {
 			return nil, e
@@ -252,6 +260,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			break
 		}
 	}
+	launch.artifact(artifactSetup)
 	s.jailfd, e = unix.Open(s.jail, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return nil, e

@@ -305,6 +305,7 @@ class RealOpenSSL(unittest.TestCase):
             'old domain': (self.release(4), OLD_DOMAIN),
             # The separator without its NUL.
             'no NUL': (self.release(4), NEW_DOMAIN[:-1]),
+            'printable separator': (self.release(4), NEW_DOMAIN[:-1] + br'\x00'),
             'old product': (self.release(4, product='agents-cloud'), NEW_DOMAIN),
             'old companion path': (self.release(4, companion='bin/vmctl'), NEW_DOMAIN),
             'format 3 new domain': (self.release(3), NEW_DOMAIN),

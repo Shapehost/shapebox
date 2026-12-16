@@ -83,6 +83,17 @@ func TestCheckpointCadencePostgreSQL(t *testing.T) {
 	}
 	t.Logf("verified %d events and %d checkpoint bytes with no unsigned tail", got.LastSignedSeq, data.Len())
 
+	// The earlier rows remain intact. Start after a signed checkpoint
+	// that is deliberately not aligned to the verifier's page size.
+	const previous, proposed = count/2 + 1, count/2 + 101
+	suffix, err := ReviewDatabaseRetainedExpiryBoundary(ctx, f.Runtime, id, pin, checkpoints, previous, proposed)
+	if err != nil || suffix.Events != count-previous || suffix.PreviousBoundary != previous || suffix.Boundary != proposed ||
+		suffix.WouldRemoveYounger != proposed-previous || suffix.WouldKeepExpired != 0 ||
+		suffix.Future != 0 || suffix.HoldStatus != "unknown" || suffix.DeletionAuthorized {
+		t.Fatal("retained cadence", suffix, err)
+	}
+	t.Logf("verified %d retained events and identified %d younger events in the proposed cut", suffix.Events, suffix.WouldRemoveYounger)
+
 	// An authentic but conflicting final anchor must invalidate all coverage.
 	last := &checkpoints[count-1]
 	last.RowHash[0] ^= 1

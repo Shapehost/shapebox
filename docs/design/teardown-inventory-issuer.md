@@ -225,6 +225,16 @@ can reconstruct a nonempty ordinary assignment set without the export.
    and spacing do not affect the comparison. A template ID in the admission
    does not independently prove the contents of the template.
 
+For explicit stops the inventory reader compares the machine ID, exact
+desired state and SHA-256 of the canonical stop request. A [delete-triggered
+stop](../../internal/machines/teardown_inventory_implicit_integration_test.go)
+has a second field identifying the deletion. It is valid only on the
+incarnation that deletion targets. The request digest, deletion ID and
+idempotency key must agree. A spontaneous stop without a request remains
+a distinct case. A resumed machine with a checkpoint reservation cannot
+take the ordinary deletion path. Its stop must follow the explicit
+request, including admission before the applied observation.
+
 The [PostgreSQL fixture](../../internal/machines/teardown_assignment_audit_integration_test.go)
 uses real admission and deletion writers and simulates pinning its head.
 [Mutation tests](../../internal/machines/teardown_assignment_audit_test.go)
@@ -237,6 +247,15 @@ receipt and command payloads through review. No such service or production
 reader is connected. Earlier actions have no audit backfill. Missing owners,
 including those predating the chain, cannot pass the node's exact comparison.
 The producer alone establishes neither completeness nor freshness.
+
+The [assignment reader](../../internal/machines/teardown_assignment_read.go)
+pins the four tables used for authorization, node state and command
+evidence in each repeatable-read transaction. A zero-row query takes
+reader locks with the existing column grants. The reader then compares
+each resolved table identity with the permanent table in the expected
+schema. The [PostgreSQL check](../../internal/machines/teardown_assignment_tables_integration_test.go)
+confirmed all four locks, release at commit and refusal of a temporary
+table with the same name. The reader holds no lock across witness calls.
 
 ### Challenged assignment head
 
@@ -508,8 +527,35 @@ The [private paired preview](../../internal/nodeteardown/inventory_paired_linux.
 composes compact v2 JSON with operation-sorted owners on each of three
 walks. It compares the SHA-256 of those exact bytes across walks, uses
 the teardown decoder and requires a lossless round trip before inspecting
-the decoded request. The graph digest is checked separately. Neither
-the request nor its digest leaves this comparison.
+the decoded request. The graph digest is checked separately. The private
+[plan comparison](../../internal/nodeteardown/inventory_plan_binding.go)
+retains the two digests, workspace identity, blockers and original plan
+digest. It compares a separately built candidate with the exact request
+and graph evidence. Removing only its workspace object and retention row
+on a copy and restoring the blockers must reproduce the original digest.
+The preview emits no request and never clears its blockers.
+
+A [Linux parent check](../../internal/nodeteardown/inventory_output_linux.go)
+tests an unused name outside the installation and workspace. It pins the
+root and each protected directory, then rechecks identities and absence.
+It requires a trusted root descriptor, authenticated exclusion paths,
+`openat2`, mount IDs, procfs and a single writable ext4, XFS, Btrfs or
+tmpfs mount for the output path. DATA and the workspace must exist. The
+check compares each protected tree’s device and inode with every output
+ancestor, including a bind mount’s original directory under another name.
+It refuses nested mounts under protected trees and checks that optional
+installation roots stay present or absent across both walks. For an
+absent root it pins the nearest existing ancestor. It rejects every
+direct output in that directory, including unrelated sibling names.
+Use a separate protected directory for proposed output. The alias
+test uses independently opened directory descriptors and simulated mount
+paths. The fixture uses a private tmpfs directory as its filesystem root.
+With the production root descriptor, `/` must itself be writable and the
+output must share its mount. Exclusions cover DATA, the workspace and
+the fixed [installation paths](../../internal/nodeteardown/output_linux.go).
+Before enabling a writer, authenticate and exclude any separately
+configured recovery directories or external inputs. A successful lookup
+cannot reserve a name or authorize a write.
 
 Output remains future work. Emit only the deterministic request, at most
 4 MiB, via [exclusive protected output](../../internal/nodeteardown/output_linux.go)

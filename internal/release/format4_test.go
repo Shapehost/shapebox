@@ -71,7 +71,13 @@ func TestFormat4RefusesAnotherSignatureDomain(t *testing.T) {
 	if e := good.verify(); e != nil {
 		t.Fatal(e)
 	}
-	for name, d := range map[string]string{"pre-rename domain": preRenameDomain, "no domain": "", "no separator": strings.TrimSuffix(format4Domain, "\x00"), "v2": "shapebox/release-manifest/v2\x00"} {
+	for name, d := range map[string]string{
+		"pre-rename domain":   preRenameDomain,
+		"no domain":           "",
+		"no separator":        strings.TrimSuffix(format4Domain, "\x00"),
+		"printable separator": "shapebox/release-manifest/v1\\x00",
+		"v2":                  "shapebox/release-manifest/v2\x00",
+	} {
 		t.Run(name, func(t *testing.T) {
 			f := releaseFixture(t, nil)
 			signUnder(t, f, f.m, d)

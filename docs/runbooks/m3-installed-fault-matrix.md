@@ -216,6 +216,27 @@ the installed guest even when the CLI reports failure.
 Cases marked **MISSING** are skipped and reported as `not run: driver
 missing`. They are never replaced by an improvised command.
 
+## H1 synthetic evidence review
+
+Run `python3 -IB scripts/lab/test_h1_evidence.py` for the
+[synthetic examples](../../scripts/lab/test_h1_evidence.py). The
+[offline reviewer](../../scripts/lab/h1_evidence.py) accepts one JSON
+document of at most 32 KiB on stdin. Exit zero means internal consistency
+only. Both `h1_qualified` and `execution_authorized` remain false.
+
+This example covers two upgraded streams closing with 4503 and
+`node_unavailable` after loss of the helper. It checks applied machine
+observations, a separate VMM exit classification and an explicit
+recovery receipt. A dead helper may leave no such journal evidence.
+A 409 response cannot replace it. The optional cold start requires a
+completed stop, released compute and a retained reservation on the
+original machine. Reopening an old session after a generation change
+uses 4412 and `generation_mismatch`. The examples cannot check actual
+restart admission, prove observation completeness or establish cause.
+
+H1 still needs FM-H1, an approved installed driver and evidence from
+the same running machine. The synthetic reviewer collects no live data.
+
 ## Stop conditions
 
 The [M3 fresh cycle's general stop conditions](m3-lab02-fresh-cycle.md#conventions-for-every-phase)

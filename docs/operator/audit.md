@@ -427,6 +427,32 @@ the signatures pass. Escalate either count and any `future_dated` events.
 The database clock determines ages at the snapshot. Hold status remains
 unknown. This command never deletes events or authorizes deletion.
 
+### Rehearse a later cut in PostgreSQL
+
+For an initial-epoch chain, add both `--previous-boundary N` and
+`--proposed-cut M` to the database command above. Obtain N independently.
+It identifies the last event excluded from this review. Use positive
+decimal sequences without signs or leading zeros. N must be less than
+`9223372036854775807` so the next sequence is representable. Choose M
+from N through the signed database head, inclusive. Set M equal to N to
+keep all remaining events. Supply the entire fresh checkpoint history,
+including signatures at N, M and the database head.
+
+If no rows follow N and the database head precedes that signed boundary,
+verification fails with `head_mismatch` at the first missing sequence
+(exit 4). Preserve the evidence and investigate the discrepancy. A head
+at N can pass with zero remaining events if its hash matches the signed
+checkpoint.
+
+The read-only transaction starts with the signed hash at N and checks
+the next event against it. Counts cover only rows after N, even if the
+database still contains earlier rows. For example, with signed boundaries
+at 100 and 105 and a signed head at 112, the report covers 12 events and
+models removing five. The top-level `last_signed_seq` is 112. A passing
+result says nothing about the contents or erasure of the first 100 events.
+It grants no deletion authority. For a local file instead, use the
+[offline review](#review-a-retained-suffix-offline).
+
 ### Review evidence before expiry
 
 The [400-day approval](../design/audit-log.md#44-personal-data-and-gdpr-style-deletion)

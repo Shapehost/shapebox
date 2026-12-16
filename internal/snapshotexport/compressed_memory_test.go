@@ -32,39 +32,7 @@ func TestCompressedMemoryMeasurement(t *testing.T) {
 	if kind != "zero" && kind != "compressible" && kind != "incompressible" {
 		t.Fatal("invalid data kind")
 	}
-	runtime.GC()
-	var baseline runtime.MemStats
-	runtime.ReadMemStats(&baseline)
-	peakAlloc, peakInuse := baseline.HeapAlloc, baseline.HeapInuse
-	var mu sync.Mutex
-	sample := func() {
-		var m runtime.MemStats
-		runtime.ReadMemStats(&m)
-		mu.Lock()
-		if m.HeapAlloc > peakAlloc {
-			peakAlloc = m.HeapAlloc
-		}
-		if m.HeapInuse > peakInuse {
-			peakInuse = m.HeapInuse
-		}
-		mu.Unlock()
-	}
-	stop, done := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				sample()
-			case <-stop:
-				return
-			}
-		}
-	}()
-	defer func() { close(stop); <-done }()
-	start := time.Now()
+	report := startCodecMemorySample(t, scenario)
 	ctx := context.Background()
 	raw := make([]byte, ChunkBytes)
 	switch kind {
@@ -121,20 +89,79 @@ func TestCompressedMemoryMeasurement(t *testing.T) {
 		}
 		retained = append(retained, raw)
 	}
-	sample()
-	var end runtime.MemStats
-	runtime.ReadMemStats(&end)
+	report(storedBytes, nil)
 	runtime.KeepAlive(retained)
 	runtime.KeepAlive(decoded)
-	mu.Lock()
-	a, h := peakAlloc, peakInuse
-	mu.Unlock()
-	result := map[string]any{"scenario": scenario, "source_revision": os.Getenv("SHAPEBOX_CODEC_MEMORY_SOURCE"), "toolchain": runtime.Version(), "goos": runtime.GOOS, "goarch": runtime.GOARCH, "logical_chunk_bytes": ChunkBytes, "stored_bytes": storedBytes, "elapsed_nanoseconds": time.Since(start).Nanoseconds(), "baseline_heap_alloc": baseline.HeapAlloc, "baseline_heap_inuse": baseline.HeapInuse, "sampled_peak_heap_alloc": a, "sampled_peak_heap_inuse": h, "sampled_peaks_are_lower_bounds": true, "total_alloc_delta": end.TotalAlloc - baseline.TotalAlloc, "sampling_interval_nanoseconds": time.Millisecond.Nanoseconds(), "runtime_or_sdk_quota_qualification": false}
-	b, e := json.Marshal(result)
-	if e != nil {
-		t.Fatal(e)
+}
+
+func startCodecMemorySample(t *testing.T, scenario string) func(int64, map[string]any) {
+	runtime.GC()
+	var baseline runtime.MemStats
+	runtime.ReadMemStats(&baseline)
+	peakAlloc, peakInuse := baseline.HeapAlloc, baseline.HeapInuse
+	var mu sync.Mutex
+	sample := func() {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		mu.Lock()
+		if m.HeapAlloc > peakAlloc {
+			peakAlloc = m.HeapAlloc
+		}
+		if m.HeapInuse > peakInuse {
+			peakInuse = m.HeapInuse
+		}
+		mu.Unlock()
 	}
-	t.Log("CODEC_MEMORY_JSON " + string(b))
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				sample()
+			case <-stop:
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() { close(stop); <-done })
+	start := time.Now()
+	return func(storedBytes int64, details map[string]any) {
+		sample()
+		var end runtime.MemStats
+		runtime.ReadMemStats(&end)
+		mu.Lock()
+		a, h := peakAlloc, peakInuse
+		mu.Unlock()
+		result := map[string]any{
+			"scenario":                           scenario,
+			"source_revision":                    os.Getenv("SHAPEBOX_CODEC_MEMORY_SOURCE"),
+			"toolchain":                          runtime.Version(),
+			"goos":                               runtime.GOOS,
+			"goarch":                             runtime.GOARCH,
+			"logical_chunk_bytes":                ChunkBytes,
+			"stored_bytes":                       storedBytes,
+			"elapsed_nanoseconds":                time.Since(start).Nanoseconds(),
+			"baseline_heap_alloc":                baseline.HeapAlloc,
+			"baseline_heap_inuse":                baseline.HeapInuse,
+			"sampled_peak_heap_alloc":            a,
+			"sampled_peak_heap_inuse":            h,
+			"sampled_peaks_are_lower_bounds":     true,
+			"total_alloc_delta":                  end.TotalAlloc - baseline.TotalAlloc,
+			"sampling_interval_nanoseconds":      time.Millisecond.Nanoseconds(),
+			"runtime_or_sdk_quota_qualification": false,
+		}
+		for k, v := range details {
+			result[k] = v
+		}
+		b, e := json.Marshal(result)
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Log("CODEC_MEMORY_JSON " + string(b))
+	}
 }
 
 type memoryDiscard struct{}

@@ -63,6 +63,15 @@ func TestTeardownStoppedCheckpointCorruption(t *testing.T) {
 	f := newRebootCheckpointDeletedCP(t, "stop-completed", nil)
 	owner := hostruntime.RecoveryOwnerClaim{OwnerOperationID: f.start.OperationID, ProjectID: execProject, MachineID: f.machine}
 	for name, query := range map[string]string{
+		"stop request digest": `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex')
+ WHERE id IN (SELECT operation_id FROM machine_stops WHERE machine_id=$1)`,
+		"stop request extra field": `UPDATE operations SET desired_state=desired_state || '{"extra":true}'::jsonb
+ WHERE id IN (SELECT operation_id FROM machine_stops WHERE machine_id=$1)`,
+		"stop operation after request": `UPDATE operations o SET created_at=s.requested_at+interval '1 microsecond'
+ FROM machine_stops s WHERE s.operation_id=o.id AND s.machine_id=$1`,
+		"stop requested after applied observation": `UPDATE machine_stops s SET requested_at=v.received_at+interval '1 microsecond'
+ FROM machine_runtime_observations v JOIN machines m ON m.id=v.machine_id AND v.applied_revision=m.observed_revision-1
+ WHERE s.machine_id=$1 AND s.machine_id=m.id AND s.create_operation_id=v.operation_id`,
 		"stop hash":        `UPDATE machine_stops SET receipt_sha256=decode(repeat('00',32),'hex') WHERE machine_id=$1`,
 		"stop observation": `UPDATE machine_runtime_observations SET request_sha256=decode(repeat('00',32),'hex') WHERE machine_id=$1 AND report->'status'->>'state'='stopped'`,
 		"attempt":          `DELETE FROM checkpoint_resume_attempts WHERE machine_id=$1`,
