@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import boot_smoke as smoke  # noqa: E402
+import network  # noqa: E402
 
 
 def sha(data):
@@ -85,6 +86,105 @@ class BootReceiptTests(unittest.TestCase):
         self.assertEqual(summary['prelaunch_sha256']['vmlinux'], sha(b'kernel'))
         for image in ('root.ext4', 'data.ext4'):
             self.assertEqual(summary['prelaunch_sha256'][image], sha(image.encode()))
+
+    def test_networkless_unacknowledged_namespace_is_not_removed(self):
+        # The networkless path has no RestrictedNetwork object. Its final
+        # namespace inspection must still catch an unacknowledged creation.
+        namespace = smoke.NETNS / 'm0-test'
+        original = smoke.run
+
+        def run(*args):
+            original(*args)
+            if args[:3] == ('ip', 'netns', 'add'):
+                namespace.parent.mkdir()
+                namespace.touch()
+                raise smoke.subprocess.TimeoutExpired(args, 30)
+
+        with patch.object(smoke, 'run', run), self.assertRaisesRegex(RuntimeError, 'cleanup incomplete'):
+            smoke.boot(self.options, self.lock)
+        summary, private = self.receipts()
+        self.assertFalse(summary['cleanup_verified'])
+        self.assertFalse(private['cleanup_verified'])
+        self.assertTrue(namespace.exists())
+        self.assertNotIn(('ip', 'netns', 'del', 'm0-test'), self.commands)
+        self.launch.assert_not_called()
+
+    def restricted_boot(self, timeout=None):
+        # Exercise the actual setup and cleanup with an in-memory host inventory.
+        self.options.network = True
+        (self.base / 'network.py').write_bytes(b'network')
+        net = network.RestrictedNetwork('m0-test', self.lock)
+        net.namespace_path = str(smoke.NETNS / net.namespace)
+        net.uplink = 'test0'
+        created = {('ip', 'netns', 'add'): 'namespace', ('nft', '-f', '-'): 'table',
+                   ('ip', 'link', 'add'): 'link'}
+        removed = {('ip', 'netns', 'del'): 'namespace', ('nft', 'delete', 'table'): 'table',
+                   ('ip', 'link', 'del'): 'link'}
+        objects = set()
+
+        def command(*args, data=None):
+            prefix = args[:3]
+            if prefix in created:
+                resource = created[prefix]
+                objects.add(resource)
+                if resource == timeout:
+                    raise smoke.subprocess.TimeoutExpired(args, 30)
+            elif prefix in removed:
+                objects.remove(removed[prefix])
+
+        with patch.object(smoke, 'RestrictedNetwork', return_value=net), \
+                patch.object(net, '_preflight'), patch.object(network, 'command', command):
+            if timeout:
+                with self.assertRaisesRegex(RuntimeError, 'cleanup incomplete'):
+                    smoke.boot(self.options, self.lock)
+                self.launch.assert_not_called()
+            else:
+                with self.assertRaisesRegex(OSError, 'private-launch-error'):
+                    smoke.boot(self.options, self.lock)
+                self.launch.assert_called_once()
+        summary, private = self.receipts()
+        self.assertEqual(private['cleanup_verified'], summary['cleanup_verified'])
+        self.assertFalse(self.work.exists())
+        if timeout:
+            retained = {'namespace': {'namespace'}, 'table': {'table'}, 'link': {'namespace', 'table', 'link'}}
+            self.assertEqual(objects, retained[timeout])
+            self.assertFalse(summary['cleanup_verified'])
+            self.assertIn('restricted network', private['cleanup_errors'][0])
+        else:
+            self.assertEqual(objects, set())
+            self.assertTrue(summary['cleanup_verified'])
+
+    def test_unconfirmed_creation_alone_blocks_verified_receipt(self):
+        # The receipt must check ownership even if cleanup returns normally.
+        self.options.network = True
+        net = Namespace(namespace_path=str(smoke.NETNS / 'absent'), guest_ip='10.250.0.2',
+                        prefix=30, gateway='10.250.0.1', tap_name='tap0', creation_uncertain=True,
+                        created_namespace=False, created_link=False, created_table=False,
+                        cleanup=lambda: None)
+
+        def setup():
+            raise TimeoutError('private-timeout')
+
+        net.setup = setup
+        with patch.object(smoke, 'RestrictedNetwork', return_value=net), \
+                self.assertRaisesRegex(RuntimeError, 'cleanup incomplete'):
+            smoke.boot(self.options, self.lock)
+        summary, private = self.receipts()
+        self.assertFalse(summary['cleanup_verified'])
+        self.assertFalse(private['cleanup_verified'])
+        self.launch.assert_not_called()
+
+    def test_namespace_created_before_timeout(self):
+        self.restricted_boot('namespace')
+
+    def test_host_table_created_before_timeout(self):
+        self.restricted_boot('table')
+
+    def test_host_link_created_before_timeout(self):
+        self.restricted_boot('link')
+
+    def test_acknowledged_restricted_network_cleanup(self):
+        self.restricted_boot()
 
     def test_uncertain_cgroup_preserves_files_and_emits_failed_receipt(self):
         def failed_launch(*args, **kwargs):

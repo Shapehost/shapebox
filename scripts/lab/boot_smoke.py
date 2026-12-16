@@ -325,7 +325,10 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
         try:
             result['cleanup_verified'] = (runtime_gone and not cleanup_errors and not present(work)
                                           and not present(cg) and not present(Path(namespace_path))
-                                          and (network is None or not (network.created_link or network.created_table)))
+                                          and (network is None or not (network.creation_uncertain
+                                                                       or network.created_namespace
+                                                                       or network.created_link
+                                                                       or network.created_table)))
         except OSError as exc:
             result['cleanup_verified'] = False
             cleanup_errors.append('cleanup inspection failed: ' + repr(exc))
