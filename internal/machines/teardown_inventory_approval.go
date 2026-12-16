@@ -13,6 +13,19 @@ import (
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
+// Independently verified SHA-256 digests of the original completed installation.
+// DATA identifies the original locked directory and host. Enrollment covers
+// the reconciled reservation, redemption and selected qualification. These
+// inputs must come from the trusted scope source on every refresh.
+type teardownInstallationPins struct {
+	PlanFile, Intent, Complete, DataIdentity, Enrollment [32]byte
+}
+
+func (p teardownInstallationPins) valid() bool {
+	zero := [32]byte{}
+	return p.PlanFile != zero && p.Intent != zero && p.Complete != zero && p.DataIdentity != zero && p.Enrollment != zero
+}
+
 // Pins are supplied by the trusted control plane, never decoded from an
 // approval. The requester is one of two independently authenticated admins.
 type teardownExportPins struct {
@@ -22,11 +35,11 @@ type teardownExportPins struct {
 	Tip         teardownAssignmentAnchor
 }
 
-const teardownExportDomain = "shapebox/teardown-export-approval/v1\x00"
+const teardownExportDomain = "shapebox/teardown-export-approval/v2\x00"
 
 func (p teardownExportPins) valid() bool {
 	scope := p.Scope
-	if !scope.valid() || !reviewIdentity.MatchString(p.SecondAdmin) || scope.Actor == p.SecondAdmin ||
+	if !scope.valid() || !scope.Installation.valid() || !reviewIdentity.MatchString(p.SecondAdmin) || scope.Actor == p.SecondAdmin ||
 		p.Keys[0] == p.Keys[1] || !p.Tip.WithinReviewLimit() || p.Tip.Seq >= audit.MaxAssignmentRows || p.Tip.Hash == [32]byte{} ||
 		p.Tip.NodeID != scope.NodeID || p.Tip.GenerationSHA256 != scope.GenerationSHA256 || p.Tip.InstallPlanSHA256 != scope.InstallPlanSHA256 {
 		return false

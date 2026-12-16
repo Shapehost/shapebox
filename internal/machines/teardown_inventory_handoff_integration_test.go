@@ -11,6 +11,11 @@ import (
 	"testing"
 )
 
+// Synthetic inputs exercise the approval binding only.
+func fixtureInstallationPins() teardownInstallationPins {
+	return teardownInstallationPins{PlanFile: [32]byte{1}, Intent: [32]byte{2}, Complete: [32]byte{3}, DataIdentity: [32]byte{4}, Enrollment: [32]byte{5}}
+}
+
 func testExportApprovals(t *testing.T, db *sql.DB, scope teardownReviewScope, tip teardownAssignmentAnchor) (teardownExportPins, teardownExportApprover) {
 	t.Helper()
 	if _, err := db.ExecContext(t.Context(), "INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES('second','second@example.test','unused',true)"); err != nil {
@@ -39,7 +44,7 @@ func testExportApprovals(t *testing.T, db *sql.DB, scope teardownReviewScope, ti
 // A final read of assignment rows alone cannot see a restored disk hold.
 // An audit event may therefore exist even when no review reaches the node.
 func TestTeardownAssignmentHandoffRefusal(t *testing.T) {
-	for _, name := range []string{"inactive approver", "demotion during approval", "revision", "second admin", "reservation", "missing witness"} {
+	for _, name := range []string{"inactive approver", "demotion during approval", "installation", "revision", "second admin", "reservation", "missing witness"} {
 		t.Run(name, func(t *testing.T) {
 			f, _, pool := assignmentReaderFixture(t)
 			prior := machinesDatabase
@@ -91,7 +96,7 @@ func TestTeardownAssignmentHandoffRefusal(t *testing.T) {
 					events(0)
 					return
 				}
-				if name == "revision" {
+				if name == "revision" || name == "installation" {
 					// Exercise refusal before the commit on this same unchanged history.
 					bad := func(ctx context.Context, b []byte) ([2][]byte, error) {
 						pair, err := approve(ctx, b)
@@ -106,7 +111,9 @@ func TestTeardownAssignmentHandoffRefusal(t *testing.T) {
 					changed := func(context.Context) (teardownReviewScope, error) {
 						reads++
 						current := scope
-						if reads == 5 {
+						if reads == 5 && name == "installation" {
+							current.Installation.Enrollment[0] ^= 1
+						} else if reads == 5 {
 							current.Snapshot++
 						}
 						return current, nil
@@ -135,6 +142,8 @@ func TestTeardownAssignmentHandoffRefusal(t *testing.T) {
 						}
 						events(1)
 						switch name {
+						case "installation":
+							current.Installation.DataIdentity[0] ^= 1
 						case "revision":
 							current.Snapshot++
 						case "second admin":

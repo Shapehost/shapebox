@@ -16,6 +16,7 @@ import (
 // independently maintained revision. No caller-supplied export selects these.
 // The revision must advance even on a change which is subsequently reversed.
 type teardownReviewScope struct {
+	Installation teardownInstallationPins
 	// An independent installation pin, checked in both database snapshots.
 	Schema                                                        string
 	Actor, NodeID, GenerationSHA256, InstallPlanSHA256, Challenge string

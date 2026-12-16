@@ -483,8 +483,28 @@ recovery redemption for this node. Three shuffled race runs of the
 machine package's teardown unit tests passed. These synthetic rows cannot
 establish custody of the original directory. Before use, reconcile the
 consumed ticket, authenticate the witness head, bind those inputs to the
-locked installation and carry that binding through both approvals and
-revalidation. The comparison has no live caller.
+locked installation and supply independently verified digests at each
+refresh. The comparison has no live caller.
+
+The private v2 approval statement requires five SHA-256 digests in the
+review scope. They cover the exact plan file, installation intent,
+completion record, original DATA identity and enrollment evidence.
+Both signatures cover all five values. The audit event and subsequent
+revalidation bind the statement through its digest. Neither a missing
+digest nor a previous signature for another installation is acceptable.
+The original DATA identity must come from the locked host and directory
+under the [installer identity rules](../../internal/installer/host_identity.go).
+The fixtures supply synthetic values. Deriving these digests from
+independently verified installed records remains open.
+
+On 16 December, ten focused tests passed with race detection on
+PostgreSQL 16.16. Changing any one of the five digests invalidated each
+administrator's old signature. Both ordinary and paired reviews withheld
+the response when the completion digest changed during signing. The
+[joint fixture](../../scripts/lab/teardown-joint-test.sh) passed ordinary
+start and restart, paired, warm and four-owner comparisons on Linux
+ARM64. The temporary filesystem used byte copies for cold disks because
+it lacked reflinks. No installed teardown or archive adoption ran.
 
 ### Two administrators for each export
 

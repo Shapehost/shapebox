@@ -251,7 +251,7 @@ func checkMixedSnapshotOwners(t *testing.T, history string, inspect mixedReview)
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := teardownReviewScope{Schema: teardownFixtureSchema(ctx, s), QualificationChallengeID: r.OperationID, Actor: "admin", NodeID: source.NodeID, GenerationSHA256: source.NodeGeneration, InstallPlanSHA256: strings.Repeat("a", 64), Challenge: strings.Repeat("b", 64), Snapshot: 42, Key: [32]byte(pub)}
+	scope := teardownReviewScope{Installation: fixtureInstallationPins(), Schema: teardownFixtureSchema(ctx, s), QualificationChallengeID: r.OperationID, Actor: "admin", NodeID: source.NodeID, GenerationSHA256: source.NodeGeneration, InstallPlanSHA256: strings.Repeat("a", 64), Challenge: strings.Repeat("b", 64), Snapshot: 42, Key: [32]byte(pub)}
 	if history == "ordinary assignment" {
 		if inspect != nil {
 			inspect(s, ctx, scope, key, ordinary)

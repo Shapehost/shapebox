@@ -300,7 +300,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	}
 	var nonce [32]byte
 	rand.Read(nonce[:])
-	scope := teardownReviewScope{Schema: f.Schema, Actor: "admin", NodeID: head.NodeID, GenerationSHA256: head.NodeGeneration, QualificationChallengeID: q.Receipt.OperationID, InstallPlanSHA256: plan.Digest, Challenge: fmt.Sprintf("%x", nonce), Snapshot: 1, Key: [32]byte(pub)}
+	scope := teardownReviewScope{Installation: fixtureInstallationPins(), Schema: f.Schema, Actor: "admin", NodeID: head.NodeID, GenerationSHA256: head.NodeGeneration, QualificationChallengeID: q.Receipt.OperationID, InstallPlanSHA256: plan.Digest, Challenge: fmt.Sprintf("%x", nonce), Snapshot: 1, Key: [32]byte(pub)}
 	var exportSHA string
 	if starts[0].Fork {
 		review := signJointPairs(t, ctx, s, scope, key, pairs)

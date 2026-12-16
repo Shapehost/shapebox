@@ -68,7 +68,7 @@ func checkAssignmentExport(t *testing.T, mixed bool, consume inventoryConsumer) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := teardownReviewScope{Schema: f.Schema, Actor: "admin", NodeID: first.NodeID, GenerationSHA256: first.NodeGeneration,
+	scope := teardownReviewScope{Installation: fixtureInstallationPins(), Schema: f.Schema, Actor: "admin", NodeID: first.NodeID, GenerationSHA256: first.NodeGeneration,
 		QualificationChallengeID: teardownFixtureQualificationID, InstallPlanSHA256: strings.Repeat("a", 64), Challenge: strings.Repeat("b", 64), Snapshot: 1, Key: [32]byte(pub)}
 	set, _ := fixtureAssignment(scope, first)
 	set.Owners[0].HeadOperationID = head.OperationID
