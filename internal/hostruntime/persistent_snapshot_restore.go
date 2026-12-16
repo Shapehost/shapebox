@@ -170,6 +170,11 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 	if f.closed || !s.Valid() || f.p.Initrd == nil || !f.p.supportsRuntimeProfile(s.RuntimeProfile) {
 		return z, ErrInvalid
 	}
+	// The caller may have disconnected while waiting for the fleet lock.
+	// Even replay can mutate the journal before admission by repairing a route.
+	if err := ctx.Err(); err != nil {
+		return z, err
+	}
 	// SEC-90 slice 5f: the routes, the route, the owner workspace, the
 	// reference journal and the owner's records are read and written below
 	// one pin of the network workspace (the fleet's route read refused any
@@ -188,7 +193,7 @@ func (f *PersistentFleet) restoreSnapshot(ctx context.Context, s SnapshotRestore
 	// write left the route torn, which every route read refuses; only this
 	// operation's replay removes it, and only before the restore wrote
 	// anything else.
-	if e = snapshotRestoreTornRouteAt(network, fleet, s.OperationID); e != nil {
+	if e = snapshotRestoreTornRouteAt(ctx, network, fleet, s.OperationID); e != nil {
 		return z, e
 	}
 	entries, e := f.entriesAt(fleet)
@@ -466,7 +471,7 @@ func snapshotRestoreMayCreateAt(network *os.File, id string) error {
 // Darwin.) Any other route, readable or not, is left to the route read; the check is
 // an lstat, so a restore with no torn route performs no durable operation
 // here.
-func snapshotRestoreTornRouteAt(network, fleet *os.File, id string) error {
+func snapshotRestoreTornRouteAt(ctx context.Context, network, fleet *os.File, id string) error {
 	st, e := lstatJournalAt(fleet, id+".json")
 	if e != nil || st.Mode&0o170000 != 0o100000 || st.Mode&0o777 != 0o600 || st.Uid != uint32(os.Geteuid()) || st.Size != 0 {
 		return nil
@@ -481,6 +486,9 @@ func snapshotRestoreTornRouteAt(network, fleet *os.File, id string) error {
 	}
 	if !os.IsNotExist(e) {
 		return ErrRecoveryRequired
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return snapshotRestoreUnlinkTornAt(fleet, id+".json")
 }
