@@ -3310,3 +3310,29 @@ and a 65,536-byte retirement request submitted to a loopback fixture.
   JNI entries to the compiler outputs. All 13 fixture tests passed, including
   same-size substitution of Kotlin, x86_64 and ARM-only code. This does
   not update historical APK receipts or demonstrate on-device execution.
+
+### Installer, release and alert checks on 16 December
+
+- The [planner recheck](../../reports/android-qualification-2026-12-15.md#planner-recheck-on-16-december)
+  records the protected input comparison, Linux read timings and rejection
+  of a modified disk. Installed qualification remains open.
+- At `dd0ae1b2b` all 61 rules and all three test files passed on both
+  pinned Prometheus versions, 2.55.1 and 3.7.3. The added cases distinguish
+  incomplete retention from a failed backup and clear the warning after
+  successful cleanup. The first local invocation lacked writable temporary
+  storage. The passing runs used a disposable tmpfs.
+- At `7f3f67a71` the native release CI script requires a passing README
+  extraction test. Local verification used the [diagnostic build](../../reports/offline-release-2e0940f22-2026-12-16.md)
+  under Linux AMD64 emulation with one Go processor and asynchronous
+  preemption disabled. Both real-build tests and a separate replay of
+  the new CI step passed. Native execution of that step remains pending.
+- The clean Python suite at `2e0940f22` returned success with 3,454 tests,
+  87 skips and two listed failures for the historical M3 and M5 install
+  pins. Seven archived test files and a root-only script were excluded.
+  That run preceded the README test addition.
+- A separate [isolated APT run](../../reports/s39-local-apt-2026-12-14.md#reproduction)
+  at `7f3f67a71` verified three signed releases and six plain package
+  indexes, installed version `1:1` from the local cache and refused a wrong
+  signer, modified signature, altered index and absent archive. The
+  temporary root was removed, the system package database had no fixture
+  and memory event counts were zero. Only test keys and pins were used.
