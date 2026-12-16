@@ -192,10 +192,10 @@ func terminalBrowser(t *testing.T, f *eventFixture, path, token, ticket string) 
 }
 func terminalGatewayFixture(t *testing.T) (*eventFixture, string, context.Context, *atomic.Int64, *atomic.Bool) {
 	t.Helper()
-	return terminalGatewayWithReadGate(t, nil)
+	return terminalGatewayWithGate(t, "", nil)
 }
 
-func terminalGatewayWithReadGate(t *testing.T, gate func(context.Context)) (*eventFixture, string, context.Context, *atomic.Int64, *atomic.Bool) {
+func terminalGatewayWithGate(t *testing.T, op string, gate func(context.Context)) (*eventFixture, string, context.Context, *atomic.Int64, *atomic.Bool) {
 	t.Helper()
 	f, machine, b := terminalRunningFixture(t)
 	var exchanges atomic.Int64
@@ -243,10 +243,16 @@ func terminalGatewayWithReadGate(t *testing.T, gate func(context.Context)) (*eve
 					r.PTY.WriterLease = strings.Repeat("f", 32)
 					r.PTY.NextSequence = 1
 				}
+				if q.PTY.Op == "input" || q.PTY.Op == "resize" {
+					r.PTY.NextSequence = q.PTY.Sequence + 1
+				}
+				if q.PTY.Op == "resize" {
+					r.PTY.Rows, r.PTY.Cols = q.PTY.Rows, q.PTY.Cols
+				}
+				if gate != nil && q.PTY.Op == op {
+					gate(ctx)
+				}
 				if q.PTY.Op == "read" {
-					if gate != nil {
-						gate(ctx)
-					}
 					r.PTY.Data = []byte("private-terminal-output")
 					r.PTY.NextOffset = q.PTY.Cursor + uint64(len(r.PTY.Data))
 				}
@@ -638,7 +644,7 @@ func terminalNaturalEndDrain(t *testing.T, first uint64) {
 // both tickets live, even when the previous attachment then goes away.
 func TestTerminalGatewayEarlyReconnectDuringRead(t *testing.T) {
 	reading, release := make(chan struct{}), make(chan struct{})
-	f, machine, ctx, exchanges, _ := terminalGatewayWithReadGate(t, func(ctx context.Context) {
+	f, machine, ctx, exchanges, _ := terminalGatewayWithGate(t, "read", func(ctx context.Context) {
 		close(reading)
 		select {
 		case <-release:
