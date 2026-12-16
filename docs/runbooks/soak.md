@@ -1045,7 +1045,9 @@ the JSON report or the client snapshot waits table in Markdown. Each row
 describes one runner. The harness records monotonic offsets from steady
 start in `client_window`. A snapshot interval begins after admission,
 just before polling, and ends when the client observes readiness. A
-pressure interval spans the guest command request through its result.
+pressure interval starts when the runner calls the client and ends
+when the result arrives. It includes time queued behind other client
+operations, so the guest may run the command for less time.
 Only successful steady events count. Intervals that just touch do not
 overlap. The report keeps tenants separate even when their clocks agree.
 
