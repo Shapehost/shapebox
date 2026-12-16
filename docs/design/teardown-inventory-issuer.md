@@ -471,7 +471,10 @@ disclosure. This private path has no live endpoint.
    snapshot, including ordinary assignment coverage. Check the original
    inventory signature and both approvals. In a separate write
    transaction, lock both active platform administrator rows and recheck
-   the cordon. Record `node.inventory.export` against the approved audit
+   the cordon. On that same connection require `fsync` and
+   `full_page_writes` enabled and `synchronous_commit` set to `on` or
+   `remote_apply`. A role or session can override a cluster default.
+   Record `node.inventory.export` against the approved audit
    sequence and hash. The [recorder](../../internal/audit/record.go)
    compares the expected head while holding the existing chain lock and
    checks database time when advancing it. A changed head or expired
@@ -487,7 +490,9 @@ The [PostgreSQL test](../../internal/machines/teardown_inventory_approval_integr
 uses a mixed ordinary and paired history, local signing keys and a
 fixture audit head. It rejects a missing signature, shared identity or
 key, scope changes, inactive administrators, missing assignments and an
-unconfirmed tip. Concurrent attempts yield one release and one event.
+unconfirmed tip. A session with asynchronous commits returns no inventory
+and leaves the audit head unchanged. After the setting is restored,
+concurrent attempts yield one release and one event.
 The test grants no deletion authority. Production still requires
 authenticated key custody, an independent witness and a way to refresh
 the node's assignment head after the new event. Unrelated audit writes

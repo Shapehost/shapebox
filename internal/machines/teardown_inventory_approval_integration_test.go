@@ -18,13 +18,13 @@ import (
 
 func TestTeardownExportTwoAdministrators(t *testing.T) {
 	checkMixedSnapshotOwners(t, "ordinary assignment", func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, ordinary Command) {
-		exec := func(q string) {
+		exec := func(t *testing.T, q string) {
 			t.Helper()
 			if _, err := s.db.ExecContext(ctx, q); err != nil {
 				t.Fatal(err)
 			}
 		}
-		exec("INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES('second','second@example.test','unused',true)")
+		exec(t, "INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES('second','second@example.test','unused',true)")
 		_, head := fixtureAssignment(scope, ordinary)
 		var hash []byte
 		if err := s.db.QueryRowContext(ctx, "SELECT seq,row_hash FROM audit_chain_head").Scan(&head.Anchor.Seq, &hash); err != nil {
@@ -87,11 +87,11 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 		}
 		for _, id := range []string{"admin", "second"} {
 			for _, change := range []string{"disabled_at=now()", "platform_admin=false"} {
-				exec("UPDATE auth_users SET " + change + " WHERE id='" + id + "'")
+				exec(t, "UPDATE auth_users SET "+change+" WHERE id='"+id+"'")
 				if out, err := s.releaseTeardownExport(ctx, pins, review, signed); out != nil || !errors.Is(err, ErrUnauthorized) {
 					t.Fatal("inactive administrator", id, change, err)
 				}
-				exec("UPDATE auth_users SET disabled_at=NULL,platform_admin=true WHERE id='" + id + "'")
+				exec(t, "UPDATE auth_users SET disabled_at=NULL,platform_admin=true WHERE id='"+id+"'")
 			}
 		}
 		missing := review
@@ -114,6 +114,22 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 		if out, err := s.releaseTeardownExport(ctx, p, r, sign(p, r)); out != nil || !errors.Is(err, audit.ErrHeadChanged) {
 			t.Fatal("wrong audit tip", err)
 		}
+		// Constrain the pool to the session carrying the override. Checking
+		// cluster defaults on another connection cannot establish durability.
+		t.Run("asynchronous audit session", func(t *testing.T) {
+			limit := s.db.Stats().MaxOpenConnections
+			s.db.SetMaxOpenConns(1)
+			defer s.db.SetMaxOpenConns(limit)
+			exec(t, "SET synchronous_commit = off")
+			defer exec(t, "RESET synchronous_commit")
+			if out, err := s.releaseTeardownExport(ctx, pins, review, signed); out != nil || !errors.Is(err, ErrConflict) {
+				t.Fatal("released inventory without durable audit", err)
+			}
+			var events int
+			if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&events); err != nil || events != 0 {
+				t.Fatal("recorded an asynchronous export", events, err)
+			}
+		})
 		// Two simultaneous claimants must produce just one disclosure.
 		type result struct {
 			out *teardownSignedReview

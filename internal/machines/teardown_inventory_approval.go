@@ -107,6 +107,14 @@ func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins,
 	if err = tx.QueryRowContext(ctx, "SELECT node_id FROM node_capacities WHERE node_id=$1 AND maintenance AND NOT drain_only FOR SHARE", scope.NodeID).Scan(&node); err != nil {
 		return nil, ErrConflict
 	}
+	// The committed audit event consumes both approvals. A session override
+	// can acknowledge it before WAL is durable even on a synchronous cluster.
+	var durable bool
+	if err = tx.QueryRowContext(ctx, `SELECT pg_catalog.current_setting('fsync')='on'
+ AND pg_catalog.current_setting('full_page_writes')='on'
+ AND pg_catalog.current_setting('synchronous_commit') IN ('on','remote_apply')`).Scan(&durable); err != nil || !durable {
+		return nil, ErrConflict
+	}
 	digest, approval := sha256.Sum256(inv.Body), sha256.Sum256(statement)
 	event := audit.Admin(scope.Actor, "node.inventory.export", audit.OutcomeSucceeded).Target("", scope.NodeID).Operation(scope.Challenge).
 		With("second_admin_id", p.SecondAdmin, "install_plan_sha256", scope.InstallPlanSHA256, "inventory_sha256", hex.EncodeToString(digest[:]), "approval_sha256", hex.EncodeToString(approval[:])).
