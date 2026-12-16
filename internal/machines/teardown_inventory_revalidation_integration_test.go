@@ -3,11 +3,13 @@
 package machines
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"database/sql"
 	"testing"
 
+	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
@@ -103,5 +105,64 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 		if err := f.Owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&count); err != nil || count != 1 {
 			t.Fatal("unexpected audit count", count, err)
 		}
+	})
+}
+
+// Keep the successful reader's result fixed while the issuer's database
+// advances, as if a change committed between those two snapshots.
+func TestTeardownInventoryHandoffIssuerSnapshot(t *testing.T) {
+	f, _, pool := assignmentReaderFixture(t)
+	prior := machinesDatabase
+	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, t.Context() }
+	defer func() { machinesDatabase = prior }()
+	checkMixedSnapshotOwners(t, "ordinary assignment", func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, _ Command) {
+		authority, tip, _ := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
+		p, approve := testExportApprovals(t, f.Owner, scope, tip)
+		source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+		handoff, err := s.reviewAndReleaseTeardownAssignments(ctx, NewStore(pool), authority, p, source, func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(key, b), nil }, approve)
+		if err != nil || handoff == nil {
+			t.Fatal(err)
+		}
+		r := handoff.revalidation
+		checked, err := p.verify(r.candidate, r.approvals)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rebuild := func(h verifiedAssignmentHead) ([]byte, error) {
+			return s.teardownInventoryBody(ctx, scope, h, checked.issued, checked.expires, checked)
+		}
+		refuse := func(name string, h verifiedAssignmentHead) {
+			t.Helper()
+			if body, err := rebuild(h); err == nil || body != nil {
+				t.Fatal("issuer accepted", name)
+			}
+		}
+		accept := func() {
+			t.Helper()
+			if body, err := rebuild(handoff.successor); err != nil || !bytes.Equal(body, handoff.inventory.Body) {
+				t.Fatal("issuer rebuild", err)
+			}
+		}
+		accept()
+		wrong := handoff.successor
+		wrong.Anchor.Hash[0] ^= 1
+		refuse("different hash at the same sequence", wrong)
+		if _, err := f.Owner.ExecContext(ctx, "UPDATE auth_users SET platform_admin=false WHERE id='second'"); err != nil {
+			t.Fatal(err)
+		}
+		refuse("second administrator demoted", handoff.successor)
+		if _, err := f.Owner.ExecContext(ctx, "UPDATE auth_users SET platform_admin=true WHERE id='second'"); err != nil {
+			t.Fatal(err)
+		}
+		accept()
+		tx, err := f.Owner.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := audit.RecordAndCommit(ctx, tx, audit.Admin("admin", "node.revoke", audit.OutcomeSucceeded).Target("", "other").With("previous_state", "Validating")); err != nil {
+			t.Fatal(err)
+		}
+		refuse("unrelated append", handoff.successor)
 	})
 }

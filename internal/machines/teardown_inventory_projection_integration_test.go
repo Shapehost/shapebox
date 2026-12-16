@@ -20,6 +20,11 @@ func teardownFixtureSchema(ctx context.Context, s *Store) string {
 	return schema
 }
 
+func (s *Store) teardownEvidence(ctx context.Context, schema, actor, node, generation, qualificationID string) (*teardownInventoryEvidence, error) {
+	scope := teardownReviewScope{Schema: schema, Actor: actor, NodeID: node, GenerationSHA256: generation, QualificationChallengeID: qualificationID}
+	return s.teardownEvidenceSnapshot(ctx, scope, verifiedAssignmentHead{}, nil)
+}
+
 // Project the independent validation steps for transactional corruption tests.
 // teardownOwnerCandidates retains the owner-only projection used during review.
 func (s *Store) teardownOwnerCandidates(ctx context.Context, actor, node, generation string) ([]hostruntime.RecoveryOwnerClaim, error) {
