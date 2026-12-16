@@ -11,9 +11,29 @@ Measured on the unmodified code:
 - `TestSchedulingNodeRPCLockDoesNotFakeNoCapacity` (one open identity lock on a node with two free slots) returned `no eligible node capacity` immediately.
 - `TestSchedulingParallelCreatesFillExactCapacity` (8 creates from 8 projects for 8 free slots on two nodes, agents polling) rejected 6 of 8 in both observed rounds.
 
-Fix in `internal/machines/admission.go`: placement still uses `SKIP LOCKED`, so admission never waits on a node row and adds no lock-order edge. When no node is reservable and a skipped node would fit according to a latest-committed read (maintenance, Ready/artifact/generation, runtime profile, network evidence and full `usage` accounting), the attempt returns an internal `errPlacementContended`. `Create` then retries the whole transaction with short jittered pauses. A retry releases every lock and re-checks idempotency. Retrying is bounded by the caller's context, which returns `ctx.Err()`, and by `createPlacementBudget` (5 s), after which the result is `ErrNoCapacity`. A skipped node that is full, cordoned or ineligible does not trigger a retry. The unlocked read is only a hint. Admission still needs both row locks and the locked re-evaluation.
+Fix in `internal/machines/admission.go`: placement still uses `SKIP LOCKED`, so admission never waits on a node row and adds no lock-order edge. When no node is reservable and a skipped node would fit according to a latest-committed read (maintenance, Ready/artifact/generation, runtime profile, network evidence and full `usage` accounting), the attempt returns an internal `errPlacementContended`. `Create` then retries the whole transaction with short jittered pauses. A retry releases every lock and re-checks idempotency. The caller's context bounds each attempt. The 5 s `createPlacementBudget` controls when another transaction can start. A skipped node that is full, cordoned or ineligible does not trigger a retry. The unlocked read is only a hint. Admission still needs both row locks and the locked re-evaluation.
 
 Publication restore admission (`internal/machines/publication_restore.go`, an M4 path) had the same `SKIP LOCKED` pattern ([SNP-19](security/findings-register.md#snp-19)). It now uses the same retry: `RestorePublication` runs `restorePublicationOnce` through the shared `retryContendedPlacement` loop with its own `restorePlacementBudget` (5 s). The latest-committed hint for a skipped node repeats every restore placement check, including the 40 MiB staging hold and the one-unfinished-import-per-node limit, so a node that is full or already importing is still refused at once. Evidence is in `publication_restore_capacity_integration_test.go`: a held node row lock is waited out, an unreleased lock is bounded by the context and the budget, six genuine no_capacity causes are refused promptly with and without the lock, eight restores race for one import slot (exactly one wins), a restore races a create from another project for the last memory slot (exactly one wins), and two restores fill two nodes while both agents poll. Review of #662 added a network-qualified restore (an incomplete network proof is refused at once while the node row is locked; a full proof waits the lock out and is admitted), a pinned-resource-policy refusal for the runtime-profile rule, and a case where only the second skipped node fits.
+
+## Retry deadline checks on 16 December 2026
+
+A retry could start after the placement budget expired during backoff.
+The [simulated clock tests](../internal/machines/admission_retry_test.go)
+reproduced a second admission after 11.15 ms with a 1 ms budget. The
+old loop also retried when the first attempt returned contention exactly
+at the deadline, including with a zero budget.
+
+Create and publication restore now cap the pause at the remaining budget
+and recheck the deadline before starting another transaction. A zero
+budget permits the initial attempt only. A canceled caller starts no new
+attempt. If both cancellation and exhausted budget are observed after
+contention, the caller receives its context error. A completed admission
+or replay still returns its actual result even if the budget elapsed
+during the transaction. This budget gives no end-to-end latency guarantee.
+
+The focused tests passed 20 times under the race detector. They exercise
+the shared retry loop with callbacks and simulated time. The PostgreSQL
+tests below cover row locks and reservations separately.
 
 ## Proven locally
 

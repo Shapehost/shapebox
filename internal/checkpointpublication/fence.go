@@ -38,6 +38,6 @@ func (i FenceIntent) matches(m checkpoint.Manifest, pin string) bool {
 	return m.Valid() && i.Source.valid() && i.Source.NodeID == m.Source.NodeID && i.Source.HostID == m.Compatibility.HostID &&
 		i.MachineID == m.Source.MachineID && i.CheckpointID == m.CheckpointID && i.LocalManifestSHA256 == m.SHA256() &&
 		publicationDigest.MatchString(pin) && i.DurableManifestSHA256 == pin &&
-		i.BootID == m.Compatibility.HostBootID && i.GenerationSHA256 == m.Source.NodeGenerationSHA256 &&
+		validFenceBoot(i.BootID) && i.BootID == m.Compatibility.HostBootID && i.GenerationSHA256 == m.Source.NodeGenerationSHA256 &&
 		acknowledgementID.MatchString(i.Nonce) && !i.ClosedAt.IsZero() && i.ClosedAt.Before(i.IntentAt) && i.IntentAt.Before(i.CheckedAt)
 }

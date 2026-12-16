@@ -26,9 +26,58 @@ func (p *planner) pairedServicesStopped() bool {
 	return true
 }
 
+// Enumerate independently of the signed export for both paired and
+// ordinary reviews. Fleet routes have a .json suffix. Only owners have
+// bare operation names, validated again by the terminal and graph readers.
+func inventoryTerminals(ctx context.Context, workspace *os.File) ([]hostruntime.TeardownTerminal, error) {
+	before, names, err := inventoryFleetSnapshot(workspace)
+	if err != nil {
+		return nil, errInventoryPreview
+	}
+	ids := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !inventoryID.MatchString(n) })
+	terminals, err := hostruntime.ObserveTeardownTerminalsAt(ctx, workspace, ids)
+	if err != nil || !inventoryFleetUnchanged(workspace, before, names) || !checkpointLive(ctx) {
+		return nil, errInventoryPreview
+	}
+	return terminals, nil
+}
+
+// The terminal reader starts its own observation after enumeration. Reopen
+// the named directory and compare entries as well as identity across that
+// boundary, including on filesystems with coarse timestamps.
+func inventoryFleetUnchanged(workspace *os.File, before unix.Stat_t, names []string) bool {
+	after, current, err := inventoryFleetSnapshot(workspace)
+	return err == nil && sameInventoryFleet(before, after) && slices.Equal(names, current)
+}
+
+func sameInventoryFleet(a, b unix.Stat_t) bool {
+	return a.Dev == b.Dev && a.Ino == b.Ino && a.Ctim == b.Ctim && a.Mtim == b.Mtim
+}
+
+func inventoryFleetSnapshot(workspace *os.File) (unix.Stat_t, []string, error) {
+	var before, after unix.Stat_t
+	fd, err := unix.Openat2(int(workspace.Fd()), "fleet", &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_XDEV | unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
+	})
+	if err != nil {
+		return before, nil, errInventoryPreview
+	}
+	defer unix.Close(fd)
+	if unix.Fstat(fd, &before) != nil {
+		return before, nil, errInventoryPreview
+	}
+	names, err := dirNames(fd, 2048)
+	if err != nil || unix.Fstatat(int(workspace.Fd()), "fleet", &after, unix.AT_SYMLINK_NOFOLLOW) != nil || !sameInventoryFleet(before, after) {
+		return before, nil, errInventoryPreview
+	}
+	return before, names, nil
+}
+
 // Rebuilding the blocked plan cannot detect every terminal change. Compare
 // all owner and receipt fields again through the pinned workspace after
-// the last authority challenge and local service probes.
+// the last authority challenge and local service probes. Re-enumerate the
+// fleet so a newly present owner cannot hide behind unchanged receipts.
 func (pin *pairedRootPin) terminalsUnchanged(ctx context.Context, expected []hostruntime.TeardownTerminal) bool {
 	if pin == nil || len(pin.children) == 0 || len(pin.descriptor.Components) == 0 || len(expected) == 0 || len(expected) > 1024 || !checkpointLive(ctx) {
 		return false
@@ -39,11 +88,7 @@ func (pin *pairedRootPin) terminalsUnchanged(ctx context.Context, expected []hos
 	}
 	workspace := os.NewFile(uintptr(fd), pin.descriptor.Components[len(pin.descriptor.Components)-1].Path)
 	defer workspace.Close()
-	ids := make([]string, len(expected))
-	for i, r := range expected {
-		ids[i] = r.OwnerOperationID
-	}
-	current, err := hostruntime.ObserveTeardownTerminalsAt(ctx, workspace, ids)
+	current, err := inventoryTerminals(ctx, workspace)
 	return err == nil && slices.Equal(current, expected) && checkpointLive(ctx)
 }
 
@@ -176,7 +221,7 @@ func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inv
 		for n, o := range v.Owners {
 			ids[n] = o.OwnerOperationID
 		}
-		terminals, err := hostruntime.ObserveTeardownTerminalsAt(p.ctx, workspace, ids)
+		terminals, err := inventoryTerminals(p.ctx, workspace)
 		if err != nil || !pairedTerminalsMatch(v.NodeID, generation, local.Owners, terminals) ||
 			!pairedAssignmentsMatch(v, observed, terminals, assignments) {
 			return empty, false

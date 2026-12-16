@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"reflect"
 	"testing"
 	"time"
 
@@ -87,6 +88,34 @@ func exerciseLockedBucket(t *testing.T, api *s3.Client) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("imported claim readback", func(t *testing.T) {
+		ctx := t.Context()
+		f := importedMarkerCase(t)
+		key := markerKey(f.b.ProjectID, f.b.CheckpointID)
+		pin, err := CheckMarker(ctx, b, f.b.ProjectID, f.expected, f.until)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, err := b.MarkerVersions(ctx, key)
+		if err != nil || !before.Complete || len(before.Versions) != 1 || before.Versions[0].ID != pin.VersionID {
+			t.Fatal("missing original version", err)
+		}
+		if err := f.replay(ctx, b, pin, f.claimed); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.replay(ctx, b, pin, f.running); err != nil {
+			t.Fatal(err)
+		}
+		bad := pin
+		bad.VersionID = "unconfirmed"
+		if err := f.replay(ctx, b, bad, f.running); err != ErrMarkerUnavailable {
+			t.Fatal("accepted wrong version", err)
+		}
+		after, err := b.MarkerVersions(ctx, key)
+		if err != nil || !reflect.DeepEqual(before, after) {
+			t.Fatal("replay changed marker history", err)
+		}
+	})
 	exerciseMarkerContenders(t, b)
 	var hidden string
 	exerciseMarkerHistory(t, b, func(key string) error {

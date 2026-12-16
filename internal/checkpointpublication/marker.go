@@ -24,8 +24,12 @@ var (
 // and explicit COMPLIANCE retention. ReadMarker must fetch the given version ID
 // with its last-modified and retention metadata and bound the read to MaxMarkerBytes + 1.
 type MarkerBackend interface {
-	Protected(context.Context) (bool, error)
+	markerReader
 	PutMarkerIfAbsent(context.Context, string, []byte, time.Time) error
+}
+
+type markerReader interface {
+	Protected(context.Context) (bool, error)
 	MarkerVersions(context.Context, string) (MarkerHistory, error)
 	ReadMarker(context.Context, string, string) (MarkerObject, error)
 }
@@ -149,7 +153,7 @@ func verifyMarker(obj MarkerObject, version MarkerVersion, want ConsumptionMarke
 	return MarkerReceipt{version.ID, sumBytes(raw)}, nil
 }
 
-func checkMarkerProtection(ctx context.Context, b MarkerBackend, until time.Time) error {
+func checkMarkerProtection(ctx context.Context, b markerReader, until time.Time) error {
 	ok, err := b.Protected(ctx)
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -187,35 +191,48 @@ func CheckMarker(ctx context.Context, b MarkerBackend, project string, m Consump
 		if ctx.Err() != nil {
 			return MarkerReceipt{}, ctx.Err()
 		}
-		h, err := b.MarkerVersions(ctx, key)
-		if ctx.Err() != nil {
-			return MarkerReceipt{}, ctx.Err()
-		}
-		if err != nil {
-			return MarkerReceipt{}, ErrMarkerUnavailable
-		}
-		version, err := oldestData(key, h)
+		receipt, err := readOldestMarker(ctx, b, key, m, until)
 		if err != nil {
 			return MarkerReceipt{}, err
 		}
-		if version.ID == "" {
+		if receipt.VersionID == "" {
 			continue
-		}
-		obj, err := b.ReadMarker(ctx, key, version.ID)
-		if ctx.Err() != nil {
-			return MarkerReceipt{}, ctx.Err()
-		}
-		if err != nil {
-			return MarkerReceipt{}, ErrMarkerUnavailable
-		}
-		receipt, err := verifyMarker(obj, version, m, until)
-		if err != nil {
-			return MarkerReceipt{}, err
-		}
-		if err := checkMarkerProtection(ctx, b, until); err != nil {
-			return MarkerReceipt{}, err
 		}
 		return receipt, nil
 	}
 	return MarkerReceipt{}, ErrMarkerUnavailable
+}
+
+// readOldestMarker returns a zero receipt only for a complete empty history.
+// Initial consumption may retry that case. A claimed import must refuse it.
+func readOldestMarker(ctx context.Context, b markerReader, key string, m ConsumptionMarker, until time.Time) (MarkerReceipt, error) {
+	h, err := b.MarkerVersions(ctx, key)
+	if ctx.Err() != nil {
+		return MarkerReceipt{}, ctx.Err()
+	}
+	if err != nil {
+		return MarkerReceipt{}, ErrMarkerUnavailable
+	}
+	version, err := oldestData(key, h)
+	if err != nil {
+		return MarkerReceipt{}, err
+	}
+	if version.ID == "" {
+		return MarkerReceipt{}, nil
+	}
+	obj, err := b.ReadMarker(ctx, key, version.ID)
+	if ctx.Err() != nil {
+		return MarkerReceipt{}, ctx.Err()
+	}
+	if err != nil {
+		return MarkerReceipt{}, ErrMarkerUnavailable
+	}
+	receipt, err := verifyMarker(obj, version, m, until)
+	if err != nil {
+		return MarkerReceipt{}, err
+	}
+	if err := checkMarkerProtection(ctx, b, until); err != nil {
+		return MarkerReceipt{}, err
+	}
+	return receipt, nil
 }

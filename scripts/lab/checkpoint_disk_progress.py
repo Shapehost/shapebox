@@ -328,6 +328,14 @@ def summarize(candidate, workload, terminal):
         confirmed(workload, 'same_writer_all_cycles', 'acknowledged_prefixes_verified')
     budget, version = budgets(managed, workload['helper_exec_budget'], total)
     checkpoints = sequence(managed, workload, verified)
+    backing_check = managed.get('backing_check', 'metadata')
+    check(backing_check in ('sha256-v1', 'metadata'))
+    for i, row in enumerate(managed['cycles']):
+        if backing_check == 'sha256-v1' and i < verified:
+            confirmed(row, 'backing_rehashed')
+            scalar(row['timing_seconds']['backing_rehash'])
+        else:
+            check('backing_rehashed' not in row and 'backing_rehash' not in row['timing_seconds'])
     if terminal:
         confirmed(candidate, 'completed', 'deleted', 'reservations_released', 'source_images_unchanged')
         check(number(candidate['first_generation']) == 1 and candidate['helper_exec_budget'] == workload['helper_exec_budget'])
@@ -345,7 +353,7 @@ def summarize(candidate, workload, terminal):
         check(all(row['remaining'] > 0 for row in budget.values()))
     status = ('cycle_evidence_complete' if total == 100 else 'diagnostic_only') if terminal else 'progress'
     return dict(status=status, stage=stage, requested=total, writer_cycles=n,
-                verified_cycles=verified, helper=budget, budget_version=version)
+                verified_cycles=verified, backing_check=backing_check, helper=budget, budget_version=version)
 
 
 def boot_token():
@@ -391,7 +399,10 @@ def history(source):
     version = number(last.get('budget_version', 1), 1)
     check(version in (1, 2))
     prior = {}
+    backing = last.get('backing_check', 'metadata')
+    check(backing in ('metadata', 'sha256-v1'))
     for row in rows:
+        check(row.get('backing_check', 'metadata') == backing)
         check(row['run'] == last['run'] and row['boot'] == last['boot'] and number(row['requested']) == total)
         instant = number(row['observed_monotonic_ns'])
         if previous is not None:

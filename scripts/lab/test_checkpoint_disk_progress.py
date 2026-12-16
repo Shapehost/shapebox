@@ -231,6 +231,20 @@ class DiskProgressTests(unittest.TestCase):
                 with self.assertRaises(observer.Gap):
                     self.read(True)
 
+    def test_backing_history_cannot_mix_verification_modes(self):
+        self.fixture()
+        old = self.read()
+        self.assertEqual(old.pop('backing_check'), 'metadata')
+        self.managed['backing_check'] = 'sha256-v1'
+        for cycle in self.managed['cycles']:
+            cycle['backing_rehashed'] = True
+            cycle['timing_seconds']['backing_rehash'] = 1.0
+        new, final = self.read(), self.read(True)
+        self.assertEqual(final['backing_check'], 'sha256-v1')
+        self.assertEqual(self.inspect([new, final])['status'], 'sampled_only')
+        with self.assertRaises(observer.Gap):
+            self.inspect([old, final])
+
     def test_archived_v1_and_mixed_history(self):
         self.fixture(legacy=True)
         rows = [self.read(), self.read(True)]

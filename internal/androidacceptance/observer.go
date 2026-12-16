@@ -36,8 +36,20 @@ func stageIndex(s string) int {
 	return -1
 }
 
+// RuntimeOperations identify the disk owner and the running incarnation.
+// Machine, guest boot and Android container IDs can all survive warm resume.
+type RuntimeOperations struct {
+	OwnerOperation   string `json:"owner_operation"`
+	CurrentOperation string `json:"current_operation"`
+}
+
+func (r RuntimeOperations) matches(m MachineRef) bool {
+	return m.OperationID != "" && m.CurrentOperationID != "" && r.OwnerOperation == m.OperationID && r.CurrentOperation == m.CurrentOperationID
+}
+
 // Readiness is one node-side staged readiness observation.
 type Readiness struct {
+	RuntimeOperations
 	Version     int    `json:"version"`
 	Verb        string `json:"verb"`
 	MachineID   string `json:"machine_id"`
@@ -49,6 +61,7 @@ type Readiness struct {
 // Exposure is raw, bounded node/guest evidence for the ADB exposure verdict.
 // The verdict is computed here with the product's own parsers.
 type Exposure struct {
+	RuntimeOperations
 	Version            int                                     `json:"version"`
 	Verb               string                                  `json:"verb"`
 	MachineID          string                                  `json:"machine_id"`
@@ -67,6 +80,7 @@ type Exposure struct {
 
 // ClockSample brackets one guest CLOCK_REALTIME read with host wall time.
 type ClockSample struct {
+	RuntimeOperations
 	Version         int    `json:"version"`
 	Verb            string `json:"verb"`
 	MachineID       string `json:"machine_id"`
@@ -385,7 +399,7 @@ func machineArgs(m MachineRef) []string {
 func (o ExternalObserver) Readiness(ctx context.Context, m MachineRef) (Readiness, error) {
 	var r Readiness
 	e := o.run(ctx, &r, "readiness", machineArgs(m)...)
-	if e == nil && (r.Version != 1 || r.Verb != "readiness" || r.MachineID != m.ID || stageIndex(r.Stage) < 0) {
+	if e == nil && (r.Version != 1 || r.Verb != "readiness" || r.MachineID != m.ID || !r.matches(m) || stageIndex(r.Stage) < 0) {
 		e = errors.New("observer readiness envelope differs")
 	}
 	return r, e
@@ -394,7 +408,7 @@ func (o ExternalObserver) Readiness(ctx context.Context, m MachineRef) (Readines
 func (o ExternalObserver) Exposure(ctx context.Context, m MachineRef) (Exposure, error) {
 	var r Exposure
 	e := o.run(ctx, &r, "exposure", machineArgs(m)...)
-	if e == nil && (r.Version != 1 || r.Verb != "exposure" || r.MachineID != m.ID) {
+	if e == nil && (r.Version != 1 || r.Verb != "exposure" || r.MachineID != m.ID || !r.matches(m)) {
 		e = errors.New("observer exposure envelope differs")
 	}
 	return r, e
@@ -403,8 +417,8 @@ func (o ExternalObserver) Exposure(ctx context.Context, m MachineRef) (Exposure,
 // Clock samples for a live resume must contain all three readings. Zero
 // is also the decoder default for a missing reading. Require conversion to
 // milliseconds to be exact before comparing against the host bracket.
-func (s ClockSample) validFor(machine string) bool {
-	return s.Version == 1 && s.Verb == "clock" && s.MachineID == machine &&
+func (s ClockSample) validFor(m MachineRef) bool {
+	return s.Version == 1 && s.Verb == "clock" && s.MachineID == m.ID && s.matches(m) &&
 		s.HostBeforeUnixM > 0 && s.HostAfterUnixM >= s.HostBeforeUnixM &&
 		s.GuestUnixS > 0 && s.GuestUnixS <= math.MaxInt64/1000
 }
@@ -422,7 +436,7 @@ func (s ClockSample) compare(toleranceMS int64) (skewMS int64, within bool) {
 func (o ExternalObserver) Clock(ctx context.Context, m MachineRef) (ClockSample, error) {
 	var r ClockSample
 	e := o.run(ctx, &r, "clock", machineArgs(m)...)
-	if e == nil && !r.validFor(m.ID) {
+	if e == nil && !r.validFor(m) {
 		e = errors.New("observer clock envelope differs")
 	}
 	return r, e

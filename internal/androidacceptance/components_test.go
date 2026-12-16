@@ -335,19 +335,19 @@ func observerScript(t *testing.T, body string) ExternalObserver {
 
 func TestExternalObserverStrictEnvelope(t *testing.T) {
 	ref := MachineRef{ID: "m1", OperationID: "o", CurrentOperationID: "c"}
-	ok := observerScript(t, `test "$1 $2 $3 $5 $7" = "readiness --machine m1 o c" || exit 9; echo '{"version":1,"verb":"readiness","machine_id":"m1","stage":"binder","guest_boot_id":"","container_id":""}'`)
+	ok := observerScript(t, `test "$1 $2 $3 $5 $7" = "readiness --machine m1 o c" || exit 9; echo '{"version":1,"verb":"readiness","machine_id":"m1","owner_operation":"o","current_operation":"c","stage":"binder","guest_boot_id":"","container_id":""}'`)
 	if r, e := ok.Readiness(context.Background(), ref); e != nil || r.Stage != "binder" {
 		t.Fatal(r, e)
 	}
 	for name, body := range map[string]string{
-		"unknown field": `echo '{"version":1,"verb":"readiness","machine_id":"m1","stage":"ready","guest_boot_id":"","container_id":"","extra":1}'`,
-		"trailing data": `echo '{"version":1,"verb":"readiness","machine_id":"m1","stage":"ready","guest_boot_id":"","container_id":""} {}'`,
-		"foreign":       `echo '{"version":1,"verb":"readiness","machine_id":"m2","stage":"ready","guest_boot_id":"","container_id":""}'`,
-		"unknown stage": `echo '{"version":1,"verb":"readiness","machine_id":"m1","stage":"booting","guest_boot_id":"","container_id":""}'`,
+		"unknown field": `echo '{"version":1,"verb":"readiness","machine_id":"m1","owner_operation":"o","current_operation":"c","stage":"ready","guest_boot_id":"","container_id":"","extra":1}'`,
+		"trailing data": `echo '{"version":1,"verb":"readiness","machine_id":"m1","owner_operation":"o","current_operation":"c","stage":"ready","guest_boot_id":"","container_id":""} {}'`,
+		"foreign":       `echo '{"version":1,"verb":"readiness","machine_id":"m2","owner_operation":"o","current_operation":"c","stage":"ready","guest_boot_id":"","container_id":""}'`,
+		"unknown stage": `echo '{"version":1,"verb":"readiness","machine_id":"m1","owner_operation":"o","current_operation":"c","stage":"booting","guest_boot_id":"","container_id":""}'`,
 		"nonzero exit":  `echo refused >&2; exit 3`,
 		"oversized":     `head -c 600000 /dev/zero | tr '\0' x`,
-		"wrong verb":    `echo '{"version":1,"verb":"clock","machine_id":"m1","stage":"ready","guest_boot_id":"","container_id":""}'`,
-		"wrong version": `echo '{"version":2,"verb":"readiness","machine_id":"m1","stage":"ready","guest_boot_id":"","container_id":""}'`,
+		"wrong verb":    `echo '{"version":1,"verb":"clock","machine_id":"m1","owner_operation":"o","current_operation":"c","stage":"ready","guest_boot_id":"","container_id":""}'`,
+		"wrong version": `echo '{"version":2,"verb":"readiness","machine_id":"m1","owner_operation":"o","current_operation":"c","stage":"ready","guest_boot_id":"","container_id":""}'`,
 		"not an object": `echo '[]'`,
 		"empty output":  `true`,
 	} {
@@ -389,12 +389,12 @@ func TestExternalObserverStrictEnvelope(t *testing.T) {
 		`"host_before_unix_ms":1000,"guest_unix_s":1`,
 		`"host_before_unix_ms":1000,"guest_unix_s":2305843009213693953,"host_after_unix_ms":1010`,
 	} {
-		clock := observerScript(t, `echo '{"version":1,"verb":"clock","machine_id":"m1",`+fields+`}'`)
+		clock := observerScript(t, `echo '{"version":1,"verb":"clock","machine_id":"m1","owner_operation":"o","current_operation":"c",`+fields+`}'`)
 		if _, e := clock.Clock(context.Background(), ref); e == nil {
 			t.Errorf("invalid clock evidence accepted: %s", fields)
 		}
 	}
-	clock := observerScript(t, `echo '{"version":1,"verb":"clock","machine_id":"m1","host_before_unix_ms":1000,"guest_unix_s":1,"host_after_unix_ms":1000}'`)
+	clock := observerScript(t, `echo '{"version":1,"verb":"clock","machine_id":"m1","owner_operation":"o","current_operation":"c","host_before_unix_ms":1000,"guest_unix_s":1,"host_after_unix_ms":1000}'`)
 	if _, e := clock.Clock(context.Background(), ref); e != nil {
 		t.Fatal(e)
 	}

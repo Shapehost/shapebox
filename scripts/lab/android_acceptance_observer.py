@@ -374,6 +374,8 @@ def main(argv=None):
                   'privilege': lambda: privilege(rt, proof, a.owner_operation, a.current_operation),
                   'cpu': lambda: cpu(a.current_operation)}[a.verb]()
         body = {'version': 1, 'verb': a.verb, 'machine_id': a.machine, **values}
+        if a.verb in ('readiness', 'exposure', 'clock'):
+            body.update(owner_operation=a.owner_operation, current_operation=a.current_operation)
     sys.stdout.write(json.dumps(body, separators=(',', ':')) + '\n')
 
 

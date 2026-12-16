@@ -62,7 +62,8 @@ func (r *Report) checkCycleEvidence() error {
 		if c.Cycle != i+1 || c.CheckpointID == "" || seen[c.CheckpointID] || !c.Passed || len(c.Failures) != 0 || c.ClockSkewMS == nil {
 			return fmt.Errorf("incomplete or repeated evidence at cycle %d", i+1)
 		}
-		if c.ClockSample == nil || r.Identity["machine_id"] == "" || !c.ClockSample.validFor(r.Identity["machine_id"]) {
+		runtime := MachineRef{ID: r.Identity["machine_id"], OperationID: r.Identity["source_create_operation_id"], CurrentOperationID: c.ResumeOperationID}
+		if c.ClockSample == nil || runtime.ID == "" || !c.ClockSample.validFor(runtime) {
 			return fmt.Errorf("invalid clock sample at cycle %d", c.Cycle)
 		}
 		if skew, within := c.ClockSample.compare(r.ClockToleranceMS); !within || skew != *c.ClockSkewMS {

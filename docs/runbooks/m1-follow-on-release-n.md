@@ -177,6 +177,37 @@ has a different origin. Independently confirm a heartbeat after completion.
    evidence. Missing evidence prevents acceptance even if the file says
    `pass`.
 
+### Cross-check R2 workstation inventory
+
+As part of step 9 run the [offline inventory reviewer](../../scripts/lab/m1_restart_inventory_review.py)
+on the workstation. Use the reviewed run, node, project and template,
+the machine and operation IDs independently retained at creation and
+the two guest action times. Close the recording session first and keep
+the private evidence directory free of other writers.
+
+```bash
+python3 -IB scripts/lab/m1_restart_inventory_review.py \
+  --directory "$E/m1f" --run "$RUN" --node "$NODE" \
+  --project "$PROJECT" --template "$TEMPLATE" \
+  --machine "$MACHINE" --operation "$CREATE_OPERATION" \
+  --cp-restart "$CP_RESTART_AT" --node-restart "$NODE_RESTART_AT"
+```
+
+Require exit 0 with `consistent: true` in the JSON report. The reviewer
+binds the running and both rediscovered machines to the create operation.
+It checks that observation timestamps and revisions advance, and that
+the CP restart's machine and heartbeat observations precede the node
+restart second. Each post-restart reading must be at least one second
+after its own truncated restart time. Heartbeat sequences may skip values
+but must increase between the two rediscoveries.
+
+The published writer stores the configured node ID in `running.node`.
+Only the two `after.node` records carry heartbeat details. The review
+cannot establish the pre-restart heartbeat sequence, authenticate the
+files or prove process continuity. Preserve the independent observations
+and checks above. A refusal leaves R2 open. Never repeat a restart to
+replace missing evidence.
+
 ## R3. Installer negatives (G2, G5)
 
 After R2 step 7 (the payload refuses while any VMM, persistent leaf or smoke

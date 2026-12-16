@@ -199,6 +199,10 @@ Known limits of the M6-04 evidence:
    reader and driver must agree on the exact cgroup
    `/system.slice/shapebox-helper.service/persistent/<current-operation>`.
    A matching operation suffix under another service does not qualify.
+   Stage the observer and driver together. For readiness, ADB exposure and
+   clock reads, the observer must return both `owner_operation` and
+   `current_operation` for the requested runtime. A machine ID and boot ID
+   can remain unchanged across resumes.
    Refresh both observer and driver pins when staging this correction.
 8. **Vantage point.** The driver runs on a lab host that is *not* the node and can
    reach the CP origin and the node's addresses. Configure `external_adb_targets`
@@ -460,7 +464,11 @@ Check `clock_tolerance_ms` in the report against the approved configuration.
 Zero or omission in the configuration selects the 5,000 ms default. Negative
 values and values that would overflow a Go duration are refused.
 
-Each successful cycle records `clock_sample` for the source machine. Convert
+Each successful cycle records `clock_sample` for the source machine.
+Check its `owner_operation` against `source_create_operation_id` and its
+`current_operation` against that cycle's `resume_operation_id`. Older
+samples missing either value cannot establish which runtime was measured.
+Convert
 `guest_unix_s` to milliseconds and compare it with the interval from
 `host_before_unix_ms` to `host_after_unix_ms`. A reading inside the interval
 passes. Outside it, the distance to the nearer endpoint must be at most

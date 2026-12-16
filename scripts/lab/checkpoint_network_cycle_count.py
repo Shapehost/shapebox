@@ -110,10 +110,14 @@ MAX_WITNESS_SAMPLE_ROWS=MAX_SAMPLER_SECONDS*10+1
 def _collection_evidence(managed):
     # The joint strategy collects the previous backing after every successor.
     # Final cleanup still pins all manifests, including the retired checkpoints.
-    from checkpoint_disk_progress import Gap, check, confirmed
+    from checkpoint_disk_progress import Gap, check, confirmed, scalar
 
     try:
         cycles = managed['cycles']
+        check(managed['backing_check'] == 'sha256-v1')
+        for cycle in cycles:
+            confirmed(cycle, 'backing_rehashed')
+            scalar(cycle['timing_seconds']['backing_rehash'])
         cleanup = managed['cleanup_receipt']['command']
         pins = cleanup['checkpoints']
         ids = [row['checkpoint_id'] for row in cycles]

@@ -61,7 +61,15 @@ func (s *Store) List(ctx context.Context, prefix, startAfter string, limit int) 
 	if e != nil {
 		return nil, false, cleanError(ctx, e)
 	}
-	if out == nil || len(out.Contents) > limit {
+	// An incomplete listing can hide the only manifest protecting a chunk.
+	// No delimiter or continuation token is requested. Pagination uses StartAfter.
+	if out == nil || out.IsTruncated == nil || len(out.Contents) > limit ||
+		out.KeyCount == nil || int(*out.KeyCount) != len(out.Contents) || len(out.CommonPrefixes) != 0 ||
+		(out.Name != nil && *out.Name != s.bucket) ||
+		(out.Prefix != nil && *out.Prefix != s.prefix+prefix) ||
+		(out.StartAfter != nil && *out.StartAfter != aws.ToString(in.StartAfter)) ||
+		aws.ToString(out.ContinuationToken) != "" || aws.ToString(out.Delimiter) != "" ||
+		(!*out.IsTruncated && aws.ToString(out.NextContinuationToken) != "") {
 		return nil, false, ErrUnavailable
 	}
 	keys := make([]string, 0, len(out.Contents))
@@ -74,7 +82,7 @@ func (s *Store) List(ctx context.Context, prefix, startAfter string, limit int) 
 		last = key
 		keys = append(keys, strings.TrimPrefix(key, s.prefix))
 	}
-	more := out.IsTruncated != nil && *out.IsTruncated
+	more := *out.IsTruncated
 	if more && len(keys) == 0 {
 		return nil, false, ErrUnavailable // a provider that cannot advance must not loop
 	}
@@ -233,8 +241,31 @@ func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff ti
 		// A prefixed page over the requested size is a misbehaving provider.
 		// The unprefixed fallback expects one (MinIO ignores max-uploads) and
 		// inspects at most maxMultipartInspected uploads in total.
-		if list == nil || (!unprefixed && len(list.Uploads) > maxMultipartPerPage) {
+		if list == nil || list.IsTruncated == nil || len(list.CommonPrefixes) != 0 ||
+			(list.KeyMarker != nil && *list.KeyMarker != aws.ToString(in.KeyMarker)) ||
+			(list.UploadIdMarker != nil && *list.UploadIdMarker != aws.ToString(in.UploadIdMarker)) ||
+			(list.Bucket != nil && *list.Bucket != s.bucket) ||
+			(list.Prefix != nil && *list.Prefix != aws.ToString(in.Prefix)) ||
+			aws.ToString(list.Delimiter) != "" || (!unprefixed && len(list.Uploads) > maxMultipartPerPage) {
 			return returned, ErrUnavailable
+		}
+		// Check the page cursor before aborting any upload on this page.
+		next, nextUpload := list.NextKeyMarker, list.NextUploadIdMarker
+		if *list.IsTruncated && (aws.ToString(next) == "" || len(*next) > 1024 ||
+			aws.ToString(nextUpload) == "" || len(*nextUpload) > maxMultipartUploadID ||
+			(*next == aws.ToString(in.KeyMarker) && aws.ToString(nextUpload) == aws.ToString(in.UploadIdMarker))) {
+			return returned, ErrUnavailable
+		}
+		// Some providers echo the final upload even on a terminal page.
+		// A different next marker conflicts with the end of the listing.
+		if !*list.IsTruncated && (aws.ToString(next) != "" || aws.ToString(nextUpload) != "") {
+			if len(list.Uploads) == 0 {
+				return returned, ErrUnavailable
+			}
+			last := list.Uploads[len(list.Uploads)-1]
+			if aws.ToString(next) != aws.ToString(last.Key) || aws.ToString(nextUpload) != aws.ToString(last.UploadId) {
+				return returned, ErrUnavailable
+			}
 		}
 		for _, upload := range list.Uploads {
 			if unprefixed && returned >= maxMultipartInspected {
@@ -266,12 +297,8 @@ func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff ti
 			}
 			out.Aborted++
 		}
-		if list.IsTruncated == nil || !*list.IsTruncated {
+		if !*list.IsTruncated {
 			return returned, ctx.Err()
-		}
-		next, nextUpload := list.NextKeyMarker, list.NextUploadIdMarker
-		if next == nil || *next == "" || (in.KeyMarker != nil && *next == *in.KeyMarker && aws.ToString(nextUpload) == aws.ToString(in.UploadIdMarker)) {
-			return returned, ErrUnavailable // A provider that cannot advance must not loop.
 		}
 		if unprefixed && !strings.HasPrefix(*next, s.prefix) {
 			return returned, ctx.Err() // A key-ordered listing has passed the owned range.

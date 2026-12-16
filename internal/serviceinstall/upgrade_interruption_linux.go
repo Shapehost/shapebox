@@ -51,7 +51,7 @@ func scanInterruptedJournal(data *os.File) (*interruptedJournal, error) {
 // Reuse both witnesses to check issuance and the preceding settled history,
 // never to offer this already consumed grant for another attempt.
 func (w upgradeIssuerWitness) reviewInterruptedLocked(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string) (upgradeDisposition, error) {
-	result, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil)
+	result, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil, nil)
 	return result, err
 }
 
@@ -64,11 +64,11 @@ func (w upgradeIssuerWitness) reviewBackupFormsLocked(ctx context.Context, data 
 	if observe == nil {
 		return nil, ErrRecoveryRequired
 	}
-	_, forms, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, observe)
+	_, forms, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, observe, nil)
 	return forms, err
 }
 
-func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, observe observeUpgradeForms) (upgradeDisposition, map[string]bool, error) {
+func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, observe observeUpgradeForms, releases *interruptedReleases) (upgradeDisposition, map[string]bool, error) {
 	refuse := func() (upgradeDisposition, map[string]bool, error) {
 		return upgradeRetainUnknown, nil, ErrRecoveryRequired
 	}
@@ -109,6 +109,15 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 			return refuse()
 		}
 		tail.Pending = upgradeMarkerPresent
+	}
+	// Sample identities before the witness calls. Hash executable bytes only
+	// after authenticating the interrupted plan and historical installation.
+	var initial interruptedReleaseStamps
+	if releases != nil {
+		initial, err = releases.scan(ctx, tail, false)
+		if err != nil {
+			return refuse()
+		}
 	}
 	var result upgradeDisposition
 	var settled upgradeReplayHistory
@@ -155,10 +164,26 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 			return refuse()
 		}
 	}
+	if releases != nil {
+		if stamp, err := lockedUpgradeDataStamp(data); err != nil || stamp != root {
+			return refuse()
+		}
+		verified, err := releases.scan(ctx, tail, true)
+		if err != nil || verified != initial {
+			return refuse()
+		}
+		// The old agent may have been replaced while reading the new one.
+		if final, err := releases.scan(ctx, tail, false); err != nil || final != initial {
+			return refuse()
+		}
+	}
 	after, err := scanInterruptedJournal(data)
 	final, statErr := lockedUpgradeDataStamp(data)
 	if err != nil || statErr != nil || root != final || !reflect.DeepEqual(before, after) || upgradeReviewExpired(ctx) {
 		return refuse()
+	}
+	if releases != nil {
+		releases.present = initial.targetPresent
 	}
 	return result, forms, nil
 }

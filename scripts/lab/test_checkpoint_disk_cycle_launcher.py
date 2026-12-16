@@ -25,6 +25,10 @@ def report(count=100, *, legacy=False):
     with tempfile.TemporaryDirectory() as work:
         fixture.base = Path(work)
         fixture.fixture(count, legacy=legacy)
+    fixture.managed['backing_check'] = 'sha256-v1'
+    for cycle in fixture.managed['cycles']:
+        cycle['backing_rehashed'] = True
+        cycle['timing_seconds']['backing_rehash'] = 1.0
     return dict(fixture.result, id=RUN, binary_sha256={'shapebox': 'abc'})
 
 
@@ -90,6 +94,23 @@ class LauncherTests(unittest.TestCase):
         row = report(2, legacy=True)
         with self.assertRaisesRegex(ValueError, 'writer evidence'):
             launcher.validate_result(row, row, 2, row['binary_sha256'])
+
+    def test_new_launch_requires_every_backing_check(self):
+        for kind in ('old', 'partial', 'integer', 'negative'):
+            row = report(2)
+            managed = row['linux_product_candidate']['managed_checkpoint']
+            if kind == 'old':
+                del managed['backing_check']
+                for cycle in managed['cycles']:
+                    del cycle['backing_rehashed'], cycle['timing_seconds']['backing_rehash']
+            elif kind == 'partial':
+                del managed['cycles'][0]['backing_rehashed']
+            elif kind == 'integer':
+                managed['cycles'][1]['backing_rehashed'] = 1
+            else:
+                managed['cycles'][1]['timing_seconds']['backing_rehash'] = -1
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                launcher.validate_result(row, row, 2, row['binary_sha256'])
 
     def test_exact_outcome(self):
         for count in (2, 100):

@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
 )
 
@@ -714,6 +715,90 @@ func TestMultipartCursorAdvancesAcrossSkippedPages(t *testing.T) {
 			other, g := newMaintenanceFixture(t)
 			if _, err = other.SweepMultipart(t.Context(), 24*time.Hour, &saved); err != nil || len(g.uploadLists) == 0 || g.uploadLists[0] != "lab/snapshots/|" || saved != (MultipartCursor{}) {
 				t.Fatal(g.uploadLists, err)
+			}
+		})
+	}
+}
+
+// A well-formed 200 response can still be incomplete. An omitted manifest
+// could be the only reference protecting the listed chunk.
+func TestIncompleteMaintenancePages(t *testing.T) {
+	const terminal = "<IsTruncated>false</IsTruncated>"
+	const grouped = terminal + "<CommonPrefixes><Prefix>hidden/</Prefix></CommonPrefixes>"
+	for _, tc := range []struct{ name, kind, old, replacement string }{
+		{"missing truncation", "publications", terminal, ""},
+		{"missing count", "publications", "<KeyCount>0</KeyCount>", ""},
+		{"missing row", "publications", "<KeyCount>0</KeyCount>", "<KeyCount>1</KeyCount>"},
+		{"grouped results", "publications", terminal, grouped},
+		{"terminal continuation", "publications", terminal, terminal + "<NextContinuationToken>more</NextContinuationToken>"},
+		{"wrong prefix", "publications", terminal, terminal + "<Prefix>other/</Prefix>"},
+		{"wrong bucket", "publications", "snapshot-test", "other-bucket"},
+		{"wrong cursor", "publications", terminal, terminal + "<StartAfter>other</StartAfter>"},
+		{"missing chunk truncation", "chunks", terminal, ""},
+		{"wrong upload prefix", "uploads", terminal, terminal + "<Prefix>other/</Prefix>"},
+		{"wrong upload bucket", "uploads", "snapshot-test", "other-bucket"},
+		{"terminal upload cursor", "uploads", terminal, terminal + "<NextKeyMarker>other</NextKeyMarker><NextUploadIdMarker>old</NextUploadIdMarker>"},
+		{"wrong key marker", "uploads", terminal, terminal + "<KeyMarker>other</KeyMarker>"},
+		{"wrong upload id marker", "uploads", terminal, terminal + "<UploadIdMarker>other</UploadIdMarker>"},
+		{"missing next upload id", "uploads", terminal, "<IsTruncated>true</IsTruncated><NextKeyMarker>next</NextKeyMarker>"},
+		{"oversize upload cursor", "uploads", terminal, "<IsTruncated>true</IsTruncated><NextKeyMarker>" + strings.Repeat("x", 1025) + "</NextKeyMarker><NextUploadIdMarker>old</NextUploadIdMarker>"},
+		{"missing upload truncation", "uploads", terminal, ""},
+		{"grouped uploads", "uploads", terminal, grouped},
+		{"missing upload marker", "uploads", terminal, "<IsTruncated>true</IsTruncated>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chunk := "lab/snapshots/projects/project-a/chunks/raw/" + strings.Repeat("a", 64)
+			f := &maintenanceFixture{objects: map[string][]byte{chunk: []byte("x")}, pageSize: 10,
+				uploads: []multipartUpload{{chunk, "old", time.Now().Add(-48 * time.Hour)}}}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected mutation %s", r.Method)
+					w.WriteHeader(http.StatusMethodNotAllowed)
+					return
+				}
+				q := r.URL.Query()
+				response := httptest.NewRecorder()
+
+				f.serve(response, r)
+				body := response.Body.String()
+				if (tc.kind == "uploads" && q.Has("uploads")) || strings.HasSuffix(q.Get("prefix"), "/"+tc.kind+"/") {
+					if !strings.Contains(body, tc.old) {
+						t.Error("fixture did not contain expected field")
+					}
+					body = strings.Replace(body, tc.old, tc.replacement, 1)
+				}
+				w.Header().Set("Content-Type", "application/xml")
+				w.WriteHeader(response.Code)
+				fmt.Fprint(w, body)
+			}))
+			defer server.Close()
+			store, err := New(config(server.URL), credentials())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			switch tc.kind {
+			case "uploads":
+				var cursor MultipartCursor
+				got, err := store.SweepMultipart(t.Context(), 24*time.Hour, &cursor)
+				if !errors.Is(err, ErrUnavailable) || got != (MultipartCleanup{}) || cursor != (MultipartCursor{}) {
+					t.Fatal("partial upload listing advanced cleanup", got, err)
+				}
+			default:
+				engine, err := snapshotpublication.New(store)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id := strings.Repeat("b", 32)
+				spec, _ := sdkPairPublisher(t.Context(), engine, snapshotexport.Version, id, []byte("root"), []byte("data"))
+				plan := snapshotpublication.CollectionPlan{Sweep: true, Target: snapshotpublication.ManifestRef{
+					ID: id, Version: snapshotexport.Version, Source: spec,
+				}}
+				report, err := engine.Collect(t.Context(), store, plan)
+				if !errors.Is(err, snapshotpublication.ErrRetained) || !errors.Is(err, ErrUnavailable) ||
+					report.DeletedChunks != 0 || report.ManifestDeleted || report.ManifestAbsenceChecked {
+					t.Fatal("partial evidence allowed collection", report, err)
+				}
 			}
 		})
 	}

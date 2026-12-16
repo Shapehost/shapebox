@@ -111,6 +111,9 @@ func (a alteredCheckpointAPI) CheckpointAction(ctx context.Context, name, action
 func (a alteredCheckpointAPI) Machine(ctx context.Context, id string) (machines.Machine, error) {
 	m, err := a.API.Machine(ctx, id)
 	switch {
+	case m.ObservedState == "suspended" && a.fault == "suspended disk owner",
+		m.ObservedState == "running" && m.Generation >= 3 && a.fault == "resumed disk owner":
+		m.OperationID = hexN(780, 32)
 	case m.ObservedState == "suspended" && a.fault == "suspended epoch":
 		m.AssignmentEpoch++
 	case m.ObservedState == "suspended" && a.fault == "suspended node generation":
@@ -184,8 +187,8 @@ func (a alteredCheckpointAPI) Checkpoint(ctx context.Context, id string) (machin
 
 func TestCheckpointCycleRejectsUnboundEvidence(t *testing.T) {
 	for assertion, cases := range map[string][]string{
-		"M0-10.suspend":              {"foreign project", "wrong machine", "wrong node", "empty suspend", "no exit", "suspended epoch", "suspended node generation"},
-		"M0-10.resume":               {"missing resume", "foreign checkpoint", "foreign operation", "no runtime", "wrong assignment", "wrong admission envelope", "wrong command preimage", "resumed epoch", "resumed node generation"},
+		"M0-10.suspend":              {"foreign project", "wrong machine", "wrong node", "empty suspend", "no exit", "suspended epoch", "suspended node generation", "suspended disk owner"},
+		"M0-10.resume":               {"missing resume", "foreign checkpoint", "foreign operation", "no runtime", "wrong assignment", "wrong admission envelope", "wrong command preimage", "resumed epoch", "resumed node generation", "resumed disk owner"},
 		"M0-10.collect":              {"empty collection"},
 		"teardown.checkpoint_delete": {"empty cleanup"},
 	} {
@@ -198,6 +201,14 @@ func TestCheckpointCycleRejectsUnboundEvidence(t *testing.T) {
 				report := d.Run(context.Background())
 				if report.Passed || !failedIDs(report)[assertion] || report.Teardown["attempted"] != true {
 					t.Fatalf("expected %s, got %v", assertion, report.Failures)
+				}
+				if fault == "resumed disk owner" || fault == "suspended disk owner" {
+					// The conflicting owner is still present on the teardown read.
+					// Leave the machine intact until ownership can be established.
+					if report.Teardown["passed"] != false || !failedIDs(report)["teardown.read"] || w.machines[d.source.ID].m.ObservedState == "deleted" {
+						t.Fatal("cleanup failed to preserve the unverified machine", report.Failures)
+					}
+					return
 				}
 				// A refused suspend leaves no trustworthy pin. Cleanup must still
 				// run, but cannot be certified against a later response alone.

@@ -60,7 +60,7 @@ func TestCheckpointNetworkProofExactBindings(t *testing.T) {
 	}
 }
 func TestCheckpointNetworkAckDurabilityPrecedesActivation(t *testing.T) {
-	for _, failure := range []string{"none", "closed", "request", "wrong-ack", "wrong-ifindex", "mixed-response", "ack-fsync", "activate", "proof-fsync"} {
+	for _, failure := range []string{"none", "closed", "request", "wrong-ack", "wrong-ifindex", "mixed-response", "android", "android-boot", "android-profile", "job", "observation", "ack-fsync", "activate", "proof-fsync"} {
 		t.Run(failure, func(t *testing.T) {
 			_, p := networkRestoreProofFixture()
 			var calls []string
@@ -85,8 +85,19 @@ func TestCheckpointNetworkAckDurabilityPrecedesActivation(t *testing.T) {
 						ack.Observed.IfIndex++
 					}
 					r := guestprotocol.Response{Version: 1, ID: q.ID, Network: &ack}
-					if failure == "mixed-response" {
+					switch failure {
+					case "mixed-response":
 						r.Capabilities = []string{"exec-v1"}
+					case "android":
+						r.Android = &guestprotocol.AndroidReadiness{}
+					case "android-boot":
+						r.AndroidBootID = q.Network.GuestBootID
+					case "android-profile":
+						r.AndroidProfileSHA256 = strings.Repeat("a", 64)
+					case "job":
+						r.ExecJob = &guestprotocol.ExecJobStatus{}
+					case "observation":
+						r.NetworkState = &guestprotocol.NetworkState{}
 					}
 					return r, nil
 				},
@@ -101,7 +112,13 @@ func TestCheckpointNetworkAckDurabilityPrecedesActivation(t *testing.T) {
 				}
 			} else {
 				if e == nil || result != nil {
-					t.Fatal("failure accepted")
+					t.Fatalf("failure accepted: %v", calls)
+				}
+				switch failure {
+				case "wrong-ack", "wrong-ifindex", "mixed-response", "android", "android-boot", "android-profile", "job", "observation":
+					if !errors.Is(e, ErrRecoveryRequired) || !reflect.DeepEqual(calls, []string{"closed", "request"}) {
+						t.Fatalf("invalid reply reached persistence: %v %v", calls, e)
+					}
 				}
 				if failure != "activate" && failure != "proof-fsync" {
 					for _, call := range calls {
@@ -144,5 +161,70 @@ func TestCheckpointNetworkReadyRequiresExactGuestIncarnation(t *testing.T) {
 		if checkpointNetworkReady(copy, "ready", r.NetworkBootID) {
 			t.Fatal("unqualified capability accepted")
 		}
+	}
+}
+
+func TestCheckpointNetworkOptionalReadiness(t *testing.T) {
+	c, _ := networkRestoreProofFixture()
+	boot := c.Manifest.Source.GuestBootID
+	base := guestprotocol.Response{
+		Version: 1, ID: "ready", NetworkBootID: boot, PTYAgentEpoch: c.Manifest.Network.AgentEpoch,
+		Capabilities: []string{"ready", "exec-v1", "clock-sync-v1", "pty-v1", guestprotocol.NetworkRebindCapability},
+	}
+	full := base
+	full.Capabilities = append(full.Capabilities, guestprotocol.AndroidCapability, guestprotocol.ShutdownCapability)
+	full.AndroidBootID, full.ShutdownBootID, full.AndroidProfileSHA256 = boot, boot, strings.Repeat("a", 64)
+	for _, valid := range []guestprotocol.Response{base, full} {
+		if !checkpointNetworkReady(valid, "ready", boot) || !checkpointClockReady(valid, "ready", boot) {
+			t.Fatal("valid coordinator readiness rejected")
+		}
+	}
+	for name, modify := range map[string]func(*guestprotocol.Response){
+		"android payload":       func(r *guestprotocol.Response) { r.Android = &guestprotocol.AndroidReadiness{} },
+		"job payload":           func(r *guestprotocol.Response) { r.ExecJob = &guestprotocol.ExecJobStatus{} },
+		"wrong android boot":    func(r *guestprotocol.Response) { r.AndroidBootID = "foreign" },
+		"wrong shutdown boot":   func(r *guestprotocol.Response) { r.ShutdownBootID = "foreign" },
+		"missing android boot":  func(r *guestprotocol.Response) { r.AndroidBootID = "" },
+		"missing shutdown boot": func(r *guestprotocol.Response) { r.ShutdownBootID = "" },
+		"bad android profile":   func(r *guestprotocol.Response) { r.AndroidProfileSHA256 = "bad" },
+		"orphan profile":        func(r *guestprotocol.Response) { *r = base; r.AndroidProfileSHA256 = full.AndroidProfileSHA256 },
+		"orphan shutdown":       func(r *guestprotocol.Response) { *r = base; r.ShutdownBootID = boot },
+		"orphan android": func(r *guestprotocol.Response) {
+			*r = base
+			r.AndroidBootID = boot
+			r.AndroidProfileSHA256 = full.AndroidProfileSHA256
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := full
+			modify(&r)
+			if checkpointNetworkReady(r, "ready", boot) {
+				t.Fatal("inconsistent readiness accepted")
+			}
+		})
+	}
+}
+
+func TestCheckpointNetworkObservationEnvelope(t *testing.T) {
+	const id = "checkpoint-network-observe"
+	base := guestprotocol.Response{Version: 1, ID: id, NetworkState: &guestprotocol.NetworkState{}}
+	if !checkpointNetworkReply(base, id) {
+		t.Fatal("observation envelope rejected")
+	}
+	for name, modify := range map[string]func(*guestprotocol.Response){
+		"no result":    func(r *guestprotocol.Response) { r.NetworkState = nil },
+		"two results":  func(r *guestprotocol.Response) { r.Network = &guestprotocol.NetworkRebindResult{} },
+		"android":      func(r *guestprotocol.Response) { r.Android = &guestprotocol.AndroidReadiness{} },
+		"android boot": func(r *guestprotocol.Response) { r.AndroidBootID = "foreign" },
+		"profile":      func(r *guestprotocol.Response) { r.AndroidProfileSHA256 = strings.Repeat("a", 64) },
+		"job":          func(r *guestprotocol.Response) { r.ExecJob = &guestprotocol.ExecJobStatus{} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := base
+			modify(&r)
+			if checkpointNetworkReply(r, id) {
+				t.Fatal("mixed or missing observation accepted")
+			}
+		})
 	}
 }

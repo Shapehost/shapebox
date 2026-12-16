@@ -1,4 +1,6 @@
 """Owned, no-NIC managed checkpoint acceptance through the normal CLI/API."""
+from contextlib import ExitStack
+import hashlib
 import json
 import os
 import re
@@ -220,16 +222,64 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         values = {name: int((path / name).read_text()) for name in ('memory.current', 'memory.peak')}
         return dict(pid=pid, start_ticks=runtime['start_ticks'], cgroup_device=info.st_dev, cgroup_inode=info.st_ino, **values)
 
-    def current_backing(resumed):
+    def current_backing(resumed, receipt, checkpoint_id, *, held=None, previous=None):
         runtime = resumed['resume_receipt']['runtime']
         manifest = resumed['resume_command']['checkpoint_resume']['manifest']
-        jail = workspace / 'persistent-disks' / owned_id(runtime['operation_id']) / 'jails' / 'firecracker' / runtime['operation_id'] / 'root'
+        check(manifest['checkpoint_id'] == checkpoint_id and manifest == receipt['manifest'],
+              'Backing checkpoint identity mismatch')
+        artifacts = manifest['artifacts']
+        operation = owned_id(runtime['operation_id'])
+        parts = (owner, 'persistent-disks', operation, 'jails', 'firecracker', operation, 'root')
+        # Anchor traversal at the fixture root. Keep both files open through
+        # verification and check their names again after reading the pair.
         observed = {}
-        for name, artifact in (('checkpoint-memory.bin', 'memory'), ('checkpoint-state.bin', 'state')):
-            info = (jail / name).lstat()
-            check(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o444 and info.st_size == manifest['artifacts'][artifact]['bytes'], 'Current immutable backing missing or changed')
-            observed[name] = dict(device=info.st_dev, inode=info.st_ino, bytes=info.st_size, mode=stat.S_IMODE(info.st_mode))
+        with ExitStack() as stack:
+            parent = None
+            opened = []
+            def pin(name, flags):
+                fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+                stack.callback(os.close, fd)
+                info = os.fstat(fd)
+                opened.append((parent, name, fd, info))
+                return fd, info
+
+            for part in (roots, *parts):
+                parent, _ = pin(part, os.O_RDONLY | os.O_DIRECTORY)
+            for name, kind in (('checkpoint-memory.bin', 'memory'), ('checkpoint-state.bin', 'state')):
+                expected = artifacts[kind]
+                check(type(expected['bytes']) is int and expected['bytes'] > 0
+                      and re.fullmatch('[a-f0-9]{64}', expected['sha256']), 'Invalid backing manifest')
+                fd, info = pin(name, os.O_RDONLY)
+                check(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o444
+                      and info.st_size == expected['bytes'], 'Current immutable backing missing or changed')
+                observed[name] = dict(device=info.st_dev, inode=info.st_ino, bytes=info.st_size, mode=0o444)
+                if previous is None:
+                    # Admission and its replay can each replace this path.
+                    # Keep the original inode alive until the second observation
+                    # so a filesystem cannot reuse its number between reads.
+                    held.callback(os.close, os.dup(fd))
+                else:
+                    check(previous[name] == observed[name], 'Collection changed current immutable backing')
+                    digest = hashlib.sha256()
+                    remaining = info.st_size
+                    while remaining:
+                        block = os.read(fd, min(remaining, 1 << 20))
+                        check(block, 'Short backing read')
+                        digest.update(block)
+                        remaining -= len(block)
+                    check(not os.read(fd, 1) and digest.hexdigest() == expected['sha256'],
+                          'Current backing digest mismatch')
+            for directory, name, fd, before in opened:
+                after = os.fstat(fd)
+                check(os.path.samestat(before, os.stat(name, dir_fd=directory, follow_symlinks=False)),
+                      'Backing path changed during observation')
+                if stat.S_ISREG(before.st_mode):
+                    check((before.st_ctime_ns, before.st_mtime_ns) == (after.st_ctime_ns, after.st_mtime_ns),
+                          'Backing changed during observation')
         return observed
+
+    if getattr(cycle_strategy, 'collect_historical', False):
+        progress['backing_check'] = 'sha256-v1'
 
     def persist_cycles():
         if not getattr(cycle_strategy, 'collect_historical', False):
@@ -305,29 +355,34 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
             # The journal's second resolution: start one second early.
             row['suspend_timing'] = helper_suspend_timing(cid, cycle_wall - 1)
             row['runtime_memory'] = runtime_memory(resumed['resume_receipt']['runtime'])
-            row['current_backing'] = current_backing(resumed)
-            row['free_bytes_before_collection'] = shutil.disk_usage(roots).free
-            persist_cycles()
-            if cycle > 0:
-                old_cid = progress['cycles'][-2]['checkpoint_id']
-                key = 'historical-collect-' + secrets.token_hex(8)
-                route = '/v1/projects/' + project + '/checkpoints/' + old_cid + '/collect'
-                progress['stage'] = 'collect_' + str(cycle)
+            with ExitStack() as held:
+                row['current_backing'] = current_backing(resumed, receipt, cid, held=held)
+                row['free_bytes_before_collection'] = shutil.disk_usage(roots).free
                 persist_cycles()
-                collection_started = time.monotonic()
-                code, admission = request(route, {'key': key})
-                check(code == 202, 'Historical checkpoint collection admission failed')
-                code, replay = request(route, {'key': key})
-                check(code == 202 and replay['checkpoint']['collect_command'] == admission['checkpoint']['collect_command'], 'Historical collection replay changed command')
-                collected = wait(lambda: checkpoint_state(old_cid, 'retired'), 'Historical checkpoint collection failed', seconds=300)
-                check(collected.get('collect_receipt', {}).get('artifacts_removed') is True and collected['collect_receipt']['backing_removed'] is True, 'Historical collection lacks typed removal proof')
-                row['previous_collection'] = collected['collect_receipt']
-                row['timing_seconds']['collection'] = time.monotonic() - collection_started
-                sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + old_cid + "' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + cid + "' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL AND compute_released_at IS NULL) THEN RAISE EXCEPTION 'historical collection accounting differs'; END IF; END $$")
-                check(state('running')['generation'] == current['generation'], 'Collection changed current runtime generation')
-                check(runtime_memory(resumed['resume_receipt']['runtime'])['pid'] == row['runtime_memory']['pid'], 'Collection changed current runtime')
-            row['free_bytes_after_collection'] = shutil.disk_usage(roots).free
-            check(current_backing(resumed) == row['current_backing'], 'Collection changed current immutable backing')
+                if cycle > 0:
+                    old_cid = progress['cycles'][-2]['checkpoint_id']
+                    key = 'historical-collect-' + secrets.token_hex(8)
+                    route = '/v1/projects/' + project + '/checkpoints/' + old_cid + '/collect'
+                    progress['stage'] = 'collect_' + str(cycle)
+                    persist_cycles()
+                    collection_started = time.monotonic()
+                    code, admission = request(route, {'key': key})
+                    check(code == 202, 'Historical checkpoint collection admission failed')
+                    code, replay = request(route, {'key': key})
+                    check(code == 202 and replay['checkpoint']['collect_command'] == admission['checkpoint']['collect_command'], 'Historical collection replay changed command')
+                    collected = wait(lambda: checkpoint_state(old_cid, 'retired'), 'Historical checkpoint collection failed', seconds=300)
+                    check(collected.get('collect_receipt', {}).get('artifacts_removed') is True and collected['collect_receipt']['backing_removed'] is True, 'Historical collection lacks typed removal proof')
+                    row['previous_collection'] = collected['collect_receipt']
+                    row['timing_seconds']['collection'] = time.monotonic() - collection_started
+                    sql("DO $$ BEGIN IF EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + old_cid + "' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id='" + cid + "' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='" + mid + "' AND released_at IS NULL AND compute_released_at IS NULL) THEN RAISE EXCEPTION 'historical collection accounting differs'; END IF; END $$")
+                    check(state('running')['generation'] == current['generation'], 'Collection changed current runtime generation')
+                    check(runtime_memory(resumed['resume_receipt']['runtime'])['pid'] == row['runtime_memory']['pid'], 'Collection changed current runtime')
+                row['free_bytes_after_collection'] = shutil.disk_usage(roots).free
+                started = time.monotonic()
+                current_backing(resumed, receipt, cid, previous=row['current_backing'])
+            runtime_memory(resumed['resume_receipt']['runtime'])
+            row['timing_seconds']['backing_rehash'] = time.monotonic() - started
+            row['backing_rehashed'] = True
             progress['stage'] = 'cycle_verified'
             persist_cycles()
     if getattr(cycle_strategy, 'collect_historical', False):

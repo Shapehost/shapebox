@@ -133,6 +133,12 @@ its summary; the controller independently requires those exact counts and the
 matching launcher summary. Its proof records `requested_cycles` and `observed_cycles`.
 Two cycles, 99 cycles, or mismatched managed/network counts cannot satisfy 100.
 
+Both the two-cycle and 100-cycle joint runs require the
+[local backing check](release-n-linux-100-cycle.md#e2-progress-observation-read-only)
+after each resume and any predecessor collection. Require `sha256-v1`,
+a true `backing_rehashed` flag and a nonnegative read duration per cycle.
+The proof checks these records. It does not read guest memory remotely.
+
 The launcher retains its historical `checkpoint_network_two_cycle_launcher.py`
 name. Keep the RAM client running across cycles. A 100-cycle run requires
 a new run ID, endpoint state, protected configuration, independently pinned

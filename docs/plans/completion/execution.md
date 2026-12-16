@@ -3573,3 +3573,108 @@ The [process evidence checks](../../reports/operations-2026-12-16.md#process-evi
 at `82e609e7a` rejected missing readings and ambiguous descriptor counts.
 An isolated Linux process verified the real descriptor limit. The installed
 72-hour soak and representative baseline remain open.
+
+### Lab ownership and recovery evidence on 16 December
+
+The [timing harness](../../../scripts/lab/boot_timing.py) at `d8dd70437`
+and `9f7c6e6dd` reserves each run and checks directory, cgroup and
+namespace identity before cleanup. If cgroup removal fails, it retains
+the namespace and work files. Fake-host tests exercised collisions,
+replacement and unsuccessful cleanup. The installed jailer still needs
+a repeat on an admitted host.
+
+At `a5b7c6d0d` the [managed loop](../../../scripts/lab/managed_checkpoint_fixture.py)
+compared the suspend and resume manifests and read both current backing
+files locally against their SHA-256 values. The previous loop accepted a
+same-size edit to either file after predecessor collection in a two-cycle
+fixture. The updated loop refused both. The disk and joint network
+launchers require this evidence per cycle. Older progress remains
+readable as metadata only. The [December disk result](../../reports/release-n-lw8-disk-2026-12-13.md#restore-evidence-review)
+is unchanged. No installed interruption or new cycle campaign ran.
+
+The [R2 inventory reviewer](../../runbooks/m1-follow-on-release-n.md#cross-check-r2-workstation-inventory)
+at `841f2ac12` checked records from the published writer with simulated
+observations. Its heartbeat check covers the two rediscoveries because
+the initial record lacks a sequence. An isolated Linux ARM64 container
+ran 129 Python tests without skips across the boot, disk, network,
+cleanup and inventory suites. No lab machine was powered on.
+
+At `4afff3419` the [relay integration test](../../../internal/httpapi/relay_revocation_integration_test.go)
+used disposable PostgreSQL and TLS 1.3 desktop and preview control
+connections. Both identities answered pings during overlap. The new
+connections survived retirement of the old certificate. Revocation then
+released both replacement slots. All denied reconnects returned HTTP 401.
+An independent race run observed both old disconnects 4.967 seconds
+after acknowledgement began and both new disconnects 13.36 milliseconds
+after revocation began. Timer phase affects these measurements. They
+are not latency bounds. Credential operations used the enrollment store.
+Data channels and installed nodes remain unverified.
+
+### Admission, checkpoint replies and storage cleanup on 16 December
+
+At `225e05a68`, [placement retries](../../scheduling-capacity-evidence.md)
+recheck the deadline after backoff. The deadline bounds new attempts.
+A completed transaction still returns its result. Eight race-enabled
+PostgreSQL 16 tests passed for create and publication restore, including
+lock contention, a shared last slot and three rounds of 64 simultaneous
+creates. Host observations were simulated.
+
+At `8c10b156e`, [checkpoint network tests](../../../internal/hostruntime/checkpoint_network_test.go)
+passed under the race detector. Mixed observation and rebind payloads
+are refused before acknowledgement or activation. Optional shutdown
+and Android readiness fields must agree with the current boot and
+advertised capabilities. Installed guest recovery remains open.
+
+At `f4990bc8e` and `5965931bf`, [storage maintenance](../../../internal/snapshotstore/maintenance_test.go)
+rejected 19 malformed HTTP 200 responses before mutation on the
+affected page. Independent review reproduced three additional DELETE
+attempts in that set, with conflicting input markers or a missing next
+upload ID. The collector now requires both multipart continuation
+markers and checks supplied cursor echoes. This cannot detect a
+self-consistent omission or reverse work on previous validated pages.
+
+Both storage packages passed race tests. Fifteen node-client tests
+passed on isolated Linux ARM64 after the Mac refused Linux journal
+operations. The first MinIO run hit the local disk reserve. After
+reclaiming compiler cache space, all 11 race-enabled contracts passed
+on a disposable loopback MinIO instance, including interrupted cleanup,
+paired disk recovery, large sweeps, multipart ownership and versioned
+rollback. This provides no two-host or production storage acceptance.
+
+### Upgrade interruption and fleet coverage on 16 December
+
+At `e8be60f97`, 60 focused Linux ARM64 tests passed three times for
+[release staging](../../design/upgrade-interruption-review.md#release-files-during-interrupted-staging),
+issuer history, journal review, inventory and retained evidence. The
+mount-alias case skipped in that container and passed three times in its
+dedicated fixture. Three [joint SQL and Linux runs](../../reports/joint-inventory-2026-12-16.md#fleet-coverage-at-the-final-comparison)
+also passed, including ordinary, paired, warm and four-owner inventories.
+
+The [checkpoint session](../../design/upgrade-issuer-storage.md#restored-checkpoint-session)
+drift test and both cross-cluster publication tests each passed three times
+under the race detector with local PostgreSQL 16.16. Both publication tests
+use separate clusters on the same host. Independent custody, installed
+recovery and permission to remove archived records remain outstanding.
+
+### Recovery and Android runtime evidence on 16 December
+
+- A [scheduled recovery](../../reports/scheduled-fenced-2026-12-16.md#reconstructing-published-disks-after-source-removal)
+  at `2e30c8d84` reconstructed and rehashed two synthetic 128 MiB disks
+  on three runs after source removal. Each retry first refused missing
+  chunks without creating the target schema or writing keys or a receipt.
+- At `3f7987117`, [Android acceptance](../../runbooks/android-managed-acceptance.md)
+  rejected cycle 1 readiness, exposure and clock data replayed at cycle
+  100. The observer and driver now check disk ownership and the current
+  operation. Seven focused race tests passed three times, including the
+  Python adapter. All 20 Python observer tests passed. These were fixtures.
+  The [retained root image](../../reports/android-builder-2026-12-15.md#readback-against-the-updated-guest)
+  still contains the previous agent.
+- At `afc28ff1c` and `ea9fc418d`, the [offline import check](../../../internal/checkpointpublication/import_marker.go)
+  required a previously retained version and digest for the oldest protected
+  consumer. The local MinIO compliance bucket preserved its version history
+  across claim and running-state replay and refused a substituted version.
+  Synthetic tests also checked that no write was attempted. After a local
+  storage refusal and compiler cache cleanup, 74 integration-tagged tests
+  passed with PostgreSQL and MinIO under the race detector. The node
+  revocation test again confirmed independent storage access persists.
+  Remote suspend remains disabled. No real guest memory was uploaded.

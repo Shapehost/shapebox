@@ -192,3 +192,17 @@ separately and page-cache residency checked per sample. `interaction-latency-cli
 measures terminal echo and desktop pointer-to-frame latency through the product
 routes. Both are NOT DRILLED; see
 [the runbook](../../docs/runbooks/m0-baseline-measurement-tools.md).
+
+
+The boot timing harness reserves a new run directory, sample directory and
+cgroup leaf exclusively. It pins their identities and the namespace after
+a successful creation reply. It checks each identity before removal and
+verifies absence afterwards. After the process check, it rechecks the
+cgroup identity and removes the leaf first. If that removal fails or
+cannot be confirmed, the namespace and run files remain for review.
+If the run directory cannot be removed, the receipt
+records a failed run even when individual samples passed. Keep the lab
+exclusive through cleanup. The checks cannot prevent simultaneous renames
+by another privileged writer. Offline tests use fake cgroup files and
+namespace paths. Verify that the pinned jailer configures the reserved
+leaf on the next authorized installation before using any timing results.

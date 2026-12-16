@@ -1,6 +1,6 @@
 """Managed historical-collection loop checks using owned local stubs only."""
 import json
-import stat
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,14 +19,23 @@ class HistoricalLoopTests(unittest.TestCase):
             active={'cycle':-1,'counter':100000,'collected':False}
             runtime=dict(pid=123,start_ticks=456,cgroup_device=28,cgroup_inode=789,operation_id='e'*32)
             strategy=SimpleNamespace(cycles=2,collect_historical=True,progress={},progress_path=base/'progress.json')
+            jail=base/first['operation_id']/'persistent-disks'/runtime['operation_id']/'jails'/'firecracker'/runtime['operation_id']/'root'
+            jail.mkdir(parents=True)
+            files={'memory':jail/'checkpoint-memory.bin','state':jail/'checkpoint-state.bin'}
+            artifacts={}
+            for kind,path in files.items():
+                data=kind.encode()[:1]*4096
+                path.write_bytes(data)
+                path.chmod(0o444)
+                artifacts[kind]=dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())
             def suspend(cycle,cli,current):
                 active['cycle']=cycle
                 cid=str(cycle+1)*32
-                rows[cid]=dict(id=cid,state='suspended',suspend_receipt=dict(manifest=dict(source=dict(guest_boot_id=BOOT)),source_exit=dict(runtime=runtime)))
+                rows[cid]=dict(id=cid,state='suspended',suspend_receipt=dict(manifest=dict(checkpoint_id=cid,source=dict(guest_boot_id=BOOT),artifacts=artifacts),source_exit=dict(runtime=runtime)))
                 return rows[cid]
             def resume(cycle,cli,suspended):
                 row=rows[suspended['id']]
-                row.update(state='running',resume_command=dict(version=5,action='machine.resume',checkpoint_resume=dict(manifest=dict(artifacts=dict(memory=dict(bytes=4096),state=dict(bytes=4096))))),resume_receipt=dict(runtime=runtime))
+                row.update(state='running',resume_command=dict(version=5,action='machine.resume',checkpoint_resume=dict(manifest=dict(row['suspend_receipt']['manifest'],checkpoint_id='f'*32 if failure=='wrong_id' else row['id']))),resume_receipt=dict(runtime=runtime))
                 return row
             strategy.suspend,strategy.resume=suspend,resume
             strategy.after_resume=lambda cycle,current:None
@@ -41,6 +50,18 @@ class HistoricalLoopTests(unittest.TestCase):
                 requests.append((route,body))
                 if route.endswith('/collect'):
                     cid=route.split('/')[-2];active['collected']=True
+                    if failure in ('backing_replaced','memory_replaced'):
+                        # Replace on both admission and replay with identical bytes.
+                        target=files['state' if failure=='backing_replaced' else 'memory']
+                        other=jail/'other'
+                        other.write_bytes(target.read_bytes())
+                        other.chmod(0o444)
+                        other.replace(target)
+                    if failure in files:
+                        victim=files[failure]
+                        victim.chmod(0o644)
+                        victim.write_bytes(b'X'*4096)
+                        victim.chmod(0o444)
                     rows[cid].update(state='retired',collect_receipt=dict(artifacts_removed=True,backing_removed=failure!='missing_backing'))
                     command={'operation_id':'e'*32}
                     if failure=='replay' and sum(r[0]==route for r in requests)>1:command={'operation_id':'f'*32}
@@ -60,10 +81,11 @@ class HistoricalLoopTests(unittest.TestCase):
                 action=args[2]
                 if action=='checkpoint':result=rows[args[args.index('--checkpoint')+1]]
                 elif action=='checkpoint-delete':
+                    for path in files.values():path.unlink(missing_ok=True)
                     cid=str(active['cycle']+1)*32;rows[cid].update(state='retired',cleanup_receipt=dict(artifacts_removed=True));result=dict(checkpoint=rows[cid])
                 else:raise AssertionError(action)
                 return SimpleNamespace(returncode=0,stdout=json.dumps(result).encode(),stderr=b'')
-            original_read,original_stat,original_lstat=Path.read_text,Path.stat,Path.lstat
+            original_read,original_stat=Path.read_text,Path.stat
             def read(path,*args,**kwargs):
                 if str(path)=='/proc/123/stat':return '123 (owned process) '+' '.join(['S']+['0']*18+[str(457 if failure=='pid_reused' else 456)])
                 if str(path)=='/proc/123/cgroup':return '0::/owned\n'
@@ -72,11 +94,7 @@ class HistoricalLoopTests(unittest.TestCase):
             def stat_path(path,*args,**kwargs):
                 if str(path)=='/sys/fs/cgroup/owned':return SimpleNamespace(st_dev=28,st_ino=790 if failure=='cgroup_replaced' else 789)
                 return original_stat(path,*args,**kwargs)
-            def lstat(path,*args,**kwargs):
-                if path.name in ('checkpoint-memory.bin','checkpoint-state.bin'):
-                    return SimpleNamespace(st_mode=stat.S_IFREG|0o444,st_size=4096,st_dev=8,st_ino=101 if failure=='backing_replaced' and active['collected'] else 100)
-                return original_lstat(path,*args,**kwargs)
-            with patch.object(fixture.subprocess,'run',side_effect=cli),patch.object(fixture,'exited',return_value=True),patch.object(fixture.time,'time',return_value=1000),patch.object(Path,'read_text',read),patch.object(Path,'stat',stat_path),patch.object(Path,'lstat',lstat):
+            with patch.object(fixture.subprocess,'run',side_effect=cli),patch.object(fixture,'exited',return_value=True),patch.object(fixture.time,'time',return_value=1000),patch.object(Path,'read_text',read),patch.object(Path,'stat',stat_path):
                 fixture.run(execute=execute,request=request,wait=lambda fn,*args,**kwargs:fn(),state=state,roots=base,endpoint='/machines',project='f'*32,first=first,peer={'id':'d'*32},vmctl='/owned/shapebox',common=[],sql=queries.append,progress=progress,cycle_strategy=strategy)
             self.journal_calls=journal_calls
             return progress,requests,queries,json.loads(strategy.progress_path.read_text())
@@ -84,6 +102,10 @@ class HistoricalLoopTests(unittest.TestCase):
         progress,requests,queries,saved=self.run_loop()
         self.assertTrue(progress['completed']);self.assertTrue(saved['managed_checkpoint']['completed'])
         self.assertEqual(len(progress['cycles']),2)
+        self.assertEqual(progress['backing_check'], 'sha256-v1')
+        for row in saved['managed_checkpoint']['cycles']:
+            self.assertIs(row['backing_rehashed'], True)
+            self.assertGreaterEqual(row['timing_seconds']['backing_rehash'], 0)
         self.assertEqual([route for route,body in requests if route.endswith('/collect')],['/v1/projects/'+'f'*32+'/checkpoints/'+'1'*32+'/collect']*2)
         self.assertNotIn('previous_collection',progress['cycles'][0])
         self.assertTrue(progress['cycles'][1]['previous_collection']['backing_removed'])
@@ -107,7 +129,18 @@ class HistoricalLoopTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'runtime identity changed'):self.run_loop('pid_reused')
     def test_cgroup_replacement_rejected(self):
         with self.assertRaisesRegex(RuntimeError,'cgroup changed'):self.run_loop('cgroup_replaced')
+    def test_wrong_checkpoint_refused(self):
+        with self.assertRaisesRegex(RuntimeError,'Backing checkpoint identity'):
+            self.run_loop('wrong_id')
+
+    def test_same_size_corruption_after_collection(self):
+        for kind in ('memory','state'):
+            with self.subTest(kind=kind), self.assertRaisesRegex(RuntimeError,'backing digest'):
+                self.run_loop(kind)
+
     def test_current_backing_replacement_rejected(self):
-        with self.assertRaisesRegex(RuntimeError,'current immutable backing'):self.run_loop('backing_replaced')
+        for failure in ('backing_replaced','memory_replaced'):
+            with self.subTest(failure=failure), self.assertRaisesRegex(RuntimeError,'current immutable backing'):
+                self.run_loop(failure)
 
 if __name__=='__main__':unittest.main()
