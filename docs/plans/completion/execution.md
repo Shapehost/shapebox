@@ -4513,3 +4513,14 @@ and seven pending-write pipe tests. Three start and authorized stop
 boundary tests passed with race detection and simulated managers.
 Live qualification, installed cancellation and pending-write recovery
 remain open.
+
+### Stop verification across processes on 17 December 2026
+
+At `398e82b86`, the [joint test](../../design/authorized-stop-retry.md#one-approval-across-processes)
+passed with a race-enabled PostgreSQL 16.16 parent and an isolated Linux
+ARM64 helper. All 40 disk cases passed, including refusal of a signature
+predating the challenge. Three shuffled race runs passed the approval
+suite and eight transaction interleavings. The disposable database and
+container were removed. The guest and timeout were simulated. No second
+shutdown occurred, no terminal was published and all reservations stayed
+held in the joint test. LNX-24 remains open and retry stays disabled.
