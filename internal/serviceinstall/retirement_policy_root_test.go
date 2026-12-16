@@ -283,9 +283,40 @@ func rootReplayPaths(p Plan) []string {
 	return []string{p.Config.Installer.DataDir, configRoot, releaseRoot, "/var/lib/shapebox-node", unitPath(nodeUnitName), unitPath(helperUnitName)}
 }
 
+// The fixture writes the original split installer's v1 struct directly.
+// Exercise replay with all other installed bytes and ownership intact.
+func (f rootReplayFixture) checkIntentReplay(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(f.journal, "intent.json")
+	raw, err := os.ReadFile(path)
+	if err != nil || string(raw) != string(installIntentBytes(f.plan)) {
+		t.Fatal("original v1 writer and current writer disagree", err)
+	}
+	for name, changed := range map[string]string{
+		"duplicate uid":    strings.Replace(string(raw), `"uid":`, `"uid":0,"uid":`, 1),
+		"case alias":       strings.Replace(string(raw), `"version"`, `"Version"`, 1),
+		"trailing newline": string(raw) + "\n",
+		"other plan":       string(installIntentBytes(Plan{Digest: strings.Repeat("a", 64)})),
+	} {
+		t.Run(name, func(t *testing.T) {
+			mustWrite(t, path, []byte(changed), 0600)
+			result, err := f.replayToServices(t)
+			if !errors.Is(err, ErrRecoveryRequired) || result.Replayed || result.Status != "Incomplete" {
+				t.Fatalf("changed intent reached service health: %v %+v", err, result)
+			}
+			if after, err := os.ReadFile(path); err != nil || string(after) != changed {
+				t.Fatal("refusal changed the intent", err)
+			}
+		})
+	}
+	// The caller replays the original journal through the health boundary.
+	mustWrite(t, path, raw, 0600)
+}
+
 func TestRetirementPolicyReplayOnHost(t *testing.T) {
 	requireDisposableRoot(t, rootReplayPaths(envelopeFixture())...)
 	f := newRootReplayFixture(t, true)
+	f.checkIntentReplay(t)
 	p := f.plan
 	reached := func(name string) {
 		t.Helper()
@@ -354,6 +385,7 @@ func TestRetirementPolicyReplayOnHost(t *testing.T) {
 func TestRetirementPolicyLegacyReplayOnHost(t *testing.T) {
 	requireDisposableRoot(t, rootReplayPaths(envelopeFixture())...)
 	f := newRootReplayFixture(t, false)
+	f.checkIntentReplay(t)
 	if result, e := f.replayToServices(t); errors.Is(e, ErrRecoveryRequired) || !result.Replayed || result.ResumeRetirementPolicy != nil {
 		t.Fatal("legacy install no longer replays", e)
 	}
