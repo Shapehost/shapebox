@@ -179,6 +179,14 @@ func (c *Client) consumeEvents(ctx context.Context, project, operation string, c
 func readOperationEvents(body io.Reader, project, operation string, cursor *string, revision *int64, refresh func(int64) (bool, error)) (bool, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 2049), 2049)
+	// ScanLines also yields the final fragment on EOF or a read error. Count
+	// it against the frame bound, but only parse newline-terminated fields.
+	var fragment bool
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		advance, line, err := bufio.ScanLines(data, atEOF)
+		fragment = advance > 0 && data[advance-1] != '\n'
+		return advance, line, err
+	})
 	fields := make(map[string]string, 3)
 	size, frames := 0, 0
 	prefix := "v1:" + base64.RawURLEncoding.EncodeToString([]byte(project)) + ":" + base64.RawURLEncoding.EncodeToString([]byte(operation)) + ":"
@@ -187,6 +195,9 @@ func readOperationEvents(body io.Reader, project, operation string, cursor *stri
 		size += len(line) + 1
 		if size > 2048 {
 			return false, errors.New("operation event frame exceeds bound")
+		}
+		if fragment {
+			continue
 		}
 		if line == "" {
 			if len(fields) != 0 {

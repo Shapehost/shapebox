@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -49,6 +51,51 @@ func TestOperationEventParserScopedContiguousBounded(t *testing.T) {
 		})
 	}
 }
+func TestOperationEventEveryTruncationReplays(t *testing.T) {
+	first, next := eventFixture("p", "op", 0), eventFixture("p", "op", 1)
+	for _, ending := range []error{nil, io.ErrUnexpectedEOF} {
+		for cut := 0; cut < len(next); cut++ {
+			var body io.Reader = strings.NewReader(first + next[:cut])
+			if ending != nil {
+				body = io.MultiReader(body, iotest.ErrReader(ending))
+			}
+			cursor, revision, calls := "", int64(-1), 0
+			refresh := func(rev int64) (bool, error) {
+				if rev != int64(calls) {
+					t.Fatalf("cut %d: unexpected refresh %d", cut, rev)
+				}
+				calls++
+				return false, nil
+			}
+			done, err := readOperationEvents(body, "p", "op", &cursor, &revision, refresh)
+			var want error
+			if ending != nil {
+				want = errEventTransport
+			}
+			if done || err != want || calls != 1 || revision != 0 || cursor != "v1:cA:b3A:0" {
+				t.Fatalf("cut %d ending %v: cursor=%q revision=%d refreshes=%d done=%v err=%v", cut, ending, cursor, revision, calls, done, err)
+			}
+			done, err = readOperationEvents(strings.NewReader(next), "p", "op", &cursor, &revision, refresh)
+			if done || err != nil || calls != 2 || revision != 1 || cursor != "v1:cA:b3A:1" {
+				t.Fatalf("cut %d ending %v: replay cursor=%q revision=%d refreshes=%d done=%v err=%v", cut, ending, cursor, revision, calls, done, err)
+			}
+		}
+	}
+}
+
+func TestOperationEventMalformedCompletedLinesAndOversizeTail(t *testing.T) {
+	for _, tail := range []string{"id\n", "event\r\n", "unknown: value\n", "id: one\nid: two\n", strings.Repeat("x", 2049), ": comment\n" + strings.Repeat("x", 2040)} {
+		cursor, revision := "", int64(-1)
+		_, err := readOperationEvents(strings.NewReader(tail), "p", "op", &cursor, &revision, func(int64) (bool, error) {
+			t.Fatal("unexpected refresh")
+			return false, nil
+		})
+		if err == nil || errors.Is(err, errEventTransport) || cursor != "" || revision != -1 {
+			t.Fatalf("invalid tail of length %d accepted: %v", len(tail), err)
+		}
+	}
+}
+
 func TestOperationEventCursorAdvancesOnlyAfterSnapshot(t *testing.T) {
 	cursor := ""
 	revision := int64(-1)
