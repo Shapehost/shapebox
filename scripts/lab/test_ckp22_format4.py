@@ -84,6 +84,42 @@ class Format4(unittest.TestCase):
                 self.assertEqual(changed['observer']['changed_fields'], ['kernel'])
                 self.assertFalse(changed['agree'])
 
+    def test_mountinfo_uses_only_lf_and_ascii_space(self):
+        for data in (DATA, LAB_DATA):
+            text = observer.derive(self.original, data).decode('ascii')
+            with self.subTest(data=data), patch.object(old, 'payload_text', return_value=text):
+                f, values = self.fixture(data)
+                table = f.root / 'proc/self/mountinfo'
+                baseline = table.read_bytes()
+                for space in ('\u2028'.encode(), '\u00a0'.encode(), b'\r', b'\xff'):
+                    with self.subTest(space=space):
+                        # A separator in a bind root must not hide the real target.
+                        # A suffix on another target must not create an exact match.
+                        table.write_bytes(baseline + b'90 22 0:5 /lab' + space + b'/fc ' + bytes(f.fc) +
+                                          b' ro shared:1 - xfs /dev/vdb rw\n91 22 0:5 / ' + bytes(f.jailer) +
+                                          space + b'suffix rw - xfs /dev/vdb rw\n')
+                        artifacts = f.doc(values)['inputs']['artifacts']
+                        self.assertIs(artifacts['firecracker']['mount_point'], True)
+                        self.assertIs(artifacts['jailer']['mount_point'], False)
+
+    def test_unreliable_mountinfo_refuses_without_claiming_absence(self):
+        text = observer.derive(self.original, DATA).decode('ascii')
+        with patch.object(old, 'payload_text', return_value=text):
+            f, values = self.fixture(DATA)
+            table = f.root / 'proc/self/mountinfo'
+            baseline = table.read_bytes()
+            for raw in (b'', baseline[:-1], baseline + b'malformed\n',
+                        baseline + b'90 22 0:5 / relative rw - xfs /dev/vdb rw\n',
+                        baseline + b'90 22 0:5 / /shift /target rw - xfs /dev/vdb rw\n',
+                        baseline + b'90 22 0:5 / /target\x00 rw - xfs /dev/vdb rw\n'):
+                with self.subTest(raw=raw):
+                    table.write_bytes(raw)
+                    doc = f.doc(values, code=3)
+                    self.assertEqual(doc['observation'], 'refused')
+                    self.assertEqual(doc['problems'], ['mountinfo: ValueError'])
+                    for name in ('firecracker', 'jailer'):
+                        self.assertIsNone(doc['inputs']['artifacts'][name]['mount_point'])
+
     def test_missing_unit_and_failed_query_refuse(self):
         text = observer.derive(self.original, DATA).decode('ascii')
         with patch.object(old, 'payload_text', return_value=text):
