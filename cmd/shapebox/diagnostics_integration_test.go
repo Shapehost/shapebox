@@ -68,8 +68,20 @@ func TestDiagnosticsPostgreSQLExcludesTenantData(t *testing.T) {
 	check := func(limit, ledger, floor, aggregates, recent string, count int) {
 		t.Helper()
 		var out bytes.Buffer
-		if err := run([]string{"diagnostics", "--config", path, "--operations", limit}, &out); err != nil {
+		args := []string{"diagnostics", "--config", path, "--operations", limit}
+		if err := run(args, &out); err != nil {
 			t.Fatal(err)
+		}
+		assertNoDiagnosticsSecrets(t, out.String(), parsed.Password, schema)
+		out.Reset()
+		err := run(append(args, "--require-reads"), &out)
+		wantSuccess := ledger == "current" && floor == "ok" && aggregates == "ok" &&
+			(recent == "ok" || limit == "0")
+		if (err == nil) != wantSuccess {
+			t.Fatalf("unexpected required reads outcome for %s/%s/%s/%s: %v", ledger, floor, aggregates, recent, err)
+		}
+		if err != nil {
+			assertNoDiagnosticsSecrets(t, err.Error(), parsed.Password, schema, "SQLSTATE")
 		}
 		assertNoDiagnosticsSecrets(t, out.String(), parsed.Password, schema, "SQLSTATE", "does not exist")
 		var result controlPlaneBundle
@@ -152,6 +164,7 @@ func TestDiagnosticsPostgreSQLExcludesTenantData(t *testing.T) {
 	}
 	rename("ALTER TABLE operations RENAME COLUMN revision TO unavailable_revision")
 	check("10", "current", "ok", "ok", "failed", 0)
+	check("0", "current", "ok", "ok", "disabled", 0)
 	rename("ALTER TABLE operations RENAME COLUMN unavailable_revision TO revision")
 	rename("ALTER TABLE outbox_events RENAME COLUMN delivered_at TO unavailable_delivery")
 	check("10", "current", "ok", "failed", "ok", 2)

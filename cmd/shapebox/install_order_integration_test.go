@@ -130,6 +130,15 @@ func TestDiagnosticsPartialRuntimeRead(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertNoDiagnosticsSecrets(t, out.String(), path, f.Schema, f.RuntimeRole, f.OwnerRole, "SQLSTATE", "permission denied")
+		out.Reset()
+		err := run([]string{"diagnostics", "--config", path, "--operations", "0", "--require-reads"}, &out)
+		if (err == nil) != (step.read == "ok") {
+			t.Fatalf("required reads with aggregate status %s: %v", step.read, err)
+		}
+		if err != nil {
+			assertNoDiagnosticsSecrets(t, err.Error(), path, f.Schema, f.RuntimeRole, f.OwnerRole, "SQLSTATE", "permission denied")
+		}
+		assertNoDiagnosticsSecrets(t, out.String(), path, f.Schema, f.RuntimeRole, f.OwnerRole, "SQLSTATE", "permission denied")
 		var result controlPlaneBundle
 		if err := json.Unmarshal(out.Bytes(), &result); err != nil {
 			t.Fatal(err)

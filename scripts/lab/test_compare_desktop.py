@@ -7,11 +7,13 @@ from pathlib import Path
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+import capture_linux_inputs as capture
 import compare_desktop as c
 
 HELLO = 'Package: hello\nArchitecture: amd64\nVersion: 2.10-3build1\n\n'
@@ -151,10 +153,58 @@ class Desktop(unittest.TestCase):
         self.assertEqual(result['ldd_comparison'], 'addresses_only')
         self.assertEqual(result['normalization_differences']['data.ext4'], ['image_before_sha256'])
 
+    def test_capture_cli_keeps_raw_evidence_and_checks_verifier_pin(self):
+        def run(root, pin, code):
+            result = subprocess.run([sys.executable, '-IB', capture.__file__, str(root),
+                                     '--sums-sha256', pin], capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, code, result.stderr)
+            if code:
+                self.assertEqual(result.stdout, b'')
+            return result.stdout
+
+        listing = self.right / 'mke2fs-ldd.txt'
+        listing.write_bytes(b'/lib/a (0x1234)\n')
+        left_pin = sha(self.left / 'SHA256SUMS')
+        run(self.right, left_pin, 2)  # stale raw digest
+        reseal(self.right)
+        right_pin = sha(self.right / 'SHA256SUMS')
+        run(self.right, left_pin, 2)  # wrong verifier pin
+        before = {p: sha(p) for p in self.right.iterdir() if p.is_file()}
+        view = run(self.right, right_pin, 0)
+        self.assertEqual(view, run(self.left, left_pin, 0))
+        self.assertEqual(before, {p: sha(p) for p in self.right.iterdir() if p.is_file()})
+        self.assertEqual(self.run_cli(1)['ldd_comparison'], 'addresses_only')
+        listing.unlink()
+        run(self.right, right_pin, 2)
+
+    def test_capture_keeps_minimal_inputs_and_order(self):
+        root = self.left
+
+        def project(rows):
+            build = root / 'build-inputs.sha256'
+            build.write_text(''.join(f'{digest}  {name}\n' for name, digest in rows))
+            checks = {name: sha(root / name) for name in c.LOCAL - {'mke2fs.conf'}}
+            checks['build-inputs.sha256'] = sha(build)
+            write_sums(root / 'SHA256SUMS', checks)
+            return capture.capture(root, sha(root / 'SHA256SUMS'))
+
+        rows = list(c.sums(root / 'build-inputs.sha256').items())
+        names = ('verified_package_cache.py', 'verified_snapshot_cache.py', 'linux_snapshot_pins.json')
+        rows.extend((name, '4' * 64) for name in names)
+        expected = project(rows)
+        self.assertEqual([name for name, _ in expected['build_inputs']], [name for name, _ in rows])
+        self.assertNotEqual(project(rows[::-1]), expected)
+        self.assertNotEqual(project(rows[:-1] + [(names[-1], '5' * 64)]), expected)
+        for invalid in (rows + rows[:1], [(k, v) for k, v in rows if k != c.MK],
+                        [(k, '8' * 64 if k == 'mke2fs-ldd.txt' else v) for k, v in rows]):
+            with self.assertRaises(ValueError):
+                project(invalid)
+
     def test_loader_metadata_preserves_everything_but_addresses(self):
         left = '\tlinux-vdso.so.1 (0x1234)\n\tliba.so => /lib/a (0xabcd)\n'
         (self.left / 'mke2fs-ldd.txt').write_bytes(left.encode())
         reseal(self.left)
+        original = capture.capture(self.left, sha(self.left / 'SHA256SUMS'))
         moved = left.replace('1234', 'FF').replace('abcd', '56789')
         for change, listing in (
             ('addresses_only', moved),
@@ -170,11 +220,15 @@ class Desktop(unittest.TestCase):
                 reseal(self.right)
                 result = self.run_cli(1)
                 self.assertEqual(result['ldd_comparison'], change)
+                captured = capture.capture(self.right, sha(self.right / 'SHA256SUMS'))
+                self.assertEqual(captured == original, change == 'addresses_only')
                 self.assertEqual(result['image_differences'], [])
                 self.assertIn('mke2fs-ldd.txt', result['metadata_differences'])
         (self.right / 'mke2fs-ldd.txt').write_text(moved.replace('/lib/a', '/lib/b'))
         reseal(self.right)
         self.assertIn('ldd dependency mismatch', self.run_cli(2))
+        with self.assertRaisesRegex(ValueError, 'ldd dependency mismatch'):
+            capture.capture(self.right, sha(self.right / 'SHA256SUMS'))
 
     def test_changed_bytes_and_stale_report(self):
         image = self.right / 'data.ext4'

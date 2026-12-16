@@ -286,7 +286,11 @@ cat /ABS/PRIVATE/operator-password /ABS/PRIVATE/foreign-password | \
 `--state-dir` and `--output` must not already exist. Every run gets fresh client
 state and fresh evidence. For M0-10, repeat with `"cycles": 100` and new
 directories. The driver has no overall deadline. Plan the 100-cycle window from
-the per-cycle median of the 2-cycle run; do not estimate it in advance.
+the `checkpoint_cycle` median of a successful installed 2-cycle run on the
+same configuration. The two-sample median is the midpoint of the two
+durations. Only cycle 2 collects an earlier checkpoint. Check the longer
+sample and allow for 99 collections, setup, teardown and timing variation
+before reserving a window. A failed trial or simulation cannot size it.
 
 ## Expected output
 
@@ -302,7 +306,7 @@ and the same files. The output directory contains:
 - `report.json`: run identity (origin, project, template, machine/fork/snapshot
   IDs, node, APK/observer pins, driver VCS revision), every assertion with its
   observed value and time, staged readiness timings per phase (`cold`, `fork`,
-  `cold_restart`), per-cycle suspend/resume/verify/collect seconds, clock samples and skew,
+  `cold_restart`), per-cycle suspend/dwell/resume/verify/collect and total seconds, clock samples and skew,
   measurements, skipped steps, failures in order, and the teardown result.
 - `report.md`: the "Runtime and correctness results", staged readiness,
   "Measurements" and "Failure analysis and cleanup" sections of
@@ -323,12 +327,22 @@ Measurements, which fill the M0-11 Android baseline gaps when reviewed:
 stage, i.e. `sys.boot_completed`), `android_ready`, `android_api_describe`,
 `android_first_frame` (time to first frame), `android_cold_restart_ready`,
 `checkpoint_suspend`, `checkpoint_resume`, `checkpoint_resume_to_frame`,
-`checkpoint_collect`, `fork_restore_running`, and with `m6_04` also
+`checkpoint_collect`, `checkpoint_cycle`, `fork_restore_running`, and with `m6_04` also
 `graphics_swipe_to_frame`, `graphics_frame_interval`,
 `graphics_node_cpu_cores` and `concurrent_swipe_to_all_confirmed`.
 Each has min/median/max. p95 is
 given only with at least 20 samples. All values come from a single run on a
 single host, and the report must say so.
+
+### Reading the checkpoint cycle measurement
+
+`total_seconds` runs from just before the suspend request through the
+last input check and any collection. It includes the measured suspended
+wait (`dwell_seconds`). Resume-to-frame overlaps verification, so adding
+that measurement again would overstate elapsed time. Only successful
+cycles contribute to `checkpoint_cycle`. For an even sample count this
+metric averages the middle two sorted values. Existing metrics retain
+their nearest-rank convention. Older reports lack the cycle totals.
 
 ### Reading the M6-04 measurements
 
@@ -458,8 +472,9 @@ successful status and ordered assertions. A 100-cycle run must include
 100 suspend, resume and resume-to-frame samples and 99 collections.
 Collection starts in cycle 2. Suspend, resume and collection durations must
 match their per-cycle entries. Each resume-to-frame duration must be at
-least the time to observe the machine running in that cycle. Teardown
-must have completed successfully.
+least the time to observe the machine running in that cycle. The frame must
+arrive by the app state assertion for that cycle. Teardown must have
+completed successfully.
 The driver records the start admission before polling. A cold restart
 keeps the original disk owner and advances the machine generation with a
 fresh operation and assignment. The running inventory must match that
@@ -499,6 +514,43 @@ when the interval is wide.
 The driver repeats these checks before issuing a pass. Older version 1
 reports without the sample remain readable, but the skew alone cannot
 reconstruct the host interval. See the [clock tests](../reports/m0-10-checkpoint-identity-2026-12-14.md#resume-clock-evidence).
+
+For an offline consistency check, use the original driver output (up to
+8 MiB, including its final newline). Supply the digest recorded at capture,
+the run and admission IDs from independent records, and the planned values
+from the reviewed configuration. Use zero for omitted dwell or tolerance.
+
+```sh
+go run ./cmd/android-acceptance review-clock \
+  --report-sha256 "$REPORT_SHA256" --run "$RUN_ID" \
+  --machine "$MACHINE_ID" --owner "$SOURCE_CREATE_OPERATION_ID" \
+  --cycles 100 --dwell-seconds 5 --tolerance-ms 5000 < "$OUTPUT/report.json"
+```
+
+The driver and reviewer require each recorded dwell to reach the configured
+minimum (five seconds by default). The interval between the suspend
+and resume assertions must contain the entire measured dwell. The cycle
+must still leave time for verification and collection after the resume
+assertion. Both comparisons allow one nanosecond for rounding. A sequence
+of identical assertion timestamps cannot establish the dwell.
+Negative or overflowing dwell settings
+are refused. Both compare the expected tolerance and observed signed skew
+in each clock assertion with the raw sample. These readings measure guest
+wall time. They cannot establish guest uptime.
+
+The reviewer checks cycle order, operation coverage, phase timing and final
+cleanup assertions. It recomputes cycle, suspend, resume and collection
+summaries from the individual durations. The driver also retains every
+`checkpoint_resume_to_frame` value in cycle order, even above ten cycles.
+The reviewer recomputes that summary and checks each frame against the
+resume duration and the time available in its cycle. The final input and
+collection assertions must fall within one cycle duration of the suspend
+assertion. Reports missing individual frame times cannot pass this review.
+
+The reviewer cannot replay the observer scan. A two-cycle pilot
+reports `m0_10_count_met=false`. Even a consistent 100-cycle report yields
+`installed_acceptance=false` because this check alone cannot establish
+installed provenance or qualify the guest.
 
 ### Checkpoint receipt validation
 

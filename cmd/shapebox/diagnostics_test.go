@@ -145,3 +145,51 @@ func TestDiagnosticsOfflinePreviewConfiguration(t *testing.T) {
 		assertNoDiagnosticsSecrets(t, err.Error(), path)
 	}
 }
+
+func TestDiagnosticsRequireReadsPreservesPartialBundle(t *testing.T) {
+	path := writeDiagnosticsConfig(t, "postgres://user:"+diagnosticsSentinel+"@127.0.0.1:1/none?connect_timeout=1")
+	args := []string{"diagnostics", "--config", path, "--require-reads"}
+	var out bytes.Buffer
+	if err := run(append(args, "--offline"), &out); err == nil || err.Error() != diagnosticsUsage || out.Len() != 0 {
+		t.Fatal("offline cannot satisfy required reads")
+	}
+	err := run(args, &out)
+	if err == nil || !strings.Contains(err.Error(), "incomplete database diagnostics") {
+		t.Fatal("expected incomplete database diagnostics")
+	}
+	assertNoDiagnosticsSecrets(t, out.String()+err.Error(), path)
+	var bundle controlPlaneBundle
+	if json.Unmarshal(out.Bytes(), &bundle) != nil || bundle.Database.Status != "unavailable" ||
+		bundle.Database.RecentOperationsRead != "not_run" {
+		t.Fatal("missing redacted unavailable bundle")
+	}
+}
+
+func TestDiagnosticsRequireReadsChecksEveryStatus(t *testing.T) {
+	complete := databaseDiagnostics{
+		Status: "reachable", Schema: "current", ServerVersion: "16.16",
+		SecurityFloorRead: "ok", AggregatesRead: "ok", RecentOperationsRead: "ok",
+	}
+	if !complete.readsComplete(50) || complete.readsComplete(0) {
+		t.Fatal("operation read status must match requested limit")
+	}
+	for _, change := range []func(*databaseDiagnostics){
+		func(d *databaseDiagnostics) { d.Status = "skipped" },
+		func(d *databaseDiagnostics) { d.Schema = "drift" },
+		func(d *databaseDiagnostics) { d.ServerVersion = "unknown" },
+		func(d *databaseDiagnostics) { d.SecurityFloorRead = "failed" },
+		func(d *databaseDiagnostics) { d.AggregatesRead = "failed" },
+		func(d *databaseDiagnostics) { d.RecentOperationsRead = "failed" },
+		func(d *databaseDiagnostics) { d.RecentOperationsRead = "" },
+	} {
+		d := complete
+		change(&d)
+		if d.readsComplete(50) || d.readsComplete(0) {
+			t.Fatalf("accepted partial diagnostics: %+v", d)
+		}
+	}
+	complete.RecentOperationsRead = "disabled"
+	if complete.readsComplete(50) || !complete.readsComplete(0) {
+		t.Fatal("disabled recent reads require zero limit")
+	}
+}

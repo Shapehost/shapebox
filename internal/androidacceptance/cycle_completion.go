@@ -22,6 +22,37 @@ func (r *Report) checkCycleEvidence() error {
 	if !ok || !slices.Equal(operations, r.scannedOperations) {
 		return fmt.Errorf("teardown operation list differs from observer scan")
 	}
+	for _, metric := range []string{"checkpoint_cycle", "checkpoint_suspend", "checkpoint_resume", "checkpoint_resume_to_frame", "checkpoint_collect"} {
+		want := n
+		if metric == "checkpoint_collect" {
+			want--
+		}
+		v := r.samples[metric]
+		if len(v) != want {
+			return fmt.Errorf("%s has %d samples, expected %d", metric, len(v), want)
+		}
+		for _, s := range v {
+			if s <= 0 || math.IsNaN(s) || math.IsInf(s, 0) {
+				return fmt.Errorf("invalid %s duration", metric)
+			}
+		}
+	}
+
+	for i, c := range r.Cycles {
+		if c.TotalSeconds != r.samples["checkpoint_cycle"][i] ||
+			c.SuspendSeconds != r.samples["checkpoint_suspend"][i] || c.ResumeSeconds != r.samples["checkpoint_resume"][i] ||
+			(i > 0 && c.CollectSeconds != r.samples["checkpoint_collect"][i-1]) {
+			return fmt.Errorf("inconsistent timing at cycle %d", i+1)
+		}
+	}
+	return r.checkSequence(operations, r.samples["checkpoint_resume_to_frame"], r.minimumDwell)
+}
+
+// checkSequence checks the evidence shared by live and archived reports.
+func (r *Report) checkSequence(operations []string, frames []float64, minimumDwell float64) error {
+	if len(frames) != len(r.Cycles) {
+		return fmt.Errorf("expected one frame time per cycle")
+	}
 	scanPosition := make(map[string]int, len(operations))
 	for i, op := range operations {
 		if !operationID.MatchString(op) || scanPosition[op] != 0 {
@@ -39,22 +70,6 @@ func (r *Report) checkCycleEvidence() error {
 		}
 		previous = position
 	}
-	for _, metric := range []string{"checkpoint_suspend", "checkpoint_resume", "checkpoint_resume_to_frame", "checkpoint_collect"} {
-		want := n
-		if metric == "checkpoint_collect" {
-			want--
-		}
-		v := r.samples[metric]
-		if len(v) != want {
-			return fmt.Errorf("%s has %d samples, expected %d", metric, len(v), want)
-		}
-		for _, s := range v {
-			if s <= 0 || math.IsNaN(s) || math.IsInf(s, 0) {
-				return fmt.Errorf("invalid %s duration", metric)
-			}
-		}
-	}
-
 	steps := []string{"suspend", "resume", "binder_display_ready", "same_incarnation", "adb_loopback_only", "clock", "display", "app_state", "input_after_resume", "collect"}
 	// The driver records elapsed time synchronously. Equal timestamps are
 	// possible at the clock's resolution. Setup and teardown have no cycle
@@ -73,6 +88,7 @@ func (r *Report) checkCycleEvidence() error {
 	finalSteps := []string{"teardown.checkpoint_delete", "teardown.deleted", "teardown.leaks"}
 	seen := map[string]bool{}
 	cursor := 0
+	cycleTime := 0.0
 	for i, c := range r.Cycles {
 		if c.Cycle != i+1 || c.CheckpointID == "" || seen[c.CheckpointID] || !c.Passed || len(c.Failures) != 0 || c.ClockSkewMS == nil {
 			return fmt.Errorf("incomplete or repeated evidence at cycle %d", i+1)
@@ -91,12 +107,22 @@ func (r *Report) checkCycleEvidence() error {
 			return fmt.Errorf("missing or out-of-order resume operation at cycle %d", c.Cycle)
 		}
 		previous = scanPosition[c.ResumeOperationID]
-		if c.SuspendSeconds != r.samples["checkpoint_suspend"][i] || c.ResumeSeconds != r.samples["checkpoint_resume"][i] ||
-			r.samples["checkpoint_resume_to_frame"][i] < c.ResumeSeconds ||
-			c.VerifySeconds <= 0 || math.IsNaN(c.VerifySeconds) || math.IsInf(c.VerifySeconds, 0) ||
-			(i == 0 && c.CollectSeconds != 0) || (i > 0 && c.CollectSeconds != r.samples["checkpoint_collect"][i-1]) {
-			return fmt.Errorf("inconsistent timing at cycle %d", i+1)
+		// All phases are sequential. Resume-to-frame overlaps verification,
+		// so it bounds the total separately instead of being added twice.
+		// Allow one nanosecond per cycle for conversion to float seconds.
+		cycleTime += c.TotalSeconds
+		if frames[i] < c.ResumeSeconds {
+			return fmt.Errorf("frame before resume at cycle %d", i+1)
 		}
+		active := max(c.ResumeSeconds+c.VerifySeconds, frames[i])
+		if c.DwellSeconds <= 0 || math.IsNaN(c.DwellSeconds) || c.DwellSeconds < minimumDwell ||
+			c.SuspendSeconds <= 0 || c.ResumeSeconds <= 0 || c.VerifySeconds <= 0 || math.IsNaN(c.VerifySeconds) ||
+			(i == 0 && c.CollectSeconds != 0) || (i > 0 && c.CollectSeconds <= 0) ||
+			c.TotalSeconds+1e-9 < c.SuspendSeconds+c.DwellSeconds+active+c.CollectSeconds ||
+			cycleTime > duration+float64(i+1)*1e-9 {
+			return fmt.Errorf("inconsistent total duration at cycle %d", i+1)
+		}
+		var suspendedAt float64
 		for _, step := range steps {
 			if step == "collect" && i == 0 {
 				continue
@@ -109,6 +135,32 @@ func (r *Report) checkCycleEvidence() error {
 			}
 			if cursor == len(r.Assertions) || r.Assertions[cursor].Cycle != c.Cycle || r.Assertions[cursor].ID != "M0-10."+step {
 				return fmt.Errorf("expected %s at cycle %d", step, c.Cycle)
+			}
+			a := r.Assertions[cursor]
+			switch step {
+			case "suspend":
+				suspendedAt = a.AtSecond
+			case "resume":
+				// The assertions enclose the entire measured sleep, but the
+				// resume assertion precedes the end of the resume timer.
+				// Verification and collection both follow the assertion.
+				gap := a.AtSecond - suspendedAt
+				if gap <= 0 || gap+1e-9 < c.DwellSeconds || gap+c.VerifySeconds+c.CollectSeconds > c.TotalSeconds+1e-9 {
+					return fmt.Errorf("inconsistent suspend-to-resume interval at cycle %d", c.Cycle)
+				}
+			case "app_state":
+				if a.AtSecond-suspendedAt+1e-9 < c.DwellSeconds+frames[i] {
+					return fmt.Errorf("frame after app state assertion at cycle %d", c.Cycle)
+				}
+			case "input_after_resume", "collect":
+				if a.AtSecond-suspendedAt > c.TotalSeconds+1e-9 {
+					return fmt.Errorf("%s outside cycle %d", step, c.Cycle)
+				}
+			case "clock":
+				if !a.Passed || a.Expected != fmt.Sprintf("guest realtime within %dms of host after resume", r.ClockToleranceMS) ||
+					a.Observed != fmt.Sprintf("skew %dms", *c.ClockSkewMS) {
+					return fmt.Errorf("inconsistent clock assertion at cycle %d", c.Cycle)
+				}
 			}
 			cursor++
 		}

@@ -85,3 +85,37 @@ Run the local synthetic tests from the repository root with
 ```sh
 python3 -I -B -m unittest discover -s scripts/lab -p test_compare_desktop.py
 ```
+
+## Capture repeatable formatter inputs
+
+For each new minimal or desktop build, retain the original candidate
+and its successful verifier output. Before moving the evidence, use
+[capture_linux_inputs.py](../../scripts/lab/capture_linux_inputs.py)
+on the immutable copy. Set `SUMS_SHA` to the digest beside `SHA256SUMS`
+in that candidate's independent verifier record. Run from a trusted
+checkout and write to a new file outside the candidate.
+
+```sh
+(
+  set -C
+  python3 -IB scripts/lab/capture_linux_inputs.py "$CANDIDATE" \
+    --sums-sha256 "$SUMS_SHA" > "$RECORDS/$(basename "$CANDIDATE").inputs.json"
+)
+```
+
+Only retain the JSON on exit 0. Keep it together with the verifier
+record and the original `SHA256SUMS`, `build-inputs.sha256` and all five
+`mke2fs-*` files. Compare the JSON bytes across builds of the same
+template with `cmp`. Each version 1 record preserves the ordered input
+names and digests, replacing the digest of `mke2fs-ldd.txt` with the
+validated lines split before and after each load address. Sonames,
+paths, whitespace, line endings and library hashes remain significant.
+The capture checks the pinned checksum list, build input list and
+formatter records. It reads no files named by host paths.
+
+Matching records cover this input list only. Continue to verify disks,
+APT records, embedded agents and the full desktop comparison separately.
+The original comparison still returns 1 for address differences.
+The [16 December public records](../reports/desktop-rebuild-2026-12-16.md#comparison-and-independent-disk-checks)
+lack the raw loader files. Their hashes cannot recover the listings.
+Never regenerate them by running `ldd` on a later host.
