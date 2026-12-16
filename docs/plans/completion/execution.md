@@ -4166,3 +4166,12 @@ distinguishes partial reads from empty results. The [installer](../../operator/i
 requires exact v1 intent bytes on replay. The isolated Linux test covered
 both layouts twice through the service health check. The fixture lacked
 systemd. Live service health and installed restart remain open.
+
+The same `5f21976f3` run passed 429 Node tests across 29 files with
+no skips. Python ran 277 of 285 tracked files and reported 3,550 cases,
+88 skips and two listed failures across two files. The policy check
+passed without retries. At `708361b8c` 80 dashboard tests and nine
+Go event stream tests under the race detector passed. At `10a2b9e44`
+all six offline account comparison tests passed. At `7eadfd4e9` all
+41 source comparison tests passed and the [public release comparison](../../reports/public-release-87927b25-2026-12-16.md#public-source-comparison)
+matched all five executables to their dependency inventories.
