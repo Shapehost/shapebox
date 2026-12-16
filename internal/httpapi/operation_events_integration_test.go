@@ -287,6 +287,74 @@ func TestOperationSSEWriteFailureAndDatabaseFailureRelease(t *testing.T) {
 	waitStreamSlots(t, f.handler, 0)
 }
 
+// Accept the preamble, then fail while delivering the first lifecycle frame.
+type interruptedEventWriter struct {
+	failedEventWriter
+	short   bool
+	flushes int
+	first   string
+}
+
+func (w *interruptedEventWriter) Write(frame []byte) (int, error) {
+	w.writes++
+	if w.writes == 2 {
+		w.first = string(frame)
+		if w.short {
+			return len(frame) - 1, nil
+		}
+	}
+	return len(frame), nil
+}
+
+func (w *interruptedEventWriter) FlushError() error {
+	w.flushes++
+	if !w.short && w.flushes == 2 {
+		return io.ErrClosedPipe
+	}
+	return nil
+}
+
+func TestOperationSSEInterruptedFrameReplay(t *testing.T) {
+	for _, failure := range []struct {
+		name        string
+		short       bool
+		wantFlushes int
+	}{{"short write", true, 1}, {"flush failure", false, 2}} {
+		t.Run(failure.name, func(t *testing.T) {
+			f := newEventFixture(t)
+			store := operations.Store{DB: f.db}
+			for i, state := range []string{"running", "succeeded"} {
+				if _, _, err := store.Transition(f.ctx, operations.TransitionRequest{ProjectID: f.project, OperationID: f.operation, Key: state, ExpectedRevision: int64(i), Status: state}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := httptest.NewRequest("GET", f.server.URL+"/v1/projects/"+f.project+"/operations/"+f.operation+"/events", nil)
+			r.AddCookie(&http.Cookie{Name: "shapebox-dev", Value: f.token})
+			w := &interruptedEventWriter{failedEventWriter: failedEventWriter{header: make(http.Header)}, short: failure.short}
+			f.handler.ServeHTTP(w, r)
+			if w.writes != 2 || w.flushes != failure.wantFlushes || !w.deadline.IsZero() {
+				t.Fatalf("interrupted stream: writes=%d flushes=%d deadline=%v", w.writes, w.flushes, w.deadline)
+			}
+			waitStreamSlots(t, f.handler, 0)
+			// No complete event reached the consumer, so reconnect without a cursor.
+			resp, cancel := f.open(t, "")
+			defer cancel()
+			defer resp.Body.Close()
+			reader := bufio.NewReader(resp.Body)
+			for rev := int64(0); rev <= 2; rev++ {
+				frame := readEvent(t, reader)
+				if !strings.HasPrefix(frame, "id: "+eventCursor(f.project, f.operation, rev)+"\n") || rev == 0 && frame != w.first {
+					t.Fatalf("incorrect replay at revision %d", rev)
+				}
+			}
+			if _, err := reader.ReadByte(); err != io.EOF {
+				t.Fatal("expected terminal close", err)
+			}
+			waitStreamSlots(t, f.handler, 0)
+		})
+	}
+}
+
 // The HTTP abstraction must bound a blocked write, not just a failed flush.
 type slowEventWriter struct{ failedEventWriter }
 

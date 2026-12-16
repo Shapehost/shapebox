@@ -6,7 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -164,8 +164,12 @@ func (h *Handler) operationEvents(w http.ResponseWriter, r *http.Request, projec
 		if e := controller.SetWriteDeadline(time.Now().Add(operationStreamWrite)); e != nil {
 			return e
 		}
-		if _, e := fmt.Fprint(w, frame); e != nil {
+		n, e := w.Write([]byte(frame))
+		if e != nil {
 			return e
+		}
+		if n != len(frame) {
+			return io.ErrShortWrite
 		}
 		return controller.Flush()
 	}
