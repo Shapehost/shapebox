@@ -3609,3 +3609,34 @@ after acknowledgement began and both new disconnects 13.36 milliseconds
 after revocation began. Timer phase affects these measurements. They
 are not latency bounds. Credential operations used the enrollment store.
 Data channels and installed nodes remain unverified.
+
+### Admission, checkpoint replies and storage cleanup on 16 December
+
+At `225e05a68`, [placement retries](../../scheduling-capacity-evidence.md)
+recheck the deadline after backoff. The deadline bounds new attempts.
+A completed transaction still returns its result. Eight race-enabled
+PostgreSQL 16 tests passed for create and publication restore, including
+lock contention, a shared last slot and three rounds of 64 simultaneous
+creates. Host observations were simulated.
+
+At `8c10b156e`, [checkpoint network tests](../../../internal/hostruntime/checkpoint_network_test.go)
+passed under the race detector. Mixed observation and rebind payloads
+are refused before acknowledgement or activation. Optional shutdown
+and Android readiness fields must agree with the current boot and
+advertised capabilities. Installed guest recovery remains open.
+
+At `f4990bc8e` and `5965931bf`, [storage maintenance](../../../internal/snapshotstore/maintenance_test.go)
+rejected 19 malformed HTTP 200 responses before mutation on the
+affected page. Independent review reproduced three additional DELETE
+attempts in that set, with conflicting input markers or a missing next
+upload ID. The collector now requires both multipart continuation
+markers and checks supplied cursor echoes. This cannot detect a
+self-consistent omission or reverse work on previous validated pages.
+
+Both storage packages passed race tests. Fifteen node-client tests
+passed on isolated Linux ARM64 after the Mac refused Linux journal
+operations. The first MinIO run hit the local disk reserve. After
+reclaiming compiler cache space, all 11 race-enabled contracts passed
+on a disposable loopback MinIO instance, including interrupted cleanup,
+paired disk recovery, large sweeps, multipart ownership and versioned
+rollback. This provides no two-host or production storage acceptance.
