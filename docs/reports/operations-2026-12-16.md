@@ -73,3 +73,28 @@ race tests and vet with Go 1.27.3 on macOS ARM64.
 go test -count=1 -race -shuffle=on ./internal/soak ./scripts/lab/capacity-latency
 go vet -tags integration ./internal/cprecovery ./internal/soak ./scripts/lab/capacity-latency
 ```
+
+## Process evidence across a soak
+
+At `2080a13ed` the [report](../../internal/soak/process_evidence.go)
+requires every successful scrape to carry unlabelled process readings
+for open descriptors, goroutines, resident memory and the GC pause p99.
+Earlier reports could pass when these readings disappeared. A missing
+intermediate observation also fails, even if both endpoints are valid.
+Combined runs reject conflicting simultaneous endpoint readings.
+An older recording cannot reveal a duplicate already overwritten by its
+collector. Recheck the [runbook](../runbooks/soak.md) before comparing runs.
+
+The [boundary tests](../../internal/soak/process_evidence_test.go) initially
+accepted 65,536 and 65,537 as exact descriptor evidence. At `82e609e7a`,
+the exporter reads one extra entry beyond the limit and the directory
+handle. A partial read or overflow yields an unavailable measurement.
+Reports reject 65,536 as well because older exporters silently capped
+larger counts there.
+
+A temporary Linux ARM64 process duplicated a descriptor for `/dev/null`
+in an offline container. With a file limit of 65,544 it measured 65,535
+and 65,536 exactly, then returned NaN at 65,537. Closing all duplicates
+restored the original seven descriptors. The metrics, soak, CLI and
+capacity-latency packages passed with the race detector. No installed
+baseline, sustained load or 72-hour result follows from these checks.

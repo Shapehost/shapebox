@@ -3568,3 +3568,8 @@ The [15 December disks](../../reports/android-builder-2026-12-15.md)
 contain the older agent. Build a fresh pair from the selected release
 before qualification. This inventory establishes no hardware admission,
 APK installation or lifecycle cycle.
+
+The [process evidence checks](../../reports/operations-2026-12-16.md#process-evidence-across-a-soak)
+at `82e609e7a` rejected missing readings and ambiguous descriptor counts.
+An isolated Linux process verified the real descriptor limit. The installed
+72-hour soak and representative baseline remain open.
