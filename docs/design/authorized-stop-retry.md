@@ -217,7 +217,12 @@ the result and compares the stop ID and request digest with the approval.
 The control plane signs the request and challenge. The local digest
 cannot attest to the journals or physical resources.
 
-Under the manager lock, the helper spends the slot before any retry I/O.
+The fleet first reads and syncs its route records and directory under
+the fleet and manager locks. It saves the original route metadata and
+lock identities before returning a challenge. If this comparison fails,
+the helper retires the slot without returning a challenge.
+
+On delivery the helper spends the slot before repeating that comparison.
 Another signature over the same challenge cannot reset it. Generic
 cleanup retires the slot even if cleanup fails. The approval must be
 issued at or after challenge creation and be valid at consumption.
@@ -390,7 +395,7 @@ capabilities dropped. Only the disposable container creates the file at
 
 The [private Linux barrier](../../internal/hostruntime/stop_verification_sync_linux.go)
 requires the existing manager under the fleet lock, then consumes a
-signed challenge under the manager lock before reading the route,
+signed approval under the manager lock before rechecking the saved route,
 checking journals or opening disks. A slot retired by cleanup cannot authorize
 a sync. The helper holds both regular files open under the original jail
 descriptor. It compares their metadata and rechecks the owner, launch
@@ -455,7 +460,8 @@ manager mutex throughout the comparison. The check uses the existing
 manager and locked directories. It scans the durable routes and compares
 the exact original start, command, network mode, runtime identity and
 profile. It refuses restore manifests, successor routes, manager changes,
-checkpoint activity and even byte-identical route replacement. A change
+checkpoint activity and byte-identical route replacement after the
+initial comparison. A change
 to the enclosing directory metadata can also refuse the comparison.
 
 The [Linux fixture](../../internal/hostruntime/stop_verification_route_linux_test.go)
@@ -514,3 +520,46 @@ did not measure installed timing or issue a terminal.
 | Swap either disk, directory or journal, introduce a link, reuse a network resource or add a successor | Refuse without touching the replacement. Keep original ownership and evidence. |
 | Interrupt every lifecycle publication barrier, lose the helper reply, restart the node before and after each outbox write | Ambiguous publication stays fenced. A proven terminal replays unchanged. The control plane commits once with reservations held. |
 | Run a disposable installed drill with a controlled interruption and a separate normal [R8 run](../runbooks/r8-fresh-install-drill.md) | Record sanitized stage timing, attempt counts, stop watch, durable records, exact completion, authorized delete and independent cleanup. A normal stop alone cannot prove recovery. |
+
+## Ownership while the approval is pending
+
+At `7fc6f5b66` the private helper records the original command, process,
+prepared and launched ownership, jail descriptor number and network
+object at challenge time. After spending a valid approval it compares
+them again before storage verification and through the final route
+check. Seven queued substitution cases refused before durable I/O.
+The fixture still sent one shutdown request and rejected replay.
+
+The first Linux container lacked the protected temporary directory and
+process environment. The second lacked a writable runtime directory for
+the network lock. With those supplied, an assertion incorrectly counted
+the queued network case as work-directory sync because its name ended
+in `work`. Matching the complete `_after_work` suffix fixed the fixture.
+All ten selected Linux ARM64 tests passed three shuffled runs with
+36 disk sync cases per run. Linux used an isolated network and disposable
+files. The descriptor number and recorded device and inode do not prove
+continuous descriptor ownership. No installed timing, production retry
+or terminal publication was established.
+
+## Route changes during approval and the last fleet scan
+
+At `7fc6f5b66`, replacing the route with identical bytes or replacing
+the identity lock while awaiting approval still allowed workspace sync.
+Changing the cgroup name during the final fleet scan allowed success.
+
+At `9e1aea70b`, both replacements consumed the signed approval and
+stopped before disk sync. A checkpoint present during the initial route
+check prevented challenge creation even after the checkpoint cleared.
+The helper checked released resources again after the final fleet scan,
+refused the changed cgroup and kept the shutdown fenced. These checks
+compare observations and cannot establish uninterrupted ownership.
+
+All 11 stop verification tests passed three shuffled Linux ARM64 runs
+with the launch fixture enabled. Each run included 39 disk cases. The
+combined suite used a disposable container with no network or host
+mounts. Disk ownership fixtures required file ownership and access
+capabilities. Separately, three race-enabled PostgreSQL 16.16 runs of
+the [approval test](../../internal/machines/stop_verification_integration_test.go)
+passed, including all eight changes to the pending operation and its
+reservation. The database stopped. These tests did not deliver an approval
+between processes or enable production retry.
