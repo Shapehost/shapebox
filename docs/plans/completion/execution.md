@@ -4555,3 +4555,12 @@ refusal of a baseline that appeared during drain. The installer checks the
 expected action and digest under its lock. L01H remains held for independent
 pins, an eligible installation, change and restore tooling and an approved
 drill. No lab command ran.
+
+At `c404a3ccc` the [offline DNS comparison](../../runbooks/preview-domain.md#compare-the-preview-dns-export-offline)
+and origin policy tests passed three times. Go vet passed for the new tool.
+The built command accepted the documented synthetic wildcard with
+`admission=false` and refused a changed gateway address and same-site
+origins even with fresh file digests. The proposed sibling origins also
+failed the product diagnostic. L17 still requires a separate dedicated
+preview site, verified gateway ownership, complete public DNS and TLS
+evidence and the approved browser window.
