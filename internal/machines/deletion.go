@@ -46,6 +46,12 @@ func scanDeletion(row scanner) (Deletion, error) {
 	d.RequestedAt = d.RequestedAt.UTC()
 	return d, e
 }
+
+func deleteStopRequestBytes(machine, operation string) []byte {
+	raw, _ := json.Marshal(map[string]string{"machine_id": machine, "delete_operation_id": operation})
+	return raw
+}
+
 func (s *Store) Delete(ctx context.Context, actor, project, machine, key string) (result Deletion, replay bool, admissionErr error) {
 	var empty Deletion
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
@@ -142,7 +148,7 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 			if err != nil {
 				return empty, false, err
 			}
-			stopRaw, _ := json.Marshal(map[string]string{"machine_id": machine, "delete_operation_id": op})
+			stopRaw := deleteStopRequestBytes(machine, op)
 			stopHash := sha256.Sum256(stopRaw)
 			if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.stop',$3,$4,$5)`, stopID, project, "delete:"+op, stopHash[:], string(stopRaw)); e != nil {
 				return empty, false, e

@@ -165,3 +165,35 @@ The isolated shell child used an empty environment and `/bin/sleep`.
 The ten focused cases and 25 shuffled repeats of the two new checks
 passed again under the race detector. The two files had the same total
 size and the marker digest matched the earlier run.
+
+## Stop completion after rollback, 16 December
+
+At `708361b8c`, a [rollback test](../../internal/machines/stop_shutdown_integration_test.go)
+retained the stopped observation, rolled back completion, then changed the
+pending stop revision to one. Resubmitting the same result released compute
+and returned success despite the missing first transition.
+
+First completion now locks the stop and checks the pending operation and
+reservation before writing revisions one and two. The test changes the
+project, request body, digest, observation, revision and three resource
+quantities individually. Each refusal retains compute and writes no
+transition or transition event. Restoring the original rows allows one
+completion and an identical replay. The [running delete test](../../internal/machines/running_delete_integration_test.go)
+also checks that a consistent request naming a different deletion fails.
+Both a preexisting user stop and a stop created by deletion still work.
+
+The following selection passed 14 top-level tests with Go 1.27.3 on
+macOS ARM64 and a disposable PostgreSQL 16.16 cluster.
+
+```sh
+go test -tags=integration -race -v -count=1 \
+  -run 'Test(Stop|Shutdown|RunningStop|RunningDelete|ConcurrentUserStop|ColdRestartIncarnations|TeardownOwnerImplicitStop|CandidateDeliveryObservation)' \
+  ./internal/machines
+```
+
+The [Paris drill](r8-fresh-install-drill-2026-12-15-sixth.md) recorded
+orderly shutdown and deletion and checked two console filenames.
+The database test uses synthetic observations. It leaves installed
+[interrupted shutdown](../security/findings-register.md#lnx-24),
+[live launch cancellation](launch-cancellation-2026-12-16.md) and serial
+content attribution open. It enables no retry.

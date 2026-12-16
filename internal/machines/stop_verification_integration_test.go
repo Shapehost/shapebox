@@ -3,7 +3,9 @@
 package machines
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +49,37 @@ func TestStopVerificationApproval(t *testing.T) {
 		change(&wrong)
 		reject(wrong)
 	}
+	checkPendingStopDrift(t, ctx, db, c, stop, func(t *testing.T) {
+		if got, err := s.approveStopVerification(ctx, cert, request); err != ErrConflict || got != (executiongrant.StopVerificationApproval{}) {
+			t.Fatal("inconsistent approval state", err)
+		}
+	})
+	a, err := s.approveStopVerification(ctx, cert, request)
+	if err != nil || executiongrant.VerifyStopVerification(s.signer.PublicKey(), a, request, time.Now()) != nil {
+		t.Fatal("pending approval", err)
+	}
+	if _, _, err = s.ObserveRuntime(ctx, cert, stopped); err != nil {
+		t.Fatal(err)
+	}
+	reject(request)
+	input := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}
+	if _, _, err = s.CompleteStop(ctx, cert, input); err != nil {
+		t.Fatal(err)
+	}
+	reject(request)
+	if _, err = s.AuthorizeStop(ctx, cert, c.OperationID, c.SHA256()); err != nil {
+		t.Fatal("ordinary replay failed", err)
+	}
+	if _, err = db.ExecContext(ctx, "UPDATE nodes SET revoked_at=clock_timestamp() WHERE id=$1", c.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.approveStopVerification(ctx, cert, request); err != ErrUnauthorized {
+		t.Fatal("revocation", err)
+	}
+}
+
+func checkPendingStopDrift(t *testing.T, ctx context.Context, db *sql.DB, c Command, stop StopRequest, reject func(*testing.T)) {
+	t.Helper()
 	// Each row still names the pending stop and retains its foreign keys.
 	// Change only one piece of the admitted operation or reservation.
 	raw := stopRequestBytes(c.MachineID)
@@ -82,31 +115,7 @@ func TestStopVerificationApproval(t *testing.T) {
 			}
 			set(tc.wrong)
 			defer set(tc.original)
-			if got, err := s.approveStopVerification(ctx, cert, request); err != ErrConflict || got != (executiongrant.StopVerificationApproval{}) {
-				t.Fatal("inconsistent approval state", err)
-			}
+			reject(t)
 		})
-	}
-	a, err := s.approveStopVerification(ctx, cert, request)
-	if err != nil || executiongrant.VerifyStopVerification(s.signer.PublicKey(), a, request, time.Now()) != nil {
-		t.Fatal("pending approval", err)
-	}
-	if _, _, err = s.ObserveRuntime(ctx, cert, stopped); err != nil {
-		t.Fatal(err)
-	}
-	reject(request)
-	input := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}
-	if _, _, err = s.CompleteStop(ctx, cert, input); err != nil {
-		t.Fatal(err)
-	}
-	reject(request)
-	if _, err = s.AuthorizeStop(ctx, cert, c.OperationID, c.SHA256()); err != nil {
-		t.Fatal("ordinary replay failed", err)
-	}
-	if _, err = db.ExecContext(ctx, "UPDATE nodes SET revoked_at=clock_timestamp() WHERE id=$1", c.NodeID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.approveStopVerification(ctx, cert, request); err != ErrUnauthorized {
-		t.Fatal("revocation", err)
 	}
 }

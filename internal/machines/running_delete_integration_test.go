@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"crypto/sha256"
 	"errors"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"reflect"
@@ -77,6 +78,23 @@ func TestRunningDeleteStopsThenReleasesCurrentIncarnation(t *testing.T) {
 				t.Fatal("stopped observation prematurely released reservations", retained, e)
 			}
 			input := StopResult{StopOperationID: desired.StopOperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}
+			if !existingStop {
+				// A coherent request for a different deletion cannot settle this stop.
+				bind := func(id string) {
+					t.Helper()
+					body := deleteStopRequestBytes(c.MachineID, id)
+					digest := sha256.Sum256(body)
+					if _, err := db.ExecContext(ctx, `UPDATE operations SET desired_state=$2,request_sha256=$3,idempotency_key=$4 WHERE id=$1`,
+						input.StopOperationID, string(body), digest[:], "delete:"+id); err != nil {
+						t.Fatal(err)
+					}
+				}
+				bind(c.OperationID)
+				if got, replay, err := s.CompleteStop(ctx, cert, input); !errors.Is(err, ErrConflict) || replay || got != (StopCompletion{}) {
+					t.Fatal("wrong deletion accepted", got, replay, err)
+				}
+				bind(d.OperationID)
+			}
 			completed, replayed, e := s.CompleteStop(ctx, cert, input)
 			if e != nil || replayed || !completed.ComputeReleased {
 				t.Fatal(completed, e)

@@ -12,7 +12,6 @@ import (
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/guestexecjob"
 	"github.com/shapehost/shapebox/internal/hostruntime"
-	"math"
 	"time"
 )
 
@@ -218,7 +217,7 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	if e != nil {
 		return empty, false, e
 	}
-	d, e := scanStop(tx.QueryRowContext(ctx, `SELECT `+stopColumns+` FROM machine_stops WHERE machine_id=$1 AND operation_id=$2 AND create_operation_id=$3 AND node_id=$4`, m.ID, r.StopOperationID, c.OperationID, node))
+	d, e := scanStop(tx.QueryRowContext(ctx, `SELECT `+stopColumns+` FROM machine_stops WHERE machine_id=$1 AND operation_id=$2 AND create_operation_id=$3 AND node_id=$4 FOR UPDATE`, m.ID, r.StopOperationID, c.OperationID, node))
 	if errors.Is(e, sql.ErrNoRows) {
 		return empty, false, ErrConflict
 	}
@@ -254,26 +253,45 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	if !bytes.Equal(a, b) {
 		return empty, false, ErrConflict
 	}
-	var held bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND node_id=$2 AND released_at IS NULL)`, m.ID, node).Scan(&held); e != nil {
-		return empty, false, e
+	// Only the original pending operation can emit revisions one and two.
+	// Delete may have reused a user stop or admitted its own stop.
+	request := stopRequestBytes(m.ID)
+	digest := sha256.Sum256(request)
+	var deleteID string
+	if m.DesiredState == "deleted" {
+		e = tx.QueryRowContext(ctx, `SELECT operation_id FROM machine_deletions
+ WHERE machine_id=$1 AND create_operation_id=$2 AND node_id=$3 AND command_sha256=$4 AND completed_at IS NULL FOR UPDATE`,
+			m.ID, c.OperationID, node, r.CommandSHA256).Scan(&deleteID)
+		if errors.Is(e, sql.ErrNoRows) {
+			return empty, false, ErrConflict
+		}
+		if e != nil {
+			return empty, false, e
+		}
 	}
-	if !held {
+	implicit := deleteStopRequestBytes(m.ID, deleteID)
+	implicitDigest := sha256.Sum256(implicit)
+	var revision int64
+	e = tx.QueryRowContext(ctx, `SELECT o.revision FROM operations o
+ JOIN machine_reservations r ON r.project_id=o.project_id
+ WHERE o.id=$1 AND o.action='machine.stop' AND o.status='pending' AND o.revision=0 AND o.observed_state IS NULL
+ AND r.machine_id=$2 AND r.node_id=$3 AND r.released_at IS NULL AND r.disk_released_at IS NULL
+ AND r.vcpus=$4 AND r.memory_mib=$5 AND r.disk_mib=$6
+ AND ((o.desired_state=$7::jsonb AND o.request_sha256=$8)
+ OR ($9::text<>'' AND o.idempotency_key='delete:'||$9 AND o.desired_state=$10::jsonb AND o.request_sha256=$11))
+ FOR UPDATE OF o,r`, d.OperationID, m.ID, node, c.ReservedVCPUs, c.ReservedMemoryMiB, c.ReservedDiskMiB,
+		string(request), digest[:], deleteID, string(implicit), implicitDigest[:]).Scan(&revision)
+	if errors.Is(e, sql.ErrNoRows) {
 		return empty, false, ErrConflict
+	}
+	if e != nil {
+		return empty, false, e
 	}
 	var now time.Time
 	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
 		return empty, false, e
 	}
 	now = now.UTC()
-	var state string
-	var revision int64
-	if e = tx.QueryRowContext(ctx, `SELECT status,revision FROM operations WHERE id=$1 FOR UPDATE`, d.OperationID).Scan(&state, &revision); e != nil {
-		return empty, false, e
-	}
-	if state != "pending" || revision > math.MaxInt64-2 {
-		return empty, false, ErrConflict
-	}
 	for _, target := range []string{"running", "succeeded"} {
 		next := revision + 1
 		if _, e = tx.ExecContext(ctx, `UPDATE operations SET status=$2,revision=$3,observed_state=$4 WHERE id=$1`, d.OperationID, target, next, string(raw)); e != nil {

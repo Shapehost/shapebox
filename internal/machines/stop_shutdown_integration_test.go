@@ -163,3 +163,46 @@ func TestShutdownLostObservationAndCompletionCommits(t *testing.T) {
 		t.Fatal("persisted receipt changed")
 	}
 }
+
+func TestShutdownCompletionAfterRollbackRequiresPendingStop(t *testing.T) {
+	s, db, ctx, cert, c := observationFixture(t)
+	running := runtimeReport(c, "running", true)
+	if _, _, err := s.ObserveRuntime(ctx, cert, running); err != nil {
+		t.Fatal(err)
+	}
+	stop, _, err := s.Stop(ctx, "operator", "project", c.MachineID, "shutdown-rollback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := shutdownObservation(t, c, running, stop.OperationID)
+	if _, _, err = s.ObserveRuntime(ctx, cert, stopped); err != nil {
+		t.Fatal(err)
+	}
+	input := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}
+	if got, replay, err := unconfirmedRelease(t, ctx, s, false).CompleteStop(ctx, cert, input); !errors.Is(err, errReleaseCommit) || replay || got != (StopCompletion{}) {
+		t.Fatal("rolled back completion", got, replay, err)
+	}
+	checkPendingStopDrift(t, ctx, db, c, stop, func(t *testing.T) {
+		if got, replay, err := s.CompleteStop(ctx, cert, input); !errors.Is(err, ErrConflict) || replay || got != (StopCompletion{}) {
+			t.Fatal("accepted inconsistent stop", got, replay, err)
+		}
+		var retained bool
+		if err := db.QueryRowContext(ctx, `SELECT s.completed_at IS NULL AND r.compute_released_at IS NULL AND r.released_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM operation_transitions WHERE operation_id=$1)
+ AND NOT EXISTS (SELECT 1 FROM outbox_events WHERE operation_id=$1 AND event_type='operation.transitioned')
+ FROM machine_stops s JOIN machine_reservations r ON r.machine_id=s.machine_id WHERE s.operation_id=$1`, stop.OperationID).Scan(&retained); err != nil || !retained {
+			t.Fatal("partial completion", err)
+		}
+	})
+	done, replay, err := s.CompleteStop(ctx, cert, input)
+	if err != nil || replay || !done.ComputeReleased || !done.ReservationsHeld {
+		t.Fatal(done, replay, err)
+	}
+	if got, replay, err := s.CompleteStop(ctx, cert, input); err != nil || !replay || got != done {
+		t.Fatal("replay", got, replay, err)
+	}
+	var revision int
+	if err := db.QueryRowContext(ctx, `SELECT revision FROM operations WHERE id=$1 AND status='succeeded'`, stop.OperationID).Scan(&revision); err != nil || revision != 2 {
+		t.Fatal("revision", revision, err)
+	}
+}
