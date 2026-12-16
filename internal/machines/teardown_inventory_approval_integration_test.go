@@ -53,6 +53,21 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 			}
 			return [2][]byte{ed25519.Sign(signers[0], body), ed25519.Sign(signers[1], body)}
 		}
+		// Check signer independence before any signature mismatch can mask it.
+		for name, mutate := range map[string]func(*teardownExportPins){
+			"duplicate identity":  func(p *teardownExportPins) { p.SecondAdmin = p.Scope.Actor },
+			"shared approval key": func(p *teardownExportPins) { p.Keys[1] = p.Keys[0] },
+			"issuer as requester": func(p *teardownExportPins) { p.Keys[0] = scope.Key },
+			"issuer as approver":  func(p *teardownExportPins) { p.Keys[1] = scope.Key },
+		} {
+			t.Run(name, func(t *testing.T) {
+				p := pins
+				mutate(&p)
+				if body, err := p.statement(review); body != nil || !errors.Is(err, ErrUnauthorized) {
+					t.Fatal("issued approval statement for dependent signers", err)
+				}
+			})
+		}
 		signed := sign(pins, review)
 		for name, mutate := range map[string]func(*teardownExportPins, *teardownAssignmentReview, *[2][]byte){
 			"one admin":        func(_ *teardownExportPins, _ *teardownAssignmentReview, a *[2][]byte) { a[1] = nil },
