@@ -221,15 +221,18 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		t.Fatal(err)
 	}
 
-	var plan jointtest.Plan
+	var plan teardownproof.Installation
 	receive(&plan)
+	installation := jointInstallationPins(t, plan, head.NodeID)
+	// This simulated qualification does not perform ticket redemption.
+	installation.Enrollment = fixtureInstallationPins().Enrollment
 	pub, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var nonce [32]byte
 	rand.Read(nonce[:])
-	scope := teardownReviewScope{Installation: fixtureInstallationPins(), Schema: f.Schema, Actor: "admin", NodeID: head.NodeID, GenerationSHA256: head.NodeGeneration, QualificationChallengeID: q.Receipt.OperationID, InstallPlanSHA256: plan.Digest, Challenge: fmt.Sprintf("%x", nonce), Snapshot: 1, Key: [32]byte(pub)}
+	scope := teardownReviewScope{Installation: installation, Schema: f.Schema, Actor: "admin", NodeID: head.NodeID, GenerationSHA256: head.NodeGeneration, QualificationChallengeID: q.Receipt.OperationID, InstallPlanSHA256: plan.PlanDigest, Challenge: fmt.Sprintf("%x", nonce), Snapshot: 1, Key: [32]byte(pub)}
 	var exportSHA string
 	if starts[0].Fork {
 		review := signJointPairs(t, ctx, s, scope, key, pairs)
@@ -249,16 +252,17 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		authority.Retained = pins.Tip
 		seen := map[[32]byte]bool{}
 		sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(refreshSigner, b), nil }
-		// Three successful walks, then revoke the second administrator
+		// Two reviews with three fresh walks each, one final challenge
+		// after plan comparison, then revoke the second administrator
 		// between the first and second walks of another review.
-		for i := 0; i < 5; i++ {
+		for i := 0; i < 9; i++ {
 			var challenge jointtest.Challenge
 			receive(&challenge)
 			if !challenge.Refresh || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
 				t.Fatal("unexpected paired refresh", i)
 			}
 			seen[challenge.Nonce] = true
-			if i == 4 {
+			if i == 8 {
 				result, err := db.ExecContext(ctx, "UPDATE auth_users SET platform_admin=false WHERE id=$1 AND platform_admin", pins.SecondAdmin)
 				if err != nil {
 					t.Fatal(err)
@@ -268,7 +272,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				}
 			}
 			observation, sig, err := refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
-			if i == 4 {
+			if i == 8 {
 				if err == nil || observation != (teardownproof.PairedRevalidation{}) || len(sig) != 0 || ctx.Err() != nil {
 					t.Fatal("paired demotion failed to stop disclosure", err)
 				}

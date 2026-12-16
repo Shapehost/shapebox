@@ -27,7 +27,7 @@ type Start struct {
 }
 type Stop struct{ OperationID string }
 type Delete struct{ OperationID string }
-type Plan struct{ Digest string }
+
 type Review struct {
 	PairedRefresh                  teardownproof.PairedRevalidation
 	Revalidation                   teardownproof.Revalidation

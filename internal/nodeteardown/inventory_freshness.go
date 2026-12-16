@@ -37,6 +37,8 @@ type inventoryReview struct {
 // the signed machine and snapshot evidence. The checkpoint digest is from
 // the independent witness configuration, never the signed body.
 type verifiedInventory struct {
+	pairedAuthority  teardownproof.PairedRevalidation
+	responseKey      [ed25519.PublicKeySize]byte
 	paired           bool
 	preview          inventoryPreview
 	signed           inventoryExport
@@ -78,6 +80,7 @@ func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExpo
 	if r.revalidation != nil && r.witness == nil {
 		return verifiedInventory{}, errInventoryPreview
 	}
+	var result verifiedInventory
 	if r.pairedRefresh != nil {
 		v := *r.pairedRefresh
 		e := v.expected
@@ -90,6 +93,8 @@ func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExpo
 		}
 		// Keep the response key and approval fixed across all three walks.
 		v.key = bytes.Clone(v.key)
+		result.pairedAuthority = e
+		result.responseKey = [ed25519.PublicKeySize]byte(v.key)
 		walk.pairedRefreshKey = base64.RawURLEncoding.EncodeToString(v.key)
 		observe := source
 		source = func() (inventoryAuthority, error) {
@@ -164,7 +169,8 @@ func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExpo
 	if err != nil || expired() {
 		return verifiedInventory{}, errInventoryPreview
 	}
-	return verifiedInventory{paired: walk.paired != nil, preview: preview, signed: signed, checkpointSHA256: checkpointSHA256}, nil
+	result.paired, result.preview, result.signed, result.checkpointSHA256 = walk.paired != nil, preview, signed, checkpointSHA256
+	return result, nil
 }
 
 // Use as the source for comparePairedInventoryLocked. Each observation

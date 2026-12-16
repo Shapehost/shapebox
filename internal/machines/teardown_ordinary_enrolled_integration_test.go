@@ -36,17 +36,7 @@ func openEnrolledDirectory(t *testing.T, child, nodeID string) (*enrolledDirecto
 	send(nodeID)
 	var first teardownproof.Installation
 	receive(&first)
-	if first.NodeID != nodeID || !commandHash.MatchString(first.PlanDigest) || first.DataIdentity == [32]byte{} {
-		t.Fatal("invalid original installation")
-	}
-	digest := func(value string) [32]byte {
-		b, err := hex.DecodeString(value)
-		if err != nil || len(b) != 32 || [32]byte(b) == [32]byte{} {
-			t.Fatal("invalid installation digest")
-		}
-		return [32]byte(b)
-	}
-	pins := teardownInstallationPins{PlanFile: digest(first.PlanFile), Intent: digest(first.Intent), Complete: digest(first.Complete), DataIdentity: first.DataIdentity}
+	pins := jointInstallationPins(t, first, nodeID)
 	expected := first
 	return &enrolledDirectory{
 		enrolled: func() { send("enrolled") },
@@ -119,4 +109,19 @@ func ordinaryEnrolledHandoff(t *testing.T, child string) {
 	if node.directory != nil {
 		node.directory.finish()
 	}
+}
+
+func jointInstallationPins(t *testing.T, first teardownproof.Installation, nodeID string) teardownInstallationPins {
+	t.Helper()
+	if first.NodeID != nodeID || !commandHash.MatchString(first.PlanDigest) || first.DataIdentity == [32]byte{} {
+		t.Fatal("invalid original installation")
+	}
+	digest := func(value string) [32]byte {
+		b, err := hex.DecodeString(value)
+		if err != nil || len(b) != 32 || [32]byte(b) == [32]byte{} {
+			t.Fatal("invalid installation digest")
+		}
+		return [32]byte(b)
+	}
+	return teardownInstallationPins{PlanFile: digest(first.PlanFile), Intent: digest(first.Intent), Complete: digest(first.Complete), DataIdentity: first.DataIdentity}
 }
