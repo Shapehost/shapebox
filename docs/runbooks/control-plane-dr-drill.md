@@ -379,3 +379,14 @@ startup refusals above, and successful cleanup in `cleanup.json`. This
 exercise uses a synthetic on-demand backup and a local PostgreSQL container.
 Scheduled recovery, provider-specific permissions and installed LW12a
 still require separate evidence.
+
+Keep the original Docker daemon available until the runner exits. Each
+drill uses a random ownership label and full resource IDs. Cleanup
+checks the daemon identity, removes owned containers and the internal
+network, and compares the recorded volume names against the final
+inventory. It never removes volumes by name. Require exit status zero,
+zero remaining containers and both `network_removed` and
+`volumes_removed` true. A null result means the check was inconclusive.
+On failure preserve the private work directory and reconcile ownership
+on the original daemon before attempting another drill. Container names
+alone do not establish ownership. See the [December check](../reports/operations-2026-12-16.md).

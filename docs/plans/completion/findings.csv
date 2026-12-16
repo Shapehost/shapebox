@@ -446,8 +446,8 @@ AND-06,high,fixed,G6,,G6,../../security/findings-register.md#and-06,verify on im
 AND-07,low,fixed,G6,,G6,../../security/findings-register.md#and-07,verify on impact,
 AND-08,low,fixed,G6,,G6,../../security/findings-register.md#and-08,verify on impact,
 AND-09,low,fixed,G6,,G6,../../security/findings-register.md#and-09,verify on impact,
-OPS-01,blocker,open,S35,L11,G7,../../security/findings-register.md#ops-01,Per-tenant evidence and steady gaps checked locally. Installed soak pending.,execution.md#sample-coverage-and-session-retries
-OPS-02,blocker,open,S34,L07 L11 L18,G7,../../security/findings-register.md#ops-02,Filesystem read failures and threshold fixtures verified - host baseline pending,../../reports/s34-filesystem-alerts-2026-12-14.md
+OPS-01,blocker,open,S35,L11,G7,../../security/findings-register.md#ops-01,Incident counter evidence and baseline window checked. Installed soak pending.,../../reports/operations-2026-12-16.md
+OPS-02,blocker,open,S34,L07 L11 L18,G7,../../security/findings-register.md#ops-02,Recorded run and latency validation checked. Host baseline pending.,../../reports/operations-2026-12-16.md
 OPS-03,high,open,S32,L11 L12,G7,../../security/findings-register.md#ops-03,Local sealed copy restored. df023a750 and c00396c57 check backup protection and identity before retention. Installed schedule and independent recovery pending. 16e3d510b checked inventory and metrics after interrupted retention.,../../reports/scheduled-copy-2026-12-14.md
 OPS-04,high,open,S34,L11,G7,../../security/findings-register.md#ops-04,Prometheus forwarding and local Grafana rendering passed. Installed delivery and owner receipt pending.,execution.md#administrator-sessions-lifecycle-reads-and-alerts
 OPS-05,high,open,S33,L12,G7,../../security/findings-register.md#ops-05,Private CA receipt comparison passed - restored fleet recovery pending,../../design/authority-key-rotation.md
@@ -464,7 +464,7 @@ OPS-15,low,fixed,G7,,G7,../../security/findings-register.md#ops-15,verify on imp
 OPS-16,low,fixed,G7,,G7,../../security/findings-register.md#ops-16,verify on impact,
 OPS-17,low,open,S36,L11,G7,../../security/findings-register.md#ops-17,Sampler now uses both index bounds. Unbounded history still needs a retention decision.,../../reports/operation-step-cutoff-2026-12-14.md
 OPS-18,medium,open,S32,L12,G7,../../security/findings-register.md#ops-18,Non-superuser restore and scaled local history passed - scheduled verification policy open,../../reports/s32-sealed-history-2026-12-14.md
-OPS-19,blocker,needs-lab-evidence,S32,L12,G7,../../security/findings-register.md#ops-19,"03b6a164d restored a local fenced installation as a non-superuser after source removal. Managed service, installed recovery and objectives pending.",recovery-objectives.md#december-16-local-recovery-with-the-updated-s3-reader
+OPS-19,blocker,needs-lab-evidence,S32,L12,G7,../../security/findings-register.md#ops-19,Separate PostgreSQL recovery and key collision refusal verified. Installed recovery and targets pending.,../../reports/operations-2026-12-16.md
 OPS-20,high,needs-lab-evidence,S35,L10 L12,G7,../../security/findings-register.md#ops-20,Local PostgreSQL refusal and blackhole tested with queued creates. Installed drills pending.,../../reports/database-outage-queue-2026-12-14.md
 OPS-21,medium,needs-lab-evidence,S33,L10,G7,../../security/findings-register.md#ops-21,pending,
 OPS-22,medium,accepted-risk,S43,,G7,../../security/findings-register.md#ops-22,check scope,

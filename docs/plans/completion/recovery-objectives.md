@@ -133,3 +133,11 @@ alongside any owner adjustment.
 | Decision and release | Scope and evidence | Proposed value and unit | Margin and rationale | Owner answer and date |
 | --- | --- | --- | --- | --- |
 | Pending | Pending | Pending | Pending | Pending |
+
+## Docker comparison on 16 December
+
+The [managed local fixture](../../reports/operations-2026-12-16.md#managed-local-recovery)
+at `39a63e9ed` took 0.865 seconds from declaration to serving after
+source removal. This used a fresh on-demand backup in isolated containers.
+The different environment and backup size preclude a direct comparison
+with workstation runs. D-06 and installed L12 remain open.
