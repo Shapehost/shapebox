@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +18,40 @@ import (
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/userclient"
 )
+
+func forkTestSession(t *testing.T, handle http.HandlerFunc) (string, string) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "cookie", Path: "/", HttpOnly: true})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "user"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
+			return
+		}
+		if r.Method == http.MethodGet {
+			w.Write([]byte(`{"can_manage":true}`))
+			return
+		}
+		handle(w, r)
+	}))
+	t.Cleanup(server.Close)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	c, err := userclient.Open(userclient.Config{Origin: server.URL, StateDirectory: dir, DevLoopback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Login(context.Background(), "test@example.test", "password"); err != nil {
+		c.Close()
+		t.Fatal(err)
+	}
+	c.Close()
+	return server.URL, dir
+}
 
 // A restore (fork) through shapebox prints the server's JSON answer unchanged on
 // standard output and the fork disclosure as one line on the notice stream.
@@ -35,16 +71,7 @@ func TestUserRestorePrintsForkDisclosure(t *testing.T) {
 		"/v1/projects/project1/publications/pub2/restore": `{"machine":{"id":"m7","project_id":"project1","operation_id":"fork","current_operation_id":"fork"},"replayed":false}`,
 		"/v1/projects/project1/snapshots/snap6/restore":   `{"machine":{"id":"m8","project_id":"project1","operation_id":"fork","current_operation_id":"fork"},"fork_disclosure":"not-an-object"}`,
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/login" {
-			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "cookie", Path: "/", HttpOnly: true})
-			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "user"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
-			return
-		}
-		if r.Method == http.MethodGet {
-			w.Write([]byte(`{"can_manage":true}`))
-			return
-		}
+	origin, dir := forkTestSession(t, func(w http.ResponseWriter, r *http.Request) {
 		answer, ok := answers[r.URL.Path]
 		if r.Method != http.MethodPost || !ok {
 			t.Error("unexpected request", r.Method, r.URL.Path)
@@ -53,31 +80,14 @@ func TestUserRestorePrintsForkDisclosure(t *testing.T) {
 		}
 		w.WriteHeader(202)
 		w.Write([]byte(answer))
-	}))
-	defer server.Close()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	c, err := userclient.Open(userclient.Config{Origin: server.URL, StateDirectory: dir, DevLoopback: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = c.Login(context.Background(), "test@example.test", "password"); err != nil {
-		c.Close()
-		t.Fatal(err)
-	}
-	c.Close()
+	})
 	saved := userNotices
 	defer func() { userNotices = saved }()
 	run := func(t *testing.T, args ...string) (string, string) {
 		t.Helper()
 		var out, notices bytes.Buffer
 		userNotices = &notices
-		if err := userCommandInput(append(args, "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", "project1"), strings.NewReader(""), &out); err != nil {
+		if err := userCommandInput(append(args, "--origin", origin, "--state-dir", dir, "--dev-loopback", "--project", "project1"), strings.NewReader(""), &out); err != nil {
 			t.Fatal(err)
 		}
 		var decoded map[string]any
@@ -129,5 +139,44 @@ func TestForkDisclosureFallbackStatesCopiedCredentials(t *testing.T) {
 	}
 	if !forkRestoreAction("snapshot-restore") || !forkRestoreAction("publication-restore") || forkRestoreAction("snapshot-create") || forkRestoreAction("publication-restore-abort") {
 		t.Fatal("fork action classification")
+	}
+}
+
+func TestForkInitramfsRefusalGuidance(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, flag, code, reason string
+		status                           int
+		guidance                         bool
+	}{
+		{"snapshot", "snapshot-restore", "--snapshot", "no_capacity", "snapshot_initramfs_required", 409, true},
+		{"publication", "publication-restore", "--publication", "no_capacity", "snapshot_initramfs_required", 409, true},
+		{"capacity", "snapshot-restore", "--snapshot", "no_capacity", "", 409, false},
+		{"other refusal", "publication-restore", "--publication", "conflict", "snapshot_initramfs_required", 409, false},
+		{"other status", "snapshot-restore", "--snapshot", "no_capacity", "snapshot_initramfs_required", 400, false},
+		{"other action", "snapshot-delete", "--snapshot", "no_capacity", "snapshot_initramfs_required", 409, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			origin, dir := forkTestSession(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(tc.status)
+				json.NewEncoder(w).Encode(map[string]string{"error": tc.code, "reason": tc.reason})
+			})
+			args := []string{tc.action, tc.flag, "item", "--request", "restore-check", "--origin", origin, "--state-dir", dir, "--dev-loopback", "--project", "project1"}
+			for range 2 {
+				var out bytes.Buffer
+				err := userCommandInput(args, strings.NewReader(""), &out)
+				var refusal *userclient.APIError
+				if !errors.As(err, &refusal) || refusal.Code != tc.code || refusal.Reason != tc.reason || refusal.Status != tc.status || out.Len() != 0 {
+					t.Fatalf("unexpected refusal %v, stdout %q", err, out.String())
+				}
+				if strings.Contains(err.Error(), "pinned immutable initramfs") != tc.guidance || strings.Contains(err.Error(), "Publishing the old snapshot") != tc.guidance {
+					t.Fatalf("unexpected guidance %v", err)
+				}
+			}
+			if calls.Load() != 1 {
+				t.Fatal("replayed rejection sent a second request")
+			}
+		})
 	}
 }

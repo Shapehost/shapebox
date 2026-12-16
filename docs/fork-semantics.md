@@ -30,6 +30,15 @@ immutable initramfs (`initrd`) before capture. A snapshot can succeed without
 this pin, but both snapshot restore and publication restore will refuse it.
 Publishing the snapshot cannot add the missing pin.
 
+If a restore returns `no_capacity` with reason `snapshot_initramfs_required`,
+adding node capacity will not help. The dashboard and CLI explain that
+you need a new snapshot from a profile with the pin. Ask the operator
+to confirm the profile before capture. For a publication restore, publish
+the new snapshot and select that publication. Use a new CLI request name
+for a different source. Reusing the original name with the original inputs
+replays the recorded refusal. A plain `no_capacity` response does not
+establish that a pin is missing.
+
 ## What a fork copies
 
 A snapshot is taken only from a **stopped** machine (`consistency: offline`).

@@ -349,6 +349,11 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		}
 		data, e := c.Mutate(ctx, *request, *project, action, target)
 		if e != nil {
+			var refusal *userclient.APIError
+			if forkRestoreAction(action) && errors.As(e, &refusal) && refusal.Status == 409 &&
+				refusal.Code == "no_capacity" && refusal.Reason == "snapshot_initramfs_required" {
+				return fmt.Errorf("%w. Capture a new snapshot from a profile with a pinned immutable initramfs. Publishing the old snapshot cannot add the missing pin.", e)
+			}
 			return e
 		}
 		if e = print(data); e != nil {
