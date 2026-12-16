@@ -194,3 +194,21 @@ through the initial comparisons and refusal.
 The fixture uses synthetic nodes. It cannot establish physical separation,
 provider contents or installed decoder memory use. Project authorization,
 quota and fresh placement checks under lock are still required before import.
+
+### Decoder observations on 16 December 2026
+
+The [offline comparison](../scripts/lab/publication_decoder_evidence.py)
+expects a Go-validated release, restore command, canonical mixed v2 manifest
+and resource policy, with independent digest pins. It compares a receiving
+receipt, one full gzip extent acknowledgement and a prepared receipt
+against the terminal restore journal. The acknowledgement must match the
+command, disk, chunk index, decoded length and decoded hash. A partial write
+cannot establish that the helper accepted the extent.
+
+[Five synthetic tests](../scripts/lab/test_publication_decoder_evidence.py)
+passed. They cover receipt and pin changes, incomplete writes, process and
+cgroup changes, stale peaks, missing samples and changed memory events.
+The reported peak covers the whole node service. The fixture cannot isolate
+decoder usage, authenticate samples or prove a real import. An installed
+collector and a witnessed run with validated inputs are still required.
+Compressed admission remains disabled.
