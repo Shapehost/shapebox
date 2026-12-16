@@ -58,8 +58,12 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 	// Source: owner migrates the public schema of its database and grants.
 	srcDB, srcOwner, srcOwnerPW, srcRuntime, srcRuntimePW := splitRoles(s)
 	owner := s.open(s.url(srcDB, srcOwner, srcOwnerPW, ""))
-	if _, err := migrations.ApplyForRuntime(ctx, owner, srcRuntime, 0); err != nil {
+	if _, err := migrations.ApplyForRuntime(ctx, owner, srcRuntime, 7); err != nil {
 		t.Fatal(err)
+	}
+	snapshotFloor, err := migrations.ReadSecurityFloor(ctx, owner)
+	if err != nil || snapshotFloor.Floor != 7 {
+		t.Fatal("source security floor", snapshotFloor, err)
 	}
 	runtime := s.open(s.url(srcDB, srcRuntime, srcRuntimePW, ""))
 	if err := migrations.CheckRuntimeRole(ctx, runtime, srcRuntime); err != nil {
@@ -90,6 +94,12 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 		t.Fatal("backup as the runtime role", err)
 	}
 
+	// A later raise belongs only to the source. A fenced restore has no
+	// independent memory of epochs reached after the backup (REL-05).
+	if o, err := migrations.ApplyForRuntime(ctx, owner, srcRuntime, 9); err != nil || !o.Raised || o.Floor != 9 {
+		t.Fatal("raise after backup", o, err)
+	}
+
 	// Target: its own owner and runtime roles.
 	tgtDB, tgtOwner, tgtOwnerPW, tgtRuntime, tgtRuntimePW := splitRoles(s)
 	target := newRestoreTarget(t, tgtDB, s.url(tgtDB, tgtRuntime, tgtRuntimePW, "public"))
@@ -115,8 +125,33 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 		t.Fatal("runtime role passes before the grants", err)
 	}
 	tgtOwnerDB := s.open(s.url(tgtDB, tgtOwner, tgtOwnerPW, "public"))
-	if _, err = migrations.ApplyForRuntime(ctx, tgtOwnerDB, tgtRuntime, 0); err != nil {
-		t.Fatal("shapebox db migrate after restore", err)
+	if got, err := migrations.ReadSecurityFloor(ctx, tgtOwnerDB); err != nil || got != snapshotFloor {
+		t.Fatal("restore lost the archived floor or its timestamp", got, err)
+	}
+	// The owner reinstalls grants even at an older epoch. Report-only
+	// detection must preserve the row and allow the runtime to read it.
+	o, err := migrations.ApplyForRuntime(ctx, tgtOwnerDB, tgtRuntime, 6)
+	if err != nil || o.Epoch != 6 || o.Floor != 7 || o.Raised || !o.WouldRefuse() {
+		t.Fatal("shapebox db migrate after restore", o, err)
+	}
+	if got, err := migrations.ReadSecurityFloor(ctx, tgtRuntimeDB); err != nil || got != snapshotFloor {
+		t.Fatal("restored runtime floor", got, err)
+	}
+	var denied *pgconn.PgError
+	if _, err := tgtRuntimeDB.ExecContext(ctx, "UPDATE release_security_floor SET security_floor=8"); !errors.As(err, &denied) || denied.Code != "42501" {
+		t.Fatal("restored runtime can raise the floor", err)
+	}
+	if _, err := tgtOwnerDB.ExecContext(ctx, "UPDATE release_security_floor SET security_floor=6"); !errors.As(err, &denied) || denied.Code != "23514" || denied.ConstraintName != "release_security_floor_monotonic" {
+		t.Fatal("restored floor lacks monotonic protection", err)
+	}
+	if o, err := migrations.ApplyForRuntime(ctx, tgtOwnerDB, tgtRuntime, 8); err != nil || !o.Raised || o.Floor != 8 || o.WouldRefuse() {
+		t.Fatal("raise on restored target", o, err)
+	}
+	if got, err := migrations.ReadSecurityFloor(ctx, tgtRuntimeDB); err != nil || got.Floor != 8 {
+		t.Fatal("target floor after raise", got, err)
+	}
+	if got, err := migrations.ReadSecurityFloor(ctx, runtime); err != nil || got.Floor != 9 {
+		t.Fatal("restore changed source floor", got, err)
 	}
 	if err = migrations.CheckRuntimeRole(ctx, tgtRuntimeDB, tgtRuntime); err != nil {
 		t.Fatal(err)
