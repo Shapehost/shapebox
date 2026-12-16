@@ -144,6 +144,76 @@ func TestPublicationCredentialHolderRoutes(t *testing.T) {
 	}
 }
 
+func TestPublicationCredentialDigestRoutes(t *testing.T) {
+	f := newAuthzFixture(t)
+	backend := machines.PublicationBackend{ID: "matrix", ConfigSHA256: strings.Repeat("b", 64), Scope: "local", Enabled: true}
+	f.h.publicationBackend = backend
+	if _, _, err := f.h.machines.GrantPublicationCredentialHolder(f.ctx, f.admin.id, "node-a", backend, "collector"); err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.Repeat("0123abcd", 8)
+	identity := `"backend":{"id":"matrix","config_sha256":"` + backend.ConfigSHA256 + `","scope":"local"}`
+	role := `"credential_role":"collector"`
+	paged := identity + `,"paged":true,` + role
+	field := `"access_key_id_sha256":`
+	report := field + `"` + digest + `"`
+	post := func(fields string, want int) {
+		t.Helper()
+		got := f.do(t, authzRequest{method: "POST", path: "/v1/nodes/publications/collection-next", body: "{" + fields + "}", contentType: "application/json", clientCert: f.nodeCert})
+		if got.status != want || strings.Contains(got.body, "access_key_id") || strings.Contains(got.body, digest) {
+			t.Fatalf("collection-next status %d, want %d without credential metadata", got.status, want)
+		}
+	}
+	list := func(want string) {
+		t.Helper()
+		got := f.do(t, authzRequest{method: "GET", path: publicationHoldersPath + "?node=node-a", session: f.admin.token})
+		var page machines.PublicationHolderList
+		if got.status != 200 || json.Unmarshal([]byte(got.body), &page) != nil || len(page.Holders) != 1 {
+			t.Fatalf("unexpected administrator listing, status %d", got.status)
+		}
+		h := page.Holders[0]
+		if h.ReportedAccessKeyIDSHA256 != want || h.ReportStatus != machines.HolderReportConsistent ||
+			strings.Contains(got.body, `"reported_access_key_id_sha256":`) != (want != "") {
+			t.Fatal("administrator listing did not preserve the expected report")
+		}
+	}
+	post(paged+","+report, 200)
+	list(digest)
+	denied := f.do(t, authzRequest{method: "GET", path: publicationHoldersPath + "?node=node-a", session: f.owner.token})
+	if denied.status != 403 || strings.TrimSpace(denied.body) != `{"error":"unauthorized"}` {
+		t.Fatal("non-administrator received holder information")
+	}
+	// A project owner can see the same collector's role in retention, but
+	// the key digest belongs only in the administrator's holder inventory.
+	publication := f.resources["publication"]
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE snapshot_publications SET state='released',dispatch_started_at=clock_timestamp() WHERE id=$1`, publication); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.h.machines.TombstonePublication(f.ctx, f.owner.id, f.projectA, publication, "holder-digest", machines.DefaultPublicationRetentionGrace); err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/projects/" + f.projectA + "/publications/" + publication + "/retention"
+	retention := f.do(t, authzRequest{method: "GET", path: path, session: f.owner.token})
+	if retention.status != 200 || !strings.Contains(retention.body, `"collector_reported_role":"collector"`) ||
+		strings.Contains(retention.body, "access_key_id") || strings.Contains(retention.body, digest) {
+		t.Fatal("expected collector role without credential metadata in project retention")
+	}
+	for _, value := range []string{"null", `""`, "1", `"` + digest[:63] + `"`, `"` + digest + `0"`, `"` + strings.ToUpper(digest) + `"`, `"` + digest[:63] + `g"`} {
+		post(paged+","+field+value, 400)
+	}
+	post(paged+","+report+","+report, 400)
+	post(identity+","+role+","+report, 400)
+	post(identity+`,"paged":true,`+report, 400)
+	post(`"paged":true,`+role+","+report, 400)
+	post(`"backend":{},"paged":true,`+role+","+report, 400)
+	post(paged+`,"access_key_id":"unsupported"`, 400)
+	list(digest)
+	// A role-only report from an older node must remove the old digest.
+	post(paged, 200)
+	list("")
+	post(identity+","+role, 200)
+}
+
 // SNP-06/SNP-13 S5: the rotation report is administrator-only. The listing
 // accepts rotation_due=true (alone or with node), strictly; the rotated
 // route refuses a node that is not revoked, marks a revoked node's row once

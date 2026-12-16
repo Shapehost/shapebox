@@ -87,7 +87,7 @@ func TestUserPublicationHolderFlags(t *testing.T) {
 
 func TestUserPublicationHolderNextPage(t *testing.T) {
 	cursor := strings.Repeat("013abc", 16)
-	first := `{"holders":[{}],"truncated":true,"next":"` + cursor + `"}`
+	first := `{"holders":[{"reported_access_key_id_sha256":"` + strings.Repeat("cd", 32) + `"}],"truncated":true,"next":"` + cursor + `"}`
 	last := `{"holders":[],"truncated":false}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/login" {
@@ -125,7 +125,7 @@ func TestUserPublicationHolderNextPage(t *testing.T) {
 	args := []string{"user", "publication-holder", "list", "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--node", "node-a", "--rotation-due"}
 	var out bytes.Buffer
 	if err := run(args, &out); err != nil || strings.TrimSpace(out.String()) != first {
-		t.Fatal("first holder page", err, out.String())
+		t.Fatal("first holder page mismatch", err)
 	}
 	var page struct {
 		Next string `json:"next"`

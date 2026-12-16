@@ -1,10 +1,12 @@
 package httpapi
 
 import (
-	"github.com/shapehost/shapebox/internal/hostruntime"
-	"github.com/shapehost/shapebox/internal/machines"
+	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
@@ -193,6 +195,21 @@ func isNodePublicationRoute(path string) bool {
 	}
 	return false
 }
+
+// A missing digest means a legacy report. A present field must not silently
+// clear previous evidence through null, an empty string or a duplicate key.
+// The store validates the digest, role and backend together.
+type reportedAccessKeyDigest string
+
+func (d *reportedAccessKeyDigest) UnmarshalJSON(data []byte) error {
+	var value string
+	if *d != "" || json.Unmarshal(data, &value) != nil || value == "" {
+		return machines.ErrInvalid
+	}
+	*d = reportedAccessKeyDigest(value)
+	return nil
+}
+
 func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request) bool {
 	if !isNodePublicationRoute(r.URL.Path) {
 		return false
@@ -367,19 +384,21 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 		// a REV_S3 node's body is unchanged. It is recorded as evidence next
 		// to the administrator's holder record and grants nothing.
 		var in struct {
-			Backend        *machines.PublicationBackend `json:"backend,omitempty"`
-			Paged          bool                         `json:"paged,omitempty"`
-			CredentialRole string                       `json:"credential_role,omitempty"`
+			Backend           *machines.PublicationBackend `json:"backend,omitempty"`
+			Paged             bool                         `json:"paged,omitempty"`
+			CredentialRole    string                       `json:"credential_role,omitempty"`
+			AccessKeyIDSHA256 reportedAccessKeyDigest      `json:"access_key_id_sha256,omitempty"`
 		}
 		if !decodeFile(w, r, &in) {
 			return true
 		}
-		if in.CredentialRole != "" && (!machines.ValidPublicationCredentialRole(in.CredentialRole) || in.Backend == nil) {
+		if (in.CredentialRole != "" && (!machines.ValidPublicationCredentialRole(in.CredentialRole) || in.Backend == nil)) ||
+			(in.AccessKeyIDSHA256 != "" && (!in.Paged || in.CredentialRole == "")) {
 			failure(w, 400, "invalid_request")
 			return true
 		}
 		if in.Paged {
-			v, e := h.machines.NextPublicationCollectionPageWithRole(r.Context(), leaf, h.publicationBackend, in.Backend, in.CredentialRole)
+			v, e := h.machines.NextPublicationCollectionPageWithCredentialReport(r.Context(), leaf, h.publicationBackend, in.Backend, in.CredentialRole, string(in.AccessKeyIDSHA256))
 			if e != nil {
 				machineError(w, e)
 			} else {
