@@ -3386,3 +3386,10 @@ preserved charges and rejected the losing operation. The Linux worker
 published and imported mixed raw and compressed disks through a local
 S3 service with simulated control-plane and helper responses. M4-02
 is in progress. L09 and L18 still require installed proof.
+
+### Recovery and measurement on 16 December
+
+The [operations checks](../../reports/operations-2026-12-16.md) verified
+a separate non-superuser database restore, recovery after key installation
+failed and Docker cleanup ownership. The soak and latency tools now
+reject malformed observations. L07, L11, L12 and L18 remain held.

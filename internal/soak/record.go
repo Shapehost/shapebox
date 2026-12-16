@@ -32,8 +32,8 @@ const (
 )
 
 // Sample is one scrape of one target. Values are keyed by metrics.SeriesKey.
-// Nonfinite accounting values invalidate the scrape. Other nonfinite values
-// are dropped because JSON cannot carry them.
+// Nonfinite accounting and incident values invalidate the scrape. Other
+// nonfinite values are dropped because JSON cannot carry them.
 type Sample struct {
 	Time   time.Time          `json:"t"`
 	Target string             `json:"target"`
@@ -175,6 +175,15 @@ const (
 	invalidHolds    = "invalid_holds"
 )
 
+// Keep the scraper's fixed error categories paired with the report checks.
+// An unreadable counter can otherwise disappear from every sample, and a
+// duplicate can overwrite an observed incident with zero.
+var incidentCounters = [...]struct{ name, metric string }{
+	{"series_refused", "shapebox_metrics_series_refused_total"},
+	{"helper_oom_kills", "shapebox_node_helper_cgroup_oom_kills_total"},
+	{"host_oom_kills", "shapebox_node_host_oom_kills_total"},
+}
+
 // Scraper fetches and filters one exposition per target.
 type Scraper struct {
 	Client      *http.Client
@@ -222,6 +231,12 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 		key := v.Key()
 		nonfinite := math.IsNaN(v.Value) || math.IsInf(v.Value, 0)
 		if _, duplicate := values[key]; duplicate || nonfinite {
+			for _, counter := range incidentCounters {
+				if v.Name == counter.metric {
+					out.Error = "invalid_" + counter.name
+					return out
+				}
+			}
 			switch v.Name {
 			case "shapebox_storage_holds", "shapebox_storage_holds_disk_mib":
 				out.Error = invalidHolds

@@ -340,7 +340,16 @@ func checkIncidentCounter(target string, t *targetSamples, name, metric string, 
 	var seen, observed, incomplete, increased bool
 	labelPrefix := metric + "{"
 	for _, s := range t.all {
-		if !s.OK || s.Time.Before(t.lastBaseline.Time) || s.Time.After(t.lastFinal.Time) {
+		if s.Time.Before(t.lastBaseline.Time) {
+			continue
+		}
+		// A malformed final attempt can follow the last successful final.
+		// Check it even when a peer supplies the endpoint.
+		if s.Error == "invalid_"+name {
+			add(Check{Name: name, Target: target, Status: "fail", Detail: "duplicate or nonfinite incident counter"})
+			return
+		}
+		if !s.OK || s.Time.After(t.lastFinal.Time) {
 			continue
 		}
 		for k := range s.Values {
@@ -690,7 +699,9 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 		// Process leaks (every target).
 		notAbove("open_fds", "shapebox_process_open_fds", nil, tol.OpenFDs)
 		notAbove("goroutines", "shapebox_go_goroutines", nil, tol.Goroutines)
-		checkIncidentCounter(n, t, "series_refused", "shapebox_metrics_series_refused_total", add)
+		for _, counter := range incidentCounters {
+			checkIncidentCounter(n, t, counter.name, counter.metric, add)
+		}
 		if b, okB := sum(base, "shapebox_process_resident_memory_bytes", nil); okB && b > 0 {
 			if f, okF := sum(final, "shapebox_process_resident_memory_bytes", nil); okF {
 				add(ratioCheck("resident_growth_ratio", n, f/b-1, tol.ResidentGrowth, true, ""))
@@ -701,8 +712,6 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 		}
 		// Node leaks.
 		notAbove("helper_processes", "shapebox_node_helper_cgroup_pids", nil, tol.HelperPids)
-		checkIncidentCounter(n, t, "helper_oom_kills", "shapebox_node_helper_cgroup_oom_kills_total", add)
-		checkIncidentCounter(n, t, "host_oom_kills", "shapebox_node_host_oom_kills_total", add)
 		checkFilesystems(n, t, tol.DiskFreeBytes, add)
 	}
 	// Reservation and hold leak checks exist only for a target exporting the

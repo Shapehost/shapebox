@@ -37,20 +37,100 @@ log="$work/drill.log"
 now() { python3 -c 'import time; print(f"{time.time():.3f}")'; }
 note() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$log"; }
 
+rand() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }
+# Resource names are for DNS and display only. A name collision or a failed
+# create can leave an unrelated container under the requested name.
+owner="shapebox.drill=$(rand)"
+[[ $owner =~ ^shapebox[.]drill=[0-9a-f]{48}$ ]] || exit 1
+# Freeze the CLI selection even if the user's default context changes.
+if [ -z "${DOCKER_CONTEXT:-}" ] && [ -z "${DOCKER_HOST:-}" ]; then
+  DOCKER_CONTEXT=$(docker context show)
+  test -n "$DOCKER_CONTEXT"
+  export DOCKER_CONTEXT
+fi
+daemon=$(docker info --format '{{.ID}}')
+test -n "$daemon"
+same_daemon() {
+  local current
+  current=$(docker info --format '{{.ID}}') && [ "$current" = "$daemon" ]
+}
+# Remember anonymous volumes before removing each container, including the
+# source database removed before recovery. Never delete volumes by name.
+volumes="$work/docker-volumes"
+: >"$volumes"
+record_volumes() {
+  docker inspect --type container --format '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}' "$1" >>"$volumes"
+}
+owned_containers() {
+  docker ps -aq --no-trunc --filter "label=$owner"
+}
+owned_networks() {
+  docker network ls -q --no-trunc --filter "label=$owner"
+}
 cleanup() {
-  status=$?
-  if [ "$status" -ne 0 ]; then docker logs --tail 80 "$s3" > "$work/s3-fixture.log" 2>&1 || true; fi
-  # -v also removes the anonymous data volumes the images declare.
-  for c in "$s3" "$run" "$src" "$dst"; do docker rm -f -v "$c" >/dev/null 2>&1 || true; done
-  docker network rm "$net" >/dev/null 2>&1 || true
-  remaining=$(docker ps -a --filter "name=acdr-$id" --format '{{.Names}}' | wc -l | tr -d ' ')
-  printf '{"drill_id":"%s","exit_status":%d,"remaining_owned_containers":%s,"network_removed":%s}\n' \
-    "$id" "$status" "$remaining" "$(docker network inspect "$net" >/dev/null 2>&1 && echo false || echo true)" > "$work/cleanup.json"
+  local status=$? remaining=null removed=null volumes_removed=null inventory=true containers networks c mounted
+  trap - EXIT
+  if ! same_daemon; then
+    status=1
+  else
+    if [ "$status" -ne 0 ] && [[ $s3 =~ ^[0-9a-f]{64}$ ]]; then
+      docker logs --tail 80 "$s3" > "$work/s3-fixture.log" 2>&1 || true
+    fi
+    # Enumerate by an independent per-run label, even when Docker created a
+    # resource but failed to return its ID. Never fall back to a name.
+    if containers=$(owned_containers); then
+      while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        if ! [[ $c =~ ^[0-9a-f]{64}$ ]]; then status=1; continue; fi
+        record_volumes "$c" || { inventory=false; status=1; }
+        docker rm -f -v "$c" >/dev/null || status=1
+      done <<< "$containers"
+    else
+      status=1
+    fi
+    if networks=$(owned_networks); then
+      while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        [[ $c =~ ^[0-9a-f]{64}$ ]] && docker network rm "$c" >/dev/null || status=1
+      done <<< "$networks"
+    else
+      status=1
+    fi
+    if containers=$(owned_containers); then
+      remaining=$(printf '%s\n' "$containers" | awk 'NF { n++ } END {print n+0}')
+      [ "$remaining" = 0 ] || status=1
+    else
+      status=1
+    fi
+    if networks=$(owned_networks); then
+      if [ -z "$networks" ]; then removed=true; else removed=false; status=1; fi
+    else
+      status=1
+    fi
+    if [ "$inventory" = true ] && mounted=$(docker volume ls -q); then
+      volumes_removed=true
+      while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        if grep -Fqx -- "$c" <<< "$mounted"; then
+          volumes_removed=false; status=1
+        elif [ "$?" -ne 1 ]; then
+          volumes_removed=null; status=1; break
+        fi
+      done < "$volumes"
+    else
+      status=1
+    fi
+    if ! same_daemon; then
+      status=1; remaining=null; removed=null; volumes_removed=null
+    fi
+  fi
+  printf '{"drill_id":"%s","exit_status":%d,"remaining_owned_containers":%s,"network_removed":%s,"volumes_removed":%s}\n' \
+    "$id" "$status" "$remaining" "$removed" "$volumes_removed" > "$work/cleanup.json"
   cat "$work/cleanup.json"
+  exit "$status"
 }
 trap cleanup EXIT
 
-rand() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }
 src_pw=$(rand); dst_pw=$(rand); s3_key=$(rand); s3_secret=$(rand)
 printf 'POSTGRES_PASSWORD=%s\n' "$src_pw" > "$work/secrets/src.env"
 printf 'POSTGRES_PASSWORD=%s\n' "$dst_pw" > "$work/secrets/dst.env"
@@ -68,18 +148,25 @@ note "building linux/$goarch binaries at $(git -C "$repo" rev-parse HEAD)"
   "$go" test -c -tags integration -o "$work/bin/machines.test" ./internal/machines)
 chmod 755 "$work/bin" "$work/bin"/*
 
-docker network create --internal "$net" >/dev/null
-docker run -d --name "$src" --network "$net" --env-file "$work/secrets/src.env" -e POSTGRES_DB=agents_cloud "$image_pg" >/dev/null
-docker run -d --name "$dst" --network "$net" --env-file "$work/secrets/dst.env" "$image_pg" >/dev/null
+net=$(docker network create --internal --label "$owner" "$net")
+[[ $net =~ ^[0-9a-f]{64}$ ]] || exit 1
+src_host=$src
+dst_host=$dst
+src=$(docker run -d --label "$owner" --name "$src" --network "$net" --env-file "$work/secrets/src.env" -e POSTGRES_DB=agents_cloud "$image_pg")
+[[ $src =~ ^[0-9a-f]{64}$ ]] || exit 1
+dst=$(docker run -d --label "$owner" --name "$dst" --network "$net" --env-file "$work/secrets/dst.env" "$image_pg")
+[[ $dst =~ ^[0-9a-f]{64}$ ]] || exit 1
 # Copy rather than bind-mount: the Docker VM may not share this host path.
 # Work files live on bounded tmpfs in the runner so the backup's 1 GiB
 # free-space floor does not depend on a shared Docker VM disk.
 # The refusal test executes fake version probes in its private temporary directory.
-docker run -d --name "$run" --network "$net" --tmpfs /tmp:rw,size=2g,mode=1777 --tmpfs /drill:rw,exec,size=2g,mode=700 --entrypoint sleep "$image_pg" infinity >/dev/null
+run=$(docker run -d --label "$owner" --name "$run" --network "$net" --tmpfs /tmp:rw,size=2g,mode=1777 --tmpfs /drill:rw,exec,size=2g,mode=700 --entrypoint sleep "$image_pg" infinity)
+[[ $run =~ ^[0-9a-f]{64}$ ]] || exit 1
 docker exec "$run" mkdir -p -m 755 /opt/acdr/bin
 docker cp "$work/bin/." "$run:/opt/acdr/bin/"
-docker create --name "$s3" --network "container:$run" "$image_s3" \
-  server -dir=/data -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3 -s3.port=8333 -s3.config=/etc/acdr-s3.json -master.volumeSizeLimitMB=64 -volume.max=8 -volume.minFreeSpace=256MiB >/dev/null
+s3=$(docker create --label "$owner" --name "$s3" --network "container:$run" "$image_s3" \
+  server -dir=/data -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3 -s3.port=8333 -s3.config=/etc/acdr-s3.json -master.volumeSizeLimitMB=64 -volume.max=8 -volume.minFreeSpace=256MiB)
+[[ $s3 =~ ^[0-9a-f]{64}$ ]] || exit 1
 docker cp "$work/secrets/s3.json" "$s3:/etc/acdr-s3.json"
 docker start "$s3" >/dev/null
 # TCP readiness: the image's temporary init server listens on the socket only.
@@ -109,8 +196,8 @@ EOF
 fi
 
 cat > "$work/secrets/test.env" <<EOF
-SHAPEBOX_TEST_DATABASE_URL=postgres://postgres:$src_pw@$src:5432/agents_cloud?sslmode=disable
-SHAPEBOX_TEST_RESTORE_DATABASE_URL=postgres://$restore_user:$dst_pw@$dst:5432/postgres?sslmode=disable
+SHAPEBOX_TEST_DATABASE_URL=postgres://postgres:$src_pw@${src_host}:5432/agents_cloud?sslmode=disable
+SHAPEBOX_TEST_RESTORE_DATABASE_URL=postgres://$restore_user:$dst_pw@${dst_host}:5432/postgres?sslmode=disable
 SHAPEBOX_DR_ROLE=$restore_role
 SHAPEBOX_TEST_POSTGRES_BIN=$pgbin
 SHAPEBOX_TEST_S3_ENDPOINT=http://127.0.0.1:8333
@@ -133,6 +220,8 @@ grep -q '^--- PASS: TestControlPlaneDisasterRecoveryDrillSeed ' "$log" ||
   { echo "drill seed did not pass" >&2; exit 1; }
 # Disaster: the seed's fixture already dropped the source schema; also remove
 # the whole source server so nothing can be read from the original.
+same_daemon
+record_volumes "$src"
 docker rm -f -v "$src" >/dev/null
 note "source server removed; restoring into the separate target server"
 # docker cp cannot address tmpfs mounts; stream through exec instead.

@@ -54,7 +54,8 @@ func clients(info soak.RunInfo, events []soak.Event) ([]latency, error) {
 				continue
 			}
 			if e.Phase != soak.PhaseSteady || e.Time.Before(info.SteadyStart) || e.Time.After(info.DrainStart) ||
-				e.Seconds < 0 || e.Seconds > info.DrainStart.Sub(info.SteadyStart).Seconds() || (e.Outcome != "success" && e.Outcome != "failure") {
+				e.Seconds < 0 || e.Seconds > e.Time.Sub(info.SteadyStart).Seconds() ||
+				(e.Outcome != "failure" && (e.Outcome != "success" || e.Error != "")) {
 				return nil, invalid
 			}
 			if e.Outcome == "success" {
@@ -228,59 +229,20 @@ func sameJSON(actual any, recorded jsontext.Value) bool {
 	return err == nil && expected.Format(order) == nil && recorded.Format(order) == nil && bytes.Equal(expected, recorded)
 }
 
-// Per-target scrapes are serialized. Different targets can finish in any
-// order. Require a real steady observation for every configured target,
-// as recorded_run does, and bracket the chosen HTTP window with the run.
-func observed(info soak.RunInfo, samples []soak.Sample, target string) bool {
-	steady := make(map[string]bool)
-	for _, name := range info.Targets {
-		if _, exists := steady[name]; exists || name == "" {
-			return false
-		}
-		steady[name] = false
+// A batch dispatched during steady load may start a request after drain
+// begins. Keep that scrape in the HTTP histogram sequence. The shared run
+// check excludes it from steady coverage and validates every target and event.
+func observed(info soak.RunInfo, samples []soak.Sample, events []soak.Event, target string) bool {
+	if !slices.Contains(info.Targets, target) || info.CheckRecordedRun(samples, events).Status != "pass" {
+		return false
 	}
-	last := info.Started
 	for _, s := range samples {
-		if _, exists := steady[s.Target]; !exists {
-			return false
-		}
-		if !s.OK {
-			continue
-		}
-		if s.Phase == soak.PhaseSteady && len(s.Values) > 0 &&
-			!s.Time.Before(info.SteadyStart) && !s.Time.After(info.DrainStart) {
-			steady[s.Target] = true
-		}
-		if s.Target != target {
-			continue
-		}
-		if len(s.Values) == 0 || s.Time.Before(last) || s.Time.After(info.Finished) {
-			return false
-		}
-		last = s.Time
-		switch s.Phase {
-		case soak.PhaseBaseline:
-			if s.Time.After(info.SteadyStart) {
-				return false
-			}
-		case soak.PhaseSteady:
-			if s.Time.Before(info.SteadyStart) || s.Time.After(info.DrainStart) {
-				return false
-			}
-		case soak.PhaseDrain, soak.PhaseFinal:
-			if s.Time.Before(info.DrainStart) {
-				return false
-			}
-		default:
+		if s.OK && s.Target == target && (len(s.Values) == 0 ||
+			s.Phase == soak.PhaseDrain && s.Time.Before(info.DrainStart)) {
 			return false
 		}
 	}
-	for _, ok := range steady {
-		if !ok {
-			return false
-		}
-	}
-	return steady[target]
+	return true
 }
 
 func measure(dir, target string) (appendix, error) {
@@ -299,18 +261,15 @@ func measure(dir, target string) (appendix, error) {
 	}
 	if !read(soak.RunFile, &info) || !read(soak.ReportJSON, &report) ||
 		info.RecordVersion != 1 || len(info.Records) != 3 || info.RunID == "" || report.RunID != info.RunID ||
-		!report.Started.Equal(info.Started) || !report.Finished.Equal(info.Finished) ||
-		info.Started.IsZero() || info.SteadyStart.Before(info.Started) || info.DrainStart.Before(info.SteadyStart) ||
-		info.Duration.Duration <= 0 || info.DrainStart.Sub(info.SteadyStart) < info.Duration.Duration ||
-		info.Finished.Before(info.DrainStart) || info.Interrupted || !slices.Contains(info.Targets, target) {
+		!report.Started.Equal(info.Started) || !report.Finished.Equal(info.Finished) {
 		return empty, invalid
 	}
 	samples, err := soak.ReadSamples(dir, info.Records)
-	if err != nil || !observed(info, samples, target) {
+	if err != nil {
 		return empty, invalid
 	}
 	events, err := soak.ReadEvents(dir, info.Records)
-	if err != nil {
+	if err != nil || !observed(info, samples, events, target) {
 		return empty, invalid
 	}
 	if _, err = soak.ReadStreams(dir, info.Records); err != nil {
