@@ -4220,3 +4220,26 @@ each produced a 268435456-byte file. These logical lengths do not
 measure physical disk pressure. The observation tests use synthetic
 timestamps. The 30-minute pilot and uninterrupted 72-hour run still
 require an installed environment and review.
+
+### Snapshot load, page residency and pending writes on 16 December
+
+At `77d48751f` the [soak budget](../../runbooks/soak.md#snapshot-budgets)
+and [client wait measurements](../../runbooks/soak.md#reading-snapshot-concurrency)
+passed the combined soak, CLI and capacity latency suites on macOS ARM64.
+Race detection recorded 173 top-level passes. Eleven focused cases,
+including the two skipped Linux canary tests, passed three shuffled runs
+in an isolated Linux ARM64 container. The simulated barrier held two
+admitted snapshot waits during a third machine's pressure command.
+Cancellation left only one successful wait. Refusal and lost-response
+tests retained the spent slot. Individual and combined reports rejected
+an over-budget count and missing or extra recorded attempts. Client
+overlap cannot establish simultaneous clone operations or a 72-hour soak.
+
+At `7ce335b13` all 39 [boot timing](../../runbooks/m0-baseline-measurement-tools.md)
+and 16 [pending-write](../../runbooks/m3-installed-fault-matrix.md)
+tests passed with Python 3.12 in isolated Linux ARM64. A separate
+util-linux 2.38.1 `fincore` check reported 8,192 resident bytes for a
+4,097-byte file on tmpfs, exercising the allowance for a final partial
+page. Boot tests used a simulated jailer. The pipe exchange does not
+establish an authenticated guest observation or an actual service crash.
+Both installed drills remain open.
