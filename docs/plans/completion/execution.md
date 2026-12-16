@@ -3946,3 +3946,17 @@ separate privileged transition boot test skipped. No production retry was
 enabled. LNX-24 still needs independent launch provenance and recovery
 after an interrupted verification. LNX-25 still needs an installed
 cancellation with verified resource release.
+
+### Release provenance and Linux images on 16 December
+
+The [first minimal build](../../reports/desktop-rebuild-2026-12-16.md)
+passed the candidate verifier on lab02. The six-hour window covers
+building the images and cleanup. Installed workflow and independent
+two-host checks remain open.
+
+At `501f55a62` the [release builder](../../../internal/releasebuild/supplychain.go)
+required the upstream pako attribution in the bundled README. Four
+invalid attribution cases and the vendored copy were checked. Release
+builder race tests, vet and documentation tests passed. The updated
+synthetic fixture changed only the control plane SPDX file under the
+prior builder. This does not establish production signing custody.
