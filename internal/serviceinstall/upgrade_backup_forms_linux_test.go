@@ -25,6 +25,7 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"risk", "helper_stopped", false, false},
 		{"unissued", "swap_intent", false, false},
 		{"no observer", "swap_intent", false, false},
+		{"no release pin", "swap_intent", false, false},
 		{"late replacement", "helper_stopped", true, false},
 		{"partial swap", "swapped", true, false},
 		{"missing backup", "swap_intent", true, false},
@@ -32,6 +33,12 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"lock lost", "swap_intent", true, false},
 		{"cancel", "swap_intent", true, false},
 		{"journal changed", "swap_intent", true, false},
+		{"missing installed agent", "swap_intent", false, false},
+		{"missing staged agent", "swap_intent", false, false},
+		{"bad installed digest", "swap_intent", false, false},
+		{"bad staged digest", "swap_intent", false, false},
+		{"installed replaced", "swap_intent", true, false},
+		{"staged replaced", "swap_intent", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
@@ -44,6 +51,20 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 				c.rows = nil
 			}
 			p := c.f.e.Installed
+			opt := upgradeFixtureOpt(t)
+			releases := filepath.Join(opt.Name(), filepath.Base(releaseRoot), "releases")
+			agentPath := func(digest string) string { return filepath.Join(releases, digest, "node-agent") }
+			for name, body := range map[string]string{"installed": "old", "staged": "new"} {
+				if tc.name == "missing "+name+" agent" {
+					continue
+				}
+				agent := agentPath(hash([]byte(body)))
+				upgradeFixtureReleaseDir(t, filepath.Dir(agent))
+				if tc.name == "bad "+name+" digest" {
+					body = "bad"
+				}
+				journalOK(t, exclusive(agent, []byte(body), 0555))
+			}
 			const preflight = configRoot + "/preflight.json"
 			body, err := DeriveTeardownFile(p, preflight, []byte(c.f.initial.HelperPreflight))
 			journalOK(t, err)
@@ -79,6 +100,14 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 					journalOK(t, unix.Flock(int(c.j.data.Fd()), unix.LOCK_UN))
 				case "cancel":
 					cancel()
+				case "installed replaced", "staged replaced":
+					body := "old"
+					if tc.name == "staged replaced" {
+						body = "new"
+					}
+					agent := agentPath(hash([]byte(body)))
+					journalOK(t, exclusive(agent+".new", []byte(body), 0555))
+					journalOK(t, os.Rename(agent+".new", agent))
 				case "journal changed":
 					path := filepath.Join(c.j.data.Name(), "service-upgrade", tail.Directory, "intent.json")
 					journalOK(t, os.WriteFile(path+".new", []byte(tail.Records["intent.json"]), 0600))
@@ -89,7 +118,10 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 			if tc.name == "no observer" {
 				observe = nil
 			}
-			got, err := c.w.reviewBackupFormsLocked(ctx, c.j.data, c.s, c.prior, c.rows, tail.Reviewed, string(upgradeJSON(t, tail.Proof)), observe)
+			if tc.name == "no release pin" {
+				opt = nil
+			}
+			got, err := c.w.reviewBackupFormsLocked(ctx, c.j.data, opt, c.s, c.prior, c.rows, tail.Reviewed, string(upgradeJSON(t, tail.Proof)), observe)
 			if sampled != tc.sample {
 				t.Fatalf("sampled=%v, error=%v", sampled, err)
 			}
