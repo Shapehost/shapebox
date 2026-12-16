@@ -24,7 +24,7 @@ func (a teardownAssignmentAuthority) validForRead() bool {
 // audit write access. All SQL ends before the independent witness is called.
 // Neither the database head nor matching observations establish freshness.
 func (s *Store) readTeardownAssignments(ctx context.Context, actor, expectedSchema string, authority teardownAssignmentAuthority) (verifiedAssignmentHead, error) {
-	return s.readTeardownAssignmentsWithRefresh(ctx, actor, expectedSchema, authority, nil)
+	return s.readTeardownAssignmentsWithRefresh(ctx, actor, expectedSchema, authority, nil, nil)
 }
 
 // Keep the four preflighted relations bound until this snapshot ends.
@@ -54,7 +54,7 @@ func pinTeardownAssignmentTables(ctx context.Context, tx *sql.Tx, schema string)
 // Finish all external review before taking the second snapshot. An audit
 // append during that review invalidates the signed head even if unrelated
 // to this node. No database transaction is held across the callback.
-func (s *Store) readTeardownAssignmentsWithRefresh(ctx context.Context, actor, expectedSchema string, authority teardownAssignmentAuthority, refresh func(context.Context) error) (verifiedAssignmentHead, error) {
+func (s *Store) readTeardownAssignmentsWithRefresh(ctx context.Context, actor, expectedSchema string, authority teardownAssignmentAuthority, refresh func(context.Context) error, successor *approvedTeardownExport) (verifiedAssignmentHead, error) {
 	var zero verifiedAssignmentHead
 	pin := authority.Retained
 	if ctx == nil || assignmentReviewExpired(ctx) || expectedSchema == "" || s == nil || s.db == nil || !reviewIdentity.MatchString(actor) || !authority.validForRead() {
@@ -118,6 +118,17 @@ func (s *Store) readTeardownAssignmentsWithRefresh(ctx context.Context, actor, e
 		rows, err := audit.ReadAssignmentRows(ctx, tx, expectedSchema, pin.Seq, pin.Hash)
 		if err != nil {
 			return nil, err
+		}
+		if successor != nil {
+			if !successor.matches(rows) {
+				return nil, ErrConflict
+			}
+			if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM auth_users WHERE id=$1 AND platform_admin AND disabled_at IS NULL)", successor.pins.SecondAdmin).Scan(&admin); err != nil {
+				return nil, err
+			}
+			if !admin {
+				return nil, ErrUnauthorized
+			}
 		}
 		records, err := readAssignmentPreimages(ctx, tx, pin.NodeID, rows)
 		if err != nil {

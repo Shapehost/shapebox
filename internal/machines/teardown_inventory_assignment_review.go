@@ -44,7 +44,7 @@ func (s *Store) reviewTeardownWithAssignments(ctx context.Context, reader *Store
 			}
 			return nil
 		}
-		current, err := reader.readTeardownAssignmentsWithRefresh(ctx, scope.Actor, scope.Schema, authority, refresh)
+		current, err := reader.readTeardownAssignmentsWithRefresh(ctx, scope.Actor, scope.Schema, authority, refresh, nil)
 		if err != nil || assignmentReviewExpired(ctx) || reads > 0 && current != head {
 			return zero, ErrConflict
 		}

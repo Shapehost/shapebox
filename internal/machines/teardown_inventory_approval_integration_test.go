@@ -1,0 +1,180 @@
+//go:build integration
+
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/audit"
+)
+
+func TestTeardownExportTwoAdministrators(t *testing.T) {
+	checkMixedSnapshotOwners(t, "ordinary assignment", func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, ordinary Command) {
+		exec := func(t *testing.T, q string) {
+			t.Helper()
+			if _, err := s.db.ExecContext(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		exec(t, "INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES('second','second@example.test','unused',true)")
+		_, head := fixtureAssignment(scope, ordinary)
+		var hash []byte
+		if err := s.db.QueryRowContext(ctx, "SELECT seq,row_hash FROM audit_chain_head").Scan(&head.Anchor.Seq, &hash); err != nil {
+			t.Fatal(err)
+		}
+		head.Anchor.Hash = [32]byte(hash)
+		candidate, err := s.reviewTeardownInventory(ctx, func(context.Context) (teardownReviewScope, error) { return scope, nil }, func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(key, b), nil }, time.Now, &head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		review := teardownAssignmentReview{*candidate, head}
+		pins := teardownExportPins{Scope: scope, SecondAdmin: "second", Tip: head.Anchor}
+		var signers [2]ed25519.PrivateKey
+		for i := range signers {
+			pub, priv, err := ed25519.GenerateKey(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pins.Keys[i], signers[i] = [32]byte(pub), priv
+		}
+		sign := func(p teardownExportPins, r teardownAssignmentReview) [2][]byte {
+			t.Helper()
+			body, err := p.statement(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return [2][]byte{ed25519.Sign(signers[0], body), ed25519.Sign(signers[1], body)}
+		}
+		// Check signer independence before any signature mismatch can mask it.
+		for name, mutate := range map[string]func(*teardownExportPins){
+			"duplicate identity":  func(p *teardownExportPins) { p.SecondAdmin = p.Scope.Actor },
+			"shared approval key": func(p *teardownExportPins) { p.Keys[1] = p.Keys[0] },
+			"issuer as requester": func(p *teardownExportPins) { p.Keys[0] = scope.Key },
+			"issuer as approver":  func(p *teardownExportPins) { p.Keys[1] = scope.Key },
+		} {
+			t.Run(name, func(t *testing.T) {
+				p := pins
+				mutate(&p)
+				if body, err := p.statement(review); body != nil || !errors.Is(err, ErrUnauthorized) {
+					t.Fatal("issued approval statement for dependent signers", err)
+				}
+			})
+		}
+		signed := sign(pins, review)
+		for name, mutate := range map[string]func(*teardownExportPins, *teardownAssignmentReview, *[2][]byte){
+			"one admin":        func(_ *teardownExportPins, _ *teardownAssignmentReview, a *[2][]byte) { a[1] = nil },
+			"same admin":       func(p *teardownExportPins, _ *teardownAssignmentReview, _ *[2][]byte) { p.SecondAdmin = p.Scope.Actor },
+			"same key":         func(p *teardownExportPins, _ *teardownAssignmentReview, _ *[2][]byte) { p.Keys[1] = p.Keys[0] },
+			"inventory signer": func(p *teardownExportPins, _ *teardownAssignmentReview, _ *[2][]byte) { p.Keys[1] = scope.Key },
+			"same signature":   func(_ *teardownExportPins, _ *teardownAssignmentReview, a *[2][]byte) { a[1] = a[0] },
+			"other node":       func(p *teardownExportPins, _ *teardownAssignmentReview, _ *[2][]byte) { p.Scope.NodeID = "other" },
+			"other installation": func(p *teardownExportPins, _ *teardownAssignmentReview, _ *[2][]byte) {
+				p.Scope.InstallPlanSHA256 = strings.Repeat("d", 64)
+			},
+			"revision": func(p *teardownExportPins, _ *teardownAssignmentReview, _ *[2][]byte) { p.Scope.Snapshot++ },
+			"challenge": func(p *teardownExportPins, _ *teardownAssignmentReview, _ *[2][]byte) {
+				p.Scope.Challenge = strings.Repeat("c", 64)
+			},
+			"other schema": func(p *teardownExportPins, _ *teardownAssignmentReview, _ *[2][]byte) { p.Scope.Schema += "other" },
+			"other assignments": func(_ *teardownExportPins, r *teardownAssignmentReview, _ *[2][]byte) {
+				r.head.AssignmentsSHA256 = strings.Repeat("d", 64)
+			},
+			"other body": func(_ *teardownExportPins, r *teardownAssignmentReview, _ *[2][]byte) {
+				r.inventory.Body = append(bytes.Clone(r.inventory.Body), ' ')
+			},
+			"other admin": func(p *teardownExportPins, _ *teardownAssignmentReview, _ *[2][]byte) { p.SecondAdmin = "operator" },
+		} {
+			t.Run(name, func(t *testing.T) {
+				p, r, a := pins, review, signed
+				mutate(&p, &r, &a)
+				if out, err := s.releaseTeardownExport(ctx, p, r, a); out != nil || err == nil {
+					t.Fatal("released changed request")
+				}
+			})
+		}
+		for _, id := range []string{"admin", "second"} {
+			for _, change := range []string{"disabled_at=now()", "platform_admin=false"} {
+				exec(t, "UPDATE auth_users SET "+change+" WHERE id='"+id+"'")
+				if out, err := s.releaseTeardownExport(ctx, pins, review, signed); out != nil || !errors.Is(err, ErrUnauthorized) {
+					t.Fatal("inactive administrator", id, change, err)
+				}
+				exec(t, "UPDATE auth_users SET disabled_at=NULL,platform_admin=true WHERE id='"+id+"'")
+			}
+		}
+		missing := review
+		missing.head = verifiedAssignmentHead{}
+		if out, err := s.releaseTeardownExport(ctx, pins, missing, sign(pins, missing)); out != nil || !errors.Is(err, ErrConflict) {
+			t.Fatal("mixed history lost assignment coverage", err)
+		}
+		other := pins
+		other.Scope.InstallPlanSHA256 = strings.Repeat("9", 64)
+		other.Tip.InstallPlanSHA256 = other.Scope.InstallPlanSHA256
+		_, missing.head = fixtureAssignment(other.Scope, ordinary)
+		missing.head.Anchor = other.Tip
+		if out, err := s.releaseTeardownExport(ctx, other, missing, sign(other, missing)); out != nil || !errors.Is(err, ErrConflict) {
+			t.Fatal("approved an inventory for a different installation", err)
+		}
+		// Even two valid signatures cannot move a different audit head.
+		p, r := pins, review
+		p.Tip.Hash[0] ^= 1
+		r.head.Anchor = p.Tip
+		if out, err := s.releaseTeardownExport(ctx, p, r, sign(p, r)); out != nil || !errors.Is(err, audit.ErrHeadChanged) {
+			t.Fatal("wrong audit tip", err)
+		}
+		// Constrain the pool to the session carrying the override. Checking
+		// cluster defaults on another connection cannot establish durability.
+		t.Run("asynchronous audit session", func(t *testing.T) {
+			limit := s.db.Stats().MaxOpenConnections
+			s.db.SetMaxOpenConns(1)
+			defer s.db.SetMaxOpenConns(limit)
+			exec(t, "SET synchronous_commit = off")
+			defer exec(t, "RESET synchronous_commit")
+			if out, err := s.releaseTeardownExport(ctx, pins, review, signed); out != nil || !errors.Is(err, ErrConflict) {
+				t.Fatal("released inventory without durable audit", err)
+			}
+			var events int
+			if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&events); err != nil || events != 0 {
+				t.Fatal("recorded an asynchronous export", events, err)
+			}
+		})
+		// Two simultaneous claimants must produce just one disclosure.
+		type result struct {
+			out *teardownSignedReview
+			err error
+		}
+		results := make(chan result, 2)
+		for range 2 {
+			go func() { out, err := s.releaseTeardownExport(ctx, pins, review, signed); results <- result{out, err} }()
+		}
+		wins := 0
+		for range 2 {
+			got := <-results
+			if got.err == nil && got.out != nil && bytes.Equal(got.out.Body, candidate.Body) && bytes.Equal(got.out.Signature, candidate.Signature) {
+				wins++
+				continue
+			}
+			if got.out != nil || !errors.Is(got.err, audit.ErrHeadChanged) {
+				t.Fatal("unexpected claim result", got.err)
+			}
+		}
+		if wins != 1 {
+			t.Fatal("wrong release count", wins)
+		}
+		if out, err := s.releaseTeardownExport(ctx, pins, review, signed); out != nil || !errors.Is(err, audit.ErrHeadChanged) {
+			t.Fatal("replayed release", err)
+		}
+		var count int
+		digest := sha256.Sum256(candidate.Body)
+		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE action='node.inventory.export' AND platform_admin AND actor_id=$1 AND target_id=$2 AND operation_id=$3 AND project_id='' AND details->>'second_admin_id'=$4 AND details->>'install_plan_sha256'=$5 AND details->>'inventory_sha256'=$6`, scope.Actor, scope.NodeID, scope.Challenge, pins.SecondAdmin, scope.InstallPlanSHA256, hex.EncodeToString(digest[:])).Scan(&count); err != nil || count != 1 {
+			t.Fatal("export event", count, err)
+		}
+	})
+}

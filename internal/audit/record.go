@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -139,6 +140,11 @@ func (r Recorder) RecordAndCommit(ctx context.Context, tx *sql.Tx, events ...Eve
 			return ErrHeadBusy
 		}
 		return err
+	}
+	for _, event := range events {
+		if h := event.expected; h != nil && (h.schema != schema || h.seq != seq || !bytes.Equal(h.hash[:], prev)) {
+			return ErrHeadChanged
+		}
 	}
 	now = now.Truncate(time.Microsecond).UTC()
 	for i := range rows {

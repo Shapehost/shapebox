@@ -105,9 +105,9 @@ type persistentSession struct {
 	// unspawned: this guarded boot's unspawned record (CKP-108) may exist; the
 	// spawn commit clears it just before command.Start.
 	unspawned bool
-	// unspawnedRecord is the record recordUnspawned wrote, kept to re-record
-	// it, byte for byte, after a spawn that started no child.
+	// Keep the exact unspawned record for replay if the spawn started no child.
 	unspawnedRecord *persistentUnspawned
+	verification    *stopVerificationAttempt
 }
 
 func startPersistentSession(ctx context.Context, p Profile, id, commandSHA string) (persistentBackend, error) {
@@ -577,6 +577,10 @@ func (s *persistentSession) stopOwnedProcess() error {
 }
 
 func (s *persistentSession) Stop() error {
+	// Even an unsuccessful later cleanup breaks the original observation.
+	if s.verification != nil {
+		s.verification.spent = true
+	}
 	if s.stopped {
 		return nil
 	}

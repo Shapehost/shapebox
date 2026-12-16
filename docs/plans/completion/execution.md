@@ -146,7 +146,7 @@ The coordinator tested an isolated export of `aab531ce4` against a private Postg
 
 | Role | Revision | Result and limit |
 |---|---|---|
-| S10 | `5ccca10bf` | Explicit localhost certificate renewal preserves other credentials. Native unit tests and Linux cross-builds passed. [Native AMD64 Compose](../../reports/s10-amd64-compose-2026-12-14.md) passed at `fec02d807`. Installed renewal remains open. |
+| S10 | `5ccca10bf` | Explicit localhost certificate renewal preserves other credentials. Native unit tests and Linux cross-builds passed. Manual development Compose renewal passed on [ARM64](../../reports/s10-dashboard-renewal-2026-12-14.md) and [native AMD64](../../reports/s10-amd64-compose-2026-12-14.md) at their respective revisions. Production TLS was outside scope. INS-12 remains open for emulation failures. |
 | S18 | `fca8aae7c` | Replacement before dispatch and mixed-scope refusal passed repeated race tests. Live reconnect and failover remain open. |
 | S19 | `45abe1701` | Truncated frames, ambiguous metadata and membership revocation passed race and database tests. Installed recovery remains open. |
 | S20 | `a5665a13c` | Foreign terminal denials on both boots passed 21 Node and 28 Python tests. Live browser checks remain open. |
@@ -3678,3 +3678,52 @@ recovery and permission to remove archived records remain outstanding.
   passed with PostgreSQL and MinIO under the race detector. The node
   revocation test again confirmed independent storage access persists.
   Remote suspend remains disabled. No real guest memory was uploaded.
+
+### Two-admin exports and stop verification on 16 December
+
+The owner requires [two active platform administrators](../../design/teardown-inventory-issuer.md#two-administrators-for-each-export)
+to approve the same combined history export. At `b1870a286` and
+`e95c3ed90`, the requester counts as one administrator. Both signatures
+bind the installation, node, inventory and audit tip. The transaction
+requires durable PostgreSQL settings before releasing the bytes. Two
+concurrent requests produced one event and one release. Trusted administrator
+key registration, transport and independent witness refresh remain open.
+This approval does not authorize removal.
+
+The owner also requires [fresh control-plane approval](../../design/authorized-stop-retry.md#single-use-approval)
+for one disk verification retry by the original helper. At `16d7ce9f2`,
+one of sixteen simultaneous deliveries consumed the challenge. A new
+signature could not replenish it. No second shutdown is permitted. The
+private check has no delivery path. Automatic retries remain disabled
+pending physical revalidation, installed timing and recovery evidence.
+
+At `4feda6948`, four PostgreSQL integration tests each passed three times
+under the race detector. The audit and execution grant race suites passed.
+Ten isolated Linux ARM64 tests covering shutdown, stop, source verification
+and challenge consumption passed three times each. These separate fixtures
+do not establish installed recovery. INS-46 and LNX-24 remain open.
+
+### Android replacement preflight on 16 December 2026
+
+The [replacement builder report](../../reports/android-builder-2026-12-16.md)
+records the ten input matches, reproducible initrd and two failed Ubuntu
+installations on a single disposable server. Server and key removal were
+verified. M0-10 stays open. Check the installation status independently
+of provider completion events before admitting a build host.
+
+### Post-export history and shutdown evidence on 16 December 2026
+
+For S04, the [private inventory check](../../design/teardown-inventory-issuer.md)
+requires two independently signed administrator approvals for one node
+and installation. The requester counts only by signing. PostgreSQL 16
+tests cover revocation and duplicate approvals. The follow-up check
+compares two restricted reads with fresh witness responses and requires
+the export to be the only new audit event. The fixture supplies the
+witness. Production key binding, witness deployment, export transport
+and installed verification remain open. No deletion is authorized.
+
+For LNX-24, the [private retry check](../../design/authorized-stop-retry.md)
+retains the original exit and filesystem evidence and checks the running
+observation again before spending approval. Four Linux ARM64 tests
+passed three times, including changes to retained evidence. No second
+shutdown or disk verification runs. Installed timing and recovery remain open.

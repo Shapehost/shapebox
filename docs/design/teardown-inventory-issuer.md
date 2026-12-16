@@ -66,7 +66,8 @@ encoded claims to the trusted internal signer. It verifies the signature
 against the independently pinned key, refreshes the entire scope and then
 starts a new read-only database transaction. This order catches a disabled
 administrator, lifted cordon or restored reservation during the refresh.
-Both projections must encode to identical bytes. The reviewer checks
+Both projections must encode to identical bytes. The result stays internal
+until the [two administrators approve the export](#two-administrators-for-each-export). The reviewer checks
 cancellation, clock rollback and the five-minute deadline again before
 returning. The [transaction tests](../../internal/machines/teardown_inventory_signed_integration_test.go)
 also cover changed scope fields, wrong keys and signer buffer reuse.
@@ -446,12 +447,86 @@ before returning the original bytes. Journal-only review requires a paired
 history with no ordinary assignments. Live transfer, independent custody
 and freshness through apply remain open.
 
-Authorize a non-disabled platform administrator before disclosing cross-project
-data. Use a single read-only, repeatable-read snapshot. Implement plain SELECTs
-with the same authorization predicate as [admin](../../internal/machines/store.go).
-That helper and the [registration checks](../../internal/machines/reboot_ownership.go)
-take row locks incompatible with a read-only transaction. Reuse pure validation
-logic without registering a root or changing any holds.
+### Two administrators for each export
+
+The owner requires **two distinct active platform administrators** to
+approve each combined export. The requesting administrator can supply
+one of the approvals. Both must approve the same export. Keep the
+candidate and all project history internal until the [release check](../../internal/machines/teardown_inventory_approval.go)
+succeeds. The original signed inventory review alone cannot authorize
+disclosure. This private path has no live endpoint.
+
+1. Select one installation and cordoned node. Supply the two registered
+   administrator identities and their Ed25519 verification keys through
+   independently trusted configuration. Neither key can be the inventory
+   signing key. Never take trust pins from an approval.
+2. Both administrators sign the same domain-separated statement. It
+   binds the two identities and keys, schema, installation plan, node,
+   generation, historical qualification, inventory verification key,
+   challenge, snapshot revision, independent audit tip, assignment
+   digest where required and hashes of the exact inventory and its
+   signature. The signed inventory carries a validity window of at most
+   five minutes.
+3. Rebuild the signed bytes from a fresh read-only repeatable-read
+   snapshot, including ordinary assignment coverage. Check the original
+   inventory signature and both approvals. In a separate write
+   transaction, lock both active platform administrator rows and recheck
+   the cordon. On that same connection require `fsync` and
+   `full_page_writes` enabled and `synchronous_commit` set to `on` or
+   `remote_apply`. A role or session can override a cluster default.
+   Record `node.inventory.export` against the approved audit
+   sequence and hash. The [recorder](../../internal/audit/record.go)
+   compares the expected head while holding the existing chain lock and
+   checks database time when advancing it. A changed head or expired
+   approval withholds the bytes.
+4. Only release the exact reviewed bytes after commit. The event records
+   the requester, second administrator, node, challenge and digests of
+   the install plan, inventory and approval statement. The committed
+   event consumes the approved head even if delivery fails. Obtain a
+   fresh review and two new approvals for another export. The event
+   records authorization to disclose and cannot prove delivery.
+
+The [PostgreSQL test](../../internal/machines/teardown_inventory_approval_integration_test.go)
+uses a mixed ordinary and paired history, local signing keys and a
+fixture audit head. It rejects a missing signature, shared identity or
+key, scope changes, inactive administrators, missing assignments and an
+unconfirmed tip. A session with asynchronous commits returns no inventory
+and leaves the audit head unchanged. After the setting is restored,
+concurrent attempts yield one release and one event.
+The test grants no deletion authority.
+
+#### Refreshing ordinary assignments after an export
+
+The export event advances the audit chain even when assignments stay
+unchanged. For ordinary and mixed histories, a private
+[comparison](../../internal/machines/teardown_inventory_successor.go)
+can refresh the assignment head within the original approval window.
+The issuer reserves space for the new event by refusing approval at the
+16,384-row review limit.
+
+Supply the approved predecessor as the independent retained pin. Recheck
+both signatures and the signed inventory. Use a witness key distinct from
+the administrator and inventory keys. The restricted reader checks the
+complete chain in two read-only snapshots, with two fresh witness
+challenges outside the transactions. Both snapshots must show both
+administrators still active, the node still cordoned and exactly one new
+event. Check its predecessor hash, time, actor, node, challenge and exact
+canonical details. The witnessed tip must match the new head and the
+reconstructed assignment digest must remain unchanged. An unrelated audit
+append requires a new review. This comparison returns only a head and
+cannot repeat disclosure or authorize removal.
+
+The [mixed-history PostgreSQL test](../../internal/machines/teardown_inventory_successor_integration_test.go)
+simulates independent publication using a fixture key and a database tip.
+It refuses a missing event, stale or incorrect tip, missing approval,
+substituted approving administrator, demotion during witness review and
+a later unrelated event. Production still requires authenticated key
+custody, independent publication and authenticated transfer to the node.
+A database rollback must be checked against the external witness before
+accepting approvals. Paired-only histories have no ordinary assignment
+head to refresh.
+
+### Request fields
 
 | Request field | Authoritative source and checks |
 | --- | --- |
@@ -613,7 +688,7 @@ apply. Verify the plan binds both request and graph digests.
 
 ## Decisions and release gates
 
-- Review the cross-project export authorization, audit and transfer contract,
+- Review deployment of the two-administrator export and transfer contract,
   DATA parent policy and how to scope retained evidence across reinstalls.
   Refuse unresolved prior-install history. The existing CLI cannot enforce
   issuer provenance or freshness. Decide how to bind the export to the plan

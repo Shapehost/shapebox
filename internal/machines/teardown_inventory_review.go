@@ -90,42 +90,7 @@ func (s *Store) reviewTeardownInventory(ctx context.Context, source teardownRevi
 		return nil
 	}
 	read := func() ([]byte, error) {
-		if assignmentReviewExpired(ctx) {
-			return nil, ErrConflict
-		}
-		evidence, err := s.teardownEvidence(ctx, scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID)
-		if err != nil {
-			return nil, err
-		}
-		if !evidence.matchesAssignments(scope, expected) {
-			return nil, ErrConflict
-		}
-		if !evidence.Generation.ValidQualificationGeneration() || evidence.Generation.SHA256() != scope.GenerationSHA256 {
-			return nil, ErrConflict
-		}
-		c := teardownproof.Claims{
-			Kind: teardownproof.Kind, Actor: scope.Actor, NodeID: scope.NodeID, Generation: evidence.Generation,
-			InstallPlanSHA256: scope.InstallPlanSHA256, Challenge: scope.Challenge, Snapshot: scope.Snapshot,
-			QualificationChallengeID: scope.QualificationChallengeID, QualificationReceiptSHA256: evidence.QualificationReceiptSHA256,
-			IssuedAt: start.Unix(), ExpiresAt: deadline, Paired: evidence.Paired,
-		}
-		for _, owner := range evidence.Owners {
-			c.Machines = append(c.Machines, teardownproof.Machine{NodeID: scope.NodeID, InstallPlanSHA256: scope.InstallPlanSHA256, Deleted: true, ReservationReleased: true, Evidence: owner})
-		}
-		if c.Paired != nil {
-			owners := make([]hostruntime.RecoveryOwnerClaim, len(evidence.Owners))
-			for i, e := range evidence.Owners {
-				owners[i] = e.Owner
-			}
-			if _, _, ok := c.Paired.Index(owners); !ok {
-				return nil, ErrConflict
-			}
-		}
-		body, err := json.Marshal(c)
-		if err != nil || len(body) > 4<<20 {
-			return nil, ErrConflict
-		}
-		return body, nil
+		return s.teardownInventoryBody(ctx, scope, expected, start.Unix(), deadline)
 	}
 	body, err := read()
 	if err != nil {
@@ -171,4 +136,43 @@ func (s *Store) reviewTeardownInventory(ctx context.Context, source teardownRevi
 		return nil, err
 	}
 	return &teardownSignedReview{Body: body, Signature: signature}, nil
+}
+
+func (s *Store) teardownInventoryBody(ctx context.Context, scope teardownReviewScope, expected verifiedAssignmentHead, issued, deadline int64) ([]byte, error) {
+	if assignmentReviewExpired(ctx) {
+		return nil, ErrConflict
+	}
+	evidence, err := s.teardownEvidence(ctx, scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID)
+	if err != nil {
+		return nil, err
+	}
+	if !evidence.matchesAssignments(scope, expected) {
+		return nil, ErrConflict
+	}
+	if !evidence.Generation.ValidQualificationGeneration() || evidence.Generation.SHA256() != scope.GenerationSHA256 {
+		return nil, ErrConflict
+	}
+	c := teardownproof.Claims{
+		Kind: teardownproof.Kind, Actor: scope.Actor, NodeID: scope.NodeID, Generation: evidence.Generation,
+		InstallPlanSHA256: scope.InstallPlanSHA256, Challenge: scope.Challenge, Snapshot: scope.Snapshot,
+		QualificationChallengeID: scope.QualificationChallengeID, QualificationReceiptSHA256: evidence.QualificationReceiptSHA256,
+		IssuedAt: issued, ExpiresAt: deadline, Paired: evidence.Paired,
+	}
+	for _, owner := range evidence.Owners {
+		c.Machines = append(c.Machines, teardownproof.Machine{NodeID: scope.NodeID, InstallPlanSHA256: scope.InstallPlanSHA256, Deleted: true, ReservationReleased: true, Evidence: owner})
+	}
+	if c.Paired != nil {
+		owners := make([]hostruntime.RecoveryOwnerClaim, len(evidence.Owners))
+		for i, e := range evidence.Owners {
+			owners[i] = e.Owner
+		}
+		if _, _, ok := c.Paired.Index(owners); !ok {
+			return nil, ErrConflict
+		}
+	}
+	body, err := json.Marshal(c)
+	if err != nil || len(body) > 4<<20 {
+		return nil, ErrConflict
+	}
+	return body, nil
 }
