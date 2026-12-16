@@ -391,10 +391,12 @@ func (a fakeAPI) CreateSnapshot(ctx context.Context, name, machine string) (mach
 		SourceMachineID: m.ID, SourceGeneration: m.Generation, SourceAssignmentID: m.AssignmentID, SourceAssignmentEpoch: m.AssignmentEpoch,
 		SourceStartOperationID: m.CurrentOperationID, SourceStartCommandSHA256: hash, DiskOwnerOperationID: m.CurrentOperationID,
 		SourceNodeID: m.NodeID, SourceNodeGenerationSHA256: m.NodeGenerationSHA256, StopOperationID: m.LifecycleOperationID,
-		ShutdownEvidenceSHA256: hash, QualifiedProfileSHA256: hash, ArtifactPolicyID: "policy", KernelSHA256: hostruntime.AndroidKernelSHA256, RootFSSHA256: hash, DataDiskSHA256: hash,
+		ShutdownEvidenceSHA256: hash, QualifiedProfileSHA256: hash, ArtifactPolicyID: "policy", InitrdSHA256: hexN(9, 64), KernelSHA256: hostruntime.AndroidKernelSHA256, RootFSSHA256: hash, DataDiskSHA256: hash,
 		RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), IssuedAt: a.w.now}
 	// Each substituted command is internally valid and its manifest is rehashed.
 	switch {
+	case a.w.on("snapshot_no_initrd"):
+		cmd.InitrdSHA256 = ""
 	case a.w.on("snapshot_no_profile"):
 		cmd.RuntimeProfile, cmd.RuntimeProfileSHA256 = nil, ""
 	case a.w.on("snapshot_other_profile"):
@@ -1310,6 +1312,22 @@ func TestEveryAssertionHasAFailureCase(t *testing.T) {
 	sort.Strings(missing)
 	if len(slices.Compact(missing)) > 0 {
 		t.Fatalf("assertions without a fail-path case: %v", slices.Compact(missing))
+	}
+}
+
+func TestAndroidForkRequiresSnapshotInitrd(t *testing.T) {
+	w := newWorld()
+	w.faults["snapshot_no_initrd"] = -1
+	r := driver(w, 2).Run(t.Context())
+	s := w.snaps[r.Identity["snapshot_id"]]
+	if s == nil || !s.Manifest.Valid() || s.Command.InitrdSHA256 != "" {
+		t.Fatal("expected a valid capture without an initrd")
+	}
+	if r.Passed || !failedIDs(r)["M6-03.restore"] || w.hits["restore"] != 0 || r.Identity["fork_machine_id"] != "" {
+		t.Fatalf("expected refusal before fork admission: %v", r.Failures)
+	}
+	if s.State != "deleted" || r.Teardown["passed"] != true {
+		t.Fatalf("verified capture was not cleaned up: %v", r.Teardown)
 	}
 }
 

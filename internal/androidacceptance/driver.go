@@ -931,6 +931,13 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 		return
 	}
 	d.snapshotManifestSHA256 = snap.ManifestSHA256
+	// Capture can succeed without an initrd, but the control plane
+	// requires one for restore. The verified snapshot is still ours.
+	if snap.Command.InitrdSHA256 == "" {
+		d.fail("M6-03.restore", "fork", machines.ErrSnapshotInitramfsRequired)
+		d.deleteSnapshot(ctx, snap.ID, "snapshot-delete", "M6-03.snapshot_delete")
+		return
+	}
 	admitted := d.Now()
 	f, e := d.API.RestoreSnapshot(ctx, d.name("restore"), snap.ID)
 	if e == nil {
