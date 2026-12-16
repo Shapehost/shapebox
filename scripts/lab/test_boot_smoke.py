@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import boot_smoke as smoke  # noqa: E402
+import boot_summary_review as review  # noqa: E402
 import network  # noqa: E402
 
 
@@ -74,6 +75,13 @@ class BootReceiptTests(unittest.TestCase):
         self.assertFalse(json.loads(public)['passed'])
         return json.loads(public), json.loads((self.report / 'result.json').read_text())
 
+    def test_plain_config_matches_offline_review(self):
+        self.options.guest_agent = None
+        with self.assertRaisesRegex(OSError, 'private-launch-error'):
+            smoke.boot(self.options, self.lock)
+        summary, _ = self.receipts()
+        self.assertEqual(summary['prelaunch_sha256']['config.json'], review.config_pin('plain'))
+
     def test_prelaunch_images_retained_in_summary_after_launch_failure(self):
         with self.assertRaisesRegex(OSError, 'private-launch-error'):
             smoke.boot(self.options, self.lock)
@@ -87,6 +95,7 @@ class BootReceiptTests(unittest.TestCase):
                          for name in ('boot_smoke.py', 'network.py', 'lab_identity.py', 'artifacts.json')})
         self.assertEqual(summary['guest_agent_sha256'], sha(b'agent'))
         self.assertEqual(summary['busybox_sha256'], sha(b'busybox'))
+        self.assertEqual(summary['prelaunch_sha256']['config.json'], review.config_pin('vsock'))
         self.assertEqual(summary['prelaunch_sha256']['vmlinux'], sha(b'kernel'))
         for image in ('root.ext4', 'data.ext4'):
             self.assertEqual(summary['prelaunch_sha256'][image], sha(image.encode()))
@@ -199,6 +208,7 @@ class BootReceiptTests(unittest.TestCase):
             self.assertFalse(summary['cleanup_verified'])
             self.assertIn('restricted network', private['cleanup_errors'][0])
         else:
+            self.assertEqual(summary['prelaunch_sha256']['config.json'], review.config_pin('network'))
             self.assertEqual(objects, set())
             self.assertTrue(summary['cleanup_verified'])
 

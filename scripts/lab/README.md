@@ -39,6 +39,22 @@ copy inserted into the root tree. Compare disk digests only to those exact
 prelaunch images. A rebuild or a boot can change the bytes. A missing
 summary, including a failure before a run ID is allocated, gives no pass.
 
+On the workstation, compare only the restricted summary with a separately
+verified checkout of the staged source. Supply the original process exit
+status, run ID and three-part Python version from independent records.
+
+```bash
+python3 -IB scripts/lab/boot_summary_review.py plain "$RUN_ID" "$BOOT_EXIT" "$BOOT_PYTHON" < "$SUMMARY"
+```
+
+For an agent run, replace `plain` with `vsock` or `network` and add the
+independently retained agent SHA-256 after the version. Require exit zero.
+The [reviewer](boot_summary_review.py) compares the four setup files,
+runtime pins, kernel, BusyBox, rendered config and mode-specific checks.
+It checks only the format and distinctness of the disk digests. Preserve
+the original launch measurements. Never supply private result or serial
+logs. This comparison cannot attest to host identity or prove a boot.
+
 After network setup and before starting jailer, the harness rechecks the
 four setup files, runtime binaries and four launch files against the
 earlier hashes. It also checks that the run cgroup is still absent.
