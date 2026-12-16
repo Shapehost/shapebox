@@ -3743,3 +3743,18 @@ shutdown or disk verification runs. Installed timing and recovery remain open.
   an exact 400-day boundary. A future event, removal of a younger event
   or retention of an expired event refuses the requested proof. Three
   PostgreSQL race runs passed. Holds and automatic expiry remain open.
+
+### Revalidation during locked inventory inspection on 16 December 2026
+
+At `f3f8614df`, all five [joint inventory cases](../../reports/joint-inventory-2026-12-16.md#authority-changes-during-locked-inspection)
+passed three times. The child refused both administrator demotion and a
+restored disk reservation after the first inspection. The witness remained
+simulated. The tests leave INS-46 and L14 open.
+
+At `0d9f40a6c`, the [upgrade continuity check](../../design/node-service-upgrade.md)
+covered stages 5 and 10 with temporary cgroups and synthetic service
+observations. The 81 Linux ARM64 upgrade tests passed three times. A real
+observer, freeze and drain, service health and installed recovery remain
+open. At `8a570587f` the [audit tests](../../operator/audit.md) compared seven
+signed cases across PostgreSQL and offline review with the same row pins.
+These commands provide no automatic retention enforcement.
