@@ -44,3 +44,52 @@ PY`)
 		t.Fatalf("mismatched CPU observation: %+v, %v", sample, err)
 	}
 }
+
+// Exercise the actual observer CLI and driver decoder while replacing only
+// the privileged runtime access. Reuse each reply against a different owner
+// and a later runtime on the same machine.
+func TestPythonObserverResumeOperations(t *testing.T) {
+	t.Setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("Python 3 required for the observer contract")
+	}
+	ref := MachineRef{ID: "m1", OperationID: strings.Repeat("a", 32), CurrentOperationID: strings.Repeat("b", 32)}
+	producer := observerScript(t, `set -e
+python3 -IB - "$@" >"$0.$1" <<'PY'
+import sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, str(Path('../../scripts/lab').resolve()))
+from test_android_acceptance_observer import observer, FakeRuntime, INSPECT, CONTAINER
+rt = FakeRuntime({INSPECT: CONTAINER, ('/bin/busybox', 'date', '+%s'): '1800000000'})
+with patch.object(observer.os, 'geteuid', return_value=0), patch.object(observer, 'runtime', return_value=(rt, {})) as runtime, patch.object(observer, 'exposure', return_value={}):
+    observer.main(['--workspace', '/workspace', *sys.argv[1:]])
+    runtime.assert_called_once_with('/workspace', 'a' * 32, 'b' * 32)
+PY
+cat "$0.$1"`)
+	for verb, read := range map[string]func(ExternalObserver, MachineRef) error{
+		"readiness": func(o ExternalObserver, m MachineRef) error { _, err := o.Readiness(t.Context(), m); return err },
+		"exposure":  func(o ExternalObserver, m MachineRef) error { _, err := o.Exposure(t.Context(), m); return err },
+		"clock":     func(o ExternalObserver, m MachineRef) error { _, err := o.Clock(t.Context(), m); return err },
+	} {
+		t.Run(verb, func(t *testing.T) {
+			if err := read(producer, ref); err != nil {
+				t.Fatal(err)
+			}
+			replay := observerScript(t, `cat "`+producer.Path+`.$1"`)
+			if err := read(replay, ref); err != nil {
+				t.Fatal(err)
+			}
+			other := ref
+			other.OperationID = strings.Repeat("c", 32)
+			if read(replay, other) == nil {
+				t.Fatal("different owner accepted")
+			}
+			other = ref
+			other.CurrentOperationID = strings.Repeat("d", 32)
+			if read(replay, other) == nil {
+				t.Fatal("previous resume accepted")
+			}
+		})
+	}
+}

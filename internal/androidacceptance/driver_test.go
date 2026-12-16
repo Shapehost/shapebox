@@ -899,7 +899,7 @@ func (o fakeObserver) Readiness(ctx context.Context, m MachineRef) (Readiness, e
 	if f.phase == "resume" && o.w.hit("foreign_ready_container") {
 		b.ContainerID = hexN(999, 64)
 	}
-	return Readiness{Version: 1, Verb: "readiness", MachineID: m.ID, Stage: stage, GuestBootID: b.GuestBootID, ContainerID: b.ContainerID}, nil
+	return Readiness{RuntimeOperations: RuntimeOperations{m.OperationID, m.CurrentOperationID}, Version: 1, Verb: "readiness", MachineID: m.ID, Stage: stage, GuestBootID: b.GuestBootID, ContainerID: b.ContainerID}, nil
 }
 
 func goodExposure(id string) Exposure {
@@ -918,6 +918,7 @@ func (o fakeObserver) Exposure(ctx context.Context, m MachineRef) (Exposure, err
 		return Exposure{}, e
 	}
 	x := goodExposure(m.ID)
+	x.RuntimeOperations = RuntimeOperations{m.OperationID, m.CurrentOperationID}
 	if o.w.hit("exposure_wildcard") {
 		x.GuestListeners = strings.Replace(x.GuestListeners, "127.0.0.1:"+fmt.Sprint(androidruntime.ADBDevicePort), "0.0.0.0:"+fmt.Sprint(androidruntime.ADBDevicePort), 1)
 	}
@@ -934,16 +935,16 @@ func (o fakeObserver) Clock(ctx context.Context, m MachineRef) (ClockSample, err
 	}
 	ms := o.w.now.UnixMilli()
 	if o.w.hit("clock_missing") {
-		return ClockSample{Version: 1, Verb: "clock", MachineID: m.ID}, nil
+		return ClockSample{RuntimeOperations: RuntimeOperations{m.OperationID, m.CurrentOperationID}, Version: 1, Verb: "clock", MachineID: m.ID}, nil
 	}
 	if o.w.hit("clock_wrap") {
 		// 1000 * 2^61 is zero modulo 2^64.
 		g += 1 << 61
 	}
 	if o.w.hit("clock_reversed") {
-		return ClockSample{Version: 1, Verb: "clock", MachineID: m.ID, HostBeforeUnixM: ms + 100, GuestUnixS: g, HostAfterUnixM: ms - 100}, nil
+		return ClockSample{RuntimeOperations: RuntimeOperations{m.OperationID, m.CurrentOperationID}, Version: 1, Verb: "clock", MachineID: m.ID, HostBeforeUnixM: ms + 100, GuestUnixS: g, HostAfterUnixM: ms - 100}, nil
 	}
-	return ClockSample{Version: 1, Verb: "clock", MachineID: m.ID, HostBeforeUnixM: ms - 100, GuestUnixS: g, HostAfterUnixM: ms + 100}, nil
+	return ClockSample{RuntimeOperations: RuntimeOperations{m.OperationID, m.CurrentOperationID}, Version: 1, Verb: "clock", MachineID: m.ID, HostBeforeUnixM: ms - 100, GuestUnixS: g, HostAfterUnixM: ms + 100}, nil
 }
 
 func (o fakeObserver) Identity(ctx context.Context, m MachineRef) (Identity, error) {

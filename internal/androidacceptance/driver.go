@@ -244,6 +244,9 @@ func (d *Driver) awaitReady(ctx context.Context, phase string, admission machine
 		if r, e = d.Observer.Readiness(ctx, refOf(m)); e != nil {
 			return false, "", e
 		}
+		if !r.matches(refOf(m)) || r.MachineID != m.ID {
+			return false, "", errors.New("readiness observation names a different runtime")
+		}
 		t.observe(r.Stage, at())
 		return r.Stage == "ready", "stage " + r.Stage, nil
 	})
@@ -727,6 +730,9 @@ func (d *Driver) exposure(ctx context.Context, m machines.Machine, id string) bo
 	if e != nil {
 		return d.fail(id, "ADB exposure", e)
 	}
+	if !x.matches(refOf(m)) || x.MachineID != m.ID {
+		return d.fail(id, "ADB exposure", errors.New("exposure observation names a different runtime"))
+	}
 	bad := ExposureVerdict(x)
 	return d.check(id, "ADB exposure", "ADB only on guest 127.0.0.1, firewall drops present, no guest NIC, no host ADB listener", len(bad) == 0, strings.Join(bad, "; "))
 }
@@ -1135,7 +1141,7 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	d.r.sample("checkpoint_resume", c.ResumeSeconds)
 	verify := d.Now()
 	r, e := d.Observer.Readiness(ctx, refOf(m))
-	d.check("M0-10.binder_display_ready", "Binder/display", "node staged readiness 'ready' (Binder, ADB, display) on the same guest boot and container", e == nil && r.Stage == "ready" && r.MachineID == m.ID && r.GuestBootID == before.GuestBootID && r.ContainerID == before.ContainerID, errText(e, r.Stage+" "+r.GuestBootID))
+	d.check("M0-10.binder_display_ready", "Binder/display", "node staged readiness 'ready' (Binder, ADB, display) on the same guest boot and container", e == nil && r.Stage == "ready" && r.MachineID == m.ID && r.matches(refOf(m)) && r.GuestBootID == before.GuestBootID && r.ContainerID == before.ContainerID, errText(e, r.Stage+" "+r.GuestBootID))
 	res, e := d.describe(ctx, d.source.ID)
 	if !d.check("M0-10.same_incarnation", "RAM restore", "same guest boot, agent epoch, profile, container and container epoch after resume", e == nil && before.Valid() && res.Binding == before, errText(e, func() string {
 		if res == nil {
@@ -1149,7 +1155,7 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	d.exposure(ctx, m, "M0-10.adb_loopback_only")
 	if s, e := d.Observer.Clock(ctx, refOf(m)); e != nil {
 		d.fail("M0-10.clock", "clock", e)
-	} else if !s.validFor(m.ID) {
+	} else if !s.validFor(refOf(m)) {
 		d.fail("M0-10.clock", "clock", errors.New("invalid resume clock sample"))
 	} else {
 		c.ClockSample = &s

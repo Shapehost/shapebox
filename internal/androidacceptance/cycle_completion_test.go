@@ -89,9 +89,14 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 		"missing clock sample":      func(r *Report) { r.Cycles[99].ClockSample = nil },
 		"missing tolerance":         func(r *Report) { r.ClockToleranceMS = 0 },
 		"overflow tolerance":        func(r *Report) { r.ClockToleranceMS = math.MaxInt64 },
-		"different machine":         func(r *Report) { r.Cycles[99].ClockSample.MachineID = "unrelated" },
-		"reversed bracket":          func(r *Report) { r.Cycles[99].ClockSample.HostAfterUnixM = 1 },
-		"guest overflow":            func(r *Report) { r.Cycles[99].ClockSample.GuestUnixS = math.MaxInt64/1000 + 1 },
+		"previous clock from same machine": func(r *Report) {
+			r.Cycles[99].ClockSample = r.Cycles[0].ClockSample
+			r.Cycles[99].ClockSkewMS = r.Cycles[0].ClockSkewMS
+		},
+		"clock for fork owner": func(r *Report) { r.Cycles[99].ClockSample.OwnerOperation = r.Identity["fork_restore_operation_id"] },
+		"different machine":    func(r *Report) { r.Cycles[99].ClockSample.MachineID = "unrelated" },
+		"reversed bracket":     func(r *Report) { r.Cycles[99].ClockSample.HostAfterUnixM = 1 },
+		"guest overflow":       func(r *Report) { r.Cycles[99].ClockSample.GuestUnixS = math.MaxInt64/1000 + 1 },
 		"outside tolerance with matching skew": func(r *Report) {
 			c := &r.Cycles[99]
 			c.ClockSample.GuestUnixS += 60
@@ -284,14 +289,14 @@ func TestTeardownRefusesPartialRuntimeScan(t *testing.T) {
 }
 
 func TestResumeClockEvidence(t *testing.T) {
-	sample := ClockSample{Version: 1, Verb: "clock", MachineID: "m", GuestUnixS: 1, HostBeforeUnixM: 1001, HostAfterUnixM: 2001}
+	sample := ClockSample{RuntimeOperations: RuntimeOperations{"o", "c"}, Version: 1, Verb: "clock", MachineID: "m", GuestUnixS: 1, HostBeforeUnixM: 1001, HostAfterUnixM: 2001}
 	if skew, ok := sample.compare(1); !ok || skew != -501 {
 		t.Fatalf("valid interval edge rejected: %d %v", skew, ok)
 	}
 	sample.HostBeforeUnixM = math.MaxInt64 - 1
 	sample.HostAfterUnixM = math.MaxInt64
 	sample.GuestUnixS = math.MaxInt64 / 1000
-	if skew, ok := sample.compare(1000); !sample.validFor("m") || !ok || skew != -806 {
+	if skew, ok := sample.compare(1000); !sample.validFor(MachineRef{ID: "m", OperationID: "o", CurrentOperationID: "c"}) || !ok || skew != -806 {
 		t.Fatalf("large bracket: %d %v", skew, ok)
 	}
 	var old Report
@@ -308,8 +313,65 @@ func TestResumeClockEvidence(t *testing.T) {
 		t.Fatalf("saved report: %v %v", err, saved.Failures)
 	}
 	for _, c := range saved.Cycles {
-		if c.ClockSample == nil || !c.ClockSample.validFor(saved.Identity["machine_id"]) || c.ClockSkewMS == nil {
+		if c.ClockSample == nil || !c.ClockSample.validFor(MachineRef{ID: saved.Identity["machine_id"], OperationID: saved.Identity["source_create_operation_id"], CurrentOperationID: c.ResumeOperationID}) || c.ClockSkewMS == nil {
 			t.Fatalf("lost clock evidence: %+v", c)
+		}
+	}
+}
+
+// A warm resume intentionally preserves the machine, guest and container.
+// Previous observations for that same machine must not count a second time.
+type staleResumeObserver struct {
+	Observer
+	driver   *Driver
+	ready    Readiness
+	exposure Exposure
+	clock    ClockSample
+}
+
+func (o *staleResumeObserver) Readiness(ctx context.Context, m MachineRef) (Readiness, error) {
+	if o.driver.cycle == 100 {
+		return o.ready, nil
+	}
+	r, err := o.Observer.Readiness(ctx, m)
+	if o.driver.cycle == 1 {
+		o.ready = r
+	}
+	return r, err
+}
+
+func (o *staleResumeObserver) Exposure(ctx context.Context, m MachineRef) (Exposure, error) {
+	if o.driver.cycle == 100 {
+		return o.exposure, nil
+	}
+	r, err := o.Observer.Exposure(ctx, m)
+	if o.driver.cycle == 1 {
+		o.exposure = r
+	}
+	return r, err
+}
+
+func (o *staleResumeObserver) Clock(ctx context.Context, m MachineRef) (ClockSample, error) {
+	if o.driver.cycle == 100 {
+		return o.clock, nil
+	}
+	r, err := o.Observer.Clock(ctx, m)
+	if o.driver.cycle == 1 {
+		o.clock = r
+	}
+	return r, err
+}
+
+func TestLastCycleRejectsEarlierRuntimeObservations(t *testing.T) {
+	d := driver(newWorld(), 100)
+	d.Observer = &staleResumeObserver{Observer: d.Observer, driver: d}
+	r := d.Run(t.Context())
+	if r.Passed || len(r.Cycles) != 100 || r.Cycles[99].Passed || r.Teardown["passed"] != true {
+		t.Fatalf("passed=%t cycles=%d failures=%v teardown=%v", r.Passed, len(r.Cycles), r.Failures, r.Teardown["passed"])
+	}
+	for _, id := range []string{"M0-10.binder_display_ready", "M0-10.adb_loopback_only", "M0-10.clock"} {
+		if !failedIDs(r)[id] {
+			t.Errorf("credited earlier observation for %s", id)
 		}
 	}
 }

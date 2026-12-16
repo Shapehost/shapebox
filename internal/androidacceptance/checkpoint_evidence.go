@@ -20,6 +20,7 @@ func (d *Driver) suspendedCheckpoint(admitted, cp machines.CheckpointOperation, 
 	source := cp.SuspendCommand.Source
 	return admitted.Discovery.Valid() && admitted.Discovery.CheckpointID == cp.ID && admitted.Discovery.Source == source && cp.SuspendCommand.CheckpointID == cp.ID &&
 		source.ProjectID == cp.ProjectID && source.MachineID == cp.MachineID && source.NodeID == cp.NodeID && source.GuestBootID == d.binding.GuestBootID &&
+		source.DiskOwnerOperationID == d.sourceAdmission.OperationID && m.OperationID == source.DiskOwnerOperationID &&
 		source.AssignmentEpoch == d.source.AssignmentEpoch && source.NodeGenerationSHA256 == d.source.NodeGenerationSHA256 &&
 		m.AssignmentEpoch == source.AssignmentEpoch && m.NodeGenerationSHA256 == source.NodeGenerationSHA256 &&
 		source.StartOperationID == d.source.CurrentOperationID && source.Generation == d.source.Generation && source.AssignmentID == d.source.AssignmentID &&
@@ -39,6 +40,7 @@ func (d *Driver) resumedCheckpoint(admitted, cp machines.CheckpointOperation, m 
 	}
 	r := cmd.CheckpointResume
 	return cmd.MachineID == cp.MachineID && cmd.NodeID == cp.NodeID &&
+		cmd.DiskOwnerOperationID == d.sourceAdmission.OperationID && m.OperationID == cmd.DiskOwnerOperationID &&
 		r.Manifest.CheckpointID == id && r.ManifestSHA256 == d.checkpoint.ManifestSHA256 && cp.ResumeReceipt.ValidFor(*r) &&
 		m.ID == cp.MachineID && m.ProjectID == cp.ProjectID && m.NodeID == cp.NodeID && m.DesiredState == "running" &&
 		m.CurrentOperationID == cmd.OperationID && m.Generation == cmd.Generation && m.AssignmentID == cmd.AssignmentID &&
