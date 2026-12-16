@@ -91,7 +91,7 @@ SEC-19,low,fixed,G7,,G7,../../security/findings-register.md#sec-19,verify on imp
 SEC-21,low,fixed,G7,,G7,../../security/findings-register.md#sec-21,verify on impact,
 SEC-24,low,fixed,G7,,G7,../../security/findings-register.md#sec-24,verify on impact,
 REL-01,blocker,fixed,G7,,G7,../../security/findings-register.md#rel-01,private vulnerability reporting enabled on 13 December 2026,../../ci.md#public-repository
-REL-02,blocker,open,S09,,G7,../../security/findings-register.md#rel-02,partial - disposable key and independent record pin only,../../runbooks/release-n-format4.md
+REL-02,blocker,open,S09,,G7,../../security/findings-register.md#rel-02,Disposable keys and six mismatch refusals verified in both readers - owner custody and distribution pending,execution.md#release-and-qualification-checks-on-16-december-2026
 REL-03,medium,open,S09,,G7,../../security/findings-register.md#rel-03,fixed within stated scope. Ship the control plane and node together in the signed archive. Compose stays development only.,../../decisions-brief.md#upgrade-and-release
 REL-04,medium,fixed,G7,,G7,../../security/findings-register.md#rel-04,verify on impact,
 REL-05,medium,open,S02,,G7,../../security/findings-register.md#rel-05,partial - disposable key and independent record pin only,../../runbooks/release-n-format4.md

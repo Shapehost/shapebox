@@ -82,6 +82,12 @@ recovery and the ordinary teardown planner. Later checks covered a
 [second audit cutoff](execution.md#audit-retention-rehearsal-on-16-december-2026),
 [stop requests](execution.md#stop-and-deletion-evidence-on-16-december-2026)
 and [release extraction and cached restores](execution.md#local-release-and-restore-evidence-on-16-december-2026).
+The [16 December release and qualification checks](execution.md#release-and-qualification-checks-on-16-december-2026)
+verified the diagnostic archive, rejected a stale Android disk pairing
+and tested signing key mismatches. The [integrated restore tests](execution.md#integrated-restore-checks-on-16-december-2026)
+covered interrupted reads in both manifest formats. The [Android cleanup
+review](execution.md#mount-observations-and-android-cleanup-on-16-december-2026)
+records the limits of the simulated runs.
 The [recovery worksheet](recovery-objectives.md) separates four
 local restore measurements from the outstanding scheduled backup,
 retention and recovery decisions. The shared lab remains off
