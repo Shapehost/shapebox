@@ -1,0 +1,108 @@
+"""Offline cross-check of embedded Go build information after verified extraction."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_source_go import check_go_notices
+from release_source_manifest import BINARIES, _read, check_manifest, git, read_manifest
+from release_source_notices import _document, _index
+
+MODULE = 'github.com/shapehost/shapebox'
+TOOLCHAIN = 'go1.27.3'
+
+
+def modules(binary, info):
+    main = info.get('Main')
+    deps = info.get('Deps')
+    if (info.get('GoVersion') != TOOLCHAIN or info.get('Path') != MODULE + '/cmd/' + binary
+            or not isinstance(main, dict) or main.get('Path') != MODULE or 'Replace' in main
+            or not isinstance(deps, list)):
+        raise ValueError('unexpected build identity')
+    settings = _index(info.get('Settings'), 'Key')
+    for key, value in {'GOOS': 'linux', 'GOARCH': 'amd64', 'CGO_ENABLED': '0', '-trimpath': 'true'}.items():
+        if settings.get(key, {}).get('Value') != value:
+            raise ValueError('unexpected build setting')
+    result = {}
+    for dep in deps:
+        if not isinstance(dep, dict):
+            raise ValueError('invalid embedded dependency')
+        # Match the effective module of a versioned replacement, like the builder.
+        effective = dep.get('Replace', dep)
+        if not isinstance(effective, dict) or 'Replace' in effective:
+            raise ValueError('invalid module replacement')
+        path, version, digest = (effective.get(key) for key in ('Path', 'Version', 'Sum'))
+        if (not all(isinstance(s, str) and s for s in (path, version, digest))
+                or (path, version) in result):
+            raise ValueError('missing or duplicate embedded module')
+        result[path, version] = digest
+    return result
+
+
+def inspect_binaries(extracted, entries, go):
+    if not go.is_absolute() or go.name != 'go' or extracted.resolve() in go.resolve().parents:
+        raise ValueError('supply a trusted absolute Go path outside the extraction')
+    env = dict(GOTOOLCHAIN='local', GOENV='off', GOWORK='off', GOPROXY='off', GOSUMDB='off')
+    with tempfile.TemporaryDirectory() as work:
+        def version(*args):
+            return subprocess.run([str(go), 'version', *args], cwd=work, env=env, timeout=30,
+                                  check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+
+        if not version().startswith(b'go version go1.27.3 '):
+            raise ValueError('wrong Go toolchain')
+        flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+        root = os.open(extracted, flags)
+        try:
+            directory = os.open('bin', flags, dir_fd=root)
+        finally:
+            os.close(root)
+        result = {}
+        try:
+            for binary in BINARIES:
+                entry = entries['bin/' + binary]
+                if entry['mode'] != 0o755 or entry['size'] < 1:
+                    raise ValueError('invalid binary manifest entry')
+                # Give the trusted tool exactly the bytes checked against the
+                # authenticated manifest, one private non-executable copy at a time.
+                with tempfile.NamedTemporaryFile(dir=work) as copy:
+                    copy.write(_read(directory, binary, entry, mode=0o755))
+                    copy.flush()
+                    result[binary] = modules(binary, _document(version('-m', '-json', copy.name)))
+        finally:
+            os.close(directory)
+        return result
+
+
+def compare(manifest, pin, extracted, go):
+    commit, files = check_manifest(manifest, pin, extracted)
+    entries = {row['path']: row for row in json.loads(manifest)['files']}
+    embedded = inspect_binaries(extracted, entries, go)
+    sums = git('cat-file', 'blob', commit + ':go.sum')
+    checks = check_go_notices(commit, files, sums, embedded=embedded)
+    return dict(source_commit=commit, manifest_sha256=pin, go_checks=checks,
+                embedded_dependencies={name: len(deps) for name, deps in embedded.items()})
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--manifest', required=True, type=Path)
+    parser.add_argument('--manifest-sha256', required=True, help='independently authenticated digest')
+    parser.add_argument('--extracted', required=True, type=Path)
+    parser.add_argument('--go', required=True, type=Path, help='trusted local Go 1.27.3 executable')
+    args = parser.parse_args(argv)
+    try:
+        manifest = read_manifest(args.manifest)
+        result = compare(manifest, args.manifest_sha256, args.extracted, args.go)
+    except (ValueError, OSError, subprocess.SubprocessError, RecursionError):
+        print('Offline Go build information comparison failed.', file=sys.stderr)
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

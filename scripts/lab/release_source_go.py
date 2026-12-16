@@ -68,13 +68,18 @@ def _linked(doc, binary, commit, sums):
     return linked.values()
 
 
-def check_go_notices(commit, files, go_sum):
+def check_go_notices(commit, files, go_sum, *, embedded=None):
     sums = _sums(go_sum)
     users = {}
     comments = {}
     for binary in BINARIES:
         doc = _document(files['sbom/' + binary + '.spdx.json'])
-        for key, comment in _linked(doc, binary, commit, sums):
+        linked = _linked(doc, binary, commit, sums)
+        if embedded is not None:
+            expected = {key: sums[key] for key, _ in linked if key != _STDLIB}
+            if embedded.get(binary) != expected:
+                raise ValueError('embedded Go modules differ from SPDX')
+        for key, comment in linked:
             if comments.setdefault(key, comment) != comment:
                 raise ValueError('inconsistent Go licence description')
             users.setdefault(key, []).append(binary)

@@ -8,15 +8,13 @@ from datetime import datetime, timezone
 import hashlib
 import http.client
 import json
-import os
-import stat
 from pathlib import Path
 import re
 import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from release_source_manifest import check_manifest
+from release_source_manifest import check_manifest, git, read_manifest
 from release_source_go import check_go_notices
 from release_source_notices import PUBLIC_PATHS, check_notices
 
@@ -39,12 +37,6 @@ def fetch(host, path):
             return data
     finally:
         conn.close()
-
-
-def git(*args):
-    return subprocess.run(['git', '--no-replace-objects', *args], check=True,
-                          timeout=30, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          env=dict(os.environ, GIT_NO_LAZY_FETCH='1')).stdout
 
 
 def compare(manifest, pin, extracted):
@@ -80,11 +72,7 @@ def main(argv=None):
     parser.add_argument('--extracted', required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        fd = os.open(args.manifest, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-        with os.fdopen(fd, 'rb') as f:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise ValueError('expected manifest file')
-            manifest = f.read((64 << 10) + 1)
+        manifest = read_manifest(args.manifest)
         result = compare(manifest, args.manifest_sha256, args.extracted)
     except (ValueError, OSError, http.client.HTTPException, subprocess.SubprocessError, RecursionError):
         print('Source comparison failed. Check verified inputs, local Git history and public availability.',

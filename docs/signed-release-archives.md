@@ -165,6 +165,29 @@ done
 4. Compare the downloaded `LICENSE` and `NOTICE` digests with the signed manifest entries. Compare the patched `core/rfb.js` digest with both the noVNC provenance record and the control-plane SPDX file entry. Review the patch list for any additional modified files and repeat the comparison for each. Check the upstream notice texts and source references in `THIRD_PARTY_NOTICES`. Compare browser versions in the notices and SPDX document with the source records described below.
 5. Retain the UTC check time, reference, manifest digest, comparison results and reviewer decision with the release evidence. Hold publication of binaries if source availability or any comparison is unresolved. Recheck availability throughout distribution.
 
+### Optional offline Go build information check
+
+After verifying and extracting the archive, run this check in the local
+source repository. Supply a trusted Go 1.27.3 executable outside the
+extraction, with an absolute path ending in `go`. Use a private, quiescent
+extraction directory and a temporary directory with space for one binary.
+
+```sh
+python3 -IB scripts/lab/release_source_buildinfo.py \
+  --go "$TRUSTED_GO" --manifest "$MANIFEST" \
+  --manifest-sha256 "$AUTHENTICATED_SHA256" --extracted "$EXTRACTED"
+```
+
+The [offline checker](../scripts/lab/release_source_buildinfo.py) hashes
+the five executables against the authenticated manifest. It runs the
+trusted tool's `go version -m -json` on a temporary, non-executable copy
+of each verified binary. It compares each program's embedded module paths,
+versions and sums with its SPDX inventory, the combined notices and local
+Git's `go.sum` for the release commit. This catches a module missing from
+both generated documents. No shipped program runs. The check is separate
+from public availability, licence review and signature verification.
+See the [local results](reports/m7-05-go-notices-2026-12-16.md#offline-build-information).
+
 ### Automated comparison for a release on main
 
 After operator verification and extraction, run the

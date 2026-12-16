@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 
 
 _FIELDS = ('format', 'product', 'version', 'source_commit', 'go_version', 'os', 'arch', 'key_id', 'archive', 'files')
@@ -21,6 +22,20 @@ _LIMITS = {
     'THIRD_PARTY_NOTICES': 128 << 20,
     **{'sbom/' + name + '.spdx.json': 4 << 20 for name in BINARIES},
 }
+
+
+def git(*args):
+    return subprocess.run(['git', '--no-replace-objects', *args], check=True,
+                          timeout=30, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          env=dict(os.environ, GIT_NO_LAZY_FETCH='1')).stdout
+
+
+def read_manifest(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, 'rb') as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError('expected manifest file')
+        return f.read((64 << 10) + 1)
 
 
 def _digest(value):
@@ -71,13 +86,13 @@ def _entries(files):
     return entries
 
 
-def _read(directory, name, entry):
-    # Only caller-independent literal names from _LIMITS are opened.
+def _read(directory, name, entry, mode=0o644):
+    # Only caller-independent literal names from _LIMITS or BINARIES are opened.
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, 'rb') as stream:
         info = os.fstat(stream.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                or stat.S_IMODE(info.st_mode) != 0o644 or info.st_size != entry['size']):
+                or stat.S_IMODE(info.st_mode) != mode or info.st_size != entry['size']):
             raise ValueError('unexpected extracted evidence metadata')
         data = stream.read(entry['size'] + 1)
     if len(data) != entry['size'] or hashlib.sha256(data).hexdigest() != entry['sha256']:
