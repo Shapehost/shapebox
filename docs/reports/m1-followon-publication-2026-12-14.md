@@ -49,3 +49,14 @@ in the actual clean checkout. R2 through R5 remain unverified on an
 installed release. No machine, service, archive marker or lab host was
 changed. The [other prerequisites](../runbooks/m1-follow-on-release-n.md#prerequisites)
 still apply.
+
+## Publication on 16 December
+
+The source merge for #1201 at `6568dfae1960eb329c61ad8696fcd1143a3013be`
+precedes the pin publication in #1202 at
+`fef3e840963b9704bd65f6cee138a184d96b526d`. The publication precedes
+the clean checkout `8e0ef9b448dfb5f277c66d8d52e3b55bf514b9cb`.
+Both ancestry tests and the strict publication check passed. The five
+Git blob digests matched the [active table](../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
+at all three revisions. This verifies P-PINS for that checkout only.
+No installed drill ran. Recheck in the actual dispatch checkout.
