@@ -85,6 +85,11 @@ def _check_patch(public, hashes):
         if path.startswith(NOVNC) and (
                 not isinstance(files, dict) or files.get(path[len(NOVNC):]) != digest):
             raise ValueError('noVNC provenance file digest mismatch')
+    for name, digest in files.items():
+        if (any(part in ('', '.', '..') for part in name.split('/'))
+                or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest)):
+            raise ValueError('invalid noVNC provenance file')
+        hashes[NOVNC + name] = digest
 
 
 def _source_versions(public, hashes):
@@ -115,6 +120,63 @@ def _source_versions(public, hashes):
         versions[package] = version
         hashes[VENDOR + name] = digest
     return versions
+
+
+def _check_browser_inventory(notices, versions):
+    rule = b'=' * 78 + b'\n'
+    marker = rule + b'COMPONENTS\n' + rule
+    if notices.count(marker) != 1:
+        raise ValueError('missing or ambiguous component inventory')
+    inventory = notices.partition(marker)[2].partition(rule)[0]
+    expected = {
+        f'{name} {versions[name]} [vendored-js] license: {licence}; used by: control-plane'.encode()
+        for name, licence in LICENCES.values()
+    }
+    names = {name.encode() for name in versions}
+    for line in inventory.splitlines():
+        fields = line.split(None, 1)
+        if b'[vendored-js]' in line or (fields and fields[0] in names):
+            if line not in expected:
+                raise ValueError('unexpected browser component attribution')
+            expected.remove(line)
+    if expected:
+        raise ValueError('missing browser component attribution')
+
+
+def _check_browser_ownership(doc, packages, files, hashes, versions):
+    # The format 4 builder emits one CONTAINS edge per browser package
+    # and per file. A correct digest alone cannot identify the owner.
+    _index([doc, *packages.values(), *files.values()], 'SPDXID')
+    if set(files) != {'./' + path for path in hashes}:
+        raise ValueError('unexpected control-plane SPDX file inventory')
+    root = packages['bin/control-plane']['SPDXID']
+    expected = set()
+    for name in versions:
+        package = packages[name]
+        declared = 'MPL-2.0' if name == 'noVNC' else 'NOASSERTION'
+        if package.get('licenseDeclared') != declared or package.get('licenseConcluded') != 'NOASSERTION':
+            raise ValueError('unexpected browser SPDX licence')
+        expected.add((root, package['SPDXID']))
+    for path in hashes:
+        if path.startswith(NOVNC):
+            owner = 'pako' if path.startswith(NOVNC + 'vendor/pako/') else 'noVNC'
+        else:
+            owner = XTERM_FILES[path.removeprefix(VENDOR)]
+        expected.add((packages[owner]['SPDXID'], files['./' + path]['SPDXID']))
+    relationships = doc.get('relationships')
+    if not isinstance(relationships, list):
+        raise ValueError('missing SPDX relationships')
+    for row in relationships:
+        if not isinstance(row, dict) or row.get('relationshipType') == 'CONTAINED_BY':
+            raise ValueError('unexpected SPDX relationship')
+        if row.get('relationshipType') != 'CONTAINS':
+            continue
+        edge = row.get('spdxElementId'), row.get('relatedSpdxElement')
+        if not all(isinstance(value, str) for value in edge) or edge not in expected:
+            raise ValueError('unexpected browser SPDX ownership')
+        expected.remove(edge)
+    if expected:
+        raise ValueError('missing browser SPDX ownership')
 
 
 def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: bytes) -> dict:
@@ -148,7 +210,9 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
     for component, version in versions.items():
         if packages.get(component, {}).get('versionInfo') != version:
             raise ValueError('control-plane SPDX release mismatch for ' + component)
+    _check_browser_inventory(notices, versions)
     files = _index(doc.get('files'), 'fileName')
+    _check_browser_ownership(doc, packages, files, hashes, versions)
     for path, digest in hashes.items():
         if files.get('./' + path, {}).get('checksums') != [
                 {'algorithm': 'SHA256', 'checksumValue': digest}]:
