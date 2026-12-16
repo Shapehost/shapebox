@@ -796,6 +796,22 @@ refuse inventory-backed plans. A future implementation must require
 identical `--inventory-request` and `--inventory-request-sha256` inputs
 at all three stages and enforce the binding and freshness rule below.
 
+### Inventory-backed v1 refusal on 16 December
+
+At `3db3d977c`, three shuffled Linux ARM64 runs covered six synthetic
+[journal states](../../internal/nodeteardown/inventory_apply_linux_test.go).
+Each exercised check and apply, with and without the inventory request.
+Fresh, creating, committed and partial runs refused under the DATA lock
+without changing fixture state. A completed receipt verified without
+resuming work. An invalid receipt required recovery.
+
+The [joint rehearsal](../../scripts/lab/teardown-joint-test.sh) passed
+all five PostgreSQL and Linux scenarios in 13.076 seconds of Go test
+time. In the paired, warm and mixed cases, the independent planner built
+an applicable candidate and check refused it for missing authority.
+The parent controlled signing and witness responses. No installed plan
+was applied. The test database stopped and the containers were removed.
+
 ### Binding and freshness before apply
 
 On 16 December 2026 the owner required the teardown plan to bind the
