@@ -112,6 +112,19 @@ class DiskProgressTests(unittest.TestCase):
             self.assertEqual(result['verified_cycles'], total)
             self.assertNotIn(SECRET, json.dumps(result))
 
+    def test_optional_probe_measurements_preserve_legacy_summary(self):
+        self.fixture()
+        legacy = self.read(True)
+        for cycle in self.managed['cycles']:
+            cycle['verification_seconds'] = dict(
+                incarnation=0, guest_sleep=0.25, counter=0.125, primary_markers=0.125,
+                peer_boot=0.125, peer_markers=0.125, receipt=0.125, bookkeeping=0,
+                strategy_after_resume=0.125)
+        current = self.read(True)
+        for row in (legacy, current):
+            del row['observed_monotonic_ns']
+        self.assertEqual(current, legacy)
+
     def test_progress_count_and_redaction(self):
         self.fixture()
         for i in range(960):

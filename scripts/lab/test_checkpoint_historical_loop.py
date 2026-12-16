@@ -11,7 +11,7 @@ import managed_checkpoint_fixture as fixture
 BOOT='01234567-89ab-cdef-0123-456789abcdef'
 
 class HistoricalLoopTests(unittest.TestCase):
-    def run_loop(self,failure=None):
+    def run_loop(self,failure=None, *, tick=lambda seconds: None):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp)
             first=dict(id='a'*32,operation_id='b'*32,generation=1,assignment_id='c'*32)
@@ -29,21 +29,37 @@ class HistoricalLoopTests(unittest.TestCase):
                 path.chmod(0o444)
                 artifacts[kind]=dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())
             def suspend(cycle,cli,current):
+                tick(11)
                 active['cycle']=cycle
                 cid=str(cycle+1)*32
                 rows[cid]=dict(id=cid,state='suspended',suspend_receipt=dict(manifest=dict(checkpoint_id=cid,source=dict(guest_boot_id=BOOT),artifacts=artifacts),source_exit=dict(runtime=runtime)))
                 return rows[cid]
             def resume(cycle,cli,suspended):
+                tick(13)
                 row=rows[suspended['id']]
                 row.update(state='running',resume_command=dict(version=5,action='machine.resume',checkpoint_resume=dict(manifest=dict(row['suspend_receipt']['manifest'],checkpoint_id='f'*32 if failure=='wrong_id' else row['id']))),resume_receipt=dict(runtime=runtime))
                 return row
             strategy.suspend,strategy.resume=suspend,resume
-            strategy.after_resume=lambda cycle,current:None
+            def after_resume(cycle, current):
+                tick(8 + cycle)
+                if cycle == 1 and failure == 'after_resume':
+                    self.interrupted = progress['cycles']
+                    self.durable = json.loads(strategy.progress_path.read_text())['managed_checkpoint']
+                    raise RuntimeError('interrupted strategy')
+
+            strategy.after_resume = after_resume
             def execute(argv,**kwargs):
                 if len(argv)>2 and 'p=$(cat /run/managed-checkpoint-counter.pid)' in argv[2]:
+                    tick(3)
                     active['counter']+=1
                     return '42\n55\n%d\n%s\n1000\n'%(active['counter'],BOOT)
-                if argv==['/bin/cat','/proc/sys/kernel/random/boot_id']:return BOOT+'\n'
+                if argv==['/bin/cat','/proc/sys/kernel/random/boot_id']:
+                    tick(5)
+                    return BOOT+'\n'
+                if argv==['/bin/sleep','2']:
+                    tick(2)
+                if argv[0]=='/bin/cat':
+                    tick(6 if kwargs.get('machine_id') else 4)
                 return 'root-marker\ndata-marker\n'
             def state(expected,machine_id=None):return dict(first,generation=active['cycle']+2,assignment_id=str(active['cycle']+4)*32)
             def request(route,body=None):
@@ -69,6 +85,7 @@ class HistoricalLoopTests(unittest.TestCase):
             journal_calls=[]
             def cli(args,**kwargs):
                 if args[0]=='journalctl':
+                    tick(20)
                     journal_calls.append(args)
                     lines=[]
                     for cid in sorted(rows):
@@ -77,7 +94,9 @@ class HistoricalLoopTests(unittest.TestCase):
                 self.assertEqual(args[:2], ['/owned/shapebox', 'user'])
                 self.assertEqual(args[3:7], ['--project', 'f'*32, '--timeout', '60s'])
                 action=args[2]
-                if action=='checkpoint':result=rows[args[args.index('--checkpoint')+1]]
+                if action=='checkpoint':
+                    tick(7)
+                    result=rows[args[args.index('--checkpoint')+1]]
                 elif action=='checkpoint-delete':
                     for path in files.values():path.unlink(missing_ok=True)
                     cid=str(active['cycle']+1)*32;rows[cid].update(state='retired',cleanup_receipt=dict(artifacts_removed=True));result=dict(checkpoint=rows[cid])
@@ -102,6 +121,10 @@ class HistoricalLoopTests(unittest.TestCase):
         self.assertEqual(len(progress['cycles']),2)
         self.assertEqual(progress['backing_check'], 'sha256-v1')
         for row in saved['managed_checkpoint']['cycles']:
+            timing = row['timing_seconds']
+            self.assertTrue(all(v >= 0 for v in row['verification_seconds'].values()))
+            self.assertAlmostEqual(sum(row['verification_seconds'].values()),
+                                   timing['ready_and_verified'] - timing['suspend'] - timing['resume'])
             self.assertIs(row['backing_rehashed'], True)
             self.assertGreaterEqual(row['timing_seconds']['backing_rehash'], 0)
         self.assertEqual([route for route,body in requests if route.endswith('/collect')],['/v1/projects/'+'f'*32+'/checkpoints/'+'1'*32+'/collect']*2)
@@ -110,6 +133,36 @@ class HistoricalLoopTests(unittest.TestCase):
         self.assertEqual(progress['cycles'][1]['runtime_memory']['cgroup_inode'],789)
         self.assertIn('collection',progress['cycles'][1]['timing_seconds'])
         self.assertTrue(any("checkpoint_id='"+'2'*32+"' AND released_at IS NULL" in query for query in queries))
+    def test_verification_intervals_track_actual_calls_and_exclude_journal(self):
+        elapsed = 0
+
+        def tick(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        with patch.object(fixture.time, 'monotonic', side_effect=lambda: elapsed):
+            progress, _, _, saved = self.run_loop(tick=tick)
+        for i, row in enumerate(saved['managed_checkpoint']['cycles']):
+            probes = row['verification_seconds']
+            self.assertEqual(probes, dict(incarnation=0, guest_sleep=2, counter=3, primary_markers=4,
+                                          peer_boot=5, peer_markers=6, receipt=7, bookkeeping=0,
+                                          strategy_after_resume=8+i))
+            self.assertEqual(probes, progress['cycles'][i]['verification_seconds'])
+            timing = row['timing_seconds']
+            self.assertEqual(timing['suspend'], 11)
+            # The existing suspended-to-running interval includes both peer probes.
+            self.assertEqual(timing['resume'], 13 + 5 + 6)
+            self.assertEqual(timing['ready_and_verified'], 11 + 24 + sum(probes.values()))
+
+    def test_interrupted_strategy_cannot_publish_partial_verification(self):
+        with self.assertRaisesRegex(RuntimeError, 'interrupted strategy'):
+            self.run_loop('after_resume')
+        self.assertIn('verification_seconds', self.interrupted[0])
+        self.assertNotIn('verification_seconds', self.interrupted[1])
+        self.assertNotIn('timing_seconds', self.interrupted[1])
+        self.assertEqual(self.durable['stage'], 'resume_2')
+        self.assertEqual(self.durable['cycles'], self.interrupted[:1])
+
     def test_records_helper_suspend_timing_per_cycle_and_summary(self):
         progress,requests,queries,saved=self.run_loop()
         # One read-only journal read per cycle, from one second before the cycle began.
