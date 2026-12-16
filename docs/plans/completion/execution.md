@@ -4273,3 +4273,28 @@ and the real launch writer. The timestamp and process identity survived
 the journal round trip. A failed preparation check left no retained
 launch record. This test did not run Firecracker or authorize a retry.
 Automatic retries remain disabled.
+
+## Planning the shared soak and checking installer paths on 16 December
+
+The [offline planner](../../runbooks/soak.md#offline-workload-planning)
+at `9d6352664` reproduced all four examples directly from the documented
+configuration. A three-minute difference in steady starts leaves only
+71h57m of shared coverage for two 72-hour runners. At 72h3m per runner,
+three workers with 20-minute think time allow 651 nominal lifecycle
+picks per runner. The model adds eight possible drain resumes. The
+resulting 659 commands are a scenario, not an observed maximum. Check
+actual node placement, retained command counts and pressure overlap in
+a pilot. No host window was reserved by this calculation.
+
+The harness and soak packages passed 439 tests and subtests under the
+race detector. The two Linux canaries were skipped on macOS. The
+[format 4 checks](../../ci.md) at `9e3826617` passed all 53 cases,
+including rejection of both obsolete paths with unchanged content.
+The two frozen pre-R8 Python exceptions remain listed.
+
+At `2c61a2201`, all 94 [upgrade continuity](../../design/node-service-upgrade.md)
+cases passed three times in isolated Linux ARM64 without container
+capabilities. The new cases cover supervisor directory replacement,
+a change in certificate margin, backward time and ambiguous process
+start ticks at stages five and ten. This exercise used fixtures.
+Installed upgrade and rollback remain open.
