@@ -97,27 +97,33 @@ func TestTerminalGatewayPermissionChangeDuringRead(t *testing.T) {
 				checkTicketDenied(t, f, path, token, body)
 				// Detach itself checks membership. If the lease remains, it must
 				// never extend after loss of access. Allow immediate cleanup too.
-				checkLease := func(t *testing.T, ctx context.Context, expired bool) {
+				checkLease := func(t *testing.T, ctx context.Context) bool {
 					t.Helper()
-					var ok bool
+					var ok, elapsed bool
 					err := f.db.QueryRowContext(ctx, `SELECT (attachment_id IS NULL AND attachment_expires_at IS NULL)
- OR (attachment_id=$2 AND attachment_expires_at<=$3 AND (NOT $4 OR attachment_expires_at<=clock_timestamp()))
- FROM terminal_sessions WHERE id=$1`, created.Terminal.ID, lease, expiry, expired).Scan(&ok)
+ OR (attachment_id=$2 AND attachment_expires_at<=$3), clock_timestamp()>=$3
+ FROM terminal_sessions WHERE id=$1`, created.Terminal.ID, lease, expiry).Scan(&ok, &elapsed)
 					if err != nil || !ok {
 						t.Fatal("unexpected attachment after revocation", err)
 					}
+					return elapsed
 				}
-				checkLease(t, ctx, false)
+				checkLease(t, ctx)
 				if waitExpiry {
 					t.Run("natural_expiry", func(t *testing.T) {
 						deadline, cancel := context.WithTimeout(t.Context(), machines.TerminalAttachmentLifetime+5*time.Second)
 						defer cancel()
-						select {
-						case <-time.After(time.Until(expiry) + 50*time.Millisecond):
-						case <-deadline.Done():
-							t.Fatal("expiry outside lease bound")
+						// The lease belongs to PostgreSQL's clock. Bound the wait
+						// locally without comparing clocks on different machines.
+						poll := time.NewTicker(250 * time.Millisecond)
+						defer poll.Stop()
+						for !checkLease(t, deadline) {
+							select {
+							case <-poll.C:
+							case <-deadline.Done():
+								t.Fatal("expiry outside lease bound")
+							}
 						}
-						checkLease(t, deadline, true)
 					})
 				}
 			}
