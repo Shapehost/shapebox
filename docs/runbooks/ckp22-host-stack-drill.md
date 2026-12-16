@@ -346,7 +346,9 @@ parent comparison before and after.
 - **G1: read-only observer.** Committed with this page:
   [`scripts/lab/ckp22_lab02/ckp22-observe.sh`](../../scripts/lab/ckp22_lab02/README.md)
   and `scripts/lab/test_ckp22_lab02_observe.py`. The pins below take effect
-  only after independent review and merge of the pins PR. G2 and G3 still
+  only after independent review and merge of the pins PR. For format 4,
+  the [two observer hashes](ckp22-format4-observer-pins.md) cover offline
+  comparison only. Keep P-4 on hold for that layout. G2 and G3 still
   block the drill.
 - **G2: sanction payload. MISSING.** One pinned, labelled payload that runs
   `shapebox node host-stack-sanction --plan PLAN [--disarm]` once, refuses
