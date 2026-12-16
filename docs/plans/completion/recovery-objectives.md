@@ -30,6 +30,31 @@ in run three sum to 0.912 s. The test deliberately declared failure
 soon after backup. It excludes detection, replacement host provisioning,
 independent custody, node re-enrollment and guest recovery.
 
+### December 16 local recovery with the updated S3 reader
+
+At `03b6a164d` the [fifth successful run](../../reports/evidence/s32-pinned-recovery-2026-12-16.json)
+restored 127 tables and 181 rows from a 908,066-byte dump. Snapshot age
+at declaration was 2.533 s. The target database took 0.092 s to create,
+the restore command and receipt comparison took 0.487 s, and startup took
+0.382 s. Total time from declaration to serving was **0.961 s**.
+These are local observations, with the same exclusions as above.
+
+The source cluster was removed before the [inner drill](../../../scripts/lab/control_plane_dr_drill_inner.sh).
+The target used a non-superuser role with database creation rights.
+The pre-backup project and one restorable publication survived.
+No later marker, active node identity or unrevoked session survived.
+All six startup refusals passed, including a byte change to the receipt
+that preserved its parsed JSON value.
+
+Three attempts with the standard local fixture and one instrumented
+reproduction stopped during source preparation. The loopback SeaweedFS
+store reported zero free volumes and failed to assign space for a write.
+Two port prechecks also refused attempts before startup. The successful
+run used a fresh 2 GiB sparse APFS volume for the temporary store on the
+same Mac. Both clusters stopped, the temporary volume was ejected and
+removed, and the fixture ports had no listeners afterward. This does
+not establish independent storage or an installed recovery objective.
+
 Keep these different measurements separate from time to serving.
 
 - The [sealed history drill](../../reports/s32-sealed-history-2026-12-14.md)

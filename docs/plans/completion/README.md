@@ -96,7 +96,7 @@ and tested signing key mismatches. The [integrated restore tests](execution.md#i
 covered interrupted reads in both manifest formats. The [Android cleanup
 review](execution.md#mount-observations-and-android-cleanup-on-16-december-2026)
 records the limits of the simulated runs.
-The [recovery worksheet](recovery-objectives.md) separates four
+The [recovery worksheet](recovery-objectives.md) separates five
 local restore measurements from the outstanding scheduled backup,
 retention and recovery decisions. The shared lab remains off
 limits pending a new window. The 32 archive markers are still protected.
