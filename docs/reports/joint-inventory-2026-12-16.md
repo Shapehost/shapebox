@@ -586,3 +586,25 @@ the previously supplied installation plan and digest. It does not reopen
 the original protected plan file or establish atomicity with a later
 apply operation. Independent custody and installed recovery remain open.
 Inventory-backed apply stays disabled.
+
+## Reopening the original installer plan
+
+At `c5c1ca755` the operator supplies the plan path. Under the DATA lock
+the reviewer pins the protected file and parent directory and reads the
+file around the history checks on both sides of the signed response.
+It compares the installer encoding, original file hash and parsed plan
+digest. The plan limit is 16 KiB. Checkpoint witnesses retain their
+1 KiB limit.
+
+The paired fixture rejected compact JSON before issuing a plan challenge.
+During exchange twelve a replacement file with identical bytes failed the
+identity check. Restoring the original and requesting a fresh response
+passed at thirteen. Exchanges fourteen and fifteen tested administrator
+demotion. All seven joint scenarios passed in 21.370 seconds with the
+host race detector and disposable PostgreSQL 16.16. PostgreSQL stopped.
+The three Linux checkpoint tests and Linux ARM64 integration vet for
+machines and nodeteardown passed.
+
+The descriptor covers one confirmation. This leaves independent custody,
+installed recovery and a fresh check immediately before apply unproven.
+Inventory-backed apply stays disabled.

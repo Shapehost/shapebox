@@ -4578,3 +4578,22 @@ terminals and a fresh signature. All seven joint scenarios passed after
 the fixture verified the early refusal and independently exercised the
 history scan. INS-46 still needs the protected plan file rechecked,
 independent custody and installed proof. No archive access was required.
+
+At `c5c1ca755` the [protected installer plan](../../reports/joint-inventory-2026-12-16.md#reopening-the-original-installer-plan)
+check refused a byte-identical file replacement during signed review.
+Seven joint scenarios and three Linux checkpoint tests passed. INS-46
+remains open for independent custody, installed recovery and enforcement
+at apply. No archive or installed node was changed.
+
+## L17 domain review on 16 December
+
+The owner selected a preview subdomain on a separate registrable site.
+The preview origin diagnostic accepted the proposed dashboard and base.
+Tenant hosts still share a browser site. The corrected domain delegates
+to the DNS provider and serves an existing application. The preview
+base and a sample route returned NXDOMAIN. This does not establish
+zone availability. The [operator checklist](../../runbooks/preview-domain.md#operator-and-human-decisions)
+requires exclusive use of the registrable domain for previews.
+The candidate fails that requirement. The gateway target, wildcard
+DNS, TLS renewal, public suffix status and installed browser tests
+remain unverified. L17 stays held.
