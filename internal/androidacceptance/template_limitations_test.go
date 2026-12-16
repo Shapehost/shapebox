@@ -35,6 +35,7 @@ func TestTemplateLimitationsBeforeAdmission(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld()
 			d := driver(w, 1)
+			d.Identity = map[string]string{"runtime_acceptance_label": "qualified"}
 			d.API = alteredLimitationsAPI{fakeAPI{w}, change}
 			r := d.Run(t.Context())
 			if r.Passed || !failedIDs(r)["M6-05.limitations"] || w.hits["create"] != 0 {
@@ -44,5 +45,14 @@ func TestTemplateLimitationsBeforeAdmission(t *testing.T) {
 				t.Fatal("recorded an unverified acceptance label")
 			}
 		})
+	}
+}
+
+func TestAcceptanceLabelFromTemplateOnly(t *testing.T) {
+	d := driver(newWorld(), 1)
+	d.Identity = map[string]string{"runtime_acceptance_label": "qualified", "build": "fixture"}
+	r := d.Run(t.Context())
+	if !r.Passed || r.Identity["runtime_acceptance_label"] != androidruntime.TemplateLimitations().RuntimeAcceptance || r.Identity["build"] != "fixture" {
+		t.Fatalf("identity=%v failures=%v", r.Identity, r.Failures)
 	}
 }
