@@ -14,6 +14,7 @@ import (
 	"github.com/shapehost/shapebox/internal/androidops"
 	"github.com/shapehost/shapebox/internal/androidruntime"
 	"github.com/shapehost/shapebox/internal/guestfile"
+	"github.com/shapehost/shapebox/internal/guestfilestream"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/userclient"
 )
@@ -283,6 +284,10 @@ func (a ClientAPI) UploadAPK(ctx context.Context, name, machine, fileName string
 	if !guestfile.ValidName(fileName) {
 		return u, errors.New("invalid upload name")
 	}
+	// A prepared or committed retry skips payload streaming entirely.
+	if len(apk) == 0 || int64(len(apk)) > guestfilestream.MaxFileBytes || guestfile.ContentHash(apk) != sum {
+		return u, errors.New("APK bytes differ from the upload pin or exceed the stream limit")
+	}
 	t, e := a.C.CreateFileTransfer(ctx, name, a.Project, machine, userclient.FileTransferInput{Action: "put", Name: fileName, Size: int64(len(apk)), ContentSHA256: sum})
 	if e != nil {
 		return u, e
@@ -291,6 +296,14 @@ func (a ClientAPI) UploadAPK(ctx context.Context, name, machine, fileName string
 		if t, e = a.C.FileTransferAction(ctx, a.Project, machine, t.ID, "prepare"); e != nil {
 			return u, e
 		}
+		// Record discovery before streaming or committing. A lost Commit
+		// reply must not allow a retry to accept a different guest command.
+		if e = a.C.PinFileTransfer(name, a.Project, machine, t); e != nil {
+			return u, e
+		}
+	}
+	// Prepare may recover a prior Commit through guest lookup.
+	if t.Phase != "committed" {
 		if t.Phase == "allocated" {
 			if _, e = a.C.StreamFileTransfer(ctx, a.Project, machine, t, bytes.NewReader(apk), nil); e != nil {
 				return u, e
@@ -301,6 +314,9 @@ func (a ClientAPI) UploadAPK(ctx context.Context, name, machine, fileName string
 		if t, e = a.C.FileTransferAction(ctx, a.Project, machine, t.ID, "commit"); e != nil {
 			return u, e
 		}
+		if e = a.C.PinFileTransfer(name, a.Project, machine, t); e != nil {
+			return u, e
+		}
 	}
 	if t.Phase != "committed" || t.Command == nil || t.Descriptor == nil || t.Receipt == nil || t.Receipt.State != "committed" {
 		return u, errors.New("upload not committed: " + t.Phase)
@@ -308,7 +324,7 @@ func (a ClientAPI) UploadAPK(ctx context.Context, name, machine, fileName string
 	u.TransferID = t.ID
 	u.Upload = androidops.Upload{Command: *t.Command, Descriptor: *t.Descriptor, Receipt: *t.Receipt}
 	if !u.Upload.Valid() || u.Upload.Descriptor.ContentSHA256 != sum {
-		return u, errors.New("committed upload receipt differs from the pinned APK")
+		return Upload{}, errors.New("committed upload receipt differs from the pinned APK")
 	}
 	return u, nil
 }
