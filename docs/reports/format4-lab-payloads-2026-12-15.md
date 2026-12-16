@@ -94,8 +94,8 @@ go test -count=1 ./internal/hoststack
 
 | Layout and revision | Candidate SHA-256 for comparison only |
 | --- | --- |
-| Default, current `8c92db0cd` | `2a679b1ba0a9a6b88903cb76915ebbd400628b2b7437e295cc1b9122f6e1feff` |
-| Lab XFS, current `8c92db0cd` | `67e4d774b779d5e860a68f31dc043bc4156a5c9450dd09d0d52fccf37684637a` |
+| Default, 16 December `8c92db0cd` | `2a679b1ba0a9a6b88903cb76915ebbd400628b2b7437e295cc1b9122f6e1feff` |
+| Lab XFS, 16 December `8c92db0cd` | `67e4d774b779d5e860a68f31dc043bc4156a5c9450dd09d0d52fccf37684637a` |
 | Default, historical `a4dc92da9` | `b1d4a6c390e930f429c6fba3e8de0cc2c6526c90c98a3fcb66cb89daaf0a3b09` |
 | Lab XFS, historical `a4dc92da9` | `a7a35acd0422d594f3b428deef5b144ea4f7401cb36a067ddfa6fb902aa4fa76` |
 
@@ -119,10 +119,8 @@ hoststack tests passed.
 The eleven original mismatches above remain. These candidates have
 [separate offline comparison pins](../runbooks/ckp22-format4-observer-pins.md).
 Independent comparison of the source edits at merge `607396f94`
-reproduced both current hashes. Dispatch still requires published pins,
-a matching approved installation, and the missing G2 and G3 tooling
-in the [CKP-22 runbook](../runbooks/ckp22-host-stack-drill.md#gaps-before-this-drill-can-run)
-are still required. No live inspection, stack change or sanction occurred.
+reproduced both 16 December hashes. See the [revised comparison](#l01h-report-presence-and-baseline-reads)
+for the current candidates. No live inspection, stack change or sanction occurred.
 
 ## L04, L06 and L07 read-only observer candidates
 
@@ -274,3 +272,36 @@ with spaces failed shell parsing, including through a symlink. A scratch
 directory inheriting another group failed the identity check. The rerun
 used a private, space-free temporary parent with the invoking group.
 No historical payload or fixture changed. All observations were offline.
+
+## L01H report presence and baseline reads
+
+On 17 December, the [generator](../../scripts/lab/ckp22_format4.py) at
+`9b970b5a4d7beb58fd93fbf3dbd65d67e7a204ab` changed both [comparison
+digests](../runbooks/ckp22-format4-observer-pins.md). The original
+observer and its pins remain unchanged.
+
+PostgreSQL projects both a missing host stack and an explicit JSON null
+as null inside the node object. The revised query also returns a Boolean
+indicating whether the field was present. Both generated read-only
+transactions ran against a disposable PostgreSQL 16.16 database with
+migrations through 0107. Each distinguished an omitted field, an explicit
+null and an unbaselined report for a synthetic node with no machines.
+
+In a separate [control-plane test](../../internal/machines/host_stack_integration_test.go),
+`TestHostStackStoredNullIsNotAbsence` wrote JSON null directly to model
+an invalid stored capability. Resume returned `host_stack_unverified`.
+After a heartbeat omitted the field, a fresh resume request was admitted.
+`TestHostStackGuardRefusesResumeAndShowsInMaintenancePlan`, the hoststack
+unit tests and integration vet for machines also passed.
+
+Python 3.9.6 and 3.12.13 produced identical digests per layout. Each
+passed nine relocated fixture tests and six pin tests. Both layouts
+accepted a leap day, rejected impossible dates and times, completed short
+reads and reported an unverified stack when the baseline disappeared
+after inspection. The host inputs, unit queries and database responses
+in the relocated tests were synthetic.
+
+L01H remains on hold. The [sanction candidate](../runbooks/ckp22-sanction-review.md)
+still requires independent review and published pins. The stack-change
+and restore tooling and installed evidence remain open. No live lab
+host or retained baseline was used.

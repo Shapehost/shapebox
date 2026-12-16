@@ -5113,3 +5113,12 @@ passed streamed inspection. Each release matched five programs, 24 Go
 modules and 63 browser payloads. Ten public inputs per commit matched
 local Git. The 66 release source tests passed on three Python versions.
 This evidence covers the two named builds only. Distribution remains held.
+
+### L01H observer comparison on 17 December
+
+At `9b970b5a4`, [both format 4 observers](../../reports/format4-lab-payloads-2026-12-15.md#l01h-report-presence-and-baseline-reads)
+distinguished missing and invalid host stack reports in PostgreSQL 16.16.
+Two control-plane tests passed. Each of two Python interpreters passed
+nine fixture tests and six pin tests. The original observer stays frozen.
+L01H still needs independent pins, stack-change and restore tooling,
+an approved installation and an isolated window.
