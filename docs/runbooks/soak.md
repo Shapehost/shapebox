@@ -1150,6 +1150,15 @@ runner sharing that node and actual placement. Use pilot measurements to
 decide whether the approved load is feasible. Never clear retained
 journals to make room.
 
+Also check [guest exec admission](../../internal/machines/guest_exec.go).
+The third example still has four session workers and 868 nominal session
+picks. A pick does not necessarily leave a retained exec row. Admission
+stops at 1,024 retained exec rows per project. Pending, unexpired exec
+and file requests share limits of 64 per project, two per node and one
+per start operation. Session traffic, pressure writes and canary checks
+can compete on a single node even with room in the command inbox.
+During the pilot, verify placement, pending counts and row retirement.
+
 Check [snapshot budgets](#snapshot-budgets) separately. The example
 allows 64 attempts per runner. Simultaneous waits under pressure require
 three lifecycle workers on one runner, three machine slots and at least

@@ -87,8 +87,10 @@ After cleanup, a [different Paris builder](../../reports/android-builder-2026-12
 verified the replacement disk pair, the 14 transferred files and the
 embedded B.1 agent. The temporary server and key were removed.
 
-For M0-10, verify the qualifying node's initrd against the selected
-release before installation. Keep the two disk generations separate.
+For M0-10, derive and verify the staged initrd from the selected release's
+`guest-bootstrap`. During an authorized installation, [compare the qualifying
+node's effective initrd](../../runbooks/android-qualification-review.md)
+with that digest before registration. Keep the two disk generations separate.
 [Readback of the retained 15 December image](../../reports/android-builder-2026-12-15.md#readback-against-the-updated-guest)
 confirmed the old agent and rejected the current one. All 100 installed Android cycles remain outstanding.
 

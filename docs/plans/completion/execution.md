@@ -4408,11 +4408,11 @@ Installed display measurements and the Android lifecycle run remain open.
 ## Offline review of measurements on 16 December
 
 The [Android clock reviewer](../../runbooks/android-managed-acceptance.md)
-at `c97ca3723` recomputes checkpoint summaries from cycle timings.
-Long runs omit the individual resume-to-frame samples. The reviewer can
-bound published ranks but cannot reconstruct the frame associated with
-each cycle. The CLI and driver passed 447 race-enabled tests and subtests
-with simulated reports.
+at `c97ca3723` recomputed checkpoint summaries from cycle timings.
+Long runs then omitted individual resume-to-frame samples, so review
+could only bound published ranks. The CLI and driver passed 447
+race-enabled tests and subtests with simulated reports. Revision
+`9290e5b20` later retained and checked every cycle's frame time.
 
 At `e5a5cad73` a clean checkout passed all 434 Node tests across 30 files
 with Playwright 1.62.1. The [canvas test](../../../scripts/lab/m0_canvas_fps_test.mjs)
