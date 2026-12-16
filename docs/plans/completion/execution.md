@@ -4190,6 +4190,20 @@ in 15.63 seconds on its own under the race detector. The focused run
 does not establish a full package pass. Installed pilot timing and the
 100-cycle Android run remain open.
 
+### Android frame timing review on 16 December
+
+The [Android report](../../runbooks/android-managed-acceptance.md) lost
+individual frame times above ten cycles. Offline review now checks every
+frame against its own resume and app state assertion and recomputes the
+summary. Five focused race tests passed, including simulated reports of
+1, 2, 10, 11, 19, 20, 100 and 300 cycles. The final cycle regressions
+rejected a late frame and collection outside the cycle. The installed
+pilot and 100-cycle run remain open.
+
+All 19 [desktop comparison](../../runbooks/desktop-comparison.md) tests
+passed. A separate shell check preserved an existing capture and wrote
+a fresh file. Historical loader records are still required.
+
 ### Stop and recovery verification on 16 December
 
 The [pending stop checks](../../reports/m2-lifecycle-review-2026-12-14.md)

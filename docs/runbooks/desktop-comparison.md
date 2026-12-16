@@ -96,8 +96,11 @@ in that candidate's independent verifier record. Run from a trusted
 checkout and write to a new file outside the candidate.
 
 ```sh
-python3 -IB scripts/lab/capture_linux_inputs.py "$CANDIDATE" \
-  --sums-sha256 "$SUMS_SHA" > "$RECORDS/$(basename "$CANDIDATE").inputs.json"
+(
+  set -C
+  python3 -IB scripts/lab/capture_linux_inputs.py "$CANDIDATE" \
+    --sums-sha256 "$SUMS_SHA" > "$RECORDS/$(basename "$CANDIDATE").inputs.json"
+)
 ```
 
 Only retain the JSON on exit 0. Keep it together with the verifier
