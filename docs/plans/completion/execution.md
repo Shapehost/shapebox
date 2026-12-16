@@ -4978,3 +4978,23 @@ the simulated attachment was still active. The attachment was cancelled
 and the client saw EOF. The refusal may occur while the writer holds the
 project lock. After commit, the retained HTTP request and fresh handshake
 also failed. This fixture has no installed gateway, node or browser.
+
+## Preview attachment checks on 17 December
+
+At `9e7ad3b9b`, 35 focused race tests passed across preview origins,
+machines, schema upgrades, role-separated recovery and audit. PostgreSQL
+16.16 stopped after the run. The fixtures covered assignment changes,
+proof expiry, withdrawal and idle connection closure.
+
+Before the [gateway change](../../design/interactive-client-transport.md#preview-attachment-checks)
+a second WebSocket message reached the client after the fixture revoked
+the attachment during a guest read. The new check refused that message.
+A separate request test sent the first 32 KiB and refused the next byte.
+A replacement relay could not release the original owner's lease.
+
+At `9df6499dd`, the gateway and relay packages passed with the race
+detector. Three shuffled runs of the focused tests and vet passed.
+Thirteen PostgreSQL attachment and HTTP tests passed with the race
+detector and the disposable server stopped. The WebSocket test used a
+loopback guest, a fake authority and a simulated node. It did not measure
+database throughput or verify public routing. L17 remains open.
