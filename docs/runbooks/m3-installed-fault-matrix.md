@@ -47,7 +47,7 @@ window report is merged and cited in the register row.
 | BRW-17 combined persistent workflow | W1 | exists |
 | LAB-21 agent+release pair | W1 (agent version check) | exists |
 | LAB-23 product relay use across restart | R1, R2 | exists for restarts; product use after restart needs a second W1 run |
-| BRW-27 cold-phase Firefox navigation | Dedicated [cold navigation review](m3-cold-navigation.md) | Capture adapter in source. **MISSING** pinned executor and reviewed loaded page after cold restart. W1 checks only a content process on `about:blank`. |
+| BRW-27 cold-phase Firefox navigation | Dedicated [cold navigation review](m3-cold-navigation.md) | [Offline package pinned](m3-cold-navigation.md#reviewed-cold-package). Installed run and human review of the loaded page after cold restart remain open. W1 checks only a content process on `about:blank`. |
 | BRW-19 helper and browser crash | H1, B1 | H1 **MISSING**; B1 pinned, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
 | BRW-21 lost response, exec/files/PTY | L1 (exec), L2 (file Commit); L3 (PTY) | L1, L2 exist; L3 pinned, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
 | BRW-25 UNKNOWN branch, in-flight crash | U1 | pinned, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), partial only, real pending-write crash required |

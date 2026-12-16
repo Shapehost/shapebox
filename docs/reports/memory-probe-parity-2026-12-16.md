@@ -1,6 +1,6 @@
 # Account bundle parity in the memory probe, 16 December 2026
 
-**The candidate needs separate pin review before drill use.** At `54f86d2686d989053cda7ba932a40fe159fcf146`, the [memory probe fake](../../scripts/lab/m3_browser_executor/memory_probe_fake.mjs) serves the same account module bytes as the [dashboard handler](../../internal/httpapi/account_assets.go). The [current executor pins](../runbooks/m3-loopback-origin.md#current-executor-pins) remain unchanged.
+**The [post-merge review](#post-merge-review) covers offline packaging only.** At `54f86d2686d989053cda7ba932a40fe159fcf146`, the [memory probe fake](../../scripts/lab/m3_browser_executor/memory_probe_fake.mjs) serves the same account module bytes as the [dashboard handler](../../internal/httpapi/account_assets.go). The [PR #1123 executor pins](../runbooks/m3-loopback-origin.md#historical-executor-pins-for-pr-1123) remain unchanged.
 
 ## Account response
 
@@ -76,7 +76,7 @@ At `52e7b1feb`, [executor.py](../../scripts/lab/m3_browser_executor/executor.py)
 selects the rebuilt UID 501 image above. Its bytes match the private executor
 copy. The [cold navigation stager](../../scripts/lab/m3_browser_executor/stage_cold_navigation.py)
 checks that same source before adding its extra module and mount. The
-[current executor pins](../runbooks/m3-loopback-origin.md#current-executor-pins)
+[PR #1123 executor pins](../runbooks/m3-loopback-origin.md#historical-executor-pins-for-pr-1123)
 still refer to the earlier merge.
 
 | Candidate file | SHA-256 |
@@ -142,4 +142,25 @@ The default context stayed unchanged.
 
 These measurements cover synthetic traffic and candidate packaging.
 The cold wrapper check does not exercise navigation on an installed guest.
-The current drill pins still refer to the earlier reviewed merge.
+At the time of this rehearsal, the drill used the PR #1123 pins.
+
+## Post-merge review
+
+At `667b6e2347c19117119a3347dd42d25f7c3d1917`, the ten
+[executor sources](../runbooks/m3-loopback-origin.md#current-executor-pins)
+and four runner files matched the reviewed candidate. Three executor
+source hashes changed since PR #1123. The 27 runner tests passed.
+
+A new ARM64 Colima VM used four CPUs, 6 GiB RAM and a 16 GiB disk.
+The UID 501 image ID matched the reviewed image. Both W1 and
+[BRW-27](../runbooks/m3-cold-navigation.md#reviewed-cold-package)
+matched their earlier staging manifests, seven payload hashes per
+package and configuration templates. Each staged validator passed all
+seven checks and removed its fixture. No live configuration was used.
+
+The synthetic workflow reached 516.2 MiB
+of non-reclaimable memory. The renderer failure was recorded after
+0.19 seconds. Both scenarios passed their checks.
+The probe removed its fixture and the VM contained no remaining
+containers. The VM and its Docker context were removed. The original
+Docker context remained selected. Installed acceptance stays open.

@@ -66,10 +66,30 @@ Template/artifact/node IDs are also API-generated. Wait for newly built desktop 
 
 ## Browser handoff
 
-Use existing UID501 image and bounded resource/security settings from m3-browser-deps-20261117. Initialize isolated tmpfs NSS before Chromium, import only public CA; Node uses supplied0600ca_file independently. Mount exact selected private inputs readonly at identical absolute paths, output directory writable and owner501; never mount HOME or Docker socket. Companion snapshot_recovery_browser.mjs must accompany persistent_workflow_browser.mjs. The container TCP bridge must bind127.0.0.1 only, proxy raw bytes to fixedhost.docker.internal18443, write diagnostics tostderr (stdout belongs to stdio-v1), bound sockets and close them when the adapter exits. Actual adapter wrapper remains to be frozen/reviewed and tested against deployed origin; local synthetic route doesn't substitute. No new package installs needed for known matching Playwright image.
+Use the [current executor pins](#current-executor-pins) and the UID 501
+image with Docker ID
+`sha256:5f2150c2ee9f28aff40b0e85a3fa2d9555fd2bccf31677ea69ac947e74011b07`.
+Check the image ID in the selected Colima context before staging.
+Keep the executor's resource limits and isolation settings. Initialize
+NSS in tmpfs before Chromium starts and import only the public CA.
+Node separately reads the mode 0600 `ca_file`. Mount selected inputs
+read-only at their exact absolute paths. Only the UID 501 work directory
+needs write access. Never mount HOME or the Docker socket.
 
-Current blockers: ongoing 100-cycle run/cleanup, unconfigured forwarding account and unverified effective SSH restrictions/login (recheck the observed IP/hostkey before use), actualCP identity/database/TLS files, realAPI users/projects/template/node IDs, newdesktopbuild and qualification. Configuration examples remain preparation; the linked read-only discovery is the live observation. No guest account, database, key or service was created.
+Stage `snapshot_recovery_browser.mjs` with `persistent_workflow_browser.mjs`.
+Bind the container bridge only to `127.0.0.1` and forward raw TCP on the
+configured port to `host.docker.internal` (port 18443 in the example).
+Bound the number of sockets and close them
+on adapter exit. Send diagnostics to stderr and reserve stdout for stdio-v1.
 
+The November [100-cycle attempt](../reports/network-hundred-cycle-d03d-failure-2026-11-17.md)
+and [subsequent teardown](../reports/retained-d03-installation-teardown-2026-11-17.md)
+are historical. The attempt stopped after 12 cycles. For a new window,
+confirm the authorized forwarding account, guest IP, host key, effective
+SSH restrictions and login. Check the control-plane identity, database
+and TLS files, API-issued user, project, template and node IDs, and
+desktop build and qualification. Test the wrapper against the deployed
+origin before claiming an installed workflow.
 
 Private plan/probe inputs remain in `m3-route-plan-20261117` under the operator tools directory. Config template validation checks field names against `internal/config/config.go` and exact HTTPS origin/listener equality. SSH account restrictions and effective server configuration still require verification on the actual guest; the template is not a tested guest deployment. The later read-only discovery above did not create accounts, databases or actual sessions.
 
@@ -783,13 +803,10 @@ config example and helper tests for named profiles. Historical helper
 bytes remain in their original revisions. The mock tests do not qualify
 an installed run.
 
-### Current executor pins
+### Historical executor pins for PR 1123
 
-For the next drill, use these files from PR #1123 merge
-`c7d17fc83f9d50cd6c2dce5be01371d0ba34d20d`. Check all source hashes before staging.
-Compare the seven staged files with the manifest, then repeat validation
-in a fresh directory. The staging script and memory probe run from source.
-These pins establish file identity only. They do not qualify a live session.
+PR #1123 merged at `c7d17fc83f9d50cd6c2dce5be01371d0ba34d20d`.
+Keep these hashes for comparison with the earlier package.
 
 | File | SHA-256 |
 | --- | --- |
@@ -804,9 +821,30 @@ These pins establish file identity only. They do not qualify a live session.
 | `scripts/lab/m3_browser_executor/memory_probe.py` | `f1d36bd5aa6306b4a7e685def004a70fb7c025ee7baa225e8caf129c4533fb2b` |
 | `scripts/lab/m3_browser_executor/memory_probe_fake.mjs` | `5405a7deb9f7a882da2751f6c6c95ada2f1fcf95a73e2f6d29b8f776dfed0cab` |
 
+### Current executor pins
+
+For the next drill, use these files from PR #1174 merge
+`667b6e2347c19117119a3347dd42d25f7c3d1917`. Check all source hashes before staging.
+Compare the seven staged files with the manifest, then repeat validation
+in a fresh directory. The staging script and memory probe run from source.
+These pins establish file identity only. They do not qualify a live session.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/m3_browser_executor/stage.py` | `e91b1c290b0377f79624f1f537cf98fae0a85fdf9e75fa3d7de5e4ce8160c5d5` |
+| `scripts/lab/m3_browser_executor/executor.py` | `2b8dbde3efc1c257afce42518a82467d199c3407b1550deecad1730064918a99` |
+| `scripts/lab/m3_browser_executor/guardian.py` | `77faf7c5b3852b430f82fbe9673f03ed63fb29a15a035521eaa8f06168709d27` |
+| `scripts/lab/m3_browser_executor/entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` |
+| `scripts/lab/m3_browser_executor/validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` |
+| `scripts/lab/m3_browser_executor/README.md` | `55a3d8908c6fd2534b07ba6ad05cdde0ad876cb76a88852c797a2619697f7097` |
+| `scripts/lab/persistent_workflow_browser.mjs` | `5704e972a6fc96500f4c4270e6a2cdb88a6b5cf553bb4901b6e20ec12a3dca7b` |
+| `scripts/lab/snapshot_recovery_browser.mjs` | `f75c5ae94d0bc95f95cd89e853d5180f0e334b2023a168639bceb8c35ec9deab` |
+| `scripts/lab/m3_browser_executor/memory_probe.py` | `a75c10e4945109ea076fb1752b3ef6d0f3f5749a0f1e1c1e31282bb70df0a2d9` |
+| `scripts/lab/m3_browser_executor/memory_probe_fake.mjs` | `54613085aa649d66b6c8f22f64467a33aba7aa31b61f6169b18e7479cbdaeffe` |
+
 ### Current runner pins
 
-Use PR #1123 merge `c7d17fc83f9d50cd6c2dce5be01371d0ba34d20d`.
+Use PR #1174 merge `667b6e2347c19117119a3347dd42d25f7c3d1917`.
 Set `RUNNER_SHA256` to the first row and match `runner_sha256` in the
 result. Check both imports and run `python3 -B -m unittest discover -s
 scripts/lab -p test_persistent_user_workflow.py` with the run interpreter.
