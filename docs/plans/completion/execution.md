@@ -3010,3 +3010,32 @@ The Linux AMD64 diagnostic guest agent at `026660032` was byte-identical
 to the one at `70acc5126`. Both retained B.1 archives from the earlier
 revision contained the same guest agent. This comparison does not update
 the release manifest or qualify a disk pair for a new build.
+
+### Release and qualification checks on 16 December 2026
+
+At `7b0977342`, two diagnostic format 4 builds produced identical files.
+The Linux AMD64 archive digest was
+`d4246381653a9c0ebac82f26472d6d2eb05ef6b812eec3a76d87a816005d3931`.
+The release verifier and extractor accepted the disposable signature.
+The received tree check verified all 17 files without executing the Linux
+companion. All 19 bootstrap tests passed, as did five extraction replays
+and the settings checks for five binaries.
+
+At `78a498bc5`, Go and OpenSSL each exercised eight combinations of
+two disposable keys, the signed key ID and the trusted key. Both accepted
+the two matches and refused all six mismatches. Refused extractions
+published nothing. The bootstrap check never ran the companion.
+These tests do not establish custody or distribution of the beta signing key.
+
+At `bff451cef`, the [Android replay](../../runbooks/release-n-format4.md#managed-android-service-inputs)
+requires the disk build manifest and profile before qualification.
+The retained [15 December transfer](../../reports/android-builder-2026-12-15.md)
+matched its recorded archive digest. The metadata check accepted its
+original guest agent and rejected the guest agent from `7b0977342` with
+those same disk hashes. This comparison read the original metadata and
+used recorded disk hashes. No new disk was built or booted.
+Registration also refuses a reordered manifest with unchanged parsed rows.
+The combined Python replay, registration and campaign suite passed 110
+tests. The Go qualification and service plan protocol tests passed.
+The campaign checker counts distinct aliases for complete Linux disk
+runs. Physical host independence still requires review.
