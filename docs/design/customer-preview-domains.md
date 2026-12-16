@@ -140,3 +140,31 @@ attempts, expiry, a changed port, changed project and an earlier TXT value.
 No DNS request or record change occurred. Authoritative collection, trusted
 time, durable consumption across restarts and replicas, and live binding
 revocation remain open. The receipt cannot activate a domain.
+
+## Offline certificate name comparison
+
+The [name check](../../internal/previeworigin/customer_certificate.go)
+requires one parsed leaf certificate for every reviewed project and
+rejects an empty set or extra projects. Each leaf must list the exact
+lowercase wildcard for its project's base hostname, without a port.
+It must also cover a probe host directly under that base. A certificate
+listing only the probe cannot cover all generated route names.
+
+The only other permitted DNS names are the base itself and names matching
+the project's route format. The comparison rejects IP addresses, names
+on the dashboard site and names outside the reviewed namespace, including
+another customer's wildcard. Matching the route format does not establish
+that a route exists.
+
+This check cannot activate a binding. The operator still needs evidence
+of separate keys, key pair matching, certificate validity and public trust,
+renewal and the certificate each gateway actually serves.
+
+The [offline set comparison](../../internal/previeworigin/customer_certificate_set.go)
+parses DER leaves for the dashboard and every project at one explicit time.
+It verifies the dashboard hostname, applies the customer name rules and
+rejects a repeated public key even across certificates with different
+serial numbers. The review time must be at or after each certificate's
+`NotBefore` and strictly before its `NotAfter`. Repeat the comparison
+on renewal. A passing snapshot cannot establish validity throughout
+an exposure window, chain trust, revocation status or key possession.

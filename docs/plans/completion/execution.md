@@ -4662,3 +4662,18 @@ disposable PostgreSQL servers stopped. The [control comparison](../../design/cus
 accepted a single matching TXT observation across concurrent callers.
 Integration vet passed for machines, httpapi and previeworigin. No public
 gateway, customer domain or delegated access was enabled.
+
+## Custody and customer certificate checks on 16 December
+
+The [signed custody fixture](../../reports/joint-inventory-2026-12-16.md#signed-custody-file-after-a-separate-host-writer-exits)
+passed the joint run after the writer exited. The live supervisor retained
+the verification key and file identity. INS-46 still requires independent
+custody and a fresh check under the DATA lock. Apply stays disabled.
+
+The [offline certificate comparison](../../design/customer-preview-domains.md#offline-certificate-name-comparison)
+required the exact wildcard for each customer and refused unrelated names.
+The previeworigin package passed three times with the race detector and
+passed vet. A second three-run race check and vet passed with self-signed
+DER certificates. Reissued certificates sharing a key across customers
+or with the dashboard failed the comparison. A new customer key passed
+at renewal. L17 still needs installed verification and public trust.
