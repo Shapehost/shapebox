@@ -476,3 +476,31 @@ external hash, original installation inputs and signed inventory.
 The writer exited, while the reviewer remained running. The test does
 not cover reviewer restart, independent custody, disk durability after
 power loss, production output or apply.
+
+## Reload after the reviewer exits
+
+At `75ccaeb69` the [Linux supervisor](../../internal/hostruntime/teardown_joint_linux_test.go)
+waited for the first reviewer to exit successfully and checked the workspace
+before starting a second process. It checked the workspace again after
+that process exited. The paired, warm and four-owner cases each required
+two passes. The initial attempt refused a directory created with default
+permissions. The supervisor now sets mode 0700 before either reviewer runs.
+
+The [second reviewer](../../internal/nodeteardown/joint_install_restart_linux_test.go)
+read the original installation plan from private tmpfs and reconstructed
+the fixture's host observations without installing or enrolling again.
+The [SQL supervisor](../../internal/machines/teardown_inventory_joint_integration_test.go)
+compared the installation identity with the original before returning
+the same approved export and the digest saved after the first three
+challenges. The second reviewer took a new DATA lock, repeated the three
+checks and reopened the record. Challenge seven bound the plan. The
+last two challenges exercised loss of the second administrator's authority.
+The disposable container owned cleanup of the paired installation.
+
+The seven scenarios in [the joint runner](../../scripts/lab/teardown-joint-test.sh)
+passed in 17.794 seconds with the host race detector and disposable
+PostgreSQL 16.16. PostgreSQL stopped. Integration vet passed for hostruntime,
+nodeteardown and machines targeting Linux ARM64. The fixture copied cold
+disks because its filesystem lacked FICLONE. The SQL supervisor and
+workspace stayed alive. Independent custody, power loss, installed
+recovery and apply remain unverified. No archive was changed.

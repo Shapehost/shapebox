@@ -4522,3 +4522,8 @@ installations use identical plans. Unassigned history blocks teardown.
   required another locked review before the final challenge. The SQL
   authority and workspace remain fixtures. INS-46 and L14 stay open.
   No installed archive was changed.
+- At `75ccaeb69` a [new reviewer process](../../reports/joint-inventory-2026-12-16.md#reload-after-the-reviewer-exits)
+  reopened the same installation and repeated the locked comparison in
+  the paired, warm and four-owner fixtures. All seven scenarios passed.
+  The SQL supervisor retained the export and digest. INS-46 and L14
+  still require independent custody and installed evidence.
