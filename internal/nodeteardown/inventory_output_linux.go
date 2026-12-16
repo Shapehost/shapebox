@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -20,14 +21,16 @@ import (
 // A successful check does not reserve the name. Any future writer would
 // still need exclusive creation relative to the held parent.
 type inventoryOutputParent struct {
-	root            int
-	dirs            []int
-	path            string
-	mount           uint64
-	data, workspace string
-	heldData        *os.File // Borrowed from the planner. Filesystem-only tests omit it.
-	excluded        []inventoryOutputExclusion
-	recovery        []serviceinstall.InstallRecord
+	root              int
+	dirs              []int
+	path              string
+	mount             uint64
+	data, workspace   string
+	pairedRoot        *pairedRootPin
+	reviewedWorkspace Identity
+	heldData          *os.File // Borrowed from the planner. Filesystem-only tests omit it.
+	excluded          []inventoryOutputExclusion
+	recovery          []serviceinstall.InstallRecord
 }
 
 func inventoryOutputName(path, data, workspace string) bool {
@@ -49,9 +52,34 @@ func inventoryOutputName(path, data, workspace string) bool {
 	return true
 }
 
-// For use within a locked review after inventory verification. Never accept
-// recovery paths supplied separately from the reviewed installation plan.
+// Scoped to buildForReview's locked paired callback. The workspace cannot
+// be recycled between the final graph walk and the first exclusion walk.
+type pairedOutputReview struct {
+	root   *pairedRootPin
+	review pairedInventoryReview
+}
+
+func (r *pairedOutputReview) close() {
+	if r.root != nil {
+		r.root.close()
+	}
+	*r = pairedOutputReview{}
+}
+
+// The ordinary review has no blocked plan or paired workspace binding.
 func (p *planner) pinInventoryOutputParent(path string, review verifiedInventory) (*inventoryOutputParent, error) {
+	return p.pinReviewedOutput(path, review, nil)
+}
+
+func (p *planner) pinPairedInventoryOutputParent(path string, candidate Plan) (*inventoryOutputParent, error) {
+	if p == nil || p.pairedOutput == nil {
+		return nil, errInventoryPreview
+	}
+	return p.pinReviewedOutput(path, p.pairedOutput.review.verifiedInventory, &candidate)
+}
+
+// Never accept recovery paths supplied separately from the reviewed plan.
+func (p *planner) pinReviewedOutput(path string, review verifiedInventory, candidate *Plan) (*inventoryOutputParent, error) {
 	if p == nil || !checkpointLive(p.ctx) || p.fs == nil || p.env.heldData == nil || p.shape != ShapeComplete ||
 		p.env.heldData.Name() != p.ip.Config.Installer.DataDir || review.preview.Version != 2 || review.preview.InstallPlanSHA256 != p.ip.Digest ||
 		serviceinstall.ValidatePlan(p.ip) != nil || p.ip.SmokeProfile == nil {
@@ -66,15 +94,31 @@ func (p *planner) pinInventoryOutputParent(path string, review verifiedInventory
 	if r := p.ip.RebootRecovery; r != nil {
 		recovery = append([]serviceinstall.InstallRecord{r.State}, r.Parents...)
 	}
-	return pinInventoryOutputDirectories(p.ctx, p.fs, path, p.ip.Config.Installer.DataDir, profile.Workspace, recovery, p.env.heldData)
+	output := &inventoryOutputParent{path: path, data: p.ip.Config.Installer.DataDir, workspace: profile.Workspace, recovery: recovery, heldData: p.env.heldData}
+	if candidate == nil {
+		if p.pairedOutput != nil || p.blockedDigest != "" || len(p.unattributed) != 0 || review.paired {
+			return nil, errInventoryPreview
+		}
+	} else {
+		scope := p.pairedOutput
+		if scope == nil || scope.root == nil || !scope.review.paired || !review.paired ||
+			scope.review.blockedDigest != p.blockedDigest || !slices.Equal(scope.review.blockers, p.unattributed) ||
+			scope.review.workspace != profile.Workspace || candidate.Install.PlanDigest != p.ip.Digest ||
+			candidate.Host.DataDir != output.data || !scope.review.matchesPlan(*candidate) {
+			return nil, errInventoryPreview
+		}
+		output.pairedRoot = scope.root
+		output.reviewedWorkspace = scope.review.identity
+	}
+	return output.pin(p.ctx, p.fs)
 }
 
-func pinInventoryOutputDirectories(ctx context.Context, root *fsys, path, data, workspace string, recovery []serviceinstall.InstallRecord, heldData *os.File) (*inventoryOutputParent, error) {
-	if !checkpointLive(ctx) || root == nil || root.rootUID != 0 || !inventoryOutputName(path, data, workspace) {
+func (p *inventoryOutputParent) pin(ctx context.Context, root *fsys) (*inventoryOutputParent, error) {
+	if !checkpointLive(ctx) || root == nil || root.rootUID != 0 || !inventoryOutputName(p.path, p.data, p.workspace) {
 		return nil, errInventoryPreview
 	}
-	for _, r := range recovery {
-		if path == r.Path || strings.HasPrefix(path, r.Path+"/") {
+	for _, r := range p.recovery {
+		if p.path == r.Path || strings.HasPrefix(p.path, r.Path+"/") {
 			return nil, errInventoryPreview
 		}
 	}
@@ -85,7 +129,7 @@ func pinInventoryOutputDirectories(ctx context.Context, root *fsys, path, data, 
 			storage.Type != unix.BTRFS_SUPER_MAGIC && storage.Type != unix.TMPFS_MAGIC) {
 		return nil, errInventoryPreview
 	}
-	p := &inventoryOutputParent{root: root.root, path: path, mount: mount, data: data, workspace: workspace, recovery: recovery, heldData: heldData}
+	p.root, p.mount = root.root, mount
 	if !p.walk(ctx, true) || !p.matches(ctx) {
 		p.close()
 		return nil, errInventoryPreview
@@ -190,6 +234,25 @@ func (p *inventoryOutputParent) dataLocked(named int) bool {
 		unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) == nil
 }
 
+// Compare against the recorded identity as well as the still-open chain.
+// Metadata changes to the same inode affect held and fresh descriptors alike.
+func (p *inventoryOutputParent) workspaceMatches(named int) bool {
+	root := p.pairedRoot
+	if len(root.children) == 0 || len(root.children) != len(root.descriptor.Components) ||
+		root.descriptor.Components[len(root.children)-1].Path != p.workspace {
+		return false
+	}
+	original := root.children[len(root.children)-1]
+	for _, fd := range []int{original, named} {
+		var st unix.Stat_t
+		mount, err := statxMountID(fd, "")
+		if err != nil || mount == 0 || mount != root.mount || unix.Fstat(fd, &st) != nil || st.Nlink == 0 || *identityOf(st) != p.reviewedWorkspace {
+			return false
+		}
+	}
+	return true
+}
+
 // Compare with the installation record on each walk. A chmod or chown
 // affects both held and newly opened descriptors of the same directory.
 func inventoryRecoveryMatches(fd int, expected serviceinstall.InstallRecord) bool {
@@ -237,6 +300,9 @@ func (p *inventoryOutputParent) exclusions(ctx context.Context, pin bool) bool {
 			}
 		}
 		if tree == p.data && p.heldData != nil && !p.dataLocked(current.fd) {
+			return false
+		}
+		if tree == p.workspace && p.pairedRoot != nil && !p.workspaceMatches(current.fd) {
 			return false
 		}
 		if i >= recoveryStart && !inventoryRecoveryMatches(current.fd, p.recovery[i-recoveryStart]) {

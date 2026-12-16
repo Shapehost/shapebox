@@ -56,6 +56,7 @@ type planner struct {
 	workload string
 	// Set only for private review of the still-blocked paired plan.
 	blockedDigest string
+	pairedOutput  *pairedOutputReview
 }
 
 // Build observes one installation and returns its teardown plan, or a typed
@@ -221,6 +222,8 @@ func buildForReview(ctx context.Context, env Environment, in Input, review, ordi
 			return err == nil && !next.Applicable && next.Digest == plan.Digest
 		}
 		p.blockedDigest = plan.Digest
+		p.pairedOutput = &pairedOutputReview{}
+		defer p.pairedOutput.close()
 		if err := review(p, host, revalidate); err != nil {
 			return empty, err
 		}
