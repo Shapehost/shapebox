@@ -90,6 +90,47 @@ new profile on the strength of the [77-cycle run](../reports/m5-checkpoint-io-re
 If the inventory and the current boot differ, preserve the old evidence
 and capture a fresh inventory under the normal prerequisites.
 
+## Compare the boot layout on the same boot
+
+The [Paris worksheets](../reports/lw18-paris-inventory-2026-12-16.md)
+retained different command-line digests. Those hosts have been released.
+The digests alone cannot establish what differed. On future pinned hosts
+with a single `root=UUID=` argument, run this optional check before
+leaving each host. Keep the original marker check and exact inventory
+digest comparison.
+
+Prepare one independently reviewed boot template for the intended pair.
+In the expected command line replace only the root filesystem UUID with
+the literal ASCII text `{ROOT_UUID}`, making the argument
+`root=UUID={ROOT_UUID}`. Preserve the exact order, spaces and final LF.
+Use the SHA-256 of those bytes for both hosts. Keep the template private.
+Never build it from either observation or put raw boot arguments on the
+command line.
+
+```sh
+umask 077
+set -C
+python3.12 -IB "$TOOLS/lw18_inventory.py" boot-template-review \
+  inventory.json "$INVENTORY_SHA256" "$TEMPLATE_SHA256" > boot-template.json &&
+  sha256sum boot-template.json
+```
+
+The check requires the pinned host and boot, the exact recorded kernel
+command line and two matching UUID readings for the mounted root from
+`findmnt`. Only one space-delimited root argument with that lowercase
+UUID is supported. Quoting, escapes, nonprintable or non-ASCII bytes,
+a standalone `--` and ambiguous root arguments require separate review.
+The output contains the two supplied digests, the comparison scope,
+`matches` and `admission=false`. A successful command can report
+`matches=false`. Treat that result, a refusal or a missing record as
+unresolved.
+
+Verify both receipt digests and their respective inventory bindings.
+Two matches against the same approved template with different original
+command-line hashes isolate the byte difference to the root UUID.
+This check cannot establish effective boot behavior, image provenance,
+physical device ownership or checkpoint compatibility.
+
 ## Offline verification
 
 Prepare an independent reviewed JSON file with exactly three objects.
