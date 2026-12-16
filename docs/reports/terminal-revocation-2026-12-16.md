@@ -71,3 +71,25 @@ were real. Go clients used loopback connections to a simulated node and
 PTY. The timing samples give no installed latency guarantee. L03 still
 requires an installed release, browser and guest evidence for project
 isolation and active revocation.
+
+## Revocation during input and resize
+
+At `5cc99f4ba` the loopback node held its response after receiving input
+or a resize to 30 rows and 100 columns. Removing project membership or
+demoting an operator closed the connection with 4401 before the idle poll,
+without returning a frame. The login still worked, a new control ticket
+returned 403 and the lease did not extend. Each request reached the node
+once. Unchanged permissions yielded the next sequence and the requested
+resize geometry. Only acknowledged input advanced the idle input sequence.
+
+The guest may already have applied a dispatched write. This test exercises
+gateway decisions with a simulated node. It cannot prove guest rollback,
+installed service crash recovery or natural lease expiry for these mutations.
+
+With disposable PostgreSQL 16, all 33 top-level executions passed in
+158.150 seconds without skips. Both vet configurations above passed.
+
+```sh
+go test -tags integration -race -v -count=3 -timeout 6m \
+  -shuffle=1797410050304856000 -run '^TestTerminalGateway' ./internal/httpapi
+```

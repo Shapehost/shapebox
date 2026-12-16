@@ -1,6 +1,6 @@
 # Completion work, 13 December 2026
 
-**The shared Linux window ended on 15 December.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 6 completed tasks including [M1-02](../../reports/m1-identity-2026-12-16.md), 42 tasks in progress and 2 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
+**The shared Linux window ended on 15 December.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 7 completed tasks including [M1-02](../../reports/m1-identity-2026-12-16.md) and [M1-03](../../reports/m1-packaging-2026-12-16.md), 41 tasks in progress and 2 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
 
 ## Batch one
 
@@ -3893,3 +3893,21 @@ directories. All 85 offline follow-on and pin tests passed with Python
 3.12.13 at `6fc1b33ca`. The publication check correctly refused dispatch
 while awaiting new hashes. Source merge, separate pin publication,
 installed replay and unrelated host configuration checks remain open.
+
+### Reservation drift and Linux templates on 16 December
+
+The PostgreSQL 16 race test at `f884c17f6` rejected changed CPU, memory,
+disk and checkpoint disk reservations and an unproven copy release.
+Each attempt returned a conflict without an operation or replay. After
+the original charges were restored, concurrent admission with the same
+key succeeded. Run `TestTransitionAdmissionAtomicReplayAndDebt` in
+`internal/machines` with the integration tag and a disposable database.
+M2-01 still needs installed host contention and headroom measurements.
+
+The [guest agent comparison](../../reports/m2-image-review-2026-12-16.md)
+reproduced both Linux inventories. The current agent differs from the
+one in those images. M2-02 still needs fresh builds and installed checks.
+
+The [terminal gateway tests](../../reports/terminal-revocation-2026-12-16.md#revocation-during-input-and-resize)
+also covered permission changes during input and resize. BRW-16 still
+requires an installed browser and guest.
