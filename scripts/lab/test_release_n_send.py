@@ -14,6 +14,7 @@ from unittest.mock import patch
 LAB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LAB))
 import release_n_send as sender  # noqa: E402
+from release_n_stage import MAX_BYTES  # noqa: E402
 
 
 class SendTests(unittest.TestCase):
@@ -53,11 +54,27 @@ class SendTests(unittest.TestCase):
         with file.open('rb') as stream:
             self.assertEqual(hashlib.file_digest(stream, 'sha256').hexdigest(), pin)
 
+    def test_android_metadata_size_limit_before_open_or_launch(self):
+        with patch.object(sender, 'private_directory') as directory, patch.object(subprocess, 'Popen') as launch:
+            for name in ('SHA256SUMS', 'android-profile.json'):
+                with self.subTest(name=name), self.assertRaisesRegex(sender.Refused, 'invalid byte count'):
+                    self.send(name=name, size=4097)
+            directory.assert_not_called()
+            launch.assert_not_called()
+
+    def test_android_metadata_at_size_limit(self):
+        for name in ('SHA256SUMS', 'android-profile.json'):
+            with self.subTest(name=name):
+                raw = b'x' * 4095 + b'\n'
+                (self.inputs / name).write_bytes(raw)
+                self.send(name=name, size=len(raw), pin=hashlib.sha256(raw).hexdigest())
+                self.assertEqual((self.stage / name).read_bytes(), raw)
+
     def test_validation_before_launch(self):
         with patch.object(subprocess, 'Popen') as launch:
             for key, values in {
                 'name': ['ticket', 'node.ticket', '../kernel', '--help', 'kernel; echo'],
-                'size': [0, True, 1, sender.MAX_BYTES + 1],
+                'size': [0, True, 1, MAX_BYTES + 1],
                 'pin': ['0' * 63, 'F' * 64, '0' * 64 + '\n'],
                 'timeout': [0, True, 1801],
                 'source_directory': ['.', str(self.inputs) + '/..'],

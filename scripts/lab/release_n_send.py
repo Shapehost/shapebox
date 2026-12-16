@@ -14,7 +14,7 @@ import time
 
 LAB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LAB))
-from release_n_stage import (CHUNK, DIST, INPUTS, MAX_BYTES, Refused, interrupted,  # noqa: E402
+from release_n_stage import (CHUNK, Refused, check_input, interrupted,  # noqa: E402
                              private_directory, require, same_name)
 
 MAX_SECONDS = 1800
@@ -60,8 +60,7 @@ def pump(source, original, source_directory, inputs, name, size, pin, pipe, dead
 
 
 def send(source_directory, directory, name, size, pin, timeout=MAX_SECONDS):
-    require(name in INPUTS or DIST.fullmatch(name), 'unknown input name')
-    require(type(size) is int and 0 < size <= MAX_BYTES, 'invalid byte count')
+    check_input(name, size)
     require(re.fullmatch('[a-f0-9]{64}', pin), 'invalid SHA-256')
     require(type(timeout) is int and 0 < timeout <= MAX_SECONDS, 'invalid timeout')
     deadline = time.monotonic() + timeout

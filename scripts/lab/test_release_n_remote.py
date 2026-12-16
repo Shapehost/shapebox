@@ -65,6 +65,27 @@ subjectAltName=IP:{ip}
     return (cert, key), ssl.PEM_cert_to_DER_cert(cert.read_text())
 
 
+class ClaimTests(unittest.TestCase):
+    def test_android_metadata_claim_limits(self):
+        pin = 'a' * 64
+        for name in ('SHA256SUMS', 'android-profile.json'):
+            for size in (1, 4096):
+                self.assertEqual(remote.claim(name, size, pin), f'release-n/1 {name} {size} {pin}\n'.encode())
+            for size in (True, 1.0, 0, 4097):
+                with self.subTest(name=name, size=size), self.assertRaisesRegex(Refused, 'invalid byte count'):
+                    remote.claim(name, size, pin)
+            with self.assertRaisesRegex(Refused, 'invalid SHA-256'):
+                remote.claim(name, 1, pin.upper())
+            with self.assertRaisesRegex(Refused, 'unknown input name'):
+                remote.claim(name + '.bak', 1, pin)
+
+    def test_disk_claim_retains_eight_gib_limit(self):
+        pin = 'b' * 64
+        self.assertEqual(remote.claim('data_disk', 8 << 30, pin), f'release-n/1 data_disk 8589934592 {pin}\n'.encode())
+        with self.assertRaisesRegex(Refused, 'invalid byte count'):
+            remote.claim('data_disk', (8 << 30) + 1, pin)
+
+
 class RemoteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
