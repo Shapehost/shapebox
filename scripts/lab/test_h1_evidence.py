@@ -33,7 +33,8 @@ def example(cold=False):
         cleanup_verified=True, disks_preserved=True)
     add('observation', reported_state='stopped', observed_state='stopped', applied=True)
     if cold:
-        add('machine.start', start_id='f'*32)
+        add('machine.start', start_id='f'*32, stop_id='8'*32, desired_state='stopped',
+            stop_completed=True, compute_released=True, reservation_held=True)
         add('cold_started', start_id='f'*32, generation=2)
         for stream in (desktop, terminal):
             add('reopen_close', **stream, upgraded=True, code=4412,
@@ -117,6 +118,18 @@ class H1Evidence(unittest.TestCase):
             with self.subTest(index=index, change=change):
                 doc = example(True)
                 doc['events'][index].update(change)
+                self.invoke(doc)
+
+    def test_cold_restart_requires_completed_stop(self):
+        for key, bad in (('desired_state', 'running'), ('stop_id', 'f'*32),
+                         ('stop_completed', False), ('compute_released', False),
+                         ('reservation_held', False)):
+            with self.subTest(key=key):
+                doc = example(True)
+                start = doc['events'][10]
+                start[key] = bad
+                self.invoke(doc)
+                del start[key]
                 self.invoke(doc)
 
     def test_order_and_unrequested_boot(self):

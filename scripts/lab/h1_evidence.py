@@ -132,11 +132,15 @@ def review(stream):
             require(event['cleanup_verified'] is True and event['disks_preserved'] is True)
             recovered = True
         elif kind == 'machine.start':
-            fields(event, *common, 'start_id')
+            fields(event, *common, 'start_id', 'stop_id', 'desired_state', 'stop_completed',
+                   'compute_released', 'reservation_held')
+            identifier(event['stop_id'])
+            require(event['desired_state'] == 'stopped' and event['stop_completed'] is True)
+            require(event['compute_released'] is True and event['reservation_held'] is True)
             require(stopped and start_id is None and target['generation'] < 1024)
             start_id = event['start_id']
             identifier(start_id)
-            require(start_id != target['operation_id'])
+            require(len({target['operation_id'], event['stop_id'], start_id}) == 3)
         elif kind == 'cold_started':
             fields(event, *common, 'start_id', 'generation')
             require(not started and start_id is not None and event['start_id'] == start_id)
