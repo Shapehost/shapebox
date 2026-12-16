@@ -22,6 +22,17 @@ const removedAuditActor = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 // younger one in sequence order. Only the leading expired row can serve as
 // the checkpoint candidate. The reviewer never authorizes a prune.
 func TestRestoreAuditEventAges(t *testing.T) {
+	testRestoreAuditEventAges(t, false)
+}
+
+// An older backup can pass both fenced restore and signed audit review
+// while carrying a stale account lookup. No service is started here.
+func TestRestoreBeforeActorRemoval(t *testing.T) {
+	testRestoreAuditEventAges(t, true)
+}
+
+func testRestoreAuditEventAges(t *testing.T, backupBeforeRemoval bool) {
+	t.Helper()
 	// Use separate databases on the disposable test cluster by default.
 	// When configured, also require a distinct restore cluster.
 	source := testServer(t)
@@ -37,7 +48,7 @@ func TestRestoreAuditEventAges(t *testing.T) {
 
 	var times [3]time.Time
 	var boundary audit.CheckpointCandidate
-	review := func(t *testing.T, s pgServer, db *sql.DB, name, role, password string) {
+	review := func(t *testing.T, s pgServer, db *sql.DB, name, role, password string, expectOriginal bool) {
 		t.Helper()
 		if _, err := db.ExecContext(t.Context(), "GRANT SELECT ON audit_events, audit_chain_head TO "+role); err != nil {
 			t.Fatal(err)
@@ -52,8 +63,8 @@ func TestRestoreAuditEventAges(t *testing.T) {
 			!r.Cutoff.Equal(r.CheckedAt.Add(-400*24*time.Hour)) {
 			t.Fatal("unexpected retention review", r)
 		}
-		// Event two has ten days left even though the actor lookup is
-		// absent and the email now belongs to a different account.
+		// Event two has ten days left regardless of which account
+		// holds the address at the time of this review.
 		for days, due := range map[time.Duration]int64{9: 0, 10: 1} {
 			w, err := audit.ReviewRetentionWarning(t.Context(), reader, days*24*time.Hour)
 			if err != nil || w.DueSoon != due || w.Events != 3 || w.Expired != 2 || w.BlockedExpired != 1 ||
@@ -63,10 +74,16 @@ func TestRestoreAuditEventAges(t *testing.T) {
 		}
 		// Only the fixture owner checks the account table. The audit
 		// reader still has grants solely on the chain and events.
-		var old, replacement int
-		if err := db.QueryRowContext(t.Context(), `SELECT count(*) FILTER (WHERE id=$1),
- count(*) FILTER (WHERE id=repeat('b',32) AND email='former@example.test') FROM auth_users`, removedAuditActor).Scan(&old, &replacement); err != nil || old != 0 || replacement != 1 {
-			t.Fatal("account fixture changed", old, replacement, err)
+		wantActor := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		if expectOriginal {
+			wantActor = removedAuditActor
+		}
+		var accounts, matching int
+		err = db.QueryRowContext(t.Context(), `SELECT count(*),
+ count(*) FILTER (WHERE id=$2 AND email='former@example.test')
+ FROM auth_users WHERE id IN ($1, repeat('b',32))`, removedAuditActor, wantActor).Scan(&accounts, &matching)
+		if err != nil || accounts != 1 || matching != 1 {
+			t.Fatal("account fixture differs from snapshot", accounts, matching, err)
 		}
 		for i, want := range times {
 			var got time.Time
@@ -101,6 +118,24 @@ func TestRestoreAuditEventAges(t *testing.T) {
 		}
 		times, boundary = seedAuditEventAges(t, db)
 		history = append(history, signAuditHead(t, db, id, key))
+		takeBackup := func() {
+			t.Helper()
+			cfg, err := config.Load(server)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Backup(t.Context(), BackupOptions{Config: cfg, Output: backup, PostgresBin: pgBin, Timeout: 5 * time.Minute}); err != nil {
+				t.Fatal("backup", err)
+			}
+			verified, err := VerifyBackup(backup)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest = verified.ManifestSHA256
+		}
+		if backupBeforeRemoval {
+			takeBackup()
+		}
 		var removed string
 		if err := db.QueryRowContext(t.Context(), "DELETE FROM auth_users WHERE id=$1 RETURNING id", removedAuditActor).Scan(&removed); err != nil || removed != removedAuditActor {
 			t.Fatal("remove fixture actor", err)
@@ -109,19 +144,10 @@ func TestRestoreAuditEventAges(t *testing.T) {
  VALUES (repeat('b',32),'former@example.test','unused')`); err != nil {
 			t.Fatal(err)
 		}
-		review(t, s, db, name, role, pw)
-		cfg, err := config.Load(server)
-		if err != nil {
-			t.Fatal(err)
+		review(t, s, db, name, role, pw, false)
+		if !backupBeforeRemoval {
+			takeBackup()
 		}
-		if _, err := Backup(t.Context(), BackupOptions{Config: cfg, Output: backup, PostgresBin: pgBin, Timeout: 5 * time.Minute}); err != nil {
-			t.Fatal("backup", err)
-		}
-		verified, err := VerifyBackup(backup)
-		if err != nil {
-			t.Fatal(err)
-		}
-		manifest = verified.ManifestSHA256
 		// Record three events on the source after the backup. Only two
 		// later checkpoints will survive source removal.
 		recordEvents(t, t.Context(), db, 4, 1)
@@ -154,7 +180,7 @@ func TestRestoreAuditEventAges(t *testing.T) {
 	if err := receipt.CheckDatabase(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
-	review(t, target, db, name, reader, readerPW)
+	review(t, target, db, name, reader, readerPW, backupBeforeRemoval)
 	restored := target.open(target.url(name, reader, readerPW, "public"))
 	if _, err := audit.VerifyCheckpoints(t.Context(), restored, id, pin, history); !errors.Is(err, audit.ErrCheckpointMismatch) {
 		t.Fatal("ordinary verification must reject the missing source tail", err)

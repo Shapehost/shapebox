@@ -240,9 +240,9 @@ latency but not the bytes.
    /CUSTODY/wrapping.key --attestation FILE` and takes no
    `--source-execution-key`.
 
-5. With services still stopped, [pin the receipt](#pin-the-restore-receipt)
-   if using this check. Start the control plane with the target configuration and record when it
-   reports serving (`t_serving`). Then follow the node and user steps below.
+5. With services stopped, [pin the receipt](#pin-the-restore-receipt) if using this check.
+   [Review account changes](#account-changes-after-the-backup) before reopening access. Start the control plane with
+   the target configuration and record when it reports serving (`t_serving`). Then follow the node and user steps below.
 
 The restore verifies, in order, and refuses **before touching the target** if
 any check fails:
@@ -626,3 +626,31 @@ startup even with a matching receipt hash. A completed takeover preserves
 node identities, so it must report zero revoked nodes and zero retired
 certificates. It can still revoke sessions and expire temporary
 credentials. Only a takeover may carry an attestation digest.
+
+## Account changes after the backup
+
+A fenced restore revokes sessions but restores account rows as of the
+backup. A removed user can reappear while a new account using that email
+is absent. Both the restore receipt and the [signed audit review](../operator/audit.md#review-the-restored-source)
+can pass in this state. Account removal or address reuse after the backup
+is a write and rules out the takeover attestation for that backup.
+
+1. Keep user access closed. Compare the backup snapshot time with independent
+   records of account removals, reassigned addresses and access changes.
+   Use an authorized account reviewer for this comparison. Leave the audit
+   reader's database grants unchanged.
+2. Compare stable account IDs, project memberships and administrator roles
+   with the restored records. Never transfer access or relabel historical
+   events because email addresses match. Record the backup manifest digest,
+   affected counts, unresolved discrepancies and reviewer outcome in the
+   protected recovery record. Keep addresses and credentials out of logs.
+3. If records are missing or disagree, keep the target isolated and
+   escalate to the identity and privacy owners for reconciliation under
+   the deployment's recovery process. Shapebox does not automatically
+   reapply account removals. This comparison grants no authority to alter
+   the restored database or delete data.
+
+The [400-day decision](../design/audit-log.md#44-personal-data-and-gdpr-style-deletion)
+covers pseudonymous audit events from their original occurrence only.
+Review account data and backup retention separately. The audit review
+leaves holds unknown and deletion unauthorized.

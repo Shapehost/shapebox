@@ -547,6 +547,10 @@ the problem and repeat. Discard incomplete output. Never shorten the
 history to obtain a pass. The command neither starts a new epoch nor
 authorizes expiry or deletion.
 
+A valid chain can coexist with an outdated account lookup. If the backup
+predates an account removal, follow the [account review](../runbooks/disaster-recovery.md#account-changes-after-the-backup)
+before reopening access. Reusing an email never reassigns an event's actor ID.
+
 ### Review evidence before expiry
 
 The [400-day approval](../design/audit-log.md#44-personal-data-and-gdpr-style-deletion)

@@ -156,3 +156,23 @@ go test -tags integration -race -v -count=3 -shuffle=on \
   -run '^Test(RestoreAuditEventAges|RetentionAfterAccountDeletionPostgreSQL)$' \
   ./internal/audit ./internal/cprecovery
 ```
+
+## When the backup predates removal
+
+The companion `TestRestoreBeforeActorRemoval` takes the backup before
+removing the synthetic account and assigning its email to another ID.
+The source contained only the replacement of these two accounts when
+checked after the change. The fenced restore contained only the original.
+The signed checkpoint and the same nine-day and ten-day warning counts
+passed in both backup scenarios. An operator must [review account changes](../runbooks/disaster-recovery.md#account-changes-after-the-backup)
+separately. This test never started a login service or tested actual access.
+
+Both restore scenarios and the isolated account test passed three times
+each under the race detector on two disposable PostgreSQL 16.16 clusters.
+The clusters used private Unix sockets and were removed after the run.
+
+```sh
+go test -tags integration -race -v -count=3 -shuffle=on \
+  -run '^Test(RestoreAuditEventAges|RestoreBeforeActorRemoval|RetentionAfterAccountDeletionPostgreSQL)$' \
+  ./internal/audit ./internal/cprecovery
+```
