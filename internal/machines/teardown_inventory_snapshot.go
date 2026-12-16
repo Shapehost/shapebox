@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"time"
@@ -14,6 +15,7 @@ import (
 // teardownSnapshotEvidence is the control-plane side of the comparison with
 // VerifyDeletedSnapshotHistoryAt. It proves neither fork deletion nor local files.
 type teardownSnapshotEvidence struct {
+	results         pairedAuditResults
 	Binding         hostruntime.RecoverySnapshotBinding
 	Capture, Delete hostruntime.SnapshotCommand
 	Source          Command
@@ -185,8 +187,10 @@ func teardownSnapshotOperations(ctx context.Context, tx *sql.Tx, e *teardownSnap
 			return ErrConflict
 		}
 		if count == 0 && action == "create" && digest == e.Capture.SHA256() && at.Equal(ready) {
+			e.results.captureID, e.results.captureHash = id, hex.EncodeToString(hash)
 			count++
 		} else if count == 1 && action == "delete" && at.Equal(deleted) && !c.IssuedAt.Before(ready) && !c.IssuedAt.Before(r.Manifest.CreatedAt) {
+			e.results.deleteID, e.results.deleteHash = id, hex.EncodeToString(hash)
 			e.Delete = c
 			count++
 		} else {

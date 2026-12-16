@@ -18,7 +18,8 @@ type teardownInventoryEvidence struct {
 	Paired                                    *teardownPairedProofs
 	// Derived from the validated terminal commands in owner operation order.
 	// Never included in the signed inventory.
-	ordinary []teardownproof.Assignment
+	ordinary        []teardownproof.Assignment
+	snapshotResults map[string]pairedAuditResults
 }
 
 type teardownTerminalProof = teardownproof.Terminal

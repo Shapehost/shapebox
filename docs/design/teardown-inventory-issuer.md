@@ -542,6 +542,28 @@ The digest alone cannot verify the witnessed chain or the original
 directory. Joining those observations at each approval refresh, including
 the paired-only history, and installed verification remain open.
 
+### Cold snapshot history for one installation
+
+The [private comparison](../../internal/machines/teardown_paired_audit.go)
+replays the chain from genesis to a supplied witness tip. It checks the
+selected enrollment and qualification before comparing machine owners,
+projects, operations, capture sources and fork origins. Snapshot completion
+rows commit to results, so the comparison uses reconstructed result hashes
+and keeps command hashes separate. A paired-only history cannot stand in
+for an ordinary assignment. Checkpoint activity involving the reviewed
+node or machines requires separate review.
+
+The [PostgreSQL fixture](../../internal/machines/teardown_paired_audit_integration_test.go)
+used restricted-reader rows from a mixed-owner rehearsal. The original
+chain lacked enrollment and failed comparison. A simulated enrollment
+and qualification prefix with a recomputed witness passed. The test
+also refused conflicting snapshot results, warm activity, damage and
+checkpoint holds at revocation. Fifteen focused tests passed with race
+detection on PostgreSQL 16.16. This fixture supplies neither an independent
+witness nor an independent stop digest. Both approval refreshes still need
+to join the original locked directory with issuer evidence for that same
+installation. No archive or removal authority changed.
+
 ### Two administrators for each export
 
 The owner requires **two distinct active platform administrators** to
