@@ -171,3 +171,28 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 	}
 	return nil
 }
+
+// Both retained and restored reviews require nonempty paths and canonical
+// nonzero hex pins. A repeated flag must never replace a trust input.
+func auditEvidenceFlags(flags *flag.FlagSet, usage error, paths map[string]*string, pins map[string]*[32]byte) {
+	for name, dest := range paths {
+		flags.Func(name, "", func(value string) error {
+			if value == "" || *dest != "" {
+				return usage
+			}
+			*dest = value
+			return nil
+		})
+	}
+	for name, dest := range pins {
+		flags.Func(name, "", func(value string) error {
+			if *dest != [32]byte{} || len(value) != 64 {
+				return usage
+			}
+			if _, err := hex.Decode(dest[:], []byte(value)); err != nil || *dest == [32]byte{} || hex.EncodeToString(dest[:]) != value {
+				return usage
+			}
+			return nil
+		})
+	}
+}

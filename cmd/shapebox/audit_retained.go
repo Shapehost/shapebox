@@ -47,26 +47,10 @@ func auditReviewRetained(args []string, out io.Writer) error {
 		return nil
 	})
 	var checked time.Time
-	for name, dest := range map[string]*string{"checkpoints": &checkpoints, "rows": &rows} {
-		flags.Func(name, "", func(value string) error {
-			if value == "" || *dest != "" {
-				return usage
-			}
-			*dest = value
-			return nil
-		})
-	}
-	for name, dest := range map[string]*[32]byte{"installation-id": &id, "public-key": &key, "sha256": &checkpointPin, "rows-sha256": &rowPin, "head-hash": &headHash} {
-		flags.Func(name, "", func(value string) error {
-			if *dest != [32]byte{} || len(value) != 64 {
-				return usage
-			}
-			if _, err := hex.Decode(dest[:], []byte(value)); err != nil || *dest == [32]byte{} || hex.EncodeToString(dest[:]) != value {
-				return usage
-			}
-			return nil
-		})
-	}
+	auditEvidenceFlags(flags, usage,
+		map[string]*string{"checkpoints": &checkpoints, "rows": &rows},
+		map[string]*[32]byte{"installation-id": &id, "public-key": &key, "sha256": &checkpointPin, "rows-sha256": &rowPin, "head-hash": &headHash},
+	)
 	for name, dest := range map[string]*int64{"head-seq": &head, "previous-boundary": &previous, "proposed-cut": &cut} {
 		seen := false // Zero is a valid explicit cut from genesis.
 		flags.Func(name, "", func(value string) error {
