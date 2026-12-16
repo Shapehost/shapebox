@@ -124,6 +124,7 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 		{"advanced tip during second walk", 3, 3, 3, 2, 0},
 		{"replace checkpoint during recheck", 4, 3, 3, 3, 1},
 		{"change terminal during final challenge", 3, 3, 3, 2, 1},
+		{"new owner during recheck", 3, 3, 3, 2, 1},
 		{"authority unavailable", 1, 1, 0, 0, 0},
 		{"witness unavailable", 1, 1, 1, 0, 0},
 		{"refresh unavailable", 2, 2, 1, 1, 0},
@@ -335,6 +336,9 @@ func TestInventoryCheckpointLockedReview(t *testing.T) {
 					}
 					if !revalidate() || !p.pairedServicesStopped() {
 						return false
+					}
+					if tc.name == "new owner during recheck" {
+						f.mkdir(laneWS+"/fleet/"+id(700), 0700, 0, 0)
 					}
 					if tc.name == "change qualification during recheck" {
 						f.write(laneDir+"/operations/"+challenge+".receipt.json", []byte("{}"), 0600, 0, 0)

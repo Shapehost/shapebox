@@ -26,9 +26,30 @@ func (p *planner) pairedServicesStopped() bool {
 	return true
 }
 
+// Enumerate independently of the signed export for both paired and
+// ordinary reviews. Fleet routes have a .json suffix. Only owners have
+// bare operation names, validated again by the terminal and graph readers.
+func inventoryTerminals(ctx context.Context, workspace *os.File) ([]hostruntime.TeardownTerminal, error) {
+	fd, err := unix.Openat2(int(workspace.Fd()), "fleet", &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_XDEV | unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
+	})
+	if err != nil {
+		return nil, errInventoryPreview
+	}
+	defer unix.Close(fd)
+	names, err := dirNames(fd, 2048)
+	if err != nil {
+		return nil, errInventoryPreview
+	}
+	ids := slices.DeleteFunc(names, func(n string) bool { return !inventoryID.MatchString(n) })
+	return hostruntime.ObserveTeardownTerminalsAt(ctx, workspace, ids)
+}
+
 // Rebuilding the blocked plan cannot detect every terminal change. Compare
 // all owner and receipt fields again through the pinned workspace after
-// the last authority challenge and local service probes.
+// the last authority challenge and local service probes. Re-enumerate the
+// fleet so a newly present owner cannot hide behind unchanged receipts.
 func (pin *pairedRootPin) terminalsUnchanged(ctx context.Context, expected []hostruntime.TeardownTerminal) bool {
 	if pin == nil || len(pin.children) == 0 || len(pin.descriptor.Components) == 0 || len(expected) == 0 || len(expected) > 1024 || !checkpointLive(ctx) {
 		return false
@@ -39,11 +60,7 @@ func (pin *pairedRootPin) terminalsUnchanged(ctx context.Context, expected []hos
 	}
 	workspace := os.NewFile(uintptr(fd), pin.descriptor.Components[len(pin.descriptor.Components)-1].Path)
 	defer workspace.Close()
-	ids := make([]string, len(expected))
-	for i, r := range expected {
-		ids[i] = r.OwnerOperationID
-	}
-	current, err := hostruntime.ObserveTeardownTerminalsAt(ctx, workspace, ids)
+	current, err := inventoryTerminals(ctx, workspace)
 	return err == nil && slices.Equal(current, expected) && checkpointLive(ctx)
 }
 
@@ -176,7 +193,7 @@ func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inv
 		for n, o := range v.Owners {
 			ids[n] = o.OwnerOperationID
 		}
-		terminals, err := hostruntime.ObserveTeardownTerminalsAt(p.ctx, workspace, ids)
+		terminals, err := inventoryTerminals(p.ctx, workspace)
 		if err != nil || !pairedTerminalsMatch(v.NodeID, generation, local.Owners, terminals) ||
 			!pairedAssignmentsMatch(v, observed, terminals, assignments) {
 			return empty, false

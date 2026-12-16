@@ -43,26 +43,6 @@ func ordinaryWorkspacePath(data, workspace string, blockers []Unattributed, moun
 	return inventoryWorkspacePath(data, workspace, mounts)
 }
 
-// Enumerate independently under the same pin used to exclude paired
-// history. Fleet routes have a .json suffix. Only owner directories have
-// bare operation names, validated again by the terminal and graph readers.
-func ordinaryTerminals(ctx context.Context, workspace *os.File) ([]hostruntime.TeardownTerminal, error) {
-	fd, err := unix.Openat2(int(workspace.Fd()), "fleet", &unix.OpenHow{
-		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC,
-		Resolve: unix.RESOLVE_NO_XDEV | unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
-	})
-	if err != nil {
-		return nil, errInventoryPreview
-	}
-	defer unix.Close(fd)
-	names, err := dirNames(fd, 2048)
-	if err != nil {
-		return nil, errInventoryPreview
-	}
-	ids := slices.DeleteFunc(names, func(n string) bool { return !inventoryID.MatchString(n) })
-	return hostruntime.ObserveTeardownTerminalsAt(ctx, workspace, ids)
-}
-
 // Offline, read-only comparison. Supply the generation and receipt from
 // independent custody, never the export. Project and machine claims from
 // local evidence remain provisional until verifyOrdinary matches the full
@@ -131,7 +111,7 @@ func (p *planner) reviewOrdinaryInventoryLocked(signed inventoryExport, review i
 		if err != nil || digest != local.AcceptedGenerationSHA256 || hostruntime.VerifyNoPairedHistoryAt(ctx, workspace) != nil {
 			return empty, errInventoryPreview
 		}
-		terminals, err := ordinaryTerminals(ctx, workspace)
+		terminals, err := inventoryTerminals(ctx, workspace)
 		if err != nil || !pairedTerminalsMatch(local.NodeID, digest, local.Owners, terminals) {
 			return empty, errInventoryPreview
 		}
@@ -168,7 +148,7 @@ func (p *planner) reviewOrdinaryInventoryLocked(signed inventoryExport, review i
 		}
 		// Re-enumerate to catch a newly added owner as well as a changed
 		// record in the original set.
-		final, err := ordinaryTerminals(ctx, workspace)
+		final, err := inventoryTerminals(ctx, workspace)
 		if err != nil || !slices.Equal(final, original) {
 			return empty, errInventoryPreview
 		}

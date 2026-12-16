@@ -97,7 +97,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 	decision := Decision{Version: DecisionVersion, Kind: DecisionKind, Use: UseLabDrill, Hostname: "td-host", MachineIDHash: q.OldGeneration.MachineIDHash, InstallPlanDigest: ip.Digest, Enrollment: EnrollmentEnrolled, NodeID: q.NodeID, WorkloadTeardown: WorkloadTeardownCompleted, Reason: "disposable fixture", DecidedBy: "reviewer", Reference: "test"}
 	local := inventoryObservation{NodeID: q.NodeID, Hostname: decision.Hostname, MachineIDHash: decision.MachineIDHash, InstallPlanSHA256: ip.Digest, AcceptedGenerationSHA256: generation, Decision: dvJSON(t, decision)}
 	if !paired {
-		terminals, err := ordinaryTerminals(ctx, root)
+		terminals, err := inventoryTerminals(ctx, root)
 		must(err)
 		if len(terminals) != 1 || terminals[0].OwnerOperationID != q.Owners[0].OwnerOperationID {
 			t.Fatal("unexpected local inventory")
@@ -219,7 +219,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 					t.Fatal("wrong locked plan")
 				}
 				observed := local
-				observed.Owners = jointPairedTerminals(t, p, host, q, graph, authority.Qualification, input.Receipt, capture)
+				observed.Owners = jointPairedTerminals(t, p, host, root, q, graph, authority.Qualification, input.Receipt, capture)
 				if warm {
 					source, inner := jointWarmSource(t, p, ws, graph, capture, observed.Owners)
 					switch name {
@@ -440,7 +440,7 @@ func checkJointPairs(t *testing.T, ctx context.Context, root *os.File, graph hos
 
 // Read the source and fork from the planner's pinned workspace. Do not
 // select terminal records using identities from the SQL review.
-func jointPairedTerminals(t *testing.T, p *planner, host Host, q hostruntime.RecoveryInventoryRequest, graph hostruntime.RecoveryGraph, selection inventoryQualification, receipt string, capture hostruntime.SnapshotCommand) []inventoryOwnerEvidence {
+func jointPairedTerminals(t *testing.T, p *planner, host Host, root *os.File, q hostruntime.RecoveryInventoryRequest, graph hostruntime.RecoveryGraph, selection inventoryQualification, receipt string, capture hostruntime.SnapshotCommand) []inventoryOwnerEvidence {
 	t.Helper()
 	pin, err := p.pinPairedRoot(host, q.FleetProfile.Workspace)
 	if err != nil {
@@ -450,6 +450,15 @@ func jointPairedTerminals(t *testing.T, p *planner, host Host, q hostruntime.Rec
 	owners, err := pin.journalEvidence(p.ctx, q.FleetProfile, q.NodeID, selection, receipt)
 	if err != nil || len(owners) != len(q.Owners) || !pairedOwnerResultsMatch(owners, graph) {
 		t.Fatal("local terminals do not match the paired graph", err)
+	}
+	// The final read must discover an owner missing from the prior
+	// observation even if every supplied terminal is still intact.
+	all, err := inventoryTerminals(p.ctx, root)
+	if err != nil || len(all) < 2 || !pairedTerminalsMatch(q.NodeID, q.OldGeneration.SHA256(), owners, all) || !pin.terminalsUnchanged(p.ctx, all) {
+		t.Fatal("inconsistent local terminals", err)
+	}
+	if pin.terminalsUnchanged(p.ctx, all[:len(all)-1]) {
+		t.Fatal("accepted a partial terminal set at final revalidation")
 	}
 	for i, item := range owners {
 		head := item.Owner.OwnerOperationID
