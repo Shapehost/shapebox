@@ -221,13 +221,17 @@ func auditedLifecycles(anchor teardownAssignmentAnchor, rows []audit.Row, qualif
 		if r.Outcome == "succeeded" {
 			switch r.Action {
 			case "machine.stop":
-				if m := machines[r.TargetID]; m != nil {
-					if r.TargetKind != "machine" || r.ProjectID != m.completion.ProjectID || r.Seq >= m.completion.Seq ||
-						m.pendingStop == "" || r.OperationID != m.pendingStop || assignmentReceipt(r, anchor.NodeID) == "" {
-						return nil, nil, ErrConflict
-					}
-					m.pendingStop, m.stopped = "", true
+				// A completion from this node must belong to a reviewed
+				// machine, even if its deletion is missing from the chain.
+				m := machines[r.TargetID]
+				if m == nil && r.ActorID != anchor.NodeID {
+					continue
 				}
+				if m == nil || r.TargetKind != "machine" || r.ProjectID != m.completion.ProjectID || r.Seq >= m.completion.Seq ||
+					m.pendingStop == "" || r.OperationID != m.pendingStop || assignmentReceipt(r, anchor.NodeID) == "" {
+					return nil, nil, ErrConflict
+				}
+				m.pendingStop, m.stopped = "", true
 			case "machine.delete":
 				if m := machines[r.TargetID]; m != nil && m.completion.Seq != r.Seq {
 					return nil, nil, ErrConflict

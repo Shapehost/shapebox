@@ -78,10 +78,16 @@ func TestTeardownPairedEnrollmentHistory(t *testing.T) {
 		if _, err := teardownAssignmentDigest(tip, rows, teardownAssignmentRecords{}); err != ErrConflict {
 			t.Fatal("ordinary digest accepted paired-only history")
 		}
-		for _, name := range []string{"omitted suspend", "omitted resume", "checkpoint admission", "other node", "incident", "other incident", "hold leak", "normal revoke"} {
+		for _, name := range []string{"omitted stop", "other node stop", "omitted suspend", "omitted resume", "checkpoint admission", "other node", "incident", "other incident", "hold leak", "normal revoke"} {
 			t.Run(name, func(t *testing.T) {
 				r := audit.Row{Seq: tip.Seq + 1, Schema: audit.Schema, EventID: strings.Repeat("e", 32), OccurredAt: rows[len(rows)-1].OccurredAt, PrevHash: tip.Hash[:], Action: "machine.suspend", ActorKind: "node", ActorID: pin.NodeID, AuthnMethod: "node_mtls", NodeCertFingerprint: pin.Certificate[:], Outcome: "succeeded", ProjectID: e.Owners[0].Owner.ProjectID, OperationID: strings.Repeat("d", 32), TargetKind: "machine", TargetID: strings.Repeat("e", 32), Details: fmt.Appendf(nil, `{"receipt_sha256":"%s"}`, strings.Repeat("a", 64))}
 				switch name {
+				case "omitted stop", "other node stop":
+					r.Action = "machine.stop"
+					if name == "other node stop" {
+						r.ActorID = "other"
+						r.NodeCertFingerprint = make([]byte, 32)
+					}
 				case "omitted resume":
 					r.Action = "machine.resume"
 				case "checkpoint admission":
@@ -108,7 +114,7 @@ func TestTeardownPairedEnrollmentHistory(t *testing.T) {
 				r.RowHash = audit.Hash(r, r.PrevHash)
 				changed := tip
 				changed.Seq, changed.Hash = r.Seq, [32]byte(r.RowHash)
-				if pin.matchesColdPairs(changed, append(slices.Clone(rows), r), e) != (name == "other node" || name == "other incident" || name == "normal revoke") {
+				if pin.matchesColdPairs(changed, append(slices.Clone(rows), r), e) != (name == "other node stop" || name == "other node" || name == "other incident" || name == "normal revoke") {
 					t.Fatal("wrong cold history result")
 				}
 			})
