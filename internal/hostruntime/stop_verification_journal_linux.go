@@ -103,12 +103,13 @@ func (p *stopJournalPair) read(dir *os.File, limit int, id string, names [2]stri
 		if err != nil {
 			return false
 		}
-		raw, err := readJournalAt(dir, name, false)
+		raw, err := readJournalAt(dir, name, true)
 		if err != nil || !bytes.Equal(raw, expected) {
 			return false
 		}
 	}
-	return true
+	// Both record contents and their directory entries must be durable.
+	return syncJournalDir(dir) == nil
 }
 
 func (p stopJournalPair) unchanged(root *os.File, family string, dir *os.File, names [2]string) bool {
