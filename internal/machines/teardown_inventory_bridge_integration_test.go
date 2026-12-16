@@ -24,6 +24,24 @@ func inventoryFixture(p machines.InventoryTestProjection) nodeteardown.Inventory
 		MachineIDHash: proof.Generation.MachineIDHash,
 		Owners:        proof.Owners, Head: p.Head, Ordinary: p.Assignments.Owners[0],
 		Witness: p.Authority.Witness, Fetch: p.Authority.Fetch,
+		Revalidation: p.Revalidation, RevalidationKey: p.RevalidationKey, Revalidate: p.Revalidate,
+	}
+}
+
+func checkInventoryChallenges(t *testing.T, f nodeteardown.InventoryFixture, compare func(nodeteardown.InventoryFixture)) {
+	t.Helper()
+	seen := map[[32]byte]bool{}
+	fetch := f.Revalidate
+	f.Revalidate = func(ctx context.Context, nonce [32]byte) (teardownproof.Revalidation, []byte, error) {
+		if nonce == [32]byte{} || seen[nonce] {
+			t.Fatal("repeated revalidation nonce")
+		}
+		seen[nonce] = true
+		return fetch(ctx, nonce)
+	}
+	compare(f)
+	if len(seen) != 3 {
+		t.Fatalf("expected three fresh CP observations, got %d", len(seen))
 	}
 }
 
@@ -39,7 +57,7 @@ func TestTeardownMixedInventoryNodeReview(t *testing.T) {
 		consumed = true
 		f := inventoryFixture(p)
 		f.Paired = *proof.Paired
-		nodeteardown.CheckMixedInventoryFixture(t, signed, f, true)
+		checkInventoryChallenges(t, f, func(f nodeteardown.InventoryFixture) { nodeteardown.CheckMixedInventoryFixture(t, signed, f, true) })
 		for _, name := range []string{"changed signature", "changed body", "changed assignment", "changed command", "changed terminal", "changed fork head", "changed capture", "changed qualification", "changed scope", "changed tip", "zero witness", "zero inventory"} {
 			t.Run(name, func(t *testing.T) {
 				candidate, local := signed, f
@@ -95,7 +113,7 @@ func TestTeardownOrdinaryInventoryNodeReview(t *testing.T) {
 		}
 		consumed = true
 		f := inventoryFixture(p)
-		nodeteardown.CheckOrdinaryInventoryFixture(t, signed, f, true)
+		checkInventoryChallenges(t, f, func(f nodeteardown.InventoryFixture) { nodeteardown.CheckOrdinaryInventoryFixture(t, signed, f, true) })
 		for _, name := range []string{"changed scope", "changed command", "changed assignment", "changed qualification", "changed witness"} {
 			t.Run(name, func(t *testing.T) {
 				local := f
