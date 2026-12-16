@@ -32,11 +32,16 @@ Exclude the journal, runtime memory, backing and predecessor collection
 observations that follow it. The two peer calls during suspension still
 belong to `resume`. None of these intervals measures interactive readiness.
 
-The field is diagnostic. The [disk observer](../../scripts/lab/checkpoint_disk_progress.py)
-keeps the existing acceptance checks and redacted summary. A failed
-verification has no completed breakdown for that cycle. Older results
-lack these fields and cannot be split retrospectively. Rebuild the
-source inventory before a new run.
+The [disk observer](../../scripts/lab/checkpoint_disk_progress.py) and
+[joint network checks](../../scripts/lab/checkpoint_network_cycle_count.py)
+validate the breakdown before accepting the report, including during
+cleanup review. A single loop writes every row, so if one completed row
+contains a breakdown, every completed row must have exactly the nine
+fields above and satisfy the one-microsecond absolute tolerance.
+The redacted summary is unchanged. Failed verification produces no
+completed breakdown for that cycle. Reports with no breakdown remain
+readable. These checks cannot distinguish removal of all breakdowns from
+an older report. Rebuild the source inventory before a new run.
 
 ## Offline checks
 
@@ -56,3 +61,19 @@ It checked the serialized breakdown, a second-cycle interruption, and
 exclusion of a simulated 20-second journal read. A separate observer test
 compared summaries with and without the optional measurements. No installed
 guest ran. M0-11 remains open.
+
+## Compatibility review
+
+At `34f8ab6fe` the disk observer and network controller both accepted
+a simulated report with 20 seconds added to one probe and no change to
+the enclosing interval. The [joint test](../../scripts/lab/test_checkpoint_joint_flow.py)
+now copies serialized timing fields from a two-cycle managed loop with
+stubbed guest calls into both report types. Both accept the original
+intervals, reject a two-microsecond discrepancy and reject a partial set
+of rows. Both accept the older format after all breakdowns are removed.
+
+Adding `test_checkpoint_network_cycle_count`, `test_checkpoint_network_witness_replay`,
+`test_checkpoint_network_witness_controller` and `test_service_split_cleanup`
+to the command above passed 103 tests on each of the same three Python
+versions. Five tests per version required a root-owned Linux bundle and
+were skipped. These checks establish report consistency only.
