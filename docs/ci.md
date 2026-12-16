@@ -66,6 +66,14 @@ separate requirements.
   official tags in place (the pinned `postgres:16.16-trixie` digest is the
   2026-11-12 build; the tag has moved since), so a digest bump is a reviewed
   change, never a silent one.
+  Regular jobs pull these exact digests from Google's Docker Hub mirror
+  at `mirror.gcr.io`. The manual pilot acceptance job still uses Docker
+  Hub directly. The mirror can evict images. If a pull fails, verify the
+  pinned index and Linux AMD64 manifest at the proposed registry before
+  changing the source. Keep all digests fixed during a registry change.
+  The Prometheus job retries a failed image pull once after 65 seconds
+  to allow a per-minute quota to reset. It runs each rule suite once
+  with network access and implicit pulls disabled.
 - `GOTOOLCHAIN=local`, so the pinned Go 1.27.3 in the image is the compiler
   (see [development](development.md)), and `GOFLAGS=-mod=readonly`.
 - Go modules and the build cache are cached per job with `actions/cache`, keyed
@@ -88,7 +96,7 @@ commands passed on the lab host:
 | --- | --- | --- |
 | GitHub sets `HOME=/github/home`, a bind mount owned by the runner's uid 1001 | Every checkpoint store fixture under `$HOME` (`checkpoint store requires exact protected artifacts`, `smoke recovery required`); hostruntime's `TestMain` names `HOME` as the unmet precondition | `HOME=/root` in every Go job, which is root's own `0700` directory, as on the lab host |
 | The checkout belongs to uid 1001, not the container's root, so `git` calls it "dubious ownership" (the lab runner copies a tarball without `.git`, so nothing is stamped there) | `TestHostPathInventoryGuard`: its analyzer runs `go list -export` with `GOFLAGS` cleared, and VCS stamping fails (`error obtaining VCS status: exit status 128`) | `git config --global --add safe.directory "$GITHUB_WORKSPACE"` after checkout |
-| Service containers take no command line, so the runner's `-c max_wal_size=96MB -c fsync=off` cannot be passed | The enrollment suite: the default 1 GB of WAL filled the 900 MB tmpfs, PostgreSQL PANICked (`could not write to file "pg_wal/…": No space left on device`) and every later test got `the database system is in recovery mode` | `POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=off` (`initdb -c`, PostgreSQL 16 and later, writes them to `postgresql.conf`); the health check uses TCP (`pg_isready -h 127.0.0.1`) so the entrypoint's socket-only init server does not count as ready |
+| The integration matrix needs a WAL cap and synchronous writes | The default 1 GB of WAL filled the 900 MB tmpfs. Disabling fsync made the two-administrator inventory export and successor tests refuse the audit commit. | The matrix sets `POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=on`. The TCP health check excludes the socket-only init server. The checks exercise PostgreSQL settings on tmpfs and cannot establish persistence after power loss. |
 
 ## Jobs
 

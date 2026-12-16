@@ -2883,7 +2883,7 @@ the old comparison. The replacement also detects changed roots, IDs and
 options. An uncertain final observation retains the objects for review.
 The reader matched all 24 records in an isolated Linux process. This
 exercised the reader alone. The source merge (#1177, `0857e2bb1`)
-precedes the separate [publication of all five pins](../../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
+precedes the separate [publication of all five pins](../../runbooks/m1-follow-on-release-n.md#historical-pins-from-pr-1178)
 (#1178, `54c9bdc08`). Both merges precede the verification
 checkout. All five blobs matched at all three revisions. Both pin checks,
 the plan digest check, 47 installer tests and 75 fake-tree tests passed
@@ -4167,6 +4167,16 @@ requires exact v1 intent bytes on replay. The isolated Linux test covered
 both layouts twice through the service health check. The fixture lacked
 systemd. Live service health and installed restart remain open.
 
+At `4d304b1e9`, both [native reconnect cases](../../../internal/httpapi/operation_events.md#verify-native-browser-resume)
+passed three times under the race detector in 26.314 seconds with
+Chromium 151.0.7922.34, Playwright 1.62.1 and PostgreSQL 16.16. The
+dashboard selected an operation from a synthetic catalog and machine
+row. The same watch accepted two new frames after revision zero.
+Its display stayed pending until the delayed GET confirmed success at
+revision two. Both handlers released their slots. The disposable database
+stopped. Installed process restart and machine lifecycle evidence remain
+separate.
+
 The same `5f21976f3` run passed 429 Node tests across 29 files with
 no skips. Python ran 277 of 285 tracked files and reported 3,550 cases,
 88 skips and two listed failures across two files. The policy check
@@ -4204,6 +4214,12 @@ All 19 [desktop comparison](../../runbooks/desktop-comparison.md) tests
 passed. A separate shell check preserved an existing capture and wrote
 a fresh file. Historical loader records are still required.
 
+At `b135cb4d4`, all 12 focused diagnostics and fork tests passed with
+the race detector. On disposable loopback PostgreSQL 16.16, revoking the
+runtime role’s aggregate read permission made required reads fail while
+preserving the redacted bundle. Restoring the permission allowed the
+same check to pass. The fixture shut down after the tests.
+
 ### Stop and recovery verification on 16 December
 
 The [pending stop checks](../../reports/m2-lifecycle-review-2026-12-14.md)
@@ -4213,6 +4229,18 @@ stop after cleanup. The [local restore repeat](../../reports/machines-recovery-m
 passed 830 top-level tests including both database outage cases. All
 nine skipped tests passed separately on the same revision, including
 the disposable managed restore seed.
+
+At `b1538f398`, 16 stop and recovery tests passed under the race
+detector in 12.634 seconds on PostgreSQL 16.16. The [shutdown cases](../../../internal/machines/stop_shutdown_integration_test.go)
+refused premature compute release after a successful boot and preserved
+the original release timestamp on failed startup and replay. The run
+included resumed checkpoint cleanup and concurrent stop and delete.
+The disposable database stopped.
+
+At `16e241830`, all seven recovery account tests passed with a temporary
+directory containing a space. The restricted-grant inventory ran against
+a disposable PostgreSQL cluster with its socket inside the data directory.
+All 46 release source tests also passed.
 
 At `72f084342` seven recovery account tests passed, including collection
 under restricted PostgreSQL grants. At `35b45c22d` all 46 release source
@@ -4268,6 +4296,16 @@ impossible overlaps. Two snapshot waits plus a pressure command now
 require at least three machine slots, or five when both waits must
 reserve restore forks. Adjacent waits can reuse a slot. Mixed runs
 cannot identify which waits reserved forks.
+
+At `92377fa1b`, the first snapshot report includes ownership checks
+from admission through readiness. Before the change, four synthetic
+reports incorrectly counted a capture starting before steady load or
+allowed overlapping admission on a worker, source machine or machine
+slot. The corrected report rejects all four and counts only polling
+time toward wait overlap. The harness and CLI passed 166 top-level
+race tests. Both Linux canaries passed in an isolated ARM64 container.
+Ordinary and integration vet passed. The shared 72-hour recording was
+synthetic. Installed storage measurements remain open.
 
 At `7ce335b13` all 39 [boot timing](../../runbooks/m0-baseline-measurement-tools.md)
 and 16 [pending-write](../../runbooks/m3-installed-fault-matrix.md)
@@ -4370,11 +4408,11 @@ Installed display measurements and the Android lifecycle run remain open.
 ## Offline review of measurements on 16 December
 
 The [Android clock reviewer](../../runbooks/android-managed-acceptance.md)
-at `c97ca3723` recomputes checkpoint summaries from cycle timings.
-Long runs omit the individual resume-to-frame samples. The reviewer can
-bound published ranks but cannot reconstruct the frame associated with
-each cycle. The CLI and driver passed 447 race-enabled tests and subtests
-with simulated reports.
+at `c97ca3723` recomputed checkpoint summaries from cycle timings.
+Long runs then omitted individual resume-to-frame samples, so review
+could only bound published ranks. The CLI and driver passed 447
+race-enabled tests and subtests with simulated reports. Revision
+`9290e5b20` later retained and checked every cycle's frame time.
 
 At `e5a5cad73` a clean checkout passed all 434 Node tests across 30 files
 with Playwright 1.62.1. The [canvas test](../../../scripts/lab/m0_canvas_fps_test.mjs)

@@ -82,6 +82,11 @@ func TestSnapshotWaitEvidence(t *testing.T) {
 	a.snapshot, a.pressure, b.snapshot = true, true, true
 	a.events = []Event{other, write, first}
 	b.events = []Event{first}
+	for _, run := range []fakeRun{a, b} {
+		for i, event := range run.events {
+			run.events[i].Time = at(run.steady).Add(time.Duration(event.ClientWindow.End))
+		}
+	}
 	da, db := writeRun(t, a), writeRun(t, b)
 	one, err := BuildReport(da)
 	if err != nil {
