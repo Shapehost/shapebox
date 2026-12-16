@@ -82,13 +82,7 @@ func replay(ctx context.Context, p Plan, journal, state string) (Result, error) 
 	if e != nil {
 		return result, ErrRecoveryRequired
 	}
-	var intent struct {
-		Version    int    `json:"version"`
-		PlanDigest string `json:"plan_sha256"`
-		UID        uint32 `json:"uid"`
-		GID        uint32 `json:"gid"`
-	}
-	if decode(b, &intent) != nil || intent.Version != 1 || intent.PlanDigest != p.Digest || intent.UID != UID || intent.GID != GID {
+	if DecodeInstallIntent(p, b) != nil {
 		return result, ErrRecoveryRequired
 	}
 	b, e = protected.ReadSecret(filepath.Join(journal, "complete.json"))

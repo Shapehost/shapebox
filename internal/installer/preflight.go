@@ -551,7 +551,9 @@ func (s Snapshot) PreflightPassed() bool {
 
 func (s Snapshot) hasBlockingFinding() bool {
 	for _, f := range s.Findings {
-		if f.Status == "Blocked" || f.Status == "NeedsReboot" {
+		// Only informational findings can accompany a pass. Neither
+		// reboot marker finding is informational, even if mislabeled.
+		if f.Status != "Observed" || f.Code == "kernel.reboot_required" || f.Code == "kernel.reboot_unverified" {
 			return true
 		}
 	}

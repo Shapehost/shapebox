@@ -39,3 +39,21 @@ func TestPreflightStatusAtPlanAndReplay(t *testing.T) {
 		})
 	}
 }
+
+func TestInconsistentRebootFindingsBlockPlanAndReplay(t *testing.T) {
+	p := fixturePlan()
+	for _, finding := range []installer.Finding{
+		{Code: "kernel.reboot_required", Status: "Observed"},
+		{Code: "kernel.reboot_unverified", Status: "Observed"},
+		{Code: "kernel.reboot_required"},
+		{Code: "other", Status: "needsreboot"},
+	} {
+		s := p.Snapshot
+		s.Findings = []installer.Finding{finding}
+		sealed := p
+		sealed.Snapshot = s
+		if ValidatePlan(SealPlan(sealed)) == nil || sameHost(p, s) {
+			t.Errorf("accepted inconsistent preflight finding: %+v", finding)
+		}
+	}
+}

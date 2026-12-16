@@ -465,3 +465,21 @@ func TestTeardownFactInstalledConfigPaths(t *testing.T) {
 		t.Fatalf("installed node config paths changed: %+v", nc)
 	}
 }
+
+func TestInstallIntentRequiresWriterBytes(t *testing.T) {
+	p := fixturePlan()
+	raw := string(installIntentBytes(p))
+	for name, changed := range map[string]string{
+		"duplicate uid":    strings.Replace(raw, `"uid":`, `"uid":0,"uid":`, 1),
+		"duplicate digest": strings.Replace(raw, `"plan_sha256":`, `"plan_sha256":"`+strings.Repeat("a", 64)+`","plan_sha256":`, 1),
+		"case alias":       strings.Replace(raw, `"version"`, `"Version"`, 1),
+		"newline":          raw + "\n",
+		"field order":      strings.Replace(raw, `"uid":61002,"gid":61002`, `"gid":61002,"uid":61002`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := DecodeInstallIntent(p, []byte(changed)); err != ErrRecoveryRequired {
+				t.Fatalf("changed intent: %v", err)
+			}
+		})
+	}
+}

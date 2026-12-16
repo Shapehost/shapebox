@@ -234,6 +234,9 @@ install with the split services ([removed inventory-agent workflow](../node-inst
 Only the informational `shapebox node install --plan` (version 1) records a
 `Blocked` or `NeedsReboot` observation. Applicable plans refuse to be written
 unless preflight passed (`installer.PinNodeInputs`, which `service-plan` uses).
+Only findings with status `Observed` can accompany a pass. A pending
+reboot or unverified marker blocks a pass even if the finding was
+mislabeled as informational.
 Apply observes the host again. It refuses unless that
 observation is `PreflightPassed` and matches the plan's machine, data
 directory, data filesystem UUID, device and inode, and, in the boot the plan
@@ -300,6 +303,11 @@ mount target and live unit health. The result has `"replayed": true`. A journal
 with only `intent.json`, or with a different plan digest, returns
 `ErrRecoveryRequired`. Do not delete the journal to force a fresh run. Replay
 needs the original pinned source files, so keep them until verification is done.
+
+Preserve `intent.json` byte for byte. Replay and teardown review both
+compare it with the installer's exact encoding. Reformatting it, adding
+a newline or repeating a field requires recovery even if a JSON reader
+shows the expected plan digest.
 
 After apply, check enrollment, heartbeat identity and helper observations
 separately. A running service is not proof of enrollment, qualification or Ready.

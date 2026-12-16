@@ -165,6 +165,12 @@ func TestPreflightPolicyDigestFailsClosedOnAmbiguity(t *testing.T) {
 		"self pin plus a node-agent observation elsewhere": {digestHelperA, func(_ *Config, s *Snapshot) {
 			s.Artifacts = append(s.Artifacts, ArtifactObservation{Kind: "node-agent", Path: SelfNodeAgentPath(digestForeign), SHA256: digestForeign, SizeBytes: 1})
 		}},
+		"reboot marked informational": {digestHelperA, func(_ *Config, s *Snapshot) {
+			s.Findings = []Finding{{Code: "kernel.reboot_required", Status: "Observed"}}
+		}},
+		"unverified reboot marked informational": {digestHelperA, func(_ *Config, s *Snapshot) {
+			s.Findings = []Finding{{Code: "kernel.reboot_unverified", Status: "Observed"}}
+		}},
 		"blocked artifact finding": {digestHelperA, func(_ *Config, s *Snapshot) { s.Findings = []Finding{{Code: "artifact.node-agent", Status: "Blocked"}} }},
 	}
 	for name, tc := range cases {
