@@ -82,6 +82,63 @@ class Review(fixture.Base):
             with self.subTest(i=i), self.assertRaises(ValueError):
                 review.review(self.raw, *changed)
 
+    def test_device_renumbering_only_after_cold_boot(self):
+        for phase in ('initial', 'reconnected', 'cold'):
+            with self.subTest(phase=phase):
+                data = copy.deepcopy(self.data)
+                row = data['persistence'][phase]
+                # Keep every device and file internally consistent. Only the
+                # comparison across the same boot can detect this change.
+                row['guest_devices'] = {path: number + 16 for path, number in row['guest_devices'].items()}
+                raw = (json.dumps(data, indent=2) + '\n').encode()
+                if phase == 'cold':
+                    review.review(raw, digest(raw), *self.args)
+                else:
+                    with self.assertRaises(ValueError):
+                        review.review(raw, digest(raw), *self.args)
+
+    def test_cold_storage_requires_exact_paths_and_distinct_integer_devices(self):
+        row = self.data['persistence']['cold']
+        devices = row['guest_devices']
+        marker = self.data['data_path']
+        uploaded = '/data/workspace/' + marker.rsplit('/', 1)[1]
+        cases = {}
+        for path in (marker, uploaded, '/data/.agents-cloud-file-stream'):
+            missing = devices.copy()
+            del missing[path]
+            cases['missing ' + path] = missing
+            cases['substituted ' + path] = {**missing, path + '-other': devices[path]}
+        cases['extra store'] = {**devices, '/data/containers/docker': devices['/dev/vdb']}
+        # Change all data-side entries together so that equality checks
+        # alone would pass, including Python's True == 1 and 1.0 == 1.
+        for value in (True, 1.0, 0, -1, 2**64, devices['/dev/vda']):
+            cases[repr(value)] = {path: value if number == devices['/dev/vdb'] else number
+                                  for path, number in devices.items()}
+        for name, wrong in cases.items():
+            row['guest_devices'] = wrong
+            raw = (json.dumps(self.data, indent=2) + '\n').encode()
+            with self.subTest(case=name), self.assertRaises(ValueError):
+                review.review(raw, digest(raw), *self.args)
+
+    def test_each_download_requires_storage_observation_and_successful_exec(self):
+        downloads = [i for i, step in enumerate(self.data['steps']) if step['action'] == 'file-download']
+        self.assertEqual(len(downloads), 3)
+        for phase, index in zip(('initial', 'reconnected', 'cold'), downloads):
+            self.assertEqual(self.data['steps'][index - 1]['action'], 'exec')
+            for change in ('missing map', 'missing exec', 'failed exec'):
+                data = copy.deepcopy(self.data)
+                if change == 'missing map':
+                    del data['persistence'][phase]['guest_devices']
+                elif change == 'missing exec':
+                    del data['steps'][index - 1]
+                else:
+                    data['steps'][index - 1]['exit_code'] = 1
+                raw = (json.dumps(data, indent=2) + '\n').encode()
+                with self.subTest(phase=phase, change=change):
+                    result = self.invoke(raw)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                     (1, b'', b'Persistence review refused\n'))
+
     def test_rehashed_contradictions(self):
         cases = [
             ('machine_may_remain', True), ('browser_live_before_stop', False),
