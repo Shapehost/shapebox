@@ -16,6 +16,8 @@ import (
 	"github.com/shapehost/shapebox/internal/config"
 )
 
+const removedAuditActor = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
 // A restore must preserve event age, including an expired event behind a
 // younger one in sequence order. Only the leading expired row can serve as
 // the checkpoint candidate. The reviewer never authorizes a prune.
@@ -50,9 +52,25 @@ func TestRestoreAuditEventAges(t *testing.T) {
 			!r.Cutoff.Equal(r.CheckedAt.Add(-400*24*time.Hour)) {
 			t.Fatal("unexpected retention review", r)
 		}
+		// Event two has ten days left even though the actor lookup is
+		// absent and the email now belongs to a different account.
+		for days, due := range map[time.Duration]int64{9: 0, 10: 1} {
+			w, err := audit.ReviewRetentionWarning(t.Context(), reader, days*24*time.Hour)
+			if err != nil || w.DueSoon != due || w.Events != 3 || w.Expired != 2 || w.BlockedExpired != 1 ||
+				w.Candidate == nil || *w.Candidate != boundary || w.DeletionAuthorized || w.HoldStatus != "unknown" {
+				t.Fatalf("unexpected %d-day warning: %+v %v", days, w, err)
+			}
+		}
+		// Only the fixture owner checks the account table. The audit
+		// reader still has grants solely on the chain and events.
+		var old, replacement int
+		if err := db.QueryRowContext(t.Context(), `SELECT count(*) FILTER (WHERE id=$1),
+ count(*) FILTER (WHERE id=repeat('b',32) AND email='former@example.test') FROM auth_users`, removedAuditActor).Scan(&old, &replacement); err != nil || old != 0 || replacement != 1 {
+			t.Fatal("account fixture changed", old, replacement, err)
+		}
 		for i, want := range times {
 			var got time.Time
-			if err := reader.QueryRowContext(t.Context(), "SELECT occurred_at FROM audit_events WHERE seq=$1", i+1).Scan(&got); err != nil || !got.Equal(want) {
+			if err := reader.QueryRowContext(t.Context(), "SELECT occurred_at FROM audit_events WHERE seq=$1 AND actor_id=$2", i+1, removedAuditActor).Scan(&got); err != nil || !got.Equal(want) {
 				t.Fatalf("event %d timestamp changed: %v", i+1, err)
 			}
 		}
@@ -75,9 +93,23 @@ func TestRestoreAuditEventAges(t *testing.T) {
 		server, name := publicSourceDB(t, s)
 		sourceName = name
 		db := s.open(s.url(name, "", "", ""))
+		// Simulate only an isolated lookup removal, never account erasure
+		// through a product API. Sign before removing the original actor.
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO auth_users(id,email,password_hash,created_at)
+ VALUES ($1,'former@example.test','unused',clock_timestamp()-interval '410 days')`, removedAuditActor); err != nil {
+			t.Fatal(err)
+		}
 		times, boundary = seedAuditEventAges(t, db)
-		review(t, s, db, name, role, pw)
 		history = append(history, signAuditHead(t, db, id, key))
+		var removed string
+		if err := db.QueryRowContext(t.Context(), "DELETE FROM auth_users WHERE id=$1 RETURNING id", removedAuditActor).Scan(&removed); err != nil || removed != removedAuditActor {
+			t.Fatal("remove fixture actor", err)
+		}
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO auth_users(id,email,password_hash)
+ VALUES (repeat('b',32),'former@example.test','unused')`); err != nil {
+			t.Fatal(err)
+		}
+		review(t, s, db, name, role, pw)
 		cfg, err := config.Load(server)
 		if err != nil {
 			t.Fatal(err)
@@ -178,7 +210,7 @@ func seedAuditEventAges(t *testing.T, db *sql.DB) ([3]time.Time, audit.Checkpoin
 	for i, at := range times {
 		seq := int64(i + 1)
 		row := audit.Row{Seq: seq, EventID: fmt.Sprintf("%032x", seq), Schema: audit.Schema, OccurredAt: at,
-			ActorKind: "user", ActorID: "admin", AuthnMethod: "session", Action: "auth.logout", Outcome: "succeeded",
+			ActorKind: "user", ActorID: removedAuditActor, AuthnMethod: "session", Action: "auth.logout", Outcome: "succeeded",
 			TargetKind: "session", TargetID: fmt.Sprintf("session-%d", seq), Details: []byte("{}")}
 		hash := audit.Hash(row, prev)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO audit_events(seq,event_id,schema,occurred_at,actor_kind,actor_id,authn_method,

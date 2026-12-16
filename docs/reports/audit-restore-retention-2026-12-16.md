@@ -127,3 +127,32 @@ and obtain fresh independent evidence before running the command.
 go test -race -count=3 -tags integration -timeout=5m \
   -run '^TestAudit(ReviewRestoredSource|VerifyCheckpoints)PostgreSQL$' ./cmd/shapebox
 ```
+
+## Restoring after an account lookup disappears
+
+The [restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go)
+now signs the three-event head while a synthetic account exists. It removes
+that isolated account row, assigns the same email address to a different
+account ID and backs up the database. After confirming the source database
+is gone, the test restores to a second cluster in fenced mode.
+
+Both before backup and after restore, the database owner confirmed the
+original account was absent and the replacement owned the address. A
+separate audit reader checked all three original pseudonymous actor IDs
+and timestamps. The restored chain matched the pre-removal checkpoint.
+Events one and three remained overdue. Event two still had about ten days
+left, so a nine-day warning counted zero events and a ten-day warning
+counted one. The candidate stayed at sequence one. Holds remained unknown
+and neither review authorized deletion.
+
+Two disposable PostgreSQL 16.16 clusters used private Unix sockets on
+macOS ARM64. Both tests passed three times with the race detector and
+no skips. Both clusters were stopped and removed. This covers a backup
+taken after account removal. It does not exercise an account erasure API,
+restore a backup predating erasure or test automatic expiry.
+
+```sh
+go test -tags integration -race -v -count=3 -shuffle=on \
+  -run '^Test(RestoreAuditEventAges|RetentionAfterAccountDeletionPostgreSQL)$' \
+  ./internal/audit ./internal/cprecovery
+```
