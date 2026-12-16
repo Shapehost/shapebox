@@ -5105,3 +5105,11 @@ of SPDX binary sizes and licence text for five synthetic programs.
 The [offline readers](../../signed-release-archives.md) compare the
 byte count with the manifest or staged program. No release archive was
 built or authenticated in this run.
+
+### M7-05 retained releases on 17 December
+
+At `8196ed693`, the [two retained archives](../../reports/m7-05-go-notices-2026-12-16.md#archive-and-browser-replay-on-17-december)
+passed streamed inspection. Each release matched five programs, 24 Go
+modules and 63 browser payloads. Ten public inputs per commit matched
+local Git. The 66 release source tests passed on three Python versions.
+This evidence covers the two named builds only. Distribution remains held.
