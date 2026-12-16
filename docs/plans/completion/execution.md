@@ -3640,3 +3640,18 @@ reclaiming compiler cache space, all 11 race-enabled contracts passed
 on a disposable loopback MinIO instance, including interrupted cleanup,
 paired disk recovery, large sweeps, multipart ownership and versioned
 rollback. This provides no two-host or production storage acceptance.
+
+### Upgrade interruption and fleet coverage on 16 December
+
+At `e8be60f97`, 60 focused Linux ARM64 tests passed three times for
+[release staging](../../design/upgrade-interruption-review.md#release-files-during-interrupted-staging),
+issuer history, journal review, inventory and retained evidence. The
+mount-alias case skipped in that container and passed three times in its
+dedicated fixture. Three [joint SQL and Linux runs](../../reports/joint-inventory-2026-12-16.md#fleet-coverage-at-the-final-comparison)
+also passed, including ordinary, paired, warm and four-owner inventories.
+
+The [checkpoint session](../../design/upgrade-issuer-storage.md#restored-checkpoint-session)
+drift test and both cross-cluster publication tests each passed three times
+under the race detector with local PostgreSQL 16.16. Both publication tests
+use separate clusters on the same host. Independent custody, installed
+recovery and permission to remove archived records remain outstanding.
