@@ -25,6 +25,10 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 	if !control.Passed {
 		t.Fatal(control.Failures)
 	}
+	deleted := slices.IndexFunc(control.Assertions, func(a Assertion) bool { return a.ID == "teardown.deleted" })
+	if deleted < 1 || deleted+1 >= len(control.Assertions) || control.Assertions[deleted-1].ID != "teardown.checkpoint_delete" || control.Assertions[deleted+1].ID != "teardown.leaks" {
+		t.Fatal("expected source deletion between checkpoint cleanup and leak scan")
+	}
 	for name, damage := range map[string]func(*Report){
 		"missing creation scan": func(r *Report) {
 			r.Teardown["operations"] = r.Teardown["operations"].([]string)[1:]
@@ -120,6 +124,21 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 		"missing cleanup assertion": func(r *Report) {
 			r.Assertions = slices.DeleteFunc(r.Assertions, func(a Assertion) bool { return a.ID == "teardown.checkpoint_delete" })
 		},
+		"missing deletion": func(r *Report) {
+			r.Assertions = slices.Delete(r.Assertions, deleted, deleted+1)
+		},
+		"duplicate deletion": func(r *Report) {
+			r.Assertions = slices.Insert(r.Assertions, deleted, r.Assertions[deleted])
+		},
+		"premature deletion": func(r *Report) {
+			r.Assertions = slices.Insert(r.Assertions, 0, r.Assertions[deleted])
+		},
+		"deletion before cleanup": func(r *Report) {
+			r.Assertions[deleted-1], r.Assertions[deleted] = r.Assertions[deleted], r.Assertions[deleted-1]
+		},
+		"deletion after scan": func(r *Report) {
+			r.Assertions[deleted+1], r.Assertions[deleted] = r.Assertions[deleted], r.Assertions[deleted+1]
+		},
 		"missing leak assertion": func(r *Report) {
 			r.Assertions = slices.DeleteFunc(r.Assertions, func(a Assertion) bool { return a.ID == "teardown.leaks" })
 		},
@@ -141,6 +160,40 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 				t.Fatal("inconsistent evidence accepted")
 			}
 		})
+	}
+}
+
+func TestAlreadyDeletedSourceAssertionOrder(t *testing.T) {
+	for _, retained := range []bool{false, true} {
+		w := newWorld()
+		a := fakeAPI{w}
+		f := a.add(hexN(4242, 64))
+		d := driver(w, 1)
+		d.source, d.sourceAdmission, d.start = f.m, f.m, w.now
+		d.r = &Report{Teardown: map[string]any{}}
+		api := deletedMachineAPI{}
+		want := []string{"teardown.deleted", "teardown.leaks"}
+		if retained {
+			cp := a.suspend(f)
+			d.checkpoint.CheckpointID = cp.ID
+			d.checkpoint.ManifestSHA256 = cp.SuspendReceipt.Manifest.SHA256()
+			a.cleanup(cp)
+			cp.State = "retired"
+			api.retired = *cp
+			f.m.LifecycleOperationID = cp.CleanupCommand.OperationID
+			want = append([]string{"teardown.checkpoint_delete"}, want...)
+		}
+		f.m.ObservedState, f.m.DesiredState, f.m.RuntimeCurrent = "deleted", "deleted", true
+		api.machine = f.m
+		d.API = api
+		d.teardown(context.Background())
+		var got []string
+		for _, assertion := range d.r.Assertions {
+			got = append(got, assertion.ID)
+		}
+		if d.r.Teardown["passed"] != true || !slices.Equal(got, want) {
+			t.Fatalf("retained=%t: got %v, want %v, failures %v", retained, got, want, d.r.Failures)
+		}
 	}
 }
 

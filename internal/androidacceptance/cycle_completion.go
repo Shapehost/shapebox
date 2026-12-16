@@ -55,6 +55,7 @@ func (r *Report) checkCycleEvidence() error {
 	}
 
 	steps := []string{"suspend", "resume", "binder_display_ready", "same_incarnation", "adb_loopback_only", "clock", "display", "app_state", "input_after_resume", "collect"}
+	finalSteps := []string{"teardown.checkpoint_delete", "teardown.deleted", "teardown.leaks"}
 	seen := map[string]bool{}
 	cursor := 0
 	for i, c := range r.Cycles {
@@ -84,7 +85,7 @@ func (r *Report) checkCycleEvidence() error {
 				continue
 			}
 			for cursor < len(r.Assertions) && r.Assertions[cursor].Cycle == 0 {
-				if id := r.Assertions[cursor].ID; id == "teardown.checkpoint_delete" || id == "teardown.leaks" {
+				if slices.Contains(finalSteps, r.Assertions[cursor].ID) {
 					return fmt.Errorf("premature teardown assertion at cycle %d", c.Cycle)
 				}
 				cursor++
@@ -95,26 +96,21 @@ func (r *Report) checkCycleEvidence() error {
 			cursor++
 		}
 	}
-	retired, checked := false, false
+	next := 0
 	for _, a := range r.Assertions[cursor:] {
 		if a.Cycle != 0 {
 			return fmt.Errorf("unexpected extra assertion at cycle %d", a.Cycle)
 		}
-		switch a.ID {
-		case "teardown.checkpoint_delete":
-			if retired || !a.Passed {
-				return fmt.Errorf("invalid checkpoint cleanup assertion")
-			}
-			retired = true
-		case "teardown.leaks":
-			if !retired || checked || !a.Passed {
-				return fmt.Errorf("invalid leak scan assertion")
-			}
-			checked = true
+		if !slices.Contains(finalSteps, a.ID) {
+			continue
 		}
+		if next == len(finalSteps) || a.ID != finalSteps[next] || !a.Passed {
+			return fmt.Errorf("invalid or out-of-order %s assertion", a.ID)
+		}
+		next++
 	}
-	if !checked {
-		return fmt.Errorf("missing checkpoint cleanup or leak scan")
+	if next != len(finalSteps) {
+		return fmt.Errorf("missing %s assertion", finalSteps[next])
 	}
 	return nil
 }

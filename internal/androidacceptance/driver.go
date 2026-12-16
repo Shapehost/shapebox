@@ -1227,13 +1227,19 @@ func (d *Driver) teardown(ctx context.Context) {
 	if e != nil {
 		d.fail("teardown.read", "teardown", e)
 	}
-	if e == nil && m.ObservedState == "deleted" && d.checkpoint.CheckpointID != "" {
-		// Deletion may have completed elsewhere. Inspect the retained receipt
+	if e == nil && m.ObservedState == "deleted" {
+		// Deletion may have completed elsewhere. Inspect any retained receipt
 		// without issuing another stop or delete.
-		cp, err := d.API.Checkpoint(ctx, d.checkpoint.CheckpointID)
-		ok := err == nil && d.cleanedCheckpoint(cp, m.LifecycleOperationID) && cp.CleanupMatchesMachine(m)
-		d.check("teardown.checkpoint_delete", "teardown", "existing deletion has a matching checkpoint cleanup receipt", ok, errText(err, cp.State))
-	} else if e == nil && m.ObservedState != "deleted" {
+		verified := true
+		if d.checkpoint.CheckpointID != "" {
+			cp, err := d.API.Checkpoint(ctx, d.checkpoint.CheckpointID)
+			verified = err == nil && d.cleanedCheckpoint(cp, m.LifecycleOperationID) && cp.CleanupMatchesMachine(m)
+			d.check("teardown.checkpoint_delete", "teardown", "existing deletion has a matching checkpoint cleanup receipt", verified, errText(err, cp.State))
+		}
+		if verified {
+			d.check("teardown.deleted", "teardown", "machine observed deleted", true, "already deleted")
+		}
+	} else if e == nil {
 		if m.ObservedState == "running" || m.DesiredState == "running" {
 			if e = d.API.Lifecycle(ctx, d.name("teardown-stop"), "stop", m.ID); e == nil {
 				m, e = d.waitMachine(ctx, m.ID, "stopped", d.Config.LifecycleTimeout)

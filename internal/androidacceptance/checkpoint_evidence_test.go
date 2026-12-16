@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -345,7 +346,61 @@ func TestSourceDeletionInventory(t *testing.T) {
 				failedIDs(r)["teardown.deleted"] == want || !slices.Equal(r.scannedOperations, d.operations) {
 				t.Fatal(r.Teardown, r.Failures)
 			}
+			if fault == "desired" {
+				checkSavedDeletionFailure(t, r)
+			}
 		})
+	}
+}
+
+func checkSavedDeletionFailure(t *testing.T, r *Report) {
+	t.Helper()
+	raw, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Missing verdicts must not decode as a successful reproduction of the failure.
+	var saved struct {
+		Passed     *bool
+		Requested  int `json:"requested_cycles"`
+		Cycles     []Cycle
+		Teardown   struct{ Passed *bool }
+		Assertions []struct {
+			ID     string
+			Passed *bool
+		}
+		Failures []string
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Passed == nil || *saved.Passed || saved.Teardown.Passed == nil || *saved.Teardown.Passed ||
+		saved.Requested != 100 || len(saved.Cycles) != 100 {
+		t.Fatal("report.json must show a failed run and teardown after 100 cycles")
+	}
+	for i, c := range saved.Cycles {
+		if c.Cycle != i+1 || !c.Passed || len(c.Failures) != 0 {
+			t.Fatalf("report.json lost successful cycle %d", i+1)
+		}
+	}
+	var deletionFailed bool
+	for _, a := range saved.Assertions {
+		if a.ID == "teardown.deleted" {
+			deletionFailed = a.Passed != nil && !*a.Passed
+		}
+	}
+	if !deletionFailed || len(saved.Failures) != 1 || !strings.HasPrefix(saved.Failures[0], "teardown.deleted:") {
+		t.Fatalf("report.json must attribute the failure to teardown.deleted: %v", saved.Failures)
+	}
+
+	md := r.Markdown()
+	_, row, found := strings.Cut(md, "`"+r.RunID+"` teardown.deleted |")
+	row, _, _ = strings.Cut(row, "\n")
+	if !found || !strings.HasSuffix(row, "| **FAIL** |") ||
+		!strings.Contains(md, "- Run ID / result: `"+r.RunID+"` / **FAILED**") ||
+		!strings.Contains(md, "Repeated Android cycles: requested 100, attempted 100, passed 100, failed 0.") ||
+		!strings.Contains(md, "\n- teardown.deleted:") {
+		t.Fatal("report.md must distinguish 100 successful cycles from the failed source deletion and run")
 	}
 }
 
