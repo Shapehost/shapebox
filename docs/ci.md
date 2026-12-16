@@ -419,3 +419,9 @@ open until that evidence is recorded, including any review performed
 after the merge and changes since the reviewed tree. The
 [15 December inventory](reports/g2-integration-delta-2026-12-15.md)
 maps register changes and unresolved checks across all eight areas.
+
+The [LNX-24](reports/g2-lnx24-2026-12-15.md) and
+[LNX-25](reports/g2-lnx25-2026-12-15.md) supplements bring the inventory
+to 702 findings. The [16 December comparison](reports/g2-integration-delta-2026-12-16.md)
+checks 31 changed register entries and records further regression runs.
+It leaves the owner decision open.
