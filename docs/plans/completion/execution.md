@@ -4009,3 +4009,10 @@ at `991a791bd` separates nine checks without additional guest commands.
 The joint replay at `4155e6cd8` also requires distinct guest processes,
 ordered start times and evidence of initial network progress. The two
 changes passed 66 combined local tests. Neither adds installed readings.
+
+At `4155e6cd8`, an unprivileged Linux ARM64 container with networking
+disabled and no capabilities passed 150 Python tests. All 11 selected Go tests passed
+twice. Ten Python tests required root-owned launcher bundles and
+were skipped. The tmpfs clone probe refused reflinks with EOPNOTSUPP.
+This covers the refusal path only. The Go checks exercised checkpoint
+clocks, guest handshakes, mixed replies, partial frames and deadlines.
