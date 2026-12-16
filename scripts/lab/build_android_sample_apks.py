@@ -50,12 +50,16 @@ FIXTURES = {
 }
 
 
-def digest(path):
+def stream_digest(stream):
     h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for block in iter(lambda: f.read(1024 * 1024), b''):
-            h.update(block)
+    for block in iter(lambda: stream.read(1024 * 1024), b''):
+        h.update(block)
     return h.hexdigest()
+
+
+def digest(path):
+    with open(path, 'rb') as f:
+        return stream_digest(f)
 
 
 class Toolchain:
@@ -203,6 +207,9 @@ def build_one(name, spec, root, tc, out, run, scratch):
             '-o', lib, native[0])
         run(tc.strip, '--strip-all', lib)
         libs['lib/' + abi + '/' + lib.name] = lib
+    # Pin D8 and stripped NDK outputs before packaging. The v2 signature
+    # authenticates the signed APK, even if packaging changed its code.
+    compiled = {entry: (path.stat().st_size, digest(path)) for entry, path in {**dexes, **libs}.items()}
     linked, unsigned, aligned = work / 'linked.apk', work / 'unsigned.apk', work / 'aligned.apk'
     run(tc.aapt2, 'link', '-o', linked, '--manifest', source / 'AndroidManifest.xml', '-I', tc.platform)
     deterministic_zip(linked, dexes, libs, unsigned)
@@ -228,19 +235,22 @@ def build_one(name, spec, root, tc, out, run, scratch):
         raise RuntimeError(name + ': sample APK must not be debuggable')
     if badging_native_code(badging) != sorted(spec['abis']):
         raise RuntimeError(name + ': native-code ABIs differ from ' + ','.join(spec['abis']))
-    with zipfile.ZipFile(apk) as archive:
-        entries = [i.filename for i in archive.infolist()]
-    native_entries = sorted(e for e in entries if e.startswith('lib/'))
-    if native_entries != sorted(libs) or sorted(e for e in entries if e.endswith('.dex')) != sorted(dexes):
-        raise RuntimeError(name + ': APK native or dex entries differ from the build')
     if apk.stat().st_size > spec['max_bytes']:
         raise RuntimeError(name + ': APK exceeds %d bytes' % spec['max_bytes'])
+    with zipfile.ZipFile(apk) as archive:
+        entries = [e for e in archive.namelist() if e.startswith('lib/') or e.endswith('.dex')]
+        if sorted(entries) != sorted(compiled):
+            raise RuntimeError(name + ': APK native or dex entries differ from the build')
+        for entry, (size, expected) in compiled.items():
+            with archive.open(entry) as stream:
+                if archive.getinfo(entry).file_size != size or stream_digest(stream) != expected:
+                    raise RuntimeError(name + ': packaged code differs from the build: ' + entry)
     apk.chmod(0o600)
     return {'version': 1, 'fixture': name,
             'scope': 'Offline M6-04 sample APK (proposed set, not owner-approved); no Android execution or installation',
             'package': spec['package'], 'kind': spec['kind'], 'language': spec['language'], 'debuggable': False,
             'permissions': [], 'native_abis': list(spec['abis']),
-            'native_libs_sha256': {entry: digest(path) for entry, path in sorted(libs.items())},
+            'native_libs_sha256': {entry: compiled[entry][1] for entry in sorted(libs)},
             'apk_sha256': digest(apk), 'apk_bytes': apk.stat().st_size, 'payload_sha256': payload,
             'source_sha256': {str(p.relative_to(source)): digest(p) for p in owned},
             'test_output': test_output, 'certificate_verification': certificate}

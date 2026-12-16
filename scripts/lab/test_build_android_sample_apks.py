@@ -85,7 +85,12 @@ elif tool == 'keytool':
 elif tool == 'apksigner':
     if args[0] == 'sign':
         with zipfile.ZipFile(args[-1]) as src, zipfile.ZipFile(after('--out'), 'w') as dst:
-            for i in src.infolist(): dst.writestr(i, src.read(i))
+            for i in src.infolist():
+                data = src.read(i)
+                if (('changed-lib' in mode() and i.filename.startswith('lib/')) or
+                    ('changed-dex' in mode() and i.filename == 'classes.dex')):
+                    data = data[:-1] + bytes([data[-1] ^ 1])
+                dst.writestr(i, data)
             dst.writestr('META-INF/FAKE.SIG', os.urandom(32))
     else:
         print('Verifies')
@@ -168,6 +173,8 @@ class SampleBuild(unittest.TestCase):
             with zipfile.ZipFile(apk) as z:
                 names = z.namelist()
                 infos = z.infolist()
+                self.assertEqual(receipt['native_libs_sha256'],
+                                 {n: hashlib.sha256(z.read(n)).hexdigest() for n in names if n.startswith('lib/')})
             self.assertEqual(names[0], 'AndroidManifest.xml')
             self.assertTrue(all(i.date_time == b.FIXED_TIME for i in infos if not i.filename.startswith('META-INF/')))
             libs[name] = sorted(n for n in names if n.startswith('lib/'))
@@ -249,6 +256,17 @@ class SampleBuild(unittest.TestCase):
                 (self.sdk / 'fake-mode').unlink()
                 if word == 'mutate-input':
                     (self.sdk / 'platforms' / b.PLATFORM / 'android.jar').write_text('platform')
+
+    def test_signed_apk_must_preserve_compiled_code(self):
+        for name, mode in [('kotlin-durable', 'changed-dex'), ('jni-durable', 'changed-lib'),
+                           ('arm-only', 'changed-lib')]:
+            with self.subTest(fixture=name):
+                self.mode(mode)
+                out = self.base / name
+                with self.assertRaisesRegex(RuntimeError, 'packaged code differs'):
+                    self.build(name, [name])
+                self.assertTrue((out / 'FAILED').exists())
+                self.assertFalse(list(out.glob('*.json')))
 
     def test_deterministic_zip_orders_entries_and_refuses_duplicates(self):
         linked = self.base / 'linked.apk'
