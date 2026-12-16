@@ -504,3 +504,27 @@ nodeteardown and machines targeting Linux ARM64. The fixture copied cold
 disks because its filesystem lacked FICLONE. The SQL supervisor and
 workspace stayed alive. Independent custody, power loss, installed
 recovery and apply remain unverified. No archive was changed.
+
+## Authority changes during plan signing
+
+At `816703e9f`, the [issuer test](../../internal/machines/teardown_inventory_joint_integration_test.go)
+kept the previously accepted plan binding and changed one fixture role.
+The warm case demoted the requester. The cold pair and four-owner cases
+demoted the second administrator. Each case checked two timings.
+
+| Role change | Signer calls | Returned evidence |
+| --- | ---: | --- |
+| Before the plan request | 0 | Conflict, no observation or signature |
+| While signing the response | 1 | Conflict, no observation or signature |
+
+After each refusal the test restored the fixture role and verified a
+fresh signature over the same plan and a new nonce. These probes ran
+in the SQL supervisor separately from the node's nine exchanges. Under
+the DATA lock the [node test](../../internal/nodeteardown/teardown_joint_linux_test.go)
+also refused a previously valid plan response on a new challenge and
+a simulated connection loss. Neither case contacted the SQL supervisor.
+
+All seven joint scenarios passed in 19.111 seconds with the host race
+detector. PostgreSQL stopped. Linux ARM64 integration vet passed for
+machines and nodeteardown. This checks the private responder and reviewer.
+Installed apply stays disabled for inventory-backed plans.

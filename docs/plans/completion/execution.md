@@ -4527,3 +4527,7 @@ installations use identical plans. Unassigned history blocks teardown.
   the paired, warm and four-owner fixtures. All seven scenarios passed.
   The SQL supervisor retained the export and digest. INS-46 and L14
   still require independent custody and installed evidence.
+- At `816703e9f` the [plan signing tests](../../reports/joint-inventory-2026-12-16.md#authority-changes-during-plan-signing)
+  refused loss of either administrator before or during signing. The
+  reviewer refused a stale plan response and a simulated disconnect.
+  These fixture results do not authorize apply.
