@@ -54,18 +54,36 @@ var AuditRuntimePrivileges = map[string][]string{
 // migrate` raises in the migration transaction.
 var readOnlyRuntimeTables = map[string]bool{"schema_migrations": true, "release_security_floor": true}
 
-// The issuer appends immutable grant bytes. Only the installation head
-// and outcome evidence advance. The runtime cannot erase any history.
-var upgradeRuntimePrivileges = map[string][]string{
-	"node_service_upgrades": {"SELECT", "INSERT"},
-	"node_upgrade_heads":    {"SELECT", "INSERT", "UPDATE"},
-	"node_upgrade_outcomes": {"SELECT", "INSERT", "UPDATE"},
+// Keep the migration that introduced each history table with its grants.
+// CheckRuntimeRole can run while newer history tables are still pending.
+var historyTables = []struct {
+	version    int
+	kind       string
+	privileges map[string][]string
+}{
+	// Only the installation head and outcome evidence can advance.
+	{99, "upgrade", map[string][]string{
+		"node_service_upgrades": {"SELECT", "INSERT"},
+		"node_upgrade_heads":    {"SELECT", "INSERT", "UPDATE"},
+		"node_upgrade_outcomes": {"SELECT", "INSERT", "UPDATE"},
+	}},
+	{104, "preview", map[string][]string{
+		"preview_customer_sites":        {"SELECT", "INSERT"},
+		"preview_customer_reservations": {"SELECT", "INSERT"},
+	}},
+	{105, "preview", map[string][]string{
+		"preview_customer_challenges": {"SELECT", "INSERT"},
+		"preview_customer_proofs":     {"SELECT", "INSERT"},
+	}},
 }
 
-// A customer registration and its generations are retained permanently.
-var previewRuntimePrivileges = map[string][]string{
-	"preview_customer_sites":        {"SELECT", "INSERT"},
-	"preview_customer_reservations": {"SELECT", "INSERT"},
+func historyRuntimePrivileges(name string) []string {
+	for _, group := range historyTables {
+		if p, ok := group.privileges[name]; ok {
+			return p
+		}
+	}
+	return nil
 }
 
 // ordinaryRuntimePrivileges are what the runtime role holds on every other
@@ -85,10 +103,7 @@ func runtimePrivileges(name string) []string {
 	if p, ok := AuditRuntimePrivileges[name]; ok {
 		return p
 	}
-	if p, ok := upgradeRuntimePrivileges[name]; ok {
-		return p
-	}
-	if p, ok := previewRuntimePrivileges[name]; ok {
+	if p := historyRuntimePrivileges(name); p != nil {
 		return p
 	}
 	if readOnlyRuntimeTables[name] {
@@ -199,7 +214,7 @@ func grantRuntime(ctx context.Context, tx *sql.Tx, role string) error {
 			continue
 		}
 		public := "REVOKE TRUNCATE, REFERENCES, TRIGGER ON TABLE " + target + " FROM PUBLIC"
-		if _, audit := AuditRuntimePrivileges[r.name]; audit || readOnlyRuntimeTables[r.name] || upgradeRuntimePrivileges[r.name] != nil || previewRuntimePrivileges[r.name] != nil {
+		if _, audit := AuditRuntimePrivileges[r.name]; audit || readOnlyRuntimeTables[r.name] || historyRuntimePrivileges(r.name) != nil {
 			public = "REVOKE ALL ON TABLE " + target + " FROM PUBLIC"
 		}
 		// REVOKE ALL on a table also revokes every column privilege of it.
@@ -352,14 +367,7 @@ func checkRelations(ctx context.Context, q interface {
 	// CheckRuntimeRole runs before Verify, including on an older installation.
 	// Only require each group of history tables once its migration has
 	// applied. Never reconcile grants on partial or substituted history.
-	for _, group := range []struct {
-		version    int
-		kind       string
-		privileges map[string][]string
-	}{
-		{99, "upgrade", upgradeRuntimePrivileges},
-		{104, "preview", previewRuntimePrivileges},
-	} {
+	for _, group := range historyTables {
 		var missing string
 		for name := range group.privileges {
 			kind, found := relations[name]

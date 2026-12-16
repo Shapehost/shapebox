@@ -77,6 +77,12 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 		`INSERT INTO preview_customer_reservations(binding_id,project_id,installation,registration,generation,origin,actor_id)
          SELECT repeat(n::text,32),'project',sha256('installation'::bytea),'example.net',n,
                 'https://app'||n||'.example.net','admin' FROM generate_series(1,2) n`,
+		`INSERT INTO preview_customer_challenges(binding_id,actor_id,issued_at,expires_at,challenge_hash)
+         SELECT binding_id,'admin',1700000000,1700000060,sha256(binding_id::bytea)
+         FROM preview_customer_reservations`,
+		`INSERT INTO preview_customer_proofs(binding_id,actor_id,issued_at,expires_at,observed_at,verified_at,receipt_digest)
+         SELECT binding_id,'admin',issued_at,expires_at,1700000010,1700000020,sha256('receipt'::bytea)
+         FROM preview_customer_challenges WHERE binding_id=repeat('1',32)`,
 	} {
 		if _, err := runtime.ExecContext(ctx, q); err != nil {
 			t.Fatal(q, err)
@@ -173,6 +179,14 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
        AND generation IN (1,2)`).Scan(&reservations); err != nil || !reservations {
 		t.Fatal("restored preview registration history", err)
 	}
+	var proofs bool
+	if err := tgtRuntimeDB.QueryRowContext(ctx, `SELECT count(*)=2 AND count(p.binding_id)=1 AND
+ bool_and(c.challenge_hash=sha256(c.binding_id::bytea) AND c.issued_at=1700000000 AND c.expires_at=1700000060 AND
+ CASE WHEN c.binding_id=repeat('1',32) THEN p.binding_id IS NOT NULL AND p.receipt_digest=sha256('receipt'::bytea)
+ AND p.observed_at=1700000010 AND p.verified_at=1700000020 ELSE p.binding_id IS NULL END)
+ FROM preview_customer_challenges c LEFT JOIN preview_customer_proofs p USING(binding_id)`).Scan(&proofs); err != nil || !proofs {
+		t.Fatal("restored preview proof history", err)
+	}
 	var retained bool
 	if err := tgtRuntimeDB.QueryRowContext(ctx, `SELECT n.state='Revoked' AND h.sequence=1
  AND h.head_sha256=sha256(u.canonical_entry) AND u.envelope=decode('00ff01','hex')
@@ -182,7 +196,7 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
  JOIN nodes n ON n.id=h.node_id WHERE h.node_id=repeat('b',32)`).Scan(&retained); err != nil || !retained {
 		t.Fatal("restored issuer evidence or node fence", err)
 	}
-	for _, statement := range []string{"DELETE FROM preview_customer_sites", "UPDATE preview_customer_reservations SET origin=origin", "UPDATE node_service_upgrades SET envelope=envelope", "DELETE FROM node_upgrade_outcomes", "DELETE FROM node_upgrade_heads"} {
+	for _, statement := range []string{"DELETE FROM preview_customer_challenges", "DELETE FROM preview_customer_proofs", "DELETE FROM preview_customer_sites", "UPDATE preview_customer_reservations SET origin=origin", "UPDATE node_service_upgrades SET envelope=envelope", "DELETE FROM node_upgrade_outcomes", "DELETE FROM node_upgrade_heads"} {
 		var denied *pgconn.PgError
 		if _, err := tgtRuntimeDB.ExecContext(ctx, statement); !errors.As(err, &denied) || denied.Code != "42501" {
 			t.Fatal("restored issuer permissions", statement, err)
