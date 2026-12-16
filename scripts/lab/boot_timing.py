@@ -193,12 +193,13 @@ def load_profile(path, trusted_uid=0):
     marks = prof.get('marks')
     if not isinstance(marks, list) or not 1 <= len(marks) <= 8:
         raise Refusal('marks must list 1..8 [name, literal] pairs')
-    names = set()
+    names, literals = set(), set()
     for m in marks:
         if not (isinstance(m, list) and len(m) == 2 and isinstance(m[0], str) and NAME.match(m[0]) and m[0] not in names
-                and isinstance(m[1], str) and 1 <= len(m[1]) <= 64 and all(32 <= ord(c) < 127 for c in m[1])):
+                and isinstance(m[1], str) and m[1] not in literals and 1 <= len(m[1]) <= 64 and all(32 <= ord(c) < 127 for c in m[1])):
             raise Refusal('each mark is a unique [name, printable literal]')
         names.add(m[0])
+        literals.add(m[1])
     deadline = prof.get('deadline_seconds', 60)
     if type(deadline) is not int or not 5 <= deadline <= 600:
         raise Refusal('deadline_seconds must be 5..600')
@@ -274,7 +275,9 @@ class Serial(threading.Thread):
     def run(self):
         try:
             while True:
-                line = self.stream.readline(65536)
+                # Keep each line intact, even across a 64 KiB boundary.
+                # One extra byte detects overflow without an unbounded read.
+                line = self.stream.readline(SERIAL_LIMIT - self.size + 1)
                 now = time.monotonic_ns()
                 if not line:
                     self.eof = True
@@ -285,10 +288,22 @@ class Serial(threading.Thread):
                     self.ready.set()
                     return
                 self.log.write(line)
+                # A line has one timestamp. First byte offsets, not profile
+                # order, determine which milestones occurred first.
+                found = []
                 for name, literal in self.marks:
-                    if name not in self.seen and literal.encode() in line:
-                        self.seen[name] = (now - self.t0) / 1e9
-                        self.order.append(name)
+                    if name not in self.seen:
+                        offset = line.find(literal.encode())
+                        if offset >= 0:
+                            found.append((offset, name, len(literal)))
+                end = 0
+                for offset, name, length in sorted(found):
+                    if offset < end:
+                        self.error = 'overlapping serial marks'
+                        return
+                    end = offset + length
+                    self.seen[name] = (now - self.t0) / 1e9
+                    self.order.append(name)
                 if self.marks[-1][0] in self.seen:
                     self.ready.set()
         except (OSError, ValueError) as exc:

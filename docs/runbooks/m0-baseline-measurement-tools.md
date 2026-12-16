@@ -58,7 +58,9 @@ Neither tool produces a capacity figure or an SLO (D-06 stays open).
      512 MiB, `cpu.max` = vCPUs × 100 ms per 100 ms, `pids.max=64`). The serial
      console is read through a pipe. Each line is timestamped when read, and
      the first line that holds each mark's literal sets
-     `marks_seconds[name]`, measured from just before launch. Once the ready
+     `marks_seconds[name]`, measured from just before launch. Marks first
+     seen on one line share a timestamp. Their byte offsets determine
+     their order. Overlapping first matches fail the sample. Once the ready
      mark is seen, `fincore` runs again on the kernel, initrd and `shared-ro`
      drives (`resident_after_ready`) before teardown starts.
    - *Ready* is the last mark. The deadline runs from just before launch.
@@ -95,8 +97,9 @@ on the data mount. Linked inputs (the kernel, the initrd and `shared-ro`
 drives) must be world-readable, because the VMM user reads them in place.
 There are 1–4 drives and exactly one root drive, listed first. `boot_args`
 is printable ASCII, at most 1,024 characters, and includes `console=ttyS0`.
-vCPUs are 1–8, RAM is 128–16,384 MiB, marks are 1–8 unique
+vCPUs are 1–8, RAM is 128–16,384 MiB, marks are 1–8
 `[name, literal]` pairs, and the deadline is 5–600 s (default 60).
+Both names and literals must be unique.
 
 The audit asks for three images. Use one profile per image:
 
