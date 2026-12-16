@@ -1,4 +1,6 @@
-"""Local Git selection for the unsigned smoke test, before inspecting any binaries."""
+"""Local Git and staged program checks for the unsigned smoke test."""
+import hashlib
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -19,6 +21,31 @@ class LocalSource(unittest.TestCase):
                     smoke.compare(requested, None, None)
                 git.assert_called_once_with('rev-parse', 'HEAD')
                 git.reset_mock()
+
+    def test_program_comment_matches_staged_bytes_and_declared_licence(self):
+        head = 'a' * 40
+        binary = smoke.BINARIES[0]
+        data = b'unit'
+        root = dict(name='bin/' + binary, versionInfo='v0.0.0-offline', licenseDeclared='Apache-2.0',
+                    licenseConcluded='NOASSERTION',
+                    checksums=[dict(algorithm='SHA256', checksumValue=hashlib.sha256(data).hexdigest())])
+        comment = ("Shipped binary, 4 bytes. The project's own source is licensed Apache-2.0 "
+                   "(LICENSE and NOTICE at the archive root); the components below keep their own licences.")
+        with tempfile.TemporaryDirectory() as work, patch.object(smoke, 'git', return_value=head.encode()), \
+                patch.object(subprocess, 'run') as go:
+            stage = Path(work)
+            for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES'):
+                (stage / name).write_bytes(head.encode())
+            (stage / 'sbom').mkdir()
+            (stage / binary).write_bytes(data)
+            for text in (None, comment.replace('4 bytes', '5 bytes'), comment.replace('Apache-2.0', 'MIT'),
+                         comment + ' Shipped binary, 5 bytes.'):
+                package = root if text is None else dict(root, comment=text)
+                path = stage / 'sbom' / (binary + '.spdx.json')
+                path.write_bytes(json.dumps(dict(packages=[package])).encode())
+                with self.subTest(comment=text), self.assertRaisesRegex(ValueError, 'size or licence'):
+                    smoke.compare(head, stage, stage)
+            go.assert_not_called()
 
     def test_source_inputs_come_from_the_selected_git_revision(self):
         head = 'a' * 40

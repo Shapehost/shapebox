@@ -6,11 +6,11 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from release_source_buildinfo import modules
+from release_source_buildinfo import check_program, modules
 from release_source_go import check_go_notices
 from release_source_licences import check_texts
 from release_source_manifest import BINARIES, git
-from release_source_notices import PUBLIC_PATHS, _document, _index, check_notices
+from release_source_notices import PUBLIC_PATHS, _document, check_notices
 
 
 def compare(commit, stage, binaries):
@@ -31,15 +31,10 @@ def compare(commit, stage, binaries):
     for binary in BINARIES:
         name = 'sbom/' + binary + '.spdx.json'
         files[name] = (stage / name).read_bytes()
-        doc = _document(files[name])
-        root = _index(doc.get('packages'), 'name').get('bin/' + binary, {})
         program = binaries / binary
-        digest = hashlib.sha256(program.read_bytes()).hexdigest()
-        if (root.get('checksums') != [{'algorithm': 'SHA256', 'checksumValue': digest}]
-                or root.get('versionInfo') != 'v0.0.0-offline'
-                or root.get('licenseDeclared') != 'Apache-2.0'
-                or root.get('licenseConcluded') != 'NOASSERTION'):
-            raise ValueError('unexpected program identity or licence')
+        data = program.read_bytes()
+        check_program(binary, files[name], 'v0.0.0-offline', len(data), hashlib.sha256(data).hexdigest())
+        del data
         embedded[binary] = modules(binary, _document(go('version', '-m', '-json', str(program))))
 
     browser = check_notices(commit, source, notices, files['sbom/control-plane.spdx.json'])

@@ -43,6 +43,19 @@ def modules(binary, info):
     return result
 
 
+def check_program(binary, raw, version, size, digest):
+    """Match the producer's binary package to independently supplied file metadata."""
+    root = _index(_document(raw).get('packages'), 'name').get('bin/' + binary, {})
+    comment = (f"Shipped binary, {size} bytes. The project's own source is licensed Apache-2.0 "
+               "(LICENSE and NOTICE at the archive root); the components below keep their own licences.")
+    if (root.get('checksums') != [{'algorithm': 'SHA256', 'checksumValue': digest}]
+            or root.get('versionInfo') != version
+            or root.get('licenseDeclared') != 'Apache-2.0'
+            or root.get('licenseConcluded') != 'NOASSERTION'
+            or root.get('comment') != comment):
+        raise ValueError('unexpected program identity, size or licence')
+
+
 def inspect_binaries(extracted, entries, go):
     if not go.is_absolute() or go.name != 'go' or extracted.resolve() in go.resolve().parents:
         raise ValueError('supply a trusted absolute Go path outside the extraction')
@@ -79,7 +92,12 @@ def inspect_binaries(extracted, entries, go):
 
 def compare(manifest, pin, extracted, go, module_cache=None):
     commit, files = check_manifest(manifest, pin, extracted)
-    entries = {row['path']: row for row in json.loads(manifest)['files']}
+    record = json.loads(manifest)
+    entries = {row['path']: row for row in record['files']}
+    for binary in BINARIES:
+        entry = entries['bin/' + binary]
+        check_program(binary, files['sbom/' + binary + '.spdx.json'], record['version'],
+                      entry['size'], entry['sha256'])
     embedded = inspect_binaries(extracted, entries, go)
     sums = git('cat-file', 'blob', commit + ':go.sum')
     checks = check_go_notices(commit, files, sums, embedded=embedded)
