@@ -3124,3 +3124,15 @@ wrapping material still rejected each other's grants and wrapped keys.
 The checkpoint publication package passed locally with the race detector.
 Neither test used guest memory or a deployment key service. Remote
 suspend remains disabled.
+
+**S31 Android preparation.** At `a7b32ea70` a clean Python CI run
+completed 3,447 tests with 87 skips, two listed historical installer
+failures and no retries. Subsequent targeted checks covered the changed
+files. At `36e2b0b0f` all 45 Android release tests passed, including
+refusal of a valid policy receipt replayed with a changed guest agent,
+changed initrd or absent initrd. At `83f28f962` all nine disposable
+builder and admission tests passed. The [manifest comparison and disk
+readback](../../runbooks/release-n-lab02-install-tooling.md#check-the-staged-disposable-build-guest)
+are independent. A synthetic ext4 image on Linux arm64 passed readback,
+rejected both a different root pin and a different agent pin and retained
+its original hash. No real candidate was built, installed or qualified.
