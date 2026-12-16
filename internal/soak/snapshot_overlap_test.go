@@ -116,7 +116,8 @@ func TestSnapshotRestoreOverlapWithPressure(t *testing.T) {
 			var writer string
 			events := eventsOf(t, cfg.OutputDirectory)
 			info := RunInfo{Workers: 3, SteadyStart: r.steadyClock.UTC(), DrainStart: time.Now().UTC(), Mix: Mix{SnapshotRestore: 1, StoragePressure: 1}}
-			if got := snapshotWaits(info, events); got.Status != "measured" || got.Peak != 2-dropped || got.DuringPressure != 2-dropped {
+			got := snapshotWaits(info, events)
+			if got.Status != "measured" || got.Peak != 2-dropped || got.DuringPressure != 2-dropped {
 				t.Fatalf("unexpected client overlap %+v", got)
 			}
 			for _, e := range events {
@@ -125,6 +126,15 @@ func TestSnapshotRestoreOverlapWithPressure(t *testing.T) {
 				}
 				if e.Action == "storage_pressure" {
 					writer = e.Machine
+					// The barrier spans the entire command. Cancellation removes
+					// one successful wait and therefore all credited pair time.
+					want := time.Duration(0)
+					if !interrupt {
+						want = time.Duration(e.ClientWindow.End - e.ClientWindow.Start)
+					}
+					if got.OverlapDuringPressure != want || got.Overlap < want || interrupt && got.Overlap != 0 {
+						t.Fatalf("unexpected pressure overlap %+v, want %s", got, want)
+					}
 				}
 				if e.Outcome != "success" {
 					if e.Action != "snapshot_create" || e.Error != "canceled" || e.Worker != 1 {

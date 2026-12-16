@@ -1062,3 +1062,29 @@ snapshot may already exist when polling begins. The [fleet snapshot
 path](../../internal/hostruntime/persistent_snapshot_store.go) serializes
 capture on one node. Simultaneous physical copies would require separate
 nodes and independent measurements around their actual clone operations.
+
+### Measuring wait overlap during the shared workload
+
+Use `overlap_ns` for total elapsed time with at least two successful
+readiness waits in flight. `overlap_during_pressure_ns` counts the
+subset when a distinct worker also awaited a successful pressure command.
+The report counts each instant once, even with three waits or two writes.
+Read durations only for rows marked `measured`.
+
+The top-level `snapshot_waits` rows describe each runner's full steady
+phase. For the [72-hour review](#72-hour-observation-coverage), use
+`observation_window.snapshot_waits` and the **Shared window** rows in
+Markdown. The report converts the common scheduling boundaries to offsets
+from each runner's steady start and clips the intervals to those offsets.
+It counts a successful wait if any portion falls inside. Waits ending
+exactly at the start or starting at the end contribute nothing. A zero
+count can mean all successful waits fell outside the common window.
+Check clock agreement independently before comparing hosts. The report
+never combines waiting workers across runners.
+
+A synthetic two-runner replay with 72 shared hours measured two minutes
+of overlap overall for the earlier runner and one minute in the shared
+window. Its pressure command ended exactly when the second runner began,
+so the shared pressure overlap was zero. This measure leaves the scrape
+coverage verdict unchanged. Installed workload, storage contention and
+clone timing still require separate evidence.

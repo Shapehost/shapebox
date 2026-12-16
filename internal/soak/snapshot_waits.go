@@ -14,16 +14,25 @@ type ClientWindow struct {
 }
 
 type SnapshotWaits struct {
-	RunID          string `json:"run_id"`
-	Waits          int    `json:"successful_waits"`
-	Peak           int    `json:"peak_waits"`
-	DuringPressure int    `json:"peak_waits_during_pressure"`
-	Status         string `json:"status"`
+	RunID                 string        `json:"run_id"`
+	Waits                 int           `json:"successful_waits"`
+	Peak                  int           `json:"peak_waits"`
+	DuringPressure        int           `json:"peak_waits_during_pressure"`
+	Overlap               time.Duration `json:"overlap_ns"`
+	OverlapDuringPressure time.Duration `json:"overlap_during_pressure_ns"`
+	Status                string        `json:"status"`
 }
 
 // Only successful waits and successful pressure commands can contribute.
 // Never credit shared machines, repeated operations or double-booked workers.
 func snapshotWaits(info RunInfo, events []Event) SnapshotWaits {
+	return snapshotWaitsBetween(info, events, 0, info.DrainStart.Sub(info.SteadyStart).Nanoseconds())
+}
+
+// Intersect the runner's monotonic intervals with [from, to), expressed
+// as offsets from its steady start. Validate ownership even outside that
+// window so clipping cannot repair contradictory evidence.
+func snapshotWaitsBetween(info RunInfo, events []Event, from, to int64) SnapshotWaits {
 	type edge struct {
 		at    int64
 		start bool
@@ -53,13 +62,15 @@ func snapshotWaits(info RunInfo, events []Event) SnapshotWaits {
 				return invalid
 			}
 			ops[e.Operation] = true
-			out.Waits++
+			if w.Start < to && w.End > from {
+				out.Waits++
+			}
 		} else if e.Operation != "" || info.Mix.StoragePressure <= 0 || time.Duration(w.End-w.Start).Seconds() != e.Seconds {
 			return invalid
 		}
 		edges = append(edges, edge{w.Start, true, e}, edge{w.End, false, e})
 	}
-	if out.Waits == 0 {
+	if len(ops) == 0 {
 		return missing
 	}
 	sort.Slice(edges, func(i, j int) bool {
@@ -71,7 +82,24 @@ func snapshotWaits(info RunInfo, events []Event) SnapshotWaits {
 	})
 	machines, workers := map[string]bool{}, map[int]bool{}
 	waits := 0
+	var last int64
 	for _, v := range edges {
+		// The active set describes the half-open span before this edge.
+		// Count elapsed time once, regardless of how many pairs overlap.
+		if elapsed := min(v.at, to) - max(last, from); elapsed > 0 {
+			pressure := len(workers) > waits
+			out.Peak = max(out.Peak, waits)
+			if pressure {
+				out.DuringPressure = max(out.DuringPressure, waits)
+			}
+			if waits >= 2 {
+				out.Overlap += time.Duration(elapsed)
+				if pressure {
+					out.OverlapDuringPressure += time.Duration(elapsed)
+				}
+			}
+		}
+		last = v.at
 		e := v.e
 		if !v.start {
 			delete(machines, e.Machine)
@@ -87,10 +115,6 @@ func snapshotWaits(info RunInfo, events []Event) SnapshotWaits {
 		machines[e.Machine], workers[e.Worker] = true, true
 		if e.Action == "snapshot_create" {
 			waits++
-		}
-		out.Peak = max(out.Peak, waits)
-		if len(workers) > waits {
-			out.DuringPressure = max(out.DuringPressure, waits)
 		}
 	}
 	return out
