@@ -98,7 +98,7 @@ func newEnrolledTeardownNode(t *testing.T, ctx context.Context, db *sql.DB) enro
 
 // Exercise the private source both before and after the authorization append.
 // Only the test supplies local installation observations and witness custody.
-func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, scope teardownReviewScope, key ed25519.PrivateKey, paired bool) {
+func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, scope teardownReviewScope, key ed25519.PrivateKey, paired bool, directory *enrolledDirectory) {
 	t.Helper()
 	ctx := t.Context()
 	s, reader := n.store, NewStore(pool)
@@ -169,6 +169,9 @@ func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, sc
 		if err != nil || again != head {
 			t.Fatal("unstable history", err)
 		}
+		if directory != nil {
+			return directory.observe(), e, nil
+		}
 		return local, e, nil
 	}
 	source := n.pin.installationSource(n.nodes, n.want, scope, revision, observe)
@@ -237,7 +240,11 @@ func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, sc
 		calls++
 		sig := ed25519.Sign(private, b)
 		if calls == 2 {
-			local.DataIdentity[0] ^= 1
+			if directory != nil {
+				directory.drift()
+			} else {
+				local.DataIdentity[0] ^= 1
+			}
 		}
 		return sig, nil
 	}

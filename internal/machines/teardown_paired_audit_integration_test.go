@@ -16,9 +16,25 @@ import (
 )
 
 func TestTeardownPairedEnrollmentHistory(t *testing.T) {
+	pairedEnrollmentHistory(t, "")
+}
+
+func TestTeardownJointEnrolledPairedHandoff(t *testing.T) {
+	pairedEnrollmentHistory(t, jointInventoryChild(t))
+}
+
+func pairedEnrollmentHistory(t *testing.T, child string) {
 	f, _, reader := assignmentReaderFixture(t)
 	node := newEnrolledTeardownNode(t, t.Context(), f.Owner)
+	var directory *enrolledDirectory
+	var installation teardownInstallationPins
+	if child != "" {
+		directory, installation, node.pin.InstallPlanSHA256 = openEnrolledDirectory(t, child, node.pin.NodeID)
+	}
 	inspect := func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, _ Command) {
+		if directory != nil {
+			scope.Installation, scope.InstallPlanSHA256 = installation, node.pin.InstallPlanSHA256
+		}
 		e, err := s.teardownEvidence(ctx, scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID)
 		if err != nil {
 			t.Fatal(err)
@@ -166,7 +182,10 @@ func TestTeardownPairedEnrollmentHistory(t *testing.T) {
 				}
 			})
 		}
-		checkEnrolledHandoff(t, node, reader, scope, key, true)
+		checkEnrolledHandoff(t, node, reader, scope, key, true, directory)
 	}
 	checkMixedSnapshotOwnersOnNode(t, "authorized", inspect, node.store, t.Context(), node.template, node.receipt, node.cert)
+	if directory != nil {
+		directory.finish()
+	}
 }
