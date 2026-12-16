@@ -53,3 +53,24 @@ go test -race -count=1 -tags integration -v ./internal/machines ./internal/httpa
 These checks cover new admissions. They do not prove protection against
 out-of-band database changes after commit, a real host upgrade, encrypted
 memory publication or fenced recovery on another machine.
+
+## Reservation locks through admission
+
+The [independent connection test](../../internal/machines/checkpoint_resume_lock_integration_test.go)
+pauses ordinary resume between the reservation update and audit commit.
+At `7d6dce8bd`, another PostgreSQL session acquired a conflicting lock on
+the 1,728 MiB checkpoint reservation during that pause. The machine charge
+was already protected. The probe uses `FOR NO KEY UPDATE NOWAIT` so a
+foreign key's shared lock alone cannot satisfy it.
+
+With the guard from `3a0b328c2` and the test at `fb03e48bb`, both probes
+returned SQLSTATE `55P03` during admission. After rollback, both locks
+were available. Retrying the same key created one fresh admission and
+both rows were available again after commit. Three race-detector runs
+passed together with the resize, copy disposal and concurrent deletion
+regressions. Use the same isolated database settings as above.
+
+```sh
+go test -race -count=3 -tags integration -v ./internal/machines \
+  -run '^Test(ResumeHoldsBothChargesUntilCommit|SuspendedResumeRequiresOriginalShape|ResumeDisposalProvenanceAndExactlyOnceAccounting|CheckpointResumeDeleteCommitRace)$'
+```

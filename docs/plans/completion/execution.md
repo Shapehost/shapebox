@@ -3774,3 +3774,12 @@ These commands provide no automatic retention enforcement.
   a one-second retry hint and triggered no additional renders. A new
   request returned updated data after the writers exited. The budget
   applies to each registry. The 72-hour installed soak remains open.
+
+### Suspended admission accounting on 16 December 2026
+
+The [reservation tests](../../reports/checkpoint-shape-2026-12-16.md)
+at `3a0b328c2` and `fb03e48bb` cover changed machine and checkpoint
+charges, incompatible upgrades and lock lifetime through admission.
+The local control plane used synthetic checkpoint receipts. M5-06
+remains open for encrypted, fenced recovery on a compatible second
+host. Remote suspend remains disabled.
