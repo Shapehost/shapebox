@@ -209,7 +209,7 @@ function desktopSocket(ws,d,role){
   for(;;){if(!rfb.length)break;const t=rfb[0];let n;
    if(t===0)n=20;else if(t===2){if(rfb.length<4)break;n=4+4*rfb.readUInt16BE(2);}else if(t===3)n=10;else if(t===4)n=8;else if(t===5)n=6;else if(t===6){if(rfb.length<8)break;n=8+rfb.readUInt32BE(4);}else if(t===150)n=10;else if(t===248)n=4;else{log('unknown rfb',t);rfb=Buffer.alloc(0);break;}
    if(rfb.length<n)break;const msg=rfb.subarray(0,n);rfb=rfb.subarray(n);
-   if((t===4||t===5)&&d.mode==='view'){ws.close(1008);return;}
+   if((t===4||t===5)&&d.mode==='view'){ws.close(4003,'relay_ended');return;}
    if(t===4)key(msg[1]===1,msg.readUInt32BE(4));
    if(t===5)pointer(msg[1],msg.readUInt16BE(2),msg.readUInt16BE(4));
    if(t===3){if(msg[1]===1){held=true;flush();}else{held=false;dirty=null;ws.send(rect({x:0,y:0,w:W,h:H}));}}
@@ -247,7 +247,7 @@ const server=https.createServer({key:readFileSync(keyFile),cert:readFileSync(cer
   let dm=/^\/desktops\/([0-9a-f]{32})(\/tickets)?$/.exec(sub);
   if(dm){const d=desktops.get(dm[1]);if(!d)return json(res,404,{});
    if(dm[2]){if(d.generation!==generation||!running)return json(res,409,{error:'conflict'});if(liveTickets(d)>=2){attach.ticket_quota++;return json(res,409,{error:'quota_exceeded'});}const t=randomBytes(32).toString('base64url');d.tickets.set(t,Date.now()+D.ticket_ttl_ms);return json(res,201,{ticket:t});}
-   if(req.method==='DELETE'){for(const ws of d.sockets){attachments.delete(ws);ws.close(1000);}desktops.delete(d.id);return json(res,200,desktopRecord(d,'revoked'));}
+   if(req.method==='DELETE'){for(const ws of d.sockets){attachments.delete(ws);ws.close(4403,'revoked');}desktops.delete(d.id);return json(res,200,desktopRecord(d,'revoked'));}
    return json(res,200,desktopRecord(d,'ready'));}
   // file transfers (shape from persistent_workflow_browser_files_test.mjs)
   if(sub==='/file-transfers'&&req.method==='POST'){if(!manage)return json(res,403,{});const content=body.action==='get'?stored.get(body.name):null;if(body.action==='get'&&!content)return json(res,404,{error:'missing'});const id=(++serial).toString(16).padStart(32,'c');transfers.set(id,{id,input:body,content});stats.transfers++;return json(res,201,{transfer:{id}});}
