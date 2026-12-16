@@ -173,3 +173,24 @@ Drain-only maintenance accepted the same current source for comparison
 and refused it after heartbeat expiry. Compressed creation remained
 disabled even with current drain-only evidence. The operation, outbox
 and publication counts were unchanged.
+
+### Restore target comparison on 16 December 2026
+
+The [read-only comparison](../internal/machines/publication_v2_restore_readiness.go)
+checks a historical compressed publication, its completed export, backend
+and source snapshot against one proposed destination. It requires a distinct
+node with current qualification, matching artifacts, executable, runtime,
+network and resource policy, enough unreserved capacity including staging,
+and a free import slot.
+
+The [PostgreSQL 16.16 test](../internal/machines/publication_v2_restore_readiness_integration_test.go)
+passed under the race detector. A current destination passed with a stale
+source. Reserving its last CPU prevented placement and adding one CPU
+restored eligibility. A one MiB deficit in memory or staging space, drain-only
+maintenance, expired heartbeat, active import or tombstone prevented placement.
+Fresh compressed restore still refused and seven table counts stayed unchanged
+through the initial comparisons and refusal.
+
+The fixture uses synthetic nodes. It cannot establish physical separation,
+provider contents or installed decoder memory use. Project authorization,
+quota and fresh placement checks under lock are still required before import.
