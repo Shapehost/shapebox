@@ -547,9 +547,14 @@ func (d *Driver) stepTemplate(ctx context.Context) error {
 		fmt.Sprintf("%+v", t.Spec.RuntimeProfile))
 	d.templatePolicyID = t.Spec.ArtifactPolicyID
 	l := t.Android.Limitations
-	d.check("M6-05.limitations", "ADB exposure policy", "raw_adb=false, adb_exposure=guest_loopback_only, x86_64 only, no Google services", !l.RawADB && l.ADBExposure == "guest_loopback_only" && reflect.DeepEqual(l.NativeABIs, []string{"x86_64"}) && !l.GooglePlayServices && !l.ARMTranslation, fmt.Sprintf("raw_adb=%t exposure=%s abis=%v", l.RawADB, l.ADBExposure, l.NativeABIs))
+	// Only a reviewed release can change the acceptance label. Do not copy
+	// an unverified label from template discovery into the run identity.
+	matches := reflect.DeepEqual(l, androidruntime.TemplateLimitations())
+	if d.check("M6-05.limitations", "Android compatibility", "decoded limitations match the release, including ADB isolation, ABI support and acceptance label", matches,
+		fmt.Sprintf("version=%d raw_adb=%t play_store=%t play_integrity=%t matches_release=%t", l.Version, l.RawADB, l.PlayStore, l.PlayIntegrity, matches)) {
+		d.r.Identity["runtime_acceptance_label"] = l.RuntimeAcceptance
+	}
 	d.check("M6-03.template_disclosure", "fork disclosure", "fixed fork disclosure, snapshot disks and writable mounts", reflect.DeepEqual(t.Android.ForkDisclosure, androidruntime.AndroidForkDisclosure()) && reflect.DeepEqual(t.Android.SnapshotDisks, androidruntime.SnapshotDisks()) && reflect.DeepEqual(t.Android.WritableMounts, androidruntime.WritableMounts()), fmt.Sprintf("copied=%v disks=%v", t.Android.ForkDisclosure.Copied, t.Android.SnapshotDisks))
-	d.r.Identity["runtime_acceptance_label"] = l.RuntimeAcceptance
 	return d.since(mark)
 }
 
