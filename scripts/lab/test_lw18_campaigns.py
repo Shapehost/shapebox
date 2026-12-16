@@ -56,6 +56,21 @@ class Campaigns(unittest.TestCase):
         self.assertEqual(report['incomplete_runs'], 2)
         self.assertEqual(report['undiagnosed_runs'], 2)
         self.assertIn('linux_disk_100', report['campaigns_without_complete_run'])
+        self.assertEqual(report['linux_disk_100_complete_host_aliases'], 0)
+
+    def test_distinct_linux_disk_host_aliases(self):
+        first = row('linux_disk_100', 'first', host='private-B')
+        second = row('linux_disk_100', 'second', host='private-A')
+        key = 'linux_disk_100_complete_host_aliases'
+        self.assertEqual(self.invoke([first, second], True)[key], 2)
+        for other in (dict(second, host=first['host']),
+                      dict(second, host=first['host'], release='patched', harness='commit-b'),
+                      dict(second, cleanup_ok=False, failure='cleanup'),
+                      dict(second, failure='unresolved'),
+                      dict(second, campaign='linux_network_100'),
+                      dict(second, campaign='android_100')):
+            with self.subTest(run=other['run'], campaign=other['campaign']):
+                self.assertEqual(self.invoke([first, other], True)[key], 1)
 
     def test_unverified_and_diagnosed_rerun(self):
         prior = row('linux_network_100', 'old', attempted=14, passed=12, failed=1,

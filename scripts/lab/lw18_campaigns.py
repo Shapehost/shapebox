@@ -69,6 +69,9 @@ def review(stream):
     require(type(rows) is list and rows, 'expected a nonempty array')
     runs, assertions = {}, set()
     complete, contexts = set(), set()
+    # LW18 §7 calls for a full Linux disk run on each host in tier 2.
+    # Distinct aliases alone cannot establish physical independence.
+    disk_hosts = set()
     incomplete = undiagnosed = missing_context = 0
     for number, row in enumerate(rows, 1):
         try:
@@ -94,6 +97,8 @@ def review(stream):
         if finished:
             contexts.add((campaign, context))
             complete.add(campaign)
+            if campaign == 'linux_disk_100':
+                disk_hosts.add(row['host'])
         else:
             incomplete += 1
             if 'diagnosis' not in row:
@@ -101,6 +106,7 @@ def review(stream):
     return dict(scope='campaign_consistency_only', runs=len(runs), incomplete_runs=incomplete,
                 undiagnosed_runs=undiagnosed, missing_prior_two_cycle_context=missing_context,
                 campaigns_without_complete_run=sorted(BUDGET.keys() - complete),
+                linux_disk_100_complete_host_aliases=len(disk_hosts),
                 admission=False, qualification=False)
 
 
