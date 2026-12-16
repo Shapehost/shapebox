@@ -3838,3 +3838,22 @@ received the refusal again when the marker was absent and stopped
 locally when it was visible. Three runs of the three selected tests
 passed with a simulated control plane. Installed restart policy and
 power loss remain unverified.
+
+### Browser packages and lifecycle evidence on 16 December 2026
+
+The [PR 1188 replay](../../reports/memory-probe-parity-2026-12-16.md#pr-1188-package-replay)
+passed 27 runner tests, 14 wrapper checks and both synthetic memory
+scenarios. The temporary VM was removed. Installed browser gates remain open.
+
+- At `48f5af91f`, [placement retry](../../reports/placement-2026-12-16.md)
+  preserved a single winning admission across four interleavings. Four
+  PostgreSQL tests passed three times with race detection. Independent
+  host placement remains open.
+- At `1d9dad9a7`, [stop verification](../../design/authorized-stop-retry.md)
+  checked the original session and disk ownership around journal reads.
+  Five Linux tests passed three times, including 15 new cases per run.
+  The broader suite passed 76 checks and skipped real boot. No retry ran.
+- At `a0d5bdbe1`, the [network cycle verifier](../../runbooks/network-checkpoint-witness-controller.md)
+  rejected incomplete cleanup and deletion evidence for an earlier
+  resume. All 54 isolated Linux tests passed. Installed cycles and
+  independent witness acceptance remain open.

@@ -19,6 +19,53 @@ class CycleCountTests(unittest.TestCase):
             with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, 'checkpoint collection'):
                 validate_cycle_count(report, 2)
 
+    def test_cleanup_must_cover_the_final_joint_runtime_and_peer(self):
+        values = fixture()
+        raw = values['report_raw']
+        for field, value in (
+                ('retained_for_recovery', True), ('cleanup_errors', ['failed']),
+                ('cleanup_error', 'failed'), ('retained_schema', 'held'),
+                ('completed', 1), ('stage', 'cleanup'), ('reservations_released', False),
+                ('source_images_unchanged', False), ('deleted', False), ('machine_id', '8' * 32),
+                ('machine_ids', ['1' * 32]), ('peer_id', '1' * 32), ('peer_id', '8' * 32),
+                ('version', True), ('disks_removed', False), ('profile_sha256', '8' * 64),
+                ('stale_operation', None), ('stale_digest', None)):
+            report = json.loads(raw)
+            product = report['linux_product_candidate']
+            managed = product['managed_checkpoint']
+            cleanup = managed['cleanup_receipt']
+            if field.startswith('stale'):
+                # Both cleanup records agree, but name the preceding runtime.
+                prior = managed['cycles'][0]['resume_runtime']
+                if field == 'stale_operation':
+                    cleanup['command']['start_operation_id'] = cleanup['deleted']['original_operation_id'] = prior['operation_id']
+                else:
+                    cleanup['command']['start_command_sha256'] = cleanup['deleted']['command_sha256'] = prior['command_sha256']
+            elif field in ('version', 'disks_removed', 'profile_sha256'):
+                cleanup['deleted'][field] = value
+            elif field == 'peer_id':
+                managed[field] = value
+            elif field in product:
+                product[field] = value
+            else:
+                report[field] = value
+            values['report_raw'] = json.dumps(report).encode()
+            with self.subTest(field=field, value=value):
+                with self.assertRaisesRegex(ValueError, 'joint cleanup'):
+                    validate_cycle_count(report, 2)
+                with self.assertRaisesRegex(ValueError, 'joint cleanup'):
+                    validate_acceptance(**values)
+
+    def test_pre_forwarding_check_precedes_final_host_cleanup(self):
+        values = fixture()
+        report = json.loads(values['report_raw'])
+        del report['cleanup_verified']
+        # The in-guest service runs this before removing forwarding state.
+        self.assertEqual(validate_cycle_count(report, 2), 2)
+        values['report_raw'] = json.dumps(report).encode()
+        with self.assertRaisesRegex(ValueError, 'unsuccessful lab report'):
+            validate_acceptance(**values)
+
     def test_exact_100_proof_and_requested_launcher_count(self):
         values=fixture(100)
         proof=validate_acceptance(**values,expected_cycles=100)
