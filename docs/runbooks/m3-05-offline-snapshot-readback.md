@@ -78,7 +78,12 @@ The [PostgreSQL regressions](../../internal/machines/snapshot_stop_evidence_inte
 exercise contradictory start and stop records, including a changed command
 acknowledgement after admission. They also cover source disk release and
 charge changes before and after admission. A second connection checks
-that the source charge stays locked until commit.
+that the source charge stays locked until commit. A
+[concurrency test](../../internal/machines/snapshot_charge_race_integration_test.go)
+holds a disk release open and observes the capture grant waiting in
+PostgreSQL. Rolling back lets the grant proceed. Committing refuses the
+grant. A queued start in the first case and a queued delete in the second
+both refuse while capture remains pending.
 The installed readback below separately
 checks both disks on the fork.
 
