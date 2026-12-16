@@ -4544,3 +4544,14 @@ At `b08f6cf35` all 28 inventory tests passed on both Python versions.
 The [boot template check](../../reports/lw18-paris-inventory-2026-12-16.md#follow-up-for-future-hosts)
 requires new observations. The Paris boot and firmware differences remain
 unresolved.
+
+At `3ec929142` the [L01H sanction candidate](../../runbooks/ckp22-sanction-review.md)
+passed 12 offline tests on macOS with Python 3.9.6 and 3.12.13 and in an
+unprivileged, networkless Linux container with Python 3.12. The temporary
+CLI exercised arm, confirmation, disarm and rearm. Timeout, invalid output,
+command failure and missing readback consumed the attempt. Focused Go
+tests in `cmd/shapebox` and `internal/serviceinstall` passed, including
+refusal of a baseline that appeared during drain. The installer checks the
+expected action and digest under its lock. L01H remains held for independent
+pins, an eligible installation, change and restore tooling and an approved
+drill. No lab command ran.
