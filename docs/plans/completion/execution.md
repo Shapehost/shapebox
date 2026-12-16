@@ -4003,3 +4003,9 @@ The [timing replay](../../reports/m0-11-checkpoint-intervals-2026-12-16.md)
 at `aa68a8bd5` attributes 33.34% of the measured cycle time to the
 interval after observing running. It includes a deliberate guest sleep.
 The interval cannot establish downtime or interactive readiness.
+
+The [next-run timing fixture](../../reports/m0-11-verification-probes-2026-12-16.md)
+at `991a791bd` separates nine checks without additional guest commands.
+The joint replay at `4155e6cd8` also requires distinct guest processes,
+ordered start times and evidence of initial network progress. The two
+changes passed 66 combined local tests. Neither adds installed readings.
