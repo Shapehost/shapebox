@@ -4297,6 +4297,16 @@ require at least three machine slots, or five when both waits must
 reserve restore forks. Adjacent waits can reuse a slot. Mixed runs
 cannot identify which waits reserved forks.
 
+At `92377fa1b`, the first snapshot report includes ownership checks
+from admission through readiness. Before the change, four synthetic
+reports incorrectly counted a capture starting before steady load or
+allowed overlapping admission on a worker, source machine or machine
+slot. The corrected report rejects all four and counts only polling
+time toward wait overlap. The harness and CLI passed 166 top-level
+race tests. Both Linux canaries passed in an isolated ARM64 container.
+Ordinary and integration vet passed. The shared 72-hour recording was
+synthetic. Installed storage measurements remain open.
+
 At `7ce335b13` all 39 [boot timing](../../runbooks/m0-baseline-measurement-tools.md)
 and 16 [pending-write](../../runbooks/m3-installed-fault-matrix.md)
 tests passed with Python 3.12 in isolated Linux ARM64. A separate
