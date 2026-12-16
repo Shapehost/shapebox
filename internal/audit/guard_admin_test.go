@@ -31,6 +31,7 @@ import (
 // A new administrator path without an entry fails the guard; so does an
 // entry whose action literal, recorder or read-only shape is gone.
 var adminSites = map[string]string{
+	"internal/machines/teardown_inventory_handoff.go checkTeardownApprovers":           "read: verify both recipients before sending the digest, releaseTeardownExport locks both again and records the export",
 	"internal/machines/teardown_inventory_approval.go releaseTeardownExport":           "node.inventory.export",
 	"internal/machines/teardown_inventory_successor.go matches":                        "read: compare the platform administrator flag on the witnessed export event",
 	"internal/machines/teardown_assignment_read.go readTeardownAssignmentsWithRefresh": "read: read-only audit and assignment preimages under an independent witness review",
@@ -382,6 +383,7 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 // (design §8, Q1). The other files read the flag without authorizing an
 // action.
 var adminFlagFiles = map[string]string{
+	"internal/machines/teardown_inventory_handoff.go":         "read-only check of both approval recipients, covered by adminSites",
 	"internal/nodeteardown/inventory_contract_integration.go": "integration-only simulated authority, covered by adminSites",
 
 	"internal/machines/teardown_inventory_successor.go": "read-only review of the approved audit successor, covered by adminSites",
