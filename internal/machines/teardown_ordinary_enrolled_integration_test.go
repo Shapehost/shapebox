@@ -20,9 +20,10 @@ func TestTeardownJointEnrolledOrdinaryHandoff(t *testing.T) {
 }
 
 type enrolledDirectory struct {
-	observe func() teardownproof.Installation
-	drift   func()
-	finish  func()
+	enrolled func()
+	observe  func() teardownproof.Installation
+	drift    func()
+	finish   func()
 }
 
 func openEnrolledDirectory(t *testing.T, child, nodeID string) (*enrolledDirectory, teardownInstallationPins, string) {
@@ -35,12 +36,12 @@ func openEnrolledDirectory(t *testing.T, child, nodeID string) (*enrolledDirecto
 	send(nodeID)
 	var first teardownproof.Installation
 	receive(&first)
-	if first.NodeID != nodeID {
-		t.Fatal("wrong installation node")
+	if first.NodeID != nodeID || !commandHash.MatchString(first.PlanDigest) || first.DataIdentity == [32]byte{} {
+		t.Fatal("invalid original installation")
 	}
 	digest := func(value string) [32]byte {
 		b, err := hex.DecodeString(value)
-		if err != nil || len(b) != 32 {
+		if err != nil || len(b) != 32 || [32]byte(b) == [32]byte{} {
 			t.Fatal("invalid installation digest")
 		}
 		return [32]byte(b)
@@ -48,6 +49,7 @@ func openEnrolledDirectory(t *testing.T, child, nodeID string) (*enrolledDirecto
 	pins := teardownInstallationPins{PlanFile: digest(first.PlanFile), Intent: digest(first.Intent), Complete: digest(first.Complete), DataIdentity: first.DataIdentity}
 	expected := first
 	return &enrolledDirectory{
+		enrolled: func() { send("enrolled") },
 		observe: func() teardownproof.Installation {
 			send("observe")
 			var current teardownproof.Installation
@@ -68,12 +70,7 @@ func openEnrolledDirectory(t *testing.T, child, nodeID string) (*enrolledDirecto
 func ordinaryEnrolledHandoff(t *testing.T, child string) {
 	f, _, pool := assignmentReaderFixture(t)
 	ctx := t.Context()
-	node := newEnrolledTeardownNode(t, ctx, f.Owner)
-	installation := fixtureInstallationPins()
-	var directory *enrolledDirectory
-	if child != "" {
-		directory, installation, node.pin.InstallPlanSHA256 = openEnrolledDirectory(t, child, node.pin.NodeID)
-	}
+	node := newEnrolledTeardownNode(t, ctx, f.Owner, child)
 	s, cert, pin := node.store, node.cert, node.pin
 	cmd := execStoreMachine(t, s, ctx, cert, node.template, "initial")
 	stop, _, err := s.Stop(ctx, "operator", execProject, cmd.MachineID, "stop")
@@ -105,7 +102,7 @@ func ordinaryEnrolledHandoff(t *testing.T, child string) {
 	var nonce [32]byte
 	rand.Read(nonce[:])
 	scope := teardownReviewScope{
-		Installation: installation, Schema: f.Schema, Actor: "admin",
+		Installation: node.installation, Schema: f.Schema, Actor: "admin",
 		NodeID: pin.NodeID, GenerationSHA256: pin.GenerationSHA256,
 		QualificationChallengeID: pin.ChallengeID, InstallPlanSHA256: pin.InstallPlanSHA256,
 		Challenge: hex.EncodeToString(nonce[:]), Snapshot: 1, Key: [32]byte(pub),
@@ -118,8 +115,8 @@ func ordinaryEnrolledHandoff(t *testing.T, child string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkEnrolledHandoff(t, node, pool, scope, key, false, directory)
-	if directory != nil {
-		directory.finish()
+	checkEnrolledHandoff(t, node, pool, scope, key, false)
+	if node.directory != nil {
+		node.directory.finish()
 	}
 }

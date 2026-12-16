@@ -20,8 +20,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Keep one exclusive DATA lock across the parent's SQL review. Only the
-// enrollment ID travels to this disposable Linux installation fixture.
+// Capture completion before enrollment under a separate DATA lock.
+// Hold the review lock across all subsequent SQL observations.
 func TestTeardownEnrolledDirectoryChild(t *testing.T) {
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires isolated joint fixture")
@@ -56,24 +56,65 @@ func TestTeardownEnrolledDirectoryChild(t *testing.T) {
 	ip, err := serviceinstall.ParsePlan(raw)
 	must(err)
 	f.complete()
+	f.env.Lock = func(data string) (io.Closer, error) { return serviceinstall.LockInstallData(f.host(data)) }
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+
+	// Retain the original pins before the parent redeems its ticket. The
+	// reserved ID names the intended enrollment, not proof it occurred.
+	expected := func() installationObservation {
+		layout := serviceinstall.TeardownLayoutOf(ip)
+		lock, err := f.env.Lock(layout.DataDir)
+		must(err)
+		defer func() { must(lock.Close()) }()
+		fs, err := openFS(f.env.Root, f.env.RootUID)
+		must(err)
+		defer fs.close()
+		p := planner{ctx: ctx, env: f.env, fs: fs, ip: ip, layout: layout, objects: map[string]Object{}}
+		p.env.heldData = lock.(*os.File)
+		st, uuid, err := observeData(f.env, fs, layout.DataDir)
+		must(err)
+		facts, err := f.env.Facts(ctx, ip)
+		must(err)
+		host := Host{
+			MachineIDHash: facts.MachineIDHash, BootID: facts.BootID, Hostname: facts.Hostname,
+			DataDir: layout.DataDir, DataDevice: uint64(st.Dev), DataInode: st.Ino,
+			MountID: facts.MountID, FilesystemUUID: uuid,
+		}
+		data, ok := originalDataDigest(ip, host)
+		if !ok || !p.installationLockMatches(host) {
+			t.Fatal("invalid original DATA identity")
+		}
+		journal, err := p.readJournal()
+		must(err)
+		if journal.Shape != ShapeComplete || !p.installationLockMatches(host) {
+			t.Fatal("invalid original completion")
+		}
+		journal.InstallPlanFileSHA256 = FileSHA256(raw)
+		return installationObservation{NodeID: node, Journal: journal, DataIdentity: data}
+	}()
+	baseline := teardownproof.Installation{
+		NodeID: expected.NodeID, PlanDigest: expected.Journal.PlanDigest, PlanFile: expected.Journal.InstallPlanFileSHA256,
+		Intent: expected.Journal.IntentSHA256, Complete: expected.Journal.CompleteSHA256, DataIdentity: expected.DataIdentity,
+	}
+	_, err = fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, baseline))
+	must(err)
+	if receive() != "enrolled" {
+		t.Fatal("missing enrollment confirmation")
+	}
 	f.enroll(node)
 	drillTwoWorkspace(f)
-	f.env.Lock = func(data string) (io.Closer, error) { return serviceinstall.LockInstallData(f.host(data)) }
 	decision := Decision{
 		Version: DecisionVersion, Kind: DecisionKind, Use: UseLabDrill, Hostname: "td-host", MachineIDHash: fxMachine,
 		InstallPlanDigest: ip.Digest, Enrollment: EnrollmentEnrolled, NodeID: node, WorkloadTeardown: WorkloadTeardownCompleted,
 		Reason: "disposable fixture", DecidedBy: "reviewer", Reference: "test",
 	}
 	in := Input{InstallPlan: ip, InstallPlanFileSHA256: FileSHA256(raw), Decision: &decision, DecisionSHA256: FileSHA256(dvJSON(t, decision))}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
 	before, err := Build(ctx, f.env, in)
 	must(err)
-	data, ok := originalDataDigest(ip, before.Host)
-	if !ok || !before.Applicable {
-		t.Fatal("invalid original installation", before.Unattributed)
+	if !before.Applicable || before.Install != expected.Journal {
+		t.Fatal("installation changed after enrollment", before.Unattributed)
 	}
-	expected := installationObservation{NodeID: node, Journal: before.Install, DataIdentity: data}
 	stable, refused := 0, 0
 	plan, err := buildForReview(ctx, f.env, in, nil, func(p *planner, host Host, revalidate func() bool) error {
 		// The planner's final revalidation is single-use. Rebuild under its
@@ -97,12 +138,14 @@ func TestTeardownEnrolledDirectoryChild(t *testing.T) {
 				}
 				refused++
 			} else {
+				if observed != baseline {
+					t.Fatal("review differs from original installation")
+				}
 				stable++
 			}
 			_, err := fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, observed))
 			must(err)
 		}
-		send()
 		for {
 			switch receive() {
 			case "observe":

@@ -23,19 +23,21 @@ import (
 )
 
 type enrolledTeardownNode struct {
-	store    *Store
-	nodes    *enrollment.Store
-	cert     *x509.Certificate
-	template Template
-	receipt  hostruntime.Receipt
-	want     enrollment.TicketExpectation
-	pin      teardownEnrollmentPin
+	installation teardownInstallationPins
+	directory    *enrolledDirectory
+	store        *Store
+	nodes        *enrollment.Store
+	cert         *x509.Certificate
+	template     Template
+	receipt      hostruntime.Receipt
+	want         enrollment.TicketExpectation
+	pin          teardownEnrollmentPin
 }
 
 // Use the certificate returned by redemption for every node call. The guest
 // and qualification observations are synthetic, but the audit prefix and
 // lifecycle rows are all written by the ordinary stores.
-func newEnrolledTeardownNode(t *testing.T, ctx context.Context, db *sql.DB) enrolledTeardownNode {
+func newEnrolledTeardownNode(t *testing.T, ctx context.Context, db *sql.DB, child string) enrolledTeardownNode {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -56,6 +58,14 @@ func newEnrolledTeardownNode(t *testing.T, ctx context.Context, db *sql.DB) enro
 	nodes := enrollment.NewStore(db, issuer)
 	ticket, err := nodes.Issue(ctx, "admin", "lab", "teardown-fixture", time.Minute)
 	must(err)
+	// Bind the original installation while the ticket is still outstanding.
+	// No later observation can supply or replace these pins.
+	installation := fixtureInstallationPins()
+	plan := strings.Repeat("a", 64)
+	var directory *enrolledDirectory
+	if child != "" {
+		directory, installation, plan = openEnrolledDirectory(t, child, ticket.ReservedNodeID)
+	}
 	_, request, err := nodepki.GenerateAgentCSR()
 	must(err)
 	want := enrollment.TicketExpectation{TicketID: ticket.ID, ReservedNodeID: ticket.ReservedNodeID, Pool: ticket.Pool, RequestKey: "teardown-fixture", TTL: time.Minute, ExpiresAt: ticket.ExpiresAt, CSRPEM: request}
@@ -70,6 +80,11 @@ func newEnrolledTeardownNode(t *testing.T, ctx context.Context, db *sql.DB) enro
 	}
 	cert, err := x509.ParseCertificate(block.Bytes)
 	must(err)
+	if directory != nil {
+		directory.enrolled()
+		// Wait for the first locked comparison before qualification.
+		directory.observe()
+	}
 	r := restartReceiptFixture(t)
 	r.HostGeneration.Artifacts.Initrd = strings.Repeat("9", 64)
 	sealRestartReceipt(t, &r)
@@ -92,13 +107,14 @@ func newEnrolledTeardownNode(t *testing.T, ctx context.Context, db *sql.DB) enro
 	auditSigner(t, s)
 	must(s.ConfigureCapacity(ctx, "admin", ticket.ReservedNodeID, Capacity{VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}))
 	must(s.ConfigureQuota(ctx, "admin", execProject, Quota{Pool: "lab", Machines: 4, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}))
-	pin := teardownEnrollmentPin{Issuer: "admin", TicketID: ticket.ID, NodeID: ticket.ReservedNodeID, TTLSeconds: 60, CSRSHA256: hex.EncodeToString(hash[:]), Certificate: sha256.Sum256(cert.Raw), ChallengeID: q.ID, ReceiptSHA256: digest, GenerationSHA256: r.GenerationSHA256, InstallPlanSHA256: strings.Repeat("a", 64)}
-	return enrolledTeardownNode{store: s, nodes: nodes, cert: cert, template: admissionTemplate(t, s, ctx, policy.ID), receipt: r, want: want, pin: pin}
+	pin := teardownEnrollmentPin{Issuer: "admin", TicketID: ticket.ID, NodeID: ticket.ReservedNodeID, TTLSeconds: 60, CSRSHA256: hex.EncodeToString(hash[:]), Certificate: sha256.Sum256(cert.Raw), ChallengeID: q.ID, ReceiptSHA256: digest, GenerationSHA256: r.GenerationSHA256, InstallPlanSHA256: plan}
+	return enrolledTeardownNode{installation: installation, directory: directory, store: s, nodes: nodes, cert: cert, template: admissionTemplate(t, s, ctx, policy.ID), receipt: r, want: want, pin: pin}
 }
 
 // Exercise the private source both before and after the authorization append.
 // Only the test supplies local installation observations and witness custody.
-func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, scope teardownReviewScope, key ed25519.PrivateKey, paired bool, directory *enrolledDirectory) {
+func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, scope teardownReviewScope, key ed25519.PrivateKey, paired bool) {
+	directory := n.directory
 	t.Helper()
 	ctx := t.Context()
 	s, reader := n.store, NewStore(pool)
