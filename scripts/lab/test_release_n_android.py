@@ -807,7 +807,7 @@ class CandidateVerify(unittest.TestCase):
 
     def validator(self, path, agent):
         self.calls.append((path, agent))
-        return dict(self.rows)
+        return dict(self.rows), (path / 'SHA256SUMS').read_bytes()
 
     def verify(self, directory=None, agent=AGENT):
         with patched(ra, IMAGE_BASE=str(self.base)):
@@ -823,11 +823,45 @@ class CandidateVerify(unittest.TestCase):
                 raise failure
 
             out, err = io.StringIO(), io.StringIO()
-            with self.subTest(failure=failure), patched(ra, IMAGE_BASE=str(self.base)), patched(apa, validate_candidate=reject):
+            with self.subTest(failure=failure), patched(ra, IMAGE_BASE=str(self.base)), patched(apa, validate_candidate_manifest=reject):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     code = ra.main(args)
                 self.assertEqual((code, out.getvalue()), (2, ''))
                 self.assertEqual(json.loads(err.getvalue()), {'command': 'candidate-verify', 'refused': reason})
+
+    def test_candidate_receipt_requires_stable_manifest(self):
+        # Tiny files stand in for the two disks. Change only the manifest
+        # row order during disk hashing, preserving every parsed checksum.
+        directory = self.dir.resolve()
+        profile = apa.canonical(apa.PROFILE) + b'\n'
+        rows = {name: H('8') for name in apa.FILES | apa.PROFILE_FILES}
+        rows.update(self.rows)
+        rows['android-profile.json'] = ra.sha_text(profile)
+        for name in rows:
+            (directory / name).write_bytes(profile if name == 'android-profile.json' else b'x')
+        manifest = directory / 'SHA256SUMS'
+        lines = [f'{rows[name]}  {name}\n'.encode() for name in sorted(rows)]
+        original = b''.join(lines)
+        manifest.write_bytes(original)
+
+        def checksum(path):
+            if path.name == 'root.ext4':
+                manifest.write_bytes(b''.join(reversed(lines)))
+            return rows[path.name]
+
+        def owner_stat(path, **kwargs):
+            fields = list(real_stat(path, **kwargs))
+            fields[stat.ST_UID] = 0
+            return os.stat_result(fields)
+
+        real_stat = Path.stat
+        with patched(ra, IMAGE_BASE=str(directory.parent)), patch.multiple(Path, stat=owner_stat, lstat=owner_stat), \
+                patched(apa, IMAGE_BASE=directory.parent, GEOMETRY={'root.ext4': 1, 'data.ext4': 1},
+                        private_read=lambda p, bound: p.read_bytes(), digest=lambda p: rows[p.name]):
+            result = ra.candidate_verify(directory, AGENT)
+            self.assertEqual(result['pins']['SHA256SUMS'], ra.sha_text(original))
+            with patched(apa, digest=checksum), self.assertRaisesRegex(ra.Refused, 'manifest changed'):
+                ra.candidate_verify(directory, AGENT)
 
     def test_pins_block(self):
         out = self.verify()
