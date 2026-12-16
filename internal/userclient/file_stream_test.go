@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -325,5 +326,94 @@ func TestFileTransferRetriesOnlyIdempotentRelayReconnects(t *testing.T) {
 	calls["POST prepare"] = 0
 	if _, e := c.FileTransferAction(context.Background(), project, machine, record.ID, "prepare"); e == nil || calls["POST prepare"] != 1 {
 		t.Fatal("other 503 repeated", calls)
+	}
+}
+
+func TestFileTransferLegacyPinsAndWriteRefusal(t *testing.T) {
+	record := streamRecord("get", []byte("original"))
+	id := record.ID
+	key := strings.Repeat("c", 64)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		var req struct {
+			Key string `json:"key"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Key != key {
+			t.Error("lost legacy request key")
+		}
+		reply := record
+		switch calls.Add(1) {
+		case 1, 2:
+			reply = FileTransfer{ID: id, Input: record.Input, Phase: "pending_discovery"}
+		case 3:
+			reply = FileTransfer{ID: strings.Repeat("d", 32), Input: record.Input, Phase: "pending_discovery"}
+		case 4:
+			d := *record.Descriptor
+			d.ContentSHA256 = guestfile.ContentHash([]byte("replaced"))
+			reply.Descriptor = &d
+		case 5:
+			reply.Descriptor = nil
+			reply.Phase = "ready"
+		}
+		json.NewEncoder(w).Encode(map[string]any{"transfer": reply})
+	}))
+	defer server.Close()
+	dir := privateDir(t)
+	c := openTest(t, server.URL, dir)
+	defer c.Close()
+	if err := c.Login(t.Context(), "test@example.test", "password"); err != nil {
+		t.Fatal(err)
+	}
+	const name = "request-stream-legacy.json"
+	legacy := fileRequestIdentity{1, "file_stream", server.URL, c.session.UserID, id, id, key, streamInputHash(record.Input)}
+	if err := c.store.write(name, legacy); err != nil {
+		t.Fatal(err)
+	}
+	admit := func(wantError bool) {
+		t.Helper()
+		got, err := c.CreateFileTransfer(t.Context(), "legacy", id, id, record.Input)
+		if (err != nil) != wantError || (wantError && got.ID != "") || (!wantError && got.ID != id) {
+			t.Fatalf("admission %d, want error %v, got %v", calls.Load(), wantError, err)
+		}
+	}
+	// A refused replacement must not discard the synced legacy key.
+	block := filepath.Join(dir, name+".pending")
+	if err := os.Symlink(name, block); err != nil {
+		t.Fatal(err)
+	}
+	admit(true)
+	if err := os.Remove(block); err != nil {
+		t.Fatal(err)
+	}
+	admit(false)
+	admit(true) // changed ID before any command is available
+	if err := c.PinFileTransfer("legacy", id, id, record); err != nil {
+		t.Fatal(err)
+	}
+	admit(true) // changed GET spool under the same command
+	admit(true) // dropped descriptor
+	admit(false)
+	var saved streamRequestIdentity
+	if err := c.store.read(name, &saved); err != nil {
+		t.Fatal(err)
+	}
+	dh, _ := record.Descriptor.SHA256()
+	if saved.fileRequestIdentity != legacy || saved.TransferID != id || saved.CommandSHA256 != record.Descriptor.CommandSHA256 || saved.DescriptorSHA256 != dh || calls.Load() != 6 {
+		t.Fatal("request binding changed")
+	}
+	saved.DescriptorSHA256 = "truncated"
+	if err := c.store.write(name, saved); err != nil {
+		t.Fatal(err)
+	}
+	admit(true)
+	if calls.Load() != 6 {
+		t.Fatal("malformed local binding reached server")
+	}
+	if err := c.PinFileTransfer("missing", id, id, record); !os.IsNotExist(err) {
+		t.Fatal("missing record recreated", err)
 	}
 }

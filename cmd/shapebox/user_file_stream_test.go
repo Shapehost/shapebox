@@ -86,9 +86,13 @@ func TestFileUploadRejectsChangedCommitCommand(t *testing.T) {
 	exercisePreparedUpload(t, "changed")
 }
 
+func TestFileUploadRejectsChangedReplayAfterLostCommit(t *testing.T) {
+	exercisePreparedUpload(t, "lost-changed")
+}
+
 func exercisePreparedUpload(t *testing.T, scenario string) {
 	t.Helper()
-	loseReply := scenario == "lost"
+	loseReply := strings.HasPrefix(scenario, "lost")
 	id := strings.Repeat("a", 32)
 	hash := guestfile.ContentHash([]byte("x"))
 	now := time.Now().UTC()
@@ -104,7 +108,12 @@ func exercisePreparedUpload(t *testing.T, scenario string) {
 	completed := prepared
 	completed.Phase = "committed"
 	completed.Receipt = &fs.Receipt{Version: 2, TransferID: id, CommandSHA256: ch, DescriptorSHA256: dh, State: "committed", CompletedAt: now}
-	if scenario == "changed" {
+	initial := prepared
+	if loseReply {
+		// First admission has no command or descriptor. Prepare must persist both.
+		initial = userclient.FileTransfer{ID: id, Input: prepared.Input, Phase: "pending_discovery"}
+	}
+	if scenario == "changed" || scenario == "lost-changed" {
 		other := command
 		other.MachineGeneration++
 		d := descriptor
@@ -132,7 +141,7 @@ func exercisePreparedUpload(t *testing.T, scenario string) {
 				return
 			}
 			admissions = append(admissions, body)
-			current := prepared
+			current := initial
 			if commits > 0 && loseReply {
 				current = completed
 			}
@@ -181,18 +190,25 @@ func exercisePreparedUpload(t *testing.T, scenario string) {
 	if e = json.Unmarshal(output.Bytes(), &admitted); e != nil {
 		t.Fatal(e)
 	}
-	if !reflect.DeepEqual(admitted, prepared) {
+	if !reflect.DeepEqual(admitted, initial) {
 		t.Fatal("lost admitted identity or falsely emitted terminal success")
 	}
 	if loseReply {
 		// Reopen the saved CLI profile with the original input and request name.
 		output.Reset()
-		if err := userFileStreamCommand(args, &output); err != nil {
-			t.Fatal(err)
-		}
-		var replay userclient.FileTransfer
-		if err := json.Unmarshal(output.Bytes(), &replay); err != nil || !reflect.DeepEqual(replay, completed) {
-			t.Fatal("replay did not return the original committed receipt", err)
+		err := userFileStreamCommand(args, &output)
+		if scenario == "lost-changed" {
+			if err == nil || !strings.Contains(err.Error(), "binding changed") || output.Len() != 0 {
+				t.Fatal("changed committed command was not refused before output", err)
+			}
+		} else {
+			if err != nil {
+				t.Fatal(err)
+			}
+			var replay userclient.FileTransfer
+			if err := json.Unmarshal(output.Bytes(), &replay); err != nil || !reflect.DeepEqual(replay, completed) {
+				t.Fatal("replay did not return the original committed receipt", err)
+			}
 		}
 	}
 	mu.Lock()

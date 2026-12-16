@@ -117,6 +117,9 @@ func userFileStreamCommand(args []string, out io.Writer) (result error) {
 	if e != nil {
 		return e
 	}
+	if e = c.PinFileTransfer(*request, *project, *machine, t); e != nil {
+		return e
+	}
 	if action == "file-upload" {
 		if t.Phase == "committed" && t.Receipt != nil && t.Receipt.State == "committed" {
 			return json.NewEncoder(out).Encode(t)
