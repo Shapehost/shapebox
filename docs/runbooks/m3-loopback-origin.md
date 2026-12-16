@@ -870,8 +870,9 @@ manifest against these SHA-256 values before creating a live configuration.
 ### Current runner pins
 
 **AWAITING a separate pin update after merge.** Do not stage a new drill
-until the reviewed merge and hashes below include the persistence check
-after reconnect. The #1174 runner did not perform that check.
+until the reviewed merge and hashes below cover both reconnect persistence
+and [guest device placement](linux-user-workflow.md#guest-storage-placement).
+The #1174 runner did not perform those checks.
 
 Set `RUNNER_SHA256` to the first row and match `runner_sha256` in the
 result. Check both imports and run `python3 -B -m unittest discover -s
