@@ -86,16 +86,16 @@ Both offline stagers now require companion SHA-256
 Two fresh cold packages matched byte for byte with staging manifest SHA-256
 `b08a2063e1f8edecb18752238b43ebefa1480c42659de192af764e0207f29d7c`.
 All seven staging tests passed on Python 3.9 and 3.12. All 28 companion,
-workflow and navigation tests passed on Node 22.22.3. The [subsequent review](#reviewed-cold-package)
+workflow and navigation tests passed on Node 22.22.3. The [subsequent review](#historical-cold-package-for-pr-1174)
 covers the package built after the source merge.
 
-## Reviewed cold package
+## Historical cold package for PR 1174
 
-Use PR #1174 merge `667b6e2347c19117119a3347dd42d25f7c3d1917`.
+PR #1174 merge `667b6e2347c19117119a3347dd42d25f7c3d1917`.
 The [stager](../../scripts/lab/m3_browser_executor/stage_cold_navigation.py)
 generates a separate entry point, executor and validator for BRW-27.
 Check the source column before staging and the staged column afterward.
-Use the staged executor digest for this case. Keep W1 unchanged.
+These hashes apply only to the earlier validation.
 
 | File | Source SHA-256 | Staged SHA-256 |
 | --- | --- | --- |
@@ -115,4 +115,32 @@ All seven synthetic checks passed in a fresh temporary VM with the
 configuration was created. Repeat validation in the approved environment,
 review the actual configuration and include these hashes in the run
 inventory. The [installed scope](#before-an-installed-run) and
+[human review](#review-the-private-frame) remain required.
+
+## Reviewed cold package
+
+Use PR #1188 merge `b955ba9fb7aad05b7f89e3e72fa9395034b72480`.
+The [stager](../../scripts/lab/m3_browser_executor/stage_cold_navigation.py)
+generates a separate entry point, executor and validator for BRW-27.
+Check the source column before staging and the staged column afterward.
+Use the staged executor digest for this case. Keep W1 unchanged.
+
+| File | Source SHA-256 | Staged SHA-256 |
+| --- | --- | --- |
+| `stage_cold_navigation.py` | `eeea4528f133796bbed8100118fe501161529535d4ab1d958e579eb56be11ee6` | — |
+| `entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` | `25aba96ec018457478622f9fd2806842a984602937111bf77b00c2c5e9a6caec` |
+| `executor.py` | `2b8dbde3efc1c257afce42518a82467d199c3407b1550deecad1730064918a99` | `57838555b8c7d243698cd37e2632c537f53e16244821e84a86dc0341551706ce` |
+| `guardian.py` | `77faf7c5b3852b430f82fbe9673f03ed63fb29a15a035521eaa8f06168709d27` | `77faf7c5b3852b430f82fbe9673f03ed63fb29a15a035521eaa8f06168709d27` |
+| `validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` | `572955367e0ca822444e6ee4356c484c6b4934838cec04a234327e2a5ec616bf` |
+| `persistent_workflow_browser.mjs` | `f2ff145c7b22cc8683924d1f38866113f1bbb32e29bb5fef86b63b07ae79aae8` | `f2ff145c7b22cc8683924d1f38866113f1bbb32e29bb5fef86b63b07ae79aae8` |
+| `snapshot_recovery_browser.mjs` | `f75c5ae94d0bc95f95cd89e853d5180f0e334b2023a168639bceb8c35ec9deab` | `f75c5ae94d0bc95f95cd89e853d5180f0e334b2023a168639bceb8c35ec9deab` |
+| `m3_fm_cold_navigation.mjs` | `270c806af179557e5d0c7f7c0634d4ce934158d3aaf580836d5fe734791f7e1a` | `270c806af179557e5d0c7f7c0634d4ce934158d3aaf580836d5fe734791f7e1a` |
+| `config.template.json` | — | `6878f680b45480199edd1ea76a58d61b258177cf4029ad818efa98eeb64fe140` |
+| `staging-manifest.json` | — | `ea0f9fca2a64eeb83aea52c130db31a519fb0ca7c9264c4ae587e2ef07122e77` |
+
+Two offline packages matched byte for byte. The shared browser adapter
+now checks the gateway close reason for viewer input and revocation.
+Repeat the [executor checks](../../scripts/lab/m3_browser_executor/README.md)
+with this package before an installed run. The earlier VM results apply
+only to PR #1174. The [installed scope](#before-an-installed-run) and
 [human review](#review-the-private-frame) remain required.

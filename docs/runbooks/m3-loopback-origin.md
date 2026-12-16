@@ -821,13 +821,9 @@ Keep these hashes for comparison with the earlier package.
 | `scripts/lab/m3_browser_executor/memory_probe.py` | `f1d36bd5aa6306b4a7e685def004a70fb7c025ee7baa225e8caf129c4533fb2b` |
 | `scripts/lab/m3_browser_executor/memory_probe_fake.mjs` | `5405a7deb9f7a882da2751f6c6c95ada2f1fcf95a73e2f6d29b8f776dfed0cab` |
 
-### Current executor pins
+### Historical executor pins for PR 1174
 
-For the next drill, use these files from PR #1174 merge
-`667b6e2347c19117119a3347dd42d25f7c3d1917`. Check all source hashes before staging.
-Compare the seven staged files with the manifest, then repeat validation
-in a fresh directory. The staging script and memory probe run from source.
-These pins establish file identity only. They do not qualify a live session.
+PR #1174 merge `667b6e2347c19117119a3347dd42d25f7c3d1917`.
 
 | File | SHA-256 |
 | --- | --- |
@@ -841,6 +837,35 @@ These pins establish file identity only. They do not qualify a live session.
 | `scripts/lab/snapshot_recovery_browser.mjs` | `f75c5ae94d0bc95f95cd89e853d5180f0e334b2023a168639bceb8c35ec9deab` |
 | `scripts/lab/m3_browser_executor/memory_probe.py` | `a75c10e4945109ea076fb1752b3ef6d0f3f5749a0f1e1c1e31282bb70df0a2d9` |
 | `scripts/lab/m3_browser_executor/memory_probe_fake.mjs` | `54613085aa649d66b6c8f22f64467a33aba7aa31b61f6169b18e7479cbdaeffe` |
+
+### Current executor pins
+
+For the next drill, use these files from PR #1188 merge
+`b955ba9fb7aad05b7f89e3e72fa9395034b72480`. Check all source hashes before staging.
+Compare the seven staged files with the manifest, then repeat validation
+in a fresh directory. The staging script and memory probe run from source.
+These pins establish file identity only. They do not qualify a live session.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/m3_browser_executor/stage.py` | `c352724d45197845066471fe8d1cb4a93a5ec5b1e037ef0ec17465d8a6143239` |
+| `scripts/lab/m3_browser_executor/executor.py` | `2b8dbde3efc1c257afce42518a82467d199c3407b1550deecad1730064918a99` |
+| `scripts/lab/m3_browser_executor/guardian.py` | `77faf7c5b3852b430f82fbe9673f03ed63fb29a15a035521eaa8f06168709d27` |
+| `scripts/lab/m3_browser_executor/entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` |
+| `scripts/lab/m3_browser_executor/validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` |
+| `scripts/lab/m3_browser_executor/README.md` | `55a3d8908c6fd2534b07ba6ad05cdde0ad876cb76a88852c797a2619697f7097` |
+| `scripts/lab/persistent_workflow_browser.mjs` | `f2ff145c7b22cc8683924d1f38866113f1bbb32e29bb5fef86b63b07ae79aae8` |
+| `scripts/lab/snapshot_recovery_browser.mjs` | `f75c5ae94d0bc95f95cd89e853d5180f0e334b2023a168639bceb8c35ec9deab` |
+| `scripts/lab/m3_browser_executor/memory_probe.py` | `a75c10e4945109ea076fb1752b3ef6d0f3f5749a0f1e1c1e31282bb70df0a2d9` |
+| `scripts/lab/m3_browser_executor/memory_probe_fake.mjs` | `3cb89ac21c52a57cfd7992c7d58437fbdf990ffa1a9c81182d9e7bf31d4e68c7` |
+
+Two offline W1 packages matched byte for byte. Check the template and
+manifest against these SHA-256 values before creating a live configuration.
+
+| Generated file | SHA-256 |
+| --- | --- |
+| `config.template.json` | `6e1d2ac12175fa6db46fd7886ba2f5cae37839c224271665477cc5bc883035e1` |
+| `staging-manifest.json` | `c7376df032b38763524ee66bb373f3f94ed2f4f3f36514b96e729531529b0114` |
 
 ### Current runner pins
 

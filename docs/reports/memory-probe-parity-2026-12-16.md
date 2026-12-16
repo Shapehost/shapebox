@@ -147,13 +147,13 @@ At the time of this rehearsal, the drill used the PR #1123 pins.
 ## Post-merge review
 
 At `667b6e2347c19117119a3347dd42d25f7c3d1917`, the ten
-[executor sources](../runbooks/m3-loopback-origin.md#current-executor-pins)
+[executor sources](../runbooks/m3-loopback-origin.md#historical-executor-pins-for-pr-1174)
 and four runner files matched the reviewed candidate. Three executor
 source hashes changed since PR #1123. The 27 runner tests passed.
 
 A new ARM64 Colima VM used four CPUs, 6 GiB RAM and a 16 GiB disk.
 The UID 501 image ID matched the reviewed image. Both W1 and
-[BRW-27](../runbooks/m3-cold-navigation.md#reviewed-cold-package)
+[BRW-27](../runbooks/m3-cold-navigation.md#historical-cold-package-for-pr-1174)
 matched their earlier staging manifests, seven payload hashes per
 package and configuration templates. Each staged validator passed all
 seven checks and removed its fixture. No live configuration was used.

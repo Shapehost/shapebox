@@ -2666,7 +2666,7 @@ signed export matched against the physical history is still required.
 
 [Offline browser staging](../../reports/memory-probe-parity-2026-12-16.md)
 reproduced the seven files twice. The account bundle in the memory probe
-now matches the application. The [current executor pins](../../runbooks/m3-loopback-origin.md#current-executor-pins)
+now matches the application. The [PR #1174 executor pins](../../runbooks/m3-loopback-origin.md#historical-executor-pins-for-pr-1174)
 include the reviewed probe digest. Recovery of a verified download at
 `30de797ea` also retains the Save prompt after release confirmation.
 
@@ -2684,7 +2684,7 @@ fixture at `f79d540bf`. The warm-source checks at `2a7965989` and
 - The [archive reload](../../reports/memory-probe-parity-2026-12-16.md#archive-reload-and-package-validation)
   at `55b3704b7` passed both wrapper suites and both memory scenarios.
   PR #1176 (`5d0613b70`) recorded the [post-merge review](../../reports/memory-probe-parity-2026-12-16.md#post-merge-review)
-  of the sources at `667b6e234`. W1 and the [BRW-27 package](../../runbooks/m3-cold-navigation.md#reviewed-cold-package)
+  of the sources at `667b6e234`. W1 and the [BRW-27 package](../../runbooks/m3-cold-navigation.md#historical-cold-package-for-pr-1174)
   each passed seven offline checks. Installed navigation and human
   review of the loaded page remain open.
 - At `9cb845476`, the file transfer panel preserves a confirmed filename
