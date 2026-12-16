@@ -3758,3 +3758,19 @@ observer, freeze and drain, service health and installed recovery remain
 open. At `8a570587f` the [audit tests](../../operator/audit.md) compared seven
 signed cases across PostgreSQL and offline review with the same row pins.
 These commands provide no automatic retention enforcement.
+
+### Admission crashes, multipart cleanup and scrape pressure on 16 December 2026
+
+- Five [control-plane crash runs](../../reports/m2-create-crash-2026-12-16.md)
+  at `26f8f8d6a` confirmed rollback during admission and replay of the
+  committed request after restart. No live node acknowledged the command.
+- At `1a4134f36` a [bounded multipart listing](../../testing/s3-contract-suite.md#multipart-cleanup-with-conflicting-ages)
+  refused duplicate owned upload identities and zero initiation times
+  before sending an abort. At `717b33249` all twelve selected MinIO
+  contracts passed. Two stale uploads shared a key with a committed chunk.
+  The chunk remained readable after cleanup and replay.
+- At `113853ef9` the [metrics pressure check](../../reports/s34-scrape-pressure-2026-12-16.md)
+  held four writes open. All 32 further GETs returned HTTP 503 with
+  a one-second retry hint and triggered no additional renders. A new
+  request returned updated data after the writers exited. The budget
+  applies to each registry. The 72-hour installed soak remains open.
