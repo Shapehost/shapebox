@@ -5034,3 +5034,20 @@ the race detector. The origin package passed three shuffled race runs,
 including cancellation during a blocked guest write. Ordinary and
 integration vet passed for origin and machines. HTTP admission and an
 installed gateway remain separate requirements.
+
+### Snapshot timing and local clocks
+
+At `b717dc519`, the [soak report](../../runbooks/soak.md) exposed the
+largest difference between local wall and monotonic elapsed time for
+successful timed waits and pressure commands. The earlier combined test
+reused timestamps from a third start time, shifting elapsed time by one
+and four minutes. The corrected fixture reports zero for both runners.
+Synthetic shifts of one second in either direction were visible even
+when the pressure event ended before the shared window. The existing
+72-hour replay retained its one minute of shared wait overlap.
+
+The harness and CLI passed 173 top-level tests with race detection on
+macOS ARM64. Both skipped Linux canaries passed in an isolated Linux
+ARM64 container. Ordinary and integration vet passed. The diagnostic
+cannot detect a constant offset between hosts. Independent clock
+measurements and an uninterrupted installed soak remain outstanding.
