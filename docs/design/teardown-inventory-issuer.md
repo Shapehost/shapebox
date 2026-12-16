@@ -493,11 +493,38 @@ key, scope changes, inactive administrators, missing assignments and an
 unconfirmed tip. A session with asynchronous commits returns no inventory
 and leaves the audit head unchanged. After the setting is restored,
 concurrent attempts yield one release and one event.
-The test grants no deletion authority. Production still requires
-authenticated key custody, an independent witness and a way to refresh
-the node's assignment head after the new event. Unrelated audit writes
-also invalidate a pending approval. A database rollback must be checked
-against the external witness before accepting any approvals.
+The test grants no deletion authority.
+
+#### Refreshing ordinary assignments after an export
+
+The export event advances the audit chain even when assignments stay
+unchanged. For ordinary and mixed histories, a private
+[comparison](../../internal/machines/teardown_inventory_successor.go)
+can refresh the assignment head within the original approval window.
+The issuer reserves space for the new event by refusing approval at the
+16,384-row review limit.
+
+Supply the approved predecessor as the independent retained pin. Recheck
+both signatures and the signed inventory. Use a witness key distinct from
+the administrator and inventory keys. The restricted reader checks the
+complete chain in two read-only snapshots, with two fresh witness
+challenges outside the transactions. Both snapshots must show both
+administrators still active, the node still cordoned and exactly one new
+event. Check its predecessor hash, time, actor, node, challenge and exact
+canonical details. The witnessed tip must match the new head and the
+reconstructed assignment digest must remain unchanged. An unrelated audit
+append requires a new review. This comparison returns only a head and
+cannot repeat disclosure or authorize removal.
+
+The [mixed-history PostgreSQL test](../../internal/machines/teardown_inventory_successor_integration_test.go)
+simulates independent publication using a fixture key and a database tip.
+It refuses a missing event, stale or incorrect tip, missing approval,
+substituted approving administrator, demotion during witness review and
+a later unrelated event. Production still requires authenticated key
+custody, independent publication and authenticated transfer to the node.
+A database rollback must be checked against the external witness before
+accepting approvals. Paired-only histories have no ordinary assignment
+head to refresh.
 
 ### Request fields
 

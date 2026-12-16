@@ -27,7 +27,7 @@ const teardownExportDomain = "shapebox/teardown-export-approval/v1\x00"
 func (p teardownExportPins) statement(review teardownAssignmentReview) ([]byte, error) {
 	scope := p.Scope
 	if !scope.valid() || !reviewIdentity.MatchString(p.SecondAdmin) || scope.Actor == p.SecondAdmin ||
-		p.Keys[0] == p.Keys[1] || !p.Tip.WithinReviewLimit() || p.Tip.Hash == [32]byte{} ||
+		p.Keys[0] == p.Keys[1] || !p.Tip.WithinReviewLimit() || p.Tip.Seq >= audit.MaxAssignmentRows || p.Tip.Hash == [32]byte{} ||
 		p.Tip.NodeID != scope.NodeID || p.Tip.GenerationSHA256 != scope.GenerationSHA256 || p.Tip.InstallPlanSHA256 != scope.InstallPlanSHA256 {
 		return nil, ErrUnauthorized
 	}
@@ -52,16 +52,18 @@ func (p teardownExportPins) statement(review teardownAssignmentReview) ([]byte, 
 	return append([]byte(teardownExportDomain), b...), nil
 }
 
-// Private final release check for a completed internal journal or witnessed
-// assignment review. No transport is installed. Keep the candidate private
-// until both signatures verify and the scoped disclosure event commits.
-func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins, review teardownAssignmentReview, approvals [2][]byte) (*teardownSignedReview, error) {
-	if ctx == nil || s == nil || s.db == nil || assignmentReviewExpired(ctx) || len(review.inventory.Body) > 4<<20 || len(review.inventory.Signature) != ed25519.SignatureSize {
+// Keep only the signed event bindings across witness callbacks.
+type approvedTeardownExport struct {
+	pins                teardownExportPins
+	inventory, approval string
+	issued, expires     int64
+}
+
+func (p teardownExportPins) verify(review teardownAssignmentReview, approvals [2][]byte) (*approvedTeardownExport, error) {
+	inv, scope := review.inventory, p.Scope
+	if len(inv.Body) > 4<<20 || len(inv.Signature) != ed25519.SignatureSize {
 		return nil, ErrConflict
 	}
-	scope := p.Scope
-	review.inventory = teardownSignedReview{Body: bytes.Clone(review.inventory.Body), Signature: bytes.Clone(review.inventory.Signature)}
-	inv := review.inventory
 	statement, err := p.statement(review)
 	if err != nil {
 		return nil, err
@@ -73,14 +75,34 @@ func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins,
 	}
 	var c teardownproof.Claims
 	if !ed25519.Verify(scope.Key[:], inv.Body, inv.Signature) || json.Unmarshal(inv.Body, &c) != nil ||
+		c.Kind != teardownproof.Kind || c.Actor != scope.Actor || c.NodeID != scope.NodeID || c.InstallPlanSHA256 != scope.InstallPlanSHA256 ||
+		c.Generation.SHA256() != scope.GenerationSHA256 || c.Challenge != scope.Challenge || c.Snapshot != scope.Snapshot || c.QualificationChallengeID != scope.QualificationChallengeID ||
 		c.IssuedAt <= 0 || c.ExpiresAt <= c.IssuedAt || c.ExpiresAt-c.IssuedAt > 300 {
 		return nil, ErrConflict
 	}
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(c.ExpiresAt, 0))
+	digest, approval := sha256.Sum256(inv.Body), sha256.Sum256(statement)
+	return &approvedTeardownExport{pins: p, inventory: hex.EncodeToString(digest[:]), approval: hex.EncodeToString(approval[:]), issued: c.IssuedAt, expires: c.ExpiresAt}, nil
+}
+
+// Private final release check for a completed internal journal or witnessed
+// assignment review. No transport is installed. Keep the candidate private
+// until both signatures verify and the scoped disclosure event commits.
+func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins, review teardownAssignmentReview, approvals [2][]byte) (*teardownSignedReview, error) {
+	if ctx == nil || s == nil || s.db == nil || assignmentReviewExpired(ctx) || len(review.inventory.Body) > 4<<20 || len(review.inventory.Signature) != ed25519.SignatureSize {
+		return nil, ErrConflict
+	}
+	scope := p.Scope
+	review.inventory = teardownSignedReview{Body: bytes.Clone(review.inventory.Body), Signature: bytes.Clone(review.inventory.Signature)}
+	inv := review.inventory
+	approved, err := p.verify(review, approvals)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(approved.expires, 0))
 	defer cancel()
 	// Waiting for approvals can outlast the original observations. Rebuild
 	// the exact signed bytes from a fresh read, including assignment coverage.
-	body, err := s.teardownInventoryBody(ctx, scope, review.head, c.IssuedAt, c.ExpiresAt)
+	body, err := s.teardownInventoryBody(ctx, scope, review.head, approved.issued, approved.expires)
 	if err != nil {
 		return nil, err
 	}
@@ -115,10 +137,10 @@ func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins,
  AND pg_catalog.current_setting('synchronous_commit') IN ('on','remote_apply')`).Scan(&durable); err != nil || !durable {
 		return nil, ErrConflict
 	}
-	digest, approval := sha256.Sum256(inv.Body), sha256.Sum256(statement)
+
 	event := audit.Admin(scope.Actor, "node.inventory.export", audit.OutcomeSucceeded).Target("", scope.NodeID).Operation(scope.Challenge).
-		With("second_admin_id", p.SecondAdmin, "install_plan_sha256", scope.InstallPlanSHA256, "inventory_sha256", hex.EncodeToString(digest[:]), "approval_sha256", hex.EncodeToString(approval[:])).
-		WithExpectedHead(scope.Schema, p.Tip.Seq, p.Tip.Hash).WithCommitWindow(time.Unix(c.IssuedAt, 0), time.Unix(c.ExpiresAt, 0))
+		With("second_admin_id", p.SecondAdmin, "install_plan_sha256", scope.InstallPlanSHA256, "inventory_sha256", approved.inventory, "approval_sha256", approved.approval).
+		WithExpectedHead(scope.Schema, p.Tip.Seq, p.Tip.Hash).WithCommitWindow(time.Unix(approved.issued, 0), time.Unix(approved.expires, 0))
 	if err = audit.RecordAndCommit(ctx, tx, event); err != nil {
 		return nil, err
 	}
