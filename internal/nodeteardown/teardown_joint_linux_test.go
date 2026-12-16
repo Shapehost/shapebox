@@ -213,6 +213,8 @@ func jointComparator(t *testing.T, history jointHistory) {
 		var previous jointtest.PairedRefreshResponse
 		var candidate Plan
 		var retained pairedPlanEvidence
+		var record []byte
+		var recordPin [32]byte
 		refreshes := 0
 		for _, tc := range cases {
 			name := tc.name
@@ -290,6 +292,27 @@ func jointComparator(t *testing.T, history jointHistory) {
 				})
 				locked()
 				if name == "fresh comparison" {
+					must(err)
+					if retained != (pairedPlanEvidence{}) || candidate.Digest != "" {
+						t.Fatal("review state leaked across reload")
+					}
+					refuseRecord := func(raw []byte, pin [32]byte, original teardownproof.Installation) {
+						t.Helper()
+						plan, review, err := p.reopenPairedRecord(raw, pin, original)
+						if err == nil || !reflect.DeepEqual(plan, Plan{}) || review != (pairedPlanEvidence{}) || refreshes != 6 {
+							t.Fatal("invalid reload exposed a result")
+						}
+					}
+					wrong := recordPin
+					wrong[0] ^= 1
+					refuseRecord(record, wrong, originalInstall)
+					forged := bytes.Clone(record)
+					forged[pairedRecordOffset-1] ^= 1
+					refuseRecord(forged, sha256.Sum256(forged), originalInstall)
+					replaced := originalInstall
+					replaced.DataIdentity[0] ^= 1
+					refuseRecord(record, recordPin, replaced)
+					candidate, retained, err = p.reopenPairedRecord(record, recordPin, originalInstall)
 					must(err)
 					fetch := func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
 						locked()
@@ -383,6 +406,12 @@ func jointComparator(t *testing.T, history jointHistory) {
 						t.Fatal("accepted changed review", change)
 					}
 				}
+				checkPairedRecord(t, candidate, retained)
+				raw, err := encodePairedRecord(candidate, retained)
+				must(err)
+				recordPin = sha256.Sum256(raw)
+				record = restartPairedRecord(t, ctx, raw)
+				candidate, retained = Plan{}, pairedPlanEvidence{}
 			} else if name == "fresh comparison" {
 				if err != nil || !reflect.DeepEqual(plan, before) {
 					t.Fatal("fresh comparison changed blocked plan", err)

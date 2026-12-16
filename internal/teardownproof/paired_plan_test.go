@@ -3,6 +3,8 @@ package teardownproof
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -31,6 +33,15 @@ func TestPairedPlanMessage(t *testing.T) {
 		want = append(want, field[:]...)
 	}
 	want = append(want, public...)
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage := append([]byte("shapebox/teardown-paired-commitment/v1\x00"), want[len("shapebox/teardown-paired-plan/v1\x00"):]...)
+	commitment, err := r.PlanCommitment(p)
+	if err != nil || commitment != sha256.Sum256(append(storage, raw...)) {
+		t.Fatal("wrong record commitment", err)
+	}
 	want = append(want, observation...)
 	msg, err := r.PlanMessage(p, nonce)
 	if err != nil || !bytes.Equal(msg, want) {
@@ -58,6 +69,9 @@ func TestPairedPlanMessage(t *testing.T) {
 	changed := r
 	changed.SecondAdmin = r.Actor
 	refuse(changed, p, nonce)
+	if got, err := changed.PlanCommitment(p); err == nil || got != [32]byte{} {
+		t.Fatal("invalid authority commitment")
+	}
 	changed.SecondAdmin = "third"
 	noReplay(changed, p, nonce)
 	changed = r
@@ -76,6 +90,9 @@ func TestPairedPlanMessage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c = p
 			field[31] ^= 1
+			if got, err := r.PlanCommitment(c); err != nil || got == commitment {
+				t.Fatal("commitment lost field", name)
+			}
 			raw, err := r.PlanMessage(c, nonce)
 			if err != nil || ed25519.Verify(public, raw, sig) {
 				t.Fatal("changed pin did not produce distinct signing bytes", err)
