@@ -38,7 +38,7 @@ func (a inventoryAuthority) independentKeys() bool {
 // Only internal walk inputs. The export never selects these keys.
 type inventoryWalkKeys struct {
 	inventoryQualification
-	inventoryKey, witnessKey string
+	inventoryKey, witnessKey, revalidationKey string
 }
 
 // Check the independently selected execution key against the installed trust
@@ -47,6 +47,7 @@ type inventoryWalkKeys struct {
 func (q inventoryWalkKeys) trustedBy(raw []byte, node string) bool {
 	if !q.valid() || !inventoryPublicKeyValid(q.inventoryKey) ||
 		q.witnessKey != "" && (!inventoryPublicKeyValid(q.witnessKey) || q.witnessKey == q.inventoryKey) ||
+		q.revalidationKey != "" && (!inventoryPublicKeyValid(q.revalidationKey) || q.witnessKey == "" || q.revalidationKey == q.inventoryKey || q.revalidationKey == q.witnessKey) ||
 		!nodeID.MatchString(node) || !utf8.Valid(raw) {
 		return false
 	}
@@ -88,7 +89,7 @@ func (q inventoryWalkKeys) trustedBy(raw []byte, node string) bool {
 	for _, key := range append(retired, active) {
 		// Even an unselected active or retained verifier belongs to the
 		// execution authority and cannot serve as a review key.
-		if !inventoryPublicKeyValid(key) || keys[key] || key == q.inventoryKey || key == q.witnessKey {
+		if !inventoryPublicKeyValid(key) || keys[key] || key == q.inventoryKey || key == q.witnessKey || key == q.revalidationKey {
 			return false
 		}
 		keys[key] = true

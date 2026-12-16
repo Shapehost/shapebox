@@ -21,6 +21,9 @@ import (
 // retained command and simulated checkpoint. None of these inputs
 // is derived from the signed body by the node.
 type InventoryFixture struct {
+	Revalidation                                                                teardownproof.Revalidation
+	RevalidationKey                                                             ed25519.PublicKey
+	Revalidate                                                                  func(context.Context, [32]byte) (teardownproof.Revalidation, []byte, error)
 	Actor, NodeID, InstallPlanSHA256, GenerationSHA256, Challenge, ExportSHA256 string
 	QualificationChallengeID, QualificationReceiptSHA256, MachineIDHash         string
 	Snapshot                                                                    uint64
@@ -93,6 +96,9 @@ func checkInventoryFixture(t *testing.T, signed teardownproof.SignedReview, f In
 				return f.Fetch(ctx, node, nonce)
 			},
 		},
+	}
+	if f.Revalidation != (teardownproof.Revalidation{}) || f.RevalidationKey != nil || f.Revalidate != nil {
+		review.revalidation = &inventoryRevalidation{expected: f.Revalidation, key: f.RevalidationKey, fetch: f.Revalidate}
 	}
 	// Reconstruct the simulated local journals and terminals independently
 	// of the export, including the restarted head when present.
