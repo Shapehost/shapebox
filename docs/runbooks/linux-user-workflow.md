@@ -350,7 +350,10 @@ request before dispatch so a lost response is an explicit uncertain outcome,
 not an excuse to create another machine. It installs the initially absent exact
 package through the detached job above, checks its version, writes a unique `/data` marker and round-trips a
 64KiB file with released download state and independent SHA256. It then requires
-browser proof, stops and cold-starts through ordinary APIs, verifies changed
+browser proof of disconnect and reconnect. Before requesting stop, the CLI
+checks the original boot ID, package, marker and a fresh download of the
+original file. A mismatch retains the machine for inspection. The runner
+then stops and cold-starts through ordinary APIs, verifies changed
 incarnation/boot identity, rechecks package/data/file persistence, and requires
 cold browser proof. Foreign project inventory denial must be a real authorization
 response; network failure is not credited as isolation.
@@ -372,7 +375,9 @@ Inspect the private `result.json` for the following evidence.
   launch and delete to the second. Start must advance exactly one generation.
 - `guest_boot_ids.initial` and `guest_boot_ids.cold` must be distinct Linux
   boot UUIDs from the guest. Empty or malformed output fails the run.
-- Both `persistence` records must show `package_status` equal to
+  `guest_boot_ids.reconnected` must match `guest_boot_ids.initial`.
+- All three `persistence` entries (`initial`, `reconnected` and `cold`) must
+  show `marker_verified: true`, the original `file_sha256`, `package_status` equal to
   `install ok installed` and the requested `package_version`. A package
   removed with configuration files left behind may still have the same version.
 

@@ -171,7 +171,8 @@ class Fixture(Base):
                     return {'phase': 'committed'}
                 if action == 'file-download':
                     path = Path(args[-1])
-                    path.write_bytes(self.file)
+                    corrupt = failure == 'reconnect_file' and path.name == 'download-reconnected.bin'
+                    path.write_bytes(b'changed' if corrupt else self.file)
                     path.chmod(0o600)
                     return {'phase': 'released'}
                 if action in ('create', 'start'):
@@ -199,15 +200,19 @@ class Fixture(Base):
                 if failure == 'install': raise RuntimeError('incomplete install')
             def execute(self, argv, suffix, timeout_ms=30000):
                 if suffix.startswith('package-'):
+                    if failure == 'reconnect_package' and suffix == 'package-reconnected': return 'install ok installed\t2.10-4'
                     if failure == 'removed' and suffix == 'package-cold': return 'deinstall ok config-files\t2.10-3'
                     return 'install ok installed\t2.10-3'
                 if suffix.startswith('marker-'):
+                    if failure == 'reconnect_marker' and suffix == 'marker-reconnected': return 'other'
                     return '' if failure == 'persistence' and suffix == 'marker-cold' else self.report['run_id']
+                if failure == 'reconnect_boot' and suffix == 'boot-reconnected': return BOOT + '3'
                 if suffix == 'boot-cold':
                     return {'empty_boot': '', 'invalid_boot': 'partial', 'same_boot': BOOT + '1',
                             'nil_boot': '00000000-0000-0000-0000-000000000000'}.get(failure, BOOT + '2\n')
                 return BOOT + '1\n'
             def browser(self, phase, generation):
+                self.calls.append(('browser', phase, generation))
                 if failure == 'browser' or failure == 'postdelete_browser' and phase=='deleted': raise RuntimeError('missing receipt')
         return Run()
 
@@ -232,14 +237,36 @@ class Fixture(Base):
         self.assertTrue(run.report['completed']); self.assertTrue(run.report['machine_deletion_observed'])
 
         report = json.loads((self.work / 'result.json').read_text())
-        for phase in ('initial', 'cold'):
+        for phase in ('initial', 'reconnected', 'cold'):
             self.assertEqual(report['persistence'][phase]['package_status'], 'install ok installed')
             self.assertEqual(report['persistence'][phase]['package_version'], '2.10-3')
-        self.assertEqual(report['guest_boot_ids'], {'initial': BOOT + '1', 'cold': BOOT + '2'})
+            self.assertTrue(report['persistence'][phase]['marker_verified'])
+            self.assertEqual(report['persistence'][phase]['file_sha256'], report['file_sha256'])
+        transfers = [(action, Path(args[-1]).name) for action, args, _ in run.calls if action.startswith('file-')]
+        self.assertEqual(transfers, [('file-upload', 'upload.bin'), ('file-download', 'download-initial.bin'),
+                                     ('file-download', 'download-reconnected.bin'), ('file-download', 'download-cold.bin')])
+        self.assertEqual(report['guest_boot_ids'], {'initial': BOOT + '1', 'reconnected': BOOT + '1', 'cold': BOOT + '2'})
         for action, operation, launch, gen, state in [('create', OP, OP, 1, 'running'), ('stop', STOP, OP, 1, 'stopped'),
                                                       ('start', START, START, 2, 'running'), ('delete', DELETE, START, 2, 'deleted')]:
             self.assertEqual(report['lifecycle'][action], dict(operation_id=operation, current_operation_id=launch,
                                                                generation=gen, observed_state=state))
+
+    def test_reconnect_drift_retains_running_machine_before_stop(self):
+        for failure, reason in [('reconnect_boot', 'Guest boot changed'), ('reconnect_package', 'version differs'),
+                                ('reconnect_marker', 'marker differs'), ('reconnect_file', 'Download hash/release differs')]:
+            with self.subTest(failure=failure):
+                path = self.work / 'result.json'
+                path.unlink(missing_ok=True)
+                run = self.fake_run(failure)
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    run.run()
+                self.assertIn(('browser', 'initial', 1), run.calls)
+                self.assertFalse(any(action in ('stop', 'start', 'delete') for action, _, _ in run.calls))
+                report = json.loads(path.read_text())
+                self.assertEqual(report['stage'], 'reconnected_persistence')
+                self.assertEqual(set(report['persistence']), {'initial'})
+                self.assertFalse(report['completed'])
+                self.assertTrue(report['machine_may_remain'])
 
     def test_delete_on_old_incarnation_never_credits_cleanup(self):
         run = self.fake_run('stale_delete')
@@ -251,7 +278,7 @@ class Fixture(Base):
 
     def test_version_alone_cannot_prove_package_persistence(self):
         run = f.Workflow(self.c, self.work)
-        for phase in ('initial', 'cold'):
+        for phase in ('initial', 'reconnected', 'cold'):
             for status in ('deinstall ok config-files', 'install ok unpacked', 'install reinstreq installed'):
                 with self.subTest(phase=phase, status=status), patch.object(run, 'execute', return_value=status+'\t2.10-3'):
                     with self.assertRaisesRegex(RuntimeError, 'no longer installed'):

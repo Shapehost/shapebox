@@ -54,7 +54,16 @@ elif tool == 'clang':
     if 'clang-fails' in mode():
         sys.stderr.write('clang: error: fake failure\n'); sys.exit(1)
     target = [a for a in args if a.startswith('--target=')][0]
-    Path(after('-o')).write_text('ELF ' + target + ' ' + sha(args[-1]))
+    arch = target.split('=')[1].split('-')[0]
+    bits, machine = {'x86_64': (2, 62), 'aarch64': (2, 183), 'armv7a': (1, 40)}[arch]
+    if 'wrong-machine' in mode(): machine = 183 if arch == 'x86_64' else 62
+    if 'wrong-class' in mode(): bits = 3 - bits
+    header = bytearray(64 if bits == 2 else 52)
+    header[:7] = b'\x7fELF' + bytes([bits, 1, 1])
+    header[16:24] = bytes([3, 0, machine, 0, 1, 0, 0, 0])
+    Path(after('-o')).write_bytes(header + sha(args[-1]).encode())
+    if 'source-drift' in mode():
+        with open(args[-1], 'a') as f: f.write('// changed after compilation')
 elif tool == 'llvm-strip':
     pass
 elif tool == 'aapt2':
@@ -256,6 +265,19 @@ class SampleBuild(unittest.TestCase):
                 (self.sdk / 'fake-mode').unlink()
                 if word == 'mutate-input':
                     (self.sdk / 'platforms' / b.PLATFORM / 'android.jar').write_text('platform')
+
+    def test_native_build_checks_architecture_and_source(self):
+        for name, mode, reason in [('jni-durable', 'wrong-machine', 'ELF'),
+                                   ('arm-only', 'wrong-machine', 'ELF'),
+                                   ('jni-durable', 'wrong-class', 'ELF'),
+                                   ('jni-durable', 'source-drift', 'fixture input changed')]:
+            with self.subTest(fixture=name, mode=mode):
+                self.mode(mode)
+                out = self.base / (name + '-' + mode)
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    self.build(out.name, [name])
+                self.assertTrue((out / 'FAILED').exists())
+                self.assertFalse(list(out.glob('*.json')))
 
     def test_signed_apk_must_preserve_compiled_code(self):
         for name, mode in [('kotlin-durable', 'changed-dex'), ('jni-durable', 'changed-lib'),

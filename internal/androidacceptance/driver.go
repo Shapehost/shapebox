@@ -433,7 +433,9 @@ func (d *Driver) Run(ctx context.Context) *Report {
 	d.r = &Report{Version: 1, Kind: "android-managed-acceptance", RunID: d.RunID, TrackerTasks: tasks, StartedAt: d.start, Identity: map[string]string{}, RequestedCycle: d.Config.Cycles, Failures: []string{}, Teardown: map[string]any{}}
 	d.r.ClockToleranceMS = d.Config.ClockTolerance.Milliseconds()
 	for k, v := range d.Identity {
-		d.r.Identity[k] = v
+		if k != "runtime_acceptance_label" {
+			d.r.Identity[k] = v
+		}
 	}
 	sum := sha256.Sum256(d.Config.APK)
 	if d.Config.Cycles < 1 || len(d.Config.APK) == 0 || hex.EncodeToString(sum[:]) != d.Config.APKSHA256 {
@@ -533,12 +535,14 @@ func (d *Driver) stepTemplate(ctx context.Context) error {
 		return errStop
 	}
 	var t *machines.Template
+	matches := 0
 	for i := range list {
 		if list[i].ID == d.Config.TemplateID {
+			matches++
 			t = &list[i]
 		}
 	}
-	if !d.check("M6-01.template", "template discovery", "configured Android template is listed with typed Android actions", t != nil && t.AndroidActions && t.Android != nil, fmt.Sprintf("found=%t", t != nil)) {
+	if !d.check("M6-01.template", "template discovery", "configured Android template is listed exactly once with typed Android actions", matches == 1 && t.AndroidActions && t.Android != nil, fmt.Sprintf("matches=%d", matches)) {
 		return errStop
 	}
 	shape := hostruntime.AndroidRuntimeShape()
@@ -547,9 +551,22 @@ func (d *Driver) stepTemplate(ctx context.Context) error {
 		fmt.Sprintf("%+v", t.Spec.RuntimeProfile))
 	d.templatePolicyID = t.Spec.ArtifactPolicyID
 	l := t.Android.Limitations
-	d.check("M6-05.limitations", "ADB exposure policy", "raw_adb=false, adb_exposure=guest_loopback_only, x86_64 only, no Google services", !l.RawADB && l.ADBExposure == "guest_loopback_only" && reflect.DeepEqual(l.NativeABIs, []string{"x86_64"}) && !l.GooglePlayServices && !l.ARMTranslation, fmt.Sprintf("raw_adb=%t exposure=%s abis=%v", l.RawADB, l.ADBExposure, l.NativeABIs))
-	d.check("M6-03.template_disclosure", "fork disclosure", "fixed fork disclosure, snapshot disks and writable mounts", reflect.DeepEqual(t.Android.ForkDisclosure, androidruntime.AndroidForkDisclosure()) && reflect.DeepEqual(t.Android.SnapshotDisks, androidruntime.SnapshotDisks()) && reflect.DeepEqual(t.Android.WritableMounts, androidruntime.WritableMounts()), fmt.Sprintf("copied=%v disks=%v", t.Android.ForkDisclosure.Copied, t.Android.SnapshotDisks))
-	d.r.Identity["runtime_acceptance_label"] = l.RuntimeAcceptance
+	// Only a reviewed release can change the acceptance label. Do not copy
+	// an unverified label from template discovery into the run identity.
+	limitsMatch := reflect.DeepEqual(l, androidruntime.TemplateLimitations())
+	if d.check("M6-05.limitations", "Android compatibility", "decoded limitations match the release, including ADB isolation, ABI support and acceptance label", limitsMatch,
+		fmt.Sprintf("version=%d raw_adb=%t play_store=%t play_integrity=%t matches_release=%t", l.Version, l.RawADB, l.PlayStore, l.PlayIntegrity, limitsMatch)) {
+		d.r.Identity["runtime_acceptance_label"] = l.RuntimeAcceptance
+	}
+	// Recovery prefers the top-level disclosure. The Android panel and
+	// older servers use the nested one.
+	want := androidruntime.AndroidForkDisclosure()
+	nested := reflect.DeepEqual(t.Android.ForkDisclosure, want)
+	top := t.ForkDisclosure == nil || reflect.DeepEqual(*t.ForkDisclosure, want)
+	disks := reflect.DeepEqual(t.Android.SnapshotDisks, androidruntime.SnapshotDisks())
+	mounts := reflect.DeepEqual(t.Android.WritableMounts, androidruntime.WritableMounts())
+	d.check("M6-03.template_disclosure", "fork disclosure", "fixed Android disclosure in the Android block and at top level when present, exact snapshot disks and writable mounts",
+		nested && top && disks && mounts, fmt.Sprintf("nested_ok=%t top_present=%t top_ok=%t disks_ok=%t mounts_ok=%t", nested, t.ForkDisclosure != nil, top, disks, mounts))
 	return d.since(mark)
 }
 

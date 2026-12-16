@@ -165,6 +165,19 @@ def badging_native_code(badging):
     return []
 
 
+def check_native_header(path, abi):
+    """Check the stripped library itself, independently of its APK directory."""
+    # ELF class and e_machine for EM_X86_64, EM_AARCH64 and EM_ARM.
+    elf_class, machine = {'x86_64': (2, 62), 'arm64-v8a': (2, 183), 'armeabi-v7a': (1, 40)}[abi]
+    size = 64 if elf_class == 2 else 52
+    with path.open('rb') as stream:
+        header = stream.read(size)
+    # Little endian, current ELF version, shared object (ET_DYN).
+    if (len(header) != size or header[:7] != b'\x7fELF' + bytes([elf_class, 1, 1]) or
+            header[16:24] != bytes([3, 0, machine, 0, 1, 0, 0, 0])):
+        raise RuntimeError('unexpected ELF header for ' + abi)
+
+
 def build_one(name, spec, root, tc, out, run, scratch):
     source = (root / spec['source']).resolve()
     sources = sorted((source / 'src').rglob('*.kt' if spec['language'] == 'kotlin' else '*.java'))
@@ -175,6 +188,7 @@ def build_one(name, spec, root, tc, out, run, scratch):
     for p in owned:
         if not p.is_file():
             raise ValueError('missing fixture input ' + str(p))
+    source_pins = {str(p.relative_to(source)): digest(p) for p in owned}
     work = scratch / name
     classes, tests, dex = work / 'classes', work / 'tests', work / 'dex'
     for d in (classes, tests, dex):
@@ -206,6 +220,7 @@ def build_one(name, spec, root, tc, out, run, scratch):
             '-Wl,-soname,lib' + spec['library'] + '.so', '-Wl,--build-id=none', '-Wl,-z,max-page-size=16384',
             '-o', lib, native[0])
         run(tc.strip, '--strip-all', lib)
+        check_native_header(lib, abi)
         libs['lib/' + abi + '/' + lib.name] = lib
     # Pin D8 and stripped NDK outputs before packaging. The v2 signature
     # authenticates the signed APK, even if packaging changed its code.
@@ -252,7 +267,7 @@ def build_one(name, spec, root, tc, out, run, scratch):
             'permissions': [], 'native_abis': list(spec['abis']),
             'native_libs_sha256': {entry: compiled[entry][1] for entry in sorted(libs)},
             'apk_sha256': digest(apk), 'apk_bytes': apk.stat().st_size, 'payload_sha256': payload,
-            'source_sha256': {str(p.relative_to(source)): digest(p) for p in owned},
+            'source_sha256': source_pins,
             'test_output': test_output, 'certificate_verification': certificate}
 
 
@@ -282,6 +297,10 @@ def build(root, sdk, jdk, ndk, kotlinc, out, names=None):
             p.unlink()
         if any(digest(Path(path)) != pin for path, pin in pins.items()):
             raise RuntimeError('build input changed')
+        for name, receipt in receipts.items():
+            source = root / FIXTURES[name]['source']
+            if any(digest(source / path) != pin for path, pin in receipt['source_sha256'].items()):
+                raise RuntimeError(name + ': fixture input changed')
         common = {'builder_sha256': pins[str(builder)], 'build_tools': BUILD_TOOLS, 'platform': PLATFORM,
                   'ndk_revision': NDK_REVISION, 'kotlin_version': KOTLIN_VERSION, 'min_api': int(MIN_API),
                   'runtime_inputs_sha256': {str(p): pins[str(p)] for p in tc.inputs},

@@ -128,6 +128,19 @@ func (a fakeAPI) Templates(ctx context.Context) ([]machines.Template, error) {
 		ArtifactPolicyID: "policy", RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(),
 		VCPUs: shape.VCPUs, MemoryMiB: shape.MemoryMiB, OverheadMiB: shape.OverheadMiB, DiskMiB: shape.DiskMiB, SnapshotMiB: shape.SnapshotMiB},
 		Android: &machines.AndroidTemplate{Limitations: androidruntime.TemplateLimitations(), SnapshotDisks: androidruntime.SnapshotDisks(), WritableMounts: androidruntime.WritableMounts(), ForkDisclosure: androidruntime.AndroidForkDisclosure()}}
+	if !a.w.on("legacy_disclosure") {
+		top := androidruntime.AndroidForkDisclosure()
+		if a.w.on("template_linux_disclosure") {
+			top = machines.LinuxForkDisclosure()
+		}
+		if a.w.on("template_wrong_reset") {
+			top.Reset = append(top.Reset, "android_device_identifiers")
+		}
+		t.ForkDisclosure = &top
+	}
+	if a.w.on("template_duplicate") {
+		return []machines.Template{t, t}, nil
+	}
 	if a.w.on("template_missing") {
 		t.ID = "other"
 	}
@@ -1269,6 +1282,29 @@ func TestProbeLifecycleContinuity(t *testing.T) {
 			r := run(t, map[string]int{tc.fault: at}, 2)
 			if r.Passed || !failedIDs(r)[tc.assertion] || len(r.Cycles) != tc.cycles || r.Teardown["passed"] != true {
 				t.Fatalf("passed=%t cycles=%d failures=%v teardown=%v", r.Passed, len(r.Cycles), r.Failures, r.Teardown["passed"])
+			}
+		})
+	}
+}
+
+func TestTemplateForkDisclosureSelection(t *testing.T) {
+	for _, fault := range []string{"template_linux_disclosure", "template_wrong_reset", "template_duplicate", "legacy_disclosure"} {
+		t.Run(fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults[fault] = -1
+			r := driver(w, 2).Run(context.Background())
+			if fault == "legacy_disclosure" {
+				if !r.Passed {
+					t.Fatalf("nested-only disclosure rejected: %v", r.Failures)
+				}
+				return
+			}
+			id := "M6-03.template_disclosure"
+			if fault == "template_duplicate" {
+				id = "M6-01.template"
+			}
+			if r.Passed || !failedIDs(r)[id] || w.hits["create"] != 0 {
+				t.Fatalf("expected %s before create, got failures %v, creates %d", id, r.Failures, w.hits["create"])
 			}
 		})
 	}

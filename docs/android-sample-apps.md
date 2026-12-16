@@ -138,6 +138,22 @@ builder, tools and runtime inputs also matched. A fresh offline build
 reproduced all three payload hashes above and passed both JVM model tests.
 The temporary rebuild was removed and build-a remains unchanged.
 
+On 2026-12-16, the [builder](../scripts/lab/build_android_sample_apks.py)
+with SHA-256 `c6c4e42badb555561f0bab93c1be1254f6fcf82f34185c26a94217668afd6e13`
+reproduced all three payload hashes using the installed toolchain. Each APK
+had the same ZIP entries as its pinned counterpart and every decompressed
+entry matched byte for byte. All three original signed file hashes matched
+the table and apksigner verified each original v2 signature. The temporary
+rebuild was removed.
+
+The builder now checks each stripped library's ELF class and machine against
+its intended ABI before packaging. It also hashes each fixture's inputs
+before compilation and compares them again before writing receipts. All 14
+offline builder tests passed, including refusals for a different CPU, wrong
+word size and source changes after compilation. Loading JNI code on Android,
+checking the UI and measuring persistence through fork, restart and repeated
+resume still require the installed drill.
+
 ## Offline native storage check
 
 On 2026-12-14, the [host test](../fixtures/android-jni-durable/tests/NativeStoreTest.java)

@@ -17,15 +17,29 @@ import (
 // Exercise the post-relay check independently of the five-second idle poll.
 // A caller authorized when the read started can lose access before reply.
 func TestTerminalGatewayPermissionChangeDuringRead(t *testing.T) {
+	checkTerminalPermissionChange(t, terminalFrame{Op: "read", MaxBytes: 128})
+}
+
+func TestTerminalGatewayPermissionChangeDuringMutation(t *testing.T) {
+	for _, frame := range []terminalFrame{
+		{Op: "input", Sequence: 1, Data: []byte("x")},
+		{Op: "resize", Sequence: 1, Rows: 30, Cols: 100},
+	} {
+		t.Run(frame.Op, func(t *testing.T) { checkTerminalPermissionChange(t, frame) })
+	}
+}
+
+func checkTerminalPermissionChange(t *testing.T, frame terminalFrame) {
+	t.Helper()
 	for _, change := range []string{"unchanged", "remove", "demote"} {
 		t.Run(change, func(t *testing.T) {
-			waitExpiry := os.Getenv("SHAPEBOX_TERMINAL_LEASE_EXPIRY") == "1" && change != "unchanged"
+			waitExpiry := frame.Op == "read" && os.Getenv("SHAPEBOX_TERMINAL_LEASE_EXPIRY") == "1" && change != "unchanged"
 			if waitExpiry {
 				t.Parallel()
 			}
-			reading, release := make(chan struct{}), make(chan struct{})
-			f, machine, ctx, exchanges, _ := terminalGatewayWithReadGate(t, func(ctx context.Context) {
-				close(reading)
+			dispatched, release := make(chan struct{}), make(chan struct{})
+			f, machine, ctx, exchanges, _ := terminalGatewayWithGate(t, frame.Op, func(ctx context.Context) {
+				close(dispatched)
 				select {
 				case <-release:
 				case <-ctx.Done():
@@ -42,7 +56,7 @@ func TestTerminalGatewayPermissionChangeDuringRead(t *testing.T) {
 			var created struct {
 				Terminal machines.TerminalSession `json:"terminal"`
 			}
-			terminalPOST(t, f, base, token, `{"key":"read-boundary","open_spec":{"rows":24,"cols":80,"idle_timeout_ms":60000,"max_lifetime_ms":120000}}`, 202, &created)
+			terminalPOST(t, f, base, token, `{"key":"permission-boundary","open_spec":{"rows":24,"cols":80,"idle_timeout_ms":60000,"max_lifetime_ms":120000}}`, 202, &created)
 			path := base + "/" + created.Terminal.ID
 			const body = `{"mode":"control"}`
 			var issue struct {
@@ -61,13 +75,13 @@ func TestTerminalGatewayPermissionChangeDuringRead(t *testing.T) {
 				t.Fatal("missing initial lease", err)
 			}
 			before := exchanges.Load()
-			if err := terminalWrite(ctx, c, terminalFrame{Op: "read", MaxBytes: 128}); err != nil {
+			if err := terminalWrite(ctx, c, frame); err != nil {
 				t.Fatal(err)
 			}
 			select {
-			case <-reading:
+			case <-dispatched:
 			case <-ctx.Done():
-				t.Fatal("read was not dispatched")
+				t.Fatal(frame.Op, "was not dispatched")
 			}
 			if change != "unchanged" {
 				revoke()
@@ -75,8 +89,18 @@ func TestTerminalGatewayPermissionChangeDuringRead(t *testing.T) {
 			close(release)
 			if change == "unchanged" {
 				var output guestpty.Result
-				if err := terminalRead(ctx, c, &output); err != nil || string(output.Data) != "private-terminal-output" || output.WriterLease != "" {
-					t.Fatal("expected ordinary read output", err)
+				wantData := ""
+				if frame.Op == "read" {
+					wantData = "private-terminal-output"
+				}
+				if err := terminalRead(ctx, c, &output); err != nil || output.Status != "running" || string(output.Data) != wantData || output.WriterLease != "" {
+					t.Fatal(frame.Op, "expected ordinary response", err)
+				}
+				if frame.Op != "read" && output.NextSequence != frame.Sequence+1 {
+					t.Fatal("missing mutation acknowledgement")
+				}
+				if frame.Op == "resize" && (output.Rows != frame.Rows || output.Cols != frame.Cols) {
+					t.Fatal("unexpected resize result")
 				}
 			} else {
 				// Do not drain messages on the way to a close. Even one frame is a failure.
@@ -125,6 +149,19 @@ func TestTerminalGatewayPermissionChangeDuringRead(t *testing.T) {
 							}
 						}
 					})
+				}
+			}
+			if frame.Op != "read" {
+				var sequence int64
+				if err := f.db.QueryRowContext(ctx, `SELECT idle_input_sequence FROM terminal_sessions WHERE id=$1`, created.Terminal.ID).Scan(&sequence); err != nil {
+					t.Fatal(err)
+				}
+				var want int64
+				if frame.Op == "input" && change == "unchanged" {
+					want = 1
+				}
+				if sequence != want {
+					t.Fatalf("idle input sequence %d, want %d", sequence, want)
 				}
 			}
 			if exchanges.Load() != before+1 {

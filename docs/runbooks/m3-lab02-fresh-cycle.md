@@ -1084,7 +1084,7 @@ against their respective current tables. Needs P-8 and A.
    `project_id` TARGET, `foreign_project_id` FOREIGN, `template_id` from D.7,
    `package hello`, `package_version 2.10-3build1`, `deadline_seconds 3600`.
 5. `operator.conf` from the example: `INSTALL_DIR=$P`, `VMCTL=$V`,
-   `VMCTL_SHA256=VMCTL_MAC`, `RUNNER_CHECKOUT=$K`, `RUNNER_SHA256=e80041f8ac5fd48b3d51d6d0b5cde2ed7e564509aab1480157c4a5b90a811356`,
+   `VMCTL_SHA256=VMCTL_MAC`, `RUNNER_CHECKOUT=$K`, `RUNNER_SHA256=AWAITING`,
    `RUNNER_CONFIG=$L/workflow.json`, `STAGE_DIR=$L/executor`, `LOG_DIR=$L`,
    `WORK_DIR=$L/run-1`; the gate and slot values exactly as the example
    (`headroom`, 2048, 3, 60, 1.00, the observed long-lived containers,
