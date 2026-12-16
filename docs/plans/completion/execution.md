@@ -3678,3 +3678,27 @@ recovery and permission to remove archived records remain outstanding.
   passed with PostgreSQL and MinIO under the race detector. The node
   revocation test again confirmed independent storage access persists.
   Remote suspend remains disabled. No real guest memory was uploaded.
+
+### Two-admin exports and stop verification on 16 December
+
+The owner requires [two active platform administrators](../../design/teardown-inventory-issuer.md#two-administrators-for-each-export)
+to approve the same combined history export. At `b1870a286` and
+`e95c3ed90`, the requester counts as one administrator. Both signatures
+bind the installation, node, inventory and audit tip. The transaction
+requires durable PostgreSQL settings before releasing the bytes. Two
+concurrent requests produced one event and one release. Trusted administrator
+key registration, transport and independent witness refresh remain open.
+This approval does not authorize removal.
+
+The owner also requires [fresh control-plane approval](../../design/authorized-stop-retry.md#single-use-approval)
+for one disk verification retry by the original helper. At `16d7ce9f2`,
+one of sixteen simultaneous deliveries consumed the challenge. A new
+signature could not replenish it. No second shutdown is permitted. The
+private check has no delivery path. Automatic retries remain disabled
+pending physical revalidation, installed timing and recovery evidence.
+
+At `4feda6948`, four PostgreSQL integration tests each passed three times
+under the race detector. The audit and execution grant race suites passed.
+Ten isolated Linux ARM64 tests covering shutdown, stop, source verification
+and challenge consumption passed three times each. These separate fixtures
+do not establish installed recovery. INS-46 and LNX-24 remain open.
