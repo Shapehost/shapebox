@@ -5051,3 +5051,23 @@ macOS ARM64. Both skipped Linux canaries passed in an isolated Linux
 ARM64 container. Ordinary and integration vet passed. The diagnostic
 cannot detect a constant offset between hosts. Independent clock
 measurements and an uninterrupted installed soak remain outstanding.
+
+### Dedicated preview stream withdrawal
+
+At `4c21c5bb0`, the [dedicated stream](../../../internal/previeworigin/customer_duplex.go)
+ran the idle monitor and both traffic directions together. In the first
+implementation, attachment refusal, generation mismatch and expiry
+could close TLS before attachment cancellation. Probes on both transports
+now check cancellation at close. Six cases passed five shuffled race
+runs, including blocked writes in both directions and idle withdrawal.
+
+The [PostgreSQL fixture](../../../internal/previeworigin/customer_duplex_integration.go)
+exchanged request and response markers over one TLS connection. It waited
+for withdrawal to commit before the next proof lookup so a competing
+writer alone could not explain refusal. The lookup denied the binding,
+the attachment was cancelled, both workers exited and both peers read
+EOF without pending bytes. The TLS and withdrawal tests passed twice
+with the race detector on PostgreSQL 16.16. The disposable server stopped.
+The origin race suite and both vet configurations for origin and machines
+passed. This in-memory stream does not exercise installed HTTP framing,
+WebSocket negotiation, relay release or withdrawal across replicas.
