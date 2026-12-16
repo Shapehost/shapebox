@@ -4,6 +4,7 @@ package machines
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -39,12 +40,7 @@ func TestCheckpointResumeDeleteCommitRace(t *testing.T) {
 				if err := gate.QueryRowContext(ctx, "SELECT pg_backend_pid() FROM machine_checkpoints WHERE id=$1 FOR UPDATE", cp.ID).Scan(&pid); err != nil {
 					t.Fatal(err)
 				}
-				type result struct {
-					op     CheckpointOperation
-					replay bool
-					err    error
-				}
-				admit := func(store *Store, action string) (r result) {
+				admit := func(store *Store, action string) (r checkpointAdmissionResult) {
 					if action == "resume" {
 						r.op, r.replay, r.err = store.Resume(ctx, "operator", execProject, machine, action)
 					} else {
@@ -52,51 +48,12 @@ func TestCheckpointResumeDeleteCommitRace(t *testing.T) {
 					}
 					return r
 				}
-				start := func(store *Store, action string, blocker int) (<-chan result, int) {
-					t.Helper()
-					done := make(chan result, 1)
-					go func() { done <- admit(store, action) }()
-					for {
-						var waiter int
-						if err := db.QueryRowContext(ctx, `SELECT COALESCE(min(pid),0) FROM pg_stat_activity
- WHERE application_name=current_setting('application_name') AND $1=ANY(pg_blocking_pids(pid))`, blocker).Scan(&waiter); err != nil {
-							t.Fatal(err)
-						}
-						if waiter != 0 {
-							return done, waiter
-						}
-						select {
-						case r := <-done:
-							t.Fatalf("%s returned before lock wait: %v", action, r.err)
-						case <-time.After(5 * time.Millisecond):
-						}
-					}
-				}
 				second := "resume"
 				if first == "resume" {
 					second = "delete"
 				}
 				committed := outcome == "lost_ack"
-				a, holder := start(unconfirmedRelease(t, ctx, s, committed), first, pid)
-				b, _ := start(s, second, holder)
-				if err := gate.Rollback(); err != nil {
-					t.Fatal(err)
-				}
-				one, two := <-a, <-b
-				checkRecoveryError(t, first, one.err, one.op, one.replay)
-				winner, loser := second, first
-				if committed {
-					winner, loser = first, second
-					if !errors.Is(two.err, ErrConflict) || two.replay || two.op.ID != "" {
-						t.Fatal("competing admission after lost acknowledgement", two.err)
-					}
-				} else if two.err != nil || two.replay || two.op.ID != cp.ID {
-					t.Fatal("waiting request after rollback", two.err)
-				}
-				if got := admit(s, loser); !errors.Is(got.err, ErrConflict) || got.replay || got.op.ID != "" {
-					t.Fatal("losing retry admitted", got.err)
-				}
-				got := admit(s, winner)
+				winner, got := raceCheckpointAdmissions(t, ctx, s, gate, pid, first, second, committed, admit)
 				if got.err != nil || !got.replay || got.op.ID != cp.ID {
 					t.Fatal("winning retry did not replay the same checkpoint", got.err)
 				}
@@ -139,4 +96,63 @@ func TestCheckpointResumeDeleteCommitRace(t *testing.T) {
 			})
 		}
 	}
+}
+
+type checkpointAdmissionResult struct {
+	op     CheckpointOperation
+	replay bool
+	err    error
+}
+
+// Hold the first admission at the caller's row lock and wait for the second
+// to block on the first. Only the first admission loses its commit response.
+// Return the durable winner and its replay for command-specific checks.
+func raceCheckpointAdmissions(t *testing.T, ctx context.Context, s *Store, gate *sql.Tx, pid int,
+	first, second string, committed bool, admit func(*Store, string) checkpointAdmissionResult,
+) (string, checkpointAdmissionResult) {
+	t.Helper()
+	start := func(store *Store, action string, blocker int) (<-chan checkpointAdmissionResult, int) {
+		t.Helper()
+		done := make(chan checkpointAdmissionResult, 1)
+		go func() { done <- admit(store, action) }()
+		for {
+			var waiter int
+			if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(min(pid),0) FROM pg_stat_activity
+ WHERE application_name=current_setting('application_name') AND $1=ANY(pg_blocking_pids(pid))`, blocker).Scan(&waiter); err != nil {
+				t.Fatal(err)
+			}
+			if waiter != 0 {
+				return done, waiter
+			}
+			select {
+			case r := <-done:
+				t.Fatalf("%s returned before lock wait: %v", action, r.err)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}
+	a, holder := start(unconfirmedRelease(t, ctx, s, committed), first, pid)
+	b, _ := start(s, second, holder)
+	if err := gate.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	one, two := <-a, <-b
+	checkRecoveryError(t, first, one.err, one.op, one.replay)
+	winner, loser := second, first
+	if committed {
+		winner, loser = first, second
+		if !errors.Is(two.err, ErrConflict) || two.replay || two.op.ID != "" {
+			t.Fatal("waiting action after lost acknowledgement", two.err)
+		}
+	} else if two.err != nil || two.replay || two.op.ID == "" {
+		t.Fatal("waiting action after rollback", two.err)
+	}
+	if r := admit(s, loser); !errors.Is(r.err, ErrConflict) || r.replay || r.op.ID != "" {
+		t.Fatal("losing retry admitted", r.err)
+	}
+	retry := admit(s, winner)
+	if !committed && retry.op.ID != two.op.ID {
+		t.Fatal("waiting request changed checkpoint on replay")
+	}
+	return winner, retry
 }
