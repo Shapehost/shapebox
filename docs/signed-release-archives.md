@@ -227,7 +227,10 @@ The [Go comparison](../scripts/lab/release_source_go.py) checks all five
 programs against `go.sum` from local Git at the release commit. Each
 document must match the current producer's source statements in both
 `creationInfo.comment` and the binary package's `sourceInfo`. A second
-revision in either statement fails comparison. Each Go module
+revision in either statement fails comparison. The checker also compares
+the document name and namespace with the described program, version,
+target and SHA-256. It treats the namespace as an identifier and never
+requests its URL. Each Go module
 must have its full module hash, a matching static link in each consuming
 program's SPDX document and a matching combined notice row. The standard
 library must appear for every program. The checker compares recognized

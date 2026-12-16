@@ -27,7 +27,9 @@ def creation(commit):
 
 
 def inventory(name):
-    packages = [dict(name='bin/' + name, SPDXID='root',
+    digest = 'c' * 64
+    packages = [dict(name='bin/' + name, SPDXID='root', versionInfo='v1.0.0',
+                     checksums=[dict(algorithm='SHA256', checksumValue=digest)],
                      sourceInfo=f'Go main module github.com/shapehost/shapebox built from source commit {REV} with go1.27.3 (CGO disabled, trimpath).'),
                 dict(name='go', versionInfo='go1.27.3', SPDXID='stdlib')]
     if name in ('node-agent', 'shapebox'):
@@ -38,7 +40,10 @@ def inventory(name):
                        comment='License file(s) recognized by heuristic text match, not legal review: BSD-3-Clause.')
     edges = [dict(relationshipType='STATIC_LINK', spdxElementId='root', relatedSpdxElement=p['SPDXID'])
              for p in packages[1:]]
-    return dict(creationInfo=creation(REV), SPDXID='document', spdxVersion='SPDX-2.3', packages=packages, relationships=edges)
+    return dict(creationInfo=creation(REV), SPDXID='document', spdxVersion='SPDX-2.3',
+                name=f'shapebox-v1.0.0-linux-amd64-{name}',
+                documentNamespace=f'https://spdx.invalid/shapebox/v1.0.0/{name}/{digest}',
+                packages=packages, relationships=edges)
 
 
 class GoNotices(unittest.TestCase):
@@ -87,6 +92,24 @@ class GoNotices(unittest.TestCase):
                     else:
                         root['sourceInfo'] = source.replace('shapebox', 'other')
                 with self.subTest(binary=binary, field=field), self.assertRaisesRegex(ValueError, 'SPDX source'):
+                    self.check(**{binary: doc})
+
+    def test_spdx_document_identity_matches_its_binary(self):
+        for binary in BINS:
+            doc = inventory(binary)
+            ns = doc['documentNamespace']
+            for field, value in [('name', doc['name'].replace('linux', 'other')),
+                                 ('documentNamespace', None),
+                                 ('documentNamespace', ns.replace('c' * 64, 'd' * 64)),
+                                 ('documentNamespace', ns.replace('v1.0.0', 'v1.0.1')),
+                                 ('documentNamespace', ns.replace('/' + binary + '/', '/other/'))]:
+                with self.subTest(binary=binary, value=value), self.assertRaisesRegex(ValueError, 'SPDX document'):
+                    self.check(**{binary: dict(doc, **{field: value})})
+            root = doc['packages'][0]
+            checksum, = root['checksums']
+            for bad in (None, [], [None], [checksum, checksum], [dict(checksum, algorithm='SHA1')]):
+                root['checksums'] = bad
+                with self.subTest(binary=binary, bad=bad), self.assertRaises(ValueError):
                     self.check(**{binary: doc})
 
     def test_missing_duplicate_or_wrong_static_link(self):

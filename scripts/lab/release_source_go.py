@@ -1,7 +1,7 @@
 """Cross-check format 4 Go package inventories against notices and source go.sum."""
 import re
 
-from release_source_manifest import BINARIES
+from release_source_manifest import BINARIES, _version
 from release_source_notices import LICENCES, TOOLCHAIN, _document, _index, check_binary_source
 
 _BROWSER = {component for component, _ in LICENCES.values()}
@@ -30,6 +30,19 @@ def _linked(doc, binary, commit, sums):
     _index([doc, *packages.values()], 'SPDXID')
     root = packages.pop('bin/' + binary, {})
     check_binary_source(doc, root, commit)
+    # The current producer uses the program's SHA-256 in the namespace.
+    # Check the identifier locally. The reserved .invalid URL is never fetched.
+    version = root.get('versionInfo')
+    checksums = root.get('checksums')
+    if not _version(version) or not isinstance(checksums, list) or len(checksums) != 1:
+        raise ValueError('missing SPDX binary identity')
+    checksum = checksums[0]
+    digest = checksum.get('checksumValue') if isinstance(checksum, dict) else None
+    if (not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest)
+            or checksum.get('algorithm') != 'SHA256'
+            or doc.get('name') != f'shapebox-{version}-linux-amd64-{binary}'
+            or doc.get('documentNamespace') != f'https://spdx.invalid/shapebox/{version}/{binary}/{digest}'):
+        raise ValueError('inconsistent SPDX document identity')
     edges = doc.get('relationships')
     if not isinstance(edges, list) or 'go' not in packages:
         raise ValueError('unexpected binary source or missing Go package')
