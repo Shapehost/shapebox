@@ -4243,3 +4243,25 @@ util-linux 2.38.1 `fincore` check reported 8,192 resident bytes for a
 page. Boot tests used a simulated jailer. The pipe exchange does not
 establish an authenticated guest observation or an actual service crash.
 Both installed drills remain open.
+
+## Snapshot wait duration and terminal observation on 16 December
+
+At `e4e1d4947`, the [soak report](../../runbooks/soak.md) counts
+elapsed time with at least two successful client waits after snapshot
+admission. It reports each runner's full steady interval and the shared
+window separately, including overlap during pressure commands. The
+72-hour recording was synthetic. Installed soak and simultaneous
+physical copy evidence remain open.
+
+Across the soak, harness and guest protocol packages, 513 tests and
+subtests passed with the race detector. Both skipped Linux canaries
+passed twice in isolated Linux ARM64 alongside pressure and snapshot
+checks. All 13 paired snapshot and publication restore fixture tests
+passed there.
+
+The [terminal probe](../../runbooks/m3-installed-fault-matrix.md)
+at `241a13890` exercised two challenges against the Python observer.
+The equivalent source at `64a01edb5` passed eight isolated Linux ARM64
+runs with a real pending PTY write, including three under the race
+detector. Process status was simulated. BRW-25 still needs an
+authenticated installed observation and a real disposable service crash.
