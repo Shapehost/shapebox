@@ -124,3 +124,19 @@ Supply versioned evidence for [L17](../plans/completion/delegation.md#l17)
 and independent [X13 compatibility review](../plans/completion/integrations.md#x13).
 An offline policy test covers selection only. Public qualification still
 requires an approved endpoint, exposure window and installed browser run.
+
+## Offline control comparison on 16 December
+
+The [private comparison](../../internal/previeworigin/customer_control.go)
+at `cfc21c30a` issues a random challenge for the installation, project,
+binding, generation, exact base origin and validity window. The TXT owner
+is `_shapebox-preview` under that base. A caller supplies the current
+binding, time and a direct authoritative observation. A matching answer
+must contain exactly one value and fall within the window. Copies of the
+same challenge share one successful verification in memory.
+
+The origin package passed three race-enabled runs, including simultaneous
+attempts, expiry, a changed port, changed project and an earlier TXT value.
+No DNS request or record change occurred. Authoritative collection, trusted
+time, durable consumption across restarts and replicas, and live binding
+revocation remain open. The receipt cannot activate a domain.

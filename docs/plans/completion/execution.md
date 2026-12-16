@@ -4646,3 +4646,19 @@ All 104 observer tests for the G5 revision at `9bab7e8b3` passed together
 on macOS with Bash 3.2 when the relocated fixture used a private temporary
 directory without spaces. The observer payload stayed unchanged. This
 test result grants no lab access or installed verification.
+
+## Stop completion and customer preview evidence on 16 December
+
+At `f92bd71b6` the first stop completion after a successful boot requires
+compute to remain held. The [PostgreSQL regression](../../../internal/machines/stop_shutdown_integration_test.go)
+confirmed that a premature release left the operation pending without
+transitions or outbox events. Failed startup preserved its earlier
+release time. Eleven race-enabled tests passed, including historical
+replay, deletion, cold restart and resumed checkpoint cleanup.
+
+The [independent client](../../design/independent-client-review.md#terminal-and-preview-combinations-on-16-december)
+passed all four terminal and preview combinations three times. Both
+disposable PostgreSQL servers stopped. The [control comparison](../../design/customer-preview-domains.md#offline-control-comparison-on-16-december)
+accepted a single matching TXT observation across concurrent callers.
+Integration vet passed for machines, httpapi and previeworigin. No public
+gateway, customer domain or delegated access was enabled.

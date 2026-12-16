@@ -117,3 +117,31 @@ assert o["ID"]==op and o["ProjectID"]==project and "Revision" in o and "Status" 
 assert "DesiredState" in o and "ObservedState" in o
 assert get("/v1/projects/foreign/operations/"+op,404)["error"]=="not_found"
 ```
+
+## Terminal and preview combinations on 16 December
+
+The [committed fixture](../../internal/httpapi/independent_client_integration_test.go)
+at `4b42ff868` starts the v1 loopback handler and passes a synthetic
+browser session to a [Python client](../../internal/httpapi/testdata/independent_client.py)
+on standard input. Each session owns two projects. A pending preview
+exists in one project. The other project cannot read it even though the
+same user owns both. With previews disabled the route stays hidden in
+both projects. The client also checks the session flags, machine and
+operation responses, cache policy and refusal of a bearer header alone.
+
+All four terminal and preview combinations passed three runs with the
+race detector, Python 3.12.13 and disposable PostgreSQL 16.16. The
+existing three-package compatibility selection above also passed all
+34 top-level tests in this working tree. This run did not repeat the
+separate recovery CLI drill.
+
+To repeat the four combinations, point `SHAPEBOX_TEST_DATABASE_URL` at
+a disposable test database with schema creation privileges and run
+
+```sh
+go test -tags integration -race -v -count=3 -run '^TestIndependentClientPreviewMatrix$' ./internal/httpapi
+```
+
+The fixture injects brokers directly and performs HTTP reads. X13 still
+needs the enabled delegated listener, production TLS, upgrade and
+rollback evidence, and installed client compatibility checks.
