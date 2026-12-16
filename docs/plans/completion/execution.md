@@ -3871,6 +3871,19 @@ the exit in 214 ms instead of 264 ms. The acceptance limit remains
 250 ms. All 36 tests passed three times with race detection. Installed
 revocation, status 77 and controlled restart remain open.
 
+### Snapshot capacity and collection on 16 December 2026
+
+At `79a2ffad8`, two [source qualification tests](../../compressed-publications-design.md#source-qualification-review-on-16-december-2026)
+passed three times with PostgreSQL and race detection. The private
+comparison requires explicit resource pins and a matching helper and
+worker. Managed compressed admission remains disabled.
+
+At `dac8fb7c1`, three [collection runs](../../reports/m4-collection-provider-2026-12-16.md)
+resumed from a PostgreSQL cursor against disposable MinIO. The protected
+publication restored both disks after the interruption. Replayed completion
+freed exactly one quota charge. Independent provider behavior, installed
+worker recovery and a second host remain unverified.
+
 ### Installer observation completeness on 16 December 2026
 
 At `9e029d4c5` and `1dac42ac0`, the [R3 observer](../../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
