@@ -511,3 +511,53 @@ func TestStreamPinRotatesALoginThatWouldExpireMidSession(t *testing.T) {
 		t.Fatalf("rotation %d, same client %v", rotation, short == long)
 	}
 }
+
+func TestStreamFilePinFollowsOriginalLoginAcrossRotation(t *testing.T) {
+	logins := 0
+	srv := fakeControlPlane(t, &logins)
+	defer srv.Close()
+	cfg := testConfig(t, Target{Name: "cp", URL: "http://127.0.0.1:9464/metrics"})
+	cfg.Origin, cfg.DevLoopback = srv.URL, true
+	state, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg.StateDirectory = state
+	ctx := context.Background()
+	api, err := NewUserAPI(ctx, cfg, "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	pinned, err := api.pin(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.unpin(pinned)
+	l := lockedClient{api, pinned}
+	p, m := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	const request = "stream-test"
+	transfer, err := l.CreateFileTransfer(ctx, request, p, m, userclient.FileTransferInput{Action: "get", Name: "fixture", MaxBytes: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = l.PinFileTransfer(request, p, m, transfer); err != nil || api.requests != 1 {
+		t.Fatalf("first pin: err=%v requests=%d", err, api.requests)
+	}
+	api.mu.Lock()
+	err = api.rotateLocked(ctx)
+	api.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = l.PinFileTransfer(request, p, m, transfer); err != nil || api.requests != 0 {
+		t.Fatalf("pin after rotation: err=%v requests=%d", err, api.requests)
+	}
+	transfer.Input.Name = "other"
+	if err = l.PinFileTransfer(request, p, m, transfer); err == nil {
+		t.Fatal("different transfer accepted")
+	}
+}

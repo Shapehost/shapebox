@@ -302,6 +302,14 @@ func (l lockedClient) CreateFileTransfer(ctx context.Context, request, project, 
 	return
 }
 
+// Pinning extends an existing request file on the original login. It does
+// not consume another request slot, even across a shared-client rotation.
+func (l lockedClient) PinFileTransfer(request, project, machine string, t userclient.FileTransfer) error {
+	l.a.mu.Lock()
+	defer l.a.mu.Unlock()
+	return l.c.PinFileTransfer(request, project, machine, t)
+}
+
 func (l lockedClient) FileTransferAction(ctx context.Context, project, machine, id, action string) (t userclient.FileTransfer, err error) {
 	err = l.call(ctx, false, func(c *userclient.Client) (e error) {
 		t, e = c.FileTransferAction(ctx, project, machine, id, action)

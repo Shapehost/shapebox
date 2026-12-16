@@ -68,7 +68,8 @@ func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 	if get {
 		in = userclient.FileTransferInput{Action: "get", Name: f.name, MaxBytes: int64(len(f.data))}
 	}
-	t, err := f.c.CreateFileTransfer(ctx, "stream-"+token(12), f.spec.Project, f.spec.Machine, in)
+	request := "stream-" + token(12)
+	t, err := f.c.CreateFileTransfer(ctx, request, f.spec.Project, f.spec.Machine, in)
 	if err != nil {
 		return err
 	}
@@ -89,8 +90,15 @@ func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 	if err != nil {
 		return err
 	}
-	if t.Command == nil || t.Descriptor == nil || (!get && t.Phase != "allocated") {
+	if t.Command == nil || t.Descriptor == nil || (!get && t.Phase != "allocated") || (get && t.Phase != "prepared") {
 		return errProtocol
+	}
+	// A valid individual reply can still describe a different file or
+	// incarnation. Extend the admission record before attaching, then verify
+	// the terminal reply against the same command and descriptor.
+	if err := f.c.PinFileTransfer(request, f.spec.Project, f.spec.Machine, t); err != nil {
+		f.r.IntegrityFailures++
+		return errIntegrity
 	}
 	ws, err := f.c.AttachFileTransfer(ctx, f.spec.Project, f.spec.Machine, t)
 	if err != nil {
@@ -161,6 +169,10 @@ func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 			f.r.IntegrityFailures++
 			return errIntegrity
 		}
+	}
+	if err := f.c.PinFileTransfer(request, f.spec.Project, f.spec.Machine, t); err != nil {
+		f.r.IntegrityFailures++
+		return errIntegrity
 	}
 	releaseNeeded = false
 	return nil
