@@ -64,6 +64,45 @@ func TestFormat4Constants(t *testing.T) {
 	}
 }
 
+// A valid signature and the signed key ID must independently match the
+// operator's trusted key. Exercise all eight combinations with two test keys.
+func TestFormat4TrustedKey(t *testing.T) {
+	a, b := releaseFixture(t, nil), releaseFixture(t, nil)
+	if a.m.KeyID == b.m.KeyID {
+		t.Fatal("expected distinct signing keys")
+	}
+	keys := map[string]fixture{"A": a, "B": b}
+	for signer, f := range keys {
+		for claim, claimed := range keys {
+			m := f.m
+			m.KeyID = claimed.m.KeyID
+			// Sign refuses a different key ID. Use the raw signer to exercise
+			// the consumer with a valid signature over that inconsistent claim.
+			signUnder(t, f, m, format4Domain)
+			for trust, trusted := range keys {
+				t.Run("signer"+signer+"/id"+claim+"/trust"+trust, func(t *testing.T) {
+					input := f
+					input.pub = trusted.pub
+					if signer != trust || claim != trust {
+						refused(t, input)
+						return
+					}
+					if err := input.verify(); err != nil {
+						t.Fatal(err)
+					}
+					dest := filepath.Join(protectedTestParent(t), "release")
+					if _, err := Extract(context.Background(), input.mp, input.sp, input.ap, input.pub, faultWant, dest); err != nil {
+						t.Fatal(err)
+					}
+					if got, err := os.ReadFile(filepath.Join(dest, releaseBinary)); err != nil || !bytes.Equal(got, input.payload) {
+						t.Fatal("extracted companion mismatch", err)
+					}
+				})
+			}
+		}
+	}
+}
+
 // The signature domain is shapebox/release-manifest/v1: a format-4 release signed
 // under the frozen agents-cloud domain, or under none, is refused.
 func TestFormat4RefusesAnotherSignatureDomain(t *testing.T) {
