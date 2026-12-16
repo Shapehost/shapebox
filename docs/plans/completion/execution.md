@@ -4822,3 +4822,17 @@ or session expiry during audit rolled the withdrawal back. Audit and
 migration unit tests and both vet configurations passed. All temporary
 PostgreSQL servers stopped. Live gateway removal, browser session closure
 and operator integration still require [separate evidence](../../design/customer-preview-domains.md#withdrawing-proof-authority).
+
+## Customer TLS selection on 16 December
+
+At `65b36200b`, three race-enabled previeworigin runs passed in 2.423
+seconds. The [TLS fixture](../../../internal/previeworigin/customer_tls_test.go)
+used two projects, in-memory connections and a private test CA. It checked
+the actual leaf served before and after renewal. Invalid names, stale
+selections, a mismatched key and a delayed competing publication were
+refused. Withdrawal of one project left the other available. No client
+ticket was cached. The dashboard name checks refused overlapping DNS names.
+
+The existing single-base listener passed 16 focused control-plane and
+10 gateway tests under the race detector. Both previeworigin vet
+configurations passed. L17 remains open for the [installed checks](../../design/customer-preview-domains.md#customer-tls-handshakes).

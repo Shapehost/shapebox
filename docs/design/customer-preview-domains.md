@@ -164,7 +164,10 @@ The [offline set comparison](../../internal/previeworigin/customer_certificate_s
 parses DER leaves for the dashboard and every project at one explicit time.
 It verifies the dashboard hostname, applies the customer name rules and
 rejects a repeated public key even across certificates with different
-serial numbers. The review time must be at or after each certificate's
+serial numbers. The dashboard certificate may name unrelated hosts.
+It cannot name a customer registration, a name beneath it or a parent
+wildcard that covers the registration. This comparison includes siblings
+under private suffixes. The review time must be at or after each certificate's
 `NotBefore` and strictly before its `NotAfter`. Repeat the comparison
 on renewal. A passing snapshot cannot establish validity throughout
 an exposure window, chain trust, revocation status or key possession.
@@ -329,6 +332,31 @@ Unrelated certificates, reordered issuers and two paths that each cover
 only part of the window fail the check.
 
 The customer wildcard and separate public key checks still apply.
-Dashboard hostname verification allows additional names on its certificate.
-Review those names separately. A snapshot cannot prove key possession,
-revocation status, renewal or which chain a live gateway serves.
+A snapshot cannot prove key possession, revocation status, renewal or
+which chain a live gateway serves.
+
+## Customer TLS handshakes
+
+The [internal TLS selector](../../internal/previeworigin/customer_tls.go)
+loads a complete reviewed set of certificate and key pairs. It requires a
+matching private key for each project and checks every chain against the
+reviewed time window and trust anchors. Renewal publishes the entire set
+in one operation. An invalid pair leaves the previous set in place. A
+slower concurrent reviewer cannot overwrite a newer publication.
+
+The listener requires TLS 1.3, disables session tickets and has no default
+certificate. It uses the exact server name to choose a project certificate.
+The name must have a single generated route label under the configured
+base. The selector checks the project, exact origin and generation through
+a supplied callback at selection, certificate retrieval and server
+verification. It checks the time and snapshot revision again after the
+callback. A handshake rejected late may already have sent its certificate.
+
+The [fixture](../../internal/previeworigin/customer_tls_test.go) uses an
+in-memory authority callback. The selector is separate from the installed
+single-base listener. Before enabling it, bind the callback to the current
+installation, reservation, proof, operator decision and withdrawal records.
+A valid server name alone cannot authorize a request. Enforce HTTP authority
+and project checks on every request and close existing connections when a
+binding is withdrawn. Live HTTP/2 behavior, browser trust and rotation across
+gateways still need evidence.
