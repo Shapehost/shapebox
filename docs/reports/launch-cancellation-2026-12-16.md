@@ -1,0 +1,83 @@
+# Launch cancellation during artifact preparation, 16 December 2026
+
+**[LNX-25](../security/findings-register.md#lnx-25) remains open.** At
+`1f30703b4`, Linux fixtures verified where artifact preparation stops
+when a launch loses its remaining time. The [failed Paris start](g2-lnx25-2026-12-15.md#evidence-and-decision)
+predates these checks. A [later installed start](r8-fresh-install-drill-2026-12-15-sixth.md)
+reached Running. Neither run tested this revision under cancellation.
+
+## Copy and clone boundaries
+
+The [artifact tests](../../internal/hostruntime/launch_artifact_cancel_linux_test.go)
+reproduced two problems on the earlier `b4920adeb` source.
+
+| Case | Earlier behavior | Result at `1f30703b4` |
+| --- | --- | --- |
+| Cancellation before copying | The copy created an empty destination. | The call returned `context.Canceled` without creating the file. |
+| Clone returned success after the deadline | The timer advanced to root or data verification. | Both cases returned `context.DeadlineExceeded` in the clone step. The timer attributed one simulated second to cloning. |
+
+The clone callback wrote fixture bytes to a real file and waited for a
+synthetic deadline. The source and staged file retained the expected
+bytes. This exercise used Go's simulated clock and a substitute for
+`FICLONE`. It cannot measure physical clone latency.
+
+The [copy](../../internal/hostruntime/runner_support_linux.go) and
+[clone](../../internal/hostruntime/storage_linux.go) paths also check
+cancellation after exclusive file creation. An empty disk left at that
+point would fail the stop path's disk check. Before writing, the code
+may remove the placeholder only if the open descriptor and directory
+entry identify the same empty, singly linked regular file owned by the
+effective user. It syncs the directory after removal. This relies on
+the existing workspace lock.
+
+Each of `root.ext4`, `data.ext4` and `vmlinux` exercised six cases.
+The unchanged placeholder disappeared and the prelaunch disk check
+accepted its absence. A replacement, nonempty file, hard link or
+symbolic link remained in place for recovery. A missing entry preserved
+the lookup error. All five exceptional cases returned both cancellation
+and a recovery requirement. The clone callback never ran in these cases.
+
+## Directory sync and launch order
+
+The [directory tests](../../internal/hostruntime/launch_directory_cancel_linux_test.go)
+exercised the [production loop](../../internal/hostruntime/persistent_linux.go)
+on a temporary jail tree. Cancellation before entry attempted no sync.
+Cancellation after the first, fourth and seventh successful directory
+syncs stopped at the jail, an intermediate directory and the workspace
+respectively. The last case caught cancellation before the caller could
+advance to setup. An injected I/O error stopped the third attempt. A
+successful run synced all seven directories in order. Invalid workspace
+boundaries were rejected before any sync.
+
+The [order guard](../../internal/hostruntime/persistent_create_interrupt_linux_test.go)
+checks that the loop call precedes kernel intent, owner-lock inheritance
+and network setup. This is a source check. The fixture did not create
+kernel resources or launch Firecracker.
+
+## Reproduction and limits
+
+Go 1.27.3 cross-compiled a Linux ARM64 test binary on macOS ARM64. The
+disposable Colima container ran as UID and GID 65534 with networking
+disabled, all capabilities dropped, a synthetic machine ID and temporary
+in-memory storage. The container received the binary and the Go source
+files read by the order guards. Three shuffled runs passed 51 top-level
+test executions with zero skips, including 54 placeholder subtests and
+21 directory subtests across the three runs. Both Linux vet modes passed.
+
+The equivalent package commands on an isolated Linux ARM64 worker are
+
+```sh
+export CGO_ENABLED=0 GOMAXPROCS=2
+pattern='^Test(LaunchDirectorySync|LaunchArtifactCancel|Reflink|CanceledClone|PinnedCopies|LaunchStage|PersistentBootEntersEveryLaunchStage|CreateInterruptDriverMirrorsProductionOrder|PersistentDiskFlush|PersistentStopBeforeJailCreation)'
+go test -count=3 -shuffle=1797395049374637284 -run "$pattern" -v ./internal/hostruntime
+go vet ./internal/hostruntime
+go vet -tags integration ./internal/hostruntime
+```
+
+Cancellation takes effect at checks between operations. An in-flight
+system call can still outlast the deadline. The launch budget and grant
+limits are unchanged. A clean compute stop alone cannot establish
+the integrity of staged disks. A retained file may still need verification
+or disposal. The installed drill must capture stage timings, rule out a
+duplicate launch, account for retained disks and ownership during cleanup,
+and verify resource release after deletion.

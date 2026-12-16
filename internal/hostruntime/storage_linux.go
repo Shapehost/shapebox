@@ -11,6 +11,36 @@ import (
 	"path/filepath"
 )
 
+// A zero-length disk is not valid cleanup evidence, even before launch.
+// Only a canceled operation that has not started writing may discard its
+// exclusive placeholder. Keep the file open through identity verification
+// and unlink under the existing workspace lock.
+func cancelEmptyArtifact(out *os.File, cause error) error {
+	dir, err := unix.Open(filepath.Dir(out.Name()), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return errors.Join(cause, ErrRecoveryRequired, err)
+	}
+	defer unix.Close(dir)
+	name := filepath.Base(out.Name())
+	var held, named unix.Stat_t
+	if err = unix.Fstat(int(out.Fd()), &held); err != nil {
+		return errors.Join(cause, ErrRecoveryRequired, err)
+	}
+	if err = unix.Fstatat(dir, name, &named, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return errors.Join(cause, ErrRecoveryRequired, err)
+	}
+	if held.Dev != named.Dev || held.Ino != named.Ino || named.Mode&unix.S_IFMT != unix.S_IFREG || named.Size != 0 || named.Nlink != 1 || named.Uid != uint32(os.Geteuid()) {
+		return errors.Join(cause, ErrRecoveryRequired)
+	}
+	if err = unix.Unlinkat(dir, name, 0); err != nil {
+		return errors.Join(cause, ErrRecoveryRequired, err)
+	}
+	if err = unix.Fsync(dir); err != nil {
+		return errors.Join(cause, ErrRecoveryRequired, err)
+	}
+	return cause
+}
+
 func reflinkPinned(ctx context.Context, a Artifact, dest string, uid, gid uint32, clone func(int, int) error, limits ...int64) error {
 	return reflinkPinnedTimed(ctx, a, dest, uid, gid, clone, nil, artifactRootVerify, limits...)
 }
@@ -34,22 +64,39 @@ func reflinkPinnedTimed(ctx context.Context, a Artifact, dest string, uid, gid u
 	if e != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maximum {
 		return errors.New("invalid reflink source")
 	}
+	if e = ctx.Err(); e != nil {
+		return e
+	}
 	out, e := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if e != nil {
 		return e
 	}
 	defer out.Close()
 	// No full-copy fallback: a successful qualification must exercise FICLONE.
+	if e = ctx.Err(); e != nil {
+		return cancelEmptyArtifact(out, e)
+	}
 	launch.artifact(artifactClone)
+	// A blocking ioctl or sync can outlive the launch deadline. Check the
+	// budget on return before advancing the timer or starting more I/O.
 	if e = clone(int(out.Fd()), int(src.Fd())); e != nil {
+		return e
+	}
+	if e = ctx.Err(); e != nil {
 		return e
 	}
 	launch.artifact(artifactSync)
 	if e = out.Sync(); e != nil {
 		return e
 	}
+	if e = ctx.Err(); e != nil {
+		return e
+	}
 	launch.artifact(verify)
 	if e = verifyArtifact(ctx, Artifact{Path: dest, SHA256: a.SHA256}, maximum); e != nil {
+		return e
+	}
+	if e = ctx.Err(); e != nil {
 		return e
 	}
 	launch.artifact(artifactSetup)
@@ -59,11 +106,20 @@ func reflinkPinnedTimed(ctx context.Context, a Artifact, dest string, uid, gid u
 	if e = out.Chmod(0600); e != nil {
 		return e
 	}
+	if e = ctx.Err(); e != nil {
+		return e
+	}
 	launch.artifact(artifactSync)
 	if e = out.Sync(); e != nil {
 		return e
 	}
-	return syncDir(filepath.Dir(dest))
+	if e = ctx.Err(); e != nil {
+		return e
+	}
+	if e = syncDir(filepath.Dir(dest)); e != nil {
+		return e
+	}
+	return ctx.Err()
 }
 
 // The fleet and reflink probe share this minimum. Operation-specific

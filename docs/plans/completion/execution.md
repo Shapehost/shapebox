@@ -3401,3 +3401,13 @@ covered transition directory replacement, concurrent resume and deletion,
 and encrypted synthetic extents through loopback storage. The production
 object limit remains unchanged. Remote suspend stays disabled. G5 still
 requires installed interruption and recovery evidence.
+
+### Launch cancellation and interrupted upgrades on 16 December
+
+The [launch tests](../../reports/launch-cancellation-2026-12-16.md)
+covered cancellation before a copy, after exclusive creation, on return
+from a clone and during directory sync. Both Linux source and host path
+guards passed. LNX-25 still needs an installed interruption and cleanup
+drill. The [upgrade fixture](../../design/upgrade-interruption-review.md)
+classified 24 combinations of live files and refused 46 inconsistent
+cases per run. It used synthetic observations. S04 and S08 remain blocked.

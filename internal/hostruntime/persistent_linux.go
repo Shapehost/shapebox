@@ -232,6 +232,9 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	launch.artifact(artifactSetup)
 	base := filepath.Join(s.work, "jails")
 	s.jail = filepath.Join(base, "firecracker", id, "root")
+	if e = ctx.Err(); e != nil {
+		return nil, e
+	}
 	if e = os.MkdirAll(s.jail, 0700); e != nil {
 		return nil, e
 	}
@@ -252,13 +255,8 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 	}
 	launch.artifact(artifactSync)
-	for dir := s.jail; ; dir = filepath.Dir(dir) {
-		if e = syncDir(dir); e != nil {
-			return nil, e
-		}
-		if dir == p.Workspace {
-			break
-		}
+	if e = syncLaunchDirectories(ctx, s.jail, p.Workspace); e != nil {
+		return nil, e
 	}
 	launch.artifact(artifactSetup)
 	s.jailfd, e = unix.Open(s.jail, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -273,10 +271,16 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	ctx = context.WithValue(ctx, createWindowLockKey{}, (*os.File)(nil))
 	window := ctx
 	if n3Rules.PinBeforeKernel && !prepared && restore == nil && !containment && beforeSpawn == nil {
+		if e = ctx.Err(); e != nil {
+			return nil, e
+		}
 		if e = s.recordCreateKernelIntent(commandSHA); e != nil {
 			return nil, e
 		}
 		window = withCreateWindowLock(ctx, windowLock)
+	}
+	if e = ctx.Err(); e != nil {
+		return nil, e
 	}
 	stage = launch.enter("runtime_network")
 	if e = fixedCommand(window, "netns", "add", s.namespace); e != nil {
@@ -708,4 +712,25 @@ func persistentLockAt(dir *os.File) (*os.File, error) {
 		return nil, ErrBusy
 	}
 	return f, nil
+}
+
+// syncLaunchDirectories flushes the jail up through its workspace. A sync
+// can outlive the deadline, including the final one before kernel setup.
+func syncLaunchDirectories(ctx context.Context, jail, workspace string) error {
+	rel, err := filepath.Rel(workspace, jail)
+	if err != nil || !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace ||
+		filepath.Clean(jail) != jail || !filepath.IsLocal(rel) || rel == "." {
+		return ErrInvalid
+	}
+	for dir := jail; ; dir = filepath.Dir(dir) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := syncDir(dir); err != nil {
+			return err
+		}
+		if dir == workspace {
+			return ctx.Err()
+		}
+	}
 }

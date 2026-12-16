@@ -73,6 +73,9 @@ func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, 
 	if err != nil {
 		return err
 	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
 	fd, err := unix.Open(a.Path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -82,6 +85,9 @@ func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, 
 	info, err := source.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maximum {
 		return errors.New("invalid template")
+	}
+	if err = ctx.Err(); err != nil {
+		return err
 	}
 	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -93,18 +99,27 @@ func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, 
 	var total int64
 	for {
 		if err = ctx.Err(); err != nil {
+			if total == 0 {
+				return cancelEmptyArtifact(out, err)
+			}
 			return err
 		}
 		n, e := source.Read(buffer)
 		if n > 0 {
-			total += int64(n)
-			if total > info.Size() {
+			if int64(n) > info.Size()-total {
 				return errors.New("template grew")
 			}
 			hash.Write(buffer[:n])
+			if err = ctx.Err(); err != nil {
+				if total == 0 {
+					return cancelEmptyArtifact(out, err)
+				}
+				return err
+			}
 			if _, err = out.Write(buffer[:n]); err != nil {
 				return err
 			}
+			total += int64(n)
 		}
 		if e == io.EOF {
 			break
@@ -116,13 +131,22 @@ func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, 
 	if total != info.Size() || hex.EncodeToString(hash.Sum(nil)) != a.SHA256 {
 		return errors.New("template checksum changed")
 	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
 	if err = out.Chown(int(uid), int(gid)); err != nil {
 		return err
 	}
 	if err = out.Chmod(mode); err != nil {
 		return err
 	}
-	return out.Sync()
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if err = out.Sync(); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 func absent(path string) error {
 	_, err := os.Lstat(path)
