@@ -82,3 +82,38 @@ case checks that ordinary replay stays closed and the evidence is unchanged.
 Neither reader detects evidence removed before
 observation or verifies backups, service health or workspace safety. Installed
 crash drills and a separate recovery procedure remain outstanding.
+
+## Backup comparison at swap intent on 16 December 2026
+
+At `65a9174c6` the [S08 test fixture](../../internal/serviceinstall/upgrade_backup_forms_test.go)
+compared synthetic backups and current file contents after `swap_intent`
+and before `swapped`. The classifier had to permit backup inspection.
+Each backup had to match the installed bytes, mode and root ownership.
+Each current file had to match either the installed or the projected
+replacement form. The staged executable has its own new destination and
+was outside this comparison.
+
+Each run classified all eight combinations for the helper unit, node unit
+and preflight file, plus all sixteen combinations with the forwarding
+unit. These combinations test file recognition independently of write order.
+All 46 refusal cases returned `ErrRecoveryRequired` without a partial result.
+They covered missing, extra, misplaced or changed files, wrong permissions
+or ownership, replacement bytes presented as backups, changed preflight
+input, an incompatible data floor, a pending marker and other journal
+stages. The checks left both input inventories unchanged.
+
+Go 1.27.3 on macOS ARM64 passed 174 top-level upgrade test executions
+across three shuffled race runs in 20.907 seconds with no skips. Both
+vet configurations passed. To reproduce the recorded shuffle, run from
+the repository root.
+
+```sh
+go test -race -v -shuffle 1797394698357037000 -count=3 ./internal/serviceinstall -run '^TestUpgrade'
+go vet ./internal/serviceinstall
+go vet -tags integration ./internal/serviceinstall
+```
+
+The test used in-memory file observations. It did not inspect a live
+installation, establish exclusive service ownership or restore files.
+It grants no rollback authority. S08 still requires the installed
+[recovery checks](node-service-upgrade.md#recovery-outcomes-required-of-s08).
