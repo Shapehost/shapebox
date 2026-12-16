@@ -22,9 +22,25 @@ type customerProofAuthority struct {
 	checked, authorityEnd time.Time
 }
 
-// Serialize with rebinds and other proof operations. Only the operator's
-// pinned installation and origins may be supplied. Read the customer origin
-// from the latest reservation, never from a DNS response or request field.
+// After admin authorization, lock the session and serialize with rebinds and withdrawals.
+// Read the current generation in a separate statement after taking the lock.
+func lockCustomerReview(ctx context.Context, tx *sql.Tx, p auth.Principal, installation [32]byte, project string, b customerReservation) (time.Time, error) {
+	var until time.Time
+	if err := tx.QueryRowContext(ctx, `SELECT expires_at FROM auth_sessions
+ WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, p.SessionID, p.User.ID).Scan(&until); err != nil {
+		return time.Time{}, customerReservationAuthError(err)
+	}
+	if installation == [32]byte{} || !commandID.MatchString(project) || !commandID.MatchString(b.BindingID) || b.Generation <= 0 {
+		return time.Time{}, ErrInvalid
+	}
+	if err := execLock(ctx, tx, "preview-project:"+project); err != nil {
+		return time.Time{}, err
+	}
+	return until, nil
+}
+
+// Read the customer origin from the latest reservation, never from a DNS
+// response or a request field.
 func lockCustomerProof(ctx context.Context, tx *sql.Tx, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation, assignment customerPreviewAssignment) (customerProofAuthority, error) {
 	var a customerProofAuthority
 	if !text(p.User.ID, 128) || !text(p.SessionID, 128) {
@@ -33,20 +49,16 @@ func lockCustomerProof(ctx context.Context, tx *sql.Tx, p auth.Principal, instal
 	if err := admin(ctx, tx, p.User.ID); err != nil {
 		return a, err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT expires_at FROM auth_sessions
- WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, p.SessionID, p.User.ID).Scan(&a.authorityEnd); err != nil {
-		return a, customerReservationAuthError(err)
-	}
-	if installation == [32]byte{} || !commandID.MatchString(project) || !commandID.MatchString(b.BindingID) || b.Generation <= 0 {
-		return a, ErrInvalid
-	}
-	if err := execLock(ctx, tx, "preview-project:"+project); err != nil {
+	until, err := lockCustomerReview(ctx, tx, p, installation, project, b)
+	if err != nil {
 		return a, err
 	}
+	a.authorityEnd = until
 	var registration, origin string
 	var stored []byte
-	err := tx.QueryRowContext(ctx, `SELECT registration,origin,assignment_hash FROM preview_customer_reservations
+	err = tx.QueryRowContext(ctx, `SELECT registration,origin,assignment_hash FROM preview_customer_reservations
  WHERE project_id=$1 AND installation=$2 AND binding_id=$3 AND generation=$4
+ AND NOT EXISTS (SELECT FROM preview_customer_withdrawals WHERE binding_id=$3)
  AND generation=(SELECT max(generation) FROM preview_customer_reservations WHERE project_id=$1)`,
 		project, installation[:], b.BindingID, b.Generation).Scan(&registration, &origin, &stored)
 	if errors.Is(err, sql.ErrNoRows) {
