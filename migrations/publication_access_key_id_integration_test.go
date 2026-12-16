@@ -41,6 +41,24 @@ func TestPublicationAccessKeyIDMigration(t *testing.T) {
 		return rows
 	}
 	before := reports()
+	// The recovery tool can assess a complete older ledger, but cannot
+	// verify it for backup. Pin the upgrade check to the 103 release.
+	checkUpgrade := func(version int64) {
+		t.Helper()
+		r, err := upgradeCheck(ctx, db, plan, SlowMigrations())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.AppliedVersion != version || len(r.Pending) != int(103-version) ||
+			(version == 102 && r.Pending[0] != Embedded()[102]) ||
+			len(r.SlowMigrations) != 0 || r.PrebuildRecommended {
+			t.Fatalf("unexpected upgrade check at schema %d: %+v", version, r)
+		}
+	}
+	checkUpgrade(102)
+	if err := Verify(ctx, db); !errors.Is(err, ErrMissingVersion) {
+		t.Fatal("expected incomplete ledger before publication migration", err)
+	}
 	stop := errors.New("stop before fingerprint migration commit")
 	err := applyWith(ctx, db, plan, func(ctx context.Context, tx *sql.Tx) error {
 		var ready bool
@@ -64,6 +82,7 @@ func TestPublicationAccessKeyIDMigration(t *testing.T) {
 	if err := apply(ctx, db, plan); err != nil {
 		t.Fatal(err)
 	}
+	checkUpgrade(103)
 	var populated int
 	if err := db.QueryRowContext(ctx, `SELECT count(access_key_id_sha256) FROM snapshot_publication_collector_reports`).Scan(&populated); err != nil || populated != 0 || reports() != before {
 		t.Fatal("upgrade changed existing reports", err)

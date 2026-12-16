@@ -2978,6 +2978,15 @@ remote hold. The administrator still saw the last reported digest after
 withdrawal. The audit rows for the holder changes excluded both the
 digest and the key ID field name.
 
+At `64376314c` all 112 migration tests passed with the race detector
+on disposable PostgreSQL 16.16. With schema 102 the new recovery tool
+identified only migration 103 as pending and refused backup verification.
+After upgrade the pending list was empty. At `4bef0e36f` all three key
+report tests passed. A previously accessible second page was refused
+after collector withdrawal. A changed destination and digest appeared
+together on active and revoked holder records without granting collection
+against the original destination. Both temporary clusters shut down.
+
 The installer and standalone backend now reject ambiguous reporting
 options before decoding can discard duplicate or aliased fields.
 The local Linux installer regression exercised the plan reader with
