@@ -23,6 +23,22 @@ The lab acceptance mode is `scripts/lab/service_split_smoke.py --runtime-install
 
 For a fresh publication-enabled node, supply service-install `publication.backend_file` with an absolute protected backend JSON path. The node input must enable `publication_reconciliation` and reference that same backend source. Explicit runtime configuration and matching expected node identity are required. The backend contains the validated destination and an absolute `credentials_file` reference to a separate protected JSON file.
 
+To report the access key ID digest, set `"report_access_key_id_sha256": true`
+alongside `"role": "publisher"` or `"role": "collector"` in the protected
+backend JSON before planning. First apply [migration 0103](../migrations/0103_publication_access_key_id.sql)
+and upgrade the control plane, installer, recovery tools and node agent.
+Older strict readers reject the new field even when set to false. Omit
+it to keep the previous configuration and request format.
+
+On each opted-in paged `collection-next` request, the agent sends
+`access_key_id_sha256` as 64 lowercase hexadecimal characters alongside
+`credential_role`. If it cannot read the protected credentials or the backend
+settings have changed, it skips the poll. Administrators can inspect
+`reported_access_key_id_sha256` with `shapebox user publication-holder list`.
+The digest identifies the last reported key ID for `reported_backend`.
+A later report without a digest clears it. Matching IDs do not establish
+provider access or prove that a secret was rotated.
+
 Planning binds destination metadata and the credential source path without reading secret contents. Fresh apply validates the credentials, installs root0600 copies, and generates the backend and node configuration before starting services. The node receives exactly `publication-backend.json` and `publication-credentials.json` through its fixed systemd credential namespace. The reader requires protected root-owned ancestors and immutable files on a read-only mount; ordinary protected configuration reads remain unchanged.
 
 Completed replay requires the owned files and unchanged generated backend. Secret contents and hashes are excluded from plans and receipts. Credential replay checks file identity and protections, so it does not detect a root administrator rewriting the same inode in place. This is not a credential rotation or upgrade procedure. Destination identity remains readable independently of credentials for cleanup of durable publication results.

@@ -50,6 +50,9 @@ type File struct {
 	CredentialsFile string      `json:"credentials_file"`
 	CAFile          string      `json:"ca_file,omitempty"`
 	Role            string      `json:"role,omitempty"`
+	// ReportAccessKeyIDSHA256 opts a named role into collection reporting.
+	// Enable only after upgrading strict configuration readers and the control plane.
+	ReportAccessKeyIDSHA256 bool `json:"report_access_key_id_sha256,omitempty"`
 	// ManagedCASHA256 binds only the generated systemd CA credential.
 	ManagedCASHA256 string `json:"managed_ca_sha256,omitempty"`
 }
@@ -117,14 +120,57 @@ func readDestination(path string) (File, machines.PublicationBackend, error) {
 	return f, identity, nil
 }
 
+// UnmarshalJSON checks the original field names even when File is embedded
+// in a service installation plan. Re-encoding the decoded source before
+// checking the option would erase duplicates, null and case aliases.
+func (f *File) UnmarshalJSON(raw []byte) error {
+	type plainFile File
+	var parsed plainFile
+	if strict(raw, &parsed) != nil || !validReportOption(raw) ||
+		((parsed.Role != "" || parsed.ReportAccessKeyIDSHA256) && !machines.ValidPublicationCredentialRole(parsed.Role)) {
+		return errUnavailable
+	}
+	*f = File(parsed)
+	return nil
+}
+
+// Only the opt-in needs stricter treatment than legacy fields. encoding/json
+// folds case, merges duplicates and silently accepts null for a bool.
+func validReportOption(raw []byte) bool {
+	const field = "report_access_key_id_sha256"
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if start, err := d.Token(); err != nil || start != json.Delim('{') {
+		return false
+	}
+	seen := false
+	var value json.RawMessage
+	for d.More() {
+		token, err := d.Token()
+		name, ok := token.(string)
+		end := d.InputOffset()
+		if err != nil || !ok || d.Decode(&value) != nil {
+			return false
+		}
+		if strings.EqualFold(name, field) {
+			// Require the literal field name, including for escaped aliases.
+			if seen || !bytes.HasSuffix(raw[:end], []byte(`"`+field+`"`)) ||
+				(string(value) != "true" && string(value) != "false") {
+				return false
+			}
+			seen = true
+		}
+	}
+	return true
+}
+
 // ParseFile validates bounded backend bytes without reading credentials or making network requests.
 func ParseFile(raw []byte) (File, machines.PublicationBackend, error) {
 	var f File
-	if len(raw) == 0 || len(raw) > 16384 || strict(raw, &f) != nil {
+	if len(raw) == 0 || len(raw) > 16384 || f.UnmarshalJSON(raw) != nil {
 		return File{}, machines.PublicationBackend{}, errUnavailable
 	}
 	identity, err := f.Destination.Identity()
-	if err != nil || !filepath.IsAbs(f.CredentialsFile) || filepath.Clean(f.CredentialsFile) != f.CredentialsFile || !validCAFile(f, "") || (f.Role != "" && !machines.ValidPublicationCredentialRole(f.Role)) {
+	if err != nil || !filepath.IsAbs(f.CredentialsFile) || filepath.Clean(f.CredentialsFile) != f.CredentialsFile || !validCAFile(f, "") {
 		return File{}, machines.PublicationBackend{}, errUnavailable
 	}
 	provider := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
@@ -151,6 +197,38 @@ func ReadIdentityAndRole(path string) (machines.PublicationBackend, string, erro
 	return identity, f.Role, err
 }
 
+// ReadCollectionSettings binds the protected backend at startup without
+// opening credentials. A nil reader preserves the original polling protocol.
+// When enabled, observe the current key ID on each poll so credential rotation
+// is visible. Changing backend settings requires restarting the agent.
+func ReadCollectionSettings(path string) (machines.PublicationBackend, string, func() (string, error), error) {
+	f, identity, err := readDestination(path)
+	if err != nil || !f.ReportAccessKeyIDSHA256 {
+		return identity, f.Role, nil, err
+	}
+	read := func() (string, error) {
+		current, actual, err := readDestination(path)
+		if err != nil || actual != identity || current != f {
+			return "", errUnavailable
+		}
+		secret, err := readCredentials(current)
+		if err != nil {
+			return "", errUnavailable
+		}
+		sum := sha256.Sum256([]byte(secret.AccessKeyID))
+		return hex.EncodeToString(sum[:]), nil
+	}
+	return identity, f.Role, read, nil
+}
+
+func readCredentials(f File) (credentials, error) {
+	raw, err := readConfiguration(f.CredentialsFile, false)
+	if err != nil {
+		return credentials{}, errUnavailable
+	}
+	return parseCredentials(raw)
+}
+
 func Load(path string) (machines.PublicationBackend, *snapshotstore.Store, error) {
 	return LoadWith(path, LoadOptions{})
 }
@@ -170,15 +248,8 @@ func LoadWith(path string, o LoadOptions) (machines.PublicationBackend, *snapsho
 	if e != nil {
 		return fail()
 	}
-	raw, e := readConfiguration(f.CredentialsFile, false)
+	secret, e := readCredentials(f)
 	if e != nil {
-		return fail()
-	}
-	var secret credentials
-	if ValidateCredentials(raw) != nil || strict(raw, &secret) != nil {
-		return fail()
-	}
-	if len(secret.AccessKeyID) < 1 || len(secret.AccessKeyID) > 256 || len(secret.SecretAccessKey) < 1 || len(secret.SecretAccessKey) > 4096 || len(secret.SessionToken) > 16384 {
 		return fail()
 	}
 	provider := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
@@ -208,11 +279,15 @@ func LoadWith(path string, o LoadOptions) (machines.PublicationBackend, *snapsho
 
 // ValidateCredentials checks only syntax and bounds; it does not authenticate to storage.
 func ValidateCredentials(raw []byte) error {
+	_, err := parseCredentials(raw)
+	return err
+}
+func parseCredentials(raw []byte) (credentials, error) {
 	var s credentials
 	if len(raw) == 0 || len(raw) > 16384 || strict(raw, &s) != nil || len(s.AccessKeyID) < 1 || len(s.AccessKeyID) > 256 || len(s.SecretAccessKey) < 1 || len(s.SecretAccessKey) > 4096 || len(s.SessionToken) > 16384 {
-		return errUnavailable
+		return credentials{}, errUnavailable
 	}
-	return nil
+	return s, nil
 }
 func serviceNamespace(path string) bool {
 	return path == "/run/credentials" || strings.HasPrefix(path, "/run/credentials/")

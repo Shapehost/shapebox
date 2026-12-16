@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/publicationconfig"
+	"github.com/shapehost/shapebox/internal/servicecredentials"
 )
 
 func TestPublicationFreshProtectedInputs(t *testing.T) {
@@ -138,5 +141,119 @@ func TestPublicationCAFreshProtectedInputs(t *testing.T) {
 	}
 	if _, err := buildPublicationPlan(config); err == nil {
 		t.Fatal("CA symlink accepted")
+	}
+}
+
+func TestPublicationManagedAccessKeyIDReportOptIn(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-protected /run fixture required")
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir, err := os.MkdirTemp("/run", "shapebox-publication-report-")
+	must(err)
+	defer os.RemoveAll(dir)
+	p := publicationPlanFixture(t)
+	identity := p.Publication.Identity
+	source := p.Publication.Source
+	source.CredentialsFile = filepath.Join(dir, "secret.json")
+	source.Role = "collector"
+	source.ReportAccessKeyIDSHA256 = true
+	backend, err := json.Marshal(source)
+	must(err)
+	p.Config.Publication.BackendFile = filepath.Join(dir, "backend.json")
+	must(os.WriteFile(p.Config.Publication.BackendFile, backend, 0600))
+	secret := []byte(`{"access_key_id":"fixture-access","secret_access_key":"fixture-secret","session_token":"fixture-token"}`)
+	must(os.WriteFile(source.CredentialsFile, secret, 0600))
+
+	p.Publication, err = buildPublicationPlan(*p.Config.Publication)
+	must(err)
+	encoded, err := json.Marshal(SealPlan(p))
+	must(err)
+	var applied Plan
+	must(decode(encoded, &applied))
+	must(ValidatePlan(applied))
+	if applied.Publication.Source != source {
+		t.Fatal("plan lost explicit credential report opt-in")
+	}
+	files, err := publicationInputFiles(applied.Publication)
+	must(err)
+	if len(files) != 2 || !files[1].ticket || !bytes.Equal(files[1].data, secret) {
+		t.Fatal("credential was not staged separately")
+	}
+	managed, got, err := publicationconfig.ParseFile(files[0].data)
+	must(err)
+	source.CredentialsFile = servicecredentials.PublicationCredentialsPath
+	if managed != source || got != identity {
+		t.Fatal("managed generation changed report settings or destination identity")
+	}
+	for _, value := range [][]byte{[]byte("fixture-access"), []byte("fixture-secret"), []byte("fixture-token"), secret} {
+		for _, public := range [][]byte{encoded, files[0].data} {
+			if bytes.Contains(public, value) || bytes.Contains(public, []byte(hash(value))) {
+				t.Fatal("plan or generated backend exposed credential material or its digest")
+			}
+		}
+	}
+}
+
+func TestPublicationPlanRejectsAmbiguousReportOptIn(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-protected /run fixture required")
+	}
+	dir, err := os.MkdirTemp("/run", "shapebox-publication-plan-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	p := publicationPlanFixture(t)
+	p.Publication.Source.Role = "collector"
+	source, err := json.Marshal(p.Publication.Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Publication.Backend.SHA256 = hash(source)
+	p = SealPlan(p)
+	path := filepath.Join(dir, "plan.json")
+	if err := WritePlan(path, p); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const role = `"role": "collector"`
+	const option = `"report_access_key_id_sha256":`
+	if bytes.Count(raw, []byte(role)) != 1 {
+		t.Fatal("expected one publication source role")
+	}
+	// Every variant decodes to false under ordinary encoding/json and would
+	// keep the sealed digest. LoadPlan must check the original nested bytes.
+	load := func(t *testing.T, fields string) (Plan, error) {
+		t.Helper()
+		data := bytes.Replace(raw, []byte(role), []byte(role+","+fields), 1)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return LoadPlan(path)
+	}
+	got, err := load(t, option+"false")
+	if err != nil || got.Digest != p.Digest || got.Publication.Source != p.Publication.Source {
+		t.Fatal("valid disabled report failed to round-trip", err)
+	}
+	for name, fields := range map[string]string{
+		"duplicate":     option + "true," + option + "false",
+		"case alias":    `"REPORT_ACCESS_KEY_ID_SHA256":false`,
+		"escaped alias": `"\u0072eport_access_key_id_sha256":false`,
+		"null":          option + "null",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := load(t, fields); err == nil {
+				t.Fatal("accepted ambiguous reporting option in installation plan")
+			}
+		})
 	}
 }

@@ -646,7 +646,7 @@ func (s *Store) NextPublicationCollection(ctx context.Context, leaf *x509.Certif
 // evidence that the node can reach the same destination identity. Every
 // hand-out renews the collection lease that fences reassignment.
 func (s *Store) NextPublicationCollectionFor(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend) (*PublicationCollection, error) {
-	_, c, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, "", 0)
+	_, c, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, "", "", 0)
 	return c, e
 }
 

@@ -976,6 +976,47 @@ Keep pruning disabled during rollout. Reverting to an earlier control plane
 requires the pre-upgrade backup and configuration. See the
 [retention design](../design/outbox-retention.md#43-opt-in-prune-of-runtime-events-o3).
 
+## Publication key ID reports (0103)
+
+[Migration 0103](../../migrations/0103_publication_access_key_id.sql) adds
+nullable `access_key_id_sha256` to `snapshot_publication_collector_reports`.
+Existing reports keep their destination, role and timestamp. The new column
+starts as `NULL`. A digest requires a destination and a credential role.
+This change applies even if reporting stays off.
+
+**Compatibility order.** These constraints apply to a fresh installation
+or a migration rehearsal. [Node service upgrades](#node-services) remain
+unsupported.
+
+1. For an existing database, run the newer release's read-only
+   [upgrade check](#control-plane). Before applying 0103, take and verify
+   a [backup](backup-restore.md) with the release matching the current
+   database. Retain that release and its configuration for recovery.
+   A schema 102 control plane refuses a database that has applied 0103.
+2. Use the new control plane and matching `control-plane-recovery`,
+   including for scheduled backups. With the [database role split](#control-plane),
+   run the new release's `shapebox db migrate --config FILE` as the account
+   that owns `migration_database_url_file` before starting the control
+   plane. After migration, confirm that `upgrade-check` shows no pending
+   migrations.
+3. Keep `report_access_key_id_sha256` **absent** from a publication backend
+   file until every reader of that file understands the option. Older
+   readers reject the field even when set to `false`. This includes the
+   installer, agent and any recovery tool using that file. Keep a compatible
+   backend file for restoring older backups.
+4. Only enable reporting on a new agent paired with a control plane that
+   accepts `access_key_id_sha256` on paged `collection-next` requests.
+   Older control planes reject that field. Use a named `publisher` or
+   `collector` role. For managed nodes the backend is pinned in the
+   installation plan. Replaying a plan cannot enable the option.
+
+Older agents can continue polling the new control plane without the digest.
+An accepted report that omits it immediately clears any previous digest
+for that node. The [administrator's holder list](publications.md#credential-holders)
+shows the latest reported evidence. The digest alone cannot establish
+[provider rotation](publications.md#credential-rotation-report) or change
+collector eligibility.
+
 ## Fleet workspace compatibility
 
 For fleet installations the same preflight then compares the selected

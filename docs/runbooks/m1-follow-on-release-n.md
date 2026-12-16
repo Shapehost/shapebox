@@ -382,9 +382,11 @@ Private files (sessions, CA, passwords, tickets, shapebox state) stay in
 
 ## Pins of the M1 follow-on files
 
-**P-PINS requires the merged pin publication.** The reviewed R3 source
+**P-PINS published.** The reviewed R3 source
 merged in #1177 at `0857e2bb17ba7356fd33e118b2b9d48d30f73a2d`.
-The table below records all five files from that merge. The previous publication (source #1073 at
+All five pins merged separately in #1178 at
+`54c9bdc081623763980a639b056d5711487d32a6`.
+The source precedes the pin publication in Git history. The previous publication (source #1073 at
 `505382c842d1145806ae4014d957c1502d368ff2`, pins #1077 at
 `d3639ae8a476e9598978b2a531826567899ef444`) covers the earlier files only.
 

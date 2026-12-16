@@ -2879,8 +2879,12 @@ compared complete mount records. Three simulated mount moves had passed
 the old comparison. The replacement also detects changed roots, IDs and
 options. An uncertain final observation retains the objects for review.
 The reader matched all 24 records in an isolated Linux process. This
-exercised the reader alone. R3 still requires a separate publication of
-all five pins after the source merges.
+exercised the reader alone. The source merge (#1177, `0857e2bb1`)
+precedes the separate [publication of all five pins](../../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
+(#1178, `54c9bdc08`). Both merges precede the verification
+checkout. All five blobs matched at all three revisions. Both pin checks,
+the plan digest check, 47 installer tests and 75 fake-tree tests passed
+on the pin branch. This does not authorize an installed run.
 
 At `06faa1d43`, the [upgrade interruption cases](../../design/upgrade-interruption-review.md)
 checked startup writes, rollback floors, reopen intent and a completion
@@ -2920,3 +2924,51 @@ passed Prometheus 2.55.1 and 3.7.3 rule tests and the example warning
 route check. The warning starts after a minute above zero. The 24-hour
 operator deadline starts at revocation. No credential was rotated and
 no notification was delivered. Both holder findings remain open.
+
+### Publication credential reports
+
+**S24, SNP-06 and SNP-13.** The [holder inventory](../../reports/s24-holder-inventory-2026-12-14.md)
+now supports an optional access key ID digest. Migration 0103 adds a nullable
+field without populating historical rows. Local PostgreSQL 16.16 runs with
+the race detector passed 17 migration tests and 93 publication tests.
+The [upgrade guide](../../operator/upgrade.md) covers the order of deployment.
+The managed installer test verified that the plan and generated backend
+exclude credential bytes and their digests.
+
+Administrators can compare the latest node report with its reported backend,
+role and time. A later poll without a digest clears the value. The report
+cannot prove which credential a historical holder used or whether the
+provider disabled it. The [rotation procedure](../../operator/publications.md#credential-rotation-report)
+still applies. Installed rotation and enforcement checks remain open.
+
+Two disposable PostgreSQL 16.16 clusters passed 106 recovery tests with
+the race detector after the harness supplied the physical binary directory.
+The first attempt refused a symlink during preflight. The separate history
+test backed up 127 tables and 340,610 rows under schema 103. After source
+removal, the restored database matched 50,000 operations, 100,000
+transitions, 150,000 delivered events and 20,000 project memberships.
+Both clusters shut down. This local run does not measure recovery on a
+second physical host.
+
+Two additional PostgreSQL tests at `b12729138` passed with the race
+detector. A collector received work without the key ID digest in its
+handoff. Withdrawal blocked progress and completion and preserved the
+remote hold. The administrator still saw the last reported digest after
+withdrawal. The audit rows for the holder changes excluded both the
+digest and the key ID field name.
+
+At `64376314c` all 112 migration tests passed with the race detector
+on disposable PostgreSQL 16.16. With schema 102 the new recovery tool
+identified only migration 103 as pending and refused backup verification.
+After upgrade the pending list was empty. At `4bef0e36f` all three key
+report tests passed. A previously accessible second page was refused
+after collector withdrawal. A changed destination and digest appeared
+together on active and revoked holder records without granting collection
+against the original destination. Both temporary clusters shut down.
+
+The installer and standalone backend now reject ambiguous reporting
+options before decoding can discard duplicate or aliased fields.
+The local Linux installer regression exercised the plan reader with
+explicit false, null, duplicate, case-variant and escaped options.
+The lab verifier also rejects a destination change between its namespace
+check and reopening the backend. No provider operation ran.

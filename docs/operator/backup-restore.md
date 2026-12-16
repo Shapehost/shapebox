@@ -13,9 +13,18 @@ production restore is credited.
   in the signed release archive as `bin/control-plane-recovery`; use the one
   from the same release as the installed control plane (for `upgrade-check`,
   the newer release).
-- **Version match.** `backup` refuses when the release's embedded migrations
-  differ from the database's `schema_migrations`. Take the backup *before* you
-  start a newer control plane ([upgrade](upgrade.md#control-plane)).
+- **Version match.** `backup` requires the database's `schema_migrations` to
+  match the tool's embedded versions, names and checksums. Take and verify
+  the backup before running `shapebox db migrate` or starting a newer
+  control plane. Keep the matching recovery tool for each backup.
+  `verify-backup` and `restore` compare the backup's migration list with
+  their own. A tool built for schema 103 refuses a schema 102 backup and
+  vice versa. Restore with the matching release into a fresh installation.
+- **[Publication key ID reports](upgrade.md#publication-key-id-reports-0103).**
+  From schema 103 the metadata dump can include SHA-256 digests of access
+  key IDs. Treat these as sensitive identifiers. A restored report records
+  the last observation at backup time. It cannot establish current provider
+  access or replace the bucket credentials needed for artifact verification.
 - **Schedule.** `shapebox-control-plane-backup.timer` runs
   `scheduled-backup` daily: backup, restore check into a scratch database,
   optional sealing, bounded retention and alert metrics

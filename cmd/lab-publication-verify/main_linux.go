@@ -81,8 +81,8 @@ func run() error {
 		return e
 	}
 	defer store.Close()
-	if p.State != "released" || p.Backend.ID != identity.ID || p.Backend.ConfigSHA256 != identity.ConfigSHA256 || p.Backend.Scope != identity.Scope || p.Source.Validate() != nil || p.Source.Root.Bytes+p.Source.Data.Bytes > 3<<30 || p.SourceManifestSHA256 != p.Source.SourceManifestSHA256 || p.ProjectID != p.Source.ProjectID || p.SnapshotID != p.Source.SnapshotID {
-		return errors.New("invalid released publication binding")
+	if e = validate(p, d, identity); e != nil {
+		return e
 	}
 	stage = "scratch"
 	parent := "/var/lib/shapebox"
@@ -212,4 +212,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, "lab publication verification failed at stage", stage)
 		os.Exit(1)
 	}
+}
+
+func validate(p machines.SnapshotPublication, d publicationconfig.Destination, identity machines.PublicationBackend) error {
+	// The store reopens the backend after the lab namespace check. Both
+	// reconstruction and optional cleanup must target the checked destination.
+	bound, err := d.Identity()
+	if err != nil || bound != identity {
+		return errors.New("publication destination changed")
+	}
+	if p.State != "released" || p.Backend.ID != identity.ID || p.Backend.ConfigSHA256 != identity.ConfigSHA256 || p.Backend.Scope != identity.Scope || p.Source.Validate() != nil || p.Source.Root.Bytes+p.Source.Data.Bytes > 3<<30 || p.SourceManifestSHA256 != p.Source.SourceManifestSHA256 || p.ProjectID != p.Source.ProjectID || p.SnapshotID != p.Source.SnapshotID {
+		return errors.New("invalid released publication binding")
+	}
+	return nil
 }
