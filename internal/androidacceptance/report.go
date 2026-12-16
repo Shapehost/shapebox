@@ -87,6 +87,8 @@ type Report struct {
 	// finalization, including any extra runtimes observed while polling.
 	scannedOperations []string
 
+	minimumDwell float64
+
 	// Effective tolerance after applying driver defaults.
 	ClockToleranceMS int64 `json:"clock_tolerance_ms,omitempty"`
 }
@@ -126,25 +128,9 @@ func (r *Report) finish(now time.Time) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		v := append([]float64(nil), r.samples[name]...)
-		if len(v) == 0 {
-			continue
+		if values := r.samples[name]; len(values) > 0 {
+			r.Measurements = append(r.Measurements, summarize(name, values))
 		}
-		sort.Float64s(v)
-		m := Measurement{Metric: name, Unit: metricInfo[name][0], Conditions: metricInfo[name][1], Samples: len(v), Min: v[0], Max: v[len(v)-1], Median: percentile(v, 50)}
-		// Include both pilot cycles in the planning median. Only the
-		// second cycle has collection work. Keep historical metrics unchanged.
-		if name == "checkpoint_cycle" && len(v)%2 == 0 {
-			m.Median = (v[len(v)/2-1] + v[len(v)/2]) / 2
-		}
-		if len(v) >= 20 {
-			p := percentile(v, 95)
-			m.P95 = &p
-		}
-		if len(v) <= 10 {
-			m.Values = r.samples[name]
-		}
-		r.Measurements = append(r.Measurements, m)
 	}
 	r.Passed = len(r.Failures) == 0
 	for _, a := range r.Assertions {
@@ -158,6 +144,28 @@ func (r *Report) finish(now time.Time) {
 			r.Failures = append(r.Failures, "checkpoint_cycles: "+err.Error())
 		}
 	}
+}
+
+// summarize uses the same rules for generating and reviewing a nonempty series.
+func summarize(name string, values []float64) Measurement {
+	v := append([]float64(nil), values...)
+	sort.Float64s(v)
+	m := Measurement{Metric: name, Unit: metricInfo[name][0], Conditions: metricInfo[name][1], Samples: len(v), Min: v[0], Max: v[len(v)-1], Median: percentile(v, 50)}
+	// Include both pilot cycles in the planning median. Only the
+	// second cycle has collection work. Keep historical metrics unchanged.
+	if name == "checkpoint_cycle" && len(v)%2 == 0 {
+		m.Median = (v[len(v)/2-1] + v[len(v)/2]) / 2
+	}
+	if len(v) >= 20 {
+		p := percentile(v, 95)
+		m.P95 = &p
+	}
+	// Frame latency is the only checkpoint duration not stored in Cycle.
+	// Retain the original order so each frame can be checked on replay.
+	if len(v) <= 10 || name == "checkpoint_resume_to_frame" {
+		m.Values = values
+	}
+	return m
 }
 
 // percentile uses nearest-rank on sorted values.

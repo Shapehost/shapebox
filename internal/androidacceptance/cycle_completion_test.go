@@ -68,6 +68,28 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 		"input before app state": func(r *Report) {
 			r.Assertions[lastInput].AtSecond = r.Assertions[lastInput-1].AtSecond / 2
 		},
+		"flattened assertion times": func(r *Report) {
+			for i := range r.Assertions {
+				r.Assertions[i].AtSecond = 0
+			}
+		},
+		"resume leaves no time for verification": func(r *Report) {
+			// Keep all timestamps inside the run even without teardown slack.
+			r.FinishedAt = r.FinishedAt.Add(time.Duration(math.Ceil(r.Cycles[99].TotalSeconds)) * time.Second)
+			var suspendedAt float64
+			for i, a := range r.Assertions {
+				if a.Cycle == 100 && a.ID == "M0-10.suspend" {
+					suspendedAt = a.AtSecond
+				}
+				if a.Cycle == 100 && a.ID == "M0-10.resume" {
+					for j := i; j < len(r.Assertions); j++ {
+						r.Assertions[j].AtSecond = suspendedAt + r.Cycles[99].TotalSeconds
+					}
+					return
+				}
+			}
+			t.Fatal("missing final resume")
+		},
 		"negative setup time": func(r *Report) { r.Assertions[0].AtSecond = -1 },
 		"missing input time":  func(r *Report) { r.Assertions[lastInput].AtSecond = math.NaN() },
 		"leak check after finish": func(r *Report) {
@@ -158,6 +180,41 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 				}
 			}
 		},
+		"collection assertion outside final cycle": func(r *Report) {
+			var suspend float64
+			for i, a := range r.Assertions {
+				if a.Cycle == 100 && a.ID == "M0-10.suspend" {
+					suspend = a.AtSecond
+				}
+				if a.Cycle == 100 && a.ID == "M0-10.collect" {
+					delay := suspend + r.Cycles[99].TotalSeconds + 1 - a.AtSecond
+					for j := i; j < len(r.Assertions); j++ {
+						r.Assertions[j].AtSecond += delay
+					}
+					r.FinishedAt = r.FinishedAt.Add(time.Duration(math.Ceil(delay)) * time.Second)
+					return
+				}
+			}
+			t.Fatal("missing collection assertion")
+		},
+		"frame after app state": func(r *Report) {
+			var suspend float64
+			for _, a := range r.Assertions {
+				if a.Cycle != 100 {
+					continue
+				}
+				switch a.ID {
+				case "M0-10.suspend":
+					suspend = a.AtSecond
+				case "M0-10.app_state":
+					frames := slices.Clone(r.samples["checkpoint_resume_to_frame"])
+					frames[99] = a.AtSecond - suspend - r.Cycles[99].DwellSeconds + 1e-6
+					r.samples["checkpoint_resume_to_frame"] = frames
+					return
+				}
+			}
+			t.Fatal("missing app state assertion")
+		},
 		"frame before running": func(r *Report) {
 			frames := slices.Clone(r.samples["checkpoint_resume_to_frame"])
 			frames[99] = r.Cycles[99].ResumeSeconds / 2
@@ -226,7 +283,7 @@ func TestHundredCycleReportRequiresCompleteEvidence(t *testing.T) {
 			r.Teardown = maps.Clone(control.Teardown)
 			r.Teardown["operations"] = slices.Clone(control.Teardown["operations"].([]string))
 			damage(&r)
-			r.finish(control.FinishedAt)
+			r.finish(r.FinishedAt)
 			if r.Passed || len(r.Failures) == 0 {
 				t.Fatal("inconsistent evidence accepted")
 			}
