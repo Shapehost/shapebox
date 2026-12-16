@@ -97,13 +97,16 @@ def fixture(count=2):
     base = terminal['cycles'][-1]
     managed = dict(completed=True, cycles=[], same_ram_process_all_resumes=True, peer_preserved=True)
     managed.update({k:v for k,v in terminal.items() if k != 'cycles'})
-    managed['backing_check'] = 'sha256-v1'
+    managed.update(backing_check='sha256-v1', machine_id=base['machine']['id'], peer_id='9' * 32)
     network = dict(completed=True, run_id=RUN, cycles=[], same_ram_network_process=True,
                    authenticated_receipt_progress=True, durable_ledger_prefixes_verified=True, verified_cycles=count)
     report = dict(id=report_id, passed=True, cleanup_verified=True,
                   checkpoint_gate_released_artifact=dict(file='checkpoint-gate-released.json', bytes=len(raw),
                                                          sha256=hashlib.sha256(raw).hexdigest()),
-                  linux_product_candidate=dict(first_generation=1, managed_checkpoint=managed, checkpoint_network=network))
+                  linux_product_candidate=dict(first_generation=1, managed_checkpoint=managed, checkpoint_network=network,
+                                               machine_id=managed['machine_id'], machine_ids=[managed['machine_id'], managed['peer_id']],
+                                               completed=True, stage='complete', deleted=True,
+                                               reservations_released=True, source_images_unchanged=True))
     def counter(index):
         now = 1794700800 + index * 10
         return dict(pid=78, start_ticks=89, boot_id=BOOT, value=100001 + index,
@@ -147,6 +150,13 @@ def fixture(count=2):
             collection = dict(version=1, manifest=target, ownership=owner)
             row['previous_collection'] = dict(version=1, command=command, collection=collection,
                                               artifacts_removed=True, backing_removed=True)
+    # Normal checkpoint deletion follows the last successful resume.
+    runtime = managed['cycles'][-1]['resume_runtime']
+    cleanup = managed['cleanup_receipt']
+    cleanup['command'].update(start_operation_id=runtime['operation_id'], start_command_sha256=runtime['command_sha256'],
+                              profile_sha256='7' * 64)
+    cleanup['deleted'].update(version=1, original_operation_id=runtime['operation_id'],
+                              command_sha256=runtime['command_sha256'], profile_sha256='7' * 64)
     # Cleanup sorts pins by ID, independently of cycle order.
     pins.sort(key=lambda pin: pin['checkpoint_id'])
     joint_disk_fixture(report['linux_product_candidate'], count)

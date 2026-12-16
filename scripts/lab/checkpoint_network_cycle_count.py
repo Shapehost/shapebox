@@ -90,6 +90,7 @@ def validate_cycle_count(report, expected):
             raise ValueError('Incomplete managed/network cycle pair')
     _disk_evidence(product, network, expected)
     _collection_evidence(managed)
+    _cleanup_evidence(report, product, managed)
     return expected
 
 MAX_NETWORK_REQUESTS=200000
@@ -105,6 +106,41 @@ def run_budgets(cycles):
 
 MAX_SAMPLER_SECONDS=run_budgets(100)['sampler']
 MAX_WITNESS_SAMPLE_ROWS=MAX_SAMPLER_SECONDS*10+1
+
+
+def _cleanup_evidence(report, product, managed):
+    # Also called before forwarding cleanup, when cleanup_verified does not
+    # exist yet. The launcher and controller require that final flag separately.
+    from checkpoint_disk_progress import Gap, check, confirmed, digest, identity, number
+
+    try:
+        check(report.get('retained_for_recovery', False) is False
+              and not any(k in report for k in ('retained_work', 'retained_schema', 'retention_errors',
+                                                'cleanup_error', 'cleanup_errors')))
+        confirmed(product, 'completed', 'deleted', 'reservations_released', 'source_images_unchanged')
+        confirmed(managed, 'source_and_successor_exited', 'artifacts_removed', 'reservations_released')
+        check(product['stage'] == managed['stage'] == 'complete')
+        machine, peer = identity(managed['machine_id']), identity(managed['peer_id'])
+        check(machine != peer and product['machine_id'] == machine and product['machine_ids'] == [machine, peer])
+
+        # The joint strategy stops a successfully resumed guest. Neither the
+        # first start nor an earlier resume can stand in for its final runtime.
+        final = managed['cycles'][-1]
+        runtime = final['resume_runtime']
+        receipt = managed['cleanup_receipt']
+        command, deleted = receipt['command'], receipt['deleted']
+        confirmed(receipt, 'artifacts_removed')
+        confirmed(deleted, 'runtime_stopped', 'disks_removed')
+        check(number(receipt['version']) == number(deleted['version']) == 1
+              and deleted['scope'] == 'persistent_linux_delete'
+              and command['machine_id'] == machine == final['machine']['id']
+              and identity(command['operation_id']) == deleted['delete_operation_id']
+              and command['operation_id'] != command['start_operation_id']
+              and command['start_operation_id'] == deleted['original_operation_id'] == identity(runtime['operation_id'])
+              and command['start_command_sha256'] == deleted['command_sha256'] == digest(runtime['command_sha256'])
+              and digest(command['profile_sha256']) == deleted['profile_sha256'])
+    except (Gap, KeyError, TypeError) as exc:
+        raise ValueError('Incomplete or inconsistent joint cleanup evidence') from exc
 
 
 def _collection_evidence(managed):
