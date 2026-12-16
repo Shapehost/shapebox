@@ -238,6 +238,22 @@ outcomes differed under the same issuer head. Both refused a later head.
 This test also requires `SHAPEBOX_TEST_POSTGRES_BIN` and a separate
 `SHAPEBOX_TEST_RESTORE_DATABASE_URL`. Without them the case skips.
 
+## Restored checkpoint session
+
+At `f6556a533`, the [private adapter](../../internal/serviceinstall/upgrade_issuer_postgres.go)
+checks the actual checkpoint session for fsync, full-page writes and
+synchronous commit set to `on` or `remote_apply`. It refuses row filtering,
+rewrite rules, triggers and table inheritance and reads the new bytes back
+before commit. Grant the checkpoint role SELECT on the table and UPDATE only
+on its head column.
+
+Operators must exclude concurrent role, schema, policy, trigger and
+inheritance changes throughout publication and review. The access share
+lock alone cannot enforce this. The [restore tests](../../internal/serviceinstall/upgrade_issuer_checkpoint_integration_test.go)
+use fresh logins. Existing pooled sessions can retain earlier defaults.
+A durable local commit still needs an independent witness to establish
+which history is current.
+
 ## Remaining deployment work
 
 A production caller still needs authenticated administrator transport,

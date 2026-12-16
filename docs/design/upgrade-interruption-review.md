@@ -150,3 +150,18 @@ top-level tests matching `^TestUpgrade(BackupForms|Interrupt)` passed
 three times on isolated Linux ARM64. The native macOS ARM64 upgrade suite
 passed once with the race detector. No installed observer, rollback
 authority or live service recovery was exercised.
+
+## Release files during interrupted staging
+
+At `2dd4dab6d`, the [Linux reader](../../internal/serviceinstall/upgrade_interruption_release_linux.go)
+checks the installed agent and proposed replacement against the authenticated
+digests. The caller must protect and independently pin the installation's
+`/opt` directory and continuously hold the DATA lock. Each release directory
+must contain exactly one root-owned, singly linked, mode 0555 agent file.
+
+Before `staged.json`, the target directory may be absent or contain the
+complete replacement. After that record, the replacement must be present.
+An empty directory, partial agent, wrong digest or changed identity leaves
+the attempt unresolved. A complete target without a staging record still
+requires review. These reads cannot establish which process owns the
+runtime and never start, remove or reuse an executable.

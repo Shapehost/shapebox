@@ -220,3 +220,24 @@ The warm history covers one simulated resume. These runs do not
 establish guest memory restoration or multiple restarts.
 No guest boot, installed systemd workflow, destructive teardown or purge
 was exercised. A successful preview grants no deletion authority.
+
+## Fleet coverage at the final comparison
+
+At `e4c29cd39`, the [paired reader](../../internal/nodeteardown/inventory_paired_linux.go)
+enumerates owners independently of the signed inventory and repeats the
+comparison after the graph walk. A partial set of valid receipts previously
+passed the terminal comparison. The locked fixture now adds a late owner
+to the mixed history and requires refusal.
+
+At `e8be60f97`, each terminal observation also compares the fleet directory's
+device, inode, modification time, change time and sorted names before and
+after reading the journals. The name comparison covers coarse timestamps.
+The limit of 2,048 directory entries includes routes. The reader still
+requires a drained workspace and a continuously held installation lock.
+
+The full joint suite above passed three times at this revision, including
+the four-owner case. The Linux fixture used byte copies where reflinks
+were unavailable. All three alias runs passed separately under
+`bash scripts/lab/teardown-alias-test.sh colima`. The 32 preserved archive
+markers remain untouched. INS-46 still requires independent authority and
+an installed rehearsal.
