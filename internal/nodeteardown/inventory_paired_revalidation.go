@@ -22,7 +22,15 @@ type pairedInventoryRevalidation struct {
 // Challenge the independent response signer before each graph walk.
 // A fresh reply confirms the original window and cannot extend it.
 func (r pairedInventoryRevalidation) refresh(ctx context.Context, current inventoryAuthority) (inventoryAuthority, error) {
+	return r.refreshBound(ctx, current, nil)
+}
+
+func (r pairedInventoryRevalidation) refreshBound(ctx context.Context, current inventoryAuthority, plan *teardownproof.PairedPlan) (inventoryAuthority, error) {
 	var zero inventoryAuthority
+	if ctx == nil || !inventoryKeyPresent(r.key) || r.fetch == nil {
+		return zero, errInventoryPreview
+	}
+	r.key = bytes.Clone(r.key)
 	e := r.expected
 	deadline, ok := ctx.Deadline()
 	currentTime := func() bool {
@@ -41,7 +49,16 @@ func (r pairedInventoryRevalidation) refresh(ctx context.Context, current invent
 	current.PublicKey = bytes.Clone(current.PublicKey)
 	var nonce [32]byte
 	rand.Read(nonce[:])
-	message, err := e.Message(nonce)
+	var message []byte
+	var err error
+	if plan == nil {
+		message, err = e.Message(nonce)
+	} else {
+		if plan.ResponseKey != [32]byte(r.key) {
+			return zero, errInventoryPreview
+		}
+		message, err = e.PlanMessage(*plan, nonce)
+	}
 	if err != nil || !currentTime() {
 		return zero, errInventoryPreview
 	}
