@@ -1,6 +1,7 @@
 package m1review
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -110,5 +111,51 @@ func TestRefuseHistory(t *testing.T) {
 		r := historyFixture()
 		r[c.i].Raw = strings.ReplaceAll(r[c.i].Raw, c.from, c.to)
 		reject(r, false, 100)
+	}
+}
+
+func TestHistoryExitObservationBounds(t *testing.T) {
+	// Preserve a full settlement and a valid process lifetime. Only the
+	// elapsed time to the first observed exit changes at each boundary.
+	for _, watch := range []bool{false, true} {
+		prior, limit := 100, 90*time.Second
+		baseline, started := collectedShow(), 90750*time.Millisecond
+		if watch {
+			prior, limit = 0, 600*time.Second
+			baseline = strings.ReplaceAll(historyFixture()[3].Raw, "153000000", "1000000")
+			started = time.Second
+		}
+		exit := time.Second + limit
+		stopped := strings.NewReplacer("153000000", strconv.FormatInt(started.Microseconds(), 10),
+			"163000000", strconv.FormatInt(exit.Microseconds(), 10)).Replace(nodeShow)
+		for _, late := range []time.Duration{0, 1} {
+			var reads []ShowRead
+			for at := time.Second; at <= exit+30*time.Second; at += 500 * time.Millisecond {
+				raw := baseline
+				if at >= exit {
+					raw = stopped
+				}
+				reads = append(reads, ShowRead{Raw: raw, At: at + late})
+			}
+			reads[0].At = time.Second
+			_, _, err := ReviewHistory(reads, watch, prior)
+			if (err != nil) != (late > 0) {
+				t.Errorf("watch=%v late=%v: %v", watch, late, err)
+			}
+		}
+	}
+	for _, late := range []time.Duration{0, 1} {
+		reads := historyFixture()[3:]
+		for i := 10; i < len(reads); i++ {
+			reads[i].Raw = strings.ReplaceAll(reads[i].Raw, "163000000", "162750000")
+		}
+		// Keep the cadence intact by moving all observation times together.
+		for i := range reads {
+			reads[i].At += late
+		}
+		_, _, err := ReviewHistory(reads, true, 0)
+		if (err != nil) != (late > 0) {
+			t.Errorf("watch capture late=%v: %v", late, err)
+		}
 	}
 }

@@ -100,6 +100,14 @@ func rebootFixtureParent() string {
 
 func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryRequest, func(string, string, uint32) PersistentOwnership) {
 	t.Helper()
+	q, add := inventoryFixtureForCommand(t, restricted...)
+	return q, func(owner, id string, uid uint32) PersistentOwnership {
+		return add(owner, id, uid, strings.Repeat("b", 64), time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC))
+	}
+}
+
+func inventoryFixtureForCommand(t *testing.T, restricted ...bool) (RecoveryInventoryRequest, func(string, string, uint32, string, time.Time) PersistentOwnership) {
+	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("requires Linux root protected filesystem")
 	}
@@ -135,13 +143,12 @@ func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryReques
 	old.FilesystemType = int64(fs.Type)
 	q := RecoveryInventoryRequest{NodeID: "lab", Root: RecoveryRootDescriptor{Version: 1, AllowedParent: inventoryComponent(t, parent), Components: []RecoveryRootComponent{inventoryComponent(t, root)}, FilesystemType: int64(fs.Type)}, FleetProfile: profile, FleetLimits: FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 8192}, OldGeneration: old}
 	inventoryJSON(t, root, "runtime-base-profile.json", workspaceProfileBinding{1, profileHash(profile)})
-	add := func(owner, id string, uid uint32) PersistentOwnership {
+	add := func(owner, id string, uid uint32, hash string, at time.Time) PersistentOwnership {
 		derived := profile
 		derived.Workspace = filepath.Join(root, "fleet", owner)
 		derived.UID = uid
 		derived.GID = uid
 		derived.PersistentNetworkMode = inventoryFixtureNetworkMode()
-		hash := strings.Repeat("b", 64)
 		route := fleetEntry{RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), Version: 1, Owner: owner, OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(profile), NetworkMode: inventoryFixtureNetworkMode(), RuntimeUID: uid, RuntimeGID: uid}
 		inventoryJSON(t, root, "fleet/"+id+".json", route)
 		relative := "fleet/" + owner + "/persistent-disks/" + id
@@ -180,7 +187,6 @@ func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryReques
 		if e := os.Chown(filepath.Join(jail, "vmlinux"), int(uid), int(uid)); e != nil {
 			t.Fatal(e)
 		}
-		at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
 		prepared := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(derived), RuntimeProfileSHA256: derived.RuntimeShape().SHA256(), RuntimeUID: uid, RuntimeGID: uid, NetworkMode: inventoryFixtureNetworkMode(), BootID: old.BootID, Helper: ProcessIdentity{2000000100, 1000}, Work: inventoryObject(t, work), Jail: inventoryObject(t, jail), RootDisk: inventoryObject(t, filepath.Join(jail, "root.ext4")), DataDisk: inventoryObject(t, filepath.Join(jail, "data.ext4")), RootSize: 13, DataSize: 13, Cgroup: ObjectIdentity{1, 900}, Namespace: ObjectIdentity{1, 901}, PreparedAtUTC: at}
 		if inventoryFixtureRestricted && id == owner {
 			// The owner's own start: the ordinary set Setup leaves,
@@ -378,6 +384,46 @@ func inventoryCheckpointFixtureWithDiskSize(t *testing.T, configure func(*Recove
 	manifest.Network = source.Network
 	manifest.Compatibility = source.Compatibility
 	manifest.CreatedAt = source.IssuedAt.Add(time.Second)
+	payload := publishInventoryCheckpoint(t, root, base, &manifest, diskSize)
+	suspended := recordInventorySuspend(t, q, sourcePrepared, source, manifest, manifest.CreatedAt.Add(time.Second))
+	resume.Manifest = manifest
+	resume.ManifestSHA256 = manifest.SHA256()
+	resume.ProfileSHA256 = sourcePrepared.ProfileSHA256
+	resume.CurrentCompatibility = manifest.Compatibility
+	resume.Identity.NodeGenerationSHA256 = q.OldGeneration.hash()
+	resume.IssuedAt = suspended.CompletedAt.Add(time.Second)
+	if !suspended.ValidFor(source) || !resume.Valid() {
+		t.Fatal("invalid checkpoint fixture")
+	}
+	if !launched {
+		var sourceRoute fleetEntry
+		raw, e := os.ReadFile(filepath.Join(root, "fleet", owner+".json"))
+		if e != nil || decode(raw, &sourceRoute) != nil {
+			t.Fatal("source route fixture")
+		}
+		inventoryJSON(t, root, "fleet/"+resumeID+".json", warmResumeRoute(sourceRoute, resume))
+		store, e := openTestOwnedCheckpointStore(filepath.Join(root, base, "checkpoint-artifacts"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if claim {
+			if _, fresh, e := store.ClaimResume(context.Background(), manifest.CheckpointID, manifest.SHA256(), resume.ResumeIdentity(), manifest.Compatibility); e != nil || !fresh {
+				store.Close()
+				t.Fatal("claim resume", e)
+			}
+		}
+		store.Close()
+		if claim {
+			inventoryJSON(t, root, base+"persistent-checkpoints/"+resumeID+".resume-intent.json", resume)
+		}
+		return q, suspended, ResumeResult{Command: resume}, payload, add
+	}
+	resumed := launchInventoryResume(t, q, resume, targetPrepared, payload, resume.IssuedAt.Add(time.Second), resume.IssuedAt.Add(2*time.Second))
+	return q, suspended, resumed, payload, add
+}
+
+func publishInventoryCheckpoint(t *testing.T, root, base string, manifest *checkpoint.Manifest, diskSize int64) func(string, int64, os.FileMode) checkpoint.Artifact {
+	t.Helper()
 	payload := func(relative string, size int64, mode os.FileMode) checkpoint.Artifact {
 		file := filepath.Join(root, relative)
 		if e := os.MkdirAll(filepath.Dir(file), 0700); e != nil {
@@ -426,54 +472,46 @@ func inventoryCheckpointFixtureWithDiskSize(t *testing.T, configure func(*Recove
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = publication.Publish(context.Background(), manifest, checkpoint.Sources{Root: files[0], Data: files[1], Memory: files[2], State: files[3]}); e != nil {
+	if _, e = publication.Publish(context.Background(), *manifest, checkpoint.Sources{Root: files[0], Data: files[1], Memory: files[2], State: files[3]}); e != nil {
 		t.Fatal(e)
 	}
 	publication.Close()
-	exit := checkpoint.ExitProof{Runtime: checkpointRuntimeFixture(owner, source.Source.StartCommandSHA256, q.OldGeneration.BootID), ReceiptSHA256: strings.Repeat("b", 64), ExitedAt: manifest.CreatedAt.Add(time.Second)}
+	return payload
+}
+
+func recordInventorySuspend(t *testing.T, q RecoveryInventoryRequest, sourcePrepared PersistentOwnership, source SuspendCommand, manifest checkpoint.Manifest, exitedAt time.Time) SuspendResult {
+	t.Helper()
+	root, owner := q.FleetProfile.Workspace, source.Source.DiskOwnerOperationID
+	base := "fleet/" + owner + "/"
+	exit := checkpoint.ExitProof{Runtime: checkpointRuntimeFixture(owner, source.Source.StartCommandSHA256, q.OldGeneration.BootID), ReceiptSHA256: strings.Repeat("b", 64), ExitedAt: exitedAt}
 	exit.Runtime.PID = inventoryFixtureSourcePID
 	exit.Runtime.StartTicks = 1001
 	exit.Runtime.CgroupDevice = sourcePrepared.Cgroup.Device
 	exit.Runtime.CgroupInode = sourcePrepared.Cgroup.Inode
 	suspended := SuspendResult{Version: 1, Command: source, Manifest: manifest, SourceExit: exit, CompletedAt: exit.ExitedAt}
-	resume.Manifest = manifest
-	resume.ManifestSHA256 = manifest.SHA256()
-	resume.ProfileSHA256 = sourcePrepared.ProfileSHA256
-	resume.CurrentCompatibility = manifest.Compatibility
-	resume.Identity.NodeGenerationSHA256 = q.OldGeneration.hash()
-	resume.IssuedAt = exit.ExitedAt.Add(time.Second)
-	if !suspended.ValidFor(source) || !resume.Valid() {
-		t.Fatal("invalid checkpoint fixture")
+	if !suspended.ValidFor(source) {
+		t.Fatal("invalid suspension")
 	}
-	if !launched {
-		var sourceRoute fleetEntry
-		raw, e := os.ReadFile(filepath.Join(root, "fleet", owner+".json"))
-		if e != nil || decode(raw, &sourceRoute) != nil {
-			t.Fatal("source route fixture")
-		}
-		inventoryJSON(t, root, "fleet/"+resumeID+".json", warmResumeRoute(sourceRoute, resume))
-		store, e := openTestOwnedCheckpointStore(artifactRoot)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if _, e = store.RecordSourceExit(context.Background(), manifest.CheckpointID, manifest.SHA256(), exit); e != nil {
-			store.Close()
-			t.Fatal("record source exit", e)
-		}
-		if claim {
-			if _, fresh, e := store.ClaimResume(context.Background(), manifest.CheckpointID, manifest.SHA256(), resume.ResumeIdentity(), manifest.Compatibility); e != nil || !fresh {
-				store.Close()
-				t.Fatal("claim resume", e)
-			}
-		}
-		store.Close()
-		inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspend-intent.json", source)
-		inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspended.json", suspended)
-		if claim {
-			inventoryJSON(t, root, base+"persistent-checkpoints/"+resumeID+".resume-intent.json", resume)
-		}
-		return q, suspended, ResumeResult{Command: resume}, payload, add
+	ownershipStore, e := openTestOwnedCheckpointStore(filepath.Join(root, base, "checkpoint-artifacts"))
+	if e != nil {
+		t.Fatal(e)
 	}
+	if _, e = ownershipStore.RecordSourceExit(context.Background(), manifest.CheckpointID, manifest.SHA256(), exit); e != nil {
+		ownershipStore.Close()
+		t.Fatal("record warm source exit", e)
+	}
+	ownershipStore.Close()
+	inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspend-intent.json", source)
+	inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspended.json", suspended)
+	return suspended
+}
+
+func launchInventoryResume(t *testing.T, q RecoveryInventoryRequest, resume ResumeCommand, targetPrepared PersistentOwnership, payload func(string, int64, os.FileMode) checkpoint.Artifact, launchedAt, completedAt time.Time) ResumeResult {
+	t.Helper()
+	manifest, resumeID := resume.Manifest, resume.Identity.OperationID
+	root, owner := q.FleetProfile.Workspace, manifest.Source.DiskOwnerOperationID
+	base := "fleet/" + owner + "/"
+	artifactRoot := filepath.Join(root, base, "checkpoint-artifacts")
 	targetPrepared.CommandSHA256 = resume.SHA256()
 	targetPrepared.PreparedAtUTC = resume.IssuedAt
 	var networkProof *CheckpointNetworkEvidence
@@ -483,7 +521,7 @@ func inventoryCheckpointFixtureWithDiskSize(t *testing.T, configure func(*Recove
 	inventoryJSON(t, root, base+"persistent-ownership/"+resumeID+".prepared.json", targetPrepared)
 	preparedHash, _ := targetPrepared.SHA256()
 	targetJail := filepath.Join(root, base, "persistent-disks", resumeID, "jails/firecracker", resumeID, "root")
-	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: resumeID, PreparedSHA256: preparedHash, Process: ProcessIdentity{2000000102, 1002}, Executable: inventoryObject(t, filepath.Join(targetJail, "firecracker")), LaunchedAt: resume.IssuedAt.Add(time.Second)}
+	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: resumeID, PreparedSHA256: preparedHash, Process: ProcessIdentity{2000000102, 1002}, Executable: inventoryObject(t, filepath.Join(targetJail, "firecracker")), LaunchedAt: launchedAt}
 	inventoryJSON(t, root, base+"persistent-ownership/"+resumeID+".launched.json", launch)
 	var sourceRoute fleetEntry
 	sourceRouteRaw, e := os.ReadFile(filepath.Join(root, "fleet", owner+".json"))
@@ -501,7 +539,7 @@ func inventoryCheckpointFixtureWithDiskSize(t *testing.T, configure func(*Recove
 	status.CommandSHA256 = resume.SHA256()
 	status.ProfileSHA256 = resume.ProfileSHA256
 	status.StartedAt = launch.LaunchedAt
-	status.Evidence.RuntimeUID = 65536
+	status.Evidence.RuntimeUID = targetPrepared.RuntimeUID
 	if networkProof != nil {
 		status.NetworkMode = "restricted_ipv4_egress"
 		status.Evidence.Network = networkPassedFixture()
@@ -513,7 +551,7 @@ func inventoryCheckpointFixtureWithDiskSize(t *testing.T, configure func(*Recove
 	runtime.StartTicks = launch.Process.StartTicks
 	runtime.CgroupDevice = targetPrepared.Cgroup.Device
 	runtime.CgroupInode = targetPrepared.Cgroup.Inode
-	resumed := ResumeResult{Version: 1, Command: resume, Status: status, Runtime: runtime, CompletedAt: status.StartedAt.Add(time.Second)}
+	resumed := ResumeResult{Version: 1, Command: resume, Status: status, Runtime: runtime, CompletedAt: completedAt}
 	if !resumed.ValidFor(resume) {
 		t.Fatal("invalid resumed fixture")
 	}
@@ -521,10 +559,6 @@ func inventoryCheckpointFixtureWithDiskSize(t *testing.T, configure func(*Recove
 	ownershipStore, e := openTestOwnedCheckpointStore(artifactRoot)
 	if e != nil {
 		t.Fatal("open warm ownership", e)
-	}
-	if _, e = ownershipStore.RecordSourceExit(context.Background(), manifest.CheckpointID, manifest.SHA256(), exit); e != nil {
-		ownershipStore.Close()
-		t.Fatal("record warm source exit", e)
 	}
 	if _, fresh, e := ownershipStore.ClaimResume(context.Background(), manifest.CheckpointID, manifest.SHA256(), resumeIdentity, manifest.Compatibility); e != nil || !fresh {
 		ownershipStore.Close()
@@ -535,14 +569,13 @@ func inventoryCheckpointFixtureWithDiskSize(t *testing.T, configure func(*Recove
 		t.Fatal("record warm running", e)
 	}
 	ownershipStore.Close()
-	inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspend-intent.json", source)
-	inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspended.json", suspended)
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+resumeID+".resume-intent.json", resume)
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+resumeID+".resumed.json", resumed)
 	payload(base+"persistent-disks/"+resumeID+"/jails/firecracker/"+resumeID+"/root/checkpoint-memory.bin", manifest.Artifacts.Memory.Bytes, 0444)
 	payload(base+"persistent-disks/"+resumeID+"/jails/firecracker/"+resumeID+"/root/checkpoint-state.bin", manifest.Artifacts.State.Bytes, 0444)
-	return q, suspended, resumed, payload, add
+	return resumed
 }
+
 func TestRebootInventoryWarmCheckpointRealPayloadClosure(t *testing.T) {
 	q, suspended, resumed, _ := inventoryWarmFixture(t)
 	root := q.FleetProfile.Workspace

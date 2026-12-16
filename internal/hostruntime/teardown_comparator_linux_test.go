@@ -48,6 +48,11 @@ func pairedFixture(t *testing.T, composed bool) {
 // checkpoint, its source and the resumed runtime to this generation.
 func teardownComparatorQualification(t *testing.T, q *RecoveryInventoryRequest) (string, string) {
 	t.Helper()
+	return teardownQualificationWithEnvelope(t, q, envelopeFixture())
+}
+
+func teardownQualificationWithEnvelope(t *testing.T, q *RecoveryInventoryRequest, envelope ResourceEnvelope) (string, string) {
+	t.Helper()
 	profile := q.FleetProfile
 	lane, err := laneWorkspace(profile)
 	deletedPairCheck(t, err)
@@ -55,7 +60,6 @@ func teardownComparatorQualification(t *testing.T, q *RecoveryInventoryRequest) 
 	base := q.OldGeneration
 	base.RuntimeProfile, base.RuntimeProfileSHA256 = profile.RuntimeProfile, profile.RuntimeProfileSHA256
 	base.CgroupDevice, base.CgroupInode = 1, 2
-	envelope := envelopeFixture()
 	envelope.NodeExecutableSHA256 = base.HelperSHA256
 	base.ResourceEnvelope = &envelope
 	base.PreflightPolicySHA256 = profileHash(profile)

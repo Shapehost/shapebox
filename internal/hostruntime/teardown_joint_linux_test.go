@@ -1,0 +1,275 @@
+package hostruntime
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// The SQL test owns admission and signing. This process keeps the real
+// workspace alive from qualification through the locked node comparison.
+// Local message types avoid a hostruntime -> teardownproof import cycle.
+func TestTeardownJointOrdinaryFixture(t *testing.T) {
+	jointInventoryFixture(t, "TestTeardownJointOrdinaryComparator", jointHistory{})
+}
+
+func TestTeardownJointPairedFixture(t *testing.T) {
+	jointInventoryFixture(t, "TestTeardownJointPairedComparator", jointHistory{paired: true})
+}
+
+func TestTeardownJointWarmFixture(t *testing.T) {
+	jointInventoryFixture(t, "TestTeardownJointWarmComparator", jointHistory{paired: true, warm: true})
+}
+
+func TestTeardownJointFourOwnerFixture(t *testing.T) {
+	jointInventoryFixture(t, "TestTeardownJointMixedComparator", jointHistory{paired: true}, jointHistory{paired: true, warm: true})
+}
+
+type jointHistory struct{ paired, warm bool }
+
+func jointInventoryFixture(t *testing.T, childName string, histories ...jointHistory) {
+	t.Helper()
+	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
+		t.Skip("requires isolated teardown fixture")
+	}
+	var root, scratch unix.Statfs_t
+	var st unix.Stat_t
+	if os.Geteuid() != 0 || rebootFixtureParent() != "/root" || unix.Statfs("/", &root) != nil || root.Flags&unix.ST_RDONLY == 0 ||
+		unix.Statfs("/root", &scratch) != nil || scratch.Type != unix.TMPFS_MAGIC || unix.Lstat("/root", &st) != nil || st.Mode != unix.S_IFDIR|0700 || st.Uid != 0 || st.Gid != 0 {
+		t.Fatal("requires read-only Linux container with private /root tmpfs")
+	}
+	send := func(value any) {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		deletedPairCheck(t, err)
+		_, err = fmt.Printf("JOINT %s\n", raw)
+		deletedPairCheck(t, err)
+	}
+	scanner := bufio.NewScanner(os.Stdin)
+	receive := func(v any) {
+		t.Helper()
+		if !scanner.Scan() {
+			t.Fatal("missing admission", scanner.Err())
+		}
+		deletedPairCheck(t, decode(scanner.Bytes(), v))
+	}
+	q, add := inventoryFixtureForCommand(t)
+	q.NodeID = "node-a"
+	// Admission accounts for the retained checkpoint alongside both
+	// machines and their offline snapshot during local restore.
+	envelope := envelopeFixture()
+	envelope.Fleet.DiskMiB = 4096
+	public, receipt := teardownQualificationWithEnvelope(t, &q, envelope)
+	lane, err := laneWorkspace(q.FleetProfile)
+	deletedPairCheck(t, err)
+	var qualification Receipt
+	readInventoryRecord(t, filepath.Join(lane.Workspace, "operations", testID+".receipt.json"), &qualification)
+	if !qualification.ValidQualificationEvidence() || snapshotHash(qualification) != receipt {
+		t.Fatal("qualification identity")
+	}
+	send(struct {
+		Receipt        Receipt
+		Public, NodeID string
+	}{qualification, public, q.NodeID})
+	// Each source receives a fresh local owner list, while all journals and
+	// snapshot artifacts remain under the same qualified workspace.
+	for _, history := range histories {
+		uid := q.FleetLimits.UIDBase + uint32(len(q.Owners))
+		owners := jointHistoryFixture(t, q, history, uid, add, send, receive)
+		q.Owners = append(q.Owners, owners...)
+	}
+	slices.SortFunc(q.Owners, func(a, b RecoveryOwnerClaim) int { return strings.Compare(a.OwnerOperationID, b.OwnerOperationID) })
+	// Pass only the fixture's independent observations to the node. Its stdin
+	// remains connected directly to SQL for the signed export and challenges.
+	before := deletedOwnerTree(t, q.FleetProfile.Workspace)
+	raw, err := json.Marshal(struct {
+		Request                    RecoveryInventoryRequest
+		Public, Challenge, Receipt string
+	}{q, public, testID, receipt})
+	deletedPairCheck(t, err)
+	binary, err := os.Executable()
+	deletedPairCheck(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	child := exec.CommandContext(ctx, filepath.Join(filepath.Dir(binary), "nodeteardown.test"), "-test.v", "-test.run=^"+childName+"$")
+	child.Env = append(os.Environ(), "SHAPEBOX_TEST_JOINT_LOCAL="+string(raw))
+	child.Stdin = os.Stdin
+	var out bytes.Buffer
+	child.Stdout = io.MultiWriter(os.Stdout, &out)
+	child.Stderr = os.Stderr
+	deletedPairCheck(t, child.Run())
+	if !bytes.Contains(out.Bytes(), []byte("--- PASS: "+childName+" (")) || before != deletedOwnerTree(t, q.FleetProfile.Workspace) {
+		t.Fatal("missing node review or changed workspace")
+	}
+}
+
+func jointHistoryFixture(t *testing.T, q RecoveryInventoryRequest, history jointHistory, uid uint32, add func(string, string, uint32, string, time.Time) PersistentOwnership, send, receive func(any)) []RecoveryOwnerClaim {
+	t.Helper()
+	paired, warm := history.paired, history.warm
+	var start struct {
+		Owner         RecoveryOwnerClaim
+		CommandSHA256 string
+		Restart       bool
+		Fork          bool
+		Warm          bool
+	}
+	receive(&start)
+	if start.Warm != warm || start.Fork != paired || paired && start.Restart {
+		t.Fatal("unexpected inventory case")
+	}
+	id := start.Owner.OwnerOperationID
+	if !operationPattern.MatchString(id) || !digestPattern.MatchString(start.CommandSHA256) || !operationPattern.MatchString(start.Owner.MachineID) || start.Owner.ProjectID == "" {
+		t.Fatal("invalid admission")
+	}
+	q.Owners = []RecoveryOwnerClaim{start.Owner}
+	prepared := add(id, id, uid, start.CommandSHA256, time.Now().UTC().Add(-2*time.Second))
+	if start.Restart || paired {
+		// Match the clean filesystem sizes reported by teardownShutdown.
+		prepared = resizeInventoryDisks(t, q, id, id, teardownDiskBytes)
+	}
+	m := teardownMachine(t, q, id)
+	run := func(m *PersistentManager, head, digest string) {
+		t.Helper()
+		if !m.active.ValidObservation() || m.active.State != "running" || m.active.OperationID != head || m.active.CommandSHA256 != digest {
+			t.Fatal("invalid fixture start")
+		}
+		send(m.active)
+		var stop struct{ OperationID string }
+		receive(&stop)
+		stopped, err := m.StopAuthorized(t.Context(), head, digest, stop.OperationID)
+		deletedPairCheck(t, err)
+		if !stopped.ValidObservation() || stopped.State != "stopped" {
+			t.Fatal("invalid fixture stop", stopped.StartedAt, stopped.StoppedAt)
+		}
+		send(stopped)
+	}
+	head, digest := id, start.CommandSHA256
+	var pin CheckpointPin
+	if warm {
+		pin = jointWarmSource(t, q, m, prepared, add, send, receive)
+		head, digest = m.active.OperationID, m.active.CommandSHA256
+	} else {
+		run(m, head, digest)
+	}
+	if start.Restart {
+		var spec RestartSpec
+		receive(&spec)
+		if !spec.valid() || spec.ColdOrigin != nil || spec.Generation != 2 || spec.DiskOwnerOperationID != id ||
+			spec.PreviousOperationID != id || spec.PreviousCommandSHA256 != digest || spec.CommandSHA256 == digest {
+			t.Fatal("unexpected restart lineage")
+		}
+		head, digest = spec.OperationID, spec.CommandSHA256
+		prepared := add(id, head, m.p.UID, digest, time.Now().UTC().Add(-2*time.Second))
+		launchTeardownRestart(t, m, prepared, spec, "fedcba98-7654-3210-fedc-ba9876543210")
+		run(m, head, digest)
+	}
+	removeOwner := func(m *PersistentManager, head, digest string) {
+		t.Helper()
+		var remove struct{ OperationID string }
+		receive(&remove)
+		deleted, err := m.Delete(t.Context(), head, digest, remove.OperationID)
+		deletedPairCheck(t, err)
+		if !deleted.Valid() || deleted.OriginalOperationID != head || deleted.CommandSHA256 != digest {
+			t.Fatal("deletion does not match final command")
+		}
+		send(deleted)
+	}
+	var capture SnapshotCommand
+	if paired {
+		receive(&capture)
+		generation := int64(1)
+		if warm {
+			generation = 2
+		}
+		record := jointStoppedCapture(t, q, m, capture, head, generation)
+		ready, err := (&PersistentFleet{p: q.FleetProfile}).Snapshot(t.Context(), capture)
+		deletedPairCheck(t, err)
+		deletedPairCheck(t, ready.ValidateFor(capture))
+		if ready.ManifestSHA256 != record.Manifest.SHA256() {
+			t.Fatal("wrong published manifest")
+		}
+		send(ready)
+		var spec SnapshotRestoreSpec
+		receive(&spec)
+		restore := snapshotRestoreRecord{Spec: spec, Manifest: record.Manifest}
+		if !restore.valid() || spec.NetworkMode != m.p.PersistentNetworkMode || spec.OperationID == id || spec.Identity.MachineID == start.Owner.MachineID {
+			t.Fatal("invalid local snapshot restore")
+		}
+		forkID := spec.OperationID
+		q.Owners = append(q.Owners, RecoveryOwnerClaim{OwnerOperationID: forkID, ProjectID: spec.ProjectID, MachineID: spec.Identity.MachineID})
+		prep := add(forkID, forkID, uid+1, spec.CommandSHA256, time.Now().UTC().Add(-2*time.Second))
+		fork := launchTeardownFork(t, q, prep, spec, record)
+		run(fork, forkID, spec.CommandSHA256)
+		removeOwner(fork, forkID, spec.CommandSHA256)
+	}
+	if warm {
+		jointWarmDelete(t, q, start.Owner, m.active, pin, send, receive)
+	} else {
+		removeOwner(m, head, digest)
+	}
+	if paired {
+		var command SnapshotCommand
+		receive(&command)
+		if !command.Valid() || command.Action != "delete" || !sameSnapshotSource(capture, command) {
+			t.Fatal("unexpected snapshot deletion")
+		}
+		result, err := (&PersistentFleet{p: q.FleetProfile}).Snapshot(t.Context(), command)
+		deletedPairCheck(t, err)
+		deletedPairCheck(t, result.ValidateFor(command))
+		send(result)
+	}
+
+	return q.Owners
+}
+
+// Validate the SQL command against the local stop journal before publishing
+// the fixture pair. The disk files and filesystem clean evidence are synthetic.
+func jointStoppedCapture(t *testing.T, q RecoveryInventoryRequest, m *PersistentManager, c SnapshotCommand, head string, generation int64) snapshotRecord {
+	t.Helper()
+	owner := q.Owners[0]
+	p := q.FleetProfile
+	if !c.Valid() || c.Action != "create" || c.SourceGeneration != generation || c.SourceMachineID != owner.MachineID || c.ProjectID != owner.ProjectID ||
+		c.DiskOwnerOperationID != owner.OwnerOperationID || c.SourceStartOperationID != head ||
+		c.SourceNodeID != q.NodeID || c.SourceNodeGenerationSHA256 != q.OldGeneration.SHA256() || c.QualifiedProfileSHA256 != q.OldGeneration.ProfileSHA256 ||
+		!sameRuntimeProfile(c.RuntimeProfile, p.RuntimeProfile) || c.RuntimeProfileSHA256 != p.RuntimeProfileSHA256 ||
+		c.InitrdSHA256 != profileInitrdHash(p) || c.KernelSHA256 != p.Kernel.SHA256 || c.RootFSSHA256 != p.RootFS.SHA256 || c.DataDiskSHA256 != p.DataDisk.SHA256 {
+		t.Fatal("capture does not match local qualification or owner")
+	}
+	waitJointIssued(t, c.IssuedAt)
+	lock, err := m.snapshotLock()
+	deletedPairCheck(t, err)
+	defer lock.Close()
+	status, err := m.snapshotStopped(t.Context(), lock, c)
+	deletedPairCheck(t, err)
+	record := captureTeardownPair(t, p.Workspace, m.p, c)
+	if record.Root.Bytes != status.Shutdown.RootFilesystem.FilesystemBytes || record.Data.Bytes != status.Shutdown.DataFilesystem.FilesystemBytes {
+		t.Fatal("capture size differs from shutdown")
+	}
+	return record
+}
+
+func waitJointIssued(t *testing.T, issued time.Time) {
+	t.Helper()
+	if delay := time.Until(issued); delay > 0 {
+		if delay > 5*time.Second {
+			t.Fatal("SQL clock too far ahead", delay)
+		}
+		select {
+		case <-time.After(delay):
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		}
+	}
+}

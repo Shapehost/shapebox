@@ -1,0 +1,422 @@
+//go:build integration
+
+package machines
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/qualificationtest"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
+	"github.com/shapehost/shapebox/internal/teardownproof"
+	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
+)
+
+// The opt-in wrapper runs the Linux fixture on disposable storage. Keep the
+// SQL connection settings and both private signing keys in this process.
+func TestTeardownJointOrdinaryInventory(t *testing.T) {
+	child := jointInventoryChild(t)
+	t.Run("single", func(t *testing.T) { jointInventory(t, child, jointtest.Start{}) })
+	t.Run("restart", func(t *testing.T) { jointInventory(t, child, jointtest.Start{Restart: true}) })
+}
+
+func TestTeardownJointPairedInventory(t *testing.T) {
+	jointInventory(t, jointInventoryChild(t), jointtest.Start{Fork: true})
+}
+
+func TestTeardownJointWarmInventory(t *testing.T) {
+	jointInventory(t, jointInventoryChild(t), jointtest.Start{Fork: true, Warm: true})
+}
+
+func TestTeardownJointFourOwnerInventory(t *testing.T) {
+	jointInventory(t, jointInventoryChild(t), jointtest.Start{Fork: true}, jointtest.Start{Fork: true, Warm: true})
+}
+
+func jointInventoryChild(t *testing.T) string {
+	t.Helper()
+	child := os.Getenv("SHAPEBOX_TEST_INVENTORY_CHILD")
+	if child == "" {
+		t.Skip("requires isolated Linux inventory fixture")
+	}
+	if !filepath.IsAbs(child) {
+		t.Fatal("expected absolute inventory fixture path")
+	}
+	return child
+}
+
+func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
+	f, _, pool := assignmentReaderFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	fixture := "TestTeardownJointOrdinaryFixture"
+	var args []string
+	if len(starts) == 2 && starts[0] == (jointtest.Start{Fork: true}) && starts[1] == (jointtest.Start{Fork: true, Warm: true}) {
+		fixture = "TestTeardownJointFourOwnerFixture"
+		args = []string{"four"}
+	} else if len(starts) != 1 {
+		t.Fatal("unexpected joint inventory sequence")
+	} else if starts[0].Warm {
+		fixture = "TestTeardownJointWarmFixture"
+		args = []string{"warm"}
+	} else if starts[0].Fork {
+		fixture = "TestTeardownJointPairedFixture"
+		args = []string{"paired"}
+	}
+	cmd := exec.CommandContext(ctx, child, args...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "SHAPEBOX_TEST_ISOLATED_TEARDOWN=1"}
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Stderr = os.Stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		// On early failure let the Linux child observe EOF and run its
+		// cleanup before terminating a stuck wrapper.
+		stdin.Close()
+		if cmd.ProcessState == nil {
+			force := time.AfterFunc(5*time.Second, cancel)
+			defer force.Stop()
+			cmd.Wait()
+		}
+	}()
+	stopIO := context.AfterFunc(ctx, func() {
+		stdin.Close()
+		stdout.Close()
+	})
+	defer stopIO()
+	passed := false
+	const maxMessage = 1 << 20
+	output := &io.LimitedReader{R: stdout, N: 4 << 20}
+	lines := bufio.NewScanner(output)
+	lines.Buffer(nil, maxMessage)
+	next := func() []byte {
+		t.Helper()
+		for lines.Scan() {
+			if raw, ok := bytes.CutPrefix(lines.Bytes(), []byte(jointtest.Prefix)); ok {
+				return raw
+			}
+			if strings.HasPrefix(lines.Text(), "--- PASS: "+fixture+" (") {
+				passed = true
+			}
+			t.Log(lines.Text())
+		}
+		if lines.Err() != nil || output.N == 0 {
+			t.Fatal("inventory fixture output limit or read error", lines.Err())
+		}
+		return nil
+	}
+	receive := func(dst any) {
+		t.Helper()
+		raw := next()
+		if raw == nil {
+			t.Fatalf("fixture ended before %T", dst)
+		}
+		if err := decodeStrictJSON(raw, dst); err != nil {
+			t.Fatalf("fixture %T: %v", dst, err)
+		}
+	}
+	send := func(msg any) {
+		t.Helper()
+		raw, err := json.Marshal(msg)
+		if err != nil || len(raw) >= maxMessage {
+			t.Fatalf("cannot encode %T: %v", msg, err)
+		}
+		if _, err = stdin.Write(append(raw, '\n')); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var q jointtest.Qualification
+	receive(&q)
+	if q.NodeID != "node-a" || q.Public == "" || !q.Receipt.ValidQualificationEvidence() {
+		t.Fatal("invalid Linux qualification")
+	}
+	prior := machinesDatabase
+	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, ctx }
+	defer func() { machinesDatabase = prior }()
+	s, db, _, _ := admissionFixture(t)
+	auditSigner(t, s)
+	template, cert := jointInventoryNode(t, ctx, s, db, q)
+	observe := func(c Command, state, key string) hostruntime.PersistentStatus {
+		t.Helper()
+		var status hostruntime.PersistentStatus
+		receive(&status)
+		if status.State != state || !status.ValidObservation() || status.OperationID != c.OperationID || status.CommandSHA256 != c.SHA256() {
+			t.Fatalf("invalid or unbound %s status from Linux", state)
+		}
+		// PostgreSQL requires ObservedAt to follow both helper timestamps.
+		// The wrapper can run in a VM a few milliseconds ahead of this
+		// process. Wait for the clock rather than adjusting journal evidence.
+		at := status.StartedAt
+		if status.StoppedAt != nil {
+			at = *status.StoppedAt
+		}
+		waitForLinuxTime(t, ctx, state, at)
+		report := RuntimeObservation{ReportKey: strings.Repeat(key, 32), OperationID: c.OperationID, CommandSHA256: c.SHA256(), ObservedAt: time.Now().UTC(), Status: status}
+		got, replayed, err := s.ObserveRuntime(ctx, cert, report)
+		if err != nil || replayed || !got.Applied || got.ObservedState != state {
+			t.Fatalf("observe %s at %s (Linux %s): %+v %v", state, report.ObservedAt, at, got, err)
+		}
+		return status
+	}
+	runToStop := func(c Command) hostruntime.PersistentStatus {
+		t.Helper()
+		// CompleteResume already applied the running observation.
+		if c.CheckpointResume == nil {
+			observe(c, "running", "3")
+		}
+		stop, replayed, err := s.Stop(ctx, "operator", execProject, c.MachineID, "stop-"+c.OperationID)
+		if err != nil || replayed || stop.CreateOperationID != c.OperationID {
+			t.Fatal("request stop", err)
+		}
+		auth, err := s.AuthorizeStop(ctx, cert, c.OperationID, c.SHA256())
+		if err != nil || auth.StopOperationID != stop.OperationID {
+			t.Fatal("authorize stop", err)
+		}
+		send(jointtest.Stop{OperationID: stop.OperationID})
+		stopped := observe(c, "stopped", "4")
+		result := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped}
+		done, replayed, err := s.CompleteStop(ctx, cert, result)
+		if err != nil || replayed || !done.ComputeReleased || !done.ReservationsHeld {
+			t.Fatal("complete stop", err)
+		}
+		return stopped
+	}
+
+	remove := func(c Command) string {
+		t.Helper()
+		if c.CheckpointResume != nil {
+			return jointWarmCleanupDigest(t, ctx, s, cert, c, send, receive)
+		}
+		d, replay, err := s.Delete(ctx, "operator", execProject, c.MachineID, "delete-"+c.OperationID)
+		if err != nil || replay {
+			t.Fatal("request delete", err)
+		}
+		deletion, err := s.AuthorizeDelete(ctx, cert, c.OperationID, c.SHA256())
+		if err != nil || deletion.DeleteOperationID != d.OperationID {
+			t.Fatal("authorize delete", err)
+		}
+		send(jointtest.Delete{OperationID: d.OperationID})
+		var receipt hostruntime.DeleteReceipt
+		receive(&receipt)
+		if done, replayed, err := s.CompleteDelete(ctx, cert, receipt); err != nil || replayed || !done.ResourcesReleased {
+			t.Fatal("complete delete", done, err)
+		}
+		return checkpointDeletedDigest(receipt)
+	}
+
+	// Each round releases its machines and snapshot before admitting the next.
+	// Keep the same qualification and history until one final node review.
+	var first, head Command
+	var want teardownproof.Terminal
+	var pairs []jointPairEvidence
+	for i, start := range starts {
+		first = jointInventoryCreate(t, ctx, s, cert, q, template.ID, fmt.Sprintf("initial-%d", i))
+		owner := hostruntime.RecoveryOwnerClaim{OwnerOperationID: first.OperationID, MachineID: first.MachineID, ProjectID: execProject}
+		start.Owner, start.CommandSHA256 = owner, first.SHA256()
+		send(start)
+		// A restart changes the assignment and terminal operation, but the
+		// retained disk pair still belongs to the original create operation.
+		head = first
+		if start.Warm {
+			observe(first, "running", "3")
+			head = jointWarmResume(t, ctx, s, cert, first, send, receive)
+		}
+		stopped := runToStop(head)
+		if start.Restart {
+			m, replayed, err := s.Start(ctx, "operator", execProject, first.MachineID, "restart")
+			if err != nil || replayed {
+				t.Fatal("request restart", err)
+			}
+			next, err := s.NextCommand(ctx, cert)
+			if err != nil || next == nil || next.Version != 2 || next.Generation != 2 || next.ColdOrigin != nil ||
+				next.OperationID != m.CurrentOperationID || next.AssignmentID != m.AssignmentID || next.AssignmentID == first.AssignmentID ||
+				next.MachineID != first.MachineID || next.NodeID != first.NodeID || next.NodeGeneration != first.NodeGeneration ||
+				next.PreviousOperationID != first.OperationID || next.PreviousCommandSHA256 != first.SHA256() ||
+				next.DiskOwnerOperationID != owner.OwnerOperationID || next.OperationID == first.OperationID {
+				t.Fatal("restart delivery lost its original assignment", err)
+			}
+			head = *next
+			if _, err := s.AckCommand(ctx, cert, head.OperationID, head.SHA256()); err != nil {
+				t.Fatal("acknowledge restart", err)
+			}
+			if _, err := s.AuthorizeStart(ctx, cert, head.OperationID, head.SHA256()); err != nil {
+				t.Fatal("authorize restart", err)
+			}
+			send(hostruntime.RestartSpec{
+				OperationID: head.OperationID, CommandSHA256: head.SHA256(),
+				PreviousOperationID: head.PreviousOperationID, PreviousCommandSHA256: head.PreviousCommandSHA256,
+				DiskOwnerOperationID: head.DiskOwnerOperationID, Generation: head.Generation,
+			})
+			stopped = runToStop(head)
+		}
+
+		want = teardownproof.Terminal{Owner: owner, HeadOperationID: head.OperationID, GenerationSHA256: head.NodeGeneration,
+			StopSHA256: checkpointDeletedDigest(stopped)}
+		if start.Fork {
+			pairs = append(pairs, jointSnapshotFork(t, ctx, s, cert, head, want, send, receive, runToStop, remove))
+		} else {
+			want.DeleteSHA256 = remove(head)
+		}
+	}
+	if _, err = s.SetNodeMaintenanceMode(ctx, "admin", head.NodeID, NodeMaintenanceTransition{From: NodeModeActive, To: NodeModeCordoned}); err != nil {
+		t.Fatal(err)
+	}
+
+	var plan jointtest.Plan
+	receive(&plan)
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nonce [32]byte
+	rand.Read(nonce[:])
+	scope := teardownReviewScope{Schema: f.Schema, Actor: "admin", NodeID: head.NodeID, GenerationSHA256: head.NodeGeneration, QualificationChallengeID: q.Receipt.OperationID, InstallPlanSHA256: plan.Digest, Challenge: fmt.Sprintf("%x", nonce), Snapshot: 1, Key: [32]byte(pub)}
+	var exportSHA string
+	if starts[0].Fork {
+		review := signJointPairs(t, ctx, s, scope, key, pairs)
+		exportSHA = review.ExportSHA256
+		send(review)
+	} else {
+		set, _ := fixtureAssignment(scope, first)
+		set.Owners[0].HeadOperationID = head.OperationID
+		set.Owners[0].CommandSHA256 = head.SHA256()
+		inspectAssignmentExport(t, db, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
+			if p.Evidence == nil || p.Evidence.Paired != nil || len(p.Evidence.Owners) != 1 || p.Evidence.Owners[0] != want {
+				t.Fatal("expected the original owner and exact final Linux receipts")
+			}
+			exportSHA = p.ExportSHA256
+			send(jointtest.Review{Signed: signed, Actor: scope.Actor, Challenge: scope.Challenge, ExportSHA256: p.ExportSHA256, Snapshot: scope.Snapshot, Key: scope.Key, Head: p.Head, Witness: p.Authority.Witness})
+			// Three challenges on success and one before refusing the altered local deletion.
+			for range 4 {
+				var challenge jointtest.Challenge
+				receive(&challenge)
+				tip, sig, err := p.Authority.Fetch(ctx, head.NodeID, challenge.Nonce)
+				if err != nil || tip != p.Head.Anchor {
+					t.Fatal("witness mismatch", err)
+				}
+				send(jointtest.Response{Tip: tip, Signature: sig})
+			}
+		})
+	}
+	var done jointtest.Done
+	receive(&done)
+	if done.ExportSHA256 != exportSHA || exportSHA == "" {
+		t.Fatal("node reviewed a different inventory")
+	}
+	if err = stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if next() != nil {
+		t.Fatal("unexpected extra inventory message")
+	}
+	if err = cmd.Wait(); err != nil || !passed {
+		t.Fatal("Linux inventory fixture did not pass", err)
+	}
+}
+
+// Use the child's unmodified qualification and matching artifact policy.
+// Admission, delivery and authorization determine the journal identity.
+func jointInventoryNode(t *testing.T, ctx context.Context, s *Store, db *sql.DB, q jointtest.Qualification) (Template, *x509.Certificate) {
+	t.Helper()
+	r := q.Receipt
+	shape := runtimeprofile.Legacy()
+	if r.HostGeneration.RuntimeProfile == nil || *r.HostGeneration.RuntimeProfile != shape {
+		t.Fatal("expected explicit legacy runtime")
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+	requalify(t, ctx, db, q.NodeID, qualificationtest.Requalification{ID: r.OperationID, Generation: "$2", Receipt: "$3::jsonb", ReceiptSHA256: "$4", Args: []any{r.GenerationSHA256, string(raw), digest}})
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE nodes SET reported_generation=$1, capabilities=jsonb_build_object(
+		'runtime_profiles_generation_sha256',$1::text,'runtime_profiles',jsonb_build_array($3::text)) WHERE id=$2`, r.GenerationSHA256, q.NodeID, shape.SHA256())
+	envelope := r.HostGeneration.ResourceEnvelope
+	if envelope == nil {
+		t.Fatal("missing resource envelope")
+	}
+	// The warm restore holds both machine reservations (2 x 768 MiB),
+	// the checkpoint (1728 MiB), and the independent snapshot together.
+	pin := envelope.PolicySHA256()
+	if err := s.ConfigureCapacity(ctx, "admin", q.NodeID, Capacity{VCPUs: 2, MemoryMiB: 1536, DiskMiB: envelope.Fleet.DiskMiB, ResourcePolicySHA256: &pin}); err != nil {
+		t.Fatal("configure capacity", err)
+	}
+	manifest, err := json.Marshal(r.HostGeneration.Artifacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := strings.Repeat("b", 32)
+	exec(`INSERT INTO node_artifact_policies(id,issuer_user_id,request_key,pool,manifest,manifest_sha256) VALUES($1,'admin',$1,'lab',$2,$3)`, policy, string(manifest), fmt.Sprintf("%x", sha256.Sum256(manifest)))
+	exec("INSERT INTO projects(id,name) VALUES($1,'Teardown')", execProject)
+	exec("INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'operator','operator')", execProject)
+	if err := s.ConfigureQuota(ctx, "admin", execProject, Quota{Pool: "lab", Machines: 2, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}); err != nil {
+		t.Fatal(err)
+	}
+	template := admissionTemplate(t, s, ctx, policy, TemplateSpec{Name: "minimal", Pool: "lab", ArtifactPolicyID: policy, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512})
+	cert := deliveryCert(t, db, ctx, q.NodeID)
+	return template, cert
+}
+
+func jointInventoryCreate(t *testing.T, ctx context.Context, s *Store, cert *x509.Certificate, q jointtest.Qualification, templateID, key string) Command {
+	t.Helper()
+	m, replay, err := s.Create(ctx, "operator", execProject, key, templateID)
+	if err != nil || replay {
+		t.Fatal("create", err)
+	}
+	c, err := s.NextCommand(ctx, cert)
+	if err != nil || c == nil || c.MachineID != m.ID || c.OperationID != m.CurrentOperationID || c.NodeID != q.NodeID || c.NodeGeneration != q.Receipt.GenerationSHA256 {
+		t.Fatal("delivery", err)
+	}
+	if _, err = s.AckCommand(ctx, cert, c.OperationID, c.SHA256()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.AuthorizeStart(ctx, cert, c.OperationID, c.SHA256()); err != nil {
+		t.Fatal("authorize start", err)
+	}
+	return *c
+}
+
+func waitForLinuxTime(t *testing.T, ctx context.Context, state string, at time.Time) {
+	t.Helper()
+	if delay := time.Until(at); delay > 0 {
+		if delay > 5*time.Second {
+			t.Fatalf("Linux %s clock leads by %v", state, delay)
+		}
+		t.Logf("waiting %v for Linux %s timestamp", delay, state)
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+}

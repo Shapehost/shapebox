@@ -117,3 +117,50 @@ func TestOfflineRestoreAfterInterruptedPublication(t *testing.T) {
 		})
 	}
 }
+
+// A shared cache must not turn a manifest and an incomplete copy into a
+// successful restore by borrowing a verified chunk from another backend.
+func TestOfflineRestoreRequiresBackendCacheScope(t *testing.T) {
+	for _, version := range []int{snapshotexport.Version, snapshotexport.VersionV2} {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			first, spec, pin, dataKey := interruptedPublication(t, version)
+			second := newMemoryBackend()
+			for key, raw := range first.objects {
+				if key != dataKey {
+					second.objects[key] = bytes.Clone(raw)
+				}
+			}
+			cache, err := snapshotexport.NewChunkCache(2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restore := func(b *memoryBackend, scope string, want error) {
+				t.Helper()
+				engine, err := New(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				root := &countingOutput{data: make([]byte, spec.Root.Bytes)}
+				data := &countingOutput{data: make([]byte, spec.Data.Bytes)}
+				opt := snapshotexport.Options{Cache: cache, Scope: scope, ReadAhead: 1}
+				p, err := engine.RestoreVersionedPinnedToScratchWith(t.Context(), spec, publicationID, version, pin, root, data, opt)
+				if !errors.Is(err, want) || len(b.puts) != 0 {
+					t.Errorf("scope %q: got pin %q, err %v, puts %v, want %v", scope, p.ManifestSHA256, err, b.puts, want)
+					return
+				}
+				if want == nil {
+					if p.ManifestSHA256 != pin || digest(root.data) != spec.Root.SHA256 || digest(data.data) != spec.Data.SHA256 {
+						t.Fatal("wrong pin or disk contents")
+					}
+				} else if p != (VersionedPublication{}) || data.calls != 0 || (scope == "" && root.calls != 0) {
+					t.Fatal("failed restore returned a publication or wrote unverified output")
+				}
+			}
+			restore(first, "", snapshotexport.ErrInvalid)
+			restore(second, "", snapshotexport.ErrInvalid)
+			restore(first, "first", nil)
+			clear(first.objects)
+			restore(second, "second", ErrNotFound)
+		})
+	}
+}

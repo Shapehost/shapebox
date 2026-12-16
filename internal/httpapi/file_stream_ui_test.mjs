@@ -43,6 +43,7 @@ function harness() {
     }
     async upload(q) {
       calls.push(["upload", q]);
+      if (this.failWith) throw this.failWith;
       this.options.onChange({
         phase: "sending",
         transferId: "transfer",
@@ -275,22 +276,24 @@ test("refused publish is terminal and names the existing file", async () => {
   const refused = new Error(PUBLISH_REFUSED);
   refused.publishRefused = "target_exists";
   h.controller.failWith = refused;
+  h.el("file-transfer-input").files = [new Blob(["upload"])];
   h.el("file-transfer-name").value = "taken.txt";
-  h.el("file-transfer-download").listeners.click();
+  h.el("file-transfer-upload").listeners.click();
   await new Promise((r) => setTimeout(r));
   assert.equal(h.el("file-transfer-status").textContent, PUBLISH_REFUSED);
   assert.equal(h.el("file-transfer-retry").disabled, true);
   assert.equal(h.el("file-transfer-upload").disabled, false);
   h.controller.failWith = null;
-  h.el("file-transfer-download").listeners.click();
+  h.el("file-transfer-upload").listeners.click();
   await new Promise((r) => setTimeout(r));
-  assert.equal(h.calls.filter((c) => c[0] === "download").length, 2);
+  assert.equal(h.calls.filter((c) => c[0] === "upload").length, 2);
 });
 
 test("terminal transfers cannot re-enter recovery after the controller drops them", async () => {
   for (const phase of ["complete", "released", "committed", "canceled", "target_exists"]) {
     const h = harness();
     h.ui.changed({ phase, transferId: "original" });
+    if (phase === "target_exists") assert.equal(h.el("file-transfer-status").textContent, PUBLISH_REFUSED);
     assert.equal(h.el("file-transfer-status-check").disabled, true, phase);
     assert.equal(h.el("file-transfer-id").textContent, "Transfer original");
     for (const action of ["status-check", "cancel", "retry"])

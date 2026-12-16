@@ -169,7 +169,11 @@ func (e *Engine) lookupVersioned(ctx context.Context, s snapshotexport.SourceSpe
 func (e *Engine) reconstructVersioned(ctx context.Context, s snapshotexport.SourceSpec, p VersionedPublication, root, data io.WriterAt, o snapshotexport.Options) error {
 	if o.Cache != nil {
 		// Object keys are per project; a verified chunk may stand in only for
-		// the same key on the same backend (the caller's scope).
+		// the same key on the same backend (the caller's scope). Appending
+		// the project alone would mask a missing backend scope.
+		if o.Scope == "" {
+			return snapshotexport.ErrInvalid
+		}
 		o.Scope += "\x00projects/" + s.ProjectID
 	}
 	if p.Version == snapshotexport.Version {

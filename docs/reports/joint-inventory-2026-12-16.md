@@ -1,0 +1,207 @@
+# Joint SQL and Linux inventory review, 16 December 2026
+
+**Three runs at `b7061bc71` passed the full suite**, including a single
+signed review of four disk owners across two snapshot histories.
+
+**Three combined ARM64 runs passed** at
+`233904529f9bacbd08770ba98683b31c1942bcca`. Each ran the initial boot,
+restart and ordinary snapshot with a restored fork. The Linux reviewer
+compared the exact inventory body and Ed25519 signature from PostgreSQL
+against the journals of the same disposable workspace. The earlier three
+runs at `9f308b018cb622bb7e9a76a58cacbb915251755a` covered only the initial
+boot and restart.
+
+**The warm checkpoint case passed** at
+`1fe56a8296b1c13dbb3343519b9d166b092402c7`. This later case covers a
+resumed source and its restored fork in one signed review. The original
+create operation still owns the disks after the resume.
+
+## Reproduce
+
+Use `b7061bc71` for the full suite, `1fe56a829` for the warm case or `233904529` for the earlier
+three-case suite. Run as a non-root user from the checkout.
+The [runner](../../scripts/lab/teardown-joint-test.sh) needs Bash, Git,
+tar, Go 1.27.3 with dependencies available and a working host race detector,
+and PostgreSQL 16 tools (`initdb`, `pg_ctl`, `createdb`) on PATH.
+The Docker CLI must resolve `colima` to a local Unix socket. The running
+Linux engine must already have
+`alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc`.
+The runner accepts ARM64 or AMD64 images and never pulls one.
+
+```sh
+scripts/lab/teardown-joint-test.sh colima
+```
+
+Check for `PASS` on `TestTeardownJointOrdinaryInventory/single`,
+`TestTeardownJointOrdinaryInventory/restart`, their parent and
+`TestTeardownJointPairedInventory`. For the warm case also require
+`TestTeardownJointWarmInventory`. The full suite must also pass
+`TestTeardownJointFourOwnerInventory`. The host runs the SQL test with
+race detection. The two Linux binaries are
+cross-compiled with the integration tag and CGO disabled.
+
+The runner creates a private PostgreSQL cluster under `/tmp` with TCP
+disabled. Each case starts a separate container with no network, a
+read-only root, two CPUs, a 1 GiB memory limit and disposable tmpfs mounts.
+It streams the binaries and test data into the container. No host paths,
+Docker socket, database URL or SQL signing keys enter the container.
+Exit handlers remove the test containers, stop PostgreSQL and remove
+the temporary directory.
+
+## Evidence shared across the processes
+
+The [Linux fixture](../../internal/hostruntime/teardown_joint_linux_test.go)
+creates a synthetic qualification bound to its workspace. The
+[SQL test](../../internal/machines/teardown_inventory_joint_integration_test.go)
+uses that receipt and artifact policy to admit a machine. The store issues
+the command IDs and digests. Linux returns the running observation, then
+uses the runtime stop and deletion writers for the authorized operations.
+SQL records those same observations and receipts.
+
+| Case | Disk owner | Final operation |
+| --- | --- | --- |
+| `single` | Original create | The original boot stops and is deleted. |
+| `restart` | Original create | SQL admits generation two after the first stop. Linux hands off both retained disks, reports a distinct boot, stops again and deletes the restarted head. |
+| Paired snapshot | Original create and distinct restored fork | Linux stops the source, captures root and data, restores and stops the fork, deletes fork and source, then deletes the snapshot. |
+| Warm capture | Original create and distinct restored fork | Linux records a suspend and resume, stops the resumed head, captures its disks, restores and deletes the fork, completes checkpoint cleanup and deletes the snapshot. |
+
+The restart uses the [disk handoff](../../internal/hostruntime/teardown_restart_linux_test.go)
+with a test copy function and two 32 KiB fixture disks. The SQL test checks
+the original owner, final head and exact digests of the final stop and
+deletion. Both sides can wait up to five seconds for clock skew before
+reviewing an observation or signed issuance. The timestamps remain intact.
+
+The Linux planner supplies the sealed installation plan digest before
+signing. In the initial boot and restart cases, a
+[restricted SQL reader](../../internal/machines/teardown_inventory_export_integration_test.go)
+reconstructs assignments from audit rows. The test process signs the
+inventory and answers witness challenges with separate temporary keys.
+The [node comparator](../../internal/nodeteardown/teardown_joint_linux_test.go)
+reads the local terminal evidence independently and verifies the accepted
+qualification. It checks the signed bytes, owner list and digests of the
+assignment checkpoint, inventory request and filesystem graph.
+
+## Initial boot and restart checks
+
+- The successful review holds one exclusive DATA lock across the initial
+  planner build and rebuild. It checks three local walks, three distinct
+  witness challenges, four checkpoint reads and five drain checks.
+- A second review replays the last valid witness response against a fresh
+  nonce without contacting the witness again. It refuses before the first
+  local walk.
+- A third review gets a **fourth genuine witness response**. Only the local
+  deletion digest in a copy of the observation has changed. The valid
+  witness response cannot make that substituted digest match the export.
+
+Both refusals return zero review evidence. The test checks lock release
+after each review and verifies that the signed input and retained workspace
+remain unchanged.
+
+## Ordinary capture and restored fork
+
+The [paired SQL test](../../internal/machines/teardown_inventory_joint_pair_integration_test.go)
+authorizes capture after the source stops. Linux checks the capture command
+against the local qualification and disk owner, then checks the shutdown
+journal under the snapshot lock. The fixture writes the snapshot intent and ready records.
+The fleet snapshot call reads back the ready result. Restore uses a new
+machine and operation with the same snapshot and manifest. Each run used
+two 32 KiB fixture disks, root and data, with byte copying. The test
+supplies synthetic spool contents, filesystem cleanliness and shutdown
+evidence. It does not establish guest consistency or production reflink
+behavior.
+
+The SQL test compares both owners’ stop and deletion digests with the
+Linux responses. It checks the signed snapshot binding, capture and
+snapshot deletion command digests, fork command and restore specification
+against the delivered operations. The two owners are ordered by original
+operation ID. Both are identified by snapshot and restore journals, so
+the comparator exchanges a plan digest, signed review and completion
+digest without an assignment checkpoint or witness challenge.
+
+The paired comparator checks the following under the installer DATA lock.
+
+- The stable comparison performs three local walks, three authority
+  observations, two planner builds and five drain checks. It returns the
+  same signed bytes and verifies the owner list, request and graph digests.
+- Exchanging the source and fork deletion digests in a copy of the
+  observed terminals leaves the signed input intact. Review refuses after
+  the first authority observation, before the first comparison walk.
+- Reporting the administrator disabled at the third authority observation
+  causes refusal after two comparison walks, before the planner rebuild.
+
+Both refusals return an empty plan and empty review evidence. Each case
+releases the lock. A separate planner run confirms the original blockers
+for `paired-snapshots` and `snapshot-restores` remain in place. The fixture
+checks the retained workspace and signed bytes for changes.
+
+## Warm checkpoint, capture and restored fork
+
+The [SQL test](../../internal/machines/teardown_inventory_joint_warm_integration_test.go)
+authorizes discovery, suspend and resume. The
+[Linux fixture](../../internal/hostruntime/teardown_joint_warm_linux_test.go)
+checks discovery against the original running observation and qualified
+artifacts. It publishes a full local checkpoint with zero-filled root,
+data, memory and state files. The checkpoint store records the transitions
+using simulated guest observations and exit evidence. SQL checks that the
+generation-two resume has a new assignment and retains the original
+machine, node generation, predecessor command and disk owner.
+
+Linux captures the stopped resume’s root and data disks. The fork uses
+this offline snapshot, separate from the retained execution checkpoint.
+An earlier run correctly refused restore under a 3072 MiB fleet disk
+limit. The two machine reservations of 768 MiB each and the
+1728 MiB checkpoint already exceed that limit before counting the snapshot.
+For the passing run, Linux qualified a synthetic 4096 MiB fleet disk
+limit and SQL configured capacity from that same envelope. These figures
+describe admission reservations. The fixture still uses 32 KiB disks.
+
+After the fork stops and is deleted, SQL authorizes cleanup with the
+checkpoint ID and manifest digest. Linux checks that the cleanup command
+names the original disk owner and the resumed operation and command.
+The comparator verifies the graph edge from the owner’s completed cleanup
+to the resume’s stopped record. The signed source terminal binds the
+**full stopped status** and the **full checkpoint cleanup result**.
+
+The warm case repeats the stable comparison, exchanged deletion digests
+and administrator revocation checks above, with no assignment witness.
+It also changes one local source field at a time while keeping the SQL
+export intact.
+
+- Substitute the shutdown evidence digest for the stopped status digest.
+- Substitute the inner deletion receipt digest for the cleanup result digest.
+- Substitute the original disk owner operation ID for the resumed head ID.
+
+Each substitution fails after one authority observation and before any
+comparison walk or planner rebuild. Each returns an empty plan and empty
+review evidence. The test verifies lock release, unchanged planner blockers,
+unchanged signed bytes and an unchanged workspace.
+
+## Four owners in one review
+
+The same qualified fixture hosted a stopped source and its restored fork,
+then a checkpoint-resumed source and its restored fork. PostgreSQL signed
+one export for both deleted snapshot histories. Linux verified the two
+pairs under one DATA lock. All four owners had journal evidence, so this
+case did not need an assignment witness. Exchanging stop or deletion
+evidence between owners failed, as did loss of administrator authority.
+Both planner blockers remained in place.
+
+Each of the three runs used byte copies for four disks because the
+temporary filesystem lacked writable clone support. These runs cover
+the comparison path only. Standard CI skips the opt-in joint tests.
+
+## Limits
+
+The store, audit rows, journal writers, filesystem inspection, installer
+lock, drain checks and planner rebuild run against disposable resources.
+The launch, shutdown backend, qualification, host facts, service states,
+enrollment and operator decision are simulated. The SQL test controls the
+inventory signing key and supplies the trusted scope over test pipes.
+For the two single-owner cases it also derives the audit anchor and tip
+from its own database and controls the witness key. Independent key
+custody and production transport remain untested.
+
+The warm history covers one simulated resume. These runs do not
+establish guest memory restoration or multiple restarts.
+No guest boot, installed systemd workflow, destructive teardown or purge
+was exercised. A successful preview grants no deletion authority.

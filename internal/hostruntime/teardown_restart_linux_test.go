@@ -16,13 +16,25 @@ import (
 // supply the launch evidence without creating a VM.
 func restartTeardownFork(t *testing.T, m *PersistentManager, add func(string, string, uint32) PersistentOwnership, owner, next, stop string, generation int64) {
 	t.Helper()
-	ws := m.p.Workspace
 	p := add(owner, next, m.p.UID)
+	spec := RestartSpec{OperationID: next, CommandSHA256: p.CommandSHA256, PreviousOperationID: m.active.OperationID,
+		PreviousCommandSHA256: m.active.CommandSHA256, DiskOwnerOperationID: owner, Generation: generation}
+	launchTeardownRestart(t, m, p, spec, "")
+	_, err := m.StopAuthorized(t.Context(), next, p.CommandSHA256, stop)
+	deletedPairCheck(t, err)
+}
+
+// The SQL fixture admits its next stop only after observing this launch.
+func launchTeardownRestart(t *testing.T, m *PersistentManager, p PersistentOwnership, spec RestartSpec, bootID string) {
+	t.Helper()
+	ws, next := m.p.Workspace, spec.OperationID
+	if !spec.valid() || spec.PreviousOperationID != m.active.OperationID || spec.PreviousCommandSHA256 != m.active.CommandSHA256 ||
+		m.active.State != "stopped" || p.OperationID != next || p.CommandSHA256 != spec.CommandSHA256 {
+		t.Fatal("restart does not follow stopped command")
+	}
 	root, data, err := sealRetainedPair(t.Context(), m.p, m.active.OperationID)
 	deletedPairCheck(t, err)
-	r := restartRecord{Version: 1, Scope: "persistent_linux_restart",
-		Spec: RestartSpec{OperationID: next, CommandSHA256: p.CommandSHA256, PreviousOperationID: m.active.OperationID,
-			PreviousCommandSHA256: m.active.CommandSHA256, DiskOwnerOperationID: owner, Generation: generation},
+	r := restartRecord{Version: 1, Scope: "persistent_linux_restart", Spec: spec,
 		ProfileSHA256: profileHash(m.p), RuntimeProfile: m.p.RuntimeProfile, RuntimeProfileSHA256: m.p.RuntimeProfileSHA256,
 		Root: root, Data: data, PreparedAt: time.Now().UTC()}
 	deletedPairCheck(t, writeRestartPhase(ws, next+".intent.json", r))
@@ -35,6 +47,9 @@ func restartTeardownFork(t *testing.T, m *PersistentManager, add func(string, st
 	p.RootSize, p.DataSize = root.Bytes, data.Bytes
 	m.active = PersistentStatus{}
 	readInventoryRecord(t, filepath.Join(ws, "persistent", next+".started.json"), &m.active)
+	if bootID != "" {
+		m.active.GuestBootID, m.active.Evidence.GuestBootID = bootID, bootID
+	}
 	m.active.StartedAt = time.Now().UTC()
 	p.PreparedAtUTC = time.Now().UTC()
 	writeTeardownPreparation(t, ws, p)
@@ -43,8 +58,6 @@ func restartTeardownFork(t *testing.T, m *PersistentManager, add func(string, st
 	inventoryJSON(t, ws, "persistent/"+next+".intent.json", initial)
 	inventoryJSON(t, ws, "persistent/"+next+".started.json", m.active)
 	m.session = &teardownShutdown{}
-	_, err = m.StopAuthorized(t.Context(), next, p.CommandSHA256, stop)
-	deletedPairCheck(t, err)
 }
 
 func TestTeardownPreviewRestartedFork(t *testing.T) {

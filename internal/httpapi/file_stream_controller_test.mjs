@@ -117,7 +117,7 @@ test("retry prepared upload commits exact stage without reopening byte stream", 
   assert.deepEqual(calls, ["/owned", "/owned/prepare", "/owned/commit"]);
   assert.equal(c.active, null);
 });
-for (const corrupt of [null, "streamed", "released", "release-id", "lost-check", "lost-retry", "lost-pending", "lost-releasing", "lost-cancel", "lost-reset", "lost-bad"]) {
+for (const corrupt of [null, "streamed", "released", "release-id", "lost-check", "lost-retry", "lost-pending", "lost-releasing", "lost-cancel", "lost-reset", "lost-bad", "lost-refusal"]) {
   test(`download verifies both receipts before Blob offer: ${corrupt || "valid"}`, async () => {
     const bytes = Uint8Array.of(4, 5, 6),
       id = "c".repeat(32),
@@ -136,6 +136,7 @@ for (const corrupt of [null, "streamed", "released", "release-id", "lost-check",
       command_sha256: d.command_sha256,
       descriptor_sha256: state === corrupt ? "0".repeat(64) : dh,
       state,
+      ...(corrupt === "lost-refusal" && state === "released" ? { failure: "target_exists" } : {}),
       completed_at: "2026-11-14T00:00:00Z",
     });
     const events = [], releaseCalls = [];
@@ -214,9 +215,10 @@ for (const corrupt of [null, "streamed", "released", "release-id", "lost-check",
       assert.equal(offered, 0);
       assert.ok(c.active);
       if (corrupt.startsWith("lost-")) {
-        if (corrupt === "lost-bad") {
+        if (corrupt === "lost-bad" || corrupt === "lost-refusal") {
           await assert.rejects(c.recover());
           await assert.rejects(c.retry());
+          assert.ok(!events.some(s => s.phase === "target_exists"));
           assert.equal(offered, 0);
           return;
         }
@@ -666,10 +668,11 @@ test("an untyped close and an upgrade refused over HTTP stay distinguishable", a
 // BRW-83: a commit the guest definitively refused because the name exists in
 // the workspace is terminal. The released record is verified, no retry is
 // offered, and anything else refused 409 stays needs_attention.
-for (const variant of ["target_exists", "other_conflict", "unreleased"]) {
+for (const variant of ["target_exists", "other_conflict", "unreleased", "recover", "retry", "cancel"]) {
   test(`retry commit refused by the guest: ${variant}`, async () => {
     const id = "c".repeat(32),
-      command = { transfer_id: id },
+      input = { key: "same", action: "put", name: "taken.txt", size: 0, max_bytes: 0, content_sha256: hash(new Uint8Array()) },
+      command = { transfer_id: id, action: "put", name: input.name, size: 0, max_bytes: 0, content_sha256: input.content_sha256 },
       d = {
         version: 2,
         transfer_id: id,
@@ -694,24 +697,38 @@ for (const variant of ["target_exists", "other_conflict", "unreleased"]) {
     };
     const calls = [],
       events = [];
+    const lost = ["recover", "retry", "cancel"].includes(variant);
     let reads = 0;
     const c = new FileStreamController({
       request: async (path) => {
         calls.push(path);
         if (path.endsWith("/commit")) {
+          if (lost) throw Error("reply lost");
           const error = new Error("conflict");
           error.status = 409;
           error.reason = variant === "other_conflict" ? "other" : "target_exists";
           throw error;
         }
+        if (path === "/owned/release") return released;
         if (path === "/owned") return reads++ === 0 ? prepared : released;
         return prepared;
       },
       onChange: (s) => events.push(s.phase),
       webSocket: () => assert.fail("must not resend"),
     });
-    c.active = { path: "/owned", record: { id: "c".repeat(32) }, input: { key: "same" }, q: { action: "put" } };
-    if (variant === "target_exists") {
+    c.active = { path: "/owned", record: { id }, input, q: { action: "put" } };
+    if (lost) {
+      await assert.rejects(c.retry(), /reply lost/);
+      assert.equal(events.at(-1), "needs_attention");
+      const result = await c[variant]();
+      if (variant === "recover") assert.equal(result.phase, "released");
+      assert.deepEqual(calls, [
+        "/owned", "/owned/prepare", "/owned/commit",
+        variant === "cancel" ? "/owned/release" : "/owned",
+      ]);
+      assert.equal(c.active, null);
+      assert.equal(events.at(-1), "target_exists");
+    } else if (variant === "target_exists") {
       await assert.rejects(c.retry(), (e) => e.publishRefused === "target_exists");
       assert.deepEqual(calls, ["/owned", "/owned/prepare", "/owned/commit", "/owned"]);
       assert.equal(c.active, null);
@@ -720,6 +737,56 @@ for (const variant of ["target_exists", "other_conflict", "unreleased"]) {
       await assert.rejects(c.retry(), (e) => !e.publishRefused);
       assert.notEqual(c.active, null);
       assert.equal(events.at(-1), "needs_attention");
+    }
+  });
+}
+
+for (const method of ["recover", "retry", "cancel"]) {
+  test(`${method} accepts only a verified PUT release as a publish refusal`, async () => {
+    const id = "c".repeat(32);
+    const descriptor = {
+      version: 2, transfer_id: id, command_sha256: "a".repeat(64),
+      size: 0, content_sha256: hash(new Uint8Array()),
+    };
+    for (const variant of ["get", "missing", "digest", "unknown", "canceled", "released"]) {
+      const action = variant === "get" ? "get" : "put";
+      const input = {
+        action, name: "taken.txt", size: 0,
+        max_bytes: action === "get" ? 64 * 1024 * 1024 : 0,
+        content_sha256: action === "get" ? "" : descriptor.content_sha256,
+      };
+      const command = { ...input, transfer_id: id };
+      const receipt = {
+        version: 2, transfer_id: id, command_sha256: descriptor.command_sha256,
+        state: "released", completed_at: "2026-11-14T00:00:00Z",
+        descriptor_sha256: hash(Buffer.from(JSON.stringify(descriptor))),
+        failure: "target_exists",
+      };
+      const response = { id, phase: "released", command, descriptor, receipt };
+      if (variant === "missing") {
+        delete response.descriptor;
+        delete receipt.descriptor_sha256;
+      }
+      if (variant === "digest") receipt.descriptor_sha256 = "0".repeat(64);
+      if (variant === "unknown") receipt.failure = "unknown";
+      if (variant === "released") delete receipt.failure;
+      const events = [];
+      const c = new FileStreamController({
+        request: async () => variant === "canceled" ? { id, phase: "canceled" } : response,
+        onChange: s => events.push(s.phase),
+        onDownload: () => assert.fail("unexpected download"),
+      });
+      const record = variant === "canceled" ? { id } : { id, command, descriptor };
+      c.active = { path: "/owned", q: { action }, input, record };
+      if (variant === "canceled" || variant === "released") {
+        await c[method]();
+        assert.equal(events.at(-1), variant);
+        assert.equal(c.active, null);
+      } else {
+        await assert.rejects(c[method](), /Invalid file transfer response/, variant);
+        assert.equal(c.active.record, record);
+      }
+      assert.ok(!events.includes("target_exists"), variant);
     }
   });
 }

@@ -69,3 +69,77 @@ removed after verifying a private image archive. The default context
 was unchanged. These are synthetic browser results. Adoption still
 requires a separate review of the new image, executor and source pins.
 The installed workflow and its resource measurements remain open.
+
+## Candidate executor source
+
+At `52e7b1feb`, [executor.py](../../scripts/lab/m3_browser_executor/executor.py)
+selects the rebuilt UID 501 image above. Its bytes match the private executor
+copy. The [cold navigation stager](../../scripts/lab/m3_browser_executor/stage_cold_navigation.py)
+checks that same source before adding its extra module and mount. The
+[current executor pins](../runbooks/m3-loopback-origin.md#current-executor-pins)
+still refer to the earlier merge.
+
+| Candidate file | SHA-256 |
+| --- | --- |
+| Ordinary executor | `2b8dbde3efc1c257afce42518a82467d199c3407b1550deecad1730064918a99` |
+| Ordinary staging manifest | `cad9b78d526acf72e44c576ada3b84bd2792e9564c78808b08143cc1c7e45e4b` |
+| Cold navigation stager | `502bf7f25e573f1e48801bd5e1e1504725f77f5f343de6fee9ef5f4a21031d5c` |
+| Generated cold navigation executor | `57838555b8c7d243698cd37e2632c537f53e16244821e84a86dc0341551706ce` |
+| Cold navigation staging manifest | `e08e7904d11cdfabf0a6f29ebcd6a710a0cf0c3a5fbaaf97327de7fa950a04e8` |
+| Memory probe driver | `a75c10e4945109ea076fb1752b3ef6d0f3f5749a0f1e1c1e31282bb70df0a2d9` |
+
+The [probe](../../scripts/lab/m3_browser_executor/memory_probe.py) normally
+creates fixtures under `$HOME/.cache` or `$HOME`. A VM sharing only a dedicated
+work directory can use `--temp-parent "$SHARED_PRIVATE_DIRECTORY"`. Select
+an existing canonical absolute directory below HOME owned by the operator
+with mode 0700. This keeps HOME and Docker client selection unchanged.
+The probe creates a fresh child and removes only that child on exit.
+
+Python 3.9.6 passed 21 offline tests. Each stager produced identical bytes
+in two fresh directories. All seven payload hashes matched each manifest,
+and neither package contained a live configuration.
+
+```sh
+cd scripts/lab/m3_browser_executor
+python3 -I -B test_stage.py -q
+python3 -I -B test_guardian.py -q
+python3 -I -B test_stage_cold_navigation.py -q
+python3 -I -B test_memory_probe.py -q
+```
+
+These checks used no running containers. After merge, review all ten source
+hashes, including the executor, memory driver and account fixture, before
+updating the current table. Verify the image ID in the selected Colima
+context. Restage from the reviewed merge, compare all seven payload hashes,
+run the staged validator and repeat both memory scenarios from source.
+Bind the runner to the new staged path and its manifest's `executor.py`
+digest. [Cold navigation](../runbooks/m3-cold-navigation.md#offline-packaging)
+needs separate validation and installed review. The earlier synthetic
+measurements do not qualify either merged package or a live workflow.
+
+## Archive reload and package validation
+
+A second disposable ARM64 Colima VM loaded both images from the
+verified archive. The UID 501 image ID matched the candidate above.
+At `55b3704b7613d49112ac67015a62e5f90db2d4ee`, the unmodified candidate
+sources produced two packages. Both passed all seven wrapper checks
+independently, including guardian cleanup. Neither package had a live
+configuration.
+
+| Package | Staging manifest SHA-256 |
+| --- | --- |
+| Standard | `cad9b78d526acf72e44c576ada3b84bd2792e9564c78808b08143cc1c7e45e4b` |
+| Cold navigation | `e08e7904d11cdfabf0a6f29ebcd6a710a0cf0c3a5fbaaf97327de7fa950a04e8` |
+
+The standard memory probe used `--temp-parent` on a dedicated private
+mount. The workflow acknowledged all three phases. It peaked at 498.5 MiB
+total and 476.8 MiB non-reclaimable. The deliberately terminated renderer
+case peaked at 331.8 and 328.9 MiB respectively. It recorded failure in
+0.14 seconds. Neither case had an OOM event or kill. The guardian cleaned
+up both cases and the fixture directory was removed. The operator verified
+that the VM held no containers, then removed the VM and its Docker context.
+The default context stayed unchanged.
+
+These measurements cover synthetic traffic and candidate packaging.
+The cold wrapper check does not exercise navigation on an installed guest.
+The current drill pins still refer to the earlier reviewed merge.

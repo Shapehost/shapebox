@@ -50,3 +50,13 @@ Expect three passes of `TestTeardownPairedComposedFixture`, with four child case
 Host facts, filesystem UUID, service states, execution, qualification and signing authority are synthetic. The test uses real filesystem journals, installed fixture files, mount observations, the installer lock and drain verifier. Disk clones used byte copies. Every owner is identified by the snapshot journal or a warm manifest. No independent ordinary assignment witness participates.
 
 The signed claims come from the fixture. The test does not combine PostgreSQL export with local filesystem evidence or establish production custody. It exercises no installed service, guest boot, apply, receipt verification or reinstall. [INS-46](../security/findings-register.md#ins-46) and [L14](../plans/completion/delegation.md#l14) remain open.
+
+## Additional ordering and linkage checks
+
+At `0f187b3ea`, the same isolated runner passed 30 cases across three
+runs. Each run covered four ordinary cases and six cases with an ordinary
+and a warm source. Reversing the signed restore order succeeded. Exchanging
+the two forks' snapshot IDs and manifest digests preserved the four-owner
+index but failed comparison with the local graph. Neither test granted
+teardown permission. The [joint test](joint-inventory-2026-12-16.md) covers
+the SQL handoff separately.

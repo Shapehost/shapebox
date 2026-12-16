@@ -126,20 +126,45 @@ func addDeletedTeardownFork(t *testing.T, q *RecoveryInventoryRequest, add func(
 	c.RuntimeProfile, c.RuntimeProfileSHA256 = route.RuntimeProfile, route.RuntimeProfileSHA256
 	c.InitrdSHA256, c.KernelSHA256, c.RootFSSHA256, c.DataDiskSHA256 = p.Initrd.SHA256, p.Kernel.SHA256, p.RootFS.SHA256, p.DataDisk.SHA256
 	c.IssuedAt = time.Now().UTC()
-	a, b, err := sealRetainedPair(t.Context(), p, source.OperationID)
-	deletedPairCheck(t, err)
-	manifest := SnapshotManifest{Version: 1, Command: c, Consistency: "offline", Durability: "local_ready", Root: SnapshotDisk{a.Bytes, a.SHA256}, Data: SnapshotDisk{b.Bytes, b.SHA256}, CreatedAt: time.Now().UTC()}
-	record := snapshotRecord{Command: c, Manifest: manifest, Root: a, Data: b}
-	(&inventoryNodeHeld{root: root, source: p}).capture(t, record)
-
+	record := captureTeardownPair(t, root, p, c)
+	manifest := record.Manifest
 	id := op(4)
 	q.Owners = append(q.Owners, RecoveryOwnerClaim{id, c.ProjectID, op(5)})
 	prep := add(id, id, uid)
 	spec := SnapshotRestoreSpec{SnapshotID: c.SnapshotID, ManifestSHA256: manifest.SHA256(), ProjectID: c.ProjectID, OperationID: id, CommandSHA256: snapshotHash(id), NetworkMode: prep.NetworkMode, RuntimeProfile: c.RuntimeProfile,
 		Identity: guestbootstrap.RestoreIdentity{Version: guestbootstrap.Version, SnapshotID: c.SnapshotID, MachineID: op(5), OperationID: id, Nonce: snapshotHash(op(6))}}
-	restore := snapshotRestoreRecord{Spec: spec, Manifest: manifest}
+	m := launchTeardownFork(t, *q, prep, spec, record)
+	_, err := m.StopAuthorized(t.Context(), id, spec.CommandSHA256, op(7))
+	deletedPairCheck(t, err)
+	for i, next := range restarts {
+		restartTeardownFork(t, m, add, id, next, op(10+i), int64(i+2))
+	}
+	_, err = m.Delete(t.Context(), m.active.OperationID, m.active.CommandSHA256, op(8))
+	deletedPairCheck(t, err)
+	c.Action, c.OperationID, c.SnapshotManifestSHA256, c.IssuedAt = "delete", op(9), manifest.SHA256(), time.Now().UTC()
+	_, err = (&PersistentFleet{p: q.FleetProfile}).Snapshot(t.Context(), c)
+	deletedPairCheck(t, err)
+	return id
+}
+
+// The synthetic disks have no ext4 guest. Use actual inode and content
+// seals with the test copy function and the snapshot journal writers.
+func captureTeardownPair(t *testing.T, root string, p Profile, c SnapshotCommand) snapshotRecord {
+	t.Helper()
+	a, b, err := sealRetainedPair(t.Context(), p, c.SourceStartOperationID)
+	deletedPairCheck(t, err)
+	manifest := SnapshotManifest{Version: 1, Command: c, Consistency: "offline", Durability: "local_ready", Root: SnapshotDisk{a.Bytes, a.SHA256}, Data: SnapshotDisk{b.Bytes, b.SHA256}, CreatedAt: time.Now().UTC()}
+	record := snapshotRecord{Command: c, Manifest: manifest, Root: a, Data: b}
+	(&inventoryNodeHeld{root: root, source: p}).capture(t, record)
+	return record
+}
+
+func launchTeardownFork(t *testing.T, q RecoveryInventoryRequest, prep PersistentOwnership, spec SnapshotRestoreSpec, record snapshotRecord) *PersistentManager {
+	t.Helper()
+	root, id, uid := q.FleetProfile.Workspace, spec.OperationID, prep.RuntimeUID
+	restore := snapshotRestoreRecord{Spec: spec, Manifest: record.Manifest}
 	inventoryJSON(t, root, "fleet/"+id+".json", snapshotRestoreRoute(q.FleetProfile, spec, uid, uid))
-	m := teardownMachine(t, *q, id)
+	m := teardownMachine(t, q, id)
 	ws := m.p.Workspace
 	refs := filepath.Join(root, snapshotRestoreDirectory)
 	deletedPairCheck(t, os.MkdirAll(refs, 0700))
@@ -155,7 +180,7 @@ func addDeletedTeardownFork(t *testing.T, q *RecoveryInventoryRequest, add func(
 	deletedPairCheck(t, cloneSnapshotRestore(t.Context(), filepath.Join(root, snapshotArtifactDirectory), record, dir, m.p, restore))
 	deletedPairCheck(t, snapshotWrite(ws, restorePreparedMarkerName, restore))
 	prep.RootDisk, prep.DataDisk = inventoryObject(t, filepath.Join(jail, "root.ext4")), inventoryObject(t, filepath.Join(jail, "data.ext4"))
-	prep.RootSize, prep.DataSize = a.Bytes, b.Bytes
+	prep.RootSize, prep.DataSize = record.Root.Bytes, record.Data.Bytes
 	prep.CommandSHA256, prep.PreparedAtUTC = spec.CommandSHA256, time.Now().UTC()
 	writeTeardownPreparation(t, ws, prep)
 	m.active.CommandSHA256, m.active.StartedAt = spec.CommandSHA256, prep.PreparedAtUTC
@@ -165,17 +190,7 @@ func addDeletedTeardownFork(t *testing.T, q *RecoveryInventoryRequest, add func(
 	start.State, start.Evidence, start.GuestBootID = "starting", Evidence{}, ""
 	inventoryJSON(t, ws, "persistent/"+id+".intent.json", start)
 	inventoryJSON(t, ws, "persistent/"+id+".started.json", m.active)
-	_, err = m.StopAuthorized(t.Context(), id, spec.CommandSHA256, op(7))
-	deletedPairCheck(t, err)
-	for i, next := range restarts {
-		restartTeardownFork(t, m, add, id, next, op(10+i), int64(i+2))
-	}
-	_, err = m.Delete(t.Context(), m.active.OperationID, m.active.CommandSHA256, op(8))
-	deletedPairCheck(t, err)
-	c.Action, c.OperationID, c.SnapshotManifestSHA256, c.IssuedAt = "delete", op(9), manifest.SHA256(), time.Now().UTC()
-	_, err = (&PersistentFleet{p: q.FleetProfile}).Snapshot(t.Context(), c)
-	deletedPairCheck(t, err)
-	return id
+	return m
 }
 
 func TestTeardownDeletedFork(t *testing.T) {

@@ -2678,3 +2678,36 @@ now reject ambiguous request fields and recheck session expiry after
 waiting for locks. The audit guard also tracks the offline administrator
 fixture at `f79d540bf`. The warm-source checks at `2a7965989` and
 `5f64865c5` reject inconsistent request digests and database timelines.
+
+### Follow-up on local recovery
+
+- The [archive reload](../../reports/memory-probe-parity-2026-12-16.md#archive-reload-and-package-validation)
+  at `55b3704b7` passed both wrapper suites and both memory scenarios.
+  Separate review of the merged sources is still necessary.
+- At `9cb845476`, the file transfer panel preserves a confirmed filename
+  conflict after losing the commit reply. The surfaced refusal requires
+  a verified upload receipt. The guest protocol remains unchanged.
+- At `ec66d63d7`, both offline publication formats reject a shared cache
+  without an explicit backend scope before writing the disk pair.
+  Recovery with a physically unavailable source host remains open.
+
+The [joint PostgreSQL and Linux fixture](../../reports/joint-inventory-2026-12-16.md)
+passed three times at `9f308b018`. Both an initial start and one restart
+passed with the same signed bytes on both sides. A replayed witness
+signature and a changed local deletion digest returned no evidence.
+The shared restart helper also passed three isolated fork regressions.
+Keep INS-46 open for independent custody and installed comparison.
+
+The [paired Linux check](../../reports/paired-teardown-2026-12-16.md#additional-ordering-and-linkage-checks)
+passed 30 cases across three runs. The separate [four-owner SQL test](../../../internal/machines/teardown_inventory_four_integration_test.go)
+at `2f05cd9a7` covered an ordinary and a warm source with one fork each.
+A different [joint run](../../reports/joint-inventory-2026-12-16.md) at
+`233904529` passed three times with one stopped source and its fork.
+The Linux fixture used byte copies. At `b7061bc71` the [four-owner review](../../reports/joint-inventory-2026-12-16.md#four-owners-in-one-review)
+passed three times with one signed export and both histories under the
+same DATA lock. Both planner blockers remain.
+
+The [R4 controller rehearsal](../../reports/m1-format4-2026-12-13.md#offline-rehearsal-with-a-real-wait)
+at `82409e5c1` separated two simulated inventory reads by 120.004492334
+seconds on a monotonic clock. Strict review rejected a one-nanosecond
+shortfall and altered evidence. Installed revocation remains open.
