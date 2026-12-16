@@ -1,0 +1,212 @@
+package cprecovery
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/nodepki"
+)
+
+// Recover two distinct scheduled points after the source has been removed.
+// Both clusters and the retained copies may be on one physical host.
+func TestScheduledFencedRecoveryPoints(t *testing.T) {
+	testScheduledFencedRecoveryPoints(t, "")
+}
+
+func TestScheduledFencedStartup(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_RECOVERY_STARTUP") != "1" {
+		t.Skip("requires opt-in control plane build and loopback TLS listeners")
+	}
+	binary := filepath.Join(t.TempDir(), "control-plane")
+	if err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../../cmd/control-plane").Run(); err != nil {
+		t.Fatal("build control plane", err)
+	}
+	testScheduledFencedRecoveryPoints(t, binary)
+}
+
+func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
+	source := testServer(t)
+	target := testServerAt(t, os.Getenv("SHAPEBOX_TEST_RESTORE_DATABASE_URL"))
+	if clusterID(t, source) == clusterID(t, target) {
+		t.Fatal("separate restore cluster required")
+	}
+	pg := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN")
+	retained := privateDir(t)
+	var points [2]ScheduleStatus
+	var keys [2]string
+	for i := range keys {
+		keys[i] = filepath.Join(privateDir(t), "backup.key")
+		if err := GenerateWrappingKey(keys[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var original, local, sourceDir, nodeID, pendingID string
+	var sourceKeys KeyIdentity
+	if !t.Run("schedule", func(t *testing.T) {
+		s := testServer(t)
+		server, name := publicSourceDB(t, s)
+		original = name
+		db := s.open(s.url(name, "", "", ""))
+		sourceDir = filepath.Dir(server)
+		inst, err := config.Load(server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, sourceKeys, err = loadInstallationKeys(inst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, err := os.ReadFile(inst.NodeCACertFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := os.ReadFile(inst.NodeCAKeyFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		issuer, err := nodepki.LoadIssuer(cert, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := enrollment.NewStore(db, issuer)
+		ticket, err := store.Issue(t.Context(), "admin", "lab", "enroll", time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, csr, err := nodepki.GenerateAgentCSR()
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity, err := store.Redeem(t.Context(), ticket.Token, csr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nodeID = identity.NodeID
+		pending, err := store.Issue(t.Context(), "admin", "lab", "outstanding", time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pendingID = pending.ID
+		role, password := s.role(managedVerifyRole)
+		verify := filepath.Join(privateDir(t), "verify.url")
+		writeSecret(t, verify, []byte(s.url("postgres", role, password, "")+"\n"))
+		local = privateDir(t)
+		cfg := ScheduleConfig{Version: 1, ServerConfig: server, BackupRoot: local, PostgresBin: pg, VerifyDatabaseURLFile: verify, Timeout: "5m", Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30}}
+		before := scratchDatabases(t, s.admin)
+		for i := range points {
+			if _, err := db.Exec(`INSERT INTO auth_sessions(id,user_id,token_hash,expires_at) VALUES($1,'admin',sha256(convert_to($1,'UTF8')),clock_timestamp()+interval '1 day')`, []string{"first", "second"}[i]); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec("UPDATE projects SET name=$1 WHERE id='project'", []string{"early", "late"}[i]); err != nil {
+				t.Fatal(err)
+			}
+			// Scheduler entry names have second precision.
+			if i > 0 {
+				if delay := time.Until(points[0].StartedAt.Truncate(time.Second).Add(time.Second)); delay > 0 {
+					time.Sleep(delay)
+				}
+			}
+			cfg.EncryptionKeyFile = keys[i]
+			status, err := (ScheduleRun{Config: cfg}).Run(t.Context())
+			if err != nil || !status.Success || !status.Encrypted || status.SnapshotAt == nil || status.RestoreCheck == nil || !status.RestoreCheck.Dropped || scratchDatabases(t, s.admin) != before {
+				t.Fatal("schedule", i, status.FailedStage, err)
+			}
+			points[i] = status
+			if err = os.Rename(filepath.Join(local, status.Backup), filepath.Join(retained, status.Backup)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.Exec("UPDATE projects SET name='after both' WHERE id='project'"); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		return
+	}
+	var exists bool
+	if err := source.admin.QueryRow("SELECT EXISTS(SELECT FROM pg_database WHERE datname=$1)", original).Scan(&exists); err != nil || exists || !absent(local) || !absent(sourceDir) {
+		t.Fatal("source cleanup", err)
+	}
+	if !points[0].SnapshotAt.Before(*points[1].SnapshotAt) || points[0].ManifestSHA256 == points[1].ManifestSHA256 {
+		t.Fatal("expected distinct snapshots")
+	}
+	loss := time.Now()
+	previous := []KeyIdentity{sourceKeys}
+	for _, i := range []int{1, 0, 1} {
+		p := points[i]
+		entry := filepath.Join(retained, p.Backup)
+		files, err := entryListing(entry)
+		if err != nil || len(files) != 2 {
+			t.Fatal("entry", err)
+		}
+		record, verified, foreign := readRecord(entry, p.Backup, files)
+		if !verified || foreign || record.ManifestSHA256 != p.ManifestSHA256 || !record.SnapshotAt.Equal(*p.SnapshotAt) {
+			t.Fatal("unverified entry")
+		}
+		sealed := filepath.Join(entry, sealedFile)
+		for _, bad := range []struct{ key, digest, reason string }{
+			{keys[1-i], p.ManifestSHA256, "sealed with another key"},
+			{keys[i], points[1-i].ManifestSHA256, "different manifest"},
+		} {
+			if _, err = OpenSealed(sealed, bad.key, bad.digest, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), bad.reason) {
+				t.Fatal("expected refusal", bad.reason, err)
+			}
+		}
+		start := time.Now()
+		opened := filepath.Join(privateDir(t), "opened")
+		if got, err := OpenSealed(sealed, keys[i], p.ManifestSHA256, opened); err != nil || got != p.ManifestSHA256 {
+			t.Fatal("unseal", err)
+		}
+		owner, pw := target.role(managedRestoreRole)
+		name := target.database(owner)
+		dsn := target.url(name, owner, pw, "public")
+		fresh := newRestoreTarget(t, name, dsn)
+		result, err := Restore(t.Context(), RestoreOptions{Backup: opened, TargetConfigPath: fresh.configPath, PostgresBin: pg, Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, Timeout: 5 * time.Minute})
+		if err != nil || !result.Completed || result.CleanupSyncUnconfirmed {
+			t.Fatal("restore", err)
+		}
+		expected, err := json.MarshalIndent(result, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh.cfg.RecoveryReceiptSHA256 = sha256Hex(append(expected, '\n'))
+		db := target.open(dsn)
+		r, err := LoadConfiguredReceipt(fresh.cfg)
+		if err != nil || r.Mode != ModeFenced || r.BackupManifestSHA256 != p.ManifestSHA256 || !r.SourceSnapshotAt.Equal(*p.SnapshotAt) || r.CheckDatabase(t.Context(), db) != nil || r.Fencing == nil || r.Fencing.RevokedSessions != int64(i+1) || r.Fencing.RevokedNodes != 1 || r.Fencing.RetiredCertificates != 1 || r.Fencing.ExpiredEnrollment != 1 {
+			t.Fatal("fenced receipt", err)
+		}
+		material, installed, err := loadInstallationKeys(fresh.cfg)
+		if err != nil || installed != r.Keys || r.SourceKeys == nil || *r.SourceKeys != sourceKeys || r.CheckKeys([]byte(material.NodeCACertPEM), installed.ExecutionSigningPublicKey) != nil {
+			t.Fatal("installed key identity", err)
+		}
+		for _, old := range previous {
+			if installed.sharesKey(old) || r.CheckKeys([]byte(material.NodeCACertPEM), old.ExecutionSigningPublicKey) == nil {
+				t.Fatal("reused target keys")
+			}
+		}
+		previous = append(previous, installed)
+		var fenced bool
+		if err = db.QueryRow(`SELECT n.state='Revoked' AND n.revoked_at IS NOT NULL AND c.status='retired' AND c.overlap_until IS NULL
+ AND EXISTS (SELECT FROM enrollment_tickets WHERE id=$2 AND consumed_at IS NULL AND expires_at<=clock_timestamp())
+ FROM nodes n JOIN node_certificates c ON c.node_id=n.id WHERE n.id=$1`, nodeID, pendingID).Scan(&fenced); err != nil || !fenced {
+			t.Fatal("node or enrollment not fenced", err)
+		}
+		var marker string
+		var revoked string
+		if err = db.QueryRow(`SELECT name,(SELECT string_agg(CASE WHEN revoked_at IS NULL THEN 'active' ELSE id END,',' ORDER BY id)
+ FROM auth_sessions) FROM projects WHERE id='project'`).Scan(&marker, &revoked); err != nil || revoked != []string{"first", "first,second"}[i] || marker != []string{"early", "late"}[i] {
+			t.Fatal("restored contents", err)
+		}
+		if binary != "" {
+			scheduledStartup(t, binary, fresh)
+		}
+		t.Logf("point=%d tables=%d rows=%d revoked=%d snapshot age at source removal=%s open through checks=%s", i, p.RestoreCheck.Tables, p.RestoreCheck.Rows, r.Fencing.RevokedSessions, loss.Sub(*p.SnapshotAt), time.Since(start))
+	}
+}
