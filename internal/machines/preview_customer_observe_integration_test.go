@@ -49,9 +49,12 @@ func TestObserveCustomerProof(t *testing.T) {
 		}
 		return b
 	}
+	assignment := func(b customerReservation) customerPreviewAssignment {
+		return customerPreviewFixtureAssignment(installation, dashboard, shared, project, origin, b.Generation-1)
+	}
 	issue := func(b customerReservation) string {
 		t.Helper()
-		c, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, b, 300)
+		c, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, b, assignment(b), 300)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,7 +66,7 @@ func TestObserveCustomerProof(t *testing.T) {
 	observe := func(p auth.Principal, b customerReservation, read func() (string, error)) ([32]byte, error) {
 		t.Helper()
 		calls := 0
-		receipt, err := s.observeCustomerProof(request(p), p, installation, dashboard, shared, project, b, func(c context.Context, base string) (string, error) {
+		receipt, err := s.observeCustomerProof(request(p), p, installation, dashboard, shared, project, b, assignment(b), func(c context.Context, base string) (string, error) {
 			calls++
 			if c.Err() != nil || base != origin {
 				t.Fatal("reader received a cancelled context or incorrect origin")
@@ -104,6 +107,39 @@ func TestObserveCustomerProof(t *testing.T) {
 	})
 	refuse(admin, first, nil)
 	value := issue(current)
+
+	wrong := assignment(current)
+	wrong.Origin = "https://other.example.org:8443"
+	if got, err := s.observeCustomerProof(request(admin), admin, installation, dashboard, shared, project, current, wrong, func(context.Context, string) (string, error) {
+		t.Fatal("mismatched assignment reached the reader")
+		return value, nil
+	}); err == nil || got != ([32]byte{}) {
+		t.Fatal("mismatched assignment accepted")
+	}
+
+	// The assignment may have less time left than either the session or the
+	// challenge. Even a complete answer arriving at its deadline is too late.
+	short := assignment(current)
+	if err := db.QueryRowContext(ctx, "SELECT clock_timestamp()+interval '2 seconds'").Scan(&short.Expires); err != nil {
+		t.Fatal(err)
+	}
+	reachedDeadline := false
+	late, lateErr := s.observeCustomerProof(request(admin), admin, installation, dashboard, shared, project, current, short, func(lookup context.Context, base string) (string, error) {
+		if base != origin || lookup.Err() != nil {
+			t.Fatal("unexpected reader origin or expired context at entry")
+		}
+		select {
+		case <-lookup.Done():
+			reachedDeadline = errors.Is(lookup.Err(), context.DeadlineExceeded)
+		case <-time.After(5 * time.Second):
+			t.Fatal("lookup outlived assignment")
+		}
+		return value, nil
+	})
+	if !reachedDeadline || lateErr == nil || late != ([32]byte{}) {
+		t.Fatal("assignment expiry during lookup did not refuse the reply", lateErr)
+	}
+
 	refuse(admin, current, func() (string, error) {
 		exec(`UPDATE auth_users SET platform_admin=false WHERE id=$1`, adminID)
 		return value, nil
@@ -158,7 +194,7 @@ func TestObserveCustomerProof(t *testing.T) {
 	// Stall the pending challenge read after the first clock sample. No
 	// authority may be contacted when the lookup window has already closed.
 	next := reserve(current.Generation)
-	challenge, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, next, 3)
+	challenge, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, next, assignment(next), 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +213,7 @@ func TestObserveCustomerProof(t *testing.T) {
 	called := make(chan struct{}, 1)
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.observeCustomerProof(request(admin), admin, installation, dashboard, shared, project, next, func(context.Context, string) (string, error) {
+		_, err := s.observeCustomerProof(request(admin), admin, installation, dashboard, shared, project, next, assignment(next), func(context.Context, string) (string, error) {
 			called <- struct{}{}
 			return challenge.Value, nil
 		})

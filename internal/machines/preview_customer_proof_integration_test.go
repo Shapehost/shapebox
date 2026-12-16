@@ -39,6 +39,7 @@ func TestCustomerPreviewProof(t *testing.T) {
 	exec(`UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1`, revoked.SessionID)
 	setAdmin := func(active bool) { exec(`UPDATE auth_users SET platform_admin=$1 WHERE id=$2`, active, adminID) }
 
+	const origin = "https://apps.example.org"
 	const dashboard, shared = "https://example.com", "https://shared.example.net"
 	const issueAction, verifyAction = "preview.customer.issue", "preview.customer.verify"
 	installation, other := [32]byte{1}, [32]byte{2}
@@ -47,17 +48,20 @@ func TestCustomerPreviewProof(t *testing.T) {
 	}
 	reserve := func(expected int64) customerReservation {
 		t.Helper()
-		b, err := s.reserveCustomerPreview(request(owner), owner, installation, dashboard, shared, project, "https://apps.example.org", expected, customerPreviewFixtureAssignment(installation, dashboard, shared, project, "https://apps.example.org", expected))
+		b, err := s.reserveCustomerPreview(request(owner), owner, installation, dashboard, shared, project, origin, expected, customerPreviewFixtureAssignment(installation, dashboard, shared, project, origin, expected))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return b
 	}
+	assignment := func(i [32]byte, b customerReservation) customerPreviewAssignment {
+		return customerPreviewFixtureAssignment(i, dashboard, shared, project, origin, b.Generation-1)
+	}
 	issue := func(p auth.Principal, i [32]byte, b customerReservation) (customerProofChallenge, error) {
-		return s.issueCustomerProof(request(p), p, i, dashboard, shared, project, b, 300)
+		return s.issueCustomerProof(request(p), p, i, dashboard, shared, project, b, assignment(i, b), 300)
 	}
 	verify := func(p auth.Principal, i [32]byte, b customerReservation, a previeworigin.TXTObservation) ([32]byte, error) {
-		return s.verifyCustomerProof(request(p), p, i, dashboard, shared, project, b, a)
+		return s.verifyCustomerProof(request(p), p, i, dashboard, shared, project, b, assignment(i, b), a)
 	}
 	denyIssue := func(p auth.Principal, i [32]byte, b customerReservation, want error) {
 		t.Helper()
@@ -105,6 +109,15 @@ func TestCustomerPreviewProof(t *testing.T) {
 	denyIssue(admin, installation, b, ErrUnauthorized)
 	setAdmin(true)
 	denyIssue(admin, other, b, ErrConflict)
+	invalid := assignment(installation, b)
+	invalid.Origin = "https://sibling.example.org"
+	limited := assignment(installation, b)
+	limited.Expires = time.Now().Add(time.Minute)
+	for _, denied := range []customerPreviewAssignment{invalid, limited} {
+		if c, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, b, denied, 300); !errors.Is(err, ErrUnauthorized) || c != (customerProofChallenge{}) {
+			t.Fatalf("expected assignment refusal on issue for %s, got %v, empty=%t", denied.Origin, err, c == (customerProofChallenge{}))
+		}
+	}
 
 	// A failed audit must roll back both the write and the public result.
 	exec(`ALTER TABLE audit_events ADD CONSTRAINT refuse_issue CHECK (action <> 'preview.customer.issue') NOT VALID`)
@@ -113,6 +126,9 @@ func TestCustomerPreviewProof(t *testing.T) {
 	}
 	exec(`ALTER TABLE audit_events DROP CONSTRAINT refuse_issue`)
 	answer := observe(b)
+	if receipt, err := s.verifyCustomerProof(request(admin), admin, installation, dashboard, shared, project, b, invalid, answer); !errors.Is(err, ErrUnauthorized) || receipt != ([32]byte{}) {
+		t.Fatalf("expected assignment refusal on verification, got %v, empty=%t", err, receipt == ([32]byte{}))
+	}
 	denyIssue(admin, installation, b, ErrConflict)
 	for _, p := range []auth.Principal{owner, revoked} {
 		denyVerify(p, installation, b, answer, ErrUnauthorized)
@@ -226,7 +242,7 @@ func TestCustomerPreviewProof(t *testing.T) {
 	exec(`UPDATE auth_sessions SET expires_at=clock_timestamp()+interval '2 seconds' WHERE id=$1`, short.SessionID)
 	denyIssue(short, installation, next, audit.ErrCommitWindow)
 	exec("DROP TRIGGER delay_issue ON audit_events")
-	challenge, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, next, 3)
+	challenge, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, next, assignment(installation, next), 3)
 	if err != nil {
 		t.Fatal(err)
 	}
