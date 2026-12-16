@@ -3064,9 +3064,30 @@ ran 3,431 tests with 87 skips, two listed historical installer failures
 and no retries.
 
 **S39.** The macOS race run at `ef421444e` failed 17 host-runtime
-tests. All 16 Linux-dependent cases passed on Linux arm64 at `0f57b47f1`
+tests. Sixteen cases passed on Linux arm64 at `0f57b47f1`
 without added capabilities. The remaining desktop smoke test called a
 removed reviewer function. After reproducing the error, `03237a073`
 switched to the active format 4 profile builder and passed the test
 three times with Python 3.12 and the Go race detector. These focused
 reruns do not establish a full privileged host-runtime pass.
+
+At `9c6811b8b` the [CI guard job](../../ci.md#the-hostruntime-guard-selection)
+requires explicit passes for all four Python interoperability tests.
+The proposed step passed locally on Linux arm64 with the pinned Go image,
+Python 3.13.5 and no added capabilities. The four tests also passed on
+macOS with Python 3.12.13. Hosted execution remains separate.
+
+The full macOS run at `ef421444e` passed 136 packages and failed four
+with no race warnings. A restrictive umask made three intentionally
+unsafe fixtures private, including one of the 16 host-runtime cases above.
+The snapshot export directory (`a7b32ea70`), simulated stream session
+(`12bb34a70`) and observer input (`f9d0825e3`) now set the rejected mode
+explicitly. Focused race tests passed with both 022 and 077. Both lab
+client packages also passed full race runs with 077.
+
+**M1-03.** At `71fa3649a` an offline regression reproduces the
+[Paris heartbeat gap](../../reports/r8-fresh-install-drill-2026-12-15-fifth.md).
+Fresh reads and two subsequent advances cannot hide the 120.014929-second
+interval. Moving only the second heartbeat to one nanosecond below
+120 seconds passes. All seven reviewer tests passed on macOS and Linux
+arm64. The later advances are synthetic. Installed readiness remains open.
