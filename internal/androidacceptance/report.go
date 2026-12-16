@@ -87,6 +87,8 @@ type Report struct {
 	// finalization, including any extra runtimes observed while polling.
 	scannedOperations []string
 
+	minimumDwell float64
+
 	// Effective tolerance after applying driver defaults.
 	ClockToleranceMS int64 `json:"clock_tolerance_ms,omitempty"`
 }

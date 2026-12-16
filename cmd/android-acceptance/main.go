@@ -170,6 +170,8 @@ func loadConfig(path string) (Config, []byte, error) {
 		return c, nil, errors.New("config: project and template_id required")
 	case !hex64.MatchString(c.APKSHA256) || !hex64.MatchString(c.ObserverSHA256):
 		return c, nil, errors.New("config: apk_sha256 and observer_sha256 pins required")
+	case c.SuspendDwellS < 0 || int64(c.SuspendDwellS) > math.MaxInt64/int64(time.Second):
+		return c, nil, errors.New("config: suspend_dwell_seconds must fit a nonnegative duration")
 	case c.ClockToleranceMS < 0 || int64(c.ClockToleranceMS) > math.MaxInt64/int64(time.Millisecond):
 		return c, nil, errors.New("config: clock_tolerance_ms must fit a nonnegative duration")
 	case c.Cycles < 1 || c.Cycles > maxCycles:
@@ -266,6 +268,9 @@ func revision() string {
 }
 
 func run(args []string, stdin *os.File, stdout io.Writer) error {
+	if len(args) > 0 && args[0] == "review-clock" {
+		return reviewClock(args[1:], stdin, stdout)
+	}
 	flags := flag.NewFlagSet("android-acceptance", flag.ContinueOnError)
 	configPath := flags.String("config", "", "absolute private run configuration JSON")
 	stateDir := flags.String("state-dir", "", "new absolute private directory for client sessions")
