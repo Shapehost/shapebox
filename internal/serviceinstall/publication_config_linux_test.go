@@ -199,3 +199,61 @@ func TestPublicationManagedAccessKeyIDReportOptIn(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicationPlanRejectsAmbiguousReportOptIn(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-protected /run fixture required")
+	}
+	dir, err := os.MkdirTemp("/run", "shapebox-publication-plan-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	p := publicationPlanFixture(t)
+	p.Publication.Source.Role = "collector"
+	source, err := json.Marshal(p.Publication.Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Publication.Backend.SHA256 = hash(source)
+	p = SealPlan(p)
+	path := filepath.Join(dir, "plan.json")
+	if err := WritePlan(path, p); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const role = `"role": "collector"`
+	const option = `"report_access_key_id_sha256":`
+	if bytes.Count(raw, []byte(role)) != 1 {
+		t.Fatal("expected one publication source role")
+	}
+	// Every variant decodes to false under ordinary encoding/json and would
+	// keep the sealed digest. LoadPlan must check the original nested bytes.
+	load := func(t *testing.T, fields string) (Plan, error) {
+		t.Helper()
+		data := bytes.Replace(raw, []byte(role), []byte(role+","+fields), 1)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return LoadPlan(path)
+	}
+	got, err := load(t, option+"false")
+	if err != nil || got.Digest != p.Digest || got.Publication.Source != p.Publication.Source {
+		t.Fatal("valid disabled report failed to round-trip", err)
+	}
+	for name, fields := range map[string]string{
+		"duplicate":     option + "true," + option + "false",
+		"case alias":    `"REPORT_ACCESS_KEY_ID_SHA256":false`,
+		"escaped alias": `"\u0072eport_access_key_id_sha256":false`,
+		"null":          option + "null",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := load(t, fields); err == nil {
+				t.Fatal("accepted ambiguous reporting option in installation plan")
+			}
+		})
+	}
+}
