@@ -210,3 +210,27 @@ func TestStopVerificationDiskSync(t *testing.T) {
 		})
 	}
 }
+
+func TestStopVerificationLiveClocks(t *testing.T) {
+	now := time.Now()
+	past, future := now.Add(-time.Second), now.Add(time.Second)
+	for _, tc := range []struct {
+		name                               string
+		created, deadline, issued, expires time.Time
+		live                               bool
+	}{
+		{"valid", past, future, past, future, true},
+		{"issued_now", past, future, now, future, true},
+		{"signed_expiry", past, future, past, now, false},
+		{"before_issue", past, future, future, future.Add(time.Second), false},
+		{"challenge_expiry", now.Add(-executiongrant.MaxLifetime), future, past, future, false},
+		{"caller_expiry", past, now, past, future, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			approval := executiongrant.StopVerificationApproval{IssuedAt: tc.issued.UTC(), ExpiresAt: tc.expires.UTC()}
+			if got := stopVerificationLive(now, tc.created, tc.deadline, approval); got != tc.live {
+				t.Fatalf("validity = %v, want %v", got, tc.live)
+			}
+		})
+	}
+}

@@ -394,6 +394,9 @@ journals or opening disks. A slot retired by cleanup cannot authorize
 a sync. The helper holds both regular files open under the original jail
 descriptor. It compares their metadata and rechecks the owner, launch
 and journals before the first sync, between syncs and after the second.
+Every liveness check compares wall time with the signed issue and expiry
+times as well as the local challenge and caller deadlines. A clock step
+cannot extend the signed window or restore elapsed local time.
 If cancellation or expiry occurs during a blocking call, the helper
 refuses the result once the call returns. A failure after consumption
 leaves the challenge spent and the unfinished shutdown fenced.

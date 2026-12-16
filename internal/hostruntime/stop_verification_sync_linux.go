@@ -8,6 +8,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// A signed timestamp uses wall time. The local challenge and caller
+// deadlines may use the monotonic clock. Recheck both even when their
+// ordering has changed since the approval was consumed.
+func stopVerificationLive(now, created, deadline time.Time, approval executiongrant.StopVerificationApproval) bool {
+	wall := now.UTC()
+	return !wall.Before(approval.IssuedAt) && wall.Before(approval.ExpiresAt) &&
+		now.Before(created.Add(executiongrant.MaxLifetime)) && now.Before(deadline)
+}
+
 // Private barrier only. The caller holds m.mu and the original workspace
 // lock. Success does not authorize publication.
 // Generic cleanup can also mark the slot spent, so only a successful spend
@@ -27,7 +36,7 @@ func (m *PersistentManager) verifyStopStorageLocked(ctx context.Context, public 
 	}
 	live := func() bool {
 		return ctx.Err() == nil && s.verificationOwner(m) && s.verification == a && a.session == s &&
-			a.spent && a.request == approval.Request && time.Now().Before(deadline)
+			a.spent && a.request == approval.Request && stopVerificationLive(time.Now(), a.created, deadline, approval)
 	}
 	if !live() {
 		return ErrRecoveryRequired
