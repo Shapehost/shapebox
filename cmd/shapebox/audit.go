@@ -141,8 +141,17 @@ func auditCheckRetention(args []string, out io.Writer) error {
 	path := flags.String("database-url-file", "", "private file holding a read-only database URL")
 	timeout := flags.Duration("timeout", 10*time.Minute, "overall time limit")
 	candidate := flags.Bool("checkpoint-candidate", false, "include the unsigned expired-prefix boundary for review")
+	var window time.Duration
+	flags.Func("warn-within", "warn about upcoming audit deadlines", func(value string) error {
+		d, err := time.ParseDuration(value)
+		if err != nil || window != 0 || !audit.ValidWarningWindow(d) {
+			return errors.New("invalid warning window")
+		}
+		window = d
+		return nil
+	})
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *path == "" || *timeout <= 0 {
-		return errors.New("usage: shapebox audit check-retention --database-url-file FILE [--timeout D] [--checkpoint-candidate]")
+		return errors.New("usage: shapebox audit check-retention --database-url-file FILE [--timeout D] [--checkpoint-candidate] [--warn-within D]")
 	}
 	db, err := auditDB(*path)
 	if err != nil {
@@ -151,7 +160,12 @@ func auditCheckRetention(args []string, out io.Writer) error {
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	report, err := audit.ReviewRetention(ctx, db)
+	var report audit.RetentionWarning
+	if window > 0 {
+		report, err = audit.ReviewRetentionWarning(ctx, db, window)
+	} else {
+		report.RetentionReview, err = audit.ReviewRetention(ctx, db)
+	}
 	switch {
 	case errors.Is(err, audit.ErrWriterRole):
 		return errors.New("audit retention check requires a read-only audit role")
@@ -161,13 +175,18 @@ func auditCheckRetention(args []string, out io.Writer) error {
 		return errors.New("audit retention check could not read the chain")
 	}
 	var output any = report.RetentionReport
-	if *candidate {
+	if !*candidate {
+		report.Candidate = nil
+	}
+	if window > 0 {
 		output = report
+	} else if *candidate {
+		output = report.RetentionReview
 	}
 	if err = json.NewEncoder(out).Encode(output); err != nil {
 		return err
 	}
-	if report.Expired != 0 || report.Future != 0 {
+	if report.Expired != 0 || report.Future != 0 || report.DueSoon != 0 {
 		return errors.New("audit timestamps require review")
 	}
 	return nil

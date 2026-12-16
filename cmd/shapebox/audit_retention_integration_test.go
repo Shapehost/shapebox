@@ -18,7 +18,8 @@ import (
 	"github.com/shapehost/shapebox/migrations"
 )
 
-func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
+func retentionCommandFixture(t *testing.T) (rolesplittest.Fixture, string) {
+	t.Helper()
 	f := rolesplittest.New(t)
 	ctx := t.Context()
 	if _, err := migrations.ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
@@ -28,6 +29,39 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 	if err := os.WriteFile(file, []byte(auditReaderDSN(t, f)+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	return f, file
+}
+
+func TestAuditWarningOnlyPostgreSQL(t *testing.T) {
+	f, file := retentionCommandFixture(t)
+	ctx := t.Context()
+	tx, err := f.Owner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := audit.Admin("admin", "node.revoke", audit.OutcomeSucceeded).Target("", "node-a").With("previous_state", "Ready")
+	if err := audit.RecordAndCommit(ctx, tx, event); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"REVOKE INSERT ON audit_events FROM ", "REVOKE UPDATE ON audit_chain_head FROM "} {
+		if _, err := f.Owner.ExecContext(ctx, s+f.RuntimeRole); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for window, want := range map[string]int64{"24h": 0, "9600h": 1} {
+		var out bytes.Buffer
+		err := run([]string{"audit", "check-retention", "--database-url-file", file, "--warn-within", window}, &out)
+		var r audit.RetentionWarning
+		if json.Unmarshal(out.Bytes(), &r) != nil || r.DueSoon != want || r.Expired != 0 || r.Future != 0 || r.Events != 1 ||
+			(want == 0 && err != nil) || (want == 1 && (err == nil || commandFailure(err, io.Discard) != 1)) {
+			t.Fatal("warning-only status", window, r, err)
+		}
+	}
+}
+
+func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
+	f, file := retentionCommandFixture(t)
+	ctx := t.Context()
 	check := func(code int, report bool) audit.RetentionReport {
 		t.Helper()
 		var out bytes.Buffer
@@ -84,6 +118,33 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 			t.Fatal("incorrect checkpoint boundary")
 		}
 	}
+	warning := func(code int, report bool, due int64, withCandidate bool) {
+		t.Helper()
+		var out bytes.Buffer
+		args := []string{"audit", "check-retention", "--database-url-file", file, "--warn-within", "24h"}
+		if withCandidate {
+			args = append(args, "--checkpoint-candidate")
+		}
+		err := run(args, &out)
+		if (code == 0 && err != nil) || (code != 0 && (err == nil || commandFailure(err, io.Discard) != code)) {
+			t.Fatal("unexpected warning exit", code, err)
+		}
+		if !report {
+			if out.Len() != 0 {
+				t.Fatal("unexpected warning output")
+			}
+			return
+		}
+		var result audit.RetentionWarning
+		decoder := json.NewDecoder(bytes.NewReader(out.Bytes()))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&result) != nil || strings.Contains(out.String(), "fixture-private") || result.DueSoon != due ||
+			!result.WarningThrough.Equal(result.CheckedAt.Add(24*time.Hour)) || result.DeletionAuthorized || result.HoldStatus != "unknown" ||
+			(result.Candidate != nil) != withCandidate || !strings.Contains(out.String(), `"due_within_window":`) {
+			t.Fatal("invalid warning")
+		}
+	}
+	warning(1, false, 0, false)
 	// No writer override. Turn the disposable runtime role into an audit reader.
 	check(1, false)
 	candidate(1, false, nil)
@@ -97,6 +158,7 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 	}
 
 	candidate(0, true, nil)
+	warning(0, true, 0, false)
 	// End the first page with a fresh event. The older event on the
 	// next page must still count as blocked, even across a page break.
 	var now time.Time
@@ -135,6 +197,7 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 		}
 		switch i + 1 - audit.PageSize {
 		case -1:
+			warning(1, true, 0, false)
 			boundary = audit.CheckpointCandidate{Seq: row.Seq, RowHash: fmt.Sprintf("%x", hash)}
 			candidate(1, true, &boundary)
 		case 0:
@@ -161,6 +224,8 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 				t.Fatal(r)
 			}
 		case 2:
+			warning(1, true, 1, false)
+			warning(1, true, 1, true)
 			checkAgeCutReplay(t, f.Owner, file, history, installation, pub, hash, row.Seq,
 				ageCutCase{name: "future", previous: row.Seq - 1, cut: row.Seq - 1, future: 1})
 			candidate(1, true, &boundary)
@@ -168,6 +233,7 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 				t.Fatal(r)
 			}
 		case 3:
+			warning(4, false, 0, false)
 			check(4, false)
 			candidate(4, false, nil)
 		}
