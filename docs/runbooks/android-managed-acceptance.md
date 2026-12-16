@@ -527,7 +527,12 @@ go run ./cmd/android-acceptance review-clock \
 ```
 
 The driver and reviewer require each recorded dwell to reach the configured
-minimum (five seconds by default). Negative or overflowing dwell settings
+minimum (five seconds by default). The interval between the suspend
+and resume assertions must contain the entire measured dwell. The cycle
+must still leave time for verification and collection after the resume
+assertion. Both comparisons allow one nanosecond for rounding. A sequence
+of identical assertion timestamps cannot establish the dwell.
+Negative or overflowing dwell settings
 are refused. Both compare the expected tolerance and observed signed skew
 in each clock assertion with the raw sample. These readings measure guest
 wall time. They cannot establish guest uptime.

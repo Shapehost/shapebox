@@ -124,6 +124,7 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 			cycleTime > duration+float64(i+1)*1e-9 {
 			return fmt.Errorf("inconsistent total duration at cycle %d", i+1)
 		}
+		var suspendedAt float64
 		for _, step := range steps {
 			if step == "collect" && i == 0 {
 				continue
@@ -137,8 +138,19 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 			if cursor == len(r.Assertions) || r.Assertions[cursor].Cycle != c.Cycle || r.Assertions[cursor].ID != "M0-10."+step {
 				return fmt.Errorf("expected %s at cycle %d", step, c.Cycle)
 			}
-			if step == "clock" {
-				a := r.Assertions[cursor]
+			a := r.Assertions[cursor]
+			switch step {
+			case "suspend":
+				suspendedAt = a.AtSecond
+			case "resume":
+				// The assertions enclose the entire measured sleep, but the
+				// resume assertion precedes the end of the resume timer.
+				// Verification and collection both follow the assertion.
+				gap := a.AtSecond - suspendedAt
+				if gap <= 0 || gap+1e-9 < c.DwellSeconds || gap+c.VerifySeconds+c.CollectSeconds > c.TotalSeconds+1e-9 {
+					return fmt.Errorf("inconsistent suspend-to-resume interval at cycle %d", c.Cycle)
+				}
+			case "clock":
 				if !a.Passed || a.Expected != fmt.Sprintf("guest realtime within %dms of host after resume", r.ClockToleranceMS) ||
 					a.Observed != fmt.Sprintf("skew %dms", *c.ClockSkewMS) {
 					return fmt.Errorf("inconsistent clock assertion at cycle %d", c.Cycle)

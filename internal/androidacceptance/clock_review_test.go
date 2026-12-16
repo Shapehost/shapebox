@@ -30,9 +30,17 @@ func TestClockReview(t *testing.T) {
 			if n != 100 {
 				return
 			}
-			var clock *Assertion
+			var clock, suspend, resume *Assertion
 			for i, a := range r.Assertions {
-				if a.Cycle == n && a.ID == "M0-10.clock" {
+				if a.Cycle != n {
+					continue
+				}
+				switch a.ID {
+				case "M0-10.suspend":
+					suspend = &r.Assertions[i]
+				case "M0-10.resume":
+					resume = &r.Assertions[i]
+				case "M0-10.clock":
 					clock = &r.Assertions[i]
 				}
 			}
@@ -44,6 +52,14 @@ func TestClockReview(t *testing.T) {
 					t.Fatalf("expected consistency=%t: %v", want, e)
 				}
 			}
+			// A monotone sequence can still contradict the measured sleep.
+			at := resume.AtSecond
+			resume.AtSecond = suspend.AtSecond + c.DwellSeconds
+			check(true)
+			resume.AtSecond -= 1e-6
+			check(false)
+			resume.AtSecond = at
+			check(true)
 			set := func(before, after int64) {
 				c.ClockSample.HostBeforeUnixM = before
 				c.ClockSample.HostAfterUnixM = after
