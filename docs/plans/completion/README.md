@@ -82,6 +82,11 @@ the disks. Separately verify the root disk hash and read back the embedded
 agent against B.1. Only a synthetic ext4 image exercised this new readback
 procedure. All 100 installed Android cycles remain outstanding.
 
+The [16 December release rehearsal](../../reports/offline-release-2e0940f22-2026-12-16.md)
+matched two builds and both network inventories. The full inventory
+had 117,053 bytes to spare. Native Linux verification of this candidate
+remains outstanding.
+
 ## Capability status
 
 [Local verification on 16 December](execution.md#local-verification-on-16-december)
