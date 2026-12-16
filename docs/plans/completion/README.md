@@ -79,8 +79,8 @@ For M0-10, build a fresh B.3a disk pair and regenerate the initrd from
 the selected B.1 release. [Compare the retained manifest](../../runbooks/release-n-lab02-install-tooling.md#check-the-staged-disposable-build-guest)
 with the UUID-specific builder and B.1 agent. This check never opens
 the disks. Separately verify the root disk hash and read back the embedded
-agent against B.1. Only a synthetic ext4 image exercised this new readback
-procedure. All 100 installed Android cycles remain outstanding.
+agent against B.1. [Readback of the retained 15 December image](../../reports/android-builder-2026-12-15.md#readback-against-the-updated-guest)
+confirmed the old agent and rejected the current one. All 100 installed Android cycles remain outstanding.
 
 The [16 December release rehearsal](../../reports/offline-release-2e0940f22-2026-12-16.md)
 matched two builds and both network inventories. The full inventory
