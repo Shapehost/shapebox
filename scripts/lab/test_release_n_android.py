@@ -640,17 +640,18 @@ class Format4Registration(unittest.TestCase):
         self.meta = self.root / ra.ANDROID_CANDIDATE_NAME
         self.meta.mkdir(mode=0o700)
         profile = apa.canonical(apa.PROFILE)
-        self.write(self.meta / 'android-profile.json', profile + b'\n')
-        rows = dict.fromkeys(apa.FILES | apa.PROFILE_FILES, H('8'))
-        rows.update({'guest-agent': AGENT, 'busybox': ra.BUSYBOX_SHA, 'android-text-ime.apk': ra.TEXT_IME_SHA,
-                     'root.ext4': ROOT_SHA, 'data.ext4': DATA_SHA, 'android-profile.json': ra.sha_text(profile + b'\n')})
-        self.rows = rows
-        self.manifest()
+        from test_release_n_lab02_install_v4 import write_android_candidate
+        approval = dict(guest_agent_sha256=AGENT, artifacts=dict(rootfs=ROOT_SHA, data_disk=DATA_SHA))
+        manifest_sha = write_android_candidate(self.meta, approval)
+        self.rows = apa.validate_manifest((self.meta / 'SHA256SUMS').read_bytes())
+        ra.ANDROID_CANDIDATE_PINS.update({'SHA256SUMS': manifest_sha,
+                                         'android-profile.json': self.rows['android-profile.json']})
         self.node = 'c' * 32
         self.nodes = self.root / 'nodes.json'
         self.write(self.nodes, json.dumps({'nodes': [{'id': self.node, 'pool': ra.ANDROID_POOL}]}).encode())
         self.receipt = self.root / 'policy.json'
-        self.plan = dict(android=dict(cycles=2, guest_profile_sha256=ra.sha_text(profile)),
+        self.plan = dict(android=dict(cycles=2, guest_profile_sha256=ra.sha_text(profile),
+                                      candidate_manifest_sha256=manifest_sha),
                          node=dict(expected_node_id=self.node, artifact=dict(sha256=NODE_AGENT)),
                          artifacts={k: dict(sha256=v) for k, v in ra.expected_artifacts(NODE_AGENT).items()
                                     if k not in ('architecture', 'helper')},
@@ -661,11 +662,9 @@ class Format4Registration(unittest.TestCase):
         import release_n_lab02_install_v4 as v4
         self.review = stack.enter_context(patch.object(v4, 'review', return_value=self.plan))
 
-    def manifest(self):
-        raw = ''.join(f'{v}  {k}\n' for k, v in sorted(self.rows.items())).encode()
+    def repin_manifest(self, raw):
         self.write(self.meta / 'SHA256SUMS', raw)
-        ra.ANDROID_CANDIDATE_PINS.update({'SHA256SUMS': ra.sha_text(raw),
-                                         'android-profile.json': self.rows['android-profile.json']})
+        ra.ANDROID_CANDIDATE_PINS['SHA256SUMS'] = ra.sha_text(raw)
 
     def write(self, path, raw):
         path.write_bytes(raw)
@@ -731,9 +730,26 @@ class Format4Registration(unittest.TestCase):
             self.invoke(refused=True)
             self.write(path, original)
         self.rows.pop('busybox')
-        self.manifest()
+        self.repin_manifest(''.join(f'{v}  {k}\n' for k, v in self.rows.items()).encode())
         self.invoke(refused=True)
         self.review.assert_not_called()
+
+    def test_rejects_independently_repinned_manifest_with_identical_rows(self):
+        result = self.invoke(directory='approved')
+        policy = ra.read_json(self.root / 'approved/artifact-policy.json')
+        policy.update(id='policy', manifest_sha256=result['manifest_sha256'])
+        self.write(self.receipt, json.dumps(policy).encode())
+        self.invoke('template-v4', directory='approved-template')
+
+        # The candidate still passes its own pin and row checks. Only the
+        # exact bytes approved by the earlier service replay have changed.
+        path = self.meta / 'SHA256SUMS'
+        reordered = b''.join(reversed(path.read_bytes().splitlines(keepends=True)))
+        self.repin_manifest(reordered)
+        self.assertNotEqual(ra.sha_text(reordered), self.plan['android']['candidate_manifest_sha256'])
+        self.assertEqual(ra.candidate_rows_v4(self.meta), self.rows)
+        self.invoke(refused=True)
+        self.invoke('template-v4', refused=True)
 
     def test_rejects_cross_release_and_cross_node_inputs(self):
         for obj, key, wrong in [(self.plan, 'guest_agent_sha256', H('d')), (self.plan, 'restore', False),

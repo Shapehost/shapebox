@@ -9,8 +9,11 @@ The [reproduced initrd](../reports/android-initrd-2026-12-15.md) is a
 candidate value. Confirm that the installed node used it. The reviewed
 release, actual staged bytes, trusted approval, node reservation, boot,
 XFS volume and service plan must all refer to the same installation.
-Recheck the disk candidate, APK, guest agent and registration prerequisites
-separately. Never reuse a receipt across boots or installations.
+Use a fresh approval with the B.3a manifest digest and both original
+metadata files. The replay compares the release guest agent and staged
+disk digests with that manifest. Keep the independent disk readback,
+APK verification and registration checks. Never reuse a receipt across
+boots or installations.
 
 ## Obtain one private observation
 

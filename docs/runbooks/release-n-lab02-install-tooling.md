@@ -530,6 +530,9 @@ Retain its approval and replay digests independently. Use the same trusted
 checkout, release, verifier, OpenSSL selection and fixture. Set `META` to a
 protected 0700 directory named exactly after the pinned candidate. Copy the
 original B.3a `SHA256SUMS` and `android-profile.json` into it, both 0600.
+Use independent copies of both files in the [qualification fixture](release-n-format4.md#managed-android-service-inputs).
+The approval's `candidate_manifest_sha256` must match the published
+`SHA256SUMS` pin, including the original order of the rows.
 Keep the profile's trailing newline. The manifest authenticates the raw file.
 The boot profile uses the digest of the canonical JSON without that newline.
 

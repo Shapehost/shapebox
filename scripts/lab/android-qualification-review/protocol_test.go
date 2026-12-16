@@ -46,7 +46,7 @@ artifacts=expected['artifacts']
 helper=artifacts.pop('helper')
 del artifacts['architecture']
 plan=dict(review_sha256='1'*64,restore=True,service_plan={},
-          android=dict(cycles=2,guest_profile_sha256=expected['profile']['android_boot']['guest_profile_sha256']),
+          android=dict(cycles=2, candidate_manifest_sha256='b'*64, guest_profile_sha256=expected['profile']['android_boot']['guest_profile_sha256']),
           node=dict(expected_node_id=expected['node'],artifact=dict(sha256=helper),data_dir=tool.v4.DATA),
           artifacts={k:dict(sha256=v,path=tool.v4.DATA+'/inputs/'+k) for k,v in artifacts.items()})
 profile=tool.v4.smoke_profile(plan)

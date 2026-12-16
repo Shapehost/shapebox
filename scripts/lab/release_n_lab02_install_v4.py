@@ -158,6 +158,35 @@ def check_artifacts(directory, approval, cfg, record):
                 'initrd does not match the release bootstrap')
 
 
+def check_android_candidate(directory, approval):
+    """Tie both verified disk files to the same B.3a build as the B.1 guest agent."""
+    import android_persistent_acceptance as candidate
+
+    def pinned(name, expected):
+        path = directory / name
+        require(private(path).st_size <= 4096, 'oversize Android metadata: ' + name)
+        raw = path.read_bytes()
+        require(digest(raw) == expected, 'Android candidate digest mismatch for ' + name)
+        return raw
+
+    request = approval['android']
+    manifest = pinned('SHA256SUMS', request['candidate_manifest_sha256'])
+    try:
+        rows = candidate.validate_manifest(manifest)
+        profile = pinned('android-profile.json', rows['android-profile.json'])
+        candidate.validate_profile(profile)
+    except RuntimeError as exc:
+        raise Refused('invalid Android candidate metadata: ' + str(exc)) from exc
+
+    require(rows.get('busybox') == candidate.BUSYBOX_SHA, 'managed Android requires pinned BusyBox')
+    require(rows['guest-agent'] == approval['guest_agent_sha256'], 'candidate guest agent differs from release')
+    for role, name in (('rootfs', 'root.ext4'), ('data_disk', 'data.ext4')):
+        require(rows[name] == approval['artifacts'][role], 'Android candidate differs from staged ' + role)
+    # The manifest covers the raw file. Readiness uses canonical JSON without the newline.
+    require(request['guest_profile_sha256'] == digest(candidate.canonical(candidate.PROFILE)),
+            'Android candidate differs from canonical guest profile')
+
+
 def layout(record, approval, observed):
     data_dir = approval.get('data_dir', DATA)
     files = record['manifest_files']
@@ -524,7 +553,7 @@ def fixture_metadata(directory):
 
     names = ARTIFACTS | set(SERVICE_INPUTS) | set(OPTIONAL_SERVICE_INPUTS) | {
         'approval.json', 'observed.json', 'preflight-snapshot.json', 'service-plan.json',
-        'initrd', 'node-agent', 'shapebox', 'guest-bootstrap',
+        'initrd', 'node-agent', 'shapebox', 'guest-bootstrap', 'SHA256SUMS', 'android-profile.json',
     }
     evidence = {'.': identity(private(directory, directory=True))}
     # An interrupted macOS receiver can leave an unpublished temporary name.
@@ -566,11 +595,12 @@ def review(args, runner):
     plan = layout(record, approval, observed)
     if 'android' in approval:
         request = approval['android']
-        fields(request, {'cycles', 'guest_profile_sha256'}, 'Android review')
+        fields(request, {'cycles', 'guest_profile_sha256', 'candidate_manifest_sha256'}, 'Android review')
         android.resources(request['cycles'])
         require(plan['restore'] and isinstance(approval.get('service_inputs'), dict)
                 and 'smoke_profile_sha256' in approval['service_inputs'],
                 'Android review requires restore and pinned service inputs including smoke profile')
+        check_android_candidate(directory, approval)
         plan['android'] = request
     if copies:
         plan['staged_binaries_sha256'] = copies

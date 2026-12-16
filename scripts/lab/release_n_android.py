@@ -458,6 +458,8 @@ def registration_v4(args, runner):
                 'complete Android service plan with restore required')
         require(rows['guest-agent'] == plan['guest_agent_sha256'], 'candidate guest agent differs from release')
         android = plan['android']
+        require(android['candidate_manifest_sha256'] == ANDROID_CANDIDATE_PINS['SHA256SUMS'],
+                'candidate manifest differs from reviewed Android build')
         require(android['guest_profile_sha256'] == sha_text(candidate.canonical(candidate.PROFILE)),
                 'wrong canonical Android guest profile')
         helper = plan['node']['artifact']['sha256']

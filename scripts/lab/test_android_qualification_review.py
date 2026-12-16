@@ -30,13 +30,14 @@ class Review(unittest.TestCase):
         approval = fixture / 'approval.json'
         target = dict(boot_id='private-boot', machine_id_hash='private-machine',
                       filesystem_uuid='private-device', data_device=2**63+3)
-        approval.write_text(json.dumps(dict(target=target)))
+        android = dict(cycles=2, guest_profile_sha256='1'*64, candidate_manifest_sha256='2'*64)
+        approval.write_text(json.dumps(dict(target=target, android=android)))
         approval.chmod(0o600)
         self.profile = fixture / 'smoke-profile.json'
         self.profile.write_text(json.dumps(dict(uid=61001, qualification_allow_probe_retry=False)))
         self.profile.chmod(0o600)
         self.plan = dict(service_inputs=dict(smoke_profile_sha256=tool.v4.build.sha_file(self.profile)),
-                         android=dict(cycles=2), service_plan={}, restore=True, review_sha256='a'*64,
+                         android=android, service_plan={}, restore=True, review_sha256='a'*64,
                          node=dict(expected_node_id='private-node', artifact=dict(sha256='b'*64)),
                          artifacts=dict(initrd=dict(sha256='c'*64)))
         self.args = ['--fixture', str(fixture), '--approval-sha256', tool.v4.build.sha_file(approval),

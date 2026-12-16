@@ -37,6 +37,18 @@ def write(path, data):
     return hashlib.sha256(data).hexdigest()
 
 
+def write_android_candidate(directory, approval):
+    """Write synthetic B.3a metadata and return the digest for the Android approval."""
+    import android_persistent_acceptance as candidate
+    rows = dict.fromkeys(candidate.FILES | candidate.PROFILE_FILES, '8' * 64)
+    rows.update({'guest-agent': approval['guest_agent_sha256'], 'busybox': candidate.BUSYBOX_SHA,
+                 'android-text-ime.apk': candidate.TEXT_IME_SHA, 'root.ext4': approval['artifacts']['rootfs'],
+                 'data.ext4': approval['artifacts']['data_disk'],
+                 'android-profile.json': write(directory / 'android-profile.json',
+                                               candidate.canonical(candidate.PROFILE) + b'\n')})
+    return write(directory / 'SHA256SUMS', ''.join(f'{v}  {k}\n' for k, v in sorted(rows.items())).encode())
+
+
 class RuntimePinTests(unittest.TestCase):
     def test_exact_pins_match_go_runtime(self):
         source = (LAB.parents[1] / 'internal/hostruntime/profile.go').read_text()
@@ -370,7 +382,8 @@ class ReviewTests(unittest.TestCase):
         cfg['resource_policy']['host']['runtime_budget_bytes'] = 18 << 30
         self.pin_services(json.dumps(cfg).encode())
         guest = fixtures.sha(canonical(PROFILE))
-        self.approval['android'] = dict(cycles=2, guest_profile_sha256=guest)
+        self.approval['android'] = dict(cycles=2, guest_profile_sha256=guest,
+                                        candidate_manifest_sha256=write_android_candidate(self.directory, self.approval))
         profile.update(runtime_profile=tool.android.SHAPE, runtime_profile_sha256=tool.android.SHAPE_SHA,
                        android_boot=dict(version=1, guest_profile_sha256=guest,
                                          kernel_sha256=profile['kernel']['sha256'],
@@ -408,6 +421,80 @@ class ReviewTests(unittest.TestCase):
         self.approve()
         self.review(refused='Android review requires')
 
+    def test_android_candidate_requires_original_manifest_and_replay_pin(self):
+        self.android_services()
+        plan = self.review()
+        request = self.approval['android']
+        pin = request.pop('candidate_manifest_sha256')
+        self.approve()
+        self.review(refused='invalid fields for Android review')
+        request['candidate_manifest_sha256'] = pin
+        self.approve()
+        path = self.directory / 'SHA256SUMS'
+        # Identical candidate rows in a different order still change the B.3a evidence.
+        reordered = b''.join(reversed(path.read_bytes().splitlines(keepends=True)))
+        changed = write(path, reordered)
+        self.review(refused='digest mismatch for SHA256SUMS')
+        request['candidate_manifest_sha256'] = changed
+        self.approve()
+        self.assertEqual(self.review()['android']['candidate_manifest_sha256'], changed)
+        self.review('--replay-sha256', plan['review_sha256'], refused='changed on replay')
+
+    def test_android_manifest_must_match_agent_and_both_staged_disks(self):
+        import android_persistent_acceptance as candidate
+        self.android_services()
+        path = self.directory / 'SHA256SUMS'
+        original = candidate.validate_manifest(path.read_bytes())
+
+        def reapprove(rows):
+            raw = ''.join(f'{v}  {k}\n' for k, v in rows.items()).encode()
+            self.approval['android']['candidate_manifest_sha256'] = write(path, raw)
+            self.approve()
+
+        for name, refusal in [('guest-agent', 'guest agent differs from release'),
+                              ('root.ext4', 'differs from staged rootfs'),
+                              ('data.ext4', 'differs from staged data_disk'),
+                              ('android-text-ime.apk', 'Unpinned managed text IME input')]:
+            with self.subTest(name=name):
+                reapprove(dict(original, **{name: '0' * 64}))
+                self.review(refused=refusal)
+        reapprove({k: v for k, v in original.items() if k != 'busybox'})
+        self.review(refused='requires pinned BusyBox')
+        changed = write(self.directory / 'android-profile.json', b'{"version":true}')
+        reapprove(dict(original, **{'android-profile.json': changed}))
+        self.review(refused='Unexpected Android profile')
+
+    def test_android_metadata_requires_private_files_and_raw_profile_digest(self):
+        self.android_services()
+        for name in ('SHA256SUMS', 'android-profile.json'):
+            path = self.directory / name
+            raw = path.read_bytes()
+            path.chmod(0o644)
+            self.review(refused='unsafe owner')
+            path.unlink()
+            self.review(refused=name)
+            write(path, b'x' * 4097)
+            self.review(refused='oversize Android metadata')
+            write(path, raw)
+        path = self.directory / 'android-profile.json'
+        write(path, path.read_bytes().rstrip(b'\n'))
+        self.review(refused='digest mismatch for android-profile.json')
+
+    def test_android_metadata_change_during_replay(self):
+        self.android_services()
+        replay = self.review()['review_sha256']
+        check = tool.check_android_candidate
+
+        def change_after_check(directory, approval):
+            check(directory, approval)
+            path.chmod(0o644)
+
+        for name in ('SHA256SUMS', 'android-profile.json'):
+            path = self.directory / name
+            with self.subTest(name=name), patch.object(tool, 'check_android_candidate', change_after_check):
+                self.review('--replay-sha256', replay, refused='fixture changed')
+            path.chmod(0o600)
+
     def test_android_review_rejects_reapproved_profile_changes(self):
         from android_persistent_acceptance import PROFILE, canonical
         _, profile, sizes = self.android_services()
@@ -424,7 +511,7 @@ class ReviewTests(unittest.TestCase):
         self.approval['android']['guest_profile_sha256'] = raw
         profile['android_boot']['guest_profile_sha256'] = raw
         self.pin_smoke(json.dumps(profile).encode())
-        self.review(refused='malformed fixture')
+        self.review(refused='canonical guest profile')
 
     def test_android_review_rejects_reapproved_resource_changes(self):
         cfg, _, _ = self.android_services()
@@ -463,14 +550,10 @@ class ReviewTests(unittest.TestCase):
         metadata = self.cfg.tools / 'candidate-12345678'
         metadata.mkdir(mode=0o700)
         artifacts = self.approval['artifacts']
-        rows = dict.fromkeys(candidate.FILES | candidate.PROFILE_FILES, '8'*64)
-        rows.update({'guest-agent': plan['guest_agent_sha256'], 'busybox': registration.BUSYBOX_SHA,
-                     'android-text-ime.apk': registration.TEXT_IME_SHA, 'root.ext4': artifacts['rootfs'],
-                     'data.ext4': artifacts['data_disk'],
-                     'android-profile.json': write(metadata / 'android-profile.json',
-                                                   candidate.canonical(candidate.PROFILE) + b'\n')})
-        sums = ''.join(f'{v}  {k}\n' for k, v in sorted(rows.items())).encode()
+        sums = (self.directory / 'SHA256SUMS').read_bytes()
+        rows = candidate.validate_manifest(sums)
         rows['SHA256SUMS'] = write(metadata / 'SHA256SUMS', sums)
+        write(metadata / 'android-profile.json', (self.directory / 'android-profile.json').read_bytes())
         self.enterContext(patch.multiple(registration, ANDROID_CANDIDATE_NAME=metadata.name,
                                          ANDROID_CANDIDATE_PINS={k: rows[k] for k in registration.ANDROID_PIN_NAMES},
                                          ANDROID_INITRD_SHA=artifacts['initrd'], KERNEL_SHA=artifacts['kernel']))
