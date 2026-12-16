@@ -5006,3 +5006,21 @@ also retained the owner record after an unsent terminal close. That case
 now retires the record without releasing the database lease. The gateway
 and relay race suites passed again, including three shuffled runs of
 the focused cases. Both ordinary and integration vet passed.
+
+### Customer preview batches and relay renewal
+
+At `1d0e2f559`, the [withdrawal test](../../../internal/machines/preview_customer_withdraw_integration_test.go)
+delivered one marker over TLS. After PostgreSQL 16.16 committed withdrawal,
+the next guest read completed and the current proof check refused the
+binding. Attachment authorization remained positive to isolate the proof
+decision. The attachment was cancelled and the client read zero bytes
+and EOF. A timeout would fail the test. The disposable database stopped.
+
+The dedicated connection cases also exercised a full 32 KiB batch,
+an attachment refusal, a changed generation, cancellation, a stalled
+check and a blocked write. The shared gateway renewal test passed three
+times with timely and late acknowledgements. Both preview packages and
+the two focused integration tests passed with race detection. Integration
+vet passed for the gateway, origin and machines packages. These fixtures
+use in-memory transports. L17 still needs installed traffic, browser
+isolation, certificate renewal and coordinated withdrawal across replicas.
