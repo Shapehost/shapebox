@@ -96,3 +96,16 @@ agent byte for byte. This comparison covers the agent only.
 | Build script | `6c8c55509f4bd58d229a5a388d86bf1ce8dd2ada17c59441148b6499a17bb873` |
 | Parent archive | `86a1efb2a700c21579b33ab048526a698bc691217f52bfebd86db5cfe2cd6444` |
 | Guest archive | `6aaabb81d6a514b3935adf0798ae6ce110eac3a105104d4144e4a69faca028c8` |
+
+### Zone 1 host checks
+
+Scaleway reported the Ubuntu 24.04 installation complete at 11:30:48 UTC.
+After twelve timeouts and one refused connection, SSH succeeded at 11:36:37 UTC, without
+a reboot request. The host ran kernel `6.8.0-146-generic` on Intel Xeon
+E5-2620 v2 processors with microcode `0x42e` and 24 logical CPUs.
+The initial reading showed 196,088,568 KiB available memory and 7,012 GiB
+available on the root filesystem. Both drives reported rotational SATA.
+The parent passed the nested VMX check, KVM API version 12 check and
+creation of a disposable VM handle. These checks cover builder capacity
+only. A second release-mode build of the guest agent at `5cafc5c77`
+still matched the staged B.1 bytes.
