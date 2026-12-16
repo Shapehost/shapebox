@@ -523,10 +523,11 @@ func checkpointCleanupExecOne(ctx context.Context, tx *sql.Tx, query string, arg
 
 // CleanupMatchesMachine checks inventory identities against a checkpoint
 // cleanup command. Callers must verify the removal receipt separately.
+// Cold recovery can transfer disk ownership away from the creation operation.
 func (r CheckpointOperation) CleanupMatchesMachine(m Machine) bool {
 	c := r.CleanupCommand
 	if c == nil || c.MachineID != m.ID || c.NodeID != m.NodeID ||
-		c.DiskOwnerOperationID != m.OperationID || c.OperationID != m.LifecycleOperationID {
+		c.OperationID != m.LifecycleOperationID {
 		return false
 	}
 	current, _ := checkpointCleanupMachineCommand(r, *c)

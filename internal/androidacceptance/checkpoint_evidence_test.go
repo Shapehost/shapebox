@@ -228,7 +228,7 @@ func (a deletedMachineAPI) Checkpoint(context.Context, string) (machines.Checkpo
 }
 
 func TestDeletedMachineRequiresOriginalCleanupEvidence(t *testing.T) {
-	for _, fault := range []string{"valid", "missing receipt", "wrong operation", "wrong runtime", "not retired", "substituted manifest"} {
+	for _, fault := range []string{"valid", "missing receipt", "wrong operation", "wrong runtime", "wrong disk owner", "not retired", "substituted manifest"} {
 		t.Run(fault, func(t *testing.T) {
 			w := newWorld()
 			a := fakeAPI{w}
@@ -246,12 +246,19 @@ func TestDeletedMachineRequiresOriginalCleanupEvidence(t *testing.T) {
 			f.m.CurrentOperationID = w.id()
 			a.resume(f, cp)
 			a.cleanup(cp)
+			if fault == "wrong disk owner" {
+				cp.CleanupCommand.DiskOwnerOperationID = w.id()
+				cp.CleanupReceipt.Command = *cp.CleanupCommand
+			}
 			if !cp.SuspendReceipt.ValidFor(*cp.SuspendCommand) || !cp.CleanupReceipt.ValidFor(*cp.CleanupCommand) {
 				t.Fatal("fixture requires internally valid receipts")
 			}
 			cp.State = "retired"
-			f.m.ObservedState, f.m.DesiredState = "deleted", "deleted"
+			f.m.ObservedState, f.m.DesiredState, f.m.RuntimeCurrent = "deleted", "deleted", true
 			f.m.LifecycleOperationID = cp.CleanupCommand.OperationID
+			if fault == "wrong disk owner" && !cp.CleanupMatchesMachine(f.m) {
+				t.Fatal("only Android acceptance requires the original creation operation as disk owner")
+			}
 			// A runtime first seen on the final inventory read must still
 			// reach the observer even though no further mutation is needed.
 			d.trackMachine(d.source)
@@ -302,8 +309,9 @@ type terminalSourceAPI struct {
 func (a terminalSourceAPI) Machine(ctx context.Context, id string) (machines.Machine, error) {
 	m, err := a.fakeAPI.Machine(ctx, id)
 	if err == nil && m.ObservedState == "deleted" && a.w.machines[id].phase != "fork" {
-		m.RuntimeCurrent = true
 		switch a.fault {
+		case "stale":
+			m.RuntimeCurrent = false
 		case "desired":
 			m.DesiredState = "running"
 		case "creation":
@@ -322,7 +330,7 @@ func (a terminalSourceAPI) Machine(ctx context.Context, id string) (machines.Mac
 }
 
 func TestSourceDeletionInventory(t *testing.T) {
-	for _, fault := range []string{"valid", "desired", "creation", "project", "node", "cleanup", "runtime"} {
+	for _, fault := range []string{"valid", "stale", "desired", "creation", "project", "node", "cleanup", "runtime"} {
 		t.Run(fault, func(t *testing.T) {
 			w := newWorld()
 			n := 1
@@ -343,7 +351,7 @@ func TestSourceDeletionInventory(t *testing.T) {
 
 func TestAlreadyDeletedSourceInventory(t *testing.T) {
 	for _, retained := range []bool{false, true} {
-		for _, fault := range []string{"valid", "desired", "creation"} {
+		for _, fault := range []string{"valid", "stale", "desired", "creation"} {
 			w := newWorld()
 			a := fakeAPI{w}
 			f := a.add(hexN(4242, 64))
@@ -359,8 +367,10 @@ func TestAlreadyDeletedSourceInventory(t *testing.T) {
 				api.retired = *cp
 				f.m.LifecycleOperationID = cp.CleanupCommand.OperationID
 			}
-			f.m.ObservedState, f.m.DesiredState = "deleted", "deleted"
+			f.m.ObservedState, f.m.DesiredState, f.m.RuntimeCurrent = "deleted", "deleted", true
 			switch fault {
+			case "stale":
+				f.m.RuntimeCurrent = false
 			case "desired":
 				f.m.DesiredState = "running"
 			case "creation":

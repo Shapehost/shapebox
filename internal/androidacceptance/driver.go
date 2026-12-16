@@ -999,6 +999,11 @@ func sameRuntimeAdmission(m, current machines.Machine) bool {
 		current.OperationID == m.OperationID && current.CurrentOperationID == m.CurrentOperationID
 }
 
+// Inventory marks a deleted observation current even after the runtime exits.
+func deletionConfirmed(m machines.Machine) bool {
+	return m.ObservedState == "deleted" && m.DesiredState == "deleted" && m.RuntimeCurrent
+}
+
 func (d *Driver) deleteFork(ctx context.Context, label, check string) {
 	id := d.forkAdmission.ID
 	current, err := d.API.Machine(ctx, id)
@@ -1006,7 +1011,11 @@ func (d *Driver) deleteFork(ctx context.Context, label, check string) {
 		d.fail(check, "fork cleanup", errors.New("cannot verify original fork in inventory"))
 		return
 	}
-	if current.ObservedState == "deleted" && current.DesiredState == "deleted" {
+	if current.ObservedState == "deleted" {
+		if !deletionConfirmed(current) {
+			d.fail(check, "fork cleanup", errors.New("inconsistent fork deletion in inventory"))
+			return
+		}
 		d.forkAdmission = machines.Machine{}
 		return
 	}
@@ -1015,7 +1024,7 @@ func (d *Driver) deleteFork(ctx context.Context, label, check string) {
 		return
 	}
 	deleted, e := d.waitMachine(ctx, id, "deleted", d.Config.LifecycleTimeout)
-	if e == nil && (!sameRuntimeAdmission(d.forkAdmission, deleted) || deleted.DesiredState != "deleted") {
+	if e == nil && (!sameRuntimeAdmission(d.forkAdmission, deleted) || !deletionConfirmed(deleted)) {
 		e = errors.New("deleted machine does not match the fork")
 	}
 	if d.check(check, "fork cleanup", "fork machine deleted", e == nil, errText(e, "deleted")) {
@@ -1182,9 +1191,8 @@ func (d *Driver) checkSource(m machines.Machine) error {
 		m.NodeID != a.NodeID || m.OperationID != a.OperationID || !operationID.MatchString(a.OperationID) {
 		return errors.New("inventory does not match the admitted source")
 	}
-	// runtime_current reports observation freshness and is true for deleted rows.
-	if m.ObservedState == "deleted" && m.DesiredState != "deleted" {
-		return errors.New("source observed deleted without desired deletion")
+	if m.ObservedState == "deleted" && !deletionConfirmed(m) {
+		return fmt.Errorf("source observed deleted with desired_state=%q runtime_current=%t", m.DesiredState, m.RuntimeCurrent)
 	}
 	return nil
 }
