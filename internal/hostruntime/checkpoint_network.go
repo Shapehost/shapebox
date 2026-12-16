@@ -18,7 +18,24 @@ type CheckpointNetworkEvidence struct {
 }
 
 func checkpointNetworkReady(r guestprotocol.Response, id, boot string) bool {
-	return r.Version == 1 && r.ID == id && r.Error == "" && r.Exec == nil && r.Clock == nil && r.File == nil && r.PTY == nil && r.Discover == nil && r.Shutdown == nil && r.Network == nil && r.NetworkState == nil && r.NetworkBootID == boot && ownershipBoot.MatchString(boot) && operationPattern.MatchString(r.PTYAgentEpoch) && slices.Contains(r.Capabilities, guestprotocol.NetworkRebindCapability)
+	if !guestProbeEnvelope(r, id) || r.Exec != nil || r.Clock != nil ||
+		r.NetworkBootID != boot || !ownershipBoot.MatchString(boot) ||
+		!operationPattern.MatchString(r.PTYAgentEpoch) ||
+		!slices.Contains(r.Capabilities, guestprotocol.NetworkRebindCapability) {
+		return false
+	}
+	for capability, advertised := range map[string]string{
+		guestprotocol.ShutdownCapability: r.ShutdownBootID,
+		guestprotocol.AndroidCapability:  r.AndroidBootID,
+	} {
+		if slices.Contains(r.Capabilities, capability) != (advertised != "") || (advertised != "" && advertised != boot) {
+			return false
+		}
+	}
+	if r.AndroidBootID == "" {
+		return r.AndroidProfileSHA256 == ""
+	}
+	return digestPattern.MatchString(r.AndroidProfileSHA256)
 }
 func checkpointNetworkResumeValid(c ResumeCommand, e Evidence) bool {
 	if c.Manifest.Source.NetworkMode == "isolated_no_nic" {
@@ -56,7 +73,12 @@ func checkpointBackendNetwork(ctx context.Context, b persistentBackend, p Profil
 }
 
 func checkpointNetworkReply(r guestprotocol.Response, id string) bool {
-	return r.Version == 1 && r.ID == id && r.Error == "" && r.Exec == nil && r.Clock == nil && r.File == nil && r.PTY == nil && r.Discover == nil && r.Shutdown == nil && r.ShutdownBootID == "" && r.NetworkBootID == "" && r.PTYAgentEpoch == "" && len(r.Capabilities) == 0
+	if (r.Network == nil) == (r.NetworkState == nil) {
+		return false
+	}
+	// Strip the one expected payload from this copy and require an empty envelope.
+	r.Network, r.NetworkState = nil, nil
+	return guestClockOrExecReply(r, id) && r.Exec == nil && r.Clock == nil
 }
 
 // No activation can occur until an exact acknowledgement is durably published.
