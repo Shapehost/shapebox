@@ -2998,3 +2998,15 @@ without skips. These covered restore, collection, credential reporting
 and backend configuration. The combined source passed register counts,
 documentation tests and native and Linux AMD64 vet. This leaves M4-02
 open for recovery on another host while the first is unavailable.
+
+At `4a19f596e`, 13 Android cleanup tests and 25 named subtests passed
+without skips in an offline Linux arm64 container. The follow-up at
+`a2f01c2d6` requires one verified deletion after checkpoint retirement
+and before the leak scan. A regression checks that JSON and Markdown
+show a failed run when deletion fails after 100 successful simulated
+cycles. No installed Android cycle is credited.
+
+The Linux AMD64 diagnostic guest agent at `026660032` was byte-identical
+to the one at `70acc5126`. Both retained B.1 archives from the earlier
+revision contained the same guest agent. This comparison does not update
+the release manifest or qualify a disk pair for a new build.
