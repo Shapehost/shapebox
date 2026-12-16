@@ -5,22 +5,60 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from checkpoint_xfs_writes import STEP, expected_disk, replay
 
 
 LOG = (Path(__file__).resolve().parents[2] / 'docs/reports/evidence'
        / 'release-n-lw8-disk-2026-12-13/xfs-measure.txt')
-STEP = 4 << 20
 
 
-def expected_disk(disk, generation):
-    # Reconstruct each round independently. An unwritten extent still holds
-    # the original A (root) or B (data) seed from measureXFSRestore.
-    digest = hashlib.sha256()
-    for extent in range(1, 9):
-        value = (16 * extent if extent <= generation else ord('A')) + disk
-        digest.update(bytes([value]) * STEP)
-    return digest.hexdigest()
+class WriteReplay(unittest.TestCase):
+    def test_retained_timing_unavailable(self):
+        raw = LOG.read_bytes()
+        rows = replay(raw)
+        self.assertEqual(len(rows), 16)
+        self.assertTrue(all(row['synced_write_us'] is None for row in rows))
+        with self.assertRaises(ValueError):
+            replay(raw + b'\n')  # Only the exact retained file can omit all write records.
+
+    def test_synthetic_write_records(self):
+        # Insert synthetic timings in memory only. Derive mount changes from
+        # cumulative counters independently of the replay's available bytes.
+        lines = []
+        previous = None
+        for line in LOG.read_text().splitlines():
+            lines.append(line)
+            if 'XFS_SAMPLE' not in line:
+                continue
+            used = int(line.split('delta_used_bytes=')[1])
+            match = re.search(r'phase=write_(\d+)_disk_(\d+)', line)
+            if match:
+                gen, disk = map(int, match.groups())
+                lines.append(f'    checkpoint_xfs_measure_linux_test.go:204: XFS_WRITE generation={gen} '
+                             f'disk={disk} offset_bytes={(gen-1)*STEP} length_bytes={STEP} '
+                             f'synced_write_us=1234 mount_delta_bytes={used-previous}')
+            previous = used
+        trace = '\n'.join(lines)
+        rows = replay(trace.encode())
+        self.assertEqual([row['synced_write_us'] for row in rows], [1234] * 16)
+        self.assertEqual(sum(row['mount_delta_bytes'] for row in rows), 67_854_336)
+        writes = [line for line in lines if 'XFS_WRITE' in line]
+        for old, new in [
+            (writes[0] + '\n', ''), (writes[0], writes[1]), (writes[0], writes[0] + '\n' + writes[0]),
+            ('offset_bytes=0', 'offset_bytes=1'), ('length_bytes=4194304', 'length_bytes=0'),
+            ('synced_write_us=1234', 'synced_write_us=0'), ('synced_write_us=1234', 'synced_write_us=52061'),
+            ('mount_delta_bytes=4243456', 'mount_delta_bytes=-4243456'),
+            ('elapsed_us=349438', 'elapsed_us=297377'), ('delta_used_bytes=138727424', 'delta_used_bytes=0'),
+            ('phase=write_1_disk_0', 'phase=write_1_disk_1'), ('XFS_PAIR generation=1', 'XFS_PAIR generation=2'),
+            ('root_sha256=', 'root_sha256=0'), ('data_sha256=', 'data_sha256=0'),
+            ('fixture_rc=0', writes[-1]),
+        ]:
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                replay(trace.replace(old, new, 1).encode())
 
 
 class XFSMeasurement(unittest.TestCase):
