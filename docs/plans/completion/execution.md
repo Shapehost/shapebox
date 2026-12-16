@@ -2896,3 +2896,27 @@ The fixtures used temporary filesystems and copied the cold test disks
 when writable cloning was unavailable. The checks do not prove XFS
 device renumbering across boots, grant authority to write an inventory
 or establish that retained lab history may be removed.
+
+### Follow-up checks on 16 December 2026
+
+At `837f0b143`, the paired review retained the original workspace
+descriptors across the private preflight. All 16 paired cases passed
+three times. The locked planner, joint SQL comparisons and real mount
+fixture retained their existing limits. The joint rehearsal at
+`a43623388` passed again, as did all nine mount cases three times.
+The SQL fixture has a read-only root and cannot show a successful
+output preflight.
+
+The browser had refused a leading U+FEFF in literal Android text and
+silently changed invalid workspace file names by trimming them.
+At `a43623388` the Android text checks included the 4,096-byte limit
+and refusal at 4,097 bytes. All 421 Node tests in 29 files passed in
+a clean checkout. At `1adf3c6d3` upload and download refused surrounding
+whitespace and U+FEFF without changing the name. The 76 focused Node
+tests passed. These checks do not cover a live Android device.
+
+At `664b1a208`, the [rotation warning](../../runbooks/alerts.md#shapeboxpublicationcredentialrotationdue)
+passed Prometheus 2.55.1 and 3.7.3 rule tests and the example warning
+route check. The warning starts after a minute above zero. The 24-hour
+operator deadline starts at revocation. No credential was rotated and
+no notification was delivered. Both holder findings remain open.
