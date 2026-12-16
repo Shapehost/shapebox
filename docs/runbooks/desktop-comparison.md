@@ -80,7 +80,7 @@ The retained agent digest must match the release. Separately require the
 for the embedded agent, enabled service and APT prerequisites, plus L02 runtime
 acceptance. This procedure supplies no live build or boot evidence.
 
-Run the local synthetic tests from the repository root with
+Run the local tests from the repository root with
 
 ```sh
 python3 -I -B -m unittest discover -s scripts/lab -p test_compare_desktop.py
@@ -89,13 +89,25 @@ python3 -I -B -m unittest discover -s scripts/lab -p test_compare_desktop.py
 ## Capture repeatable formatter inputs
 
 For each new minimal or desktop build, retain the original candidate
-and its successful verifier output. Before moving the evidence, use
+and its successful verifier output. Both builders use root-owned private
+directories with umask 077. Keep those permissions intact. For an
+unprivileged replay, have the authorized collector retain a private,
+readable copy under the original candidate name. The capture needs
+exactly these seven files, each a regular file with one link.
+
+- `SHA256SUMS` and `build-inputs.sha256`
+- `mke2fs-version.txt`, `mke2fs-ldd.txt` and `mke2fs-host-packages.tsv`
+- `mke2fs-libraries.json` and `mke2fs-libraries.sha256`
+
+Set `CANDIDATE` to the real path of this directory and `RECORDS` to a
+separate private output directory. Run
 [capture_linux_inputs.py](../../scripts/lab/capture_linux_inputs.py)
 on the immutable copy. Set `SUMS_SHA` to the digest beside `SHA256SUMS`
 in that candidate's independent verifier record. Run from a trusted
 checkout and write to a new file outside the candidate.
 
 ```sh
+umask 077
 python3 -IB scripts/lab/capture_linux_inputs.py "$CANDIDATE" \
   --sums-sha256 "$SUMS_SHA" > "$RECORDS/$(basename "$CANDIDATE").inputs.json"
 ```
@@ -116,3 +128,10 @@ The original comparison still returns 1 for address differences.
 The [16 December public records](../reports/desktop-rebuild-2026-12-16.md#comparison-and-independent-disk-checks)
 lack the raw loader files. Their hashes cannot recover the listings.
 Never regenerate them by running `ldd` on a later host.
+
+The local test `test_december_16_linux_checksum_rows` rebuilds the two
+checksum lists for each of the four candidates from retained digests
+and source files. It checks each list against its own recorded hash.
+Within each template, only the `mke2fs-ldd.txt` row of
+`build-inputs.sha256` differs. This check cannot tell which bytes
+differed in the missing listings or validate a historical capture.
