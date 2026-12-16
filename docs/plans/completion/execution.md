@@ -3751,6 +3751,12 @@ passed three times. The child refused both administrator demotion and a
 restored disk reservation after the first inspection. The witness remained
 simulated. The tests leave INS-46 and L14 open.
 
+At `e299ca9fe`, the [issuer](../../design/teardown-inventory-issuer.md)
+rechecked both administrators and the witnessed audit tip in the same
+snapshot as the final inventory read. Two PostgreSQL race tests passed,
+including refusal after a demotion, a later event or a changed tip hash.
+This check covers the snapshot only. It grants no deletion authority.
+
 At `0d9f40a6c`, the [upgrade continuity check](../../design/node-service-upgrade.md)
 covered stages 5 and 10 with temporary cgroups and synthetic service
 observations. The 81 Linux ARM64 upgrade tests passed three times. A real
