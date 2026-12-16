@@ -167,7 +167,17 @@ def check_cycles(product, proof):
                         and receipt[key] == digest(payload(run, seq, direction, size)),
                         'Invalid deterministic receipt')
             sequence, length, payload_size = seq, client['ledger_bytes'], size
+    # Each stream already pins its process across all cycles. The fixture
+    # starts three concurrent guest services, in this order, before suspend.
     first = network['cycles'][0]
+    counter = managed['cycles'][0]['before']
+    client = first['before']
+    writer = product['checkpoint_io_reliability']['cycles'][0]['before']
+    require(len({counter['pid'], client['pid'], writer['pid']}) == 3
+            and counter['start_ticks'] <= client['start_ticks'] <= writer['start_ticks'],
+            'Inconsistent joint process startup')
+    # suspend() reads a positive sequence, then waits for a newer one.
+    require(client['sequence'] >= 2, 'Missing initial network progress')
     require(first['before']['sequence'] <= proof['held_sequence'] <= first['after']['sequence'],
             'Held sequence outside first cycle')
     return sequence

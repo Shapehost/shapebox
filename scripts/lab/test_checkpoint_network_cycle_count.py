@@ -330,6 +330,18 @@ class CycleCountTests(unittest.TestCase):
             with self.subTest(flaw=flaw), self.assertRaises(ValueError):
                 validate_acceptance(**values, expected_cycles=100)
 
+    def test_joint_process_startup(self):
+        values = fixture()
+        raw = values['report_raw']
+        for field, value in (('pid', 78), ('pid', 79), ('start_ticks', 86), ('start_ticks', 91)):
+            report = json.loads(raw)
+            for cycle in report['linux_product_candidate']['checkpoint_network']['cycles']:
+                for phase in ('before', 'after'):
+                    cycle[phase][field] = value
+            values['report_raw'] = json.dumps(report).encode()
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, 'joint process startup'):
+                validate_acceptance(**values)
+
     def test_joint_clock_order(self):
         # Both individual streams stay ordered and within their own brackets.
         # Only the interleaving contradicts the managed fixture.

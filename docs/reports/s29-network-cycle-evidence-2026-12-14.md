@@ -168,3 +168,24 @@ from `scripts/lab` passed 101 tests and skipped five requiring a root-owned
 Linux bundle. This checks recorded sample order only. It cannot establish
 clock stability between probes, actual correction after pause or recovery
 of an installed session. M0-08 remains open.
+
+## Joint workload startup, 16 December 2026
+
+At `07ba3d795` the controller accepted synthetic reports that assigned
+the writer's PID to the counter, started the counter after the writer,
+or recorded sequence one as the first advancing network receipt.
+The [managed fixture](../../scripts/lab/managed_checkpoint_fixture.py)
+starts the counter first. The [network strategy](../../scripts/lab/checkpoint_network_fixture.py)
+starts the client and observes two positive, increasing sequences before
+delegating to the disk writer. All three services run in the same guest.
+
+Controller acceptance and replay now require three distinct guest PIDs,
+ordered process start ticks and a first retained sequence of at least two.
+The checks allow equal start ticks and do not infer start order from PID
+numbers. They check consistency of the retained evidence. The first
+unrecorded network observation cannot be reconstructed from the report.
+
+The focused suite passed 42 tests on CPython 3.11.15, 3.12.13 and 3.13.13.
+On 3.12.13 the wider network suite passed 104 tests and skipped five
+requiring a root-owned Linux bundle. Both runs used synthetic evidence.
+M0-08 still needs installed evidence.
