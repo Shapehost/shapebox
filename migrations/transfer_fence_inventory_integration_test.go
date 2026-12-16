@@ -82,7 +82,8 @@ func transferInventory(t *testing.T) map[string]transferTable {
 		node_maintenance_transitions node_qualification_anchors node_qualification_tombstones node_qualifications
 		node_recovery_epochs node_recovery_registrations node_revoke_checkpoint_holds node_rotation_receipts
 		node_service_upgrades node_upgrade_heads node_upgrade_outcomes nodes operation_transitions operations
-		outbox_events project_memberships project_quotas projects release_security_floor request_limit_cells
+		outbox_events preview_customer_reservations preview_customer_sites project_memberships
+		project_quotas projects release_security_floor request_limit_cells
 		request_limit_secret schema_migrations snapshot_publication_collector_reports
 		snapshot_publication_credential_holders snapshot_publication_quotas`)
 	return tables

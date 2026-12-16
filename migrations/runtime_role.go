@@ -62,6 +62,12 @@ var upgradeRuntimePrivileges = map[string][]string{
 	"node_upgrade_outcomes": {"SELECT", "INSERT", "UPDATE"},
 }
 
+// A customer registration and its generations are retained permanently.
+var previewRuntimePrivileges = map[string][]string{
+	"preview_customer_sites":        {"SELECT", "INSERT"},
+	"preview_customer_reservations": {"SELECT", "INSERT"},
+}
+
 // ordinaryRuntimePrivileges are what the runtime role holds on every other
 // table and view: the DML the control plane uses. Never TRUNCATE,
 // REFERENCES or TRIGGER.
@@ -80,6 +86,9 @@ func runtimePrivileges(name string) []string {
 		return p
 	}
 	if p, ok := upgradeRuntimePrivileges[name]; ok {
+		return p
+	}
+	if p, ok := previewRuntimePrivileges[name]; ok {
 		return p
 	}
 	if readOnlyRuntimeTables[name] {
@@ -190,7 +199,7 @@ func grantRuntime(ctx context.Context, tx *sql.Tx, role string) error {
 			continue
 		}
 		public := "REVOKE TRUNCATE, REFERENCES, TRIGGER ON TABLE " + target + " FROM PUBLIC"
-		if _, audit := AuditRuntimePrivileges[r.name]; audit || readOnlyRuntimeTables[r.name] || upgradeRuntimePrivileges[r.name] != nil {
+		if _, audit := AuditRuntimePrivileges[r.name]; audit || readOnlyRuntimeTables[r.name] || upgradeRuntimePrivileges[r.name] != nil || previewRuntimePrivileges[r.name] != nil {
 			public = "REVOKE ALL ON TABLE " + target + " FROM PUBLIC"
 		}
 		// REVOKE ALL on a table also revokes every column privilege of it.
@@ -324,7 +333,7 @@ func checkRelations(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, role, schema string, rels []relation) error {
-	upgradeTables := make(map[string]bool)
+	relations := make(map[string]string)
 	hasLedger := false
 	for _, r := range rels {
 		if r.runtimeOwns {
@@ -333,12 +342,7 @@ func checkRelations(ctx context.Context, q interface {
 		if r.name == "schema_migrations" && r.kind == "r" {
 			hasLedger = true
 		}
-		if _, ok := upgradeRuntimePrivileges[r.name]; ok {
-			if r.kind != "r" {
-				return refuseRole("upgrade relation %s is not an ordinary table in schema %s", r.name, schema)
-			}
-			upgradeTables[r.name] = true
-		}
+		relations[r.name] = r.kind
 		if isAuditTable(r.name) {
 			if _, ok := AuditRuntimePrivileges[r.name]; !ok || r.kind != "r" {
 				return refuseRole("audit relation %s has no runtime privileges defined", r.name)
@@ -346,18 +350,32 @@ func checkRelations(ctx context.Context, q interface {
 		}
 	}
 	// CheckRuntimeRole runs before Verify, including on an older installation.
-	// An applied 0099 with missing history is drift, not a pending migration.
-	// Never bless a partial schema by reconciling its grants.
-	if hasLedger && len(upgradeTables) < len(upgradeRuntimePrivileges) {
-		var applied bool
-		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+quoteIdent(schema)+`.schema_migrations WHERE version=99)`).Scan(&applied); err != nil {
-			return err
+	// Only require each group of history tables once its migration has
+	// applied. Never reconcile grants on partial or substituted history.
+	for _, group := range []struct {
+		version    int
+		kind       string
+		privileges map[string][]string
+	}{
+		{99, "upgrade", upgradeRuntimePrivileges},
+		{104, "preview", previewRuntimePrivileges},
+	} {
+		var missing string
+		for name := range group.privileges {
+			kind, found := relations[name]
+			if !found {
+				missing = name
+			} else if kind != "r" {
+				return refuseRole("%s relation %s is not an ordinary table in schema %s", group.kind, name, schema)
+			}
 		}
-		if applied {
-			for name := range upgradeRuntimePrivileges {
-				if !upgradeTables[name] {
-					return refuseRole("upgrade table %s is missing from schema %s after migration 0099", name, schema)
-				}
+		if hasLedger && missing != "" {
+			var applied bool
+			if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+quoteIdent(schema)+`.schema_migrations WHERE version=$1)`, group.version).Scan(&applied); err != nil {
+				return err
+			}
+			if applied {
+				return refuseRole("%s table %s is missing from schema %s after migration %04d", group.kind, missing, schema, group.version)
 			}
 		}
 	}

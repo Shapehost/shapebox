@@ -72,6 +72,11 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 	for _, q := range []string{
 		`INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES('admin','admin@example.test','unused',true)`,
 		`INSERT INTO projects(id,name) VALUES('project','Project')`,
+		`INSERT INTO preview_customer_sites(registration,project_id,installation)
+         VALUES('example.net','project',sha256('installation'::bytea))`,
+		`INSERT INTO preview_customer_reservations(binding_id,project_id,installation,registration,generation,origin,actor_id)
+         SELECT repeat(n::text,32),'project',sha256('installation'::bytea),'example.net',n,
+                'https://app'||n||'.example.net','admin' FROM generate_series(1,2) n`,
 	} {
 		if _, err := runtime.ExecContext(ctx, q); err != nil {
 			t.Fatal(q, err)
@@ -156,6 +161,18 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 	if err = migrations.CheckRuntimeRole(ctx, tgtRuntimeDB, tgtRuntime); err != nil {
 		t.Fatal(err)
 	}
+	// The target must retain both generations, including the superseded
+	// hostname. Neither row authorizes the target to serve a preview.
+	var reservations bool
+	if err := tgtRuntimeDB.QueryRowContext(ctx, `SELECT count(*)=2 AND
+     bool_and(binding_id=repeat(generation::text,32) AND actor_id='admin'
+       AND origin='https://app'||generation||'.example.net')
+     FROM preview_customer_reservations JOIN preview_customer_sites
+     USING(registration,project_id,installation) WHERE registration='example.net'
+       AND project_id='project' AND installation=sha256('installation'::bytea)
+       AND generation IN (1,2)`).Scan(&reservations); err != nil || !reservations {
+		t.Fatal("restored preview registration history", err)
+	}
 	var retained bool
 	if err := tgtRuntimeDB.QueryRowContext(ctx, `SELECT n.state='Revoked' AND h.sequence=1
  AND h.head_sha256=sha256(u.canonical_entry) AND u.envelope=decode('00ff01','hex')
@@ -165,7 +182,7 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
  JOIN nodes n ON n.id=h.node_id WHERE h.node_id=repeat('b',32)`).Scan(&retained); err != nil || !retained {
 		t.Fatal("restored issuer evidence or node fence", err)
 	}
-	for _, statement := range []string{"UPDATE node_service_upgrades SET envelope=envelope", "DELETE FROM node_upgrade_outcomes", "DELETE FROM node_upgrade_heads"} {
+	for _, statement := range []string{"DELETE FROM preview_customer_sites", "UPDATE preview_customer_reservations SET origin=origin", "UPDATE node_service_upgrades SET envelope=envelope", "DELETE FROM node_upgrade_outcomes", "DELETE FROM node_upgrade_heads"} {
 		var denied *pgconn.PgError
 		if _, err := tgtRuntimeDB.ExecContext(ctx, statement); !errors.As(err, &denied) || denied.Code != "42501" {
 			t.Fatal("restored issuer permissions", statement, err)
