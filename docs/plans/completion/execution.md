@@ -3798,3 +3798,9 @@ ARM64 tests passed three times without skips, including 21 journal cases
 per run. The fixture used a private writable root directory. Physical
 ownership, delivery of the single-use approval and installed timing remain
 open. Verification retry remains disabled.
+
+The broader source guard exposed a missing directory sync after the read.
+At `ff733f525`, both record files and their directory are synced in each
+family. Injected I/O errors at all six barriers refused the comparison.
+Ten Linux ARM64 tests including both journal guards passed three times
+without skips. No live retry was attempted.
