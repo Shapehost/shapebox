@@ -9,6 +9,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_source_go import check_go_notices
+from release_source_licences import check_texts
 from release_source_manifest import BINARIES, _read, check_manifest, git, read_manifest
 from release_source_notices import _document, _index
 
@@ -77,12 +78,14 @@ def inspect_binaries(extracted, entries, go):
         return result
 
 
-def compare(manifest, pin, extracted, go):
+def compare(manifest, pin, extracted, go, module_cache=None):
     commit, files = check_manifest(manifest, pin, extracted)
     entries = {row['path']: row for row in json.loads(manifest)['files']}
     embedded = inspect_binaries(extracted, entries, go)
     sums = git('cat-file', 'blob', commit + ':go.sum')
     checks = check_go_notices(commit, files, sums, embedded=embedded)
+    if module_cache is not None:
+        checks['notice_text'] = check_texts(files['THIRD_PARTY_NOTICES'], embedded, module_cache, go)
     return dict(source_commit=commit, manifest_sha256=pin, go_checks=checks,
                 embedded_dependencies={name: len(deps) for name, deps in embedded.items()})
 
@@ -93,10 +96,11 @@ def main(argv=None):
     parser.add_argument('--manifest-sha256', required=True, help='independently authenticated digest')
     parser.add_argument('--extracted', required=True, type=Path)
     parser.add_argument('--go', required=True, type=Path, help='trusted local Go 1.27.3 executable')
+    parser.add_argument('--module-cache', type=Path, help='absolute GOMODCACHE for offline licence text checks')
     args = parser.parse_args(argv)
     try:
         manifest = read_manifest(args.manifest)
-        result = compare(manifest, args.manifest_sha256, args.extracted, args.go)
+        result = compare(manifest, args.manifest_sha256, args.extracted, args.go, args.module_cache)
     except (ValueError, OSError, subprocess.SubprocessError, RecursionError):
         print('Offline Go build information comparison failed.', file=sys.stderr)
         return 1

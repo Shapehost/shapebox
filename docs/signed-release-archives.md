@@ -188,6 +188,16 @@ both generated documents. No shipped program runs. The check is separate
 from public availability, licence review and signature verification.
 See the [local results](reports/m7-05-go-notices-2026-12-16.md#offline-build-information).
 
+To check Go licence and NOTICE text too, append
+`--module-cache "$GOMODCACHE"` with an absolute path to the populated
+local Go module cache. Use an intact trusted Go installation with
+`LICENSE` next to the `bin` directory. The [text checker](../scripts/lab/release_source_licences.py)
+recomputes each module's Go checksum from the cached ZIP and compares
+root licence and notice files and the toolchain licence with the combined
+notices. It requires the ZIPs even if the unpacked modules are present.
+It never downloads modules. Use the separate browser source comparison
+for vendored browser libraries.
+
 ### Automated comparison for a release on main
 
 After operator verification and extraction, run the
