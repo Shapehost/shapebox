@@ -179,6 +179,10 @@ func TestReviewRestoredSourcePostgreSQL(t *testing.T) {
 	history := []SignedCheckpoint{first, backup, later}
 	refuse := func(db *sql.DB, cs []SignedCheckpoint, anchor SignedCheckpoint, want error) {
 		t.Helper()
+		combined, err := ReviewRestoredSourceRetention(ctx, db, id, pin, cs, anchor)
+		if !errors.Is(err, want) || combined != (RestoredSourceRetentionReview{}) {
+			t.Fatalf("age and source evidence on failure: %+v %v, want %v", combined, err, want)
+		}
 		got, err := ReviewRestoredSource(ctx, db, id, pin, cs, anchor)
 		if !errors.Is(err, want) || got != (RestoredSourceReview{}) {
 			t.Fatalf("got %+v %v, want refusal %v", got, err, want)
@@ -191,6 +195,11 @@ func TestReviewRestoredSourcePostgreSQL(t *testing.T) {
 	got, err = ReviewRestoredSource(ctx, f.Runtime, id, pin, history, backup)
 	if err != nil || got.BackupSeq != 2 || got.LostWithSource.Count != 1 || got.LostWithSource.FirstSeq != 4 || got.LostWithSource.LastSeq != 4 {
 		t.Fatal(got, err)
+	}
+	combined, err := ReviewRestoredSourceRetention(ctx, f.Runtime, id, pin, history, backup)
+	if err != nil || combined.RestoredSourceReview != got || combined.Events != 2 || combined.Expired != 0 ||
+		combined.Candidate != nil || combined.HoldStatus != "unknown" || combined.DeletionAuthorized {
+		t.Fatal("age review across signing key rotation", combined, err)
 	}
 	if got, err := ReviewRestoredSource(ctx, f.Runtime, checkpointBytes(9), pin, history, backup); !errors.Is(err, ErrCheckpointSignature) || got != (RestoredSourceReview{}) {
 		t.Fatal("foreign source accepted", got, err)

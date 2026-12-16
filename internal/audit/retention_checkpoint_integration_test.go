@@ -362,6 +362,20 @@ func TestRetentionWithCheckpointsPostgreSQL(t *testing.T) {
 	if got := retained(f.Runtime, first.Seq, boundary.Seq, nil, first, boundary, concurrent, appended); got.WouldKeepExpired != 2 || got.ExpiredPrefix != PageSize-1 {
 		t.Fatal("missing later expired event", got)
 	}
+	// A second scan for event ages would now include a row outside the
+	// signed backup. Require a single pass and reject the next snapshot.
+	trace.pages = 0
+	trace.appendEvent = func() { appendRows(1, old, false) }
+	sourceHistory := []SignedCheckpoint{first, boundary, concurrent, appended}
+	restored, err := ReviewRestoredSourceRetention(ctx, traced, id, pin, sourceHistory, appended)
+	if err != nil || trace.pages != 2 || restored.BackupSeq != appended.Seq || restored.Events != appended.Seq ||
+		restored.ExpiredPrefix != PageSize || restored.BlockedExpired != 2 || restored.Future != 1 ||
+		restored.Candidate == nil || *restored.Candidate != want {
+		t.Fatal("restored review crossed snapshots", trace.pages, restored, err)
+	}
+	if got, err := ReviewRestoredSourceRetention(ctx, f.Runtime, id, pin, sourceHistory, appended); !errors.Is(err, ErrCheckpointMismatch) || got != (RestoredSourceRetentionReview{}) {
+		t.Fatal("append after backup accepted", got, err)
+	}
 	corrupt := appendRows(1, time.Hour, true)
 	retained(f.Runtime, boundary.Seq, later.Seq, ErrBrokenChain, boundary, later, corrupt)
 	review(f.Runtime, ErrBrokenChain, boundary)

@@ -131,6 +131,13 @@ func TestRestoreAuditEventAges(t *testing.T) {
 	if err != nil || got.BackupSeq != 3 || got.LostWithSource.Count != 2 || got.LostWithSource.FirstSeq != 4 || got.LostWithSource.LastSeq != 6 {
 		t.Fatal("restored source coverage", got, err)
 	}
+	combined, err := audit.ReviewRestoredSourceRetention(t.Context(), restored, id, pin, history, history[0])
+	if err != nil || combined.RestoredSourceReview != got || combined.Events != 3 || combined.Expired != 2 ||
+		combined.ExpiredPrefix != 1 || combined.BlockedExpired != 1 || combined.Future != 0 ||
+		combined.Candidate == nil || *combined.Candidate != boundary || combined.DeletionAuthorized ||
+		combined.HoldStatus != "unknown" || !combined.Cutoff.Equal(combined.CheckedAt.Add(-400*24*time.Hour)) {
+		t.Fatal("restored source and ages", combined, err)
+	}
 }
 
 // Independently frame a non-rotating checkpoint for this test only.

@@ -3,6 +3,7 @@
 package audit
 
 import (
+	"crypto/ed25519"
 	"fmt"
 	"strings"
 	"testing"
@@ -52,6 +53,11 @@ func TestRetentionAfterAccountDeletionPostgreSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Keep the signed backup identity independent of the actor lookup.
+	key := fixtureKey(2)
+	pin := [32]byte(key.Public().(ed25519.PublicKey))
+	backup := SignedCheckpoint{Seq: 2, RowHash: [32]byte(prev), CreatedMicros: now.UnixMicro(), MACKeyID: checkpointBytes(4)}
+	signFixture(&backup, key)
 	check := func() {
 		t.Helper()
 		r, err := ReviewRetention(ctx, f.Runtime)
@@ -62,6 +68,13 @@ func TestRetentionAfterAccountDeletionPostgreSQL(t *testing.T) {
 			r.Candidate == nil || *r.Candidate != boundary || r.Chain != ResultPassUnanchoredTail || r.DeletionAuthorized || r.HoldStatus != "unknown" ||
 			!r.Cutoff.Equal(r.CheckedAt.Add(-400*24*time.Hour)) {
 			t.Fatal("unexpected retention review", r)
+		}
+		combined, err := ReviewRestoredSourceRetention(ctx, f.Runtime, checkpointBytes(1), pin, []SignedCheckpoint{backup}, backup)
+		if err != nil || combined.RestoredSourceReview != (RestoredSourceReview{BackupSeq: 2}) ||
+			combined.Events != 2 || combined.Expired != 1 || combined.ExpiredPrefix != 1 || combined.BlockedExpired != 0 ||
+			combined.Candidate == nil || *combined.Candidate != boundary || combined.DeletionAuthorized ||
+			combined.HoldStatus != "unknown" || !combined.Cutoff.Equal(combined.CheckedAt.Add(-400*24*time.Hour)) {
+			t.Fatal("account lookup changed signed review", combined, err)
 		}
 		if count(t, ctx, f.Runtime, `SELECT count(*) FROM audit_events WHERE actor_id=$1
  AND ((seq=1 AND occurred_at=$2) OR (seq=2 AND occurred_at=$3))`, actor, now.Add(-401*24*time.Hour), now.Add(-390*24*time.Hour)) != 2 {
