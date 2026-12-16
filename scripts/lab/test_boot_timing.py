@@ -514,6 +514,29 @@ class RunTests(Fixture):
         self.assertIn(message, s['error'])
         return rec, s
 
+    def test_namespace_created_before_add_timeout_is_not_claimed(self):
+        run = bt.run
+
+        def lose_reply(*args, **kwargs):
+            result = run(*args, **kwargs)
+            if args[:3] == ('ip', 'netns', 'add'):
+                # The fake ip recorded the effect, but the caller never saw success.
+                raise bt.subprocess.TimeoutExpired(args, 60)
+            return result
+
+        with patch.object(bt, 'run', lose_reply):
+            _, exc, rec = self.main()
+        self.assertIsInstance(exc, bt.subprocess.TimeoutExpired)
+        self.assertFalse(rec['passed'])
+        sample, = rec['samples']
+        self.assertEqual(self.ip_calls(), ['netns add ' + sample['id']])
+        self.assertEqual(self.jailer_calls(), [])
+        self.assertEqual(self.host.drops, 0)
+        self.assertFalse(sample['cleanup_verified'])
+        self.assertFalse(sample['valid'] or sample['completed'])
+        self.assertIn('namespace creation unconfirmed', sample['cleanup_errors'][0])
+        self.assertEqual(list((self.host.base / 'runs').iterdir()), [])
+
     def test_early_exit_fails_closed_and_cleans(self):
         rec, s = self.failed('early_exit', 'VMM exited before the ready mark')
         self.assertTrue(s['cleanup_verified'])
