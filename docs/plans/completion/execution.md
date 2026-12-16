@@ -4998,3 +4998,11 @@ Thirteen PostgreSQL attachment and HTTP tests passed with the race
 detector and the disposable server stopped. The WebSocket test used a
 loopback guest, a fake authority and a simulated node. It did not measure
 database throughput or verify public routing. L17 remains open.
+
+At `952396551`, a blocked write ended at the acknowledged lease deadline
+despite a later socket deadline and a newer expiry reported by the store.
+The earlier implementation kept the write open. A saturated relay had
+also retained the owner record after an unsent terminal close. That case
+now retires the record without releasing the database lease. The gateway
+and relay race suites passed again, including three shuffled runs of
+the focused cases. Both ordinary and integration vet passed.
