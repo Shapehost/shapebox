@@ -136,6 +136,31 @@ func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, er
 	if err != nil {
 		return res, err
 	}
+	if state == journalCommitted {
+		// A completed receipt remains independently verifiable. No work
+		// may resume on the strength of the saved request and graph alone.
+		if err = a.checkJournalPlan(in.PlanBytes); err != nil {
+			return res, err
+		}
+		if r, ok, err := a.readReceipt(); err != nil {
+			return res, err
+		} else if ok {
+			report := verifyReceipt(ctx, env, fs, r)
+			if report.Status != StatusVerified {
+				return res, refused(RefusalRecoveryRequired, strings.Join(report.Problems, ","))
+			}
+			res.Status, res.Receipt, res.ReceiptPath = StatusAlreadyApplied, &r, filepath.Join(a.journal, "receipt.json")
+			return res, nil
+		}
+	}
+	// Version 1 records inventory use in the workspace evidence. It
+	// cannot bind the signed export or revalidate its two approvals.
+	// Check the reviewed plan even when a retry omitted the request.
+	for _, o := range plan.Objects {
+		if o.Class == ClassRuntime && strings.HasPrefix(o.Evidence, inventoryEvidencePrefix) {
+			return res, refused(RefusalInventoryAuthorityRequired, o.Path)
+		}
+	}
 	if state != journalCommitted {
 		// Fresh run (or a crash before the journal was committed): the
 		// plan re-derived now must be byte-identical to the reviewed one.
@@ -165,19 +190,6 @@ func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, er
 			return res, err
 		}
 	} else {
-		if err = a.checkJournalPlan(in.PlanBytes); err != nil {
-			return res, err
-		}
-		if r, ok, err := a.readReceipt(); err != nil {
-			return res, err
-		} else if ok {
-			report := verifyReceipt(ctx, env, fs, r)
-			if report.Status != StatusVerified {
-				return res, refused(RefusalRecoveryRequired, strings.Join(report.Problems, ","))
-			}
-			res.Status, res.Receipt, res.ReceiptPath = StatusAlreadyApplied, &r, filepath.Join(a.journal, "receipt.json")
-			return res, nil
-		}
 		if err = a.loadResults(); err != nil {
 			return res, err
 		}
