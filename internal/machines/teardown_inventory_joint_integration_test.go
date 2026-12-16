@@ -78,8 +78,14 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		fixture = "TestTeardownJointPairedFixture"
 		args = []string{"paired"}
 	}
+	// Pin the disposable refresh key before receiving any inventory messages.
+	refreshKey, refreshSigner, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.CommandContext(ctx, child, args...)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "SHAPEBOX_TEST_ISOLATED_TEARDOWN=1"}
+	cmd.Env = append(cmd.Env, fmt.Sprintf("SHAPEBOX_TEST_REFRESH_KEY=%x", refreshKey))
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
@@ -298,6 +304,27 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	var exportSHA string
 	if starts[0].Fork {
 		review := signJointPairs(t, ctx, s, scope, key, pairs)
+		// Paired histories have no ordinary assignment head. Even here the
+		// Linux child only receives the bytes returned by the audited release.
+		authority, tip, _ := testAssignmentAuthority(t, db, pool, ctx, scope)
+		pins, approve := testExportApprovals(t, db, scope, tip)
+		candidate := teardownAssignmentReview{inventory: review.Signed}
+		statement, err := pins.statement(candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		approvals, err := approve(ctx, statement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current, err := authority.current(ctx); err != nil || current != tip {
+			t.Fatal("paired witness", err)
+		}
+		released, err := s.releaseTeardownExport(ctx, pins, candidate, approvals)
+		if err != nil || released == nil || !bytes.Equal(released.Body, review.Signed.Body) || !bytes.Equal(released.Signature, review.Signed.Signature) {
+			t.Fatal("paired approval", err)
+		}
+		review.Signed = *released
 		exportSHA = review.ExportSHA256
 		send(review)
 	} else {
@@ -309,18 +336,56 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("expected the original owner and exact final Linux receipts")
 			}
 			exportSHA = p.ExportSHA256
-			send(jointtest.Review{Signed: signed, Actor: scope.Actor, Challenge: scope.Challenge, ExportSHA256: p.ExportSHA256, Snapshot: scope.Snapshot, Key: scope.Key, Head: p.Head, Witness: p.Authority.Witness})
-			// Three challenges on success and one before refusing the altered local deletion.
-			for range 4 {
+			send(jointtest.Review{Revalidation: p.Revalidation, Signed: signed, Actor: scope.Actor, Challenge: scope.Challenge, ExportSHA256: p.ExportSHA256, Snapshot: scope.Snapshot, Key: scope.Key, Head: p.Head, Witness: p.Authority.Witness})
+			// Each locked observation refreshes the database before fetching
+			// the assignment witness. Exercise success, a stale witness,
+			// a forged terminal and changed authority between walks.
+			if !bytes.Equal(p.RevalidationKey, refreshKey) {
+				t.Fatal("wrong refresh signer")
+			}
+			seen := map[[32]byte]bool{}
+			// R requests a signed refresh and W requests the witness.
+			const sequence = "RWRWRW" + "R" + "RW" + "RWR"
+			for i, kind := range sequence {
 				var challenge jointtest.Challenge
 				receive(&challenge)
+				if challenge.Refresh != (kind == 'R') || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
+					t.Fatal("unexpected challenge", i)
+				}
+				seen[challenge.Nonce] = true
+				if challenge.Refresh {
+					revoke := i == len(sequence)-1
+					if revoke {
+						query, target := "UPDATE auth_users SET platform_admin=false WHERE id=$1 AND platform_admin", p.Revalidation.SecondAdmin
+						if starts[0].Restart {
+							query, target = "UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1 AND released_at IS NOT NULL", first.MachineID
+						}
+						result, err := db.ExecContext(ctx, query, target)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if n, err := result.RowsAffected(); err != nil || n != 1 {
+							t.Fatal("expected one authority change", n, err)
+						}
+					}
+					observation, sig, err := p.Revalidate(ctx, challenge.Nonce)
+					if revoke {
+						if err == nil || observation != (teardownproof.Revalidation{}) || len(sig) != 0 || ctx.Err() != nil {
+							t.Fatal("authority change failed to stop disclosure", err)
+						}
+					} else if err != nil || observation != p.Revalidation || len(sig) != ed25519.SignatureSize {
+						t.Fatal("refresh failed", i, err)
+					}
+					send(jointtest.RefreshResponse{Observation: observation, Signature: sig})
+					continue
+				}
 				tip, sig, err := p.Authority.Fetch(ctx, head.NodeID, challenge.Nonce)
 				if err != nil || tip != p.Head.Anchor {
 					t.Fatal("witness mismatch", err)
 				}
 				send(jointtest.Response{Tip: tip, Signature: sig})
 			}
-		})
+		}, refreshSigner)
 	}
 	var done jointtest.Done
 	receive(&done)

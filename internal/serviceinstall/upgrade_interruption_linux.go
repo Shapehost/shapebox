@@ -59,12 +59,14 @@ func (w upgradeIssuerWitness) reviewInterruptedLocked(ctx context.Context, data 
 // the whole review. It receives no paths or metadata from the journal.
 type observeUpgradeForms func(context.Context) (backups, live map[string]upgradeBackupFile, err error)
 
+// The caller pins and protects /opt throughout. Review both executables
+// and the replaceable files against the same interrupted plan and lock.
 // Never return a partial comparison after an observation or recheck error.
-func (w upgradeIssuerWitness) reviewBackupFormsLocked(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, observe observeUpgradeForms) (map[string]bool, error) {
+func (w upgradeIssuerWitness) reviewBackupFormsLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, observe observeUpgradeForms) (map[string]bool, error) {
 	if observe == nil {
 		return nil, ErrRecoveryRequired
 	}
-	_, forms, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, observe, nil)
+	_, forms, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, observe, &interruptedReleases{opt: opt})
 	return forms, err
 }
 
@@ -145,24 +147,8 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 	if _, err := w.verifyNext(ctx, s, scan, prior, rows, next, reviewed); err != nil || result == upgradeRetainUnknown {
 		return refuse()
 	}
-	var forms map[string]bool
-	if observe != nil {
-		if result != upgradeInspectBackups || upgradeReviewExpired(ctx) {
-			return refuse()
-		}
-		// The witness callbacks may have disturbed the lock. Check again
-		// before sampling, then compare the journal and lock after sampling.
-		if stamp, err := lockedUpgradeDataStamp(data); err != nil || stamp != root {
-			return refuse()
-		}
-		backups, live, err := observe(ctx)
-		if err != nil || upgradeReviewExpired(ctx) {
-			return refuse()
-		}
-		forms, err = inspectUpgradeBackupForms(settled, tail, s.Initial, backups, live)
-		if err != nil {
-			return refuse()
-		}
+	if observe != nil && (result != upgradeInspectBackups || releases == nil || !initial.targetPresent) {
+		return refuse()
 	}
 	if releases != nil {
 		if stamp, err := lockedUpgradeDataStamp(data); err != nil || stamp != root {
@@ -172,7 +158,30 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		if err != nil || verified != initial {
 			return refuse()
 		}
-		// The old agent may have been replaced while reading the new one.
+	}
+	var forms map[string]bool
+	if observe != nil {
+		if upgradeReviewExpired(ctx) {
+			return refuse()
+		}
+		// Recheck the lock after hashing both agents and before sampling.
+		if stamp, err := lockedUpgradeDataStamp(data); err != nil || stamp != root {
+			return refuse()
+		}
+		backups, live, err := observe(ctx)
+		if err != nil || upgradeReviewExpired(ctx) {
+			return refuse()
+		}
+		if stamp, err := lockedUpgradeDataStamp(data); err != nil || stamp != root {
+			return refuse()
+		}
+		forms, err = inspectUpgradeBackupForms(settled, tail, s.Initial, backups, live)
+		if err != nil {
+			return refuse()
+		}
+	}
+	if releases != nil {
+		// Recheck both identities after hashing and any file observation.
 		if final, err := releases.scan(ctx, tail, false); err != nil || final != initial {
 			return refuse()
 		}

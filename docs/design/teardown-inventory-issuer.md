@@ -526,6 +526,74 @@ A database rollback must be checked against the external witness before
 accepting approvals. Paired-only histories have no ordinary assignment
 head to refresh.
 
+#### Approved handoff to the read-only comparator
+
+The private [handoff](../../internal/machines/teardown_inventory_handoff.go)
+keeps the original inventory inside the issuer until the audited release
+and successor comparison both succeed. It covers ordinary assignments
+and mixed histories. The two administrators receive the scoped digest
+statement. Both signatures must verify before the issuer rechecks the
+witness and external revision and conditionally appends the event. The
+same witness key covers the four initial challenges, the check after
+approval and the two challenges for the new head. The restricted reader
+has no write grants.
+
+The issuer refreshes the external revision after the last witness
+challenge and before the reader's final snapshot. It then rebuilds the
+inventory against the new head. In that same repeatable-read inventory
+snapshot the issuer checks that both administrators remain active and
+that the audit head and final event still have the witnessed sequence
+and hash. This also applies to both reconstructions during nonce review.
+A [split-snapshot test](../../internal/machines/teardown_inventory_revalidation_integration_test.go)
+retains the successful reader result while demoting the second administrator
+or appending an unrelated event. Both changes withhold the inventory,
+as does a different hash at the same sequence. The restricted reader
+still verifies the full chain. The assignment reader alone cannot
+observe a restored disk reservation. The [refusal tests](../../internal/machines/teardown_inventory_handoff_integration_test.go)
+restore that reservation, disable the second administrator, change the
+revision or withhold the witness response after commit. Each leaves one
+event, no returned bytes and no reusable approval. A missing signature
+or changed revision before commit leaves no event.
+
+The [portable node tests](../../internal/machines/teardown_inventory_bridge_integration_test.go)
+compare the exact released bytes and use the successor for fresh node
+challenges. The [isolated Linux runner](../../scripts/lab/teardown-joint-test.sh)
+passed single and restarted ordinary histories with this flow. The paired,
+warm and four-owner fixtures also passed the two-signature release check.
+Those three use journal evidence without an ordinary assignment head.
+All five cases used disposable PostgreSQL 16.16 databases and local
+fixture keys. The simulated witness follows the database tip. These
+tests cannot establish independent publication, production transfer,
+apply-time freshness or permission to delete anything.
+
+#### Rechecking an approved export during node review
+
+The issuer retains the original candidate, approvals and independent
+witness pin in memory. A private [read-only responder](../../internal/machines/teardown_inventory_revalidation.go)
+accepts a fresh 32-byte nonce from the node. Its
+[signing message](../../internal/teardownproof/revalidation.go) binds
+the nonce, both administrators, node and installation, generation,
+challenge, revision, inventory verification key, qualification ID and
+receipt digest, export and approval digests, witnessed successor and
+original validity window. Pin the response key independently. The issuer
+rejects reuse of the export, administrator or witness keys for this role.
+
+Before and after signing, the issuer checks the committed audit event
+against the restricted reader and witness, refreshes the external scope
+and reconstructs the exact inventory in a read-only snapshot. An
+unrelated audit append or changed evidence withholds the reply. The
+signer runs outside SQL. A separate [PostgreSQL test](../../internal/machines/teardown_inventory_revalidation_integration_test.go)
+demotes the second administrator or restores a disk reservation during
+signing. Neither reply leaves the reviewer. A later challenge also
+refuses before signing. One export event remains throughout.
+
+The reply cannot extend the inventory lifetime or authorize another
+export. It establishes an observation at review time. It cannot freeze
+state after the final read or authorize apply. Journal-only histories
+without ordinary assignments need a separate authority protocol.
+Independent key custody, installation-specific trust pins and production
+transport remain open.
+
 ### Request fields
 
 | Request field | Authoritative source and checks |

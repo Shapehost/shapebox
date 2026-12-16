@@ -35,10 +35,11 @@ var adminSites = map[string]string{
 	"internal/machines/teardown_inventory_successor.go matches":                        "read: compare the platform administrator flag on the witnessed export event",
 	"internal/machines/teardown_assignment_read.go readTeardownAssignmentsWithRefresh": "read: read-only audit and assignment preimages under an independent witness review",
 
-	"internal/machines/upgrade_maintenance.go lockUpgradeMaintenance": "read: locks the administrator, node and capacity for assessment without issuing an upgrade",
-	"internal/nodeteardown/inventory_freshness.go source":             "read: offline witness checks current administrator status before challenging the audit tip, without issuing a command",
-	"internal/machines/teardown_inventory.go teardownEvidence":        "read: REPEATABLE READ owner review cannot use admin's FOR SHARE in a read-only transaction",
-	"internal/nodeteardown/inventory_issuer.go verifyHistoryPreview":  "read: offline preview checks independent current authority, without issuing a teardown command",
+	"internal/machines/upgrade_maintenance.go lockUpgradeMaintenance":  "read: locks the administrator, node and capacity for assessment without issuing an upgrade",
+	"internal/nodeteardown/inventory_revalidation.go refresh":          "read: compare pinned administrator status before verifying a fresh signed observation, without issuing a command",
+	"internal/nodeteardown/inventory_freshness.go source":              "read: offline witness checks current administrator status before challenging the audit tip, without issuing a command",
+	"internal/machines/teardown_inventory.go teardownEvidenceSnapshot": "read: REPEATABLE READ owner review cannot use admin's FOR SHARE in a read-only transaction",
+	"internal/nodeteardown/inventory_issuer.go verifyHistoryPreview":   "read: offline preview checks independent current authority, without issuing a teardown command",
 
 	"internal/nodeteardown/inventory_contract_integration.go checkInventoryFixture": "read: integration-only simulated administrator for offline history verification",
 
@@ -386,9 +387,10 @@ var adminFlagFiles = map[string]string{
 	"internal/machines/teardown_inventory_successor.go": "read-only review of the approved audit successor, covered by adminSites",
 	"internal/machines/teardown_assignment_read.go":     "read-only assignment history, covered by adminSites",
 
-	"internal/nodeteardown/inventory_freshness.go": "offline witness review only, covered by adminSites",
-	"internal/machines/teardown_inventory.go":      "read-only owner review, covered by adminSites",
-	"internal/nodeteardown/inventory_issuer.go":    "offline preview only, covered by adminSites",
+	"internal/nodeteardown/inventory_revalidation.go": "offline nonce review only, covered by adminSites",
+	"internal/nodeteardown/inventory_freshness.go":    "offline witness review only, covered by adminSites",
+	"internal/machines/teardown_inventory.go":         "read-only owner review, covered by adminSites",
+	"internal/nodeteardown/inventory_issuer.go":       "offline preview only, covered by adminSites",
 
 	"internal/machines/store.go":            "admin, covered by adminSites",
 	"internal/enrollment/store.go":          "admin, covered by adminSites",

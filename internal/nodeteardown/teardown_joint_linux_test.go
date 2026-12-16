@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -293,9 +294,28 @@ func jointComparator(t *testing.T, history jointHistory) {
 		send(jointtest.Done{ExportSHA256: sum(originalBody)})
 		return
 	}
+	refreshKey, err := hex.DecodeString(os.Getenv("SHAPEBOX_TEST_REFRESH_KEY"))
+	must(err)
+	refreshes := 0
 	challenges := map[[32]byte]bool{}
 	var last jointtest.Response
 	review := inventoryReview{
+		revalidation: &inventoryRevalidation{expected: supplied.Revalidation, key: refreshKey,
+			fetch: func(ctx context.Context, nonce [32]byte) (teardownproof.Revalidation, []byte, error) {
+				locked()
+				refreshes++
+				if nonce == [32]byte{} || refreshes > 7 || ctx.Err() != nil {
+					t.Fatal("unexpected refresh", refreshes)
+				}
+				send(jointtest.Challenge{Nonce: nonce, Refresh: true})
+				var r jointtest.RefreshResponse
+				receive(&r)
+				if len(r.Signature) == 0 {
+					return teardownproof.Revalidation{}, nil, errInventoryPreview
+				}
+				return r.Observation, r.Signature, nil
+			},
+		},
 		observe: func(context.Context) (inventoryAuthority, error) { locked(); reads++; return authority, nil },
 		witness: &inventoryWitness{key: supplied.Witness, checkpointSHA256: sum(checkpoint),
 			readCheckpoint: func(_ context.Context, b []byte) (int, error) {
@@ -305,7 +325,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 			},
 			fetch: func(_ context.Context, node string, nonce [32]byte) (teardownproof.AssignmentAnchor, []byte, error) {
 				locked()
-				if node != q.NodeID || nonce == [32]byte{} || challenges[nonce] || len(challenges) >= 4 {
+				if node != q.NodeID || nonce == [32]byte{} || challenges[nonce] || len(challenges) >= 5 {
 					t.Fatal("unexpected challenge")
 				}
 				challenges[nonce] = true
@@ -340,7 +360,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 		}
 		return last.Tip, last.Signature, nil
 	}
-	rejected, err := previewOrdinaryInventoryIn(ctx, env, in, signed, inventoryReview{observe: review.observe, witness: &stale}, local, q.OldGeneration, input.Receipt)
+	rejected, err := previewOrdinaryInventoryIn(ctx, env, in, signed, inventoryReview{observe: review.observe, witness: &stale, revalidation: review.revalidation}, local, q.OldGeneration, input.Receipt)
 	if err != errInventoryPreview || !reflect.DeepEqual(rejected, pairedInventoryReview{}) || attempts != 1 || ctx.Err() != nil ||
 		locks != 2 || builds != 3 || drains != 6 || reads != 4 || checkpoints != 5 {
 		t.Fatal("replay did not refuse before the first local comparison", err, attempts, locks, builds, drains, reads, checkpoints)
@@ -359,6 +379,14 @@ func jointComparator(t *testing.T, history jointHistory) {
 	if err != errInventoryPreview || !reflect.DeepEqual(rejected, pairedInventoryReview{}) || ctx.Err() != nil ||
 		locks != 3 || builds != 4 || drains != 7 || reads != 5 || checkpoints != 6 || len(challenges) != 4 {
 		t.Fatal("substituted local terminal did not refuse after a fresh challenge", err, locks, builds, drains, reads, checkpoints, len(challenges))
+	}
+	must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+	must(unix.Flock(int(other.Fd()), unix.LOCK_UN))
+	// The parent demotes the second approver or restores a disk hold.
+	// The next refresh must fail before asking the witness again.
+	rejected, err = previewOrdinaryInventoryIn(ctx, env, in, signed, review, local, q.OldGeneration, input.Receipt)
+	if err != errInventoryPreview || !reflect.DeepEqual(rejected, pairedInventoryReview{}) || ctx.Err() != nil || refreshes != 7 || len(challenges) != 5 || reads != 7 || locks != 4 {
+		t.Fatal("authority change did not stop the next walk", err, refreshes, len(challenges), reads, locks)
 	}
 	must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))
 	must(unix.Flock(int(other.Fd()), unix.LOCK_UN))

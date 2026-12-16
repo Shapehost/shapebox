@@ -21,12 +21,15 @@ import (
 // Only the integration test can send the review to the node comparator.
 // Independent scope and observations stay outside the signed bytes.
 type InventoryTestProjection struct {
-	Scope        teardownReviewScope
-	ExportSHA256 string
-	Evidence     *teardownInventoryEvidence
-	Head         teardownproof.AssignmentHead
-	Assignments  teardownproof.Assignments
-	Authority    teardownAssignmentAuthority
+	Scope           teardownReviewScope
+	ExportSHA256    string
+	Evidence        *teardownInventoryEvidence
+	Head            teardownproof.AssignmentHead
+	Assignments     teardownproof.Assignments
+	Authority       teardownAssignmentAuthority
+	Revalidation    teardownproof.Revalidation
+	RevalidationKey ed25519.PublicKey
+	Revalidate      func(context.Context, [32]byte) (teardownproof.Revalidation, []byte, error)
 }
 type inventoryConsumer = func(teardownproof.SignedReview, InventoryTestProjection)
 
@@ -73,7 +76,7 @@ func checkAssignmentExport(t *testing.T, mixed bool, consume inventoryConsumer) 
 	inspect(s, ctx, scope, key, set)
 }
 
-func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, set teardownproof.Assignments, consume inventoryConsumer) {
+func testAssignmentAuthority(t *testing.T, owner, pool *sql.DB, ctx context.Context, scope teardownReviewScope) (teardownAssignmentAuthority, teardownAssignmentAnchor, map[[32]byte]bool) {
 	t.Helper()
 	// The restricted reader reconstructs the assignments from real
 	// audit rows. Only the pinned tip and witness custody are simulated.
@@ -100,33 +103,65 @@ func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx co
 				return teardownAssignmentAnchor{}, nil, ErrConflict
 			}
 			nonces[nonce] = true
-			raw, err := json.Marshal(tip)
+			// Simulate external publication with the observed SQL tip.
+			fresh := tip
+			var hash []byte
+			if err := owner.QueryRowContext(ctx, "SELECT seq,row_hash FROM audit_chain_head").Scan(&fresh.Seq, &hash); err != nil {
+				t.Fatal(err)
+			}
+			fresh.Hash = [32]byte(hash)
+			raw, err := json.Marshal(fresh)
 			msg := append([]byte(assignmentHeadDomain), nonce[:]...)
-			return tip, ed25519.Sign(witness, append(msg, raw...)), err
+			return fresh, ed25519.Sign(witness, append(msg, raw...)), err
 		},
 	}
-	reads, signs := 0, 0
+	return authority, tip, nonces
+}
+
+func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, set teardownproof.Assignments, consume inventoryConsumer, revalidationKey ...ed25519.PrivateKey) {
+	t.Helper()
+	authority, tip, nonces := testAssignmentAuthority(t, owner, pool, ctx, scope)
+	pins, approve := testExportApprovals(t, owner, scope, tip)
 	var body, sig []byte
-	result, err := s.reviewTeardownWithAssignments(ctx, NewStore(pool), authority, func(context.Context) (teardownReviewScope, error) { reads++; return scope, nil }, func(_ context.Context, b []byte) ([]byte, error) {
+	reads, signs := 0, 0
+	result, err := s.reviewAndReleaseTeardownAssignments(ctx, NewStore(pool), authority, pins, func(context.Context) (teardownReviewScope, error) { reads++; return scope, nil }, func(_ context.Context, b []byte) ([]byte, error) {
 		signs++
 		body = bytes.Clone(b)
 		sig = ed25519.Sign(key, b)
 		return sig, nil
-	}, time.Now)
-	if err != nil || result == nil || result.head.Anchor != tip || result.head.AssignmentsSHA256 != set.SHA256() ||
-		len(nonces) != 4 || reads != 4 || signs != 1 || !bytes.Equal(body, result.inventory.Body) || !bytes.Equal(sig, result.inventory.Signature) {
-		t.Fatalf("assignment review failed after %d challenges, %d reads and %d signatures: %v", len(nonces), reads, signs, err)
+	}, approve)
+	if err != nil || result == nil || result.successor.Anchor.Seq != tip.Seq+1 || result.successor.AssignmentsSHA256 != set.SHA256() || len(nonces) != 7 || reads != 6 || signs != 1 || !bytes.Equal(body, result.inventory.Body) || !bytes.Equal(sig, result.inventory.Signature) {
+		t.Fatalf("approved handoff failed after %d challenges, %d reads and %d signatures: %v", len(nonces), reads, signs, err)
+	}
+	var count int
+	if err := owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export' AND seq=$1 AND row_hash=$2 AND prev_hash=$3", tip.Seq+1, result.successor.Anchor.Hash[:], tip.Hash[:]).Scan(&count); err != nil || count != 1 {
+		t.Fatal("missing approved successor", count, err)
 	}
 	independent, err := s.teardownEvidence(ctx, scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Retain the signer's input digest and build the checkpoint from
-	// the frozen SQL tip and commands, independently of the result.
+	authority.Retained = tip
+	var private ed25519.PrivateKey
+	switch len(revalidationKey) {
+	case 0:
+		_, private, err = ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+	case 1:
+		private = bytes.Clone(revalidationKey[0])
+	default:
+		t.Fatal("expected at most one revalidation key")
+	}
+	pub := private.Public().(ed25519.PublicKey)
+	revalidate := func(ctx context.Context, nonce [32]byte) (teardownproof.Revalidation, []byte, error) {
+		return result.revalidation.answer(ctx, s, NewStore(pool), authority, func(context.Context) (teardownReviewScope, error) { return scope, nil }, [32]byte(pub), func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(private, b), nil }, nonce)
+	}
 	consume(result.inventory, InventoryTestProjection{
 		Scope: scope, ExportSHA256: fmt.Sprintf("%x", sha256.Sum256(body)), Evidence: independent,
-		Head:        verifiedAssignmentHead{Anchor: tip, AssignmentsSHA256: set.SHA256()},
-		Assignments: set, Authority: authority,
+		Head: result.successor, Assignments: set, Authority: authority,
+		Revalidation: result.revalidation.expected, RevalidationKey: pub, Revalidate: revalidate,
 	})
 }
 

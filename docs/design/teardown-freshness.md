@@ -148,3 +148,28 @@ connected the private responder to both control-plane and node checks.
 The final node observation rejected a cached response and a freshly
 signed older tip. The reviewed head still passed in memory. Independent
 delivery and live authority remain open.
+
+## Rechecking both administrators during node review
+
+The private [node verifier](../../internal/nodeteardown/inventory_revalidation.go)
+can require a new signed control-plane observation before each of the
+three witnessed walks for ordinary or mixed histories. The caller pins
+the approved response fields and key independently. Each walk reads the
+assignment checkpoint, checks the local scope, sends a new 32-byte nonce
+to the control plane and verifies the signed response before challenging
+the assignment witness. All three exchanges share the original deadline.
+The last walk follows the plan recheck. The final checkpoint read still
+applies.
+
+The response must preserve both administrator identities, approval
+digest, signed export digest, qualification, scope, validity period and
+audited successor. The node checks the response key against the inventory
+and witness keys and the selected execution key. The installed trust
+check also excludes active and retained execution verifiers. A missing
+reply, changed approval or replay stops the review without returning
+inventory evidence. See the [ordinary walk tests](../../internal/nodeteardown/inventory_ordinary_test.go)
+and [execution key tests](../../internal/nodeteardown/inventory_qualification_test.go).
+
+Earlier fixtures without this exchange test only their original scope.
+Authenticated key delivery, production transport and freshness during
+apply remain open. No response permits deletion.

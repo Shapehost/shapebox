@@ -58,6 +58,13 @@ func TestPairedQualificationTrust(t *testing.T) {
 			t.Fatal(tc.name)
 		}
 	}
+	for _, b := range []byte{0, 1, 2, 3, 4, 5, 6} {
+		k := q
+		k.witnessKey, k.revalidationKey = key(5), key(b)
+		if k.trustedBy([]byte(rotated), "node") != (b == 6) {
+			t.Fatalf("revalidation key %d", b)
+		}
+	}
 	q.QualificationChallengeID = ""
 	if q.trustedBy([]byte(active), "node") {
 		t.Fatal("missing challenge")

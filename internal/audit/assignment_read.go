@@ -99,3 +99,38 @@ func ReadAssignmentRows(ctx context.Context, tx *sql.Tx, expectedSchema string, 
 	}
 	return history, nil
 }
+
+// CheckAssignmentTip compares an independently witnessed successor with
+// the issuer's inventory snapshot. Unlike ReadAssignmentRows this returns
+// no history and cannot establish the chain or supply a witness.
+func CheckAssignmentTip(ctx context.Context, tx *sql.Tx, expectedSchema string, seq int64, hash [32]byte) error {
+	if ctx == nil || tx == nil || expectedSchema == "" || assignmentReadExpired(ctx) || seq < 1 || seq > MaxAssignmentRows || hash == [32]byte{} {
+		return errAssignmentHistory
+	}
+	schema, err := sessionSchema(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if schema != expectedSchema {
+		return ErrSchema
+	}
+	t := tablesIn(schema)
+	durable, err := durableAuditTables(ctx, tx, t)
+	if err != nil {
+		return err
+	}
+	if !durable {
+		return ErrSchema
+	}
+	var matches bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.current_setting('transaction_read_only')='on'
+ AND pg_catalog.current_setting('transaction_isolation')='repeatable read'
+ AND (SELECT pg_catalog.count(*)=1 AND pg_catalog.bool_and(seq=$1 AND row_hash=$2) FROM `+t.head+`)
+ AND (SELECT pg_catalog.count(*)=1 AND pg_catalog.bool_and(seq=$1 AND row_hash=$2) FROM `+t.events+` WHERE seq >= $1)`, seq, hash[:]).Scan(&matches); err != nil {
+		return err
+	}
+	if !matches || assignmentReadExpired(ctx) {
+		return errAssignmentHistory
+	}
+	return nil
+}

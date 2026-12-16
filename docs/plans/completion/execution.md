@@ -3727,3 +3727,40 @@ retains the original exit and filesystem evidence and checks the running
 observation again before spending approval. Four Linux ARM64 tests
 passed three times, including changes to retained evidence. No second
 shutdown or disk verification runs. Installed timing and recovery remain open.
+
+### Inventory handoff, rollback and audit age on 16 December 2026
+
+- At `645138d97`, the [issuer](../../design/teardown-inventory-issuer.md)
+  held back inventory bytes through both approvals and the audit append.
+  Ordinary histories also required the witnessed successor and a final
+  reservation check. Six PostgreSQL tests and five isolated Linux cases
+  passed with a simulated witness. Independent publication and L14 remain open.
+- At `da675a029`, six [interruption cases](../../design/upgrade-interruption-review.md)
+  that previously returned a backup comparison now refuse missing, corrupt
+  or replaced agents. All 80 Linux ARM64 upgrade tests passed three times.
+  The tests authorize no live recovery.
+- At `59e5cd9c3`, the [audit commands](../../operator/audit.md) can require
+  an exact 400-day boundary. A future event, removal of a younger event
+  or retention of an expired event refuses the requested proof. Three
+  PostgreSQL race runs passed. Holds and automatic expiry remain open.
+
+### Revalidation during locked inventory inspection on 16 December 2026
+
+At `f3f8614df`, all five [joint inventory cases](../../reports/joint-inventory-2026-12-16.md#authority-changes-during-locked-inspection)
+passed three times. The child refused both administrator demotion and a
+restored disk reservation after the first inspection. The witness remained
+simulated. The tests leave INS-46 and L14 open.
+
+At `e299ca9fe`, the [issuer](../../design/teardown-inventory-issuer.md)
+rechecked both administrators and the witnessed audit tip in the same
+snapshot as the final inventory read. Two PostgreSQL race tests passed,
+including refusal after a demotion, a later event or a changed tip hash.
+This check covers the snapshot only. It grants no deletion authority.
+
+At `0d9f40a6c`, the [upgrade continuity check](../../design/node-service-upgrade.md)
+covered stages 5 and 10 with temporary cgroups and synthetic service
+observations. The 81 Linux ARM64 upgrade tests passed three times. A real
+observer, freeze and drain, service health and installed recovery remain
+open. At `8a570587f` the [audit tests](../../operator/audit.md) compared seven
+signed cases across PostgreSQL and offline review with the same row pins.
+These commands provide no automatic retention enforcement.

@@ -36,9 +36,9 @@ func (a *approvedTeardownExport) matches(history []audit.Row) bool {
 // Private post-commit comparison for ordinary and mixed histories. Use
 // the dedicated reader and an independent witness pinned at the approved
 // predecessor. This neither releases another copy nor grants authority.
-func (s *Store) reviewTeardownExportSuccessor(ctx context.Context, authority teardownAssignmentAuthority, p teardownExportPins, review teardownAssignmentReview, approvals [2][]byte) (verifiedAssignmentHead, error) {
+func (s *Store) reviewTeardownExportSuccessor(ctx context.Context, authority teardownAssignmentAuthority, p teardownExportPins, review teardownAssignmentReview, approvals [2][]byte, source teardownReviewSource) (verifiedAssignmentHead, error) {
 	var zero verifiedAssignmentHead
-	if ctx == nil || assignmentReviewExpired(ctx) || review.head == zero || !authority.validForRead() || authority.Retained != p.Tip {
+	if ctx == nil || source == nil || assignmentReviewExpired(ctx) || review.head == zero || !authority.validForRead() || authority.Retained != p.Tip {
 		return zero, ErrConflict
 	}
 	witness := [32]byte(authority.Witness)
@@ -54,7 +54,14 @@ func (s *Store) reviewTeardownExportSuccessor(ctx context.Context, authority tea
 	if time.Now().Unix() < approved.issued {
 		return zero, ErrConflict
 	}
-	head, err := s.readTeardownAssignmentsWithRefresh(ctx, p.Scope.Actor, p.Scope.Schema, authority, nil, approved)
+	refresh := func(ctx context.Context) error {
+		scope, err := source(ctx)
+		if err != nil || scope != p.Scope || assignmentReviewExpired(ctx) {
+			return ErrConflict
+		}
+		return nil
+	}
+	head, err := s.readTeardownAssignmentsWithRefresh(ctx, p.Scope.Actor, p.Scope.Schema, authority, refresh, approved)
 	if err != nil {
 		return zero, err
 	}

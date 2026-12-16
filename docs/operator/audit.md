@@ -427,6 +427,39 @@ the signatures pass. Escalate either count and any `future_dated` events.
 The database clock determines ages at the snapshot. Hold status remains
 unknown. This command never deletes events or authorizes deletion.
 
+### Require an exact match to the event ages
+
+For an automated rehearsal, add `--require-exact-age-cut` to
+`audit verify-checkpoints` or `audit review-retained` with
+`--proposed-cut`. After a successful signed replay, the command exits
+with status 1 and withholds the report and any row pin if the cut would
+remove a younger event, leave an expired event or if the snapshot
+contains a future event. Omit the option for diagnostic counts. Existing
+signature and chain failure handling still applies.
+
+Require exit status 0 and top-level `exact_age_cut: true` together.
+The check uses the snapshot clock or the offline `--checked-at` value.
+An event exactly 400 elapsed days old is due. A cut that keeps every
+supplied event can match when none are due. On a retained suffix, the
+check covers only events after the supplied previous boundary.
+A match cannot establish clock accuracy, export freshness or hold status.
+It never authorizes removal.
+
+The [paired command test](../../cmd/shapebox/audit_age_cut_integration_test.go)
+uses a disposable signed history and a separately serialized copy of the
+database rows. It compares both reports using the same head, checkpoint
+digest, row digest and database observation time. For a conflicting cut
+it obtains those pins from the diagnostic report and requires both strict
+commands to withhold output. The database keeps every event.
+
+To repeat all seven cases, set `SHAPEBOX_TEST_DATABASE_URL` to a disposable
+PostgreSQL test server using its test superuser for fixture setup. Check
+that each `age_cut_` subtest runs. A skipped fixture provides no evidence.
+
+```sh
+go test -race -tags integration -count=3 -v ./cmd/shapebox -run '^TestAuditCheckRetentionPostgreSQL$/^age_cut_'
+```
+
 ### Rehearse a later cut in PostgreSQL
 
 For an initial-epoch chain, add both `--previous-boundary N` and

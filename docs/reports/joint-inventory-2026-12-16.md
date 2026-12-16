@@ -241,3 +241,35 @@ were unavailable. All three alias runs passed separately under
 `bash scripts/lab/teardown-alias-test.sh colima`. The 32 preserved archive
 markers remain untouched. INS-46 still requires independent authority and
 an installed rehearsal.
+
+## Authority changes during locked inspection
+
+At `f3f8614df261aa350b2e475ba26a9efa682ce8a9`, three consecutive runs
+of `bash scripts/lab/teardown-joint-test.sh colima` passed the five Linux
+scenarios above. Use this revision for the additional checks below.
+The cold fixtures copied disk bytes because FICLONE was unavailable.
+
+The parent generated a separate Ed25519 key before starting the child.
+The child received its public key in the process environment, separately
+from the inventory pipe. The database, signing keys and the simulated
+witness stayed with the parent. Both ordinary scenarios required three
+fresh signed [authority responses](../design/teardown-freshness.md#rechecking-both-administrators-during-node-review)
+during a successful review. Each response covered a distinct challenge
+and the approved inventory. The assignment witness was still required.
+
+After checking a replayed witness response and an altered deletion
+digest, each scenario began another review under the installation lock.
+After the first successful inspection, the parent changed exactly one
+row in the disposable database before answering the next challenge.
+
+| Scenario | Change | Result |
+| --- | --- | --- |
+| Single boot | Removed the second approver's platform administrator role | No signed response and no preview |
+| Restart | Restored the original machine's released disk reservation | No signed response and no preview |
+
+In both cases the child stopped before another witness request, released
+the lock and retained the original signed bytes unchanged. The paired,
+warm and four-owner fixtures exercised their existing journal checks.
+They do not exercise this ordinary assignment refresh. The test parent
+controls both the database and the witness. Independent custody, live
+transport, installed review and permission to remove data remain open.
