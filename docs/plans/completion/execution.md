@@ -4482,3 +4482,27 @@ PostgreSQL 16.16. The [owner decision](../../design/teardown-inventory-issuer.md
 requires separate reviews for each installation. The scope supplies the
 plan label. Independent attribution remains mandatory even when two
 installations use identical plans. Unassigned history blocks teardown.
+
+### Installation attribution, restore placement and stop verification on 16 December
+
+- At `92f90f5ab` the [cold history comparison](../../design/teardown-inventory-issuer.md#cold-snapshot-history-for-one-installation)
+  rejected the original fixture without enrollment and matched the copy
+  with a synthetic prefix. At `099a7a065` the [installation source](../../design/teardown-inventory-issuer.md#comparing-installation-evidence-at-each-refresh)
+  refused ten changes on a second observation and a separate revocation.
+  Three Linux ARM64 runs covered the original DATA comparison. The issuer
+  used a simulated observer. A witnessed end-to-end review under the
+  original lock remains open for each installation. The 32 markers stay held.
+- At `d39b14b3f` the [restore target comparison](../../compressed-publications-design.md#restore-target-comparison-on-16-december-2026)
+  refused a fully reserved CPU and accepted one spare. Fifteen selected
+  tests including installation attribution and restore placement passed
+  under the race detector on disposable PostgreSQL 16.16. No test schemas
+  remained. At `1117907d4` five [decoder tests](../../compressed-publications-design.md#decoder-observations-on-16-december-2026)
+  passed with synthetic observations. The first fixture used a partial
+  write that the helper cannot accept. The revised test requires the full
+  acknowledgement. Installed memory and independent restore remain open.
+- At `15afbbe77` the [fleet and storage comparison](../../design/authorized-stop-retry.md#rechecking-the-same-route-during-storage-verification)
+  passed 29 disk sync cases in each of three shuffled Linux ARM64 runs.
+  The first combined fixture lacked the private permissions required by
+  the network pool. The corrected fixture uses an owner-only workspace.
+  The final fleet scan precedes the last disk comparison. No automatic
+  retry, second shutdown or terminal publication was enabled.
