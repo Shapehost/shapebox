@@ -23,7 +23,7 @@ func clusterID(t *testing.T, s pgServer) string {
 // the separate encryption key across source teardown. The digest below checks
 // actual project and membership contents in addition to the backup row counts.
 func TestSealedMetadataAcrossClusters(t *testing.T) {
-	testSealedMetadataAcrossClusters(t, 0)
+	testSealedMetadataAcrossClusters(t, 0, false)
 }
 
 // Keep the larger fixture independent of the normal two-cluster test budget.
@@ -31,10 +31,14 @@ func TestSealedOperationHistoryAcrossClusters(t *testing.T) {
 	if os.Getenv("SHAPEBOX_TEST_RECOVERY_HISTORY") != "1" {
 		t.Skip("set SHAPEBOX_TEST_RECOVERY_HISTORY=1 for 300,000 additional metadata rows")
 	}
-	testSealedMetadataAcrossClusters(t, 50_000)
+	testSealedMetadataAcrossClusters(t, 50_000, false)
 }
 
-func testSealedMetadataAcrossClusters(t *testing.T, operations int) {
+func TestSealedRecoveryAfterKeyCollision(t *testing.T) {
+	testSealedMetadataAcrossClusters(t, 0, true)
+}
+
+func testSealedMetadataAcrossClusters(t *testing.T, operations int, interrupt bool) {
 	restoreURL := os.Getenv("SHAPEBOX_TEST_RESTORE_DATABASE_URL")
 	if restoreURL == "" {
 		t.Skip("separate disposable PostgreSQL restore server required")
@@ -79,6 +83,12 @@ func testSealedMetadataAcrossClusters(t *testing.T, operations int) {
  SELECT id,'user-'||(row_number() OVER (ORDER BY id)%500),'viewer' FROM inserted`, projects); err != nil {
 			t.Fatal(err)
 		}
+		if interrupt {
+			if _, err := db.Exec(`INSERT INTO auth_sessions(id,user_id,token_hash,expires_at)
+ VALUES('old-session','admin',sha256('fixture'::bytea),clock_timestamp()+interval '1 day')`); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if operations > 0 {
 			seedRecoveryHistory(t, db, projects, operations)
 			checkRecoveryHistory(t, db, operations)
@@ -116,6 +126,20 @@ func testSealedMetadataAcrossClusters(t *testing.T, operations int) {
 	if err := source.admin.QueryRow("SELECT EXISTS(SELECT FROM pg_database WHERE datname=$1)", dbName).Scan(&exists); err != nil || exists {
 		t.Fatal("source database still present or cleanup unconfirmed", err)
 	}
+	var partial KeyIdentity
+	if interrupt {
+		if !t.Run("partial_key_installation", func(t *testing.T) {
+			opened := filepath.Join(privateDir(t), "opened")
+			if _, err := OpenSealed(sealed, key, manifest, opened); err != nil {
+				t.Fatal(err)
+			}
+			server := testServerAt(t, restoreURL)
+			owner, pw := server.role(managedRestoreRole)
+			partial = checkInterruptedKeyInstall(t, server, owner, pw, opened, manifest, pgBin)
+		}) {
+			return
+		}
+	}
 	started := time.Now()
 	backup := filepath.Join(privateDir(t), "opened")
 	if got, err := OpenSealed(sealed, key, manifest, backup); err != nil || got != manifest {
@@ -134,6 +158,15 @@ func testSealedMetadataAcrossClusters(t *testing.T, operations int) {
 	receipt, err := LoadReceipt(fresh.cfg.RecoveryReceiptFile)
 	if err != nil || receipt.BackupManifestSHA256 != manifest || receipt.CheckConfig(fresh.cfg) != nil || receipt.CheckDatabase(t.Context(), db) != nil {
 		t.Fatal("restored installation receipt", err)
+	}
+	if interrupt {
+		if receipt.Fencing == nil || receipt.Fencing.RevokedSessions != 1 {
+			t.Fatal("fresh recovery did not fence the source session")
+		}
+		_, installed, err := loadInstallationKeys(fresh.cfg)
+		if err != nil || installed != receipt.Keys || installed.sharesKey(partial) {
+			t.Fatal("fresh recovery needs independent keys matching the receipt", err)
+		}
 	}
 	if contents(db) != expected {
 		t.Fatal("restored project memberships differ from the snapshot")
