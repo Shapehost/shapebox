@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// Allow two monitoring replicas, a soak sampler and an operator scrape.
+// Share the budget across all handlers serving one registry.
+const maxConcurrentScrapes = 4
+
 // Handler serves GET/HEAD /metrics only. It performs no authentication: the
 // listener must stay on loopback or an explicitly protected network.
 func (r *Registry) Handler() http.Handler {
@@ -23,11 +27,26 @@ func (r *Registry) Handler() http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		w.Header().Set("Content-Type", ContentType)
-		if req.Method == http.MethodHead {
-			return
+		if req.Method == http.MethodGet {
+			if req.Context().Err() != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			// WriteTo retains its entire exposition until Write returns.
+			// Avoid queueing more renders behind a slow metrics client.
+			select {
+			case r.scrapes <- struct{}{}:
+				defer func() { <-r.scrapes }()
+			default:
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "metrics busy", http.StatusServiceUnavailable)
+				return
+			}
 		}
-		r.WriteTo(w)
+		w.Header().Set("Content-Type", ContentType)
+		if req.Method == http.MethodGet {
+			r.WriteTo(w)
+		}
 	})
 }
 
