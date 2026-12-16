@@ -3870,3 +3870,13 @@ reduced its pre-exit wait to 200 ms. A simulated 15 ms read now observed
 the exit in 214 ms instead of 264 ms. The acceptance limit remains
 250 ms. All 36 tests passed three times with race detection. Installed
 revocation, status 77 and controlled restart remain open.
+
+### Installer observation completeness on 16 December 2026
+
+At `9e029d4c5` and `1dac42ac0`, the [R3 observer](../../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
+refused truncated or unreadable trees, incomplete systemd reads and
+malformed block device metadata. It also compared files inside drop-in
+directories. All 85 offline follow-on and pin tests passed with Python
+3.12.13 at `6fc1b33ca`. The publication check correctly refused dispatch
+while awaiting new hashes. Source merge, separate pin publication,
+installed replay and unrelated host configuration checks remain open.
