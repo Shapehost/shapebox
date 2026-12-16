@@ -4086,3 +4086,41 @@ checked nine restored control-plane launches. Six starts below the
 restored floor warned once each. The other three emitted no warning.
 The compiled and restored epochs in the metrics matched the fixture.
 Both Go vet configurations passed on the combined source.
+
+### Reservation and inventory checks on 16 December
+
+At `7d126babb` the [combined history review](../../design/teardown-inventory-issuer.md)
+checked the requester before either inventory read and verified the audit
+attribution after export. Thirteen focused upgrade and teardown tests
+passed with the race detector. The upgrade projection now includes the
+final validated clock sample. PostgreSQL 16.16 passed 33 teardown tests
+under the race detector. Four cases needed a Linux fixture.
+
+At `5ab552c20` all four [joint inventory cases](../../reports/joint-inventory-2026-12-16.md)
+passed with the isolated Linux ARM64 runner and host race detector.
+The filesystem lacked FICLONE and the cold fixtures copied disk bytes.
+No installed history was exported and no archives were removed.
+All 17 [desktop comparison tests](../../runbooks/desktop-comparison.md)
+passed. The new loader classification requires both raw listings.
+It gives no additional credit to the earlier image comparison.
+
+At `f989e0e48` the full-history Python run passed the CI policy with
+276 of 284 files run and no retries. The 3,531 cases included 88 skips
+and the two listed historical M3 and M5 installation failures. Seven
+archived scripts and one root-only fixture were excluded.
+
+At `32c374797` PostgreSQL 16.16 passed 52 snapshot, suspend and
+retained-capacity cases under the race detector without skips. The
+[offline snapshot review](../../runbooks/m3-05-offline-snapshot-readback.md)
+includes a concurrent disk release. The first resume also checked both
+current disk limits. Both private clusters used Unix sockets only and
+reported zero leftover test schemas before shutdown. Integration vet
+passed for machines, service installation and Android acceptance.
+The [Linux guest comparison](../../reports/m2-image-review-2026-12-16.md)
+reproduced the 7,952,131-byte agent with the same SHA-256 as the
+16 December disks. This does not establish installed acceptance.
+
+At `5ffef094d` all 33 [boot timing tests](../../runbooks/m0-baseline-measurement-tools.md)
+passed in a network-isolated Linux container, including the cross-mount
+case skipped on macOS. These use a fake jailer. No boot measurements
+were taken.
