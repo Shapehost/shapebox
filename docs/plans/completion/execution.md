@@ -3136,3 +3136,33 @@ readback](../../runbooks/release-n-lab02-install-tooling.md#check-the-staged-dis
 are independent. A synthetic ext4 image on Linux arm64 passed readback,
 rejected both a different root pin and a different agent pin and retained
 its original hash. No real candidate was built, installed or qualified.
+
+### Audit exports and recovery evidence on 16 December 2026
+
+At `6da5942e5` the [offline audit review](../../operator/audit.md#review-a-retained-suffix-offline)
+can start at genesis. At `d728ef40c` it streams pinned exports. On macOS
+and in a network-isolated Linux arm64 container, the CLI verified
+1,000,000 synthetic events in 469,888,903 bytes. At the signed cut of
+999,999, one younger event would be removed and one expired event would
+remain. The CLI reported both and granted no deletion authority. The
+Linux test used a 200 MiB Go memory target. The test did not measure
+peak memory. Reproduce in a private temporary directory with space for
+the export using
+
+```sh
+SHAPEBOX_TEST_AUDIT_MILLION=1 go test -count=1 -v -run '^TestAuditReviewRetainedGenesisMillion$' ./cmd/shapebox
+```
+
+Three shuffled race runs covered input handling, changed file metadata,
+row framing and both review modes. Neither signing custody nor automatic
+400-day expiry was tested. S6 remains open.
+
+At `b58aaad55` the [LW18 review](../../runbooks/lw18-two-host-lab.md)
+separates completed host aliases by release, profile and harness. At
+`35da3c462` both restore fixtures require the Ed25519 public key format
+written by guestbootstrap. Previously an empty key or a changed comment
+could pass the managed restore identity check. The new comparison uses
+the key bytes. Twenty-two Linux tests passed across the two restore
+fixtures and campaign review, including the ext4 test unavailable in
+the pinned Go container. No guest boot or physical independence was
+established.
