@@ -18,7 +18,7 @@ import (
 func customerPreviewFixtureAssignment(installation [32]byte, dashboard, shared, project, origin string, expectedGeneration int64) customerPreviewAssignment {
 	registration, _ := previeworigin.CustomerRegistration(dashboard, shared, origin)
 	return customerPreviewAssignment{
-		Installation: installation, Dashboard: dashboard, Shared: shared,
+		Revision: [32]byte{9}, Installation: installation, Dashboard: dashboard, Shared: shared,
 		Project: project, Origin: origin, Registration: registration,
 		Generation: expectedGeneration + 1, Expires: time.Now().Add(time.Hour),
 	}

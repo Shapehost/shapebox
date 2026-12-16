@@ -37,7 +37,7 @@ func TestCustomerPreviewAssignment(t *testing.T) {
 		t.Fatal(err)
 	}
 	trusted := customerPreviewAssignment{
-		Installation: [32]byte{1}, Dashboard: "https://example.com", Shared: "https://shared.example.net",
+		Revision: [32]byte{9}, Installation: [32]byte{1}, Dashboard: "https://example.com", Shared: "https://shared.example.net",
 		Project: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Origin: "https://apps.example.co.uk:8443",
 		Registration: "example.co.uk", Generation: 1, Expires: now.Add(time.Hour),
 	}
@@ -64,6 +64,7 @@ func TestCustomerPreviewAssignment(t *testing.T) {
 		"registration":        func(a *customerPreviewAssignment) { a.Registration = "apps.example.co.uk" },
 		"previous_generation": func(a *customerPreviewAssignment) { a.Generation = 0 },
 		"future_generation":   func(a *customerPreviewAssignment) { a.Generation = 2 },
+		"missing_revision":    func(a *customerPreviewAssignment) { a.Revision = [32]byte{} },
 		"missing_expiry":      func(a *customerPreviewAssignment) { a.Expires = time.Time{} },
 		"expired":             func(a *customerPreviewAssignment) { a.Expires = now.Add(-time.Minute) },
 	} {

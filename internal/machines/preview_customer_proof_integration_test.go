@@ -46,22 +46,23 @@ func TestCustomerPreviewProof(t *testing.T) {
 	request := func(p auth.Principal) context.Context {
 		return audit.WithRequest(ctx, audit.Request{UserID: p.User.ID, AuthnMethod: audit.AuthnSession, AuthSessionID: p.SessionID})
 	}
+	assignments := make(map[int64]customerPreviewAssignment)
 	reserve := func(expected int64) customerReservation {
 		t.Helper()
-		b, err := s.reserveCustomerPreview(request(owner), owner, installation, dashboard, shared, project, origin, expected, customerPreviewFixtureAssignment(installation, dashboard, shared, project, origin, expected))
+		a := customerPreviewFixtureAssignment(installation, dashboard, shared, project, origin, expected)
+		a.Expires = time.Now().Add(10 * time.Minute).Truncate(time.Microsecond)
+		b, err := s.reserveCustomerPreview(request(owner), owner, installation, dashboard, shared, project, origin, expected, a)
 		if err != nil {
 			t.Fatal(err)
 		}
+		assignments[b.Generation] = a
 		return b
 	}
-	assignment := func(i [32]byte, b customerReservation) customerPreviewAssignment {
-		return customerPreviewFixtureAssignment(i, dashboard, shared, project, origin, b.Generation-1)
-	}
 	issue := func(p auth.Principal, i [32]byte, b customerReservation) (customerProofChallenge, error) {
-		return s.issueCustomerProof(request(p), p, i, dashboard, shared, project, b, assignment(i, b), 300)
+		return s.issueCustomerProof(request(p), p, i, dashboard, shared, project, b, assignments[b.Generation], 300)
 	}
 	verify := func(p auth.Principal, i [32]byte, b customerReservation, a previeworigin.TXTObservation) ([32]byte, error) {
-		return s.verifyCustomerProof(request(p), p, i, dashboard, shared, project, b, assignment(i, b), a)
+		return s.verifyCustomerProof(request(p), p, i, dashboard, shared, project, b, assignments[b.Generation], a)
 	}
 	denyIssue := func(p auth.Principal, i [32]byte, b customerReservation, want error) {
 		t.Helper()
@@ -109,13 +110,28 @@ func TestCustomerPreviewProof(t *testing.T) {
 	denyIssue(admin, installation, b, ErrUnauthorized)
 	setAdmin(true)
 	denyIssue(admin, other, b, ErrConflict)
-	invalid := assignment(installation, b)
-	invalid.Origin = "https://sibling.example.org"
-	limited := assignment(installation, b)
-	limited.Expires = time.Now().Add(time.Minute)
-	for _, denied := range []customerPreviewAssignment{invalid, limited} {
-		if c, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, b, denied, 300); !errors.Is(err, ErrUnauthorized) || c != (customerProofChallenge{}) {
-			t.Fatalf("expected assignment refusal on issue for %s, got %v, empty=%t", denied.Origin, err, c == (customerProofChallenge{}))
+	approved := assignments[b.Generation]
+	if c, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, b, approved, 700); !errors.Is(err, ErrUnauthorized) || c != (customerProofChallenge{}) {
+		t.Fatalf("challenge outlasting assignment: got %v, empty=%t", err, c == (customerProofChallenge{}))
+	}
+	// Keep the deployment arguments consistent with each altered assignment.
+	// A valid replacement must still fail against the original reservation.
+	changes := []struct {
+		name   string
+		change func(*customerPreviewAssignment)
+	}{
+		{"origin", func(a *customerPreviewAssignment) { a.Origin = "https://sibling.example.org" }},
+		{"revision", func(a *customerPreviewAssignment) { a.Revision[31] ^= 1 }},
+		{"shorter expiry", func(a *customerPreviewAssignment) { a.Expires = a.Expires.Add(-time.Minute) }},
+		{"later expiry", func(a *customerPreviewAssignment) { a.Expires = a.Expires.Add(time.Nanosecond) }},
+		{"shared", func(a *customerPreviewAssignment) { a.Shared = "https://alternate.example.net" }},
+		{"dashboard", func(a *customerPreviewAssignment) { a.Dashboard = "https://alternate.example.com" }},
+	}
+	for _, tc := range changes {
+		denied := approved
+		tc.change(&denied)
+		if c, err := s.issueCustomerProof(request(admin), admin, installation, denied.Dashboard, denied.Shared, project, b, denied, 300); !errors.Is(err, ErrUnauthorized) || c != (customerProofChallenge{}) {
+			t.Fatalf("changed %s on issue: got %v, empty=%t", tc.name, err, c == (customerProofChallenge{}))
 		}
 	}
 
@@ -126,8 +142,12 @@ func TestCustomerPreviewProof(t *testing.T) {
 	}
 	exec(`ALTER TABLE audit_events DROP CONSTRAINT refuse_issue`)
 	answer := observe(b)
-	if receipt, err := s.verifyCustomerProof(request(admin), admin, installation, dashboard, shared, project, b, invalid, answer); !errors.Is(err, ErrUnauthorized) || receipt != ([32]byte{}) {
-		t.Fatalf("expected assignment refusal on verification, got %v, empty=%t", err, receipt == ([32]byte{}))
+	for _, tc := range changes {
+		denied := approved
+		tc.change(&denied)
+		if receipt, err := s.verifyCustomerProof(request(admin), admin, installation, denied.Dashboard, denied.Shared, project, b, denied, answer); !errors.Is(err, ErrUnauthorized) || receipt != ([32]byte{}) {
+			t.Fatalf("changed %s on verification: got %v, empty=%t", tc.name, err, receipt == ([32]byte{}))
+		}
 	}
 	denyIssue(admin, installation, b, ErrConflict)
 	for _, p := range []auth.Principal{owner, revoked} {
@@ -242,7 +262,7 @@ func TestCustomerPreviewProof(t *testing.T) {
 	exec(`UPDATE auth_sessions SET expires_at=clock_timestamp()+interval '2 seconds' WHERE id=$1`, short.SessionID)
 	denyIssue(short, installation, next, audit.ErrCommitWindow)
 	exec("DROP TRIGGER delay_issue ON audit_events")
-	challenge, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, next, assignment(installation, next), 3)
+	challenge, err := s.issueCustomerProof(request(admin), admin, installation, dashboard, shared, project, next, assignments[next.Generation], 3)
 	if err != nil {
 		t.Fatal(err)
 	}

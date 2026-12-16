@@ -1,6 +1,7 @@
 package machines
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -43,10 +44,11 @@ func lockCustomerProof(ctx context.Context, tx *sql.Tx, p auth.Principal, instal
 		return a, err
 	}
 	var registration, origin string
-	err := tx.QueryRowContext(ctx, `SELECT registration,origin FROM preview_customer_reservations
+	var stored []byte
+	err := tx.QueryRowContext(ctx, `SELECT registration,origin,assignment_hash FROM preview_customer_reservations
  WHERE project_id=$1 AND installation=$2 AND binding_id=$3 AND generation=$4
  AND generation=(SELECT max(generation) FROM preview_customer_reservations WHERE project_id=$1)`,
-		project, installation[:], b.BindingID, b.Generation).Scan(&registration, &origin)
+		project, installation[:], b.BindingID, b.Generation).Scan(&registration, &origin, &stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrConflict
 	}
@@ -59,6 +61,11 @@ func lockCustomerProof(ctx context.Context, tx *sql.Tx, p auth.Principal, instal
 	// Only static operator configuration is supported. Match the assignment
 	// against the locked generation on every issue and verification.
 	if !assignment.matches(installation, dashboard, shared, project, origin, registration, b.Generation) {
+		return a, ErrUnauthorized
+	}
+	expected := assignment.commitment(b.BindingID)
+	if !bytes.Equal(stored, expected[:]) {
+		// Includes claims that predate assignment commitments.
 		return a, ErrUnauthorized
 	}
 	if deadline := assignment.Expires.Truncate(time.Microsecond); deadline.Before(a.authorityEnd) {
