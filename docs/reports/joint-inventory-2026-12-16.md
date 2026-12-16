@@ -316,3 +316,29 @@ including 20 paired cases per run. These checks cover only the
 The same test parent controls the database, signers and witness.
 Production key custody, authenticated delivery, installed tests and
 freshness at apply time remain open.
+
+## Locked installation checks during enrolled handoff
+
+At `aa74970a7` the runner passed seven scenarios with race detection on
+the PostgreSQL side. Require explicit passes for
+`TestTeardownJointEnrolledOrdinaryHandoff` and
+`TestTeardownJointEnrolledPairedHandoff` in addition to the five earlier
+scenarios. The machines package took 16.375 seconds. The disposable
+database stopped. Cold disk fixtures used byte copies because the
+workspace lacked reflink support.
+
+Each new case used its own ticket, certificate and
+[Linux directory fixture](../../internal/nodeteardown/teardown_enrolled_joint_linux_test.go).
+The child used the reserved node ID and held the original DATA lock.
+It reconstructed the installation on each request while the parent
+checked enrollment, history, two administrator approvals and one audit
+export. A stable refresh succeeded. Changing the completion journal
+during the next signature withheld the response. Another refresh failed
+before signing. The child returned no plan and reacquired the lock after
+review.
+
+The baseline came from disposable files created after qualification.
+The child received the node ID and test commands. It did not receive
+the signed inventory or reproduce the SQL workload locally. The parent
+controlled both the witness and signing keys. These cases do not prove
+historical custody, ownership of retained archives or readiness to apply.
