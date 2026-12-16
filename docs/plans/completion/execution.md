@@ -4261,7 +4261,15 @@ passed there.
 
 The [terminal probe](../../runbooks/m3-installed-fault-matrix.md)
 at `241a13890` exercised two challenges against the Python observer.
-The equivalent source at `64a01edb5` passed eight isolated Linux ARM64
+The same probe passed eight isolated Linux ARM64
 runs with a real pending PTY write, including three under the race
 detector. Process status was simulated. BRW-25 still needs an
 authenticated installed observation and a real disposable service crash.
+
+The [stop verification helper](../../design/authorized-stop-retry.md)
+at `0dcf4ce07` compares the original launch receipt with the records
+read after exit. Three isolated Linux ARM64 runs used a live test child
+and the real launch writer. The timestamp and process identity survived
+the journal round trip. A failed preparation check left no retained
+launch record. This test did not run Firecracker or authorize a retry.
+Automatic retries remain disabled.
