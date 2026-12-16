@@ -13,7 +13,7 @@ func TestCombinedAccountingTies(t *testing.T) {
 		conflict  bool
 	}{
 		{"identical", "", -1, false},
-		{"unrelated observations", "shapebox_go_goroutines", 2, false},
+		{"unrelated observations", "shapebox_go_heap_objects_bytes", 2, false},
 		{"baseline reservation", "shapebox_capacity_reserved_machines", 0, true},
 		{"steady compute", `shapebox_capacity_reserved{resource="vcpu"}`, 1, true},
 		{"steady headroom", `shapebox_capacity_allocatable{resource="disk_mib"}`, 1, true},

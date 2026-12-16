@@ -37,12 +37,12 @@ func TestCapacityEvidence(t *testing.T) {
 		{"timestamp disappears", func(s []Sample) { s[0].Values[timestamp] = 100 }, false},
 		{"invalid machine-only record", func(s []Sample) {
 			for i := range s {
-				s[i].Values = map[string]float64{"shapebox_capacity_reserved_machines": -1}
+				s[i].Values = withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": -1})
 			}
 		}, false},
 		{"no database snapshot", func(s []Sample) {
 			for i := range s {
-				s[i].Values = map[string]float64{"shapebox_capacity_reserved_machines": 0, timestamp: 0}
+				s[i].Values = withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": 0, timestamp: 0})
 			}
 		}, false},
 		{"zero timestamp with gauges", func(s []Sample) {
@@ -60,7 +60,7 @@ func TestCapacityEvidence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var samples []Sample
 			for i, phase := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
-				values := map[string]float64{"shapebox_capacity_reserved_machines": 1}
+				values := withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": 1})
 				if phase == PhaseSteady {
 					values["shapebox_capacity_reserved_machines"] = 5
 				}
@@ -134,7 +134,7 @@ func TestHoldEvidence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var samples []Sample
 			for i, phase := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
-				values := map[string]float64{"shapebox_capacity_reserved_machines": 2}
+				values := withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": 2})
 				addResourceGauges(values)
 				values[count], values[disk] = 1, 1
 				samples = append(samples, Sample{Time: at(i), Phase: phase, Target: "cp", OK: true, Values: values})
@@ -172,7 +172,7 @@ func TestCombinedHoldEvidence(t *testing.T) {
 func TestReservationMaximaDoNotReplacePeakScrape(t *testing.T) {
 	var samples []Sample
 	for i, phase := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
-		v := map[string]float64{"shapebox_capacity_reserved_machines": 1}
+		v := withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": 1})
 		addResourceGauges(v)
 		v[`shapebox_capacity_reserved{resource="disk_mib"}`] = []float64{2, 11, 0}[i]
 		v[`shapebox_capacity_reserved{resource="memory_mib"}`] = []float64{15, 4, 0}[i]

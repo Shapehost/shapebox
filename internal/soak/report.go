@@ -662,6 +662,8 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 			}
 		}
 		checkCapacityEvidence(n, t, add)
+		proc := processEvidence(n, t)
+		add(proc)
 		add(ratioCheck("scrape_failure_ratio", n, float64(failed)/float64(len(t.all)), tol.ScrapeFailure, true, ""))
 		if t.lastBaseline == nil || t.lastFinal == nil {
 			// Without both samples no leak can be ruled out for this target.
@@ -696,18 +698,14 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 		notAbove("active_operations", "shapebox_operations", func(l map[string]string) bool { return l["status"] == "pending" || l["status"] == "running" }, 0)
 		notAbove("active_sessions", "shapebox_sessions_active", nil, 0)
 		notAbove("open_streams", "shapebox_http_streams_active", nil, 0)
-		// Process leaks (every target).
-		notAbove("open_fds", "shapebox_process_open_fds", nil, tol.OpenFDs)
-		notAbove("goroutines", "shapebox_go_goroutines", nil, tol.Goroutines)
 		for _, counter := range incidentCounters {
 			checkIncidentCounter(n, t, counter.name, counter.metric, add)
 		}
-		if b, okB := sum(base, "shapebox_process_resident_memory_bytes", nil); okB && b > 0 {
-			if f, okF := sum(final, "shapebox_process_resident_memory_bytes", nil); okF {
-				add(ratioCheck("resident_growth_ratio", n, f/b-1, tol.ResidentGrowth, true, ""))
-			}
-		}
-		if f, ok := sum(final, "shapebox_go_gc_pause_p99_seconds", nil); ok {
+		if proc.Status == "pass" {
+			notAbove("open_fds", processFDs, nil, tol.OpenFDs)
+			notAbove("goroutines", processGoroutines, nil, tol.Goroutines)
+			add(ratioCheck("resident_growth_ratio", n, final[processRSS]/base[processRSS]-1, tol.ResidentGrowth, true, ""))
+			f := final[processPause]
 			add(Check{Name: "gc_pause_p99", Target: n, Status: statusOf(f <= tol.GCPauseP99Second), Final: f, Limit: "<= " + strconv.FormatFloat(tol.GCPauseP99Second, 'g', -1, 64) + "s"})
 		}
 		// Node leaks.

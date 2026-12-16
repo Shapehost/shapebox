@@ -388,6 +388,8 @@ func (f *fakeCluster) cpMetrics() string {
 	}
 	g("shapebox_process_open_fds", nil, nil, 20+f.leakFDsPerAction*float64(f.actions.Load()))
 	g("shapebox_go_goroutines", nil, nil, 30)
+	g("shapebox_process_resident_memory_bytes", nil, nil, 1048576)
+	g("shapebox_go_gc_pause_p99_seconds", nil, nil, 0)
 	h := r.MustHistogram(metrics.Opts{Name: "shapebox_operation_step_duration_seconds", Help: "h", Labels: []string{"op_class", "step", "outcome"}}, []float64{1, 10, 60})
 	for i := int64(0); i < f.actions.Load(); i++ {
 		h.With("create", "total", "succeeded").Observe(5)
@@ -693,7 +695,7 @@ func TestMissingLeakEvidenceFails(t *testing.T) {
 	now := time.Now().UTC()
 	info := RunInfo{RunID: "r", Started: now, Tolerances: Tolerances{OpenFDs: 1, Goroutines: 1, ActionFailure: 0.5, ScrapeFailure: 0.5}}
 	events := []Event{{Time: now, Phase: PhaseSteady, Action: "create", Outcome: "success", Seconds: 1}}
-	cp := map[string]float64{"shapebox_capacity_reserved_machines": 0}
+	cp := withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": 0})
 	sample := func(target, phase string, ok bool, v map[string]float64) Sample {
 		return Sample{Time: now, Target: target, Phase: phase, OK: ok, Values: v}
 	}
@@ -772,7 +774,7 @@ func TestLeakAfterIdleBaselineFails(t *testing.T) {
 	info := RunInfo{RunID: "r", Started: now, Tolerances: Tolerances{OpenFDs: 1, Goroutines: 1, ActionFailure: 0.5, ScrapeFailure: 0.5}}
 	events := []Event{{Time: now, Phase: PhaseSteady, Action: "create", Outcome: "success", Seconds: 1}}
 	sample := func(phase string, v map[string]float64) Sample {
-		return Sample{Time: now, Target: "cp", Phase: phase, OK: true, Values: v}
+		return Sample{Time: now, Target: "cp", Phase: phase, OK: true, Values: withProcessGauges(v)}
 	}
 	idle := map[string]float64{"shapebox_capacity_reserved_machines": 0, `shapebox_operations{status="succeeded",type="create"}`: 3}
 	leaked := map[string]float64{"shapebox_capacity_reserved_machines": 0, `shapebox_operations{status="succeeded",type="create"}`: 5, `shapebox_operations{status="running",type="create"}`: 1, `shapebox_sessions_active{kind="terminal"}`: 2}
