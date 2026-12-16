@@ -242,6 +242,8 @@ var Actions = map[string]Spec{
 	"exec.start":               {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"exec_id": String, "command_sha256": String}},
 	"terminal.attach":          {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"terminal_session_id": String, "attachment_id": String}},
 	"preview.customer.reserve": {TargetKind: "preview_binding", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int}},
+	"preview.customer.issue":   {TargetKind: "preview_binding", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int}},
+	"preview.customer.verify":  {TargetKind: "preview_binding", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int}},
 	"preview.attach":           {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"preview_route_id": String, "browser_session_id": String, "attachment_id": String}},
 }
 
