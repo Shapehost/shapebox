@@ -196,9 +196,13 @@ passed 55 tests and the Android qualification reviewer passed seven.
 The replay test used small synthetic disks. The local file limit required
 a simulated size for the first byte over 512 MiB in the runtime limit test.
 
-This confirms the package contents only. The private qualification workflow
-still needs to pass the same archive pin through input review, service plan
-review and capture replay. No installed qualification or cycle passed here.
+The reader and qualification verifier in `d3dca817a` match the files
+tested at `5231058b8` byte for byte. At `08f911601` the format 4 suite
+passed all 56 tests, including the added malformed metadata case. All
+seven qualification reviewer tests passed again. The Go reviewer passed
+under the race detector, including three separate PostgreSQL capture
+runs with synthetic records. These checks cover offline review. Installed
+qualification and the 100 Android cycles remain open.
 
 ### Private review integration
 
