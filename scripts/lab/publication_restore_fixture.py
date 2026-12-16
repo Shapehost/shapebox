@@ -4,13 +4,12 @@ Uses product admission/import/start flows after source and local copies are gone
 This remains same-host testing, never independent-storage durability evidence.
 """
 import hashlib
-import json
 from pathlib import Path
 import re
 import secrets
 import stat
 
-from paired_snapshot_fixture import restored_host_key
+from paired_snapshot_fixture import read_fork_identity
 
 HEX32 = re.compile(r'^[0-9a-f]{32}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
@@ -19,21 +18,6 @@ HEX64 = re.compile(r'^[0-9a-f]{64}$')
 def check(value, message):
     if not value:
         raise RuntimeError(message)
-
-
-def validate_identity(instance, observed, values, observed_values, *, machine_id,
-                      snapshot_id, source_identity, prior_values):
-    check(instance == observed, 'Tenant observed publication restore metadata before reset')
-    check(len(values) == 3 and values == observed_values, 'Tenant observed stale publication restore identity')
-    check(values[0] == instance.get('os_machine_id') and values[1] == instance.get('hostname'),
-          'Publication restore OS identity differs')
-    check(values[0] not in (source_identity[0], prior_values[0]) and
-          values[1] not in (source_identity[1], prior_values[1]) and
-          restored_host_key(values[2]) != restored_host_key(prior_values[2]),
-          'Publication restore reused OS or SSH identity')
-    restore = instance.get('restore') or {}
-    check(restore.get('machine_id') == machine_id and restore.get('snapshot_id') == snapshot_id,
-          'Publication restore bootstrap binding differs')
 
 
 def assert_pair_absent(pair):
@@ -117,13 +101,8 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
     def exec_(script):
         return execute(['/bin/sh', '-c', 'set -eu; '+script], machine_id=rid)
     def identity():
-        instance = json.loads(exec_('cat /etc/agents-cloud/instance.json'))
-        observed = json.loads(exec_('cat /data/snapshot-observed/instance.json'))
-        values = exec_('cat /etc/machine-id; cat /etc/hostname; cat /etc/ssh/ssh_host_ed25519_key.pub').splitlines()
-        observed_values = exec_('cat /data/snapshot-observed/machine-id; cat /data/snapshot-observed/hostname; cat /data/snapshot-observed/ssh.pub').splitlines()
-        validate_identity(instance, observed, values, observed_values, machine_id=rid,
-                          snapshot_id=sid, source_identity=source_identity, prior_values=prior_values)
-        return instance, values
+        return read_fork_identity(exec_, machine_id=rid, snapshot_id=sid, operation_id=operation,
+                                  source_identity=source_identity, prior_values=prior_values)
     instance, values = identity()
     check(exec_('cat /snapshot-root /data/snapshot-data') == 'snapshot-old-root\nsnapshot-old-data\n',
           'Managed restore did not preserve captured root/data markers')

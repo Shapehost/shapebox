@@ -63,3 +63,20 @@ requirements. The filesystem rehearsal did not run a guest, reset
 an identity or transfer a publication. M4-03 still needs installed
 and independent-host evidence. The sample makes no claim about
 application-level transaction consistency.
+
+### Identity checks for the next installed run
+
+On first boot and after a cold restart, both fixtures compare the
+pre-agent observer files with live guest reads from the same boot.
+The [bootstrap implementation](../../internal/guestbootstrap/reset_linux.go)
+writes a 32-character lowercase hexadecimal OS machine ID and the hostname
+`ac-` followed by the new platform machine ID. The D-Bus machine-ID link
+must point directly to `/etc/machine-id`. The instance marker must name
+the admitted machine, snapshot and original restore operation even after
+the restart operation changes.
+
+Keep the fixture revision with the existing `identity_before_guest_agent`,
+`fresh_os_and_ssh_identity` and `cold_restart_identity_stable` results.
+Older reports lack these additional checks. This observer runs after
+systemd starts and cannot establish when the random seed was removed.
+The changes require a fresh installed run for acceptance.
