@@ -165,3 +165,23 @@ An empty directory, partial agent, wrong digest or changed identity leaves
 the attempt unresolved. A complete target without a staging record still
 requires review. These reads cannot establish which process owns the
 runtime and never start, remove or reuse an executable.
+
+## Checking agents and backups in the same review
+
+The [locked backup comparison](../../internal/serviceinstall/upgrade_interruption_linux.go)
+now requires the pinned `/opt` directory as well as the DATA lock. It takes
+the initial release identities before contacting either witness. Once the
+witnesses and interrupted plan agree, the reader verifies both executable
+digests before requesting the backup and current file inventories. It
+checks both identities again after the observation. The caller must protect
+the release tree and file inventories throughout. Any failed check discards
+the entire comparison.
+
+Previously the [Linux fixture](../../internal/serviceinstall/upgrade_backup_forms_linux_test.go)
+returned a valid comparison in six cases at `swap_intent`. Either agent
+could be absent, have the wrong bytes or be replaced with an identical
+copy during file observation. The first four cases now stop before the
+observer runs. Both replacements invalidate the result. A missing
+`/opt` pin also stops the review. The tests used temporary release trees
+and synthetic service files. They establish neither exclusive ownership
+of the runtime nor permission to roll back.
