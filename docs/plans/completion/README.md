@@ -82,7 +82,9 @@ recovery and the ordinary teardown planner. Later checks covered a
 [second audit cutoff](execution.md#audit-retention-rehearsal-on-16-december-2026),
 [stop requests](execution.md#stop-and-deletion-evidence-on-16-december-2026)
 and [release extraction and cached restores](execution.md#local-release-and-restore-evidence-on-16-december-2026).
-The shared lab remains off
+The [recovery worksheet](recovery-objectives.md) separates four
+local restore measurements from the outstanding scheduled backup,
+retention and recovery decisions. The shared lab remains off
 limits pending a new window. The 32 archive markers are still protected.
 
 The [native ARM64 browser run](../../reports/s10-compose-arm64-2026-12-15.md)
