@@ -119,7 +119,7 @@ Strict JSON: unknown fields are rejected. Durations are strings.
   heartbeat latency families. All other histograms keep only `_sum` and
   `_count`, which bounds the sample size.
 
-Validate the configuration without contacting anything:
+Validate locally, then [plan the workload](#offline-workload-planning).
 
 ```sh
 soak-harness check-config --config /etc/shapebox/soak/config.json
@@ -347,7 +347,7 @@ Configuration (strict JSON; all fields optional; a `stream` block without
 - `session_duration` defaults to `5m`. A terminal session is at most `55m`
   (the PTY's one-hour lifetime) and a desktop session at most `25m` (the
   control plane's 30-minute desktop session lifetime). File sessions may be
-  longer.
+  longer but must leave the ten-minute margin inside a 12-hour login.
 - `max_transfers` (default `32`, `2` to `512`) caps one file session's
   transfers, the upload included. Downloads are spaced
   `max(interval, session_duration / (max_transfers - 1))` apart.
@@ -362,7 +362,7 @@ Configuration (strict JSON; all fields optional; a `stream` block without
 - `interval` (default `1s`) is at most `30s`, well under the gateways' 60 s
   idle close. `step_timeout` (default `15s`, the dashboard terminal's
   response bound) is `1s` to `5m`.
-- `action_timeout` must exceed `session_duration` plus three step timeouts.
+- `action_timeout` must cover `session_duration` plus three step timeouts.
 - A stream session holds its machine (and its lifecycle worker) for its whole
   duration, so stream concurrency is at most `workers`.
 - A session keeps the login it started with for its whole life, cleanup
@@ -1088,3 +1088,70 @@ window. Its pressure command ended exactly when the second runner began,
 so the shared pressure overlap was zero. This measure leaves the scrape
 coverage verdict unchanged. Installed workload, storage contention and
 clone timing still require separate evidence.
+
+## Offline workload planning
+
+Run this for each tenant before reserving a continuous Linux window. Use
+the expected difference between the earliest and latest **steady** starts.
+The default spread is zero.
+
+```sh
+soak-harness plan --config /etc/shapebox/soak/config.json --start-spread 3m
+```
+
+The command reads only the configuration and prints JSON. Exit zero
+means it calculated the plan. There is no capacity approval or installed
+evidence. For runners of equal duration, nominal shared time is the
+duration minus the spread, with a minimum of zero. For different
+durations use the shortest duration for a conservative estimate. The
+phase allowance adds one baseline sampling interval, spread, duration,
+the longer worker timeout (including an extra minute for guest session
+workers), drain timeout and settle. Reserve additional time for scrapes,
+setup, record writes, a smoke run, review, recovery and cleanup. An
+overrunning action cannot extend the scheduling window.
+
+### Example calculations
+
+These synthetic plans use the configuration above, varying the listed
+settings. The pressure and both capture weights stay positive.
+
+| Duration | Spread | Workers | Think time | Shared time | Phase allowance | Nominal lifecycle picks per runner |
+| --- | --- | ---: | --- | --- | --- | ---: |
+| 72h | 0 | 4 | 10s | 72h | 73h4m | 103,680 |
+| 72h | 3m | 4 | 10s | 71h57m | 73h7m | 103,680 |
+| 72h3m | 3m | 3 | 20m | 72h | 73h10m | 651 |
+| 72h3m | 3m | 2 | 20m | 72h | 73h10m | 434 |
+
+A worker can pick immediately. Divide duration by think time, round up
+and multiply by the number of workers. This assumes instantaneous
+actions. Execution time and idle machines change actual throughput.
+`session_workers` make separate guest exec picks.
+
+For the node [command inbox](../../internal/nodeclient/commands.go), new
+assignments and [checkpoint resumes](../../internal/nodeclient/checkpoint_lifecycle.go)
+share a 1,024-command limit. Check `command_inbox.status` and
+`command_inbox.commands` in [node diagnostics](../operator/diagnostics.md#redacted-diagnostics-bundles)
+before and after the pilot. `one_command_per_pick_plus_drain` models one
+new command per lifecycle pick plus one possible drain resume per machine
+slot. With eight slots, the third example gives 659. Use this scenario
+for planning only. A pick may be idle, issue a guest write or trigger
+a lifecycle sequence. Allow for existing records, unrelated work, every
+runner sharing that node and actual placement. Use pilot measurements to
+decide whether the approved load is feasible. Never clear retained
+journals to make room.
+
+Check [snapshot budgets](#snapshot-budgets) separately. The example
+allows 64 attempts per runner. Simultaneous waits under pressure require
+three lifecycle workers on one runner, three machine slots and at least
+two capture attempts. With only restore captures, allow two more slots
+for the reserved forks. The proposed two-worker setting cannot produce
+this measurement. A true `workers_and_slots_for_two_waits_with_pressure`
+only indicates the configuration has those resources. Review
+[measured overlap](#measuring-wait-overlap-during-the-shared-workload)
+and [storage ownership](#storage-path-comparison) independently.
+
+For stream workloads, `stream_sessions_by_row_budget` divides each
+kind's row budget by its per-session reservation, rounding down.
+A run can exceed one login's lifetime by rotating between sessions.
+A single file session must fit inside the login with its safety margin.
+The runner also checks the remaining lifetime after rotation.

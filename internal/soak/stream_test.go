@@ -418,7 +418,7 @@ func cookieControlPlane(t *testing.T, seen *[]string) *httptest.Server {
 		if r.URL.Path == "/v1/login" {
 			logins++
 			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: fmt.Sprintf("login-%d", logins), Path: "/", HttpOnly: true})
-			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "u1"}, "csrf": "c", "expires_at": time.Now().Add(time.Hour)})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "u1"}, "csrf": "c", "expires_at": time.Now().Add(time.Duration(logins) * time.Hour)})
 			return
 		}
 		c, _ := r.Cookie("shapebox-dev")
@@ -495,7 +495,7 @@ func TestStreamPinRotatesALoginThatWouldExpireMidSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer api.Close()
-	// Each login of the fake lasts an hour.
+	// The initial login lasts an hour, the next lasts two.
 	short, err := api.pin(context.Background(), 25*time.Minute+streamLoginMargin, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -509,7 +509,7 @@ func TestStreamPinRotatesALoginThatWouldExpireMidSession(t *testing.T) {
 	api.mu.Lock()
 	rotation := api.rotation
 	api.mu.Unlock()
-	if short.c == long.c || rotation != 2 || time.Until(long.c.LoginExpiresAt()) < 55*time.Minute {
+	if short.c == long.c || rotation != 2 || time.Until(long.c.LoginExpiresAt()) < 55*time.Minute+streamLoginMargin {
 		t.Fatalf("rotation %d, same client %v", rotation, short.c == long.c)
 	}
 }

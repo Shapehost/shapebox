@@ -47,7 +47,10 @@ func run(args []string, out io.Writer) (int, error) {
 	root := flags.String("root", "/", "inventory: filesystem root to read")
 	baseline := flags.String("baseline", "", "inventory-compare: baseline inventory file")
 	final := flags.String("final", "", "inventory-compare: final inventory file")
-	var gap time.Duration
+	var gap, spread time.Duration
+	if args[0] == "plan" {
+		flags.DurationVar(&spread, "start-spread", 0, "time between first and last steady start")
+	}
 	if args[0] == "report" || args[0] == "combine" {
 		flags.Func("coverage-72h-max-gap", "require 72h shared coverage with this maximum scrape gap", func(raw string) error {
 			d, err := time.ParseDuration(raw)
@@ -133,6 +136,19 @@ func run(args []string, out io.Writer) (int, error) {
 			return 1, nil
 		}
 		return 0, nil
+	case "plan":
+		cfg, err := soak.LoadConfig(*config)
+		if err != nil {
+			return 2, err
+		}
+		plan, err := cfg.Plan(spread)
+		if err != nil {
+			return 2, err
+		}
+		if err = json.NewEncoder(out).Encode(plan); err != nil {
+			return 2, err
+		}
+		return 0, nil
 	case "check-config":
 		if _, err := soak.LoadConfig(*config); err != nil {
 			return 2, err
@@ -193,7 +209,7 @@ func run(args []string, out io.Writer) (int, error) {
 	return 2, errors.New("unknown subcommand")
 }
 
-const usage = "use: run --config FILE | report --run DIR [--format md|json] [--coverage-72h-max-gap DURATION] | combine --run DIR --run DIR... [--out DIR] [--format md|json] [--coverage-72h-max-gap DURATION] | inventory --node NAME [--root DIR] [--out FILE] | inventory-compare --baseline FILE --final FILE | check-config --config FILE"
+const usage = "use: run --config FILE | report --run DIR [--format md|json] [--coverage-72h-max-gap DURATION] | combine --run DIR --run DIR... [--out DIR] [--format md|json] [--coverage-72h-max-gap DURATION] | inventory --node NAME [--root DIR] [--out FILE] | inventory-compare --baseline FILE --final FILE | check-config --config FILE | plan --config FILE [--start-spread DURATION]"
 
 // geteuid is os.Geteuid; tests replace it.
 var geteuid = os.Geteuid
