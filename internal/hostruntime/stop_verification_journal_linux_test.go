@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -69,6 +71,7 @@ func TestStopVerificationJournal(t *testing.T) {
 			}
 			switch tc {
 			case "exact":
+				checkStopJournalBarriers(t, pin, s.id)
 				check(pin.recheckLocked())
 				check(pin.recheckLocked())
 				for _, suffix := range []string{".stop-intent.json", ".stopped.json"} {
@@ -144,5 +147,36 @@ func TestStopVerificationJournal(t *testing.T) {
 				t.Fatal("changed the stop fence or spent approval")
 			}
 		})
+	}
+}
+
+func checkStopJournalBarriers(t *testing.T, pin *stopJournalPin, id string) {
+	t.Helper()
+	previous := durableHook
+	defer func() { durableHook = previous }()
+	want := []string{
+		"fsync:read:" + id + ".intent.json", "fsync:read:" + id + ".started.json", "dirfsync:dir:" + persistentJournalName,
+		"fsync:read:" + id + ".intent.json", "fsync:read:" + id + ".request.json", "dirfsync:dir:" + persistentShutdownFamily,
+	}
+	// Fail each sync in turn, including both identically named intent files.
+	for fail := 1; fail <= len(want)+1; fail++ {
+		var got []string
+		durableHook = func(op durableOp) error {
+			if !op.Done {
+				got = append(got, op.Kind+":"+op.Label)
+				if len(got) == fail {
+					return syscall.EIO
+				}
+			}
+			return nil
+		}
+		err := pin.recheckLocked()
+		if fail <= len(want) {
+			if err != ErrRecoveryRequired || !slices.Equal(got, want[:fail]) {
+				t.Fatalf("sync failure %d: %v, %v", fail, got, err)
+			}
+		} else if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("journal sync order: %v, %v", got, err)
+		}
 	}
 }

@@ -257,8 +257,11 @@ attempt. There is no runtime caller.
 The [Linux cases](../../internal/hostruntime/stop_verification_journal_linux_test.go)
 use a simulated guest and real temporary journals. They cover missing
 and conflicting records, changed bindings, duplicate JSON fields, links,
-directory exchange during inspection and session replacement. No check
-spends approval, retries disk reads, syncs records or clears the fence.
+directory exchange during inspection and session replacement. Each scan
+syncs both files in each journal and then its pinned directory. The test
+injects an error at each of these six barriers and requires immediate
+refusal. No check writes a record, spends approval, retries guest disk
+reads or clears the fence.
 Reboot inventory still refuses an unfinished shutdown.
 
 ## Remaining limits
