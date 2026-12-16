@@ -1,12 +1,15 @@
 package nodeteardown
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
@@ -51,13 +54,33 @@ func (r pairedInventoryReview) planEvidence(candidate Plan, original teardownpro
 
 // Compare a new locked review with the retained candidate before asking
 // for a plan-specific observation. Neither response grants apply authority.
-func (p *planner) confirmPairedPlan(ctx context.Context, host Host, candidate Plan, original teardownproof.Installation, retained pairedPlanEvidence, refresh pairedInventoryRevalidation, current inventoryAuthority, fetch func(context.Context, [32]byte, teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error)) error {
+func (p *planner) confirmPairedPlan(ctx context.Context, host Host, installPath string, candidate Plan, original teardownproof.Installation, retained pairedPlanEvidence, refresh pairedInventoryRevalidation, current inventoryAuthority, fetch func(context.Context, [32]byte, teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error)) error {
 	if p == nil || p.pairedOutput == nil || p.pairedOutput.root == nil || ctx == nil || fetch == nil || candidate.Host != host || !p.installationLockMatches(host) {
 		return errInventoryPreview
 	}
+	// The file path comes from the operator. Neither the signed response
+	// nor the stored review record selects a local file.
+	planFile, err := pinInventoryInput(ctx, p.fs, installPath, maxConfigFile)
+	if err != nil {
+		return errInventoryPreview
+	}
+	defer planFile.close()
+	canonical, err := json.MarshalIndent(p.ip, "", "  ")
+	if err != nil {
+		return errInventoryPreview
+	}
+	canonical = append(canonical, '\n')
+	originalFile := func() bool {
+		raw, err := planFile.contents(ctx)
+		if err != nil || FileSHA256(raw) != original.PlanFile || !bytes.Equal(raw, canonical) {
+			return false
+		}
+		parsed, err := serviceinstall.ParsePlan(raw)
+		return err == nil && parsed.Digest == original.PlanDigest && planFile.matches(ctx)
+	}
 	scope, root := p.pairedOutput, p.pairedOutput.root
 	matches := func() bool {
-		if ctx.Err() != nil || p.pairedOutput != scope || scope.root != root || scope.review.blockedDigest != p.blockedDigest || !p.installationLockMatches(host) {
+		if ctx.Err() != nil || !originalFile() || p.pairedOutput != scope || scope.root != root || scope.review.blockedDigest != p.blockedDigest || !p.installationLockMatches(host) {
 			return false
 		}
 		fresh, err := scope.review.planEvidence(candidate, original)
@@ -81,7 +104,7 @@ func (p *planner) confirmPairedPlan(ctx context.Context, host Host, candidate Pl
 		}
 		defer currentRoot.close()
 		return currentRoot.mount == root.mount && currentRoot.descriptor.SHA256() == root.descriptor.SHA256() &&
-			p.installationLockMatches(host) && refresh.liveAt(ctx, time.Now())
+			originalFile() && p.installationLockMatches(host) && refresh.liveAt(ctx, time.Now())
 	}
 	if !matches() {
 		return errInventoryPreview

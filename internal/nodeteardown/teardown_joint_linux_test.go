@@ -118,6 +118,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 		local.Owners = []inventoryOwnerEvidence{{Owner: q.Owners[0], HeadOperationID: terminal.HeadOperationID, GenerationSHA256: generation, StopSHA256: terminal.StopSHA256, DeleteSHA256: terminal.DeleteSHA256}}
 	}
 	in := Input{InstallPlan: ip, InstallPlanFileSHA256: sum(dvJSON(t, ip)), Decision: &decision, DecisionSHA256: sum(local.Decision)}
+	if paired {
+		in.InstallPlanFileSHA256 = sum(jointInstallBytes(t, ip))
+	}
 	before, err := Build(ctx, f.env, in)
 	must(err)
 	obj, found := objectOf(before, ws)
@@ -219,9 +222,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 		}
 		cases := []comparison{
 			{"stable", 3, 1, 3},
-			// Eleven extra rebuilds. The reordered receipt stops one rebuild
+			// Fourteen extra rebuilds. The reordered receipt stops one rebuild
 			// before its scan, so explicitly test that scan in isolation too.
-			{"fresh comparison", 3, 12, 14},
+			{"fresh comparison", 3, 15, 17},
 			{"crossed deletion receipts", 1, 0, 0},
 			{"authority drift", 3, 0, 2},
 		}
@@ -268,7 +271,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 							return previous.Observation, previous.Signature, nil
 						}
 						refreshes++
-						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 13 {
+						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 15 {
 							t.Fatal("invalid paired challenge", refreshes)
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true})
@@ -351,7 +354,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 					fetch := func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
 						locked()
 						refreshes++
-						if refreshes < 7 || refreshes > 11 || ctx.Err() != nil {
+						if refreshes < 7 || refreshes > 13 || ctx.Err() != nil {
 							t.Fatal("plan challenge order")
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding})
@@ -359,8 +362,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 						acceptedNonce = nonce
 						return accepted.Observation, accepted.Signature, nil
 					}
+					installPath := dir + "/install.json"
 					confirm := func(expected pairedPlanEvidence) error {
-						return p.confirmPairedPlan(ctx, host, candidate, originalInstall, expected, *review.pairedRefresh, authority, fetch)
+						return p.confirmPairedPlan(ctx, host, installPath, candidate, originalInstall, expected, *review.pairedRefresh, authority, fetch)
 					}
 					scope := p.pairedOutput
 					p.pairedOutput = nil
@@ -373,6 +377,15 @@ func jointComparator(t *testing.T, history jointHistory) {
 					if confirm(changed) == nil || refreshes != 6 {
 						t.Fatal("changed plan reached authority")
 					}
+					// A semantically identical plan encoded differently must fail
+					// before consuming any authority challenge.
+					originalPath := installPath
+					installPath = dir + "/compact.json"
+					must(WritePlanFile(installPath, dvJSON(t, ip), ForbiddenOutputRoots(host.DataDir)))
+					if confirm(retained) != errInventoryPreview || refreshes != 6 {
+						t.Fatal("compact plan reached authority")
+					}
+					installPath = originalPath
 					// Only this disposable child owns the fleet. A new, unassigned
 					// owner must stop the check before any request is sent.
 					extra := ws + "/fleet/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -460,6 +473,33 @@ func jointComparator(t *testing.T, history jointHistory) {
 					must(confirm(retained))
 					if refreshes != 11 {
 						t.Fatal("restored journal did not obtain a new signature")
+					}
+					// Replace the name with an identical private file during
+					// a valid response. Only the original descriptor may pass.
+					saved := installPath + ".original"
+					fetch = func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+						reply, sig, err := liveFetch(ctx, nonce, binding)
+						must(err)
+						locked()
+						must(os.Rename(installPath, saved))
+						must(WritePlanFile(installPath, jointInstallBytes(t, ip), ForbiddenOutputRoots(host.DataDir)))
+						raw, err := ReadProtectedFile(installPath, maxConfigFile)
+						must(err)
+						if sum(raw) != originalInstall.PlanFile {
+							t.Fatal("replacement changed plan bytes")
+						}
+						return reply, sig, nil
+					}
+					refusal = confirm(retained)
+					locked()
+					must(os.Rename(saved, installPath))
+					if refusal != errInventoryPreview || refreshes != 12 {
+						t.Fatal("replacement accepted", refusal, refreshes)
+					}
+					fetch = liveFetch
+					must(confirm(retained))
+					if refreshes != 13 {
+						t.Fatal("restored original plan was not confirmed")
 					}
 				}
 				if !slices.Equal(p.unattributed, blockers) {
@@ -551,7 +591,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 			send(struct{ Record string }{hex.EncodeToString(recordPin[:])})
 			return
 		}
-		if refreshes != 13 {
+		if refreshes != 15 {
 			t.Fatal("unexpected paired refresh count", refreshes)
 		}
 		if !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {

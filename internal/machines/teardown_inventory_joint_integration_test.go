@@ -253,7 +253,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		seen := map[[32]byte]bool{}
 		sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(refreshSigner, b), nil }
 		// Two reviews with three fresh walks each, then plan challenges
-		// before, during and after fleet and journal drift. Revoke one administrator
+		// around fleet drift, journal drift and plan file replacement. Revoke one administrator
 		// between the first and second walks of another review.
 		var reviewed teardownproof.PairedPlan
 		demote := pins.SecondAdmin
@@ -270,7 +270,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("expected one administrator transition", err)
 			}
 		}
-		for i := 0; i < 13; i++ {
+		for i := 0; i < 15; i++ {
 			if i == 3 {
 				// Keep the record digest outside the reviewer's scratch directory.
 				// Wait for the new process to identify the original installation
@@ -296,12 +296,12 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("unexpected paired refresh", i)
 			}
 			seen[challenge.Nonce] = true
-			if i == 12 {
+			if i == 14 {
 				setAdmin(false)
 			}
 			var observation teardownproof.PairedRevalidation
 			var sig []byte
-			if (challenge.Plan != nil) != (i >= 6 && i <= 10) {
+			if (challenge.Plan != nil) != (i >= 6 && i <= 12) {
 				t.Fatal("wrong paired challenge type", i)
 			}
 			if challenge.Plan != nil {
@@ -328,7 +328,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			} else {
 				observation, sig, err = refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
 			}
-			if i == 12 {
+			if i == 14 {
 				if err == nil || observation != (teardownproof.PairedRevalidation{}) || len(sig) != 0 || ctx.Err() != nil {
 					t.Fatal("paired demotion failed to stop disclosure", err)
 				}
