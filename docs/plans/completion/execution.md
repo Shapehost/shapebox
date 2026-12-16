@@ -2879,8 +2879,12 @@ compared complete mount records. Three simulated mount moves had passed
 the old comparison. The replacement also detects changed roots, IDs and
 options. An uncertain final observation retains the objects for review.
 The reader matched all 24 records in an isolated Linux process. This
-exercised the reader alone. R3 still requires a separate publication of
-all five pins after the source merges.
+exercised the reader alone. The source merge (#1177, `0857e2bb1`)
+precedes the separate [publication of all five pins](../../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
+(#1178, `54c9bdc08`). Both merges precede the verification
+checkout. All five blobs matched at all three revisions. Both pin checks,
+the plan digest check, 47 installer tests and 75 fake-tree tests passed
+on the pin branch. This does not authorize an installed run.
 
 At `06faa1d43`, the [upgrade interruption cases](../../design/upgrade-interruption-review.md)
 checked startup writes, rollback floors, reopen intent and a completion
