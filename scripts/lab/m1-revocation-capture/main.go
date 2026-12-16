@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	interval = 250 * time.Millisecond
-	settle   = 30 * time.Second
-	maxReads = 4000
+	watchInterval = 200 * time.Millisecond
+	interval      = 250 * time.Millisecond
+	settle        = 30 * time.Second
+	maxReads      = 4000
 )
 
 func monotonic() time.Duration {
@@ -103,7 +104,13 @@ func poll(watch bool, priorPID int, read func() m1review.ShowRead, sleep func(ti
 			_, _, err := m1review.ReviewHistory(reads, watch, priorPID)
 			return reads, err == nil
 		}
-		sleep(interval)
+		// Watch verdicts require a completed read within 250 ms of exit.
+		// Leave room for systemctl and scheduling before the first exit.
+		if watch && exitAt == 0 {
+			sleep(watchInterval)
+		} else {
+			sleep(interval)
+		}
 	}
 	return reads, false
 }
