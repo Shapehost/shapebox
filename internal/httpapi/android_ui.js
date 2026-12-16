@@ -21,6 +21,16 @@ export function androidInstallRefusalText(record, decoded) {
   if (!r || r.code !== "apk_native_abi_unsupported" || decoded?.refusal !== r.code || r.installed !== false || decoded.installed_sha256 || typeof r.message !== "string" || !r.message || r.message.length > 1024 || r.package !== decoded.package || !Array.isArray(r.apk_native_abis) || r.apk_native_abis.length === 0 || r.apk_native_abis.join() !== (decoded.apk_native_abis || []).join()) throw Error("Install refusal mismatch");
   return "Install refused (" + r.code + "): " + r.message;
 }
+// Match androidops.Binding.Valid before a describe result can enable actions.
+// RegExp.test coerces arrays to strings, so check wire types first.
+const hexID = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
+const digest = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+function validRuntimeBinding(b) {
+  return b?.version === 2 && typeof b.guest_boot_id === "string" &&
+    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(b.guest_boot_id) &&
+    hexID(b.agent_epoch) && digest(b.profile_sha256) && digest(b.container_id) && digest(b.container_epoch);
+}
+
 export class AndroidUI {
   constructor({ root, api, project, machine, onDisplayChange, limitations, forkDisclosure }) {
     this.onDisplayChange=onDisplayChange; this.display=null;
@@ -132,10 +142,10 @@ export class AndroidUI {
     const decoded = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(result.stdout), c => c.charCodeAt(0))));
     if (decoded.operation_id !== this.operationID || decoded.device_id !== this.machine || decoded.action !== this.pending.action) throw Error("Operation identity mismatch");
     const describing = this.pending.action === "describe";
-    if (describing && !decoded.binding) throw Error("Missing runtime binding");
-    if (["describe","orientation"].includes(this.pending.action) && decoded.display) {
+    if (describing && (decoded.version !== 1 || !hexID(decoded.operation_id) || !hexID(decoded.device_id) || !validRuntimeBinding(decoded.binding))) throw Error("Invalid runtime binding");
+    if (["describe","orientation"].includes(this.pending.action) && decoded.display != null) {
       const d=decoded.display, dimensions=d.orientation==="portrait"?[720,1280]:d.orientation==="landscape"?[1280,720]:[];
-      if (!dimensions.length||!/^[0-9a-f]{32}$/.test(d.epoch)||typeof d.ready!=="boolean"||d.width!==dimensions[0]||d.height!==dimensions[1]) throw Error("Display identity mismatch");
+      if (!dimensions.length||!hexID(d.epoch)||typeof d.ready!=="boolean"||d.width!==dimensions[0]||d.height!==dimensions[1]) throw Error("Display identity mismatch");
       if(this.pending.action==="orientation"&&(!d.ready||d.orientation!==this.pending.orientation||d.epoch===this.pending.display_epoch||!decoded.binding||Object.keys(this.pending.binding).some(k=>decoded.binding[k]!==this.pending.binding[k]))) throw Error("Rotation result mismatch");
       await this.onDisplayChange?.(d);
       if (this.dead) return;
@@ -174,6 +184,7 @@ export class AndroidUI {
     }
     this.status.textContent = "Android " + this.pending.action + " completed." + (decoded.installed_sha256 ? " Verified installed package: " + decoded.package + ". Installed APK SHA-256: " + decoded.installed_sha256 + ". Refresh packages to select the application." : "");
     if (describing && !this.display) this.status.textContent = "Connected without a display. Connect again to check display readiness.";
+    else if (describing && !this.display.ready) this.status.textContent = "Connected. The display is not ready. Rotate to recover the display or connect again to check readiness.";
     if (this.pending.action === "text") this.status.textContent = "Text input command completed. Verify the focused Android field; application delivery is not confirmed by this receipt.";
     this.pending = null; this.operationID = null;
   }

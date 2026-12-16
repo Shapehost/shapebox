@@ -207,9 +207,9 @@ test("checking an ambiguous cancellation never installs a committed APK", async 
 });
 
 test("reconnect clears old runtime selections and invalidates a missing display before enabling actions", async t => {
-  const changes = [], binding = {version:2, container_epoch:"b".repeat(64)};
+  const changes = [], binding = runtimeBinding("b");
   const operation_id = "b".repeat(32);
-  const stdout = Buffer.from(JSON.stringify({operation_id, action:"describe", device_id:"a".repeat(32), binding})).toString("base64");
+  const stdout = Buffer.from(JSON.stringify({version:1, operation_id, action:"describe", device_id:"a".repeat(32), binding})).toString("base64");
   const ui = connectedPanel(t, async (path, method) => method === "POST"
     ? {operation:{id:operation_id}} : {status:"completed",result:{exit_code:0,stdout}},
     async d => {changes.push(d); if (changes.length===1) throw Error("viewer busy");});
@@ -233,8 +233,8 @@ test("reconnect clears old runtime selections and invalidates a missing display 
 });
 
 test("first describe without a display invalidates an independent desktop before connecting", async t => {
-  const operation_id = "b".repeat(32), binding = {version:2, container_epoch:"c".repeat(64)};
-  const stdout = Buffer.from(JSON.stringify({operation_id, action:"describe", device_id:"a".repeat(32), binding})).toString("base64");
+  const operation_id = "b".repeat(32), binding = runtimeBinding("c");
+  const stdout = Buffer.from(JSON.stringify({version:1, operation_id, action:"describe", device_id:"a".repeat(32), binding})).toString("base64");
   const changes = [];
   const ui = connectedPanel(t, async (path, method) => method === "POST"
     ? {operation:{id:operation_id}} : {status:"completed",result:{exit_code:0,stdout}},
@@ -249,4 +249,45 @@ test("first describe without a display invalidates an independent desktop before
   assert.deepEqual(changes,[{ready:false},{ready:false}]);
   assert.deepEqual(ui.binding,binding);
   assert.equal(ui.sendText.disabled,true);
+});
+
+function runtimeBinding(epoch) {
+  return {version:2, guest_boot_id:"01234567-89ab-cdef-0123-456789abcdef", agent_epoch:"a".repeat(32),
+    profile_sha256:"b".repeat(64), container_id:"c".repeat(64), container_epoch:epoch.repeat(64)};
+}
+
+test("describe requires a valid runtime and display identity before enabling controls", async t => {
+  const operation_id = "b".repeat(32), changes = [], display = {
+    orientation:"portrait", epoch:"e".repeat(32), width:720, height:1280, ready:true
+  };
+  const valid = {version:1, operation_id, action:"describe", device_id:"a".repeat(32), binding:runtimeBinding("d"), display};
+  let reply, posts = 0;
+  const ui = connectedPanel(t, async (path, method) => {
+    if (method === "POST") { posts++; return {operation:{id:operation_id}}; }
+    return {status:"completed",result:{exit_code:0,stdout:Buffer.from(JSON.stringify(reply)).toString("base64")}};
+  }, d => changes.push(d));
+  ui.binding = null;
+  ui.render();
+  const bad = [{version:2}, {binding:{}}, {display:false}, {display:{...display,epoch:[display.epoch]}}];
+  for (const [k,v] of Object.entries(valid.binding)) {
+    bad.push({binding:{...valid.binding,[k]:[v]}}, {binding:{...valid.binding,[k]:typeof v === "string" ? v.slice(1) : 1}});
+  }
+  for (const patch of bad) {
+    reply = {...valid,...patch};
+    await (posts ? ui.check : ui.connect).onclick();
+    assert.equal(ui.binding,null);
+    assert.equal(ui.operationID,operation_id);
+    assert.equal(ui.check.disabled,false);
+    assert.equal(ui.install.disabled,true);
+    assert.equal(ui.sendText.disabled,true);
+    assert.deepEqual(changes,[]);
+  }
+  reply = {...valid,display:{...display,ready:false}};
+  await ui.check.onclick();
+  assert.equal(posts,1);
+  assert.match(ui.status.textContent,/display is not ready/i);
+  assert.equal(ui.sendText.disabled,true);
+  assert.equal(ui.portrait.disabled,false); // Explicit rotation can recover a pending epoch.
+  assert.equal(ui.list.disabled,false);
+  assert.deepEqual(changes,[reply.display]);
 });
