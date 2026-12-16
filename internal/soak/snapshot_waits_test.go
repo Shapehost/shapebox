@@ -7,10 +7,28 @@ import (
 )
 
 func TestSnapshotWaitEvidence(t *testing.T) {
-	info := RunInfo{Workers: 3, RunID: "a", SteadyStart: at(1), DrainStart: at(11), Mix: Mix{Snapshot: 1, StoragePressure: 1}}
+	info := RunInfo{Workers: 3, MaxMachines: 3, RunID: "a", SteadyStart: at(1), DrainStart: at(11), Mix: Mix{Snapshot: 1, StoragePressure: 1}}
 	first := Event{Time: at(6), Phase: PhaseSteady, Action: "snapshot_create", Machine: "m00001", Worker: 1, Outcome: "success", Operation: strings.Repeat("a", 32), Seconds: 300, ClientWindow: &ClientWindow{int64(time.Minute), 5 * int64(time.Minute)}}
 	other := Event{Time: at(8), Phase: PhaseSteady, Action: "snapshot_create", Machine: "m00002", Worker: 2, Outcome: "success", Operation: strings.Repeat("b", 32), Seconds: 360, ClientWindow: &ClientWindow{4 * int64(time.Minute), 7 * int64(time.Minute)}}
 	write := Event{Time: at(7), Phase: PhaseSteady, Action: "storage_pressure", Machine: "m00003", Worker: 3, Outcome: "success", Seconds: 180, ClientWindow: &ClientWindow{3 * int64(time.Minute), 6 * int64(time.Minute)}}
+	for _, tc := range []struct {
+		plain, restore, slots int
+		want                  string
+	}{
+		{1, 0, 2, "inconsistent"},
+		{1, 0, 3, "measured"},
+		{0, 1, 4, "inconsistent"},
+		{0, 1, 5, "measured"},
+		{1, 1, 3, "measured"},
+	} {
+		run := info
+		run.Mix.Snapshot, run.Mix.SnapshotRestore = tc.plain, tc.restore
+		run.MaxMachines = tc.slots
+		got := snapshotWaits(run, []Event{write, first, other})
+		if got.Status != tc.want || (tc.want == "inconsistent" && (got.Peak != 0 || got.DuringPressure != 0)) {
+			t.Errorf("%+v: %+v", tc, got)
+		}
+	}
 	for name, change := range map[string]func(*Event){
 		"same worker":         func(e *Event) { e.Worker = 1 },
 		"same machine":        func(e *Event) { e.Machine = first.Machine },
@@ -35,6 +53,7 @@ func TestSnapshotWaitEvidence(t *testing.T) {
 	// Admission may overlap the previous readiness wait. Their waits touch only.
 	adjacent := other
 	adjacent.ClientWindow = &ClientWindow{5 * int64(time.Minute), 7 * int64(time.Minute)}
+	info.MaxMachines = 2
 	if got := snapshotWaits(info, []Event{adjacent, first, write}); got.Peak != 1 || got.DuringPressure != 1 {
 		t.Fatal(got)
 	}

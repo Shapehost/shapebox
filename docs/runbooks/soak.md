@@ -1057,6 +1057,11 @@ overlap. The report keeps tenants separate even when their clocks agree.
   `inconsistent` means the records contradict the expected timing or
   ownership constraints. Neither status supports a concurrency claim.
 
+Concurrent waits and pressure commands need distinct machines within
+`max_machines`. If only restore actions create snapshots, each wait also
+reserves one slot for the fork. Mixed runs record both kinds of wait as
+`snapshot_create`, so the report can count only the distinct machines.
+
 These observations describe outstanding client requests. A ready
 snapshot may already exist when polling begins. The [fleet snapshot
 path](../../internal/hostruntime/persistent_snapshot_store.go) serializes

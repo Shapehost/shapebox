@@ -116,6 +116,15 @@ func snapshotWaitsBetween(info RunInfo, events []Event, from, to int64) Snapshot
 		if e.Action == "snapshot_create" {
 			waits++
 		}
+		// Restore reserves a fork before claiming its source. Mixed runs
+		// record the same snapshot_create action for both kinds of wait.
+		slots := len(machines)
+		if info.Mix.Snapshot == 0 && info.Mix.SnapshotRestore > 0 {
+			slots += waits
+		}
+		if slots > info.MaxMachines {
+			return invalid
+		}
 	}
 	return out
 }
