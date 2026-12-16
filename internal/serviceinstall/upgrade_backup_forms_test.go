@@ -7,56 +7,6 @@ import (
 	"testing"
 )
 
-// Synthetic observations only. The caller supplies complete snapshots of the
-// replaced files and their backups, not paths to read or a recovery journal.
-// The exclusively staged release has no predecessor at its destination.
-type upgradeBackupFile struct {
-	body           string
-	mode, uid, gid uint32
-}
-
-// Inspect only the gap between swap_intent and swapped. A known form says
-// nothing about the order of writes, service ownership or permission to roll
-// back. A partial result must never survive a failed comparison.
-func inspectUpgradeBackupForms(prior upgradeReplayHistory, tail upgradeInterruptedTail, initial upgradeInitialInstall, backups, live map[string]upgradeBackupFile) (map[string]bool, error) {
-	disposition, err := classifyUpgradeInterruption(prior, tail)
-	if err != nil || disposition != upgradeInspectBackups || tail.Records["swap_intent.json"] == "" || tail.Records["swapped.json"] != "" {
-		return nil, ErrRecoveryRequired
-	}
-	from := tail.Proof.Installed
-	to, ok := upgradedPlan(from, tail.Proof.Manifest)
-	if !ok {
-		return nil, ErrRecoveryRequired
-	}
-	oldPreflight, newPreflight, ok := upgradedPreflights(from, to, initial)
-	units := installationUnits(from)
-	if !ok || len(backups) != len(units)+1 || len(live) != len(backups) {
-		return nil, ErrRecoveryRequired
-	}
-	updated := make(map[string]bool, len(live))
-	check := func(path string, old, replacement []byte, mode uint32) bool {
-		before := upgradeBackupFile{body: string(old), mode: mode}
-		after := upgradeBackupFile{body: string(replacement), mode: mode}
-		if before == after || backups[path] != before || (live[path] != before && live[path] != after) {
-			return false
-		}
-		updated[path] = live[path] == after
-		return true
-	}
-	for _, unit := range units {
-		path := unitPath(unit)
-		before, oldOK := InstalledFileBytes(from, path)
-		after, newOK := InstalledFileBytes(to, path)
-		if !oldOK || !newOK || !check(path, before, after, 0644) {
-			return nil, ErrRecoveryRequired
-		}
-	}
-	if !check(configRoot+"/preflight.json", oldPreflight, newPreflight, 0600) {
-		return nil, ErrRecoveryRequired
-	}
-	return updated, nil
-}
-
 func TestUpgradeBackupForms(t *testing.T) {
 	for _, forwarding := range []bool{false, true} {
 		t.Run(fmt.Sprintf("forwarding-%t", forwarding), func(t *testing.T) {
@@ -93,22 +43,34 @@ func TestUpgradeBackupForms(t *testing.T) {
 				file.body = strings.ReplaceAll(file.body, p.Agent.SHA256, f.b.TargetAgentSHA256)
 				target[path] = file
 			}
-			for mask := 0; mask < 1<<len(paths); mask++ {
-				t.Run(fmt.Sprintf("combination-%02d", mask), func(t *testing.T) {
-					live := maps.Clone(old)
-					want := make(map[string]bool)
-					for i, path := range paths {
-						want[path] = mask&(1<<i) != 0
-						if want[path] {
-							live[path] = target[path]
+			for _, n := range []int{4, 5, 6, 7, 8, 9} {
+				prior, tail := interruptedUpgradeFixture(t, f, n)
+				for mask := 0; mask < 1<<len(paths); mask++ {
+					t.Run(fmt.Sprintf("%s/combination-%02d", upgradeReplayFixture().Attempts[1].Stages[n-1], mask), func(t *testing.T) {
+						live := maps.Clone(old)
+						want := make(map[string]bool)
+						for i, path := range paths {
+							want[path] = mask&(1<<i) != 0
+							if want[path] {
+								live[path] = target[path]
+							}
 						}
-					}
-					backups, original := maps.Clone(old), maps.Clone(live)
-					got, err := inspectUpgradeBackupForms(prior, tail, f.initial, backups, live)
-					if err != nil || !maps.Equal(got, want) || !maps.Equal(old, backups) || !maps.Equal(original, live) {
-						t.Fatal("wrong file classification or changed evidence", err)
-					}
-				})
+						backups, original := maps.Clone(old), maps.Clone(live)
+						got, err := inspectUpgradeBackupForms(prior, tail, f.initial, backups, live)
+						if !maps.Equal(old, backups) || !maps.Equal(original, live) {
+							t.Fatal("changed evidence")
+						}
+						if (n < 6 && mask != 0) || (n > 6 && mask != (1<<len(paths))-1) {
+							if err != ErrRecoveryRequired || got != nil {
+								t.Fatal("accepted file form inconsistent with stage", got, err)
+							}
+							return
+						}
+						if err != nil || !maps.Equal(got, want) {
+							t.Fatal("wrong file classification or changed evidence", err)
+						}
+					})
+				}
 			}
 			reject := func(t *testing.T, tail upgradeInterruptedTail, initial upgradeInitialInstall, backups, live map[string]upgradeBackupFile) {
 				t.Helper()
@@ -174,7 +136,7 @@ func TestUpgradeBackupForms(t *testing.T) {
 				pending.Pending = upgradeMarkerPresent
 				reject(t, pending, f.initial, old, target)
 			})
-			for _, n := range []int{5, 7, 10} {
+			for _, n := range []int{1, 2, 3, 10, 11, 12, 13} {
 				t.Run(upgradeReplayFixture().Attempts[1].Stages[n-1], func(t *testing.T) {
 					_, other := interruptedUpgradeFixture(t, f, n)
 					reject(t, other, f.initial, old, target)

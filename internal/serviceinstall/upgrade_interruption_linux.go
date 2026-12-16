@@ -51,7 +51,27 @@ func scanInterruptedJournal(data *os.File) (*interruptedJournal, error) {
 // Reuse both witnesses to check issuance and the preceding settled history,
 // never to offer this already consumed grant for another attempt.
 func (w upgradeIssuerWitness) reviewInterruptedLocked(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string) (upgradeDisposition, error) {
-	refuse := func() (upgradeDisposition, error) { return upgradeRetainUnknown, ErrRecoveryRequired }
+	result, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil)
+	return result, err
+}
+
+// The observer must independently pin and protect the file inventory for
+// the whole review. It receives no paths or metadata from the journal.
+type observeUpgradeForms func(context.Context) (backups, live map[string]upgradeBackupFile, err error)
+
+// Never return a partial comparison after an observation or recheck error.
+func (w upgradeIssuerWitness) reviewBackupFormsLocked(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, observe observeUpgradeForms) (map[string]bool, error) {
+	if observe == nil {
+		return nil, ErrRecoveryRequired
+	}
+	_, forms, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, observe)
+	return forms, err
+}
+
+func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, observe observeUpgradeForms) (upgradeDisposition, map[string]bool, error) {
+	refuse := func() (upgradeDisposition, map[string]bool, error) {
+		return upgradeRetainUnknown, nil, ErrRecoveryRequired
+	}
 	if data == nil || upgradeReviewExpired(ctx) || len(historical) > 128<<10 {
 		return refuse()
 	}
@@ -91,6 +111,7 @@ func (w upgradeIssuerWitness) reviewInterruptedLocked(ctx context.Context, data 
 		tail.Pending = upgradeMarkerPresent
 	}
 	var result upgradeDisposition
+	var settled upgradeReplayHistory
 	scan := func(snapshot upgradeSnapshot, verify verifyUpgradeRecords) (upgradeConsumption, error) {
 		if hash([]byte(before.install["intent.json"])) != snapshot.InstallIntentSHA256 ||
 			hash([]byte(before.install["complete.json"])) != snapshot.InstallReceiptSHA256 || proof.HeadReceiptSHA256 != snapshot.HeadSHA256 {
@@ -104,6 +125,7 @@ func (w upgradeIssuerWitness) reviewInterruptedLocked(ctx context.Context, data 
 		if err != nil {
 			return nil, ErrRecoveryRequired
 		}
+		settled = h
 		return consumedUpgradeAuthorizations(h, snapshot.HeadSHA256)
 	}
 	observation, err := json.Marshal(proof.upgradePlanEvidence)
@@ -114,10 +136,29 @@ func (w upgradeIssuerWitness) reviewInterruptedLocked(ctx context.Context, data 
 	if _, err := w.verifyNext(ctx, s, scan, prior, rows, next, reviewed); err != nil || result == upgradeRetainUnknown {
 		return refuse()
 	}
+	var forms map[string]bool
+	if observe != nil {
+		if result != upgradeInspectBackups || upgradeReviewExpired(ctx) {
+			return refuse()
+		}
+		// The witness callbacks may have disturbed the lock. Check again
+		// before sampling, then compare the journal and lock after sampling.
+		if stamp, err := lockedUpgradeDataStamp(data); err != nil || stamp != root {
+			return refuse()
+		}
+		backups, live, err := observe(ctx)
+		if err != nil || upgradeReviewExpired(ctx) {
+			return refuse()
+		}
+		forms, err = inspectUpgradeBackupForms(settled, tail, s.Initial, backups, live)
+		if err != nil {
+			return refuse()
+		}
+	}
 	after, err := scanInterruptedJournal(data)
 	final, statErr := lockedUpgradeDataStamp(data)
 	if err != nil || statErr != nil || root != final || !reflect.DeepEqual(before, after) || upgradeReviewExpired(ctx) {
 		return refuse()
 	}
-	return result, nil
+	return result, forms, nil
 }
