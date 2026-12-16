@@ -418,12 +418,13 @@ if a check takes half a second. Closing the transport avoids waiting for
 a TLS close alert while a write is blocked. The monitor still needs bounded
 callbacks to finish joining.
 
-The internal [response helper](../../internal/previeworigin/customer_batch.go)
-reads up to 32 KiB of guest output. Before writing to TLS it checks both
-attachment authorization and the current binding within a shared 500 ms
-budget. Refusal clears the pending bytes, cancels the attachment and
-closes the transport. The caller must keep the idle monitor running and
-arrange for cancellation to interrupt a blocked guest read.
+The internal [batch helpers](../../internal/previeworigin/customer_batch.go)
+read up to 32 KiB of guest output or admitted client input. Before writing
+to TLS or the guest, they check both attachment authorization and the
+current binding within a shared 500 ms budget. Refusal clears the pending
+bytes, cancels the attachment and closes the transport. The caller must
+handle HTTP framing and admission, keep the idle monitor running and
+arrange for cancellation to interrupt blocked guest reads and writes.
 
 The installed gateway must provide the deadline, recheck before each
 traffic batch, discard pending bytes on refusal and release only the
