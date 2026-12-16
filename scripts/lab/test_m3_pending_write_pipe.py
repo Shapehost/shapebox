@@ -1,4 +1,5 @@
 """Private pipes with synthetic or test-only Go replies and simulated exit status."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -50,16 +51,69 @@ class PipeProbeTests(unittest.TestCase):
         probe, requests, replies = self.pair()
         child = Mock(spec=witness.subprocess.Popen, pid=123, returncode=-9)
         child.poll.side_effect = [None, None, -9]
-        first = self.respond(requests, replies, reply)
+        peer_lines = []
+
+        def capture(nonce):
+            line = reply(nonce)
+            peer_lines.append(line)
+            return line
+
+        first = self.respond(requests, replies, capture)
+        deadline = time.monotonic_ns() + 10**9
         finish = witness.before_exit(child, probe, guest_boot_id=BOOT, request_sha256=REQUEST,
-                                     deadline_ns=time.monotonic_ns()+10**9)
-        second = self.respond(requests, replies, reply)
+                                     deadline_ns=deadline)
+        second = self.respond(requests, replies, capture)
         result = finish()
         self.assertNotEqual(first, second)
         self.assertEqual(result['write_id'], 'b'*32)
         self.assertFalse(result['brw25_complete'])
         self.assertFalse(result['pending_at_exit_verified'])
         self.assertFalse(result['installed_crash_verified'])
+
+        transcript = b''.join(peer_lines)
+        self.assertEqual(self.review(result, transcript, deadline),
+                         dict(scope='observer_probe_consistency_only', brw25_complete=False,
+                              pending_at_exit_verified=False, installed_crash_verified=False))
+
+    def review(self, report, transcript, deadline, **changes):
+        raw = witness.record_line(report) if isinstance(report, dict) else report
+        pins = dict(report_sha256=hashlib.sha256(raw).hexdigest(),
+                    transcript_sha256=hashlib.sha256(transcript).hexdigest(),
+                    old_pid=123, guest_boot_id=BOOT, request_sha256=REQUEST, deadline_ns=deadline)
+        return witness.review_pair(raw, transcript, **dict(pins, **changes))
+
+    def test_separately_pinned_pair_and_host_record(self):
+        child = Mock(spec=witness.subprocess.Popen, pid=123, returncode=-9)
+        child.poll.side_effect = [None, None, -9]
+        deadline = time.monotonic_ns() + 2 * 10**9
+        with unittest.mock.patch.object(witness.secrets, 'token_hex', side_effect=[FIRST, SECOND]):
+            report = witness.before_exit(child, lambda nonce, _: json.loads(reply(nonce)),
+                                         guest_boot_id=BOOT, request_sha256=REQUEST, deadline_ns=deadline)()
+        first, second = reply(FIRST), reply(SECOND)
+        pair = first + second
+        self.review(report, pair, deadline)
+        for key, value in [('old_pid', 124), ('guest_boot_id', BOOT.upper()), ('request_sha256', 'f'*64),
+                           ('report_sha256', '0'*64), ('transcript_sha256', '0'*64),
+                           ('deadline_ns', report['finished_ns'])]:
+            with self.subTest(pin=key), self.assertRaises(ValueError):
+                self.review(report, pair, deadline, **{key: value})
+        for key, value in [('live_ns', report['exited_ns'] + 1), ('exited_ns', False),
+                           ('finished_ns', report['cutoff_ns']), ('cutoff_ns', deadline),
+                           ('old_exit_code', 0), ('probe_pair_sha256', '0'*64), ('extra', 1),
+                           ('installed_crash_verified', True), ('brw25_complete', True),
+                           ('pending_at_exit_verified', 0)]:
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                self.review(dict(report, **{key: value}), pair, deadline)
+        with self.assertRaises(ValueError):
+            self.review(report, second + first, deadline)
+        for damaged in [first, pair[:-1], pair + first, first + first, b'x'*1025,
+                        first + second.replace(b'b'*32, b'c'*32),
+                        first + second.replace(b'a'*64, b'c'*64),
+                        first + second.replace(b'pty_write_pending', b'queued'),
+                        pair.replace(b'{', b'{"state":"private",', 1)]:
+            # Even a recomputed pair digest cannot make contradictory samples valid.
+            with self.assertRaises(ValueError):
+                self.review(dict(report, probe_pair_sha256=hashlib.sha256(damaged).hexdigest()), damaged, deadline)
 
     def test_preloaded_reply_is_not_a_sample(self):
         probe, requests, replies = self.pair()

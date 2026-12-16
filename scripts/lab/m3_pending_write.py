@@ -3,6 +3,7 @@
 No signal, process lookup, guest access or restart. The caller retains its
 Popen child and supplies a deadline-aware, independently trusted guest probe.
 """
+import hashlib
 import json
 import os
 import re
@@ -30,6 +31,50 @@ def validate_reply(result, challenge):
     require(re.fullmatch('[0-9a-f]{32}', result['write_id']))
 
 
+def record_line(value):
+    """One canonical JSON line for the private observer and Go probe."""
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('ascii') + b'\n'
+
+
+def review_pair(raw, transcript, *, report_sha256, transcript_sha256, old_pid, guest_boot_id,
+                request_sha256, deadline_ns):
+    """Compare separately retained host and probe records. Never authorize a drill."""
+    require(0 < len(raw) <= 2048 and hashlib.sha256(raw).hexdigest() == report_sha256)
+    require(0 < len(transcript) <= 1024 and hashlib.sha256(transcript).hexdigest() == transcript_sha256)
+    require(type(old_pid) is int and old_pid > 1 and type(deadline_ns) is int)
+    try:
+        report = json.loads(raw.decode('ascii'))
+        require(type(report) is dict)
+        times = [report[key] for key in ('started_ns', 'live_ns', 'exited_ns', 'finished_ns')]
+        require(all(type(t) is int for t in times))
+        started, live, exited, finished = times
+        cutoff = min(deadline_ns, started + 1_000_000_000)
+        require(0 <= started <= live <= exited <= finished < cutoff)
+        first, second = transcript.splitlines(keepends=True)
+        challenges = set()
+        for line in (first, second):
+            require(len(line) <= 512)
+            row = json.loads(line.decode('ascii'))
+            require(type(row) is dict and type(row.get('challenge')) is str)
+            challenge = row['challenge']
+            require(re.fullmatch('[0-9a-f]{64}', challenge) and challenge not in challenges)
+            challenges.add(challenge)
+            validate_reply(row, challenge)
+            require(record_line(row) == line)
+            require(row['guest_boot_id'] == guest_boot_id and row['request_sha256'] == request_sha256
+                    and row['write_id'] == report['write_id'])
+        expected = dict(scope='owned_child_exit_order_only', old_pid=old_pid, old_exit_code=-int(signal.SIGKILL),
+                        guest_boot_id=guest_boot_id, request_sha256=request_sha256, write_id=report['write_id'],
+                        started_ns=started, live_ns=live, exited_ns=exited, finished_ns=finished,
+                        cutoff_ns=cutoff, probe_pair_sha256=transcript_sha256,
+                        pending_at_exit_verified=False, installed_crash_verified=False, brw25_complete=False)
+        require(raw == record_line(expected))
+    except (ValueError, KeyError, TypeError, RecursionError):
+        raise ValueError('incomplete pending-write observation') from None
+    return dict(scope='observer_probe_consistency_only', pending_at_exit_verified=False,
+                installed_crash_verified=False, brw25_complete=False)
+
+
 def before_exit(child, probe, *, guest_boot_id, request_sha256, deadline_ns):
     """Sample before the exit. Return a single-use callback for after wait().
 
@@ -45,11 +90,14 @@ def before_exit(child, probe, *, guest_boot_id, request_sha256, deadline_ns):
     started = time.monotonic_ns()
     cutoff = min(deadline_ns, started + 1_000_000_000)
 
+    pair = hashlib.sha256()
+
     def sample(challenge):
         require(time.monotonic_ns() < cutoff)
         result = probe(challenge, cutoff)
         validate_reply(result, challenge)
         require(result['guest_boot_id'] == guest_boot_id and result['request_sha256'] == request_sha256)
+        pair.update(record_line(result))
         return result['write_id']
 
     first = secrets.token_hex(32)
@@ -75,6 +123,7 @@ def before_exit(child, probe, *, guest_boot_id, request_sha256, deadline_ns):
         return dict(scope='owned_child_exit_order_only', old_pid=pid, old_exit_code=child.returncode,
                     guest_boot_id=guest_boot_id, request_sha256=request_sha256, write_id=write,
                     started_ns=started, live_ns=live, exited_ns=exited, finished_ns=finished,
+                    cutoff_ns=cutoff, probe_pair_sha256=pair.hexdigest(),
                     pending_at_exit_verified=False, installed_crash_verified=False, brw25_complete=False)
 
     return after_exit
@@ -125,8 +174,7 @@ class PipeProbe:
                 # Match json.Marshal(map[string]string) from the Go probe.
                 # This also refuses duplicate keys, extra frames and whitespace.
                 validate_reply(reply, challenge)
-                encoded = json.dumps(reply, sort_keys=True, separators=(',', ':')).encode('ascii')
-                require(encoded + b'\n' == raw)
+                require(record_line(reply) == raw)
             except (OSError, ValueError, RecursionError):
                 raise ValueError('incomplete pending-write observation') from None
             require(time.monotonic_ns() < cutoff)

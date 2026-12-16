@@ -336,6 +336,27 @@ challenge. Preloaded bytes, partial frames at the deadline, duplicate keys,
 unexpected fields and stale challenges invalidate the attempt. The host
 uses the same monotonic cutoff for both exchanges.
 
+### Comparing private observer and probe records
+
+For an offline rehearsal, retain the host callback result as one
+`record_line(result)` and the peer's two reply lines in order, including
+both final LF bytes. Keep the two records private and pin each SHA-256
+independently at capture. Omit the rehearsal setup line. The observer
+records `probe_pair_sha256` over the ordered reply bytes and `cutoff_ns`
+on the host monotonic clock. Older records lack this comparison.
+
+Call `review_pair` in the [observer](../../scripts/lab/m3_pending_write.py)
+with the original host and peer bytes, their `report_sha256` and
+`transcript_sha256`, and the separately recorded `old_pid`,
+`guest_boot_id`, `request_sha256` and original host `deadline_ns`.
+It rejects changed order, repeated challenges, mismatched writer
+identities, inconsistent timestamps and any claim of installed credit.
+Its result checks consistency only. A transcript reconstructed from
+the host log cannot replace an independent peer record. Neither the
+observer nor this comparison authenticates the peer or establishes that
+the write remained pending between observations. Keep the installed
+drill on hold.
+
 The [Python tests](../../scripts/lab/test_m3_pending_write_pipe.py) use
 synthetic replies. The [Go test peer](../../internal/guestprotocol/pty_write_pipe_test.go)
 also runs that observer in an isolated Python interpreter. Before the
