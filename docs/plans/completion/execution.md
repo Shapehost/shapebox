@@ -5024,3 +5024,13 @@ the two focused integration tests passed with race detection. Integration
 vet passed for the gateway, origin and machines packages. These fixtures
 use in-memory transports. L17 still needs installed traffic, browser
 isolation, certificate renewal and coordinated withdrawal across replicas.
+
+At `7a1b69bf2`, a second TLS connection independently exercised admitted
+client input. The first request marker reached the simulated guest. The
+client finished writing the second marker after withdrawal, but the
+gateway forwarded zero bytes to the guest and cancelled the attachment.
+The client saw EOF. Both focused PostgreSQL and TLS tests passed under
+the race detector. The origin package passed three shuffled race runs,
+including cancellation during a blocked guest write. Ordinary and
+integration vet passed for origin and machines. HTTP admission and an
+installed gateway remain separate requirements.
