@@ -349,6 +349,43 @@ or repeating shutdown. All 15 launch cases passed three times on isolated
 Linux ARM64. The fixture supplies the in-memory copy and does not
 exercise a live Firecracker launch.
 
+### Replaying the launch writer with a real child
+
+The [opt-in launch test](../../internal/hostruntime/stop_verification_live_linux_test.go)
+uses the test executable as a disposable child. The container root stands
+in for the jail and the prepared disk identities are fixtures. The child
+has a real pidfd, process start ticks, executable, network namespace and
+cgroup membership. Without a prepared journal the writer refused to
+retain a launch. With that record present it published the launch and
+retained the same value. After the child exited, both journal reads
+matched the retained Go value including the UTC timestamp. Three Linux
+ARM64 runs passed. No VMM, guest, disk retry or control plane ran.
+
+Use a local Linux ARM64 Docker engine with cgroup v2 and the cached image
+below. The container runs as UID 0 for journal ownership with all Linux
+capabilities dropped. Only the disposable container creates the file at
+`/firecracker`. No host path is mounted.
+
+```sh
+(
+  set -eu
+  d=$(mktemp -d)
+  trap 'rm -rf "$d"' EXIT
+  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -tags launchfixture \
+    -c -o "$d/host.test" ./internal/hostruntime
+  docker run --rm --pull=never --init --network none --cap-drop ALL \
+    --security-opt no-new-privileges --memory 1g --cpus=2 \
+    --tmpfs /root:exec,size=200m,mode=0700 -e TMPDIR=/root -i \
+    debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
+    sh -ec 'test ! -e /firecracker
+      cat >/firecracker
+      chmod 500 /firecracker
+      head -c16 /dev/urandom | od -An -tx1 | tr -d " \n" >/etc/machine-id
+      exec /firecracker -test.run "^TestStopVerificationLiveLaunch$" \
+        -test.v -test.count 3 -test.timeout 1m' <"$d/host.test"
+)
+```
+
 ## Remaining limits
 
 - Before connecting the private methods, exercise launch retention on a
