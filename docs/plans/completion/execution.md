@@ -3090,4 +3090,9 @@ client packages also passed full race runs with 077.
 Fresh reads and two subsequent advances cannot hide the 120.014929-second
 interval. Moving only the second heartbeat to one nanosecond below
 120 seconds passes. All seven reviewer tests passed on macOS and Linux
-arm64. The later advances are synthetic. Installed readiness remains open.
+arm64. The later advances are synthetic. The [sixth Paris drill](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md)
+recorded a real renewal under load. L01 remains open.
+
+At `3853e3c94` the report and witness fixtures also set permissions
+explicitly. Their 21 Python tests passed with both 022 and 077 on Python
+3.12.13. The checks exercise file modes in temporary directories.
