@@ -164,3 +164,37 @@ func FuzzSEC08RouteHostNormalization(f *testing.F) {
 		_ = p.CheckCertificateNames([]string{name}, nil)
 	})
 }
+
+// A product can keep its existing apex origin while a single test customer
+// supplies the preview base. A DNS alias cannot select a different base.
+func TestSEC08ProductOriginAndCustomerBase(t *testing.T) {
+	const product = "https://example.com"
+	p, err := New(product, "https://preview.example.net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, machine := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	host, err := p.RouteHost(project, machine, "app")
+	if err != nil || !strings.HasSuffix(host, ".preview.example.net") || p.DashboardOrigin() != product {
+		t.Fatal(host, err)
+	}
+	if got, err := p.RequestHost(host); err != nil || got != host {
+		t.Fatal(got, err)
+	}
+	other, err := New(product, "https://preview.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias, err := other.RouteHost(project, machine, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, unbound := range []string{alias, "app.preview.example.net", "example.com"} {
+		if _, err := p.RequestHost(unbound); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("unexpected authority %q: %v", unbound, err)
+		}
+	}
+	if _, err := other.OriginForHost(host); !errors.Is(err, ErrInvalid) {
+		t.Fatal("previous route survived a base change", err)
+	}
+}
