@@ -135,3 +135,28 @@ the test replayed the old deletion receipt and checked the three live
 reservations by ID as well as both usage totals. All three race-enabled
 runs passed on disposable PostgreSQL 16.16 using synthetic runtime and
 cleanup receipts.
+
+### Restore queued behind another snapshot's deletion
+
+The [concurrent restore test](../../internal/machines/scheduling_snapshot_capacity_integration_test.go)
+used a stopped source and two separate pairs on one node at `ad7742973`.
+The node had 512 MiB available and the fork needed 768 MiB. The test
+paused deletion of one pair at the outbox insert after the reservation
+update. PostgreSQL reported both the deletion waiting on the test lock
+and the other pair's restore waiting on the deletion.
+
+The driver discarded the deletion acknowledgement in both cases. When
+the deletion committed, the queued restore used the released 256 MiB
+and both retries replayed. When it rolled back, restore returned
+`ErrNoCapacity` and 1,280 MiB remained reserved. Retrying deletion and
+restore with the original inputs then succeeded. Both paths ended with
+two machines and 1,792 MiB charged to the node and project.
+
+Three shuffled race-enabled runs passed for both tests sharing the
+outbox lock helper on disposable PostgreSQL 16.16. The runtime receipts
+were synthetic.
+
+```sh
+go test -race -tags=integration -count=3 -shuffle=on -v \
+  -run '^TestScheduling(ResumeBehindUnconfirmedCreate|RestoreBehindSnapshotRelease)$' ./internal/machines
+```
