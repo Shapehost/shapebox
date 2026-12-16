@@ -411,6 +411,38 @@ class InventoryTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'repeated host'):
                         inv.compare(*pair)
 
+    def test_pair_includes_spare_disks_in_identity_check(self):
+        first = inv.receipt(self.raw), self.pins, self.directory
+        second = self.pair()
+
+        def with_spare(host, serial, kind='disk'):
+            doc, pins, directory = host
+            blocks = json.loads(doc['raw']['blocks'])
+            spare = dict(self.disk, name='nvme2n1', kname='nvme2n1', serial=serial, type=kind, **{'maj:min': '259:2'})
+            blocks['blockdevices'].insert(0, spare)
+            blocks['blockdevices'].append(dict(name='loop0', type='loop', serial=None,
+                                                mountpoints=[None], **{'maj:min': '7:0'}))
+            return inv.receipt(dict(doc['raw'], blocks=json.dumps(blocks))), pins, directory
+
+        left = with_spare(first, 'private-spare')
+        right = with_spare(second, 'distinct-spare')
+        result = inv.compare(left, right)
+        self.assertEqual(result['differences'], [])
+        self.assertNotIn('spare', json.dumps(result))
+        self.assertFalse(result['physical_independence_verified'])
+        self.assertFalse(result['admission'])
+        for value in ('OS ', ' serial', ' PRIVATE-SPARE '):
+            peer = with_spare(second, value)
+            for pair in ((left, peer), (peer, left)):
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'repeated host storage'):
+                    inv.compare(*pair)
+        for value in (None, 123, '', ' Unknown ', '00000', ' OS ', ' SERIAL '):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                inv.verify(*with_spare(first, value))
+        for kind in (None, '', ' ', 'disk '):
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, 'block type'):
+                inv.verify(*with_spare(first, 'private-spare', kind))
+
     def test_pair_checks_per_processor_address_width_and_bugs(self):
         doc, pins, other = self.pair()
         cpu = self.raw['cpu']
