@@ -250,6 +250,12 @@ canonical address text. If any record cannot be represented, stop.
 Review the apex, parent delegation, CAA and DNSSEC separately. Preserve
 the original export privately for that review.
 
+A temporary DNS-01 challenge TXT record below the preview base also
+causes this wildcard-only comparison to fail. Wait for the authorized
+renewal process to finish its cleanup, then export every page again and
+review the new inventory and digest. Never filter challenge records out
+of an export to make the comparison pass.
+
 ```json
 {"records":[{"name":"*.preview.example.net","type":"A","value":"192.0.2.1"}]}
 ```
