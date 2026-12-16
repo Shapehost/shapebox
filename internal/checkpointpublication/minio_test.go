@@ -121,7 +121,7 @@ func withSyntheticMinIO(t *testing.T, run func(checkpointMinIO, string, aws.Cred
 			t.Error(err)
 		}
 	}()
-	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{},
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{ExpectContinueTimeout: time.Second},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
 	endpoint := "http://" + addr

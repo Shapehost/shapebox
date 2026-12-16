@@ -265,7 +265,7 @@ tests on a fake tree only; none has run on any host:
 - **A8.** A tombstone refuses new restores (`publicationNotTombstoned`,
   `internal/machines/publication_retention.go:149-158`, 409 `conflict`). A
   restore admitted before the tombstone keeps its reference until its runtime
-  starts (`internal/machines/observations.go:206-210`), or until the machine
+  starts (`internal/machines/observations.go:250-254`), or until the machine
   is deleted or the restore aborted. `deferred_reason` is computed only when a
   due tombstone is handed out after grace
   (`internal/machines/publication_retention.go:462-487`). A restore that

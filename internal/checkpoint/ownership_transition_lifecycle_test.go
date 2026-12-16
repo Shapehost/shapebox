@@ -299,3 +299,66 @@ func TestTransitionMetadataDoesNotTreatMissingPayloadAsReadiness(t *testing.T) {
 		t.Fatal("absence substituted for authorized intent")
 	}
 }
+
+// An open payload descriptor can outlive its checkpoint name. A replacement
+// must stop both deletion through that descriptor and issuance of a receipt.
+func TestTransitionCollectionDirectoryReplacement(t *testing.T) {
+	stages := []string{"before-rmdir", "directory-absent"}
+	for _, name := range collectionNames {
+		stages = append(stages, "before-unlink-"+name)
+	}
+	for _, stage := range stages {
+		t.Run(stage, func(t *testing.T) {
+			s, root, m, o := transitionCollectionFixture(t, "running-exit")
+			id, pin, owner := m.CheckpointID, m.SHA256(), o.SHA256()
+			dir := filepath.Join(root, id)
+			var before []treeEntry
+			got, err := s.collectTransition(t.Context(), id, pin, owner, func(at string) error {
+				if at != stage {
+					return nil
+				}
+				if at != "directory-absent" {
+					if err := os.Rename(dir, dir+".original"); err != nil {
+						return err
+					}
+				}
+				if err := os.Mkdir(dir, 0700); err != nil {
+					return err
+				}
+				before = storeTree(t, root)
+				return nil
+			})
+			if before == nil || !errors.Is(err, ErrRecoveryRequired) || got.Valid() {
+				t.Fatal("expected refusal after directory replacement", err)
+			}
+			if !equalTrees(before, storeTree(t, root)) {
+				t.Fatal("collection modified the store after directory replacement")
+			}
+		})
+	}
+}
+
+func TestTransitionCollectionReplacementAfterReceiptSync(t *testing.T) {
+	s, root, m, o := transitionCollectionFixture(t, "running-exit")
+	id := m.CheckpointID
+	replaced := false
+	defer func() { faultBoundary = nil }()
+	faultBoundary = func(name string) {
+		if name == "metadata-temp-synced:"+id+".collected.json" {
+			if err := os.Mkdir(filepath.Join(root, id), 0700); err != nil {
+				t.Fatal(err)
+			}
+			replaced = true
+		}
+	}
+	got, err := s.CollectTransition(t.Context(), id, m.SHA256(), o.SHA256())
+	if !replaced || !errors.Is(err, ErrRecoveryRequired) || got.Valid() {
+		t.Fatal("expected refusal before receipt link", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, id+".collected.json")); !os.IsNotExist(err) {
+		t.Fatal("published receipt with replacement present", err)
+	}
+	if info, err := os.Lstat(filepath.Join(root, id)); err != nil || !info.IsDir() {
+		t.Fatal("lost replacement", err)
+	}
+}

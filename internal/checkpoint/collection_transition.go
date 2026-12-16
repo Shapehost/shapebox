@@ -141,11 +141,8 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 			if r.Ownership.SHA256() != ownerSHA {
 				return ErrConflict
 			}
-			if e = syncDir(root, "transition-collect-replay-root"); e != nil {
-				return e
-			}
 			result = r
-			return nil
+			return confirmCollection(root, id, syncDir(root, "transition-collect-replay-root"))
 		}
 		var in transitionCollectionIntent
 		exists, e := readCollectionJSON(root, id+".collection-intent.json", &in)
@@ -225,7 +222,7 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 		if e == nil {
 			defer unix.Close(dir)
 			actual, e := collectionStat(dir)
-			if e != nil || actual.Device != in.Directory.Device || actual.Inode != in.Directory.Inode {
+			if e != nil || !samePublicationDirectory(actual, in.Directory) {
 				return ErrRecoveryRequired
 			}
 			names, e := inventory(dir, 5)
@@ -268,6 +265,9 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 				if e != nil || st != in.Files[j] {
 					return ErrRecoveryRequired
 				}
+				if !linkedCollectionEntry(root, id, in.Directory) || !linkedCollectionEntry(dir, name, in.Files[j]) {
+					return ErrRecoveryRequired
+				}
 				if e = namespaceOp("unlink", "transition-collect-payload:"+name, func() error { return unix.Unlinkat(dir, name, 0) }); e != nil {
 					return e
 				}
@@ -278,12 +278,11 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 					return e
 				}
 			}
-			var linked unix.Stat_t
-			if e = unix.Fstatat(root, id, &linked, unix.AT_SYMLINK_NOFOLLOW); e != nil || uint64(linked.Dev) != in.Directory.Device || linked.Ino != in.Directory.Inode || linked.Mode&unix.S_IFMT != unix.S_IFDIR {
-				return ErrRecoveryRequired
-			}
 			if e = boundary("before-rmdir"); e != nil {
 				return e
+			}
+			if !linkedCollectionEntry(root, id, in.Directory) {
+				return ErrRecoveryRequired
 			}
 			if e = namespaceOp("rmdir", "transition-collect-directory", func() error { return unix.Unlinkat(root, id, unix.AT_REMOVEDIR) }); e != nil {
 				return e
@@ -295,13 +294,19 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 		if e = boundary("directory-absent"); e != nil {
 			return e
 		}
+		if err := requirePayloadAbsent(root, id); err != nil {
+			return err
+		}
 		result = TransitionCollectionReceipt{Version: 3, Manifest: in.Manifest, Ownership: in.Ownership, CollectedAt: time.Now().UTC()}
 		if !result.Valid() {
 			return ErrRecoveryRequired
 		}
-		return writeCollectionJSON(root, id+".collected.json", result)
+		return confirmCollection(root, id, writeCollectionJSON(root, id+".collected.json", result))
 	})
-	return result, e
+	if e != nil {
+		return TransitionCollectionReceipt{}, e
+	}
+	return result, nil
 }
 
 // ReadTransitionOwnershipMetadata preserves accounting/fencing discovery during

@@ -109,7 +109,7 @@ func (s *Store) relinquishedCollection(ctx context.Context, id string, a Relinqu
 			if !exists || !result.Valid() || result.CollectedAt.After(time.Now()) || result.Authority != a || !result.Manifest.Equal(p.Manifest) || !sameCollectionOwnership(result.Ownership, o) || unix.Fstatat(root, id, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
 				return ErrRecoveryRequired
 			}
-			return syncDir(root, "collect-replay-root")
+			return confirmCollection(root, id, syncDir(root, "collect-replay-root"))
 		}
 		if lookupOnly {
 			return nil
@@ -134,7 +134,7 @@ func (s *Store) relinquishedCollection(ctx context.Context, id string, a Relinqu
 		if !result.Valid() {
 			return ErrRecoveryRequired
 		}
-		return writeCollectionJSON(root, id+".collected.json", result)
+		return confirmCollection(root, id, writeCollectionJSON(root, id+".collected.json", result))
 	})
 	if err != nil {
 		return RelinquishedCollectionReceipt{}, err

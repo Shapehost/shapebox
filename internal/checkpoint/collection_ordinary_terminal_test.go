@@ -200,3 +200,45 @@ func TestValidateOrdinaryTerminalCollectionSnapshot(t *testing.T) {
 		}
 	}
 }
+
+// Keep the old descriptor usable while replacing the checkpoint name.
+// A replacement must survive even if the receipt has already been staged.
+func TestOrdinaryTerminalCollectionDirectoryReplacement(t *testing.T) {
+	stages := []string{"before-rmdir", "directory-absent", "publish-receipt-synced"}
+	for _, name := range collectionNames {
+		stages = append(stages, "before-unlink-"+name)
+	}
+	for _, stage := range stages {
+		t.Run(stage, func(t *testing.T) {
+			s, root, m, a := ordinaryTerminalCollectionFixture(t)
+			id, pin := m.CheckpointID, m.SHA256()
+			dir := filepath.Join(root, id)
+			var before []treeEntry
+			got, err := s.collectOrdinaryTerminal(t.Context(), id, pin, a, func(at string) error {
+				if at != stage {
+					return nil
+				}
+				if at != "directory-absent" && at != "publish-receipt-synced" {
+					if err := os.Rename(dir, dir+".original"); err != nil {
+						return err
+					}
+				}
+				if err := os.Mkdir(dir, 0700); err != nil {
+					return err
+				}
+				before = storeTree(t, root)
+				return nil
+			})
+			if before == nil || !errors.Is(err, ErrRecoveryRequired) || got.Valid() {
+				t.Fatal("expected refusal after directory replacement", err)
+			}
+			if !equalTrees(before, storeTree(t, root)) {
+				t.Fatal("collection modified the store after directory replacement")
+			}
+			got, err = s.CollectOrdinaryTerminal(t.Context(), id, pin, a)
+			if !errors.Is(err, ErrRecoveryRequired) || got.Valid() || !equalTrees(before, storeTree(t, root)) {
+				t.Fatal("replay accepted or modified replacement", err)
+			}
+		})
+	}
+}
