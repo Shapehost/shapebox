@@ -50,11 +50,13 @@ class HistoricalLoopTests(unittest.TestCase):
                 requests.append((route,body))
                 if route.endswith('/collect'):
                     cid=route.split('/')[-2];active['collected']=True
-                    if failure=='backing_replaced':
+                    if failure in ('backing_replaced','memory_replaced'):
+                        # Replace on both admission and replay with identical bytes.
+                        target=files['state' if failure=='backing_replaced' else 'memory']
                         other=jail/'other'
-                        other.write_bytes(files['state'].read_bytes())
+                        other.write_bytes(target.read_bytes())
                         other.chmod(0o444)
-                        other.replace(files['state'])
+                        other.replace(target)
                     if failure in files:
                         victim=files[failure]
                         victim.chmod(0o644)
@@ -137,6 +139,8 @@ class HistoricalLoopTests(unittest.TestCase):
                 self.run_loop(kind)
 
     def test_current_backing_replacement_rejected(self):
-        with self.assertRaisesRegex(RuntimeError,'current immutable backing'):self.run_loop('backing_replaced')
+        for failure in ('backing_replaced','memory_replaced'):
+            with self.subTest(failure=failure), self.assertRaisesRegex(RuntimeError,'current immutable backing'):
+                self.run_loop(failure)
 
 if __name__=='__main__':unittest.main()
