@@ -66,8 +66,8 @@ records the CP's refusal and then the one typed route that remains, deletion
 | P-1 | LW1 passed: release N on lab02, node Ready, automatic qualification | delegate | release N must contain #664 (`ba12c58f`). `REV_S4` (`1931f0d5`) does not, so the step-5 installation cannot run this drill |
 | P-2 | The protected concrete plan install A was applied from, with its path and SHA-256 from the LW1 D receipt | delegate | `host-stack-sanction --plan` takes "the same protected plan as service-apply" (`cmd/shapebox/host_stack.go`) |
 | P-3 | Only fixture machines exist on lab02 for the whole drill | delegate | F makes the node unverified for every machine; K reboots lab02 |
-| P-4 | **Gap G1 closed**: the observer is pinned ([pins](#pins-of-the-ckp-22-payloads)) | delegate drafts, independent review | require a merged pins PR and matching observer and test hashes |
-| P-5 | **Gaps G2 and G3 closed** ([Gaps](#gaps-before-this-drill-can-run)) | delegate drafts, independent review | MISSING |
+| P-4 | Legacy observer pinned. Format 4 on hold ([pins](#pins-of-the-ckp-22-payloads)) | delegate drafts, independent review | require a merged pins PR and matching observer and test hashes |
+| P-5 | **Gaps G2 and G3 closed** ([Gaps](#gaps-before-this-drill-can-run)) | delegate drafts, independent review | G2 unpinned and G3 missing |
 | P-6 | **H-C22**: the variant(s), the staged replacement file (F) and the second kernel (K) | human | see [Human inputs](#human-inputs) |
 | P-7 | Variant K only: install A's reboot behaviour is known. LW13 passed, or the H-N2 answers (1) to (3) of the [release-N install](release-n-lab02-install.md#c1-install-shape-decisions-h-n2) are recorded and the coordinator accepts a guest reboot | coordinator | with `ENABLE_SERVICE = false` the units stay down after the reboot, and the drill would measure the operator's start |
 
@@ -149,7 +149,9 @@ The choices are listed at `internal/machines/node_maintenance.go:516-522`.
 1. Lab gate open, parent comparison captured, P-1 to P-7 recorded.
 2. Check `shasum -a 256` of the QGA runner and of every payload under
    `scripts/lab/ckp22_lab02/` against the [pins](#pins-of-the-ckp-22-payloads).
-   A mismatch or a `<pinned at merge>` row stops the drill.
+   Require separate, independently reviewed pins for the selected G1
+   layout, [G2](ckp22-sanction-review.md) and G3. A missing pin,
+   mismatch or `<pinned at merge>` row stops the drill.
 3. Observer. Expect `observation: complete`, `decision.observer.state` and
    `decision.cp.state` both `unbaselined`, `agree: true`,
    `host.running_kernel_installed: true`, both artifacts `matches_pin: true`
@@ -165,12 +167,12 @@ suspended RAM checkpoint or undrained state remains
 ([host-stack upgrades, arming](host-stack-upgrades.md#arming-a-node)). So arm
 before any fixture machine exists.
 
-1. As root on lab02 (G2 payload): `shapebox node host-stack-sanction --plan "$PLAN"`.
+1. Use the G2 `arm` phase with expected status `armed` and A’s observed digest.
    Expect `"status":"armed"`, `stack_sha256` equal to the observer's
    `current.sha256`, and `changed_fields` `[]`.
-2. Run it again. Expect `"status":"unchanged"` and the same `stack_sha256`;
+2. Use a separate G2 `unchanged` phase with expected status `unchanged` and the same digest. Expect `"status":"unchanged"` and the same `stack_sha256`;
    nothing is written (`sanctionHostStack`,
-   `internal/serviceinstall/host_stack.go:81`).
+   `internal/serviceinstall/host_stack.go:85`).
 3. Wait one heartbeat. Observer: `sanctioned` on both sides, `agree: true`,
    `baseline.lstat` mode `0400`, owner `61002`, `baseline.stack_sha256` equal
    to the receipt's.
@@ -229,7 +231,7 @@ Stop F (and skip K until reviewed) if a step's result differs from the
    - create and start `VC`, then `shapebox user suspend` of `VC`: expect the same
      `409`;
    - `VA` still `suspended`.
-4. Disarm, as root on lab02 (G2): `shapebox node host-stack-sanction --plan "$PLAN" --disarm`.
+4. Use the G2 `disarm` phase with expected status `disarmed` and B’s baseline digest.
    Expect `"status":"disarmed"` and `previous_stack_sha256` equal to B's
    `stack_sha256`. Wait one heartbeat. Observer: `baseline.present: false`,
    `unbaselined` on both sides; the plan shows no `resume_refusal`.
@@ -295,8 +297,8 @@ Stop F (and skip K until reviewed) if a step's result differs from the
    part of the teardown.
 6. Suspend `VC` once: admitted (the guard is disarmed).
 7. Return: stop or delete every fixture, reboot into the sanctioned kernel
-   (G3, K mode, back), wait for two heartbeats, then re-arm with B.1 (a first
-   arming: it needs the drained node). Expect `armed`, then `sanctioned`, with
+   (G3, K mode, back), wait for two heartbeats, then use the separate G2
+   `rearm` phase on the drained node with B’s digest and expected status `armed`. Expect `armed`, then `sanctioned`, with
    the same `stack_sha256` as B.
 
 ## Stop conditions
@@ -350,10 +352,10 @@ parent comparison before and after.
   the [two observer hashes](ckp22-format4-observer-pins.md) cover offline
   comparison only. Keep P-4 on hold for that layout. G2 and G3 still
   block the drill.
-- **G2: sanction payload. MISSING.** One pinned, labelled payload that runs
-  `shapebox node host-stack-sanction --plan PLAN [--disarm]` once, refuses
-  unless a `LAB_CONFIRM` names the mode, `NODE` and the run, checks `PLAN`'s
-  SHA-256 against the P-2 value, and prints the receipt.
+- **G2 sanction payload remains unpinned.** The [offline candidate](ckp22-sanction-review.md)
+  binds the mode, node and run to the confirmation. It checks the P-2 file
+  digest and invokes the conditional command once per phase. Independent
+  pins and installed proof remain open.
 - **G3: stack-change payloads. MISSING.** F mode: stage the H-C22 file, then
   one read-only bind mount over the profile's Firecracker path, recorded with
   `O_EXCL` before the mount; a restore mode that unmounts once and checks the
