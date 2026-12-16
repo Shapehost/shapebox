@@ -191,6 +191,8 @@ of 331.8 and 329.1 MiB respectively. Neither scenario recorded a cgroup
 OOM event or kill. Both guardian checks passed.
 
 The fixtures were removed and the dedicated Docker daemon reported no
-remaining containers. The VM and its context were removed. The original
-context stayed selected. Installed navigation, human review of the loaded
+remaining containers. Colima removed the VM and its context but left
+the detached runtime data disk. The operator matched the profile and
+16 GiB disk to this run, deleted it and verified its absence. The
+original context stayed selected. Installed navigation, human review of the loaded
 page and real guest workflows remain open.

@@ -2883,7 +2883,7 @@ the old comparison. The replacement also detects changed roots, IDs and
 options. An uncertain final observation retains the objects for review.
 The reader matched all 24 records in an isolated Linux process. This
 exercised the reader alone. The source merge (#1177, `0857e2bb1`)
-precedes the separate [publication of all five pins](../../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
+precedes the separate [publication of all five pins](../../runbooks/m1-follow-on-release-n.md#historical-pins-from-pr-1178)
 (#1178, `54c9bdc08`). Both merges precede the verification
 checkout. All five blobs matched at all three revisions. Both pin checks,
 the plan digest check, 47 installer tests and 75 fake-tree tests passed
@@ -3883,3 +3883,13 @@ resumed from a PostgreSQL cursor against disposable MinIO. The protected
 publication restored both disks after the interruption. Replayed completion
 freed exactly one quota charge. Independent provider behavior, installed
 worker recovery and a second host remain unverified.
+
+### Installer observation completeness on 16 December 2026
+
+At `9e029d4c5` and `1dac42ac0`, the [R3 observer](../../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
+refused truncated or unreadable trees, incomplete systemd reads and
+malformed block device metadata. It also compared files inside drop-in
+directories. All 85 offline follow-on and pin tests passed with Python
+3.12.13 at `6fc1b33ca`. The publication check correctly refused dispatch
+while awaiting new hashes. Source merge, separate pin publication,
+installed replay and unrelated host configuration checks remain open.

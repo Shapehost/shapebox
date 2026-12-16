@@ -41,7 +41,8 @@
 # owner, group, inode, size and an internal SHA-256 of regular files; a directory
 # is compared without its times; service-agent only by its own identity, since the
 # agent writes in it). The SHA-256s are compared, never printed. preflight-unmounted
-# also compares `lsblk` and the mount table.
+# also compares `lsblk` and the mount table. A failed or incomplete observation
+# stops before dispatch or leaves temporary objects for review on a final read.
 # Pass (apply-digest): refused with the recovery-required error, the control
 # replayed, and both snapshots equal. Pass (preflight-unmounted): a non-zero exit
 # with `storage.filesystem` Blocked, the block devices and mounts unchanged, the
@@ -192,15 +193,25 @@ def one_second_later(text):
 
 
 def show(unit):
-    try:
-        r = subprocess.run(['systemctl', 'show', '-p', ','.join(UNIT_PROPS), unit], capture_output=True, timeout=30)
-    except Exception as e:
-        return {'rc': 'error_' + type(e).__name__}
-    got = {'rc': r.returncode}
-    for line in r.stdout.decode('utf-8', 'replace').splitlines()[:32]:
+    # Equal command failures or omitted properties are not observations.
+    r = subprocess.run(['systemctl', 'show', '--all', '-p', ','.join(UNIT_PROPS), unit],
+                       capture_output=True, timeout=30, check=True)
+    got = {}
+    for line in r.stdout.decode('ascii').splitlines():
         k, sep, v = line.partition('=')
-        if sep and k in UNIT_PROPS and k not in got:
-            got[k] = v if VALUE.fullmatch(v) else '<unprintable>'
+        if not sep or k not in UNIT_PROPS or k in got or not VALUE.fullmatch(v):
+            raise ValueError('malformed service observation')
+        got[k] = v
+    if (got.keys() != set(UNIT_PROPS) or not got['MainPID'].isdigit() or not got['NRestarts'].isdigit()
+            or not got['ActiveState'] or not got['SubState']):
+        raise ValueError('incomplete service observation')
+    # Only the managed forwarding unit is optional.
+    if unit == 'shapebox-network.service' and got['LoadState'] == 'not-found':
+        if (got['ActiveState'], got['SubState'], got['MainPID'], got['NRestarts'], got['InvocationID']) == (
+                'inactive', 'dead', '0', '0', ''):
+            return got
+    if got['LoadState'] != 'loaded' or not re.fullmatch(r'[0-9a-f]{32}', got['InvocationID']):
+        raise ValueError('missing installed service identity')
     return got
 
 
@@ -214,26 +225,25 @@ def entry(path, content=True):
          'mode': '%04o' % stat.S_IMODE(st.st_mode), 'uid': st.st_uid, 'gid': st.st_gid, 'ino': st.st_ino}
     if e['type'] == 'file' and content:
         e['size'] = st.st_size
-        try:
-            e['digest'] = sha(path)
-        except OSError:
-            e['digest'] = 'unreadable'
+        e['digest'] = sha(path)
     return e
 
 
 def tree(root, limit=400):
-    """root and everything under it (bounded), without following links."""
+    """Only compare complete bounded trees. A failed scan must stop the observer."""
     out = {root: entry(root)}
-    if out[root].get('type') != 'dir':
-        return out
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames.sort()
-        for name in sorted(dirnames) + sorted(filenames):
-            p = os.path.join(dirpath, name)
-            out[p] = entry(p)
-            if len(out) >= limit:
-                out['<truncated>'] = {'at': p}
-                return out
+    pending = [root] if out[root].get('type') == 'dir' else []
+    while pending:
+        with os.scandir(pending.pop()) as children:
+            for child in children:
+                if len(out) >= limit or child.path in out:
+                    raise ValueError('incomplete tree observation')
+                item = entry(child.path)
+                if item.get('absent'):
+                    raise ValueError('entry disappeared during scan')
+                out[child.path] = item
+                if item['type'] == 'dir':
+                    pending.append(child.path)
     return out
 
 
@@ -246,10 +256,15 @@ def snapshot(d):
     for u in ('node', 'helper', 'network'):
         p = '/etc/systemd/system/shapebox-%s.service' % u
         files[p] = entry(p)
-        files[p + '.d'] = entry(p + '.d', content=False)
+        files.update(tree(p + '.d'))
     files[PLAN] = entry(PLAN)
     files[SHAPEBOX_CLI] = entry(SHAPEBOX_CLI)
-    return {'units': {u: show(u) for u in UNITS}, 'files': files}
+    units = {u: show(u) for u in UNITS}
+    if units['shapebox-network.service']['LoadState'] == 'not-found':
+        plan = go_load(read(PLAN))
+        if plan.get('forwarding') is not None or plan['config'].get('managed_ipv4_forwarding'):
+            raise ValueError('missing managed forwarding unit')
+    return {'units': units, 'files': files}
 
 
 def compare(a, b):
@@ -320,11 +335,29 @@ def last_line(b):
 
 
 def lsblk():
-    try:
-        r = subprocess.run(['lsblk', '-J', '-b', '-o', 'NAME,KNAME,TYPE,SIZE,FSTYPE,UUID,LABEL,MOUNTPOINTS'], capture_output=True, timeout=30)
-    except Exception as e:
-        return 'error_' + type(e).__name__
-    return r.stdout.decode('utf-8', 'replace') if r.returncode == 0 else 'rc_%d' % r.returncode
+    fields = 'NAME,KNAME,TYPE,SIZE,FSTYPE,UUID,LABEL,MOUNTPOINTS'
+    r = subprocess.run(['lsblk', '-J', '-b', '-o', fields], capture_output=True, timeout=30, check=True)
+    table = json.loads(r.stdout)
+    rows = table.get('blockdevices') if isinstance(table, dict) else None
+    if not isinstance(rows, list) or not rows:
+        raise ValueError('missing block device observation')
+    required = set(fields.lower().split(','))
+    pending = list(rows)
+    while pending:
+        row = pending.pop()
+        if (not isinstance(row, dict) or not required.issubset(row)
+                or not all(isinstance(row[k], str) and row[k] for k in ('name', 'kname', 'type'))
+                or not isinstance(row.get('children', []), list)):
+            raise ValueError('incomplete block device observation')
+        size = row['size']
+        if not ((type(size) is int and size >= 0) or (isinstance(size, str) and re.fullmatch(r'[0-9]+', size))):
+            raise ValueError('invalid block device size')
+        if (not isinstance(row['mountpoints'], list)
+                or any(v is not None and not isinstance(v, str) for v in row['mountpoints'])
+                or any(row[k] is not None and not isinstance(row[k], str) for k in ('fstype', 'uuid', 'label'))):
+            raise ValueError('invalid block device metadata')
+        pending.extend(row.get('children', []))
+    return r.stdout
 
 
 def mounts():
@@ -376,8 +409,8 @@ def apply_digest(d, rdir):
     doc['plan'] = {'recorded_digest': recorded, 'created_at': plan.get('created_at'), 'changed_created_at': changed['created_at'],
                    'changed_digest': changed['plan_sha256']}
     path = rdir + '/service-plan-changed.json'
-    exclusive(path, (go_compact(changed) + '\n').encode('utf-8'))
     before = snapshot(d)
+    exclusive(path, (go_compact(changed) + '\n').encode('utf-8'))
     rc, out, err = shapebox(['node', 'service-apply', '--plan', path], 240)
     doc['changed_apply'] = {'rc': rc, 'stdout_bytes': len(out), 'stderr_last': last_line(err)}
     refused_recovery = rc not in (0,) and isinstance(rc, int) and RECOVERY in err.decode('utf-8', 'replace')
@@ -456,12 +489,12 @@ def preflight_unmounted(d, rdir):
     doc['mounted_at_target'] = doc['target_empty'] = None
     doc['config_removed'] = doc['target_removed'] = doc['cleaned'] = False
     doc['data_dir_tried'] = target
+    before, blk = snapshot(d), lsblk()
     os.mkdir(target, 0o700)
     cfg['data_dir'] = target
     path = rdir + '/preflight-unmounted-config.json'
     exclusive(path, (go_compact(cfg) + '\n').encode('utf-8'))
     original = tuple(identity(os.lstat(p)) for p in (rdir, path, target))
-    before, blk = snapshot(d), lsblk()
     rc, out, err = shapebox(['node', 'install', '--preflight', '--config', path], 120)
     try:
         snap = json.loads(out.decode('utf-8'))
@@ -474,7 +507,7 @@ def preflight_unmounted(d, rdir):
     after, blk2 = snapshot(d), lsblk()
     mnt2, targets2 = mounts()
     doc['compare'] = compare(before, after)
-    doc['block_devices_unchanged'] = blk == blk2 and not blk.startswith(('error_', 'rc_'))
+    doc['block_devices_unchanged'] = blk == blk2
     doc['mounts_unchanged'] = mnt == mnt2
     doc['mounted_at_target'] = os.fsencode(target) in targets2
     unchanged = not doc['compare']['files_changed'] and not doc['compare']['units_changed']
