@@ -22,3 +22,22 @@ func TestOIDCRequiresExplicitTLSAndValidConfig(t *testing.T) {
 		t.Fatal("legacy configuration changed")
 	}
 }
+
+func TestOIDCIssuerPreservesBindingSpelling(t *testing.T) {
+	for _, tc := range []struct {
+		issuer string
+		want   bool
+	}{
+		{"https://issuer.example/realms/Team", true},
+		{"https://issuer.example/realms/Team/", true},
+		{"https://issuer.example/realms/Team%20A", true},
+		{"https://issuer.example/realms/Team A", false},
+		{"https://issuer.example/realms/Team#", false},
+		{"HTTPS://issuer.example/realms/Team", false},
+	} {
+		c := OIDCConfig{Issuer: tc.issuer, ClientID: "client", ClientSecretFile: "/secret"}
+		if got := c.Validate() == nil; got != tc.want {
+			t.Errorf("issuer %q valid = %t, want %t", tc.issuer, got, tc.want)
+		}
+	}
+}

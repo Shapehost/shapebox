@@ -436,6 +436,12 @@ even if the activity looks identical. The
 cases with generated frames and typed responses. Installed evidence still
 requires a run against the real guest and viewer.
 
+The driver checks each probe frame's local receipt time against the start
+and end of its viewer read. Both consecutive frames used to establish a
+settled state must pass this check before and after the swipe. This checks
+viewer receipt timing only. It cannot establish when Android rendered the
+pixels.
+
 A settled swipe frame must show the expected new colour and retain the
 button-region digest observed before suspension. If the swipe also changes
 the tap count, the driver fails `M0-10.input_after_resume` and stops the
@@ -446,7 +452,9 @@ requested count. Each cycle needs a distinct checkpoint ID, clock sample,
 successful status and ordered assertions. A 100-cycle run must include
 100 suspend, resume and resume-to-frame samples and 99 collections.
 Collection starts in cycle 2. Suspend, resume and collection durations must
-match their per-cycle entries. Teardown must have completed successfully.
+match their per-cycle entries. Each resume-to-frame duration must be at
+least the time to observe the machine running in that cycle. Teardown
+must have completed successfully.
 The driver records the start admission before polling. A cold restart
 keeps the original disk owner and advances the machine generation with a
 fresh operation and assignment. The running inventory must match that

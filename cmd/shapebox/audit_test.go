@@ -79,3 +79,13 @@ func TestAuditRetentionUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditRetentionWarningUsage(t *testing.T) {
+	for _, flags := range [][]string{{"0s"}, {"-1h"}, {"1ns"}, {"9601h"}, {"invalid"}, {"1h", "--warn-within", "2h"}} {
+		var out bytes.Buffer
+		err := run(append([]string{"audit", "check-retention", "--database-url-file", "/unused", "--warn-within"}, flags...), &out)
+		if err == nil || !strings.HasPrefix(err.Error(), "usage: shapebox audit check-retention") || out.Len() != 0 {
+			t.Fatal(flags, err)
+		}
+	}
+}

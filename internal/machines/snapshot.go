@@ -164,7 +164,9 @@ func snapshotStopped(ctx context.Context, tx *sql.Tx, m Machine, c Command) (Sto
 	// The caller holds the machine lock. Rebuild the same stop binding as
 	// CompleteStop against the current applied observation on each admission,
 	// dispatch and completion. A clean-looking receipt alone cannot authorize
-	// a capture or reserve the pair.
+	// a capture or reserve the pair. Require the exact acknowledged source
+	// incarnation as well. Loading its command only verifies the outbox
+	// payload, not that this assignment actually started successfully.
 	var raw, digest, completion, report, reportDigest, receipt []byte
 	var stopID string
 	var completed time.Time
@@ -175,17 +177,25 @@ func snapshotStopped(ctx context.Context, tx *sql.Tx, m Machine, c Command) (Sto
  SELECT s.operation_id,s.runtime_receipt,s.receipt_sha256,s.completion,s.completed_at,
         v.report,v.request_sha256,v.receipt,v.received_at
  FROM machine_stops s
+ JOIN machine_incarnations i ON i.operation_id=s.create_operation_id AND i.machine_id=s.machine_id
+   AND i.node_id=s.node_id AND i.assignment_id=$8 AND i.assignment_epoch=$9
+   AND i.generation=$10 AND i.node_generation_sha256=$11 AND i.transition_canceled_at IS NULL
+ JOIN machine_command_receipts a ON a.operation_id=i.operation_id AND a.assignment_id=i.assignment_id
+   AND a.machine_id=i.machine_id AND a.node_id=i.node_id AND a.command_sha256=s.command_sha256
+ JOIN operations start ON start.id=i.operation_id AND start.project_id=$3 AND start.action=$12 AND start.status='succeeded'
  JOIN operations o ON o.id=s.operation_id AND o.project_id=$3 AND o.action='machine.stop'
-   AND o.status='succeeded' AND o.desired_state=jsonb_build_object('machine_id',s.machine_id)
+   AND o.status='succeeded' AND o.created_at<=s.requested_at AND o.desired_state=jsonb_build_object('machine_id',s.machine_id)
    AND o.observed_state=s.runtime_receipt AND o.request_sha256=$7
  JOIN machine_reservations r ON r.machine_id=s.machine_id AND r.node_id=s.node_id
    AND r.project_id=$3 AND r.compute_released_at IS NOT NULL AND r.released_at IS NULL
  JOIN machine_runtime_observations v ON v.machine_id=s.machine_id AND v.node_id=s.node_id
    AND v.operation_id=s.create_operation_id AND v.applied_revision=$4
+   AND s.requested_at<=v.received_at AND v.received_at<=s.completed_at
    AND v.report_key=v.report->>'report_key' AND v.report->'status'=s.runtime_receipt->'status'
  WHERE s.machine_id=$1 AND s.create_operation_id=$2 AND s.node_id=$5
    AND s.command_sha256=$6 AND s.completed_at IS NOT NULL`,
-		m.ID, c.OperationID, m.ProjectID, m.ObservedRevision, m.NodeID, command, stopRequest[:]).Scan(
+		m.ID, c.OperationID, m.ProjectID, m.ObservedRevision, m.NodeID, command, stopRequest[:],
+		c.AssignmentID, c.Epoch, c.Generation, c.NodeGeneration, c.Action).Scan(
 		&stopID, &raw, &digest, &completion, &completed, &report, &reportDigest, &receipt, &received)
 	if errors.Is(e, sql.ErrNoRows) {
 		return result, ErrConflict
@@ -196,7 +206,8 @@ func snapshotStopped(ctx context.Context, tx *sql.Tx, m Machine, c Command) (Sto
 	var observation RuntimeObservation
 	var done StopCompletion
 	if !teardownHashedJSON(raw, digest, &result) || result.StopOperationID != stopID ||
-		!result.Status.ValidObservation() || result.Status.State != "stopped" || !commandRuntimeProfileMatches(c, result.Status) ||
+		!result.Status.ValidObservation() || result.Status.State != "stopped" || !result.Status.StartedSuccessfully() ||
+		!commandRuntimeProfileMatches(c, result.Status) || result.Status.NetworkMode != c.Template.EffectiveNetworkMode() || !c.MatchesCheckpointRuntime(result.Status) ||
 		result.CommandSHA256 != command || result.Status.OperationID != c.OperationID || result.Status.CommandSHA256 != command ||
 		!teardownHashedJSON(report, reportDigest, &observation) || observation.OperationID != c.OperationID || observation.CommandSHA256 != command ||
 		!teardownAppliedReceipt(receipt, received, m.ID, m.NodeID, observation) {

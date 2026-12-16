@@ -1,6 +1,6 @@
 # Completion work, 13 December 2026
 
-**The shared Linux window ended on 15 December.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 7 completed tasks including [M1-02](../../reports/m1-identity-2026-12-16.md) and [M1-03](../../reports/m1-packaging-2026-12-16.md), 41 tasks in progress and 2 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
+**The 16 December [Linux window](../../reports/desktop-rebuild-2026-12-16.md) ended after image builds and cleanup.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 7 completed tasks including [M1-02](../../reports/m1-identity-2026-12-16.md) and [M1-03](../../reports/m1-packaging-2026-12-16.md), 41 tasks in progress and 2 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
 
 ## Batch one
 
@@ -3946,3 +3946,143 @@ separate privileged transition boot test skipped. No production retry was
 enabled. LNX-24 still needs independent launch provenance and recovery
 after an interrupted verification. LNX-25 still needs an installed
 cancellation with verified resource release.
+
+### Release provenance and Linux images on 16 December
+
+The [four Linux builds](../../reports/desktop-rebuild-2026-12-16.md)
+at `099cfea86` passed the candidate verifier. Each template reproduced
+both disks, the package list and APT inputs. The desktop comparison
+returned 1 on six metadata differences. The [inventory rehearsal](../../reports/rel12-inventory-signature-2026-12-16.md)
+used disposable keys. Lab02 was off by 09:54 UTC with all 32 markers
+preserved. Installed workflow and independent two-host checks remain open.
+
+At `501f55a62` the [release builder](../../../internal/releasebuild/supplychain.go)
+required the upstream pako attribution in the bundled README. Four
+invalid attribution cases and the vendored copy were checked. Release
+builder race tests, vet and documentation tests passed. The updated
+synthetic fixture changed only the control plane SPDX file under the
+prior builder. This does not establish production signing custody.
+
+### Disk and interaction evidence on 16 December 2026
+
+The [harness](../../../scripts/lab/README.md) records staged input
+hashes and retains network protection until cgroup removal is confirmed
+(`1a3ba6209`, M0-02). The smoke and XFS suites passed 17 tests locally.
+The [headroom replay](../../reports/release-n-lw8-disk-2026-12-13.md)
+at `1bfc21a16` covers 100 installed cycles and 31 post-exit readings.
+They span 60.008448 seconds but do not time reclamation (M0-05).
+The [disk review](../../reports/m0-09-disk-review-2026-12-16.md)
+at `5a6e66fb6` separates this run from the earlier incomplete resume,
+the network campaign and independent-host evidence (M0-09).
+
+The [interaction client](../../runbooks/m0-baseline-measurement-tools.md)
+at `8f647057e` verifies desktop receipts offline. It rejects clipped
+pointer geometry and checks session lifetime, quiet intervals and
+latency ranks. Three shuffled race runs passed 84 top-level test
+executions and vet passed. The loopback display supplies no installed
+latency baseline (M0-11). All four tasks remain in progress.
+
+[Joint clock checks](../../reports/s29-network-cycle-evidence-2026-12-14.md)
+at `3a814389e` passed 39 local tests. The controller and offline
+reviewer reject overlapping counter and writer probe intervals or a
+backward guest clock between them. Installed correction and session
+recovery remain open for M0-08.
+
+### Follow-up checks for boot and resume on 16 December
+
+- M0-02 at `4845fa563` rechecks staged files, runtime pins and cgroup
+  absence before launch. The smoke and XFS suites passed 22 local tests.
+  Staging still requires exclusive access.
+- M0-09 at `effae7a0f` separates [guest activation from packet qualification](../../reports/network-hundred-cycle-d03d-failure-2026-11-17.md#offline-review-of-resume-13-on-16-december).
+  Three race runs passed the generation 13 regression. The original
+  failure remains unexplained.
+- M0-10 at `a41031e7a` checks [viewer receipts](../../runbooks/android-managed-acceptance.md)
+  against each read and resume. The Android acceptance package passed
+  locally, including invalid frame times at simulated cycles 1 and 100.
+  Installed Android cycles remain outstanding.
+
+The [timing replay](../../reports/m0-11-checkpoint-intervals-2026-12-16.md)
+at `aa68a8bd5` attributes 33.34% of the measured cycle time to the
+interval after observing running. It includes a deliberate guest sleep.
+The interval cannot establish downtime or interactive readiness.
+
+The [next-run timing fixture](../../reports/m0-11-verification-probes-2026-12-16.md)
+at `991a791bd` separates nine checks without additional guest commands.
+The joint replay at `4155e6cd8` also requires distinct guest processes,
+ordered start times and evidence of initial network progress. The two
+changes passed 66 combined local tests. Neither adds installed readings.
+
+At `4155e6cd8`, an unprivileged Linux ARM64 container with networking
+disabled and no capabilities passed 150 Python tests. All 11 selected Go tests passed
+twice. Ten Python tests required root-owned launcher bundles and
+were skipped. The tmpfs clone probe refused reflinks with EOPNOTSUPP.
+This covers the refusal path only. The Go checks exercised checkpoint
+clocks, guest handshakes, mixed replies, partial frames and deadlines.
+
+A follow-up at `0b5596b78` passed all 25 tests in
+[the disk launcher suite](../../../scripts/lab/test_checkpoint_disk_cycle_launcher.py)
+and [the network launcher suite](../../../scripts/lab/test_checkpoint_network_two_cycle_launcher.py)
+combined. Ten of these exercise the root-owned bundles skipped above.
+The isolated Linux container ran Python 3.12.16 as UID 0 with all
+capabilities dropped, networking disabled and temporary filesystems
+for the synthetic bundles. No host paths were mounted. The launchers
+used fixture entry points. No installed cycle ran.
+
+### Identity, retention and acceptance review on 16 December
+
+- [Login configuration](../../operator/authentication-policy.md) at
+  `98cd15f95` rejects issuer spellings that cannot survive account
+  binding. The loopback tenant test checks the callback and refuses
+  another issuer using the same key. Deployment MFA evidence remains open.
+- [Audit retention](../../operator/audit.md) at `02db8a6ac` can warn
+  before the 400-day deadline measured from each event. Three PostgreSQL
+  race runs passed. This query cannot delete data or enforce expiry.
+  The administrator guard at `85c06d122` checks the read-only lookup
+  of both export approvers. The export still requires a committed event.
+- [Stop verification](../../design/authorized-stop-retry.md) at
+  `88933c49a` refused eight changes to the admitted stop or reservation.
+  A separate PostgreSQL rehearsal verified eligibility after guest exit
+  before a terminal report and refusal after recorded completion.
+  No retry was enabled. Delivery and installed timing remain open.
+- The [inventory signature rehearsal](../../reports/rel12-inventory-signature-2026-12-16.md)
+  at `69de85088` verified four retained records under a disposable key.
+  Production key custody remains outstanding.
+- The [disk loop](../../runbooks/release-n-linux-100-cycle.md) at
+  `ac00be56b` keeps both original backing files open during collection
+  and replay. The repeated identical-byte replacement case failed on
+  Linux OverlayFS before the fix. All nine historical loop tests passed
+  five times afterward. With `ac190afcc` validating the timing breakdown,
+  93 combined Linux tests passed using tmpfs for root-owned bundles.
+  OverlayFS alone refused the launcher's temporary-file operation.
+
+### Additional recovery and release evidence on 16 December
+
+The [AMD64 Compose inventory](../../reports/rel12-compose-postgres-2026-12-14.md#amd64-image-readback-on-16-december)
+at `599d88f5b` matched all 145 packages and the PostgreSQL executable
+against an independent read of the stopped container. The
+[restore rehearsal](../../reports/release-floor-restore-2026-12-16.md)
+at `dfa9f4f2c` recovered the security floor at backup time in three
+PostgreSQL runs. Later increases need independent evidence. The
+[U1 receipt review](../../runbooks/m3-installed-fault-matrix.md)
+at `9b2ac905f` refused 13 altered records. A timeout receipt cannot
+prove a pending write at service exit. BRW-25 remains open.
+
+### Snapshot eligibility and recovery checks on 16 December
+
+The [snapshot readback](../../runbooks/m3-05-offline-snapshot-readback.md)
+at `83e5d90a9` rejected eight inconsistent start and stop histories.
+All 49 selected PostgreSQL tests passed with race detection. At
+`1bd18aba4` eight lifecycle tests passed twice, including polling,
+signed grants and completion after clean stops following cold restart,
+warm resume, local restore and publication restore. The tests supplied
+synthetic node receipts. M3-05 still needs installed persistence proof.
+
+At `6bc26cbbb` ten [observer tests](../../../scripts/lab/test_m3_pending_write.py)
+checked pending-write sample order around disposable child exit.
+They used synthetic probes. BRW-25 requires a real service crash with
+a pending write and verified recovery. At `f989e0e48` the
+[startup rehearsal](../../reports/release-floor-startup-2026-12-16.md)
+checked nine restored control-plane launches. Six starts below the
+restored floor warned once each. The other three emitted no warning.
+The compiled and restored epochs in the metrics matched the fixture.
+Both Go vet configurations passed on the combined source.

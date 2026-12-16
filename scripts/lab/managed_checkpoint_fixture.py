@@ -204,9 +204,13 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         check(code == 200, 'Checkpoint status lookup failed')
         return row if row.get('state') == expected else None
 
-    def peer_unchanged():
+    def peer_unchanged(mark=None):
         check(execute(['/bin/cat', '/proc/sys/kernel/random/boot_id'], machine_id=peer_id).strip() == peer_boot, 'Checkpoint changed peer boot')
+        if mark is not None:
+            mark('peer_boot')
         check(execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker'], machine_id=peer_id) == peer_markers, 'Checkpoint changed peer disks')
+        if mark is not None:
+            mark('peer_markers')
 
     def runtime_memory(runtime):
         pid = runtime['pid']
@@ -295,10 +299,21 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         try: os.fsync(fd)
         finally: os.close(fd)
 
+    # Partition the existing running-to-verified interval without new
+    # guest calls. Adjacent spans share the same monotonic boundary.
+    def mark(name):
+        nonlocal boundary
+        if probes is None:
+            return
+        now = time.monotonic()
+        probes[name] = now - boundary
+        boundary = now
+
     before = baseline
     current = first
     for cycle in range(cycle_strategy.cycles if cycle_strategy else 2):
         calls = {'suspend': [], 'resume': []}
+        probes = {} if getattr(cycle_strategy, 'collect_historical', False) else None
         cycle_started = time.monotonic()
         cycle_wall = time.time()
         progress['stage'] = 'suspend_' + str(cycle + 1)
@@ -332,26 +347,34 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
             ack_loss.interrupt(resumed_admission, wait, request, project)
         resumed = wait(lambda: checkpoint_state(cid, 'running'), 'Managed resume did not complete', seconds=300)
         current = wait(lambda: state('running'), 'Resumed machine not running')
-        resumed_at = time.monotonic()
+        resumed_at = boundary = time.monotonic()
         check(current['generation'] == first['generation'] + cycle + 1 and current['assignment_id'] != (first if cycle == 0 else progress['cycles'][-1]['machine'])['assignment_id'], 'Resume incarnation did not advance')
         check(resumed['resume_command']['version'] == 5 and resumed['resume_command']['action'] == 'machine.resume', 'Cold fallback used')
+        mark('incarnation')
         # Allow the restored counter to advance; no process recreation or state write.
         execute(['/bin/sleep', '2'])
+        mark('guest_sleep')
         after = observe_counter()
         validate_continuity(before, after)
+        mark('counter')
         check(execute(['/bin/cat', '/candidate-root-marker', '/data/candidate-data-marker']) == markers, 'Checkpoint disk markers changed')
-        peer_unchanged()
+        mark('primary_markers')
+        peer_unchanged(mark)
         status = cli('checkpoint', checkpoint_id=cid)
         check(status['resume_receipt'] == resumed['resume_receipt'], 'Status receipt changed')
+        mark('receipt')
         progress['cycles'].append(dict(checkpoint_id=cid, machine=current, before=before, after=after, source_exit=receipt['source_exit'], resume_runtime=resumed['resume_receipt']['runtime'], exact_key_replay=exact_key_replay(calls, cid, resumed['resume_command'])))
         if cycle == 0 and ack_loss is not None:
             ack_loss.progress.update(completed=True, stage='guest_continuity_verified', before=before, after=after, post_restart_authorized_exec=True)
         before = after
+        mark('bookkeeping')
         if cycle_strategy:
             cycle_strategy.after_resume(cycle, current)
         if getattr(cycle_strategy, 'collect_historical', False):
+            mark('strategy_after_resume')
             row = progress['cycles'][-1]
-            row['timing_seconds'] = dict(suspend=suspended_at-cycle_started, resume=resumed_at-suspended_at, ready_and_verified=time.monotonic()-cycle_started)
+            row['verification_seconds'] = probes
+            row['timing_seconds'] = dict(suspend=suspended_at-cycle_started, resume=resumed_at-suspended_at, ready_and_verified=boundary-cycle_started)
             # The journal's second resolution: start one second early.
             row['suspend_timing'] = helper_suspend_timing(cid, cycle_wall - 1)
             row['runtime_memory'] = runtime_memory(resumed['resume_receipt']['runtime'])

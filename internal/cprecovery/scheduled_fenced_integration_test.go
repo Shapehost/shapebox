@@ -13,6 +13,8 @@ import (
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/enrollment"
 	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/securityepoch"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // Recover two distinct scheduled points after the source has been removed.
@@ -104,6 +106,12 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 		cfg := ScheduleConfig{Version: 1, ServerConfig: server, BackupRoot: local, PostgresBin: pg, VerifyDatabaseURLFile: verify, Timeout: "5m", Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30}}
 		before := scratchDatabases(t, s.admin)
 		for i := range points {
+			// Recover at the compiled epoch and one epoch above it. REL-05
+			// remains report-only, including startup from the later point.
+			epoch := securityepoch.Current + i
+			if o, err := migrations.ApplyAndObserveSecurityFloor(t.Context(), db, epoch); err != nil || o.Floor != epoch {
+				t.Fatal("set source release floor", o, err)
+			}
 			if _, err := db.Exec(`INSERT INTO auth_sessions(id,user_id,token_hash,expires_at) VALUES($1,'admin',sha256(convert_to($1,'UTF8')),clock_timestamp()+interval '1 day')`, []string{"first", "second"}[i]); err != nil {
 				t.Fatal(err)
 			}
@@ -206,8 +214,15 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
  FROM auth_sessions) FROM projects WHERE id='project'`).Scan(&marker, &revoked); err != nil || revoked != []string{"first", "first,second"}[i] || marker != []string{"early", "late"}[i] {
 			t.Fatal("restored contents", err)
 		}
+		floor, err := migrations.ReadSecurityFloor(t.Context(), db)
+		if err != nil || floor.Floor != securityepoch.Current+i {
+			t.Fatal("wrong release floor at restored point", floor, err)
+		}
 		if binary != "" {
-			scheduledStartup(t, binary, fresh, db, prior)
+			scheduledStartup(t, binary, fresh, db, prior, floor.Floor)
+			if got, err := migrations.ReadSecurityFloor(t.Context(), db); err != nil || got != floor {
+				t.Fatal("restored startup changed release floor", got, err)
+			}
 		}
 		t.Logf("point=%d tables=%d rows=%d revoked=%d snapshot age at source removal=%s open through checks=%s", i, p.RestoreCheck.Tables, p.RestoreCheck.Rows, r.Fencing.RevokedSessions, loss.Sub(*p.SnapshotAt), time.Since(start))
 	}

@@ -23,11 +23,15 @@ import (
 // share/sysusers.d/shapebox-control-plane.conf, with the renamed paths, account and
 // descriptions inside. The M7-05 source URL changed only THIRD_PARTY_NOTICES
 // in this fixture, which uses a synthetic NOTICE. Both hashes were remeasured.
+// Replacing the synthetic bare pako version with the upstream attribution
+// changed only sbom/control-plane.spdx.json (the fixture README digest).
+// The values below were measured with the revised fixture and the previous
+// builder at 00ae3c272, before tightening the attribution check.
 // Existing releases keep verifying with their own tools. The verifier does
 // not compare archives with this fixture.
 const (
-	preU1FixtureArchiveSHA256 = "f0ad40ee6c51cd600a68724ac38bbbda4586a116efb13b2075911cdd264db20d"
-	preU1FixtureFilesSHA256   = "17ca8502466c49859df87f659371a6bd1a3418d38e496d4593bf63595313f913"
+	preU1FixtureArchiveSHA256 = "cfcf6f40ab6db74e86dd704e81bbee723c870c88709430db863de2a6af553ecc"
+	preU1FixtureFilesSHA256   = "bf33e48f1e796e601320cc56a224e48260accec7f4d08b70433d3e33c0de992f"
 )
 
 func TestBuildWithoutCompatIsByteIdenticalToPreU1(t *testing.T) {

@@ -76,7 +76,7 @@ def joint_disk_fixture(product, count):
         for j, phase in enumerate(('before', 'after')):
             ack = 2*i+j+2
             digest.update(record(ack))
-            now = 1794700800 + i*10 + j*5
+            now = 1794700800 + i*10 + (4 if j == 0 else 12)
             writer[phase] = dict(pid=79, start_ticks=90, boot_id=BOOT, ack=ack,
                                  unix_time=now, host_before=now - 0.1, host_after=now + 0.1,
                                  root_sha256=digest.hexdigest(), data_sha256=digest.hexdigest(),
@@ -109,7 +109,7 @@ def fixture(count=2):
                                                reservations_released=True, source_images_unchanged=True))
     def counter(index):
         now = 1794700800 + index * 10
-        return dict(pid=78, start_ticks=89, boot_id=BOOT, value=100001 + index,
+        return dict(pid=78, start_ticks=87, boot_id=BOOT, value=100001 + index,
                     unix_time=now, host_before=now - 0.1, host_after=now + 0.1)
 
     for i in range(count):

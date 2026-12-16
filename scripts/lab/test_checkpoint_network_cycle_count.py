@@ -330,6 +330,43 @@ class CycleCountTests(unittest.TestCase):
             with self.subTest(flaw=flaw), self.assertRaises(ValueError):
                 validate_acceptance(**values, expected_cycles=100)
 
+    def test_joint_process_startup(self):
+        values = fixture()
+        raw = values['report_raw']
+        for field, value in (('pid', 78), ('pid', 79), ('start_ticks', 86), ('start_ticks', 91)):
+            report = json.loads(raw)
+            for cycle in report['linux_product_candidate']['checkpoint_network']['cycles']:
+                for phase in ('before', 'after'):
+                    cycle[phase][field] = value
+            values['report_raw'] = json.dumps(report).encode()
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, 'joint process startup'):
+                validate_acceptance(**values)
+
+    def test_joint_clock_order(self):
+        # Both individual streams stay ordered and within their own brackets.
+        # Only the interleaving contradicts the managed fixture.
+        values = fixture()
+        raw = values['report_raw']
+        for fault in ('baseline', 'before_resume', 'after_resume', 'next_cycle', 'guest'):
+            report = json.loads(raw)
+            product = report['linux_product_candidate']
+            counter = product['managed_checkpoint']['cycles'][0]
+            for disk in (product['checkpoint_io_reliability'], product['checkpoint_network']['disk_workload']):
+                before, after = (disk['cycles'][0][phase] for phase in ('before', 'after'))
+                if fault == 'baseline':
+                    before['host_before'] = counter['before']['host_before']
+                elif fault == 'before_resume':
+                    before['host_after'] = counter['after']['host_after']
+                elif fault == 'after_resume':
+                    after['host_before'] = counter['after']['host_before']
+                elif fault == 'next_cycle':
+                    after['host_after'] = disk['cycles'][1]['before']['host_after']
+                else:
+                    after['unix_time'] = counter['after']['unix_time'] - 1
+            values['report_raw'] = json.dumps(report).encode()
+            with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, 'managed probe order'):
+                validate_acceptance(**values)
+
     def test_managed_counter_must_continue_through_every_resume(self):
         values = fixture(100)
         raw = values['report_raw']

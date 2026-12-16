@@ -81,7 +81,9 @@ type CheckpointCandidate struct {
 type retentionScan struct {
 	pin *rowPinWriter
 	RetentionReport
-	prefixHash [sha256.Size]byte
+	prefixHash    [sha256.Size]byte
+	warningWindow time.Duration
+	dueSoon       int64
 	// The initial epoch starts at zero. A retained export instead starts
 	// immediately after a previously signed boundary. Counts exclude it.
 	previousBoundary int64
@@ -91,6 +93,11 @@ type retentionScan struct {
 
 func (s *retentionScan) add(row Row) {
 	s.observe(row.OccurredAt)
+	// The cutoff is inclusive. Count only events whose deadline is still
+	// ahead, including deadlines exactly at the end of the warning window.
+	if s.warningWindow > 0 && row.OccurredAt.After(s.Cutoff) && !row.OccurredAt.After(s.Cutoff.Add(s.warningWindow)) {
+		s.dueSoon++
+	}
 	if row.Seq == s.boundary {
 		s.expiredThroughBoundary = s.Expired
 	}
@@ -104,7 +111,39 @@ func (s *retentionScan) add(row Row) {
 // head pass verification in the same read-only snapshot.
 func ReviewRetention(ctx context.Context, db *sql.DB) (RetentionReview, error) {
 	var s retentionScan
-	receipt, err := verifyDatabase(ctx, db, 1, false, &s, nil)
+	return s.reviewDatabase(ctx, db)
+}
+
+// RetentionWarning keeps the original report schema unchanged for callers
+// that do not request advance notice. No per-event times leave the scan.
+type RetentionWarning struct {
+	RetentionReview
+	WarningThrough time.Time `json:"warning_through_inclusive"`
+	DueSoon        int64     `json:"due_within_window"`
+}
+
+// ValidWarningWindow restricts advance notice to the event lifetime at
+// PostgreSQL timestamp precision. This also excludes future-dated events.
+func ValidWarningWindow(window time.Duration) bool {
+	return window > 0 && window <= eventRetention && window%time.Microsecond == 0
+}
+
+// ReviewRetentionWarning counts approaching deadlines in the same verified
+// snapshot as overdue events. The window never changes the policy cutoff.
+func ReviewRetentionWarning(ctx context.Context, db *sql.DB, window time.Duration) (RetentionWarning, error) {
+	if !ValidWarningWindow(window) {
+		return RetentionWarning{}, errors.New("audit: invalid retention warning window")
+	}
+	s := retentionScan{warningWindow: window}
+	review, err := s.reviewDatabase(ctx, db)
+	if err != nil {
+		return RetentionWarning{}, err
+	}
+	return RetentionWarning{RetentionReview: review, WarningThrough: s.CheckedAt.Add(window), DueSoon: s.dueSoon}, nil
+}
+
+func (s *retentionScan) reviewDatabase(ctx context.Context, db *sql.DB) (RetentionReview, error) {
+	receipt, err := verifyDatabase(ctx, db, 1, false, s, nil)
 	if err != nil {
 		return RetentionReview{}, err
 	}

@@ -207,7 +207,8 @@ only) without client-side pacing. Before sampling, the initial updates must
 cover the entire screen and the stream must then stay quiet for 150 ms.
 Both steps share a 30-second settling window. Overlapping rectangles count
 each pixel only once. Each sample moves the pointer between two
-points 240 px apart on the centre line. One incremental update request is
+points 240 px apart on the centre line. The client refuses displays
+narrower than 241 pixels because they cannot support that separation. One incremental update request is
 always outstanding. A sample requires a nonempty rectangle and complete
 pixel data within five seconds of starting the pointer write. The
 [deadline tests](../reports/m0-interaction-deadlines-2026-12-14.md)
@@ -278,6 +279,32 @@ Compare the origin, machine, client path, interval and warmup settings
 with the run plan separately. Confirm provenance and the captured client
 exit status before publishing a baseline. This review cannot authenticate
 the receipt, prove echo attribution or establish an owner-approved SLO.
+
+### Review saved desktop samples offline
+
+Use the client that captured the receipt and the planned number of
+measured samples. For 200 measurements, run
+
+```sh
+./interaction-latency-client --check-desktop-receipt 200 < desktop.json
+```
+
+The same input size and exit codes apply as for terminal review.
+The output contains two sets of nearest ranks, `header` and `complete`.
+Each gives the measured count, p50, p95 and p99 in nanoseconds.
+The reviewer excludes warmups from both distributions and checks the
+saved summaries against the raw samples. Use the complete time to
+describe arrival of the last pixel byte in the update. Browser paint
+time and display refresh remain unmeasured.
+
+Review requires confirmed session revocation, a valid display format,
+at least one setup update and enough bytes for a full initial frame
+and each pointer hit. The elapsed window must accommodate all pixel
+completion times, the intervals and each 150 ms quiet period including
+the first and last. That minimum must fit within the 30-minute desktop
+session limit. The login may expire earlier. Check the client clock,
+server identity and run plan separately. A consistent receipt cannot
+prove that the pointer caused an update.
 
 ## Validation
 

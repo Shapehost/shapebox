@@ -1,5 +1,8 @@
 """Offline replay of the retained M0-05 XFS pair and reclamation measurement."""
+import csv
+from datetime import datetime
 import hashlib
+import json
 from pathlib import Path
 import re
 import unittest
@@ -21,6 +24,67 @@ def expected_disk(disk, generation):
 
 
 class XFSMeasurement(unittest.TestCase):
+    def retained_rows(self, name, pin):
+        raw = (LOG.parent / name).read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), pin)
+        return list(csv.DictReader(raw.decode('ascii').splitlines()))
+
+    def test_full_copy_control(self):
+        raw = (LOG.parents[1] / 'm0-storage/storage-5071ad22c15f.json').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         '1a38713872eb4b0944b6a8c69c093f40681bf2f0de8b05857e72a0ebd2326f78')
+        record = json.loads(raw)
+        self.assertTrue(record['passed'] and record['cleanup_verified'])
+        for key in ('seed', 'clone_before', 'clone_after', 'full_copy'):
+            self.assertEqual(record[key]['bytes'], 32 << 20)
+        self.assertEqual(record['full_copy']['allocated_bytes'], 32 << 20)
+        self.assertEqual(record['full_copy']['sha256'], record['seed']['sha256'])
+        self.assertEqual(record['clone_before']['sha256'], record['seed']['sha256'])
+        self.assertNotEqual(record['clone_after']['sha256'], record['seed']['sha256'])
+        self.assertEqual(record['payload_sha256'], record['extracted_payload_sha256'])
+        self.assertEqual(record['clone_after']['allocated_bytes'] - record['clone_before']['allocated_bytes'],
+                         4_558_848)
+        self.assertEqual(record['headroom_after_write_bytes'], record['headroom_after_cleanup_bytes'])
+
+    def test_installed_collection_headroom(self):
+        rows = self.retained_rows('full2-rows.csv',
+                                  'a7c7ff9b1bc646d5f5864b87e1c870f4f3a2870b9c6d8e352efe4ce2bac57b21')
+        self.assertEqual([int(row['cycle']) for row in rows], list(range(1, 101)))
+        before = [int(row['free_bytes_before_collection']) for row in rows]
+        after = [int(row['free_bytes_after_collection']) for row in rows]
+        low = min(before + after)
+        self.assertEqual((low, before.index(low) + 1), (69_281_046_528, 99))
+        # Historical entry threshold, not a continuous runtime requirement.
+        self.assertEqual(low - (64 << 30), 561_569_792)
+        self.assertEqual(rows[0]['collection'], '')
+        self.assertEqual(before[0], after[0])
+        times = [float(row['collection']) for row in rows[1:]]
+        self.assertEqual((min(times), max(times)), (7.173177, 11.325994))
+        # Only cycle two collects the first checkpoint. Keep it separate.
+        gains = [end - start for start, end in zip(before[1:], after[1:])]
+        self.assertEqual(gains[0], 3_309_051_904)
+        self.assertEqual((min(gains[1:]), max(gains[1:])), (6_490_046_464, 6_558_580_736))
+        self.assertEqual((min(after[1:]), max(after[1:])), (75_806_158_848, 75_869_380_608))
+        self.assertEqual(after[1] - after[-1], 23_822_336)
+        # Reconcile inter-cycle consumption with collection gains, without
+        # attributing mount-wide changes to an individual checkpoint.
+        consumption = [end - start for end, start in zip(after[:-1], before[1:])]
+        self.assertEqual((min(consumption), max(consumption)), (6_490_050_560, 6_563_917_824))
+
+        post = self.retained_rows('post-free.csv',
+                                  '0ad5e3d0d0c5a1f6e0974cf706c63b4564a9bb2259698b9845ceb317cc0c46f8')
+        self.assertEqual(len(post), 31)
+        elapsed = [int(row['elapsed_ms']) for row in post]
+        self.assertEqual((elapsed[0], elapsed[-1]), (0, 60_008))
+        self.assertTrue(all(0 < b - a <= 2_001 for a, b in zip(elapsed, elapsed[1:])))
+        origin = datetime.fromisoformat(post[0]['utc'])
+        for row, millis in zip(post, elapsed):
+            observed = datetime.fromisoformat(row['utc'])
+            self.assertLess(abs((observed - origin).total_seconds() * 1000 - millis), 1)
+            self.assertEqual((int(row['available_bytes']), int(row['free_bytes']), int(row['free_inodes'])),
+                             (85_782_085_632, 85_782_085_632, 50_180_043))
+        self.assertEqual(int(post[0]['available_bytes']) - after[-1], 9_938_210_816)
+
     def test_retained_measurement(self):
         raw = LOG.read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),

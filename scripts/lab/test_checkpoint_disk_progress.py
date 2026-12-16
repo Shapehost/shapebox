@@ -112,6 +112,34 @@ class DiskProgressTests(unittest.TestCase):
             self.assertEqual(result['verified_cycles'], total)
             self.assertNotIn(SECRET, json.dumps(result))
 
+    def test_optional_probe_measurements_preserve_legacy_summary(self):
+        self.fixture()
+        legacy = self.read(True)
+        for cycle in self.managed['cycles']:
+            cycle['verification_seconds'] = dict(
+                incarnation=0, guest_sleep=0.25, counter=0.125, primary_markers=0.125,
+                peer_boot=0.125, peer_markers=0.125, receipt=0.125, bookkeeping=0,
+                strategy_after_resume=0.125)
+        current = self.read(True)
+        for row in (legacy, current):
+            del row['observed_monotonic_ns']
+        self.assertEqual(current, legacy)
+
+    def test_verification_interval_shape_and_tolerance(self):
+        self.fixture()
+        row = self.managed['cycles'][0]
+        probes = dict(incarnation=0, guest_sleep=1, counter=0, primary_markers=0,
+                      peer_boot=0, peer_markers=0, receipt=0, bookkeeping=0, strategy_after_resume=0)
+        row['verification_seconds'] = dict(probes, counter=0.5e-6)
+        observer.check_verification_intervals([row])
+        for bad in (None, [], dict(probes, extra=0), {k:v for k,v in probes.items() if k != 'receipt'},
+                    dict(probes, counter=-0.5e-6), dict(probes, counter=False), dict(probes, guest_sleep=True),
+                    dict(probes, counter=float('nan')), dict(probes, counter=float('inf')),
+                    dict(probes, counter=10**400), dict(probes, counter=1e308, peer_boot=1e308)):
+            row['verification_seconds'] = bad
+            with self.subTest(bad=bad), self.assertRaises(observer.Gap):
+                observer.check_verification_intervals([row])
+
     def test_progress_count_and_redaction(self):
         self.fixture()
         for i in range(960):

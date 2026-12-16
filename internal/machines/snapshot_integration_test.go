@@ -59,7 +59,7 @@ func snapshotStopFixture(t *testing.T, s *Store, ctx context.Context, cert *x509
 	t.Helper()
 	var e error
 	running := runtimeReport(*c, "running", true)
-	if c.Action == "machine.restore" {
+	if c.Action == "machine.restore" || c.Action == "machine.restore.publication" {
 		// A fork cannot start before its snapshot was captured.
 		running.Status.StartedAt = running.ObservedAt
 	}
@@ -104,18 +104,23 @@ func snapshotReady(t *testing.T, s *Store, ctx context.Context, cert *x509.Certi
 	if e != nil || replay {
 		t.Fatal("create", r, e)
 	}
+	return completeAdmittedSnapshot(t, s, ctx, cert, r)
+}
+
+func completeAdmittedSnapshot(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, r Snapshot) Snapshot {
+	t.Helper()
 	// The command timestamp comes from PostgreSQL, which may run in a VM with
 	// a different wall clock than this test process. This synthetic completion
 	// must follow its issued command, independent of the caller's clock.
 	m := hostruntime.SnapshotManifest{Version: 1, Command: r.Command, Consistency: "offline", Durability: "local_ready", Root: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("a", 64)}, Data: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("b", 64)}, CreatedAt: r.Command.IssuedAt.Add(time.Millisecond)}
 	result := hostruntime.SnapshotResult{Version: 1, OperationID: r.CreateOperationID, CommandSHA256: r.Command.SHA256(), SnapshotID: r.ID, State: "ready", Manifest: &m, ManifestSHA256: m.SHA256()}
-	if e = result.ValidateFor(r.Command); e != nil {
+	if e := result.ValidateFor(r.Command); e != nil {
 		t.Fatal("invalid synthetic snapshot completion", e)
 	}
-	if _, _, e = s.CompleteSnapshot(ctx, cert, result); e != nil {
+	if _, _, e := s.CompleteSnapshot(ctx, cert, result); e != nil {
 		t.Fatal("completion", e)
 	}
-	r, e = s.GetSnapshot(ctx, "operator", "project", r.ID)
+	r, e := s.GetSnapshot(ctx, "operator", "project", r.ID)
 	if e != nil {
 		t.Fatal(e)
 	}

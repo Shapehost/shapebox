@@ -83,8 +83,9 @@ class Inventory(unittest.TestCase):
 
     def check_runtime_files(self, rebuild):
         # Pin small synthetic files instead of shipping binaries to CI.
-        builds = 'desktop-rebuild-2026-12-15' if rebuild else 'desktop-rebuild-2026-12-14'
-        suffix = '-4b4fd2469-2026-12-15.spdx.json' if rebuild else '-5c2bfd537-2026-12-14.spdx.json'
+        revision, day, _, _ = guest_spdx.selection(rebuild)
+        builds = 'desktop-rebuild-' + day
+        suffix = f'-{revision}-{day}.spdx.json'
         (self.root / builds).mkdir()
         for label in 'abmn':
             relative = Path(builds) / ('check-' + label + '.txt')
@@ -109,7 +110,7 @@ class Inventory(unittest.TestCase):
             (self.root / name).write_bytes(payload)
             pins[template] = inv.sha(payload)
             files.append(self.root / name)
-        key = 'REBUILD_DOCUMENTS' if rebuild else 'IMAGE_DOCUMENTS'
+        key = {False: 'IMAGE_DOCUMENTS', True: 'REBUILD_DOCUMENTS', '099cfea86': 'DOCUMENTS_099CFEA86'}[rebuild]
         with patch.object(guest_spdx, 'HISTORICAL', inv.sha(raw)), patch.object(guest_spdx, key, pins):
             result = guest_spdx.checked_runtime(self.root, self.root, agent, rebuild)
             self.assertEqual([p['name'] for p in result['packages']], ['kernel', 'firecracker', 'jailer', 'guest-agent'])
@@ -256,6 +257,58 @@ class Inventory(unittest.TestCase):
             with self.subTest(label=label), self.assertRaises(inv.EvidenceError):
                 guest_spdx.companion(self.root, True)
             shutil.copyfile(EVIDENCE / builds.name / name, builds / name)
+
+    def test_dec16_runtime_and_disk_files(self):
+        self.check_runtime_files('099cfea86')
+
+    def test_dec16_reproduces_both_image_documents(self):
+        builds = EVIDENCE / 'desktop-rebuild-2026-12-16'
+        command = [sys.executable, '-IB', HERE / 'guest_spdx.py', '--companion', EVIDENCE, '--rebuild-099cfea86']
+        raw = subprocess.check_output(command, timeout=10)
+        self.assertEqual(inv.decode(raw), guest_spdx.companion(EVIDENCE, '099cfea86'))
+        self.assertEqual(raw, (EVIDENCE / 'rel12-disks-099cfea86-2026-12-16.spdx.json').read_bytes())
+        parts = {p['name']: p for p in inv.decode(raw)['packages']}
+        for kind, args in [
+            ('minimal', [builds / 'check-m.txt', builds / 'check-n.txt', '--pins',
+                         *guest_spdx.PAIRS_099CFEA86['minimal'].values(), '--records', builds / 'm', builds / 'n', '--spdx']),
+            ('desktop', [builds, EVIDENCE / 'm3-desktop-integration']),
+        ]:
+            doc = subprocess.check_output([sys.executable, '-IB', HERE / (kind + '_guest_inventory.py'), *args],
+                                          timeout=10)
+            self.assertEqual(inv.sha(doc), guest_spdx.DOCUMENTS_099CFEA86[kind])
+            self.assertEqual(doc, (EVIDENCE / f'rel12-{kind}-099cfea86-2026-12-16.spdx.json').read_bytes())
+            by_id = {p['SPDXID']: p for p in inv.decode(doc)['packages']}
+            self.assertEqual(parts[f'linux-{kind}-root.ext4']['checksums'],
+                             by_id['SPDXRef-' + kind.capitalize()]['checksums'])
+            self.assertEqual(by_id['SPDXRef-guest-agent']['checksums'], [dict(
+                algorithm='SHA256', checksumValue='5214cae0ba696b202422da2e9e34975384a8b8d9f57d165defe4036bf96beb7c')])
+
+    def test_dec16_refuses_mixed_receipts(self):
+        builds = self.root / 'desktop-rebuild-2026-12-16'
+        builds.mkdir()
+        record = 'rel12-guest-inventory-2026-12-14.json'
+        shutil.copyfile(EVIDENCE / record, self.root / record)
+        for label in 'abmn':
+            name = 'check-' + label + '.txt'
+            shutil.copyfile(EVIDENCE / builds.name / name, builds / name)
+        expected = guest_spdx.companion(EVIDENCE, '099cfea86')
+        self.assertEqual(guest_spdx.companion(self.root, '099cfea86'), expected)
+        for label in 'abmn':
+            name = 'check-' + label + '.txt'
+            shutil.copyfile(EVIDENCE / 'desktop-rebuild-2026-12-15' / name, builds / name)
+            with self.subTest(label=label), self.assertRaises(inv.EvidenceError):
+                guest_spdx.companion(self.root, '099cfea86')
+            shutil.copyfile(EVIDENCE / builds.name / name, builds / name)
+
+    def test_rebuild_selection_never_combines_or_defaults_unknown_records(self):
+        for options in [('--rebuild-4b4fd2469', '--rebuild-099cfea86'), ('--rebuild-unknown',),
+                        ('--rebuild-4',), ('--rebuild-099cfea8',)]:
+            result = subprocess.run([sys.executable, '-IB', HERE / 'guest_spdx.py', '--companion', EVIDENCE,
+                                     *options], capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(result.stdout)
+        with self.assertRaises(inv.EvidenceError):
+            guest_spdx.companion(EVIDENCE, 'unknown')
 
     def test_check_runtime_cli_never_falls_back_to_record_only(self):
         (self.root / 'vmlinux').write_bytes(b'wrong')

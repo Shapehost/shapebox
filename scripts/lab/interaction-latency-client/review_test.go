@@ -16,7 +16,7 @@ func TestReviewLoopbackTerminal(t *testing.T) {
 	if code != 0 || invoke([]string{"--check-terminal-receipt", "5"}, strings.NewReader(raw), &out) != 0 {
 		t.Fatal("valid client receipt refused")
 	}
-	var got terminalRanks
+	var got latencyRanks
 	if json.Unmarshal(out.Bytes(), &got) != nil || got.Count != 5 || got.P50 != r.Summary.P50NS || got.P95 != r.Summary.MaxNS || got.P99 != r.Summary.P99NS || strings.Contains(out.String(), g.srv.URL) {
 		t.Fatal("unexpected output", out.String())
 	}
@@ -41,7 +41,7 @@ func TestReviewTerminalRanksAndEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := reviewTerminal(bytes.NewReader(data), 100); !ok || got != (terminalRanks{100, 50000, 95000, 99000}) {
+	if got, ok := reviewTerminal(bytes.NewReader(data), 100); !ok || got != (latencyRanks{100, 50000, 95000, 99000}) {
 		t.Fatal(got, ok)
 	}
 	for name, change := range map[string]func(*Receipt){

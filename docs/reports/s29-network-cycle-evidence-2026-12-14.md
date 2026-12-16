@@ -143,3 +143,49 @@ and 3.13.13, including replay with the nested collection removed and
 public hashes recomputed. The wider network suite on 3.11 passed 95
 tests and skipped five that require a root-owned Linux bundle. No
 installed run or witness was involved.
+
+## Joint clock observations, 16 December 2026
+
+At `1a3ba6209` the controller accepted five synthetic reports whose
+counter and writer clocks each passed separately. Four reports placed
+overlapping host observation intervals at different points in the run.
+In the fifth, the writer reported a guest time one second earlier than
+the immediately preceding counter reading, within its own tolerance.
+
+[Controller acceptance and offline replay](../../scripts/lab/checkpoint_network_cycle_evidence.py)
+now follow the [managed fixture](../../scripts/lab/managed_checkpoint_fixture.py).
+It reads the counter once at startup. Each cycle then records the active
+writer before suspend, the counter after resume and the writer after
+resume. The next cycle carries forward the previous counter reading
+without taking a new sample. Successive host intervals must finish by
+the start of the next probe. Guest seconds may repeat but cannot decrease.
+
+The focused command above passed 39 tests on CPython 3.11.15, 3.12.13
+and 3.13.13, including all five refusals, replay of an overlap with public
+digests recomputed and successful synthetic 2- and 100-cycle runs.
+On 3.12.13, `python3 -B -W error -m unittest discover -p 'test_checkpoint_network*.py'`
+from `scripts/lab` passed 101 tests and skipped five requiring a root-owned
+Linux bundle. This checks recorded sample order only. It cannot establish
+clock stability between probes, actual correction after pause or recovery
+of an installed session. M0-08 remains open.
+
+## Joint workload startup, 16 December 2026
+
+At `07ba3d795` the controller accepted synthetic reports that assigned
+the writer's PID to the counter, started the counter after the writer,
+or recorded sequence one as the first advancing network receipt.
+The [managed fixture](../../scripts/lab/managed_checkpoint_fixture.py)
+starts the counter first. The [network strategy](../../scripts/lab/checkpoint_network_fixture.py)
+starts the client and observes two positive, increasing sequences before
+delegating to the disk writer. All three services run in the same guest.
+
+Controller acceptance and replay now require three distinct guest PIDs,
+ordered process start ticks and a first retained sequence of at least two.
+The checks allow equal start ticks and do not infer start order from PID
+numbers. They check consistency of the retained evidence. The first
+unrecorded network observation cannot be reconstructed from the report.
+
+The focused suite passed 42 tests on CPython 3.11.15, 3.12.13 and 3.13.13.
+On 3.12.13 the wider network suite passed 104 tests and skipped five
+requiring a root-owned Linux bundle. Both runs used synthetic evidence.
+M0-08 still needs installed evidence.

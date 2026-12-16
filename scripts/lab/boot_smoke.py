@@ -123,15 +123,24 @@ def present(path):
     return True
 
 
+def verify_inputs(directory, pins, label):
+    for name, expected in pins.items():
+        if digest(directory / name) != expected:
+            raise RuntimeError(label + ' checksum mismatch: ' + name)
+
+
 def boot(options, lock):
     require_lab()
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    for name, expected in PINS.items():
-        if digest(RUNTIME / name) != expected:
-            raise RuntimeError('Runtime checksum mismatch: ' + name)
+    verify_inputs(RUNTIME, PINS, 'Runtime')
     if digest(BUSYBOX) != BUSYBOX_SHA:
         raise RuntimeError('BusyBox checksum mismatch')
-    manifest = json.loads((Path(__file__).with_name('artifacts.json')).read_text())
+    manifest_bytes = Path(__file__).with_name('artifacts.json').read_bytes()
+    manifest = json.loads(manifest_bytes)
+    staged = {'boot_smoke.py': digest(__file__),
+              'lab_identity.py': digest(Path(__file__).with_name('lab_identity.py')),
+              'network.py': digest(Path(__file__).with_name('network.py')),
+              'artifacts.json': hashlib.sha256(manifest_bytes).hexdigest()}
     kernel = BASE / 'artifacts' / manifest['kernel']['filename']
     if digest(kernel) != manifest['kernel']['sha256']:
         raise RuntimeError('Kernel checksum mismatch')
@@ -148,7 +157,8 @@ def boot(options, lock):
     network = RestrictedNetwork(ident, lock) if options.network else None
     namespace_path = network.namespace_path if network else str(NETNS / ident)
     result = {'id': ident, 'passed': False, 'kernel': manifest['kernel'],
-              'harness_sha256': digest(__file__), 'host_kernel': os.uname().release}
+              'harness_sha256': staged['boot_smoke.py'], 'staged_sha256': staged,
+              'host_kernel': os.uname().release}
     try:
         if present(cg) or present(Path(namespace_path)):
             raise RuntimeError('Run cgroup or namespace already exists')
@@ -214,7 +224,7 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
             os.chown(p, 61000, 61000)
         if network:
             network.setup()
-            result['network_helper_sha256'] = digest(Path(__file__).with_name('network.py'))
+            result['network_helper_sha256'] = staged['network.py']
         else:
             run('ip', 'netns', 'add', ident)
             net_created = True
@@ -225,6 +235,13 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
                '--cgroup', 'memory.max=805306368', '--cgroup', 'cpu.max=100000 100000',
                '--cgroup', 'pids.max=64', '--', '--config-file', '/config.json', '--api-sock', '/api.socket']
         with open(report_dir / 'serial.log', 'wb') as serial:
+            # Staging and network setup can outlive the initial checks. Do
+            # not launch on changed bytes or claim a leaf created meanwhile.
+            verify_inputs(jail, result['prelaunch_sha256'], 'Launch file')
+            verify_inputs(Path(__file__).parent, staged, 'Harness')
+            verify_inputs(RUNTIME, PINS, 'Runtime')
+            if present(cg):
+                raise RuntimeError('Run cgroup appeared during setup')
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=serial, stderr=subprocess.STDOUT)
             deadline = time.monotonic() + 45
             while time.monotonic() < deadline:
@@ -307,14 +324,26 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
         except OSError as exc:
             runtime_gone = False
             cleanup_errors.append('cgroup inspection failed; retaining runtime files: ' + repr(exc))
+        # An empty cgroup.procs is a point-in-time observation. Require
+        # successful removal before releasing network protection or files.
+        if runtime_gone and has_cgroup:
+            if proc is None:
+                runtime_gone = False
+                cleanup_errors.append('unconfirmed cgroup ownership; retaining namespace and runtime files')
+            else:
+                try:
+                    cg.rmdir()
+                    if present(cg):
+                        raise RuntimeError('cgroup still present')
+                except Exception as exc:
+                    runtime_gone = False
+                    cleanup_errors.append('cgroup removal unverified; retaining namespace and runtime files: ' + repr(exc))
         if runtime_gone:
             actions = []
             if network:
                 actions.append(('restricted network', network.cleanup))
             if net_created:
                 actions.append(('network namespace', lambda: run('ip', 'netns', 'del', ident)))
-            if has_cgroup and proc is not None:
-                actions.append(('cgroup', cg.rmdir))
             if work_created:
                 actions.append(('run files', lambda: shutil.rmtree(work)))
             for name, action in actions:
@@ -337,7 +366,7 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
             result['cleanup_errors'] = cleanup_errors
         (report_dir / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
         # Never relay error text, guest responses or arbitrary manifest fields.
-        summary = {k: result[k] for k in ('id', 'passed', 'cleanup_verified', 'harness_sha256',
+        summary = {k: result[k] for k in ('id', 'passed', 'cleanup_verified', 'harness_sha256', 'staged_sha256',
                    'guest_agent_sha256', 'network_helper_sha256', 'prelaunch_sha256',
                    'data_disk_write_verified', 'jail_and_limits_verified', 'vsock_roundtrip_verified',
                    'restricted_network_verified') if k in result}

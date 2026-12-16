@@ -408,14 +408,15 @@ func pipeDisplay(t *testing.T, s *rfbServer) (*display, error) {
 
 func TestRFBHandshakeRefusals(t *testing.T) {
 	for name, s := range map[string]*rfbServer{
-		"version":   {w: 64, h: 64, bpp: 32, version: "RFB 003.003\n"},
-		"no none":   {w: 64, h: 64, bpp: 32, noNone: true},
-		"sec fail":  {w: 64, h: 64, bpp: 32, secFail: true},
-		"too wide":  {w: maxDesktopWidth + 1, h: 64, bpp: 32},
-		"too tall":  {w: 64, h: maxDesktopHeight + 1, bpp: 32},
-		"zero":      {w: 0, h: 64, bpp: 32},
-		"bpp 24":    {w: 64, h: 64, bpp: 24},
-		"long name": {w: 64, h: 64, bpp: 32, nameLen: 257},
+		"version":    {w: 320, h: 64, bpp: 32, version: "RFB 003.003\n"},
+		"no none":    {w: 320, h: 64, bpp: 32, noNone: true},
+		"sec fail":   {w: 320, h: 64, bpp: 32, secFail: true},
+		"too wide":   {w: maxDesktopWidth + 1, h: 64, bpp: 32},
+		"too tall":   {w: 320, h: maxDesktopHeight + 1, bpp: 32},
+		"too narrow": {w: minDesktopWidth - 1, h: 64, bpp: 32},
+		"zero":       {w: 0, h: 64, bpp: 32},
+		"bpp 24":     {w: 320, h: 64, bpp: 24},
+		"long name":  {w: 320, h: 64, bpp: 32, nameLen: 257},
 	} {
 		if _, e := pipeDisplay(t, s); e == nil {
 			t.Error(name, "accepted")

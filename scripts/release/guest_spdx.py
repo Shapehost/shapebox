@@ -79,6 +79,28 @@ REBUILD_DOCUMENTS = {
 }
 
 
+PAIRS_099CFEA86 = {
+    'minimal': {'m': 'de460ad2554d3dcdd6e4d165b4c3a2e85e0887978156fd93f60f0152df965b21',
+                'n': '78123f5d2910f859ece7be4216cfaba6ac39a174f8365fcc10084fed0b98cbde'},
+    'desktop': {'a': '26160c58f17bf3051f033821c466aa41f1792d55f3626ed4d971e6eaa18bbeda',
+                'b': '0edfeab0822add6e81419bb5522f67fb5c7ac9363dae48ef9f4ecdf60d2361c0'},
+}
+DOCUMENTS_099CFEA86 = {
+    'minimal': 'c4152bca8c01c7a803d2d3505cb9d5ba7f5344758464e5de09eee3d91f53df16',
+    'desktop': 'c3eef963385af97c404afe4b3666db47f4a3f368bd621112ec25e3580faac4a0',
+}
+
+
+def selection(rebuild):
+    # Preserve the original boolean selectors for existing Python callers.
+    if rebuild is False:
+        return '5c2bfd537', '2026-12-14', PAIRS, IMAGE_DOCUMENTS
+    if rebuild is True:
+        return '4b4fd2469', '2026-12-15', REBUILD_PAIRS, REBUILD_DOCUMENTS
+    require(rebuild == '099cfea86', 'unknown image build')
+    return '099cfea86', '2026-12-16', PAIRS_099CFEA86, DOCUMENTS_099CFEA86
+
+
 def companion(evidence, rebuild=False):
     packages = []
 
@@ -88,10 +110,10 @@ def companion(evidence, rebuild=False):
                              filesAnalyzed=False, downloadLocation='NOASSERTION', copyrightText='NOASSERTION',
                              licenseDeclared='NOASSERTION', licenseConcluded='NOASSERTION', **extra))
 
-    builds = evidence / ('desktop-rebuild-2026-12-15' if rebuild else 'desktop-rebuild-2026-12-14')
-    revision = '4b4fd2469' if rebuild else '5c2bfd537'
+    revision, day, records, _ = selection(rebuild)
+    builds = evidence / ('desktop-rebuild-' + day)
     require(not builds.is_symlink() and not evidence.is_symlink(), 'invalid evidence directory')
-    for template, pins in (REBUILD_PAIRS if rebuild else PAIRS).items():
+    for template, pins in records.items():
         pairs = set()
         for label, digest in pins.items():
             raw = read(builds / ('check-' + label + '.txt'), 8192)
@@ -121,7 +143,7 @@ def companion(evidence, rebuild=False):
                 documentDescribes=[p['SPDXID'] for p in packages], packages=packages)
 
 
-# Both retained builds use the same fixed image sizes. Read only the
+# All retained builds use the same fixed image sizes. Read only the
 # expected bytes plus one EOF check, even if a file grows during hashing.
 DISK_BYTES = {'minimal': {'root.ext4': 2 << 30, 'data.ext4': 1 << 30},
               'desktop': {'root.ext4': 4 << 30, 'data.ext4': 1 << 30}}
@@ -161,8 +183,8 @@ def checked_runtime(evidence, runtime_dir, agent, rebuild=False, disks=None):
 
     agent_hash = sha(read(agent, 32 << 20))
     agents = {}
-    documents = REBUILD_DOCUMENTS if rebuild else IMAGE_DOCUMENTS
-    suffix = '-4b4fd2469-2026-12-15.spdx.json' if rebuild else '-5c2bfd537-2026-12-14.spdx.json'
+    revision, day, _, documents = selection(rebuild)
+    suffix = f'-{revision}-{day}.spdx.json'
     for template, pin in documents.items():
         raw = read(evidence / ('rel12-' + template + suffix))
         require(sha(raw) == pin, 'unexpected image inventory')
@@ -203,14 +225,17 @@ def checked_runtime(evidence, runtime_dir, agent, rebuild=False, disks=None):
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--companion', type=Path, required=True, metavar='EVIDENCE_DIRECTORY')
     parser.add_argument('--check-runtime', nargs=2, type=Path, metavar=('RUNTIME_DIRECTORY', 'GUEST_AGENT'),
                         help='verify vmlinux, firecracker, jailer and the guest agent')
     parser.add_argument('--check-disks', nargs=2, type=Path, metavar=('MINIMAL_DIRECTORY', 'DESKTOP_DIRECTORY'),
                         help='also read root.ext4 and data.ext4 in each directory with --check-runtime')
-    parser.add_argument('--rebuild-4b4fd2469', dest='rebuild', action='store_true',
+    builds = parser.add_mutually_exclusive_group()
+    builds.add_argument('--rebuild-4b4fd2469', dest='rebuild', action='store_true',
                         help='use the 15 December disk pairs and both guest inventories')
+    builds.add_argument('--rebuild-099cfea86', dest='rebuild', action='store_const', const='099cfea86',
+                        help='use the 16 December disk pairs and both guest inventories')
     args = parser.parse_args()
     if args.check_disks and not args.check_runtime:
         parser.error('--check-disks requires --check-runtime')

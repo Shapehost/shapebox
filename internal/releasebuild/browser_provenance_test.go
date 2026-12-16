@@ -18,6 +18,7 @@ func TestBrowserVersionEvidence(t *testing.T) {
 		"manifest-trailer", "duplicate-file", "duplicate-field", "wrong-case",
 		"wrong-package", "malformed-version", "extra-file", "large-manifest",
 		"duplicate-provenance", "provenance-trailer", "multiple-pako", "partial-pako", "large-pako",
+		"bare-pako", "wrong-upstream", "missing-period", "prefixed-pako",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
@@ -85,6 +86,14 @@ func TestBrowserVersionEvidence(t *testing.T) {
 				readme += strings.Replace(readme, "1.0.3", "1.0.4", 1)
 			case "partial-pako":
 				readme = strings.Replace(readme, "1.0.3", "1.0.3-extra", 1)
+			case "bare-pako":
+				readme = "based on pako version 1.0.3\n"
+			case "wrong-upstream":
+				readme = strings.Replace(upstream, "github.com/nodeca/pako", "example.org/nodeca/pako", 1)
+			case "missing-period":
+				readme = strings.Replace(upstream, "1.0.3.", "1.0.3", 1)
+			case "prefixed-pako":
+				readme = strings.Replace(upstream, "https://", "not https://", 1)
 			case "large-pako":
 				readme = upstream + strings.Repeat(" ", limit+1-len(upstream))
 			}
@@ -111,4 +120,20 @@ func TestBrowserVersionEvidence(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestVendoredBrowserVersionEvidence(t *testing.T) {
+	components, err := vendoredComponents(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range components {
+		if c.Name == "pako" {
+			if c.Version != "1.0.3" || c.Source != "https://github.com/nodeca/pako" {
+				t.Fatalf("review changed pako attribution: %s %s", c.Source, c.Version)
+			}
+			return
+		}
+	}
+	t.Fatal("missing bundled pako")
 }

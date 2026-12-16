@@ -103,6 +103,30 @@ class ReplayTests(unittest.TestCase):
         for parent in parents:
             row = row[parent]
         del row[key]
+        self.check_resealed_report(report, reason)
+
+    def test_replay_refuses_resealed_shared_guest_pid(self):
+        report = json.loads((self.directory/'lab-result.json').read_bytes())
+        product = report['linux_product_candidate']
+        writer = product['checkpoint_io_reliability']['cycles'][0]['before']
+        for cycle in product['managed_checkpoint']['cycles']:
+            for phase in ('before', 'after'):
+                cycle[phase]['pid'] = writer['pid']
+        self.check_resealed_report(report, 'joint process startup')
+
+    def test_replay_requires_initial_network_progress(self):
+        report = json.loads((self.directory/'lab-result.json').read_bytes())
+        report['linux_product_candidate']['checkpoint_network']['cycles'][0]['before'] = controller.client(1)
+        self.check_resealed_report(report, 'initial network progress')
+
+    def test_replay_refuses_resealed_overlapping_probes(self):
+        report = json.loads((self.directory/'lab-result.json').read_bytes())
+        product = report['linux_product_candidate']
+        start = product['checkpoint_io_reliability']['cycles'][0]['before']['host_before']
+        product['managed_checkpoint']['cycles'][0]['before']['host_after'] = start + 1
+        self.check_resealed_report(report, 'managed probe order')
+
+    def check_resealed_report(self, report, reason):
         raw = replay.wire(report)
         (self.directory/'lab-result.json').write_bytes(raw)
         acceptance, terminal = self.directory/'acceptance.json', self.directory/'terminal-client.json'

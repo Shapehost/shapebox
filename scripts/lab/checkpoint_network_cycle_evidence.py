@@ -105,6 +105,7 @@ def check_cycles(product, proof):
     checkpoints, operations, assignments = set(), set(), set()
     previous_network = None
     prior = process = payload_size = None
+    last_probe = None
     sequence = length = 0
     for i, (cycle, net) in enumerate(zip(managed['cycles'], network['cycles']), 1):
         runtime, machine = cycle['resume_runtime'], cycle['machine']
@@ -120,6 +121,16 @@ def check_cycles(product, proof):
                 and op == machine['current_operation_id'] == request['resume_operation_id']
                 and runtime['command_sha256'] == request['resume_command_sha256'], 'Cycle identity mismatch')
         check_counter(cycle, prior, request['guest_boot_id'])
+        # The managed counter is read before each writer probe. Its post-resume
+        # reading doubles as the next baseline, so only visit that sample once.
+        writer = product['checkpoint_io_reliability']['cycles'][i-1]
+        if last_probe is None:
+            last_probe = cycle['before']
+        for probe in (writer['before'], cycle['after'], writer['after']):
+            require(last_probe['host_after'] <= probe['host_before']
+                    and last_probe['unix_time'] <= probe['unix_time'],
+                    'Inconsistent managed probe order')
+            last_probe = probe
         previous_network = check_restore(net['network_restore'], runtime, net['before'], previous_network)
         assignments.add(machine['assignment_id'])
         checkpoints.add(checkpoint)
@@ -156,7 +167,17 @@ def check_cycles(product, proof):
                         and receipt[key] == digest(payload(run, seq, direction, size)),
                         'Invalid deterministic receipt')
             sequence, length, payload_size = seq, client['ledger_bytes'], size
+    # Each stream already pins its process across all cycles. The fixture
+    # starts three concurrent guest services, in this order, before suspend.
     first = network['cycles'][0]
+    counter = managed['cycles'][0]['before']
+    client = first['before']
+    writer = product['checkpoint_io_reliability']['cycles'][0]['before']
+    require(len({counter['pid'], client['pid'], writer['pid']}) == 3
+            and counter['start_ticks'] <= client['start_ticks'] <= writer['start_ticks'],
+            'Inconsistent joint process startup')
+    # suspend() reads a positive sequence, then waits for a newer one.
+    require(client['sequence'] >= 2, 'Missing initial network progress')
     require(first['before']['sequence'] <= proof['held_sequence'] <= first['after']['sequence'],
             'Held sequence outside first cycle')
     return sequence

@@ -186,6 +186,24 @@ def scalar(value):
     return value
 
 
+def check_verification_intervals(cycles):
+    # A single managed loop writes all rows. Older loops emitted no breakdown.
+    if not any('verification_seconds' in row for row in cycles):
+        return
+    fields = {'incarnation', 'guest_sleep', 'counter', 'primary_markers', 'peer_boot',
+              'peer_markers', 'receipt', 'bookkeeping', 'strategy_after_resume'}
+    for row in cycles:
+        probes = row.get('verification_seconds')
+        check(type(probes) is dict and probes.keys() == fields)
+        timing = row['timing_seconds']
+        try:
+            elapsed = scalar(timing['ready_and_verified']) - (scalar(timing['suspend']) + scalar(timing['resume']))
+            measured = math.fsum(scalar(v) for v in probes.values())
+        except OverflowError as exc:
+            raise Gap() from exc
+        check(elapsed >= 0 and math.isclose(elapsed, measured, rel_tol=0, abs_tol=1e-6))
+
+
 def process(sample):
     check(re.fullmatch('[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', sample['boot_id']))
     now = number(sample['unix_time'], 1)
@@ -235,6 +253,7 @@ def sequence(managed, workload, verified):
     operations = {owner}
     processes = set()
     last_counter = last_writer = previous_id = previous_runtime = node = None
+    check_verification_intervals(managed['cycles'])
     for i, (cycle, writer) in enumerate(zip(managed['cycles'], workload['cycles'], strict=True), 1):
         machine = cycle['machine']
         check(number(writer['cycle']) == i and machine['id'] == managed['machine_id']
