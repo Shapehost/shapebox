@@ -219,7 +219,11 @@ The planning baseline is local commit `b2451d8c31d976fb1fc10512e52e651671520a81`
 
 The [G0 review](../../reports/g0-gap-review-2026-12-14.md) maps all twelve
 M0 tasks to their evidence and outstanding decisions. It recommends
-holding the gate. The [Paris pair](../../reports/lw18-paris-inventory-2026-12-16.md) supplied the initial physical inventory. The human reviewer still needs installed measurements and the pool decision.
+holding the gate. The [Paris pair](../../reports/lw18-paris-inventory-2026-12-16.md)
+supplied the initial physical inventory. The [M0-12 decision inputs](../../reports/g0-decision-inputs-2026-12-16.md)
+separate Linux, Android, storage and checkpoint recommendations and
+apply the 24-hour limit including cleanup. Installed measurements, pool
+admission and all four human decisions remain pending.
 
 ## Dispatch package
 
