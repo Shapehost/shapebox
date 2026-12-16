@@ -300,7 +300,10 @@ func hold(ctx context.Context, ws *websocket.Conn, opened time.Time, input io.Re
 				<-remote
 				joined = true
 				released, e := release(transfer.ID)
-				if e != nil || (transfer.Command != nil && (released.Command == nil || *released.Command != *transfer.Command)) {
+				// The unfinished PUT release must omit its allocation descriptor
+				// (terminalRelease). Keep the original request pin intact.
+				if e != nil || released.ID != transfer.ID || released.Input != transfer.Input ||
+					(transfer.Command != nil && (released.Command == nil || *released.Command != *transfer.Command)) {
 					return invalid
 				}
 				return out.Encode(map[string]any{"event": "released", "transfer": released})
@@ -368,6 +371,9 @@ func run() error {
 	}
 	t, e = c.FileTransferAction(ctx, *project, *machine, t.ID, "prepare")
 	if e != nil || t.Phase != "allocated" || t.Command == nil || t.Descriptor == nil {
+		return invalid
+	}
+	if e = c.PinFileTransfer(*request, *project, *machine, t); e != nil {
 		return invalid
 	}
 	ws, opened, e := openStream(ctx, *origin, *ca, *state, *project, *machine, t)

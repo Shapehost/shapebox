@@ -113,6 +113,18 @@ func send(ctx context.Context, ws *websocket.Conn, packets []packet) error {
 	}
 	return nil
 }
+
+func prepareUpload(ctx context.Context, c *userclient.Client, request, project, machine, id string) (userclient.FileTransfer, error) {
+	t, err := c.FileTransferAction(ctx, project, machine, id, "prepare")
+	if err != nil || t.Phase != "allocated" {
+		return userclient.FileTransfer{}, invalid
+	}
+	if err = c.PinFileTransfer(request, project, machine, t); err != nil {
+		return userclient.FileTransfer{}, invalid
+	}
+	return t, nil
+}
+
 func run() error {
 	mode := flag.String("case", "", "fixed integrity case")
 	origin := flag.String("origin", "", "TLSloopback")
@@ -147,8 +159,8 @@ func run() error {
 	if e = out.Encode(map[string]any{"stage": "admitted", "transfer": t}); e != nil {
 		return e
 	}
-	t, e = c.FileTransferAction(ctx, *project, *machine, t.ID, "prepare")
-	if e != nil || t.Phase != "allocated" {
+	t, e = prepareUpload(ctx, c, *request, *project, *machine, t.ID)
+	if e != nil {
 		return invalid
 	}
 	s, e := loadSession(filepath.Join(*state, "session.json"), *origin)
