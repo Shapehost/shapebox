@@ -413,13 +413,11 @@ Private files (sessions, CA, passwords, tickets, shapebox state) stay in
 
 ## Pins of the M1 follow-on files
 
-**P-PINS published.** The reviewed R3 source
-merged in #1177 at `0857e2bb17ba7356fd33e118b2b9d48d30f73a2d`.
-All five pins merged separately in #1178 at
-`54c9bdc081623763980a639b056d5711487d32a6`.
-The source precedes the pin publication in Git history. The previous publication (source #1073 at
-`505382c842d1145806ae4014d957c1502d368ff2`, pins #1077 at
-`d3639ae8a476e9598978b2a531826567899ef444`) covers the earlier files only.
+**P-PINS pending.** Do not dispatch these payloads. The R3 observer
+now refuses incomplete snapshots, including identical failures on both
+reads. If the final read fails, preserve temporary objects for review.
+Recompute all five digests after the reviewed source merge and publish
+them separately. Earlier pins cannot authorize this revision.
 
 After publication, set `SOURCE_MERGE` and `PINS_MERGE` to the new reviewed
 merge commits. From the clean checkout require all three commands to succeed.
@@ -434,6 +432,24 @@ The [offline check](../reports/m1-followon-publication-2026-12-14.md)
 covers the earlier payloads. If a pinned file changes, restore the
 placeholders and set `AWAITING = True`. After source merge, publish the
 new pins in a separate PR. Update both merge references here after it lands.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/m1_followon/m1f-restart.sh` (R2, mutating) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f-installer-negative.sh` (R3, refused mutation) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f-revoked.sh` (R4 watch read-only; start mutating) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f_live.py` (Mac, shapebox) | `<pinned at merge>` |
+| `scripts/lab/test_m1_followon.py` (fake-tree tests) | `<pinned at merge>` |
+
+## Historical pins from PR 1178
+
+**Historical publication only.** The reviewed R3 source
+merged in #1177 at `0857e2bb17ba7356fd33e118b2b9d48d30f73a2d`.
+All five pins merged separately in #1178 at
+`54c9bdc081623763980a639b056d5711487d32a6`.
+The source precedes the pin publication in Git history. The previous publication (source #1073 at
+`505382c842d1145806ae4014d957c1502d368ff2`, pins #1077 at
+`d3639ae8a476e9598978b2a531826567899ef444`) covers the earlier files only.
 
 | File | SHA-256 |
 | --- | --- |
