@@ -48,10 +48,18 @@ func run(args []string, out io.Writer) (int, error) {
 	baseline := flags.String("baseline", "", "inventory-compare: baseline inventory file")
 	final := flags.String("final", "", "inventory-compare: final inventory file")
 	var gap, spread time.Duration
+	var requireOverlap bool
 	if args[0] == "plan" {
 		flags.DurationVar(&spread, "start-spread", 0, "time between first and last steady start")
 	}
 	if args[0] == "report" || args[0] == "combine" {
+		flags.BoolFunc("require-snapshot-pressure-overlap", "require overlapping client snapshot waits during pressure", func(raw string) error {
+			if requireOverlap || raw != "true" {
+				return errors.New("invalid or duplicate overlap requirement")
+			}
+			requireOverlap = true
+			return nil
+		})
 		flags.Func("coverage-72h-max-gap", "require 72h shared coverage with this maximum scrape gap", func(raw string) error {
 			d, err := time.ParseDuration(raw)
 			if err != nil || gap != 0 || d <= 0 || d >= 72*time.Hour {
@@ -79,6 +87,9 @@ func run(args []string, out io.Writer) (int, error) {
 		}
 		if gap != 0 {
 			r.Require72HourCoverage(gap)
+		}
+		if requireOverlap {
+			r.RequireSnapshotPressureOverlap()
 		}
 		if *outDir != "" {
 			for _, d := range runs {
@@ -166,6 +177,9 @@ func run(args []string, out io.Writer) (int, error) {
 		if gap != 0 {
 			r.Require72HourCoverage(gap)
 		}
+		if requireOverlap {
+			r.RequireSnapshotPressureOverlap()
+		}
 		if err = soak.WriteReport(runDir, r); err != nil {
 			return 2, err
 		}
@@ -209,7 +223,7 @@ func run(args []string, out io.Writer) (int, error) {
 	return 2, errors.New("unknown subcommand")
 }
 
-const usage = "use: run --config FILE | report --run DIR [--format md|json] [--coverage-72h-max-gap DURATION] | combine --run DIR --run DIR... [--out DIR] [--format md|json] [--coverage-72h-max-gap DURATION] | inventory --node NAME [--root DIR] [--out FILE] | inventory-compare --baseline FILE --final FILE | check-config --config FILE | plan --config FILE [--start-spread DURATION]"
+const usage = "use: run --config FILE | report --run DIR [--format md|json] [--coverage-72h-max-gap DURATION] [--require-snapshot-pressure-overlap] | combine --run DIR --run DIR... [--out DIR] [--format md|json] [--coverage-72h-max-gap DURATION] [--require-snapshot-pressure-overlap] | inventory --node NAME [--root DIR] [--out FILE] | inventory-compare --baseline FILE --final FILE | check-config --config FILE | plan --config FILE [--start-spread DURATION]"
 
 // geteuid is os.Geteuid; tests replace it.
 var geteuid = os.Geteuid

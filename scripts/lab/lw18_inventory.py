@@ -150,10 +150,20 @@ def storage(data):
     check(len(os_disks) == 1 and os_disks[0]['type'] == 'disk' and os_disks[0] is not disk
           and disk is parent and disk['type'] == 'disk', 'unknown or overlapping OS disk')
     serial = data['serial'].strip()
-    os_serial = (os_disks[0]['serial'] or '').strip()
-    check(all(value.casefold() not in ('', 'unknown', 'none', 'n/a') and value.strip('0')
-              for value in (serial, os_serial)) and os_serial.casefold() != serial.casefold()
-          and disk['kname'] == data['disk'], 'ambiguous physical disks')
+    # A spare on one host may be the OS or data drive on its peer. Include
+    # every whole disk, not partitions or logical volumes under the disk.
+    serials = set()
+    for node, _ in nodes.values():
+        kind = node.get('type')
+        check(isinstance(kind, str) and kind and kind.strip() == kind, 'missing or malformed block type')
+        if kind != 'disk':
+            continue
+        value = node.get('serial')
+        check(isinstance(value, str), 'missing disk serial')
+        value = value.strip().casefold()
+        check(value not in ('', 'unknown', 'none', 'n/a') and value.strip('0')
+              and value not in serials, 'ambiguous physical disks')
+        serials.add(value)
     # A virtual controller can advertise PCIe and NVMe. These are negative
     # indicators only. Independent physical inventory remains mandatory.
     vendor = data['pci_vendor'].strip()
@@ -165,14 +175,15 @@ def storage(data):
     check(data['transport'].strip() == 'pcie' and disk['tran'] == 'nvme'
           and disk['rota'] is False and disk['ro'] is False and type(disk['size']) is int
           and disk['size'] >= 500_000_000_000, 'unsupported NVMe transport or size')
-    check(disk['maj:min'] == data['dev'].strip() and disk['serial'].strip() == serial
+    check(disk['kname'] == data['disk'] and disk['maj:min'] == data['dev'].strip()
+          and disk['serial'].strip() == serial
           and disk['model'].strip() == data['model'].strip()
           and (disk['rev'] is None or disk['rev'].strip() == data['firmware_rev'].strip())
           and sum((n['serial'] or '').strip().casefold() == serial.casefold() for n, _ in nodes.values()) == 1,
           'inconsistent or shared device identity')
     check(not disk.get('children') and disk['mountpoints'] == [None]
           and disk['fstype'] is None and disk['pttype'] is None, 'data device already in use')
-    return disk, {os_serial.casefold(), serial.casefold()}
+    return disk, serials
 
 
 def processors(raw):

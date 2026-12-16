@@ -608,3 +608,58 @@ machines and nodeteardown passed.
 The descriptor covers one confirmation. This leaves independent custody,
 installed recovery and a fresh check immediately before apply unproven.
 Inventory-backed apply stays disabled.
+
+## Original plan commitment held by the supervisor
+
+At `e4d067283` the first reviewer sent a separate commitment over all
+nine plan fields to the SQL supervisor. The second reviewer could not
+supply that reference through the challenge. The issuer checked the
+reference before and after each witnessed SQL scan on both sides of signing.
+The paired fixture refused changes to individual fields, absent or
+unreadable custody, and drift during signing. A change visible only on
+the second read stopped signing. A change visible only on the fourth
+read prevented release of the signed response.
+
+The six top-level joint tests passed in 21.877 seconds, including the
+ordinary restart case. The host used the race detector. PostgreSQL 16
+stopped after the run. Linux ARM64 integration vet passed for machines,
+nodeteardown and hostruntime. The supervisor kept the reference in
+memory. Durable independent custody, recovery after process loss and
+the fresh locked check at apply remain open. No retained archive was
+accessed and inventory-backed apply stays disabled.
+
+## Signed custody file after a separate host writer exits
+
+The next [paired fixture](../../internal/machines/teardown_inventory_joint_integration_test.go)
+keeps the fifteen reviewer exchanges. The SQL supervisor receives the
+first review record digest and original plan commitment. It passes both
+pins and a digest of the expected paired observation to a
+[one-shot host writer](../../internal/machines/teardown_inventory_custody_integration_test.go).
+The writer signs those three fields with a disposable Ed25519 key, writes
+through an exclusively created descriptor, syncs and closes the file,
+and returns the public key separately. The supervisor waits for a successful
+exit, syncs the directory and verifies both pins on readback. Once the new
+Linux reviewer identifies the original installation, it receives the
+approved review and the reloaded record digest. The commitment stays on
+the supervisor side.
+
+Each custody check around the witnessed SQL scans reopens the host file
+without following a final symlink. The reader checks owner, mode 0600,
+single link, file identity, exact length, signature and observation scope.
+The fixture requires refusal for a wrong key or scope, a missing file,
+a byte-identical replacement and an altered commitment. Truncation during
+signing must suppress the response. The positive controls restore the
+original file and signed bytes and request fresh challenges.
+
+The earlier timings cover in-memory custody. This extension samples the
+file at each read. The live supervisor still supplies the trusted key,
+scope and file identity. Recovery after supervisor loss, power failure,
+independent custody and a fresh locked check immediately before apply
+remain open. Inventory-backed apply stays disabled. This fixture grants
+no authority to access or change retained archives.
+
+With the signed file, all six top-level tests in
+[the joint runner](../../scripts/lab/teardown-joint-test.sh) passed in
+22.405 seconds of Go test time with the host race detector, PostgreSQL 16
+and disposable Linux ARM64 fixtures. PostgreSQL stopped afterward.
+Linux ARM64 integration vet passed for machines and nodeteardown.

@@ -126,3 +126,44 @@ Lab01 remained off. The separate CI guest remained running and the
 matched twice after shutdown. The shared gate and backup reopened.
 [Installed persistence checks](m2-image-review-2026-12-16.md#installed-evidence-still-needed)
 and independent host qualification remain open.
+
+## Joint runtime and disk verification still required
+
+The separate disk readback and runtime comparison above did not produce
+an eight-package SPDX document. On an authorized offline host, identify
+the four original candidate directories from their build records. Keep
+the disks unmounted and read-only. Each directory must contain regular
+files named `root.ext4` and `data.ext4`. Check the two independent sets
+in this order, without reusing a directory for the second run.
+
+| Set | Minimal directory | Desktop directory |
+| --- | --- | --- |
+| First | `MINIMAL_M` = `candidate-u9YLNuHQ` | `DESKTOP_A` = `candidate-SDjdN59j` |
+| Second | `MINIMAL_N` = `candidate-csNuiDcw` | `DESKTOP_B` = `candidate-mk6JG2Yw` |
+
+Set those four variables to the corresponding absolute paths. Use the same
+`RUNTIME` and `AGENT` as in [inventory replay](#inventory-replay) and an
+empty output directory `OUT` outside the inputs. From the trusted checkout,
+run both comparisons and require identical output.
+
+```sh
+set -eu
+d=docs/reports/evidence
+python3 -IB scripts/release/guest_spdx.py --companion "$d" --rebuild-099cfea86 \
+  --check-runtime "$RUNTIME" "$AGENT" --check-disks "$MINIMAL_M" "$DESKTOP_A" \
+  > "$OUT/first.spdx.json"
+python3 -IB scripts/release/guest_spdx.py --companion "$d" --rebuild-099cfea86 \
+  --check-runtime "$RUNTIME" "$AGENT" --check-disks "$MINIMAL_N" "$DESKTOP_B" \
+  > "$OUT/second.spdx.json"
+cmp "$OUT/first.spdx.json" "$OUT/second.spdx.json"
+```
+
+Each run streams 8 GiB of disk bytes. The verifier holds both directories
+and all four disk files open during hashing and rechecks their identities
+and names. These observations cannot prove continuous immutability or
+independent build provenance. Validate the matching document against SPDX
+2.3 and record its SHA-256 and both input sets. Expect the kernel,
+Firecracker, jailer, guest agent and four disks. Keep the unsigned result
+separate from the [signature rehearsal](rel12-inventory-signature-2026-12-16.md).
+The earlier signatures do not cover this document. Installed qualification
+and production signing remain open.

@@ -255,3 +255,40 @@ func TestPlanNoContact(t *testing.T) {
 		t.Fatal(code, err, out.String())
 	}
 }
+
+func TestRequireSnapshotPressureOverlap(t *testing.T) {
+	now := time.Now().UTC()
+	a, b := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	recordRun(t, a, "a", now, 1)
+	recordRun(t, b, "b", now, 1)
+	const option = "--require-snapshot-pressure-overlap"
+	for _, args := range [][]string{{"report", "--run", a}, {"combine", "--run", a, "--run", b}} {
+		var out bytes.Buffer
+		if code, err := run(args, &out); code != 0 || err != nil || strings.Contains(out.String(), "run_snapshot_pressure_overlap") {
+			t.Fatal("default replay changed", code, err)
+		}
+		out.Reset()
+		code, err := run(append(args, option, "--format", "json"), &out)
+		var rep soak.Report
+		if code != 1 || err != nil || json.Unmarshal(out.Bytes(), &rep) != nil || rep.Pass ||
+			!strings.Contains(out.String(), "run_snapshot_pressure_overlap") {
+			t.Fatal("accepted replay without snapshot waits", code, err)
+		}
+		out.Reset()
+		code, err = run(append(args, option, "--coverage-72h-max-gap", "3m"), &out)
+		if code != 1 || err != nil || !strings.Contains(out.String(), "observation_72h") ||
+			!strings.Contains(out.String(), "run_snapshot_pressure_overlap") {
+			t.Fatal("missing explicit replay checks", code, err)
+		}
+	}
+	for _, args := range [][]string{
+		{"report", "--run", a, option, option},
+		{"report", "--run", a, option + "=false"},
+		{"run", option}, {"plan", option},
+	} {
+		var out bytes.Buffer
+		if code, err := run(args, &out); code != 2 || err == nil || out.Len() != 0 {
+			t.Fatal("accepted invalid option", args)
+		}
+	}
+}

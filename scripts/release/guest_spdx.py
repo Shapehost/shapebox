@@ -1,5 +1,6 @@
 """Render unsigned SPDX 2.3 inventories. Optionally compare local runtime files and offline disk pairs."""
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -149,23 +150,58 @@ DISK_BYTES = {'minimal': {'root.ext4': 2 << 30, 'data.ext4': 1 << 30},
               'desktop': {'root.ext4': 4 << 30, 'data.ext4': 1 << 30}}
 
 
-def check_disk(directory_fd, filename, size, expected):
-    fd = os.open(filename, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory_fd)
-    with os.fdopen(fd, 'rb', buffering=0) as stream:
-        before = os.fstat(fd)
-        require(stat.S_ISREG(before.st_mode) and before.st_size == size, 'invalid disk file')
-        digest = hashlib.sha256()
-        remaining = size
-        while remaining:
-            chunk = stream.read(min(remaining, 1 << 20))
-            require(chunk, 'truncated disk')
-            digest.update(chunk)
-            remaining -= len(chunk)
-        require(not stream.read(1), 'disk grew')
-        after = os.fstat(fd)
-        require(after.st_size == size and before.st_ctime_ns == after.st_ctime_ns and
-                before.st_mtime_ns == after.st_mtime_ns and digest.hexdigest() == expected,
-                'disk bytes differ or changed')
+def check_disk(fd, size, expected):
+    digest = hashlib.sha256()
+    remaining = size
+    while remaining:
+        chunk = os.read(fd, min(remaining, 1 << 20))
+        require(chunk, 'truncated disk')
+        digest.update(chunk)
+        remaining -= len(chunk)
+    require(not os.read(fd, 1), 'disk grew')
+    require(digest.hexdigest() == expected, 'disk bytes differ')
+
+
+def disk_identity(info):
+    # Exclude access time, which the read itself can change.
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink, info.st_size,
+            info.st_ctime_ns, info.st_mtime_ns)
+
+
+def checked_disks(disks, retained):
+    """Keep both directories and all four disk files open throughout the comparison."""
+    minimal, desktop = disks
+    pins = []
+    files = []
+    with ExitStack() as stack:
+        def pin(name, parent=None, size=None):
+            flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+            fd = os.open(name, flags | (os.O_DIRECTORY if size is None else 0), dir_fd=parent)
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            if size is not None:
+                require(stat.S_ISREG(info.st_mode) and info.st_size == size, 'invalid disk file')
+            identity = disk_identity(info)
+            require(disk_identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) == identity,
+                    'disk set changed during open')
+            pins.append((fd, name, parent, identity))
+            return fd
+
+        for template, directory in [('minimal', minimal), ('desktop', desktop)]:
+            directory_fd = pin(directory)
+            for filename, size in DISK_BYTES[template].items():
+                item = retained['linux-' + template + '-' + filename]
+                files.append((pin(filename, directory_fd, size), size, item))
+
+        for fd, size, item in files:
+            check_disk(fd, size, item['checksums'][0]['checksumValue'])
+        # A previous disk or its containing directory may have been replaced
+        # while another disk was read. Check children before their parents.
+        for fd, name, parent, identity in reversed(pins):
+            named = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            require(disk_identity(named) == identity and disk_identity(os.fstat(fd)) == identity,
+                    'disk set changed during comparison')
+    return [item for _, _, item in files]
 
 
 def checked_runtime(evidence, runtime_dir, agent, rebuild=False, disks=None):
@@ -203,17 +239,9 @@ def checked_runtime(evidence, runtime_dir, agent, rebuild=False, disks=None):
     packages.append(embedded)
     comment = 'Unsigned local SHA256 comparison only. No disk bytes, signatures or installation verified.'
     if disks is not None:
-        minimal, desktop = disks
-        for template, directory in [('minimal', minimal), ('desktop', desktop)]:
-            directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                for filename, size in DISK_BYTES[template].items():
-                    item = retained['linux-' + template + '-' + filename]
-                    check_disk(directory_fd, filename, size, item['checksums'][0]['checksumValue'])
-                    item['sourceInfo'] += '. Local file SHA256 matched.'
-                    packages.append(item)
-            finally:
-                os.close(directory_fd)
+        for item in checked_disks(disks, retained):
+            item['sourceInfo'] += '. Local file SHA256 matched.'
+            packages.append(item)
         comment = 'Unsigned local SHA256 comparison of runtime and both disk pairs. No signatures or installation verified.'
     namespace = sha(json.dumps(packages, sort_keys=True, separators=(',', ':')).encode())
     return dict(spdxVersion='SPDX-2.3', dataLicense='CC0-1.0', SPDXID='SPDXRef-DOCUMENT',

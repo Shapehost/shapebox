@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -256,6 +257,9 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		// around fleet drift, journal drift and plan file replacement. Revoke one administrator
 		// between the first and second walks of another review.
 		var reviewed teardownproof.PairedPlan
+		// The restarted reviewer gets only the record digest. Its challenge
+		// cannot choose the supervisor's verification key or commitment.
+		var custody jointCustody
 		demote := pins.SecondAdmin
 		if starts[0].Warm {
 			demote = pins.Scope.Actor
@@ -275,20 +279,32 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				// Keep the record digest outside the reviewer's scratch directory.
 				// Wait for the new process to identify the original installation
 				// before returning the same approved export and digest.
-				var saved struct{ Record string }
+				var saved struct{ Record, Commitment string }
 				receive(&saved)
-				if !commandHash.MatchString(saved.Record) {
-					t.Fatal("invalid review record digest")
+				if !commandHash.MatchString(saved.Record) || !commandHash.MatchString(saved.Commitment) {
+					t.Fatal("invalid review record or plan digest")
 				}
+				var record, commitment [32]byte
+				if _, err := hex.Decode(record[:], []byte(saved.Record)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := hex.Decode(commitment[:], []byte(saved.Commitment)); err != nil {
+					t.Fatal(err)
+				}
+				custody = writeJointCustody(t, ctx, refresh.expected, record, commitment)
 				var reopened teardownproof.Installation
 				receive(&reopened)
 				if reopened != plan {
 					t.Fatal("installation changed across reviewer restart")
 				}
+				reloaded, _, err := custody.read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
 				send(struct {
 					Review jointtest.Review
 					Record string
-				}{review, saved.Record})
+				}{review, hex.EncodeToString(reloaded[:])})
 			}
 			var challenge jointtest.Challenge
 			receive(&challenge)
@@ -306,19 +322,19 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 			if challenge.Plan != nil {
 				answer := func(binding teardownproof.PairedPlan, signer teardownReviewSigner) (teardownproof.PairedRevalidation, []byte, error) {
-					return refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, challenge.Nonce, binding)
+					return refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, challenge.Nonce, binding, custody.commitment)
 				}
-				for k := 0; k < 6; k++ {
-					changed := *challenge.Plan
-					fields := []*[32]byte{&changed.PlanFile, &changed.Intent, &changed.Complete, &changed.DataIdentity, &changed.Signature, &changed.ResponseKey}
-					fields[k][0] ^= 1
+				changed := *challenge.Plan
+				for k, field := range []*[32]byte{&changed.PlanFile, &changed.Intent, &changed.Complete, &changed.DataIdentity, &changed.Signature, &changed.ResponseKey, &changed.Plan, &changed.Request, &changed.Graph} {
+					field[0] ^= 1
 					got, bad, err := answer(changed, func(context.Context, []byte) ([]byte, error) {
-						t.Fatal("changed installation reached signer")
+						t.Fatal("changed plan field reached signer", k)
 						return nil, nil
 					})
 					if err == nil || got != (teardownproof.PairedRevalidation{}) || bad != nil {
-						t.Fatal("changed plan pins returned evidence")
+						t.Fatal("changed plan pins returned evidence", k)
 					}
+					field[0] ^= 1
 				}
 				if i > 6 && reviewed != *challenge.Plan {
 					t.Fatal("plan binding changed between comparisons")
@@ -339,7 +355,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		}
 		// Reuse every previously accepted plan field with a fresh challenge.
 		// The issuer must check both administrators again before signing.
-		probe := func(signer teardownReviewSigner, want bool) {
+		probe := func(custody pairedPlanCustody, signer teardownReviewSigner, want bool) {
 			t.Helper()
 			var fresh [32]byte
 			rand.Read(fresh[:])
@@ -347,25 +363,105 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("missing fresh plan challenge")
 			}
 			seen[fresh] = true
-			got, signature, failure := refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, fresh, reviewed)
+			got, signature, failure := refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, fresh, reviewed, custody)
 			if want {
 				msg, err := refresh.expected.PlanMessage(reviewed, fresh)
 				if err != nil || failure != nil || got != refresh.expected || !ed25519.Verify(refreshKey, msg, signature) {
 					t.Fatal("plan control failed", err, failure)
 				}
 			} else if failure != ErrConflict || got != (teardownproof.PairedRevalidation{}) || signature != nil || ctx.Err() != nil {
-				t.Fatal("plan accepted after administrator demotion", failure)
+				t.Fatal("unexpected response to refused plan", failure)
 			}
 		}
-		probe(func(context.Context, []byte) ([]byte, error) {
+		readCommitment := custody.commitment
+		probe(readCommitment, func(context.Context, []byte) ([]byte, error) {
 			t.Fatal("demoted administrator reached plan signer")
 			return nil, nil
 		}, false)
 		setAdmin(true)
-		probe(sign, true)
+		noSign := func(context.Context, []byte) ([]byte, error) {
+			t.Fatal("missing or changed custody reached signer")
+			return nil, nil
+		}
+		original, err := readCommitment(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		probe(nil, noSign, false)
+		probe(func(context.Context) ([32]byte, error) { return [32]byte{}, nil }, noSign, false)
+		changed := original
+		changed[0] ^= 1
+		probe(func(context.Context) ([32]byte, error) { return changed, nil }, noSign, false)
+		probe(func(context.Context) ([32]byte, error) { return original, ErrConflict }, noSign, false)
+		wrong := custody
+		wrong.scope[0] ^= 1
+		probe(wrong.commitment, noSign, false)
+		wrong = custody
+		wrong.key[0] ^= 1
+		probe(wrong.commitment, noSign, false)
+		// Change only the read following each witnessed SQL scan. The first
+		// refusal must precede signing. The second must discard the signature.
+		for _, tc := range []struct{ read, signs int }{{2, 0}, {4, 1}} {
+			reads, signs := 0, 0
+			probe(func(ctx context.Context) ([32]byte, error) {
+				pin, err := readCommitment(ctx)
+				reads++
+				if reads == tc.read {
+					pin[0] ^= 1
+				}
+				return pin, err
+			}, func(ctx context.Context, b []byte) ([]byte, error) {
+				signs++
+				return sign(ctx, b)
+			}, false)
+			if reads != tc.read || signs != tc.signs {
+				t.Fatalf("custody drift at read %d: %d reads and %d signatures", tc.read, reads, signs)
+			}
+		}
+		// Corrupt the signed commitment in place, then lose the signature
+		// during signing. Only the original complete record may recover.
+		envelope, err := os.ReadFile(custody.path)
+		if err != nil || len(envelope) != jointCustodySize {
+			t.Fatal("custody fixture", err)
+		}
+		overwrite := func(data []byte) {
+			t.Helper()
+			if err := os.WriteFile(custody.path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Neither a missing file nor a byte-identical copy at the same
+		// path can stand in for the writer's original file.
+		aside := custody.path + ".original"
+		if err := os.Rename(custody.path, aside); err != nil {
+			t.Fatal(err)
+		}
+		probe(readCommitment, noSign, false)
+		overwrite(envelope)
+		probe(readCommitment, noSign, false)
+		if err := os.Rename(aside, custody.path); err != nil {
+			t.Fatal(err)
+		}
+		probe(readCommitment, sign, true)
+		corrupt := bytes.Clone(envelope)
+		corrupt[jointCustodyBody-1] ^= 1
+		overwrite(corrupt)
+		probe(readCommitment, noSign, false)
+		overwrite(envelope)
+		truncated := false
+		probe(readCommitment, func(ctx context.Context, b []byte) ([]byte, error) {
+			overwrite(envelope[:jointCustodyBody])
+			truncated = true
+			return sign(ctx, b)
+		}, false)
+		if !truncated {
+			t.Fatal("missed custody change during signing")
+		}
+		overwrite(envelope)
+		probe(readCommitment, sign, true)
 		// Change the same fixture role while the external signer holds the message.
 		calls := 0
-		probe(func(ctx context.Context, b []byte) ([]byte, error) {
+		probe(readCommitment, func(ctx context.Context, b []byte) ([]byte, error) {
 			calls++
 			setAdmin(false)
 			return sign(ctx, b)
@@ -374,7 +470,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			t.Fatal("missed administrator transition during signing")
 		}
 		setAdmin(true)
-		probe(sign, true)
+		probe(readCommitment, sign, true)
 	} else {
 		set, _ := fixtureAssignment(scope, first)
 		set.Owners[0].HeadOperationID = head.OperationID

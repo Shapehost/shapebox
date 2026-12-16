@@ -194,8 +194,8 @@ python3.12 -IB "$TOOLS/lw18_inventory.py" compare \
 ```
 
 The command verifies each input set and refuses a repeated hostname, SMBIOS
-UUID or boot ID. The root disk and selected data controller serials from
-one host must both differ from both serials on the other host. The check
+UUID or boot ID. Every whole disk, including spares, needs a distinct
+serial within its host and across the pair. The check
 ignores surrounding whitespace and case. Processor numbers must be unique
 within a host and each processor record must have unambiguous fields.
 The output contains only field names and status flags.

@@ -4601,3 +4601,99 @@ not verify zone contents or domain control. Thirteen focused local tests
 passed across previeworigin, previewgateway and httpapi, including
 refusal of another base and a customer alias. L17 remains held pending
 gateway ownership, DNS, public TLS, renewal and installed browser tests.
+
+## Parallel verification on 16 December
+
+- At `7ae1c4319` the offline [customer domain comparison](../../design/customer-preview-domains.md)
+  checked separate project bindings and rejected stale and mismatched hosts.
+  The origin package passed three runs. This selector has no live caller.
+- At `75a9ec77d` three PostgreSQL 16 preview tests passed three times with
+  the race detector. Concurrent redemption through the gateway created
+  one session. Revocation refused an outstanding ticket and the prior
+  cookie. Node discovery and TLS metadata were simulated. PostgreSQL
+  stopped. Public DNS, installed browsers and delegated access remain open.
+- At `b35fec08b` all 20 guest inventory tests passed with synthetic disk
+  changes and replacements. [Joint disk and runtime verification](../../reports/desktop-rebuild-2026-12-16.md#joint-runtime-and-disk-verification-still-required)
+  on the retained images and production signatures remain outstanding.
+- At `644729934` all 29 [host inventory](../../runbooks/lw18-preinstall-inventory.md)
+  tests passed, including overlaps with spare disks. No new physical
+  inventory was collected. G0 still needs installed measurements and review.
+- At `e4d067283` the [supervisor commitment](../../reports/joint-inventory-2026-12-16.md#original-plan-commitment-held-by-the-supervisor)
+  survived independent process handoff in memory. INS-46 still needs
+  durable custody and installed recovery.
+- At `f5fbf0f95` the [pending approval checks](../../design/authorized-stop-retry.md#ownership-while-the-approval-is-pending)
+  refused seven launch substitutions. LNX-24 remains open and the
+  production retry is disabled.
+
+## Android timing and shared snapshot waits
+
+At `e76dc1ebf` the [Android reviewer](../../runbooks/android-managed-acceptance.md)
+and live sequence check required the entire measured dwell between
+suspend and resume assertions. The Android package and CLI passed.
+The 100-cycle synthetic report test also passed after tightening the
+excessive interval fixture. Flattened times and an interval one
+microsecond short failed review. M0-10 still needs installed cycles.
+
+At `c491e1e77` the [optional replay check](../../runbooks/soak.md#require-overlap-when-reviewing-a-recorded-run)
+required positive client wait overlap during pressure for each runner
+with a snapshot workload. The soak package and CLI passed. Synthetic
+replays rejected an empty workload, incomplete evidence and overlap
+outside the shared window. Go vet passed for both packages and both
+commands. No host workload ran. M7-04 still needs installed measurements
+and an uninterrupted 72-hour run.
+
+All 104 observer tests for the G5 revision at `9bab7e8b3` passed together
+on macOS with Bash 3.2 when the relocated fixture used a private temporary
+directory without spaces. The observer payload stayed unchanged. This
+test result grants no lab access or installed verification.
+
+## Stop completion and customer preview evidence on 16 December
+
+At `f92bd71b6` the first stop completion after a successful boot requires
+compute to remain held. The [PostgreSQL regression](../../../internal/machines/stop_shutdown_integration_test.go)
+confirmed that a premature release left the operation pending without
+transitions or outbox events. Failed startup preserved its earlier
+release time. Eleven race-enabled tests passed, including historical
+replay, deletion, cold restart and resumed checkpoint cleanup.
+
+The [independent client](../../design/independent-client-review.md#terminal-and-preview-combinations-on-16-december)
+passed all four terminal and preview combinations three times. Both
+disposable PostgreSQL servers stopped. The [control comparison](../../design/customer-preview-domains.md#offline-control-comparison-on-16-december)
+accepted a single matching TXT observation across concurrent callers.
+Integration vet passed for machines, httpapi and previeworigin. No public
+gateway, customer domain or delegated access was enabled.
+
+## Custody and customer certificate checks on 16 December
+
+The [signed custody fixture](../../reports/joint-inventory-2026-12-16.md#signed-custody-file-after-a-separate-host-writer-exits)
+passed the joint run after the writer exited. The live supervisor retained
+the verification key and file identity. INS-46 still requires independent
+custody and a fresh check under the DATA lock. Apply stays disabled.
+
+The [offline certificate comparison](../../design/customer-preview-domains.md#offline-certificate-name-comparison)
+required the exact wildcard for each customer and refused unrelated names.
+The previeworigin package passed three times with the race detector and
+passed vet. A second three-run race check and vet passed with self-signed
+DER certificates. Reissued certificates sharing a key across customers
+or with the dashboard failed the comparison. A new customer key passed
+at renewal. L17 still needs installed verification and public trust.
+
+## Combined recovery checks on 16 December
+
+At `852bc1965`, all 18 recovery dashboard tests, 25 Android observer tests
+and seven CLI fork disclosure and recovery tests passed. The race detector
+covered the CLI selection and all 72 top-level Android acceptance tests
+(258.996 seconds for the Android package). The
+[publication restore selection](../../reports/m4-recovery-2026-12-16.md)
+passed all 13 top-level tests with PostgreSQL 16.16 and the race detector
+in 12.041 seconds. The disposable server stopped. These results cover the
+combined source changes. The observer fixtures cannot establish installed
+Android cycles, and the restore tests still need an independent host for
+the M4-02 boot and disk checks.
+
+At `795b2cb0b`, the [customer proof tests](../../design/customer-preview-domains.md#postgresql-proof-consumption-on-16-december)
+passed three times with PostgreSQL 16.16 and the race detector in 9.849
+seconds. Both ordinary and integration vet passed for previeworigin.
+The disposable server stopped. The database comparison exercised one
+current row across independent sessions. L17 still requires the installed
+binding lifecycle and public gateway tests.

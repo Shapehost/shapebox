@@ -31,20 +31,24 @@ func (checked *approvedTeardownExport) pairedObservation(tip teardownAssignmentA
 }
 
 func (r pairedRevalidation) answer(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
-	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, nil)
+	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, nil, nil)
 }
 
-// Bind the observation to the node's exact plan, request and workspace
-// graph commitments. The node must verify those three digests locally.
-// The issuer checks its own installation pins and approved export.
-func (r pairedRevalidation) answerPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
-	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, &plan)
+// The supervisor retains the original commitment outside the node's
+// scratch directory. The challenge cannot select or supply this source.
+// An unavailable or changed commitment fences only the plan response.
+type pairedPlanCustody func(context.Context) ([32]byte, error)
+
+// The issuer compares all nine fields against the first locked review.
+// The node must still verify the plan, request and graph locally.
+func (r pairedRevalidation) answerPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.PairedPlan, custody pairedPlanCustody) (teardownproof.PairedRevalidation, []byte, error) {
+	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, &plan, custody)
 }
 
 // Compare the full witnessed history, export row and reconstructed bytes
 // before and after signing. The signer is external to the SQL transactions.
 // A reply attests one observation and never consumes or releases an export.
-func (r pairedRevalidation) answerObservation(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan *teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+func (r pairedRevalidation) answerObservation(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan *teardownproof.PairedPlan, custody pairedPlanCustody) (teardownproof.PairedRevalidation, []byte, error) {
 	var zero teardownproof.PairedRevalidation
 	p, expected := r.pins, r.expected
 	if ctx == nil || assignmentReviewExpired(ctx) || issuer == nil || issuer.db == nil || reader == nil || reader.db == nil || issuer.db == reader.db ||
@@ -58,12 +62,17 @@ func (r pairedRevalidation) answerObservation(ctx context.Context, issuer, reade
 		return zero, nil, ErrConflict
 	}
 	var message []byte
+	var commitment [32]byte
 	if plan == nil {
 		message, err = expected.Message(nonce)
 	} else {
 		install := p.Scope.Installation
-		if plan.ResponseKey != key || plan.Signature != sha256.Sum256(r.candidate.inventory.Signature) ||
+		if custody == nil || plan.ResponseKey != key || plan.Signature != sha256.Sum256(r.candidate.inventory.Signature) ||
 			plan.PlanFile != install.PlanFile || plan.Intent != install.Intent || plan.Complete != install.Complete || plan.DataIdentity != install.DataIdentity {
+			return zero, nil, ErrConflict
+		}
+		commitment, err = expected.PlanCommitment(*plan)
+		if err != nil || commitment == [32]byte{} {
 			return zero, nil, ErrConflict
 		}
 		message, err = expected.PlanMessage(*plan, nonce)
@@ -74,9 +83,21 @@ func (r pairedRevalidation) answerObservation(ctx context.Context, issuer, reade
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(checked.expires, 0))
 	defer cancel()
 	authority.Witness = bytes.Clone(authority.Witness)
+	// Check custody around the witnessed SQL reads on each side of the
+	// external signer. A changed challenge need not trigger a history scan.
+	matches := func() bool {
+		if plan == nil {
+			return true
+		}
+		retained, err := custody(ctx)
+		return err == nil && retained == commitment && ctx.Err() == nil
+	}
 	check := func() bool {
+		if !matches() {
+			return false
+		}
 		head, err := issuer.checkPairedHandoff(ctx, reader, authority, source, checked, r.candidate.inventory.Body)
-		return err == nil && head == expected.Successor
+		return err == nil && head == expected.Successor && matches()
 	}
 	sig, err := checked.signRevalidation(ctx, key, message, sign, check, time.Now)
 	if err != nil {

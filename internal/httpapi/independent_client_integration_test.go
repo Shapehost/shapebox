@@ -1,0 +1,81 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/previeworigin"
+	"github.com/shapehost/shapebox/internal/previewrelay"
+	"github.com/shapehost/shapebox/internal/streamlimit"
+)
+
+// TestIndependentClientPreviewMatrix checks the public v1 wire format with a
+// separate Python process. The direct broker injection is a loopback fixture
+// only. It does not exercise production TLS setup or delegated credentials.
+func TestIndependentClientPreviewMatrix(t *testing.T) {
+	for _, terminal := range []bool{false, true} {
+		for _, preview := range []bool{false, true} {
+			t.Run(fmt.Sprintf("terminal_%t/preview_%t", terminal, preview), func(t *testing.T) {
+				f, machine, _ := terminalRunningFixture(t)
+				if !terminal {
+					f.handler.terminalBroker, f.handler.terminalContext, f.handler.terminalSlots = nil, nil, nil
+				}
+				policy, err := previeworigin.New("https://console.control.test", "https://apps.preview.test")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if preview {
+					f.handler.previewBroker = previewrelay.New(f.ctx)
+					f.handler.previewContext = f.ctx
+					f.handler.previewPolicy = &policy
+					f.handler.previewManagementSlots = streamlimit.New(previewManagementCapacity, streamlimit.DefaultShares())
+				}
+				// Seed a real pending route in every fixture. A disabled broker
+				// must hide even an existing route from its owning session.
+				principal, err := f.service.Authenticate(f.ctx, f.token)
+				if err != nil {
+					t.Fatal(err)
+				}
+				const other = "fedcba9876543210fedcba9876543210"
+				if _, err = f.db.ExecContext(f.ctx, `INSERT INTO projects(id,name) VALUES($1,'Other owned project')`, other); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = f.db.ExecContext(f.ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,$2,'owner')`, other, principal.User.ID); err != nil {
+					t.Fatal(err)
+				}
+				const key = "independent-preview"
+				host, err := policy.RouteHost(f.project, machine, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				route, _, err := f.handler.machines.CreatePreview(f.ctx, principal, f.project, machine, key, 8080, host)
+				if err != nil {
+					t.Fatal(err)
+				}
+				input, err := json.Marshal(map[string]any{
+					"address": f.server.URL, "cookie": f.handler.cookie + "=" + f.token,
+					"project": f.project, "other": other, "operation": f.operation, "machine": machine,
+					"route": route.ID, "host": host, "terminal": terminal, "preview": preview,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(f.ctx, 20*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, "python3", "-IB", "testdata/independent_client.py")
+				cmd.Stdin = bytes.NewReader(input)
+				cmd.Env = []string{"LC_ALL=C"}
+				if out, err := cmd.CombinedOutput(); err != nil || string(out) != "ok\n" {
+					t.Fatalf("independent v1 probe: %v: %s", err, out)
+				}
+			})
+		}
+	}
+}
