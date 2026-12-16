@@ -547,9 +547,21 @@ It refuses nested mounts under protected trees and checks that optional
 installation roots stay present or absent across both walks. For an
 absent root it pins the nearest existing ancestor. It rejects every
 direct output in that directory, including unrelated sibling names.
-Use a separate protected directory for proposed output. The alias
-test uses independently opened directory descriptors and simulated mount
-paths. The fixture uses a private tmpfs directory as its filesystem root.
+Use a separate protected directory for proposed output. The unit fixture uses a private
+tmpfs directory and simulated mount paths. The separate
+[Linux alias fixture](../../scripts/lab/teardown-alias-test.sh) mounts three
+subdirectories of one disposable volume a second time. Run
+`bash scripts/lab/teardown-alias-test.sh CONTEXT` with a local Docker
+context, the pinned Alpine image cached and volume subpath support.
+The [test](../../internal/nodeteardown/inventory_alias_linux_test.go)
+checks that each pair has the same inode on distinct mounts. It covers
+output through the original DATA directory and its descendants, an absent
+optional root and a sibling, a mount crossing and two independent names.
+An eighth case reproduced a missed nested mount when the bind source
+contained a nonbreaking space. The [parser](../../internal/nodeteardown/production_linux.go)
+now uses ASCII spaces as field separators and preserves literal Unicode
+whitespace in both paths. All eight cases passed three times on Linux
+ARM64. The fixture checked for unexpected output and removed the volume.
 With the production root descriptor, `/` must itself be writable and the
 output must share its mount. Exclusions cover DATA, the workspace and
 the fixed [installation paths](../../internal/nodeteardown/output_linux.go).
