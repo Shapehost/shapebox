@@ -86,8 +86,8 @@ Both offline stagers now require companion SHA-256
 Two fresh cold packages matched byte for byte with staging manifest SHA-256
 `b08a2063e1f8edecb18752238b43ebefa1480c42659de192af764e0207f29d7c`.
 All seven staging tests passed on Python 3.9 and 3.12. All 28 companion,
-workflow and navigation tests passed on Node 22.22.3. Installed pins still
-require separate review after merge.
+workflow and navigation tests passed on Node 22.22.3. The [subsequent review](#reviewed-cold-package)
+covers the package built after the source merge.
 
 ## Reviewed cold package
 

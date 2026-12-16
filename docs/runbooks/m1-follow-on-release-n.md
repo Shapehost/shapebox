@@ -222,9 +222,19 @@ the R2 approval.
    (tmpfs, no XFS mount) and runs `shapebox node install --preflight` once. Pass:
    - a non-zero exit with the finding `storage.filesystem` `Blocked` ("no
      format or mount attempted");
-   - `lsblk` and the mount table unchanged;
+   - `lsblk` and the mount table unchanged. R3 compares sorted, complete
+     mountinfo records byte for byte and checks the target separately.
+     Only LF and ASCII space delimit records and fields.
+     An empty inventory, incomplete final line, size over 4 MiB or
+     structurally invalid record stops the observation. A single snapshot
+     cannot establish that no complete records were omitted.
    - nothing mounted at the directory, and the directory still empty;
    - the snapshots equal, and the directory and its configuration copy removed.
+
+   R3 retains both temporary objects if observation fails, the table changes,
+   the target is mounted or the run directory, target or config was replaced.
+   Removal uses the verified run directory and requires an empty target.
+   Check `target_removed`, `config_removed` and `cleaned` for leftovers.
 
 ## R4. Revocation reads (G3 residual), irreversible
 
@@ -372,13 +382,17 @@ Private files (sessions, CA, passwords, tickets, shapebox state) stay in
 
 ## Pins of the M1 follow-on files
 
-Source merge for #1073 was `505382c842d1145806ae4014d957c1502d368ff2`.
-The separate pins PR #1077 merged as `d3639ae8a476e9598978b2a531826567899ef444`.
-From the root of the clean checkout, require all three commands to succeed.
+**P-PINS is on hold.** The R3 mountinfo change awaits source merge and
+a separate pins PR. The previous publication (source #1073 at
+`505382c842d1145806ae4014d957c1502d368ff2`, pins #1077 at
+`d3639ae8a476e9598978b2a531826567899ef444`) covers the earlier files only.
+
+After publication, set `SOURCE_MERGE` and `PINS_MERGE` to the new reviewed
+merge commits. From the clean checkout require all three commands to succeed.
 
 ```bash
-git merge-base --is-ancestor 505382c842d1145806ae4014d957c1502d368ff2 d3639ae8a476e9598978b2a531826567899ef444 &&
-git merge-base --is-ancestor d3639ae8a476e9598978b2a531826567899ef444 HEAD &&
+git merge-base --is-ancestor "${SOURCE_MERGE:?}" "${PINS_MERGE:?}" &&
+git merge-base --is-ancestor "$PINS_MERGE" HEAD &&
 python3 -IB scripts/lab/test_m1_followon_pins.py --require-published
 ```
 
@@ -389,11 +403,11 @@ new pins in a separate PR. Update both merge references here after it lands.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m1_followon/m1f-restart.sh` (R2, mutating) | `8c2bad5dc7ec853e807612b8b2e188eb211447665ce10c0430f18974473d2b01` |
-| `scripts/lab/m1_followon/m1f-installer-negative.sh` (R3, refused mutation) | `8b693dfb0956450b9edff1e96572e9986a569ad9282770a47c2760e0d819ffcf` |
-| `scripts/lab/m1_followon/m1f-revoked.sh` (R4 watch read-only; start mutating) | `96d03b2e3b93d2eee8c8d8640c2593e825addc17799b455a12cff50b82442f18` |
-| `scripts/lab/m1_followon/m1f_live.py` (Mac, shapebox) | `01079087a577a735ced0eaee1a5193fe2c3f4ea54ea89e12c17ea04bb688c474` |
-| `scripts/lab/test_m1_followon.py` (fake-tree tests) | `543e6620243e3cebe0846e60dbe9cdbc9ca44f75366fb4c798f445f1f09fda93` |
+| `scripts/lab/m1_followon/m1f-restart.sh` (R2, mutating) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f-installer-negative.sh` (R3, refused mutation) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f-revoked.sh` (R4 watch read-only; start mutating) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f_live.py` (Mac, shapebox) | `<pinned at merge>` |
+| `scripts/lab/test_m1_followon.py` (fake-tree tests) | `<pinned at merge>` |
 
 ## Validation of this page
 

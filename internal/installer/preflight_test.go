@@ -41,6 +41,45 @@ func TestMountLongestBoundaryAndEscapes(t *testing.T) {
 		t.Fatal("malformed mountinfo accepted")
 	}
 }
+
+func TestMountLiteralWhitespace(t *testing.T) {
+	// Linux leaves Unicode whitespace literal, even in a bind mount root.
+	data := []byte("1 0 8:1 / / rw - ext4 /dev/a rw\n" +
+		"2 1 8:2 /source\u00a0/sub /data rw shared:3 - xfs /dev/b rw\n" +
+		"3 2 8:3 / /data/name\u2003part rw - tmpfs none rw\n" +
+		"4 2 8:4 / /data/name\u00a0part rw - xfs /dev/d\u00a0label rw\n")
+	for _, tc := range []struct{ path, id, fs string }{
+		{"/data/run", "2", "xfs"},
+		{"/sub/run", "1", "ext4"},
+		{"/data/name/run", "2", "xfs"},
+		{"/data/name\u2003part/run", "3", "tmpfs"},
+		{"/data/name\u00a0part/run", "4", "xfs"},
+	} {
+		if id, fs, err := parseMount(data, tc.path); err != nil || id != tc.id || fs != tc.fs {
+			t.Errorf("%q: got %q %q, %v, want %q %q", tc.path, id, fs, err, tc.id, tc.fs)
+		}
+	}
+}
+
+func TestMountMalformedFields(t *testing.T) {
+	const root = "1 0 8:1 / / rw - ext4 /dev/a rw\n"
+	for _, row := range []string{
+		"2 1 8:2  /sub /data rw - xfs /dev/b rw",
+		"2 1 8:2 / /data  - xfs /dev/b rw",
+		"2 1 8:2 / /data rw -  xfs /dev/b rw",
+		"2 1 8:2 / /data rw - xfs /dev/b",
+		"2 1 8:2 / /data rw - xfs /dev/b rw extra",
+		"0 1 8:2 / /data rw - xfs /dev/b rw",
+		"2\t1 8:2 / /data rw shared:3 - xfs /dev/b rw",
+		"2\u00a01 1 8:2 / /data rw - xfs /dev/b rw",
+		"2 1 8:2 / /data\\09 rw - xfs /dev/b rw",
+	} {
+		if id, fs, err := parseMount([]byte(root+row+"\n"), "/data/run"); err == nil || id != "" || fs != "" {
+			t.Errorf("malformed mountinfo %q returned %q %q, %v", row, id, fs, err)
+		}
+	}
+}
+
 func TestStatusPriorityAndNoReadiness(t *testing.T) {
 	s := Snapshot{Status: "PreflightPassed"}
 	s.add("reboot", "NeedsReboot", "pending")

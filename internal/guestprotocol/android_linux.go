@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -154,8 +155,12 @@ func androidKernelPseudoMount(fs, source, target, root string) bool {
 
 func androidMountCoverage(raw []byte, p AndroidProfile) error {
 	root, data := false, false
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		f := strings.Fields(line)
+	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+		// Only ASCII spaces delimit mountinfo fields. Unicode whitespace is path data.
+		f := strings.Split(line, " ")
+		if slices.Contains(f, "") {
+			return errAndroid
+		}
 		sep := -1
 		for i, v := range f {
 			if v == "-" {
@@ -411,8 +416,12 @@ func androidBackingPaths(c androidContainer) error {
 }
 func androidContainerMounts(raw []byte, c androidContainer, p AndroidProfile) error {
 	root, data := false, false
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		f := strings.Fields(line)
+	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+		// Only ASCII spaces delimit mountinfo fields. Unicode whitespace is path data.
+		f := strings.Split(line, " ")
+		if slices.Contains(f, "") {
+			return errAndroid
+		}
 		sep := -1
 		for i, v := range f {
 			if v == "-" {

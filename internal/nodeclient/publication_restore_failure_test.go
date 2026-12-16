@@ -103,6 +103,7 @@ type publicationRestorePairHarness struct {
 	helper                map[string]*hostruntime.PublicationImportStatus
 	written, sealed       map[string][]byte
 	begins, seals, aborts map[string]int
+	writeCalls            int
 	opens                 atomic.Int32
 	now                   time.Time
 	openFails             atomic.Bool
@@ -298,6 +299,7 @@ type publicationRestorePairWriter struct {
 func (w publicationRestorePairWriter) WriteAt(p []byte, off int64) (int, error) {
 	w.h.mu.Lock()
 	defer w.h.mu.Unlock()
+	w.h.writeCalls++
 	if w.h.writeFails[w.id] {
 		return 0, errors.New("scratch write failed")
 	}
@@ -486,6 +488,76 @@ func TestPublicationRestoreLateDataFailureAndRetry(t *testing.T) {
 				prepared(high, 1, "rooBdatB")
 				if len(c.publicationRestoreFailures) != 0 {
 					t.Fatal("failure retained after repair")
+				}
+			})
+		}
+	}
+}
+
+// The store can change after the catalog check authorizes scratch creation.
+// Exercise the second manifest read before either disk receives any bytes.
+func TestPublicationRestoreManifestChangedAtBegin(t *testing.T) {
+	for _, version := range []int{snapshotexport.Version, snapshotexport.VersionV2} {
+		for _, tc := range []struct {
+			fault string
+			cause error
+			class PublicationRestoreFailureClass
+		}{
+			{"missing", snapshotpublication.ErrNotFound, PublicationRestoreStoreMissing},
+			{"corrupt", snapshotpublication.ErrConflict, PublicationRestoreIntegrityMismatch},
+		} {
+			t.Run(fmt.Sprintf("v%d/%s", version, tc.fault), func(t *testing.T) {
+				command, _, backend := publicationRestorePairVersion(t, version)
+				source, id := command.PublicationRestore, command.OperationID
+				key := "projects/" + source.SourceSpec().ProjectID + "/publications/" + source.PublicationID + "/manifest-v1.json"
+				original := bytes.Clone(backend.objects[key])
+				if publicationHash(original) != source.PublicationManifestSHA256 {
+					t.Fatal("fixture manifest does not match the catalog pin")
+				}
+				c, h := newPublicationRestorePairHarness(t, backend, command)
+				c.mu.Lock()
+				begin := c.publicationRestoreRuntime.Begin
+				c.publicationRestoreRuntime.Begin = func(ctx context.Context, socket string, cmd machines.Command, grant executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
+					status, err := begin(ctx, socket, cmd, grant)
+					if err == nil && h.begins[id] == 1 {
+						backend.mu.Lock()
+						if tc.fault == "missing" {
+							delete(backend.objects, key)
+						} else {
+							backend.objects[key][0] ^= 1
+						}
+						backend.mu.Unlock()
+					}
+					return status, err
+				}
+				c.mu.Unlock()
+
+				ctx := t.Context()
+				err := c.ReconcilePublicationRestores(ctx)
+				want := PublicationRestoreFailure{OperationID: id, Class: tc.class, Attempt: 1, RetryAfter: publicationRestoreBackoffBase}
+				if failures := publicationRestoreFailuresOf(err); !errors.Is(err, tc.cause) || len(failures) != 1 || failures[0] != want {
+					t.Fatalf("manifest failure: %v, %+v", err, failures)
+				}
+				state, found, err := c.readPublicationRestore(command)
+				if err != nil || !found || state.Prepared != nil || state.Abort != nil || h.begins[id] != 1 ||
+					h.writeCalls != 0 || h.seals[id] != 0 || h.aborts[id] != 0 || h.helper[id] == nil || h.helper[id].State != "receiving" {
+					t.Fatalf("unexpected import after manifest failure: writes=%d seals=%d err=%v", h.writeCalls, h.seals[id], err)
+				}
+				if _, err := c.RuntimeCommand(ctx, id, "start"); err == nil || err.Error() != "publication restore import not prepared" {
+					t.Fatalf("unexpected start gate: %v", err)
+				}
+
+				backend.mu.Lock()
+				backend.objects[key] = original
+				backend.mu.Unlock()
+				h.advance(publicationRestoreBackoffBase)
+				if err := c.ReconcilePublicationRestores(ctx); err != nil {
+					t.Fatal(err)
+				}
+				ready, err := c.publicationRestorePrepared(command)
+				if err != nil || !ready || h.begins[id] != 2 || h.seals[id] != 1 || h.aborts[id] != 0 ||
+					string(h.sealed[id]) != "rooAdatA" || len(c.publicationRestoreFailures) != 0 {
+					t.Fatalf("retry failed: ready=%t sealed=%q err=%v", ready, h.sealed[id], err)
 				}
 			})
 		}

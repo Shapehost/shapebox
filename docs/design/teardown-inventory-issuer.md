@@ -547,15 +547,62 @@ It refuses nested mounts under protected trees and checks that optional
 installation roots stay present or absent across both walks. For an
 absent root it pins the nearest existing ancestor. It rejects every
 direct output in that directory, including unrelated sibling names.
-Use a separate protected directory for proposed output. The alias
-test uses independently opened directory descriptors and simulated mount
-paths. The fixture uses a private tmpfs directory as its filesystem root.
+Use a separate protected directory for proposed output. The unit fixture uses a private
+tmpfs directory and simulated mount paths. The separate
+[Linux alias fixture](../../scripts/lab/teardown-alias-test.sh) mounts three
+subdirectories of one disposable volume a second time. Run
+`bash scripts/lab/teardown-alias-test.sh CONTEXT` with a local Docker
+context, the pinned Alpine image cached and volume subpath support.
+The [test](../../internal/nodeteardown/inventory_alias_linux_test.go)
+checks that each pair has the same inode on distinct mounts. It covers
+output through the original DATA directory and its descendants, an absent
+optional root and a sibling, a mount crossing and two independent names.
+One case reproduced a missed nested mount when the bind source
+contained a nonbreaking space. The [parser](../../internal/nodeteardown/production_linux.go)
+now uses ASCII spaces as field separators and preserves literal Unicode
+whitespace in both paths. The recovery case checks that a previously safe
+name becomes unsafe when its ancestor aliases an allowed recovery parent.
+All nine cases passed three times on Linux ARM64. The fixture checked
+for unexpected output and removed the volume.
 With the production root descriptor, `/` must itself be writable and the
 output must share its mount. Exclusions cover DATA, the workspace and
 the fixed [installation paths](../../internal/nodeteardown/output_linux.go).
-Before enabling a writer, authenticate and exclude any separately
-configured recovery directories or external inputs. A successful lookup
-cannot reserve a name or authorize a write.
+
+The private preflight expects an already verified inventory under the
+install lock. On every walk it compares the named DATA directory with
+the borrowed descriptor, checks that their mount IDs match and probes
+for the caller’s exclusive lock. It validates the install plan, matches
+its digest to the verified preview and reads the workspace from the
+pinned smoke profile.
+
+For paired history, the planner keeps the reviewed workspace and its
+ancestors open until the locked callback returns. The paired preflight
+requires a separately supplied candidate matching the review, the same
+blocked plan digest and blockers, and the same workspace path. Each walk
+checks the reviewed and newly opened workspace against the recorded
+identity and mount. Ending or repeating the review invalidates the old
+pin. The ordinary preflight refuses paired evidence and blocked plans.
+The [paired tests](../../internal/nodeteardown/inventory_output_paired_linux_test.go)
+use a synthetic comparison and real directory descriptors on tmpfs.
+They cover workspace replacement before and after pinning, changed
+permissions and link count, altered plan evidence and lock loss. The
+joint SQL fixture deliberately uses a read-only root, so it cannot
+exercise a successful output check. These separate observations do not
+freeze workspace contents or establish freshness after the callback.
+
+When [reboot recovery](../../internal/serviceinstall/reboot_recovery.go)
+is configured, the state directory and every allowed parent must exist.
+Each walk compares their inodes, owners, groups, permission bits and
+filesystem identities against copies of the plan records. The installer’s
+XFS stamp rules apply across reboots. The registry may already contain
+entries. The [recovery tests](../../internal/nodeteardown/inventory_output_recovery_linux_test.go)
+use a private directory on `/dev/shm` and cover plan substitution,
+missing directories, changed metadata, replacement, loss of the exclusive
+lock and installations without recovery.
+
+The preflight remains disconnected from issuance. Before enabling a
+writer, authenticate and exclude other external inputs. A successful
+lookup cannot reserve a name or authorize a write.
 
 Output remains future work. Emit only the deterministic request, at most
 4 MiB, via [exclusive protected output](../../internal/nodeteardown/output_linux.go)

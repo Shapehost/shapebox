@@ -54,12 +54,20 @@ func (a ClientAPI) Templates(ctx context.Context) ([]machines.Template, error) {
 }
 
 func (a ClientAPI) CreateMachine(ctx context.Context, name, template string) (machines.Machine, error) {
+	return a.admitMachine(ctx, name, "create", template)
+}
+
+func (a ClientAPI) StartMachine(ctx context.Context, name, machine string) (machines.Machine, error) {
+	return a.admitMachine(ctx, name, "start", machine)
+}
+
+func (a ClientAPI) admitMachine(ctx context.Context, name, action, target string) (machines.Machine, error) {
 	var out struct {
 		Machine machines.Machine `json:"machine"`
 	}
-	raw, e := a.C.Mutate(ctx, name, a.Project, "create", template)
+	raw, e := a.C.Mutate(ctx, name, a.Project, action, target)
 	if e = decodeInto(raw, e, &out); e == nil && out.Machine.ID == "" {
-		e = errors.New("create response lacks machine identity")
+		e = errors.New("machine admission lacks identity")
 	}
 	return out.Machine, e
 }
@@ -81,7 +89,7 @@ func (a ClientAPI) Machine(ctx context.Context, id string) (machines.Machine, er
 }
 
 func (a ClientAPI) Lifecycle(ctx context.Context, name, action, machine string) error {
-	if action != "start" && action != "stop" && action != "delete" {
+	if action != "stop" && action != "delete" {
 		return errors.New("unsupported lifecycle action")
 	}
 	_, e := a.C.Mutate(ctx, name, a.Project, action, machine)

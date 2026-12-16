@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -85,9 +86,11 @@ func mountPoints() ([]string, error) {
 
 func parseMountPoints(text string) ([]string, error) {
 	var out []string
-	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 5 {
+	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
+		// mountinfo separates fields with ASCII spaces. Unicode whitespace
+		// is literal path data in both the mount root and the mount point.
+		fields := strings.SplitN(line, " ", 6)
+		if len(fields) != 6 || slices.Contains(fields, "") {
 			return nil, errors.New("invalid mountinfo")
 		}
 		point, err := unescapeMount(fields[4])

@@ -160,6 +160,12 @@ func (a fakeAPI) CreateMachine(ctx context.Context, _, template string) (machine
 	}
 	f := a.add(hexN(4242, 64))
 	f.phase = "cold"
+	if a.w.on("changed_create_operation") {
+		admission := f.m
+		admission.OperationID = a.w.id()
+		admission.CurrentOperationID = admission.OperationID
+		return admission, nil
+	}
 	return f.m, nil
 }
 
@@ -174,6 +180,12 @@ func (a fakeAPI) Machine(ctx context.Context, id string) (machines.Machine, erro
 	if !ok {
 		return machines.Machine{}, errors.New("absent")
 	}
+	if f.phase == "restart" && a.w.hit("pending_restart_operation") {
+		pending := f.m
+		pending.ObservedState, pending.RuntimeCurrent = "pending", false
+		pending.CurrentOperationID = hexN(0xffff, 32)
+		return pending, nil
+	}
 	return f.m, nil
 }
 
@@ -184,6 +196,57 @@ func failName(w *world, name string) bool {
 		}
 	}
 	return false
+}
+
+func (a fakeAPI) StartMachine(ctx context.Context, name, id string) (machines.Machine, error) {
+	if e := ctx.Err(); e != nil {
+		return machines.Machine{}, e
+	}
+	if failName(a.w, name) {
+		return machines.Machine{}, errFake
+	}
+	f := a.w.machines[id]
+	f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "running", "running", true
+	f.m.Generation++
+	f.m.AssignmentID = a.w.id()
+	f.m.CurrentOperationID = a.w.id()
+	if a.w.on("start_reuses_creation") {
+		f.m.CurrentOperationID = f.m.OperationID
+	}
+	a.w.lastRuntime = f.m.CurrentOperationID
+	keep, boot := f.app, f.boot
+	a.w.newBoot(f)
+	if a.w.on("start_same_boot") {
+		f.boot = boot
+	}
+	f.phase = "restart"
+	if a.w.on("cold_data_lost") {
+		f.data = map[string]int{}
+	}
+	if a.w.on("cold_keeps_ram") || a.w.on("cold_keeps_taps") {
+		f.app = keep
+		f.app.launched = true
+		if a.w.on("cold_keeps_taps") {
+			f.app.swipe = SwipeNone
+		}
+	}
+	admission := f.m
+	admission.ObservedState, admission.RuntimeCurrent = "pending", false
+	// The first inventory poll can name a different runtime after start.
+	switch {
+	case a.w.on("later_restart"):
+		f.m.CurrentOperationID = a.w.id()
+		a.w.lastRuntime = f.m.CurrentOperationID
+	case a.w.on("restart_assignment"):
+		f.m.AssignmentID = a.w.id()
+	case a.w.on("restart_epoch"):
+		f.m.AssignmentEpoch++
+	case a.w.on("restart_generation"):
+		f.m.Generation++
+	case a.w.on("restart_node_generation"):
+		f.m.NodeGenerationSHA256 = hexN(2, 64)
+	}
+	return admission, nil
 }
 
 func (a fakeAPI) Lifecycle(ctx context.Context, name, action, id string) error {
@@ -203,26 +266,6 @@ func (a fakeAPI) Lifecycle(ctx context.Context, name, action, id string) error {
 		}
 		f.app.launched = false
 		f.foreground = ""
-	case "start":
-		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "running", "running", true
-		f.m.CurrentOperationID = a.w.id()
-		a.w.lastRuntime = f.m.CurrentOperationID
-		keep, boot := f.app, f.boot
-		a.w.newBoot(f)
-		if a.w.on("start_same_boot") {
-			f.boot = boot
-		}
-		f.phase = "restart"
-		if a.w.on("cold_data_lost") {
-			f.data = map[string]int{}
-		}
-		if a.w.on("cold_keeps_ram") || a.w.on("cold_keeps_taps") {
-			f.app = keep
-			f.app.launched = true
-			if a.w.on("cold_keeps_taps") {
-				f.app.swipe = SwipeNone
-			}
-		}
 	case "delete":
 		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "deleted", "deleted", false
 		if a.w.on("delete_hangs") {
@@ -1061,6 +1104,7 @@ var failureCases = []struct {
 	{"M6-03.template_disclosure", map[string]int{"template_disclosure": -1}},
 	{"M6-01.create", map[string]int{"create": 1}},
 	{"M6-01.cold_readiness", map[string]int{"stuck:cold": -1}},
+	{"M6-01.cold_readiness", map[string]int{"changed_create_operation": -1}},
 	{"M6-01.describe", map[string]int{"android_describe": 1}},
 	{"M6-01.describe", map[string]int{"describe_empty_epoch": 1}},
 	{"M6-01.binding_matches_node", map[string]int{"binding_mismatch": 1}},
@@ -1127,6 +1171,7 @@ var failureCases = []struct {
 	{"M6-03.snapshot_delete", map[string]int{"name:snapshot-delete": -1}},
 	{"M6-01.start", map[string]int{"name:start-1": -1}},
 	{"M6-01.cold_restart_readiness", map[string]int{"stuck:restart": -1}},
+	{"M6-01.start", map[string]int{"start_reuses_creation": -1}},
 	{"M6-01.cold_restart_describe", map[string]int{"android_describe": 3}},
 	{"M0-10.cold_new_boot", map[string]int{"start_same_boot": -1}},
 	{"M0-10.cold_package_retained", map[string]int{"list_missing": 3}},
@@ -1451,6 +1496,7 @@ func TestFakeWorldHonoursCancellation(t *testing.T) {
 		"Templates":        func() error { _, e := api.Templates(ctx); return e },
 		"CreateMachine":    func() error { _, e := api.CreateMachine(ctx, "n", "tmpl"); return e },
 		"Machine":          func() error { _, e := api.Machine(ctx, f.m.ID); return e },
+		"StartMachine":     func() error { _, e := api.StartMachine(ctx, "n", f.m.ID); return e },
 		"Lifecycle":        func() error { return api.Lifecycle(ctx, "n", "stop", f.m.ID) },
 		"CheckpointAction": func() error { _, e := api.CheckpointAction(ctx, "n", "suspend", f.m.ID); return e },
 		"Checkpoint":       func() error { _, e := api.Checkpoint(ctx, "c"); return e },
@@ -1566,6 +1612,27 @@ func TestSourceRestartRequiresForkAndSnapshotCleanup(t *testing.T) {
 				if a.ID == "M6-01.start" || a.ID == "M6-01.cold_restart_readiness" {
 					t.Fatalf("source restart attempted before cleanup after %s", fault)
 				}
+			}
+		})
+	}
+}
+
+func TestRestartReadinessRequiresAdmittedRuntime(t *testing.T) {
+	for _, fault := range []string{"later_restart", "restart_assignment", "restart_epoch", "restart_generation", "restart_node_generation"} {
+		t.Run(fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults[fault] = -1
+			r := driver(w, 2).Run(t.Context())
+			if r.Passed || !failedIDs(r)["M6-01.cold_restart_readiness"] || len(r.Cycles) != 0 || r.Teardown["passed"] != true {
+				t.Fatal(r.Failures, r.Teardown)
+			}
+			admitted := r.Identity["cold_restart_operation_id"]
+			want := []string{r.Identity["source_create_operation_id"], r.Identity["fork_restore_operation_id"], admitted}
+			if fault == "later_restart" {
+				want = append(want, w.lastRuntime)
+			}
+			if admitted == "" || !slices.Equal(r.scannedOperations, want) {
+				t.Fatalf("scan %v, want %v", r.scannedOperations, want)
 			}
 		})
 	}

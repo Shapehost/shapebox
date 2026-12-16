@@ -79,7 +79,7 @@ Two facts from #1040 matter here:
   original on the same device. (UUID, inode) can.
 
 The runtime workspace is below the `DATA` directory and on its XFS mount
-(`internal/installer/preflight.go:487`, `:500`). The service-install files and the mount
+(`internal/installer/preflight.go:494`, `:507`). The service-install files and the mount
 target live on the root filesystem (`/etc/shapebox-services`,
 `internal/serviceinstall/plan.go:26`; `/var/lib/shapebox-node`,
 `internal/serviceinstall/apply.go:243`). The root filesystem can be any type.
@@ -93,7 +93,7 @@ stores. Each row gives the writer, then the comparison that can run in a later b
 
 | # | What is saved | Writer | Compared in a later boot | Cross-boot path |
 | --- | --- | --- | --- | --- |
-| A1 | `DATA` device in the install snapshot (`DataDevice`) | `internal/installer/preflight.go:422` | `internal/installer/host_identity.go:82`, through `CompareDataIdentity` from `internal/serviceinstall/apply.go:106`, `internal/nodeteardown/planner_linux.go:100` and `internal/nodeteardown/apply_linux.go:237-238` | service-apply and its replay after a power loss; teardown-plan after any reboot; teardown-apply resume after a crash and a reboot (allowed since #1040) |
+| A1 | `DATA` device in the install snapshot (`DataDevice`) | `internal/installer/preflight.go:429` | `internal/installer/host_identity.go:82`, through `CompareDataIdentity` from `internal/serviceinstall/apply.go:106`, `internal/nodeteardown/planner_linux.go:100` and `internal/nodeteardown/apply_linux.go:237-238` | service-apply and its replay after a power loss; teardown-plan after any reboot; teardown-apply resume after a crash and a reboot (allowed since #1040) |
 | A2 | `complete.json` object records: installed files under `/etc/shapebox-services` (root fs), the state directory (`DATA`), the mount target `/var/lib/shapebox-node` (root fs) | `internal/serviceinstall/replay.go:20` via `internal/serviceinstall/apply.go:239`, `:243`, `:369` | `internal/serviceinstall/replay.go:32` (`verifyRecord`), `:232` (`verifyRootMountTarget`), called from `:109`, `:116`, `:119`; teardown J classification `internal/nodeteardown/planner_linux.go:266` (`recordMatches`) and `:305` | the same replay; every teardown-plan |
 | A3 | The service plan's reboot-recovery directories (state directory and allowed parents, any fs) | `internal/serviceinstall/reboot_recovery.go:74` | `internal/serviceinstall/reboot_recovery.go:114`, from `internal/serviceinstall/apply.go:116` | service-apply replay after a power loss |
 | A4 | `helper.json` `reboot_recovery.state_directory_identity` | `internal/serviceinstall/apply.go:530` | helper config validation `internal/localhelper/config.go:83`, at every helper start; then `internal/hostruntime/reboot_collection_linux.go:70`, `internal/hostruntime/reboot_retirement_executor_linux.go:110`, and the ordinary-fleet fence `internal/hostruntime/reboot_retirement_executor_linux.go:483` (from `internal/hostruntime/reboot_retirement_authority.go:143`). Also the *inequality* alias check in `allowsRoot` (`internal/hostruntime/reboot_retirement_authority.go:92`), through `RebootRecoveryPolicy` (`internal/localhelper/server.go:141`) | every helper start after a reboot |
@@ -142,7 +142,7 @@ old-boot resume, they become cross-boot sites.
   `internal/serviceinstall/forwarding_files_linux.go`, the damage reader's own before/after
   (`internal/checkpoint/damage_reader.go:186`, `:262`), and prepared ownership
   (`internal/checkpoint/ownership_prepared_linux.go:202`). Also the teardown archive
-  `checkSameMount` and `ValidateRuntimeWorkspace` (`internal/installer/preflight.go:500`).
+  `checkSameMount` and `ValidateRuntimeWorkspace` (`internal/installer/preflight.go:507`).
 - **Gated by an equal boot ID:**
   - Checkpoint transitions: source and target generations must have equal `BootID`
     (`internal/hostruntime/checkpoint_transition.go:84`, `:87`).

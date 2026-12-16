@@ -26,6 +26,12 @@ func TestClientForkOperationBinding(t *testing.T) {
 		case "POST /v1/login":
 			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "fixture", Path: "/", HttpOnly: true})
 			enc.Encode(map[string]any{"user": map[string]string{"id": "user"}, "csrf": "fixture", "expires_at": time.Now().Add(time.Hour)})
+		case "POST /v1/projects/project/machines/source/start":
+			start := m
+			start.ID, start.OperationID, start.CurrentOperationID = "source", "owner", "start"
+			start.AssignmentID, start.Generation = "next", 2
+			w.WriteHeader(http.StatusAccepted)
+			enc.Encode(map[string]any{"machine": start, "replayed": false})
 		case "POST /v1/projects/project/snapshots/snap/restore":
 			w.WriteHeader(http.StatusAccepted)
 			enc.Encode(map[string]any{"machine": m, "replayed": false})
@@ -55,6 +61,10 @@ func TestClientForkOperationBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := ClientAPI{C: client, Project: "project"}
+	start, err := a.StartMachine(t.Context(), "start-request", "source")
+	if err != nil || start.OperationID != "owner" || start.CurrentOperationID != "start" || start.AssignmentID != "next" || start.Generation != 2 || start.ObservedState != "pending" {
+		t.Fatalf("start admission %+v: %v", start, err)
+	}
 	f, err := a.RestoreSnapshot(t.Context(), "fork-request", "snap")
 	if err != nil {
 		t.Fatal(err)

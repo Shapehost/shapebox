@@ -3,6 +3,7 @@ package androidacceptance
 import (
 	"fmt"
 	"math"
+	"slices"
 )
 
 // checkCycleEvidence is the final cross-check on a candidate pass. The
@@ -17,15 +18,25 @@ func (r *Report) checkCycleEvidence() error {
 		return fmt.Errorf("missing completed teardown")
 	}
 	operations, ok := r.Teardown["operations"].([]string)
-	if !ok || len(operations) < n {
-		return fmt.Errorf("incomplete teardown operation list")
+	if !ok || !slices.Equal(operations, r.scannedOperations) {
+		return fmt.Errorf("teardown operation list differs from observer scan")
 	}
 	scanPosition := make(map[string]int, len(operations))
 	for i, op := range operations {
-		if op == "" || scanPosition[op] != 0 {
-			return fmt.Errorf("empty or duplicate teardown operation")
+		if !operationID.MatchString(op) || scanPosition[op] != 0 {
+			return fmt.Errorf("invalid or duplicate teardown operation")
 		}
 		scanPosition[op] = i + 1
+	}
+	// Polling can observe additional operations. Require the three setup
+	// runtimes in order before the first resume, without assuming adjacency.
+	previous := 0
+	for _, key := range []string{"source_create_operation_id", "fork_restore_operation_id", "cold_restart_operation_id"} {
+		position := scanPosition[r.Identity[key]]
+		if position <= previous {
+			return fmt.Errorf("missing or out-of-order setup operation %s", key)
+		}
+		previous = position
 	}
 	for _, metric := range []string{"checkpoint_suspend", "checkpoint_resume", "checkpoint_resume_to_frame", "checkpoint_collect"} {
 		want := n
@@ -45,7 +56,7 @@ func (r *Report) checkCycleEvidence() error {
 
 	steps := []string{"suspend", "resume", "binder_display_ready", "same_incarnation", "adb_loopback_only", "clock", "display", "app_state", "input_after_resume", "collect"}
 	seen := map[string]bool{}
-	cursor, previous := 0, 0
+	cursor := 0
 	for i, c := range r.Cycles {
 		if c.Cycle != i+1 || c.CheckpointID == "" || seen[c.CheckpointID] || !c.Passed || len(c.Failures) != 0 || c.ClockSkewMS == nil {
 			return fmt.Errorf("incomplete or repeated evidence at cycle %d", i+1)

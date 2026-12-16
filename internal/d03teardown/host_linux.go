@@ -296,16 +296,7 @@ func (linuxHost) Mounts() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
-	var out []string
-	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 6 {
-			return nil, errors.New("invalid mount inventory")
-		}
-		out = append(out, r.Replace(f[4]))
-	}
-	return out, nil
+	return parseMountPoints(string(b))
 }
 
 func (linuxHost) Firewall(ctx context.Context) (FirewallState, error) {

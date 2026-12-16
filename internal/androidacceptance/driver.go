@@ -211,17 +211,17 @@ func (t *stageTracker) rowsInOrder() []StageTiming {
 
 // awaitReady polls the control plane until the machine runs, then the node
 // observer until the guest's typed staged readiness reports ready.
-func (d *Driver) awaitReady(ctx context.Context, phase, id string, since time.Time) (machines.Machine, Readiness, *stageTracker, error) {
+func (d *Driver) awaitReady(ctx context.Context, phase string, admission machines.Machine, since time.Time) (machines.Machine, Readiness, *stageTracker, error) {
 	t := newStages(phase)
 	var m machines.Machine
 	var r Readiness
 	at := func() float64 { return d.Now().Sub(since).Seconds() }
 	_, e := d.wait(ctx, d.Config.ReadinessTimeout, func() (bool, string, error) {
 		var e error
-		if m, e = d.API.Machine(ctx, id); e != nil {
+		if m, e = d.API.Machine(ctx, admission.ID); e != nil {
 			return false, "", e
 		}
-		if phase == "fork" && !sameFork(d.forkAdmission, m) {
+		if phase == "fork" && !sameRuntimeAdmission(admission, m) {
 			return false, "", errors.New("fork inventory identity changed")
 		}
 		d.trackMachine(m)
@@ -230,6 +230,9 @@ func (d *Driver) awaitReady(ctx context.Context, phase, id string, since time.Ti
 		}
 		if m.ObservedState != "running" || !m.RuntimeCurrent {
 			return false, "control plane " + m.ObservedState, nil
+		}
+		if !sameRuntimeAdmission(admission, m) || m.DesiredState != "running" {
+			return false, "", errors.New("running machine differs from admitted runtime")
 		}
 		row := t.rows["control_plane_running"]
 		if row.CompletedAt == nil {
@@ -552,11 +555,15 @@ func (d *Driver) stepCreate(ctx context.Context) error {
 	d.source, d.admitted = m, admitted
 	d.trackMachine(m)
 	d.r.Identity["machine_id"] = m.ID
-	m, r, t, e := d.awaitReady(ctx, "cold", m.ID, admitted)
+	d.r.Identity["source_create_operation_id"] = m.OperationID
+	m, r, t, e := d.awaitReady(ctx, "cold", m, admitted)
 	if m.ID != "" {
 		d.source = m
 	}
 	d.r.Identity["node_id"] = m.NodeID
+	if e == nil && (m.OperationID != d.r.Identity["source_create_operation_id"] || m.CurrentOperationID != m.OperationID || !operationID.MatchString(m.OperationID)) {
+		e = errors.New("initial runtime does not match the creation operation")
+	}
 	if !d.check("M6-01.cold_readiness", "Android boot/display/ADB/Binder", "staged readiness reaches 'ready' (container, storage, android, binder, adb, display)", e == nil && r.Stage == "ready", errText(e, "stage "+r.Stage)) {
 		return errStop
 	}
@@ -798,11 +805,25 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 		return errStop
 	}
 	started := d.Now()
-	e = d.API.Lifecycle(ctx, d.name("start-1"), "start", d.source.ID)
+	admission, e := d.API.StartMachine(ctx, d.name("start-1"), d.source.ID)
+	if e == nil {
+		// The start response names the new incarnation even when polling
+		// subsequently fails or sees a newer runtime on the same machine.
+		d.trackMachine(admission)
+		if admission.ID != m.ID || admission.ProjectID != m.ProjectID || admission.TemplateID != m.TemplateID ||
+			admission.NodeID != m.NodeID || admission.NodeGenerationSHA256 == "" || admission.DesiredState != "running" ||
+			admission.OperationID != d.r.Identity["source_create_operation_id"] || admission.OperationID != m.OperationID ||
+			!operationID.MatchString(admission.CurrentOperationID) || admission.CurrentOperationID == m.OperationID ||
+			admission.CurrentOperationID == d.r.Identity["fork_restore_operation_id"] || admission.Generation != m.Generation+1 ||
+			admission.AssignmentID == "" || admission.AssignmentID == m.AssignmentID || admission.AssignmentEpoch != m.AssignmentEpoch {
+			e = errors.New("cold restart admission does not match stopped source or lacks a new incarnation")
+		}
+	}
 	if !d.check("M6-01.start", "cold restart", "source start admitted after fork and snapshot cleanup", e == nil, errText(e, "admitted")) {
 		return errStop
 	}
-	m, r, t, e := d.awaitReady(ctx, "cold_restart", d.source.ID, started)
+	d.r.Identity["cold_restart_operation_id"] = admission.CurrentOperationID
+	m, r, t, e := d.awaitReady(ctx, "cold_restart", admission, started)
 	if !d.check("M6-01.cold_restart_readiness", "cold restart", "staged readiness reaches 'ready' after clean stop/start", e == nil && r.Stage == "ready", errText(e, "stage "+r.Stage)) {
 		return errStop
 	}
@@ -911,8 +932,9 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 	d.trackMachine(f.Machine)
 	d.forkAdmission = f.Machine
 	d.r.Identity["fork_machine_id"] = f.Machine.ID
+	d.r.Identity["fork_restore_operation_id"] = f.Machine.OperationID
 	d.check("M6-03.fork_disclosure", "fork disclosure", "restore response carries the fixed Android fork disclosure", f.Disclosure != nil && reflect.DeepEqual(*f.Disclosure, androidruntime.AndroidForkDisclosure()), fmt.Sprintf("%v", f.Disclosure != nil))
-	fm, r, _, e := d.awaitReady(ctx, "fork", f.Machine.ID, admitted)
+	fm, r, _, e := d.awaitReady(ctx, "fork", f.Machine, admitted)
 	if d.check("M6-03.fork_readiness", "fork", "fork reaches staged readiness 'ready'", e == nil && r.Stage == "ready", errText(e, "stage "+r.Stage)) {
 		d.r.sample("fork_restore_running", d.Now().Sub(admitted).Seconds())
 		res, e := d.describe(ctx, fm.ID)
@@ -963,13 +985,13 @@ func (d *Driver) verifyFork(ctx context.Context, f ForkResult, snap machines.Sna
 	if err != nil {
 		return err
 	}
-	if !sameFork(m, current) {
+	if !sameRuntimeAdmission(m, current) {
 		return errors.New("restore does not match machine inventory")
 	}
 	return nil
 }
 
-func sameFork(m, current machines.Machine) bool {
+func sameRuntimeAdmission(m, current machines.Machine) bool {
 	return current.ID == m.ID && current.ProjectID == m.ProjectID && current.TemplateID == m.TemplateID &&
 		current.NodeID == m.NodeID && current.NodeGenerationSHA256 == m.NodeGenerationSHA256 &&
 		current.Generation == m.Generation && current.AssignmentID == m.AssignmentID && current.AssignmentEpoch == m.AssignmentEpoch &&
@@ -979,7 +1001,7 @@ func sameFork(m, current machines.Machine) bool {
 func (d *Driver) deleteFork(ctx context.Context, label, check string) {
 	id := d.forkAdmission.ID
 	current, err := d.API.Machine(ctx, id)
-	if err != nil || !sameFork(d.forkAdmission, current) {
+	if err != nil || !sameRuntimeAdmission(d.forkAdmission, current) {
 		d.fail(check, "fork cleanup", errors.New("cannot verify original fork in inventory"))
 		return
 	}
@@ -992,7 +1014,7 @@ func (d *Driver) deleteFork(ctx context.Context, label, check string) {
 		return
 	}
 	deleted, e := d.waitMachine(ctx, id, "deleted", d.Config.LifecycleTimeout)
-	if e == nil && (!sameFork(d.forkAdmission, deleted) || deleted.DesiredState != "deleted") {
+	if e == nil && (!sameRuntimeAdmission(d.forkAdmission, deleted) || deleted.DesiredState != "deleted") {
 		e = errors.New("deleted machine does not match the fork")
 	}
 	if d.check(check, "fork cleanup", "fork machine deleted", e == nil, errText(e, "deleted")) {
@@ -1176,6 +1198,8 @@ func (d *Driver) teardown(ctx context.Context) {
 	m, e := d.API.Machine(ctx, d.source.ID)
 	if e != nil {
 		d.fail("teardown.read", "teardown", e)
+	} else {
+		d.trackMachine(m)
 	}
 	if e == nil && m.ObservedState == "deleted" && d.checkpoint.CheckpointID != "" {
 		// Deletion may have completed elsewhere. Inspect the retained receipt
@@ -1214,6 +1238,7 @@ func (d *Driver) teardown(ctx context.Context) {
 	if e != nil {
 		d.fail("teardown.leaks", "leak check", e)
 	} else {
+		d.r.scannedOperations = slices.Clone(leaks.Operations)
 		d.check("teardown.leaks", "leak check", "no live process, work path, cgroup, namespace or host ADB listener for any run operation", leaks.matches(d.operations) && leaks.Empty(), fmt.Sprintf("%+v", leaks))
 	}
 	d.r.Teardown["operations"] = d.operations

@@ -43,6 +43,7 @@ func TestStorageMountIdentityRefusals(t *testing.T) {
 		"conflicting-options":   strings.Replace(capturedMounts, "rw,relatime", "rw,ro", 1),
 		"data-bind-same-device": capturedMounts + "31 30 254:16 /other /data/android rw - ext4 /dev/vdb rw\n",
 		"import-shadow":         capturedMounts + "31 30 0:18 / /data/import/redroid.tar ro - tmpfs tmpfs ro\n",
+		"literal-space-in-bind": capturedMounts + "31 30 254:16 /other\u00a0/sub /data/android ro - ext4 /dev/vdb ro\n",
 		"foreign-runtime":       capturedMounts + "31 30 0:18 / /data/runtime/docker rw - tmpfs tmpfs rw\n",
 		"malformed":             capturedMounts + "bogus\n",
 	}

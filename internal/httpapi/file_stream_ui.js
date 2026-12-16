@@ -157,7 +157,7 @@ export class FileStreamUI {
       (!terminalPhases.has(this.phase) && this.phase !== "idle")
     )
       return;
-    const name = this.el("file-transfer-name").value.trim(),
+    const name = this.el("file-transfer-name").value,
       file = this.el("file-transfer-input").files?.[0];
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name)) {
       this.el("file-transfer-status").textContent =

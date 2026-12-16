@@ -81,6 +81,10 @@ type Report struct {
 	Teardown       map[string]any       `json:"teardown"`
 	samples        map[string][]float64 `json:"-"`
 
+	// Keep the observer's echo separate from the requested operations until
+	// finalization, including any extra runtimes observed while polling.
+	scannedOperations []string
+
 	// Effective tolerance after applying driver defaults.
 	ClockToleranceMS int64 `json:"clock_tolerance_ms,omitempty"`
 }

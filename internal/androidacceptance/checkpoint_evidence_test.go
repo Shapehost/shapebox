@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -113,9 +114,9 @@ func (a alteredCheckpointAPI) Machine(ctx context.Context, id string) (machines.
 		m.AssignmentEpoch++
 	case m.ObservedState == "suspended" && a.fault == "suspended node generation":
 		m.NodeGenerationSHA256 = hexN(778, 64)
-	case m.ObservedState == "running" && m.Generation > 1 && a.fault == "resumed epoch":
+	case m.ObservedState == "running" && m.Generation >= 3 && a.fault == "resumed epoch":
 		m.AssignmentEpoch++
-	case m.ObservedState == "running" && m.Generation > 1 && a.fault == "resumed node generation":
+	case m.ObservedState == "running" && m.Generation >= 3 && a.fault == "resumed node generation":
 		m.NodeGenerationSHA256 = hexN(779, 64)
 	}
 	return m, err
@@ -249,6 +250,10 @@ func TestDeletedMachineRequiresOriginalCleanupEvidence(t *testing.T) {
 			cp.State = "retired"
 			f.m.ObservedState, f.m.DesiredState = "deleted", "deleted"
 			f.m.LifecycleOperationID = cp.CleanupCommand.OperationID
+			// A runtime first seen on the final inventory read must still
+			// reach the observer even though no further mutation is needed.
+			d.trackMachine(d.source)
+			f.m.CurrentOperationID = w.id()
 			switch fault {
 			case "missing receipt":
 				cp.CleanupReceipt = nil
@@ -259,6 +264,9 @@ func TestDeletedMachineRequiresOriginalCleanupEvidence(t *testing.T) {
 			}
 			d.API = deletedMachineAPI{machine: f.m, retired: *cp}
 			d.teardown(context.Background())
+			if !slices.Equal(d.r.scannedOperations, []string{f.m.OperationID, f.m.CurrentOperationID}) {
+				t.Fatalf("incomplete deleted-machine scan: %v", d.r.scannedOperations)
+			}
 			d.r.finish(w.now)
 			want := fault == "valid"
 			if d.r.Passed != want || d.r.Teardown["passed"] != want || failedIDs(d.r)["teardown.checkpoint_delete"] == want {

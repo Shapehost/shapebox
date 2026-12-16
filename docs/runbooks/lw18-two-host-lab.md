@@ -62,7 +62,7 @@ Rows are credited only when a merged report from a drilled run cites them.
 | M0-11, D-02, [INS-18](../security/findings-register.md#ins-18) | The Host B column of the matrix; dedicated-host baselines (cold and cached boot, terminal and desktop latency) | §1, §7 |
 | M0-09, M0-10 | 100 Linux and 100 Android cycles on representative hardware | §7 |
 | [LNX-05](../security/findings-register.md#lnx-05), [LNX-17](../security/findings-register.md#lnx-17), [LNX-03](../security/findings-register.md#lnx-03) (two-host part) | Placement races on two real nodes, rescheduling after a host fault, isolation across hosts | §8 |
-| M4-02, [SNP-04](../security/findings-register.md#snp-04) | Restore of a verified snapshot on host B with host A unavailable | §8 |
+| M4-02, [SNP-04](../security/findings-register.md#snp-04) | Tier 1 restores a verified snapshot on host A (CP) with source host B unavailable. Tier 2 allows either direction. | §8 |
 | M5-06, [CKP-08](../security/findings-register.md#ckp-08) | Durable suspend and fenced same-class recovery, per the M5-06 design §9 | §6, §8 |
 
 ## §0 Human gates

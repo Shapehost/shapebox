@@ -21,11 +21,12 @@ func verifyMountIdentity(raw []byte, rootDevice, dataDevice string) error {
 	required := StoragePaths()
 	data, root := false, false
 	for _, line := range strings.Split(string(raw), "\n") {
-		f := strings.Fields(line)
-		if len(f) == 0 {
+		if line == "" {
 			continue
 		}
-		if len(f) < 10 {
+		// Do not split literal Unicode whitespace in a bind mount root.
+		f := strings.Split(line, " ")
+		if len(f) < 10 || slices.Contains(f, "") {
 			return ErrUnconfirmed
 		}
 		sep := -1

@@ -116,6 +116,40 @@ counts separate, including failed attempts and cleanup results.
 | Android cold readiness and 2 cycles | Pending | — | — | — | Not run |
 | Android, 100 | Pending | — | — | — | Not run |
 
+#### Optional offline check of cycle rows
+
+The [campaign checker](../scripts/lab/lw18_campaigns.py) reads a private
+UTF-8 JSON array of up to 1 MiB from stdin. Supply one object per attempt
+in run order. Use the [synthetic examples](../scripts/lab/test_lw18_campaigns.py)
+to prepare the input. Omit unrun campaigns. Keep the report and original
+receipts for review.
+
+```sh
+python3 -IB scripts/lab/test_lw18_campaigns.py
+python3 -IB scripts/lab/lw18_campaigns.py < "$PRIVATE_LEDGER"
+```
+
+| Fields | Meaning in this check |
+|---|---|
+| `campaign` | `linux_disk_100`, `linux_network_2`, `linux_network_100`, `android_2` or `android_100`, matching the rows above |
+| `host`, `profile`, `release`, `harness` | Stable aliases for the host and exact configuration in the protected report |
+| `run`, `assertions`, `cleanup` | Run alias, run-specific evidence reference and cleanup reference. Give each run and its assertion record unique aliases, even for reruns |
+| `attempted`, `passed`, `failed`, `unverified` | Nonnegative integer counts. Attempted equals passed plus failed plus unverified, up to the campaign size. Exclude unattempted cycles |
+| `cleanup_ok`, `cold_ready` | Boolean cleanup result for every row. Include the boolean cold readiness result only for `android_2` |
+| `failure`, `diagnosis`, `rerun_of` | Reference a finding for any incomplete run, failed check or unverified outcome. Add the diagnosis reference when available. For a rerun, name the earlier diagnosed run in the same campaign |
+
+Use opaque references of 1–128 ASCII letters, digits, dots, underscores or
+hyphens, starting with a letter or digit. Avoid placeholders. The checker
+never opens or prints these references.
+
+Exit 1 indicates inconsistent or unsupported input. Exit 0 can include
+failed runs. Review incomplete and undiagnosed counts, campaigns without
+a complete individual run and any network or Android 100-cycle attempt
+without an earlier complete two-cycle run for the same configuration.
+Explain configuration changes after fixes. The checker never pools cycles.
+Its summary cannot authenticate receipts, establish coverage on either
+host, admit hardware or qualify any campaign.
+
 ## Measurements
 
 Use a separate row for each host, guest image and cold or cached condition.

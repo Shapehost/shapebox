@@ -2794,3 +2794,129 @@ covered six additional cases without a cache. Independently, the
 at `a6e7514c5` rejected a changed whole-disk digest with every chunk
 already cached. Both manifest formats passed the original replay.
 These checks do not qualify installed memory or independent storage.
+
+### Mount and Android evidence on 16 December 2026
+
+A real Linux bind mount under a protected directory went undetected
+when the source included a nonbreaking space. The old parser treated
+part of the source as the mount point. At `6ad6e97bd`, the
+[alias fixture](../../design/teardown-inventory-issuer.md) passed all
+eight cases three times. It checked the before and after directory
+listing and removed the disposable volume. The private check cannot
+issue an inventory or remove the lab archives.
+
+At `a07e7a077`, the same path handling changed in installer preflight,
+Android storage and soak accounting. Previously the soak fixture returned
+a clean result for a leaked mount. Both Android mount checks and the
+storage identity test had accepted a bind over protected data. The
+regressions now pass. All 22 selected Android guest protocol tests passed
+on Linux ARM64. The macOS race runs passed for the installer, guest
+protocol, Android runtime and soak packages. The Linux installer run
+excluded the privileged loop device test. At `6f1a70d01` the D03, M3
+and M5 lab guards passed eight focused Linux ARM64 executions, including
+both M3 modes. No installed teardown or purge ran.
+
+At `f88d96f57`, the [Android acceptance driver](../../../internal/androidacceptance/driver.go)
+compared the admitted start with the ready machine and checked teardown
+coverage of creation, fork, cold restart and each resume. The simulated
+100-cycle tests reject missing or substituted operations. The
+[lab report check](../../lab-qualification-report-template.md#optional-offline-check-of-cycle-rows)
+at `571131e45` passed eight tests on Python 3.9 and 3.12. It keeps
+attempts separate and cannot authenticate the original receipts.
+
+At `89d143247`, both restore formats refused a missing or changed
+manifest after admission. The [worker tests](../../../internal/nodeclient/publication_restore_failure_test.go)
+observed no scratch writes or seals and a refused start. Restoring the
+original bytes allowed the retry to seal both disks. The four new cases
+and 16 related cases passed on Linux ARM64. Tier 1 still requires a
+real restore on A with the source B unavailable and the control plane
+running on A.
+
+### Guest build comparison on 16 December 2026
+
+Two local format 4 builds at `70acc5126ff5d30d6c32b3addb0a756fb2d262ec`
+matched byte for byte with the same disposable key and Go 1.27.3. The
+native verifier checked 17 files, five extraction replays and all 19
+Python bootstrap tests passed, and the five binary settings checks found
+29 distinct components. Two separate bootstrap builds from fresh caches
+also matched. Each initrd contained the corresponding executable as
+`init` and only the three directories `dev`, `proc` and `newroot`.
+
+| Diagnostic build | SHA-256 |
+| --- | --- |
+| Drill archive | `620be5c87127f5beffdcb3d115838b41eee8584a3649ca08c0482e771c8e2d3a` |
+| Drill manifest | `7b1005f1610f21453bb0ee8eec9c91b971f935c3b548b867870d61f0e0e99549` |
+| Linux AMD64 guest agent | `5214cae0ba696b202422da2e9e34975384a8b8d9f57d165defe4036bf96beb7c` |
+| Revision-stamped bootstrap | `9e66aa847f6b4fe55835a170b9645a21fbd16c260eef19a4eb81fe62c244839e` |
+| Uncompressed initrd | `d8ea91a6d8245457b314c6898e286e36f8a4387b8f7b54c76a1d11d702c68496` |
+
+The previous guest agent still reproduced at `0c99de862`. The revised
+agent differs from the one inside the [15 December Android pair](../../reports/android-builder-2026-12-15.md).
+Keep the older artifacts with their own release. Rebuild the disks from
+the selected release and recheck all guest inputs before qualification.
+No live profile, signing custody or installed acceptance follows.
+
+The separate [B.1 builder](../../../scripts/lab/release_n_build.py)
+used a cached Go 1.27.3 Linux ARM64 image, a local module mirror with
+networking disabled and a disposable key. Both Linux packages matched.
+The build record matched the checker output using a digest taken from
+the original stdout. The extracted guest agent, separate bootstrap and
+regenerated initrd all matched the Mac results above.
+
+| B.1 laboratory build | SHA-256 |
+| --- | --- |
+| Build record | `33a780093f3cd153a0d7230589565d3c0f82c128183c78808b768457b9709efb` |
+| Lab archive | `c9d02705af423582c8ef25194d16b1cad1f9475fab8dd25b406b8a88c577c088` |
+
+The isolated Linux source and host path checks passed. The privileged
+real-boot test remained skipped. The measurements use the source
+revision above. They do not update a published installation pin.
+
+### Installer and recovery review on 16 December 2026
+
+At `6df2a4bc4`, the [R3 installer check](../../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
+compared complete mount records. Three simulated mount moves had passed
+the old comparison. The replacement also detects changed roots, IDs and
+options. An uncertain final observation retains the objects for review.
+The reader matched all 24 records in an isolated Linux process. This
+exercised the reader alone. R3 still requires a separate publication of
+all five pins after the source merges.
+
+At `06faa1d43`, the [upgrade interruption cases](../../design/upgrade-interruption-review.md)
+checked startup writes, rollback floors, reopen intent and a completion
+report without its receipt. All 76 Linux upgrade tests passed without
+skips in a disposable fixture. No upgrade or rollback ran on a node.
+
+At `589b2be91`, the [output preflight](../../design/teardown-inventory-issuer.md)
+checked the installation lock, registry and allowed recovery parents.
+All 19 recovery cases passed three times. The combined checkout at
+`70da7544b` passed nine real bind tests three times and repeated the
+four [joint PostgreSQL and Linux comparisons](../../reports/joint-inventory-2026-12-16.md).
+The fixtures used temporary filesystems and copied the cold test disks
+when writable cloning was unavailable. The checks do not prove XFS
+device renumbering across boots, grant authority to write an inventory
+or establish that retained lab history may be removed.
+
+### Follow-up checks on 16 December 2026
+
+At `837f0b143`, the paired review retained the original workspace
+descriptors across the private preflight. All 16 paired cases passed
+three times. The locked planner, joint SQL comparisons and real mount
+fixture retained their existing limits. The joint rehearsal at
+`a43623388` passed again, as did all nine mount cases three times.
+The SQL fixture has a read-only root and cannot show a successful
+output preflight.
+
+The browser had refused a leading U+FEFF in literal Android text and
+silently changed invalid workspace file names by trimming them.
+At `a43623388` the Android text checks included the 4,096-byte limit
+and refusal at 4,097 bytes. All 421 Node tests in 29 files passed in
+a clean checkout. At `1adf3c6d3` upload and download refused surrounding
+whitespace and U+FEFF without changing the name. The 76 focused Node
+tests passed. These checks do not cover a live Android device.
+
+At `664b1a208`, the [rotation warning](../../runbooks/alerts.md#shapeboxpublicationcredentialrotationdue)
+passed Prometheus 2.55.1 and 3.7.3 rule tests and the example warning
+route check. The warning starts after a minute above zero. The 24-hour
+operator deadline starts at revocation. No credential was rotated and
+no notification was delivered. Both holder findings remain open.

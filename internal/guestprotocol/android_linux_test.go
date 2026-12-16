@@ -137,6 +137,14 @@ func TestAndroidMountAndADBEscapesRefused(t *testing.T) {
 	}
 }
 
+func TestAndroidMountRootWhitespace(t *testing.T) {
+	p, _ := androidFixture()
+	extra := "4 1 8:0 /other\u00a0/sub /data/android ro - ext4 /dev/vda ro\n"
+	if androidMountCoverage([]byte(androidTestMounts+extra), p) == nil {
+		t.Fatal("unobserved bind over Android data")
+	}
+}
+
 func TestAndroidContainerMountCoverage(t *testing.T) {
 	p, q := androidFixture()
 	c := androidTestContainer(q, p)
@@ -144,7 +152,7 @@ func TestAndroidContainerMountCoverage(t *testing.T) {
 	if androidContainerMounts([]byte(base), c, p) != nil {
 		t.Fatal("valid mounts")
 	}
-	for _, extra := range []string{"3 1 8:0 /secret /secret rw - ext4 /dev/vda rw\n", "3 1 0:2 / /data/hidden rw - tmpfs tmpfs rw\n", "3 1 8:16 /wrong /etc/hosts rw - ext4 /dev/vdb rw\n"} {
+	for _, extra := range []string{"3 1 8:0 /other\u00a0/sub /data/hidden ro - ext4 /dev/vda ro\n", "3 1 8:0 /secret /secret rw - ext4 /dev/vda rw\n", "3 1 0:2 / /data/hidden rw - tmpfs tmpfs rw\n", "3 1 8:16 /wrong /etc/hosts rw - ext4 /dev/vdb rw\n"} {
 		if androidContainerMounts([]byte(base+extra), c, p) == nil {
 			t.Fatal("uncovered container mount")
 		}

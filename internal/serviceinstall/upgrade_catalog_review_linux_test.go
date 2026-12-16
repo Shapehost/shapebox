@@ -84,12 +84,20 @@ type lockedCatalogFixture struct {
 
 func newLockedCatalogFixture(t *testing.T, name string) lockedCatalogFixture {
 	t.Helper()
+	return newConfiguredLockedCatalogFixture(t, name, nil)
+}
+
+func newConfiguredLockedCatalogFixture(t *testing.T, name string, configure func(*upgradeFixture)) lockedCatalogFixture {
+	t.Helper()
 	j := newUpgradeJournal(t, 0)
 	root := j.data.Name()
 	journalOK(t, os.Chmod(root, 0700))
 	var st unix.Stat_t
 	journalOK(t, unix.Fstat(int(j.data.Fd()), &st))
 	f := newUpgradeFixture(t)
+	if configure != nil {
+		configure(f) // Before signing the release archives and issuing the grant.
+	}
 	p := &f.e.Installed
 	p.Config.Installer.DataDir, p.Snapshot.DataDir = root, root
 	p.Snapshot.DataDevice, p.Snapshot.DataInode = uint64(st.Dev), st.Ino

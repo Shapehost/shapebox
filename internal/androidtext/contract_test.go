@@ -10,17 +10,18 @@ import (
 
 func TestLiteralUnicodeFrame(t *testing.T) {
 	op := strings.Repeat("a", 32)
-	text := "100% %s Română 中文 😀\n\t; $(id)"
-	raw, e := Frame(op, text)
-	if e != nil || len(raw) != 40+len(text) || binary.BigEndian.Uint32(raw[:4]) != 0x41435431 || string(raw[4:36]) != op || int(binary.BigEndian.Uint32(raw[36:40])) != len(text) || !bytes.Equal(raw[40:], []byte(text)) {
-		t.Fatal("changed frame", e)
+	for _, text := range []string{"100% %s Română 中文 😀\n\t; $(id)", "\uFEFF" + strings.Repeat("a", 4093)} {
+		raw, e := Frame(op, text)
+		if e != nil || len(raw) != 40+len(text) || binary.BigEndian.Uint32(raw[:4]) != 0x41435431 || string(raw[4:36]) != op || int(binary.BigEndian.Uint32(raw[36:40])) != len(text) || !bytes.Equal(raw[40:], []byte(text)) {
+			t.Fatal("changed frame", e)
+		}
 	}
 	for _, bad := range []string{"", strings.Repeat("a", 4097), "\x00", string([]byte{255})} {
 		if _, e := Frame(op, bad); e == nil {
 			t.Fatal("invalid text accepted")
 		}
 	}
-	if _, e := Frame("bad", text); e == nil {
+	if _, e := Frame("bad", "valid text"); e == nil {
 		t.Fatal("bad operation accepted")
 	}
 }

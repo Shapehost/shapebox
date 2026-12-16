@@ -630,6 +630,17 @@ func (f *fixture) replaceWithCopy(logical string, uid int) {
 	}
 }
 
+func TestMountGuardLiteralWhitespace(t *testing.T) {
+	point := Stage + "/state\u00a0copy"
+	line := "15 9 8:1 /bind\u00a0root " + point + " rw - xfs /dev/test rw\n"
+	e := &Env{Root: "/", Mounts: func() ([]string, error) {
+		return m3teardown.ReadMountPoints(strings.NewReader(line))
+	}}
+	if err := e.checkMounts(); err == nil || err.Error() != "refusing mount at "+point {
+		t.Fatalf("nested mount missing from guard: %v", err)
+	}
+}
+
 // TestProductionAdapters exercises the real host adapters in the container.
 func TestProductionAdapters(t *testing.T) {
 	mounts, err := mountPoints()
@@ -642,9 +653,6 @@ func TestProductionAdapters(t *testing.T) {
 	}
 	if !root {
 		t.Fatalf("mount table lacks /: %v", mounts)
-	}
-	if got := unescapeMount(`/a\040b\011c\134d`); got != "/a b\tc\\d" {
-		t.Fatalf("unescape %q", got)
 	}
 	if ty, err := fsType("/"); err != nil || ty == 0 {
 		t.Fatalf("statfs: %x %v", ty, err)

@@ -7,8 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
+
+// Exercise filesystem checks independently of a planner review.
+func pinInventoryOutputDirectories(ctx context.Context, root *fsys, path, data, workspace string, recovery []serviceinstall.InstallRecord, heldData *os.File) (*inventoryOutputParent, error) {
+	return (&inventoryOutputParent{path: path, data: data, workspace: workspace, recovery: recovery, heldData: heldData}).pin(ctx, root)
+}
 
 func TestInventoryOutputName(t *testing.T) {
 	const data, ws = "/data", "/workspace"
@@ -95,7 +101,7 @@ func TestInventoryOutputParent(t *testing.T) {
 			default:
 				refuse = false
 			}
-			pin, err := pinInventoryOutputParent(ctx, fs, path, "/data", "/data/workspace")
+			pin, err := pinInventoryOutputDirectories(ctx, fs, path, "/data", "/data/workspace", nil, nil)
 			if refuse {
 				if pin != nil || err != errInventoryPreview {
 					t.Fatalf("expected refusal, got %v %v", pin, err)
@@ -223,7 +229,7 @@ func TestInventoryOutputAbsentRoot(t *testing.T) {
 		if !inventoryOutputName(name, "/data", "/data/workspace") {
 			t.Fatal("expected to reach descriptor checks", name)
 		}
-		pin, err := pinInventoryOutputParent(ctx, fs, name, "/data", "/data/workspace")
+		pin, err := pinInventoryOutputDirectories(ctx, fs, name, "/data", "/data/workspace", nil, nil)
 		if pin != nil || err != errInventoryPreview {
 			t.Fatal("accepted possible alias of missing component", name, err)
 		}
@@ -232,7 +238,7 @@ func TestInventoryOutputAbsentRoot(t *testing.T) {
 		}
 	}
 	// A separate existing subdirectory of /opt remains eligible.
-	pin, err := pinInventoryOutputParent(ctx, fs, "/opt/review/request", "/data", "/data/workspace")
+	pin, err := pinInventoryOutputDirectories(ctx, fs, "/opt/review/request", "/data", "/data/workspace", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
