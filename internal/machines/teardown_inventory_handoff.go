@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"time"
 )
 
@@ -18,6 +19,32 @@ type teardownAssignmentHandoff struct {
 	inventory    teardownSignedReview
 	successor    verifiedAssignmentHead
 	revalidation teardownRevalidation
+}
+
+// Check both recipients before sending the digest statement. The candidate
+// review checks the requester alone. Close this snapshot before contacting
+// the approvers and still lock both rows again at the audit append.
+func (s *Store) checkTeardownApprovers(ctx context.Context, p teardownExportPins) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "SET LOCAL row_security = off"); err != nil {
+		return err
+	}
+	if err = pinTeardownInventory(ctx, tx, p.Scope.Schema); err != nil {
+		return err
+	}
+	var active bool
+	if err = tx.QueryRowContext(ctx, `SELECT pg_catalog.count(*)=2 FROM auth_users
+ WHERE id IN ($1,$2) AND platform_admin AND disabled_at IS NULL`, p.Scope.Actor, p.SecondAdmin).Scan(&active); err != nil {
+		return err
+	}
+	if !active {
+		return ErrUnauthorized
+	}
+	return tx.Commit()
 }
 
 // Private composition for ordinary and mixed histories. The issuer alone
@@ -51,6 +78,12 @@ func (s *Store) reviewAndReleaseTeardownAssignments(ctx context.Context, reader 
 	statement, err := p.statement(*candidate)
 	if err != nil {
 		return nil, err
+	}
+	if err := s.checkTeardownApprovers(ctx, p); err != nil {
+		return nil, err
+	}
+	if assignmentReviewExpired(ctx) {
+		return nil, ErrConflict
 	}
 	signatures, err := approve(ctx, statement)
 	if err != nil || assignmentReviewExpired(ctx) {

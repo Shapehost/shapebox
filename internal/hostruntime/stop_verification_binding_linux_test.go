@@ -2,7 +2,9 @@ package hostruntime
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +50,14 @@ func stopBindingFixture(t *testing.T) (*stopVerificationAttempt, *authorizedShut
 		check(f.Close())
 	}
 	s.ownership = o
+	check(writePersistentPrepared(ws, o))
+	hash, err := o.SHA256()
+	check(err)
+	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", PreparedSHA256: hash, OperationID: s.id,
+		Process: ProcessIdentity{2000000125, 44}, Executable: ObjectIdentity{1, 9}, LaunchedAt: o.PreparedAtUTC.Add(time.Second)}
+	check(writePersistentLaunched(ws, o, launch))
+	s.command = &exec.Cmd{Process: &os.Process{Pid: launch.Process.PID}}
+	s.proc = "/proc/" + strconv.Itoa(launch.Process.PID)
 	start := filepath.Join(ws, persistentJournalName)
 	check(os.Mkdir(start, 0700))
 	intent := m.active
@@ -151,6 +161,79 @@ func TestStopVerificationBinding(t *testing.T) {
 			}
 			if err := p.recheckLocked(); err != ErrRecoveryRequired {
 				t.Fatal("accepted changed binding", err)
+			}
+		})
+	}
+}
+
+func TestStopVerificationLaunch(t *testing.T) {
+	requireRoot(t, "durable stop ownership comparison")
+	for _, tc := range []string{"missing_prepared", "missing_launch", "different_prepared", "wrong_hash", "different_pid", "different_proc", "unspawned", "duplicate_field", "replace_launch", "changed_process", "failed_sync"} {
+		t.Run(tc, func(t *testing.T) {
+			a, guest := stopBindingFixture(t)
+			s := a.session
+			check := func(err error) { t.Helper(); ownershipMust(t, err) }
+			defer func() {
+				if guest.calls != 1 || a.spent || !a.manager.unfinishedShutdown || a.manager.active.State != "running" {
+					t.Fatal("changed original stop")
+				}
+			}()
+			base := filepath.Join(s.p.Workspace, "persistent-ownership", s.id)
+			prepared, launched := base+".prepared.json", base+".launched.json"
+			switch tc {
+			case "missing_prepared":
+				check(os.Remove(prepared))
+			case "missing_launch":
+				check(os.Remove(launched))
+			case "different_prepared":
+				other := s.ownership
+				other.Helper.StartTicks++
+				check(os.Remove(prepared))
+				check(writePersistentPrepared(s.p.Workspace, other))
+			case "wrong_hash":
+				b, err := os.ReadFile(launched)
+				check(err)
+				hash, err := s.ownership.SHA256()
+				check(err)
+				check(os.WriteFile(launched, []byte(strings.Replace(string(b), hash, strings.Repeat("a", 64), 1)), 0600))
+			case "different_pid":
+				s.command.Process.Pid++
+			case "different_proc":
+				s.proc = "/proc/1"
+			case "unspawned":
+				check(os.WriteFile(base+unspawnedSuffix, nil, 0600))
+			case "duplicate_field":
+				b, err := os.ReadFile(launched)
+				check(err)
+				check(os.WriteFile(launched, append([]byte(`{"version":1,`), b[1:]...), 0600))
+			case "failed_sync":
+				prev := durableHook
+				defer func() { durableHook = prev }()
+				durableHook = func(op durableOp) error {
+					if !op.Done && op.Kind == "dirfsync" && op.Label == "dir:persistent-ownership" {
+						return os.ErrPermission
+					}
+					return nil
+				}
+			case "replace_launch", "changed_process":
+				p, err := a.pinBindingLocked()
+				check(err)
+				if tc == "replace_launch" {
+					b, err := os.ReadFile(launched)
+					check(err)
+					check(os.Rename(launched, launched+".old"))
+					check(os.WriteFile(launched, b, 0600))
+					check(os.Remove(launched + ".old"))
+				} else {
+					s.command.Process = &os.Process{Pid: s.command.Process.Pid}
+				}
+				if p.recheckLocked() != ErrRecoveryRequired {
+					t.Fatal("accepted changed launch")
+				}
+				return
+			}
+			if p, err := a.pinBindingLocked(); err != ErrRecoveryRequired || p != nil {
+				t.Fatal("accepted inconsistent launch", err)
 			}
 		})
 	}

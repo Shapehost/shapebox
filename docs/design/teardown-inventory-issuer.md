@@ -531,8 +531,15 @@ head to refresh.
 The private [handoff](../../internal/machines/teardown_inventory_handoff.go)
 keeps the original inventory inside the issuer until the audited release
 and successor comparison both succeed. It covers ordinary assignments
-and mixed histories. The two administrators receive the scoped digest
-statement. Both signatures must verify before the issuer rechecks the
+and mixed histories. Before requesting signatures on the scoped digest
+statement, the issuer checks both administrator accounts in one read-only
+snapshot of the pinned installation. It closes the transaction before
+contacting the approval service. The [handoff tests](../../internal/machines/teardown_inventory_handoff_integration_test.go)
+cover two separate decisions. A disabled second administrator prevents
+the request. Demoting that administrator during approval prevents release
+even with both signatures. Neither case records an export event.
+
+Both signatures must verify before the issuer rechecks the
 witness and external revision and conditionally appends the event. The
 same witness key covers the four initial challenges, the check after
 approval and the two challenges for the new head. The restricted reader

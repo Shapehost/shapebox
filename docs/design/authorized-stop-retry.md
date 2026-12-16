@@ -308,10 +308,32 @@ identical replacement record and changed evidence. All 15 cases passed
 three times on isolated Linux ARM64. The comparator has no runtime caller.
 It never requests shutdown, spends an approval or clears the fence.
 
+## Checking the saved launch
+
+The [private comparison](../../internal/hostruntime/stop_verification_launch_linux.go)
+reads the prepared and launched records under the original lock before
+and after each lifecycle and shutdown journal scan. It compares the
+prepared bytes with the retained record and validates the launch against
+its digest. Both files must have canonical contents. Their metadata and
+directory must stay unchanged, and all three syncs must succeed per read.
+A never-spawned marker conflicts with a launch.
+
+The launch PID must agree with the retained child process and its saved
+proc path. The check never looks up an exited process by PID. It compares
+the same command and process objects across reads. The helper has no
+separate retained copy of the launch ticks and executable identity.
+A matching first read cannot establish their original values.
+
+The [Linux fixtures](../../internal/hostruntime/stop_verification_binding_linux_test.go)
+use temporary records and a simulated child. They cover a wrong prepared
+digest, missing or replaced records, a failed directory sync and replacement
+of the process object with the same PID. Each refusal keeps the original
+shutdown fence without spending approval or repeating shutdown.
+
 ## Remaining limits
 
-- Before connecting the private methods, verify durable prepared and
-  launched records, owner routing, network and cgroup absence, disk
+- Before connecting the private methods, independently bind the original
+  launch ticks and executable, verify owner routing, network and cgroup absence, disk
   sync, source hashes and workspace sync. Implement approval
   delivery, current-key verification and publication barriers above.
   Select the retry delay and deadline from installed measurements. The

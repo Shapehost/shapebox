@@ -111,6 +111,9 @@ func TestPersistentBootEntersEveryLaunchStage(t *testing.T) {
 	if !regexp.MustCompile(`defer func\(\) \{\n\t\tif err != nil \{\n\t\t\tlaunch\.beforeCleanup\(\)\n`).MatchString(src) {
 		t.Fatal("failed launch timing must be captured at cleanup entry")
 	}
+	if !regexp.MustCompile(`stage = launch\.enter\("runtime_artifacts"\)\n\tlaunch\.artifactBudget\(ctx\)\n\tlaunch\.artifact\(artifactCopy\)`).MatchString(src) {
+		t.Fatal("artifact budget must use the launch context before copying")
+	}
 	enters := regexp.MustCompile(`\n\tstage :?= launch\.enter\("([a-z_]+)"\)`).FindAllStringSubmatch(src, -1)
 	if len(enters) != len(LaunchStages) {
 		t.Fatalf("%d timed stages, want %d", len(enters), len(LaunchStages))
@@ -139,7 +142,8 @@ func TestLaunchStageArtifactFailureTiming(t *testing.T) {
 	}{
 		{"deadline", "runtime_artifacts", false, fmt.Errorf("private path: %w", context.DeadlineExceeded), 20876543 * time.Microsecond, "start", 20876},
 		{"restore", "runtime_artifacts", true, errors.New("private guest data"), -time.Second, "resume", 0},
-		{"cancel", "runtime_artifacts", false, fmt.Errorf("private: %w", context.Canceled), time.Second, "", 0},
+		{"cancel", "runtime_artifacts", false, fmt.Errorf("private: %w", context.Canceled), time.Second, "start", 1000},
+		{"cancel during restore", "runtime_artifacts", true, errors.Join(context.Canceled, errors.New("private cleanup")), 2 * time.Second, "resume", 2000},
 		{"later failure", "runtime_network", false, errors.New("private"), time.Second, "", 0},
 		{"success", "runtime_artifacts", false, nil, time.Second, "", 0},
 	} {
@@ -150,6 +154,13 @@ func TestLaunchStageArtifactFailureTiming(t *testing.T) {
 			launch := m.begin(test.restore, c.now)
 			launch.logger = slog.New(slog.NewJSONHandler(&buf, nil))
 			launch.enter(test.stage)
+			budget := 20 * time.Second
+			if test.elapsed < 0 {
+				budget = -time.Second
+			}
+			ctx, cancel := context.WithDeadline(t.Context(), c.now().Add(budget))
+			defer cancel()
+			launch.artifactBudget(ctx)
 			launch.artifact(artifactCopy)
 			c.advance(test.elapsed)
 			if test.err != nil {
@@ -173,15 +184,27 @@ func TestLaunchStageArtifactFailureTiming(t *testing.T) {
 			}
 			delete(event, "time")
 			delete(event, "level")
+			msg := "runtime_artifacts_failed"
+			wantMetric := LaunchStageMetric{Failures: 1}
+			wantLaunches := [3]uint64{0, 1, 0}
+			if errors.Is(test.err, context.Canceled) {
+				msg = "runtime_artifacts_canceled"
+				wantMetric = LaunchStageMetric{}
+				wantLaunches = [3]uint64{0, 0, 1}
+			}
 			if !maps.Equal(event, map[string]any{
-				"msg": "runtime_artifacts_failed", "path": test.wantPath, "elapsed_ms": test.wantMS,
+				"entry_budget_ms": float64(max(0, budget.Milliseconds())), "unwind_ms": 15000.0,
+				"msg": msg, "path": test.wantPath, "elapsed_ms": test.wantMS,
 				"step": "copy", "copy_ms": test.wantMS, "clone_ms": float64(0), "setup_ms": float64(0),
 				"root_verify_ms": float64(0), "data_verify_ms": float64(0), "sync_ms": float64(0),
 			}) {
 				t.Fatalf("unexpected fields %v", event)
 			}
-			got := m.Snapshot().Stages[launch.path][launch.stage]
-			if got != (LaunchStageMetric{Failures: 1}) {
+			snap := m.Snapshot()
+			if got := snap.Launches[launch.path]; got != wantLaunches {
+				t.Fatalf("launch outcomes %v, want %v", got, wantLaunches)
+			}
+			if got := snap.Stages[launch.path][launch.stage]; got != wantMetric {
 				t.Fatalf("partial stage polluted completed timings %+v", got)
 			}
 		})
@@ -194,6 +217,7 @@ func TestLaunchStageArtifactBreakdown(t *testing.T) {
 	launch := (&LaunchStageMetrics{}).begin(false, c.now)
 	launch.logger = slog.New(slog.NewJSONHandler(&buf, nil))
 	launch.enter("runtime_artifacts")
+	launch.artifactBudget(context.Background())
 	c.advance(2 * time.Millisecond)
 	for _, step := range []struct {
 		kind artifactStep
@@ -214,6 +238,7 @@ func TestLaunchStageArtifactBreakdown(t *testing.T) {
 	delete(event, "level")
 	if !maps.Equal(event, map[string]any{
 		"msg": "runtime_artifacts_failed", "path": "start", "step": "data_verify", "elapsed_ms": 101.0,
+		"entry_budget_ms": -1.0, "unwind_ms": 60000.0,
 		"copy_ms": 4.0, "clone_ms": 22.0, "root_verify_ms": 11.0, "data_verify_ms": 23.0, "setup_ms": 15.0, "sync_ms": 26.0,
 	}) {
 		t.Fatalf("unexpected artifact times or fields: %v", event)

@@ -219,6 +219,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 	}()
 	stage = launch.enter("runtime_artifacts")
+	launch.artifactBudget(ctx)
 	launch.artifact(artifactCopy)
 	fc, jailer := filepath.Join(s.work, "firecracker"), filepath.Join(s.work, "jailer")
 	for _, item := range []struct {
