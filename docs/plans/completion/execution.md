@@ -2666,14 +2666,14 @@ signed export matched against the physical history is still required.
 
 [Offline browser staging](../../reports/memory-probe-parity-2026-12-16.md)
 reproduced the seven files twice. The account bundle in the memory probe
-now matches the application. Review the new probe digest separately
-before adopting it for a drill. Recovery of a verified download at
+now matches the application. The [current executor pins](../../runbooks/m3-loopback-origin.md#current-executor-pins)
+include the reviewed probe digest. Recovery of a verified download at
 `30de797ea` also retains the Save prompt after release confirmation.
 
 The [isolated browser follow-up](../../reports/memory-probe-parity-2026-12-16.md#isolated-runtime-follow-up)
 passed seven wrapper checks and both synthetic memory scenarios with
-rebuilt images. The disposable VM was removed. Neither original
-executor pin changed. The [membership controls](../../runbooks/project-membership.md)
+rebuilt images. The disposable VM was removed. That rehearsal kept the
+PR #1123 pins. The [membership controls](../../runbooks/project-membership.md)
 now reject ambiguous request fields and recheck session expiry after
 waiting for locks. The audit guard also tracks the offline administrator
 fixture at `f79d540bf`. The warm-source checks at `2a7965989` and
@@ -2683,7 +2683,10 @@ fixture at `f79d540bf`. The warm-source checks at `2a7965989` and
 
 - The [archive reload](../../reports/memory-probe-parity-2026-12-16.md#archive-reload-and-package-validation)
   at `55b3704b7` passed both wrapper suites and both memory scenarios.
-  Separate review of the merged sources is still necessary.
+  PR #1176 (`5d0613b70`) recorded the [post-merge review](../../reports/memory-probe-parity-2026-12-16.md#post-merge-review)
+  of the sources at `667b6e234`. W1 and the [BRW-27 package](../../runbooks/m3-cold-navigation.md#reviewed-cold-package)
+  each passed seven offline checks. Installed navigation and human
+  review of the loaded page remain open.
 - At `9cb845476`, the file transfer panel preserves a confirmed filename
   conflict after losing the commit reply. The surfaced refusal requires
   a verified upload receipt. The guest protocol remains unchanged.
