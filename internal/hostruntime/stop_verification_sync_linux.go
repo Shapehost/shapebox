@@ -34,9 +34,13 @@ func (f *PersistentFleet) verifyStopStorageLocked(ctx context.Context, m *Persis
 	if err != nil {
 		return ErrRecoveryRequired
 	}
+	// Consume the slot even if the helper changed while the approval was
+	// outstanding. Compare against the challenge before the first fleet
+	// read and keep that same baseline through the final route check.
+	original := a.original
 	live := func() bool {
 		return ctx.Err() == nil && s.verificationOwner(m) && s.verification == a && a.session == s &&
-			a.spent && a.request == approval.Request && stopVerificationLive(time.Now(), a.created, deadline, approval)
+			original.matchesLocked(s) && a.spent && a.request == approval.Request && stopVerificationLive(time.Now(), a.created, deadline, approval)
 	}
 	if !live() {
 		return ErrRecoveryRequired
@@ -61,9 +65,8 @@ func (f *PersistentFleet) verifyStopStorageLocked(ctx context.Context, m *Persis
 	defer cancel()
 	stop := context.AfterFunc(m.ctx, cancel)
 	defer stop()
-	network := s.network
 	resourcesAbsent := func() bool {
-		return live() && s.network == network && s.p.networkWorkspace == m.p.networkWorkspace &&
+		return live() && s.p.networkWorkspace == m.p.networkWorkspace &&
 			s.stopResourcesAbsent(attemptCtx) && live()
 	}
 	if !resourcesAbsent() {

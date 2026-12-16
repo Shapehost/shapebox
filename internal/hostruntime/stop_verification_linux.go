@@ -16,14 +16,15 @@ import (
 // The session owns one slot, including after a failed or expired attempt.
 // Never reconstruct it from a journal, an approval or a replayed request.
 type stopVerificationAttempt struct {
-	manager *PersistentManager
-	session *persistentSession
-	lock    *os.File
-	request executiongrant.StopVerificationRequest
-	proof   ShutdownEvidence
-	binding [sha256.Size]byte
-	created time.Time
-	spent   bool
+	manager  *PersistentManager
+	session  *persistentSession
+	lock     *os.File
+	original stopChallengeOwner
+	request  executiongrant.StopVerificationRequest
+	proof    ShutdownEvidence
+	binding  [sha256.Size]byte
+	created  time.Time
+	spent    bool
 }
 
 // Bind the wire observation, including nested profile and network evidence,
@@ -80,7 +81,7 @@ func (s *persistentSession) challengeStopVerificationLocked(m *PersistentManager
 	}
 	s.verification = &stopVerificationAttempt{
 		manager: m, session: s, lock: m.lock, request: r,
-		proof: result, binding: binding, created: time.Now(),
+		proof: result, binding: binding, created: time.Now(), original: s.challengeOwnerLocked(),
 	}
 	return r, nil
 }

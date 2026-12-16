@@ -13,11 +13,11 @@ import (
 // Both comparators share one real workspace and the same simulated stop.
 func stopBindingFixture(t *testing.T) (*stopVerificationAttempt, *authorizedShutdownFake) {
 	t.Helper()
-	return stopBindingForFleet(t, nil)
+	return stopBindingForFleet(t, nil, true)
 }
 
 // Hold the fleet lock before the manager lock through the last comparison.
-func stopFleetBindingFixture(t *testing.T) (*PersistentFleet, *stopVerificationAttempt, *authorizedShutdownFake) {
+func stopFleetBindingFixture(t *testing.T, commandAtChallenge bool) (*PersistentFleet, *stopVerificationAttempt, *authorizedShutdownFake) {
 	t.Helper()
 	requirePoolTransactionLock(t)
 	f := fleetTestFixture(t)
@@ -33,11 +33,11 @@ func stopFleetBindingFixture(t *testing.T) (*PersistentFleet, *stopVerificationA
 	f.runtimeLock = lock(f.p.Workspace)
 	f.lock = lock(f.dir)
 	f.identityLock = lock(t.TempDir())
-	a, guest := stopBindingForFleet(t, f)
+	a, guest := stopBindingForFleet(t, f, commandAtChallenge)
 	return f, a, guest
 }
 
-func stopBindingForFleet(t *testing.T, f *PersistentFleet) (*stopVerificationAttempt, *authorizedShutdownFake) {
+func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bool) (*stopVerificationAttempt, *authorizedShutdownFake) {
 	t.Helper()
 	check := func(err error) { t.Helper(); ownershipMust(t, err) }
 	m, s, _ := stopVerificationFixture(t)
@@ -117,8 +117,13 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet) (*stopVerificationAtt
 	guest := &authorizedShutdownFake{}
 	proof, err := guest.Shutdown(t.Context(), e, m.recordShutdown)
 	check(err)
+	command := s.command
+	if !commandAtChallenge {
+		s.command = nil
+	}
 	_, err = s.challengeStopVerificationLocked(m, "node", strings.Repeat("f", 64), stop, proof, ErrPersistentSourceTimeout)
 	check(err)
+	s.command = command
 	return s.verification, guest
 }
 
