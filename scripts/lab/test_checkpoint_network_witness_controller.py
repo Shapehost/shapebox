@@ -109,7 +109,7 @@ def fixture(count=2):
                                                reservations_released=True, source_images_unchanged=True))
     def counter(index):
         now = 1794700800 + index * 10
-        return dict(pid=78, start_ticks=89, boot_id=BOOT, value=100001 + index,
+        return dict(pid=78, start_ticks=87, boot_id=BOOT, value=100001 + index,
                     unix_time=now, host_before=now - 0.1, host_after=now + 0.1)
 
     for i in range(count):

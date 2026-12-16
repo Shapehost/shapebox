@@ -196,7 +196,12 @@ func TestSnapshotPortabilityNoLiveCaptureAfterRestart(t *testing.T) {
 	if receipt, replay, err := s.CompleteStop(ctx, cert, result); err != nil || !replay || receipt.OperationID != second.OperationID {
 		t.Fatal("second stop completion retry", replay, err)
 	}
-	fresh := snapshotReady(t, s, ctx, cert, *c, "after-restart")
+	pending, replay, err := s.CreateSnapshot(ctx, "operator", "project", c.MachineID, "after-restart")
+	if err != nil || replay || c.Action != "machine.start" || pending.Command.DiskOwnerOperationID != source.OperationID {
+		t.Fatal("capture after cold restart", err)
+	}
+	verifySnapshotCaptureDelivery(t, s, ctx, cert, *c, pending)
+	fresh := completeAdmittedSnapshot(t, s, ctx, cert, pending)
 	if fresh.ID == prior.ID || fresh.Command.StopOperationID != second.OperationID ||
 		fresh.Command.SourceStartOperationID != c.OperationID || fresh.Command.SourceGeneration != m.Generation ||
 		fresh.Command.ShutdownEvidenceSHA256 != hostruntime.ShutdownEvidenceSHA256(*result.Status.Shutdown) {

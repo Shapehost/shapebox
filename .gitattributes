@@ -4,3 +4,4 @@ docs/reports/evidence/desktop-rebuild-2026-12-14/[mn]/packages.tsv -whitespace
 # Keep the pinned upstream authors file byte-for-byte unchanged.
 internal/httpapi/vendor/novnc/AUTHORS -whitespace
 docs/reports/evidence/desktop-rebuild-2026-12-15/[mn]/packages.tsv -whitespace
+docs/reports/evidence/desktop-rebuild-2026-12-16/[mn]/packages.tsv -whitespace

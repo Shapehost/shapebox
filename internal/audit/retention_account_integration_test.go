@@ -69,6 +69,13 @@ func TestRetentionAfterAccountDeletionPostgreSQL(t *testing.T) {
 			!r.Cutoff.Equal(r.CheckedAt.Add(-400*24*time.Hour)) {
 			t.Fatal("unexpected retention review", r)
 		}
+		// Account removal must not restart the ten days left on event two.
+		for days, want := range map[time.Duration]int64{9: 0, 10: 1} {
+			warning, err := ReviewRetentionWarning(ctx, f.Runtime, days*24*time.Hour)
+			if err != nil || warning.DueSoon != want || warning.Expired != 1 || warning.DeletionAuthorized {
+				t.Fatal("account lookup changed expiry warning", days, warning, err)
+			}
+		}
 		combined, err := ReviewRestoredSourceRetention(ctx, f.Runtime, checkpointBytes(1), pin, []SignedCheckpoint{backup}, backup)
 		if err != nil || combined.RestoredSourceReview != (RestoredSourceReview{BackupSeq: 2}) ||
 			combined.Events != 2 || combined.Expired != 1 || combined.ExpiredPrefix != 1 || combined.BlockedExpired != 0 ||

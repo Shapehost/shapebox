@@ -51,14 +51,27 @@ the fork must boot as a new guest, and the source must stay stopped.
 
 ## Why the clean stop is proven without host access
 
-The control plane admits a snapshot only for a machine whose desired and
-observed state are both `stopped` (`internal/machines/snapshot.go:231`). Its
-stop receipt must also carry an unforced `guest_shutdown_observed` proof that
-covers the root and data filesystems (`internal/machines/snapshot.go:171`,
-via `snapshotStopped` at `:241`). A snapshot that reaches `ready` is
-therefore the clean-shutdown proof, and the driver records it as such. A
-forced or unproven stop makes `snapshot-create` fail. The driver then stops
-with `step_FAILED` at stage `snapshot`.
+The control plane requires both desired and observed state to be
+`stopped`. For a new capture, [snapshotStopped](../../internal/machines/snapshot.go)
+checks the source generation and assignment against the acknowledged
+command and its successful operation in the project. Database timestamps
+must put the stop operation, request, applied observation receipt and
+completion in that order. Equal timestamps are allowed. The applied stop
+observation must match the runtime profile and network mode. A warm
+resume must also identify the resumed guest. The unforced
+`guest_shutdown_observed` receipt must cover both filesystems.
+
+These checks run again before dispatch, authorization and first completion.
+If the evidence conflicts before admission, the driver records
+`step_FAILED` at stage `snapshot`. A conflict after admission leaves the
+capture pending and its disk reservation held. An idempotent replay of
+the original request can still return that pending capture. Require
+`ready` before proceeding. Preserve the records for review.
+
+The [PostgreSQL regressions](../../internal/machines/snapshot_stop_evidence_integration_test.go)
+exercise contradictory start and stop records, including a changed command
+acknowledgement after admission. The installed readback below separately
+checks both disks on the fork.
 
 ## Driver
 

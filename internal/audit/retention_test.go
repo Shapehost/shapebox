@@ -79,3 +79,25 @@ func TestRetentionScanKeepsOnlyExpiredPrefixDigest(t *testing.T) {
 		t.Fatal("blocked expiry created a boundary")
 	}
 }
+
+func TestRetentionWarningWindow(t *testing.T) {
+	for _, d := range []time.Duration{-time.Hour, 0, time.Nanosecond, time.Microsecond + 1, eventRetention + time.Microsecond} {
+		if result, err := ReviewRetentionWarning(t.Context(), nil, d); err == nil || result != (RetentionWarning{}) {
+			t.Fatalf("invalid window accepted %v", d)
+		}
+	}
+	now := time.Date(2025, 3, 1, 1, 2, 3, 4000, time.UTC)
+	cutoff := now.Add(-eventRetention)
+	for _, tc := range []struct {
+		window time.Duration
+		due    int64
+	}{{time.Microsecond, 1}, {24 * time.Hour, 2}, {eventRetention, 4}} {
+		s := retentionScan{RetentionReport: RetentionReport{CheckedAt: now, Cutoff: cutoff}, warningWindow: tc.window}
+		for _, at := range []time.Time{cutoff, now, now.Add(time.Microsecond), cutoff.Add(24 * time.Hour), cutoff.Add(time.Microsecond), cutoff.Add(24*time.Hour + time.Microsecond), cutoff.Add(-time.Hour)} {
+			s.add(Row{OccurredAt: at})
+		}
+		if s.dueSoon != tc.due || s.Expired != 2 || s.Future != 1 || s.ExpiredPrefix != 1 || s.BlockedExpired != 1 {
+			t.Fatalf("window %v: due %d report %+v", tc.window, s.dueSoon, s.RetentionReport)
+		}
+	}
+}

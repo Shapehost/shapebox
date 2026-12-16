@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"crypto/sha256"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,46 @@ func TestStopVerificationApproval(t *testing.T) {
 		wrong := request
 		change(&wrong)
 		reject(wrong)
+	}
+	// Each row still names the pending stop and retains its foreign keys.
+	// Change only one piece of the admitted operation or reservation.
+	raw := stopRequestBytes(c.MachineID)
+	digest := sha256.Sum256(raw)
+	for _, tc := range []struct {
+		field           string
+		wrong, original any
+	}{
+		{"project_id", "foreign-project", "project"},
+		{"desired_state", string(stopRequestBytes(strings.Repeat("a", 32))), string(raw)},
+		{"request_sha256", make([]byte, 32), digest[:]},
+		{"observed_state", "{}", nil},
+		{"revision", 1, 0},
+		{"vcpus", c.ReservedVCPUs + 1, c.ReservedVCPUs},
+		{"memory_mib", c.ReservedMemoryMiB + 1, c.ReservedMemoryMiB},
+		{"disk_mib", c.ReservedDiskMiB + 1, c.ReservedDiskMiB},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			stmt, id := "UPDATE operations SET "+tc.field+"=$1 WHERE id=$2", stop.OperationID
+			switch tc.field {
+			case "vcpus", "memory_mib", "disk_mib":
+				stmt, id = "UPDATE machine_reservations SET "+tc.field+"=$1 WHERE machine_id=$2", c.MachineID
+			}
+			set := func(value any) {
+				t.Helper()
+				result, err := db.ExecContext(ctx, stmt, value, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := result.RowsAffected(); err != nil || n != 1 {
+					t.Fatal("expected one changed row", n, err)
+				}
+			}
+			set(tc.wrong)
+			defer set(tc.original)
+			if got, err := s.approveStopVerification(ctx, cert, request); err != ErrConflict || got != (executiongrant.StopVerificationApproval{}) {
+				t.Fatal("inconsistent approval state", err)
+			}
+		})
 	}
 	a, err := s.approveStopVerification(ctx, cert, request)
 	if err != nil || executiongrant.VerifyStopVerification(s.signer.PublicKey(), a, request, time.Now()) != nil {

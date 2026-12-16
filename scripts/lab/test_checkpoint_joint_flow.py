@@ -90,6 +90,40 @@ def generate(directory, count):
 
 
 class JointFlowTests(unittest.TestCase):
+    def test_managed_loop_timing_through_disk_and_network_acceptance(self):
+        from checkpoint_disk_cycle_launcher import validate_result
+        from test_checkpoint_disk_cycle_launcher import report as disk_report
+        from test_checkpoint_historical_loop import HistoricalLoopTests
+
+        _, _, _, saved = HistoricalLoopTests().run_loop()
+        disk = disk_report(2)
+        values = controller.fixture()
+        network = json.loads(values['report_raw'])
+        for report in (disk, network):
+            rows = report['linux_product_candidate']['managed_checkpoint']['cycles']
+            for row, source in zip(rows, saved['managed_checkpoint']['cycles'], strict=True):
+                for key in ('timing_seconds', 'verification_seconds'):
+                    row[key] = source[key].copy()
+
+        def validate_disk():
+            validate_result(disk, disk, 2, disk['binary_sha256'])
+
+        def validate_network():
+            values['report_raw'] = json.dumps(network).encode()
+            controller.validate_acceptance(**values)
+
+        for report, validate in ((disk, validate_disk), (network, validate_network)):
+            validate()
+            rows = report['linux_product_candidate']['managed_checkpoint']['cycles']
+            rows[-1]['verification_seconds']['counter'] += 2e-6
+            with self.assertRaises(ValueError):
+                validate()
+            del rows[-1]['verification_seconds']
+            with self.assertRaises(ValueError):
+                validate()
+            del rows[0]['verification_seconds']
+            validate()
+
     def test_strategy_outputs_survive_serialization_and_offline_replay(self):
         for count in (2, 100):
             with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp:

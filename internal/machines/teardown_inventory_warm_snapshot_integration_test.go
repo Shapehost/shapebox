@@ -79,7 +79,9 @@ func makeWarmSnapshotHistory(t *testing.T, s *Store, ctx context.Context, cert *
 	}
 	finish := func(cmd hostruntime.SnapshotCommand, state string) {
 		t.Helper()
-		if _, err := s.AuthorizeSnapshot(ctx, cert, cmd.OperationID, cmd.SHA256()); err != nil {
+		if state == "ready" {
+			verifySnapshotCaptureDelivery(t, s, ctx, cert, head, snap)
+		} else if _, err := s.AuthorizeSnapshot(ctx, cert, cmd.OperationID, cmd.SHA256()); err != nil {
 			t.Fatal("authorize snapshot", state, err)
 		}
 		receipt := hostruntime.SnapshotResult{

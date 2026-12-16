@@ -1,0 +1,2375 @@
+{
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "creationInfo": {
+    "created": "1970-01-01T00:00:00Z",
+    "creators": [
+      "Tool: compose_postgres_inventory.py"
+    ]
+  },
+  "dataLicense": "CC0-1.0",
+  "documentDescribes": [
+    "SPDXRef-Image"
+  ],
+  "documentNamespace": "https://spdx.org/spdxdocs/shapebox-compose-55d75e268160837d7227b9705d894f9fb509acdef78263a1f725e7e226af6dfc",
+  "files": [
+    {
+      "SPDXID": "SPDXRef-Server",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "c4b73b872b60d9b3aaf0316e6a59c7ef46f9132953de8eb90cd3cc1d4c4acb43"
+        },
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "3b5a664c4e0eef5c31163bbc35c8160704a951b2"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "./usr/lib/postgresql/16/bin/postgres",
+      "licenseConcluded": "NOASSERTION"
+    }
+  ],
+  "name": "shapebox-compose-postgres-amd64",
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-Image",
+      "comment": "Linux amd64",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "postgres",
+      "primaryPackagePurpose": "CONTAINER",
+      "versionInfo": "sha256:e8a7960781a4aeb21928aa4565124f0e469bd27e0bcc4321d8b9102145312f84"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-1",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "adduser",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "3.152"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-2",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "apt",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.0.4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-3",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "base-files",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "13.8+deb13u8"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-4",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "base-passwd",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.6.7"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-5",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "bash",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "5.2.37-2+b10"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-6",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "bsdutils",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1:2.41.5-0+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-7",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "coreutils",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "9.7-3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-8",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "dash",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "0.5.12-12"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-9",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "debconf",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "1.5.91"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-10",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "debian-archive-keyring",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "2025.1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-11",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "debianutils",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "5.23.2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-12",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "diffutils",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1:3.10-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-13",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "dirmngr",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.4.7-21+deb13u1+b5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-14",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "dpkg",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.22.22"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-15",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "findutils",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "4.10.0-3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-16",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "gcc-14-base",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "14.2.0-19"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-17",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "gnupg",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "2.4.7-21+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-18",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "gnupg-l10n",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "2.4.7-21+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-19",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "gpg",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.4.7-21+deb13u1+b5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-20",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "gpg-agent",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.4.7-21+deb13u1+b5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-21",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "gpgconf",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.4.7-21+deb13u1+b5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-22",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "gpgsm",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.4.7-21+deb13u1+b5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-23",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "grep",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.11-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-24",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "gzip",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.13-1+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-25",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "hostname",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.25"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-26",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "init-system-helpers",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "1.69~deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-27",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "less",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "668-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-28",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libacl1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.3.2-2+b1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-29",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libapparmor1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "4.1.0-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-30",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libapt-pkg7.0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.0.4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-31",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libassuan9",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.0.2-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-32",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libattr1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1:2.5.2-3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-33",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libaudit-common",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "1:4.0.2-2+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-34",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libaudit1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1:4.0.2-2+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-35",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libblkid1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.41.5-0+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-36",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libbsd0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "0.12.2-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-37",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libbz2-1.0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.0.8-6"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-38",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libc-bin",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.41-12+deb13u5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-39",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libc-l10n",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "2.41-12+deb13u5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-40",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libc6",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.41-12+deb13u5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-41",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libcap-ng0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "0.8.5-4+b1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-42",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libcap2",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1:2.75-10+deb13u1+b3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-43",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libcom-err2",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.47.2-3+b12"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-44",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libcrypt1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1:4.4.38-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-45",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libdb5.3t64",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "5.3.28+dfsg2-9"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-46",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libdebconfclient0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "0.280"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-47",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libedit2",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.1-20250104-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-48",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libffi8",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.4.8-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-49",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libgcc-s1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "14.2.0-19"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-50",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libgcrypt20",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.11.0-7+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-51",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libgdbm-compat4t64",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.24-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-52",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libgdbm6t64",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.24-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-53",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libgmp10",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2:6.3.0+dfsg-3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-54",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libgnutls30t64",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.8.9-3+deb13u4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-55",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libgpg-error0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.51-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-56",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libgssapi-krb5-2",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.21.3-5+deb13u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-57",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libhogweed6t64",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.10.1-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-58",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libicu76",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "76.1-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-59",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libidn2-0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.3.8-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-60",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libjson-perl",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "4.10000-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-61",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libk5crypto3",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.21.3-5+deb13u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-62",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libkeyutils1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.6.3-6"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-63",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libkrb5-3",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.21.3-5+deb13u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-64",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libkrb5support0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.21.3-5+deb13u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-65",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libksba8",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.6.7-2+b1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-66",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "liblastlog2-2",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.41.5-0+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-67",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libldap2",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.6.10+dfsg-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-68",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libllvm19",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1:19.1.7-3+b1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-69",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "liblz4-1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.10.0-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-70",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "liblzma5",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "5.8.1-1+deb13u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-71",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libmd0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.1.0-2+b1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-72",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libmount1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.41.5-0+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-73",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libncursesw6",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "6.5+20250216-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-74",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libnettle8t64",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.10.1-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-75",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libnpth0t64",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.8-3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-76",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libnss-wrapper",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.1.16-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-77",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libp11-kit0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "0.25.5-3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-78",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libpam-modules",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.7.0-5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-79",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libpam-modules-bin",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.7.0-5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-80",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libpam-runtime",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "1.7.0-5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-81",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libpam0g",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.7.0-5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-82",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libpcre2-8-0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "10.46-1~deb13u3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-83",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libperl5.40",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "5.40.1-6+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-84",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libpq5",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "19.0-2.pgdg13+1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-85",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libproc2-0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2:4.0.4-9"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-86",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libreadline8t64",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "8.2-6"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-87",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libsasl2-2",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.1.28+dfsg1-9"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-88",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libsasl2-modules-db",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.1.28+dfsg1-9"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-89",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libseccomp2",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.6.0-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-90",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libselinux1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.8.1-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-91",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libsemanage-common",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "3.8.1-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-92",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libsemanage2",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.8.1-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-93",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libsepol2",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.8.1-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-94",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libsmartcols1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.41.5-0+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-95",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libsqlite3-0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.46.1-7+deb13u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-96",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libssl3t64",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.5.9-1~deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-97",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libstdc++6",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "14.2.0-19"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-98",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libsystemd-shared",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "257.13-1~deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-99",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libsystemd0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "257.13-1~deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-100",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libtasn1-6",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "4.20.0-2+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-101",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libtext-charwidth-perl",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "0.04-11+b4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-102",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libtext-wrapi18n-perl",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "0.06-10"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-103",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libtinfo6",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "6.5+20250216-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-104",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libudev1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "257.13-1~deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-105",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libunistring5",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.3-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-106",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libuuid1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.41.5-0+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-107",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libxml2",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.12.7+dfsg+really2.9.14-2.1+deb13u3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-108",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libxslt1.1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.1.35-1.2+deb13u3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-109",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libxxhash0",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "0.8.3-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-110",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libz3-4",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "4.13.3-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-111",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "libzstd1",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.5.7+dfsg-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-112",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "locales",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "2.41-12+deb13u5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-113",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "login",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1:4.16.0-2+really2.41.5-0+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-114",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "login.defs",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "1:4.17.4-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-115",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "mawk",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.3.4.20250131-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-116",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "mount",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.41.5-0+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-117",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "ncurses-base",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "6.5+20250216-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-118",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "ncurses-bin",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "6.5+20250216-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-119",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "netbase",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "6.5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-120",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "openssl",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.5.9-1~deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-121",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "openssl-provider-legacy",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.5.9-1~deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-122",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "passwd",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1:4.17.4-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-123",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "perl",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "5.40.1-6+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-124",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "perl-base",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "5.40.1-6+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-125",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "perl-modules-5.40",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "5.40.1-6+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-126",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "pinentry-curses",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.3.1-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-127",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "postgresql-16",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "16.16-1.pgdg13+1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-128",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "postgresql-client-16",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "16.16-1.pgdg13+1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-129",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "postgresql-client-common",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "297.pgdg13+1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-130",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "postgresql-common",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "297.pgdg13+1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-131",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "procps",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2:4.0.4-9"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-132",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "readline-common",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "8.2-6"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-133",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "sed",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "4.9-2+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-134",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "sensible-utils",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "0.0.25"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-135",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "sqv",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.3.0-3+b2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-136",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "ssl-cert",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "1.1.3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-137",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "systemd",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "257.13-1~deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-138",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "sysvinit-utils",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "3.14-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-139",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "tar",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.35+dfsg-3.1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-140",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "tzdata",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "2026f-0+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-141",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "ucf",
+      "sourceInfo": "dpkg-query, architecture all",
+      "versionInfo": "3.0052"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-142",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "util-linux",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "2.41.5-0+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-143",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "xz-utils",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "5.8.1-1+deb13u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-144",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "zlib1g",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1:1.3.dfsg+really1.3.1-1+deb13u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-145",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "zstd",
+      "sourceInfo": "dpkg-query, architecture amd64",
+      "versionInfo": "1.5.7+dfsg-1"
+    }
+  ],
+  "relationships": [
+    {
+      "relatedSpdxElement": "SPDXRef-deb-1",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-2",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-3",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-4",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-5",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-6",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-7",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-8",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-9",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-10",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-11",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-12",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-13",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-14",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-15",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-16",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-17",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-18",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-19",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-20",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-21",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-22",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-23",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-24",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-25",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-26",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-27",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-28",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-29",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-30",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-31",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-32",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-33",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-34",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-35",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-36",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-37",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-38",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-39",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-40",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-41",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-42",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-43",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-44",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-45",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-46",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-47",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-48",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-49",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-50",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-51",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-52",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-53",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-54",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-55",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-56",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-57",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-58",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-59",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-60",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-61",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-62",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-63",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-64",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-65",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-66",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-67",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-68",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-69",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-70",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-71",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-72",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-73",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-74",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-75",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-76",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-77",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-78",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-79",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-80",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-81",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-82",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-83",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-84",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-85",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-86",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-87",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-88",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-89",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-90",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-91",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-92",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-93",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-94",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-95",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-96",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-97",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-98",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-99",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-100",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-101",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-102",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-103",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-104",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-105",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-106",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-107",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-108",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-109",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-110",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-111",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-112",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-113",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-114",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-115",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-116",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-117",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-118",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-119",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-120",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-121",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-122",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-123",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-124",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-125",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-126",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-127",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-128",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-129",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-130",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-131",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-132",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-133",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-134",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-135",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-136",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-137",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-138",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-139",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-140",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-141",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-142",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-143",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-144",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-deb-145",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Server",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Image"
+    }
+  ],
+  "spdxVersion": "SPDX-2.3"
+}

@@ -60,6 +60,30 @@ If your IdP cannot put a reliable strength claim into the ID token, leave
 policy for this client. The control plane then cannot tell an MFA login from a
 password-only one.
 
+## Providers with tenant paths
+
+Copy the exact HTTPS issuer from the deployment's trusted provider
+configuration. For example, an issuer of
+`https://login.example.org/realms/Team` uses discovery at
+`https://login.example.org/realms/Team/.well-known/openid-configuration`.
+Register the callback at `/v1/oidc/callback` on the dashboard origin.
+Use the same issuer, including any trailing slash, for local identity
+binding. Discovery and the signed ID token must each name that exact
+issuer, even when several tenants share a host and signing keys.
+
+Configuration now refuses issuer spellings that the local binding
+operation cannot preserve, including an uppercase URL scheme, a raw
+space in the path or an empty fragment delimiter. Before upgrading,
+check the issuer against the provider's metadata. A change to the issuer
+can change which accounts are bound. Confirm the intended subject with
+the provider administrator before making any binding changes.
+
+The [signed claims test](../../internal/oidclogin/oidc_access_matrix_test.go)
+uses a disposable loopback TLS provider with a tenant path and ES256.
+It verifies the dashboard callback and rejects both a discovery mismatch
+and a signed token from another tenant. Each installation still needs
+its own provider and MFA claim checks.
+
 ## Configuration
 
 Add the block to the protected control-plane configuration next to `oidc`:

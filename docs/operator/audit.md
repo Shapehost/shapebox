@@ -304,6 +304,22 @@ ends that prefix. `blocked_expired` counts expired events after that point.
 For example, ages of 401, 399 and 402 days give one event in each count.
 A prefix alone cannot cover all expired events in that case.
 
+For advance notice, add `--warn-within 240h` to the command above. Choose a
+positive duration in whole microseconds up to `9600h` (400 days). The extra
+`due_within_window` count covers events whose deadlines fall after
+`checked_at` and at or before `warning_through_inclusive`. The latter is the
+snapshot clock reading plus the requested duration. The same verified scan
+counts every matching event regardless of sequence order. It excludes
+overdue and future-dated events from this count.
+
+For example, a 390-day-old event falls within a ten-day warning window,
+even if the account was removed today. An event exactly 400 days old
+already counts as expired. A nonzero warning count returns exit 1 with
+the complete report so monitoring can alert before expiry. The option
+does not schedule future checks. Repeat the command often enough to allow
+time for review. Omitting the option preserves the previous output and
+exit behavior.
+
 For a review of the prefix boundary, add `--checkpoint-candidate` to the
 command above. The default JSON stays unchanged for strict readers.
 When the prefix is nonempty, the additional `checkpoint_candidate` object
@@ -325,8 +341,8 @@ even when every event belongs to the prefix.
 
 | Exit | Operator action |
 | --- | --- |
-| 0 | No events are expired or future-dated. Check `events` for the number examined. An empty chain gives no event evidence. |
-| 1 with a complete JSON report | Review expired events and `future_dated` events with the deployment owner. Check clock corrections and restore history. Respect any holds and preserve the chain. |
+| 0 | No events are expired, future-dated or within a requested warning window. Check `events` for the number examined. An empty chain gives no event evidence. |
+| 1 with a complete JSON report | Review upcoming deadlines, expired events and `future_dated` events with the deployment owner. Check clock corrections and restore history. Respect any holds and preserve the chain. |
 | 1 without a complete report | Resolve the usage, role, database or output error and repeat the check. |
 | 4 | Chain verification failed. Follow the [failed verification procedure](#verifying-the-chain) before relying on timestamps. |
 

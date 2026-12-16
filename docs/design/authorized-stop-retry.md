@@ -189,7 +189,12 @@ or a real post-exit recovery. LNX-24 remains open.
 The [control-plane check](../../internal/machines/stop_verification.go)
 authenticates the node certificate and checks the original command and
 generation. It locks the current machine, pending stop, operation and
-held reservation. A stopped observation, completion, deletion, reboot
+held reservation. The pending operation must belong to the machine's
+project at revision zero with no observed result. Its desired state and
+request digest must match the machine ID encoded by
+[stop admission](../../internal/machines/stop.go). The held CPU, memory
+and disk quantities must match the original start command.
+A stopped observation, completion, deletion, reboot
 fence or ongoing checkpoint collection blocks approval. The control
 plane can check the pending stop but cannot independently attest to
 the helper's local timeout or guest request.
@@ -232,7 +237,12 @@ prevented consumption, including adding or removing a valid proof pair.
 An observation that could not be serialized produced no challenge.
 The [PostgreSQL test](../../internal/machines/stop_verification_integration_test.go)
 accepted the pending stop and refused a changed binding, an observed
-terminal, completion and revocation. These tests use separate fixtures.
+terminal, completion and revocation. Eight additional database cases
+changed the project, desired state, request digest, observed result,
+revision or one of the three resource quantities. Each previously
+returned a signed approval. Each now returns a conflict and no approval.
+Restoring the original rows permits the pending request again.
+These tests use separate fixtures.
 They do not retry disk I/O, publish a terminal or establish eligibility
 of any installed failure.
 
