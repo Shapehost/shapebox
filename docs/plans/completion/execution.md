@@ -3272,3 +3272,41 @@ and a 65,536-byte retirement request submitted to a loopback fixture.
   The audit and CLI race suites passed locally. This supplies independent
   verification inputs only. Export authorization, custody, holds and
   deletion remain separate decisions.
+
+### December 16 recovery and Android admission follow-up
+
+- At `16e3d510b` the [scheduler](../../runbooks/control-plane-backup-schedule.md#retention)
+  stopped pruning when removal of a sealed file failed after its verification
+  record had gone. Before the fix a four-entry fixture continued deleting and
+  reported no incomplete entries. The fixed run reported one refusal, one
+  deferred deletion and an incomplete entry. Retry kept the newest backup.
+  Three shuffled retention race runs and the full local recovery package
+  race suite passed. In a separate PostgreSQL 16 run, all three scheduled
+  backup tests passed under the race detector. The interrupted run checked
+  both the status file and Prometheus textfile. The retained copy restored
+  127 tables and 111 rows after the original local entry was pruned.
+  The store and database were local. L12 and D-06 remain open.
+- At `b3ee6db01` and `408a7e0f8` both snapshot formats refused unsolicited
+  partial object replies and recovered on complete retry. Six additional
+  loopback cases covered bucket versioning, object lock, absence, manifest
+  and chunk listings and multipart cleanup. No deletion was sent on
+  incomplete evidence. These tests leave M4-02 independent-host recovery open.
+- M2-05 at `6c2d57d61` now reports a short write of the final operation
+  snapshot. The local HTTP fixture recovered by reading the operation with
+  the saved login after both a broken pipe and a silent short write.
+  Six CLI tests passed three shuffled race runs. The writer was simulated.
+- M6-03 at `03b6a164d` rejected six previously passing capture fixtures.
+  The Android driver requires the discovered artifact policy, Android
+  runtime shape and kernel, a 4 GiB root disk and an 8 GiB data disk.
+  The fixture also exercises missing writable mount and disk disclosures.
+  Actual mounted data, application state and fork identity still require
+  installed verification.
+- At `5466abfd5` two PostgreSQL 16 race tests exercised running capture
+  refusal, clean stop, snapshot publication to local inventory, a 12,288 MiB
+  reservation, swapped disk refusal, a missing initrd and a fresh fork
+  command with the pinned Android runtime. The node observations and
+  filesystem evidence were simulated. No guest ran.
+- At `aa00c30d0` the proposed M6-04 sample builder compared signed DEX and
+  JNI entries to the compiler outputs. All 13 fixture tests passed, including
+  same-size substitution of Kotlin, x86_64 and ARM-only code. This does
+  not update historical APK receipts or demonstrate on-device execution.
