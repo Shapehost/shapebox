@@ -76,6 +76,66 @@ At `55baff0dc` all 13 cold-navigation tests passed, including separate
 refusals for the two swapped outcomes. The synthetic packages matched
 across Python 3.9 and 3.12. This is offline staging evidence only.
 
+### Synthetic desktop lifecycle
+
+At `55baff0dc5020673809b4341a63ccff0fa561236` the full
+[Node suite](../../scripts/ci/node-tests.sh) passed **426 tests**.
+The [opt-in lifecycle](../../scripts/lab/persistent_workflow_browser_desktop_test.mjs)
+ran separately with Playwright 1.62.1. Each row represents one complete
+workflow. The columns count the required checks in the phase receipts.
+
+| Host and Node version | Dashboard browser | Initial | Cold restart | Deleted | Duration |
+| --- | --- | ---: | ---: | ---: | ---: |
+| macOS ARM64, 22.22.3 | Chromium 151.0.7922.34 | 18 | 19 | 3 | 109.24 s |
+| Linux ARM64, 24.18.1 | Firefox 153.0 | 18 | 19 | 3 | 114.91 s |
+| Linux ARM64, 24.18.1 | Chromium 151.0.7922.34 | 18 | 19 | 3 | 112.80 s |
+
+The browser exercised the shipped dashboard against the
+[loopback fixture](../../scripts/lab/m3_browser_executor/memory_probe_fake.mjs).
+It checked viewer refusal and control revocation across both running
+generations. After deletion the lifecycle stream closed, attachment
+was denied and executor sessions closed. The fixture simulated the
+control plane, guest, framebuffer, guest Firefox process and gateway.
+These runs cannot establish installed guest behavior, real gateway
+enforcement or successful navigation in the guest.
+
+### Reproducing the lifecycle checks
+
+Run from the repository root with the locked npm packages cached, the
+matching host Chromium available and the local ARM64 Playwright image.
+The macOS run used the adapter's cached Playwright fallback. The host
+lacked Firefox revision 1538, so Firefox ran only on Linux. The cached
+`mcr.microsoft.com/playwright:v1.62.1-noble` image ID was
+`sha256:dcc5531e97840b9b5e794f2814476b21571c5124a3fca2267d73041f56e7580e`.
+
+```bash
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+git archive 55baff0dc5020673809b4341a63ccff0fa561236 | tar -xf - -C "$work"
+cd "$work"
+SHAPEBOX_DESKTOP_LIFECYCLE=1 node --test \
+  --test-name-pattern='chromium synthetic desktop lifecycle' \
+  scripts/lab/persistent_workflow_browser_desktop_test.mjs
+(cd scripts/lab && npm ci --offline --ignore-scripts --no-audit --no-fund)
+COPYFILE_DISABLE=1 tar -cf - scripts/lab internal/httpapi | docker run \
+  --rm --pull=never -i --network=none --cap-drop=ALL \
+  --security-opt=no-new-privileges --user pwuser --memory=1536m \
+  --cpus=2 --shm-size=512m --env SHAPEBOX_DESKTOP_LIFECYCLE=1 \
+  mcr.microsoft.com/playwright:v1.62.1-noble sh -eu -c '
+    mkdir -m 700 /tmp/sb
+    cd /tmp/sb
+    tar --no-same-owner -xf -
+    node --test --test-name-pattern="synthetic desktop lifecycle" \
+      scripts/lab/persistent_workflow_browser_desktop_test.mjs'
+```
+
+The two environments used temporary source archives. Linux ran without
+external networking or host mounts as the unprivileged `pwuser`.
+The tests closed their browsers and fixtures, Docker removed the
+container and the temporary source trees were removed. The installed
+bundles and their pins stayed unchanged.
+
 ## Combined HTTP checks
 
 Twenty top-level desktop, file and operation tests passed under the
