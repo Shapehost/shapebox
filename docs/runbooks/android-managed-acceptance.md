@@ -496,8 +496,10 @@ that `desired_state` and `observed_state` both say `deleted`. The machine,
 project, node and creation operation must match the original admission.
 The [inventory view](../../migrations/0014_machine_incarnations.sql) marks
 deleted rows as `runtime_current=true`. The driver rejects a false or
-missing flag for either the source or the fork. The flag confirms the
-inventory observation is current even after the runtime exits.
+missing flag for either the source or the fork. This flag follows the view's definition and does not prove freshness.
+For both machines require an explicit `checkpoint_held=false` and a
+single matching inventory row. A held reservation, missing flag on a
+deleted row or contradictory response prevents cleanup confirmation.
 
 If a checkpoint was retained, its retired record must include a valid
 cleanup receipt covering the original manifest pin. This Android run

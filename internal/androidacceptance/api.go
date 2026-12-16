@@ -73,19 +73,51 @@ func (a ClientAPI) admitMachine(ctx context.Context, name, action, target string
 }
 
 func (a ClientAPI) Machine(ctx context.Context, id string) (machines.Machine, error) {
+	raw, err := a.C.Get(ctx, a.Project, "machines", "")
+	if err != nil {
+		return machines.Machine{}, err
+	}
+	return inventoryMachine(raw, id)
+}
+
+// A missing reservation field is not evidence that cleanup released it.
+// Track presence separately from the Machine zero value.
+type inventoryHold struct{ seen, held bool }
+
+func (h *inventoryHold) UnmarshalJSON(raw []byte) error {
+	if h.seen || (string(raw) != "true" && string(raw) != "false") {
+		return errors.New("invalid checkpoint reservation flag")
+	}
+	h.seen, h.held = true, string(raw) == "true"
+	return nil
+}
+
+func inventoryMachine(raw json.RawMessage, id string) (machines.Machine, error) {
 	var out struct {
-		Machines []machines.Machine `json:"machines"`
+		Machines []struct {
+			machines.Machine
+			Hold inventoryHold `json:"checkpoint_held"`
+		} `json:"machines"`
 	}
-	raw, e := a.C.Get(ctx, a.Project, "machines", "")
-	if e = decodeInto(raw, e, &out); e != nil {
-		return machines.Machine{}, e
+	if err := decodeInto(raw, nil, &out); err != nil {
+		return machines.Machine{}, err
 	}
-	for _, m := range out.Machines {
-		if m.ID == id {
-			return m, nil
+	var result machines.Machine
+	found := false
+	for _, row := range out.Machines {
+		if row.ID != id {
+			continue
 		}
+		if found || (row.ObservedState == "deleted" && !row.Hold.seen) {
+			return machines.Machine{}, errors.New("ambiguous or incomplete machine inventory")
+		}
+		result, found = row.Machine, true
+		result.CheckpointHeld = row.Hold.held
 	}
-	return machines.Machine{}, errors.New("machine absent from project listing")
+	if !found {
+		return machines.Machine{}, errors.New("machine absent from project listing")
+	}
+	return result, nil
 }
 
 func (a ClientAPI) Lifecycle(ctx context.Context, name, action, machine string) error {
