@@ -130,7 +130,7 @@ func BuildReport(dir string) (Report, error) {
 	}
 	rep := Evaluate(info, samples, events)
 	rep.Checks = append(rep.Checks, rep.recordedRunCheck(info, samples, events))
-	rep.Observation = observationWindow([]recordedRun{{info: info, samples: samples}})
+	rep.Observation = observationWindow([]recordedRun{{info: info, samples: samples, events: events}})
 	addKernel(&rep, inv)
 	addStorage(&rep, []recordedRun{{dir: dir, info: info}})
 	addStreams(&rep, info, streams)
@@ -1065,9 +1065,15 @@ func Markdown(r Report) string {
 		fmt.Fprintf(&b, "\nLongest shared-window gap across all runs and targets is %s.\n", o.Longest)
 	}
 	if len(r.SnapshotWaits) > 0 {
-		b.WriteString("\n## Client snapshot waits after admission\n\nThese intervals cannot establish concurrent disk copies.\n\n| Run | Successful waits | Peak waits | Peak during pressure command | Evidence |\n| --- | --- | --- | --- | --- |\n")
-		for _, w := range r.SnapshotWaits {
-			fmt.Fprintf(&b, "| %s | %d | %d | %d | %s |\n", w.RunID, w.Waits, w.Peak, w.DuringPressure, w.Status)
+		b.WriteString("\n## Client snapshot waits after admission\n\nOverlap counts time with at least two waits. These intervals cannot establish concurrent disk copies.\n\n| Scope | Run | Successful waits | Peak waits | Peak during pressure command | Overlap | Overlap during pressure | Evidence |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+		writeWaits := func(scope string, waits []SnapshotWaits) {
+			for _, w := range waits {
+				fmt.Fprintf(&b, "| %s | %s | %d | %d | %d | %s | %s | %s |\n", scope, w.RunID, w.Waits, w.Peak, w.DuringPressure, w.Overlap, w.OverlapDuringPressure, w.Status)
+			}
+		}
+		writeWaits("Full steady", r.SnapshotWaits)
+		if r.Observation != nil {
+			writeWaits("Shared window", r.Observation.SnapshotWaits)
 		}
 	}
 	if len(r.SteadyCoverage) > 0 {
