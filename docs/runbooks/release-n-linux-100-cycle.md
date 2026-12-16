@@ -186,7 +186,11 @@ New disk runs require `backing_check: sha256-v1`. Every verified cycle
 compares the checkpoint ID and suspend and resume manifests, checks both
 current backing files and reads them locally against the manifest SHA-256
 values. On cycles two and later this read follows predecessor collection.
-The harness checks runtime identity again after reading. Keep the
+The harness holds both original backing files open across collection
+and its replay. This prevents a second replacement with identical bytes
+from reusing the original inode number before the path check. It closes
+both descriptors on success or exception and checks runtime identity
+again after reading. Keep the
 `backing_rehash` duration separate from collection latency. Include the
 additional disk reads in the window and avoid comparing cache-sensitive
 measurements across verification modes. Never copy memory into the report.
