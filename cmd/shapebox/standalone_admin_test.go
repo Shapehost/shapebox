@@ -57,7 +57,9 @@ func TestStandaloneOfflineDiagnostics(t *testing.T) {
 				Config   map[string]any      `json:"config"`
 				Database databaseDiagnostics `json:"database"`
 			}
-			if json.Unmarshal(out.Bytes(), &bundle) != nil || bundle.Database.Status != "skipped" || bundle.Config["external_origin"] != "[redacted]" ||
+			if json.Unmarshal(out.Bytes(), &bundle) != nil || bundle.Database.Status != "skipped" ||
+				bundle.Database.SecurityFloorRead != "not_run" || bundle.Database.AggregatesRead != "not_run" ||
+				bundle.Database.RecentOperationsRead != "not_run" || bundle.Config["external_origin"] != "[redacted]" ||
 				bundle.Config["oidc"] != nil || bundle.Config["preview"] != nil || (bundle.Config["authentication_policy"] == nil) != (tc.policy == nil) {
 				t.Fatal("unexpected standalone diagnostics")
 			}

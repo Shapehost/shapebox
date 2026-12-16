@@ -47,13 +47,16 @@ func TestInstallPreflightRefusesIncompatibleBootstrap(t *testing.T) {
 				if err := run(args, &out); err != nil {
 					t.Fatal(err)
 				}
-				var bundle struct {
-					Database databaseDiagnostics `json:"database"`
-					Release  releaseDiagnostics  `json:"release"`
+				var bundle controlPlaneBundle
+				read := "not_run"
+				if want == "current" {
+					read = "ok"
 				}
 				if json.Unmarshal(out.Bytes(), &bundle) != nil || bundle.Database.Status != status || bundle.Database.Schema != want ||
-					(bundle.Release.SecurityFloor != nil) != (want == "current") {
-					t.Fatalf("expected %s/%s, got %+v", status, want, bundle.Database)
+					bundle.Database.RecentOperationsRead != "disabled" || bundle.Database.SecurityFloorRead != read ||
+					bundle.Database.AggregatesRead != read || (bundle.Aggregates != nil) != (read == "ok") ||
+					(bundle.Release.SecurityFloor != nil) != (read == "ok") {
+					t.Fatalf("expected %s/%s with reads %s and operations disabled, got %+v", status, want, read, bundle.Database)
 				}
 				if strings.Contains(out.String(), path) || strings.Contains(out.String(), "postgres:") {
 					t.Fatal("diagnostics exposed configuration data")
@@ -99,5 +102,43 @@ func TestInstallPreflightRefusesIncompatibleBootstrap(t *testing.T) {
 				t.Fatal("bootstrap record created despite incompatible schema", err)
 			}
 		})
+	}
+}
+
+// A current migration ledger does not prove that the configured runtime
+// role can read the tables used for capacity reporting.
+func TestDiagnosticsPartialRuntimeRead(t *testing.T) {
+	f := rolesplittest.New(t)
+	if f.OwnerURL == "" {
+		t.Skip("requires a postgres:// test URL")
+	}
+	path := splitConfig(t, f, true, 0600)
+	var out bytes.Buffer
+	if err := run([]string{"db", "migrate", "--config", path}, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ statement, read string }{
+		{"REVOKE SELECT ON outbox_events FROM ", "failed"},
+		{"GRANT SELECT ON outbox_events TO ", "ok"},
+	} {
+		// The role name and tables belong to this isolated fixture.
+		if _, err := f.Owner.ExecContext(t.Context(), step.statement+f.RuntimeRole); err != nil {
+			t.Fatal("fixture privilege change failed")
+		}
+		out.Reset()
+		if err := run([]string{"diagnostics", "--config", path, "--operations", "0"}, &out); err != nil {
+			t.Fatal(err)
+		}
+		assertNoDiagnosticsSecrets(t, out.String(), path, f.Schema, f.RuntimeRole, f.OwnerRole, "SQLSTATE", "permission denied")
+		var result controlPlaneBundle
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		d := result.Database
+		if d.Status != "reachable" || d.Schema != "current" || d.RecentOperationsRead != "disabled" ||
+			d.SecurityFloorRead != "ok" || result.Release.SecurityFloor == nil ||
+			d.AggregatesRead != step.read || (result.Aggregates != nil) != (step.read == "ok") {
+			t.Fatalf("expected aggregate read %s with independently verified floor, got %+v", step.read, d)
+		}
 	}
 }

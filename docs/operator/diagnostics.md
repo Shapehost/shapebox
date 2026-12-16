@@ -73,8 +73,9 @@ node-agent diagnostics --config /PATH/node.json
 ```
 
 Both commands are read-only and print one JSON document
-(`shapebox-diagnostics/v1`). `shapebox diagnostics` never migrates. It only
-verifies the schema. `--offline` skips PostgreSQL. `node-agent diagnostics`
+(`shapebox-diagnostics/v1`). `shapebox diagnostics` checks the migration
+ledger and reads summary data without migrating the database.
+`--offline` skips PostgreSQL. `node-agent diagnostics`
 does not open the node identity, does not take the node lock, and does not
 contact the control plane. Configuration strings are redacted by allow-list:
 paths, origins, issuers, server URLs and any unknown field become `[redacted]`.
@@ -82,18 +83,37 @@ Operation summaries carry only the ID, type, status, revision and creation time.
 Database errors are reported as fixed categories, never raw text or DSNs.
 The control-plane bundle's `release` object shows both REL-05 epochs:
 `security_epoch`, compiled into this `shapebox`, and `security_floor`, the
-control plane's floor (null offline or when the schema is not current).
+control plane's floor (null when skipped or unavailable).
 
 A successful diagnostics command means the bundle was built. With
 `--offline`, expect `database.status=skipped` and `database.schema=unknown`.
 After [migration](install.md#2-control-plane), run
 `shapebox diagnostics --config /etc/shapebox/control-plane.json --operations 0`
-with the runtime configuration. Check for `database.status=reachable` and
-`database.schema=current` before bootstrap. A reachable database can still
+with the runtime configuration. Before bootstrap, check the following
+fields in the `database` object.
+
+| Field | Expected value | What it confirms |
+| --- | --- | --- |
+| `status` | `reachable` | The runtime connection worked. |
+| `schema` | `current` | The migration ledger matches this release. |
+| `security_floor_read` | `ok` | The runtime role could read the release floor. |
+| `aggregates_read` | `ok` | The command obtained the capacity and state summary. |
+| `recent_operations_read` | `disabled` | The command used `--operations 0`. |
+
+A reachable database can still
 have missing migrations (`incomplete`), a mismatched migration name or
 checksum (`drift`), or a history this build cannot verify (`unknown`,
 including a newer database). Stop and check the target database and release
 if verification fails. Do not edit migration history.
+
+If a read reports `failed` even with a current ledger, check the configured
+runtime role and its grants, then repeat diagnostics. For example, missing
+read access to `outbox_events` can leave `aggregates` null while the floor
+remains available. Never infer zero reservations from missing aggregates.
+When requesting operation summaries, treat an empty list as evidence of
+no rows only when `recent_operations_read` is `ok`. Older v1 bundles may
+omit the [read statuses](../observability.md#partial-control-plane-diagnostics).
+Treat missing statuses as unknown.
 
 The bundles are designed to be shareable. **Still review a bundle before you
 send it outside the operator team.** The redaction tests cover known fields, not
