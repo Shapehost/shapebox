@@ -109,9 +109,17 @@ shasum -a 256 "$RECEIPT_VERIFIER"
 Use absolute paths and the independently retained pins, including the
 original approval digest and the service review's `review_sha256`.
 Keep the same OpenSSL selection as in the original review.
+If the service review used a [compressed Android package](release-n-lab02-install-tooling.md#review-android-disks-without-expanding-them),
+set `ANDROID_ARCHIVE` to its absolute path and `RETAINED_DIGEST` to its
+independently retained SHA-256. For a loose disk review, leave both unset.
 
 ```bash
+archive_args=()
+if [[ -n ${ANDROID_ARCHIVE-} || -n ${RETAINED_DIGEST-} ]]; then
+  archive_args=(--android-archive "${ANDROID_ARCHIVE:?}" --android-archive-sha256 "${RETAINED_DIGEST:?}")
+fi
 python3 -IB scripts/lab/android_qualification_review.py \
+  "${archive_args[@]}" \
   --fixture "$FIXTURE" --tools "$TOOLS" --plan-verifier "$PLAN_VERIFIER" \
   --approval-sha256 "$APPROVAL_SHA256" --replay-sha256 "$REVIEW_SHA256" \
   --capture "$CAPTURE" --capture-sha256 "$CAPTURE_SHA256" \

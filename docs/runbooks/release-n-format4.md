@@ -460,6 +460,13 @@ both staged images and the raw profile. Rebuild the disk pair if the
 agent has changed. At registration the reviewed manifest digest must
 also match the separately published candidate pin.
 
+For qualification only, the [compressed package option](release-n-lab02-install-tooling.md#review-android-disks-without-expanding-them)
+lets the reviewer stream both images. Keep the four other artifacts and
+the two metadata files in the fixture. Omit the loose disk files and use
+the same `--android-archive` and `--android-archive-sha256` arguments for
+input review, plan review and [capture replay](android-qualification-review.md#replay-on-the-trusted-workstation).
+Registration and template commands require a separate loose disk review.
+
 The `guest_profile_sha256` field covers the canonical guest profile used by
 [hostruntime](../../internal/hostruntime/android_profile.go). Keep the
 separate SHA-256 of the exact candidate file, including its final newline,
