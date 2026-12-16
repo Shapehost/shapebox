@@ -14,8 +14,10 @@ restore, retention and bucket protection against an S3-compatible provider.
 | `TestContractBucketInterruptedCollection` | `contract_interrupted_collection_integration_test.go` |
 | `TestContractBucketVersionedCompressedRollback` | `compressed_rollback_integration_test.go` |
 | `TestContractBucketProtectionReportsProvider`, `TestContractBucketWriterOnVersionedBucket` | `protection_integration_test.go` |
+| `TestLocalGovernanceCollection` (loopback only) | [governance_integration_test.go](../../internal/snapshotstore/governance_integration_test.go) |
 
-Without `SHAPEBOX_TEST_S3_ENDPOINT` every test skips. A skipped run is not
+Without `SHAPEBOX_TEST_S3_ENDPOINT` the default suite skips.
+Explicitly enabling local governance without the endpoint fails. A skipped run is not
 storage acceptance. The variables are parsed by
 `internal/snapshotstore/contract_env_test.go`. Errors name variables only and
 never print the endpoint's credentials or file contents.
@@ -37,6 +39,38 @@ A disposable local provider on plaintext loopback, as before.
 
 The region is `us-east-1`. Setting any TLS-mode variable below without
 `SHAPEBOX_TEST_S3_TLS=1` is refused.
+
+### Retained payloads on disposable MinIO
+
+The separate [governance test](../../internal/snapshotstore/governance_integration_test.go)
+requires the loopback endpoint and disposable MinIO administrator
+credentials above. It ignores `SHAPEBOX_TEST_S3_BUCKET`.
+It creates its own random bucket. Only test cleanup requests a governance
+bypass to remove versions from that bucket. Leave all TLS variables unset.
+
+```sh
+SHAPEBOX_TEST_S3_LOCAL_GOVERNANCE=1 go test -race -tags=integration -count=3 \
+  -run '^TestLocalGovernanceCollection$' -v ./internal/snapshotstore
+```
+
+On 16 December 2026 all three repetitions passed with Go 1.27.3 on macOS
+ARM64 and the [same MinIO executable as the empty bucket check](../reports/s23-minio-bucket-protection-2026-12-14.md#environment-and-isolation).
+MinIO initially refused the control write with HTTP 507 on a nearly full
+volume. The successful run used a fresh 2 GiB APFS sparse image, temporary
+credentials and a loopback listener. No buckets remained after cleanup.
+MinIO exited successfully and the image was detached and removed.
+
+In each repetition the administrator could delete an unlocked control
+version. After enabling one-day governance retention, MinIO refused
+ordinary version deletion for both manifests and all three synthetic
+chunks. Collection hid the target manifest and its exclusive chunk.
+Replay preserved the same two delete markers. The surviving publication
+restored both disks, including the shared root. Reading each original
+version by ID returned the original bytes for all five objects.
+
+This checks immediate enforcement and replay. Retention expiry, TLS,
+operator credentials and [installed provider acceptance](../runbooks/object-store-provider-acceptance.md)
+remain unverified by this test.
 
 ## TLS mode (`SHAPEBOX_TEST_S3_TLS=1`)
 
