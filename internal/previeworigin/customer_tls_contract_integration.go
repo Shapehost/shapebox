@@ -5,6 +5,7 @@ package previeworigin
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
@@ -12,6 +13,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -24,6 +26,21 @@ import (
 // new handshake and an HTTP request on the first successful connection
 // against the same snapshot and the caller's current decision.
 func CustomerTLSFixture(t *testing.T, project, origin string, generation int64, current func(string, string, int64) bool) func(want bool) {
+	return customerTLSFixture(t, project, origin, generation, current, nil)
+}
+
+// CustomerIdleFixture starts a separate dedicated connection. Call the
+// returned assertion after withdrawing the binding in the database.
+func CustomerIdleFixture(t *testing.T, project, origin string, generation int64, current func(string, string, int64) bool) func() {
+	t.Helper()
+	var verify func()
+	customerTLSFixture(t, project, origin, generation, current, func(server *customerConnection, client *tls.Conn, route customerRoute) {
+		verify = monitorFixture(t, server, client, route)
+	})(true)
+	return verify
+}
+
+func customerTLSFixture(t *testing.T, project, origin string, generation int64, current func(string, string, int64) bool, idle func(*customerConnection, *tls.Conn, customerRoute)) func(want bool) {
 	t.Helper()
 	const base = "https://apps.example.org"
 	sites, err := reviewCustomerSites("https://example.com", []customerBase{{project, origin}},
@@ -142,6 +159,12 @@ func CustomerTLSFixture(t *testing.T, project, origin string, generation int64, 
 			t.Fatal("expected full handshake with the verified fixture leaf")
 		}
 
+		if idle != nil {
+			t.Cleanup(closePair)
+			keep = true
+			idle(server, client, customerRoute{project, machine, "app", host, generation, now.Add(time.Minute)})
+			return
+		}
 		if request == nil {
 			t.Cleanup(closePair)
 			keep = true
@@ -175,6 +198,72 @@ func CustomerTLSFixture(t *testing.T, project, origin string, generation int64, 
 				}
 			}
 			request(true)
+		}
+	}
+}
+
+func monitorFixture(t *testing.T, server *customerConnection, client *tls.Conn, route customerRoute) func() {
+	t.Helper()
+	// No further handshakes or requests share this fixture's listener.
+	attachment, cancel := context.WithCancel(context.Background())
+	check := server.listener.current
+	accepted, denied := make(chan struct{}, 1), make(chan struct{}, 1)
+	server.listener.current = func(p, o string, g int64) bool {
+		ok := check(p, o, g)
+		// A late database result after timer cancellation is not evidence
+		// of a live connection observing the proof decision.
+		if attachment.Err() != nil {
+			return false
+		}
+		ch := denied
+		if ok {
+			ch = accepted
+		}
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+		return ok
+	}
+	parent, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		server.monitorIdle(parent, route, func(context.Context) bool { return true }, cancel)
+	}()
+	t.Cleanup(func() {
+		stop()
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("idle monitor failed to join")
+		}
+	})
+	select {
+	case <-accepted:
+	case <-done:
+		t.Fatal("idle proof refused before withdrawal")
+	case <-time.After(2 * time.Second):
+		t.Fatal("no initial idle proof")
+	}
+	return func() {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("idle connection survived withdrawal")
+		}
+		select {
+		case <-denied:
+		default:
+			t.Fatal("idle connection closed without proof refusal")
+		}
+		if attachment.Err() == nil {
+			t.Fatal("withdrawal left attachment active")
+		}
+		if n, err := client.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+			t.Fatalf("idle client read %d bytes, error %v", n, err)
 		}
 	}
 }
