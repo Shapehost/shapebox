@@ -66,6 +66,49 @@ class DisposableBuilder(unittest.TestCase):
         for key in ('smbios_uuid', 'builder_sha256', 'plan_sha256'):
             self.assertNotEqual(other[key], receipt[key])
 
+    def test_bind_candidate_receipt(self):
+        receipt = self.invoke()
+        plan = receipt['plan_sha256']
+        root = self.directory.parent
+        name = 'candidate-Abcd1234'
+        agent = self.record['manifest_files']['bin/guest-agent']
+        rows = dict.fromkeys(candidate.FILES | candidate.PROFILE_FILES, 'a' * 64)
+        rows.update({'guest-agent': agent, 'build-script.sh': receipt['builder_sha256'],
+                     'busybox': tool.release.BUSYBOX_SHA, 'android-text-ime.apk': tool.release.TEXT_IME_SHA,
+                     'data.ext4': 'b' * 64})
+        manifest = ''.join(f'{v}  {k}\n' for k, v in rows.items())
+        tool.release.write_new(root / 'SHA256SUMS', manifest)
+        digest = fixtures.sha(manifest.encode())
+        base = ['--candidate-manifest', str(root / 'SHA256SUMS'), '--candidate-manifest-sha256', digest]
+        path = root / 'receipt'
+        args = ['--candidate-receipt', str(path), '--candidate-name', name]
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(tool.release.main(
+                ['candidate-verify', '--image-dir', str(Path(tool.release.IMAGE_BASE) / name),
+                 '--guest-agent-sha256', agent], validator=lambda *_: (rows, manifest.encode())), 0)
+        raw = stdout.getvalue()
+        report = json.loads(raw)
+        tool.release.write_new(path, raw)
+        self.assertEqual(self.invoke(plan, extra=base + args),
+                         dict(receipt, candidate_manifest_sha256=digest, candidate_receipt_sha256=fixtures.sha(raw.encode())))
+        for partial in (args, base + args[:2], base + args[2:]):
+            self.invoke(plan, 'receipt comparison requires', partial)
+        self.invoke(plan, 'invalid candidate name', base + args[:-1] + ['../' + name])
+        self.invoke(plan, 'receipt differs', base + args[:-1] + ['candidate-NewBuild'])
+        for key, value in dict(step='B.3b', qualified=True, rows=float(len(rows)),
+                               guest_agent_sha256='1' * 64, kernel_sha256='2' * 64, extra=True).items():
+            path.write_text(tool.release.dumps({**report, key: value}))
+            self.invoke(plan, 'receipt differs', base + args)
+        for key in report['pins']:
+            path.write_text(tool.release.dumps({**report, 'pins': {**report['pins'], key: '3' * 64}}))
+            self.invoke(plan, 'receipt differs', base + args)
+        path.write_text(raw.replace('{', '{"qualified": true,', 1))
+        self.invoke(plan, 'receipt differs', base + args)
+        path.unlink()
+        path.symlink_to(root / 'SHA256SUMS')
+        self.invoke(plan, 'unexpected bundle file', base + args)
+
     def test_compare_verified_candidate_manifest(self):
         receipt = self.invoke()
         plan = receipt['plan_sha256']

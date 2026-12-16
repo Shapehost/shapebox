@@ -102,6 +102,18 @@ def check_candidate_manifest(path, digest, builder_sha256, agent_sha256):
             'candidate managed inputs differ')
     require(rows['guest-agent'] == agent_sha256, 'candidate guest agent differs from release')
     require(rows['build-script.sh'] == builder_sha256, 'candidate builder differs from disposable plan')
+    return rows, raw
+
+
+def compare_receipt(path, name, agent, rows, manifest):
+    """Reconstruct exact candidate-verify stdout from reviewed metadata only."""
+    require(path.is_absolute(), 'use an absolute candidate receipt path')
+    require(release.CANDIDATE_RE.fullmatch(name), 'invalid candidate name')
+    expected = release.candidate_verify(Path(release.IMAGE_BASE) / name, agent,
+                                        validator=lambda *_: (rows, manifest))
+    raw = read_private(path, 4096)
+    require(raw == release.dumps(expected).encode(), 'candidate receipt differs from reviewed inputs')
+    return sha_text(raw)
 
 
 def main(argv=None, runner=None):
@@ -113,6 +125,8 @@ def main(argv=None, runner=None):
     parser.add_argument('--plan-sha256', help='required for verify only, from separate prepare stdout')
     parser.add_argument('--candidate-manifest', help='verify only: private copy of candidate SHA256SUMS')
     parser.add_argument('--candidate-manifest-sha256', help='pins.SHA256SUMS from the separate candidate-verify output')
+    parser.add_argument('--candidate-receipt', help='private unmodified candidate-verify stdout')
+    parser.add_argument('--candidate-name', help='directory basename recorded independently at build completion')
     args = parser.parse_args(argv)
     try:
         directory = Path(args.directory)
@@ -125,6 +139,9 @@ def main(argv=None, runner=None):
         if args.candidate_manifest is not None or args.candidate_manifest_sha256 is not None:
             require(args.action == 'verify' and args.candidate_manifest and release.SHA.fullmatch(args.candidate_manifest_sha256 or ''),
                     'candidate comparison requires verify, the manifest and its candidate-verify pin')
+        if args.candidate_receipt is not None or args.candidate_name is not None:
+            require(args.candidate_receipt and args.candidate_name and args.candidate_manifest,
+                    'receipt comparison requires both receipt and name with the pinned manifest')
         _, record = release.checked_release(args.rev, args.day, args.tools, 'disposable-lab',
                                             args.record_sha256, args.openssl, runner)
         if args.action == 'prepare':
@@ -136,8 +153,11 @@ def main(argv=None, runner=None):
         receipt = check(directory, record, args.record_sha256, digest)
         if args.candidate_manifest:
             _, agent, _ = release.agent_pins(record)
-            check_candidate_manifest(Path(args.candidate_manifest), args.candidate_manifest_sha256,
-                                     receipt['builder_sha256'], agent)
+            rows, raw = check_candidate_manifest(Path(args.candidate_manifest), args.candidate_manifest_sha256,
+                                                 receipt['builder_sha256'], agent)
+            if args.candidate_receipt:
+                receipt['candidate_receipt_sha256'] = compare_receipt(
+                    Path(args.candidate_receipt), args.candidate_name, agent, rows, raw)
             receipt['candidate_manifest_sha256'] = args.candidate_manifest_sha256
     except (release.Refused, OSError, ValueError) as error:
         print(json.dumps({'refused': str(error)}), file=sys.stderr)
