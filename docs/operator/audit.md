@@ -445,6 +445,21 @@ check covers only events after the supplied previous boundary.
 A match cannot establish clock accuracy, export freshness or hold status.
 It never authorizes removal.
 
+The [paired command test](../../cmd/shapebox/audit_age_cut_integration_test.go)
+uses a disposable signed history and a separately serialized copy of the
+database rows. It compares both reports using the same head, checkpoint
+digest, row digest and database observation time. For a conflicting cut
+it obtains those pins from the diagnostic report and requires both strict
+commands to withhold output. The database keeps every event.
+
+To repeat all seven cases, set `SHAPEBOX_TEST_DATABASE_URL` to a disposable
+PostgreSQL test server using its test superuser for fixture setup. Check
+that each `age_cut_` subtest runs. A skipped fixture provides no evidence.
+
+```sh
+go test -race -tags integration -count=3 -v ./cmd/shapebox -run '^TestAuditCheckRetentionPostgreSQL$/^age_cut_'
+```
+
 ### Rehearse a later cut in PostgreSQL
 
 For an initial-epoch chain, add both `--previous-boundary N` and
