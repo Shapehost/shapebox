@@ -155,6 +155,20 @@ func rebootCollectionBusy(ctx context.Context, tx *sql.Tx, project, machine, exc
 	return rebootCollectionBusyExcept(ctx, tx, project, machine, exclude, exclude)
 }
 
+// A helper needs the full registered graph before writing its first intent.
+// Removing even one owner would strand another command for that graph.
+// Match the helper's workspace key across registrations under the node lock.
+func rebootCollectionRootBusy(ctx context.Context, tx *sql.Tx, node, workspace string) (bool, error) {
+	var busy bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT 1 FROM machine_reboot_collections c
+ JOIN node_recovery_registrations r ON r.id=c.registration_id
+ WHERE c.node_id=$1 AND c.result IS NULL
+ AND COALESCE(r.registration #>> '{root,components,-1,path}', $2)=$2
+ )`, node, workspace).Scan(&busy)
+	return busy, err
+}
+
 // rebootCollectionBusyExcept is rebootCollectionBusy that also ignores one
 // further operation. A cleaned owner's failed launched resume operation is
 // never finalized by the ordinary cleanup path (it stays pending), although
@@ -259,6 +273,11 @@ func (s *Store) AdmitRebootCollection(ctx context.Context, actor, project, machi
 	}
 	var confirmed bool
 	if e = tx.QueryRowContext(ctx, `SELECT node_confirmed_at>clock_timestamp()-interval '30 seconds' FROM node_recovery_registrations WHERE id=$1 AND node_confirmed_at IS NOT NULL`, registrationID).Scan(&confirmed); e != nil || !confirmed || !time.Now().UTC().Before(r.ExpiresAt) {
+		return empty, ErrConflict
+	}
+	if busy, err := rebootCollectionRootBusy(ctx, tx, node, g.FleetProfile.Workspace); err != nil {
+		return empty, err
+	} else if busy {
 		return empty, ErrConflict
 	}
 	for _, cleaned := range original.Cleaned {

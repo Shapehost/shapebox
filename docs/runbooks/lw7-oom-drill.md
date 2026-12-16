@@ -205,6 +205,33 @@ retried no sooner than every 10 minutes
    and `lw7-memory-max.sh CASE=leaf|persistent` refuses on its own when swap
    can take the memory.
 
+### Offline control-plane comparison for B and C
+
+A complete database read alone cannot establish that the current VMM died
+or that both reservations stayed held. For each case, retain the two-machine
+JSON from the [control-plane observer](lw-format4-observer-pins.md) before
+lowering the limit and again after the report. The format 4 observers remain
+on hold. This offline check authorizes no dispatch.
+
+Use the database, node, machine IDs and **current** operation IDs recorded
+independently for this case. Refresh the baseline and operation IDs after
+the restart in C.1. Set `CASE=leaf` for B or `CASE=persistent` for C.
+
+```sh
+python3 -IB scripts/lab/lw7_review_exit.py "$CASE" \
+  --before "$BEFORE" --after "$AFTER" --database "$DB" --node "$NODE_ID" \
+  --victim "$VA" --victim-op "$OPA" --peer "$VB" --peer-op "$OPB"
+```
+
+The [comparison](../../scripts/lab/lw7_review_exit.py) requires a new exit
+of the expected class for VA, no current exit for VB, both machines still
+running in the database, and identical positive, unreleased reservations.
+Older exit records may be pruned. The comparison refuses new or changed
+records for earlier incarnations and truncated histories (counts above 16).
+On refusal, preserve the observations and review the case, including
+C.3's alternative victim outcome. Never repeat the injection to resolve a comparison failure.
+Keep the separate C0 metrics, journal, kernel, PID and recovery checks.
+
 ## B. Own-limit kill (`VA`)
 
 1. In `VA`, as guest root, fill guest memory and hold it (exec job,
