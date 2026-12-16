@@ -4718,6 +4718,29 @@ DER certificates. Reissued certificates sharing a key across customers
 or with the dashboard failed the comparison. A new customer key passed
 at renewal. L17 still needs installed verification and public trust.
 
+### Paired disk and inventory checks on 17 December
+
+At `e07e69127`, all 20 guest inventory tests and 29 host inventory
+tests passed. The [paired disk comparison](../../reports/desktop-rebuild-2026-12-16.md#joint-runtime-and-disk-verification-still-required)
+used small synthetic files. It rejected hard links across sets, repeated
+candidate names, reordered inputs and replacement during either read.
+Verification with all eight original disks is still outstanding.
+
+At `c88fad432`, all six [joint inventory tests](../../reports/joint-inventory-2026-12-16.md)
+passed with the race detector in 23.788 seconds of Go test time.
+PostgreSQL stopped after the disposable Linux fixtures exited.
+The supervisor retained the verification key. Independent recovery
+and a fresh locked check before apply remain open. No retained data
+was removed.
+
+Twelve preview tests passed with the race detector and PostgreSQL 16.16,
+including registration separation and concurrent proof consumption.
+The independent Python client passed all four combinations of terminal
+and preview availability over loopback. Public DNS, TLS renewal and
+installed browser checks remain open. At `08f881d66`, seven focused
+race tests passed across the soak and CLI packages with snapshot
+admission and shared pressure intervals checked together.
+
 ## Combined recovery checks on 16 December
 
 At `852bc1965`, all 18 recovery dashboard tests, 25 Android observer tests
