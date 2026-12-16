@@ -19,23 +19,41 @@ import (
 // in a single sweep. A fresh listing must pick up the remaining upload.
 func TestPublicationMultipartRetriesTruncatedSweep(t *testing.T) {
 	const prefix = "lab/snapshots/"
-	var aborted atomic.Int32
+	var listed, aborted atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := aborted.Load()
-		key := fmt.Sprintf("%sprojects/project-a/chunks/raw/%064x", prefix, n)
-		id := fmt.Sprintf("upload-%d", n)
+		// The collector validates the entire bounded listing before aborting.
+		// Advance pages independently of the number of completed aborts.
+		keyFor := func(n int32) string { return fmt.Sprintf("%sprojects/project-a/chunks/raw/%064x", prefix, n) }
+		idFor := func(n int32) string { return fmt.Sprintf("upload-%d", n) }
 		q := r.URL.Query()
 		switch {
 		case r.Method == http.MethodGet && q.Has("uploads") && q.Get("prefix") == prefix:
-			if n == 10 && q.Get("key-marker") != "" {
+			n := listed.Add(1) - 1
+			if n > 10 || (n == 10 && aborted.Load() != 10) {
 				t.Error("listing continued beyond the page bound")
+				w.WriteHeader(http.StatusBadRequest)
+				return
 			}
+			if n == 0 || n == 10 {
+				if q.Has("key-marker") || q.Has("upload-id-marker") {
+					t.Error("expected a fresh listing")
+				}
+			} else if q.Get("key-marker") != keyFor(n-1) || q.Get("upload-id-marker") != idFor(n-1) {
+				t.Errorf("wrong continuation for page %d", n+1)
+			}
+			key, id := keyFor(n), idFor(n)
 			w.Header().Set("Content-Type", "application/xml")
 			fmt.Fprintf(w, `<ListMultipartUploadsResult><IsTruncated>%t</IsTruncated>
 <NextKeyMarker>%s</NextKeyMarker><NextUploadIdMarker>%s</NextUploadIdMarker>
 <Upload><Key>%s</Key><UploadId>%s</UploadId><Initiated>2020-01-01T00:00:00Z</Initiated></Upload>
 </ListMultipartUploadsResult>`, n < 10, key, id, key, id)
-		case r.Method == http.MethodDelete && r.URL.Path == "/snapshot-test/"+key && q.Get("uploadId") == id:
+		case r.Method == http.MethodDelete:
+			n := aborted.Load()
+			if listed.Load() != max(int32(10), n+1) || r.URL.Path != "/snapshot-test/"+keyFor(n) || q.Get("uploadId") != idFor(n) {
+				t.Errorf("unexpected abort %d after %d pages", n, listed.Load())
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			aborted.Add(1)
 			w.WriteHeader(http.StatusNoContent)
 		default:
