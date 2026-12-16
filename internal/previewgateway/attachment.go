@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/shapehost/shapebox/internal/guestpreview"
 	"github.com/shapehost/shapebox/internal/previewrelay"
+	"io"
 	"net"
 	"sync"
 	"time"
@@ -97,22 +98,55 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm adm
 		}
 		return nil, nil, e
 	}
+	// Only the peer that acknowledged Open can confirm the copy has joined.
+	// A lost owner leaves the durable lease charged until expiry.
+	closeOwner := func() {
+		closeCtx, end := context.WithTimeout(context.Background(), 8*time.Second)
+		defer end()
+		if g.broker.CloseOwned(closeCtx, a.Identity.NodeID, a.Identity.AttachmentID) == nil {
+			release()
+		}
+	}
 	var raw net.Conn
 	timer := time.NewTimer(8 * time.Second)
 	defer timer.Stop()
 	select {
 	case <-timer.C:
 		cleanup()
+		closeOwner()
 		return nil, nil, errUnavailable
 	case raw = <-data.Ready:
 	case <-ctx.Done():
 		cleanup()
+		closeOwner()
 		return nil, nil, ctx.Err()
 	case <-data.Context.Done():
 		cleanup()
+		closeOwner()
 		return nil, nil, errUnavailable
 	}
-	conn := &boundedConn{Conn: raw, remaining: 64 << 20}
+	// A read can block across revocation. Check after reading guest data
+	// and before each write to the guest, independently of idle checks.
+	check := func() bool {
+		if ctx.Err() != nil || data.Context.Err() != nil {
+			cancel()
+			return false
+		}
+		// Abort both directions on timeout even if the store has not
+		// returned yet. Finish still joins the outstanding check.
+		deadline := time.Now().Add(previewCheckInterval)
+		call, end := context.WithDeadline(ctx, deadline)
+		defer end()
+		abort := context.AfterFunc(call, cancel)
+		current, err := g.store.CheckPreviewAttachment(call, token, host, a.Identity.AttachmentID)
+		if !abort() || !time.Now().Before(deadline) || err != nil || current.Identity != a.Identity || !time.Now().Before(current.ExpiresAt) ||
+			call.Err() != nil || data.Context.Err() != nil {
+			cancel()
+			return false
+		}
+		return true
+	}
+	conn := &boundedConn{Conn: raw, remaining: 64 << 20, check: check}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	stopData := context.AfterFunc(data.Context, cancel)
 	if err := conn.SetDeadline(a.ExpiresAt); err != nil {
@@ -120,6 +154,7 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm adm
 		stop()
 		stopData()
 		cleanup()
+		closeOwner()
 		return nil, nil, err
 	}
 	// Opening and pairing can consume most of a grant's lease. Recheck current
@@ -132,19 +167,14 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm adm
 		stop()
 		stopData()
 		cleanup()
-		closeCtx, end := context.WithTimeout(context.Background(), 8*time.Second)
-		_, _, closeErr := g.broker.Call(closeCtx, a.Identity.NodeID, previewrelay.Request{Close: a.Identity.AttachmentID})
-		end()
-		if closeErr == nil {
-			release()
-		}
+		closeOwner()
 		return nil, nil, errUnavailable
 	}
 	joined := make(chan struct{})
 	checked := make(chan struct{})
 	go func() {
 		defer close(checked)
-		ticker := time.NewTicker(5 * time.Second)
+		ticker := time.NewTicker(previewCheckInterval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -152,11 +182,7 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm adm
 				return
 			case <-ticker.C:
 			}
-			call, end := context.WithTimeout(ctx, 4*time.Second)
-			current, err := g.store.CheckPreviewAttachment(call, token, host, a.Identity.AttachmentID)
-			end()
-			if err != nil || current.Identity != a.Identity {
-				cancel()
+			if !check() {
 				return
 			}
 		}
@@ -201,24 +227,22 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm adm
 		stop()
 		stopData()
 		cleanup()
-		// Close acknowledgement is emitted by the node only after its byte-copy joins.
-		closeCtx, end := context.WithTimeout(context.Background(), 8*time.Second)
-		_, _, err := g.broker.Call(closeCtx, a.Identity.NodeID, previewrelay.Request{Close: a.Identity.AttachmentID})
-		end()
-		if err == nil {
-			release()
-		} // Otherwise the bounded lease remains charged until expiry.
+		closeOwner()
 		slot()
 	}
 	handedOff = true
 	return conn, finish, nil
 }
 
+const previewBatch = 32 << 10
+const previewCheckInterval = 500 * time.Millisecond
+
 // The aggregate budget includes request and response bytes, not just bodies.
 type boundedConn struct {
 	net.Conn
 	mu        sync.Mutex
 	remaining int64
+	check     func() bool
 	closed    bool
 	io        sync.WaitGroup
 	once      sync.Once
@@ -251,11 +275,12 @@ func (c *boundedConn) Read(p []byte) (int, error) {
 		return 0, net.ErrClosed
 	}
 	defer c.io.Done()
-	if len(p) > 32<<10 {
-		p = p[:32<<10]
+	if len(p) > previewBatch {
+		p = p[:previewBatch]
 	}
 	n, e := c.Conn.Read(p)
-	if !c.take(n) {
+	if n > 0 && (!c.take(n) || !c.check()) {
+		clear(p[:n])
 		c.Conn.Close()
 		return 0, errUnavailable
 	}
@@ -270,5 +295,22 @@ func (c *boundedConn) Write(p []byte) (int, error) {
 		c.Conn.Close()
 		return 0, errUnavailable
 	}
-	return c.Conn.Write(p)
+	sent := 0
+	for len(p) > 0 {
+		if !c.check() {
+			c.Conn.Close()
+			return sent, errUnavailable
+		}
+		batch := p[:min(len(p), previewBatch)]
+		n, err := c.Conn.Write(batch)
+		sent += n
+		if err != nil {
+			return sent, err
+		}
+		if n != len(batch) {
+			return sent, io.ErrShortWrite
+		}
+		p = p[n:]
+	}
+	return sent, nil
 }

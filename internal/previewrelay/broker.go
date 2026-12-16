@@ -478,6 +478,18 @@ func Unsent(err error) bool {
 // connection carries maxRetired unanswered requests, and ErrUnavailable when
 // the node has no connection.
 func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x509.Certificate, error) {
+	return b.call(ctx, node, q, false)
+}
+
+// CloseOwned requires acknowledgement from the connection that answered Open.
+// A replacement may acknowledge an unknown attachment while its original
+// stream is still draining. Without an owner, leave the lease to expire.
+func (b *Broker) CloseOwned(ctx context.Context, node, attachment string) error {
+	_, _, err := b.call(ctx, node, Request{Close: attachment}, true)
+	return err
+}
+
+func (b *Broker) call(ctx context.Context, node string, q Request, requireOwner bool) (Response, *x509.Certificate, error) {
 	select {
 	case b.slots <- struct{}{}:
 		defer func() { <-b.slots }()
@@ -493,7 +505,9 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 	}
 	b.mu.Lock()
 	p := b.peers[node]
-	if o := b.owners[key]; key != "" && q.Open == nil && o != nil {
+	if requireOwner {
+		p = b.owners[key]
+	} else if o := b.owners[key]; key != "" && q.Open == nil && o != nil {
 		p = o
 	}
 	reconnecting := p == nil && (b.lost.Recent(node) || len(b.draining[node]) > 0)
