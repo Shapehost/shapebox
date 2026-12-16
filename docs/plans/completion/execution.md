@@ -4480,3 +4480,15 @@ compares the two ordered replies retained by the peer with the observer
 record. Eight separate Linux ARM64 runs used blocked PTY writes with
 simulated process status. BRW-25 still needs an installed service crash
 during a pending write, subsequent recovery and cleanup.
+
+### Qualification review integration on 17 December
+
+At `5418809e5`, the [Android reviewer](../../runbooks/android-qualification-review.md)
+passed ten top-level race tests, including a PostgreSQL 16.16 capture and
+the Python-to-Go comparison. The test overlay redirected the disposable
+database directory only. The database held synthetic qualification
+records. Python 3.12 passed 56 format 4 tests, seven qualification tests
+and seven pending-write pipe tests. Three start and authorized stop
+boundary tests passed with race detection and simulated managers.
+Live qualification, installed cancellation and pending-write recovery
+remain open.
