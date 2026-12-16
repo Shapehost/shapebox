@@ -64,7 +64,7 @@ func simulate(t *testing.T, args []string, period time.Duration, want bool, even
 		return r
 	}
 	ok := run(args, &buf, stableBoot, read, func(d time.Duration) {
-		if d != 250*time.Millisecond {
+		if d != 250*time.Millisecond && !(args[0] == "watch" && d == 200*time.Millisecond) {
 			t.Fatal("unexpected sleep")
 		}
 	})
@@ -178,7 +178,7 @@ func TestBudgets(t *testing.T) {
 		period time.Duration
 		count  int
 	}{
-		{[]string{"watch"}, interval, 2401},
+		{[]string{"watch"}, watchInterval, 3001},
 		{[]string{"start", "22"}, interval, 361},
 		{[]string{"watch"}, time.Millisecond, 4000},
 	} {
@@ -227,5 +227,61 @@ func TestBootBinding(t *testing.T) {
 		if calls != 2 || json.Unmarshal(buf.Bytes(), &stream) != nil || stream.BootID != "" || len(stream.Reads) != 122 || strings.Contains(buf.String(), "private") {
 			t.Fatal("unbound evidence not preserved correctly")
 		}
+	}
+}
+
+// Advance the clock by both the requested sleeps and the time spent in
+// systemctl. An exit just after a completed poll leaves almost no slack.
+func TestWatchReadLatency(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		readTime time.Duration
+		want     bool
+	}{
+		{"normal", 15 * time.Millisecond, true},
+		{"exact limit", 51 * time.Millisecond, true},
+		{"one microsecond late", 51*time.Millisecond + time.Microsecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Minute
+			exit := now + time.Millisecond
+			read := func() m1review.ShowRead {
+				if now < exit {
+					return m1review.ShowRead{At: now, Raw: sample(22, time.Second, 0)}
+				}
+				now += tc.readTime
+				return m1review.ShowRead{At: now, Raw: sample(22, time.Second, exit)}
+			}
+			reads, ok := poll(true, 0, read, func(d time.Duration) { now += d })
+			if ok != tc.want {
+				t.Fatalf("exit observed after %s, verdict %v", reads[1].At-exit, ok)
+			}
+		})
+	}
+}
+
+func TestFullWatchAndSettlement(t *testing.T) {
+	now := time.Minute
+	limit := now + 600*time.Second
+	read := func() m1review.ShowRead {
+		exit := time.Duration(0)
+		if now >= limit {
+			exit = limit
+		}
+		return m1review.ShowRead{At: now, Raw: sample(22, time.Second, exit)}
+	}
+	reads, ok := poll(true, 0, read, func(d time.Duration) {
+		want := 200 * time.Millisecond
+		if now >= limit {
+			want = 250 * time.Millisecond
+		}
+		if d != want {
+			t.Fatalf("sleep %s at %s, expected %s", d, now, want)
+		}
+		now += d
+	})
+	// Baseline plus 3,000 watch intervals and 120 settlement intervals.
+	if !ok || len(reads) != 3121 || reads[3000].At != limit || now != limit+30*time.Second {
+		t.Fatalf("watch completed %v with %d reads at %s", ok, len(reads), now)
 	}
 }
