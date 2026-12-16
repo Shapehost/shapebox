@@ -431,6 +431,18 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaises(tool.Refused):
             tool.archive_sizes(path, fixtures.sha(path.read_bytes()), pins)
 
+    def test_android_archive_malformed_metadata(self):
+        self.android_services()
+        path, pin = self.package(self.approval['artifacts'])
+        for name in tool.DISK_ROLES:
+            (self.directory / name).unlink()
+        # Reproduce the header decoder's failure independently of the
+        # installed Python patch level. Exercise the full CLI refusal.
+        with patch.object(tarfile.TarInfo, 'fromtarfile', side_effect=IndexError('short metadata')) as decode:
+            self.review('--android-archive', str(path), '--android-archive-sha256', pin,
+                        refused='invalid Android archive')
+            decode.assert_called_once()
+
     def test_android_archive_review(self):
         _, _, disks = self.android_services()
         direct = self.review()

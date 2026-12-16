@@ -192,7 +192,9 @@ def archive_sizes(path, pin, pins):
                                     'unexpected Android archive trailer')
                             break
                 require(sizes.keys() == pins.keys(), 'incomplete Android archive')
-        except (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile) as exc:
+        # Python 3.12 can report a truncated sparse extension as IndexError
+        # while decoding a header, before the member type check runs.
+        except (tarfile.TarError, EOFError, IndexError, zlib.error, gzip.BadGzipFile) as exc:
             raise Refused('invalid Android archive') from exc
     require(before == archive_identity(path), 'Android archive changed')
     return sizes
