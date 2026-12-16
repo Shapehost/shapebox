@@ -318,6 +318,29 @@ Python stdin reader and synthetic probe replies. No installed service,
 guest or browser participates. A future run still needs authenticated guest observations,
 reviewed driver pins, independent recovery observations and cleanup.
 
+### Private pipe rehearsal
+
+The optional `PipeProbe(send_fd, receive_fd)` adapter can supply the probe
+callback to `before_exit`. The caller must provide two dedicated anonymous
+pipes to an independently trusted peer. Set only the host's request writer
+and reply reader to nonblocking mode. Keep the descriptors open and
+exclusively owned until the attempt ends. Close all ends on cleanup and
+discard the pair after any failure. The adapter opens no guest connection.
+
+The peer reads one 64-character lowercase hexadecimal challenge followed
+by LF, samples the write and returns one line of at most 512 bytes
+including LF. Use Go's `json.Marshal` on the five-field string map returned
+by the [test probe](../../internal/guestprotocol/pty_write_probe_linux_test.go).
+No other bytes belong on that channel. Repeat once for the second
+challenge. Preloaded bytes, partial frames at the deadline, duplicate keys,
+unexpected fields and stale challenges invalidate the attempt. The host
+uses the same monotonic cutoff for both exchanges.
+
+The [pipe tests](../../scripts/lab/test_m3_pending_write_pipe.py) use
+synthetic replies and simulated process status. Matching the wire format
+does not authenticate a peer or prove when it took a sample. No installed
+drill is enabled by this adapter.
+
 ## Review of the U1 timeout receipt
 
 Use the [read-only reviewer](../../scripts/lab/m3_u1_review.py) on a private
