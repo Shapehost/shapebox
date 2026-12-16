@@ -3336,3 +3336,38 @@ and a 65,536-byte retirement request submitted to a loopback fixture.
   signer, modified signature, altered index and absent archive. The
   temporary root was removed, the system package database had no fixture
   and memory event counts were zero. Only test keys and pins were used.
+
+### Identity, installation and recovery checks on 16 December
+
+- [M1-02](../../reports/m1-identity-2026-12-16.md) passed at `26e3ae88b`.
+  The installed tenant tests and real provider mapping remain separate.
+- At `ab60f750b` the [Android acceptance driver](../../../internal/androidacceptance/driver.go)
+  rejected a verified disk capture without an initramfs before restore
+  and deleted the test snapshot. The same fixture incorrectly passed
+  before the fix. Six targeted tests passed twice with race detection
+  and shuffling. All 63 top-level Android driver race tests passed.
+  A simulated fork does not establish installed M6-03.
+- At `8059bbf37` upgrade preflight and host-stack sanction compared the
+  planned SHA-256 with the protected bytes decoded for inspection.
+  Appending a newline preserved the decoded profile and reproduced
+  incorrect acceptance before the change. Eight Linux ARM64 installer
+  tests and three repetitions of two inspection tests passed in isolated
+  containers. The macOS ARM64 serviceinstall race suite and targeted
+  vet passed. Installed upgrade and sanction remain open.
+- At `bcb48a839` eight concurrent compressed publishers used one fresh
+  in-memory store and the same publication ID. The digest and bytes
+  matched an independent publication. One compressed chunk and one
+  manifest remained. Pinned restore matched both disks, including the
+  zero-filled data disk. Twenty race-enabled repetitions and the full
+  snapshotpublication package passed. Managed v2 admission remains off.
+- At `cdfed33c3` seven race-enabled HTTP tests passed together on
+  macOS ARM64, Go 1.27.3 and disposable PostgreSQL 16.16. Removing
+  membership between socket upgrade and ticket presentation denied
+  both uploads and downloads with 4401. The login stayed valid, the
+  next ticket returned 403, and there was no lease or node request.
+  The preview fixture exchanged a WebSocket frame and streamed HTTP
+  with the same cookie. Membership removal closed both connections
+  and released both attachments. Cookie reuse returned 409 without a
+  new node open. The owner retained access. These tests use loopback
+  with synthetic preview TLS metadata. Installed A1–A3, V1/V2 and
+  public trust on a separate registrable site remain open.
