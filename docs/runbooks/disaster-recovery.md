@@ -719,3 +719,41 @@ Follow the [account review](#account-changes-after-the-backup) for discrepancies
 or missing evidence. A match cannot establish freshness, identity-provider
 links, email ownership, active sessions or holds. It grants no permission
 to reopen access, perform a takeover or delete data.
+
+### Collect one consistent account inventory
+
+Where authorized, a custodian can use the [PostgreSQL inventory query](../../scripts/lab/recovery_account_inventory.sql)
+on a trusted Shapebox database with the standard public schema. Collect the
+retained view independently before a disaster and the restored view with
+access still closed. Verify the selected connection and original installation
+identity separately. The query accepts the supplied label and source ID
+without attesting to them.
+
+Use a separate non-owner reviewer without superuser or row security bypass.
+The query needs schema usage and read access only to the following columns.
+
+- `auth_users` uses `id`, `disabled_at` and `platform_admin`.
+- `projects` uses `id`.
+- `project_memberships` uses `user_id`, `project_id` and `role`.
+
+Do not broaden audit reader privileges. Use a preconfigured PostgreSQL
+service with credentials outside the command line. Choose a private directory
+with a fresh output name and run the following from the repository root.
+Set `kind` to `retained` or `restored` and provide the original source ID.
+
+```sh
+(
+  set -euC
+  umask 077
+  case "${kind:?}" in retained|restored) ;; *) exit 2 ;; esac
+  PGSERVICE="${review_service:?}" psql -X -qAt \
+    -v kind="${kind:?}" -v source_id="${source_id:?}" \
+    -f scripts/lab/recovery_account_inventory.sql >"${private_dir:?}/$kind.json"
+)
+```
+
+The read-only transaction uses one repeatable snapshot and refuses row
+security filtering. A failed command can leave a partial file. Discard
+that output and use a new name. On success, preserve the digest, snapshot
+time bounds and provenance in protected custody for the
+[offline comparison](#compare-account-inventories-offline).
