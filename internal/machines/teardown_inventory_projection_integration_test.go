@@ -28,7 +28,11 @@ func (s *Store) teardownEvidence(ctx context.Context, schema, actor, node, gener
 // Project the independent validation steps for transactional corruption tests.
 // teardownOwnerCandidates retains the owner-only projection used during review.
 func (s *Store) teardownOwnerCandidates(ctx context.Context, actor, node, generation string) ([]hostruntime.RecoveryOwnerClaim, error) {
-	evidence, err := s.teardownEvidence(ctx, teardownFixtureSchema(ctx, s), actor, node, generation, teardownFixtureQualificationID)
+	return s.teardownCandidatesAt(ctx, actor, node, generation, teardownFixtureQualificationID)
+}
+
+func (s *Store) teardownCandidatesAt(ctx context.Context, actor, node, generation, challenge string) ([]hostruntime.RecoveryOwnerClaim, error) {
+	evidence, err := s.teardownEvidence(ctx, teardownFixtureSchema(ctx, s), actor, node, generation, challenge)
 	if err != nil {
 		return nil, err
 	}

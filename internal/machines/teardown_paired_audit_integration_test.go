@@ -16,62 +16,74 @@ import (
 )
 
 func TestTeardownPairedEnrollmentHistory(t *testing.T) {
+	pairedEnrollmentHistory(t, "")
+}
+
+func TestTeardownJointEnrolledPairedHandoff(t *testing.T) {
+	pairedEnrollmentHistory(t, jointInventoryChild(t))
+}
+
+func pairedEnrollmentHistory(t *testing.T, child string) {
 	f, _, reader := assignmentReaderFixture(t)
-	prior := machinesDatabase
-	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, t.Context() }
-	defer func() { machinesDatabase = prior }()
-	checkMixedSnapshotOwners(t, "authorized", func(s *Store, ctx context.Context, scope teardownReviewScope, _ ed25519.PrivateKey, _ Command) {
+	node := newEnrolledTeardownNode(t, t.Context(), f.Owner, child)
+	inspect := func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, _ Command) {
+		scope.Installation, scope.InstallPlanSHA256 = node.installation, node.pin.InstallPlanSHA256
 		e, err := s.teardownEvidence(ctx, scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, tip, _ := testAssignmentAuthority(t, f.Owner, reader, ctx, scope)
+		authority, tip, _ := testAssignmentAuthority(t, f.Owner, reader, ctx, scope)
 		tx, err := reader.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		history, err := audit.ReadAssignmentRows(ctx, tx, scope.Schema, tip.Seq, tip.Hash)
+		rows, err := audit.ReadAssignmentRows(ctx, tx, scope.Schema, tip.Seq, tip.Hash)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err = tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
-		pin := teardownEnrollmentPin{NodeID: scope.NodeID, InstallPlanSHA256: scope.InstallPlanSHA256, GenerationSHA256: scope.GenerationSHA256, ChallengeID: scope.QualificationChallengeID, ReceiptSHA256: e.QualificationReceiptSHA256, Issuer: "admin", TicketID: strings.Repeat("a", 32), CSRSHA256: strings.Repeat("b", 64), TTLSeconds: 120}
-		for _, r := range history {
-			if r.ActorKind == "node" && r.ActorID == scope.NodeID && len(r.NodeCertFingerprint) == 32 {
-				pin.Certificate = [32]byte(r.NodeCertFingerprint)
-				break
-			}
+		pin := node.pin
+		scope.Installation.Enrollment, err = pin.enrollmentDigest(ctx, node.nodes, node.want, scope, e)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if pin.Certificate == [32]byte{} || pin.matchesColdPairs(tip, history, e) {
-			t.Fatal("missing enrollment prefix")
+		witnessed, err := authority.current(ctx)
+		if err != nil || witnessed != tip {
+			t.Fatal("witness", err)
 		}
-		// The fixture seeds qualification directly. Prepend synthetic enrollment
-		// and acceptance to a copy, preserving the real lifecycle events.
-		issue := audit.Row{Action: "enrollment.ticket.issue", ActorKind: "user", ActorID: "admin", PlatformAdmin: true, TargetKind: "ticket", TargetID: pin.TicketID, Outcome: "succeeded", Details: fmt.Appendf(nil, `{"reserved_node_id":"%s","ttl_seconds":120}`, pin.NodeID)}
-		redeem := audit.Row{Action: "enrollment.redeem", ActorKind: "node", ActorID: pin.NodeID, TargetKind: "node", TargetID: pin.NodeID, Outcome: "succeeded", AuthnMethod: "ticket", NodeCertFingerprint: pin.Certificate[:], Details: fmt.Appendf(nil, `{"csr_sha256":"%s","ticket_id":"%s"}`, pin.CSRSHA256, pin.TicketID)}
-		accept := redeem
-		accept.Action, accept.AuthnMethod = "qualification.accept", "node_mtls"
-		accept.Details = fmt.Appendf(nil, `{"challenge_id":"%s","generation_sha256":"%s","receipt_sha256":"%s"}`, pin.ChallengeID, pin.GenerationSHA256, pin.ReceiptSHA256)
-		rows := append([]audit.Row{issue, redeem, accept}, history...)
-		prev := make([]byte, 32)
-		for i := range rows {
-			r := &rows[i]
-			r.Seq, r.Schema, r.PrevHash = int64(i+1), audit.Schema, prev
-			if i < 3 {
-				r.EventID = fmt.Sprintf("%032x", i+1)
-				r.OccurredAt = history[0].OccurredAt
-			}
-			r.Details, err = audit.CanonicalJSON(r.Details)
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.RowHash = audit.Hash(*r, prev)
-			prev = r.RowHash
+		// Keep each negative internally consistent so chain validation alone
+		// cannot explain refusal. Never change the database or witnessed tip.
+		for _, action := range []string{"enrollment.ticket.issue", "enrollment.redeem", "qualification.accept"} {
+			t.Run("missing "+action, func(t *testing.T) {
+				copyRows := slices.DeleteFunc(slices.Clone(rows), func(r audit.Row) bool { return r.Action == action })
+				if len(copyRows) != len(rows)-1 {
+					t.Fatal("expected one removed event")
+				}
+				prev := make([]byte, 32)
+				for i := range copyRows {
+					r := &copyRows[i]
+					r.Seq, r.PrevHash = int64(i+1), prev
+					details, err := audit.CanonicalJSON(r.Details)
+					if err != nil {
+						t.Fatal(err)
+					}
+					r.Details = details
+					r.RowHash = audit.Hash(*r, prev)
+					prev = r.RowHash
+				}
+				changed := tip
+				changed.Seq, changed.Hash = int64(len(copyRows)), [32]byte(prev)
+				if _, _, err := auditedLifecycles(changed, copyRows, 0); err != nil {
+					t.Fatal("invalid control chain", err)
+				}
+				if pin.matchesColdPairs(changed, copyRows, e) {
+					t.Fatal("accepted incomplete history")
+				}
+			})
 		}
-		tip.Seq, tip.Hash = int64(len(rows)), [32]byte(prev)
 		if !pin.matchesColdPairs(tip, rows, e) {
 			t.Fatal("expected paired comparison", pin.qualificationSequence(tip, rows))
 		}
@@ -169,5 +181,10 @@ func TestTeardownPairedEnrollmentHistory(t *testing.T) {
 				}
 			})
 		}
-	})
+		checkEnrolledHandoff(t, node, reader, scope, key, true)
+	}
+	checkMixedSnapshotOwnersOnNode(t, "authorized", inspect, node.store, t.Context(), node.template, node.receipt, node.cert)
+	if node.directory != nil {
+		node.directory.finish()
+	}
 }

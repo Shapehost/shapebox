@@ -83,78 +83,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, child, args...)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "SHAPEBOX_TEST_ISOLATED_TEARDOWN=1"}
-	cmd.Env = append(cmd.Env, fmt.Sprintf("SHAPEBOX_TEST_REFRESH_KEY=%x", refreshKey))
-	cmd.WaitDelay = 5 * time.Second
-	cmd.Stderr = os.Stderr
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		// On early failure let the Linux child observe EOF and run its
-		// cleanup before terminating a stuck wrapper.
-		stdin.Close()
-		if cmd.ProcessState == nil {
-			force := time.AfterFunc(5*time.Second, cancel)
-			defer force.Stop()
-			cmd.Wait()
-		}
-	}()
-	stopIO := context.AfterFunc(ctx, func() {
-		stdin.Close()
-		stdout.Close()
-	})
-	defer stopIO()
-	passed := false
-	const maxMessage = 1 << 20
-	output := &io.LimitedReader{R: stdout, N: 4 << 20}
-	lines := bufio.NewScanner(output)
-	lines.Buffer(nil, maxMessage)
-	next := func() []byte {
-		t.Helper()
-		for lines.Scan() {
-			if raw, ok := bytes.CutPrefix(lines.Bytes(), []byte(jointtest.Prefix)); ok {
-				return raw
-			}
-			if strings.HasPrefix(lines.Text(), "--- PASS: "+fixture+" (") {
-				passed = true
-			}
-			t.Log(lines.Text())
-		}
-		if lines.Err() != nil || output.N == 0 {
-			t.Fatal("inventory fixture output limit or read error", lines.Err())
-		}
-		return nil
-	}
-	receive := func(dst any) {
-		t.Helper()
-		raw := next()
-		if raw == nil {
-			t.Fatalf("fixture ended before %T", dst)
-		}
-		if err := decodeStrictJSON(raw, dst); err != nil {
-			t.Fatalf("fixture %T: %v", dst, err)
-		}
-	}
-	send := func(msg any) {
-		t.Helper()
-		raw, err := json.Marshal(msg)
-		if err != nil || len(raw) >= maxMessage {
-			t.Fatalf("cannot encode %T: %v", msg, err)
-		}
-		if _, err = stdin.Write(append(raw, '\n')); err != nil {
-			t.Fatal(err)
-		}
-	}
+	send, receive, finish := openJointFixture(t, child, fixture, refreshKey, args...)
 	var q jointtest.Qualification
 	receive(&q)
 	if q.NodeID != "node-a" || q.Public == "" || !q.Receipt.ValidQualificationEvidence() {
@@ -292,15 +221,18 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		t.Fatal(err)
 	}
 
-	var plan jointtest.Plan
+	var plan teardownproof.Installation
 	receive(&plan)
+	installation := jointInstallationPins(t, plan, head.NodeID)
+	// This simulated qualification does not perform ticket redemption.
+	installation.Enrollment = fixtureInstallationPins().Enrollment
 	pub, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var nonce [32]byte
 	rand.Read(nonce[:])
-	scope := teardownReviewScope{Installation: fixtureInstallationPins(), Schema: f.Schema, Actor: "admin", NodeID: head.NodeID, GenerationSHA256: head.NodeGeneration, QualificationChallengeID: q.Receipt.OperationID, InstallPlanSHA256: plan.Digest, Challenge: fmt.Sprintf("%x", nonce), Snapshot: 1, Key: [32]byte(pub)}
+	scope := teardownReviewScope{Installation: installation, Schema: f.Schema, Actor: "admin", NodeID: head.NodeID, GenerationSHA256: head.NodeGeneration, QualificationChallengeID: q.Receipt.OperationID, InstallPlanSHA256: plan.PlanDigest, Challenge: fmt.Sprintf("%x", nonce), Snapshot: 1, Key: [32]byte(pub)}
 	var exportSHA string
 	if starts[0].Fork {
 		review := signJointPairs(t, ctx, s, scope, key, pairs)
@@ -320,16 +252,17 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		authority.Retained = pins.Tip
 		seen := map[[32]byte]bool{}
 		sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(refreshSigner, b), nil }
-		// Three successful walks, then revoke the second administrator
+		// Two reviews with three fresh walks each, one final challenge
+		// after plan comparison, then revoke the second administrator
 		// between the first and second walks of another review.
-		for i := 0; i < 5; i++ {
+		for i := 0; i < 9; i++ {
 			var challenge jointtest.Challenge
 			receive(&challenge)
 			if !challenge.Refresh || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
 				t.Fatal("unexpected paired refresh", i)
 			}
 			seen[challenge.Nonce] = true
-			if i == 4 {
+			if i == 8 {
 				result, err := db.ExecContext(ctx, "UPDATE auth_users SET platform_admin=false WHERE id=$1 AND platform_admin", pins.SecondAdmin)
 				if err != nil {
 					t.Fatal(err)
@@ -339,7 +272,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				}
 			}
 			observation, sig, err := refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
-			if i == 4 {
+			if i == 8 {
 				if err == nil || observation != (teardownproof.PairedRevalidation{}) || len(sig) != 0 || ctx.Err() != nil {
 					t.Fatal("paired demotion failed to stop disclosure", err)
 				}
@@ -413,15 +346,101 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	if done.ExportSHA256 != exportSHA || exportSHA == "" {
 		t.Fatal("node reviewed a different inventory")
 	}
-	if err = stdin.Close(); err != nil {
+	finish()
+}
+
+func openJointFixture(t *testing.T, child, fixture string, refreshKey ed25519.PublicKey, args ...string) (send, receive func(any), finish func()) {
+	t.Helper()
+	// Testing cancels t.Context before cleanup. Allow EOF cleanup below
+	// to run first while keeping an independent deadline on the child.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 2*time.Minute)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, child, args...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "SHAPEBOX_TEST_ISOLATED_TEARDOWN=1"}
+	cmd.Env = append(cmd.Env, fmt.Sprintf("SHAPEBOX_TEST_REFRESH_KEY=%x", refreshKey))
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Stderr = os.Stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if next() != nil {
-		t.Fatal("unexpected extra inventory message")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err = cmd.Wait(); err != nil || !passed {
-		t.Fatal("Linux inventory fixture did not pass", err)
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		// On early failure let the Linux child observe EOF and run its
+		// cleanup before terminating a stuck wrapper.
+		stdin.Close()
+		if cmd.ProcessState == nil {
+			force := time.AfterFunc(5*time.Second, cancel)
+			defer force.Stop()
+			cmd.Wait()
+		}
+	})
+	stopIO := context.AfterFunc(ctx, func() {
+		stdin.Close()
+		stdout.Close()
+	})
+	t.Cleanup(func() { stopIO() })
+	passed := false
+	const maxMessage = 1 << 20
+	output := &io.LimitedReader{R: stdout, N: 4 << 20}
+	lines := bufio.NewScanner(output)
+	lines.Buffer(nil, maxMessage)
+	next := func() []byte {
+		t.Helper()
+		for lines.Scan() {
+			if raw, ok := bytes.CutPrefix(lines.Bytes(), []byte(jointtest.Prefix)); ok {
+				return raw
+			}
+			if strings.HasPrefix(lines.Text(), "--- PASS: "+fixture+" (") {
+				passed = true
+			}
+			t.Log(lines.Text())
+		}
+		if lines.Err() != nil || output.N == 0 {
+			t.Fatal("inventory fixture output limit or read error", lines.Err())
+		}
+		return nil
+	}
+	receive = func(dst any) {
+		t.Helper()
+		raw := next()
+		if raw == nil {
+			t.Fatalf("fixture ended before %T", dst)
+		}
+		if err := decodeStrictJSON(raw, dst); err != nil {
+			t.Fatalf("fixture %T: %v", dst, err)
+		}
+	}
+	send = func(msg any) {
+		t.Helper()
+		raw, err := json.Marshal(msg)
+		if err != nil || len(raw) >= maxMessage {
+			t.Fatalf("cannot encode %T: %v", msg, err)
+		}
+		if _, err = stdin.Write(append(raw, '\n')); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	finish = func() {
+		t.Helper()
+		if err = stdin.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if next() != nil {
+			t.Fatal("unexpected extra inventory message")
+		}
+		if err = cmd.Wait(); err != nil || !passed {
+			t.Fatal("Linux inventory fixture did not pass", err)
+		}
+	}
+	return
 }
 
 // Use the child's unmodified qualification and matching artifact policy.

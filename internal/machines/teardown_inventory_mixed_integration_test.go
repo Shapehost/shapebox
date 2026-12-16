@@ -5,6 +5,7 @@ package machines
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -64,8 +65,13 @@ func teardownSnapshotNode(t *testing.T) (*Store, context.Context, Template, host
 
 func checkMixedSnapshotOwners(t *testing.T, history string, inspect mixedReview) {
 	s, ctx, template, r := teardownSnapshotNode(t)
+	cert := deliveryCert(t, s.db, ctx, "node-a")
+	checkMixedSnapshotOwnersOnNode(t, history, inspect, s, ctx, template, r, cert)
+}
+
+func checkMixedSnapshotOwnersOnNode(t *testing.T, history string, inspect mixedReview, s *Store, ctx context.Context, template Template, r hostruntime.Receipt, cert *x509.Certificate) {
+	t.Helper()
 	db := s.db
-	cert := deliveryCert(t, db, ctx, "node-a")
 	next := func() Command {
 		t.Helper()
 		c, err := s.NextCommand(ctx, cert)
@@ -220,12 +226,12 @@ func checkMixedSnapshotOwners(t *testing.T, history string, inspect mixedReview)
 		snapshotStopFixture(t, s, ctx, cert, &ordinary, "operator", execProject, true)
 		remove(ordinary)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true WHERE node_id='node-a'`); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true WHERE node_id=$1`, source.NodeID); err != nil {
 		t.Fatal(err)
 	}
 	check := func(conflict bool) {
 		t.Helper()
-		got, err := s.teardownOwnerCandidates(ctx, "admin", "node-a", source.NodeGeneration)
+		got, err := s.teardownCandidatesAt(ctx, "admin", source.NodeID, source.NodeGeneration, r.OperationID)
 		if conflict {
 			if !errors.Is(err, ErrConflict) || got != nil {
 				t.Fatalf("expected refusal, got %v, %v", got, err)
@@ -310,7 +316,7 @@ func checkMixedSnapshotOwners(t *testing.T, history string, inspect mixedReview)
 			if n, err := result.RowsAffected(); err != nil || n != 1 {
 				t.Fatalf("mutated %d rows, error %v", n, err)
 			}
-			if err := teardownDeletedOwners(ctx, tx, "node-a", *r.HostGeneration, []hostruntime.RecoveryOwnerClaim{sourceOwner, forkOwner}); !errors.Is(err, ErrConflict) {
+			if err := teardownDeletedOwners(ctx, tx, source.NodeID, *r.HostGeneration, []hostruntime.RecoveryOwnerClaim{sourceOwner, forkOwner}); !errors.Is(err, ErrConflict) {
 				t.Fatalf("damaged fork accepted, error %v", err)
 			}
 		})
@@ -352,7 +358,7 @@ func checkMixedSnapshotOwners(t *testing.T, history string, inspect mixedReview)
 	}
 	defer tx.Rollback()
 	for _, owners := range [][]hostruntime.RecoveryOwnerClaim{{sourceOwner}, {forkOwner}, {sourceOwner, forkOwner, forkOwner}} {
-		if err := teardownDeletedOwners(ctx, tx, "node-a", *r.HostGeneration, owners); !errors.Is(err, ErrConflict) {
+		if err := teardownDeletedOwners(ctx, tx, source.NodeID, *r.HostGeneration, owners); !errors.Is(err, ErrConflict) {
 			t.Fatalf("unmatched or repeated origin accepted %v", err)
 		}
 	}
@@ -374,7 +380,7 @@ func checkMixedSnapshotOwners(t *testing.T, history string, inspect mixedReview)
 		t.Fatalf("refreshed %v, review %v, error %v", refreshed, review, err)
 	}
 	check(true)
-	if err := teardownDeletedOwners(ctx, tx, "node-a", *r.HostGeneration, []hostruntime.RecoveryOwnerClaim{sourceOwner, forkOwner}); err != nil {
+	if err := teardownDeletedOwners(ctx, tx, source.NodeID, *r.HostGeneration, []hostruntime.RecoveryOwnerClaim{sourceOwner, forkOwner}); err != nil {
 		t.Fatal(err)
 	}
 }
