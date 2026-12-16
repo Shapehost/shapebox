@@ -203,6 +203,15 @@ the original manager, workspace lock object, observed shutdown, sole
 timeout and process state. Only the original shutdown return may supply
 the candidate. No request or journal can reconstruct a lost challenge.
 
+When creating a challenge, the private helper code copies the exit code
+and any paired filesystem evidence. It keeps missing proofs absent.
+It saves a local SHA-256 digest of the running observation and shutdown
+result serialized together. Before consuming an approval it recomputes
+that digest from the current observation and retained result, validates
+the result and compares the stop ID and request digest with the approval.
+The control plane signs the request and challenge. The local digest
+cannot attest to the journals or physical resources.
+
 Under the manager lock, the helper spends the slot before any retry I/O.
 Another signature over the same challenge cannot reset it. Generic
 cleanup retires the slot even if cleanup fails. The approval must be
@@ -215,6 +224,12 @@ set the disk-read budget.
 The [Linux test](../../internal/hostruntime/stop_verification_linux_test.go)
 raced sixteen deliveries against one session. Exactly one consumed the
 slot. A newly signed replay and an ordinary stop redelivery failed.
+A second Linux test changed
+the caller’s exit code and filesystem evidence after challenge creation.
+The retained result stayed intact. Changes to the running timestamp,
+profile digest, retained filesystem proofs, stop ID or request digest
+prevented consumption, including adding or removing a valid proof pair.
+An observation that could not be serialized produced no challenge.
 The [PostgreSQL test](../../internal/machines/stop_verification_integration_test.go)
 accepted the pending stop and refused a changed binding, an observed
 terminal, completion and revocation. These tests use separate fixtures.
@@ -223,8 +238,8 @@ of any installed failure.
 
 ## Remaining limits
 
-- Before connecting the private methods, implement the retained
-  shutdown and journal evidence, physical ownership revalidation,
+- Before connecting the private methods, implement exact shutdown
+  journal matching, physical ownership revalidation,
   delivery, current-key verification and publication barriers above.
   Select the retry delay and deadline from installed measurements. The
   [current budgets](../../internal/hostruntime/persistent_source_linux.go)

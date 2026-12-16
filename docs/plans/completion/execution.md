@@ -146,7 +146,7 @@ The coordinator tested an isolated export of `aab531ce4` against a private Postg
 
 | Role | Revision | Result and limit |
 |---|---|---|
-| S10 | `5ccca10bf` | Explicit localhost certificate renewal preserves other credentials. Native unit tests and Linux cross-builds passed. [Native AMD64 Compose](../../reports/s10-amd64-compose-2026-12-14.md) passed at `fec02d807`. Installed renewal remains open. |
+| S10 | `5ccca10bf` | Explicit localhost certificate renewal preserves other credentials. Native unit tests and Linux cross-builds passed. Manual development Compose renewal passed on [ARM64](../../reports/s10-dashboard-renewal-2026-12-14.md) and [native AMD64](../../reports/s10-amd64-compose-2026-12-14.md) at their respective revisions. Production TLS was outside scope. INS-12 remains open for emulation failures. |
 | S18 | `fca8aae7c` | Replacement before dispatch and mixed-scope refusal passed repeated race tests. Live reconnect and failover remain open. |
 | S19 | `45abe1701` | Truncated frames, ambiguous metadata and membership revocation passed race and database tests. Installed recovery remains open. |
 | S20 | `a5665a13c` | Foreign terminal denials on both boots passed 21 Node and 28 Python tests. Live browser checks remain open. |

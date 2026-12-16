@@ -11,7 +11,8 @@ import (
 	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
-func TestStopVerificationOneSession(t *testing.T) {
+func stopVerificationFixture(t *testing.T) (*PersistentManager, *persistentSession, *executiongrant.Signer) {
+	t.Helper()
 	raw, err := executiongrant.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
@@ -24,11 +25,17 @@ func TestStopVerificationOneSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Close()
+	t.Cleanup(func() { lock.Close() })
 	running := observationFixture()
 	s := &persistentSession{id: running.OperationID, pidfd: -1, jailfd: int(lock.Fd()), processExited: true, exitRequested: true, evidence: running.Evidence}
 	s.ownership.CommandSHA256 = running.CommandSHA256
 	m := &PersistentManager{active: running, session: s, ctx: t.Context(), lock: lock, unfinishedShutdown: true}
+	return m, s, signer
+}
+
+func TestStopVerificationOneSession(t *testing.T) {
+	m, s, signer := stopVerificationFixture(t)
+	running := m.active
 	stop := strings.Repeat("d", 32)
 	original := &authorizedShutdownFake{}
 	proof, err := original.Shutdown(t.Context(), ShutdownEvidence{Version: 1, StartOperationID: s.id, StartCommandSHA256: running.CommandSHA256, GuestBootID: running.GuestBootID, StopOperationID: stop}, func(string, ShutdownEvidence) error { return nil })
@@ -122,5 +129,83 @@ func TestStopVerificationOneSession(t *testing.T) {
 	}
 	if _, err := m.StopAuthorized(ctx, s.id, r.CommandSHA256, stop); err != ErrRecoveryRequired || original.calls != 1 || m.active.State != "running" || !m.unfinishedShutdown {
 		t.Fatal("changed original fence", err)
+	}
+}
+
+func TestStopVerificationRetainsOriginalEvidence(t *testing.T) {
+	for _, name := range []string{"absent", "paired", "timestamp", "profile", "changed_root", "added_pair", "lost_pair", "wrong_request", "wrong_stop", "unencodable"} {
+		t.Run(name, func(t *testing.T) {
+			m, s, signer := stopVerificationFixture(t)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			root, err := offlineExt4Superblock(cleanSuperblockFixture(), 16<<20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := root
+			data.UUID = strings.Repeat("f", 32)
+			proof := shutdownTestEvidence(m.active)
+			paired := name != "absent" && name != "added_pair"
+			if paired {
+				proof.RootFilesystem, proof.DataFilesystem = &root, &data
+			}
+			if name == "unencodable" {
+				m.active.StartedAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+			}
+			r, err := s.challengeStopVerificationLocked(m, "node", strings.Repeat("f", 64), proof.StopOperationID, proof, ErrPersistentSourceTimeout)
+			if name == "unencodable" {
+				if err != ErrRecoveryRequired || s.verification != nil {
+					t.Fatal("captured an unencodable observation", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			slot := s.verification
+			oldRoot, oldData := root, data
+			*proof.ExitCode = 1
+			root, data = FilesystemCleanEvidence{}, FilesystemCleanEvidence{}
+			if *slot.proof.ExitCode != 0 || (paired && (*slot.proof.RootFilesystem != oldRoot || *slot.proof.DataFilesystem != oldData)) ||
+				(!paired && (slot.proof.RootFilesystem != nil || slot.proof.DataFilesystem != nil)) {
+				t.Fatal("retained shutdown changed with caller")
+			}
+			switch name {
+			case "timestamp":
+				m.active.StartedAt = m.active.StartedAt.Add(time.Nanosecond)
+			case "profile":
+				m.active.ProfileSHA256 = strings.Repeat("f", 64)
+			case "changed_root":
+				slot.proof.RootFilesystem.SuperblockSHA256 = strings.Repeat("a", 64)
+			case "added_pair":
+				slot.proof.RootFilesystem, slot.proof.DataFilesystem = &oldRoot, &oldData
+			case "lost_pair":
+				slot.proof.RootFilesystem, slot.proof.DataFilesystem = nil, nil
+			case "wrong_request":
+				r.ShutdownRequestSHA256 = strings.Repeat("b", 64)
+				slot.request = r
+			case "wrong_stop":
+				r.StopOperationID = strings.Repeat("f", 32)
+				slot.request = r
+			}
+			if !m.active.ValidObservation() || !slot.proof.validFor(m.active) {
+				t.Fatal("expected individually valid evidence")
+			}
+			a, err := signer.SignStopVerification(r, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline, err := m.spendStopVerificationLocked(t.Context(), signer.PublicKey(), a)
+			if name == "absent" || name == "paired" {
+				if err != nil || !slot.spent || deadline.IsZero() {
+					t.Fatal("refused original evidence", err)
+				}
+			} else if err != ErrRecoveryRequired || slot.spent || !deadline.IsZero() {
+				t.Fatal("accepted changed evidence", err)
+			}
+			if !m.unfinishedShutdown || m.active.State != "running" || m.active.Shutdown != nil {
+				t.Fatal("shutdown fence changed")
+			}
+		})
 	}
 }

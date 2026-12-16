@@ -3,7 +3,9 @@ package hostruntime
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"time"
 
@@ -18,8 +20,24 @@ type stopVerificationAttempt struct {
 	session *persistentSession
 	lock    *os.File
 	request executiongrant.StopVerificationRequest
+	proof   ShutdownEvidence
+	binding [sha256.Size]byte
 	created time.Time
 	spent   bool
+}
+
+// Bind the wire observation, including nested profile and network evidence,
+// without retaining aliases to the manager's maps or pointers. The signed
+// request digest alone does not cover the exit or either filesystem proof.
+func stopVerificationBinding(active PersistentStatus, proof ShutdownEvidence) ([sha256.Size]byte, error) {
+	raw, err := json.Marshal(struct {
+		Active PersistentStatus
+		Proof  ShutdownEvidence
+	}{active, proof})
+	if err != nil {
+		return [sha256.Size]byte{}, ErrRecoveryRequired
+	}
+	return sha256.Sum256(raw), nil
 }
 
 func (s *persistentSession) verificationOwner(m *PersistentManager) bool {
@@ -48,7 +66,22 @@ func (s *persistentSession) challengeStopVerificationLocked(m *PersistentManager
 	if !r.Valid() {
 		return zero, ErrRecoveryRequired
 	}
-	s.verification = &stopVerificationAttempt{manager: m, session: s, lock: m.lock, request: r, created: time.Now()}
+	// validFor and guest_shutdown_observed require a zero exit and either
+	// both filesystem proofs or neither. Keep the original result by value.
+	code := *result.ExitCode
+	result.ExitCode = &code
+	if result.RootFilesystem != nil {
+		root, data := *result.RootFilesystem, *result.DataFilesystem
+		result.RootFilesystem, result.DataFilesystem = &root, &data
+	}
+	binding, err := stopVerificationBinding(m.active, result)
+	if err != nil {
+		return zero, err
+	}
+	s.verification = &stopVerificationAttempt{
+		manager: m, session: s, lock: m.lock, request: r,
+		proof: result, binding: binding, created: time.Now(),
+	}
 	return r, nil
 }
 
@@ -65,6 +98,11 @@ func (m *PersistentManager) spendStopVerificationLocked(ctx context.Context, pub
 	if slot == nil || slot.spent || slot.manager != m || slot.session != s || slot.lock != m.lock ||
 		!now.Before(slot.created.Add(executiongrant.MaxLifetime)) || a.IssuedAt.Before(slot.created) ||
 		executiongrant.VerifyStopVerification(public, a, slot.request, now) != nil {
+		return time.Time{}, ErrRecoveryRequired
+	}
+	binding, err := stopVerificationBinding(m.active, slot.proof)
+	if err != nil || binding != slot.binding || slot.proof.StopOperationID != slot.request.StopOperationID ||
+		slot.proof.RequestSHA256 != slot.request.ShutdownRequestSHA256 || !slot.proof.validFor(m.active) {
 		return time.Time{}, ErrRecoveryRequired
 	}
 	slot.spent = true
