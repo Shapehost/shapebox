@@ -3411,3 +3411,13 @@ guards passed. LNX-25 still needs an installed interruption and cleanup
 drill. The [upgrade fixture](../../design/upgrade-interruption-review.md)
 classified 24 combinations of live files and refused 46 inconsistent
 cases per run. It used synthetic observations. S04 and S08 remain blocked.
+
+### Terminal access, audit restore and release metadata on 16 December
+
+The [terminal gateway](../../reports/terminal-revocation-2026-12-16.md)
+withheld an in-flight reply after removal or demotion and both original
+leases expired. The [audit review](../../reports/audit-restore-retention-2026-12-16.md)
+checked the restored event ages and signed backup in one database snapshot.
+The [release CLI](../../reports/release-metadata-2026-12-16.md) verified
+eight documents without an executable archive. Installed access, enforced
+expiry, external component coverage and production key custody remain open.

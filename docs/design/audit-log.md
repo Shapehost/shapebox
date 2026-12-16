@@ -892,7 +892,7 @@ backup. Every checkpoint through the backup must match a row in one
 read-only snapshot. The restored chain must end at the backup checkpoint.
 A mismatched checkpoint, missing row or extra event fails the review.
 
-Only this explicit review reports later signed checkpoints as
+Both this review and [ReviewRestoredSourceRetention](../reports/audit-restore-retention-2026-12-16.md) report later signed checkpoints as
 `LostWithSource`. The count and sequence range refer to checkpoints.
 The review cannot verify the omitted rows, establish that the source
 was destroyed or detect an omitted final checkpoint. The ordinary

@@ -1,0 +1,106 @@
+# Restored audit history and event ages, 16 December 2026
+
+**Automatic expiry remains open.** At `b8d83cb5f`,
+[ReviewRestoredSourceRetention](../../internal/audit/checkpoint_restore.go)
+checks the signed backup and counts event ages in one read-only PostgreSQL
+snapshot. A caller that ran the two earlier reviews separately could see
+an append between them. The combined library call returns no source or age
+evidence on failure. The original source-only review remains available.
+
+## Restore after source removal
+
+The [restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go)
+used two disposable PostgreSQL 16.16 clusters on one macOS ARM64 host.
+The source recorded a signed checkpoint at sequence three and a verified
+backup manifest digest. Three subsequent events produced two more
+checkpoints, at four and six. Before restoring to the second cluster,
+the test confirmed the source database was gone.
+
+The restore ran in fenced mode. The test matched the manifest digest
+and checked the restored database against the receipt. Ordinary checkpoint
+verification refused the missing signed tail. The combined review accepted
+the exact backup checkpoint and reported **two later signed checkpoints**
+as lost with the source. It counted ages only for the three restored rows.
+
+| Sequence | Age at setup | Finding |
+| --- | --- | --- |
+| 1 | 401 days | Overdue and at the end of the contiguous expired prefix |
+| 2 | 390 days | Within the 400-day window |
+| 3 | 402 days | Overdue but blocked by the younger event at sequence two |
+
+All three original timestamps survived. A prefix cut after row one would
+leave row three overdue. A cut through row three would remove row two
+early. The review returned unknown hold status and no deletion authority.
+
+## Independent checks
+
+- The [paging test](../../internal/audit/retention_checkpoint_integration_test.go)
+  appended another overdue event on a separate connection between two
+  pages of the review. The first snapshot retained its original signed
+  head, expired prefix, two blocked events and one future event. The next
+  call refused the extra row and returned an empty result.
+- The [signature tests](../../internal/audit/checkpoint_integration_test.go)
+  exercised key succession, an incorrect backup, a mismatched earlier
+  checkpoint, a later signature from the wrong key and a writer role.
+  None of the refusal cases returned a partial review.
+- A [signed zero timestamp](../../internal/audit/retention_time_integration_test.go)
+  passed the source-only review. The combined call rejected event two
+  as invalid for age calculations.
+- The [actor lookup test](../../internal/audit/retention_account_integration_test.go)
+  removed an isolated account row. The same signed head and the same
+  401-day and 390-day event ages yielded the same boundary before and
+  after removal. The fixture had no memberships, sessions or subject rows.
+
+## Verification and limits
+
+Go 1.27.3 ran the four audit tests and the restore test three times each
+under the race detector. All 15 top-level runs passed without skips.
+The audit package took 11.619 s and the recovery package 6.916 s.
+The clusters used loopback connections and were stopped and removed.
+A separate audit package race run on a private Unix socket passed 73
+top-level tests in 52.765 s. It skipped the two opt-in cadence cases.
+Both vet modes passed.
+
+To repeat the focused tests, configure `SHAPEBOX_TEST_DATABASE_URL` and
+`SHAPEBOX_TEST_RESTORE_DATABASE_URL` for two distinct disposable PostgreSQL
+16 clusters and `SHAPEBOX_TEST_POSTGRES_BIN` for the PostgreSQL tools.
+
+```sh
+go test -tags integration -race -v -count=3 -shuffle=1797395737517322000 \
+  -run '^Test(ReviewRestoredSourcePostgreSQL|RetentionWithCheckpointsPostgreSQL|RetentionPostgreSQLZeroEventTime|RetentionAfterAccountDeletionPostgreSQL)$' ./internal/audit
+go test -tags integration -race -v -count=3 -shuffle=1797395737895688000 \
+  -run '^TestRestoreAuditEventAges$' ./internal/cprecovery
+go vet ./internal/audit ./internal/cprecovery
+go vet -tags integration ./internal/audit ./internal/cprecovery
+```
+
+The [account-deletion decision](../design/audit-log.md#44-personal-data-and-gdpr-style-deletion)
+covers pseudonymous events for up to 400 days from occurrence. Neither
+restore nor account removal restarts that clock. This review covers the
+initial unpruned epoch before any new append. The caller must independently
+bind the backup checkpoint to the verified manifest and provide a fresh,
+complete source history. The tests used disposable signing keys and
+synthetic events. Production anchoring, MAC verification, restored epoch
+initialization, hold resolution, scheduled expiry and account erasure
+remain unverified.
+
+## Full checkpoint count
+
+At `58c772e9f`, the [cadence test](../../internal/audit/checkpoint_cadence_integration_test.go)
+checked 115,200 current database events against 58,756,095 bytes of
+checkpoint data. The signed timestamps modeled one checkpoint every
+five minutes over 400 days. The combined review counted all events as
+current, used the database clock and returned no deletion authority.
+An independently re-signed but conflicting final anchor produced an
+anchor mismatch and no source or age evidence. The separate input test
+verified 115,200 signatures from 59,216,895 bytes.
+
+All three selected tests passed without skips in 32.521 s on macOS ARM64
+using Go 1.27.3 and disposable PostgreSQL 16.16 over a private Unix socket.
+This run omitted race instrumentation. It exercised an unpruned database
+at the modeled count. It did not run for 400 days or perform a large restore.
+
+```sh
+SHAPEBOX_TEST_AUDIT_CADENCE=1 go test -tags integration -timeout 20m \
+  -count=1 -run '^TestCheckpointCadence' -v ./internal/audit
+```
