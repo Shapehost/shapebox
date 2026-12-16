@@ -47,6 +47,25 @@ to record host-specific evidence and separate decisions for Linux,
 Android, storage and checkpoints. M0-12 still needs the two-host report
 and reviewer disposition.
 
+## CPU controls and firmware follow-up, 16 December
+
+The offline comparison previously ignored the separate `vmx flags` line
+even when both CPUs reported `vmx`. A changed control on one processor now
+appears under `processors`. Reordering controls yields no difference.
+An isolated change in the observed CPU revision yields only `microcode`,
+while a selected NVMe firmware change yields only `firmware_rev`. Mixed
+processor revisions within one host prevent comparison. All 25 synthetic
+tests passed with warnings treated as errors on CPython 3.9.6, 3.12.13
+and 3.13.13.
+
+M0-01 still needs two reviewed physical inventories and independent
+power targets. For each boot, retain the CPU flags and microcode readings,
+KVM module parameters, API 12 and VM creation results, cgroup and network
+observations, and evidence of local NVMe ownership and XFS controls.
+No synthetic result establishes these facts. M0-12 still requires review
+of the joint report, separate Linux, Android, storage and checkpoint
+decisions, and a delivery estimate.
+
 ## Guest kernel provenance
 
 The [Linux acquisition record](../../scripts/lab/artifacts.json) names

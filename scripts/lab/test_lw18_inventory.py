@@ -361,6 +361,51 @@ class InventoryTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 compare(bad)
 
+    def test_pair_compares_vmx_controls_per_processor(self):
+        doc, pins, other = self.pair()
+        cpu = self.raw['cpu']
+        sibling = cpu.replace('processor: 0', 'processor: 1')
+        observed = cpu + '\n\n' + sibling + '\nvmx flags: ept vpid'
+        first = inv.receipt(dict(self.raw, cpu=observed)), self.pins, self.directory
+
+        def compare(left, right):
+            raw = dict(doc['raw'], cpu=right + '\n\n' + left)
+            return inv.compare(first, (inv.receipt(raw), pins, other))
+
+        self.assertEqual(compare(cpu, sibling + '\nvmx flags: vpid ept')['differences'], [])
+        for controls in ('', '\nvmx flags:', '\nvmx flags: ept private_control'):
+            result = compare(cpu, sibling + controls)
+            self.assertEqual(result['differences'], ['processors'])
+            self.assertNotIn('private_control', json.dumps(result))
+            self.assertFalse(result['admission'])
+        with self.assertRaises(ValueError):
+            compare(cpu, sibling + '\nvmx flags: ept ept')
+        with self.assertRaises(ValueError):
+            compare(cpu, sibling.replace('vmx sse', 'vmx vmx sse'))
+
+    def test_pair_separates_microcode_and_storage_firmware(self):
+        doc, pins, other = self.pair()
+        first = inv.receipt(self.raw), self.pins, self.directory
+
+        def compare(raw, **changes):
+            reviewed = dict(pins, host=pins['host'] | changes)
+            return inv.compare(first, (inv.receipt(raw | changes), reviewed, other))
+
+        raw = doc['raw']
+        for revision, expected in [('0x0049', []), ('0x50', ['microcode'])]:
+            cpu = raw['cpu'].replace('0x49', revision)
+            self.assertEqual(compare(dict(raw, cpu=cpu), microcode=revision)['differences'], expected)
+        for revision in ('+0x49', '0x4_9', '0x100000049'):
+            with self.subTest(revision=revision), self.assertRaises(ValueError):
+                compare(dict(raw, cpu=raw['cpu'].replace('0x49', revision)), microcode=revision)
+        sibling = raw['cpu'].replace('processor: 0', 'processor: 1').replace('0x49', '0x50')
+        with self.assertRaises(ValueError):
+            compare(dict(raw, cpu=raw['cpu'] + '\n\n' + sibling))
+        blocks = json.loads(raw['blocks'])
+        blocks['blockdevices'][1]['rev'] = 'v2'
+        updated = dict(raw, blocks=json.dumps(blocks))
+        self.assertEqual(compare(updated, firmware_rev='v2')['differences'], ['firmware_rev'])
+
     def test_pair_distinguishes_kernel_packages_from_cpu_and_boot(self):
         first = inv.receipt(self.raw), self.pins, self.directory
         doc, pins, directory = self.pair()

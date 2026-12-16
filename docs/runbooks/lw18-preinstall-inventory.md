@@ -170,9 +170,14 @@ The comparison also covers processor identity and feature sets, microcode,
 total memory, the OS image, BIOS, firmware packages and the selected NVMe
 model, firmware, vendor and size. Each processor record must include
 physical and virtual bit widths in `address sizes` and an explicit `bugs`
-line. The list can be empty. Duplicate bug names invalidate the comparison.
-A change to either observation appears under `processors`. The comparison
-ignores processor order, flag and bug order, and transient CPU speeds.
+line. The list can be empty. When Linux reports `vmx flags`, compare these
+controls separately from the generic `vmx` feature on the same processor.
+An omitted line and an empty line differ. Duplicate names within a flag,
+VMX control or bug list invalidate comparison. Changes appear under
+`processors`. Each processor's hexadecimal microcode revision must match
+CPU 0's sysfs reading. Use Linux x86 spelling with `0x` and one to eight
+hexadecimal digits. Compare revisions numerically across the pair.
+The comparison ignores processor order, flag and bug order, and transient CPU speeds.
 
 For topology, compare the reported socket,
 core-per-socket, thread-per-core and NUMA node counts. Each count must

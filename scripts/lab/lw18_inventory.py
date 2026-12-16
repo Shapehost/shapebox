@@ -201,6 +201,13 @@ def topology_rows(text):
         yield row['field'].strip().removesuffix(':'), row
 
 
+def microcode_revision(value):
+    # int(..., 16) alone accepts signs and embedded underscores.
+    value = value.strip()
+    check(re.fullmatch(r'0x[0-9a-fA-F]{1,8}', value), 'invalid microcode revision')
+    return int(value, 16)
+
+
 def inspect(document):
     raw = document['raw']
     fields = set(FILES) | set(COMMANDS) | {
@@ -233,7 +240,7 @@ def inspect(document):
     for cpu in cpus:
         flags = cpu['flags'].split()
         check(cpu['vendor_id'] == vendor and flag in flags and 'hypervisor' not in flags
-              and int(cpu['microcode'], 16) == int(raw['microcode'], 16) > 0
+              and microcode_revision(cpu['microcode']) == microcode_revision(raw['microcode']) > 0
               and all(cpu[k] for k in ('cpu family', 'model', 'model name', 'stepping', 'processor')),
               'inconsistent CPU or microcode')
     disk, serials = storage(raw)
@@ -325,10 +332,17 @@ def processor_fields(cpu):
                           cpu.get('address sizes', ''))
     check(widths and max(map(int, widths.groups())) <= 64 and 'bugs' in cpu,
           'missing or malformed processor observations')
-    bugs = cpu['bugs'].split()
-    check(len(bugs) == len(set(bugs)), 'ambiguous processor bugs')
+
+    def features(name):
+        values = cpu[name].split()
+        check(len(values) == len(set(values)), 'ambiguous processor ' + name)
+        return sorted(values)
+
+    # Linux may list Intel VMX controls separately from the generic vmx
+    # flag. Distinguish an absent line from an explicitly empty one.
+    vmx = ('vmx flags' in cpu, features('vmx flags') if 'vmx flags' in cpu else [])
     return (cpu['vendor_id'], cpu['cpu family'], cpu['model'], cpu['model name'], cpu['stepping'],
-            sorted(cpu['flags'].split()), widths.groups(), sorted(bugs))
+            features('flags'), widths.groups(), features('bugs'), vmx)
 
 
 def comparison_fields(document, pins, directory):
@@ -343,7 +357,7 @@ def comparison_fields(document, pins, directory):
     check(len(totals) == 1, 'ambiguous memory inventory')
     fields.update(topology_counts(raw['topology']))
     fields.update(packages_sha256=summary['packages_sha256'], processors=cpus, memory_kib=int(totals[0]),
-                  microcode=int(raw['microcode'], 16),
+                  microcode=microcode_revision(raw['microcode']),
                   os_image=pins['artifacts']['os.img'], bios_image=pins['artifacts']['bios.bin'])
     for name, metadata in pins['packages'].items():
         label = ('kernel_image' if name.startswith('linux-image-') else
