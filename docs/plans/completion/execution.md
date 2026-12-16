@@ -2871,3 +2871,28 @@ regenerated initrd all matched the Mac results above.
 The isolated Linux source and host path checks passed. The privileged
 real-boot test remained skipped. The measurements use the source
 revision above. They do not update a published installation pin.
+
+### Installer and recovery review on 16 December 2026
+
+At `6df2a4bc4`, the [R3 installer check](../../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
+compared complete mount records. Three simulated mount moves had passed
+the old comparison. The replacement also detects changed roots, IDs and
+options. An uncertain final observation retains the objects for review.
+The reader matched all 24 records in an isolated Linux process. This
+exercised the reader alone. R3 still requires a separate publication of
+all five pins after the source merges.
+
+At `06faa1d43`, the [upgrade interruption cases](../../design/upgrade-interruption-review.md)
+checked startup writes, rollback floors, reopen intent and a completion
+report without its receipt. All 76 Linux upgrade tests passed without
+skips in a disposable fixture. No upgrade or rollback ran on a node.
+
+At `589b2be91`, the [output preflight](../../design/teardown-inventory-issuer.md)
+checked the installation lock, registry and allowed recovery parents.
+All 19 recovery cases passed three times. The combined checkout at
+`70da7544b` passed nine real bind tests three times and repeated the
+four [joint PostgreSQL and Linux comparisons](../../reports/joint-inventory-2026-12-16.md).
+The fixtures used temporary filesystems and copied the cold test disks
+when writable cloning was unavailable. The checks do not prove XFS
+device renumbering across boots, grant authority to write an inventory
+or establish that retained lab history may be removed.

@@ -225,8 +225,9 @@ the R2 approval.
    - `lsblk` and the mount table unchanged. R3 compares sorted, complete
      mountinfo records byte for byte and checks the target separately.
      Only LF and ASCII space delimit records and fields.
-     An empty, truncated, oversized (over 4 MiB) or malformed mountinfo
-     inventory stops the observation.
+     An empty inventory, incomplete final line, size over 4 MiB or
+     structurally invalid record stops the observation. A single snapshot
+     cannot establish that no complete records were omitted.
    - nothing mounted at the directory, and the directory still empty;
    - the snapshots equal, and the directory and its configuration copy removed.
 
