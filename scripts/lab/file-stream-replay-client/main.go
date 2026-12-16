@@ -77,44 +77,48 @@ func run() error {
 		return invalid
 	}
 	defer c.Close()
-	encoder := json.NewEncoder(os.Stdout)
-	if *mode == "prepare" {
-		if *identifier != "" || *request == "" || *name == "" {
+	return replay(ctx, c, *mode, *project, *machine, *request, *name, *identifier, os.Stdout)
+}
+
+func replay(ctx context.Context, c *userclient.Client, mode, project, machine, request, name, identifier string, out io.Writer) error {
+	encoder := json.NewEncoder(out)
+	if mode == "prepare" {
+		if identifier != "" || request == "" || name == "" {
 			return invalid
 		}
-		t, e := c.CreateFileTransfer(ctx, *request, *project, *machine, userclient.FileTransferInput{Action: "get", Name: *name, MaxBytes: guestfilestream.MaxFileBytes})
+		t, e := c.CreateFileTransfer(ctx, request, project, machine, userclient.FileTransferInput{Action: "get", Name: name, MaxBytes: guestfilestream.MaxFileBytes})
 		if e != nil {
 			return invalid
 		}
 		if e = encoder.Encode(map[string]any{"stage": "admitted", "transfer": t}); e != nil {
 			return e
 		}
-		t, e = c.FileTransferAction(ctx, *project, *machine, t.ID, "prepare")
-		if e != nil || t.Phase != "prepared" {
+		t, e = c.FileTransferAction(ctx, project, machine, t.ID, "prepare")
+		if e != nil || t.Phase != "prepared" || c.PinFileTransfer(request, project, machine, t) != nil || c.VerifyPinnedFileTransfer(project, machine, t) != nil {
 			return invalid
 		}
 		return encoder.Encode(map[string]any{"stage": "prepared", "transfer": t})
 	}
-	if *identifier == "" || *request != "" || *name != "" {
+	if identifier == "" || request != "" || name != "" {
 		return invalid
 	}
-	t, e := c.FileTransferAction(ctx, *project, *machine, *identifier, "")
-	if e != nil || t.Input.Action != "get" {
+	t, e := c.FileTransferAction(ctx, project, machine, identifier, "")
+	if e != nil || t.Input.Action != "get" || c.VerifyPinnedFileTransfer(project, machine, t) != nil {
 		return invalid
 	}
-	if *mode == "release" {
-		t, e = c.FileTransferAction(ctx, *project, *machine, *identifier, "release")
-		if e != nil || t.Phase != "released" {
+	if mode == "release" {
+		t, e = c.FileTransferAction(ctx, project, machine, identifier, "release")
+		if e != nil || t.Phase != "released" || c.VerifyPinnedFileTransfer(project, machine, t) != nil {
 			return invalid
 		}
 		return encoder.Encode(map[string]any{"stage": "released", "transfer": t})
 	}
-	if t.Phase != "prepared" || t.Descriptor == nil || (*mode == "partial" && t.Descriptor.Size <= guestfilestream.MaxChunkBytes) {
+	if t.Phase != "prepared" || t.Descriptor == nil || (mode == "partial" && t.Descriptor.Size <= guestfilestream.MaxChunkBytes) {
 		return invalid
 	}
-	dst := &sink{ctx: ctx, hash: sha256.New(), partial: *mode == "partial", transfer: t.ID, out: os.Stdout}
-	status, e := c.StreamFileTransfer(ctx, *project, *machine, t, nil, dst)
-	if e != nil || *mode == "partial" || dst.count != t.Descriptor.Size || hex.EncodeToString(dst.hash.Sum(nil)) != t.Descriptor.ContentSHA256 || !status.ValidFor(*t.Command) {
+	dst := &sink{ctx: ctx, hash: sha256.New(), partial: mode == "partial", transfer: t.ID, out: out}
+	status, e := c.StreamFileTransfer(ctx, project, machine, t, nil, dst)
+	if e != nil || mode == "partial" || dst.count != t.Descriptor.Size || hex.EncodeToString(dst.hash.Sum(nil)) != t.Descriptor.ContentSHA256 || !status.ValidFor(*t.Command) {
 		return invalid
 	}
 	return encoder.Encode(map[string]any{"stage": "streamed", "transfer_id": t.ID, "bytes": dst.count, "sha256": hex.EncodeToString(dst.hash.Sum(nil)), "status": status})
