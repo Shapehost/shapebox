@@ -4176,6 +4176,20 @@ all six offline account comparison tests passed. At `7eadfd4e9` all
 41 source comparison tests passed and the [public release comparison](../../reports/public-release-87927b25-2026-12-16.md#public-source-comparison)
 matched all five executables to their dependency inventories.
 
+### Android timing review on 16 December
+
+At `6eb7e1696`, four focused race-enabled timing tests passed in 35.975
+seconds. The [clock review](../../../internal/androidacceptance/clock_review_test.go)
+used eight synthetic reports covering 463 cycles, including checks on
+the final suspend and resume timestamps. The pilot verified the median
+of two complete cycles including collection. The Android CLI package,
+ten focused diagnostics and fork tests and 19 desktop comparison tests
+passed. The full local race run reached its four-minute timeout in
+`TestM604IndependentFindingsDoNotSkipLaterSteps`. That test passed
+in 15.63 seconds on its own under the race detector. The focused run
+does not establish a full package pass. Installed pilot timing and the
+100-cycle Android run remain open.
+
 ### Stop and recovery verification on 16 December
 
 The [pending stop checks](../../reports/m2-lifecycle-review-2026-12-14.md)
