@@ -254,6 +254,28 @@ The managed runtime steps need a host that meets the managed contract
 [B.3a candidate build](../reports/android-builder-2026-12-14.md) passed on a
 disposable guest. Runtime qualification remains open.
 
+### Review Android disks without expanding them
+
+For an offline Android restore review, both
+`release_n_lab02_install_v4.py` and `android_qualification_review.py`
+accept `--android-archive /absolute/path/disks.tar.gz` together with
+`--android-archive-sha256 "$RETAINED_DIGEST"`. Use an independently
+retained SHA-256 from the reviewed transfer. Keep the single-link 0600
+archive outside the private fixture and exclude concurrent writers.
+Use the same archive and digest for every pass. A review of loose disks
+has a different replay digest.
+
+The gzip tar must contain exactly six regular files named `firecracker`,
+`jailer`, `kernel`, `initrd`, `rootfs` and `data_disk`. Keep the first four
+files in the fixture too. Omit only the two loose disks. The reviewer
+authenticates the compressed bytes before decoding, streams each member
+against the approved hashes, checks the 4 GiB and 8 GiB disk lengths and
+retains the independent manifest, guest profile and release checks.
+No disk is extracted. This option applies only to offline evidence.
+Installation still requires actual disks on the target. Qualification
+still requires a fresh host capture and a matching verifier. Registration
+and template commands cannot replay archive reviews.
+
 ### Inventory Android inputs before booking hardware
 
 From the reviewed checkout, use the [offline checker](../../scripts/lab/android_build_inputs.py)

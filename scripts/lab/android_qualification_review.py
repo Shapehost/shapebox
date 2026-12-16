@@ -67,6 +67,7 @@ def main(argv=None, runner=None):
     for name in ('start-us', 'end-us'):
         parser.add_argument('--' + name, type=int, required=True)
     parser.add_argument('--openssl', default=v4.build.MAC_OPENSSL)
+    v4.archive_options(parser)
     args = parser.parse_args(argv)
     try:
         result = review(args, runner or v4.build.Runner())
