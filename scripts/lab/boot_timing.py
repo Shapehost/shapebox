@@ -452,15 +452,21 @@ def sample(host, prof, run_id, run_fd, kind, report_dir, fc, jailer, into, floor
                 if host.cgroup_busy(cg):
                     gone = False
                     errors.append('cgroup still has processes; retaining runtime files')
-        except (OSError, Refusal) as exc:
+                elif gone:
+                    # An empty read is only a snapshot. Removal of the same
+                    # leaf must succeed before releasing any other resource.
+                    check_pin(cg, cg_fd)
+                    host.remove_cgroup(cg)
+                    if not absent(cg):
+                        raise Refusal('cgroup remains after removal')
+        except Exception as exc:
             gone = False
-            errors.append('cgroup inspection failed; retaining runtime files: ' + repr(exc))
+            errors.append('cgroup cleanup unverified; retaining namespace and runtime files: ' + repr(exc))
         if gone:
             if netns == 'unconfirmed':
                 errors.append('network namespace creation unconfirmed; inspect ownership before cleanup')
             for path, fd, action in (
                     (ns, ns_fd, lambda: run('ip', 'netns', 'del', sid)),
-                    (cg, cg_fd, lambda: host.remove_cgroup(cg)),
                     (work, work_fd, lambda: shutil.rmtree(work))):
                 if fd is None:
                     continue

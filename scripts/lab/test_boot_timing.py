@@ -587,6 +587,35 @@ class RunTests(Fixture):
                 self.assertTrue(path.exists())
                 self.assertTrue(path.with_suffix('.original').exists())
 
+                if kind == 'cgroup':
+                    self.assertTrue((run / sid).is_dir())
+                    self.assertTrue((self.host.netns_root / sid).exists())
+                    self.assertNotIn('netns del ' + sid, self.ip_calls())
+
+    def test_cgroup_removal_must_be_confirmed_before_other_cleanup(self):
+        remove = self.host.remove_cgroup
+        for mode in ('busy', 'noop', 'lost_reply'):
+            with self.subTest(mode=mode):
+                def fail(cg):
+                    if mode == 'noop':
+                        return
+                    if mode == 'lost_reply':
+                        remove(cg)
+                    raise OSError('simulated cgroup removal failure')
+
+                with patch.object(self.host, 'remove_cgroup', fail):
+                    code, exc, rec = self.main(pairs='1')
+                self.assertIsNone(exc)
+                self.assertEqual(code, 1)
+                self.assertFalse(rec['passed'] or rec['cleanup_verified'])
+                sample, = rec['samples']
+                self.assertFalse(sample['cleanup_verified'] or sample['valid'])
+                sid = sample['id']
+                self.assertEqual((self.host.cgroup_root / sid).exists(), mode != 'lost_reply')
+                self.assertTrue((self.host.base / 'runs' / rec['run_id'] / sid).is_dir())
+                self.assertTrue((self.host.netns_root / sid).exists())
+                self.assertNotIn('netns del ' + sid, self.ip_calls())
+
     def test_run_directory_cleanup_failure(self):
         remove = self.host.remove_cgroup
 
