@@ -89,3 +89,20 @@ func TestConfiguredLogFormats(t *testing.T) {
 		})
 	}
 }
+
+func TestDenyTableProjection(t *testing.T) {
+	for _, probe := range []string{"deny-probe-table", "deny-probe-cleanup"} {
+		line := strings.NewReplacer("backend_start", "network_probe", `"errno":`, `"probe":"`+probe+`","errno":`).Replace(ordinary)
+		want := `{"scope":"helper_resume_diagnostics","kind":"ordinary","events":[{"helper_local_time":"2026/12/14 17:44:00","stage":"network_probe","class":"recovery_required","probe":"` + probe + `","errno":5}]}` + "\n"
+		var out bytes.Buffer
+		if !collect(args, strings.NewReader(line), &out) || out.String() != want {
+			t.Errorf("unexpected summary for %s", probe)
+		}
+		for _, invalid := range []string{strings.Replace(line, "network_probe", "network_rebind", 1), strings.Replace(line, probe, probe+"-extra", 1)} {
+			out.Reset()
+			if collect(args, strings.NewReader(line+invalid), &out) || out.Len() != 0 {
+				t.Errorf("accepted invalid batch for %s", probe)
+			}
+		}
+	}
+}
