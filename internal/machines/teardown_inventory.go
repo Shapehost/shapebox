@@ -130,7 +130,7 @@ func (s *Store) teardownEvidenceAt(ctx context.Context, scope teardownReviewScop
 	if err != nil {
 		return nil, err
 	}
-	evidence := &teardownInventoryEvidence{Generation: g, QualificationReceiptSHA256: receiptSHA}
+	evidence := &teardownInventoryEvidence{Generation: g, QualificationReceiptSHA256: receiptSHA, qualificationNode: node, qualificationChallenge: qualificationID}
 	if err = evidence.teardownDeletedOwners(ctx, tx, node, g, owners); err != nil {
 		return nil, err
 	}

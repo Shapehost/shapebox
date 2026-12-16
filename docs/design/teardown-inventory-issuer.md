@@ -523,6 +523,25 @@ private comparison still needs an independent source for the original
 records, enrollment reconciliation and integration with both approval
 refresh paths. It cannot authorize removal or account for the 32 markers.
 
+The [enrollment digest](../../internal/machines/teardown_enrollment.go)
+uses the issuing administrator's inspection of the original consumed
+ticket. Run that inspection outside the inventory transaction. Require
+the independently retained issuance details, signed certificate request,
+certificate fingerprint and selected historical qualification. The
+digest includes the expiry and consumption instants in microseconds and
+the observed revocation state. A subsequent revocation changes the digest.
+The audit tip is bound separately because the export advances it.
+
+The [PostgreSQL test](../../internal/machines/teardown_enrollment_integration_test.go)
+used disposable issuance, redemption and revocation with a synthetic
+qualification. Changing the challenge in both the scope and the pin
+originally let the old receipt pass. The evidence now retains the node
+and challenge selected by the database lookup and refuses that change.
+Twelve focused tests passed with race detection on PostgreSQL 16.16.
+The digest alone cannot verify the witnessed chain or the original
+directory. Joining those observations at each approval refresh, including
+the paired-only history, and installed verification remain open.
+
 ### Two administrators for each export
 
 The owner requires **two distinct active platform administrators** to

@@ -10,10 +10,12 @@ import (
 )
 
 type teardownInventoryEvidence struct {
-	Generation                 hostruntime.HostGeneration
-	QualificationReceiptSHA256 string
-	Owners                     []teardownTerminalProof
-	Paired                     *teardownPairedProofs
+	// Preserve the actual lookup keys separately from the review request.
+	qualificationNode, qualificationChallenge string
+	Generation                                hostruntime.HostGeneration
+	QualificationReceiptSHA256                string
+	Owners                                    []teardownTerminalProof
+	Paired                                    *teardownPairedProofs
 	// Derived from the validated terminal commands in owner operation order.
 	// Never included in the signed inventory.
 	ordinary []teardownproof.Assignment
