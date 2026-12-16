@@ -27,14 +27,15 @@ class SourceManifest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         (self.root / 'sbom').mkdir()
+        bins = ['control-plane', 'control-plane-recovery', 'guest-agent', 'node-agent', 'shapebox']
         self.files = {'LICENSE': b'license', 'NOTICE': b'notice', 'THIRD_PARTY_NOTICES': b'notices',
-                      'sbom/control-plane.spdx.json': b'{}'}
+                      **{'sbom/' + name + '.spdx.json': name.encode() for name in bins}}
         for name, data in self.files.items():
             path = self.root / name
             path.write_bytes(data)
             path.chmod(0o644)
         # Verification of the binary and SPDX content precedes this comparison.
-        entries = {**self.files, 'bin/control-plane': b'not read'}
+        entries = {**self.files, **{'bin/' + name: b'not read' for name in bins}}
         self.record = {
             'format': 4, 'product': 'shapebox', 'version': 'v1.2.3-beta.1+test', 'source_commit': 'a' * 40,
             'go_version': 'go1.27.3', 'os': 'linux', 'arch': 'amd64', 'key_id': 'b' * 64,
@@ -48,7 +49,7 @@ class SourceManifest(unittest.TestCase):
     def check(self, data):
         return check_manifest(data, digest(data), self.root)
 
-    def test_four_files_and_full_commit(self):
+    def test_eight_files_and_full_commit(self):
         self.assertEqual(self.check(self.raw), ('a' * 40, self.files))
 
     def test_digest_and_bounds_precede_parsing(self):

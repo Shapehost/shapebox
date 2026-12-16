@@ -182,8 +182,12 @@ func readOperationEvents(body io.Reader, project, operation string, cursor *stri
 	// ScanLines also yields the final fragment on EOF or a read error. Count
 	// it against the frame bound, but only parse newline-terminated fields.
 	var fragment bool
+	var wireBytes int
 	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
 		advance, line, err := bufio.ScanLines(data, atEOF)
+		// ScanLines strips LF and an optional CR. A final fragment
+		// has no terminator. Charge exactly the bytes consumed.
+		wireBytes = advance
 		fragment = advance > 0 && data[advance-1] != '\n'
 		return advance, line, err
 	})
@@ -192,7 +196,7 @@ func readOperationEvents(body io.Reader, project, operation string, cursor *stri
 	prefix := "v1:" + base64.RawURLEncoding.EncodeToString([]byte(project)) + ":" + base64.RawURLEncoding.EncodeToString([]byte(operation)) + ":"
 	for scanner.Scan() {
 		line := scanner.Text()
-		size += len(line) + 1
+		size += wireBytes
 		if size > 2048 {
 			return false, errors.New("operation event frame exceeds bound")
 		}
@@ -213,6 +217,11 @@ func readOperationEvents(body io.Reader, project, operation string, cursor *stri
 				rev, e := strconv.ParseInt(suffix, 10, 64)
 				if e != nil || rev < 0 || strconv.FormatInt(rev, 10) != suffix {
 					return false, errors.New("invalid operation event cursor")
+				}
+				// The frame budget resets on reconnect. The durable history
+				// still starts at zero and cannot contain a 65th revision.
+				if rev >= 64 {
+					return false, errors.New("operation event history exceeds bound")
 				}
 				if !validNotification([]byte(data), operation, rev) {
 					return false, errors.New("invalid operation notification")

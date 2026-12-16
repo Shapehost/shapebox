@@ -127,3 +127,66 @@ and obtain fresh independent evidence before running the command.
 go test -race -count=3 -tags integration -timeout=5m \
   -run '^TestAudit(ReviewRestoredSource|VerifyCheckpoints)PostgreSQL$' ./cmd/shapebox
 ```
+
+## Restoring after an account lookup disappears
+
+The [restore test](../../internal/cprecovery/audit_retention_restore_integration_test.go)
+now signs the three-event head while a synthetic account exists. It removes
+that isolated account row, assigns the same email address to a different
+account ID and backs up the database. After confirming the source database
+is gone, the test restores to a second cluster in fenced mode.
+
+Both before backup and after restore, the database owner confirmed the
+original account was absent and the replacement owned the address. A
+separate audit reader checked all three original pseudonymous actor IDs
+and timestamps. The restored chain matched the pre-removal checkpoint.
+Events one and three remained overdue. Event two still had about ten days
+left, so a nine-day warning counted zero events and a ten-day warning
+counted one. The candidate stayed at sequence one. Holds remained unknown
+and neither review authorized deletion.
+
+Two disposable PostgreSQL 16.16 clusters used private Unix sockets on
+macOS ARM64. Both tests passed three times with the race detector and
+no skips. Both clusters were stopped and removed. This covers a backup
+taken after account removal. It does not exercise an account erasure API,
+restore a backup predating erasure or test automatic expiry.
+
+```sh
+go test -tags integration -race -v -count=3 -shuffle=on \
+  -run '^Test(RestoreAuditEventAges|RetentionAfterAccountDeletionPostgreSQL)$' \
+  ./internal/audit ./internal/cprecovery
+```
+
+## When the backup predates removal
+
+The companion `TestRestoreBeforeActorRemoval` takes the backup before
+removing the synthetic account and assigning its email to another ID.
+The source contained only the replacement of these two accounts when
+checked after the change. The fenced restore contained only the original.
+The signed checkpoint and the same nine-day and ten-day warning counts
+passed in both backup scenarios. An operator must [review account changes](../runbooks/disaster-recovery.md#account-changes-after-the-backup)
+separately. This test never started a login service or tested actual access.
+
+Both restore scenarios and the isolated account test passed three times
+each under the race detector on two disposable PostgreSQL 16.16 clusters.
+The clusters used private Unix sockets and were removed after the run.
+
+```sh
+go test -tags integration -race -v -count=3 -shuffle=on \
+  -run '^Test(RestoreAuditEventAges|RestoreBeforeActorRemoval|RetentionAfterAccountDeletionPostgreSQL)$' \
+  ./internal/audit ./internal/cprecovery
+```
+
+## Warning interval check on 16 December
+
+At `d84743457` the fixture placed event two 390 days and 12 hours in
+the past. This puts its remaining lifetime halfway between the nine-day
+and ten-day warning thresholds. A small difference between database
+clocks no longer decides the result. The test still compares the exact
+stored timestamp after restore.
+
+The first setup used a port query parameter that target preflight refused.
+With separate private socket directories and the default port, both
+restore scenarios passed under the race detector in 4.366 seconds on two
+disposable PostgreSQL 16.16 clusters. Both clusters stopped. They shared
+a host clock, so this run did not measure drift between physical hosts.

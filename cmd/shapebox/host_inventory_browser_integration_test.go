@@ -103,7 +103,7 @@ func TestStandaloneHostInventoryBrowser(t *testing.T) {
 	receipt.CompletedAt = challenge.IssuedAt.Add(2 * time.Millisecond)
 	_, err = store.AcceptQualification(ctx, cert, receipt)
 	check(err)
-	_, err = store.ApproveArtifacts(ctx, admin.User.ID, "lab", strings.Repeat("2", 32), *generation.Artifacts)
+	policy, err := store.ApproveArtifacts(ctx, admin.User.ID, "lab", strings.Repeat("2", 32), *generation.Artifacts)
 	check(err)
 
 	server := httptest.NewUnstartedServer(nil)
@@ -213,7 +213,29 @@ func TestStandaloneHostInventoryBrowser(t *testing.T) {
 	check(err)
 	compare(read(2, "Validating"))
 	heartbeat(3)
-	compare(read(3, "Ready"))
+	current := read(3, "Ready")
+	compare(current)
+	// A current heartbeat and a successful smoke alone cannot make
+	// a host Ready after its pool loses approval for these artifacts.
+	check(store.RevokeArtifactPolicy(ctx, admin.User.ID, policy.ID))
+	unapproved := read(3, "Validating")
+	if !unapproved.LinuxSmokeCurrent || unapproved.ArtifactPolicyApproved || unapproved.ReadinessScope != "" || !unapproved.LastHeartbeat.Equal(*current.LastHeartbeat) {
+		t.Fatal("artifact withdrawal did not isolate readiness")
+	}
+	compare(unapproved)
+	heartbeat(4)
+	fresh := read(4, "Validating")
+	if !fresh.LastHeartbeat.After(*current.LastHeartbeat) || !fresh.LinuxSmokeCurrent || fresh.ArtifactPolicyApproved {
+		t.Fatal("heartbeat changed artifact approval")
+	}
+	compare(fresh)
+	_, err = store.ApproveArtifacts(ctx, admin.User.ID, "lab", strings.Repeat("5", 32), *generation.Artifacts)
+	check(err)
+	approved := read(4, "Ready")
+	if !approved.LinuxSmokeCurrent || !approved.ArtifactPolicyApproved || !approved.LastHeartbeat.Equal(*fresh.LastHeartbeat) {
+		t.Fatal("reapproval changed heartbeat or missed readiness")
+	}
+	compare(approved)
 	if !scan.Scan() || !regexp.MustCompile("^ticket [0-9a-f]{32}$").MatchString(scan.Text()) {
 		t.Fatal("browser ticket check failed")
 	}
@@ -236,7 +258,7 @@ func TestStandaloneHostInventoryBrowser(t *testing.T) {
 	}
 	t.Log("Chromium", scan.Text())
 	check(cmd.Wait())
-	read(3, "Ready")
+	read(4, "Ready")
 	check(f.Owner.QueryRowContext(ctx, "SELECT count(*)=2 AND count(*) FILTER (WHERE id=$1 AND cancelled_at IS NOT NULL AND consumed_at IS NULL)=1 FROM enrollment_tickets", id).Scan(&valid))
 	if !valid {
 		t.Fatal("unexpected ticket inventory after viewer checks")

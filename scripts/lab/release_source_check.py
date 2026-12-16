@@ -8,15 +8,14 @@ from datetime import datetime, timezone
 import hashlib
 import http.client
 import json
-import os
-import stat
 from pathlib import Path
 import re
 import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from release_source_manifest import check_manifest
+from release_source_manifest import check_manifest, git, read_manifest
+from release_source_go import check_go_notices
 from release_source_notices import PUBLIC_PATHS, check_notices
 
 REPO = 'Shapehost/shapebox'
@@ -40,14 +39,9 @@ def fetch(host, path):
         conn.close()
 
 
-def git(*args):
-    return subprocess.run(['git', '--no-replace-objects', *args], check=True,
-                          timeout=30, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          env=dict(os.environ, GIT_NO_LAZY_FETCH='1')).stdout
-
-
 def compare(manifest, pin, extracted):
     commit, files = check_manifest(manifest, pin, extracted)
+    go_checks = check_go_notices(commit, files, git('cat-file', 'blob', commit + ':go.sum'))
     ref = json.loads(fetch('api.github.com', '/repos/' + REPO + '/git/ref/heads/main'))
     if not isinstance(ref, dict) or ref.get('ref') != REF or not isinstance(ref.get('object'), dict):
         raise ValueError('unexpected public reference')
@@ -67,7 +61,7 @@ def compare(manifest, pin, extracted):
     checks = check_notices(commit, public, files['THIRD_PARTY_NOTICES'], files['sbom/control-plane.spdx.json'])
     return dict(checked_utc=datetime.now(timezone.utc).isoformat(), public_ref=REF, public_tip=tip,
                 source_commit=commit, source_url='https://github.com/' + REPO + '/commit/' + commit,
-                manifest_sha256=pin, review_required=True, notice_checks=checks,
+                manifest_sha256=pin, review_required=True, notice_checks=checks, go_checks=go_checks,
                 public_sha256={k: hashlib.sha256(v).hexdigest() for k, v in public.items()})
 
 
@@ -78,11 +72,7 @@ def main(argv=None):
     parser.add_argument('--extracted', required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        fd = os.open(args.manifest, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-        with os.fdopen(fd, 'rb') as f:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise ValueError('expected manifest file')
-            manifest = f.read((64 << 10) + 1)
+        manifest = read_manifest(args.manifest)
         result = compare(manifest, args.manifest_sha256, args.extracted)
     except (ValueError, OSError, http.client.HTTPException, subprocess.SubprocessError, RecursionError):
         print('Source comparison failed. Check verified inputs, local Git history and public availability.',

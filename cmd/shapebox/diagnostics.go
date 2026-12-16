@@ -36,6 +36,10 @@ type databaseDiagnostics struct {
 	Status        string `json:"status"`
 	Schema        string `json:"schema"`
 	ServerVersion string `json:"server_version"`
+	// Connection and ledger checks alone cannot confirm the individual reads.
+	SecurityFloorRead    string `json:"security_floor_read"`
+	AggregatesRead       string `json:"aggregates_read"`
+	RecentOperationsRead string `json:"recent_operations_read"`
 }
 
 // releaseDiagnostics shows both REL-05 epochs (A3): the security epoch compiled
@@ -106,13 +110,19 @@ func openDiagnosticsDatabase(ctx context.Context, c config.Config) (*sql.DB, str
 
 func buildControlPlaneBundle(ctx context.Context, c config.Config, db *sql.DB, status string, limit int, now time.Time, sysctlRoot string) controlPlaneBundle {
 	b := controlPlaneBundle{
-		Header:           diagnostics.NewHeader("control-plane", now),
-		Kernel:           diagnostics.KernelSettings(sysctlRoot),
-		Config:           diagnostics.Redact(c, diagnostics.ControlPlaneConfigAllow),
-		Database:         databaseDiagnostics{Status: status, Schema: "unknown", ServerVersion: "unknown"},
+		Header: diagnostics.NewHeader("control-plane", now),
+		Kernel: diagnostics.KernelSettings(sysctlRoot),
+		Config: diagnostics.Redact(c, diagnostics.ControlPlaneConfigAllow),
+		Database: databaseDiagnostics{
+			Status: status, Schema: "unknown", ServerVersion: "unknown",
+			SecurityFloorRead: "not_run", AggregatesRead: "not_run", RecentOperationsRead: "not_run",
+		},
 		Release:          releaseDiagnostics{SecurityEpoch: securityepoch.Current},
 		RecentOperations: []machines.OperationSummary{},
 		Excluded:         bundleExclusions,
+	}
+	if limit == 0 {
+		b.Database.RecentOperationsRead = "disabled"
 	}
 	if db == nil {
 		return b
@@ -135,14 +145,23 @@ func buildControlPlaneBundle(ctx context.Context, c config.Config, db *sql.DB, s
 	}
 	if floor, err := migrations.ReadSecurityFloor(ctx, db); err == nil {
 		b.Release.SecurityFloor = &floor.Floor
+		b.Database.SecurityFloorRead = "ok"
+	} else {
+		b.Database.SecurityFloorRead = "failed"
 	}
 	store := machines.NewStore(db)
 	if counts, err := store.ObservabilitySnapshot(ctx); err == nil {
 		b.Aggregates = &counts
+		b.Database.AggregatesRead = "ok"
+	} else {
+		b.Database.AggregatesRead = "failed"
 	}
 	if limit > 0 {
 		if recent, err := store.RecentOperations(ctx, limit); err == nil {
 			b.RecentOperations = recent
+			b.Database.RecentOperationsRead = "ok"
+		} else {
+			b.Database.RecentOperationsRead = "failed"
 		}
 	}
 	return b

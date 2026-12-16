@@ -4148,3 +4148,40 @@ uses a simulated unavailable source. The [fork confirmation checks](../../report
 use desktop and mobile Chromium. At `96ac31398` all 25 Android observer
 tests passed. The [Android drill](../../runbooks/android-managed-acceptance.md)
 still requires installed mount and app persistence observations.
+
+### Public build and installer checks on 16 December
+
+The [public main rehearsal](../../reports/public-release-87927b25-2026-12-16.md)
+at `87927b25b` reproduced the archive, CLI, bootstrap and initrd.
+All 17 extracted files and five packaged SPDX documents verified.
+Production signing custody remains open.
+
+At `5f21976f3` 17 focused installer, service and diagnostics tests
+passed under the race detector. Both vet configurations passed.
+At `ac9d17ab3` the integrated tree passed the four M1 publication tests,
+four restart inventory tests, integration vet for the CLI and service
+installer, and documentation checks. The [R2 and R5 checks](../../reports/m1-inventory-2026-12-14.md#initial-assignment-and-readiness-transitions-on-16-december-2026)
+remain local. The [diagnostics guide](../../operator/diagnostics.md)
+distinguishes partial reads from empty results. The [installer](../../operator/install.md)
+requires exact v1 intent bytes on replay. The isolated Linux test covered
+both layouts twice through the service health check. The fixture lacked
+systemd. Live service health and installed restart remain open.
+
+At `4d304b1e9`, both [native reconnect cases](../../../internal/httpapi/operation_events.md#verify-native-browser-resume)
+passed three times under the race detector in 26.314 seconds with
+Chromium 151.0.7922.34, Playwright 1.62.1 and PostgreSQL 16.16. The
+dashboard selected an operation from a synthetic catalog and machine
+row. The same watch accepted two new frames after revision zero.
+Its display stayed pending until the delayed GET confirmed success at
+revision two. Both handlers released their slots. The disposable database
+stopped. Installed process restart and machine lifecycle evidence remain
+separate.
+
+The same `5f21976f3` run passed 429 Node tests across 29 files with
+no skips. Python ran 277 of 285 tracked files and reported 3,550 cases,
+88 skips and two listed failures across two files. The policy check
+passed without retries. At `708361b8c` 80 dashboard tests and nine
+Go event stream tests under the race detector passed. At `10a2b9e44`
+all six offline account comparison tests passed. At `7eadfd4e9` all
+41 source comparison tests passed and the [public release comparison](../../reports/public-release-87927b25-2026-12-16.md#public-source-comparison)
+matched all five executables to their dependency inventories.

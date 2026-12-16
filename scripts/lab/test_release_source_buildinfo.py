@@ -1,0 +1,112 @@
+"""Offline build-info comparison, using synthetic module and executable data."""
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_source_buildinfo as review
+import test_release_source_go as fixture
+
+
+def info(binary):
+    settings = {'GOOS': 'linux', 'GOARCH': 'amd64', 'CGO_ENABLED': '0', '-trimpath': 'true'}
+    deps = []
+    if binary in ('node-agent', 'shapebox'):
+        deps.append(dict(Path='example.org/dep', Version='v1.2.3', Sum=fixture.H1))
+    return dict(GoVersion='go1.27.3', Path=review.MODULE + '/cmd/' + binary,
+                Main=dict(Path=review.MODULE), Deps=deps,
+                Settings=[dict(Key=k, Value=v) for k, v in settings.items()])
+
+
+class BuildInfo(unittest.TestCase):
+    def setUp(self):
+        self.embedded = {b: review.modules(b, info(b)) for b in fixture.BINS}
+        self.files = {'THIRD_PARTY_NOTICES': fixture.NOTICE}
+        for binary in fixture.BINS:
+            self.files['sbom/' + binary + '.spdx.json'] = json.dumps(fixture.inventory(binary)).encode()
+
+    def check(self, embedded):
+        return review.check_go_notices(fixture.REV, self.files, fixture.SUMS, embedded=embedded)
+
+    def test_dependency_omitted_from_both_generated_inventories(self):
+        self.assertEqual(self.check(self.embedded)['go_modules'], 1)
+        for binary in ('node-agent', 'shapebox'):
+            doc = fixture.inventory(binary)
+            doc['packages'].pop()
+            doc['relationships'].pop()
+            self.files['sbom/' + binary + '.spdx.json'] = json.dumps(doc).encode()
+        self.files['THIRD_PARTY_NOTICES'] = b''.join(
+            row for row in fixture.NOTICE.splitlines(keepends=True) if b'example.org/dep' not in row)
+        # A sum alone could belong to an unused test dependency.
+        self.assertEqual(self.check(None)['go_modules'], 0)
+        with self.assertRaisesRegex(ValueError, 'embedded Go modules differ'):
+            self.check(self.embedded)
+
+    def test_exact_membership_per_program_and_sum(self):
+        for changed in ({}, {('example.org/dep', 'v1.2.3'): 'h1:other'},
+                        {('example.org/dep', 'v1.2.4'): fixture.H1}):
+            with self.assertRaises(ValueError):
+                self.check(dict(self.embedded, shapebox=changed))
+        with self.assertRaises(ValueError):
+            self.check(dict(self.embedded, **{'guest-agent': self.embedded['shapebox']}))
+
+    def test_identity_settings_and_effective_replacement(self):
+        data = info('shapebox')
+        dep, = data['Deps']
+        replacement = dict(Path='old.example/dep', Version='v1.0.0', Replace=dep)
+        self.assertEqual(review.modules('shapebox', dict(data, Deps=[replacement])), self.embedded['shapebox'])
+        for changes in (dict(Path='wrong'), dict(GoVersion='go1.27.2'), dict(Main={}),
+                        dict(Deps=[dep, dep]), dict(Deps=[dict(replacement, Replace={'Path': 'local'})]),
+                        dict(Settings=data['Settings'] * 2), dict(Settings=data['Settings'][1:])):
+            with self.assertRaises(ValueError):
+                review.modules('shapebox', dict(data, **changes))
+
+    def test_reader_checks_bytes_before_go_and_never_executes_release(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / 'bin').mkdir()
+            entries = {}
+            for name in fixture.BINS:
+                data = name.encode()
+                path = root / 'bin' / name
+                path.write_bytes(data)
+                path.chmod(0o755)
+                entries['bin/' + name] = dict(mode=0o755, size=len(data), sha256=hashlib.sha256(data).hexdigest())
+            go = Path('/trusted/bin/go')
+            copies = []
+
+            def read(args, **opts):
+                self.assertEqual(args[:2], [str(go), 'version'])
+                self.assertEqual(opts['env']['GOTOOLCHAIN'], 'local')
+                self.assertEqual(opts['env']['GOPROXY'], 'off')
+                if len(args) == 2:
+                    return subprocess.CompletedProcess(args, 0, stdout=b'go version go1.27.3 linux/amd64\n')
+                self.assertEqual(args[2:4], ['-m', '-json'])
+                copy = Path(args[4])
+                self.assertEqual(stat.S_IMODE(copy.stat().st_mode), 0o600)
+                copies.append(copy)
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(info(copy.read_text())).encode())
+
+            with patch.object(review.subprocess, 'run', side_effect=read):
+                self.assertEqual(review.inspect_binaries(root, entries, go), self.embedded)
+                self.assertEqual(len(copies), 5)
+                self.assertFalse(any(c.exists() for c in copies))
+                for field, value in [('mode', 0o644), ('size', 1), ('sha256', 'a' * 64)]:
+                    bad = deepcopy(entries)
+                    bad['bin/control-plane'][field] = value
+                    with self.assertRaises(ValueError):
+                        review.inspect_binaries(root, bad, go)
+                with self.assertRaises(ValueError):
+                    review.inspect_binaries(root, entries, root / 'bin' / 'go')
+                self.assertEqual(len(copies), 5)
+
+
+if __name__ == '__main__':
+    unittest.main()

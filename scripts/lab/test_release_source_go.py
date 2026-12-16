@@ -1,0 +1,88 @@
+"""Offline cross-document checks for shipped Go components."""
+import json
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_source_go import check_go_notices  # noqa: E402
+
+REV = 'a' * 40
+H1 = 'h1:' + 'A' * 43 + '='
+SUMS = f'example.org/dep v1.2.3 {H1}\nexample.org/dep v1.2.3/go.mod {H1}\n'.encode()
+BINS = ['control-plane', 'control-plane-recovery', 'guest-agent', 'node-agent', 'shapebox']
+RULE = b'=' * 78 + b'\n'
+NOTICE = (RULE + b'COMPONENTS\n' + RULE
+          + b'example.org/dep v1.2.3 [go-module] license: BSD-3-Clause; used by: node-agent, shapebox\n'
+          + b'go go1.27.3 [go-stdlib] license: BSD-3-Clause; used by: ' + ', '.join(BINS).encode()
+          + b'\n\n' + RULE + b'Applies to:\n  example.org/dep v1.2.3 (LICENSE)\n'
+          + b'  go go1.27.3 (LICENSE)\nRecognized as: BSD-3-Clause\n' + RULE + b'shared text\n')
+
+
+def inventory(name):
+    packages = [dict(name='bin/' + name, SPDXID='root',
+                     sourceInfo=f'Go main module example built from source commit {REV} with go1.27.3 (CGO disabled, trimpath).'),
+                dict(name='go', versionInfo='go1.27.3', SPDXID='stdlib')]
+    if name in ('node-agent', 'shapebox'):
+        packages.append(dict(name='example.org/dep', versionInfo='v1.2.3', SPDXID='dep',
+                             sourceInfo=f'Go module hash {H1} (go.sum h1, verified against the module cache).'))
+    for package in packages[1:]:
+        package.update(licenseDeclared='NOASSERTION', licenseConcluded='NOASSERTION',
+                       comment='License file(s) recognized by heuristic text match, not legal review: BSD-3-Clause.')
+    edges = [dict(relationshipType='STATIC_LINK', spdxElementId='root', relatedSpdxElement=p['SPDXID'])
+             for p in packages[1:]]
+    return dict(SPDXID='document', spdxVersion='SPDX-2.3', packages=packages, relationships=edges)
+
+
+class GoNotices(unittest.TestCase):
+    def check(self, sums=SUMS, notices=NOTICE, **overrides):
+        files = {'THIRD_PARTY_NOTICES': notices}
+        for binary in BINS:
+            name = 'sbom/' + binary + '.spdx.json'
+            files[name] = json.dumps(overrides.get(binary, inventory(binary))).encode()
+        return check_go_notices(REV, files, sums)
+
+    def test_shared_licence_and_unused_sum(self):
+        sums = SUMS + f'example.org/testonly v1.0.0 {H1}\n'.encode()
+        self.assertEqual(self.check(sums=sums), {'binaries': 5, 'go_modules': 1})
+
+    def test_source_sum_must_be_unambiguous_and_cover_module_bytes(self):
+        for bad in (SUMS.splitlines()[1], SUMS + SUMS, SUMS.replace(b'h1:A', b'h1:B'),
+                    SUMS.replace(b'v1.2.3', b'v2.0.0'), b'bad'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.check(sums=bad)
+
+    def test_all_binary_sources_and_toolchains(self):
+        for binary in BINS:
+            for index, field, value in [(0, 'sourceInfo', 'another commit'), (0, 'name', 'bin/other'),
+                                        (1, 'versionInfo', 'go1.2'), (1, 'SPDXID', 'root'),
+                                        (1, 'comment', 'MIT'), (1, 'licenseDeclared', 'MIT')]:
+                doc = inventory(binary)
+                doc['packages'][index][field] = value
+                with self.subTest(binary=binary, field=field), self.assertRaises(ValueError):
+                    self.check(**{binary: doc})
+
+    def test_missing_duplicate_or_wrong_static_link(self):
+        doc = inventory('shapebox')
+        std, dep = doc['relationships']
+        for links in ([std], [std, dep, dep], [std, dict(dep, spdxElementId='stdlib')],
+                      [std, dict(dep, relatedSpdxElement='other')], [std, None]):
+            with self.subTest(links=links), self.assertRaises(ValueError):
+                self.check(shapebox=dict(doc, relationships=links))
+
+    def test_notice_mapping_and_recognized_groups(self):
+        row = NOTICE.splitlines(keepends=True)[3]
+        for bad in (NOTICE.replace(row, b''), NOTICE.replace(row, row * 2),
+                    NOTICE.replace(b'node-agent, shapebox', b'node-agent', 1),
+                    NOTICE.replace(b'[go-module]', b'[go-stdlib]'),
+                    NOTICE.replace(b'  example.org/dep v1.2.3 (LICENSE)\n', b''),
+                    NOTICE.replace(b'Recognized as: BSD-3-Clause', b'Recognized as: MIT'),
+                    NOTICE.replace(b'BSD-3-Clause', b'MIT'),
+                    NOTICE.replace(b'  go go1.27.3 (LICENSE)\n', b'  go go1.27.3 (LICENSE)\n' * 2),
+                    NOTICE.replace(b'shared text', b'')):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.check(notices=bad)
+
+
+if __name__ == '__main__':
+    unittest.main()

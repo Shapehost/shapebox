@@ -195,6 +195,9 @@ python3 -IB scripts/lab/m1_restart_inventory_review.py \
 
 Require exit 0 with `consistent: true` in the JSON report. The reviewer
 binds the running and both rediscovered machines to the create operation.
+Each must show generation 1 and assignment epoch 1, the values set by
+[machine creation](../../internal/machines/admission.go). A later incarnation
+cannot demonstrate continuity through these two service restarts.
 It checks that observation timestamps and revisions advance, and that
 the CP restart's machine and heartbeat observations precede the node
 restart second. Each post-restart reading must be at least one second

@@ -729,6 +729,23 @@ test('SSE validates the original four fields before deduplicating a notification
  }
 });
 
+test('SSE reconnect refuses a replay whose numeric token rounds to the last revision',async()=>{
+ for(const token of ['-0','0.0','0e0','1e-500']){
+  const {a,m}=await watchedApp(),stream=a.streams[0];
+  queueWatch(a,m);notify(stream,0);await settle();
+  queueWatch(a,m);stream.onerror();await settle();
+  const raw=String.raw`{"operation_id":"op1","type":"operation.requested","created_at":"2026-11-11T12:00:00Z","\u0072evision": ${token} }`;
+  assert.equal(JSON.parse(raw).revision===0,true);
+  queueWatch(a,m);
+  stream.handlers.operation({data:raw,lastEventId:'v1:cDE:b3Ax:0'});
+  await settle();
+  assert.equal(stream.closed,true,token);
+  assert.match(a.get('machine-message').textContent,/history could not be verified/);
+  assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/op1');
+  assert.equal(a.run('operationDone'),false);
+ }
+});
+
 test('operation notification shape check counts only unquoted separators within the payload bound',async()=>{
  const a=app();await settle();
  const parse=raw=>a.run('parseOperationNotification('+JSON.stringify(raw)+')');
@@ -879,4 +896,47 @@ test('a canceled operation after reconnect ends the watch only after the termina
  notify(stream,1);stream.onerror();await settle();
  assert.equal(a.calls.length,calls);
  assert.equal(a.streams.length,1);
+});
+
+test('Go operation cursor boundaries survive a reconnect at the end of retained history',async()=>{
+ const vectors=JSON.parse(readFileSync(new URL('./testdata/operation_cursors.json',import.meta.url),'utf8'));
+ const {a,m}=await watchedApp(),stream=a.streams[0];
+ const deliver=v=>stream.handlers.operation({lastEventId:v.id,data:v.data});
+ for(let r=0;r<=63;r++){
+  queueWatch(a,m);
+  const v=vectors.find(v=>v.id.endsWith(':'+r));
+  if(v)deliver(v);else notify(stream,r);
+  await settle();
+ }
+ assert.equal(a.run('operationEvents.revision'),63);
+ queueWatch(a,m);stream.onerror();await settle();
+ stream.onopen?.();
+ const before=a.calls.length;
+ deliver(vectors[2]);await settle();
+ assert.equal(stream.closed,false);
+ assert.equal(a.calls.length,before);
+ queueWatch(a,m);deliver(vectors[3]);await settle();
+ assert.equal(stream.closed,true);
+ assert.equal(a.run('operationNotification.revision'),63);
+ assert.match(a.get('machine-message').textContent,/history could not be verified/);
+});
+
+test('canonical int64 cursor examples cannot be rounded into dashboard revisions',async()=>{
+ const vectors=JSON.parse(readFileSync(new URL('./testdata/operation_cursors.json',import.meta.url),'utf8'));
+ const large=vectors.slice(4);
+ assert.equal(JSON.parse(large[1].data).revision,JSON.parse(large[2].data).revision);
+ assert.notEqual(large[1].id,large[2].id);
+ for(const {data,id} of large){
+  const {a,m}=await watchedApp(),stream=a.streams[0];
+  // Verify token rejection independently of the stream's gap check.
+  if(String(JSON.parse(data).revision)!==id.split(':').at(-1))
+   assert.throws(()=>a.run('parseOperationNotification('+JSON.stringify(data)+')'));
+  queueWatch(a,m);
+  stream.handlers.operation({data,lastEventId:id});
+  await settle();
+  assert.equal(stream.closed,true,id);
+  assert.equal(a.run('operationNotification'),null);
+  assert.equal(a.run('operationDone'),false);
+  assert.match(a.get('machine-message').textContent,/history could not be verified/);
+ }
 });

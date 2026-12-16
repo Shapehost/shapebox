@@ -2,7 +2,7 @@
 
 Supply the independently recorded digest of the authenticated manifest and
 the private, quiescent extraction directory. This offline reader checks the
-four files used for source comparison. Signature, archive and SPDX verification
+eight files used for source comparison. Signature, archive and SPDX verification
 remain the responsibility of the release verifier.
 """
 import hashlib
@@ -11,15 +11,31 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 
 
 _FIELDS = ('format', 'product', 'version', 'source_commit', 'go_version', 'os', 'arch', 'key_id', 'archive', 'files')
+BINARIES = ('control-plane', 'control-plane-recovery', 'guest-agent', 'node-agent', 'shapebox')
 _LIMITS = {
     'LICENSE': 64 << 10,
     'NOTICE': 64 << 10,
     'THIRD_PARTY_NOTICES': 128 << 20,
-    'sbom/control-plane.spdx.json': 4 << 20,
+    **{'sbom/' + name + '.spdx.json': 4 << 20 for name in BINARIES},
 }
+
+
+def git(*args):
+    return subprocess.run(['git', '--no-replace-objects', *args], check=True,
+                          timeout=30, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          env=dict(os.environ, GIT_NO_LAZY_FETCH='1')).stdout
+
+
+def read_manifest(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, 'rb') as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError('expected manifest file')
+        return f.read((64 << 10) + 1)
 
 
 def _digest(value):
@@ -61,22 +77,22 @@ def _entries(files):
         raise ValueError('oversized release or missing source evidence')
     binaries = {name[4:] for name in entries if name.startswith('bin/')}
     sboms = {name for name in entries if name.startswith('sbom/')}
-    if (any('/' in binary for binary in binaries)
+    if (binaries != set(BINARIES)
             or sboms != {'sbom/' + binary + '.spdx.json' for binary in binaries}):
         raise ValueError('manifest binary and SBOM entries differ')
     for name in sboms | _LIMITS.keys():
-        if entries[name]['mode'] != 0o644 or not 1 <= entries[name]['size'] <= _LIMITS.get(name, 4 << 20):
+        if entries[name]['mode'] != 0o644 or not 1 <= entries[name]['size'] <= _LIMITS[name]:
             raise ValueError('invalid evidence size or mode')
     return entries
 
 
-def _read(directory, name, entry):
-    # Only caller-independent literal names from _LIMITS are opened.
+def _read(directory, name, entry, mode=0o644):
+    # Only caller-independent literal names from _LIMITS or BINARIES are opened.
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, 'rb') as stream:
         info = os.fstat(stream.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                or stat.S_IMODE(info.st_mode) != 0o644 or info.st_size != entry['size']):
+                or stat.S_IMODE(info.st_mode) != mode or info.st_size != entry['size']):
             raise ValueError('unexpected extracted evidence metadata')
         data = stream.read(entry['size'] + 1)
     if len(data) != entry['size'] or hashlib.sha256(data).hexdigest() != entry['sha256']:
@@ -85,7 +101,7 @@ def _read(directory, name, entry):
 
 
 def check_manifest(manifest: bytes, manifest_sha256: str, extracted: Path) -> tuple[str, dict[str, bytes]]:
-    """Return the full source commit and four byte strings or raise ValueError."""
+    """Return the full source commit and eight byte strings or raise ValueError."""
     if (not isinstance(manifest, bytes) or len(manifest) > 64 << 10 or not _digest(manifest_sha256)
             or hashlib.sha256(manifest).hexdigest() != manifest_sha256):
         raise ValueError('invalid authenticated manifest digest or size')
@@ -117,8 +133,10 @@ def check_manifest(manifest: bytes, manifest_sha256: str, extracted: Path) -> tu
             result = {name: _read(root, name, entries[name]) for name in _LIMITS if '/' not in name}
             sbom = os.open('sbom', flags, dir_fd=root)
             try:
-                name = 'sbom/control-plane.spdx.json'
-                result[name] = _read(sbom, 'control-plane.spdx.json', entries[name])
+                for binary in BINARIES:
+                    filename = binary + '.spdx.json'
+                    name = 'sbom/' + filename
+                    result[name] = _read(sbom, filename, entries[name])
             finally:
                 os.close(sbom)
         finally:

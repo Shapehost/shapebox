@@ -65,7 +65,8 @@ func TestDiagnosticsOfflineRedactsConfiguration(t *testing.T) {
 	if bundle["format"] != "shapebox-diagnostics/v1" || bundle["component"] != "control-plane" || cfg["listen"] != "127.0.0.1:8443" || cfg["tls_key_file"] != "[redacted]" || cfg["metrics"].(map[string]any)["listen"] != "127.0.0.1:9464" {
 		t.Fatalf("unexpected bundle: %s", out.String())
 	}
-	if db := bundle["database"].(map[string]any); db["status"] != "skipped" {
+	if db := bundle["database"].(map[string]any); db["status"] != "skipped" ||
+		db["security_floor_read"] != "not_run" || db["aggregates_read"] != "not_run" || db["recent_operations_read"] != "not_run" {
 		t.Fatal(db)
 	}
 }
@@ -78,7 +79,12 @@ func TestDiagnosticsUnavailableDatabaseDoesNotLeakDSN(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoDiagnosticsSecrets(t, out.String())
-	if !strings.Contains(out.String(), `"status": "unavailable"`) {
+	var bundle controlPlaneBundle
+	if err := json.Unmarshal(out.Bytes(), &bundle); err != nil {
+		t.Fatal(err)
+	}
+	db := bundle.Database
+	if db.Status != "unavailable" || db.SecurityFloorRead != "not_run" || db.AggregatesRead != "not_run" || db.RecentOperationsRead != "not_run" {
 		t.Fatal(out.String())
 	}
 }

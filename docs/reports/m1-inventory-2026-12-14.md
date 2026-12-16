@@ -235,3 +235,37 @@ The client requires Linux openat2, which prevented the macOS baseline
 from opening its state directory. This checks visibility on process
 restart only. Power loss, installed systemd behavior and live inventory
 still need separate evidence.
+
+## Initial assignment and readiness transitions on 16 December 2026
+
+**R2.** The [offline check](../../scripts/lab/m1_restart_inventory_review.py)
+previously accepted generation 2 or assignment epoch 2 if the baseline
+and both rediscoveries agreed. A fresh create sets both to 1. The
+[regression](../../scripts/lab/test_m1_restart_inventory_review.py)
+reproduced both contradictions using records from the published writer.
+All four tests passed after enforcing the initial values, including the
+case with gaps in heartbeat sequences.
+
+**R5.** The [local browser test](../../cmd/shapebox/host_inventory_browser_integration_test.go)
+now compares eight observations with the CLI. After the heartbeat
+expiry and recovery checks, the fixture withdrew artifact approval
+without revoking the node. Sequence 3 and the current smoke result
+remained unchanged. Both clients showed Validating. A fresh heartbeat
+at sequence 4 left the node Validating. A new approval for the same
+artifacts restored Ready without another heartbeat. Chromium checked
+both viewport sizes and expanded the capability report at every step.
+
+With the local browser prerequisites above, Python 3.12 and an isolated
+PostgreSQL 16.16 cluster, the following commands passed on macOS ARM64.
+The Go 1.27.3 race test took 62.82 seconds on Chromium 151.0.7922.34.
+The fixture database was removed.
+
+```sh
+python3 -IB scripts/lab/test_m1_restart_inventory_review.py
+SHAPEBOX_STANDALONE_BROWSER=1 go test -p 1 -tags integration -race -v \
+  -count=1 -timeout=3m -run '^TestStandaloneHostInventoryBrowser$' ./cmd/shapebox
+```
+
+The withdrawal applied only to the fixture's synthetic qualification.
+Keep installed R2 and R5 open for the live machine across both service
+restarts and the installed host overview with retained viewport evidence.

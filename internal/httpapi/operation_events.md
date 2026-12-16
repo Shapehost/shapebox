@@ -34,6 +34,13 @@ notifications for the same selection preserves the highest event revision.
 
 The SSE `id` is `v1:<base64url-project>:<base64url-operation>:<decimal-revision>`.
 Base64 is unpadded and decimal revisions are canonical nonnegative int64 values.
+The parser accepts cursor syntax through `9223372036854775807`. The
+durable reader requires contiguous history starting at zero with at most
+64 events, so the only revisions it can emit are 0 through 63. Both
+clients enforce this limit across reconnects. A new connection resets
+the frame count and can replay the last verified cursor. It cannot add
+revision 64. The [shared examples](testdata/operation_cursors.json)
+include syntax-only values near the JavaScript precision boundary.
 Treat the cursor as opaque and send it unchanged in `Last-Event-ID`. A cursor is
 scoped to both project and operation. Without a cursor, replay begins with the
 requested event at revision zero. With a cursor, only strictly later revisions
@@ -50,13 +57,19 @@ The CLI expects one each of `id`, `event` and `data` in a notification
 frame. The JSON payload requires exactly the four fields shown above,
 with an explicit revision even for the first event. A malformed complete
 frame leaves the last verified cursor unchanged. An incomplete frame at
-EOF remains eligible for redelivery.
+EOF remains eligible for redelivery. The CLI counts the actual wire bytes
+toward the 2 KiB frame limit, including both bytes of CRLF. A fragment
+without a final newline carries no extra terminator charge.
 
 The dashboard checks the original EventSource data before deduplicating
 by cursor. For this flat four-field payload, it checks the decoded field
 names and counts the four JSON member separators outside quoted strings.
-This catches repeated names even when escaped. A change to nested payloads
-or extra fields requires updating both clients. Native EventSource exposes
+This catches repeated names even when escaped. Both clients require the
+original revision token to match the cursor's canonical decimal number.
+For example, the dashboard rejects `1e-500` even though JavaScript converts
+it to zero and could otherwise discard it as a replay of revision zero.
+A change to nested payloads or extra fields requires updating both clients.
+Native EventSource exposes
 the parsed event, so the dashboard cannot inspect repeated SSE header
 lines that the browser has already combined or discarded.
 
@@ -125,7 +138,7 @@ Run from the repository root.
 
 ```sh
 SHAPEBOX_OPERATION_BROWSER=1 go test -race -count=1 -tags integration \
-  -run '^TestOperationSSENativeBrowserReplay$' -v ./internal/httpapi
+  -run '^TestOperationSSE(NativeBrowser|Dashboard)Replay$' -v ./internal/httpapi
 ```
 
 The test ends the first stream after Chromium receives revision zero.
@@ -133,4 +146,11 @@ It commits two transitions in PostgreSQL before a fresh HTTP handler serves
 the reconnect. One native EventSource must send the original cursor, receive
 revisions one and two in order, and release both stream slots. A separate GET
 must confirm success at revision two. Both handlers run in one test process.
-Dashboard selection and installed process restart checks remain separate.
+
+The dashboard case selects a project and opens the operation from a
+synthetic machine row and catalog. It runs the shipped dashboard script
+and delays operation lookups while the real stream reconnects. The same
+watch must accept two frames on the new stream and reach revision two.
+The display must remain pending until the server confirms success, then
+the browser must close the stream. Neither case restarts an installed
+service or exercises a real machine.

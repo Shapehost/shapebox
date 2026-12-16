@@ -96,6 +96,34 @@ func TestOperationEventMalformedCompletedLinesAndOversizeTail(t *testing.T) {
 	}
 }
 
+func TestOperationEventWireSizeAcrossReconnect(t *testing.T) {
+	first := eventFixture("p", "op", 0)
+	second := strings.ReplaceAll(eventFixture("p", "op", 1), "\n", "\r\n")
+	// Count both bytes of every CRLF, including the final blank line.
+	padded := ":" + strings.Repeat("x", 2048-len(second)-3) + "\r\n" + second
+	for _, tc := range []struct {
+		name, tail string
+		invalid    bool
+	}{
+		{"oversize CRLF frame", ":" + padded, true},
+		{"unfinished line at bound", ":" + strings.Repeat("x", 2047), false},
+		{"unfinished line above bound", ":" + strings.Repeat("x", 2048), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, revision, calls := "", int64(-1), 0
+			refresh := func(int64) (bool, error) { calls++; return false, nil }
+			_, err := readOperationEvents(strings.NewReader(first+tc.tail), "p", "op", &cursor, &revision, refresh)
+			if (err != nil) != tc.invalid || errors.Is(err, errEventTransport) || cursor != "v1:cA:b3A:0" || revision != 0 || calls != 1 {
+				t.Fatalf("tail bytes=%d cursor=%q revision=%d refreshes=%d err=%v", len(tc.tail), cursor, revision, calls, err)
+			}
+			_, err = readOperationEvents(strings.NewReader(padded), "p", "op", &cursor, &revision, refresh)
+			if err != nil || cursor != "v1:cA:b3A:1" || revision != 1 || calls != 2 {
+				t.Fatalf("exact fit replay: cursor=%q revision=%d refreshes=%d err=%v", cursor, revision, calls, err)
+			}
+		})
+	}
+}
+
 func TestOperationEventCursorAdvancesOnlyAfterSnapshot(t *testing.T) {
 	cursor := ""
 	revision := int64(-1)
@@ -553,5 +581,28 @@ func TestWatchRejectsSnapshotBehindResumedEvent(t *testing.T) {
 	err := c.Watch(ctx, "p", "op", time.Second, func(json.RawMessage) error { emits++; return nil })
 	if err == nil || !strings.Contains(err.Error(), "revision") || emits != 3 || reads.Load() != 4 || streams.Load() != 2 {
 		t.Fatalf("watch accepted a snapshot behind the resumed event: reads=%d streams=%d emits=%d err=%v", reads.Load(), streams.Load(), emits, err)
+	}
+}
+
+func TestOperationEventHistoryLimitAcrossReconnect(t *testing.T) {
+	cursor, revision, calls := "", int64(-1), 0
+	refresh := func(int64) (bool, error) { calls++; return false, nil }
+	read := func(body string) error {
+		_, err := readOperationEvents(strings.NewReader(body), "p", "op", &cursor, &revision, refresh)
+		return err
+	}
+	var history strings.Builder
+	for i := 0; i < 64; i++ {
+		history.WriteString(eventFixture("p", "op", i))
+	}
+	if err := read(history.String()); err != nil || calls != 64 || revision != 63 {
+		t.Fatal("full history", err, calls, revision)
+	}
+	saved := cursor
+	if err := read(eventFixture("p", "op", 63)); err != nil || calls != 64 || cursor != saved {
+		t.Fatal("duplicate on reconnect", err, calls, cursor)
+	}
+	if err := read(eventFixture("p", "op", 64)); err == nil || calls != 64 || cursor != saved || revision != 63 {
+		t.Fatal("65th revision crossed connection boundary", err, calls, cursor)
 	}
 }

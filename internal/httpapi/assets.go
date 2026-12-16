@@ -420,7 +420,13 @@ function parseOperationNotification(raw){
  for(let i=0;i<raw.length;i++){
   if(quoted&&raw[i]==='\\'){i++;continue;}
   if(raw[i]==='"')quoted=!quoted;
-  else if(!quoted&&raw[i]===':')members++;
+  else if(!quoted&&raw[i]===':'){
+   if(++members>4)throw Error();
+   // Only revision is unquoted. Check its original decimal token before
+   // rounding or underflow can turn a malformed replay into a duplicate.
+   const value=raw.slice(i+1).trimStart();
+   if(value[0]!=='"'&&value.split(/[\s,}]/,1)[0]!==String(data.revision))throw Error();
+  }
  }
  if(members!==4)throw Error();
  return data;
@@ -432,10 +438,13 @@ function syncOperationEvents(){
  if(eventStoppedKey===key||typeof EventSource==='undefined')return;
  const source=new EventSource('/v1/projects/'+encodeURIComponent(projectID)+'/operations/'+encodeURIComponent(operationID)+'/events');
  const watch={source,key,project:projectID,operation:operationID,projectEpoch,generation:selectedGeneration,errors:0,count:0,revision:-1,refreshing:false,dirty:false};operationEvents=watch;
+ // Native EventSource reconnects on the same object. Only the frame
+ // count restarts; the durable revision and overall watch budget remain.
+ source.onopen=()=>{if(eventWatchCurrent(watch))watch.count=0;};
  source.addEventListener('operation',event=>{
   if(!eventWatchCurrent(watch))return;
   try{if(++watch.count>64)throw Error();const data=parseOperationNotification(event.data);
-   if(data.operation_id!==watch.operation||!Number.isSafeInteger(data.revision)||data.revision<0||data.type!==(data.revision===0?'operation.requested':'operation.transitioned')||typeof data.created_at!=='string'||!Number.isFinite(Date.parse(data.created_at)))throw Error();
+   if(data.operation_id!==watch.operation||!Number.isSafeInteger(data.revision)||data.revision<0||data.revision>=64||data.type!==(data.revision===0?'operation.requested':'operation.transitioned')||typeof data.created_at!=='string'||!Number.isFinite(Date.parse(data.created_at)))throw Error();
    const cursor='v1:'+btoa(watch.project).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_')+':'+btoa(watch.operation).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_')+':'+data.revision;
    if(event.lastEventId!==cursor)throw Error();
    // Only the most recent cursor can be redelivered on reconnect.

@@ -1,6 +1,7 @@
 package serviceinstall
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -212,6 +213,11 @@ func DecodeInstallIntent(p Plan, b []byte) error {
 		GID        uint32 `json:"gid"`
 	}
 	if len(b) > maxJSON || decode(b, &intent) != nil || intent.Version != 1 || intent.UID != UID || intent.GID != GID || !validHash(intent.PlanDigest) {
+		return ErrRecoveryRequired
+	}
+	// Match the fixed writer before classifying a foreign plan. JSON
+	// decoding alone accepts duplicate fields and case aliases.
+	if !bytes.Equal(b, installIntentBytes(Plan{Digest: intent.PlanDigest})) {
 		return ErrRecoveryRequired
 	}
 	if intent.PlanDigest != p.Digest {

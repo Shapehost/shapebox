@@ -22,6 +22,7 @@ class SourceTest(unittest.TestCase):
                                                        'sbom/control-plane.spdx.json')}
         self.public = {path: path.encode() for path in source.PUBLIC_PATHS}
         self.manifest = self.mock('check_manifest', return_value=(self.rev, self.files))
+        self.go_check = self.mock('check_go_notices', return_value={'binaries': 5})
         self.notices = self.mock('check_notices', return_value={'checked': True})
         self.fetch = self.mock('fetch', side_effect=self.download)
         self.git = self.mock('git', side_effect=self.blob)
@@ -56,9 +57,17 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(result['public_tip'], self.tip)
         self.assertTrue(result['review_required'])
         self.assertEqual(len(result['public_sha256']), 10)
+        self.go_check.assert_called_once_with(self.rev, self.files, b'go.sum')
+        self.assertEqual(result['go_checks'], {'binaries': 5})
         self.assertEqual(self.fetch.call_count, 11)
         self.notices.assert_called_once_with(self.rev, self.public, b'THIRD_PARTY_NOTICES',
                                               b'sbom/control-plane.spdx.json')
+
+    def test_go_mismatch_precedes_public_download(self):
+        self.go_check.side_effect = ValueError('Go evidence mismatch')
+        with self.assertRaises(ValueError):
+            self.compare()
+        self.fetch.assert_not_called()
 
     def test_ref_or_ancestry_failure_precedes_download(self):
         original = self.ref
@@ -69,7 +78,11 @@ class SourceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.compare()
         self.ref = original
-        self.git.side_effect = subprocess.CalledProcessError(1, 'git')
+        def unknown_ancestor(*args):
+            if args[0] == 'merge-base':
+                raise subprocess.CalledProcessError(1, 'git')
+            return self.blob(*args)
+        self.git.side_effect = unknown_ancestor
         with self.assertRaises(subprocess.CalledProcessError):
             self.compare()
         self.assertEqual(self.fetch.call_count, 6)

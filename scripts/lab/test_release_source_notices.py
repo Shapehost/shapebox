@@ -25,7 +25,11 @@ class SourceNotices(unittest.TestCase):
         self.provenance = json.loads(self.public[check.PROVENANCE])
         self.notices = (f'THIRD-PARTY NOTICES for shapebox v1.0.0 (source commit {COMMIT})\n'
                         f'\n{LINK}\n').encode()
-        packages = [{'name': 'bin/control-plane',
+        inventory = RULE + b'COMPONENTS\n' + RULE
+        relationships = []
+        root = 'SPDXRef-Root'
+        owners = {}
+        packages = [{'name': 'bin/control-plane', 'SPDXID': root,
                      'sourceInfo': f'Go main module example built from source commit {COMMIT} with go1.27.3'}]
         files = []
         for path, name, version, licence in (
@@ -34,17 +38,31 @@ class SourceNotices(unittest.TestCase):
             ('addon-fit-LICENSE', '@xterm/addon-fit', '0.11.0', 'MIT'),
             ('xterm-LICENSE', '@xterm/xterm', '6.0.0', 'MIT'),
         ):
-            packages.append({'name': name, 'versionInfo': version})
+            inventory += f'{name} {version} [vendored-js] license: {licence}; used by: control-plane\n'.encode()
+            owners[name] = 'SPDXRef-Package-' + str(len(packages))
+            packages.append({'name': name, 'versionInfo': version, 'SPDXID': owners[name],
+                             'licenseDeclared': licence if name == 'noVNC' else 'NOASSERTION',
+                             'licenseConcluded': 'NOASSERTION'})
+            relationships.append(dict(spdxElementId=root, relationshipType='CONTAINS',
+                                      relatedSpdxElement=owners[name]))
             text = self.public[check.VENDOR + path]
             self.notices += (b'\n' + RULE + b'Applies to:\n'
                              + f'  {name} {version} ({path.removeprefix("novnc/")})\n'.encode()
                              + f'Recognized as: {licence}\n'.encode() + RULE + text.removesuffix(b'\n') + b'\n')
-        for path in (check.RFB, *check.LICENCES, check.PAKO_README, check.VENDOR + 'xterm.js',
-                     check.VENDOR + 'xterm.css', check.VENDOR + 'addon-fit.js'):
+        self.notices = self.notices.replace(LINK.encode(), LINK.encode() + b'\n\n' + inventory)
+        paths = {check.NOVNC + path: 'pako' if path.startswith('vendor/pako/') else 'noVNC'
+                 for path in self.provenance['files']}
+        paths.update({check.VENDOR + path: row['package']
+                      for path, row in json.loads(self.public[check.XTERM_MANIFEST]).items()})
+        for path, owner in paths.items():
             digest = hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
-            files.append({'fileName': './' + path,
+            file_id = 'SPDXRef-File-' + str(len(files))
+            files.append({'fileName': './' + path, 'SPDXID': file_id,
                           'checksums': [{'algorithm': 'SHA256', 'checksumValue': digest}]})
-        self.spdx = {'spdxVersion': 'SPDX-2.3', 'packages': packages, 'files': files}
+            relationships.append(dict(spdxElementId=owners[owner], relationshipType='CONTAINS',
+                                      relatedSpdxElement=file_id))
+        self.spdx = {'spdxVersion': 'SPDX-2.3', 'SPDXID': 'SPDXRef-DOCUMENT',
+                     'packages': packages, 'files': files, 'relationships': relationships}
 
     def verify(self, **changes):
         args = dict(commit=COMMIT, public=self.public, notices=self.notices, spdx=encoded(self.spdx))
@@ -108,6 +126,41 @@ class SourceNotices(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify(spdx=encoded(self.spdx).replace(COMMIT.encode(), b'0' * 40))
 
+    def test_spdx_file_and_package_ownership(self):
+        edges = self.spdx['relationships']
+        for index in (0, 3, 4, len(edges) - 1):
+            wrong = {**edges[index], 'spdxElementId': edges[index]['relatedSpdxElement']}
+            for replacement in ([], [wrong], [edges[index], edges[index]],
+                                [edges[index], {**wrong, 'relationshipType': 'CONTAINED_BY'}]):
+                changed = edges[:index] + replacement + edges[index + 1:]
+                with self.subTest(edge=index, replacement=replacement), self.assertRaises(ValueError):
+                    self.verify(spdx=encoded({**self.spdx, 'relationships': changed}))
+        # Swap two real owners without changing any file hash or package count.
+        pako = edges[1]['relatedSpdxElement']
+        novnc = edges[0]['relatedSpdxElement']
+        for edge in edges:
+            if edge['spdxElementId'] in (novnc, pako):
+                edge['spdxElementId'] = novnc if edge['spdxElementId'] == pako else pako
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_spdx_ambiguous_owner_and_licence(self):
+        for package in self.spdx['packages'][1:]:
+            for field, value in [('licenseDeclared', 'MIT'), ('licenseConcluded', 'MIT'),
+                                 ('SPDXID', self.spdx['files'][0]['SPDXID'])]:
+                changed = [{**row, field: value} if row is package else row for row in self.spdx['packages']]
+                with self.subTest(component=package['name'], field=field), self.assertRaises(ValueError):
+                    self.verify(spdx=encoded({**self.spdx, 'packages': changed}))
+
+    def test_component_inventory_must_match_attribution(self):
+        for row in self.notices.splitlines(keepends=True):
+            if b'[vendored-js]' not in row:
+                continue
+            for replacement in (b'', row * 2, row.replace(b'control-plane', b'node-agent'),
+                                row.replace(b'license: ', b'license: other-')):
+                with self.subTest(row=row), self.assertRaises(ValueError):
+                    self.verify(notices=self.notices.replace(row, replacement))
+
     def test_matching_notice_and_spdx_cannot_override_source_version(self):
         for package in self.spdx['packages'][1:]:
             name = package['name']
@@ -154,7 +207,7 @@ class SourceNotices(unittest.TestCase):
             self.verify(notices=self.notices.replace(b'  noVNC ', b'  other '))
 
     def test_conflicting_attribution_before_or_after_valid_block(self):
-        intro, first, rest = self.notices.partition(RULE)
+        intro, first, rest = self.notices.partition(RULE + b'Applies to:\n')
         for path, (component, licence) in check.LICENCES.items():
             name = path.removeprefix(check.NOVNC) if path.startswith(check.NOVNC) else path.removeprefix(check.VENDOR)
             heading = f'  {component} 99.99.99 ({name})\nRecognized as: {licence}\n'.encode()

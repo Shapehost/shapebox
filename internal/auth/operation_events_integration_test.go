@@ -98,4 +98,33 @@ func TestOperationEventsDurableRevisionDomainAndCommitOrder(t *testing.T) {
 	if _, e = service.OperationEvents(ctx, login.SessionToken, project, op.ID, 2); !errors.Is(e, ErrEventHistory) {
 		t.Fatal("history gap behind cursor ignored", e)
 	}
+
+	// Current lifecycle operations only produce a few transitions. Seed a
+	// separate, synthetic history to exercise the protocol's hard limit.
+	t.Run("history boundary", func(t *testing.T) {
+		op, _, err := store.Admit(ctx, operations.Request{ProjectID: project, Action: "machine.create", IdempotencyKey: "boundary", DesiredState: json.RawMessage(`{}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, head := range []int64{63, 64} {
+			if _, err := db.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,operation_revision,payload)
+ SELECT 'boundary-'||i, $1, 'operation.transitioned', i, '{}' FROM generate_series(1,$2::bigint) i
+ WHERE i>(SELECT revision FROM operations WHERE id=$1)`, op.ID, head); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, `UPDATE operations SET revision=$2 WHERE id=$1`, op.ID, head); err != nil {
+				t.Fatal(err)
+			}
+			for _, after := range []int64{-1, 62, 63} {
+				got, err := service.OperationEvents(ctx, login.SessionToken, project, op.ID, after)
+				if head == 64 {
+					if !errors.Is(err, ErrEventHistory) || len(got.Events) != 0 {
+						t.Fatal("oversized history returned a prefix", after, err)
+					}
+				} else if err != nil || got.Revision != head || int64(len(got.Events)) != head-after {
+					t.Fatal("exact fit", after, err, len(got.Events))
+				}
+			}
+		}
+	})
 }
