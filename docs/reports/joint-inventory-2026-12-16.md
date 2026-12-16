@@ -556,3 +556,33 @@ These observations do not establish continuous exclusion of concurrent
 writers. They do not reconstruct every graph, journal or trust input
 around the final request. Installed proof and independent custody remain
 open. Inventory-backed apply stays disabled. No retained archive was used.
+
+## Rebuilding the plan around the response
+
+At `cde8d09f1` the [private confirmation](../../internal/nodeteardown/inventory_plan_evidence_linux.go)
+rebuilt the blocked plan and repeated the [paired history scan](../../internal/nodeteardown/inventory_paired_linux.go)
+before and after the signed response under the original DATA lock.
+Each repeat checked the installed profile, service state, drain, runtime
+trust, accepted qualification, owner journals, terminal records, request,
+graph and snapshot and restore evidence. It compared the request and graph
+digests and the snapshot and restore indexes against the third verified
+walk. The original three-walk limit remains in place.
+
+The paired fixture used thirteen exchanges. Challenge ten returned a
+fresh signature while the fixture moved the final deletion record's
+modification time before its intent. The file contents, inode and fleet
+membership stayed unchanged. The terminal comparison passed. The blocked
+plan rebuild refused before the next scan. The first test run expected
+one additional scan and failed its count assertion. The revised test
+checks the precise rebuild boundary and runs the scan separately on the
+same changed history. That scan also refused. Restoring the timestamp
+allowed challenge eleven to pass. The final two exchanges exercised
+administrator demotion.
+
+The seven joint scenarios passed in 20.074 seconds with the host race
+detector and disposable PostgreSQL 16.16. PostgreSQL stopped. Linux ARM64
+integration vet passed for machines and nodeteardown. This fixture uses
+the previously supplied installation plan and digest. It does not reopen
+the original protected plan file or establish atomicity with a later
+apply operation. Independent custody and installed recovery remain open.
+Inventory-backed apply stays disabled.

@@ -4571,3 +4571,10 @@ blocked confirmation both before a request and during a valid signed
 response. Fresh confirmation passed after restoring the synthetic fleet.
 INS-46 remains open for complete history checks, independent custody and
 installed recovery. Inventory-backed apply stays disabled.
+
+At `cde8d09f1` the [paired history review](../../reports/joint-inventory-2026-12-16.md#rebuilding-the-plan-around-the-response)
+refused a reordered snapshot deletion record despite unchanged fleet
+terminals and a fresh signature. All seven joint scenarios passed after
+the fixture verified the early refusal and independently exercised the
+history scan. INS-46 still needs the protected plan file rechecked,
+independent custody and installed proof. No archive access was required.
