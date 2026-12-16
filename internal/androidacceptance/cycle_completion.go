@@ -49,9 +49,10 @@ func (r *Report) checkCycleEvidence() error {
 }
 
 // checkSequence checks the evidence shared by live and archived reports.
-// Long reports only publish summaries for resume-to-frame, so the stronger
-// per-frame bound is available only when the original samples are present.
 func (r *Report) checkSequence(operations []string, frames []float64, minimumDwell float64) error {
+	if len(frames) != len(r.Cycles) {
+		return fmt.Errorf("expected one frame time per cycle")
+	}
 	scanPosition := make(map[string]int, len(operations))
 	for i, op := range operations {
 		if !operationID.MatchString(op) || scanPosition[op] != 0 {
@@ -110,13 +111,10 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		// so it bounds the total separately instead of being added twice.
 		// Allow one nanosecond per cycle for conversion to float seconds.
 		cycleTime += c.TotalSeconds
-		active := c.ResumeSeconds + c.VerifySeconds
-		if frames != nil {
-			if frames[i] < c.ResumeSeconds {
-				return fmt.Errorf("frame before resume at cycle %d", i+1)
-			}
-			active = max(active, frames[i])
+		if frames[i] < c.ResumeSeconds {
+			return fmt.Errorf("frame before resume at cycle %d", i+1)
 		}
+		active := max(c.ResumeSeconds+c.VerifySeconds, frames[i])
 		if c.DwellSeconds <= 0 || math.IsNaN(c.DwellSeconds) || c.DwellSeconds < minimumDwell ||
 			c.SuspendSeconds <= 0 || c.ResumeSeconds <= 0 || c.VerifySeconds <= 0 || math.IsNaN(c.VerifySeconds) ||
 			(i == 0 && c.CollectSeconds != 0) || (i > 0 && c.CollectSeconds <= 0) ||
@@ -149,6 +147,14 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				gap := a.AtSecond - suspendedAt
 				if gap <= 0 || gap+1e-9 < c.DwellSeconds || gap+c.VerifySeconds+c.CollectSeconds > c.TotalSeconds+1e-9 {
 					return fmt.Errorf("inconsistent suspend-to-resume interval at cycle %d", c.Cycle)
+				}
+			case "app_state":
+				if a.AtSecond-suspendedAt+1e-9 < c.DwellSeconds+frames[i] {
+					return fmt.Errorf("frame after app state assertion at cycle %d", c.Cycle)
+				}
+			case "input_after_resume", "collect":
+				if a.AtSecond-suspendedAt > c.TotalSeconds+1e-9 {
+					return fmt.Errorf("%s outside cycle %d", step, c.Cycle)
 				}
 			case "clock":
 				if !a.Passed || a.Expected != fmt.Sprintf("guest realtime within %dms of host after resume", r.ClockToleranceMS) ||
