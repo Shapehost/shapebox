@@ -168,3 +168,25 @@ serial numbers. The review time must be at or after each certificate's
 `NotBefore` and strictly before its `NotAfter`. Repeat the comparison
 on renewal. A passing snapshot cannot establish validity throughout
 an exposure window, chain trust, revocation status or key possession.
+
+## PostgreSQL proof consumption on 16 December
+
+The [integration fixture](../../internal/previeworigin/customer_control_store_integration_test.go)
+seeds one pending row per installation and project in a disposable schema.
+The [test consumer](../../internal/previeworigin/customer_control_pg_integration_test.go)
+locks that row for the exact binding, generation and origin. It checks the
+database clock after the wait and again at update. A digest covers the
+scope, issuance time, deadline and TXT value. Changing the generation in
+both the row and the caller without issuing a new challenge fails.
+
+Two independent sessions waited on the same row. Only one returned a
+receipt after commit. A fresh connection refused replay and read back
+the original evidence digest and times. A separate wait past the deadline
+left the challenge pending. The deadline check covers the update. It does
+not guarantee delivery of a receipt before expiry.
+
+This schema and consumer exist only in the integration tests. The
+in-memory verifier supplies a comparison result independently. A live
+deployment must use a single authority. Production issuance, authorized
+binding changes, DNS observation, database recovery and revocation across
+gateways remain open. No route can use the fixture to activate a domain.

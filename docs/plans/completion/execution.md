@@ -4690,3 +4690,10 @@ in 12.041 seconds. The disposable server stopped. These results cover the
 combined source changes. The observer fixtures cannot establish installed
 Android cycles, and the restore tests still need an independent host for
 the M4-02 boot and disk checks.
+
+At `795b2cb0b`, the [customer proof tests](../../design/customer-preview-domains.md#postgresql-proof-consumption-on-16-december)
+passed three times with PostgreSQL 16.16 and the race detector in 9.849
+seconds. Both ordinary and integration vet passed for previeworigin.
+The disposable server stopped. The database comparison exercised one
+current row across independent sessions. L17 still requires the installed
+binding lifecycle and public gateway tests.
