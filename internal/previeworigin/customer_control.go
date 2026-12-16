@@ -87,11 +87,11 @@ func customerControlName(dashboard string, scope customerControlScope, issued, e
 		!routeLabel.MatchString(scope.base.project) || scope.generation == 0 || issued <= 0 || expires <= issued {
 		return "", ErrInvalid
 	}
-	p, err := New(dashboard, scope.base.origin)
+	_, err := New(dashboard, scope.base.origin)
 	if err != nil {
 		return "", err
 	}
-	return "_shapebox-preview." + p.hostname, nil
+	return CustomerTXTName(scope.base.origin)
 }
 
 // Bind the public TXT value to the exact pending request. Changing just
