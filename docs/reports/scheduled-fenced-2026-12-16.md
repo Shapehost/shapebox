@@ -116,3 +116,42 @@ The selected schedule and startup tests took 42.421 seconds together.
 Both local PostgreSQL clusters stopped. A test client sent the heartbeat.
 Installed agent enrollment, host qualification, independent custody,
 a second physical host and guest recovery remain open.
+
+## Reconstructing published disks after source removal
+
+The [artifact rehearsal](../../internal/machines/recovery_scheduled_artifacts_integration_test.go)
+at `2e30c8d84` passed three race-enabled runs on macOS ARM64. Each used
+two different PostgreSQL 16.16 systems on the same computer, a disposable
+MinIO process listening on loopback and a locally held wrapping key.
+The schedule's temporary restore checked 127 tables and 181 rows before
+source removal. These counts describe the scratch verification.
+
+Only the sealed backup, independent digest, key and object store were
+needed from the original setup for recovery. The source server, socket
+directory, schedule root and source configuration had been removed.
+A wrapper first returned missing chunks. Recovery refused before writing
+a target schema, keys or receipt. Retrying with the real object reader
+verified the publication, fenced prior identities, checked the receipt
+against the target database and reconstructed both 128 MiB scratch disks.
+The test closed, reopened and hashed each file against the recovered
+reference.
+
+From unsealing through target setup, refusal, retry and disk readback,
+elapsed times were 2.138, 2.073 and 1.963 seconds. These timings exclude
+the schedule and any guest launch. The test uses simulated machine
+lifecycles and fixture roles. Independent storage, key custody and
+recovery time objectives remain open.
+
+To reproduce, provision a temporary empty bucket on an isolated local
+MinIO instance. Use the existing test-only `SHAPEBOX_TEST_S3_ENDPOINT`
+(HTTP on 127.0.0.1 with an explicit port), `SHAPEBOX_TEST_S3_BUCKET`,
+`SHAPEBOX_TEST_S3_ACCESS_KEY` and `SHAPEBOX_TEST_S3_SECRET_KEY` variables.
+Set `SHAPEBOX_TEST_POSTGRES_BIN` to an absolute PostgreSQL 16 bin directory.
+Run as a non-root user and remove the disposable store afterward.
+
+```sh
+SHAPEBOX_TEST_RECOVERY_DISKS=1 go test -tags integration -race -v -count=3 \
+  -run '^TestScheduledFencedDiskRecovery$' ./internal/machines
+```
+
+Require three parent passes. Missing server tools skip the parent test.

@@ -3655,3 +3655,26 @@ drift test and both cross-cluster publication tests each passed three times
 under the race detector with local PostgreSQL 16.16. Both publication tests
 use separate clusters on the same host. Independent custody, installed
 recovery and permission to remove archived records remain outstanding.
+
+### Recovery and Android runtime evidence on 16 December
+
+- A [scheduled recovery](../../reports/scheduled-fenced-2026-12-16.md#reconstructing-published-disks-after-source-removal)
+  at `2e30c8d84` reconstructed and rehashed two synthetic 128 MiB disks
+  on three runs after source removal. Each retry first refused missing
+  chunks without creating the target schema or writing keys or a receipt.
+- At `3f7987117`, [Android acceptance](../../runbooks/android-managed-acceptance.md)
+  rejected cycle 1 readiness, exposure and clock data replayed at cycle
+  100. The observer and driver now check disk ownership and the current
+  operation. Seven focused race tests passed three times, including the
+  Python adapter. All 20 Python observer tests passed. These were fixtures.
+  The [retained root image](../../reports/android-builder-2026-12-15.md#readback-against-the-updated-guest)
+  still contains the previous agent.
+- At `afc28ff1c` and `ea9fc418d`, the [offline import check](../../../internal/checkpointpublication/import_marker.go)
+  required a previously retained version and digest for the oldest protected
+  consumer. The local MinIO compliance bucket preserved its version history
+  across claim and running-state replay and refused a substituted version.
+  Synthetic tests also checked that no write was attempted. After a local
+  storage refusal and compiler cache cleanup, 74 integration-tagged tests
+  passed with PostgreSQL and MinIO under the race detector. The node
+  revocation test again confirmed independent storage access persists.
+  Remote suspend remains disabled. No real guest memory was uploaded.

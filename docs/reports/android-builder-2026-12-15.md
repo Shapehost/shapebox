@@ -122,3 +122,22 @@ revocation through the control plane inventory. Both containers were
 removed. The fixture launched processes directly. It did not test
 systemd, the AMD64 binaries, the helper, KVM or a guest. These results
 cover the reservation and cleanup paths only.
+
+## Readback against the updated guest
+
+On 16 December, a disposable Docker volume received a copy of the
+retained 4 GiB root image over standard input. A second container opened
+the volume read-only with no network or capabilities. The complete image
+matched the root digest in the table above. The [runbook readback](../runbooks/release-n-lab02-install-tooling.md#check-the-staged-disposable-build-guest)
+using debugfs 1.47.0 matched the original guest pin and refused the
+[16 December agent](offline-release-2e0940f22-2026-12-16.md).
+The temporary volume was removed. Neither container mounted the ext4
+filesystem or executed the embedded program.
+
+Fresh Linux AMD64 guest builds from public main at `099cfea86` and the
+local upgrade candidate at `630bfd1a7` both compared byte for byte with
+the 16 December release agent, SHA-256
+`5214cae0ba696b202422da2e9e34975384a8b8d9f57d165defe4036bf96beb7c`.
+This establishes a mismatch for the retained root disk. The updated
+release still needs a fresh paired build, independent checks and installed
+qualification.

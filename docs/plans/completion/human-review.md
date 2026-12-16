@@ -25,7 +25,7 @@ For [INS-46](../../security/findings-register.md#ins-46), review the
 [proposed issuer](../../design/teardown-inventory-issuer.md#decisions-and-release-gates)
 before enabling output.
 
-- Decide who may export one node’s history across projects, how to audit disclosure and how to authenticate the transfer. The proposal limits export to an enabled platform administrator.
+- The owner requires two distinct active platform administrators to approve each combined export. Scope it to one node and installation and audit every disclosure. Production transfer authentication and installed verification remain open.
 - Review DATA as the trusted parent and define which installation owns retained history after reinstall. Unresolved history still blocks teardown.
 - Decide how to bind the export to the plan and recheck authority and freshness before apply. Matching request and graph digests alone cannot establish freshness.
 
@@ -44,7 +44,7 @@ its own revision.
 
 | Review owner | Evidence and consequence | Next action |
 | --- | --- | --- |
-| S13 and owner | [LNX-24](../../reports/g2-lnx24-2026-12-15.md) left a stop unresolved after the VMM exited. The [outbox checks](../../design/authorized-stop-retry.md#existing-stop-checks-verified-offline) reject conflicting shutdown evidence. They cannot recover the missing terminal. | The [sixth run](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md) verified normal stop and deletion. Review retry authority before a separate controlled interruption. |
+| S13 and owner | [LNX-24](../../reports/g2-lnx24-2026-12-15.md) left a stop unresolved after the VMM exited. The [outbox checks](../../design/authorized-stop-retry.md#existing-stop-checks-verified-offline) reject conflicting shutdown evidence. They cannot recover the missing terminal. | The [sixth run](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md) verified normal stop and deletion. The owner requires fresh, single-use control-plane approval for one disk verification retry by the original helper. Never repeat shutdown. Keep automatic retries disabled pending an installed interruption drill. |
 | S13 and owner | [LNX-25](../../reports/g2-lnx25-2026-12-15.md) failed before launch on a qualified node. Cleanup of that failed create cannot prove a running shutdown. | Compare the failed launch with the [successful create](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md#heartbeat-evidence) using watch, helper and node evidence. Check cancellation separately. |
 | S09 and owner | [REL-02](README.md#proposed-blocker-routing) remains a blocker. The owner confirmed the offline key and sealed backup are not set up. | Keep release signing blocked. Record custody and independent verification without disclosing any key material. |
 | S23, S29 and owner | [Disk capture](../../design/snapshot-portability.md#capture-and-restore-boundaries) is limited to both disks together after a clean stop on the source host. It provides no memory or application consistency guarantee. | Keep [remote suspend](../../design/m5-06-durable-suspend-fenced-recovery.md) disabled. Require encryption before real memory upload and verify each deployment’s key manager separately from storage. |
