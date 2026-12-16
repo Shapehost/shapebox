@@ -4677,3 +4677,16 @@ passed vet. A second three-run race check and vet passed with self-signed
 DER certificates. Reissued certificates sharing a key across customers
 or with the dashboard failed the comparison. A new customer key passed
 at renewal. L17 still needs installed verification and public trust.
+
+## Combined recovery checks on 16 December
+
+At `852bc1965`, all 18 recovery dashboard tests, 25 Android observer tests
+and seven CLI fork disclosure and recovery tests passed. The race detector
+covered the CLI selection and all 72 top-level Android acceptance tests
+(258.996 seconds for the Android package). The
+[publication restore selection](../../reports/m4-recovery-2026-12-16.md)
+passed all 13 top-level tests with PostgreSQL 16.16 and the race detector
+in 12.041 seconds. The disposable server stopped. These results cover the
+combined source changes. The observer fixtures cannot establish installed
+Android cycles, and the restore tests still need an independent host for
+the M4-02 boot and disk checks.
