@@ -151,17 +151,22 @@ installed-host tests need a Linux KVM host. CI runs every test on Linux.
 > guide; this section shows the shape of it.
 
 1. **Verify the signed release** ([install §1](docs/operator/install.md#1-verify-the-signed-release)).
-   Authenticate the `shapebox` companion with an independently trusted checkout and
-   OpenSSL, then let it verify and extract the archive:
+   Get the publisher key through an independent authenticated channel. Replace
+   the example version and paths below. Use canonical absolute paths under a
+   [protected directory](docs/signed-release-archives.md#independent-verifier-bootstrap-helper).
+   Run the helper from a trusted checkout before executing the companion.
 
    ```sh
-   python3 scripts/release/verify-bootstrap-v4.py --openssl /usr/bin/openssl \
-     --trusted-key PUBLISHER.pem --manifest shapebox-vX.Y.Z-linux-amd64.manifest.json \
-     --signature shapebox-vX.Y.Z-linux-amd64.manifest.sig \
-     --companion shapebox-vX.Y.Z-linux-amd64.shapebox --version vX.Y.Z
-   ./shapebox-vX.Y.Z-linux-amd64.shapebox release extract --manifest … --signature … \
-     --archive shapebox-vX.Y.Z-linux-amd64.tar.gz --trusted-key PUBLISHER.pem \
-     --version vX.Y.Z --os linux --arch amd64 --destination NEW_DIRECTORY
+   version=v1.2.3
+   base="/PROTECTED/shapebox-$version-linux-amd64"
+   key=/PROTECTED/publisher.pem
+   python3 /TRUSTED/CHECKOUT/scripts/release/verify-bootstrap-v4.py --openssl /usr/bin/openssl \
+     --trusted-key "$key" --manifest "$base.manifest.json" --signature "$base.manifest.sig" \
+     --companion "$base.shapebox" --version "$version" &&
+   chmod u+x "$base.shapebox" &&
+   "$base.shapebox" release extract --manifest "$base.manifest.json" --signature "$base.manifest.sig" \
+     --archive "$base.tar.gz" --trusted-key "$key" --version "$version" \
+     --os linux --arch amd64 --destination /PROTECTED/new-release
    ```
 
 2. **Set up the control plane** ([install §2](docs/operator/install.md#2-control-plane),
@@ -169,10 +174,10 @@ installed-host tests need a Linux KVM host. CI runs every test on Linux.
    configuration with the database URL in a separate owner-only file, then:
 
    ```sh
-   shapebox node-ca-init --directory NEW_PRIVATE_DIR          # node certificate issuer
+   shapebox node-ca-init --directory /ABSOLUTE/PRIVATE/node-ca          # node certificate issuer
    shapebox execution-key-init --key-file /ABSOLUTE/PRIVATE/execution.key
    shapebox db migrate --config FILE                          # with the recommended database role split
-   shapebox bootstrap --config FILE --token-file NEW_FILE     # single-use administrator setup token
+   shapebox bootstrap --config FILE --token-file /ABSOLUTE/PRIVATE/bootstrap.token     # single-use administrator setup token
    control-plane --config FILE --terminal-relay --desktop-relay --file-stream-relay
    ```
 

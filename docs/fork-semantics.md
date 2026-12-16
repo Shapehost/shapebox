@@ -23,6 +23,13 @@ device state; see [Android limitations and fork](android-limitations-and-fork.md
 > is reset: machine-id, hostname, D-Bus machine-id, systemd random seed and SSH
 > host keys. Memory and running processes are not copied.
 
+## Before taking a snapshot for a fork
+
+Confirm with your operator that the source machine's artifact policy pins an
+immutable initramfs (`initrd`) before capture. A snapshot can succeed without
+this pin, but both snapshot restore and publication restore will refuse it.
+Publishing the snapshot cannot add the missing pin.
+
 ## What a fork copies
 
 A snapshot is taken only from a **stopped** machine (`consistency: offline`).

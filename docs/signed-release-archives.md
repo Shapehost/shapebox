@@ -116,7 +116,10 @@ Every input path must be absolute and canonical, with no symlink components. All
 
 Verification does not defend against a malicious concurrent process with the same effective user or root replacing files after verification. Keep the companion and trusted key in the protected directory until execution, and do not treat the emitted path as an immutable file descriptor or a guarantee about a later reread.
 
-After independently authenticating the companion, the current CLI flags are:
+After independently authenticating the companion, grant owner execute
+permission on the verified file if needed with
+`chmod u+x /PROTECTED/shapebox-v1.2.3-linux-amd64.shapebox`.
+Then run both commands from the protected directory.
 
 ```text
 /PROTECTED/shapebox-v1.2.3-linux-amd64.shapebox release verify --manifest /PROTECTED/shapebox-v1.2.3-linux-amd64.manifest.json --signature /PROTECTED/shapebox-v1.2.3-linux-amd64.manifest.sig --archive /PROTECTED/shapebox-v1.2.3-linux-amd64.tar.gz --trusted-key /PROTECTED/publisher.pem --version v1.2.3 --os linux --arch amd64
