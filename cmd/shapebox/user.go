@@ -389,7 +389,16 @@ func printUserResult(out io.Writer, data json.RawMessage) error {
 	if decoder.Decode(&formatted) != nil || decoder.Decode(new(any)) != io.EOF {
 		return errors.New("invalid API result")
 	}
-	encoder := json.NewEncoder(out)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(formatted)
+	// Watch treats a successful emission as a complete snapshot, including
+	// the final operation result. Check the byte count as well as the error.
+	raw, err := json.MarshalIndent(formatted, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	n, err := out.Write(raw)
+	if err == nil && n != len(raw) {
+		return io.ErrShortWrite
+	}
+	return err
 }

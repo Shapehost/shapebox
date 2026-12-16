@@ -63,6 +63,84 @@ func TestUserResultPreservesCheckpointNumbers(t *testing.T) {
 	}
 }
 
+func watchTestArgs(t *testing.T, origin string) []string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	common := []string{"--origin", origin, "--dev-loopback", "--state-dir", dir}
+	login := append([]string{"login", "--email", "operator@example.test", "--password-stdin"}, common...)
+	if err = userCommandInput(login, strings.NewReader("password\n"), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	return append([]string{"watch", "--project", "p", "--operation", "op", "--timeout", "6s", "--interval", "1s"}, common...)
+}
+
+type shortWatchOutput struct {
+	writes int
+	err    error
+}
+
+func (w *shortWatchOutput) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writes == 2 {
+		return len(p) / 2, w.err
+	}
+	return len(p), nil
+}
+
+func TestUserWatchRecoversAfterShortTerminalOutput(t *testing.T) {
+	t.Run("broken_pipe", func(t *testing.T) { checkWatchOutputRecovery(t, io.ErrClosedPipe, io.ErrClosedPipe) })
+	t.Run("silent_short_write", func(t *testing.T) { checkWatchOutputRecovery(t, nil, io.ErrShortWrite) })
+}
+
+func checkWatchOutputRecovery(t *testing.T, writeErr, want error) {
+	const path = "/v1/projects/p/operations/op"
+	var streams, reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/login":
+			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "session", Path: "/", HttpOnly: true})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "operator"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
+		case path:
+			reads.Add(1)
+			if streams.Load() == 0 {
+				io.WriteString(w, `{"ProjectID":"p","ID":"op","Status":"pending","Revision":0}`)
+			} else {
+				io.WriteString(w, `{"ProjectID":"p","ID":"op","Status":"succeeded","Revision":1}`)
+			}
+		case path + "/events":
+			streams.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "id: v1:cA:b3A:0\nevent: operation\ndata: {\"operation_id\":\"op\",\"type\":\"operation.requested\",\"revision\":0,\"created_at\":\"2026-12-14T00:00:00Z\"}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	args := watchTestArgs(t, server.URL)
+	short := shortWatchOutput{err: writeErr}
+	if err := userCommandInput(args, strings.NewReader(""), &short); err != want || short.writes != 2 {
+		t.Fatalf("truncated terminal output: writes=%d error=%v", short.writes, err)
+	}
+	// A new invocation must recover the terminal snapshot by GET alone.
+	var out bytes.Buffer
+	if err := userCommandInput(args, strings.NewReader(""), &out); err != nil {
+		t.Fatal(err)
+	}
+	var op struct {
+		Status   string
+		Revision int
+	}
+	if json.Unmarshal(out.Bytes(), &op) != nil || op.Status != "succeeded" || op.Revision != 1 || reads.Load() != 3 || streams.Load() != 1 {
+		t.Fatal("expected one recovered terminal snapshot without another stream")
+	}
+}
+
 // A pending operation may be canceled by the server while the watch is
 // reconnecting. This is a terminal result, distinct from canceling the client.
 func TestUserWatchCanceledOperationAfterReconnect(t *testing.T) {
@@ -111,21 +189,9 @@ func TestUserWatchCanceledOperationAfterReconnect(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	common := []string{"--origin", server.URL, "--dev-loopback", "--state-dir", dir}
-	login := append([]string{"login", "--email", "operator@example.test", "--password-stdin"}, common...)
-	if err = userCommandInput(login, strings.NewReader("password\n"), io.Discard); err != nil {
-		t.Fatal(err)
-	}
 	var out, diagnostic bytes.Buffer
-	args := append([]string{"watch", "--project", "p", "--operation", "op", "--timeout", "6s", "--interval", "1s"}, common...)
-	err = userCommandInput(args, strings.NewReader(""), &out)
+	args := watchTestArgs(t, server.URL)
+	err := userCommandInput(args, strings.NewReader(""), &out)
 	if err == nil || commandFailure(err, &diagnostic) != 1 || strings.TrimSpace(diagnostic.String()) != "operation ended: canceled" || streams.Load() != 2 {
 		t.Fatal("expected canceled terminal status", err, streams.Load())
 	}
