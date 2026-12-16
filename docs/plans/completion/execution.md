@@ -3979,3 +3979,9 @@ pointer geometry and checks session lifetime, quiet intervals and
 latency ranks. Three shuffled race runs passed 84 top-level test
 executions and vet passed. The loopback display supplies no installed
 latency baseline (M0-11). All four tasks remain in progress.
+
+[Joint clock checks](../../reports/s29-network-cycle-evidence-2026-12-14.md)
+at `3a814389e` passed 39 local tests. The controller and offline
+reviewer reject overlapping counter and writer probe intervals or a
+backward guest clock between them. Installed correction and session
+recovery remain open for M0-08.

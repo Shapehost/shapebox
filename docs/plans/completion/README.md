@@ -8,7 +8,7 @@ proceed while [32 retained markers](../../reports/release-n-profile-sequence-202
 lack the original evidence needed for safe teardown. Preserve the archives
 and keep lab01 off. The [four-owner inventory review](../../reports/joint-inventory-2026-12-16.md#four-owners-in-one-review)
 passed three times in a disposable fixture. It grants no permission to
-remove retained records. [Lab02 returned to its original off state](../../reports/desktop-rebuild-2026-12-15.md#lab-handback).
+remove retained records. On 15 December [lab02 returned to its original off state](../../reports/desktop-rebuild-2026-12-15.md#lab-handback).
 The CI guest remained running and the gate reopened. The separate [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md)
 confirmed the helper fix in #1069. Qualification failed at `ipv6-deny`.
 The enrolled node was revoked and the R8 guests were removed.
@@ -56,7 +56,11 @@ on `9545c0926` measured 73.203439 seconds between the first two heartbeats.
 The workload renewed qualification, stopped and was deleted. Automatic
 node recovery, teardown, reinstall and revocation passed. The guest,
 server and key were removed. The separate [native AMD64 Compose check](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md#native-compose-evidence) passed on the same source. The shared Linux window ended at 16:36 UTC
-on 15 December. A new window is required for further shared lab work.
+on 15 December. On 16 December a separate six-hour window began at
+08:51 UTC for image builds and cleanup only. The [first minimal image](../../reports/desktop-rebuild-2026-12-16.md#first-minimal-build)
+passed verification with the updated agent. No installed role was released.
+The window requires at least 100 GiB free and 30 GiB projected headroom
+after excluding only future growth of the powered-off lab01.
 
 The [Amsterdam inventory attempt](../../reports/lw18-provider-check-2026-12-15.md#amsterdam-order-and-cleanup)
 stopped when the provider rejected the second NVMe server for lack of
