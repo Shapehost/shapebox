@@ -4052,3 +4052,15 @@ used fixture entry points. No installed cycle ran.
   five times afterward. With `ac190afcc` validating the timing breakdown,
   93 combined Linux tests passed using tmpfs for root-owned bundles.
   OverlayFS alone refused the launcher's temporary-file operation.
+
+### Additional recovery and release evidence on 16 December
+
+The [AMD64 Compose inventory](../../reports/rel12-compose-postgres-2026-12-14.md#amd64-image-readback-on-16-december)
+at `599d88f5b` matched all 145 packages and the PostgreSQL executable
+against an independent read of the stopped container. The
+[restore rehearsal](../../reports/release-floor-restore-2026-12-16.md)
+at `dfa9f4f2c` recovered the security floor at backup time in three
+PostgreSQL runs. Later increases need independent evidence. The
+[U1 receipt review](../../runbooks/m3-installed-fault-matrix.md)
+at `9b2ac905f` refused 13 altered records. A timeout receipt cannot
+prove a pending write at service exit. BRW-25 remains open.

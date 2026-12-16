@@ -46,3 +46,10 @@ APT indexes and checksum list. The 4 GiB root digest changed from
 [15 December](evidence/desktop-rebuild-2026-12-15/check-a.txt).
 The 1 GiB data digest matched. This first check covers image contents
 only. No desktop session or guest workload ran.
+
+## Second minimal build
+
+At 09:36:33 UTC the monitor observed a successful exit for
+`candidate-csNuiDcw`. Its [verification record](evidence/desktop-rebuild-2026-12-16/check-n.txt)
+and the first minimal record report the same root and data digests.
+Each candidate passed its own checksum and embedded agent checks.
