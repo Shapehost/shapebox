@@ -53,8 +53,11 @@ func publicationRestoreAuthority(ctx context.Context, tx *sql.Tx, c Command) err
 		return ErrConflict
 	}
 
+	// The target staging hold pins the published disks during import.
+	// Wait for any pending release and keep the live row locked through
+	// grant commit, without acquiring a lock on the source node.
 	var held bool
-	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM publication_restore_references WHERE operation_id=$1 AND machine_id=$2 AND node_id=$3 AND project_id=$4 AND publication_id=$5 AND staging_mib=$6 AND released_at IS NULL)`, c.OperationID, c.MachineID, c.NodeID, c.RestoreProjectID, c.PublicationRestore.PublicationID, PublicationStagingMiB).Scan(&held); e != nil {
+	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM publication_restore_references WHERE operation_id=$1 AND machine_id=$2 AND node_id=$3 AND project_id=$4 AND publication_id=$5 AND staging_mib=$6 AND released_at IS NULL FOR SHARE)`, c.OperationID, c.MachineID, c.NodeID, c.RestoreProjectID, c.PublicationRestore.PublicationID, PublicationStagingMiB).Scan(&held); e != nil {
 		return e
 	}
 	if !held {
