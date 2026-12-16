@@ -39,6 +39,13 @@ copy inserted into the root tree. Compare disk digests only to those exact
 prelaunch images. A rebuild or a boot can change the bytes. A missing
 summary, including a failure before a run ID is allocated, gives no pass.
 
+After network setup and before starting jailer, the harness rechecks the
+four setup files, runtime binaries and four launch files against the
+earlier hashes. It also checks that the run cgroup is still absent.
+A mismatch stops the launch. The hashes describe observations at check
+time. Keep the staging area exclusive throughout the run because these
+checks cannot prevent a later replacement.
+
 ### Cleanup
 
 If the cgroup still holds a process, cannot be inspected or remains

@@ -123,12 +123,16 @@ def present(path):
     return True
 
 
+def verify_inputs(directory, pins, label):
+    for name, expected in pins.items():
+        if digest(directory / name) != expected:
+            raise RuntimeError(label + ' checksum mismatch: ' + name)
+
+
 def boot(options, lock):
     require_lab()
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    for name, expected in PINS.items():
-        if digest(RUNTIME / name) != expected:
-            raise RuntimeError('Runtime checksum mismatch: ' + name)
+    verify_inputs(RUNTIME, PINS, 'Runtime')
     if digest(BUSYBOX) != BUSYBOX_SHA:
         raise RuntimeError('BusyBox checksum mismatch')
     manifest_bytes = Path(__file__).with_name('artifacts.json').read_bytes()
@@ -231,6 +235,13 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
                '--cgroup', 'memory.max=805306368', '--cgroup', 'cpu.max=100000 100000',
                '--cgroup', 'pids.max=64', '--', '--config-file', '/config.json', '--api-sock', '/api.socket']
         with open(report_dir / 'serial.log', 'wb') as serial:
+            # Staging and network setup can outlive the initial checks. Do
+            # not launch on changed bytes or claim a leaf created meanwhile.
+            verify_inputs(jail, result['prelaunch_sha256'], 'Launch file')
+            verify_inputs(Path(__file__).parent, staged, 'Harness')
+            verify_inputs(RUNTIME, PINS, 'Runtime')
+            if present(cg):
+                raise RuntimeError('Run cgroup appeared during setup')
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=serial, stderr=subprocess.STDOUT)
             deadline = time.monotonic() + 45
             while time.monotonic() < deadline:
