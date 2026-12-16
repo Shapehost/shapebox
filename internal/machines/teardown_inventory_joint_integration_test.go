@@ -418,6 +418,51 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatalf("custody drift at read %d: %d reads and %d signatures", tc.read, reads, signs)
 			}
 		}
+		// Keep the commitment valid while the original installation or one
+		// of the two administrators changes during the last custody read
+		// before signing (2) or returning the signed response (4).
+		for _, change := range []string{"installation", "administrator"} {
+			for _, tc := range []struct{ read, signs int }{{2, 0}, {4, 1}} {
+				var fresh [32]byte
+				rand.Read(fresh[:])
+				if fresh == [32]byte{} || seen[fresh] {
+					t.Fatal("missing fresh plan challenge")
+				}
+				seen[fresh] = true
+				reads, signs := 0, 0
+				drift := func(ctx context.Context) ([32]byte, error) {
+					pin, err := readCommitment(ctx)
+					reads++
+					if reads == tc.read {
+						if err != nil || pin != original {
+							t.Fatal("expected original custody before drift", err)
+						}
+						if change == "installation" {
+							scope.Installation.DataIdentity[0] ^= 1
+						} else {
+							setAdmin(false)
+						}
+					}
+					return pin, err
+				}
+				countSign := func(ctx context.Context, b []byte) ([]byte, error) {
+					signs++
+					return sign(ctx, b)
+				}
+				got, sig, failure := refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), countSign, fresh, reviewed, drift)
+				if reads >= tc.read {
+					if change == "installation" {
+						scope.Installation = installation
+					} else {
+						setAdmin(true)
+					}
+				}
+				if reads != tc.read || signs != tc.signs || failure != ErrConflict || got != (teardownproof.PairedRevalidation{}) || sig != nil || ctx.Err() != nil {
+					t.Errorf("%s drift at custody read %d: %d reads, %d signatures, error %v, response returned %t", change, tc.read, reads, signs, failure, sig != nil)
+				}
+				probe(readCommitment, sign, true)
+			}
+		}
 		// Corrupt the signed commitment in place, then lose the signature
 		// during signing. Only the original complete record may recover.
 		envelope, err := os.ReadFile(custody.path)
