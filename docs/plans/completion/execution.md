@@ -4175,3 +4175,17 @@ Go event stream tests under the race detector passed. At `10a2b9e44`
 all six offline account comparison tests passed. At `7eadfd4e9` all
 41 source comparison tests passed and the [public release comparison](../../reports/public-release-87927b25-2026-12-16.md#public-source-comparison)
 matched all five executables to their dependency inventories.
+
+### Stop and recovery verification on 16 December
+
+The [pending stop checks](../../reports/m2-lifecycle-review-2026-12-14.md)
+require the admitted operation and reservation before releasing compute.
+A resumed machine retained its storage holds and replayed the historical
+stop after cleanup. The [local restore repeat](../../reports/machines-recovery-matrix-2026-12-16.md#repeat-with-loopback-postgresql)
+covered the two database outage cases and a disposable managed restore.
+
+At `72f084342` seven recovery account tests passed, including collection
+under restricted PostgreSQL grants. At `35b45c22d` all 46 release source
+tests passed. The [offline comparison](../../reports/m7-05-go-notices-2026-12-16.md#offline-build-information)
+verified 24 module ZIPs and 28 attributions across 12 distinct texts.
+Installed recovery and production signing remain open.
