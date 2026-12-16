@@ -239,9 +239,10 @@ var Actions = map[string]Spec{
 	"reboot.collect.repair":         {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"generation": Int, "repair_sha256": String}},
 
 	// Guest access whose record is pruned or overwritten today (design §1.3).
-	"exec.start":      {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"exec_id": String, "command_sha256": String}},
-	"terminal.attach": {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"terminal_session_id": String, "attachment_id": String}},
-	"preview.attach":  {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"preview_route_id": String, "browser_session_id": String, "attachment_id": String}},
+	"exec.start":               {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"exec_id": String, "command_sha256": String}},
+	"terminal.attach":          {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"terminal_session_id": String, "attachment_id": String}},
+	"preview.customer.reserve": {TargetKind: "preview_binding", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int}},
+	"preview.attach":           {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"preview_route_id": String, "browser_session_id": String, "attachment_id": String}},
 }
 
 // operatorDetails are the details of a checkpoint operator admission.
