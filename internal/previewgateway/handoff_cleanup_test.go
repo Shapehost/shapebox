@@ -24,27 +24,37 @@ import (
 // and that no pairing, slot or attachment is left behind.
 
 type handoffNode struct {
-	peer       net.Conn      // node end of the delivered data connection
-	peerClosed chan struct{} // closed when the gateway end was closed
-	closeSeen  chan bool     // per Close request: was the data connection already closed?
+	peer       net.Conn                // node end of the delivered data connection
+	peerClosed chan struct{}           // closed when the gateway end was closed
+	closeSeen  chan bool               // per Close request: was the data connection already closed?
+	renewed    chan guestpreview.Renew // reported after the matching response is written
 	done       chan struct{}
 }
 
-func startHandoffNode(t *testing.T, ctx context.Context, broker *previewrelay.Broker) *handoffNode {
-	t.Helper()
-	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func handoffControl(ctx context.Context, broker *previewrelay.Broker) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{previewrelay.ControlProtocol}})
 		if e != nil {
 			return
 		}
 		broker.ServeNode(ctx, "node-a", &x509.Certificate{}, c, func(context.Context) error { return nil })
-	}))
+	})
+}
+
+func startHandoffNode(t *testing.T, ctx context.Context, broker *previewrelay.Broker) *handoffNode {
+	t.Helper()
+	control := httptest.NewServer(handoffControl(ctx, broker))
 	t.Cleanup(control.Close)
 	ws, _, e := websocket.Dial(ctx, control.URL, &websocket.DialOptions{Subprotocols: []string{previewrelay.ControlProtocol}})
 	if e != nil {
 		t.Fatal(e)
 	}
-	n := &handoffNode{peerClosed: make(chan struct{}), closeSeen: make(chan bool, 4), done: make(chan struct{})}
+	return runHandoffNode(t, ctx, broker, ws, time.Time{})
+}
+
+func runHandoffNode(t *testing.T, ctx context.Context, broker *previewrelay.Broker, ws *websocket.Conn, acknowledgeAfter time.Time) *handoffNode {
+	t.Helper()
+	n := &handoffNode{peerClosed: make(chan struct{}), closeSeen: make(chan bool, 4), renewed: make(chan guestpreview.Renew, 1), done: make(chan struct{})}
 	gatewayEnd, peer := net.Pipe()
 	n.peer = peer
 	go func() {
@@ -79,12 +89,22 @@ func startHandoffNode(t *testing.T, ctx context.Context, broker *previewrelay.Br
 					n.closeSeen <- false
 				}
 			}
+			if q.Renew != nil {
+				time.Sleep(time.Until(acknowledgeAfter))
+			}
 			if previewrelay.WriteJSON(ctx, ws, previewrelay.Response{ID: q.ID, RequestSHA256: hash, OK: true}) != nil {
 				return
 			}
+			if q.Renew != nil {
+				select {
+				case n.renewed <- *q.Renew:
+				case <-ctx.Done():
+					return
+				}
+			}
 		}
 	}()
-	if e = ws.Ping(ctx); e != nil {
+	if e := ws.Ping(ctx); e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { ws.CloseNow(); peer.Close(); <-n.done })

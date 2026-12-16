@@ -14,6 +14,32 @@ type customerRoute struct {
 	expires                          time.Time
 }
 
+func (c *customerConnection) routeDeadline(route customerRoute) time.Time {
+	started := time.Now()
+	now := c.listener.now()
+	s := c.listener.active.Load()
+	if s == nil || s.revision != c.revision || !s.valid(now) {
+		return time.Time{}
+	}
+	return started.Add(min(route.expires.Sub(now), s.end.Sub(now)))
+}
+
+func (c *customerConnection) closeRoute(cancel context.CancelFunc) {
+	cancel()
+	c.conn.NetConn().Close()
+}
+
+// Bound both checks together. The timer tears down the connection even
+// when a verifier ignores cancellation and eventually reports success.
+func (c *customerConnection) checkTraffic(ctx context.Context, stop context.CancelFunc, route customerRoute, authorized func(context.Context) bool) (time.Time, bool) {
+	deadline := time.Now().Add(500 * time.Millisecond)
+	alarm := time.AfterFunc(time.Until(deadline), stop)
+	valid := ctx.Err() == nil && authorized != nil && authorized(ctx) && ctx.Err() == nil &&
+		c.checkRoute(route.project, route.machine, route.key, route.generation, route.authority) == nil &&
+		c.listener.now().Before(route.expires)
+	return deadline, alarm.Stop() && valid && time.Now().Before(deadline) && ctx.Err() == nil
+}
+
 // monitorIdle owns a dedicated connection until cancellation or refusal.
 // The caller still checks each traffic batch separately. It supplies the
 // matching attachment's cancellation function and current authority check.
@@ -21,31 +47,18 @@ type customerRoute struct {
 // The timer does not wait for them before cancelling the attachment.
 // Close the transport directly: a TLS close alert can block behind a write.
 func (c *customerConnection) monitorIdle(parent context.Context, route customerRoute, authorized func(context.Context) bool, cancel context.CancelFunc) {
-	started := time.Now()
-	now := c.listener.now()
-	s := c.listener.active.Load()
-	remaining := route.expires.Sub(now)
-	if s == nil || s.revision != c.revision || !s.valid(now) || remaining <= 0 || authorized == nil {
-		cancel()
-		c.conn.NetConn().Close()
-		return
-	}
-	ctx, stop := context.WithDeadline(parent, started.Add(min(remaining, s.end.Sub(now))))
+	ctx, stop := context.WithDeadline(parent, c.routeDeadline(route))
 	closed := make(chan struct{})
 	context.AfterFunc(ctx, func() {
-		cancel()
-		c.conn.NetConn().Close()
+		c.closeRoute(cancel)
 		close(closed)
 	})
 	defer func() { stop(); <-closed }()
 	// Budget the check and the interval together. Cancellation and the
 	// deadline close the transport even if a database call stalls.
 	for ctx.Err() == nil {
-		start := time.Now()
-		deadline := start.Add(500 * time.Millisecond)
-		alarm := time.AfterFunc(time.Until(deadline), stop)
-		valid := authorized(ctx) && ctx.Err() == nil && c.checkRoute(route.project, route.machine, route.key, route.generation, route.authority) == nil
-		if !alarm.Stop() || !valid || !time.Now().Before(deadline) || !c.listener.now().Before(route.expires) {
+		deadline, valid := c.checkTraffic(ctx, stop, route, authorized)
+		if !valid {
 			return
 		}
 		select {

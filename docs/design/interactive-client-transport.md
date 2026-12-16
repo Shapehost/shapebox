@@ -92,6 +92,10 @@ deadline. A timeout cancels the request even if the store has yet to
 return. A separate timer enforces the last lease acknowledged by the
 node, even when the relay sets a later socket write deadline. A renewal
 must finish before that lease expires. Cleanup joins outstanding work.
+The [renewal test](../../internal/previewgateway/renewal_test.go) uses a
+simulated clock and relay. With the original lease ending at 12 seconds,
+an acknowledgement at 11 seconds keeps traffic open until the new
+16-second deadline. One at 13 seconds cannot reopen the attachment.
 
 Each check adds a database
 transaction. Measure latency and database load under the planned workload

@@ -218,7 +218,7 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 	}
 	handshake(hostA, renewedDER)
 	// Keep two connections open across withdrawal and a new publication.
-	open := func(project string, generation int64, port string, rotate bool) (*customerConnection, string) {
+	open := func(project string, generation int64, port string, rotate bool) (*customerConnection, *tls.Conn, string) {
 		t.Helper()
 		host, err := sites.byProject[project].RouteHost(project, a, "app")
 		if err != nil {
@@ -253,11 +253,15 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 		if err := c.checkRoute(project, a, "app", generation, authority); (err != nil) != rotate {
 			t.Fatalf("rotation=%v route error=%v", rotate, err)
 		}
-		return c, authority
+		return c, client, authority
 	}
-	testCustomerIdle(t, start, a, func() (*customerConnection, string) { return open(a, 11, "", false) })
-	left, leftHost := open(a, 11, "", false)
-	right, rightHost := open(b, 22, ":8443", false)
+	testCustomerBatch(t, start, a, func() (*customerConnection, *tls.Conn, string) { return open(a, 11, "", false) })
+	testCustomerIdle(t, start, a, func() (*customerConnection, string) {
+		c, _, authority := open(a, 11, "", false)
+		return c, authority
+	})
+	left, _, leftHost := open(a, 11, "", false)
+	right, _, rightHost := open(b, 22, ":8443", false)
 	for _, err := range []error{
 		left.checkRoute(b, a, "app", 22, rightHost),
 		left.checkRoute(a, b, "app", 11, leftHost),
@@ -287,7 +291,7 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 		t.Fatal("old connection survived publication")
 	}
 	open(b, 22, ":8443", true)
-	right, rightHost = open(b, 22, ":8443", false)
+	right, _, rightHost = open(b, 22, ":8443", false)
 	current := listener.current
 	listener.current = func(project, origin string, generation int64) bool {
 		listener.current = current
@@ -299,7 +303,7 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 	if right.checkRoute(b, a, "app", 22, rightHost) == nil {
 		t.Fatal("publication changed during review")
 	}
-	right, rightHost = open(b, 22, ":8443", false)
+	right, _, rightHost = open(b, 22, ":8443", false)
 	now = end
 	if right.checkRoute(b, a, "app", 22, rightHost) == nil {
 		t.Fatal("expired connection accepted")
