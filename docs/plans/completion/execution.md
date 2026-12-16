@@ -3456,3 +3456,12 @@ and revoking the node each returned HTTP 403 with `unauthorized`.
 The database still contained just the redeemed and withdrawn tickets.
 The local HTTPS fixture uses synthetic qualification. Installed R5 and
 its screenshot evidence remain open.
+
+### Stream recovery on 16 December
+
+The [stream report](../../reports/stream-recovery-2026-12-16.md)
+covers server and CLI interruption at an operation event, file retries
+after a lost commit reply and distinct desktop closure reasons.
+The gateway expiry test ran separately. Installed proxy, guest and
+browser checks remain open. The browser packages require a separate
+post-merge review before changing the installed pins.

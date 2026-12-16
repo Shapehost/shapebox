@@ -245,6 +245,20 @@ an absent local output. Local retry metadata contains only identity/digest,
 never file bytes or caller paths. Transfer metadata is printed before long I/O
 so cancellation or a lost reply can be followed by status/Release.
 
+For a retry, keep the same private state directory and request name.
+The CLI saves the admitted transfer ID and the command and descriptor
+digests as they become available. After a lost reply it checks them
+before accepting an existing commit. A mismatch stops the command.
+Inspect the original transfer by ID before attempting further work.
+Do not delete the record or choose a new request name to bypass a
+mismatch.
+
+Existing stream records keep their request key. They can only establish
+bindings from the first validated response after upgrade. Older CLI
+versions that reject unknown private state fields cannot reuse an
+upgraded stream record. Use the current CLI to finish the transfer.
+See the [retry evidence](reports/stream-recovery-2026-12-16.md#file-transfers).
+
 Focused source tests cover stable descriptor/path replacement, bounds/symlink/
 cancellation, local atomic create-only output and partial cleanup/substitution,
 metadata-only lost-reply identity and real binary WebSocket upload/download with

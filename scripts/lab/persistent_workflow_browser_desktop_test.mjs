@@ -4,6 +4,7 @@
 // whose desktop models the actual Xfce image (no Alt+F2 launcher). Not guest or
 // M3 acceptance; the Docker measurement is m3_browser_executor/memory_probe.py.
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
@@ -12,7 +13,7 @@ import {mkdir,mkdtemp,realpath,chmod,writeFile,readFile,readdir,rm} from 'node:f
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {loadBrowser} from './snapshot_recovery_browser.mjs';
-import {BrowserAdapter,requiredChecks,changedCells,noiseMask,largestRegion,regionBox,sanitizeError,failureClassification,desktopTiming,launchStrategies,dockTerminal} from './persistent_workflow_browser.mjs';
+import {BrowserAdapter,socketObserver,requiredChecks,changedCells,noiseMask,largestRegion,regionBox,sanitizeError,failureClassification,desktopTiming,launchStrategies,dockTerminal} from './persistent_workflow_browser.mjs';
 
 const hex=()=>randomBytes(16).toString('hex'),sha=b=>createHash('sha256').update(b).digest('hex');
 const json=async path=>JSON.parse(await readFile(path,'utf8'));
@@ -231,6 +232,56 @@ test('a crash rejects a hung stage at once and the abandoned work cannot advance
   // The hung call returning later cannot move the abandoned phase forward.
   resume();await new Promise(done=>setImmediate(done));assert.equal(adapter.stage,'failed');
  }finally{await rm(dir,{recursive:true});}
+});
+
+// Execute the same page functions without a clock delay or an installed guest.
+test('viewer and revocation evidence requires an open stream and the matching gateway close',async()=>{
+ const adapter=new BrowserAdapter();
+ function fixture(code,reason){
+  let sends=0,deletes=0;
+  class Socket{
+   static OPEN=1;
+   readyState=1;
+   listeners={};
+   addEventListener(name,fn){this.listeners[name]=fn;}
+   finish(){this.readyState=3;this.listeners.close({code,reason});}
+   send(bytes){assert.deepEqual([...bytes],[4,1,0,0,0,0,0,65]);sends++;this.finish();}
+   close(){this.finish();}
+  }
+  const scope={WebSocket:Socket};
+  scope.window=scope;
+  runInNewContext('('+socketObserver.toString()+')()',scope);
+  const socket=new scope.WebSocket('wss://example.test/desktops/1/attach');
+  socket.listeners.open();
+  scope.fetch=async path=>{
+   if(path==='/v1/session')return {status:200,json:async()=>({csrf:'fixture'})};
+   deletes++;socket.finish();return {status:200,json:async()=>({})};
+  };
+  const page={
+   evaluate:(fn,arg)=>runInNewContext('('+fn.toString()+')(arg)',{...scope,arg}),
+   waitForFunction:(fn,arg)=>assert(page.evaluate(fn,arg)),
+  };
+  const revoke=async()=>{
+   await adapter.api(page,'/desktops/1','DELETE',{},0);
+   await adapter.checkDesktopClose(page,0,'revoked');
+  };
+  return {page,socket,revoke,counts:()=>[sends,deletes]};
+ }
+ for(const [code,reason] of [[1006,''],[4001,'idle_timeout'],[4003,'invalid'],[4403,'invalid']]){
+  await assert.rejects(adapter.probeViewer(fixture(code,reason).page,0),/unexpected desktop closure/);
+  await assert.rejects(fixture(code,reason).revoke(),/unexpected desktop closure/);
+ }
+ await assert.rejects(fixture(4003,'relay_ended').revoke(),/unexpected desktop closure/);
+ await assert.rejects(adapter.probeViewer(fixture(4403,'revoked').page,0),/unexpected desktop closure/);
+ for(const early of [s=>{s.readyState=2;},s=>s.finish(),s=>s.close()]){
+  const view=fixture(4003,'relay_ended'),control=fixture(4403,'revoked');
+  early(view.socket);early(control.socket);
+  await assert.rejects(adapter.probeViewer(view.page,0),/closed before viewer input/);
+  await assert.rejects(control.revoke(),/closed before revoke/);
+  assert.deepEqual(view.counts(),[0,0]);assert.deepEqual(control.counts(),[0,0]);
+ }
+ await adapter.probeViewer(fixture(4003,'relay_ended').page,0);
+ await fixture(4403,'revoked').revoke();
 });
 
 // The control plane grants one live desktop attachment per machine across every

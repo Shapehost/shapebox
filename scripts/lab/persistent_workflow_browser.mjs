@@ -145,7 +145,10 @@ export function socketObserver(){
  // prototype channel properties. Observation must not change that contract.
  window.WebSocket=new Proxy(Native,{construct(target,args){
   const socket=new target(...args);const record={socket,url:String(args[0]),protocol:args[1],clientClose:false,closed:false,opened:false,messages:0};window.__workflowSockets.push(record);
-  socket.addEventListener('open',()=>{record.opened=true;record.openedAt=Date.now();});socket.addEventListener('message',()=>record.messages++);socket.addEventListener('close',e=>{record.closed=true;record.closedAt=Date.now();record.closeCode=e.code;});
+  socket.addEventListener('open',()=>{record.opened=true;record.openedAt=Date.now();});socket.addEventListener('message',()=>record.messages++);socket.addEventListener('close',e=>{record.closed=true;record.closedAt=Date.now();record.closeCode=e.code;
+   // Retain only the fixed gateway outcomes, never arbitrary peer text.
+   record.relayEnded=e.code===4003&&e.reason==='relay_ended';
+   record.revoked=e.code===4403&&e.reason==='revoked';});
   const close=socket.close.bind(socket);socket.close=(...values)=>{if(!record.closed)record.clientClose=true;return close(...values);};return socket;
  }});
 }
@@ -266,7 +269,13 @@ export class BrowserAdapter{
  armCrash(){this.aborted=null;this.crashSignal=new Promise((_,reject)=>{this.rejectCrash=reject;});this.crashSignal.catch(()=>{});if(this.crashes>0){this.aborted=killed(this.crashSource??'earlier');this.rejectCrash(this.aborted);}}
  watch(page){page.on('crash',()=>{this.crashed.add(page);this.abort('renderer_crash');});page.on('close',()=>{if(!this.closed&&!this.released.has(page)&&!this.crashed.has(page))this.abort('page_closed');});}
  attach(browser){this.browser=browser;browser.on('disconnected',()=>{if(!this.closed){this.disconnected=true;this.abort('browser_disconnected');}});}
- async api(page,path,method='GET',body){return page.evaluate(async({path,method,body})=>{const headers={};if(method!=='GET'){const s=await fetch('/v1/session',{credentials:'same-origin'});if(s.status!==200)return {status:s.status};const v=await s.json();headers['X-CSRF-Token']=v.csrf;headers['Content-Type']='application/json';}const r=await fetch(path,{method,headers,credentials:'same-origin',body:body===undefined?undefined:JSON.stringify(body)});let data=null;try{data=await r.json();}catch{}return {status:r.status,data};},{path,method,body});}
+ async api(page,path,method='GET',body,desktopIndex){return page.evaluate(async({path,method,body,desktopIndex})=>{const headers={};if(method!=='GET'){const s=await fetch('/v1/session',{credentials:'same-origin'});if(s.status!==200)return {status:s.status};const v=await s.json();headers['X-CSRF-Token']=v.csrf;headers['Content-Type']='application/json';}
+  // A desktop may have closed while we fetched the CSRF token.
+  if(desktopIndex!==undefined){
+   const r=window.__workflowSockets[desktopIndex];
+   if(!r||r.closed||r.clientClose||r.socket.readyState!==WebSocket.OPEN)throw Error('desktop closed before revoke');
+  }
+  const r=await fetch(path,{method,headers,credentials:'same-origin',body:body===undefined?undefined:JSON.stringify(body)});let data=null;try{data=await r.json();}catch{}return {status:r.status,data};},{path,method,body,desktopIndex});}
  async setup(q){
   const sessions={};for(const role of ['operator','viewer','foreign'])sessions[role]=await tlsSession(q,role);
   const {chromium}=await this.loader(process.env.AGENTS_CLOUD_PLAYWRIGHT_MODULE);
@@ -429,6 +438,22 @@ export class BrowserAdapter{
   }
  }
  async connectDesktop(page,q,mode,released=null){await this.row(page,q).getByRole('button',{name:mode==='view'?'View desktop':'Control desktop',exact:true}).click();await this.attachDesktop(page,released);await page.locator('#desktop-screen canvas').waitFor();const c=await this.currentDesktop(page);assert(c&&c.messages>0,'desktop has no real framebuffer stream');return c;}
+ async checkDesktopClose(page,index,outcome){
+  await this.closedSocket(page,index);
+  assert(await page.evaluate(({index,outcome})=>{
+   const r=window.__workflowSockets[index];
+   return !r.clientClose&&r[outcome]===true;
+  },{index,outcome}),'unexpected desktop closure');
+ }
+ async probeViewer(page,index){
+  await page.evaluate(index=>{
+   const r=window.__workflowSockets[index];
+   // send() silently drops input once a WebSocket is closing or closed.
+   if(!r||r.closed||r.clientClose||r.socket.readyState!==WebSocket.OPEN)throw Error('desktop closed before viewer input');
+   r.socket.send(new Uint8Array([4,1,0,0,0,0,0,65]));
+  },index);
+  await this.checkDesktopClose(page,index,'relayEnded');
+ }
  async closedSocket(page,index,unsolicited=false,notBefore=0){await page.waitForFunction(({index,unsolicited,notBefore})=>{const r=window.__workflowSockets[index];return r?.closed&&r.closedAt>=notBefore&&(!unsolicited||!r.clientClose);},{index,unsolicited,notBefore},{timeout:20000});}
  async terminalPersistence(page,q,checks){
   this.stage='terminal_persistence';await this.terminal(page,q);checks.terminal_authenticated=true;
@@ -487,8 +512,8 @@ export class BrowserAdapter{
   // one attachment per machine there is no concurrent operator stream to keep.
   this.stage='viewer_gateway_refusal';await page.locator('#desktop-disconnect').click();await this.closedSocket(page,control.index);const operatorReleased=Date.now();
   await this.select(viewer,q);const view=await this.connectDesktop(viewer,q,'view',operatorReleased);checks.viewer_rendered=true;
-  let viewerClosed;this.negative=true;try{await viewer.evaluate(index=>window.__workflowSockets[index].socket.send(new Uint8Array([4,1,0,0,0,0,0,65])),view.index);await this.closedSocket(viewer,view.index,true);viewerClosed=Date.now();checks.viewer_input_refused=true;}finally{this.negative=false;}
-  this.stage='desktop_revocation';await this.attachDesktop(page,viewerClosed);const restored=await this.currentDesktop(page);assert(restored&&restored.url===control.url&&restored.index!==control.index);control=restored;const path=new URL(control.url).pathname.replace(/\/attach$/,'');const revoked=await this.api(page,path,'DELETE',{});assert.equal(revoked.status,200);await this.closedSocket(page,control.index,true);checks.revocation_closed=true;
+  let viewerClosed;this.negative=true;try{await this.probeViewer(viewer,view.index);viewerClosed=Date.now();checks.viewer_input_refused=true;}finally{this.negative=false;}
+  this.stage='desktop_revocation';await this.attachDesktop(page,viewerClosed);const restored=await this.currentDesktop(page);assert(restored&&restored.url===control.url&&restored.index!==control.index);control=restored;const path=new URL(control.url).pathname.replace(/\/attach$/,'');const revoked=await this.api(page,path,'DELETE',{},control.index);assert.equal(revoked.status,200);await this.checkDesktopClose(page,control.index,'revoked');checks.revocation_closed=true;
  }
  async terminalBoundary(q,checks){
   this.stage='cross_project_terminal';
