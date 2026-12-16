@@ -3985,3 +3985,16 @@ at `3a814389e` passed 39 local tests. The controller and offline
 reviewer reject overlapping counter and writer probe intervals or a
 backward guest clock between them. Installed correction and session
 recovery remain open for M0-08.
+
+### Follow-up checks for boot and resume on 16 December
+
+- M0-02 at `4845fa563` rechecks staged files, runtime pins and cgroup
+  absence before launch. The smoke and XFS suites passed 22 local tests.
+  Staging still requires exclusive access.
+- M0-09 at `effae7a0f` separates [guest activation from packet qualification](../../reports/network-hundred-cycle-d03d-failure-2026-11-17.md#offline-review-of-resume-13-on-16-december).
+  Three race runs passed the generation 13 regression. The original
+  failure remains unexplained.
+- M0-10 at `a41031e7a` checks [viewer receipts](../../runbooks/android-managed-acceptance.md)
+  against each read and resume. The Android acceptance package passed
+  locally, including invalid frame times at simulated cycles 1 and 100.
+  Installed Android cycles remain outstanding.
