@@ -108,6 +108,9 @@ var Actions = map[string]Spec{
 	// (node.capacity.set).
 	"node.maintenance.set": {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"from_mode": String, "to_mode": String, "sequence": Int}},
 
+	// The two administrators approved this exact cross-project disclosure.
+	"node.inventory.export": {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"second_admin_id": String, "install_plan_sha256": String, "inventory_sha256": String, "approval_sha256": String}},
+
 	// Node-service upgrade §4.3. All four events target the node and link
 	// by the exact envelope digest. A successful report records the receipt
 	// even for a failed rollback or an already voided authorization.
@@ -347,6 +350,20 @@ func validate(e Event) (Spec, error) {
 			}
 		default:
 			return Spec{}, fmt.Errorf("%w: %s details %q", ErrInvalidEvent, e.Action, k)
+		}
+	}
+	if e.Action == "node.inventory.export" {
+		second, _ := e.Details["second_admin_id"].(string)
+		if e.expected == nil || e.expected.schema == "" || e.expected.seq < 1 || e.expected.hash == [32]byte{} ||
+			e.window == nil || !e.window.end.After(e.window.start) || e.window.end.Sub(e.window.start) > 5*time.Minute ||
+			!e.PlatformAdmin || second == "" || second == e.ActorID || e.ProjectID != "" || e.TargetID == "" || !upgradeDigestPattern.MatchString(e.OperationID) {
+			return Spec{}, ErrInvalidEvent
+		}
+		for _, k := range []string{"install_plan_sha256", "inventory_sha256", "approval_sha256"} {
+			d, _ := e.Details[k].(string)
+			if !upgradeDigestPattern.MatchString(d) {
+				return Spec{}, ErrInvalidEvent
+			}
 		}
 	}
 	if strings.HasPrefix(e.Action, "node.upgrade.") && !validUpgradeEvent(e, spec) {

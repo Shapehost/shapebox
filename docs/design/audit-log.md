@@ -226,6 +226,11 @@ for the first release, keyed to §1:
   `quota.publication.set`, `quota.machine.set`, `node.capacity.set`, `template.register`,
   `artifact_policy.create`, `artifact_policy.revoke`, `transition_policy.create`,
   `transition_policy.revoke`, `node.maintenance.set`, `publication.collection.reassign`.
+  The private [two-administrator inventory gate](teardown-inventory-issuer.md#two-administrators-for-each-export)
+  records `node.inventory.export` before releasing a combined history.
+  The event targets one node and records the secondary administrator and
+  approval digests without copying the customer history. No live export
+  endpoint is installed.
 - **lifecycle:** `machine.create`, `machine.stop`, `machine.start`, `machine.delete`,
   `machine.suspend`, `machine.resume`, `checkpoint.discovery.cancel`,
   `checkpoint.resume.abort`, `checkpoint.damage.fence`, `checkpoint.machine.delete`,

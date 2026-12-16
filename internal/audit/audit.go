@@ -72,6 +72,8 @@ var (
 	ErrIsolation = errors.New("audit: transaction must be READ COMMITTED")
 	// ErrHeadHeld is a second head acquisition in one transaction.
 	ErrHeadHeld = errors.New("audit: chain head already acquired in this transaction")
+	// ErrHeadChanged means a reviewed audit prefix no longer ends at the locked head.
+	ErrHeadChanged = errors.New("audit: reviewed head changed")
 	// ErrHeadBusy is the chain head lock timing out. It is retryable; the
 	// action's transaction is rolled back (fail closed, design §4.1 and Q11).
 	ErrHeadBusy = errors.New("audit: chain head busy")
@@ -99,6 +101,21 @@ type Event struct {
 	RequestID           string
 	Details             map[string]any
 	window              *commitWindow
+	expected            *expectedHead
+}
+
+type expectedHead struct {
+	schema string
+	seq    int64
+	hash   [32]byte
+}
+
+// WithExpectedHead requires the transaction to append immediately after
+// this independently reviewed prefix. The check runs under the recorder's
+// existing lock before the first event in the batch.
+func (e Event) WithExpectedHead(schema string, seq int64, hash [32]byte) Event {
+	e.expected = &expectedHead{schema, seq, hash}
+	return e
 }
 
 type commitWindow struct{ start, end time.Time }

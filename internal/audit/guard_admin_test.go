@@ -31,6 +31,7 @@ import (
 // A new administrator path without an entry fails the guard; so does an
 // entry whose action literal, recorder or read-only shape is gone.
 var adminSites = map[string]string{
+	"internal/machines/teardown_inventory_approval.go releaseTeardownExport":           "node.inventory.export",
 	"internal/machines/teardown_assignment_read.go readTeardownAssignmentsWithRefresh": "read: read-only audit and assignment preimages under an independent witness review",
 
 	"internal/machines/upgrade_maintenance.go lockUpgradeMaintenance": "read: locks the administrator, node and capacity for assessment without issuing an upgrade",
