@@ -1957,7 +1957,7 @@ class Runtime(Relocated):
         return ns
 
     def test_summary_enums_are_the_sources(self):
-        """The printed enums are exactly what the helper's diagnostic and the node's outcomes can emit."""
+        """Bind frozen observer enums and the exact later deny-table extension."""
         ns = self.enums()
         diag = (ROOT / 'internal/hostruntime/checkpoint_resume_diagnostic.go').read_text()
         body = diag[diag.index('func CheckpointResumeDiagnostic'):]
@@ -1987,7 +1987,17 @@ class Runtime(Relocated):
         classes = set(re.findall(r'class = "([a-z_]+)"', body)) | {'invalid_result'}
         self.assertEqual(ns['STAGES'], stages)
         self.assertEqual(ns['CLASSES'], classes)
-        self.assertEqual(ns['PROBES'], set(re.findall(r'"([a-z0-9-]+)"', probe_case)))
+        # REV_S3 predates the temporary deny counter table. Keep its observer
+        # frozen and bind both new labels to the current network probe.
+        network = (ROOT / 'internal/hostruntime/network_pool_linux.go').read_text()
+        extension = {'deny-probe-table', 'deny-probe-cleanup'}
+        self.assertTrue(ns['PROBES'].isdisjoint(extension))
+        if 'installDenyProbeTable(' in network:
+            for label in extension:
+                self.assertIn('result.FailedStage = "%s"' % label, network)
+        else:
+            extension = set()
+        self.assertEqual(ns['PROBES'] | extension, set(re.findall(r'"([a-z0-9-]+)"', probe_case)))
         tel = (ROOT / 'cmd/node-agent/telemetry.go').read_text()
         outcomes = re.search(r'var callOutcomes = \[\]string\{([^}]*)\}', tel).group(1)
         self.assertEqual(ns['OUTCOMES'], set(re.findall(r'"([a-z]+)"', outcomes)))

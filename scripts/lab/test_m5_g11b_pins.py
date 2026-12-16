@@ -113,7 +113,8 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', 'staged step-03 vmctl `vmctl
 # REV_S5 step 6b (#909) re-pinned the G3 tool and its test for release A5 (values in the release block
 # and the test's pins section only); its pins PR filled those two rows at #909's merge 160d0404 (the new
 # TOOL_SHA), so the set is empty again.
-AWAITING_PINS = frozenset()
+# CKP-01 updates only the G5 source parity test for the deny table labels.
+AWAITING_PINS = frozenset({'scripts/lab/test_m5_lab02_observe.py'})
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 

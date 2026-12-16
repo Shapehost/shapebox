@@ -45,3 +45,25 @@ func TestCheckpointResumeDiagnosticActualManagerRefusal(t *testing.T) {
 		t.Fatalf("profile refusal changed: %s %s %v", stage, class, err)
 	}
 }
+
+func TestCheckpointResumeDiagnosticDenyTable(t *testing.T) {
+	for _, label := range []string{"deny-probe-table", "deny-probe-cleanup"} {
+		for _, project := range []func(error) FailureCause{CheckpointResumeFailureCause, TransitionResumeFailureCause} {
+			failure := &CheckpointResumeFailure{Stage: "network_probe", Probe: label, Err: errors.New("SECRET")}
+			want := FailureCause{Version: FailureCauseVersion, Stage: "network_probe", Class: "unknown", Probe: label}
+			if got := project(failure); got != want || !got.Valid() {
+				t.Fatalf("unexpected projection for %s: %+v", label, got)
+			}
+			failure.Stage = "network_rebind"
+			want.Stage = failure.Stage
+			if project(failure).Probe != "" || want.Valid() {
+				t.Fatal("accepted deny probe outside network qualification")
+			}
+			failure.Stage, failure.Probe = "network_probe", label+"-extra"
+			want.Stage, want.Probe = failure.Stage, failure.Probe
+			if project(failure).Probe != "" || want.Valid() {
+				t.Fatal("accepted unlisted probe suffix")
+			}
+		}
+	}
+}
