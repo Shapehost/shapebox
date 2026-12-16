@@ -107,7 +107,7 @@ REL-14,high,fixed,G7,,G7,../../security/findings-register.md#rel-14,verify on im
 REL-15,medium,fixed,G7,,G7,../../security/findings-register.md#rel-15,verify on impact,
 REL-16,low,fixed,G7,,G7,../../security/findings-register.md#rel-16,verify on impact,
 REL-17,low,fixed,G7,,G7,../../security/findings-register.md#rel-17,verify on impact,
-INS-01,blocker,open,S03,L10,G1,../../security/findings-register.md#ins-01,Signed plan and locked memory observations checked. Installed upgrade outstanding.,../../design/node-service-upgrade.md
+INS-01,blocker,open,S03,L10,G1,../../security/findings-register.md#ins-01,Signed plan and locked memory observations checked. Installed upgrade outstanding. e1cfc2519 tested the data floor after an interrupted swap.,../../design/node-service-upgrade.md
 INS-02,high,open,S11,L03,G1,../../security/findings-register.md#ins-02,9ef971478 checks exact OIDC strength and authorized party names. Provider testing pending.,../../design/identity-access-matrix.md
 INS-03,high,open,S07,L18,G1,../../security/findings-register.md#ins-03,inventory reviewed - retain baseline status,../../reports/hardware-admission-2026-12-13.md
 INS-04,high,open,S16,L07,G1,../../security/findings-register.md#ins-04,pending,
@@ -191,7 +191,7 @@ BRW-12,low,open,S12,L02,G3,../../security/findings-register.md#brw-12,Fresh qual
 BRW-13,low,open,S20,L02,G3,../../security/findings-register.md#brw-13,Loopback terminal echo measured. Native input methods and installed targets pending.,../../reports/brw-13-terminal-echo-2026-12-14.md
 BRW-14,low,fixed,G3,,G3,../../security/findings-register.md#brw-14,verify on impact,
 BRW-15,low,open,S21,L17,G3,../../security/findings-register.md#brw-15,fixed for installed private warm wake only at 21481528e,execution.md#private-preview-and-release-evidence
-BRW-16,blocker,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-16,Pre-issued tickets and active sessions rejected locally after removal. Installed L03 pending.,../../reports/s20-membership-revocation-2026-12-14.md
+BRW-16,blocker,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-16,Pre-issued tickets and active sessions rejected locally after removal. Installed L03 pending. 7bb8adecd checked project-scoped exec removal with the same session on PostgreSQL.,../../reports/s20-membership-revocation-2026-12-14.md
 BRW-17,high,needs-lab-evidence,S20,L02,G3,../../security/findings-register.md#brw-17,pending,
 BRW-18,medium,needs-lab-evidence,S19,L02 L13,G3,../../security/findings-register.md#brw-18,pending,
 BRW-19,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-19,Separate B1 run approved. Immediate recovery counts. Prove expiry independently.,../../reports/s20-browser-lifecycle-2026-12-14.md#browser-closure-and-lease-expiry
@@ -259,7 +259,7 @@ BRW-81,medium,fixed,G3,,G3,../../security/findings-register.md#brw-81,verify on 
 BRW-82,low,fixed,G3,,G3,../../security/findings-register.md#brw-82,verify on impact,
 BRW-83,medium,fixed,G3,,G3,../../security/findings-register.md#brw-83,verify on impact,
 SNP-02,high,open,S23,L09,G4,../../security/findings-register.md#snp-02,Local storage contracts passed - independent provider pending,../../reports/s23-minio-bucket-protection-2026-12-14.md
-SNP-04,high,open,S22,L18,G4,../../security/findings-register.md#snp-04,Fresh restore after 12 partial data writes passed on two local stores. Independent host and guest verification pending.,../../reports/m4-restore-process-exit-2026-12-14.md
+SNP-04,high,open,S22,L18,G4,../../security/findings-register.md#snp-04,Fresh restore after 12 partial data writes passed on two local stores. Independent host and guest verification pending. b3ee6db01 refused partial S3 replies and retried both formats locally.,../../reports/m4-restore-process-exit-2026-12-14.md
 SNP-05,medium,fixed,G4,,G4,../../security/findings-register.md#snp-05,verify on impact,
 SNP-06,medium,open,S24,L09,G4,../../security/findings-register.md#snp-06,Holder inventory and optional key ID digest tested locally - installed provider evidence pending,execution.md#publication-credential-reports
 SNP-07,medium,open,S23,L09,G4,../../security/findings-register.md#snp-07,Worker refused damaged gzip and recovered the original pin in a fixture. Managed rollout remains disabled.,../../reports/s23-compressed-worker-recovery-2026-12-14.md
@@ -448,7 +448,7 @@ AND-08,low,fixed,G6,,G6,../../security/findings-register.md#and-08,verify on imp
 AND-09,low,fixed,G6,,G6,../../security/findings-register.md#and-09,verify on impact,
 OPS-01,blocker,open,S35,L11,G7,../../security/findings-register.md#ops-01,Per-tenant evidence and steady gaps checked locally. Installed soak pending.,execution.md#sample-coverage-and-session-retries
 OPS-02,blocker,open,S34,L07 L11 L18,G7,../../security/findings-register.md#ops-02,Filesystem read failures and threshold fixtures verified - host baseline pending,../../reports/s34-filesystem-alerts-2026-12-14.md
-OPS-03,high,open,S32,L11 L12,G7,../../security/findings-register.md#ops-03,Local sealed copy restored. df023a750 and c00396c57 check backup protection and identity before retention. Installed schedule and independent recovery pending.,../../reports/scheduled-copy-2026-12-14.md
+OPS-03,high,open,S32,L11 L12,G7,../../security/findings-register.md#ops-03,Local sealed copy restored. df023a750 and c00396c57 check backup protection and identity before retention. Installed schedule and independent recovery pending. 16e3d510b checked inventory and metrics after interrupted retention.,../../reports/scheduled-copy-2026-12-14.md
 OPS-04,high,open,S34,L11,G7,../../security/findings-register.md#ops-04,Prometheus forwarding and local Grafana rendering passed. Installed delivery and owner receipt pending.,execution.md#administrator-sessions-lifecycle-reads-and-alerts
 OPS-05,high,open,S33,L12,G7,../../security/findings-register.md#ops-05,Private CA receipt comparison passed - restored fleet recovery pending,../../design/authority-key-rotation.md
 OPS-06,high,open,S32,L12,G7,../../security/findings-register.md#ops-06,Synthetic timing and snapshot consistency passed. Installed recovery measurements and objectives pending.,../../reports/s32-recovery-timing-2026-12-14.md
@@ -464,7 +464,7 @@ OPS-15,low,fixed,G7,,G7,../../security/findings-register.md#ops-15,verify on imp
 OPS-16,low,fixed,G7,,G7,../../security/findings-register.md#ops-16,verify on impact,
 OPS-17,low,open,S36,L11,G7,../../security/findings-register.md#ops-17,Sampler now uses both index bounds. Unbounded history still needs a retention decision.,../../reports/operation-step-cutoff-2026-12-14.md
 OPS-18,medium,open,S32,L12,G7,../../security/findings-register.md#ops-18,Non-superuser restore and scaled local history passed - scheduled verification policy open,../../reports/s32-sealed-history-2026-12-14.md
-OPS-19,blocker,needs-lab-evidence,S32,L12,G7,../../security/findings-register.md#ops-19,pending,
+OPS-19,blocker,needs-lab-evidence,S32,L12,G7,../../security/findings-register.md#ops-19,"03b6a164d restored a local fenced installation as a non-superuser after source removal. Managed service, installed recovery and objectives pending.",recovery-objectives.md#december-16-local-recovery-with-the-updated-s3-reader
 OPS-20,high,needs-lab-evidence,S35,L10 L12,G7,../../security/findings-register.md#ops-20,Local PostgreSQL refusal and blackhole tested with queued creates. Installed drills pending.,../../reports/database-outage-queue-2026-12-14.md
 OPS-21,medium,needs-lab-evidence,S33,L10,G7,../../security/findings-register.md#ops-21,pending,
 OPS-22,medium,accepted-risk,S43,,G7,../../security/findings-register.md#ops-22,check scope,
@@ -700,4 +700,4 @@ INS-46,high,open,S01,L14,G1,../../security/findings-register.md#ins-46,Two-fork 
 SNP-59,high,open,S22,L02 L09,G4,../../security/findings-register.md#snp-59,needs-lab-evidence,execution.md#snapshots
 SNP-60,medium,open,S22,L02,G4,../../security/findings-register.md#snp-60,needs-lab-evidence,execution.md#snapshots
 LNX-24,high,open,S13,L04,G2,../../security/findings-register.md#lnx-24,Installed stop and delete passed on 9545c0926. Interrupted post-exit verification recovery remains untested on this installation.,../../reports/r8-fresh-install-drill-2026-12-15-sixth.md
-LNX-25,high,open,S13,L04,G2,../../security/findings-register.md#lnx-25,Installed create and qualification renewal under workload passed on 9545c0926. Bounded cancellation and cleanup still need an installed test.,../../reports/r8-fresh-install-drill-2026-12-15-sixth.md
+LNX-25,high,open,S13,L04,G2,../../security/findings-register.md#lnx-25,Installed create and qualification renewal under workload passed on 9545c0926. Bounded cancellation and cleanup still need an installed test. 3c6183ee7 and 89bc7a6db exercised prelaunch cancellation and disk release on Linux fixtures.,../../reports/r8-fresh-install-drill-2026-12-15-sixth.md

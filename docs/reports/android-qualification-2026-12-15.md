@@ -48,8 +48,8 @@ against the [helper GET budget](../../internal/localhelper/generation.go),
 which also includes queuing and other work. Neither measurement proves
 that the Go runtime would miss its deadline. No product timeout occurred.
 
-The [service planner](../../internal/serviceinstall/plan.go) loads the
-profile twice for automatic qualification. [Profile loading](../../internal/hostruntime/profile.go)
+At the time of this drill the [service planner](../../internal/serviceinstall/plan.go)
+loaded the profile twice for automatic qualification. [Profile loading](../../internal/hostruntime/profile.go)
 checks the disks serially. [Generation and qualification](../../internal/hostruntime/policy.go)
 each verify both disks in parallel before a fresh smoke run. The
 [runner](../../internal/hostruntime/runner_linux.go) also verifies clones
@@ -95,3 +95,33 @@ machine ID and temporary filesystem support. The selected checks
 use no process identity, machine ID or journal writes. The original
 files stayed unchanged. These observations test the measurement method
 only. They cannot predict timing on the intended AMD64 host.
+
+## Planner recheck on 16 December
+
+At `9f6e8c522` service planning now validates the smoke profile and
+the disk contents once per plan. Both cgroup and network checks use that
+profile. The planner rereads the protected profile and refuses to pin
+different bytes, including formatting changes. Apply and upgrade checks
+remain independent. No production deadline changed. The service installer
+suite passed locally, including three shuffled race runs of the focused
+tests. The 15 failing Mac hostruntime test groups also failed with the
+prior profile loader. The Linux source guards passed apart from a skipped
+real-boot test.
+
+At `02ebf9998` the serial timing pass used the planner's actual profile
+loader and compared the raw profile digest against an independent pin.
+A disposable ARM64 Linux container with two CPUs, 2 GiB RAM, no network,
+no host mounts and no capabilities used the older staged inputs, with
+zero blocks stored sparsely. The disk sizes remained 4 and 8 GiB.
+
+| Input | Serial (s) | Paired (s) | Result |
+| --- | ---: | ---: | --- |
+| Original six artifacts | 5.909 | 4.177 | Both passed |
+| Same-size change to disposable data disk | 6.130 | 4.263 | Both refused |
+
+The original run passed the guard and report tests. The negative run
+reported both timings and returned a failure. No guest code ran.
+These measurements include cache effects and exclude the rest of the
+service plan, helper queues, boot and teardown. No comparison across
+processors or qualification claim follows. Use the selected release's
+fresh disk pair and initrd on the approved AMD64 guest.

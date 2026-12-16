@@ -938,6 +938,27 @@ func (s ScheduleRun) prune(includeVerified bool, current backupEntry) RetentionS
 	if st.FutureDated > 0 {
 		s.log("retention_future_snapshot", map[string]any{"count": st.FutureDated, "max_skew_seconds": int(maxSnapshotSkew.Seconds())})
 	}
+	// Removing a record can succeed before removing its payload fails.
+	// Stop the stale plan and inventory what remains for status only.
+	stop := func(i int, reason string) RetentionStatus {
+		s.log("retention_refused", map[string]any{"name": actions[i].entry.Name, "reason": reason})
+		fresh := RetentionStatus{MaxBytes: p.MaxTotalBytes}
+		if latest, err := scanEntries(s.Config.BackupRoot); err == nil {
+			for _, pin := range protected {
+				matchProtectedEntry(latest, pin)
+			}
+			if !foundCurrent {
+				matchProtectedEntry(latest, current)
+			}
+			_, fresh = planPrune(latest, p, false, current.Name, now)
+		}
+		fresh.Refused, fresh.Deferred, fresh.Deleted = st.Refused+1, len(actions)-i-1, st.Deleted
+		if fresh.Deferred > 0 {
+			s.log("retention_deferred", map[string]any{"count": fresh.Deferred, "reason": reason})
+		}
+		fresh.OverBound = fresh.StoredBytes > p.MaxTotalBytes
+		return fresh
+	}
 	for i, a := range actions {
 		if i >= p.MaxDeletionsPerRun {
 			st.Deferred = len(actions) - i
@@ -953,27 +974,11 @@ func (s ScheduleRun) prune(includeVerified bool, current backupEntry) RetentionS
 				}
 			}
 			if !stable {
-				// Stop this plan. Refresh counts for the status file only.
-				s.log("retention_refused", map[string]any{"name": a.entry.Name, "reason": "protected backup missing or changed"})
-				fresh := RetentionStatus{MaxBytes: p.MaxTotalBytes}
-				if latest, err := scanEntries(s.Config.BackupRoot); err == nil {
-					for _, pin := range protected {
-						matchProtectedEntry(latest, pin)
-					}
-					_, fresh = planPrune(latest, p, false, current.Name, now)
-				}
-				fresh.Refused, fresh.Deferred, fresh.Deleted = st.Refused+1, len(actions)-i-1, st.Deleted
-				if fresh.Deferred > 0 {
-					s.log("retention_deferred", map[string]any{"count": fresh.Deferred, "reason": "protected backup missing or changed"})
-				}
-				fresh.OverBound = fresh.StoredBytes > p.MaxTotalBytes
-				return fresh
+				return stop(i, "protected backup missing or changed")
 			}
 		}
 		if err := deleteEntry(a.entry); err != nil {
-			st.Refused++
-			s.log("retention_refused", map[string]any{"name": a.entry.Name, "reason": err.Error()})
-			continue
+			return stop(i, err.Error())
 		}
 		st.StoredBytes -= a.entry.Bytes
 		st.Deleted = append(st.Deleted, DeletedEntry{a.entry.Name, a.reason, a.entry.Bytes})
@@ -1014,7 +1019,10 @@ func deleteEntry(e backupEntry) error {
 	if err := os.Remove(e.Path); err != nil {
 		return errors.New("entry directory could not be removed")
 	}
-	return syncDir(filepath.Dir(e.Path))
+	if err := syncDir(filepath.Dir(e.Path)); err != nil {
+		return errors.New("backup root sync failed")
+	}
+	return nil
 }
 
 // writeStatus replaces status.json atomically.

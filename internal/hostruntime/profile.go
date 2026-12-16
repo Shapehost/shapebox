@@ -60,19 +60,31 @@ func trusted(path string, dir bool) error {
 	return nil
 }
 func LoadProfile(path string) (Profile, error) {
+	p, _, err := LoadProfileWithDigest(context.Background(), path)
+	return p, err
+}
+
+// LoadProfileWithDigest validates the current artifacts and returns the SHA-256
+// of the exact protected profile file, including its original JSON formatting.
+func LoadProfileWithDigest(ctx context.Context, path string) (Profile, string, error) {
 	var p Profile
 	if e := trusted(path, false); e != nil {
-		return p, e
+		return p, "", e
 	}
 	b, e := protected.ReadSecret(path)
 	if e != nil {
-		return p, e
+		return p, "", e
 	}
 	if e = decode(b, &p); e != nil {
-		return p, e
+		return p, "", e
 	}
-	return p, validateProfile(context.Background(), p)
+	if e = validateProfile(ctx, p); e != nil {
+		return p, "", e
+	}
+	sum := sha256.Sum256(b)
+	return p, hex.EncodeToString(sum[:]), nil
 }
+
 func validateProfile(ctx context.Context, p Profile) error {
 	return validateProfileArtifacts(ctx, p, profileWorkspace, false)
 }

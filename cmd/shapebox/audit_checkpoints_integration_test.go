@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/shapehost/shapebox/internal/audit"
@@ -179,6 +181,9 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 		if json.Unmarshal(out.Bytes(), &fields) != nil {
 			t.Fatal("invalid report")
 		}
+		if fields["rows_pin"] != nil {
+			t.Fatal("unexpected row pin on failure or without opt-in")
+		}
 		if includeBoundary && failure == nil {
 			var retention struct {
 				Events     int64           `json:"events"`
@@ -214,6 +219,7 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 
 	first := sign(1, add("node-a"))
 	check(first, 1, "", 0, 0, nil)
+	check(first, 1, "", 0, 0, nil, "--proposed-cut=0", "--rows-pin")
 	check(first, 1, "", 0, 0, nil, "--previous-boundary=1", "--proposed-cut=1")
 	for _, q := range []string{"REVOKE INSERT ON audit_events FROM ", "REVOKE UPDATE ON audit_chain_head FROM "} {
 		if _, err := f.Owner.ExecContext(ctx, q+f.RuntimeRole); err != nil {
@@ -226,14 +232,127 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 	ahead := sha256.Sum256([]byte("later signed head"))
 	check(first+sign(3, ahead[:]), 4, audit.ResultFail, 0, 0, &audit.Failure{Seq: 2, Kind: audit.KindHeadMismatch}, "--previous-boundary=3", "--proposed-cut=3")
 	second := add("node-b")
+	check(first, 4, audit.ResultFail, 0, 0, &audit.Failure{Seq: 2, Kind: "anchor_mismatch"}, "--proposed-cut=0", "--rows-pin")
 	// The signed predecessor alone cannot cover the new unsigned head.
 	check(first, 4, audit.ResultFail, 0, 0, &audit.Failure{Seq: 2, Kind: "anchor_mismatch"}, "--previous-boundary=1", "--proposed-cut=1")
 	check(first, 0, audit.ResultPassUnanchoredTail, 1, 1, nil)
 	check(first+sign(2, second), 0, audit.ResultPass, 2, 0, nil)
+	check(first+sign(2, second), 0, audit.ResultPass, 2, 0, nil, "--proposed-cut=1")
+	checkAuditRowsPinHandoff(t, f.Owner, url, input, first+sign(2, second), installation, pub, second)
 	includeBoundary = true
 	check(first, 0, audit.ResultPassUnanchoredTail, 1, 1, nil)
 	check(first+sign(2, second), 0, audit.ResultPass, 2, 0, nil)
 	// A valid signature for a different history must fail at the signed row.
 	second[0] ^= 1
 	check(first+sign(2, second), 4, audit.ResultFail, 0, 0, &audit.Failure{Seq: 2, Kind: "anchor_mismatch"})
+}
+
+// Export independently of the verifier. In particular the row envelope must
+// preserve PostgreSQL's rendered details, including spaces removed by JCS.
+func auditFixtureRows(t *testing.T, db *sql.DB, previous int64) []byte {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), `SELECT seq,event_id,schema,occurred_at,actor_kind,actor_id,
+		authn_method,auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,
+		project_id,target_kind,target_id,operation_id,request_id,details::text,prev_hash,row_hash
+		FROM audit_events WHERE seq > $1 ORDER BY seq`, previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var raw []byte
+	for rows.Next() {
+		var r audit.Row
+		var details string
+		if err := rows.Scan(&r.Seq, &r.EventID, &r.Schema, &r.OccurredAt, &r.ActorKind, &r.ActorID,
+			&r.AuthnMethod, &r.AuthSessionID, &r.NodeCertFingerprint, &r.PlatformAdmin, &r.Action, &r.Outcome,
+			&r.ReasonCode, &r.ProjectID, &r.TargetKind, &r.TargetID, &r.OperationID, &r.RequestID, &details,
+			&r.PrevHash, &r.RowHash); err != nil {
+			t.Fatal(err)
+		}
+		r.OccurredAt = r.OccurredAt.UTC()
+		r.Details = []byte(details)
+		line, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = append(raw, line...)
+		raw = append(raw, '\n')
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func checkAuditRowsPinHandoff(t *testing.T, db *sql.DB, database, input, history string, id [32]byte, pub, head []byte) {
+	t.Helper()
+	if err := os.WriteFile(input, []byte(history), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, previous := range []int64{0, 1, 2} {
+		t.Run(fmt.Sprintf("rows_pin_after_%d", previous), func(t *testing.T) {
+			// A genesis review pins both rows even though its proposed cut
+			// removes one. Starting at the signed head pins an empty suffix.
+			raw := auditFixtureRows(t, db, previous)
+			if bytes.Count(raw, []byte("\n")) != int(2-previous) {
+				t.Fatal("unexpected fixture row count")
+			}
+			path := filepath.Join(t.TempDir(), "rows.ndjson")
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			common := []string{"--installation-id", hex.EncodeToString(id[:]), "--public-key", hex.EncodeToString(pub),
+				"--checkpoints", input, "--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(history))),
+				"--proposed-cut", fmt.Sprint(max(1, previous))}
+			if previous > 0 {
+				common = append(common, "--previous-boundary", fmt.Sprint(previous))
+			}
+			verify := append([]string{"audit", "verify-checkpoints", "--database-url-file", database, "--rows-pin"}, common...)
+			var out bytes.Buffer
+			var got struct {
+				checkpointReport
+				Pin *struct {
+					Bytes    *int64 `json:"bytes"`
+					SHA256   string `json:"sha256"`
+					HeadHash string `json:"head_hash"`
+				} `json:"rows_pin"`
+			}
+			if err := run(verify, &out); err != nil || json.Unmarshal(out.Bytes(), &got) != nil ||
+				got.Result != audit.ResultPass || got.LastSignedSeq == nil || *got.LastSignedSeq != 2 ||
+				got.ProposedCut == nil || got.ProposedCut.PreviousBoundary != previous || got.ProposedCut.Events != 2-previous ||
+				got.Pin == nil || got.Pin.Bytes == nil || *got.Pin.Bytes != int64(len(raw)) ||
+				got.Pin.SHA256 != fmt.Sprintf("%x", sha256.Sum256(raw)) || got.Pin.HeadHash != hex.EncodeToString(head) ||
+				bytes.Contains(out.Bytes(), []byte("fixture-private")) {
+				t.Fatal("incorrect database row pin or private data disclosed", err)
+			}
+
+			offline := append([]string{"audit", "review-retained"}, common...)
+			if previous == 0 {
+				offline = append(offline, "--genesis")
+			}
+			offline = append(offline, "--rows", path, "--rows-sha256", got.Pin.SHA256,
+				"--head-seq", fmt.Sprint(*got.LastSignedSeq), "--head-hash", got.Pin.HeadHash,
+				"--checked-at", got.ProposedCut.CheckedAt.UTC().Format(time.RFC3339Nano))
+			if *got.Pin.Bytes > 0 {
+				offline = append(offline, "--rows-bytes", fmt.Sprint(*got.Pin.Bytes))
+			}
+			out.Reset()
+			var replay checkpointReport
+			if err := run(offline, &out); err != nil || json.Unmarshal(out.Bytes(), &replay) != nil ||
+				replay.Result != audit.ResultPass || replay.ProposedCut == nil || *replay.ProposedCut != *got.ProposedCut {
+				t.Fatal("offline review differs from database review", err)
+			}
+			// An otherwise valid export with a different final LF must fail
+			// the byte pin, even when the underlying audit rows are identical.
+			if len(raw) > 0 {
+				if err := os.WriteFile(path, raw[:len(raw)-1], 0600); err != nil {
+					t.Fatal(err)
+				}
+				out.Reset()
+				if err := run(offline, &out); err == nil || out.Len() != 0 {
+					t.Fatal("changed export accepted against original pins")
+				}
+			}
+		})
+	}
 }

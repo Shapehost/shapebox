@@ -220,21 +220,30 @@ tests:
               runbook_url: "docs/runbooks/alerts.md#shapeboxbackupstale"
 
   # Storage over its bound fires; so does a deferred or refused deletion.
+  # Both runs verified their backups. The next cleanup succeeds at minute 21,
+  # clearing the warning without ever triggering the backup failure alert.
   - interval: 1m
     input_series:
       - series: 'shapebox_backup_retention_incomplete{job="node",instance="over"}'
         values: '0x30'
       - series: 'shapebox_backup_stored_bytes{job="node",instance="over"}'
-        values: '11000000000x30'
+        values: '11000000000x20 5000000000x9'
       - series: 'shapebox_backup_max_stored_bytes{job="node",instance="over"}'
         values: '10000000000x30'
       - series: 'shapebox_backup_retention_incomplete{job="node",instance="deferred"}'
-        values: '1x30'
+        values: '1x20 0x9'
       - series: 'shapebox_backup_stored_bytes{job="node",instance="deferred"}'
         values: '5000000000x30'
       - series: 'shapebox_backup_max_stored_bytes{job="node",instance="deferred"}'
         values: '10000000000x30'
+      - series: 'shapebox_backup_last_run_success{job="node",instance="deferred"}'
+        values: '1x30'
+      - series: 'shapebox_backup_last_run_success{job="node",instance="over"}'
+        values: '1x30'
     alert_rule_test:
+      - eval_time: 20m
+        alertname: ShapeboxBackupFailed
+        exp_alerts: []
       - eval_time: 10m
         alertname: ShapeboxBackupRetentionIncomplete
         exp_alerts: []
@@ -259,6 +268,9 @@ tests:
               summary: "Backup retention could not finish or storage is over its bound"
               description: "On over retention deferred or refused a deletion, found an entry it will not touch or one dated in the future, or the backup root holds more than the configured max_total_bytes (the newest verified backup is never deleted to meet the bound)."
               runbook_url: "docs/runbooks/alerts.md#shapeboxbackupretentionincomplete"
+      - eval_time: 21m
+        alertname: ShapeboxBackupRetentionIncomplete
+        exp_alerts: []
 
   # Off-site: quiet when no hook is configured, firing when one is and it
   # has never succeeded.

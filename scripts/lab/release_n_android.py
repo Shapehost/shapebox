@@ -280,7 +280,7 @@ def render_plan(record, host, guest_agent, archive, text_ime):
 
 def default_validator(path, agent_sha):
     import android_persistent_acceptance   # host-side import (lab_identity, boot_smoke, ...)
-    return android_persistent_acceptance.validate_candidate(path, agent_sha)
+    return android_persistent_acceptance.validate_candidate_manifest(path, agent_sha)
 
 
 def candidate_verify(image_dir, agent_sha, validator=default_validator):
@@ -289,11 +289,11 @@ def candidate_verify(image_dir, agent_sha, validator=default_validator):
     require(str(path.parent) == IMAGE_BASE and CANDIDATE_RE.fullmatch(path.name), 'candidate must be %s/candidate-*' % IMAGE_BASE)
     require(path.name not in FORBIDDEN_CANDIDATES, 'candidate %s predates release N' % path.name)
     try:
-        rows = validator(path, agent_sha)
+        rows, manifest = validator(path, agent_sha)
         require(isinstance(rows, dict) and rows.get('guest-agent') == agent_sha, 'candidate guest agent is not release N\'s')
         require(rows.get('busybox') == BUSYBOX_SHA, 'managed Android needs the pinned BusyBox row (build with --persistent-android)')
         require(rows.get('android-text-ime.apk') == TEXT_IME_SHA, 'managed text IME row differs from its pin')
-        sums = sha_text((path / 'SHA256SUMS').read_bytes())
+        sums = sha_text(manifest)
     except (ValueError, RecursionError) as exc:
         raise Refused('Invalid candidate metadata') from exc
     except RuntimeError as exc:

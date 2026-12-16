@@ -28,7 +28,7 @@ type ExpiryReview struct {
 // keeps all events. Inspect both age counts and Future even on success.
 // The database clock determines ages. This never authorizes deletion.
 func ReviewDatabaseExpiryBoundary(ctx context.Context, db *sql.DB, installation, firstKey [32]byte, checkpoints []SignedCheckpoint, boundary int64) (ExpiryReview, error) {
-	return reviewDatabaseExpiryBoundary(ctx, db, installation, firstKey, checkpoints, 0, boundary)
+	return reviewDatabaseExpiryBoundary(ctx, db, installation, firstKey, checkpoints, 0, boundary, nil)
 }
 
 // ReviewDatabaseRetainedExpiryBoundary rehearses a later cut in the initial
@@ -44,14 +44,14 @@ func ReviewDatabaseRetainedExpiryBoundary(ctx context.Context, db *sql.DB, insta
 	if previous <= 0 || boundary < previous {
 		return ExpiryReview{}, errors.New("audit: invalid retained expiry range")
 	}
-	return reviewDatabaseExpiryBoundary(ctx, db, installation, firstKey, checkpoints, previous, boundary)
+	return reviewDatabaseExpiryBoundary(ctx, db, installation, firstKey, checkpoints, previous, boundary, nil)
 }
 
-func reviewDatabaseExpiryBoundary(ctx context.Context, db *sql.DB, installation, firstKey [32]byte, checkpoints []SignedCheckpoint, previous, boundary int64) (ExpiryReview, error) {
+func reviewDatabaseExpiryBoundary(ctx context.Context, db *sql.DB, installation, firstKey [32]byte, checkpoints []SignedCheckpoint, previous, boundary int64, pin *rowPinWriter) (ExpiryReview, error) {
 	if len(checkpoints) > maxCheckpoints {
 		return ExpiryReview{}, errors.New("audit: invalid expiry review inputs")
 	}
-	scan := retentionScan{previousBoundary: previous, boundary: boundary}
+	scan := retentionScan{previousBoundary: previous, boundary: boundary, pin: pin}
 	review, err := verifyCheckpoints(ctx, db, installation, firstKey, checkpoints, &scan)
 	if err != nil {
 		return ExpiryReview{}, err

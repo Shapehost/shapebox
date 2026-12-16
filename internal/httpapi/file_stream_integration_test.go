@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -35,6 +36,11 @@ func TestFileStreamHTTPCommitRefusedTargetExists(t *testing.T) {
 
 func TestFileStreamHTTPMembershipRemoval(t *testing.T) {
 	fileStreamHTTPTransfer(t, "membership")
+}
+
+func TestFileStreamHTTPMembershipRemovalBeforeTicket(t *testing.T) {
+	t.Run("upload", func(t *testing.T) { fileStreamHTTPTransfer(t, "upload_before_ticket") })
+	t.Run("download", func(t *testing.T) { fileStreamHTTPTransfer(t, "download_before_ticket") })
 }
 
 func TestFileStreamHTTPUploadOperatorDemotion(t *testing.T) {
@@ -60,7 +66,8 @@ func (b *stagedChunk) Write(p []byte) (int, error) {
 
 func fileStreamHTTPTransfer(t *testing.T, scenario string) {
 	refuse := scenario == "target_exists"
-	download := scenario == "download_membership"
+	download := scenario == "download_membership" || scenario == "download_before_ticket"
+	beforeTicket := scenario == "upload_before_ticket" || scenario == "download_before_ticket"
 	data := bytes.Repeat([]byte("stream"), 1<<16)
 	guestDone := make(chan error, 1)
 	f, machine, _ := terminalRunningFixture(t)
@@ -94,12 +101,14 @@ func fileStreamHTTPTransfer(t *testing.T, scenario string) {
 	interrupted := make(chan int, 1)
 	received := make(chan []byte, 1)
 	commits := make(chan struct{}, 8)
+	var exchanges atomic.Int64
 	go func() {
 		for {
 			var q filestreamrelay.Request
 			if filestreamrelay.ReadJSON(ctx, node, &q) != nil {
 				return
 			}
+			exchanges.Add(1)
 			_, hash, _ := q.Binding()
 			reply := filestreamrelay.Response{ID: q.ID, RequestSHA256: hash, OK: true}
 			switch {
@@ -169,7 +178,7 @@ func fileStreamHTTPTransfer(t *testing.T, scenario string) {
 	var revoke func()
 	if scenario == "demotion" {
 		token, revoke = gatewayOperatorForDemotion(t, f)
-	} else if scenario == "membership" || download {
+	} else if scenario == "membership" || download || beforeTicket {
 		token, revoke = gatewayMember(t, f, f.project, "operator")
 	}
 	path := "/v1/projects/" + f.project + "/machines/" + machine + "/file-transfers"
@@ -217,6 +226,30 @@ func fileStreamHTTPTransfer(t *testing.T, scenario string) {
 		t.Fatal(e)
 	}
 	defer browser.CloseNow()
+	if beforeTicket {
+		if ticket.Ticket == "" {
+			t.Fatal("expected an issued file transfer ticket")
+		}
+		before := exchanges.Load()
+		// The socket upgrade succeeded while the operator still had access.
+		// Present the issued ticket only after membership removal commits.
+		checkIdleRevocation(t, f, browser, func() {
+			revoke()
+			if err := filestreamrelay.WriteJSON(ctx, browser, map[string]string{"ticket": ticket.Ticket}); err != nil {
+				t.Fatal(err)
+			}
+		}, path, token, "{}")
+		var untouched bool
+		if err := f.db.QueryRowContext(ctx, `SELECT ticket_hash IS NOT NULL AND ticket_expires_at > clock_timestamp()
+ AND attachment_id IS NULL AND attachment_expires_at IS NULL
+ FROM file_transfers WHERE id=$1`, created.Transfer.ID).Scan(&untouched); err != nil || !untouched {
+			t.Fatal("expected an unconsumed file transfer ticket without an attachment lease", err)
+		}
+		if exchanges.Load() != before {
+			t.Fatal("revoked file transfer ticket dispatched a node request")
+		}
+		return
+	}
 	if e = filestreamrelay.WriteJSON(ctx, browser, map[string]string{"ticket": ticket.Ticket}); e != nil {
 		t.Fatal(e)
 	}

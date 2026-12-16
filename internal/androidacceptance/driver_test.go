@@ -124,10 +124,24 @@ func (a fakeAPI) Templates(ctx context.Context) ([]machines.Template, error) {
 		return nil, errFake
 	}
 	shape := hostruntime.AndroidRuntimeShape()
-	t := machines.Template{ID: "tmpl", AndroidActions: true, Spec: machines.TemplateSpec{RuntimeProfile: &shape},
+	t := machines.Template{ID: "tmpl", AndroidActions: true, Spec: machines.TemplateSpec{
+		ArtifactPolicyID: "policy", RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(),
+		VCPUs: shape.VCPUs, MemoryMiB: shape.MemoryMiB, OverheadMiB: shape.OverheadMiB, DiskMiB: shape.DiskMiB, SnapshotMiB: shape.SnapshotMiB},
 		Android: &machines.AndroidTemplate{Limitations: androidruntime.TemplateLimitations(), SnapshotDisks: androidruntime.SnapshotDisks(), WritableMounts: androidruntime.WritableMounts(), ForkDisclosure: androidruntime.AndroidForkDisclosure()}}
 	if a.w.on("template_missing") {
 		t.ID = "other"
+	}
+	if a.w.on("template_data_mount_missing") {
+		t.Android.WritableMounts = t.Android.WritableMounts[:2]
+	}
+	if a.w.on("template_snapshot_data_missing") {
+		t.Android.SnapshotDisks = t.Android.SnapshotDisks[:1]
+	}
+	if a.w.on("template_missing_policy") {
+		t.Spec.ArtifactPolicyID = ""
+	}
+	if a.w.on("template_disk_budget") {
+		t.Spec.DiskMiB--
 	}
 	if a.w.on("template_shape") {
 		t.Spec.RuntimeProfile = nil
@@ -372,11 +386,27 @@ func (a fakeAPI) CreateSnapshot(ctx context.Context, name, machine string) (mach
 	}
 	m := a.w.machines[machine].m
 	hash := hexN(8, 64)
+	shape := hostruntime.AndroidRuntimeShape()
 	cmd := hostruntime.SnapshotCommand{Version: 1, Action: "create", OperationID: a.w.id(), SnapshotID: a.w.id(), ProjectID: m.ProjectID,
 		SourceMachineID: m.ID, SourceGeneration: m.Generation, SourceAssignmentID: m.AssignmentID, SourceAssignmentEpoch: m.AssignmentEpoch,
 		SourceStartOperationID: m.CurrentOperationID, SourceStartCommandSHA256: hash, DiskOwnerOperationID: m.CurrentOperationID,
 		SourceNodeID: m.NodeID, SourceNodeGenerationSHA256: m.NodeGenerationSHA256, StopOperationID: m.LifecycleOperationID,
-		ShutdownEvidenceSHA256: hash, QualifiedProfileSHA256: hash, ArtifactPolicyID: "policy", KernelSHA256: hash, RootFSSHA256: hash, DataDiskSHA256: hash, IssuedAt: a.w.now}
+		ShutdownEvidenceSHA256: hash, QualifiedProfileSHA256: hash, ArtifactPolicyID: "policy", InitrdSHA256: hexN(9, 64), KernelSHA256: hostruntime.AndroidKernelSHA256, RootFSSHA256: hash, DataDiskSHA256: hash,
+		RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), IssuedAt: a.w.now}
+	// Each substituted command is internally valid and its manifest is rehashed.
+	switch {
+	case a.w.on("snapshot_no_initrd"):
+		cmd.InitrdSHA256 = ""
+	case a.w.on("snapshot_no_profile"):
+		cmd.RuntimeProfile, cmd.RuntimeProfileSHA256 = nil, ""
+	case a.w.on("snapshot_other_profile"):
+		shape.VCPUs++
+		cmd.RuntimeProfileSHA256 = shape.SHA256()
+	case a.w.on("snapshot_other_policy"):
+		cmd.ArtifactPolicyID = "another-policy"
+	case a.w.on("snapshot_other_kernel"):
+		cmd.KernelSHA256 = hash
+	}
 	if a.w.on("snapshot_owner") {
 		cmd.DiskOwnerOperationID = a.w.id()
 	}
@@ -384,7 +414,16 @@ func (a fakeAPI) CreateSnapshot(ctx context.Context, name, machine string) (mach
 		cmd.SourceAssignmentEpoch++
 	}
 	manifest := hostruntime.SnapshotManifest{Version: 1, Command: cmd, Consistency: "offline", Durability: "local_ready", CreatedAt: a.w.now,
-		Root: hostruntime.SnapshotDisk{Bytes: 4096, SHA256: hash}, Data: hostruntime.SnapshotDisk{Bytes: 4096, SHA256: hash}}
+		Root: hostruntime.SnapshotDisk{Bytes: 4 << 30, SHA256: hash}, Data: hostruntime.SnapshotDisk{Bytes: 8 << 30, SHA256: hash}}
+	if a.w.on("snapshot_no_profile") {
+		manifest.Root.Bytes, manifest.Data.Bytes = 4096, 4096 // Fits the generic Linux profile.
+	}
+	if a.w.on("snapshot_swapped_disks") {
+		manifest.Root, manifest.Data = manifest.Data, manifest.Root
+	}
+	if a.w.on("snapshot_short_data") {
+		manifest.Data.Bytes -= 4096
+	}
 	s := &machines.Snapshot{ID: cmd.SnapshotID, ProjectID: m.ProjectID, NodeID: m.NodeID, TemplateID: m.TemplateID, CreateOperationID: cmd.OperationID, Command: cmd, SourceMachineID: machine, State: "ready", Manifest: &manifest, ManifestSHA256: manifest.SHA256()}
 	if a.w.on("snapshot_fails") {
 		s.State = "deleting"
@@ -417,7 +456,7 @@ func (a fakeAPI) Snapshot(ctx context.Context, id string) (machines.Snapshot, er
 			s.ProjectID = "other"
 		}
 	} else if s.State == "deleted" && a.w.on("deleted_other_manifest") {
-		manifest.Data.Bytes++
+		manifest.Data.SHA256 = hexN(9, 64)
 		s.ManifestSHA256 = manifest.SHA256()
 	} else if s.State == "deleted" && a.w.on("deleted_other_snapshot") {
 		s.ID = a.w.id()
@@ -1106,8 +1145,12 @@ var failureCases = []struct {
 }{
 	{"M6-01.template", map[string]int{"template_missing": -1}},
 	{"M6-01.template_shape", map[string]int{"template_shape": -1}},
+	{"M6-01.template_shape", map[string]int{"template_disk_budget": -1}},
+	{"M6-01.template_shape", map[string]int{"template_missing_policy": -1}},
 	{"M6-05.limitations", map[string]int{"raw_adb_offered": -1}},
 	{"M6-03.template_disclosure", map[string]int{"template_disclosure": -1}},
+	{"M6-03.template_disclosure", map[string]int{"template_data_mount_missing": -1}},
+	{"M6-03.template_disclosure", map[string]int{"template_snapshot_data_missing": -1}},
 	{"M6-01.create", map[string]int{"create": 1}},
 	{"M6-01.cold_readiness", map[string]int{"stuck:cold": -1}},
 	{"M6-01.cold_readiness", map[string]int{"changed_create_operation": -1}},
@@ -1272,13 +1315,47 @@ func TestEveryAssertionHasAFailureCase(t *testing.T) {
 	}
 }
 
-func TestUnverifiedCaptureIsNotRestoredOrDeleted(t *testing.T) {
-	for _, fault := range []string{"snapshot_epoch", "snapshot_owner", "snapshot_reply_lost"} {
+func TestAndroidForkRequiresSnapshotInitrd(t *testing.T) {
+	w := newWorld()
+	w.faults["snapshot_no_initrd"] = -1
+	r := driver(w, 2).Run(t.Context())
+	s := w.snaps[r.Identity["snapshot_id"]]
+	if s == nil || !s.Manifest.Valid() || s.Command.InitrdSHA256 != "" {
+		t.Fatal("expected a valid capture without an initrd")
+	}
+	if r.Passed || !failedIDs(r)["M6-03.restore"] || w.hits["restore"] != 0 || r.Identity["fork_machine_id"] != "" {
+		t.Fatalf("expected refusal before fork admission: %v", r.Failures)
+	}
+	if s.State != "deleted" || r.Teardown["passed"] != true {
+		t.Fatalf("verified capture was not cleaned up: %v", r.Teardown)
+	}
+}
+
+func TestAndroidSnapshotDiskGeometryBeforeRestore(t *testing.T) {
+	for _, fault := range []string{"snapshot_swapped_disks", "snapshot_short_data"} {
 		t.Run(fault, func(t *testing.T) {
 			w := newWorld()
 			w.faults[fault] = -1
 			r := driver(w, 2).Run(t.Context())
-			if r.Passed || r.Teardown["passed"] != false || !failedIDs(r)["teardown.snapshot_delete"] || len(w.snaps) != 1 || len(w.machines) != 1 {
+			s := w.snaps[r.Identity["snapshot_id"]]
+			if s == nil || !s.Manifest.Valid() || s.Manifest.SHA256() != s.ManifestSHA256 {
+				t.Fatal("fixture must pass generic manifest checks")
+			}
+			if r.Passed || !failedIDs(r)["M6-03.snapshot"] || w.hits["restore"] != 0 || s.State != "deleted" {
+				t.Fatalf("expected refusal before restore and cleanup of the admitted capture: %v", r.Failures)
+			}
+		})
+	}
+}
+
+func TestUnverifiedCaptureIsNotRestoredOrDeleted(t *testing.T) {
+	for _, fault := range []string{"snapshot_epoch", "snapshot_owner", "snapshot_reply_lost", "snapshot_no_profile", "snapshot_other_profile", "snapshot_other_kernel", "snapshot_other_policy"} {
+		t.Run(fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults[fault] = -1
+			r := driver(w, 2).Run(t.Context())
+			if r.Passed || !failedIDs(r)["M6-03.snapshot"] || w.hits["restore"] != 0 || len(r.Cycles) != 0 ||
+				r.Teardown["passed"] != false || !failedIDs(r)["teardown.snapshot_delete"] || len(w.snaps) != 1 || len(w.machines) != 1 {
 				t.Fatalf("unverified capture was not held for reconciliation: %v", r.Failures)
 			}
 			for _, s := range w.snaps {

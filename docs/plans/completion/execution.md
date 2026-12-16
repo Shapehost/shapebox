@@ -1,6 +1,6 @@
 # Completion work, 13 December 2026
 
-**The shared Linux window ended on 15 December.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 5 completed tasks, 42 tasks in progress and 3 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
+**The shared Linux window ended on 15 December.** See [local verification](#local-verification-on-16-december) for subsequent checks. See [batch four](#batch-four) for the latest results and [next dispatch](#next-dispatch) for open work. The [tracker](../../implementation-tracker.md) records 6 completed tasks including [M1-02](../../reports/m1-identity-2026-12-16.md), 41 tasks in progress and 3 TODO. No milestone gate has closed. L08D passed. All eight gate decisions and the other 20 installed assignments remain held. Image builds ran on lab02. The [Paris installation](../../reports/r8-fresh-install-drill-2026-12-14.md) used a separate rental. Distribution remains on hold.
 
 ## Batch one
 
@@ -3243,3 +3243,137 @@ The focused decoder test passed with the race detector and the full
 package passed without it. At `dcf4d30a1` three shuffled CLI race runs
 included an exact byte pin on a retained suffix without a final newline
 and a 65,536-byte retirement request submitted to a loopback fixture.
+
+### December 16 follow-up on cancellation, access and offline evidence
+
+- LNX-25 at `3c6183ee7` and `89bc7a6db` checks request cancellation
+  before admission and before publishing a new route. Five Linux arm64
+  fixture cases passed in Colima. An existing reservation survives retry.
+  A recorded clean launch failure releases compute, while disk remains
+  reserved until a bound deletion receipt. No guest was launched. The
+  separate installed artifact delay remains open.
+- BRW-16 at `7bb8adecd` passed two PostgreSQL 16 HTTP integration tests
+  under the race detector. Foreign and unknown exec and job reads and job
+  cancellation receive equivalent denials. After operator removal, the
+  same session lost access to those resources without changing persistent
+  state and could still list machines in its other project. This covers
+  HTTP behavior only.
+- INS-01 at `e1cfc2519` covers interrupted rollback after the swap but
+  before helper startup. Two shuffled race runs passed. The installed
+  interruption and rollback drill remains open.
+- Android B.3a at `f2f7bb103` hashes the exact validated manifest bytes
+  and checks for changes across disk validation. The synthetic replacement
+  test caught a reorder. The related 92 offline tests passed. No rebuilt
+  image, installed qualification or cycle count follows from this.
+- At `b71506489` the [audit reader](../../operator/audit.md) can compute a
+  row digest and byte count in the same snapshot as the signed cut review.
+  PostgreSQL 16 and offline reviews agreed for two rows from genesis, one
+  retained row and an empty suffix. Removing the final LF failed closed.
+  The audit and CLI race suites passed locally. This supplies independent
+  verification inputs only. Export authorization, custody, holds and
+  deletion remain separate decisions.
+
+### December 16 recovery and Android admission follow-up
+
+- At `16e3d510b` the [scheduler](../../runbooks/control-plane-backup-schedule.md#retention)
+  stopped pruning when removal of a sealed file failed after its verification
+  record had gone. Before the fix a four-entry fixture continued deleting and
+  reported no incomplete entries. The fixed run reported one refusal, one
+  deferred deletion and an incomplete entry. Retry kept the newest backup.
+  Three shuffled retention race runs and the full local recovery package
+  race suite passed. In a separate PostgreSQL 16 run, all three scheduled
+  backup tests passed under the race detector. The interrupted run checked
+  both the status file and Prometheus textfile. The retained copy restored
+  127 tables and 111 rows after the original local entry was pruned.
+  The store and database were local. L12 and D-06 remain open.
+- At `b3ee6db01` and `408a7e0f8` both snapshot formats refused unsolicited
+  partial object replies and recovered on complete retry. Six additional
+  loopback cases covered bucket versioning, object lock, absence, manifest
+  and chunk listings and multipart cleanup. No deletion was sent on
+  incomplete evidence. These tests leave M4-02 independent-host recovery open.
+- M2-05 at `6c2d57d61` now reports a short write of the final operation
+  snapshot. The local HTTP fixture recovered by reading the operation with
+  the saved login after both a broken pipe and a silent short write.
+  Six CLI tests passed three shuffled race runs. The writer was simulated.
+- M6-03 at `03b6a164d` rejected six previously passing capture fixtures.
+  The Android driver requires the discovered artifact policy, Android
+  runtime shape and kernel, a 4 GiB root disk and an 8 GiB data disk.
+  The fixture also exercises missing writable mount and disk disclosures.
+  Actual mounted data, application state and fork identity still require
+  installed verification.
+- At `5466abfd5` two PostgreSQL 16 race tests exercised running capture
+  refusal, clean stop, snapshot publication to local inventory, a 12,288 MiB
+  reservation, swapped disk refusal, a missing initrd and a fresh fork
+  command with the pinned Android runtime. The node observations and
+  filesystem evidence were simulated. No guest ran.
+- At `aa00c30d0` the proposed M6-04 sample builder compared signed DEX and
+  JNI entries to the compiler outputs. All 13 fixture tests passed, including
+  same-size substitution of Kotlin, x86_64 and ARM-only code. This does
+  not update historical APK receipts or demonstrate on-device execution.
+
+### Installer, release and alert checks on 16 December
+
+- The [planner recheck](../../reports/android-qualification-2026-12-15.md#planner-recheck-on-16-december)
+  records the protected input comparison, Linux read timings and rejection
+  of a modified disk. Installed qualification remains open.
+- At `dd0ae1b2b` all 61 rules and all three test files passed on both
+  pinned Prometheus versions, 2.55.1 and 3.7.3. The added cases distinguish
+  incomplete retention from a failed backup and clear the warning after
+  successful cleanup. The first local invocation lacked writable temporary
+  storage. The passing runs used a disposable tmpfs.
+- At `7f3f67a71` the native release CI script requires a passing README
+  extraction test. Local verification used the [diagnostic build](../../reports/offline-release-2e0940f22-2026-12-16.md)
+  under Linux AMD64 emulation with one Go processor and asynchronous
+  preemption disabled. Both real-build tests and a separate replay of
+  the new CI step passed. Native execution of that step remains pending.
+- The clean Python suite at `2e0940f22` returned success with 3,454 tests,
+  87 skips and two listed failures for the historical M3 and M5 install
+  pins. Seven archived test files and a root-only script were excluded.
+  That run preceded the README test addition.
+- A separate [isolated APT run](../../reports/s39-local-apt-2026-12-14.md#reproduction)
+  at `7f3f67a71` verified three signed releases and six plain package
+  indexes, installed version `1:1` from the local cache and refused a wrong
+  signer, modified signature, altered index and absent archive. The
+  temporary root was removed, the system package database had no fixture
+  and memory event counts were zero. Only test keys and pins were used.
+
+### Identity, installation and recovery checks on 16 December
+
+- [M1-02](../../reports/m1-identity-2026-12-16.md) passed at `26e3ae88b`.
+  The installed tenant tests and real provider mapping remain separate.
+- At `ab60f750b` the [Android acceptance driver](../../../internal/androidacceptance/driver.go)
+  rejected a verified disk capture without an initramfs before restore
+  and deleted the test snapshot. The same fixture incorrectly passed
+  before the fix. Six targeted tests passed twice with race detection
+  and shuffling. All 63 top-level Android driver race tests passed.
+  A simulated fork does not establish installed M6-03.
+- At `8059bbf37` upgrade preflight and host-stack sanction compared the
+  planned SHA-256 with the protected bytes decoded for inspection.
+  Appending a newline preserved the decoded profile and reproduced
+  incorrect acceptance before the change. Eight Linux ARM64 installer
+  tests and three repetitions of two inspection tests passed in isolated
+  containers. The macOS ARM64 serviceinstall race suite and targeted
+  vet passed. Installed upgrade and sanction remain open.
+- At `bcb48a839` eight concurrent compressed publishers used one fresh
+  in-memory store and the same publication ID. The digest and bytes
+  matched an independent publication. One compressed chunk and one
+  manifest remained. Pinned restore matched both disks, including the
+  zero-filled data disk. Twenty race-enabled repetitions and the full
+  snapshotpublication package passed. Managed v2 admission remains off.
+- At `cdfed33c3` seven race-enabled HTTP tests passed together on
+  macOS ARM64, Go 1.27.3 and disposable PostgreSQL 16.16. Removing
+  membership between socket upgrade and ticket presentation denied
+  both uploads and downloads with 4401. The login stayed valid, the
+  next ticket returned 403, and there was no lease or node request.
+  The preview fixture exchanged a WebSocket frame and streamed HTTP
+  with the same cookie. Membership removal closed both connections
+  and released both attachments. Cookie reuse returned 409 without a
+  new node open. The owner retained access. These tests use loopback
+  with synthetic preview TLS metadata. Installed A1–A3, V1/V2 and
+  public trust on a separate registrable site remain open.
+- The clean Python rerun at `1a61a6016` included the README test
+  addition. Python 3.12.13 ran 3,456 tests with 88 skips, zero retries
+  and two listed failures. The historical M3 unit name and M5 release
+  root expectations predate R8. The runner returned success with those
+  two exceptions. Seven archived files and the root-only APT fixture
+  were excluded as in the earlier run.

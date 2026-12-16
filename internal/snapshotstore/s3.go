@@ -413,7 +413,14 @@ func (t boundedResponseTransport) RoundTrip(request *http.Request) (*http.Respon
 	}
 	limit := maxControlResponseBytes
 	var bucketRoot string
-	if request.Method == http.MethodGet && response.StatusCode >= 200 && response.StatusCode < 300 {
+	success := response.StatusCode >= 200 && response.StatusCode < 300
+	// All GETs require complete responses, including listings, bucket
+	// controls and error bodies used to establish object absence.
+	if request.Method == http.MethodGet && (len(response.Header.Values("Content-Range")) != 0 || (success && response.StatusCode != http.StatusOK)) {
+		response.Body.Close()
+		return nil, ErrUnavailable
+	}
+	if request.Method == http.MethodGet && success {
 		switch {
 		case bucketConfigRequest(request):
 			bucketRoot = "ObjectLockConfiguration"
@@ -435,7 +442,7 @@ func (t boundedResponseTransport) RoundTrip(request *http.Request) (*http.Respon
 	if readErr != nil || closeErr != nil || int64(len(raw)) > limit {
 		return nil, ErrUnavailable
 	}
-	if bucketRoot != "" && (response.StatusCode != http.StatusOK || !standardBucketResponse(raw, bucketRoot)) {
+	if bucketRoot != "" && !standardBucketResponse(raw, bucketRoot) {
 		return nil, ErrUnavailable
 	}
 	response.Body = io.NopCloser(bytes.NewReader(raw))

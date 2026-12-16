@@ -1141,7 +1141,7 @@ directory. The following helper scopes and live publication remain proposed.
    import intent. The intent binds the command digest, the attempt ID, M′ and T's current
    generation. The import goes into **M′'s** checkpoint store. Stores are per owner
    (`fleet/<owner>/checkpoint-artifacts`, `internal/hostruntime/checkpoint_owner_store.go:23`,
-   `internal/hostruntime/fleet.go:856`), so M′'s store is new and never holds S's copy, even
+   `internal/hostruntime/fleet.go:865`), so M′'s store is new and never holds S's copy, even
    when T = S. If K's ID already exists in M′'s store, `begin` refuses with
    `checkpoint_id_present`, except for a sealed import of K that has a **disposal receipt**
    (§5.4, sealed-import disposal) bound to the same attempt. Then `begin` proceeds under a new

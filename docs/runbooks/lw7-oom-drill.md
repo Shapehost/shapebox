@@ -53,7 +53,7 @@ survives. The standing operator rule applies (Mac on AC power, lid open).
 ### `helper_memory_limit`: one variant per install
 
 `helper_memory_limit` is fixed when the plan is built. The service install is
-fresh-only (`internal/serviceinstall/plan.go:425`), so the window cannot switch
+fresh-only (`internal/serviceinstall/plan.go:440`), so the window cannot switch
 it on or off. The opt-in renders `MemoryMax = H + R` on the helper unit
 (`internal/serviceinstall/units.go:93-97`,
 `internal/serviceinstall/units.go:109-123`). From the release carrying

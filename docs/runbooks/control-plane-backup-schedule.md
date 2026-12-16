@@ -270,7 +270,12 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   backup it checks the newest ranked entry and the current entry again.
   A change stops the plan and triggers a new inventory for status only.
   The job also rechecks each deletion target, including failed attempts.
-  It compares directory and file identities, names, modes, sizes,
+  A refused or interrupted deletion also stops the plan. The job reports
+  previous completed deletions, defers remaining actions and refreshes the
+  inventory for status and metrics. A leftover payload without its record
+  counts as incomplete. Check free space and the refusal log before the next
+  run. A successful new backup can coexist with a retention alert.
+  The job compares directory and file identities, names, modes, sizes,
   modification times and the decoded verification record. Never change
   files in the backup root while the job runs. These checks cannot
   detect every concurrent write or replace a restore test.

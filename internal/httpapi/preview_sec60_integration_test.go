@@ -134,8 +134,25 @@ func TestPreviewPendingOpensDoNotStarveOtherTenant(t *testing.T) {
 	// The node: A's opens are never accepted (answered refused only at the
 	// end); B's are paired with a guest that answers "guest-b".
 	guestClosed := make(chan struct{})
+	wsGuestClosed := make(chan struct{})
 	stopGuest := make(chan struct{})
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ws" {
+			c, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer c.CloseNow()
+			kind, data, err := c.Read(ctx)
+			if err != nil || c.Write(ctx, kind, data) != nil {
+				return
+			}
+			// Leave the guest idle until the gateway closes its upstream.
+			if _, _, err := c.Read(ctx); err != nil && ctx.Err() == nil {
+				close(wsGuestClosed)
+			}
+			return
+		}
 		io.WriteString(w, "guest-b")
 		if r.URL.Path == "/stream" {
 			w.(http.Flusher).Flush()
@@ -291,7 +308,11 @@ func TestPreviewPendingOpensDoNotStarveOtherTenant(t *testing.T) {
 		}
 		// Exercise a real streaming HTTP response on loopback. Only the TLS
 		// metadata is synthetic, as for the recorder requests above.
+		wsFinished := make(chan struct{})
 		listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/ws" {
+				defer close(wsFinished)
+			}
 			r.TLS = &tls.ConnectionState{ServerName: host}
 			g.ServeHTTP(w, r)
 		}))
@@ -315,12 +336,28 @@ func TestPreviewPendingOpensDoNotStarveOtherTenant(t *testing.T) {
 		if _, err := io.ReadFull(resp.Body, first); err != nil || resp.StatusCode != 200 || string(first) != "guest-b" {
 			t.Fatal("expected live member preview", resp.StatusCode, err)
 		}
+		// Upgrade a second connection with the same cookie. Exchange a frame
+		// in both directions before removing membership, then leave it idle.
+		ws, _, err := websocket.Dial(streamCtx, listener.URL+"/ws", &websocket.DialOptions{
+			Host: host, HTTPClient: listener.Client(),
+			HTTPHeader: http.Header{"Origin": {"https://" + host}, "Cookie": {previewgateway.CookieName + "=" + cookie}},
+		})
+		if err != nil {
+			t.Fatal("upgrade member preview", err)
+		}
+		defer ws.CloseNow()
+		if err := ws.Write(streamCtx, websocket.MessageText, []byte("member")); err != nil {
+			t.Fatal(err)
+		}
+		if kind, data, err := ws.Read(streamCtx); err != nil || kind != websocket.MessageText || string(data) != "member" {
+			t.Fatal("expected live preview WebSocket echo", err)
+		}
 		mu.Lock()
 		opened := opensB
 		mu.Unlock()
 		rows, live := sec60Count(t, f, route)
-		if live != 1 {
-			t.Fatal("expected one live preview attachment", live)
+		if live != 2 {
+			t.Fatal("expected live HTTP and WebSocket preview attachments", live)
 		}
 		start := time.Now()
 		remove()
@@ -344,6 +381,19 @@ func TestPreviewPendingOpensDoNotStarveOtherTenant(t *testing.T) {
 			t.Fatal("preview guest connection still open", streamCtx.Err())
 		}
 		t.Logf("membership removal to interrupted stream and guest disconnect in %s", time.Since(start))
+		if _, _, err := ws.Read(streamCtx); err == nil || streamCtx.Err() != nil {
+			t.Fatal("expected WebSocket disconnect before client timeout", err, streamCtx.Err())
+		}
+		// The hijacked client may see EOF before the handler releases the
+		// attachment. Wait for both the guest and the handler to finish.
+		for _, done := range []<-chan struct{}{wsGuestClosed, wsFinished} {
+			select {
+			case <-done:
+			case <-streamCtx.Done():
+				t.Fatal("preview WebSocket guest or gateway still open", streamCtx.Err())
+			}
+		}
+		t.Logf("membership removal to WebSocket teardown in %s", time.Since(start))
 		mu.Lock()
 		delta := opensB - opened
 		mu.Unlock()

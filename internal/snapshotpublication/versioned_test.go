@@ -7,6 +7,7 @@ import (
 	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -23,6 +24,53 @@ func v2Fixture(t *testing.T) (*Engine, *memoryBackend, snapshotexport.SourceSpec
 	}
 	return e, b, s, r, d, p
 }
+
+func TestPublishV2ConcurrentExactReplay(t *testing.T) {
+	// Compare against an independent single publish, leaving the shared store empty.
+	_, baseline, s, r, d, want := v2Fixture(t)
+	b := newMemoryBackend()
+	e, err := New(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			<-start
+			got, err := e.PublishV2(ctx, s, publicationID, snapshotexport.EncoderProfileV2, bytes.NewReader(r), bytes.NewReader(d))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if got.ManifestSHA256 == "" || got.ManifestSHA256 != want.ManifestSHA256 {
+				t.Errorf("manifest digest %q, want %q", got.ManifestSHA256, want.ManifestSHA256)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	// One gzip chunk and one manifest. The zero data disk needs no object.
+	if len(b.objects) != 2 || len(baseline.objects) != 2 {
+		t.Fatalf("object count after replay %d, baseline %d, want 2 each", len(b.objects), len(baseline.objects))
+	}
+	for key, raw := range baseline.objects {
+		if !bytes.Equal(b.objects[key], raw) {
+			t.Fatalf("missing or changed object %q", key)
+		}
+	}
+	root, data := memoryOutput(make([]byte, len(r))), memoryOutput(make([]byte, len(d)))
+	_, err = e.RestoreVersionedPinnedToScratch(ctx, s, publicationID, snapshotexport.VersionV2, want.ManifestSHA256, root, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(root, r) || !bytes.Equal(data, d) {
+		t.Fatal("pinned restore differs from source after concurrent replay")
+	}
+}
+
 func TestVersionedV2RoundTripStableLocatorAndV1Compatibility(t *testing.T) {
 	e, b, s, r, d, p := v2Fixture(t)
 	if p.Manifest.Root.Extents[0].Encoding != "gzip" {

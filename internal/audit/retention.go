@@ -79,6 +79,7 @@ type CheckpointCandidate struct {
 }
 
 type retentionScan struct {
+	pin *rowPinWriter
 	RetentionReport
 	prefixHash [sha256.Size]byte
 	// The initial epoch starts at zero. A retained export instead starts

@@ -13,12 +13,18 @@ with them and are refused here, and format 4 is refused by them.
 SHAPEBOX_TEST_RELEASE_DIR names a release-build output directory (format 4) with its
 public key at publisher.pem beside or inside it; the real-build test verifies it with
 this helper and checks the old helpers refuse it. It skips when unset.
+To also execute a trusted test build on Linux amd64, set SHAPEBOX_TEST_EXECUTE_COMPANION=1
+and SHAPEBOX_TEST_RELEASE_KEY to its independently trusted public PEM path.
+The README test uses a fresh protected copy under HOME for both cases.
 """
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -240,6 +246,55 @@ def run_helper(helper, openssl, key, manifest_path, signature, companion, versio
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
 
 
+def check_readme_chain(test, directory, version, key, manifest_path, signature, companion, archive=None):
+    """Run the trusted checkout's installation example on disposable copies."""
+    readme = (HERE.parents[1] / 'README.md').read_text(encoding='utf-8')
+    example = readme.split('## Installing\n', 1)[1].split('```sh\n', 1)[1].split('```', 1)[0]
+    # Keep the actual shell operators. No set -e to mask a missing &&.
+    script = (example.replace('version=v1.2.3', 'version="$TEST_VERSION"')
+              .replace('/PROTECTED/new-release', '"$TEST_DIR/new-release"')
+              .replace('/PROTECTED', '$TEST_DIR')
+              .replace('python3 /TRUSTED/CHECKOUT/scripts/release/verify-bootstrap-v4.py',
+                       shlex.join([sys.executable, '-I', '-B', str(V4)]))
+              .replace('/usr/bin/openssl', shlex.quote(OPENSSL)))
+    env = dict(os.environ, TEST_DIR=str(directory), TEST_VERSION=version)
+    base = directory / ('shapebox-' + version + '-linux-amd64')
+    staged = Path(str(base) + '.shapebox')
+    sig = Path(str(base) + '.manifest.sig')
+    destination = directory / 'new-release'
+    for src, dst in [(key, directory / 'publisher.pem'), (manifest_path, Path(str(base) + '.manifest.json')),
+                     (signature, sig), (companion, staged)]:
+        shutil.copyfile(src, dst)
+        dst.chmod(0o600)
+    if archive is not None:
+        shutil.copyfile(archive, str(base) + '.tar.gz')
+
+    def run():
+        return subprocess.run(['/bin/sh', '-c', script], env=env, cwd=directory, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+
+    original = sig.read_bytes()
+    sig.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+    refused = run()
+    test.assertNotEqual(refused.returncode, 0)
+    test.assertIn(b'no artifact executed', refused.stderr)
+    test.assertEqual(stat.S_IMODE(staged.stat().st_mode), 0o600)
+    test.assertFalse(destination.exists())
+    test.assertFalse(Path(str(staged) + '.ran').exists())
+
+    sig.write_bytes(original)
+    verified = run()
+    test.assertEqual(verified.returncode, 0, verified.stderr)
+    test.assertTrue(json.loads(verified.stdout.splitlines()[0])['verified'])
+    test.assertEqual(stat.S_IMODE(staged.stat().st_mode), 0o700)
+    if archive is None:
+        args = Path(str(staged) + '.ran').read_text().splitlines()
+        test.assertEqual(args[:2], ['release', 'extract'])
+        test.assertEqual(args[-2:], ['--destination', str(destination)])
+    else:
+        test.assertEqual((destination / 'bin/shapebox').read_bytes(), staged.read_bytes())
+
+
 @unittest.skipIf(OPENSSL is None, 'no OpenSSL with Ed25519 (set SHAPEBOX_TEST_OPENSSL)')
 class RealOpenSSL(unittest.TestCase):
     def setUp(self):
@@ -290,6 +345,11 @@ class RealOpenSSL(unittest.TestCase):
             self.assertEqual(r.stdout, b'')
             self.assertIn(b'no artifact executed', r.stderr)
         return r
+
+    def test_readme_authenticates_before_enabling_companion(self):
+        self.companion.write_bytes(b'#!/bin/sh\nprintf "%s\\n" "$@" > "$0.ran"\n')
+        mp, sp = self.sign('readme', self.release(4), NEW_DOMAIN)
+        check_readme_chain(self, self.dir, 'v1.2.3', self.pub, mp, sp, self.companion)
 
     def test_v4_accepts_format_four_and_the_old_helpers_refuse_it(self):
         mp, sp = self.sign('f4', self.release(4), NEW_DOMAIN)
@@ -403,6 +463,19 @@ class RealLabReleases(unittest.TestCase):
                  'set SHAPEBOX_TEST_RELEASE_DIR to a format-4 release-build output (and an Ed25519 OpenSSL)')
 class RealBuild(unittest.TestCase):
     """A test-key release-build output: v4 verifies it, the pre-rename helpers refuse it."""
+
+    @unittest.skipUnless(os.environ.get('SHAPEBOX_TEST_EXECUTE_COMPANION') == '1',
+                         'opt in to executing the trusted Linux amd64 test release')
+    def test_readme_extracts_verified_companion(self):
+        out = Path(os.environ['SHAPEBOX_TEST_RELEASE_DIR'])
+        key = Path(os.environ['SHAPEBOX_TEST_RELEASE_KEY'])
+        manifests = list(out.glob('shapebox-*-linux-amd64.manifest.json'))
+        self.assertEqual(len(manifests), 1)
+        base = str(manifests[0])[:-len('.manifest.json')]
+        version = Path(base).name[len('shapebox-'):-len('-linux-amd64')]
+        with tempfile.TemporaryDirectory(dir=str(Path.home()), prefix='.readme-v4-') as tmp:
+            check_readme_chain(self, Path(tmp).resolve(), version, key, manifests[0], Path(base + '.manifest.sig'),
+                               Path(base + '.shapebox'), Path(base + '.tar.gz'))
 
     def test_format_four_build_verifies_with_v4_only(self):
         out = Path(os.environ['SHAPEBOX_TEST_RELEASE_DIR'])

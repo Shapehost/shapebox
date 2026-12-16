@@ -404,6 +404,20 @@ func TestControlResponseTransportPreservesStreamingGET(t *testing.T) {
 	}
 	response.Body.Close()
 }
+
+func TestObjectGETRejectsPartialStatusWithoutReadingBody(t *testing.T) {
+	body := &countedResponseBody{remaining: snapshotexport.ChunkBytes}
+	transport := boundedResponseTransport{next: responseTransportFunc(func(r *http.Request) (*http.Response, error) {
+		// A malformed 206 without Content-Range is still a partial response.
+		return &http.Response{StatusCode: http.StatusPartialContent, Body: body, Request: r}, nil
+	})}
+	request, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.invalid/object", nil)
+	response, err := transport.RoundTrip(request)
+	if !errors.Is(err, ErrUnavailable) || response != nil || body.read != 0 || !body.closed {
+		t.Fatal("partial GET was not closed immediately", err, body.read, body.closed)
+	}
+}
+
 func TestControlResponseReadFailureClosesAndSanitizes(t *testing.T) {
 	body := &countedResponseBody{failure: errors.New("private-server-error-content")}
 	transport := boundedResponseTransport{next: responseTransportFunc(func(r *http.Request) (*http.Response, error) {

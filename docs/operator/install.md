@@ -14,16 +14,23 @@ Source: [signed release archives](../signed-release-archives.md),
    channel. A key downloaded next to the archive cannot establish its own trust.
    **Only disposable test keys have signed builds so far.** Offline custody is
    agreed. Production key provisioning and public-key distribution remain open.
+   Use [canonical absolute paths](../signed-release-archives.md#independent-verifier-bootstrap-helper)
+   without symlinks for all release inputs and the extraction destination.
+   Each input must be a singly linked regular file. Only root or the current
+   user may own these files and their parent directories, and none may be
+   writable by group or others.
 2. Authenticate the standalone companion `shapebox-<version>-linux-amd64.shapebox`
    **before you run it**. Use `verify-bootstrap-v4.py` from an independently trusted
    checkout and a trusted OpenSSL that supports Ed25519 `pkeyutl -rawin`. The helper
    checks the signature over the domain-prefixed manifest (format 4 only, domain
    `shapebox/release-manifest/v1`), then checks the size and hash of `bin/shapebox`
    against the companion. It never runs the companion.
-3. Run the authenticated companion:
-   `shapebox release verify` and then `shapebox release extract … --destination NEW_DIRECTORY`.
+3. If the authenticated companion lacks execute permission, use
+   `chmod u+x` on your verified copy in the protected directory.
+   Run the authenticated companion:
+   `shapebox release verify` and then `shapebox release extract … --destination /PROTECTED/new-release`.
    Both require `--manifest --signature --archive --trusted-key --version --os linux --arch amd64`.
-   The destination must not exist.
+   The destination must be new and its protected parent must already exist.
 4. Review `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES` and `sbom/*.spdx.json`. All are
    signed-manifest entries, and the verifier requires them.
 
@@ -61,7 +68,9 @@ Source: [control-plane setup](../control-plane-local-setup.md),
   Request rate limits apply by default. Behind a reverse proxy, list it in
   `trusted_proxies`, otherwise forwarded requests are refused
   ([request limits](request-limits.md)).
-- Create the node issuer with `shapebox node-ca-init --directory NEW_PRIVATE_DIR`.
+- Create the node issuer with
+  `shapebox node-ca-init --directory /ABSOLUTE/PRIVATE/node-ca`.
+  Specify a new directory under an existing private parent.
   The CA is valid three years (`--validity-years 1|2|3` to choose); record its
   `NotAfter` and watch the [expiry alerts](../runbooks/alerts.md#shapeboxnodecaexpiring).
   Configure `node_ca_cert_file` and `node_ca_key_file`. Runtime-enabled
@@ -70,7 +79,7 @@ Source: [control-plane setup](../control-plane-local-setup.md),
   Create it with `shapebox execution-key-init` ([below](#execution-signing-key)).
 - With the database role split below, migrate before bootstrap or startup.
   Issue the [first administrator token](authentication-policy.md#first-administrator-with-local-sign-in) with
-  `shapebox bootstrap --config FILE --token-file ABSOLUTE_NEW_FILE --ttl 15m`.
+  `shapebox bootstrap --config FILE --token-file /ABSOLUTE/PRIVATE/bootstrap.token --ttl 15m`.
   Start `control-plane --config FILE` and open `/setup` on your dashboard origin.
 - Without the split, both bootstrap and startup apply embedded migrations.
   See [upgrade](upgrade.md#control-plane) for later releases. The persistent

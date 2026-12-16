@@ -120,7 +120,17 @@ func verifyCheckpoints(ctx context.Context, db *sql.DB, installation, firstKey [
 			return RetentionCheckpointReview{}, err
 		}
 	}
-	receipt, err := verifyDatabaseFrom(ctx, db, v, false, retention, remaining.check)
+	check := remaining.check
+	if retention != nil && retention.pin != nil {
+		retention.pin.head = checkpoints[len(checkpoints)-1].RowHash
+		check = func(row Row) error {
+			if err := remaining.check(row); err != nil {
+				return err
+			}
+			return retention.pin.add(row)
+		}
+	}
+	receipt, err := verifyDatabaseFrom(ctx, db, v, false, retention, check)
 	if err != nil {
 		return RetentionCheckpointReview{}, err
 	}

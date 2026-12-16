@@ -6,6 +6,8 @@ import (
 	"maps"
 	"strings"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/auth"
 )
 
 // A1 complements W1's foreign account checks. Keep the endpoint, session and
@@ -19,11 +21,13 @@ func TestForeignAndUnknownWorkflowResources(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, path string
-		ticket     string
+		post       string
 		socket     string
 	}{
 		{"listing", "/v1/projects/{project}/machines", "", ""},
 		{"machine", authzMachine("idle-policy"), "", ""},
+		{"exec", authzMachine("exec/{id}"), "", ""},
+		{"exec-jobs", authzMachine("exec-jobs/{id}"), "/cancel", ""},
 		{"terminals", authzMachine("terminals/{id}"), "/tickets", "/attach"},
 		{"desktops", authzMachine("desktops/{id}"), "/tickets", "/attach"},
 		{"files", authzMachine("files/{id}"), "", ""},
@@ -67,8 +71,8 @@ func TestForeignAndUnknownWorkflowResources(t *testing.T) {
 				}
 			}
 			compare(read)
-			if tc.ticket != "" {
-				compare(route("POST", tc.ticket))
+			if tc.post != "" {
+				compare(route("POST", tc.post))
 			}
 			if tc.socket != "" {
 				compare(route("GET", tc.socket))
@@ -77,5 +81,52 @@ func TestForeignAndUnknownWorkflowResources(t *testing.T) {
 				t.Error("refused requests changed persistent state")
 			}
 		})
+	}
+}
+
+// Keep the same authenticated session and resource IDs across removal. Losing
+// operator access in A must not invalidate the user's ownership of B.
+func TestExecMembershipRemovalIsProjectScoped(t *testing.T) {
+	f := newAuthzFixture(t)
+	user := f.foreign
+	change := func(action, role string) {
+		t.Helper()
+		spec := auth.ProvisionSpec{ProjectID: f.projectA, UserID: user.id, Role: role}
+		if _, err := f.svc.Provision(f.ctx, f.admin.token, authzHex(t), action, spec, ""); err != nil {
+			t.Fatal(action, err)
+		}
+	}
+	change("member.set", "operator")
+	request := func(method, path string) authzRequest {
+		t.Helper()
+		for _, route := range authzRoutes {
+			if route.Method == method && route.Path == path {
+				return f.request(route, f.real(route, authzHex(t)), user.token)
+			}
+		}
+		t.Fatalf("missing matrix route %s %s", method, path)
+		return authzRequest{}
+	}
+	exec := request("GET", authzMachine("exec/{id}"))
+	job := request("GET", authzMachine("exec-jobs/{id}"))
+	cancel := request("POST", authzMachine("exec-jobs/{id}/cancel"))
+	other := authzRequest{method: "GET", path: "/v1/projects/" + f.projectB + "/machines", session: user.token}
+	for _, q := range []authzRequest{exec, job, other} {
+		if got := f.do(t, q); got.status != 200 {
+			t.Fatalf("expected read access before removal, got %d", got.status)
+		}
+	}
+	change("member.remove", "")
+	before := f.digest(t)
+	for _, q := range []authzRequest{exec, job, cancel} {
+		if got := f.do(t, q); got != (authzResult{403, `{"error":"unauthorized"}`}) {
+			t.Fatalf("expected generic denial after removal for %s %s, got %d", q.method, q.path, got.status)
+		}
+	}
+	if !maps.Equal(before, f.digest(t)) {
+		t.Fatal("refused exec requests changed persistent state")
+	}
+	if got := f.do(t, other); got.status != 200 {
+		t.Fatalf("same session lost access to its other project, got %d", got.status)
 	}
 }

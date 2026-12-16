@@ -341,3 +341,54 @@ func TestDropScratchRequiresNameAndOID(t *testing.T) {
 		t.Fatal("absence of both name and OID should be idempotent")
 	}
 }
+
+func TestScheduledInterruptedRetention(t *testing.T) {
+	server, admin, _ := scheduleSource(t)
+	root, secrets := privateDir(t), privateDir(t)
+	key, verify := filepath.Join(secrets, "key"), filepath.Join(secrets, "verify.url")
+	writeSecret(t, verify, []byte(os.Getenv("SHAPEBOX_TEST_DATABASE_URL")+"\n"))
+	if err := GenerateWrappingKey(key); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ScheduleConfig{Version: 1, ServerConfig: server, BackupRoot: root, PostgresBin: os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN"), VerifyDatabaseURLFile: verify,
+		EncryptionKeyFile: key, MetricsTextfile: filepath.Join(privateDir(t), "backup.prom"), Timeout: "5m", Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30}}
+	before := scratchDatabases(t, admin)
+	now := time.Now().UTC().Truncate(time.Second)
+	run := func() ScheduleStatus {
+		t.Helper()
+		now = now.Add(24 * time.Hour)
+		st, err := (ScheduleRun{Config: cfg, Now: func() time.Time { return now }}).Run(t.Context())
+		if err != nil || !st.Success || !st.Encrypted || scratchDatabases(t, admin) != before {
+			t.Fatal("scheduled backup", err, st.FailedStage)
+		}
+		return st
+	}
+	first := run()
+	removeEntryFile = func(p string) error {
+		if p == filepath.Join(root, first.Backup, sealedFile) {
+			return os.ErrPermission
+		}
+		return os.Remove(p)
+	}
+	defer func() { removeEntryFile = os.Remove }()
+	second := run()
+	removeEntryFile = os.Remove
+	var saved ScheduleStatus
+	raw, err := os.ReadFile(filepath.Join(root, statusFile))
+	if err != nil || json.Unmarshal(raw, &saved) != nil || saved.Backup != second.Backup || saved.Retention.Verified != 1 || saved.Retention.Incomplete != 1 || saved.Retention.Refused != 1 || saved.Retention.NewestVerified != second.Backup {
+		t.Fatal("wrong interrupted inventory", err, saved.Retention)
+	}
+	prom, err := os.ReadFile(cfg.MetricsTextfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, metric := range []string{"shapebox_backup_verified_backups 1", "shapebox_backup_incomplete_backups 1", "shapebox_backup_retention_incomplete 1"} {
+		if !strings.Contains(string(prom), metric+"\n") {
+			t.Fatal("missing", metric)
+		}
+	}
+	third := run()
+	if third.Retention.Refused != 0 || third.Retention.Verified != 1 || third.Retention.Incomplete != 0 || len(third.Retention.Deleted) != 2 || third.Retention.NewestVerified != third.Backup {
+		t.Fatal("retry inventory", third.Retention)
+	}
+}

@@ -118,6 +118,38 @@ func pinPrivate(path string) (Pin, error) {
 	}
 	return Pin{path, hash(b)}, nil
 }
+
+// Validate the artifacts once. Recheck the protected profile after the disk
+// reads so the plan cannot pin different bytes from the policy checks.
+func planSmokeProfile(ctx context.Context, path string, automatic bool,
+	load func(context.Context, string) (hostruntime.Profile, string, error),
+	pin func(string) (Pin, error)) (*Pin, error) {
+	if path == "" {
+		if automatic {
+			return nil, errors.New("automatic qualification requires restricted smoke profile")
+		}
+		return nil, nil
+	}
+	profile, digest, err := load(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if profile.CgroupRoot != hostruntime.DelegatedCgroupRoot {
+		return nil, errors.New("new runtime installation requires delegated cgroup profile")
+	}
+	if automatic && !profile.RestrictedNetwork {
+		return nil, errors.New("automatic qualification requires restricted network")
+	}
+	current, err := pin(path)
+	if err != nil {
+		return nil, err
+	}
+	if current.SHA256 != digest {
+		return nil, errors.New("smoke profile changed during validation")
+	}
+	return &current, nil
+}
+
 func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error) {
 	var p Plan
 	base, e := installer.PinNodeInputs(ctx, c.Installer, s)
@@ -144,21 +176,12 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 		return p, e
 	}
 	p = Plan{Version: 1, CreatedAt: time.Now().UTC(), Config: c, Snapshot: s, Agent: base.Agent, NodeConfig: Pin{base.NodeConfigSource, base.NodeConfigSHA256}, ServerCA: Pin{base.ServerCA.Path, base.ServerCA.SHA256}, NodeCA: Pin{base.NodeCA.Path, base.NodeCA.SHA256}, HelperPreflight: preflight, Account: account}
-	if c.SmokeProfileFile != "" {
-		profile, loadErr := hostruntime.LoadProfile(c.SmokeProfileFile)
-		if loadErr != nil {
-			return p, loadErr
-		}
-		if profile.CgroupRoot != hostruntime.DelegatedCgroupRoot {
-			return p, errors.New("new runtime installation requires delegated cgroup profile")
-		}
-		pin, e := pinPrivate(c.SmokeProfileFile)
-		if e != nil {
-			return p, e
-		}
-		p.SmokeProfile = &pin
-	}
 	nc, e := nodeclient.LoadConfig(p.NodeConfig.Path)
+	if e != nil {
+		return p, e
+	}
+	p.AutomaticQualification = nc.AutoQualification
+	p.SmokeProfile, e = planSmokeProfile(ctx, c.SmokeProfileFile, nc.AutoQualification, hostruntime.LoadProfileWithDigest, pinPrivate)
 	if e != nil {
 		return p, e
 	}
@@ -195,19 +218,6 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 	}
 	if e = validatePublicationNode(p, nc); e != nil {
 		return p, e
-	}
-	p.AutomaticQualification = nc.AutoQualification
-	if nc.AutoQualification {
-		if c.SmokeProfileFile == "" {
-			return p, errors.New("automatic qualification requires restricted smoke profile")
-		}
-		profile, e := hostruntime.LoadProfile(c.SmokeProfileFile)
-		if e != nil {
-			return p, e
-		}
-		if !profile.RestrictedNetwork {
-			return p, errors.New("automatic qualification requires restricted network")
-		}
 	}
 	if c.ManagedIPv4Forwarding {
 		io, err := newForwardingIO()

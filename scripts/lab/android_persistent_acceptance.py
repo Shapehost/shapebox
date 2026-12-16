@@ -144,12 +144,19 @@ def candidate_profile_digest(path, expected):
 
 
 def validate_candidate(path, agent_sha):
+    rows, _ = validate_candidate_manifest(path, agent_sha)
+    return rows
+
+
+def validate_candidate_manifest(path, agent_sha):
+    """Return checked rows and the exact manifest bytes they came from."""
     require(path.parent == IMAGE_BASE and re.fullmatch(r'candidate-[A-Za-z0-9]+', path.name)
             and path.resolve() == path, 'Invalid candidate path')
     info = path.stat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
             'Candidate directory is not protected')
-    rows = validate_manifest(private_read(path/'SHA256SUMS', 4096))
+    manifest = private_read(path/'SHA256SUMS', 4096)
+    rows = validate_manifest(manifest)
     require(rows['guest-agent'] == agent_sha, 'Guest agent pin mismatch')
     for name, expected in rows.items():
         file = path/name
@@ -162,7 +169,8 @@ def validate_candidate(path, agent_sha):
     for name, size in GEOMETRY.items():
         require((path/name).stat().st_size == size, 'Unexpected disk geometry')
     candidate_profile_digest(path, rows['android-profile.json'])
-    return rows
+    require(private_read(path/'SHA256SUMS', 4096) == manifest, 'Candidate manifest changed')
+    return rows, manifest
 
 
 def readiness_binding(ready, container):

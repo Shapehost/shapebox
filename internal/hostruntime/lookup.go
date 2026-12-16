@@ -2,6 +2,8 @@ package hostruntime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	protected "github.com/shapehost/shapebox/internal/config"
 	"os"
@@ -98,6 +100,17 @@ func lookup(ctx context.Context, p Profile, id string) (Receipt, error) {
 // LoadProfileForInspection loads metadata for historical lookup only. It does
 // not authorize runtime execution; execution must validate current artifacts.
 func LoadProfileForInspection(path string) (Profile, error) {
+	return loadProfileForInspection(path, nil)
+}
+
+// LoadPinnedProfileForInspection checks the plan's SHA-256 against the exact
+// protected bytes being decoded before inspecting the workspace. Like
+// LoadProfileForInspection, it does not authorize runtime execution.
+func LoadPinnedProfileForInspection(path, expectedSHA256 string) (Profile, error) {
+	return loadProfileForInspection(path, &expectedSHA256)
+}
+
+func loadProfileForInspection(path string, expectedSHA256 *string) (Profile, error) {
 	var p Profile
 	if e := trusted(path, false); e != nil {
 		return p, e
@@ -105,6 +118,12 @@ func LoadProfileForInspection(path string) (Profile, error) {
 	b, e := protected.ReadSecret(path)
 	if e != nil {
 		return p, e
+	}
+	if expectedSHA256 != nil {
+		sum := sha256.Sum256(b)
+		if hex.EncodeToString(sum[:]) != *expectedSHA256 {
+			return p, errors.New("smoke profile differs from the plan")
+		}
 	}
 	if e = decode(b, &p); e != nil {
 		return p, e
