@@ -256,6 +256,12 @@ The job prepares the environment from
 warning. A new source guard is picked up when its name matches the pattern;
 otherwise add its name to `GUARD_PATTERN`.
 
+The same job runs four offline interoperability tests with the Python
+interpreter bundled in the pinned Go image and a newly built plan verifier.
+Each test must report a pass. These cover the desktop smoke profile,
+services configuration, plan comparison and pending registration staging.
+The separate Python job exercises the lab tooling on Python 3.12.
+
 Run the selector on Linux for release evidence. At `6f46ae269`, macOS selected
 24 of the 63 Linux tests. A read-only container also needs a private writable
 `/run` for the network transaction lock. The [Linux guard report](reports/s39-linux-guards-2026-12-14.md)

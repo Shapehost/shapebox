@@ -456,6 +456,21 @@ jobs:
         env:
           TMPDIR: /tmp/w
         run: go test -count=1 -timeout 40m -v -run "$GUARD_PATTERN" ./internal/hostruntime
+      - name: Check release profile and service plan interoperability
+        env:
+          TMPDIR: /tmp/w
+          SHAPEBOX_TEST_PYTHON: /usr/bin/python3
+        run: |
+          set -eu
+          export SHAPEBOX_TEST_PLAN_REVIEW="$TMPDIR/release-plan-review"
+          go build -o "$SHAPEBOX_TEST_PLAN_REVIEW" ./scripts/lab/release-plan-review
+          chmod 700 "$SHAPEBOX_TEST_PLAN_REVIEW"
+          go test -count=1 -v -run '^Test(ReleaseNSmokeProfile|ReleaseNServices|ReleaseNPlanReview|PendingRegistrationPythonStaging)$' \
+            ./internal/hostruntime ./internal/serviceinstall > "$TMPDIR/profiles.log" 2>&1 || { cat "$TMPDIR/profiles.log"; exit 1; }
+          cat "$TMPDIR/profiles.log"
+          for name in ReleaseNSmokeProfile ReleaseNServices ReleaseNPlanReview PendingRegistrationPythonStaging; do
+            grep -q "^--- PASS: Test$name " "$TMPDIR/profiles.log"
+          done
       - name: TestHostPathInventoryGuard
         run: go test -count=1 -run '^TestHostPathInventoryGuard$' -v ./internal/hostpath
 
