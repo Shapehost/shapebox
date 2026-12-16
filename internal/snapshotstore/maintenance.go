@@ -242,6 +242,8 @@ func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff ti
 		// The unprefixed fallback expects one (MinIO ignores max-uploads) and
 		// inspects at most maxMultipartInspected uploads in total.
 		if list == nil || list.IsTruncated == nil || len(list.CommonPrefixes) != 0 ||
+			(list.KeyMarker != nil && *list.KeyMarker != aws.ToString(in.KeyMarker)) ||
+			(list.UploadIdMarker != nil && *list.UploadIdMarker != aws.ToString(in.UploadIdMarker)) ||
 			(list.Bucket != nil && *list.Bucket != s.bucket) ||
 			(list.Prefix != nil && *list.Prefix != aws.ToString(in.Prefix)) ||
 			aws.ToString(list.Delimiter) != "" || (!unprefixed && len(list.Uploads) > maxMultipartPerPage) {
@@ -250,7 +252,7 @@ func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff ti
 		// Check the page cursor before aborting any upload on this page.
 		next, nextUpload := list.NextKeyMarker, list.NextUploadIdMarker
 		if *list.IsTruncated && (aws.ToString(next) == "" || len(*next) > 1024 ||
-			len(aws.ToString(nextUpload)) > maxMultipartUploadID ||
+			aws.ToString(nextUpload) == "" || len(*nextUpload) > maxMultipartUploadID ||
 			(*next == aws.ToString(in.KeyMarker) && aws.ToString(nextUpload) == aws.ToString(in.UploadIdMarker))) {
 			return returned, ErrUnavailable
 		}
