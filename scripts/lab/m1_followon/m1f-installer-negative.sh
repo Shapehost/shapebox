@@ -25,8 +25,8 @@
 #   installed preflight configuration whose data_dir is a new empty directory
 #   /run/agents-cloud-lab/m1f/<RUN>/unmounted-data (root 0700), which is on no XFS
 #   mount. Expected: a non-zero exit and the finding `storage.filesystem` Blocked
-#   ("no format or mount attempted"). The directory and the configuration copy are
-#   removed at the end.
+#   ("no format or mount attempted"). Clean up only after confirming the table
+#   and temporary objects are unchanged and the target is unmounted and empty.
 #
 # Both refuse (exit 2, nothing sent) unless: the values match their forms and
 # LAB_CONFIRM; root on lab02 in BOOT_ID; the installed shapebox and plan have the
@@ -328,14 +328,29 @@ def lsblk():
 
 
 def mounts():
-    out = []
-    for line in read(MOUNTINFO, 4 << 20).decode('utf-8', 'replace').splitlines():
-        f = line.split(' - ', 1)
-        left = f[0].split()
-        right = f[1].split() if len(f) == 2 else []
-        if len(left) >= 5:
-            out.append([left[4], right[0] if right else '?', right[1] if len(right) > 1 else '?'])
-    return sorted(out)
+    limit = 4 << 20
+    # procfs may return short reads even when more records follow.
+    with os.fdopen(os.open(MOUNTINFO, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise OSError('expected regular mountinfo')
+        raw = f.read(limit + 1)
+    if len(raw) > limit or not raw.endswith(b'\n'):
+        raise ValueError('incomplete mountinfo')
+    targets = set()
+    records = raw[:-1].split(b'\n')
+    # Only LF and ASCII space delimit records and fields. Keep path bytes intact.
+    for line in records:
+        head, sep, tail = line.partition(b' - ')
+        left = head.split(b' ')
+        right = tail.split(b' ', 2)
+        if (not sep or b'\x00' in line or b'\t' in line or len(left) < 6 or b'' in left
+                or not left[0].isdigit() or not left[1].isdigit() or not re.fullmatch(rb'\d+:\d+', left[2])
+                or not left[3].startswith(b'/') or not left[4].startswith(b'/')
+                or left[5].split(b',', 1)[0] not in (b'ro', b'rw')
+                or len(right) != 3 or b'' in right):
+            raise ValueError('malformed mountinfo')
+        targets.add(left[4])
+    return sorted(records), targets
 
 
 def apply_digest(d, rdir):
@@ -394,6 +409,39 @@ def apply_digest(d, rdir):
     finish(0 if all(checks.values()) else 1, 'pass' if all(checks.values()) else 'fail')
 
 
+def identity(st):
+    return st.st_dev, st.st_ino, st.st_mode, st.st_ctime_ns
+
+
+def cleanup_preflight(rdir, path, target, original):
+    # Anchor both removals to the verified private run directory.
+    fd = os.open(rdir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        config_name, target_name = os.path.basename(path), os.path.basename(target)
+        current = (identity(os.fstat(fd)), identity(os.lstat(config_name, dir_fd=fd)),
+                   identity(os.lstat(target_name, dir_fd=fd)))
+        if current != original:
+            return
+        tfd = os.open(target_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        try:
+            if identity(os.fstat(tfd)) != original[2]:
+                return
+            doc['target_empty'] = os.listdir(tfd) == []
+        finally:
+            os.close(tfd)
+        if not doc['target_empty'] or identity(os.lstat(target_name, dir_fd=fd)) != original[2]:
+            return
+        os.rmdir(target_name, dir_fd=fd)
+        doc['target_removed'] = True
+        if identity(os.lstat(config_name, dir_fd=fd)) != original[1]:
+            return
+        os.unlink(config_name, dir_fd=fd)
+        doc['config_removed'] = True
+        doc['cleaned'] = True
+    finally:
+        os.close(fd)
+
+
 def preflight_unmounted(d, rdir):
     try:
         cfg = go_load(read(PREFLIGHT))
@@ -402,12 +450,18 @@ def preflight_unmounted(d, rdir):
     if not isinstance(cfg, dict) or 'data_dir' not in cfg:
         refuse('the preflight configuration has no data_dir')
     target = rdir + '/unmounted-data'
+    mnt, targets = mounts()
+    if os.fsencode(target) in targets:
+        refuse('preflight target already mounted')
+    doc['mounted_at_target'] = doc['target_empty'] = None
+    doc['config_removed'] = doc['target_removed'] = doc['cleaned'] = False
+    doc['data_dir_tried'] = target
     os.mkdir(target, 0o700)
     cfg['data_dir'] = target
     path = rdir + '/preflight-unmounted-config.json'
     exclusive(path, (go_compact(cfg) + '\n').encode('utf-8'))
-    doc['data_dir_tried'] = target
-    before, blk, mnt = snapshot(d), lsblk(), mounts()
+    original = tuple(identity(os.lstat(p)) for p in (rdir, path, target))
+    before, blk = snapshot(d), lsblk()
     rc, out, err = shapebox(['node', 'install', '--preflight', '--config', path], 120)
     try:
         snap = json.loads(out.decode('utf-8'))
@@ -417,27 +471,20 @@ def preflight_unmounted(d, rdir):
     blocked = any(f['code'] == 'storage.filesystem' and f['status'] == 'Blocked' for f in findings)
     doc['preflight'] = {'rc': rc, 'status': snap.get('status'), 'filesystem': snap.get('filesystem'), 'findings': findings,
                         'stderr_last': last_line(err)}
-    after, blk2, mnt2 = snapshot(d), lsblk(), mounts()
+    after, blk2 = snapshot(d), lsblk()
+    mnt2, targets2 = mounts()
     doc['compare'] = compare(before, after)
     doc['block_devices_unchanged'] = blk == blk2 and not blk.startswith(('error_', 'rc_'))
     doc['mounts_unchanged'] = mnt == mnt2
-    doc['mounted_at_target'] = any(m[0] == target for m in mnt2)
-    try:
-        empty = os.listdir(target) == []
-    except OSError:
-        empty = False
-    doc['target_empty'] = empty
-    cleaned = True
-    for p, rm in ((path, os.unlink), (target, os.rmdir)):
-        try:
-            rm(p)
-        except OSError:
-            cleaned = False
-    doc['cleaned'] = cleaned
+    doc['mounted_at_target'] = os.fsencode(target) in targets2
     unchanged = not doc['compare']['files_changed'] and not doc['compare']['units_changed']
+    if (unchanged and doc['mounts_unchanged'] and not doc['mounted_at_target']
+            and doc['block_devices_unchanged'] and isinstance(rc, int)):
+        cleanup_preflight(rdir, path, target, original)
     checks = {'refused': isinstance(rc, int) and rc != 0, 'storage_filesystem_blocked': blocked,
               'block_devices_unchanged': doc['block_devices_unchanged'], 'mounts_unchanged': doc['mounts_unchanged'],
-              'not_mounted': not doc['mounted_at_target'], 'target_empty': empty, 'unchanged': unchanged, 'cleaned': cleaned}
+              'not_mounted': not doc['mounted_at_target'], 'target_empty': doc['target_empty'] is True,
+              'unchanged': unchanged, 'cleaned': doc['cleaned']}
     doc['checks'] = checks
     if rc == 0 or not all(checks[k] for k in ('block_devices_unchanged', 'mounts_unchanged', 'not_mounted', 'target_empty', 'unchanged')):
         finish(1, 'fail')

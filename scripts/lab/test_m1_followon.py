@@ -254,6 +254,33 @@ if a[:3] == ['node', 'install', '--preflight']:
     cfg = json.load(open(a[a.index('--config') + 1]))
     if beh.get('preflight_mounts'):
         open(os.path.join(root, 'proc/self/mountinfo'), 'a').write('99 1 7:9 / %s rw - xfs /dev/loop9 rw\n' % cfg['data_dir'])
+    if beh.get('preflight_moves_mount'):
+        with open(os.path.join(root, 'proc/self/mountinfo'), 'r+b') as f:
+            table = f.read()
+            f.seek(0)
+            f.write(table.replace(b' /other ', b' ' + os.fsencode(cfg['data_dir']) + b' '))
+            f.truncate()
+    if beh.get('preflight_rewrite'):
+        with open(os.path.join(root, 'proc/self/mountinfo'), 'r+b') as f:
+            table = f.read()
+            f.seek(0)
+            f.write(table.replace(b'22 1 252:1 / / rw', beh['preflight_rewrite'].encode()))
+            f.truncate()
+    if beh.get('preflight_replace'):
+        path = a[a.index('--config') + 1]
+        target = cfg['data_dir']
+        parent = os.path.dirname(path)
+        key = beh['preflight_replace']
+        old = {'parent': parent, 'target': target, 'config': path}[key]
+        os.rename(old, old + '.old')
+        if key == 'parent':
+            os.mkdir(parent, 0o700)
+        if key != 'config':
+            os.mkdir(target, 0o700)
+        if key != 'target':
+            open(path, 'w').write('replacement')
+    if beh.get('preflight_truncates_mountinfo'):
+        open(os.path.join(root, 'proc/self/mountinfo'), 'w').close()
     if beh.get('preflight_writes'):
         open(os.path.join(cfg['data_dir'], 'x'), 'w').write('x')
     findings = [{'code': 'storage.filesystem', 'status': 'Blocked', 'detail': 'Existing writable XFS filesystem required; no format or mount attempted'}]
@@ -1137,6 +1164,67 @@ class InstallerNegative(unittest.TestCase):
         self.assertFalse(f.state(RUN, 'preflight-unmounted-config.json').exists())
         self.assertTrue(f.state(RUN, 'preflight-unmounted.json').exists())
         self.assertEqual([c.split()[:3] for c in f.calls() if c.startswith('shapebox')], [['shapebox', 'node', 'install']])
+
+    def test_preflight_mountinfo_path_bytes(self):
+        for space in ('\u00a0'.encode(), '\u2028'.encode(), b'\r'):
+            for moved in (False, True):
+                with self.subTest(space=space, moved=moved):
+                    f = self.fixture()
+                    with (f.root / 'proc/self/mountinfo').open('ab') as table:
+                        table.write(b'99 1 7:9 /folder' + space + b'/sub /other rw - xfs /dev/loop9 rw\n')
+                    f.behave({'preflight_moves_mount': moved})
+                    r = f.run('m1f-installer-negative.sh', self.values(f, case='preflight-unmounted'))
+                    d = doc(r)
+                    self.assertEqual((r.returncode, d['verdict']), (1, 'fail') if moved else (0, 'pass'))
+                    self.assertEqual(d['mounts_unchanged'], not moved)
+                    self.assertEqual(d['mounted_at_target'], moved)
+                    self.assertEqual(d['checks']['not_mounted'], not moved)
+                    self.assertEqual(d['target_removed'], not moved)
+                    self.assertEqual(f.state(RUN, 'unmounted-data').exists(), moved)
+
+    def test_preflight_bad_mountinfo_stops_before_install(self):
+        for row in (b'', b'bad row\n', b'99 1 7:9 / /other rw - xfs /dev/loop9 rw',
+                    b'99 1 7:9 / relative rw - xfs /dev/loop9 rw\n',
+                    b'99 1 7:9 / /shift /other rw - xfs /dev/loop9 rw\n',
+                    b'99 1 7:9 / /bad\x00path rw - xfs /dev/loop9 rw\n'):
+            with self.subTest(row=row):
+                f = self.fixture()
+                (f.root / 'proc/self/mountinfo').write_bytes(row)
+                r = f.run('m1f-installer-negative.sh', self.values(f, case='preflight-unmounted'))
+                self.assertEqual((r.returncode, doc(r)['verdict']), (4, 'observer-error'))
+                self.assertFalse(any(c.startswith('shapebox') for c in f.calls()))
+                self.assertFalse(f.state(RUN, 'unmounted-data').exists())
+
+    def test_preflight_bad_final_mountinfo_retains_target(self):
+        f = self.fixture()
+        f.behave({'preflight_truncates_mountinfo': True})
+        r = f.run('m1f-installer-negative.sh', self.values(f, case='preflight-unmounted'))
+        self.assertEqual((r.returncode, doc(r)['verdict']), (4, 'observer-error'))
+        d = doc(r)
+        self.assertIsNone(d['mounted_at_target'])
+        self.assertIsNone(d['target_empty'])
+        self.assertFalse(d['config_removed'])
+        self.assertFalse(d['target_removed'])
+        self.assertFalse(d['cleaned'])
+        self.assertTrue(f.state(RUN, 'unmounted-data').is_dir())
+        self.assertTrue(f.state(RUN, 'preflight-unmounted-config.json').exists())
+
+    def test_preflight_retains_objects_on_table_or_identity_change(self):
+        for beh in ([{'preflight_rewrite': row} for row in
+                     ('22 1 252:1 /bind / rw', '23 1 252:1 / / rw', '22 1 252:1 / / ro')] +
+                    [{'preflight_replace': key} for key in ('parent', 'target', 'config')]):
+            with self.subTest(beh=beh):
+                f = self.fixture()
+                f.behave(beh)
+                r = f.run('m1f-installer-negative.sh', self.values(f, case='preflight-unmounted'))
+                d = doc(r)
+                self.assertEqual((r.returncode, d['verdict']), (1, 'fail'), d)
+                self.assertEqual(d['mounts_unchanged'], 'preflight_rewrite' not in beh)
+                self.assertFalse(d['config_removed'])
+                self.assertFalse(d['target_removed'])
+                self.assertFalse(d['cleaned'])
+                self.assertTrue(f.state(RUN, 'unmounted-data').is_dir())
+                self.assertTrue(f.state(RUN, 'preflight-unmounted-config.json').exists())
 
     def test_preflight_failures(self):
         for beh, verdict, check in (({'preflight_mounts': True}, 'fail', 'mounts_unchanged'),
