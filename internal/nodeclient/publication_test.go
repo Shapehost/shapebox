@@ -106,16 +106,15 @@ func (r publicationTestReader) ReadAt(b []byte, off int64) (int, error) {
 func TestPublicationWorkerRecoversLostManifestAndAcknowledgements(t *testing.T) {
 	for _, failure := range []string{"manifest", "complete", "lost_journal", "release_reply", "released", "manifest_v2", "complete_v2", "lost_journal_v2", "release_reply_v2", "released_v2", "damaged_gzip_v2"} {
 		t.Run(failure, func(t *testing.T) {
-			runPublicationRecovery(t, failure, &publicationTestBackend{objects: map[string][]byte{}}, []byte("root"), []byte("data"))
+			runPublicationRecovery(t, failure, nodePublicationCommand(), &publicationTestBackend{objects: map[string][]byte{}}, []byte("root"), []byte("data"))
 		})
 	}
 }
 
 // Each fixture disk fits one chunk. For a lost manifest acknowledgement,
 // erase both source buffers before reopening the client on its journal.
-func runPublicationRecovery(t *testing.T, failure string, backend *publicationTestBackend, root, data []byte) string {
+func runPublicationRecovery(t *testing.T, failure string, command hostruntime.ExportCommand, backend *publicationTestBackend, root, data []byte) string {
 	t.Helper()
-	command := nodePublicationCommand()
 	if len(root) == 0 || len(data) == 0 {
 		t.Fatal("empty fixture disk")
 	}

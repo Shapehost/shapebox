@@ -13,6 +13,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/snapshotexport"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
 	"github.com/shapehost/shapebox/internal/snapshotstore"
@@ -48,9 +49,16 @@ func TestPublicationWorkerMixedRecoveryOnRealS3(t *testing.T) {
 	root, data := bytes.Repeat([]byte{7}, int(snapshotexport.ChunkBytes)), make([]byte, snapshotexport.ChunkBytes)
 	rand.Read(data)
 	command := nodePublicationCommand()
-	source := command.Source
-	source.Root = snapshotexport.DiskSpec{Bytes: int64(len(root)), SHA256: publicationHash(root)}
-	source.Data = snapshotexport.DiskSpec{Bytes: int64(len(data)), SHA256: publicationHash(data)}
+	_, capture := nodeSnapshotFixture()
+	m := *capture.Manifest
+	m.Command.InitrdSHA256 = m.Command.KernelSHA256
+	m.Root = hostruntime.SnapshotDisk{Bytes: int64(len(root)), SHA256: publicationHash(root)}
+	m.Data = hostruntime.SnapshotDisk{Bytes: int64(len(data)), SHA256: publicationHash(data)}
+	restore := hostruntime.PublicationRestoreSource{Snapshot: m, PublicationID: command.PublicationID, BackendID: command.BackendID, BackendScope: command.BackendScope, BackendConfigSHA256: command.BackendConfigSHA256, PublicationFormat: nodeV2Format()}
+	source := restore.SourceSpec()
+	command.Source = source
+	command.SnapshotID = source.SnapshotID
+	command.SnapshotManifestSHA256 = source.SourceManifestSHA256
 	prefix := cfg.Prefix + "/projects/" + command.ProjectID + "/"
 	list := func() []string {
 		out, err := raw.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: &bucket, Prefix: &prefix})
@@ -77,7 +85,7 @@ func TestPublicationWorkerMixedRecoveryOnRealS3(t *testing.T) {
 			t.Error("fixture objects remain")
 		}
 	}()
-	pin := runPublicationRecovery(t, "manifest_v2", backend, root, data)
+	pin := runPublicationRecovery(t, "manifest_v2", command, backend, root, data)
 	if backend.putAttempts != 3 || len(list()) != 3 || len(backend.storedKeys) != 3 {
 		t.Fatal("unexpected object or replay count")
 	}
@@ -86,6 +94,10 @@ func TestPublicationWorkerMixedRecoveryOnRealS3(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer fresh.Close()
+	// Import the released publication through a second client. Lose the
+	// helper seal response and recover without any backend on reopen.
+	restore.PublicationManifestSHA256 = pin
+	runPinnedImport(t, "seal_reply", restoreCommandForSource(t, restore), fresh)
 	engine, err := snapshotpublication.New(fresh)
 	if err != nil {
 		t.Fatal(err)

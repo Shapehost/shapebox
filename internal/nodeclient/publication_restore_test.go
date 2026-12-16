@@ -22,7 +22,6 @@ import (
 
 func publicationRestoreFixture(t *testing.T, version2 ...bool) (machines.Command, *publicationTestBackend) {
 	t.Helper()
-	command := testAssignedCommand()
 	_, snapshot := nodeSnapshotFixture()
 	m := *snapshot.Manifest
 	h := strings.Repeat("a", 64)
@@ -49,6 +48,14 @@ func publicationRestoreFixture(t *testing.T, version2 ...bool) (machines.Command
 		}
 		source.PublicationManifestSHA256 = v.ManifestSHA256
 	}
+	return restoreCommandForSource(t, source), backend
+}
+
+func restoreCommandForSource(t *testing.T, source hostruntime.PublicationRestoreSource) machines.Command {
+	t.Helper()
+	command := testAssignedCommand()
+	m := source.Snapshot
+	h := m.Command.InitrdSHA256
 	command.Version = 4
 	command.Action = "machine.restore.publication"
 	command.RestoreProjectID = m.Command.ProjectID
@@ -67,7 +74,7 @@ func publicationRestoreFixture(t *testing.T, version2 ...bool) (machines.Command
 	if !command.Valid() {
 		t.Fatal("invalid publication restore fixture")
 	}
-	return command, backend
+	return command
 }
 func seedPublicationRestore(t *testing.T, c *Client, command machines.Command) {
 	t.Helper()
@@ -107,151 +114,160 @@ func TestPublicationRestorePinnedImportRecoveryAndStartGate(t *testing.T) {
 	for _, phase := range []string{"success", "seal_reply", "begin_reply", "wrong_manifest", "backend_mismatch", "bad_grant", "success_v2", "seal_reply_v2", "begin_reply_v2", "wrong_manifest_v2", "backend_mismatch_v2", "bad_grant_v2"} {
 		t.Run(phase, func(t *testing.T) {
 			command, backend := publicationRestoreFixture(t, strings.HasSuffix(phase, "_v2"))
-			phase = strings.TrimSuffix(phase, "_v2")
-			if phase == "wrong_manifest" {
-				command.PublicationRestore.PublicationManifestSHA256 = strings.Repeat("0", 64)
-			}
-			spec, err := command.PublicationRestoreSpec()
-			if err != nil {
-				t.Fatal(err)
-			}
-			raw, _ := executiongrant.GenerateKey()
-			signer, _ := executiongrant.NewSigner(raw)
-			var grants, begins, seals, writes, opens atomic.Int32
-			open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if publicationRestoreReportAsOldControlPlane(w, r) {
-					return
-				}
-				if r.URL.Path == "/v1/nodes/publication-restores/abort-get" {
-					json.NewEncoder(w).Encode(map[string]any{"abort": nil})
-					return
-				}
-				if r.URL.Path != "/v1/nodes/publication-restores/authorize" {
-					t.Error("unexpected early runtime request", r.URL.Path)
-					http.Error(w, "bad", 400)
-					return
-				}
-				var in struct {
-					OperationID   string `json:"operation_id"`
-					CommandSHA256 string `json:"command_sha256"`
-					Scope         string `json:"scope"`
-				}
-				json.NewDecoder(r.Body).Decode(&in)
-				if in.OperationID != command.OperationID || in.CommandSHA256 != command.SHA256() {
-					t.Error("grant identity differs")
-				}
-				hash := command.SHA256()
-				if phase == "bad_grant" {
-					hash = strings.Repeat("0", 64)
-				}
-				grant, e := signer.SignPublicationRestore(in.Scope, hash, command.NodeID, command.NodeGeneration, command.OperationID, time.Now().UTC())
-				if e != nil {
-					t.Error(e)
-				}
-				grants.Add(1)
-				json.NewEncoder(w).Encode(grant)
-			}))
-			var helper *hostruntime.PublicationImportStatus
-			rootBytes, dataBytes := make([]byte, 4), make([]byte, 4)
-			configure := func(c *Client, withBackend bool) {
-				c.mu.Lock()
-				c.cfg.PublicationReconciliation = true
-				c.cfg.HelperSocket = "/tmp/helper"
-				c.mu.Unlock()
-				if withBackend {
-					identity := machines.PublicationBackend{ID: spec.Source.BackendID, ConfigSHA256: spec.Source.BackendConfigSHA256, Scope: spec.Source.BackendScope, Enabled: true}
-					if phase == "backend_mismatch" {
-						identity.ConfigSHA256 = strings.Repeat("0", 64)
-					}
-					if e := c.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) {
-						opens.Add(1)
-						return backend, func() {}, nil
-					}); e != nil {
-						t.Fatal(e)
-					}
-				}
-				if e := c.SetPublicationRestoreRuntime(PublicationRestoreRuntime{
-					Lookup: func(context.Context, string, machines.Command) (hostruntime.PublicationImportStatus, bool, error) {
-						if helper == nil {
-							return hostruntime.PublicationImportStatus{}, false, nil
-						}
-						return *helper, true, nil
-					},
-					Begin: func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
-						status := hostruntime.PublicationImportStatus{Version: 1, Spec: spec, CommandSHA256: command.SHA256(), State: "receiving"}
-						helper = &status
-						if begins.Add(1) == 1 && phase == "begin_reply" {
-							return status, errors.New("lost begin reply")
-						}
-						return status, nil
-					},
-					Writer: func(ctx context.Context, _ string, _ machines.Command, role string, refresh func(context.Context) (executiongrant.Grant, error)) (io.WriterAt, error) {
-						out := rootBytes
-						if role == "data" {
-							out = dataBytes
-						}
-						return &publicationRestoreTestWriter{refresh: refresh, ctx: ctx, writes: &writes, raw: out}, nil
-					},
-					Seal: func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
-						if !bytes.Equal(rootBytes, []byte("root")) || !bytes.Equal(dataBytes, []byte("data")) {
-							t.Error("wrong reconstructed bytes")
-						}
-						status := hostruntime.PublicationImportStatus{Version: 1, Spec: spec, CommandSHA256: command.SHA256(), State: "prepared"}
-						helper = &status
-						if seals.Add(1) == 1 && phase == "seal_reply" {
-							return status, errors.New("lost seal reply")
-						}
-						return status, nil
-					},
-				}); e != nil {
-					t.Fatal(e)
-				}
-			}
-			c := open()
-			configure(c, true)
-			seedPublicationRestore(t, c, command)
-			if _, err = c.RuntimeCommand(context.Background(), command.OperationID, "start"); err == nil {
-				t.Fatal("unprepared restore started")
-			}
-			if grants.Load() != 0 {
-				t.Fatal("start fetched authority before import")
-			}
-			err = c.ReconcilePublicationRestores(context.Background())
-			if phase == "success" {
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else if err == nil {
-				t.Fatal("injected failure ignored")
-			}
-			if phase == "wrong_manifest" || phase == "backend_mismatch" || phase == "bad_grant" {
-				if writes.Load() != 0 || begins.Load() != 0 {
-					t.Fatal("untrusted import touched scratch")
-				}
-				c.Close()
-				return
-			}
-			firstWrites, firstOpens, firstGrants := writes.Load(), opens.Load(), grants.Load()
-			c.Close()
-			c = open()
-			defer c.Close()
-			configure(c, phase == "begin_reply")
-			if err = c.ReconcilePublicationRestores(context.Background()); err != nil {
-				t.Fatal("recovery", err)
-			}
-			ready, err := c.publicationRestorePrepared(command)
-			if err != nil || !ready {
-				t.Fatal("not durably prepared", err)
-			}
-			if phase != "begin_reply" && (writes.Load() != firstWrites || opens.Load() != firstOpens || grants.Load() != firstGrants) {
-				t.Fatal("prepared recovery reopened backend or rewrote pair")
-			}
-			state, _, _ := c.readPublicationRestore(command)
-			state.Prepared = nil
-			if c.savePublicationRestore(command, state) == nil {
-				t.Fatal("prepared receipt regressed")
-			}
+			runPinnedImport(t, phase, command, backend)
 		})
+	}
+}
+
+func runPinnedImport(t *testing.T, phase string, command machines.Command, backend snapshotpublication.Backend) {
+	t.Helper()
+	phase = strings.TrimSuffix(phase, "_v2")
+	if phase == "wrong_manifest" {
+		command.PublicationRestore.PublicationManifestSHA256 = strings.Repeat("0", 64)
+	}
+	spec, err := command.PublicationRestoreSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := executiongrant.GenerateKey()
+	signer, _ := executiongrant.NewSigner(raw)
+	var grants, begins, seals, writes, opens atomic.Int32
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if publicationRestoreReportAsOldControlPlane(w, r) {
+			return
+		}
+		if r.URL.Path == "/v1/nodes/publication-restores/abort-get" {
+			json.NewEncoder(w).Encode(map[string]any{"abort": nil})
+			return
+		}
+		if r.URL.Path != "/v1/nodes/publication-restores/authorize" {
+			t.Error("unexpected early runtime request", r.URL.Path)
+			http.Error(w, "bad", 400)
+			return
+		}
+		var in struct {
+			OperationID   string `json:"operation_id"`
+			CommandSHA256 string `json:"command_sha256"`
+			Scope         string `json:"scope"`
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		if in.OperationID != command.OperationID || in.CommandSHA256 != command.SHA256() {
+			t.Error("grant identity differs")
+		}
+		hash := command.SHA256()
+		if phase == "bad_grant" {
+			hash = strings.Repeat("0", 64)
+		}
+		grant, e := signer.SignPublicationRestore(in.Scope, hash, command.NodeID, command.NodeGeneration, command.OperationID, time.Now().UTC())
+		if e != nil {
+			t.Error(e)
+		}
+		grants.Add(1)
+		json.NewEncoder(w).Encode(grant)
+	}))
+	var helper *hostruntime.PublicationImportStatus
+	disks := spec.Source.SourceSpec()
+	rootBytes, dataBytes := make([]byte, disks.Root.Bytes), make([]byte, disks.Data.Bytes)
+	configure := func(c *Client, withBackend bool) {
+		c.mu.Lock()
+		c.cfg.PublicationReconciliation = true
+		c.cfg.HelperSocket = "/tmp/helper"
+		c.mu.Unlock()
+		if withBackend {
+			identity := machines.PublicationBackend{ID: spec.Source.BackendID, ConfigSHA256: spec.Source.BackendConfigSHA256, Scope: spec.Source.BackendScope, Enabled: true}
+			if phase == "backend_mismatch" {
+				identity.ConfigSHA256 = strings.Repeat("0", 64)
+			}
+			if e := c.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) {
+				opens.Add(1)
+				return backend, func() {}, nil
+			}); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if e := c.SetPublicationRestoreRuntime(PublicationRestoreRuntime{
+			Lookup: func(context.Context, string, machines.Command) (hostruntime.PublicationImportStatus, bool, error) {
+				if helper == nil {
+					return hostruntime.PublicationImportStatus{}, false, nil
+				}
+				return *helper, true, nil
+			},
+			Begin: func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
+				status := hostruntime.PublicationImportStatus{Version: 1, Spec: spec, CommandSHA256: command.SHA256(), State: "receiving"}
+				helper = &status
+				if begins.Add(1) == 1 && phase == "begin_reply" {
+					return status, errors.New("lost begin reply")
+				}
+				return status, nil
+			},
+			Writer: func(ctx context.Context, _ string, _ machines.Command, role string, refresh func(context.Context) (executiongrant.Grant, error)) (io.WriterAt, error) {
+				out := rootBytes
+				if role == "data" {
+					out = dataBytes
+				}
+				return &publicationRestoreTestWriter{refresh: refresh, ctx: ctx, writes: &writes, raw: out}, nil
+			},
+			Seal: func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
+				if publicationHash(rootBytes) != disks.Root.SHA256 || publicationHash(dataBytes) != disks.Data.SHA256 {
+					t.Error("wrong reconstructed bytes")
+				}
+				status := hostruntime.PublicationImportStatus{Version: 1, Spec: spec, CommandSHA256: command.SHA256(), State: "prepared"}
+				helper = &status
+				if seals.Add(1) == 1 && phase == "seal_reply" {
+					return status, errors.New("lost seal reply")
+				}
+				return status, nil
+			},
+		}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	c := open()
+	configure(c, true)
+	seedPublicationRestore(t, c, command)
+	if _, err = c.RuntimeCommand(context.Background(), command.OperationID, "start"); err == nil {
+		t.Fatal("unprepared restore started")
+	}
+	if grants.Load() != 0 {
+		t.Fatal("start fetched authority before import")
+	}
+	err = c.ReconcilePublicationRestores(context.Background())
+	if phase == "success" {
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else if err == nil {
+		t.Fatal("injected failure ignored")
+	}
+	if phase == "wrong_manifest" || phase == "backend_mismatch" || phase == "bad_grant" {
+		if writes.Load() != 0 || begins.Load() != 0 {
+			t.Fatal("untrusted import touched scratch")
+		}
+		c.Close()
+		return
+	}
+	if phase == "seal_reply" && (seals.Load() != 1 || writes.Load() == 0) {
+		t.Fatal("expected a sealed pair before acknowledgement loss")
+	}
+	firstWrites, firstOpens, firstGrants := writes.Load(), opens.Load(), grants.Load()
+	c.Close()
+	c = open()
+	defer c.Close()
+	configure(c, phase == "begin_reply")
+	if err = c.ReconcilePublicationRestores(context.Background()); err != nil {
+		t.Fatal("recovery", err)
+	}
+	ready, err := c.publicationRestorePrepared(command)
+	if err != nil || !ready {
+		t.Fatal("not durably prepared", err)
+	}
+	if phase != "begin_reply" && (writes.Load() != firstWrites || opens.Load() != firstOpens || grants.Load() != firstGrants) {
+		t.Fatal("prepared recovery reopened backend or rewrote pair")
+	}
+	state, _, _ := c.readPublicationRestore(command)
+	state.Prepared = nil
+	if c.savePublicationRestore(command, state) == nil {
+		t.Fatal("prepared receipt regressed")
 	}
 }
 
