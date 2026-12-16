@@ -4193,6 +4193,11 @@ the original release timestamp on failed startup and replay. The run
 included resumed checkpoint cleanup and concurrent stop and delete.
 The disposable database stopped.
 
+At `16e241830`, all seven recovery account tests passed with a temporary
+directory containing a space. The restricted-grant inventory ran against
+a disposable PostgreSQL cluster with its socket inside the data directory.
+All 46 release source tests also passed.
+
 At `72f084342` seven recovery account tests passed, including collection
 under restricted PostgreSQL grants. At `35b45c22d` all 46 release source
 tests passed. The [offline comparison](../../reports/m7-05-go-notices-2026-12-16.md#offline-build-information)
