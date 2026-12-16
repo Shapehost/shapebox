@@ -4601,3 +4601,26 @@ not verify zone contents or domain control. Thirteen focused local tests
 passed across previeworigin, previewgateway and httpapi, including
 refusal of another base and a customer alias. L17 remains held pending
 gateway ownership, DNS, public TLS, renewal and installed browser tests.
+
+## Parallel verification on 16 December
+
+- At `7ae1c4319` the offline [customer domain comparison](../../design/customer-preview-domains.md)
+  checked separate project bindings and rejected stale and mismatched hosts.
+  The origin package passed three runs. This selector has no live caller.
+- At `75a9ec77d` three PostgreSQL 16 preview tests passed three times with
+  the race detector. Concurrent redemption through the gateway created
+  one session. Revocation refused an outstanding ticket and the prior
+  cookie. Node discovery and TLS metadata were simulated. PostgreSQL
+  stopped. Public DNS, installed browsers and delegated access remain open.
+- At `b35fec08b` all 20 guest inventory tests passed with synthetic disk
+  changes and replacements. [Joint disk and runtime verification](../../reports/desktop-rebuild-2026-12-16.md#joint-runtime-and-disk-verification-still-required)
+  on the retained images and production signatures remain outstanding.
+- At `644729934` all 29 [host inventory](../../runbooks/lw18-preinstall-inventory.md)
+  tests passed, including overlaps with spare disks. No new physical
+  inventory was collected. G0 still needs installed measurements and review.
+- At `e4d067283` the [supervisor commitment](../../reports/joint-inventory-2026-12-16.md#original-plan-commitment-held-by-the-supervisor)
+  survived independent process handoff in memory. INS-46 still needs
+  durable custody and installed recovery.
+- At `f5fbf0f95` the [pending approval checks](../../design/authorized-stop-retry.md#ownership-while-the-approval-is-pending)
+  refused seven launch substitutions. LNX-24 remains open and the
+  production retry is disabled.

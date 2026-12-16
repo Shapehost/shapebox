@@ -514,3 +514,23 @@ did not measure installed timing or issue a terminal.
 | Swap either disk, directory or journal, introduce a link, reuse a network resource or add a successor | Refuse without touching the replacement. Keep original ownership and evidence. |
 | Interrupt every lifecycle publication barrier, lose the helper reply, restart the node before and after each outbox write | Ambiguous publication stays fenced. A proven terminal replays unchanged. The control plane commits once with reservations held. |
 | Run a disposable installed drill with a controlled interruption and a separate normal [R8 run](../runbooks/r8-fresh-install-drill.md) | Record sanitized stage timing, attempt counts, stop watch, durable records, exact completion, authorized delete and independent cleanup. A normal stop alone cannot prove recovery. |
+
+## Ownership while the approval is pending
+
+At `f5fbf0f95` the private helper records the original command, process,
+prepared and launched ownership, jail descriptor number and network
+object at challenge time. After spending a valid approval it compares
+them again before storage verification and through the final route
+check. Seven queued substitution cases refused before durable I/O.
+The fixture still sent one shutdown request and rejected replay.
+
+The first Linux container lacked the protected temporary directory and
+process environment. The second lacked a writable runtime directory for
+the network lock. With those supplied, an assertion incorrectly counted
+the queued network case as work-directory sync because its name ended
+in `work`. Matching the complete `_after_work` suffix fixed the fixture.
+All ten selected Linux ARM64 tests passed three shuffled runs with
+36 disk sync cases per run. Linux used an isolated network and disposable
+files. The descriptor number and recorded device and inode do not prove
+continuous descriptor ownership. No installed timing, production retry
+or terminal publication was established.

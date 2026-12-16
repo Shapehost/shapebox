@@ -608,3 +608,22 @@ machines and nodeteardown passed.
 The descriptor covers one confirmation. This leaves independent custody,
 installed recovery and a fresh check immediately before apply unproven.
 Inventory-backed apply stays disabled.
+
+## Original plan commitment held by the supervisor
+
+At `e4d067283` the first reviewer sent a separate commitment over all
+nine plan fields to the SQL supervisor. The second reviewer could not
+supply that reference through the challenge. The issuer checked the
+reference before and after each witnessed SQL scan on both sides of signing.
+The paired fixture refused changes to individual fields, absent or
+unreadable custody, and drift during signing. A change visible only on
+the second read stopped signing. A change visible only on the fourth
+read prevented release of the signed response.
+
+The six top-level joint tests passed in 21.877 seconds, including the
+ordinary restart case. The host used the race detector. PostgreSQL 16
+stopped after the run. Linux ARM64 integration vet passed for machines,
+nodeteardown and hostruntime. The supervisor kept the reference in
+memory. Durable independent custody, recovery after process loss and
+the fresh locked check at apply remain open. No retained archive was
+accessed and inventory-backed apply stays disabled.
