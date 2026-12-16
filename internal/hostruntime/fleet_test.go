@@ -354,3 +354,48 @@ func TestFleetExplicitProfileDeletionReleasesBoundReservation(t *testing.T) {
 		t.Fatal("explicit owner reservation not released", resources, e)
 	}
 }
+
+func TestFleetCanceledCreateReservations(t *testing.T) {
+	for _, stage := range []string{"before admission", "during admission", "retry existing route"} {
+		t.Run(stage, func(t *testing.T) {
+			f := laneTestFleet(t)
+			owner := strings.Repeat("1", 32)
+			existing := fleetTestRoute(t, f, owner, owner)
+			id := strings.Repeat("2", 32)
+			if stage == "retry existing route" {
+				id = owner
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if stage == "before admission" {
+				cancel()
+			}
+			checked := false
+			f.qualification.capacity = func(string, int64, int64) error {
+				checked = true
+				cancel()
+				return nil
+			}
+			if _, err := f.Start(ctx, id, existing.CommandSHA256); !errors.Is(err, context.Canceled) {
+				t.Fatal("expected canceled create", err)
+			}
+			if checked != (stage != "before admission") {
+				t.Fatal("unexpected admission check", checked)
+			}
+			entries, err := f.entries()
+			if err != nil || len(entries) != 1 || !sameFleetEntry(entries[owner], existing) {
+				t.Fatal("cancellation changed the published routes", err)
+			}
+			active, retained, resources, err := f.resourceUsage(entries)
+			if err != nil || active != 1 || retained != 1 || resources != (fleetResources{1, 768, 768}) {
+				t.Fatal("expected only the original reservation", active, retained, resources, err)
+			}
+			if len(f.managers) != 1 || f.managers[owner].session != nil {
+				t.Fatal("unexpected manager or active session")
+			}
+			if _, err := os.Stat(filepath.Join(f.dir, owner, "persistent")); !os.IsNotExist(err) {
+				t.Fatal("unexpected launch journal", err)
+			}
+		})
+	}
+}

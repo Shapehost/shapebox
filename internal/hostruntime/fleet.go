@@ -510,6 +510,9 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 		if e = f.refuseRetiredRouteReuse(entries, id); e != nil {
 			return zero, e
 		}
+		if e = ctx.Err(); e != nil {
+			return zero, e
+		}
 	}
 	uid := f.limits.UIDBase
 	for _, r := range entries {
@@ -552,6 +555,11 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 	}
 	if !exists {
 		if e = f.rootHistoryAdmission(); e != nil {
+			return zero, e
+		}
+		// Admission may outlast the request. A route alone reserves compute
+		// and disk, even if Start returns before recording its intent.
+		if e = ctx.Err(); e != nil {
 			return zero, e
 		}
 		v = want
