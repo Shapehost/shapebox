@@ -9,7 +9,7 @@ import (
 )
 
 func TestClockReview(t *testing.T) {
-	for _, n := range []int{1, 2, 100, 300} {
+	for _, n := range []int{1, 2, 10, 11, 19, 20, 100, 300} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			r := run(t, nil, n)
 			r.RunID = "android-accept-abcdef123456"
@@ -52,6 +52,41 @@ func TestClockReview(t *testing.T) {
 				clock.Observed = fmt.Sprintf("skew %dms", skew)
 			}
 			guest := c.ClockSample.GuestUnixS * 1000
+			if ReviewClock(raw, r.RunID, r.Identity["machine_id"], r.Identity["cold_restart_operation_id"], n, 0, 0) {
+				t.Fatal("wrong owner accepted")
+			}
+			original := c.ClockSample
+			c.ClockSample = nil // legacy skew alone
+			check(false)
+			c.ClockSample = original
+			*c.ClockSkewMS++
+			check(false)
+			*c.ClockSkewMS--
+			for i, m := range r.Measurements {
+				switch m.Metric {
+				case "checkpoint_cycle":
+					r.Measurements[i].Metric = "missing"
+				case "checkpoint_suspend":
+					r.Measurements[i].Median++
+				case "checkpoint_collect":
+					r.Measurements[i].Samples++
+				case "checkpoint_resume":
+					r.Measurements[i].P95 = nil
+				case "checkpoint_resume_to_frame":
+					r.Measurements[i].P95 = nil
+					check(false)
+					r.Measurements[i] = m
+					r.Measurements[i].Min = c.ResumeSeconds / 2
+					check(false)
+					r.Measurements[i] = m
+					r.Measurements[i].Max = c.TotalSeconds + 1
+				default:
+					continue
+				}
+				check(false)
+				r.Measurements[i] = m
+			}
+			check(true)
 			set(guest-1, guest+20000)
 			check(true)
 			set(guest+5001, guest+5002)
