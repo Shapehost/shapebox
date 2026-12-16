@@ -514,6 +514,31 @@ The driver repeats these checks before issuing a pass. Older version 1
 reports without the sample remain readable, but the skew alone cannot
 reconstruct the host interval. See the [clock tests](../reports/m0-10-checkpoint-identity-2026-12-14.md#resume-clock-evidence).
 
+For an offline consistency check, use the original driver output (up to
+8 MiB, including its final newline). Supply the digest recorded at capture,
+the run and admission IDs from independent records, and the planned values
+from the reviewed configuration. Use zero for omitted dwell or tolerance.
+
+```sh
+go run ./cmd/android-acceptance review-clock \
+  --report-sha256 "$REPORT_SHA256" --run "$RUN_ID" \
+  --machine "$MACHINE_ID" --owner "$SOURCE_CREATE_OPERATION_ID" \
+  --cycles 100 --dwell-seconds 5 --tolerance-ms 5000 < "$OUTPUT/report.json"
+```
+
+The driver and reviewer require each recorded dwell to reach the configured
+minimum (five seconds by default). Negative or overflowing dwell settings
+are refused. Both compare the expected tolerance and observed signed skew
+in each clock assertion with the raw sample. These readings measure guest
+wall time. They cannot establish guest uptime.
+
+The reviewer checks cycle order, operation coverage, phase timing and final
+cleanup assertions. It cannot replay the observer scan or recover individual
+resume-to-frame samples from summaries above ten cycles. A two-cycle pilot
+reports `m0_10_count_met=false`. Even a consistent 100-cycle report yields
+`installed_acceptance=false` because this check alone cannot establish
+installed provenance or qualify the guest.
+
 ### Checkpoint receipt validation
 
 For every cycle, the driver checks the suspend receipt against the admitted

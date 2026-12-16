@@ -43,6 +43,8 @@ func TestLoadConfigRefusesUnsafeOrUnpinnedInputs(t *testing.T) {
 		"http origin":         func(c map[string]any) { c["origin"] = "http://cp.lab.test" },
 		"apk pin":             func(c map[string]any) { c["apk_sha256"] = strings.Repeat("0", 64) },
 		"observer pin":        func(c map[string]any) { c["observer_sha256"] = strings.Repeat("0", 64) },
+		"negative dwell":      func(c map[string]any) { c["suspend_dwell_seconds"] = -1 },
+		"dwell overflow":      func(c map[string]any) { c["suspend_dwell_seconds"] = int64(9223372037) },
 		"negative clock":      func(c map[string]any) { c["clock_tolerance_ms"] = -1 },
 		"clock overflow":      func(c map[string]any) { c["clock_tolerance_ms"] = int64(9223372036855) },
 		"zero cycles":         func(c map[string]any) { c["cycles"] = 0 },
@@ -191,6 +193,21 @@ func TestLoadConfigRefusesUnsafeAppSets(t *testing.T) {
 	} {
 		if _, _, e := loadConfig(m604Fixture(t, mutate)); e == nil {
 			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestReviewClockRejectsInvalidInputsOffline(t *testing.T) {
+	raw := "private-evidence"
+	args := []string{"--report-sha256", sum([]byte(raw)), "--run", "android-accept-abcdef123456", "--machine", strings.Repeat("a", 32), "--owner", strings.Repeat("b", 32), "--cycles", "100", "--dwell-seconds", "0", "--tolerance-ms", "0"}
+	for i, value := range map[int]string{1: strings.Repeat("1", 64), 9: "301", 11: "9223372037", 13: "9223372036855"} {
+		copyArgs := append([]string(nil), args...)
+		copyArgs[i] = value
+		var out strings.Builder
+		in := strings.NewReader(raw)
+		err := reviewClock(copyArgs, in, &out)
+		if err == nil || out.Len() != 0 || strings.Contains(err.Error(), raw) || (i != 1 && in.Len() != len(raw)) {
+			t.Fatalf("bad flag at %d: %v", i, err)
 		}
 	}
 }

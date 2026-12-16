@@ -443,6 +443,7 @@ func (d *Driver) Run(ctx context.Context) *Report {
 		tasks = append(tasks, "M6-04")
 	}
 	d.r = &Report{Version: 1, Kind: "android-managed-acceptance", RunID: d.RunID, TrackerTasks: tasks, StartedAt: d.start, Identity: map[string]string{}, RequestedCycle: d.Config.Cycles, Failures: []string{}, Teardown: map[string]any{}}
+	d.r.minimumDwell = d.Config.SuspendDwell.Seconds()
 	d.r.ClockToleranceMS = d.Config.ClockTolerance.Milliseconds()
 	for k, v := range d.Identity {
 		if k != "runtime_acceptance_label" {
