@@ -4235,6 +4235,12 @@ tests retained the spent slot. Individual and combined reports rejected
 an over-budget count and missing or extra recorded attempts. Client
 overlap cannot establish simultaneous clone operations or a 72-hour soak.
 
+A follow-up race run of `internal/soak` passed after reproducing two
+impossible overlaps. Two snapshot waits plus a pressure command now
+require at least three machine slots, or five when both waits must
+reserve restore forks. Adjacent waits can reuse a slot. Mixed runs
+cannot identify which waits reserved forks.
+
 At `7ce335b13` all 39 [boot timing](../../runbooks/m0-baseline-measurement-tools.md)
 and 16 [pending-write](../../runbooks/m3-installed-fault-matrix.md)
 tests passed with Python 3.12 in isolated Linux ARM64. A separate
