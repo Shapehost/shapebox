@@ -2,6 +2,7 @@ package soak
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,11 @@ type snapshotBarrier struct {
 	*fakeCluster
 	waiting chan string
 	release chan struct{}
+}
+
+func (b *snapshotBarrier) CreateSnapshot(ctx context.Context, machine string) (string, string, error) {
+	id, _, err := b.fakeCluster.CreateSnapshot(ctx, machine)
+	return id, fmt.Sprintf("%032x", id), err
 }
 
 func (b *snapshotBarrier) SnapshotState(ctx context.Context, id string) (string, error) {
@@ -48,6 +54,7 @@ func TestSnapshotRestoreOverlapWithPressure(t *testing.T) {
 			r.API = b
 			r.Cfg.MaxMachines = 5 // three sources and two reserved forks
 			r.phase.Store(PhaseSteady)
+			r.steadyClock = time.Now()
 			for range 3 {
 				mustRun(t, r, "create")
 			}
@@ -107,7 +114,12 @@ func TestSnapshotRestoreOverlapWithPressure(t *testing.T) {
 			counts := map[string]int{}
 			sources := map[string]bool{}
 			var writer string
-			for _, e := range eventsOf(t, cfg.OutputDirectory) {
+			events := eventsOf(t, cfg.OutputDirectory)
+			info := RunInfo{Workers: 3, SteadyStart: r.steadyClock.UTC(), DrainStart: time.Now().UTC(), Mix: Mix{SnapshotRestore: 1, StoragePressure: 1}}
+			if got := snapshotWaits(info, events); got.Status != "measured" || got.Peak != 2-dropped || got.DuringPressure != 2-dropped {
+				t.Fatalf("unexpected client overlap %+v", got)
+			}
+			for _, e := range events {
 				if e.Action == "snapshot_create" {
 					sources[e.Machine] = true
 				}

@@ -184,9 +184,10 @@ type Runner struct {
 	// Rand returns a non-negative int below n; replaceable in tests.
 	Rand func(n int) int
 
-	info  RunInfo
-	fleet fleet
-	phase atomic.Value
+	info        RunInfo
+	steadyClock time.Time
+	fleet       fleet
+	phase       atomic.Value
 
 	cacheMu   sync.Mutex
 	cacheAt   time.Time
@@ -327,7 +328,8 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	}()
 
 	r.phase.Store(PhaseSteady)
-	r.info.SteadyStart = time.Now().UTC()
+	r.steadyClock = time.Now()
+	r.info.SteadyStart = r.steadyClock.UTC()
 	r.recorded(r.writeInfo())
 	steady, stopSteady := context.WithTimeout(ctx, r.Cfg.Duration.Duration)
 	r.keepMu.Lock()
@@ -392,7 +394,14 @@ func (r *Runner) record(worker int, action string, m *fleetMachine, op string, s
 // recordStep records an event; step names the lifecycle step a canary event
 // follows.
 func (r *Runner) recordStep(worker int, action, step string, m *fleetMachine, op string, start time.Time, err error) {
-	ev := Event{Time: time.Now().UTC(), Phase: r.currentPhase(), Worker: worker, Action: action, Step: step, Seconds: time.Since(start).Seconds(), Operation: op, Outcome: "success"}
+	r.recordWindow(worker, action, step, m, op, start, time.Time{}, time.Now(), err)
+}
+
+func (r *Runner) recordWindow(worker int, action, step string, m *fleetMachine, op string, start, observed, end time.Time, err error) {
+	ev := Event{Time: end.UTC(), Phase: r.currentPhase(), Worker: worker, Action: action, Step: step, Seconds: end.Sub(start).Seconds(), Operation: op, Outcome: "success"}
+	if err == nil && !observed.IsZero() && !r.steadyClock.IsZero() {
+		ev.ClientWindow = &ClientWindow{Start: observed.Sub(r.steadyClock).Nanoseconds(), End: end.Sub(r.steadyClock).Nanoseconds()}
+	}
 	if m != nil {
 		ev.Machine = m.label
 	}
@@ -724,10 +733,15 @@ func (r *Runner) snapshotRestore(ctx context.Context, w int) bool {
 func (r *Runner) exec(ctx context.Context, w int, action string, m *fleetMachine, argv []string) {
 	start := time.Now()
 	code, err := r.API.Exec(ctx, m.id, argv, r.Cfg.ExecTimeout.Duration)
+	end := time.Now()
 	if err == nil && code != 0 {
 		err = errExecFailed
 	}
-	r.record(w, action, m, "", start, err)
+	var observed time.Time
+	if action == "storage_pressure" {
+		observed = start
+	}
+	r.recordWindow(w, action, "", m, "", start, observed, end, err)
 }
 
 func (r *Runner) waitSnapshot(ctx context.Context, id string, states ...string) error {
@@ -756,6 +770,7 @@ func (r *Runner) snapshotCycle(ctx context.Context, w int, m *fleetMachine) {
 // returned (and tracked for the drain) whenever the API admitted one.
 func (r *Runner) createSnapshot(ctx context.Context, w int, m *fleetMachine) (string, error) {
 	start := time.Now()
+	var waitStart time.Time
 	captured := r.captureSnapshot(m)
 	id, op, err := r.admit(ctx, false, func() (string, string, error) { return r.API.CreateSnapshot(ctx, m.id) })
 	if err == nil {
@@ -768,9 +783,10 @@ func (r *Runner) createSnapshot(ctx context.Context, w int, m *fleetMachine) (st
 			r.fleet.snapCanary[id] = captured
 		}
 		r.fleet.mu.Unlock()
+		waitStart = time.Now()
 		err = r.waitSnapshot(ctx, id, "ready")
 	}
-	r.record(w, "snapshot_create", m, op, start, err)
+	r.recordWindow(w, "snapshot_create", "", m, op, start, waitStart, time.Now(), err)
 	return id, err
 }
 

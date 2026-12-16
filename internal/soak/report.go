@@ -92,6 +92,7 @@ type Report struct {
 	Checks         []Check            `json:"checks"`
 	Samples        map[string]int     `json:"samples_by_phase"`
 	SteadyCoverage []SteadyCoverage   `json:"steady_coverage,omitempty"`
+	SnapshotWaits  []SnapshotWaits    `json:"snapshot_waits,omitempty"`
 	Observation    *ObservationWindow `json:"observation_window,omitempty"`
 	// Streams summarises stream sessions by kind (mix.stream).
 	Streams []StreamStats `json:"streams,omitempty"`
@@ -545,6 +546,9 @@ func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 // Workload evidence belongs to the individual runner even when control
 // plane metrics are pooled across tenants.
 func (rep *Report) addWorkloadChecks(info RunInfo, events []Event) {
+	if info.Mix.Snapshot > 0 || info.Mix.SnapshotRestore > 0 {
+		rep.SnapshotWaits = append(rep.SnapshotWaits, snapshotWaits(info, events))
+	}
 	if info.Mix.PublicationRestore > 0 {
 		rep.Checks = append(rep.Checks, runPublicationCheck(info, events))
 	}
@@ -1046,6 +1050,12 @@ func Markdown(r Report) string {
 			fmt.Fprintf(&b, "72-hour coverage requested with a maximum gap of %s.\n", o.MaxGap)
 		}
 		fmt.Fprintf(&b, "\nLongest shared-window gap across all runs and targets is %s.\n", o.Longest)
+	}
+	if len(r.SnapshotWaits) > 0 {
+		b.WriteString("\n## Client snapshot waits after admission\n\nThese intervals cannot establish concurrent disk copies.\n\n| Run | Successful waits | Peak waits | Peak during pressure command | Evidence |\n| --- | --- | --- | --- | --- |\n")
+		for _, w := range r.SnapshotWaits {
+			fmt.Fprintf(&b, "| %s | %d | %d | %d | %s |\n", w.RunID, w.Waits, w.Peak, w.DuringPressure, w.Status)
+		}
 	}
 	if len(r.SteadyCoverage) > 0 {
 		b.WriteString("\n## Steady scrape coverage\n\n| Run | Target | Successful nonempty scrapes | Longest gap | From | To |\n| --- | --- | --- | --- | --- | --- |\n")
