@@ -3710,3 +3710,20 @@ records the ten input matches, reproducible initrd and two failed Ubuntu
 installations on a single disposable server. Server and key removal were
 verified. M0-10 stays open. Check the installation status independently
 of provider completion events before admitting a build host.
+
+### Post-export history and shutdown evidence on 16 December 2026
+
+For S04, the [private inventory check](../../design/teardown-inventory-issuer.md)
+requires two independently signed administrator approvals for one node
+and installation. The requester counts only by signing. PostgreSQL 16
+tests cover revocation and duplicate approvals. The follow-up check
+compares two restricted reads with fresh witness responses and requires
+the export to be the only new audit event. The fixture supplies the
+witness. Production key binding, witness deployment, export transport
+and installed verification remain open. No deletion is authorized.
+
+For LNX-24, the [private retry check](../../design/authorized-stop-retry.md)
+retains the original exit and filesystem evidence and checks the running
+observation again before spending approval. Four Linux ARM64 tests
+passed three times, including changes to retained evidence. No second
+shutdown or disk verification runs. Installed timing and recovery remain open.
