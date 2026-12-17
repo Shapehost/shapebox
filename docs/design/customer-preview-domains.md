@@ -771,3 +771,26 @@ blocked the next handshake on the existing configuration and prevented
 a new publication. This does not drain an established connection.
 Listener installation, certificate renewal, admission limits before
 external lookups and public browser tests remain separate work.
+
+## Gateway handshake limits on 17 December 2026
+
+The [customer gateway](../../internal/previewgateway/customer_handshake.go)
+uses its own policy and assignment to construct the TLS configuration.
+Before a route-shaped ClientHello invokes an external check, the gateway
+charges the direct peer and then the anonymous global rate. The peer key
+groups IPv4 addresses across ports and IPv6 addresses by /64. Handshakes
+use separate buckets from HTTP requests. All certificate publications
+on the same gateway share those handshake buckets and a limit of 32
+concurrent approved or pending handshakes. A full pool refuses work
+without waiting. The handshake context releases its slot on completion
+or failure. The server still needs deadlines for reading the ClientHello
+and finishing TLS.
+
+The [loopback test](../../internal/httpapi/preview_customer_connection_integration_test.go)
+kept one verified TLS 1.3 connection open for four HTTP/1.1 requests.
+A different Host returned 421. The correct Host redeemed the same
+ticket and received one secure host-only cookie. Replay returned 403.
+After withdrawal a second outstanding ticket returned 403 on the
+existing connection. None of the refusals set a cookie. This checks
+bootstrap authorization on an open connection. It does not demonstrate
+termination of an active guest stream.

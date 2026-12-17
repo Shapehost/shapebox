@@ -6111,3 +6111,13 @@ tests passed three shuffled runs with the race detector. Integration
 vet passed for the origin, store and HTTP packages. The disposable
 PostgreSQL 16.16 server stopped. The fixture used a test CA, simulated
 DNS and operator, and no public listener. L17 remains open.
+
+## Gateway handshake limits on 17 December
+
+At `0a99927b7` the [gateway](../../design/customer-preview-domains.md#gateway-handshake-limits-on-17-december-2026)
+checked admission limits and refused a pending ticket after withdrawal
+on a reused TLS connection. Twenty focused tests passed three shuffled
+runs with the race detector. Integration vet passed for the gateway,
+origin, store and HTTP packages. The disposable PostgreSQL 16.16 server
+stopped. L17 still requires deployed DNS, trusted certificates, an
+independent operator and browser and guest traffic evidence.
