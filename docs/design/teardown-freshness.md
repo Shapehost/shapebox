@@ -782,3 +782,34 @@ not reconstruct the Linux plan independently. The same two approvals
 covered the export, with no separate administrator signatures on the
 new plan. Installed service state, independent custody and a fresh
 apply check remain open. No retained archive was changed.
+
+## Reopening qualified custody on 17 December 2026
+
+At `0b3d6f95e` the [read-only restart path](../../internal/machines/teardown_inventory_reopen.go)
+receives the original installation identity, challenge, public key,
+file locations and access to a current digest service from a trusted
+operator. The reviewer supplies only a nonce. The custodian opens the
+selector against the independent digest, uses it to check the retained
+anchor and verifies the installation, enrollment fields and role keys
+before requesting the current scope. It keeps both files open through
+signature verification. Both scope observations require the same current
+digest before and after the read and an unexpired export.
+
+The [process test](../../internal/machines/teardown_inventory_reopen_process_test.go)
+started a fresh child per challenge. The parent retained the signing
+key and checked the exact message before signing. With unchanged files,
+the first child succeeded, the second refused a mismatched digest before
+reading scope and the third succeeded with the original digest. Separate
+[record checks](../../internal/machines/teardown_inventory_reopen_test.go)
+refused a consistent selector and anchor for another review. The
+[change tests](../../internal/machines/teardown_inventory_reopen_change_test.go)
+withheld responses on replacement of either file, changes to scope or
+digest, cancellation and signing failure.
+
+The test supervisor supplied the current scope and digest and remained
+alive. This does not verify installed custody, recovery of the supervisor
+or simultaneous restart of the issuer and custodian under the DATA lock.
+Each installation still needs its own two active administrators. Before
+apply the control plane must recheck both administrators and unchanged
+workspace history against the exact signed export under the original
+installation's DATA lock. Unassigned history blocks teardown.

@@ -5863,3 +5863,12 @@ Linux fixture. Thirteen Linux ARM64 tests passed three shuffled runs
 without skips. Normal and integration vet passed. The fixture lacked
 systemd and verified refusal. S08 still needs exclusive control of
 service transitions and an installed interruption and rollback.
+
+## Qualified custody after restart on 17 December
+
+At `0b3d6f95e` eight [custody and selector tests](../../design/teardown-freshness.md#reopening-qualified-custody-on-17-december-2026)
+passed three shuffled race runs. Four separate PostgreSQL 16.16 race
+tests covered issuer restart, enrollment digest, paired enrollment
+history and ordinary handoff. Linux ARM64 integration vet passed.
+The restart fixture retained an external signer in the supervisor.
+S04 remains blocked on installed custody and review. No apply ran.
