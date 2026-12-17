@@ -415,3 +415,33 @@ A change during the second scope read on the sixth challenge prevented
 the response. The supervisor still provides initial trust and simulates
 the current scope observations. Retention after supervisor loss,
 production provisioning and installed revalidation remain open.
+
+## Enrolled cold plan on 17 December 2026
+
+At `5700ee54c` the [cold pair test](../../internal/machines/teardown_inventory_joint_integration_test.go)
+used a disposable PostgreSQL ticket and its reserved node ID. Before
+redemption the [Linux bootstrap](../../internal/nodeteardown/joint_install_bootstrap_linux_test.go)
+recorded the exact installation file, journal and DATA identity under
+lock. Both reviewers reopened that installation. PostgreSQL accepted
+the qualification receipt from the fixture and supplied its epoch and
+acceptance times.
+
+The [enrollment check](../../internal/machines/teardown_joint_source_integration_test.go)
+read the consumed ticket and selected qualification again. A separate
+simulated witness checked the cold history against the original audit
+tip and then the approved successor. These checks ran on both sides
+of custody signing. Each successful plan response still required ten
+issuer witness replies. Demoting the second administrator stopped the
+first custody challenge before the restarted issuer opened its pools.
+
+Changing the consumed ticket's certificate before signing prevented a
+signature. Changing it after signing withheld the response. Restoring
+the original bytes allowed a fresh challenge after each refusal. All six
+joint tests passed with race detection on the PostgreSQL side.
+
+The Linux identity and smoke evidence remain synthetic. The supervisor
+uses the installation observation from reviewer startup between local
+walks. The DATA lock does not span the entire exchange. Warm and mixed
+histories still use simulated enrollment. Independent custody and a
+fresh locked check at installed apply remain open. No retained archive
+participated.

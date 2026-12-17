@@ -5660,3 +5660,11 @@ S08 at `0e2ccb420` passed [41 observation and 26 workspace cases](../../design/u
 three times. The independent host preflight and original helper checks
 are wired into the private adapter. Exclusive freezer control, installed
 recovery and full post-start generation evidence remain open.
+
+## Enrolled cold plan on 17 December
+
+INS-46 at `5700ee54c` passed [six joint tests](../../design/teardown-freshness.md#enrolled-cold-plan-on-17-december-2026).
+The cold pair now carries a consumed ticket through reviewer restart
+and plan challenges. Certificate changes before and after signing both
+blocked disclosure. Installed identity, independent custody and locked
+apply remain open.
