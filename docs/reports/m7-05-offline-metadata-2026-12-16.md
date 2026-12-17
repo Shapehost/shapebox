@@ -57,3 +57,12 @@ Python 3.9 and 3.12. The temporary overlay was used only for this replay.
 These results apply to the stated checkout and toolchain. Archive and
 manifest reproducibility, signing, public availability and installed
 qualification require separate evidence.
+
+## Identifying the rehearsal sources
+
+The two unsigned rehearsal revisions predate integration. The release
+build package and the Go metadata reader at `371ffe96a` match those at
+`a6b64b505`. The same paths at `a28edc803` match `b66c51ccf`. The
+notices and SPDX statements include the source revision. Keep the 13
+hashes above tied to the original build. Matching tooling alone cannot
+reproduce those hashes at a different commit.
