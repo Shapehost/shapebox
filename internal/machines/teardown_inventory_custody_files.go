@@ -85,6 +85,16 @@ func (p *pairedCustodyRead) verify(ctx context.Context) ([32]byte, [32]byte, err
 	return record, pin, nil
 }
 
+// commitmentFor checks the independently retained digest of the original
+// locked node review. The private issuer record has a separate digest.
+func (p *pairedCustodyRead) commitmentFor(ctx context.Context, lockedReview [32]byte) ([32]byte, error) {
+	record, pin, err := p.verify(ctx)
+	if err != nil || lockedReview == [32]byte{} || record != lockedReview {
+		return [32]byte{}, ErrConflict
+	}
+	return pin, nil
+}
+
 func (c pairedCustodyFiles) read(ctx context.Context) ([32]byte, [32]byte, error) {
 	pair, err := c.open(ctx)
 	if err != nil {

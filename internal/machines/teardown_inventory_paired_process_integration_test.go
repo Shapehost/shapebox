@@ -31,7 +31,7 @@ type restartInput struct {
 	Scope                                        teardownReviewScope
 	Pins                                         teardownExportPins
 	RecordPath                                   string
-	RecordPin                                    [32]byte
+	RecordPin, LockedReview                      [32]byte
 	Expected                                     teardownproof.PairedRevalidation
 	Plan                                         teardownproof.PairedPlan
 	Custody                                      jointCustody
@@ -181,10 +181,10 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The one-shot supervisor and signer must exit before the first
-		// responder opens the signed envelope. Only the reference pin,
-		// observation and paths cross the pipe, never the commitment.
-		record := sha256.Sum256([]byte("synthetic locked review"))
-		input.Custody = writeJointCustody(t, ctx, input.Expected, record, commitment)
+		// responder opens the signed envelope. The parent retains the locked review
+		// digest separately and never sends the commitment.
+		input.LockedReview = sha256.Sum256([]byte("synthetic locked review"))
+		input.Custody = writeJointCustody(t, ctx, input.Expected, input.LockedReview, commitment)
 		success := func() {
 			t.Helper()
 			before := len(nonces)
@@ -213,6 +213,15 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		changed = input
 		changed.Custody.Pin[0] ^= 1
 		challengeResponder(t, changed, authority, private, "wrong reference")
+		// The envelope and its reference are valid for the same observation
+		// and plan, but the reviewed node record differs. Reject before signing.
+		changed = input
+		other := sha256.Sum256([]byte("different locked review"))
+		changed.Custody = writeJointCustody(t, ctx, input.Expected, other, commitment)
+		challengeResponder(t, changed, authority, private, "different locked review")
+		changed = input
+		changed.LockedReview = [32]byte{}
+		challengeResponder(t, changed, authority, private, "missing locked review")
 		challengeResponder(t, input, authority, private, "changed commitment")
 		challengeResponder(t, input, authority, private, "lost custody")
 		success()
@@ -342,7 +351,7 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 				witness()
 			}
 		}
-		if scenario == "changed graph" || scenario == "wrong reference" {
+		if scenario == "changed graph" || scenario == "wrong reference" || scenario == "different locked review" || scenario == "missing locked review" {
 			custody("read")
 			read("plan refused")
 		} else {
@@ -498,8 +507,7 @@ func runPairedResponder(t *testing.T) {
 			}
 			pair = opened
 		}
-		_, pin, err := pair.verify(ctx)
-		return pin, err
+		return pair.commitmentFor(ctx, in.LockedReview)
 	}
 	custody := func(ctx context.Context) ([32]byte, error) {
 		// Synchronize with the parent for fault injection only. Read and
