@@ -285,3 +285,24 @@ and disposable PostgreSQL 16.16. All six joint Linux inventory and handoff
 tests passed. The test supervisor still supplies trust and signing keys.
 File continuity alone cannot establish independent custody, administrator
 authority, unchanged history at apply or permission to remove any archive.
+
+## Custody reference continuity on 17 December 2026
+
+At `e913219dc` the [Unix reader](../../internal/machines/teardown_inventory_custody_files.go)
+holds the reference and signed envelope open together. It verifies both
+twice per custody read, including the envelope device and inode in the
+reference. Both files require single links, mode 0600 and private mode
+0700 parent directories belonging to the issuer. The reader compares the
+names, open descriptors and change times on both passes. A replacement
+reference with identical bytes during a read now invalidates both outputs.
+
+The [reference fixture](../../internal/machines/teardown_inventory_custody_reference_integration_test.go)
+checked ten cases, including a stable read, replacement, content changes,
+permissions and cancellation. All seven selected tests passed three
+shuffled runs with the race detector and disposable PostgreSQL 16.16.
+All six joint Linux tests also passed.
+
+The reference file identity is pinned for one read. Across restarts the
+issuer must independently retain the reference digest and trusted original
+observation. These checks do not prove independent custody or establish
+the current authority of either administrator.

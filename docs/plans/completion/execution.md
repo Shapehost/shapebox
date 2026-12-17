@@ -5523,3 +5523,11 @@ race-test executions and six joint tests passed. Both disposable databases
 stopped and the Linux test containers were removed. INS-46 still needs
 independent custody and a fresh installed check of each installation and
 both administrators under the DATA lock before apply.
+
+## Custody reference checks on 17 December
+
+At `e913219dc` the [Unix reader](../../design/teardown-freshness.md#custody-reference-continuity-on-17-december-2026)
+refused a byte-identical reference replacement during verification. All
+21 race-test executions and six joint tests passed. Both disposable
+databases stopped and no fixture container remained. INS-46 stays open
+for independently retained evidence and installed verification.
