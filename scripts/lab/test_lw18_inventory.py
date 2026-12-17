@@ -439,7 +439,14 @@ class InventoryTest(unittest.TestCase):
         for value in (None, 123, '', ' Unknown ', '00000', ' OS ', ' SERIAL '):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 inv.verify(*with_spare(first, value))
-        for kind in (None, '', ' ', 'disk '):
+        for change in (dict(name='nvme3n1'), {'maj:min': '259:3'}, dict(serial='private-spare')):
+            doc, pins, directory = right
+            blocks = json.loads(doc['raw']['blocks'])
+            blocks['blockdevices'][-1].update(change)
+            peer = inv.receipt(dict(doc['raw'], blocks=json.dumps(blocks))), pins, directory
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'block type'):
+                inv.compare(left, peer)
+        for kind in (None, '', ' ', 'disk ', 'DISK', 'unknown', 'part', 'loop'):
             with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, 'block type'):
                 inv.verify(*with_spare(first, 'private-spare', kind))
 

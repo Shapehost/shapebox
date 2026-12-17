@@ -257,6 +257,10 @@ is synthetic. It does not identify the running test process.
 
 To repeat, use a disposable Linux root container with a private writable
 /run and the [protected fixture environment](../testing/hostruntime-test-environment.md).
+Keep the container's own account files readable. An empty mount over
+`/etc` prevented the helper from opening `/etc/passwd`. The fixture
+sets its temporary socket directory to mode 0700 because the default
+container umask previously left that directory too permissive.
 Set TMPDIR to /root/tmp and SHAPEBOX_TEST_POLICY_ARTIFACTS to /root/pins.
 Use root-owned mode 0700 directories and root-owned mode 0600 copies of
 the pinned Firecracker and jailer. Run the Linux serviceinstall test binary
