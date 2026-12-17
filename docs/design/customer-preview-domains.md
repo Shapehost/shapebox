@@ -587,6 +587,24 @@ cover withdrawal during approval and expiry inside each write. The
 [discovery fixture](../../internal/machines/preview_customer_discovery_integration_test.go)
 checks exact replay and isolation from shared routes.
 
+## Customer browser bootstrap
+
+The [ticket path](../../internal/machines/preview_customer_ticket.go)
+requires a ready route and a fresh operator decision for both issuance
+and redemption. Issuance authenticates the original principal. Redemption
+checks the bootstrap token and exact host without a dashboard cookie.
+Both release the database connection during approval and repeat their
+checks under the route lock. Discovery may have finished long before
+the browser opens. The route and dashboard session must still be live.
+
+A ticket lasts at most 30 seconds and a browser session at most ten
+minutes. Both end by the earlier route or principal deadline. The route
+allows two outstanding tickets and 64 retained sessions. A failed
+capacity check leaves the ticket available. The [concurrent exchange](../../internal/machines/preview_customer_ticket_parallel_integration_test.go)
+obtains two valid approvals for one ticket and commits exactly one
+session. [Withdrawal during approval](../../internal/machines/preview_customer_ticket_race_integration_test.go)
+leaves the route, tickets and sessions unchanged.
+
 The shared handler cannot serve a bound route. Customer integration still
-needs authorization before wake, ticket issuance, redemption and traffic
-admission. Installed DNS, certificate and browser behavior remain unverified.
+needs authorization before wake and traffic admission. Installed DNS,
+certificate and browser behavior remain unverified.

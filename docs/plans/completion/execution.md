@@ -5892,3 +5892,13 @@ withdrawal during approval, expiry during writes, restore, shared routes,
 Android checks and both transfer writer inventories. The two SEC08 unit
 guards, transfer grant review and integration vet for machines passed.
 L17 remains open. The operations are internal and no public routing changed.
+
+## Customer browser bootstrap on 17 December
+
+At `46647400d` 24 shuffled tests passed with race detection on PostgreSQL
+16.16. [Customer ticket checks](../../design/customer-preview-domains.md#customer-browser-bootstrap)
+covered simultaneous redemption, withdrawal during approval, deadlines,
+quota refusals and isolation from shared previews. The run included
+discovery, shared commit confirmation, Android gates and both transfer
+writer inventories. The SEC08 unit guards, transfer grant review and
+integration vet for machines passed. L17 still needs installed evidence.
