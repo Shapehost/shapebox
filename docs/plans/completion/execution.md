@@ -5553,3 +5553,11 @@ refused a byte-identical file replacement during a signed challenge.
 Nine Linux checks and six joint tests passed. INS-46 remains open for
 independent custody and fresh installed checks under the DATA lock for
 each installation. Apply remains blocked.
+
+## Locked plan and helper observations on 17 December
+
+- INS-46 at `eefb6990d` [reopened the record under lock](../../reports/joint-inventory-2026-12-16.md#reopening-the-plan-under-lock-on-17-december-2026).
+  Six joint tests passed. Independent custody and installed apply remain open.
+- S08 at `336a9fa33` [checked the helper listener PID](../../design/upgrade-interruption-review.md#checking-the-helper-socket-on-17-december-2026).
+  Thirty Linux test executions passed. The installed node-UID probe,
+  interruption and rollback remain unverified.

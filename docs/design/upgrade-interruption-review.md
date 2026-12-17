@@ -357,3 +357,25 @@ missing identity evidence. All nine executions of the three stopped-node
 tests passed without skips, along with both package vet checks.
 Independent review confirmed the correction. This is a sampled check.
 Installed ownership and recovery still require a live rehearsal.
+
+## Checking the helper socket on 17 December 2026
+
+At `336a9fa33` the Linux [probe client](../../internal/localhelper/client_linux.go)
+can require the independently observed helper PID as well as root UID.
+It compares both kernel credentials on the Unix connection that carries
+the HTTP request. Existing callers still use their original UID checks.
+
+The [fixture](../../internal/localhelper/client_process_linux_test.go)
+kept the original process alive while a second process under the same UID
+bound the socket name. The replacement saw EOF before any HTTP bytes.
+The public probe accepted a root listener with the expected PID and
+rejected a non-root listener with the correct PID. The non-root run used
+the internal transport with the test UID to exercise replacement too.
+Five tests passed three times each as root and as a non-root user on
+Linux ARM64. Both Linux vet checks and a macOS compile check passed.
+
+A listener PID alone cannot prove executable or start-time continuity.
+The installed probe still needs to run as the permitted node UID between
+process observations. The stopped-node reader does not invoke it yet.
+A successful probe cannot establish a running node generation or
+authorize a restart.
