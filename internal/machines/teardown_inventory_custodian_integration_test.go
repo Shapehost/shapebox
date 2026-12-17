@@ -40,6 +40,7 @@ type custodianCommand struct {
 }
 
 type restartCustodian struct {
+	reopened    *jointReopenedCustody
 	publication []byte
 	pins        *os.File
 	qualified   bool
@@ -56,6 +57,12 @@ func (c *restartCustodian) requestPin(t *testing.T) {
 	if !c.qualified || c.pins == nil {
 		t.Fatal("no qualified custodian")
 	}
+	if c.reopened != nil {
+		if n, err := c.reopened.writer.Write(c.reopened.digest[:]); err != nil || n != 32 {
+			t.Fatal("operator digest pipe", err)
+		}
+		return
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	stop := context.AfterFunc(ctx, c.cancel)
@@ -70,6 +77,12 @@ func (c *restartCustodian) requestPin(t *testing.T) {
 // the custodian's two independent scope reads over this separate pipe.
 func (c *restartCustodian) challenge(t *testing.T, ctx context.Context, nonce [32]byte, scope teardownReviewScope, source teardownReviewSource, late bool) restartFrame {
 	t.Helper()
+	if c.reopened != nil {
+		if late || source == nil || scope.Installation != c.reopened.restart.Installation {
+			t.Fatal("unexpected service custody input")
+		}
+		return c.reopened.challenge(t, ctx, nonce)
+	}
 	stop := context.AfterFunc(ctx, c.cancel)
 	defer stop()
 	if c.send.Encode(custodianCommand{Kind: "challenge", Nonce: nonce}) != nil {

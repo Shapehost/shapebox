@@ -5,6 +5,7 @@ package machines
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"os"
@@ -72,93 +73,13 @@ func TestQualifiedCustodyProcess(t *testing.T) {
 		return
 	}
 	r, anchor := restartCustodyFixture(t)
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	expected, err := anchor.custodyProof(r.Key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	stale := false
 	fetch := func(ctx context.Context, nonce [32]byte) (pairedCustodyProof, []byte, error) {
-		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestQualifiedCustodyProcess$")
-		cmd.Env = []string{"SHAPEBOX_TEST_CUSTODY_REOPEN_CHILD=1"}
-		in, err := cmd.StdinPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := cmd.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		defer func() {
-			in.Close()
-			if err := cmd.Wait(); err != nil {
-				t.Error("custodian exit", err)
-			}
-		}()
-		send := json.NewEncoder(in)
-		read := json.NewDecoder(io.LimitReader(out, 64<<10))
-		write := func(v any) {
-			t.Helper()
-			if err := send.Encode(v); err != nil {
-				t.Fatal(err)
-			}
-		}
-		write(reopenRequest{r.SelectorPath, r.AnchorPath, r.Challenge, r.Installation, r.Key, nonce})
-		scopes, signs := 0, 0
-		for i := 0; i < 16; i++ {
-			var f reopenFrame
-			if err := read.Decode(&f); err != nil {
-				t.Fatal("read custodian", err)
-			}
-			switch f.Kind {
-			case "current":
-				pin, err := r.Current(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if stale {
-					pin[0] ^= 1
-				}
-				write(pin)
-			case "scope":
-				if stale {
-					t.Fatal("stale selector reached scope")
-				}
-				scopes++
-				write(anchor.Pins.Scope)
-			case "sign":
-				msg, err := expected.message(nonce, r.Key)
-				if stale || err != nil || scopes != 1 || signs != 0 || !bytes.Equal(f.Data, msg) {
-					t.Fatal("unexpected signing request")
-				}
-				signs++
-				signature, err := r.Sign(ctx, msg)
-				if err != nil {
-					t.Fatal(err)
-				}
-				write(signature)
-			case "reply":
-				if stale || signs != 1 || scopes != 2 {
-					t.Fatal("incomplete observations")
-				}
-				return f.Proof, f.Data, nil
-			case "refused":
-				if !stale || f.Proof != (pairedCustodyProof{}) || f.Data != nil {
-					t.Fatal("unexpected refusal")
-				}
-				return pairedCustodyProof{}, nil, ErrConflict
-			default:
-				t.Fatal("unexpected custodian frame")
-			}
-		}
-		t.Fatal("custodian did not finish")
-		return pairedCustodyProof{}, nil, ErrConflict
+		return runReopenedCustody(t, ctx, r, expected, nonce, stale)
 	}
 	authority := pairedCustodyAuthority{Key: r.Key, Installation: r.Installation, Challenge: r.Challenge, Fetch: fetch}
 	for _, stale = range []bool{false, true, false} {
@@ -171,4 +92,102 @@ func TestQualifiedCustodyProcess(t *testing.T) {
 			t.Fatal("fresh custody failed", err)
 		}
 	}
+}
+
+func runReopenedCustody(t *testing.T, ctx context.Context, r qualifiedCustodyRestart, expected pairedCustodyProof, nonce [32]byte, stale bool) (pairedCustodyProof, []byte, error) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestQualifiedCustodyProcess$")
+	cmd.Env = []string{"SHAPEBOX_TEST_CUSTODY_REOPEN_CHILD=1", "GORACE=atexit_sleep_ms=0"}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		in.Close()
+		if err := cmd.Wait(); err != nil {
+			t.Fatal("custodian exit", err)
+		}
+	}()
+	send := json.NewEncoder(in)
+	read := json.NewDecoder(io.LimitReader(out, 64<<10))
+	write := func(v any) {
+		t.Helper()
+		if err := send.Encode(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(reopenRequest{r.SelectorPath, r.AnchorPath, r.Challenge, r.Installation, r.Key, nonce})
+	scopes, signs, pins := 0, 0, 0
+	scopeFailed := false
+	for i := 0; i < 16; i++ {
+		var f reopenFrame
+		if err := read.Decode(&f); err != nil {
+			t.Fatal("read custodian", err)
+		}
+		switch f.Kind {
+		case "current":
+			pins++
+			pin, err := r.Current(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stale {
+				pin[0] ^= 1
+			}
+			write(pin)
+		case "scope":
+			if stale || scopeFailed || pins != 2*(scopes+1) || scopes != signs || scopes >= 2 {
+				t.Fatal("unexpected scope request")
+			}
+			scopes++
+			scope, err := r.Scope(ctx)
+			if err != nil {
+				scopeFailed = true
+				scope = teardownReviewScope{}
+			} else {
+				raw, err := json.Marshal(scope)
+				if err != nil {
+					t.Fatal(err)
+				}
+				scopeFailed = sha256.Sum256(raw) != expected.Scope
+			}
+			write(scope)
+		case "sign":
+			msg, err := expected.message(nonce, r.Key)
+			if stale || scopeFailed || err != nil || pins != 3 || scopes != 1 || signs != 0 || !bytes.Equal(f.Data, msg) {
+				t.Fatal("unexpected signing request")
+			}
+			signs++
+			signature, err := r.Sign(ctx, msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(signature)
+		case "reply":
+			if stale || scopeFailed || pins != 5 || signs != 1 || scopes != 2 || f.Proof != expected {
+				t.Fatal("incomplete observations")
+			}
+			return f.Proof, f.Data, nil
+		case "refused":
+			if !stale && !scopeFailed || f.Proof != (pairedCustodyProof{}) || f.Data != nil {
+				t.Fatal("unexpected refusal")
+			}
+			return pairedCustodyProof{}, nil, ErrConflict
+		default:
+			t.Fatal("unexpected custodian frame")
+		}
+	}
+	t.Fatal("custodian did not finish")
+	return pairedCustodyProof{}, nil, ErrConflict
 }

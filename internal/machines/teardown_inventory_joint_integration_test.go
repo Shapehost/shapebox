@@ -412,7 +412,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				Witness: [32]byte(authority.Witness), ResponseKey: [32]byte(refreshKey),
 			}
 		}
-		retainQualified := func(selected restartInput) (restartInput, pairedPlanCustody) {
+		retainQualified := func(selected restartInput, reopen bool) (restartInput, pairedPlanCustody) {
 			t.Helper()
 			if review.Qualified == nil {
 				t.Fatal("missing qualified client")
@@ -430,11 +430,18 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			selected.Custody = qualified
 			selected.Source = func(step context.Context) (teardownReviewScope, error) {
 				if got, err := readOriginal(step); err != nil || got != original {
+					if reopen {
+						t.Fatal("missing service plan custody before live scope check", err)
+					}
 					return teardownReviewScope{}, ErrConflict
 				}
 				return source(step)
 			}
-			selected.retainAnchor(t)
+			if reopen {
+				selected.retainServiceAnchor(t)
+			} else {
+				selected.retainAnchor(t)
+			}
 			return selected, read
 		}
 		total := 17
@@ -525,11 +532,23 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				// Retain the new record separately before seeing its challenge.
 				// The earlier records must remain available for refusal checks.
 				separate := writeJointCustody(t, ctx, refresh.expected, fresh.Record, fresh.Commitment)
-				selected, _ := retainQualified(newInput(fresh.Plan, fresh.Record, separate))
+				selected, _ := retainQualified(newInput(fresh.Plan, fresh.Record, separate), true)
 				serviceInput = selected
 				stale := selected
 				stale.SelectorPath = qualifiedInput.SelectorPath
 				challengeResponder(t, stale, authority, refreshSigner, "republished selector")
+				operator := selected.custodian.reopened
+				if operator == nil || len(operator.seen) != 0 {
+					t.Fatal("stale selector reached service custody")
+				}
+				// Finish a full issuer exchange before answering the Linux client.
+				// The next issuer and all six custodians must start from disk again.
+				priorWitnesses := len(nonces)
+				challengeResponder(t, selected, authority, refreshSigner, "answer")
+				if len(nonces) != priorWitnesses+10 {
+					t.Fatal("missing first service witness comparisons")
+				}
+				operator.check(t, 6, 12, 6)
 				c := nextChallenge()
 				if c.Plan == nil || *c.Plan != selected.Plan || c.Qualified == nil || *c.Qualified != *selected.Qualified {
 					t.Fatal("service challenge differs from retained plan or client")
@@ -541,7 +560,9 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					t.Fatal("missing witnessed service plan response")
 				}
 				send(jointtest.PairedRefreshResponse{Observation: selected.Expected, Signature: sig})
+				operator.check(t, 12, 24, 12)
 				t.Log("fresh service identity plan verified after prior selector refusal")
+				t.Log("two service issuers and twelve fresh custody processes completed")
 			}
 			challenge := nextChallenge()
 			if i == total-1 {
@@ -586,7 +607,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					input.Challenge = challenge.Nonce
 					if cold {
 						input.Source = source
-						qualifiedInput, qualifiedCustody = retainQualified(input)
+						qualifiedInput, qualifiedCustody = retainQualified(input, false)
 					}
 					input.retainAnchor(t)
 				}
@@ -627,6 +648,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		if cold {
 			challengeResponder(t, qualifiedInput, authority, refreshSigner, "demoted")
 			challengeResponder(t, serviceInput, authority, refreshSigner, "demoted")
+			serviceInput.custodian.reopened.check(t, 13, 25, 12)
 			t.Log("both qualified plans refused after administrator demotion")
 		}
 		// Reuse every previously accepted plan field with a fresh challenge.
@@ -656,6 +678,15 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		}, false)
 		setAdmin(true)
 		if cold {
+			// Keep the plan and all retained files unchanged. A missing file
+			// must not masquerade as an administrator refusal.
+			before := len(nonces)
+			challengeResponder(t, serviceInput, authority, refreshSigner, "answer")
+			serviceInput.custodian.reopened.check(t, 19, 37, 18)
+			if len(nonces) != before+10 {
+				t.Fatal("missing restored service witness comparisons")
+			}
+			t.Log("service plan verified again after fixture administrator restoration")
 			if qualifiedInput.Source == nil || qualifiedInput.SelectorPath == "" || qualifiedInput.custodian == nil || !qualifiedInput.custodian.qualified || qualifiedInput.custodian.publication != nil || qualifiedInput.Enrollment != nil || qualifiedInput.Qualified == nil {
 				t.Fatal("missing qualified supervisor evidence")
 			}
