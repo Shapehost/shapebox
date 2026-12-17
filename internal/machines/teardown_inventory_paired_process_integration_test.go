@@ -79,14 +79,17 @@ func readRestartRecord(path string, pin [32]byte, expected teardownproof.PairedR
 }
 
 // The responder has already signed and checked the original file once
-// after signing. Disturb only this fixture's issuer record for the final
-// custody check, then restore the original bytes and inode for the next run.
+// after signing. Disturb only this fixture's issuer record or reference
+// during the last checks, then restore the original bytes and inode.
 func disturbRestartRecord(t *testing.T, input restartInput, scenario string) func() {
 	t.Helper()
-	path := input.RecordPath
+	path, pin := input.RecordPath, input.RecordPin
+	if scenario == "replaced reference" {
+		path, pin = input.Custody.Reference, input.Custody.Pin
+	}
 	raw, err := os.ReadFile(path)
-	if err != nil || len(raw) == 0 || sha256.Sum256(raw) != input.RecordPin {
-		t.Fatal("unexpected issuer record before fault", err)
+	if err != nil || len(raw) == 0 || sha256.Sum256(raw) != pin {
+		t.Fatal("unexpected private file before fault", err)
 	}
 	if scenario == "changed record" {
 		changed := bytes.Clone(raw)
@@ -103,7 +106,7 @@ func disturbRestartRecord(t *testing.T, input restartInput, scenario string) fun
 	if err := os.Rename(path, path+".held"); err != nil {
 		t.Fatal(err)
 	}
-	if scenario == "replaced record" {
+	if scenario == "replaced record" || scenario == "replaced reference" {
 		if err := os.WriteFile(path, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -213,7 +216,7 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		challengeResponder(t, input, authority, private, "changed commitment")
 		challengeResponder(t, input, authority, private, "lost custody")
 		success()
-		for _, scenario := range []string{"changed record", "lost record", "replaced record"} {
+		for _, scenario := range []string{"changed record", "lost record", "replaced record", "replaced reference"} {
 			before := len(nonces)
 			challengeResponder(t, input, authority, private, scenario)
 			if len(nonces) != before+8 {
@@ -221,6 +224,12 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 			}
 			success()
 		}
+		before := len(nonces)
+		challengeResponder(t, input, authority, private, "late reference")
+		if len(nonces) != before+10 {
+			t.Fatal("reference changed before the final witness observation")
+		}
+		success()
 		for _, admin := range []string{pins.Scope.Actor, pins.SecondAdmin} {
 			set := func(enabled bool) {
 				t.Helper()
@@ -303,13 +312,16 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 	} else if scenario == "demoted" || scenario == "altered approval" {
 		read("refused")
 	} else {
-		witness := func() {
+		answerWitness := func(m restartFrame) {
 			t.Helper()
-			m := read("witness")
 			tip, sig, err := authority.Fetch(ctx, m.Node, m.Nonce)
 			if err != nil || send.Encode(restartFrame{Tip: tip, Data: sig}) != nil {
 				t.Fatal("witness observation")
 			}
+		}
+		witness := func() {
+			t.Helper()
+			answerWitness(read("witness"))
 		}
 		// Recovery checks the witness twice. Each plan check then
 		// alternates a custody read with two fresh witness challenges.
@@ -342,13 +354,27 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 			case "changed commitment":
 				custody("alter result")
 				read("plan refused")
-			case "changed record", "lost record", "replaced record":
+			case "changed record", "lost record", "replaced record", "replaced reference":
 				custody("read")
 				witness()
 				witness()
 				defer disturbRestartRecord(t, input, scenario)()
 				custody("read")
 				read("plan refused")
+			case "late reference":
+				// Wait for the tenth witness request so all four custody
+				// reads have completed. Replace before releasing its reply.
+				custody("read")
+				witness()
+				witness()
+				custody("read")
+				witness()
+				last := read("witness")
+				defer disturbRestartRecord(t, input, "replaced reference")()
+				answerWitness(last)
+				if len(read("plan refused").Data) != 0 {
+					t.Fatal("signature released after reference replacement")
+				}
 			case "lost custody":
 				// Pass the first post-sign check, then lose the file at
 				// the last custody read before returning the response.
@@ -455,6 +481,26 @@ func runPairedResponder(t *testing.T) {
 	sign := func(_ context.Context, raw []byte) ([]byte, error) {
 		return call(restartFrame{Kind: "sign", Data: raw}).Data, nil
 	}
+	// Keep the same reference and envelope open through both sides of
+	// signing. Even an identical replacement between reads invalidates
+	// this response. A new challenge must open and verify both again.
+	var pair *pairedCustodyRead
+	defer func() {
+		if pair != nil {
+			pair.close()
+		}
+	}()
+	commitment := func(ctx context.Context) ([32]byte, error) {
+		if pair == nil {
+			opened, err := pairedCustodyFiles(in.Custody).open(ctx)
+			if err != nil {
+				return [32]byte{}, ErrConflict
+			}
+			pair = opened
+		}
+		_, pin, err := pair.verify(ctx)
+		return pin, err
+	}
 	custody := func(ctx context.Context) ([32]byte, error) {
 		// Synchronize with the parent for fault injection only. Read and
 		// verify both files in this process on every custody request.
@@ -462,7 +508,7 @@ func runPairedResponder(t *testing.T) {
 		if (reply.Kind != "read" && reply.Kind != "alter result") || len(reply.Data) != 0 || in.Custody.Observation != in.Expected {
 			t.Fatal("invalid custody synchronization")
 		}
-		pin, err := record.checkedCommitment(ctx, in.Expected, in.Custody.commitment)
+		pin, err := record.checkedCommitment(ctx, in.Expected, commitment)
 		if reply.Kind == "alter result" {
 			if err != nil {
 				t.Fatal("expected a successful custody read before substitution")
@@ -478,7 +524,18 @@ func runPairedResponder(t *testing.T) {
 		}
 		return
 	}
-	if err != nil || got != in.Expected || send.Encode(restartFrame{Kind: "answer", Data: sig}) != nil {
+	if err != nil || got != in.Expected {
+		t.Fatal("response failed")
+	}
+	// The last witness observation can block after the last custody read.
+	// Recheck all three file identities before releasing the signature.
+	if pair == nil || !record.intact() || !pair.reference.intact() || !pair.envelope.intact() || ctx.Err() != nil {
+		if send.Encode(restartFrame{Kind: "plan refused"}) != nil {
+			t.Fatal("sending final refusal")
+		}
+		return
+	}
+	if send.Encode(restartFrame{Kind: "answer", Data: sig}) != nil {
 		t.Fatal("response failed")
 	}
 }
