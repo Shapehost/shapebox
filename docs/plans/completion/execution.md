@@ -5626,3 +5626,9 @@ from a protected file and checked the current installation independently
 on each witnessed read in the fixture. All 24 race executions and six
 joint tests passed. Independent custody of the external digest and
 installed apply remain open.
+
+## Freeze intent file on 17 December
+
+S08 at `f0aebfc0a` passed [25 file persistence and refusal cases](../../design/upgrade-interruption-review.md#freeze-intent-file-on-17-december-2026)
+three times in a disposable Linux fixture. Installed durability, exclusive
+ownership, interruption and rollback remain open.

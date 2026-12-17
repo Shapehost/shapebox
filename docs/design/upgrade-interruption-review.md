@@ -555,3 +555,26 @@ interruption. Installed use still requires independent exclusion, a
 durable intent outside the exact v1 record set, recovery of an uncertain
 request and real freeze, thaw and post-thaw checks. No installed writer
 or service restart is enabled.
+
+## Freeze intent file on 17 December 2026
+
+At `f0aebfc0a` the [file writer](../../internal/serviceinstall/upgrade_freeze_record_linux.go)
+requires an independently protected, empty attempt directory outside
+DATA. The caller must provision it durably and supply the validated
+intent bytes. The writer exclusively creates one root-owned 0600 file,
+syncs the file and directory, then reads it back through the pinned
+directory. It returns an open file and the original identity only after
+all checks succeed. The caller must close the file after the last check.
+
+The [Linux fixture](../../internal/serviceinstall/upgrade_freeze_record_linux_test.go)
+passed 25 cases three times. A directory opened with O_PATH let creation
+succeed but refused the directory sync. The writer returned no pin and
+preserved the file. A second write failed. Replacing the original inode
+with identical bytes also failed verification. Both vet checks passed.
+
+This tests file operations on a disposable filesystem. It does not
+demonstrate crash persistence. The forward path still needs a validated
+binding to the installation and closed admission, independently enforced
+freezer ownership, a provisioned location and a recovery procedure. No
+record is added to the v1 journal. Never infer ownership from a file left
+by an interrupted attempt.
