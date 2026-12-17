@@ -4,6 +4,7 @@ package machines
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -189,33 +190,80 @@ func TestCustomerPreviewWithdrawal(t *testing.T) {
 		wantAudit(t, ctx, db, "preview.customer.verify", adminID, project, b.BindingID, "")
 		return b, pin
 	}
+	// The operator publishes a fixed decision independently of the SQL
+	// checks. Withdrawal here must suffice even before a database update.
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(private)
+	authorityFor := func(pin [32]byte, review customerDNSReview) customerAuthority {
+		return customerAuthority{Key: [32]byte(public), Fetch: func(ctx context.Context, nonce [32]byte) (customerApproval, []byte, error) {
+			return review.answerCustomerApproval(ctx, pin, 0, nonce, func(_ context.Context, msg []byte) ([]byte, error) {
+				return ed25519.Sign(private, msg), nil
+			})
+		}}
+	}
 	// Each listener retains its original assignment, binding and receipt.
 	listener := func(b customerReservation, pin [32]byte) func(bool) {
 		t.Helper()
 		a := assignments[b]
+		authority := authorityFor(pin, fixedCustomerReview(installation, project, b, a))
 		return previeworigin.CustomerTLSFixture(t, project, origin, b.Generation, func(checkCtx context.Context, p, o string, g int64) bool {
-			return s.customerProofCurrent(checkCtx, a, b, pin, p, o, g)
+			return s.customerProofCurrent(checkCtx, authority, a, b, pin, p, o, g)
 		})
 	}
 	fresh, receipt := verifyFresh(pending.Generation)
 	a := assignments[fresh]
+	review := fixedCustomerReview(installation, project, fresh, a)
+	authority := authorityFor(receipt, review)
 	wrongPin := receipt
 	wrongPin[0] ^= 0xff
 	wrongRevision := a
 	wrongRevision.Revision[31] ^= 0xff
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if !s.customerProofCurrent(ctx, a, fresh, receipt, project, origin, fresh.Generation) {
+	if !s.customerProofCurrent(ctx, authority, a, fresh, receipt, project, origin, fresh.Generation) {
 		t.Fatal("current proof rejected")
 	}
-	if s.customerProofCurrent(ctx, a, fresh, wrongPin, project, origin, fresh.Generation) ||
-		s.customerProofCurrent(ctx, wrongRevision, fresh, receipt, project, origin, fresh.Generation) ||
-		s.customerProofCurrent(ctx, a, fresh, receipt, strings.Repeat("c", 32), origin, fresh.Generation) ||
-		s.customerProofCurrent(ctx, a, fresh, receipt, project, origin+":9443", fresh.Generation) ||
-		s.customerProofCurrent(ctx, a, fresh, receipt, project, origin, fresh.Generation+1) ||
-		s.customerProofCurrent(cancelled, a, fresh, receipt, project, origin, fresh.Generation) {
+	if s.customerProofCurrent(ctx, authority, a, fresh, wrongPin, project, origin, fresh.Generation) ||
+		s.customerProofCurrent(ctx, authority, wrongRevision, fresh, receipt, project, origin, fresh.Generation) ||
+		s.customerProofCurrent(ctx, authority, a, fresh, receipt, strings.Repeat("c", 32), origin, fresh.Generation) ||
+		s.customerProofCurrent(ctx, authority, a, fresh, receipt, project, origin+":9443", fresh.Generation) ||
+		s.customerProofCurrent(ctx, authority, a, fresh, receipt, project, origin, fresh.Generation+1) ||
+		s.customerProofCurrent(cancelled, authority, a, fresh, receipt, project, origin, fresh.Generation) {
 		t.Fatal("mismatched or cancelled proof check accepted")
 	}
+	// A lagging signer with the correct key cannot lower the gateway's
+	// independently retained restore floor.
+	fenced := authority
+	fenced.MinimumInvalidThrough = fresh.Generation - 1
+	if s.customerProofCurrent(ctx, fenced, a, fresh, receipt, project, origin, fresh.Generation) {
+		t.Fatal("stale operator floor accepted")
+	}
+	fenced.Fetch = func(ctx context.Context, nonce [32]byte) (customerApproval, []byte, error) {
+		return review.answerCustomerApproval(ctx, receipt, fenced.MinimumInvalidThrough, nonce, func(_ context.Context, msg []byte) ([]byte, error) { return ed25519.Sign(private, msg), nil })
+	}
+	if !s.customerProofCurrent(ctx, fenced, a, fresh, receipt, project, origin, fresh.Generation) {
+		t.Fatal("current floor rejected")
+	}
+	fenced.MinimumInvalidThrough = fresh.Generation
+	if s.customerProofCurrent(ctx, fenced, a, fresh, receipt, project, origin, fresh.Generation) {
+		t.Fatal("invalidated generation accepted")
+	}
+	operatorHandshake := previeworigin.CustomerTLSFixture(t, project, origin, fresh.Generation, func(checkCtx context.Context, p, o string, g int64) bool {
+		return s.customerProofCurrent(checkCtx, authority, a, fresh, receipt, p, o, g)
+	})
+	operatorHandshake(true)
+	review.source.withdraw()
+	operatorHandshake(false)
+	if !s.customerProofMatches(ctx, a, fresh, receipt, project, origin, fresh.Generation) {
+		t.Fatal("operator withdrawal changed SQL")
+	}
+	renewed := review.source.publish(*review.set)
+	operatorHandshake(false)
+	authority = authorityFor(receipt, renewed)
+	operatorHandshake(true)
 	handshake := listener(fresh, receipt)
 	handshake(true)
 	// A writer choosing the next generation or withdrawing this one may
@@ -231,7 +279,7 @@ func TestCustomerPreviewWithdrawal(t *testing.T) {
 	// A blocking lock would also deny the handshake after the store's
 	// two-second timeout. Require a decision before the caller times out.
 	probe, stop := context.WithTimeout(ctx, time.Second)
-	accepted := s.customerProofCurrent(probe, a, fresh, receipt, project, origin, fresh.Generation)
+	accepted := s.customerProofCurrent(probe, authority, a, fresh, receipt, project, origin, fresh.Generation)
 	probeErr := probe.Err()
 	stop()
 	if accepted || probeErr != nil {
@@ -243,7 +291,7 @@ func TestCustomerPreviewWithdrawal(t *testing.T) {
 	}
 	handshake(true)
 	proofCurrent := func(checkCtx context.Context, p, o string, g int64) bool {
-		return s.customerProofCurrent(checkCtx, a, fresh, receipt, p, o, g)
+		return s.customerProofCurrent(checkCtx, authority, a, fresh, receipt, p, o, g)
 	}
 	batchClosed := previeworigin.CustomerBatchFixture(t, project, origin, fresh.Generation, proofCurrent)
 	requestClosed := previeworigin.CustomerRequestBatchFixture(t, project, origin, fresh.Generation, proofCurrent)
