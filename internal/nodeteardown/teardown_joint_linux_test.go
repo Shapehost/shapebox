@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -83,7 +84,16 @@ func jointComparator(t *testing.T, history jointHistory) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	f := composedInstall(t, q, input.Public, warm)
+	phase, dir := os.Getenv("SHAPEBOX_TEST_JOINT_PHASE"), os.Getenv("SHAPEBOX_TEST_JOINT_DIR")
+	if paired {
+		requirePairedScratch(t)
+		if (phase != "first" && phase != "second") || dir == "" {
+			t.Fatal("missing reviewer handoff")
+		}
+	} else if phase != "" || dir != "" {
+		t.Fatal("unexpected reviewer handoff")
+	}
+	f := jointInstall(t, q, input.Public, warm, dir, phase)
 	ip := f.ip
 	ws := q.FleetProfile.Workspace
 	graph, err := hostruntime.InspectTeardownInventory(ctx, q)
@@ -125,9 +135,29 @@ func jointComparator(t *testing.T, history jointHistory) {
 		}
 		must(json.Unmarshal(scanner.Bytes(), v))
 	}
-	send(jointtest.Plan{Digest: ip.Digest})
+	// This fixture runs under /root on tmpfs. Bind its observed host
+	// separately from the production original-DATA identity check.
+	originalInstall := teardownproof.Installation{NodeID: q.NodeID, PlanDigest: ip.Digest, PlanFile: before.Install.InstallPlanFileSHA256,
+		Intent: before.Install.IntentSHA256, Complete: before.Install.CompleteSHA256, DataIdentity: sha256.Sum256(dvJSON(t, before.Host))}
+	send(originalInstall)
 	var supplied jointtest.Review
-	receive(&supplied)
+	var recordPin [32]byte
+	if phase == "second" {
+		var recovered struct {
+			Review jointtest.Review
+			Record string
+		}
+		receive(&recovered)
+		if len(recovered.Record) != hex.EncodedLen(len(recordPin)) {
+			t.Fatal("wrong review pin size")
+		}
+		if _, err := hex.Decode(recordPin[:], []byte(recovered.Record)); err != nil {
+			t.Fatal("invalid review pin")
+		}
+		supplied = recovered.Review
+	} else {
+		receive(&supplied)
+	}
 	signed := supplied.Signed
 	originalBody, originalSignature := bytes.Clone(signed.Body), bytes.Clone(signed.Signature)
 	// The SQL signer may already be in the next Unix second. This unverified
@@ -189,6 +219,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 		}
 		cases := []comparison{
 			{"stable", 3, 1, 3},
+			{"fresh comparison", 3, 1, 3},
 			{"crossed deletion receipts", 1, 0, 0},
 			{"authority drift", 3, 0, 2},
 		}
@@ -201,11 +232,19 @@ func jointComparator(t *testing.T, history jointHistory) {
 		if history == jointMixed {
 			cases = append(cases, comparison{"crossed fork terminals", 1, 0, 0})
 		}
-		cases = append(cases, comparison{"replayed refresh", 1, 0, 0}, comparison{"second admin demoted", 2, 0, 1})
+		cases = append(cases, comparison{"replayed refresh", 1, 0, 0}, comparison{"admin demoted", 2, 0, 1})
 		refreshKey, err := hex.DecodeString(os.Getenv("SHAPEBOX_TEST_REFRESH_KEY"))
 		must(err)
 		var previous jointtest.PairedRefreshResponse
+		var candidate Plan
+		var retained pairedPlanEvidence
 		refreshes := 0
+		if phase == "first" {
+			cases = cases[:1]
+		} else {
+			cases = cases[1:]
+			refreshes = 3
+		}
 		for _, tc := range cases {
 			name := tc.name
 			locks, builds, drains, reads = 0, 0, 0, 0
@@ -219,7 +258,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 				}
 				return current, nil
 			}}
-			if name == "stable" || name == "replayed refresh" || name == "second admin demoted" {
+			if name == "stable" || name == "fresh comparison" || name == "replayed refresh" || name == "admin demoted" {
 				review.pairedRefresh = &pairedInventoryRevalidation{expected: supplied.PairedRefresh, key: refreshKey,
 					fetch: func(ctx context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
 						locked()
@@ -227,7 +266,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 							return previous.Observation, previous.Signature, nil
 						}
 						refreshes++
-						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 5 {
+						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 9 {
 							t.Fatal("invalid paired challenge", refreshes)
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true})
@@ -281,6 +320,78 @@ func jointComparator(t *testing.T, history jointHistory) {
 					return revalidate()
 				})
 				locked()
+				if name == "fresh comparison" {
+					must(err)
+					if retained != (pairedPlanEvidence{}) || candidate.Digest != "" {
+						t.Fatal("review state leaked across reload")
+					}
+					refuseRecord := func(raw []byte, pin [32]byte, original teardownproof.Installation) {
+						t.Helper()
+						plan, review, err := p.reopenPairedRecord(raw, pin, original)
+						if err == nil || !reflect.DeepEqual(plan, Plan{}) || review != (pairedPlanEvidence{}) || refreshes != 6 {
+							t.Fatal("invalid reload exposed a result")
+						}
+					}
+					record := readPairedRecord(t, dir)
+					wrong := recordPin
+					wrong[0] ^= 1
+					refuseRecord(record, wrong, originalInstall)
+					forged := bytes.Clone(record)
+					forged[pairedRecordOffset-1] ^= 1
+					refuseRecord(forged, sha256.Sum256(forged), originalInstall)
+					replaced := originalInstall
+					replaced.DataIdentity[0] ^= 1
+					refuseRecord(record, recordPin, replaced)
+					candidate, retained, err = p.reopenPairedRecord(record, recordPin, originalInstall)
+					must(err)
+					var accepted jointtest.PairedRefreshResponse
+					var acceptedNonce [32]byte
+					fetch := func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+						locked()
+						refreshes++
+						if refreshes != 7 || ctx.Err() != nil {
+							t.Fatal("plan challenge order")
+						}
+						send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding})
+						receive(&accepted)
+						acceptedNonce = nonce
+						return accepted.Observation, accepted.Signature, nil
+					}
+					confirm := func(expected pairedPlanEvidence) error {
+						return p.confirmPairedPlan(ctx, host, candidate, originalInstall, expected, *review.pairedRefresh, authority, fetch)
+					}
+					scope := p.pairedOutput
+					p.pairedOutput = nil
+					if confirm(retained) == nil || refreshes != 6 {
+						t.Fatal("detached review reached authority")
+					}
+					p.pairedOutput = scope
+					changed := retained
+					changed.binding.Plan[0] ^= 1
+					if confirm(changed) == nil || refreshes != 6 {
+						t.Fatal("changed plan reached authority")
+					}
+					must(confirm(retained))
+					// Neither the last successful plan response nor a lost connection
+					// can establish authority for a new check under the same DATA lock.
+					for _, offline := range []bool{false, true} {
+						calls := 0
+						fetch = func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+							locked()
+							calls++
+							if nonce == acceptedNonce || nonce == [32]byte{} || binding != retained.binding || ctx.Err() != nil {
+								t.Fatal("wrong follow-up challenge")
+							}
+							if offline {
+								return teardownproof.PairedRevalidation{}, nil, io.ErrUnexpectedEOF
+							}
+							return accepted.Observation, accepted.Signature, nil
+						}
+						if confirm(retained) != errInventoryPreview || calls != 1 || refreshes != 7 {
+							t.Fatal("invalid follow-up plan check", offline)
+						}
+					}
+				}
 				if !slices.Equal(p.unattributed, blockers) {
 					t.Fatal("changed planner blockers")
 				}
@@ -303,7 +414,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 				candidateEnv.Inventory = ProductionEnvironment().Inventory
 				candidateEnv.InventoryRequest = &q
 				candidateEnv.InventoryRequestSHA256 = sum(dvJSON(t, q))
-				candidate, err := Build(ctx, candidateEnv, in)
+				candidate, err = Build(ctx, candidateEnv, in)
 				if err != nil || !result.matchesPlan(candidate) || result.matchesPlan(plan) {
 					t.Fatal("review and independent planner evidence disagree", err, candidate.Unattributed)
 				}
@@ -320,6 +431,41 @@ func jointComparator(t *testing.T, history jointHistory) {
 				if !errors.As(err, &refusal) || refusal.Reason != RefusalInventoryAuthorityRequired || refusal.Path != ws || checked.Status != "" {
 					t.Fatal("inventory plan passed check without fresh authority", err)
 				}
+				retained, err = result.planEvidence(candidate, originalInstall)
+				must(err)
+				for _, change := range []string{"body", "signature", "approval", "administrator", "successor", "response key", "no refresh"} {
+					altered := result
+					switch change {
+					case "body":
+						altered.signed.Body = bytes.Clone(signed.Body)
+						altered.signed.Body[0] ^= 1
+					case "signature":
+						altered.signed.Signature = bytes.Clone(signed.Signature)
+						altered.signed.Signature[0] ^= 1
+					case "approval":
+						altered.pairedAuthority.ApprovalSHA256 = graph.SHA256()
+					case "administrator":
+						altered.pairedAuthority.SecondAdmin = "other"
+					case "successor":
+						altered.pairedAuthority.Successor.Hash[0] ^= 1
+					case "response key":
+						altered.responseKey[0] ^= 1
+					case "no refresh":
+						altered.responseKey = [32]byte{}
+					}
+					if got, failure := altered.planEvidence(candidate, originalInstall); failure == nil && got == retained {
+						t.Fatal("accepted changed review", change)
+					}
+				}
+				checkPairedRecord(t, candidate, retained)
+				raw, err := encodePairedRecord(candidate, retained)
+				must(err)
+				recordPin = sha256.Sum256(raw)
+				writePairedRecord(t, ctx, dir, raw)
+			} else if name == "fresh comparison" {
+				if err != nil || !reflect.DeepEqual(plan, before) {
+					t.Fatal("fresh comparison changed blocked plan", err)
+				}
 			} else if err != errInventoryPreview || !reflect.DeepEqual(plan, Plan{}) || !reflect.DeepEqual(result, pairedInventoryReview{}) {
 				t.Fatal("paired refusal exposed evidence", name, err)
 			}
@@ -328,7 +474,14 @@ func jointComparator(t *testing.T, history jointHistory) {
 				t.Fatal("blocked plan changed after joint review", name, err)
 			}
 		}
-		if refreshes != 5 {
+		if phase == "first" {
+			if refreshes != 3 || !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {
+				t.Fatal("invalid initial review")
+			}
+			send(struct{ Record string }{hex.EncodeToString(recordPin[:])})
+			return
+		}
+		if refreshes != 9 {
 			t.Fatal("unexpected paired refresh count", refreshes)
 		}
 		if !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {

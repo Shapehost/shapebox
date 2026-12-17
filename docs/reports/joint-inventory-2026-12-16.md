@@ -336,3 +336,215 @@ cleanup.
 These checks used synthetic histories. They do not assign the retained
 archives to an installation or authorize any teardown. Original evidence,
 independent custody and installed revalidation are still required.
+
+## Locked installation checks during enrolled handoff
+
+At `aa74970a7` the runner passed seven scenarios with race detection on
+the PostgreSQL side. Require explicit passes for
+`TestTeardownJointEnrolledOrdinaryHandoff` and
+`TestTeardownJointEnrolledPairedHandoff` in addition to the five earlier
+scenarios. The machines package took 16.375 seconds. The disposable
+database stopped. Cold disk fixtures used byte copies because the
+workspace lacked reflink support.
+
+Each new case used its own ticket, certificate and
+[Linux directory fixture](../../internal/nodeteardown/teardown_enrolled_joint_linux_test.go).
+The child used the reserved node ID and held the original DATA lock.
+It reconstructed the installation on each request while the parent
+checked enrollment, history, two administrator approvals and one audit
+export. A stable refresh succeeded. Changing the completion journal
+during the next signature withheld the response. Another refresh failed
+before signing. The child returned no plan and reacquired the lock after
+review.
+
+The baseline came from disposable files created after qualification.
+The child received the node ID and test commands. It did not receive
+the signed inventory or reproduce the SQL workload locally. The parent
+controlled both the witness and signing keys. These cases do not prove
+historical custody, ownership of retained archives or readiness to apply.
+
+### Installation baseline before redemption
+
+At `3af9bc6dc` all seven scenarios passed in 16.688 seconds with the
+host race detector. PostgreSQL stopped. The new enrolled cases now
+capture the plan, intent, completion and DATA identity under lock after
+the ticket reservation and before redemption. The Linux child releases
+that lock. After redemption the parent waits for a new locked comparison
+against the retained pins before qualification. The review lock stays
+held until the final refusal. This replaces the late baseline in the
+previous run. The two processes still share a test operator and the
+fixture uses the reserved ID in a simulated agent identity. Durable
+independent custody and installed verification remain open.
+
+## Exact plan comparison across locked reviews
+
+At `213ec491a` all seven joint scenarios passed in 17.630 seconds with
+the host race detector. PostgreSQL stopped. The node teardown and
+teardown proof packages also passed with race detection on macOS.
+Integration vet passed for machines and node teardown on macOS.
+
+The paired, warm and four-owner cases each compared the
+[canonical plan and signed export](../../internal/nodeteardown/inventory_plan_evidence_linux.go)
+under a second DATA lock after the first review released its lock.
+The SQL approval used the Linux fixture's plan file, intent and completion
+hashes. The comparison covered the exact body and signature, approval,
+audit successor, response key and candidate plan including its workspace
+request and graph. Changing the body, signature, approval, second
+administrator, successor or response key broke equality. Removing the
+refresh key failed the comparison.
+
+Each of those three scenarios sent nine distinct challenges. Two locked
+reviews each used three fresh responses. The second review requested one
+more after comparing the plan and final graph, then checked the lock.
+A separate replay failed locally. Another review obtained one response,
+then lost the second administrator and received no signature on its
+second challenge. The blocked plan stayed unchanged.
+
+This is an in-memory rehearsal of the
+[owner rule](../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply).
+The workspace uses a disposable tmpfs host digest and simulated enrollment.
+The separate pre-redemption cases above do not run the same workspace.
+The test parent operates the witness. No durable binding, independent
+authority, installed apply or archive change was exercised.
+
+## Inventory-backed v1 apply refusal
+
+At `487421d67` the [Linux apply path](../../internal/nodeteardown/apply_linux.go)
+checks the reviewed runtime object's inventory evidence under the DATA
+lock. Version 1 cannot distinguish a manually supplied request from one
+derived from an approved export. Both lack the signed binding and fresh
+control-plane check. The [operator instructions](../operator/node-teardown-apply.md#inventory-authority)
+cover the hold, including an interrupted attempt with no request on retry.
+
+Ten selected Linux ARM64 tests passed three shuffled runs in disposable
+containers. An earlier invocation lacked the v3 contract fixture. The
+repeat included it and verified the typed v3 refusals. The
+[apply cases](../../internal/nodeteardown/inventory_apply_linux_test.go)
+checked six journal states with and without a request, in check and apply
+modes. Fresh, creating, committed and partially executed attempts refused
+with `inventory_authority_required`. A valid completed receipt returned
+`already_applied`. An invalid receipt required recovery. Every combination
+preserved the filesystem snapshot and service and rollback call counts.
+An unused request still allowed an empty workspace check. Ordinary
+drain-verified teardown and idempotent rerun also passed.
+
+All seven joint scenarios passed with race detection on the PostgreSQL
+side in 18.771 seconds. The paired, warm and four-owner cases each
+submitted an independently rebuilt, applicable v1 candidate to check.
+Each refused on inventory authority. PostgreSQL stopped. This is a
+refusal test. Product issuance, durable signed plan binding, fresh
+authorization at apply and installed L14 remain open.
+
+## Plan-specific control-plane response
+
+At `15d62065d` the seventh challenge in each paired, warm and four-owner
+case used a [distinct signing message](../../internal/teardownproof/paired_plan.go).
+The node compared its current locked review with the retained candidate
+and rechecked the pinned workspace path and DATA lock after the reply.
+A detached review and a changed plan stopped before requesting a signature.
+
+The [issuer](../../internal/machines/teardown_inventory_paired_revalidation.go)
+checked the approved export signature digest, original plan file, intent,
+completion, DATA identity and response key. Altering any one of these
+six inputs stopped before signing. The node supplies the candidate,
+request and graph digests. The control plane binds those three values
+to the observation without independently validating the filesystem.
+The existing two-administrator and witnessed history checks bracket
+signing. An ordinary preview signature cannot satisfy this challenge.
+
+All seven joint scenarios passed in 19.476 seconds with race detection
+on the host. The private PostgreSQL server stopped. The teardown proof
+and node teardown packages passed with race detection on macOS, including
+the signing format, changed pins and replay checks. Integration vet
+passed on macOS for machines and node teardown.
+
+The fixture uses the same simulated enrollment and tmpfs identity as
+the preceding comparison. It does not persist a new plan format, supply
+independent signing custody or authorize an apply. Version 1 inventory
+plans still refuse execution.
+
+## Reload after the review writer exits
+
+At `360263269` the paired, warm and four-owner fixtures retained a
+[private record](../../internal/nodeteardown/inventory_plan_record_linux.go)
+containing a versioned header, a 32-byte
+[review digest](../../internal/teardownproof/paired_plan.go) and the canonical
+candidate plan. The digest covers all nine plan fields and the expected
+authority observation. The record carries no signed inventory body,
+administrator approvals or usable challenge response. The normal v1
+decoder rejected it.
+
+A [separate writer](../../internal/nodeteardown/inventory_plan_restart_linux_test.go)
+received the bounded bytes on stdin and wrote a new file on private
+tmpfs. After the writer exited the parent verified the single link,
+root ownership, mode 0600 and exact bytes. It cleared its candidate and
+comparison result. Under a new DATA lock the parent compared an external
+file hash and reconstructed the review from the current observations.
+The plan-specific challenge still had to succeed.
+
+The [record tests](../../internal/nodeteardown/inventory_plan_record_linux_test.go)
+rejected substituted plans, malformed bytes and changed authority,
+installation or workspace pins. The locked reload returned no plan or
+evidence for a wrong external pin, a changed review digest even with a
+recalculated file hash, or a different original DATA identity. None
+reached the final challenge.
+
+All seven joint scenarios passed in 18.807 seconds with the host race
+detector. PostgreSQL stopped. Both Go packages passed race tests on
+macOS and integration vet for Linux ARM64. The parent retained the
+external hash, original installation inputs and signed inventory.
+The writer exited, while the reviewer remained running. The test does
+not cover reviewer restart, independent custody, disk durability after
+power loss, production output or apply.
+
+## Reload after the reviewer exits
+
+At `75ccaeb69` the [Linux supervisor](../../internal/hostruntime/teardown_joint_linux_test.go)
+waited for the first reviewer to exit successfully and checked the workspace
+before starting a second process. It checked the workspace again after
+that process exited. The paired, warm and four-owner cases each required
+two passes. The initial attempt refused a directory created with default
+permissions. The supervisor now sets mode 0700 before either reviewer runs.
+
+The [second reviewer](../../internal/nodeteardown/joint_install_restart_linux_test.go)
+read the original installation plan from private tmpfs and reconstructed
+the fixture's host observations without installing or enrolling again.
+The [SQL supervisor](../../internal/machines/teardown_inventory_joint_integration_test.go)
+compared the installation identity with the original before returning
+the same approved export and the digest saved after the first three
+challenges. The second reviewer took a new DATA lock, repeated the three
+checks and reopened the record. Challenge seven bound the plan. The
+last two challenges exercised loss of the second administrator's authority.
+The disposable container owned cleanup of the paired installation.
+
+The seven scenarios in [the joint runner](../../scripts/lab/teardown-joint-test.sh)
+passed in 17.794 seconds with the host race detector and disposable
+PostgreSQL 16.16. PostgreSQL stopped. Integration vet passed for hostruntime,
+nodeteardown and machines targeting Linux ARM64. The fixture copied cold
+disks because its filesystem lacked FICLONE. The SQL supervisor and
+workspace stayed alive. Independent custody, power loss, installed
+recovery and apply remain unverified. No archive was changed.
+
+## Authority changes during plan signing
+
+At `816703e9f`, the [issuer test](../../internal/machines/teardown_inventory_joint_integration_test.go)
+kept the previously accepted plan binding and changed one fixture role.
+The warm case demoted the requester. The cold pair and four-owner cases
+demoted the second administrator. Each case checked two timings.
+
+| Role change | Signer calls | Returned evidence |
+| --- | ---: | --- |
+| Before the plan request | 0 | Conflict, no observation or signature |
+| While signing the response | 1 | Conflict, no observation or signature |
+
+After each refusal the test restored the fixture role and verified a
+fresh signature over the same plan and a new nonce. These probes ran
+in the SQL supervisor separately from the node's nine exchanges. Under
+the DATA lock the [node test](../../internal/nodeteardown/teardown_joint_linux_test.go)
+also refused a previously valid plan response on a new challenge and
+a simulated connection loss. Neither case contacted the SQL supervisor.
+
+All seven joint scenarios passed in 19.111 seconds with the host race
+detector. PostgreSQL stopped. Linux ARM64 integration vet passed for
+machines and nodeteardown. This checks the private responder and reviewer.
+Installed apply stays disabled for inventory-backed plans.

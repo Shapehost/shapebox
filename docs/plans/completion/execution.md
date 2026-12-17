@@ -4600,6 +4600,31 @@ installations use identical plans. Unassigned history blocks teardown.
   The final fleet scan precedes the last disk comparison. No automatic
   retry, second shutdown or terminal publication was enabled.
 
+### Installation review and apply restrictions on 16 December
+
+- At `3af9bc6dc` the [enrolled cases](../../reports/joint-inventory-2026-12-16.md#installation-baseline-before-redemption)
+  captured the original journal before redemption. At `487421d67`
+  [inventory-backed v1 apply](../../reports/joint-inventory-2026-12-16.md#inventory-backed-v1-apply-refusal)
+  refused fresh and interrupted runs while preserving completed receipt
+  checks. The [owner decision](../../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply)
+  requires the exact signed export, installation and workspace history
+  plus a fresh check of both administrators and unchanged history.
+- At `15d62065d` the private [plan-specific response](../../reports/joint-inventory-2026-12-16.md#plan-specific-control-plane-response)
+  covered the candidate and reviewed pins. At `360263269` the
+  [writer exit exercise](../../reports/joint-inventory-2026-12-16.md#reload-after-the-review-writer-exits)
+  required another locked review before the final challenge. The SQL
+  authority and workspace remain fixtures. INS-46 and L14 stay open.
+  No installed archive was changed.
+- At `75ccaeb69` a [new reviewer process](../../reports/joint-inventory-2026-12-16.md#reload-after-the-reviewer-exits)
+  reopened the same installation and repeated the locked comparison in
+  the paired, warm and four-owner fixtures. All seven scenarios passed.
+  The SQL supervisor retained the export and digest. INS-46 and L14
+  still require independent custody and installed evidence.
+- At `816703e9f` the [plan signing tests](../../reports/joint-inventory-2026-12-16.md#authority-changes-during-plan-signing)
+  refused loss of either administrator before or during signing. The
+  reviewer refused a stale plan response and a simulated disconnect.
+  These fixture results do not authorize apply.
+
 ### Qualification review integration on 17 December
 
 At `5418809e5`, the [Android reviewer](../../runbooks/android-qualification-review.md)

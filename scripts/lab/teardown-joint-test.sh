@@ -45,11 +45,13 @@ printf '#!/bin/bash\nendpoint=%q\nimage=%q\n' "$endpoint" "$image" > "$tmp/child
 cat >> "$tmp/child" <<'CHILD'
 set -euo pipefail
 cd "$(dirname "$0")"
+binary=./hostruntime.test
 case "${1-}" in
   "") fixture=TestTeardownJointOrdinaryFixture;;
   paired) fixture=TestTeardownJointPairedFixture;;
   warm) fixture=TestTeardownJointWarmFixture;;
   four) fixture=TestTeardownJointFourOwnerFixture;;
+  enrolled-directory) binary=./nodeteardown.test; fixture=TestTeardownEnrolledDirectoryChild;;
   *) exit 2;;
 esac
 engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
@@ -65,7 +67,7 @@ trap 'engine rm -f "$cid" >/dev/null' EXIT
 COPYFILE_DISABLE=1 tar cf - hostruntime.test nodeteardown.test hostruntime nodeteardown |
   engine exec -i -w /tmp "$cid" tar xf -
 engine exec "$cid" sh -ec 'head -c 16 /dev/urandom | od -An -tx1 | tr -d " " > /etc/machine-id'
-engine exec -i -w /tmp "$cid" ./hostruntime.test -test.run="^${fixture}$" -test.v -test.timeout=150s
+engine exec -i -w /tmp "$cid" "$binary" -test.run="^${fixture}$" -test.v -test.timeout=150s
 CHILD
 chmod 700 "$tmp/child"
 initdb -U postgres --no-locale -E UTF8 --auth-local=trust --auth-host=reject -D "$tmp/db" > "$tmp/init.log"
@@ -73,7 +75,7 @@ pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k $tmp" -w start
 createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
-go test -tags integration -race -count=1 -v -run '^TestTeardownJoint(Ordinary|Paired|Warm|FourOwner)Inventory$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^TestTeardownJoint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)$' ./internal/machines |
   tee "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointOrdinaryInventory (' "$tmp/result"
 for scenario in single restart; do
@@ -82,3 +84,5 @@ done
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointWarmInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointFourOwnerInventory (' "$tmp/result"
+grep -q '^--- PASS: TestTeardownJointEnrolledOrdinaryHandoff (' "$tmp/result"
+grep -q '^--- PASS: TestTeardownJointEnrolledPairedHandoff (' "$tmp/result"

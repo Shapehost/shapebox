@@ -103,16 +103,32 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 	deletedPairCheck(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	child := exec.CommandContext(ctx, filepath.Join(filepath.Dir(binary), "nodeteardown.test"), "-test.v", "-test.run=^"+childName+"$")
-	child.Env = append(os.Environ(), "SHAPEBOX_TEST_JOINT_LOCAL="+string(raw))
-	child.Stdin = os.Stdin
-	var out bytes.Buffer
-	child.Stdout = io.MultiWriter(os.Stdout, &out)
-	child.Stderr = os.Stderr
-	deletedPairCheck(t, child.Run())
-	if !bytes.Contains(out.Bytes(), []byte("--- PASS: "+childName+" (")) || before != deletedOwnerTree(t, q.FleetProfile.Workspace) {
-		t.Fatal("missing node review or changed workspace")
+	run := func(phase, dir string) {
+		t.Helper()
+		child := exec.CommandContext(ctx, filepath.Join(filepath.Dir(binary), "nodeteardown.test"), "-test.v", "-test.run=^"+childName+"$")
+		child.Env = append(os.Environ(), "SHAPEBOX_TEST_JOINT_LOCAL="+string(raw))
+		if phase != "" {
+			child.Env = append(child.Env, "SHAPEBOX_TEST_JOINT_PHASE="+phase, "SHAPEBOX_TEST_JOINT_DIR="+dir)
+		}
+		child.Stdin = os.Stdin
+		var out bytes.Buffer
+		child.Stdout = io.MultiWriter(os.Stdout, &out)
+		child.Stderr = os.Stderr
+		deletedPairCheck(t, child.Run())
+		if !bytes.Contains(out.Bytes(), []byte("--- PASS: "+childName+" (")) || before != deletedOwnerTree(t, q.FleetProfile.Workspace) {
+			t.Fatal("missing node review or changed workspace")
+		}
 	}
+	if !slices.ContainsFunc(histories, func(h jointHistory) bool { return h.paired }) {
+		run("", "")
+		return
+	}
+	// Keep the handoff outside the workspace and alive across reviewer exits.
+	// Run waits for a successful, read-only review before starting its successor.
+	dir := t.TempDir()
+	deletedPairCheck(t, os.Chmod(dir, 0700))
+	run("first", dir)
+	run("second", dir)
 }
 
 func jointHistoryFixture(t *testing.T, q RecoveryInventoryRequest, history jointHistory, uid uint32, add func(string, string, uint32, string, time.Time) PersistentOwnership, send, receive func(any)) []RecoveryOwnerClaim {

@@ -1,0 +1,86 @@
+package nodeteardown
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+
+	"github.com/shapehost/shapebox/internal/teardownproof"
+)
+
+// Private comparison between two independently refreshed locked reviews.
+// The canonical plan covers the journal, host, workspace identity, request
+// and graph. The approval digest also binds the issuer's installation pins.
+// Equality alone cannot prove freshness and never grants apply authority.
+type pairedPlanEvidence struct {
+	binding   teardownproof.PairedPlan
+	authority teardownproof.PairedRevalidation
+}
+
+func (r pairedInventoryReview) planEvidence(candidate Plan, original teardownproof.Installation) (pairedPlanEvidence, error) {
+	e := r.pairedAuthority
+	j := candidate.Install
+	if original.NodeID != e.NodeID || original.PlanDigest != j.PlanDigest || original.PlanFile != j.InstallPlanFileSHA256 ||
+		original.Intent != j.IntentSHA256 || original.Complete != j.CompleteSHA256 || original.DataIdentity == [32]byte{} ||
+		!r.paired || r.checkpointSHA256 != "" || r.responseKey == [32]byte{} || r.responseKey == e.InventoryKey ||
+		e.NodeID != candidate.CP.NodeID || e.InstallPlanSHA256 != j.PlanDigest || j.Shape != ShapeComplete ||
+		!hexDigest.MatchString(j.InstallPlanFileSHA256) || !hexDigest.MatchString(j.IntentSHA256) || !hexDigest.MatchString(j.CompleteSHA256) ||
+		e.ExportSHA256 != r.preview.ExportSHA256 || len(r.signed.Body) > 4<<20 || FileSHA256(r.signed.Body) != e.ExportSHA256 ||
+		!ed25519.Verify(e.InventoryKey[:], r.signed.Body, r.signed.Signature) || !r.matchesPlan(candidate) {
+		return pairedPlanEvidence{}, errInventoryPreview
+	}
+	raw, err := Encode(candidate)
+	if err != nil {
+		return pairedPlanEvidence{}, errInventoryPreview
+	}
+	binding := teardownproof.PairedPlan{Plan: sha256.Sum256(raw), Signature: sha256.Sum256(r.signed.Signature), ResponseKey: r.responseKey, DataIdentity: original.DataIdentity}
+	for dst, value := range map[*[32]byte]string{
+		&binding.PlanFile: j.InstallPlanFileSHA256, &binding.Intent: j.IntentSHA256, &binding.Complete: j.CompleteSHA256, &binding.Request: r.requestSHA256, &binding.Graph: r.graphSHA256,
+	} {
+		if !hexDigest.MatchString(value) {
+			return pairedPlanEvidence{}, errInventoryPreview
+		}
+		if _, err := hex.Decode(dst[:], []byte(value)); err != nil || *dst == [32]byte{} {
+			return pairedPlanEvidence{}, errInventoryPreview
+		}
+	}
+	return pairedPlanEvidence{binding: binding, authority: e}, nil
+}
+
+// Compare a new locked review with the retained candidate before asking
+// for a plan-specific observation. Neither response grants apply authority.
+func (p *planner) confirmPairedPlan(ctx context.Context, host Host, candidate Plan, original teardownproof.Installation, retained pairedPlanEvidence, refresh pairedInventoryRevalidation, current inventoryAuthority, fetch func(context.Context, [32]byte, teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error)) error {
+	if p == nil || p.pairedOutput == nil || p.pairedOutput.root == nil || ctx == nil || fetch == nil || candidate.Host != host || !p.installationLockMatches(host) {
+		return errInventoryPreview
+	}
+	scope, root := p.pairedOutput, p.pairedOutput.root
+	matches := func() bool {
+		if ctx.Err() != nil || p.pairedOutput != scope || scope.root != root || scope.review.blockedDigest != p.blockedDigest || !p.installationLockMatches(host) {
+			return false
+		}
+		currentRoot, err := p.pinPairedRoot(host, scope.review.workspace)
+		if err != nil {
+			return false
+		}
+		defer currentRoot.close()
+		if currentRoot.mount != root.mount || currentRoot.descriptor.SHA256() != root.descriptor.SHA256() {
+			return false
+		}
+		fresh, err := scope.review.planEvidence(candidate, original)
+		return err == nil && fresh == retained && fresh.authority == refresh.expected && inventoryKeyPresent(refresh.key) && [32]byte(refresh.key) == fresh.binding.ResponseKey
+	}
+	if !matches() {
+		return errInventoryPreview
+	}
+	refresh.fetch = func(ctx context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
+		if !p.installationLockMatches(host) {
+			return teardownproof.PairedRevalidation{}, nil, errInventoryPreview
+		}
+		return fetch(ctx, nonce, retained.binding)
+	}
+	if _, err := refresh.refreshBound(ctx, current, &retained.binding); err != nil || !matches() {
+		return errInventoryPreview
+	}
+	return nil
+}
