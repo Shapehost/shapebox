@@ -5490,3 +5490,12 @@ after the reviewer restarted. All six joint tests and nine separate
 race-test executions passed. The parent retained trust and database
 connections. INS-46 remains open for independent custody and installed
 verification. Inventory-backed apply stays disabled.
+
+## Fresh issuers for locked Linux plans on 17 December
+
+At `d4bff9526` the [joint review](../../reports/joint-inventory-2026-12-16.md#fresh-issuer-processes-for-linux-plan-challenges)
+verified 21 plan responses from separate processes. Three further
+processes refused recovery after an administrator demotion. All six
+joint tests and nine separate race-test executions passed. Independent
+custody and a final installed check under the DATA lock remain open
+for INS-46. No retained archive was used.

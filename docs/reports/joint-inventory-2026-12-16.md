@@ -778,3 +778,29 @@ The parent retained the database pools, trust pins and signing authority.
 The Linux reviewer restarted. The control-plane process stayed alive.
 Independent custody, power-loss recovery and the final locked check on an
 installed system remain open. No teardown was authorized.
+
+### Fresh issuer processes for Linux plan challenges
+
+At `d4bff9526` on 17 December the [joint inventory test](../../internal/machines/teardown_inventory_joint_integration_test.go)
+passed the Linux reviewer’s exact nonce and plan to a new issuer process
+for each of seven plan challenges per paired scenario. The responder
+opened separate PostgreSQL pools for the issuer and restricted reader,
+recovered the signed inventory and approvals, and verified the custody
+files four times. Each answer required ten fresh witness challenges.
+The parent checked the signature and waited for successful process exit
+before returning the response to Linux. No database URL, issuer file
+path or administrator signature went to the Linux fixture.
+
+Cold, warm and four-owner tests passed in 5.23, 8.92 and 10.91 seconds
+respectively. Each also launched an eighth responder after one administrator
+lost access. All three refused the unchanged plan before signing. These
+fixtures exercise both administrator positions across the three runs.
+The six joint tests took 32.903 seconds. The separate restart, revalidation
+and custody replacement tests passed three shuffled runs under the race
+detector. Both disposable PostgreSQL servers stopped and all test
+containers were removed.
+
+The parent still holds signing authority and simulates the witness.
+The direct negative checks for altered fields still run in that parent.
+This exercise grants no authority to apply a plan, change retained history
+or treat the test witness as independent.
