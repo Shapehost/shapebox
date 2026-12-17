@@ -6088,3 +6088,15 @@ three shuffled runs with the race detector. Integration vet passed for
 the store and HTTP handler. The disposable PostgreSQL 16.16 server
 stopped. L17 still requires an installed authority, gateway and public
 browser evidence.
+
+## Customer preview operator exchange on 17 December
+
+At `0538ba683` the [Unix client](../../design/customer-preview-domains.md#local-operator-approval-on-17-december-2026)
+refused a wrong nonce, invalid signature, invalid or regressed withdrawal
+floor, short or extra response, cancellation and stalled EOF. The HTTP
+fixture loaded the private assignment twice with distinct challenges and
+refused a withdrawn record before the operator lookup. Nine tests passed
+three shuffled runs under the race detector on disposable PostgreSQL
+16.16. The server stopped. Integration vet passed for the machine store
+and HTTP handler. L17 remains open for installed operator and gateway
+verification, DNS, TLS and public browser evidence.

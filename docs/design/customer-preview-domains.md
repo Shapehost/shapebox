@@ -716,3 +716,30 @@ The operator still has to protect higher directories and supply the
 expected scope, policy, authority and withdrawal floor independently.
 The descriptors close on return. Later requests still require live
 checks. The installed gateway does not yet select this reader.
+
+## Local operator approval on 17 December 2026
+
+The [Unix client](../../internal/machines/preview_customer_operator.go)
+loads one assignment from a private file. The installer must independently
+supply the expected scope, dashboard and shared origin, record digest,
+absolute socket path, Ed25519 public key and minimum invalidated generation.
+Use a dedicated socket for each assignment. Protect the socket and its
+parent directories from other users. The signature authenticates the
+decision. The protocol provides no client authentication or encryption.
+
+For each check the client opens a Unix stream, writes the ASCII prefix
+`shapebox/customer-preview-query/v1`, one zero byte and a fresh 32-byte
+nonce, then closes the write half. The operator returns the exact
+[approval message](../../internal/machines/preview_customer_authority.go)
+for that nonce followed by its 64-byte Ed25519 signature and EOF.
+The operator independently selects the current assignment and withdrawal
+floor. No request field chooses a decision. Cancellation, extra bytes,
+missing EOF, an invalid signature or a floor below the configured minimum
+blocks approval. The exchange shares the two-second budget of the
+database checks around it.
+
+The Unix HTTP fixture uses a temporary socket and a simulated signer.
+It exercises the file loader, dashboard and gateway together. Deployment
+still requires an independently maintained operator, protected installation
+inputs, certificate selection and fresh authorization during TLS handling.
+The control-plane command continues to use its existing shared listener.
