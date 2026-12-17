@@ -5844,3 +5844,13 @@ into the trigger function preserved the catalog across restore and kept
 the original verification in place. Both hostname guards and the CI
 release compatibility test passed. The [route identity checks](../../design/customer-preview-domains.md#durable-route-identity)
 leave customer issuance and installed L17 verification open.
+
+## Pending customer routes on 17 December
+
+At `b155c377d` the [private issuer](../../design/customer-preview-domains.md#issuing-a-pending-customer-route)
+passed a focused run of 13 tests with race detection and PostgreSQL
+16.16. Coverage included both writer inventory checks, shared and
+customer replay, withdrawal during approval, stale backup approval,
+attachment revocation, project ownership, Android access and host
+retention. The hostname guards and integration vet passed. No public
+handler, DNS record or installed gateway changed. L17 remains open.
