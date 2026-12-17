@@ -225,9 +225,10 @@ Each responder closes its pools and exits before the next one starts.
 
 A [one-shot writer and supervisor](../../internal/machines/teardown_inventory_custody_integration_test.go)
 sync the signed custody envelope and reference before exiting. Each
-successful responder opens and verifies both files four times around
-the witnessed history reads. The parent supplies the paths and reference
-digest. No commitment crosses the responder pipe.
+successful responder holds both files open across four checks around
+the witnessed history reads. The parent supplies the paths, reference
+digest and original locked-review digest. No commitment crosses the
+responder pipe.
 
 A changed workspace graph or wrong reference digest stops before signing.
 After signing, the test separately substitutes a different successful
@@ -326,3 +327,18 @@ disposable PostgreSQL 16.16. The test database stopped. The supervisor
 still supplied the trusted reference digest and original observation.
 Independent retention between processes and installed revalidation
 under the DATA lock remain unverified. No apply authority was granted.
+
+## Locked review digest on 17 December 2026
+
+At `0ec14874a` each [custody check](../../internal/machines/teardown_inventory_custody_files.go)
+compares the signed record digest with the digest saved from the original
+locked node review. The private issuer record has a separate pin.
+The [restart test](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+supplied a correctly signed envelope for the same observation and plan
+commitment but a different node review. The responder refused that
+envelope and a missing digest before signing.
+
+Seven PostgreSQL 16.16 tests passed three shuffled runs with race
+detection. All six joint tests passed, including both enrolled handoffs.
+The test parent still controls the anchors. This does not demonstrate
+independent retention after supervisor loss or authorize installed apply.
