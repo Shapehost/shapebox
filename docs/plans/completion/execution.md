@@ -5745,3 +5745,9 @@ S04 at `2c218f9e1` verified [issuer restart after the publisher exited](../../de
 An independently republished file passed its local check and failed
 against the original custodian digest. The harness and custodian
 remained live. Installed recovery and apply remain open.
+
+## Stopped services during rollback on 17 December
+
+S08 at `7cadeb3fd` passed [three Linux runs of the rollback checks](../../design/upgrade-interruption-review.md#stopped-services-during-rollback-review-on-17-december-2026).
+A changed service transition or cgroup invalidated the file comparison.
+Exclusive ownership and installed interruption and rollback remain open.
