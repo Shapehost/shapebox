@@ -8,14 +8,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Private, read-only adapter for inventoryWitness.readCheckpoint. One review
+// Private, read-only input for a witness checkpoint or installation plan. One review
 // owns the descriptors until close. The file's SHA-256 and the witness key
 // still come from independent custody. Opening pins identity but reads no bytes.
-type inventoryCheckpointFile struct {
+type inventoryInputFile struct {
 	fs    *fsys
 	path  string
 	held  *observed
 	mount uint64
+	limit int64
 }
 
 // Match teardownproof.ReadAssignmentCheckpoint's 1 KiB plus its EOF probe.
@@ -30,14 +31,25 @@ func checkpointLive(ctx context.Context) bool {
 }
 
 func checkpointFileShape(s unix.Stat_t) bool {
-	return s.Uid == 0 && s.Gid == 0 && s.Nlink == 1 && s.Size > 0 && s.Size < checkpointReadSize &&
+	return inventoryInputShape(s, checkpointReadSize-1)
+}
+
+func inventoryInputShape(s unix.Stat_t, limit int64) bool {
+	return s.Uid == 0 && s.Gid == 0 && s.Nlink == 1 && s.Size > 0 && s.Size <= limit &&
 		(s.Mode == unix.S_IFREG|0400 || s.Mode == unix.S_IFREG|0600)
+}
+
+func pinInventoryCheckpoint(ctx context.Context, root *fsys, path string) (*inventoryInputFile, error) {
+	return pinInventoryInput(ctx, root, path, checkpointReadSize-1)
 }
 
 // Borrow an independently held filesystem root for the whole review. Never
 // inherit the planner's service-owned path exceptions. Use a protected local
 // directory and refuse mount substitution at the final name.
-func pinInventoryCheckpoint(ctx context.Context, root *fsys, path string) (*inventoryCheckpointFile, error) {
+func pinInventoryInput(ctx context.Context, root *fsys, path string, limit int64) (*inventoryInputFile, error) {
+	if limit <= 0 || limit > maxConfigFile {
+		return nil, errInventoryPreview
+	}
 	if !checkpointLive(ctx) || root == nil || root.rootUID != 0 || len(path) >= unix.PathMax {
 		return nil, errInventoryPreview
 	}
@@ -51,13 +63,13 @@ func pinInventoryCheckpoint(ctx context.Context, root *fsys, path string) (*inve
 	}
 	mount, err := statxMountID(o.parent, "")
 	var storage unix.Statfs_t
-	if err != nil || mount == 0 || !checkpointFileShape(o.st) || unix.Fstatfs(o.fd, &storage) != nil ||
+	if err != nil || mount == 0 || !inventoryInputShape(o.st, limit) || unix.Fstatfs(o.fd, &storage) != nil ||
 		(storage.Type != unix.EXT4_SUPER_MAGIC && storage.Type != unix.XFS_SUPER_MAGIC &&
 			storage.Type != unix.BTRFS_SUPER_MAGIC && storage.Type != unix.TMPFS_MAGIC) {
 		o.close()
 		return nil, errInventoryPreview
 	}
-	p := &inventoryCheckpointFile{fs: fs, path: path, held: o, mount: mount}
+	p := &inventoryInputFile{fs: fs, path: path, held: o, mount: mount, limit: limit}
 	if !p.matches(ctx) {
 		p.close()
 		return nil, errInventoryPreview
@@ -65,7 +77,7 @@ func pinInventoryCheckpoint(ctx context.Context, root *fsys, path string) (*inve
 	return p, nil
 }
 
-func (p *inventoryCheckpointFile) close() {
+func (p *inventoryInputFile) close() {
 	if p.held != nil {
 		p.held.close()
 		p.held = nil
@@ -74,7 +86,7 @@ func (p *inventoryCheckpointFile) close() {
 
 // Rewalk all protected ancestors. Compare the parent and file against the
 // held descriptors, including changes in place. Reads may update atime.
-func (p *inventoryCheckpointFile) matches(ctx context.Context) bool {
+func (p *inventoryInputFile) matches(ctx context.Context) bool {
 	if p == nil || p.held == nil || !checkpointLive(ctx) || p.fs.checkAncestor(p.fs.root, "/") != nil {
 		return false
 	}
@@ -84,7 +96,7 @@ func (p *inventoryCheckpointFile) matches(ctx context.Context) bool {
 	}
 	defer live.close()
 	var parent, named, held unix.Stat_t
-	if !checkpointFileShape(live.st) || unix.Fstat(p.held.parent, &parent) != nil ||
+	if !inventoryInputShape(live.st, p.limit) || unix.Fstat(p.held.parent, &parent) != nil ||
 		unix.Fstat(live.parent, &named) != nil || parent.Dev != named.Dev || parent.Ino != named.Ino ||
 		unix.Fstat(p.held.fd, &held) != nil {
 		return false
@@ -96,7 +108,7 @@ func (p *inventoryCheckpointFile) matches(ctx context.Context) bool {
 	}
 	for _, s := range []unix.Stat_t{held, live.st} {
 		old := p.held.st
-		if !checkpointFileShape(s) || s.Dev != old.Dev || s.Ino != old.Ino || s.Mode != old.Mode ||
+		if !inventoryInputShape(s, p.limit) || s.Dev != old.Dev || s.Ino != old.Ino || s.Mode != old.Mode ||
 			s.Size != old.Size || s.Ctim != old.Ctim || s.Mtim != old.Mtim {
 			return false
 		}
@@ -104,14 +116,25 @@ func (p *inventoryCheckpointFile) matches(ctx context.Context) bool {
 	return checkpointLive(ctx)
 }
 
-func (p *inventoryCheckpointFile) read(ctx context.Context, dst []byte) (int, error) {
-	if len(dst) != checkpointReadSize || !p.matches(ctx) {
-		return 0, errInventoryPreview
+func (p *inventoryInputFile) contents(ctx context.Context) ([]byte, error) {
+	if !p.matches(ctx) {
+		return nil, errInventoryPreview
 	}
-	var buf [checkpointReadSize]byte
-	n, err := unix.Pread(p.held.fd, buf[:], 0)
+	buf := make([]byte, p.limit+1)
+	n, err := unix.Pread(p.held.fd, buf, 0)
 	if err != nil || int64(n) != p.held.st.Size || !p.matches(ctx) {
+		return nil, errInventoryPreview
+	}
+	return buf[:n], nil
+}
+
+func (p *inventoryInputFile) read(ctx context.Context, dst []byte) (int, error) {
+	if p == nil || p.limit != checkpointReadSize-1 || len(dst) != checkpointReadSize {
 		return 0, errInventoryPreview
 	}
-	return copy(dst, buf[:n]), io.EOF
+	b, err := p.contents(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return copy(dst, b), io.EOF
 }

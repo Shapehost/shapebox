@@ -548,3 +548,83 @@ All seven joint scenarios passed in 19.111 seconds with the host race
 detector. PostgreSQL stopped. Linux ARM64 integration vet passed for
 machines and nodeteardown. This checks the private responder and reviewer.
 Installed apply stays disabled for inventory-backed plans.
+
+## Fleet changes during plan confirmation
+
+At `285db79a5` the private [plan comparison](../../internal/nodeteardown/inventory_plan_evidence_linux.go)
+retained a copy of the terminal observations for the lifetime of the locked
+review. Before and after the signed response it enumerated the fleet again,
+reread terminal receipts through the original descriptor and checked that
+the workspace name still resolved to that root. The final checks covered
+the installation lock, context deadline and signed time window.
+
+The paired fixture now uses eleven exchanges. Six reconstruct the two
+reviews across restart. An extra owner present before confirmation stopped
+the request locally. Challenge seven succeeded with the original fleet.
+For challenge eight the disposable child introduced the extra owner after
+receiving a fresh signature and before returning it to the reviewer. The
+reviewer refused. After the fixture removed only that extra directory,
+challenge nine succeeded with a fresh nonce and identical plan binding.
+The last two exchanges retained the administrator demotion test.
+
+All seven joint scenarios passed in 19.133 seconds with the host race
+detector and disposable PostgreSQL 16.16. PostgreSQL stopped. The paired
+revalidation and clock tests passed three times with the race detector.
+Linux ARM64 integration vet passed for machines and nodeteardown.
+
+These observations do not establish continuous exclusion of concurrent
+writers. They do not reconstruct every graph, journal or trust input
+around the final request. Installed proof and independent custody remain
+open. Inventory-backed apply stays disabled. No retained archive was used.
+
+## Rebuilding the plan around the response
+
+At `cde8d09f1` the [private confirmation](../../internal/nodeteardown/inventory_plan_evidence_linux.go)
+rebuilt the blocked plan and repeated the [paired history scan](../../internal/nodeteardown/inventory_paired_linux.go)
+before and after the signed response under the original DATA lock.
+Each repeat checked the installed profile, service state, drain, runtime
+trust, accepted qualification, owner journals, terminal records, request,
+graph and snapshot and restore evidence. It compared the request and graph
+digests and the snapshot and restore indexes against the third verified
+walk. The original three-walk limit remains in place.
+
+The paired fixture used thirteen exchanges. Challenge ten returned a
+fresh signature while the fixture moved the final deletion record's
+modification time before its intent. The file contents, inode and fleet
+membership stayed unchanged. The terminal comparison passed. The blocked
+plan rebuild refused before the next scan. The first test run expected
+one additional scan and failed its count assertion. The revised test
+checks the precise rebuild boundary and runs the scan separately on the
+same changed history. That scan also refused. Restoring the timestamp
+allowed challenge eleven to pass. The final two exchanges exercised
+administrator demotion.
+
+The seven joint scenarios passed in 20.074 seconds with the host race
+detector and disposable PostgreSQL 16.16. PostgreSQL stopped. Linux ARM64
+integration vet passed for machines and nodeteardown. This fixture uses
+the previously supplied installation plan and digest. It does not reopen
+the original protected plan file or establish atomicity with a later
+apply operation. Independent custody and installed recovery remain open.
+Inventory-backed apply stays disabled.
+
+## Reopening the original installer plan
+
+At `c5c1ca755` the operator supplies the plan path. Under the DATA lock
+the reviewer pins the protected file and parent directory and reads the
+file around the history checks on both sides of the signed response.
+It compares the installer encoding, original file hash and parsed plan
+digest. The plan limit is 16 KiB. Checkpoint witnesses retain their
+1 KiB limit.
+
+The paired fixture rejected compact JSON before issuing a plan challenge.
+During exchange twelve a replacement file with identical bytes failed the
+identity check. Restoring the original and requesting a fresh response
+passed at thirteen. Exchanges fourteen and fifteen tested administrator
+demotion. All seven joint scenarios passed in 21.370 seconds with the
+host race detector and disposable PostgreSQL 16.16. PostgreSQL stopped.
+The three Linux checkpoint tests and Linux ARM64 integration vet for
+machines and nodeteardown passed.
+
+The descriptor covers one confirmation. This leaves independent custody,
+installed recovery and a fresh check immediately before apply unproven.
+Inventory-backed apply stays disabled.

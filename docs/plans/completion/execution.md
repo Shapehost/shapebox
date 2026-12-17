@@ -4649,6 +4649,52 @@ expected action and digest under its lock. L01H remains held for independent
 pins, an eligible installation, change and restore tooling and an approved
 drill. No lab command ran.
 
+At `c404a3ccc` the [offline DNS comparison](../../runbooks/preview-domain.md#compare-the-preview-dns-export-offline)
+and origin policy tests passed three times. Go vet passed for the new tool.
+The built command accepted the documented synthetic wildcard with
+`admission=false` and refused a changed gateway address and same-site
+origins even with fresh file digests. The proposed sibling origins also
+failed the product diagnostic. L17 still requires a separate dedicated
+preview site, verified gateway ownership, complete public DNS and TLS
+evidence and the approved browser window.
+
+At `285db79a5` all seven joint scenarios passed with the host race detector
+and disposable PostgreSQL. [An unassigned fleet owner](../../reports/joint-inventory-2026-12-16.md#fleet-changes-during-plan-confirmation)
+blocked confirmation both before a request and during a valid signed
+response. Fresh confirmation passed after restoring the synthetic fleet.
+INS-46 remains open for complete history checks, independent custody and
+installed recovery. Inventory-backed apply stays disabled.
+
+At `cde8d09f1` the [paired history review](../../reports/joint-inventory-2026-12-16.md#rebuilding-the-plan-around-the-response)
+refused a reordered snapshot deletion record despite unchanged fleet
+terminals and a fresh signature. All seven joint scenarios passed after
+the fixture verified the early refusal and independently exercised the
+history scan. INS-46 still needs the protected plan file rechecked,
+independent custody and installed proof. No archive access was required.
+
+At `c5c1ca755` the [protected installer plan](../../reports/joint-inventory-2026-12-16.md#reopening-the-original-installer-plan)
+check refused a byte-identical file replacement during signed review.
+Seven joint scenarios and three Linux checkpoint tests passed. INS-46
+remains open for independent custody, installed recovery and enforcement
+at apply. No archive or installed node was changed.
+
+## L17 domain review on 16 December
+
+The owner selected the existing product origin and a dedicated test
+site representing one customer. This replaces the earlier shared-site
+candidate. The operator configures previews for each deployment.
+The product integration requires customer-owned subdomains. The
+[current single-base test](../../runbooks/preview-domain.md#testing-one-customer-domain-with-an-existing-product)
+does not establish multi-customer domain selection.
+
+The product diagnostic passed site separation. Route hosts still share
+a browser site. Both authoritative servers returned NXDOMAIN for the
+base, wildcard and DNS challenge name before configuration. This does
+not verify zone contents or domain control. Thirteen focused local tests
+passed across previeworigin, previewgateway and httpapi, including
+refusal of another base and a customer alias. L17 remains held pending
+gateway ownership, DNS, public TLS, renewal and installed browser tests.
+
 ### Qualification review integration on 17 December
 
 At `5418809e5`, the [Android reviewer](../../runbooks/android-qualification-review.md)

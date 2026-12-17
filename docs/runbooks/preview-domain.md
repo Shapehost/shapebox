@@ -225,3 +225,77 @@ route and send neither session to the preview base or dashboard.
 This checks the gateway with a fake ticket store. The installed browser
 drill still needs to establish browser retry and cookie behavior, DNS
 routing and public certificate trust.
+
+## Compare the preview DNS export offline
+
+Use the [DNS review tool](../../scripts/lab/preview-dns-review/main.go)
+after choosing separate sites. A successful comparison cannot establish
+who controls a domain, whether an address is still assigned to the gateway,
+or whether public resolvers and browsers see the expected configuration.
+
+Prepare two private files. Each contains one compact JSON object in the
+field order shown, with one final LF. These examples use documentation
+addresses. Obtain the expected origins and addresses independently from
+the approved deployment and verify every address against current allocation
+records. Keep the dashboard and preview certificate keys separate.
+
+```json
+{"dashboard":"https://console.example.com","base":"https://preview.example.net","addresses":["192.0.2.1"]}
+```
+
+Export all pages of the provider zone. Include every record below the
+preview base, including unexpected names, delegations and aliases. Use
+absolute lowercase DNS names without a trailing dot, uppercase types and
+canonical address text. If any record cannot be represented, stop.
+Review the apex, parent delegation, CAA and DNSSEC separately. Preserve
+the original export privately for that review.
+
+A temporary DNS-01 challenge TXT record below the preview base also
+causes this wildcard-only comparison to fail. Wait for the authorized
+renewal process to finish its cleanup, then export every page again and
+review the new inventory and digest. Never filter challenge records out
+of an export to make the comparison pass.
+
+```json
+{"records":[{"name":"*.preview.example.net","type":"A","value":"192.0.2.1"}]}
+```
+
+Verify the SHA-256 of each file against the corresponding independent
+review, including its LF. The combined size limit is 1 MiB.
+
+```sh
+cat expected.json inventory.json | go run ./scripts/lab/preview-dns-review "$EXPECTED_SHA256" "$INVENTORY_SHA256"
+```
+
+The check requires exactly one wildcard A or AAAA record per expected
+address. Order may vary. A mismatch exits nonzero. The receipt contains
+both pins, address counts, the compiled suffix decision and
+`admission=false`. Complete the [operator checks](#operator-and-human-decisions)
+and collect independent public DNS, TLS and browser evidence before L17
+can pass.
+
+## Testing one customer domain with an existing product
+
+An operator can keep the existing product origin, for example
+`https://example.com`, when testing origin separation. No new public
+dashboard hostname is required for that check. The product owns its UI.
+The [server integration](../plans/completion/integrations.md) needs its
+own authorization and compatibility tests. An origin check does not
+qualify an iframe, a path prefix or delegated access.
+
+For a single test customer with a dedicated site, set the candidate
+base to `https://preview.example.net`. The current gateway has one
+base per installation. Restrict this test deployment to that customer.
+The [route API](../../internal/httpapi/preview.go) takes a key and port.
+Shapebox generates a 32-character hexadecimal label under the base.
+Configure DNS and TLS for `*.preview.example.net` only after verifying
+the gateway destination and completing the operator checks above.
+A customer-chosen alias cannot replace the generated hostname.
+
+Do not send other customers through this customer's domain. Supporting
+different bases on one installation requires verified control of each
+domain, an authorized project binding, certificate selection for that
+binding and checks at route creation, browser bootstrap and request time.
+Test cross-project refusal, loss of DNS control, certificate renewal and
+revocation of old sessions before changing a binding. Retired hosts
+must never be reassigned.

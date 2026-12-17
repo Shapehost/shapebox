@@ -118,6 +118,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 		local.Owners = []inventoryOwnerEvidence{{Owner: q.Owners[0], HeadOperationID: terminal.HeadOperationID, GenerationSHA256: generation, StopSHA256: terminal.StopSHA256, DeleteSHA256: terminal.DeleteSHA256}}
 	}
 	in := Input{InstallPlan: ip, InstallPlanFileSHA256: sum(dvJSON(t, ip)), Decision: &decision, DecisionSHA256: sum(local.Decision)}
+	if paired {
+		in.InstallPlanFileSHA256 = sum(jointInstallBytes(t, ip))
+	}
 	before, err := Build(ctx, f.env, in)
 	must(err)
 	obj, found := objectOf(before, ws)
@@ -219,7 +222,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 		}
 		cases := []comparison{
 			{"stable", 3, 1, 3},
-			{"fresh comparison", 3, 1, 3},
+			// Fourteen extra rebuilds. The reordered receipt stops one rebuild
+			// before its scan, so explicitly test that scan in isolation too.
+			{"fresh comparison", 3, 15, 17},
 			{"crossed deletion receipts", 1, 0, 0},
 			{"authority drift", 3, 0, 2},
 		}
@@ -266,7 +271,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 							return previous.Observation, previous.Signature, nil
 						}
 						refreshes++
-						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 9 {
+						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 15 {
 							t.Fatal("invalid paired challenge", refreshes)
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true})
@@ -349,7 +354,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 					fetch := func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
 						locked()
 						refreshes++
-						if refreshes != 7 || ctx.Err() != nil {
+						if refreshes < 7 || refreshes > 13 || ctx.Err() != nil {
 							t.Fatal("plan challenge order")
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding})
@@ -357,8 +362,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 						acceptedNonce = nonce
 						return accepted.Observation, accepted.Signature, nil
 					}
+					installPath := dir + "/install.json"
 					confirm := func(expected pairedPlanEvidence) error {
-						return p.confirmPairedPlan(ctx, host, candidate, originalInstall, expected, *review.pairedRefresh, authority, fetch)
+						return p.confirmPairedPlan(ctx, host, installPath, candidate, originalInstall, expected, *review.pairedRefresh, authority, fetch)
 					}
 					scope := p.pairedOutput
 					p.pairedOutput = nil
@@ -371,7 +377,25 @@ func jointComparator(t *testing.T, history jointHistory) {
 					if confirm(changed) == nil || refreshes != 6 {
 						t.Fatal("changed plan reached authority")
 					}
+					// A semantically identical plan encoded differently must fail
+					// before consuming any authority challenge.
+					originalPath := installPath
+					installPath = dir + "/compact.json"
+					must(WritePlanFile(installPath, dvJSON(t, ip), ForbiddenOutputRoots(host.DataDir)))
+					if confirm(retained) != errInventoryPreview || refreshes != 6 {
+						t.Fatal("compact plan reached authority")
+					}
+					installPath = originalPath
+					// Only this disposable child owns the fleet. A new, unassigned
+					// owner must stop the check before any request is sent.
+					extra := ws + "/fleet/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+					must(os.Mkdir(extra, 0700))
+					if confirm(retained) != errInventoryPreview || refreshes != 6 {
+						t.Fatal("unreviewed owner reached plan challenge")
+					}
+					must(os.Remove(extra))
 					must(confirm(retained))
+					liveFetch := fetch
 					// Neither the last successful plan response nor a lost connection
 					// can establish authority for a new check under the same DATA lock.
 					for _, offline := range []bool{false, true} {
@@ -390,6 +414,92 @@ func jointComparator(t *testing.T, history jointHistory) {
 						if confirm(retained) != errInventoryPreview || calls != 1 || refreshes != 7 {
 							t.Fatal("invalid follow-up plan check", offline)
 						}
+					}
+					// Return the genuine fresh signature after introducing drift.
+					// Neither the response nor a stable root can excuse it.
+					fetch = func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+						reply, sig, err := liveFetch(ctx, nonce, binding)
+						must(err)
+						locked()
+						must(os.Mkdir(extra, 0700))
+						return reply, sig, nil
+					}
+					if confirm(retained) != errInventoryPreview || refreshes != 8 {
+						t.Fatal("new fleet owner across signed response accepted")
+					}
+					locked()
+					must(os.Remove(extra))
+					fetch = liveFetch
+					must(confirm(retained))
+					if refreshes != 9 {
+						t.Fatal("restored fleet did not obtain a new signature")
+					}
+					// Reorder only the fixture's final deletion timestamp.
+					// Membership, terminal receipts, inode and bytes stay put.
+					journal, err := hostruntime.VerifyDeletedSnapshotHistoryAt(ctx, root)
+					must(err)
+					if len(journal) == 0 {
+						t.Fatal("missing snapshot journal")
+					}
+					receipt := ws + "/paired-snapshots/" + journal[0].Capture.SnapshotID + ".deleted.json"
+					var st unix.Stat_t
+					must(unix.Lstat(receipt, &st))
+					stamp := func(mt unix.Timespec) {
+						locked()
+						must(unix.UtimesNanoAt(unix.AT_FDCWD, receipt, []unix.Timespec{st.Atim, mt}, unix.AT_SYMLINK_NOFOLLOW))
+					}
+					fetch = func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+						reply, sig, err := liveFetch(ctx, nonce, binding)
+						must(err)
+						stamp(unix.Timespec{Sec: 1})
+						if !scope.root.terminalsUnchanged(ctx, scope.terminals) {
+							t.Fatal("journal drift changed fleet terminals")
+						}
+						return reply, sig, nil
+					}
+					priorChecks, priorDrains := checks, drains
+					refusal := confirm(retained)
+					// The initial scan succeeded. The second rebuild must
+					// refuse before another scan. Check the same history
+					// independently while the timestamp is still changed.
+					if checks != priorChecks+2 || drains != priorDrains+3 || scope.repeat() || drains != priorDrains+4 {
+						t.Fatal("wrong journal refusal boundary", checks-priorChecks, drains-priorDrains)
+					}
+					stamp(st.Mtim)
+					if refusal != errInventoryPreview || refreshes != 10 {
+						t.Fatal("reordered snapshot history accepted", refusal, refreshes)
+					}
+					fetch = liveFetch
+					must(confirm(retained))
+					if refreshes != 11 {
+						t.Fatal("restored journal did not obtain a new signature")
+					}
+					// Replace the name with an identical private file during
+					// a valid response. Only the original descriptor may pass.
+					saved := installPath + ".original"
+					fetch = func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+						reply, sig, err := liveFetch(ctx, nonce, binding)
+						must(err)
+						locked()
+						must(os.Rename(installPath, saved))
+						must(WritePlanFile(installPath, jointInstallBytes(t, ip), ForbiddenOutputRoots(host.DataDir)))
+						raw, err := ReadProtectedFile(installPath, maxConfigFile)
+						must(err)
+						if sum(raw) != originalInstall.PlanFile {
+							t.Fatal("replacement changed plan bytes")
+						}
+						return reply, sig, nil
+					}
+					refusal = confirm(retained)
+					locked()
+					must(os.Rename(saved, installPath))
+					if refusal != errInventoryPreview || refreshes != 12 {
+						t.Fatal("replacement accepted", refusal, refreshes)
+					}
+					fetch = liveFetch
+					must(confirm(retained))
+					if refreshes != 13 {
+						t.Fatal("restored original plan was not confirmed")
 					}
 				}
 				if !slices.Equal(p.unattributed, blockers) {
@@ -481,7 +591,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 			send(struct{ Record string }{hex.EncodeToString(recordPin[:])})
 			return
 		}
-		if refreshes != 9 {
+		if refreshes != 15 {
 			t.Fatal("unexpected paired refresh count", refreshes)
 		}
 		if !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {
