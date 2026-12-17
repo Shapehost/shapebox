@@ -13,7 +13,7 @@ import (
 )
 
 // CustomerPreview binds a management handler and gateway to one reviewed
-// assignment. Only the integration fixture constructs one at present.
+// assignment. The operator record loader requires a fresh approval.
 type CustomerPreview struct {
 	store     *Store
 	authority customerAuthority
