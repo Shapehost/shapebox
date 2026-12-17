@@ -6065,3 +6065,26 @@ on disposable PostgreSQL 16.16. The server stopped. Integration vet
 passed for the machine store and HTTP handler. The fixture supplied
 the trusted scope, record digest, DNS answer and approval service.
 Independent custody and installed gateway verification remain open for L17.
+
+## Qualified issuer inputs on 17 December
+
+At `a3d013e02` the [issuer](../../design/teardown-freshness.md#qualified-issuer-inputs-on-17-december-2026)
+refused a replacement selector or anchor and a cancelled opening
+context even with a separately bounded refresh. Nine tests passed
+three shuffled runs under the race detector. Six joint Linux tests,
+integration vet, four administrator audits and two paired message
+tests passed. The disposable PostgreSQL 16.16 servers stopped.
+INS-46 still needs installed custody and a fresh check of both
+administrators and unchanged history under each installation's DATA
+lock before apply. The tests used no retained archives.
+
+## Customer assignment file on 17 December
+
+At `540ba9bdd` the [private reader](../../design/customer-preview-domains.md#private-assignment-reload-on-17-december-2026)
+refused identical content under a replacement file or directory during
+signed approval. A wrong pin, loose permissions, links and oversized
+records stopped before operator lookup. Seven focused tests passed
+three shuffled runs with the race detector. Integration vet passed for
+the store and HTTP handler. The disposable PostgreSQL 16.16 server
+stopped. L17 still requires an installed authority, gateway and public
+browser evidence.

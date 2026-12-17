@@ -892,3 +892,22 @@ An authority outage still blocked the next attempt. One lock covered
 ten builds and eighteen drain checks. The fixture supplied independent
 inputs and callbacks. An installed issuer and fresh checks of both
 administrators immediately before apply remain unverified.
+
+## Qualified issuer inputs on 17 December 2026
+
+The [issuer](../../internal/machines/teardown_inventory_paired_responder.go)
+takes its authority key, installation and challenge from a separately
+pinned selector. A fresh signed reply identifies the anchor to open.
+The issuer compares the anchor with both the reply and the selector.
+It holds the two files and their immediate directories while refreshing
+the review scope. Before and after each refresh it checks those files,
+the original review context, the individual request and the export
+lifetime. Cancelling the review invalidates a request even when the
+request has a separate deadline.
+
+The [process test](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+observed three scope requests when the selector changed before signing
+and five when the selector or anchor changed after signing. The
+successful exchange made six. The supervisor still provides the
+independent pins and custody transport. This reader cannot authorize
+apply or assign history to a different installation.

@@ -700,3 +700,19 @@ original host.
 The test supplies DNS evidence, operator signatures and TLS metadata.
 It does not establish public DNS, certificate trust, a browser form
 submission or a live guest connection.
+
+## Private assignment reload on 17 December 2026
+
+The [Unix reader](../../internal/machines/preview_customer_file.go)
+requires an operator-selected absolute path and an independent digest.
+The immediate directory must be owned by the process user with mode
+0700. The assignment must be a regular file owned by the same user
+with mode 0600, one link and at most 16 KiB. The reader keeps both
+descriptors open across the database reads and fresh operator approval.
+Replacing either object during approval invalidates this load even if
+the assignment bytes are identical. A later load makes a new challenge.
+
+The operator still has to protect higher directories and supply the
+expected scope, policy, authority and withdrawal floor independently.
+The descriptors close on return. Later requests still require live
+checks. The installed gateway does not yet select this reader.
