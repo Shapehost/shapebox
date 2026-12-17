@@ -272,6 +272,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		// The restarted reviewer gets only the record digest. Its challenge
 		// cannot choose the supervisor's verification key or commitment.
 		var custody jointCustody
+		var lockedReview [32]byte
 		demote := pins.SecondAdmin
 		if starts[0].Warm {
 			demote = pins.Scope.Actor
@@ -296,14 +297,14 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				if !commandHash.MatchString(saved.Record) || !commandHash.MatchString(saved.Commitment) {
 					t.Fatal("invalid review record or plan digest")
 				}
-				var record, commitment [32]byte
-				if _, err := hex.Decode(record[:], []byte(saved.Record)); err != nil {
+				var commitment [32]byte
+				if _, err := hex.Decode(lockedReview[:], []byte(saved.Record)); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := hex.Decode(commitment[:], []byte(saved.Commitment)); err != nil {
 					t.Fatal(err)
 				}
-				custody = writeJointCustody(t, ctx, refresh.expected, record, commitment)
+				custody = writeJointCustody(t, ctx, refresh.expected, lockedReview, commitment)
 				refresh, released = nil, nil
 				review.Signed = teardownproof.SignedReview{}
 				var reopened teardownproof.Installation
@@ -312,7 +313,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					t.Fatal("installation changed across reviewer restart")
 				}
 				reloaded := custody.reload(t, ctx, true)
-				if reloaded != record {
+				if reloaded != lockedReview {
 					t.Fatal("wrong locked review record")
 				}
 				inventory, approvals, err := readRestartRecord(issuerPath, issuerPin, review.PairedRefresh)
@@ -348,7 +349,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 			if challenge.Plan != nil {
 				answer := func(binding teardownproof.PairedPlan, signer teardownReviewSigner) (teardownproof.PairedRevalidation, []byte, error) {
-					return refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, challenge.Nonce, binding, custody.commitment)
+					return refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, challenge.Nonce, binding, custody.commitmentFor(lockedReview))
 				}
 				changed := *challenge.Plan
 				for k, field := range []*[32]byte{&changed.PlanFile, &changed.Intent, &changed.Complete, &changed.DataIdentity, &changed.Signature, &changed.ResponseKey, &changed.Plan, &changed.Request, &changed.Graph} {
@@ -372,7 +373,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				input = restartInput{
 					OwnerURL: f.OwnerURL, ReaderURL: readerURL, Owner: f.OwnerRole, Reader: readerRole, Database: f.Database,
 					Scope: scope, Pins: pins, RecordPath: issuerPath, RecordPin: issuerPin,
-					Expected: review.PairedRefresh, Plan: reviewed, Custody: custody,
+					Expected: review.PairedRefresh, Plan: reviewed, Custody: custody, LockedReview: lockedReview,
 					Witness: [32]byte(authority.Witness), ResponseKey: [32]byte(refreshKey), Challenge: challenge.Nonce,
 				}
 				before := len(nonces)
@@ -421,7 +422,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("unexpected response to refused plan", failure)
 			}
 		}
-		readCommitment := custody.commitment
+		readCommitment := custody.commitmentFor(lockedReview)
 		probe(readCommitment, func(context.Context, []byte) ([]byte, error) {
 			t.Fatal("demoted administrator reached plan signer")
 			return nil, nil
@@ -444,10 +445,10 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		wrong := custody
 		wrong.Pin[0] ^= 1
 		wrong.reload(t, ctx, false)
-		probe(wrong.commitment, noSign, false)
+		probe(wrong.commitmentFor(lockedReview), noSign, false)
 		wrong = custody
 		wrong.Observation.Snapshot++
-		probe(wrong.commitment, noSign, false)
+		probe(wrong.commitmentFor(lockedReview), noSign, false)
 		ref, err := custody.reference()
 		if err != nil {
 			t.Fatal(err)
@@ -483,7 +484,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			probe(readCommitment, noSign, false)
 			wrong = custody
 			wrong.Pin = sha256.Sum256(raw)
-			probe(wrong.commitment, noSign, false)
+			probe(wrong.commitmentFor(lockedReview), noSign, false)
 		}
 		writeRef(originalRef[:len(originalRef)-1])
 		custody.reload(t, ctx, false)

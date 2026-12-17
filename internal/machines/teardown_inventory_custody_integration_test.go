@@ -284,9 +284,15 @@ func TestJointCustodyEnvelopeDuringRead(t *testing.T) {
 	}
 }
 
-func (c jointCustody) commitment(ctx context.Context) ([32]byte, error) {
-	_, pin, err := c.read(ctx)
-	return pin, err
+func (c jointCustody) commitmentFor(lockedReview [32]byte) pairedPlanCustody {
+	return func(ctx context.Context) ([32]byte, error) {
+		pair, err := pairedCustodyFiles(c).open(ctx)
+		if err != nil {
+			return [32]byte{}, err
+		}
+		defer pair.close()
+		return pair.commitmentFor(ctx, lockedReview)
+	}
 }
 
 // A new process receives the witness pin, original observation and paths. In particular
