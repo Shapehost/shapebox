@@ -14,9 +14,10 @@ import (
 // Paired-only review pins the witnessed audit successor directly. No
 // assignment head or assignment digest exists for this owner set.
 type pairedInventoryRevalidation struct {
-	expected teardownproof.PairedRevalidation
-	key      ed25519.PublicKey
-	fetch    func(context.Context, [32]byte) (teardownproof.PairedRevalidation, []byte, error)
+	qualified *teardownproof.QualifiedClient
+	expected  teardownproof.PairedRevalidation
+	key       ed25519.PublicKey
+	fetch     func(context.Context, [32]byte) (teardownproof.PairedRevalidation, []byte, error)
 }
 
 // A context deadline may shorten the signed window but never extend it.
@@ -58,12 +59,19 @@ func (r pairedInventoryRevalidation) refreshBound(ctx context.Context, current i
 	var message []byte
 	var err error
 	if plan == nil {
+		if r.qualified != nil {
+			return zero, errInventoryPreview
+		}
 		message, err = e.Message(nonce)
 	} else {
 		if plan.ResponseKey != [32]byte(r.key) {
 			return zero, errInventoryPreview
 		}
-		message, err = e.PlanMessage(*plan, nonce)
+		if r.qualified != nil {
+			message, err = e.QualifiedPlanMessage(*plan, *r.qualified, nonce)
+		} else {
+			message, err = e.PlanMessage(*plan, nonce)
+		}
 	}
 	if err != nil || !r.liveAt(ctx, time.Now()) {
 		return zero, errInventoryPreview

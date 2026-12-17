@@ -2,6 +2,7 @@ package hostruntime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -29,8 +30,15 @@ func TestVerifyAcceptedQualificationGenerationAt(t *testing.T) {
 	verify := func(ctx context.Context) (string, error) {
 		return VerifyAcceptedQualificationGenerationAt(ctx, ws, f.p, c.NodeID, s.PublicKey(), c.ChallengeID, c.ReceiptSHA256)
 	}
+	acceptance := func(ctx context.Context) (QualificationProvenanceAcceptance, error) {
+		return VerifyAcceptedQualificationAt(ctx, ws, f.p, c.NodeID, s.PublicKey(), c.ChallengeID, c.ReceiptSHA256)
+	}
+	var zero QualificationProvenanceAcceptance
 	before := strictDamageTree(t, f.p.Workspace)
 	if got, err := verify(t.Context()); err != nil || got != p.Lane.SHA256() {
+		t.Fatal(got, err)
+	}
+	if got, err := acceptance(t.Context()); err != nil || got != c {
 		t.Fatal(got, err)
 	}
 	if !slices.Equal(before, strictDamageTree(t, f.p.Workspace)) {
@@ -38,6 +46,9 @@ func TestVerifyAcceptedQualificationGenerationAt(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
+	if got, err := acceptance(ctx); got != zero || !errors.Is(err, context.Canceled) {
+		t.Fatal(got, err)
+	}
 	if got, err := verify(ctx); got != "" || !errors.Is(err, context.Canceled) {
 		t.Fatal(got, err)
 	}
@@ -46,6 +57,9 @@ func TestVerifyAcceptedQualificationGenerationAt(t *testing.T) {
 	}
 	refuse := func() {
 		t.Helper()
+		if got, err := acceptance(t.Context()); got != zero || !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatal(got, err)
+		}
 		if got, err := verify(t.Context()); got != "" || !errors.Is(err, ErrRecoveryRequired) {
 			t.Fatal(got, err)
 		}
@@ -67,6 +81,21 @@ func TestVerifyAcceptedQualificationGenerationAt(t *testing.T) {
 		if got, err := verify(t.Context()); err != nil || got != c.GenerationSHA256 {
 			t.Fatal(got, err)
 		}
+	}
+	// Changing just the epoch leaves the generation intact but breaks the signature.
+	path := provenance + ".accepted.json"
+	original, err := os.ReadFile(path)
+	deletedPairCheck(t, err)
+	var edited AcceptedQualificationProvenance
+	deletedPairCheck(t, json.Unmarshal(original, &edited))
+	edited.Acceptance.Epoch++
+	raw, err := json.Marshal(edited)
+	deletedPairCheck(t, err)
+	deletedPairCheck(t, os.WriteFile(path, raw, 0600))
+	refuse()
+	deletedPairCheck(t, os.WriteFile(path, original, 0600))
+	if got, err := acceptance(t.Context()); err != nil || got != c {
+		t.Fatal(got, err)
 	}
 	// Keep both journal files, substitute just the qualification directory.
 	dir := filepath.Join(f.p.Workspace, "qualification")

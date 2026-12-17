@@ -244,9 +244,10 @@ func jointComparator(t *testing.T, history jointHistory) {
 		if !warm {
 			// Reject a client replacement after one rebuild, then require
 			// both rebuilds again for a new successful challenge.
-			cases[1].checks += 3
-			cases[1].walks += 3
-			total += 2
+			// The qualified comparison requires another pair of walks.
+			cases[1].checks += 5
+			cases[1].walks += 5
+			total += 3
 		}
 		if warm {
 			cases = append(cases,
@@ -638,6 +639,54 @@ func jointComparator(t *testing.T, history jointHistory) {
 						if refreshes != 17 {
 							t.Fatal("restored client did not obtain a new signature")
 						}
+						if supplied.Qualified == nil {
+							t.Fatal("missing cold qualification")
+						}
+						var receipt hostruntime.Receipt
+						encoded, err := os.ReadFile(ws + "/qualification/operations/" + input.Challenge + ".receipt.json")
+						must(err)
+						must(json.Unmarshal(encoded, &receipt))
+						locked()
+						scope := p.pairedOutput
+						restore := stageJointQualified(t, identity, *supplied.Qualified, scope.acceptance, receipt)
+						defer restore()
+						qualified := func() error {
+							return p.confirmQualifiedPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, *review.pairedRefresh, authority, func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, got teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
+								locked()
+								if got != *supplied.Qualified || refreshes != 17 || step.Err() != nil {
+									t.Fatal("unexpected qualified challenge")
+								}
+								refreshes++
+								send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &got})
+								var response jointtest.PairedRefreshResponse
+								receive(&response)
+								return response.Observation, response.Signature, nil
+							})
+						}
+						// Removing the signed helper record must stop the read before
+						// a plan challenge, even with a matching client and SQL pin.
+						acceptedPath := ws + "/qualification-provenance/" + input.Challenge + ".accepted.json"
+						missing := acceptedPath + ".held"
+						must(os.Rename(acceptedPath, missing))
+						refusal = qualified()
+						must(os.Rename(missing, acceptedPath))
+						if refusal != errInventoryPreview || refreshes != 17 {
+							t.Fatal("missing acceptance reached issuer")
+						}
+						scope.acceptance.Epoch++
+						if qualified() != errInventoryPreview || refreshes != 17 {
+							t.Fatal("changed acceptance reached issuer")
+						}
+						scope.acceptance.Epoch--
+						if confirm() != errInventoryPreview || refreshes != 17 {
+							t.Fatal("qualified identity accepted as initial")
+						}
+						must(qualified())
+						locked()
+						if refreshes != 18 {
+							t.Fatal("missing qualified comparison")
+						}
+
 					}
 				}
 				if !slices.Equal(p.unattributed, blockers) {

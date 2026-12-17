@@ -31,6 +31,7 @@ type Stop struct{ OperationID string }
 type Delete struct{ OperationID string }
 
 type Review struct {
+	Qualified                      *teardownproof.QualifiedClient `json:",omitempty"`
 	PairedRefresh                  teardownproof.PairedRevalidation
 	Revalidation                   teardownproof.Revalidation
 	Signed                         teardownproof.SignedReview
@@ -41,9 +42,10 @@ type Review struct {
 	Witness                        []byte
 }
 type Challenge struct {
-	Plan    *teardownproof.PairedPlan `json:",omitempty"`
-	Nonce   [32]byte
-	Refresh bool
+	Qualified *teardownproof.QualifiedClient `json:",omitempty"`
+	Plan      *teardownproof.PairedPlan      `json:",omitempty"`
+	Nonce     [32]byte
+	Refresh   bool
 }
 type RefreshResponse struct {
 	Observation teardownproof.Revalidation

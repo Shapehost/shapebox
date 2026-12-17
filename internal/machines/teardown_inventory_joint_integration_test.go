@@ -61,6 +61,62 @@ func jointInventoryChild(t *testing.T) string {
 	return child
 }
 
+// Use the original challenge key and first heartbeat. The issuer will
+// recheck the selected row and sequence in each witnessed SQL comparison.
+func jointQualifiedClient(t *testing.T, ctx context.Context, enrolled enrolledTeardownNode) teardownproof.QualifiedClient {
+	t.Helper()
+	requestKey := strings.Repeat("3", 32)
+	status, err := enrolled.nodes.QualificationStatus(ctx, enrolled.cert, requestKey)
+	if err != nil || status.Challenge == nil || status.Accepted == nil {
+		t.Fatal("missing cold qualification", err)
+	}
+	challenge, accepted := status.Challenge, status.Accepted
+	client := teardownproof.QualifiedClient{
+		NodeID: challenge.NodeID, Certificate: enrolled.pin.Certificate, RequestKeySHA256: sha256.Sum256([]byte(requestKey)), Sequence: 1, Epoch: challenge.Epoch,
+		ChallengeID: challenge.ID, GenerationSHA256: challenge.GenerationSHA256, ReceiptSHA256: accepted.ReceiptSHA256,
+		IssuedMicros: challenge.IssuedAt.UnixMicro(), ExpiresMicros: challenge.ExpiresAt.UnixMicro(),
+		AcceptedMicros: accepted.AcceptedAt.UnixMicro(), ValidUntilMicros: accepted.ValidUntil.UnixMicro(),
+	}
+	if _, err := hex.Decode(client.CSR[:], []byte(enrolled.pin.CSRSHA256)); err != nil {
+		t.Fatal(err)
+	}
+
+	if !client.Valid() || client.NodeID != enrolled.pin.NodeID || client.ChallengeID != enrolled.pin.ChallengeID || client.GenerationSHA256 != enrolled.pin.GenerationSHA256 || client.ReceiptSHA256 != enrolled.pin.ReceiptSHA256 {
+		t.Fatal("qualification differs from original enrollment")
+	}
+	return client
+}
+
+// The signed file still holds the original plan commitment. Independently
+// bind that plan and the SQL client before seeing the qualified challenge.
+// Reopen the original files on both sides of each issuer comparison.
+func jointQualifiedCustody(t *testing.T, ctx context.Context, record [32]byte, observation teardownproof.PairedRevalidation, reviewed teardownproof.PairedPlan, client teardownproof.QualifiedClient, read pairedPlanCustody) pairedPlanCustody {
+	t.Helper()
+	original, err := observation.PlanCommitment(reviewed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retained, err := observation.QualifiedPlanCommitment(reviewed, client)
+	if err != nil || retained == original {
+		t.Fatal("invalid qualified plan commitment", err)
+	}
+	if current, err := read(ctx); err != nil || current != original {
+		t.Fatal("unverified original plan commitment", err)
+	}
+	qualified := writeJointCustody(t, ctx, observation, record, retained)
+	if qualified.reload(t, ctx, true) != record {
+		t.Fatal("wrong qualified record")
+	}
+	readQualified := qualified.commitmentFor(record)
+	return func(ctx context.Context) ([32]byte, error) {
+		current, err := read(ctx)
+		if err != nil || current != original {
+			return [32]byte{}, ErrConflict
+		}
+		return readQualified(ctx)
+	}
+}
+
 func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	f, readerRole, pool, readerURL := assignmentReaderLogin(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
@@ -317,6 +373,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		// covering fleet, journal, plan file and review file changes. Revoke
 		// one administrator between the first and second walks of another review.
 		var reviewed teardownproof.PairedPlan
+		var qualifiedCustody pairedPlanCustody
 		var input restartInput
 		// The restarted reviewer gets only the record digest. Its challenge
 		// cannot choose the supervisor's verification key or commitment.
@@ -338,8 +395,10 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		}
 		total := 17
 		if cold {
-			total += 2
-		} // Replace and restore the service identity across signed responses.
+			// Replace and restore the service identity, then compare the
+			// qualified client in one additional in-process challenge.
+			total += 3
+		}
 		for i := 0; i < total; i++ {
 			if i == 3 {
 				// Keep the record digest outside the reviewer's scratch directory.
@@ -383,6 +442,10 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					t.Fatal("issuer recovery requires fresh witnessed history", err)
 				}
 				review.Signed = refresh.candidate.inventory
+				if cold {
+					client := jointQualifiedClient(t, ctx, enrolled)
+					review.Qualified = &client
+				}
 				send(struct {
 					Review jointtest.Review
 					Record string
@@ -403,8 +466,18 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			if (challenge.Plan != nil) != (i >= 6 && i < total-2) {
 				t.Fatal("wrong paired challenge type", i)
 			}
+			qualified := cold && i == 17
+			if (challenge.Qualified != nil) != qualified || qualified && (review.Qualified == nil || *challenge.Qualified != *review.Qualified) {
+				t.Fatal("wrong qualified client challenge", i)
+			}
 			if challenge.Plan != nil {
+				if i > 6 && reviewed != *challenge.Plan {
+					t.Fatal("plan binding changed between comparisons")
+				}
 				answer := func(binding teardownproof.PairedPlan, signer teardownReviewSigner) (teardownproof.PairedRevalidation, []byte, error) {
+					if qualified {
+						return refresh.answerQualifiedPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, challenge.Nonce, binding, qualifiedCustody, qualifiedPlanReview{pin: enrolled.pin, client: *review.Qualified})
+					}
 					return refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, challenge.Nonce, binding, custody.commitmentFor(lockedReview))
 				}
 				changed := *challenge.Plan
@@ -419,14 +492,9 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					}
 					field[0] ^= 1
 				}
-				if i > 6 && reviewed != *challenge.Plan {
-					t.Fatal("plan binding changed between comparisons")
-				}
-				reviewed = *challenge.Plan
-				// Each real plan challenge reaches a new issuer process. The
-				// Linux child receives only the verified response, never the
-				// private file paths, database connections or approvals.
+				// Keep the first verified plan for all later challenges.
 				if i == 6 {
+					reviewed = *challenge.Plan
 					input = restartInput{
 						OwnerURL: f.OwnerURL, ReaderURL: readerURL, Owner: f.OwnerRole, Reader: readerRole, Database: f.Database,
 						Scope: scope, Pins: pins, RecordPath: issuerPath, RecordPin: issuerPin,
@@ -435,16 +503,27 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					}
 					if cold {
 						input.Source = source
+						qualifiedCustody = jointQualifiedCustody(t, ctx, lockedReview, refresh.expected, reviewed, *review.Qualified, custody.commitmentFor(lockedReview))
 					}
 					input.retainAnchor(t)
 				}
-				input.Challenge = challenge.Nonce
 				before := len(nonces)
-				sig = exchangePairedChallenge(t, ctx, input, authority, refreshSigner, "answer")
-				if len(nonces) != before+10 {
-					t.Fatal("missing witnessed plan observations", i)
+				if qualified {
+					// The in-process issuer needs four witnessed comparisons.
+					observation, sig, err = answer(reviewed, sign)
+					message, e := refresh.expected.QualifiedPlanMessage(reviewed, *review.Qualified, challenge.Nonce)
+					if err != nil || e != nil || len(nonces) != before+8 || !ed25519.Verify(refreshKey, message, sig) {
+						t.Fatal("qualified plan response", err, e)
+					}
+				} else {
+					// Each original plan challenge also recovers the issuer in a new process.
+					input.Challenge = challenge.Nonce
+					sig = exchangePairedChallenge(t, ctx, input, authority, refreshSigner, "answer")
+					if len(nonces) != before+10 {
+						t.Fatal("missing witnessed plan observations", i)
+					}
+					observation = input.Expected
 				}
-				observation = input.Expected
 			} else {
 				observation, sig, err = refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
 			}
@@ -690,22 +769,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		setAdmin(true)
 		probe(readCommitment, sign, true)
 		if cold {
-			// Exercise the issuer separately. The Linux reviewer above
-			// still has its initial identity, not this SQL observation.
-			status, err := enrolled.nodes.QualificationStatus(ctx, cert, strings.Repeat("3", 32))
-			if err != nil || status.Challenge == nil || status.Accepted == nil {
-				t.Fatal("missing cold qualification", err)
-			}
-			challenge, accepted := status.Challenge, status.Accepted
-			client := teardownproof.QualifiedClient{
-				NodeID: scope.NodeID, Certificate: enrolled.pin.Certificate, RequestKeySHA256: sha256.Sum256([]byte(strings.Repeat("3", 32))), Sequence: 1, Epoch: challenge.Epoch,
-				ChallengeID: challenge.ID, GenerationSHA256: challenge.GenerationSHA256, ReceiptSHA256: accepted.ReceiptSHA256,
-				IssuedMicros: challenge.IssuedAt.UnixMicro(), ExpiresMicros: challenge.ExpiresAt.UnixMicro(),
-				AcceptedMicros: accepted.AcceptedAt.UnixMicro(), ValidUntilMicros: accepted.ValidUntil.UnixMicro(),
-			}
-			if _, err := hex.Decode(client.CSR[:], []byte(enrolled.pin.CSRSHA256)); err != nil {
-				t.Fatal(err)
-			}
+			// The independent issuer probes reuse the reviewed SQL observation.
+			client := *review.Qualified
 			check := func(signer teardownReviewSigner, legacy, want bool) {
 				t.Helper()
 				retained, err := refresh.expected.QualifiedPlanCommitment(reviewed, client)
@@ -774,7 +839,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			for i, kind := range sequence {
 				var challenge jointtest.Challenge
 				receive(&challenge)
-				if challenge.Refresh != (kind == 'R') || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
+				if challenge.Qualified != nil || challenge.Refresh != (kind == 'R') || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
 					t.Fatal("unexpected challenge", i)
 				}
 				seen[challenge.Nonce] = true

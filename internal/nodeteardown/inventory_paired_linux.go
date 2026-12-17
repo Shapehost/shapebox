@@ -151,10 +151,12 @@ type pairedInventoryReview struct {
 }
 
 type pairedHistoryWalk struct {
-	pin         *pairedRootPin
-	graphDigest string
-	request     pairedRequestPin
-	original    []hostruntime.TeardownTerminal
+	acceptance       hostruntime.QualificationProvenanceAcceptance
+	verifyAcceptance func(context.Context) bool
+	pin              *pairedRootPin
+	graphDigest      string
+	request          pairedRequestPin
+	original         []hostruntime.TeardownTerminal
 }
 
 func (w *pairedHistoryWalk) inspect(p *planner, host Host, local inventoryObservation, v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, qualification inventoryWalkKeys, assignments string) (inventoryPairedIndex, bool) {
@@ -202,9 +204,29 @@ func (w *pairedHistoryWalk) inspect(p *planner, host Host, local inventoryObserv
 	if !ok || sum(trust) != p.ip.RuntimeTrust.SHA256 || !qualification.trustedBy(trust, v.NodeID) {
 		return empty, false
 	}
-	generation, err := hostruntime.VerifyAcceptedQualificationGenerationAt(p.ctx, workspace, profile, v.NodeID, qualification.ExecutionPublicKey, qualification.QualificationChallengeID, v.QualificationReceiptSHA256)
-	if err != nil || generation != v.OldGeneration.SHA256() {
+	accepted, err := hostruntime.VerifyAcceptedQualificationAt(p.ctx, workspace, profile, v.NodeID, qualification.ExecutionPublicKey, qualification.QualificationChallengeID, v.QualificationReceiptSHA256)
+	generation := accepted.GenerationSHA256
+	if err != nil || generation != v.OldGeneration.SHA256() || w.acceptance.Version != 0 && w.acceptance != accepted {
 		return empty, false
+	}
+	if w.acceptance.Version == 0 {
+		w.acceptance = accepted
+		pin := w.pin
+		// Borrow the held root only during this DATA-locked review. Each
+		// comparison independently verifies the signed journals by descriptor.
+		w.verifyAcceptance = func(ctx context.Context) bool {
+			if len(pin.children) == 0 || !checkpointLive(ctx) {
+				return false
+			}
+			dup, err := unix.FcntlInt(uintptr(pin.children[len(pin.children)-1]), unix.F_DUPFD_CLOEXEC, 0)
+			if err != nil {
+				return false
+			}
+			held := os.NewFile(uintptr(dup), ws.Path)
+			defer held.Close()
+			got, err := hostruntime.VerifyAcceptedQualificationAt(ctx, held, profile, v.NodeID, qualification.ExecutionPublicKey, qualification.QualificationChallengeID, v.QualificationReceiptSHA256)
+			return err == nil && got == accepted && checkpointLive(ctx)
+		}
 	}
 	observed, err := hostruntime.VerifyDeletedSnapshotOwnersAt(p.ctx, workspace)
 	if err != nil || len(journal) == 0 || !slices.Equal(observed, journal) {
@@ -296,7 +318,7 @@ func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inv
 			repeat = func() bool {
 				// A new one-walk comparison cannot advance or reset the
 				// original three-walk verification.
-				next := pairedHistoryWalk{pin: pinned.pin, original: pinned.original}
+				next := pairedHistoryWalk{pin: pinned.pin, original: pinned.original, acceptance: pinned.acceptance}
 				current, ok := next.inspect(p, host, observed, v, journal, qualification, assignments)
 				return ok && next.request.walks == 1 && next.request.digest == pinned.request.digest &&
 					next.graphDigest == pinned.graphDigest && current.matches(index)
@@ -323,6 +345,8 @@ func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inv
 	if p.pairedOutput != nil && binding.blockedDigest != "" {
 		// Keep the original chain pinned until the locked planner callback
 		// returns. No descriptor escapes in the returned comparison result.
+		p.pairedOutput.acceptance = walk.acceptance
+		p.pairedOutput.verifyAcceptance = walk.verifyAcceptance
 		p.pairedOutput.root = pin
 		p.pairedOutput.terminals = slices.Clone(walk.original)
 		p.pairedOutput.rebuild = revalidate
