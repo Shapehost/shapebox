@@ -309,7 +309,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		authority.Retained = pins.Tip
 		seen := map[[32]byte]bool{}
 		sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(refreshSigner, b), nil }
-		// Two reviews with three fresh walks each, then nine plan challenges
+		// Two reviews with three fresh walks each, then at least nine plan challenges
 		// covering fleet, journal, plan file and review file changes. Revoke
 		// one administrator between the first and second walks of another review.
 		var reviewed teardownproof.PairedPlan
@@ -332,7 +332,11 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("expected one administrator transition", err)
 			}
 		}
-		for i := 0; i < 17; i++ {
+		total := 17
+		if cold {
+			total += 2
+		} // Replace and restore the service identity across signed responses.
+		for i := 0; i < total; i++ {
 			if i == 3 {
 				// Keep the record digest outside the reviewer's scratch directory.
 				// Wait for the new process to identify the original installation
@@ -386,13 +390,13 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("unexpected paired refresh", i)
 			}
 			seen[challenge.Nonce] = true
-			if i == 16 {
+			if i == total-1 {
 				setAdmin(false)
 			}
 			var observation teardownproof.PairedRevalidation
 			var sig []byte
 			var err error
-			if (challenge.Plan != nil) != (i >= 6 && i <= 14) {
+			if (challenge.Plan != nil) != (i >= 6 && i < total-2) {
 				t.Fatal("wrong paired challenge type", i)
 			}
 			if challenge.Plan != nil {
@@ -440,7 +444,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			} else {
 				observation, sig, err = refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
 			}
-			if i == 16 {
+			if i == total-1 {
 				if err == nil || observation != (teardownproof.PairedRevalidation{}) || len(sig) != 0 || ctx.Err() != nil {
 					t.Fatal("paired demotion failed to stop disclosure", err)
 				}
