@@ -271,6 +271,8 @@ func (n *noisy) exchange(ctx context.Context, fr map[string]any) (*terminalReply
 // ---- RFB fakes ----
 
 type rfbServer struct {
+	writeUpdate func(net.Conn, []byte) // optional fragmentation or stream interruption
+	trailing    bool                   // a far update follows each pointer hit
 	w, h        int
 	bpp         byte
 	version     string
@@ -342,7 +344,12 @@ func (s *rfbServer) serve(c net.Conn) {
 			if s.badEncoding {
 				binary.BigEndian.PutUint32(rh[8:], 7)
 			}
-			c.Write(append(append(m, rh...), make([]byte, r.w*r.h*int(s.bpp/8))...))
+			msg := append(append(m, rh...), make([]byte, r.w*r.h*int(s.bpp/8))...)
+			if s.writeUpdate != nil {
+				s.writeUpdate(c, msg)
+			} else {
+				c.Write(msg)
+			}
 		}
 	}
 	for {
@@ -391,6 +398,9 @@ func (s *rfbServer) serve(c net.Conn) {
 			}
 			if !s.never {
 				queue = append(queue, rect{max(x-8, 0), max(y-8, 0), 16, 16})
+				if s.trailing {
+					queue = append(queue, rect{0, 0, 3, 3})
+				}
 			}
 			send()
 		default:

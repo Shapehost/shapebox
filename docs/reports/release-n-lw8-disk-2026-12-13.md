@@ -280,6 +280,14 @@ this baseline.
 | 7 | 28 | 59,273,216 |
 | 8 | 32 | 67,854,336 |
 
+The replay also differences successive available-byte readings, starting
+after the dense copies. The 16 intervals ranged from 4,169,728 to
+4,395,008 bytes of growth. Intervals ending after a root write totaled
+34,000,896 bytes. Those ending after a data write totaled 33,853,440.
+Combined growth exceeded the 64 MiB written by 745,472 bytes. These
+are mount-wide changes. They cannot establish either file's exclusive
+allocation or the cost of a write.
+
 The last nine readings were at or above the initial available bytes
 for 2,017,804 µs. The widest post-removal sample gap was 254,066 µs.
 The fixture recorded its decision timestamps just after logging each
@@ -318,6 +326,32 @@ ending exactly 15 seconds after removal. Run
 The historical readings above already meet the interval and gap checks
 independently of the decision clock. This change adds no installed or
 physical disk measurements.
+
+### Separating write time from sample intervals
+
+The retained trace includes verification reads and logging between
+successive samples. Its timestamps cannot yield isolated write times.
+For new runs require 16 `XFS_WRITE` records alongside the eight
+`XFS_PAIR` records. Within each generation, disk 0 is root and disk 1
+is data. Check `offset_bytes` against the generation's zero-based offset
+and `length_bytes` against 4 MiB. The `synced_write_us` clock covers
+opening one clone, writing, syncing and closing it. The signed
+`mount_delta_bytes` is the preceding available-byte reading minus the
+current one. It includes other activity across the sample interval.
+
+Run `python3 -IB scripts/lab/checkpoint_xfs_writes.py PATH_TO_VERBOSE_LOG`
+on a single passing fixture run. It checks the ordered samples, signed
+deltas, write durations against sample intervals and both reconstructed
+disk hashes at each generation before printing JSON. Only the exact
+retained `xfs-measure.txt` can omit the write records. Its
+`synced_write_us` values are `null`. This checks internal consistency
+of the write sequence only. Review cleanup and hardware evidence separately.
+
+Run `go test -race -run '^TestXFS(ReclaimWindow|TimedWrite)$' ./internal/hostruntime`
+to check both clocks with synthetic observations. The new timing check
+includes a delayed close and excludes the preceding comparison, mount
+query and sample logging. No new physical or installed timings follow
+from this test.
 
 ## Offline review of Linux process continuity on 14 December
 

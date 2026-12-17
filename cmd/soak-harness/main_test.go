@@ -241,3 +241,17 @@ func TestOptional72HourCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanNoContact(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "c.json")
+	if err := os.WriteFile(path, []byte(`{"origin":"https://cp.example.test","state_directory":"/tmp/s","email":"a@b","password_file":"/tmp/absent","project":"p","template":"t","output_directory":"/tmp/o","duration":"72h","workers":2,"max_machines":4,"mix":{"create":1},"targets":[{"name":"cp","url":"http://127.0.0.1:1/metrics"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, err := run([]string{"plan", "--config", path, "--start-spread", "3m"}, &out)
+	var p soak.SchedulePlan
+	if err != nil || code != 0 || json.Unmarshal(out.Bytes(), &p) != nil || p.Shared.Duration != 72*time.Hour-3*time.Minute || p.Shared72 || strings.Contains(out.String(), "example.test") || strings.Contains(out.String(), "a@b") {
+		t.Fatal(code, err, out.String())
+	}
+}

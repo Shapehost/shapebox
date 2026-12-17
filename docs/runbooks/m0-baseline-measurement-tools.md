@@ -11,7 +11,7 @@ records both measurements as "not measured".
 | Tool | Measures | Runs on | Receipt |
 |---|---|---|---|
 | [`scripts/lab/boot_timing.py`](../../scripts/lab/boot_timing.py) | Jailed boot from VMM launch to each serial mark, in (cold, cached) pairs. Image preparation is timed separately | A pinned lab node, as root | `m0-boot-timing/v1` |
-| [`scripts/lab/interaction-latency-client`](../../scripts/lab/interaction-latency-client/main.go) | Terminal keystroke-to-echo latency and desktop pointer-to-frame latency through the product's browser routes | Any operator machine that reaches the CP origin | `m0-interaction-latency/v1` |
+| [`scripts/lab/interaction-latency-client`](../../scripts/lab/interaction-latency-client/main.go) | Terminal keystroke-to-echo latency and desktop pointer-to-frame latency and RFB update traffic through the product's browser routes | Any operator machine that reaches the CP origin | `m0-interaction-latency/v1` |
 
 Where they are used:
 
@@ -226,7 +226,13 @@ cover late updates. The receipt includes these fields.
 - `latency_ns`: from just before the PointerEvent to the header of the first
   FramebufferUpdate that has a rectangle within 32 px of the new position;
 - `complete_ns`: when that update's pixels were fully read;
-- `updates`: the updates read in the sample, including unrelated ones.
+- `updates` counts updates consumed up to and including the pointer hit.
+- `rfb_cycle` spans the move, sleep interval and following quiet check.
+  `elapsed_ns` uses the client monotonic clock. `updates` counts complete
+  framebuffer updates consumed in this cycle, including empty and unrelated
+  updates. `update_bytes` includes the four-byte update headers, twelve-byte
+  rectangle headers and raw pixels. The client attributes a queued update
+  to the cycle that consumes it.
 
 This relies on the VNC server drawing the cursor into the framebuffer, which
 it does because the gateway allows no Cursor pseudo-encoding. If the image
@@ -306,6 +312,21 @@ saved summaries against the raw samples. Use the complete time to
 describe arrival of the last pixel byte in the update. Browser paint
 time and display refresh remain unmeasured.
 
+For a traffic baseline require `rfb_traffic` in the review output. The
+reviewer sums the measured cycles and divides each total by the sum of
+their durations in seconds. The output includes those totals,
+`updates_per_second` and `update_bytes_per_second`. Both rates exclude
+setup and warmups. Keep the requested interval, geometry and pixel depth
+with the results. Earlier receipts without cycles give latency ranks only.
+Mixed receipts fail review.
+
+These rates describe RFB traffic during paced pointer movements. One
+update may cover only a few pixels. Browser frame rate requires separate
+paint measurements. Network bandwidth requires independent byte counters
+covering both directions and transport overhead. The run-wide
+`display.bytes_read` includes setup and other server messages and has
+no corresponding measurement interval.
+
 Review requires confirmed session revocation, a valid display format,
 at least one setup update and enough bytes for a full initial frame
 and each pointer hit. The elapsed window must accommodate all pixel
@@ -315,11 +336,49 @@ session limit. The login may expire earlier. Check the client clock,
 server identity and run plan separately. A consistent receipt cannot
 prove that the pointer caused an update.
 
+### Optional browser canvas capture
+
+For a separate Chromium measurement, call the
+[canvas helper](../../scripts/lab/m0_canvas_fps.mjs) from an operator
+Playwright script in the checkout root. Use an already connected desktop
+page. Keep the same visible canvas and workload throughout startup, warmup
+and sampling. Record the workload, client location, browser version,
+headless setting, viewport, display geometry and background activity with
+the receipt. Leave pinned acceptance drivers unchanged.
+
+```js
+import {measureCanvasFPS} from './scripts/lab/m0_canvas_fps.mjs';
+
+const receipt = await measureCanvasFPS(page, 10000);
+console.log(JSON.stringify(receipt));
+```
+
+The helper starts a local canvas stream and feeds a detached muted video.
+It waits up to ten seconds for a frame. A static desktop may need a
+visible change during startup before the first frame arrives. The
+helper allows one second of warmup after the first callback, then
+samples for the requested 1,000 to 60,000 ms. It stops the track on
+completion or error. No pixels leave the page through the helper.
+A hidden tab, replaced canvas or interrupted stream invalidates the run.
+Use a separate outer timeout for a frozen browser.
+
+The `m0-canvas-capture/v1` receipt reports the difference between the
+latest `requestVideoFrameCallback` presented-frame counters at the two
+boundaries. Divide `presented_frames` by `elapsed_ms / 1000` for
+`capture_fps`. A callback may cover several submitted frames, and
+callback delay can shift observations across either boundary. An idle
+canvas can give zero. Such a result provides no evidence of an active
+workload. Capture adds overhead and can combine changes. This measures
+the browser's canvas capture path only. Keep the result separate from
+RFB update rates, physical screen refresh, visible paint timing and
+guest rendering speed.
+
 ## Validation
 
 ```sh
 python3 -B -m unittest discover -s scripts/lab -p test_boot_timing.py
 go test -race -count=1 ./scripts/lab/interaction-latency-client
+node --test scripts/lab/m0_canvas_fps_test.mjs
 ```
 
 The Python tests use a fake jailer, a fake `fincore` (residency comes from a
@@ -327,3 +386,8 @@ fake page cache that the fake jailer fills and the cold drop empties), and
 fake `cp` and `ip`. The Go tests use a fake echoing shell, a fake RFB server
 over `net.Pipe`, and an `httptest` TLS gateway that implements login, session
 creation, tickets and both attach protocols.
+
+The [Chromium test](../../scripts/lab/m0_canvas_fps_test.mjs) loads the
+vendored noVNC display from local files through Playwright routing with
+network access disabled. It exercises synthetic drawing, idle capture
+and canvas replacement. This supplies no installed performance baseline.

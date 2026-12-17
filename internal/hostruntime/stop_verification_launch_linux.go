@@ -9,8 +9,8 @@ import (
 )
 
 // Compare the two durable ownership records with the same helper's retained
-// session. Never inspect a live PID after exit. The original process handle
-// supplies the PID, not an independent copy of the launch ticks or executable.
+// session. Never inspect a live PID after exit or infer original launch
+// ticks or executable identity from the first journal read.
 type stopLaunchPin struct {
 	command *exec.Cmd
 	process *os.Process
@@ -21,7 +21,7 @@ type stopLaunchPin struct {
 func (p *stopVerificationPin) launchMatchesLocked() bool {
 	s := p.session
 	l := p.launch
-	return s.command == l.command && l.command != nil && l.command.Process == l.process &&
+	return s.launched == l.launch && s.command == l.command && l.command != nil && l.command.Process == l.process &&
 		l.process != nil && l.process.Pid == l.launch.Process.PID &&
 		s.proc == "/proc/"+strconv.Itoa(l.process.Pid) && !s.unspawned
 }

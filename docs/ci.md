@@ -161,6 +161,15 @@ their own preconditions and 34 failed as listed, in 24 files.
 | `scripts/lab/test_local_snapshot_apt.py` | — | A root-only fixture script, not a unittest file; never started |
 | 7 files under `internal/m3teardown/testdata/` | — | Frozen copies of old installers that the Go tests read as data; never started |
 
+The two pinned installer exceptions apply only to the historical tests.
+For current paths, the [format 4 tests](../scripts/lab/test_release_n_lab02_install_v4.py)
+reject the old control-plane unit name and the old helper release root
+even when the file digests match. The [packaging tests](../internal/releasebuild/packaging_test.go)
+check all three relay flags in the shipped unit. The
+[retirement policy tests](../internal/serviceinstall/retirement_policy_test.go)
+check the installed helper path and contract through plan validation
+and readback.
+
 The 15 lab fixture files that exercise the host guard now run without
 exceptions. The harness wraps both a failed SMBIOS read and an identity
 mismatch in the expected error. The 23 formerly listed assertions passed

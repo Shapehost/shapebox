@@ -4315,3 +4315,113 @@ util-linux 2.38.1 `fincore` check reported 8,192 resident bytes for a
 page. Boot tests used a simulated jailer. The pipe exchange does not
 establish an authenticated guest observation or an actual service crash.
 Both installed drills remain open.
+
+## Snapshot wait duration and terminal observation on 16 December
+
+At `e4e1d4947`, the [soak report](../../runbooks/soak.md) counts
+elapsed time with at least two successful client waits after snapshot
+admission. It reports each runner's full steady interval and the shared
+window separately, including overlap during pressure commands. The
+72-hour recording was synthetic. Installed soak and simultaneous
+physical copy evidence remain open.
+
+The soak race suite passed after reproducing four invalid reports.
+One capture started before the steady phase. Three others reused a
+worker, source machine or machine slot during admission. The checks
+allow reuse at the exact end of a claim and reject excess occupancy
+outside a clipped observation window.
+
+Across the soak, harness and guest protocol packages, 513 tests and
+subtests passed with the race detector. Both skipped Linux canaries
+passed twice in isolated Linux ARM64 alongside pressure and snapshot
+checks. All 13 paired snapshot and publication restore fixture tests
+passed there.
+
+The [terminal probe](../../runbooks/m3-installed-fault-matrix.md)
+at `241a13890` exercised two challenges against the Python observer.
+The same probe passed eight isolated Linux ARM64
+runs with a real pending PTY write, including three under the race
+detector. Process status was simulated. BRW-25 still needs an
+authenticated installed observation and a real disposable service crash.
+
+The [stop verification helper](../../design/authorized-stop-retry.md)
+at `0dcf4ce07` compares the original launch receipt with the records
+read after exit. Three isolated Linux ARM64 runs used a live test child
+and the real launch writer. The timestamp and process identity survived
+the journal round trip. A failed preparation check left no retained
+launch record. This test did not run Firecracker or authorize a retry.
+Automatic retries remain disabled.
+
+## Planning the shared soak and checking installer paths on 16 December
+
+The [offline planner](../../runbooks/soak.md#offline-workload-planning)
+at `9d6352664` reproduced all four examples directly from the documented
+configuration. A three-minute difference in steady starts leaves only
+71h57m of shared coverage for two 72-hour runners. At 72h3m per runner,
+three workers with 20-minute think time allow 651 nominal lifecycle
+picks per runner. The model adds eight possible drain resumes. The
+resulting 659 commands are a scenario, not an observed maximum. Check
+actual node placement, retained command counts and pressure overlap in
+a pilot. No host window was reserved by this calculation.
+
+The harness and soak packages passed 439 tests and subtests under the
+race detector. The two Linux canaries were skipped on macOS. The
+[format 4 checks](../../ci.md) at `9e3826617` passed all 53 cases,
+including rejection of both obsolete paths with unchanged content.
+The two frozen pre-R8 Python exceptions remain listed.
+
+At `2c61a2201`, all 94 [upgrade continuity](../../design/node-service-upgrade.md)
+cases passed three times in isolated Linux ARM64 without container
+capabilities. The new cases cover supervisor directory replacement,
+a change in certificate margin, backward time and ambiguous process
+start ticks at stages five and ten. This exercise used fixtures.
+Installed upgrade and rollback remain open.
+
+## Linux multipart retry and measurement checks on 16 December
+
+The stacked race run at `46e195359` passed 138 packages on macOS. This
+run excluded hostruntime, checkpoint and nodeclient, and skipped the nested
+mount case. The separate Linux ARM64 nodeclient run at `573110739` found
+a failing multipart retry test. Its provider fixture used the number of
+aborts as the page number. A collector that validates the entire bounded
+window before aborting saw the same upload twice and refused the sweep.
+
+At `5cafc5c77` the [fixture](../../../internal/nodeclient/publication_multipart_retry_test.go)
+advances listings independently, checks the continuation markers, requires
+ten pages before the first abort and verifies a fresh listing for the
+eleventh upload. The collector stayed unchanged. Ten focused repetitions
+passed on Linux ARM64 and ten under the race detector on macOS. The
+full isolated Linux nodeclient rerun passed 476 top-level tests. One
+child-only entry point skipped direct invocation. No provider storage was
+modified by these tests.
+
+The [XFS replay](../../../scripts/lab/checkpoint_xfs_writes.py) at
+`a6ecc9fcd` checks 16 writes and eight paired disk digests. The historical
+trace has no isolated write times. The five replay tests passed. The
+[desktop measurement](../../runbooks/m0-baseline-measurement-tools.md)
+and [Android clock review](../../runbooks/android-managed-acceptance.md)
+at `5cafc5c77` passed 534 tests and subtests under the race detector
+across the measurement client, Android driver and CLI. The desktop
+fixture used loopback RFB and the Android reports were simulated.
+Installed display measurements and the Android lifecycle run remain open.
+
+## Offline review of measurements on 16 December
+
+The [Android clock reviewer](../../runbooks/android-managed-acceptance.md)
+at `c97ca3723` recomputed checkpoint summaries from cycle timings.
+Long runs then omitted individual resume-to-frame samples, so review
+could only bound published ranks. The CLI and driver passed 447
+race-enabled tests and subtests with simulated reports. Revision
+`9290e5b20` later retained and checked every cycle's frame time.
+
+At `e5a5cad73` a clean checkout passed all 434 Node tests across 30 files
+with Playwright 1.62.1. The [canvas test](../../../scripts/lab/m0_canvas_fps_test.mjs)
+used synthetic noVNC drawing in Chromium. It measured frames presented
+to a video element from the canvas. A browser receiving real guest
+updates still needs a separate measurement. The test does not establish
+physical refresh rate or network throughput.
+
+The [paired inventory comparison](../../runbooks/lw18-preinstall-inventory.md)
+at `3e7f94ef2` passed 25 offline cases with Python 3.12. The comparison
+includes VMX controls where present and validates microcode revisions.
+Two independent physical inventories and the joint review remain open.

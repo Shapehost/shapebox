@@ -173,6 +173,13 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(tool.Refused, 'control-plane packaging'):
             tool.layout(dict(self.record, manifest_files=files), self.approval, self.observed)
 
+    def test_pre_r8_unit_name_refused_with_current_content(self):
+        files = self.record['manifest_files'].copy()
+        files['share/systemd/agents-cloud-control-plane.service'] = files.pop(
+            'share/systemd/shapebox-control-plane.service')
+        with self.assertRaisesRegex(tool.Refused, 'control-plane packaging'):
+            tool.layout(dict(self.record, manifest_files=files), self.approval, self.observed)
+
     def test_only_offline_verifiers_run_and_review_is_repeatable(self):
         before = tool.build.tree_hashes(self.cfg.tools)
         plan = self.review()
@@ -715,6 +722,18 @@ class ReviewTests(unittest.TestCase):
         policy['historical_helper_sha256'] = 'a' * 64
         self.pin_services(json.dumps(config).encode())
         self.review(refused='retirement policy')
+
+    def test_retirement_requires_r8_release_root_even_with_matching_agent(self):
+        config = self.services()
+        digest = self.record['manifest_files']['bin/node-agent']
+        policy = dict(version=2, historical_helper_sha256=digest, historical_provenance_sha256='',
+                      contract='current-qualified-helper-before-start-v1')
+        config.update(resource_envelope=True, resume_retirement_policy=policy)
+        for root, refusal in (('/opt/shapebox-services', None), ('/opt/agents-cloud-services', 'retirement policy')):
+            with self.subTest(root=root):
+                policy['historical_helper_path'] = f'{root}/releases/{digest}/node-agent'
+                self.pin_services(json.dumps(config).encode())
+                self.review(refused=refusal)
 
     def test_services_refuse_reapproved_substitutions(self):
         cfg = self.services()

@@ -330,20 +330,66 @@ A never-spawned marker conflicts with a launch.
 
 The launch PID must agree with the retained child process and its saved
 proc path. The check never looks up an exited process by PID. It compares
-the same command and process objects across reads. The helper has no
-separate retained copy of the launch ticks and executable identity.
-A matching first read cannot establish their original values.
+the same command and process objects across reads. The [launch writer](../../internal/hostruntime/persistent_ownership_linux.go)
+keeps the original launch record by value after its durable write and
+final live pidfd check succeed. The first comparison and every recheck
+require that exact record, including the process start ticks, executable
+device and inode, and launch timestamp. A restarted helper cannot recover
+this private copy from the journal.
 
 The [Linux fixtures](../../internal/hostruntime/stop_verification_binding_linux_test.go)
 use temporary records and a simulated child. They cover a wrong prepared
 digest, missing or replaced records, a failed directory sync and replacement
-of the process object with the same PID. Each refusal keeps the original
-shutdown fence without spending approval or repeating shutdown.
+of the process object with the same PID. At `853faf747`, the first scan
+accepted three individually changed records with the same PID and
+prepared digest. The new cases require refusal when the start ticks,
+executable inode or launch time changes or the retained copy is missing.
+Each refusal keeps the original shutdown fence without spending approval
+or repeating shutdown. All 15 launch cases passed three times on isolated
+Linux ARM64. The fixture supplies the in-memory copy and does not
+exercise a live Firecracker launch.
+
+### Replaying the launch writer with a real child
+
+The [opt-in launch test](../../internal/hostruntime/stop_verification_live_linux_test.go)
+uses the test executable as a disposable child. The container root stands
+in for the jail and the prepared disk identities are fixtures. The child
+has a real pidfd, process start ticks, executable, network namespace and
+cgroup membership. Without a prepared journal the writer refused to
+retain a launch. With that record present it published the launch and
+retained the same value. After the child exited, both journal reads
+matched the retained Go value including the UTC timestamp. Three Linux
+ARM64 runs passed. No VMM, guest, disk retry or control plane ran.
+
+Use a local Linux ARM64 Docker engine with cgroup v2 and the cached image
+below. The container runs as UID 0 for journal ownership with all Linux
+capabilities dropped. Only the disposable container creates the file at
+`/firecracker`. No host path is mounted.
+
+```sh
+(
+  set -eu
+  d=$(mktemp -d)
+  trap 'rm -rf "$d"' EXIT
+  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -tags launchfixture \
+    -c -o "$d/host.test" ./internal/hostruntime
+  docker run --rm --pull=never --init --network none --cap-drop ALL \
+    --security-opt no-new-privileges --memory 1g --cpus=2 \
+    --tmpfs /root:exec,size=200m,mode=0700 -e TMPDIR=/root -i \
+    debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
+    sh -ec 'test ! -e /firecracker
+      cat >/firecracker
+      chmod 500 /firecracker
+      head -c16 /dev/urandom | od -An -tx1 | tr -d " \n" >/etc/machine-id
+      exec /firecracker -test.run "^TestStopVerificationLiveLaunch$" \
+        -test.v -test.count 3 -test.timeout 1m' <"$d/host.test"
+)
+```
 
 ## Remaining limits
 
-- Before connecting the private methods, independently bind the original
-  launch ticks and executable, verify owner routing, network and cgroup absence, disk
+- Before connecting the private methods, exercise launch retention on a
+  live guest and verify owner routing, network and cgroup absence, disk
   sync, source hashes and workspace sync. Implement approval
   delivery, current-key verification and publication barriers above.
   Select the retry delay and deadline from installed measurements. The

@@ -92,8 +92,13 @@ func (s *StreamConfig) validate(project string, actionTimeout time.Duration) err
 			return fmt.Errorf("stream: %w", err)
 		}
 	}
+	// Standalone login lifetime (internal/auth/auth.go). Compare before
+	// adding timeouts, including for large but parseable file durations.
+	if s.SessionDuration.Duration >= 12*time.Hour-streamLoginMargin {
+		return errors.New("stream duration and login margin must fit inside 12 hours")
+	}
 	if actionTimeout < s.SessionDuration.Duration+3*s.StepTimeout.Duration {
-		return errors.New("action_timeout must exceed stream.session_duration plus three step timeouts")
+		return errors.New("action_timeout must cover stream.session_duration plus three step timeouts")
 	}
 	return nil
 }
@@ -237,6 +242,9 @@ func (a *UserAPI) pin(ctx context.Context, need time.Duration, slots int) (*lock
 		if err := a.rotateLocked(ctx); err != nil {
 			return nil, err
 		}
+	}
+	if time.Until(a.client.LoginExpiresAt()) < need {
+		return nil, errors.New("insufficient remaining login lifetime for stream")
 	}
 	if a.pins == nil {
 		a.pins = map[*userclient.Client]int{}

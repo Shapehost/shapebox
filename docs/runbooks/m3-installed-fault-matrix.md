@@ -336,10 +336,32 @@ challenge. Preloaded bytes, partial frames at the deadline, duplicate keys,
 unexpected fields and stale challenges invalidate the attempt. The host
 uses the same monotonic cutoff for both exchanges.
 
-The [pipe tests](../../scripts/lab/test_m3_pending_write_pipe.py) use
-synthetic replies and simulated process status. Matching the wire format
-does not authenticate a peer or prove when it took a sample. No installed
-drill is enabled by this adapter.
+The [Python tests](../../scripts/lab/test_m3_pending_write_pipe.py) use
+synthetic replies. The [Go test peer](../../internal/guestprotocol/pty_write_pipe_test.go)
+also runs that observer in an isolated Python interpreter. Before the
+two challenges, a private setup line carries the expected boot ID,
+request digest and invocation ID from the test. This setup applies only
+to the rehearsal. Use Python 3 and a full checkout from the repository root.
+
+```sh
+SHAPEBOX_TEST_PTY_WRITE_PROBE=pipe go test -count=1 -race \
+  -run '^TestPTYProbePipe(Synthetic|Refusals)$' ./internal/guestprotocol
+```
+
+On disposable Linux, the following variant uses a real blocked write
+on a private raw PTY. It samples the same writer for each challenge
+while an identical retry waits. The original 750 ms observation bound
+includes Python startup. Setting the variable to `1` instead runs the
+original Go-only test.
+
+```sh
+SHAPEBOX_TEST_PTY_WRITE_PROBE=pipe go test -count=1 -race \
+  -run '^TestPTYWriteProbe$' ./internal/guestprotocol
+```
+
+Both pipe variants simulate process status. Matching the wire format
+does not authenticate a peer or prove a write was pending at a service
+exit. No installed drill is enabled by these tests.
 
 ## Review of the U1 timeout receipt
 

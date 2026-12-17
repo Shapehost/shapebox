@@ -2,6 +2,7 @@ package hostruntime
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -10,6 +11,35 @@ import (
 type xfsSpaceSample struct {
 	elapsed   time.Duration
 	available int64
+}
+
+// A gap between free-space readings also includes previous disk checks
+// and logging. Time only the write callback, including sync and close.
+func xfsTimedWrite(write func(), sample func() xfsSpaceSample) (time.Duration, xfsSpaceSample) {
+	start := time.Now()
+	write()
+	elapsed := time.Since(start)
+	return elapsed, sample()
+}
+
+func TestXFSTimedWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		time.Sleep(70 * time.Millisecond) // earlier comparison
+		duration, current := xfsTimedWrite(func() {
+			defer time.Sleep(2 * time.Millisecond) // close
+			time.Sleep(5 * time.Millisecond)       // write and sync
+		}, func() xfsSpaceSample {
+			time.Sleep(3 * time.Millisecond) // read mount counters
+			row := xfsSpaceSample{elapsed: time.Since(start), available: 4096}
+			time.Sleep(20 * time.Millisecond) // log sample
+			return row
+		})
+		if duration != 7*time.Millisecond || current.elapsed != 80*time.Millisecond ||
+			current.available != 4096 || time.Since(start) != 100*time.Millisecond {
+			t.Fatal("incorrect synced write or sample boundary", duration, current)
+		}
+	})
 }
 
 // The 15-second trace contains at most 61 readings at the fixture cadence.

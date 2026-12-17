@@ -56,6 +56,7 @@ func stopBindingFixture(t *testing.T) (*stopVerificationAttempt, *authorizedShut
 	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", PreparedSHA256: hash, OperationID: s.id,
 		Process: ProcessIdentity{2000000125, 44}, Executable: ObjectIdentity{1, 9}, LaunchedAt: o.PreparedAtUTC.Add(time.Second)}
 	check(writePersistentLaunched(ws, o, launch))
+	s.launched = launch
 	s.command = &exec.Cmd{Process: &os.Process{Pid: launch.Process.PID}}
 	s.proc = "/proc/" + strconv.Itoa(launch.Process.PID)
 	start := filepath.Join(ws, persistentJournalName)
@@ -168,7 +169,7 @@ func TestStopVerificationBinding(t *testing.T) {
 
 func TestStopVerificationLaunch(t *testing.T) {
 	requireRoot(t, "durable stop ownership comparison")
-	for _, tc := range []string{"missing_prepared", "missing_launch", "different_prepared", "wrong_hash", "different_pid", "different_proc", "unspawned", "duplicate_field", "replace_launch", "changed_process", "failed_sync"} {
+	for _, tc := range []string{"missing_prepared", "missing_launch", "different_prepared", "wrong_hash", "missing_retained", "different_ticks", "different_executable", "different_time", "different_pid", "different_proc", "unspawned", "duplicate_field", "replace_launch", "changed_process", "failed_sync"} {
 		t.Run(tc, func(t *testing.T) {
 			a, guest := stopBindingFixture(t)
 			s := a.session
@@ -196,6 +197,22 @@ func TestStopVerificationLaunch(t *testing.T) {
 				hash, err := s.ownership.SHA256()
 				check(err)
 				check(os.WriteFile(launched, []byte(strings.Replace(string(b), hash, strings.Repeat("a", 64), 1)), 0600))
+			case "missing_retained":
+				s.launched = LaunchedOwnership{}
+			case "different_ticks", "different_executable", "different_time":
+				other, err := readPersistentLaunched(s.p.Workspace, s.id)
+				check(err)
+				switch tc {
+				case "different_ticks":
+					other.Process.StartTicks++
+				case "different_executable":
+					other.Executable.Inode++
+				case "different_time":
+					other.LaunchedAt = other.LaunchedAt.Add(time.Second)
+				}
+				// A well-formed record still names the same PID and prepared digest.
+				check(os.Remove(launched))
+				check(writePersistentLaunched(s.p.Workspace, s.ownership, other))
 			case "different_pid":
 				s.command.Process.Pid++
 			case "different_proc":

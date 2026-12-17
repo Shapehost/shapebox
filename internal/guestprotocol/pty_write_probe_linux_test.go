@@ -76,7 +76,8 @@ func (p *writeProbe) sample(challenge string) map[string]string {
 }
 
 func TestPTYWriteProbe(t *testing.T) {
-	if os.Getenv("SHAPEBOX_TEST_PTY_WRITE_PROBE") != "1" {
+	probeMode := os.Getenv("SHAPEBOX_TEST_PTY_WRITE_PROBE")
+	if probeMode != "1" && probeMode != "pipe" {
 		t.Skip("opt in to disposable PTY write observation")
 	}
 	flags := unix.O_RDWR | unix.O_NOCTTY | unix.O_CLOEXEC | unix.O_NONBLOCK
@@ -152,6 +153,9 @@ func TestPTYWriteProbe(t *testing.T) {
 	expected, _ := json.Marshal(want)
 	if !bytes.Equal(raw, expected) || write.sample("invalid") != nil {
 		t.Fatal("wrong probe binding")
+	}
+	if probeMode == "pipe" {
+		checkProbePipe(t, write.boot, hash, write.id, write.sample)
 	}
 	if time.Now().After(end) {
 		t.Fatal("probe missed the write interval")

@@ -1,4 +1,4 @@
-"""Private anonymous pipes with synthetic replies. No process or service exit."""
+"""Private pipes with synthetic or test-only Go replies and simulated exit status."""
 import json
 import os
 from pathlib import Path
@@ -107,5 +107,24 @@ class PipeProbeTests(unittest.TestCase):
             probe(FIRST, time.monotonic_ns()+10**9)
 
 
+def check_go_probe():
+    # Test expectations arrive before the first challenge, never on argv.
+    boot, digest, invocation = sys.stdin.buffer.readline(160).decode('ascii').strip().split(' ')
+    os.set_blocking(1, False)
+    os.set_blocking(0, False)
+    probe = witness.PipeProbe(1, 0)
+    child = Mock(spec=witness.subprocess.Popen, pid=123, returncode=-9)
+    child.poll.side_effect = [None, None, -9]
+    finish = witness.before_exit(child, probe, guest_boot_id=boot, request_sha256=digest,
+                                 deadline_ns=time.monotonic_ns()+10**9)
+    result = finish()
+    witness.require(result['write_id'] == invocation)
+    for flag in ('brw25_complete', 'pending_at_exit_verified', 'installed_crash_verified'):
+        witness.require(result[flag] is False)
+
+
 if __name__ == '__main__':
-    unittest.main()
+    if sys.argv[1:] == ['--go-probe']:
+        check_go_probe()
+    else:
+        unittest.main()

@@ -78,6 +78,7 @@ type persistentSession struct {
 	restoreNetworkStage                            *PersistentNetworkStage
 	restoreNetworkRequest                          *guestprotocol.NetworkRebindRequest
 	ownership                                      PersistentOwnership
+	launched                                       LaunchedOwnership // retained only by the original helper
 	network                                        *PersistentNetwork
 	p                                              Profile
 	id, work, jail, cg, namespace, ns, proc, vsock string

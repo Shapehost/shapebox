@@ -106,7 +106,7 @@ func reviewTerminal(src io.Reader, requested int) (latencyRanks, bool) {
 	for i, s := range r.Samples {
 		if s.Index != i || s.Warmup != (i < r.Warmup) || s.Polls < 1 || s.AckNS <= 0 || s.LastPollNS <= 0 ||
 			s.LatencyNS <= 0 || s.LatencyNS > int64(5*time.Second) || s.AckNS > s.LatencyNS-s.LastPollNS ||
-			s.CompleteNS != 0 || s.Updates != 0 {
+			s.CompleteNS != 0 || s.Updates != 0 || s.Cycle != nil {
 			return none, false
 		}
 		minimum += time.Duration(s.LatencyNS)
@@ -125,6 +125,13 @@ func reviewTerminal(src io.Reader, requested int) (latencyRanks, bool) {
 type desktopRanks struct {
 	Header   latencyRanks `json:"header"`
 	Complete latencyRanks `json:"complete"`
+	Traffic  *rfbRates    `json:"rfb_traffic,omitempty"`
+}
+
+type rfbRates struct {
+	rfbCycle
+	UpdatesPerSecond float64 `json:"updates_per_second"`
+	BytesPerSecond   float64 `json:"update_bytes_per_second"`
 }
 
 // JSON numbers in Display decode as float64. Reject fractional counts and
@@ -159,6 +166,13 @@ func reviewDesktop(src io.Reader, requested int) (desktopRanks, bool) {
 	if displayCount(r.Display, "bytes_read") < minimumBytes {
 		return none, false
 	}
+	// Legacy receipts can support latency ranks alone. Never infer
+	// rates from the run-wide counters or mix sample formats.
+	var traffic *rfbRates
+	if r.Samples[0].Cycle != nil {
+		traffic = &rfbRates{}
+	}
+	remainingBytes := displayCount(r.Display, "bytes_read") - width*height*(bpp/8) - 12
 	remaining := updates
 	minimum := desktopQuiet // initial settle
 	headers, complete := make([]int64, 0, requested), make([]int64, 0, requested)
@@ -167,8 +181,28 @@ func reviewDesktop(src io.Reader, requested int) (desktopRanks, bool) {
 			s.Updates < 1 || int64(s.Updates) >= remaining || s.LatencyNS <= 0 || s.CompleteNS < s.LatencyNS || s.CompleteNS > int64(5*time.Second) {
 			return none, false
 		}
-		remaining -= int64(s.Updates) // reserve at least one update for setup
-		minimum += time.Duration(s.CompleteNS) + time.Duration(r.IntervalMS)*time.Millisecond + desktopQuiet
+		cycleMinimum := time.Duration(s.CompleteNS) + time.Duration(r.IntervalMS)*time.Millisecond + desktopQuiet
+		if (s.Cycle != nil) != (traffic != nil) {
+			return none, false
+		}
+		if c := s.Cycle; c != nil {
+			if c.Updates < int64(s.Updates) || c.Updates >= remaining ||
+				c.Bytes < 4*c.Updates+12+bpp/8 || c.Bytes > remainingBytes || c.Bytes%(bpp/8) != 0 ||
+				c.ElapsedNS < int64(cycleMinimum) || c.ElapsedNS >= int64(30*time.Minute) {
+				return none, false
+			}
+			remaining -= c.Updates
+			remainingBytes -= c.Bytes
+			minimum += time.Duration(c.ElapsedNS)
+			if !s.Warmup {
+				traffic.ElapsedNS += c.ElapsedNS
+				traffic.Updates += c.Updates
+				traffic.Bytes += c.Bytes
+			}
+		} else {
+			remaining -= int64(s.Updates)
+			minimum += cycleMinimum
+		}
 		if !s.Warmup {
 			headers = append(headers, s.LatencyNS)
 			complete = append(complete, s.CompleteNS)
@@ -179,5 +213,13 @@ func reviewDesktop(src io.Reader, requested int) (desktopRanks, bool) {
 	if minimum >= 30*time.Minute || elapsed < minimum {
 		return none, false
 	}
-	return desktopRanks{Header: ranks(headers), Complete: ranks(complete)}, true
+	if traffic != nil {
+		if remainingBytes < 4*remaining {
+			return none, false
+		}
+		seconds := time.Duration(traffic.ElapsedNS).Seconds()
+		traffic.UpdatesPerSecond = float64(traffic.Updates) / seconds
+		traffic.BytesPerSecond = float64(traffic.Bytes) / seconds
+	}
+	return desktopRanks{Header: ranks(headers), Complete: ranks(complete), Traffic: traffic}, true
 }
