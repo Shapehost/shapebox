@@ -518,9 +518,9 @@ gateway coordination.
 
 The [PostgreSQL stream test](../../internal/machines/preview_customer_stream_integration_test.go)
 creates a customer-bound route, completes discovery, consumes a customer
-ticket and attaches the resulting browser session. It derives the TLS hostname from the project,
-machine and request key. The earliest assignment, proof, session or
-attachment expiry bounds the stream.
+ticket and attaches the resulting browser session. It derives the TLS
+hostname from the project, machine and request key. The earliest
+assignment, proof, session or attachment expiry bounds the stream.
 
 After a request and response, one case revokes the route while the
 customer proof stays valid. The other withdraws the reservation and
@@ -620,7 +620,27 @@ prevents admission, checking, renewal and signing. The original browser
 can still release its exact attachment. The [grant checks](../../internal/machines/preview_customer_attachment_integration_test.go)
 verify open and renewal signatures and reject an old lease after renewal.
 
-The shared handler cannot serve a bound route. The installed gateway
-still needs customer routing, authorization before wake and a live
-operator service. Public DNS, certificate and browser behavior remain
-unverified.
+## Customer authorization before wake
+
+The [internal wake path](../../internal/machines/preview_customer_wake.go)
+checks project membership and machine ownership before resolving the
+customer assignment. It repeats those checks before asking for a signed
+operator decision. Neither lookup holds a database connection. A missing
+assignment refuses the request without trying a shared origin.
+
+The wake transaction takes the idle lock and checks the binding under a
+shared project lock. Only a running machine can reuse a live route for
+the same request. A new request must pass the key and host retention
+checks. An idle resume uses the earlier of session and proof expiry
+for the final audit write. A retry while resuming returns the existing
+operation. Wake creates no route and grants no traffic.
+
+[Admission tests](../../internal/machines/preview_customer_wake_integration_test.go)
+cover access checks, replay and coalescing. The [withdrawal tests](../../internal/machines/preview_customer_wake_race_integration_test.go)
+leave the checkpoint suspended after membership loss or withdrawal
+during approval.
+
+The shared handler cannot serve a bound route. The HTTP integration
+must carry the reviewed assignment from wake into route creation and
+use a live operator service. Public DNS, certificate and browser
+behavior remain unverified.

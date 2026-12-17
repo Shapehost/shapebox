@@ -5914,3 +5914,15 @@ either withdrawal. Shared commit failure, quota, reboot and Android
 cases passed. Six audit guards, two SEC08 guards, transfer grant review
 and integration vet for machines passed. L17 remains open. The TLS
 fixture used a test CA, simulated operator and guest pipe.
+
+## Customer preview wake on 17 December
+
+At `8b0234c6d` 37 shuffled tests passed with race detection on PostgreSQL
+16.16. [Wake admission](../../design/customer-preview-domains.md#customer-authorization-before-wake)
+checked access before resolution, coalesced two wake requests and
+rejected changed ports and revoked routes. Membership loss and proof
+withdrawal preserved the idle suspension. The run covered the shared
+idle audit and capacity waits, hostname retention and transfer writer
+inventories. Six audit guards, two SEC08 guards, transfer grant review
+and integration vet for machines passed. The resolver was a fixture.
+L17 remains open.
