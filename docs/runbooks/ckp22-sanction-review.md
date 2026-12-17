@@ -51,3 +51,17 @@ stop and reconcile with the coordinator. A write might already have occurred.
 roots. `test_ckp22_sanction_run.py` relocates paths and identities and
 substitutes a temporary CLI. It cannot prove installed ownership, a
 physical reboot, QGA delivery or the drain behavior of an installed node.
+
+### Publication and readback on 17 December 2026
+
+At `e251db3c2` eight concurrent writers attempted a first baseline.
+One succeeded. Existing files, symlinks and dangling links retained
+their identities. The installer refused a concurrent first write and
+a readback with the same digest but a different sanction time.
+
+Eight host stack tests passed three shuffled runs with race detection
+on macOS and three runs on Linux ARM64. Seven installer tests passed
+three runs on each platform. Two CLI tests passed three runs on macOS.
+Linux vet passed for both library packages. All 52 CKP-22 Python tests
+passed, including UTF-8 byte limits and Go JSON escaping for the kernel
+field. No installed sanction, disarm or reboot ran.

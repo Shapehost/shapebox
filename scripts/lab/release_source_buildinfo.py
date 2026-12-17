@@ -120,14 +120,18 @@ def compare(manifest, pin, extracted, go, module_cache=None, archive=None):
     entries = check_manifest_programs(manifest, files)
     if archive is None:
         embedded = inspect_binaries(extracted, entries, go)
+        binary_input = dict(mode="extracted")
     else:
+        record = json.loads(manifest)
         with _go_inspector(extracted, go) as (_, inspect):
-            embedded = inspect_archive(archive, json.loads(manifest), inspect)
+            embedded = inspect_archive(archive, record, inspect)
+        binary_input = dict(mode="archive", sha256=record['archive']['sha256'],
+                            size=record['archive']['size'], entries=len(record['files']))
     sums = git('cat-file', 'blob', commit + ':go.sum')
     checks = check_go_notices(commit, files, sums, embedded=embedded)
     if module_cache is not None:
         checks['notice_text'] = check_texts(files['THIRD_PARTY_NOTICES'], embedded, module_cache, go)
-    return dict(source_commit=commit, manifest_sha256=pin, go_checks=checks,
+    return dict(source_commit=commit, manifest_sha256=pin, go_checks=checks, binary_input=binary_input,
                 embedded_dependencies={name: len(deps) for name, deps in embedded.items()})
 
 

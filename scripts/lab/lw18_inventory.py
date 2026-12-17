@@ -153,9 +153,14 @@ def storage(data):
     # A spare on one host may be the OS or data drive on its peer. Include
     # every whole disk, not partitions or logical volumes under the disk.
     serials = set()
-    for node, _ in nodes.values():
+    for node, root in nodes.values():
         kind = node.get('type')
         check(isinstance(kind, str) and kind and kind.strip() == kind, 'missing or malformed block type')
+        if node is root and kind != 'disk':
+            # Only a Linux loop device may bypass top-level disk identity.
+            check(kind == 'loop' and re.fullmatch(r'loop[0-9]+', node['name'])
+                  and node['maj:min'].startswith('7:') and node.get('serial') in (None, ''),
+                  'unexpected top-level block type')
         if kind != 'disk':
             continue
         value = node.get('serial')
