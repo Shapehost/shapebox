@@ -5618,3 +5618,11 @@ INS-46 at `b664d4784` refused [file changes during witness replies](../../design
 before signing and before returning the result. The restart regression
 failed before the pre-sign check and passed afterward. No archive or
 installed teardown authority changed.
+
+## Issuer anchor on 17 December
+
+INS-46 at `751ff7ab2` loaded [the original issuer pins](../../design/teardown-freshness.md#issuer-anchor-on-17-december-2026)
+from a protected file and checked the current installation independently
+on each witnessed read in the fixture. All 24 race executions and six
+joint tests passed. Independent custody of the external digest and
+installed apply remain open.

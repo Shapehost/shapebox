@@ -226,9 +226,9 @@ Each responder closes its pools and exits before the next one starts.
 A [one-shot writer and supervisor](../../internal/machines/teardown_inventory_custody_integration_test.go)
 sync the signed custody envelope and reference before exiting. Each
 successful responder holds both files open across four checks around
-the witnessed history reads. The parent supplies the paths, reference
-digest and original locked-review digest. No commitment crosses the
-responder pipe.
+the witnessed history reads. The parent supplies the paths and the
+digest of the [issuer anchor](#issuer-anchor-on-17-december-2026).
+No commitment crosses the responder pipe.
 
 A changed workspace graph or wrong reference digest stops before signing.
 After signing, the test separately substitutes a different successful
@@ -250,9 +250,9 @@ The issuer still verifies both signatures against the original statement,
 checks the validity window and reconstructs current witnessed history.
 
 In the process fixture the parent syncs the private file and directory.
-Each responder reads the file using a path and digest supplied by the
-parent. The parent retains trusted pins and witness and response signing
-keys. No export body or approval signatures cross the responder pipe.
+Each responder checks the file against the original digest recovered
+from the anchor. The parent retains the anchor digest and witness and
+response signing keys. No export body or approval signatures cross the responder pipe.
 The plan, request, locked review and workspace graph digests are synthetic.
 This test needs a disposable PostgreSQL URL and skips keyword connection
 strings. It does not cover loss of the parent, durable independent custody,
@@ -364,3 +364,28 @@ Seven tests passed three shuffled runs with race detection on PostgreSQL
 16.16. All six joint inventory and handoff tests passed. The supervisor
 still supplies the original trust pins. Independent custody and installed
 revalidation remain open.
+
+## Issuer anchor on 17 December 2026
+
+At `751ff7ab2` the [issuer anchor](../../internal/machines/teardown_inventory_paired_anchor.go)
+records one installation’s scope, two administrator identities and
+verification keys, audit predecessor, witnessed observation, record
+and reference digests, locked-review digest, witness key and response
+key. The canonical file is at most 16 KiB. It contains no database
+credentials, paths, private keys or plan. The responder requires the
+SHA-256 digest from a separate trusted source before opening either
+database pool. It holds the anchor through signing and the final reply.
+
+The [process fixture](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+reused the same file across fresh processes. Each successful challenge
+required five fresh comparisons with the supervisor’s separate installation
+scope and ten witness replies. A wrong digest, missing locked review,
+identical file replacement during the last witness reply, a foreign
+installation at startup and a change at the fifth comparison all blocked
+the response. The final count assertion passed a further restart run.
+
+Eight tests passed three shuffled runs with race detection on PostgreSQL
+16.16. All six joint inventory and handoff tests passed. The private test
+pipe models the current scope source. The supervisor still provides the
+trusted digest and test keys. Independent retention after supervisor loss,
+authenticated transport and installed revalidation remain unverified.
