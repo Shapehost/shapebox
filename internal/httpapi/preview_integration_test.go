@@ -301,6 +301,77 @@ func TestCustomerPreviewManagement(t *testing.T) {
 	testPreviewManagement(t, true)
 }
 
+// Use the configured HTTPS dashboard origin and host-only session cookie.
+// The loopback fixture supplies the authenticated owner and running machine.
+func customerPreviewDashboard(t *testing.T, f *eventFixture, ctx context.Context, broker *previewrelay.Broker, policy previeworigin.Policy, binding *machines.CustomerPreview) *Handler {
+	t.Helper()
+	newDashboard := func(store *machines.Store) *Handler {
+		t.Helper()
+		h, err := NewWithMachines(f.service, config.Config{
+			Listen: "127.0.0.1:443", ExternalOrigin: policy.DashboardOrigin(),
+			DatabaseURLFile: "/unused", TLSCertFile: "/cert", TLSKeyFile: "/key",
+		}, nil, store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.(*Handler)
+	}
+	csp := func(h *Handler) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, policy.DashboardOrigin()+"/", nil))
+		if w.Code != http.StatusOK {
+			t.Fatal("dashboard unavailable", w.Code)
+		}
+		return w.Header().Get("Content-Security-Policy")
+	}
+	h := newDashboard(f.handler.machines)
+	before := csp(h)
+	if !strings.HasSuffix(before, "form-action 'self'") {
+		t.Fatal("unexpected initial form destinations", before)
+	}
+	refuse := func(target *Handler, candidate previeworigin.Policy, customer *machines.CustomerPreview) {
+		t.Helper()
+		if EnableCustomerPreviewRelay(target, broker, ctx, &candidate, customer) == nil ||
+			target.previewBroker != nil || target.previewPolicy != nil || target.customerPreview != nil ||
+			target.previewManagementSlots != nil || target.previewControlSlots != nil || target.previewDataSlots != nil ||
+			target.previewContext != nil || target.revocations != nil || csp(target) != before {
+			t.Fatal("invalid customer setup accepted or changed the dashboard")
+		}
+	}
+	refuse(h, policy, nil)
+	refuse(newDashboard(machines.NewStore(f.db)), policy, binding)
+	for _, pair := range [][2]string{
+		{policy.DashboardOrigin(), "https://apps.example.net:8443"},
+		{policy.DashboardOrigin(), "https://apps.example.org"},
+		{policy.DashboardOrigin() + ":9443", policy.BaseOrigin()},
+	} {
+		other, err := previeworigin.New(pair[0], pair[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		refuse(h, other, binding)
+	}
+	input := policy
+	if err := EnableCustomerPreviewRelay(h, broker, ctx, &input, binding); err != nil {
+		t.Fatal(err)
+	}
+	input = previeworigin.Policy{}
+	slots := h.previewManagementSlots
+	if EnableCustomerPreviewRelay(h, broker, ctx, &policy, binding) == nil || EnablePreviewRelay(h, broker, ctx, &policy) == nil ||
+		h.customerPreview != binding || slots == nil || h.previewManagementSlots != slots || csp(h) != before+" https://*.apps.example.org:8443" {
+		t.Fatal("customer setup did not retain the single reviewed form destination and capacity pool")
+	}
+	shared := newDashboard(f.handler.machines)
+	if err := EnablePreviewRelay(shared, broker, ctx, &policy); err != nil {
+		t.Fatal(err)
+	}
+	if EnableCustomerPreviewRelay(shared, broker, ctx, &policy, binding) == nil || shared.customerPreview != nil {
+		t.Fatal("customer setup replaced a shared relay")
+	}
+	return h
+}
+
 func testPreviewManagement(t *testing.T, customer bool) {
 	t.Helper()
 	f, machine, _ := terminalRunningFixture(t)
@@ -309,6 +380,7 @@ func testPreviewManagement(t *testing.T, customer bool) {
 	broker := previewrelay.New(ctx)
 	dashboard, baseOrigin := "https://console.control.test", "https://apps.preview.test:8443"
 	var withdraw func()
+	var binding *machines.CustomerPreview
 	if customer {
 		// Customer registration needs known ICANN suffixes on all three sites.
 		dashboard, baseOrigin = "https://console.example.com", "https://apps.example.org:8443"
@@ -316,16 +388,46 @@ func testPreviewManagement(t *testing.T, customer bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.handler.customerPreview, withdraw = machines.CustomerHTTPFixture(t, f.handler.machines, p, ctx, f.project, dashboard, "https://apps.example.net:8443", baseOrigin)
+		binding, withdraw = machines.CustomerHTTPFixture(t, f.handler.machines, p, ctx, f.project, dashboard, "https://apps.example.net:8443", baseOrigin)
 	}
 	policy, e := previeworigin.New(dashboard, baseOrigin)
 	if e != nil {
 		t.Fatal(e)
 	}
-	f.handler.previewBroker = broker
-	f.handler.previewContext = ctx
-	f.handler.previewPolicy = &policy
-	f.handler.previewManagementSlots = streamlimit.New(previewManagementCapacity, streamlimit.DefaultShares())
+	post := func(path, body string, status int, out any) {
+		t.Helper()
+		terminalPOST(t, f, path, f.token, body, status, out)
+	}
+	get := compatibilityGet(t, f)
+	if customer {
+		h := customerPreviewDashboard(t, f, ctx, broker, policy, binding)
+		// compatibilityGet uses only the URL to construct an in-process
+		// request. Both verbs use synthetic TLS metadata for the same host.
+		get = compatibilityGet(t, &eventFixture{handler: h, token: f.token, server: &httptest.Server{URL: dashboard}})
+		post = func(path, body string, status int, out any) {
+			t.Helper()
+			r := httptest.NewRequestWithContext(ctx, http.MethodPost, dashboard+path, strings.NewReader(body))
+			r.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: f.token})
+			r.Header.Set("Origin", dashboard)
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("X-CSRF-Token", auth.CSRF(f.token))
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != status || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Content-Type") != "application/json" {
+				t.Fatalf("POST %s returned %d, want %d with non-cacheable JSON", path, w.Code, status)
+			}
+			if out != nil {
+				if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	} else {
+		f.handler.previewBroker = broker
+		f.handler.previewContext = ctx
+		f.handler.previewPolicy = &policy
+		f.handler.previewManagementSlots = streamlimit.New(previewManagementCapacity, streamlimit.DefaultShares())
+	}
 	var der []byte
 	if e = f.db.QueryRowContext(ctx, `SELECT certificate_pem FROM node_certificates WHERE node_id='node-a' AND status='active'`).Scan(&der); e != nil {
 		t.Fatal(e)
@@ -382,7 +484,7 @@ func testPreviewManagement(t *testing.T, customer bool) {
 		Origin   string                `json:"origin"`
 		Replayed bool                  `json:"replayed"`
 	}
-	terminalPOST(t, f, base, f.token, `{"key":"first","port":8080}`, 202, &created)
+	post(base, `{"key":"first","port":8080}`, 202, &created)
 	route := created.Preview
 	expectedHost, err := policy.RouteHost(f.project, machine, "first")
 	if err != nil || created.Replayed || route.Result == nil || route.Phase != "ready" || route.ExpectedHost != expectedHost ||
@@ -403,11 +505,10 @@ func testPreviewManagement(t *testing.T, customer bool) {
 		Preview  machines.PreviewRoute `json:"preview"`
 		Replayed bool                  `json:"replayed"`
 	}
-	terminalPOST(t, f, base, f.token, `{"key":"first","port":8080}`, 202, &replay)
+	post(base, `{"key":"first","port":8080}`, 202, &replay)
 	if !replay.Replayed || replay.Preview.ID != created.Preview.ID {
 		t.Fatal("unstable replay")
 	}
-	get := compatibilityGet(t, f)
 	var current machines.PreviewRoute
 	if err := json.Unmarshal(get(base+"/"+route.ID, 200), &current); err != nil || current.ID != route.ID || current.ExpectedHost != expectedHost || current.Result == nil || *current.Result != *route.Result {
 		t.Fatal("preview read differed from admission", err)
@@ -419,7 +520,7 @@ func testPreviewManagement(t *testing.T, customer bool) {
 			Token  string `json:"ticket"`
 			URL    string `json:"bootstrap_url"`
 		}
-		terminalPOST(t, f, base+"/"+route.ID+"/bootstrap-tickets", f.token, `{}`, 201, &ticket)
+		post(base+"/"+route.ID+"/bootstrap-tickets", `{}`, 201, &ticket)
 		if ticket.Token == "" || ticket.Origin != created.Origin || ticket.URL != created.Origin+"/_agents/bootstrap" || strings.Contains(ticket.URL, ticket.Token) {
 			t.Fatal("unsafe bootstrap")
 		}
@@ -436,13 +537,13 @@ func testPreviewManagement(t *testing.T, customer bool) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if bad, err := previewgateway.NewCustomer(ctx, other, f.handler.customerPreview, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview); err == nil || bad != nil {
+			if bad, err := previewgateway.NewCustomer(ctx, other, binding, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview); err == nil || bad != nil {
 				t.Fatal("gateway accepted a different customer policy")
 			}
 		}
-		gateway, e = previewgateway.NewCustomer(ctx, policy, f.handler.customerPreview, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview)
-		attach = f.handler.customerPreview.AttachPreviewAdmitted
-		check = f.handler.customerPreview.CheckPreviewAttachment
+		gateway, e = previewgateway.NewCustomer(ctx, policy, binding, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview)
+		attach = binding.AttachPreviewAdmitted
+		check = binding.CheckPreviewAttachment
 	} else {
 		gateway, e = previewgateway.New(ctx, policy, f.handler.machines, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview)
 	}
@@ -516,27 +617,27 @@ func testPreviewManagement(t *testing.T, customer bool) {
 			t.Fatal("second attachment", err)
 		}
 		withdraw()
-		if err = f.handler.customerPreview.DiscardPreviewAttachment(ctx, cookie.Value, other, unsent.Identity.AttachmentID); !errors.Is(err, machines.ErrUnauthorized) {
+		if err = binding.DiscardPreviewAttachment(ctx, cookie.Value, other, unsent.Identity.AttachmentID); !errors.Is(err, machines.ErrUnauthorized) {
 			t.Fatal("discard on different host", err)
 		}
-		if err = f.handler.customerPreview.DiscardPreviewAttachment(ctx, cookie.Value, host, unsent.Identity.AttachmentID); err != nil {
+		if err = binding.DiscardPreviewAttachment(ctx, cookie.Value, host, unsent.Identity.AttachmentID); err != nil {
 			t.Fatal("discard after withdrawal", err)
 		}
 		// Refuse the outstanding ticket and the live attachment before route
 		// revocation can independently explain either refusal.
 		get(base+"/"+route.ID, 409)
-		terminalPOST(t, f, base, f.token, `{"key":"after-withdrawal","port":8080}`, 409, nil)
-		terminalPOST(t, f, base+"/"+route.ID+"/bootstrap-tickets", f.token, `{}`, 409, nil)
+		post(base, `{"key":"after-withdrawal","port":8080}`, 409, nil)
+		post(base+"/"+route.ID+"/bootstrap-tickets", `{}`, 409, nil)
 		refused(redeem(outstanding, host, host, origin), 403)
 		if _, err := check(ctx, cookie.Value, host, attachment.Identity.AttachmentID); !errors.Is(err, machines.ErrConflict) {
 			t.Fatal("withdrawn attachment", err)
 		}
-		if err = f.handler.customerPreview.ReleasePreviewAttachment(ctx, cookie.Value, host, attachment.Identity.AttachmentID); err != nil {
+		if err = binding.ReleasePreviewAttachment(ctx, cookie.Value, host, attachment.Identity.AttachmentID); err != nil {
 			t.Fatal("release after withdrawal", err)
 		}
 	}
-	terminalPOST(t, f, base+"/"+route.ID+"/revoke", f.token, `{}`, 200, nil)
-	terminalPOST(t, f, base+"/"+route.ID+"/bootstrap-tickets", f.token, `{}`, 409, nil)
+	post(base+"/"+route.ID+"/revoke", `{}`, 200, nil)
+	post(base+"/"+route.ID+"/bootstrap-tickets", `{}`, 409, nil)
 	refused(redeem(outstanding, host, host, origin), 403)
 	if _, err := check(ctx, cookie.Value, host, attachment.Identity.AttachmentID); !errors.Is(err, machines.ErrConflict) {
 		t.Fatal("expected revoked attachment", err)
