@@ -1099,6 +1099,30 @@ so the shared pressure overlap was zero. This measure leaves the scrape
 coverage verdict unchanged. Installed workload, storage contention and
 clone timing still require separate evidence.
 
+### Require overlap when reviewing a recorded run
+
+Use the following option when the exercise requires concurrent client
+waits under storage pressure. Both commands replay recorded events.
+
+```sh
+soak-harness report --run "$RUN" --require-snapshot-pressure-overlap
+soak-harness combine --run "$FIRST" --run "$SECOND" --require-snapshot-pressure-overlap --format json
+```
+
+The `run_snapshot_pressure_overlap` check requires at least two
+successful snapshot waits to overlap for a positive duration during a
+successful pressure command in the shared steady window. Each runner
+configured for snapshot capture or snapshot restore must meet the
+requirement independently. A runner without those actions contributes
+no snapshot evidence. If none are configured, or the shared evidence
+is missing or inconsistent, the command writes a failing verdict and
+exits with status 1.
+
+Without the option, the same measurements remain informational. Add
+`--coverage-72h-max-gap` with the reviewed gap limit when the exercise
+also requires sustained coverage. Neither check measures physical disk
+copies. A short pilot cannot qualify a 72-hour soak.
+
 ## Offline workload planning
 
 Run this for each tenant before reserving a continuous Linux window. Use

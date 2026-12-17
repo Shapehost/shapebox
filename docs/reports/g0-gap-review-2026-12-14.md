@@ -71,12 +71,13 @@ The last row includes both earlier intervals. These elapsed times include
 fixture work. They do not measure display latency or promise a service level.
 The successful campaign took 10,011.563 seconds, about 2 hours 47 minutes
 including fixture setup and cleanup. The failed attempt, maintenance and
-diagnostics consumed additional time. The [window estimates](../lab-evidence-plan.md)
-allow 1–2 days for the network campaign, 1–2 days **plus** the Android
-cycle run for L15 and several days for L18. Reserve separate recovery
-and cleanup time. A four-hour rental can test one host's admission.
-It cannot cover this schedule. There is no defensible delivery date until
-the pair, witness and Android capacity are booked and measured.
+diagnostics consumed additional time.
+
+The [16 December decision inputs](g0-decision-inputs-2026-12-16.md)
+supersede the earlier multi-day L18 estimate and the provisional
+recommendations below. The owner capped the two-host window at 24 hours
+including cleanup. The shorter Paris inventory approval is spent.
+Dedicated-host, witnessed network and Android timings remain unknown.
 
 ## Findings and decisions for the reviewer
 

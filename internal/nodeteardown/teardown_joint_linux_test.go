@@ -588,7 +588,11 @@ func jointComparator(t *testing.T, history jointHistory) {
 			if refreshes != 3 || !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {
 				t.Fatal("invalid initial review")
 			}
-			send(struct{ Record string }{hex.EncodeToString(recordPin[:])})
+			commitment, err := retained.authority.PlanCommitment(retained.binding)
+			must(err)
+			send(struct{ Record, Commitment string }{
+				hex.EncodeToString(recordPin[:]), hex.EncodeToString(commitment[:]),
+			})
 			return
 		}
 		if refreshes != 15 {
