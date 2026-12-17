@@ -5244,3 +5244,16 @@ against their previously recorded manifest digests. Each matched five
 programs, 24 module ZIPs and 28 licence attributions across 12 distinct
 texts. This replay used retained metadata. The native Linux CI run on
 the change, production signing and public distribution remain separate.
+
+## Dashboard operation replay on 17 December
+
+Before `63223d6b8`, the dashboard accepted a date without a time on the
+first event. The [dashboard tests](../../../internal/httpapi/assets_test.mjs)
+now cover malformed timestamps on both initial delivery and replay.
+The stream closes, the dashboard requests the operation snapshot and
+manual refresh reconnects. Valid leap days, offsets and nanosecond
+fractions still pass. All 82 tests in that file passed, along with
+selected HTTP asset tests. Separately, `TestOperationSSEDashboardReplay`
+passed in Chromium against disposable loopback PostgreSQL 16. The
+database stopped cleanly. That test used normal server timestamps and
+a replacement handler. M2-05 still needs installed recovery evidence.
