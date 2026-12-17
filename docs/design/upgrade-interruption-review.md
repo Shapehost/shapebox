@@ -846,3 +846,19 @@ This excludes cooperating forwarding operations during review. It does
 not control direct service manager commands, namespace changes or other
 writers. The caller still needs exclusive service control. The diagnostic
 grants no permission to restore or start services.
+
+## Service checks after file confirmation on 17 December 2026
+
+At `8900ddd91` the [rollback diagnostic](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+takes a fourth sample of both units and cgroups after confirming the
+backup and live files. It compares this sample with the first under
+the original deadline. The journal, release and DATA checks still run
+after the last service observation.
+
+The [fixture](../../internal/serviceinstall/upgrade_backup_forms_linux_test.go)
+changed the helper transition timestamp or group identity at the fourth
+sample. It also dropped the DATA lock or cancelled the context during
+the last group read. Each case returned a recovery refusal with no file
+results. All 60 locked backup cases passed three shuffled Linux ARM64
+runs. Unit and group observations were synthetic. A transition that
+begins after sampling still requires exclusive service control.

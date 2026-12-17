@@ -5973,3 +5973,11 @@ required three new history challenges and refused a later authority
 outage under the same DATA lock. Linux ARM64 integration vet, four
 administrator guards and two message tests passed. INS-46 remains open
 for installed comparison and authorization before apply.
+
+## Stopped services after file confirmation on 17 December
+
+At `8900ddd91` the [fourth observation](../../design/upgrade-interruption-review.md#service-checks-after-file-confirmation-on-17-december-2026)
+refused a service transition, a changed cgroup, lock loss and cancellation.
+Thirteen Linux ARM64 tests passed three shuffled runs without skips.
+Both standard and integration vet passed for serviceinstall. S08 remains
+open for exclusive control and installed rollback.
