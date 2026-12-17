@@ -43,15 +43,18 @@ var nonOwnerLockSites = map[string]string{
 	// lock on <backup root>/.lock after guardBackupRoot proves a 0700 root
 	// owned by the job's user; the unit makes /var/lib/shapebox-node
 	// inaccessible. Never a node owner workspace.
-	"internal/cprecovery/schedule.go:lockRoot":                                         "scheduled backup root single-writer lock (own StateDirectory), not a workspace",
-	"internal/d03teardown/platform_unix.go:lockFile":                                   "d03 teardown tool state file",
-	"internal/m3teardown/platform_unix.go:lockFile":                                    "M3 teardown tool state file",
-	"internal/m3purge/plan_linux.go:Env.lock":                                          "M3 archived-secret purge tool run lock (its own state directory), not a workspace",
-	"internal/m3purge/plan_linux.go:Env.checkHost":                                     "M3 purge: non-blocking shared probe of the teardown tool lock, released at once; writes nothing",
-	"internal/m5purge/plan_linux.go:Env.lock":                                          "M5-H9 archived-secret purge tool run lock (its own state directory), not a workspace",
-	"internal/m5purge/plan_linux.go:Env.checkHost":                                     "M5-H9 purge: non-blocking shared probe of the r4 teardown tool lock, released at once; writes nothing",
-	"internal/devcompose/init.go:openVolume":                                           "development compose volume initialization",
-	"internal/devcompose/renew.go:renewTLS":                                            "serializes localhost certificate replacement in the initialized development volume",
+	"internal/cprecovery/schedule.go:lockRoot":       "scheduled backup root single-writer lock (own StateDirectory), not a workspace",
+	"internal/d03teardown/platform_unix.go:lockFile": "d03 teardown tool state file",
+	"internal/m3teardown/platform_unix.go:lockFile":  "M3 teardown tool state file",
+	"internal/m3purge/plan_linux.go:Env.lock":        "M3 archived-secret purge tool run lock (its own state directory), not a workspace",
+	"internal/m3purge/plan_linux.go:Env.checkHost":   "M3 purge: non-blocking shared probe of the teardown tool lock, released at once; writes nothing",
+	"internal/m5purge/plan_linux.go:Env.lock":        "M5-H9 archived-secret purge tool run lock (its own state directory), not a workspace",
+	"internal/m5purge/plan_linux.go:Env.checkHost":   "M5-H9 purge: non-blocking shared probe of the r4 teardown tool lock, released at once; writes nothing",
+	"internal/devcompose/init.go:openVolume":         "development compose volume initialization",
+	"internal/devcompose/renew.go:renewTLS":          "serializes localhost certificate replacement in the initialized development volume",
+
+	"internal/nodeteardown/inventory_installation_linux.go:planner.installationLockMatches": "read-only original installation comparison verifies the held installer DATA lock against a fresh directory descriptor",
+
 	"internal/nodeteardown/inventory_output_linux.go:inventoryOutputParent.dataLocked": "read-only output exclusion check verifies the borrowed installer DATA lock against a fresh directory descriptor",
 	"internal/nodeteardown/inventory_root_linux.go:planner.pinInventoryRoot":           "read-only paired and ordinary inventory verifies the installer's exclusive DATA lock against a separate descriptor",
 	// Engine.open holds the journal lock for every engine session (enter,

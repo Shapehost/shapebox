@@ -11,7 +11,7 @@ import (
 )
 
 func TestStopVerificationFleetRoute(t *testing.T) {
-	for _, name := range []string{"exact", "checkpoint_before_challenge", "closed", "missing_manager", "replaced_manager", "checkpoint", "session", "profile", "network_workspace", "runtime_lock", "identity_lock", "owner_lock", "fleet_lock", "owner_replaced", "fleet_replaced", "route_replaced", "link", "restart", "wrong_command", "restore", "cancel_final_open", "close_final_open", "during_read"} {
+	for _, name := range []string{"exact", "checkpoint_before_challenge", "closed", "missing_manager", "replaced_manager", "checkpoint", "session", "profile", "network_workspace", "runtime_lock", "identity_lock", "owner_lock", "fleet_lock", "owner_replaced", "fleet_replaced", "route_replaced", "link", "late_retired_alias", "retired_alias", "final_file_sync", "final_directory_sync", "restart", "wrong_command", "restore", "cancel_final_open", "close_final_open", "during_read"} {
 		t.Run(name, func(t *testing.T) {
 			f := fleetTestFixture(t)
 			f.mu.Lock()
@@ -60,6 +60,10 @@ func TestStopVerificationFleetRoute(t *testing.T) {
 			_, err = s.challengeStopVerificationLocked(m, "node", strings.Repeat("f", 64), stop, proof, ErrPersistentSourceTimeout)
 			check(err)
 			a := s.verification
+			retired := filepath.Join(m.p.Workspace, fleetRetiredRouteFamily)
+			if name == "late_retired_alias" {
+				check(os.Mkdir(retired, 0700))
+			}
 			pin, err := f.pinStopRouteLocked(a)
 			check(err)
 			path := filepath.Join(f.dir, id+".json")
@@ -97,6 +101,40 @@ func TestStopVerificationFleetRoute(t *testing.T) {
 				replace()
 			case "link":
 				check(os.Link(path, filepath.Join(t.TempDir(), "alias")))
+			case "retired_alias":
+				dir := filepath.Join(m.p.Workspace, fleetRetiredRouteFamily)
+				check(os.Mkdir(dir, 0700))
+				check(writeExclusive(dir, strings.Repeat("b", 32)+".json", v))
+			case "final_file_sync", "final_directory_sync", "late_retired_alias":
+				previous := durableHook
+				defer func() { durableHook = previous }()
+				reads := 0
+				exercised := false
+				durableHook = func(op durableOp) error {
+					if op.Done {
+						return nil
+					}
+					if op.Kind == "fsync" && op.Label == "read:"+id+".json" {
+						reads++
+					}
+					if reads == 2 && name == "late_retired_alias" && op.Kind == "dirfsync" && op.FD == int(f.lock.Fd()) {
+						exercised = true
+						// Only the pre-existing retired directory changes.
+						check(os.WriteFile(filepath.Join(retired, strings.Repeat("b", 32)+".json"), []byte("{}"), 0600))
+						return nil
+					}
+					if reads == 2 && ((name == "final_file_sync" && op.Kind == "fsync") ||
+						(name == "final_directory_sync" && op.Kind == "dirfsync" && op.FD == int(f.lock.Fd()))) {
+						exercised = true
+						return os.ErrPermission
+					}
+					return nil
+				}
+				defer func() {
+					if !exercised {
+						t.Fatal("final route barrier was not exercised")
+					}
+				}()
 			case "restart":
 				fleetTestRoute(t, f, id, strings.Repeat("b", 32))
 			case "wrong_command":
@@ -143,7 +181,7 @@ func TestStopVerificationFleetRoute(t *testing.T) {
 				t.Fatal("unexpected route recheck")
 			}
 			switch name {
-			case "restart", "wrong_command", "restore", "link", "missing_manager", "checkpoint":
+			case "retired_alias", "restart", "wrong_command", "restore", "link", "missing_manager", "checkpoint":
 				if _, err := f.pinStopRouteLocked(a); err == nil {
 					t.Fatal("accepted inconsistent initial route")
 				}
