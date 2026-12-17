@@ -5883,3 +5883,12 @@ restoration. Eight custody tests passed three shuffled race runs and
 four PostgreSQL 16.16 restart and enrollment tests passed with race
 detection. Linux ARM64 integration vet, four administrator guards and
 both paired message tests passed. S04 remains open.
+
+## Customer discovery on 17 December
+
+At `fe249694e` 17 shuffled tests passed with race detection on PostgreSQL
+16.16. They covered [customer discovery and node results](../../design/customer-preview-domains.md#customer-discovery-and-node-results),
+withdrawal during approval, expiry during writes, restore, shared routes,
+Android checks and both transfer writer inventories. The two SEC08 unit
+guards, transfer grant review and integration vet for machines passed.
+L17 remains open. The operations are internal and no public routing changed.

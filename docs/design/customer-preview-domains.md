@@ -568,7 +568,25 @@ require fresh approval, the same binding and digest, a live route, current
 runtime and matching discovery challenge. A [withdrawal during approval](../../internal/machines/preview_customer_issue_race_integration_test.go)
 prevents insertion even when the operator returns a valid signature.
 
-The issuer creates pending metadata only. The HTTP handler still needs
-to authorize the binding before wake. Customer discovery grants, node
-results, ticket issuance and traffic admission need their own checks.
-The shared handler cannot serve a bound route.
+## Customer discovery and node results
+
+The [internal discovery path](../../internal/machines/preview_customer_discovery.go)
+authenticates the route owner or reporting node before requesting a fresh
+operator signature. It releases the database connection during that request.
+The write transaction checks the original reservation, host, digest,
+challenge and current runtime again. Completion also locks the enrolled
+identity and compares the reported boot ID with the runtime observation.
+
+The grant ends at the earliest of 30 seconds, session expiry, route expiry
+and discovery expiry. Both writes check the database clock again before
+commit. If the remaining time runs out during commit, the caller gets no
+grant or result even though the row may have committed.
+
+[Regression tests](../../internal/machines/preview_customer_discovery_race_integration_test.go)
+cover withdrawal during approval and expiry inside each write. The
+[discovery fixture](../../internal/machines/preview_customer_discovery_integration_test.go)
+checks exact replay and isolation from shared routes.
+
+The shared handler cannot serve a bound route. Customer integration still
+needs authorization before wake, ticket issuance, redemption and traffic
+admission. Installed DNS, certificate and browser behavior remain unverified.
