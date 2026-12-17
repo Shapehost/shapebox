@@ -230,16 +230,25 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 			return refuse()
 		}
 	}
-	if releases != nil {
-		// Recheck both identities after hashing and any file observation.
-		if final, err := releases.scan(ctx, tail, false); err != nil || final != initial {
+	// The last service observation can itself block. Bracket it with
+	// release, journal and DATA checks under the same review deadline.
+	unchanged := func() bool {
+		if releases != nil {
+			if final, err := releases.scan(ctx, tail, false); err != nil || final != initial {
+				return false
+			}
+		}
+		after, err := scanInterruptedJournal(data)
+		final, statErr := lockedUpgradeDataStamp(data)
+		return err == nil && statErr == nil && root == final && reflect.DeepEqual(before, after) && !upgradeReviewExpired(ctx)
+	}
+	if !unchanged() {
+		return refuse()
+	}
+	if releases != nil && releases.confirmRollback != nil {
+		if !rollingBack || observe == nil || releases.confirmRollback(ctx) != nil || !unchanged() {
 			return refuse()
 		}
-	}
-	after, err := scanInterruptedJournal(data)
-	final, statErr := lockedUpgradeDataStamp(data)
-	if err != nil || statErr != nil || root != final || !reflect.DeepEqual(before, after) || upgradeReviewExpired(ctx) {
-		return refuse()
 	}
 	if releases != nil {
 		releases.present = initial.targetPresent
