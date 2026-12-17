@@ -5690,3 +5690,9 @@ The initial client identity stayed pinned through signed plan checks.
 The cold fixture rejected an identical replacement during a response.
 A running client's accepted heartbeat, independent custody and installed
 apply remain unverified.
+
+## Loss of freezer ownership on 17 December
+
+S08 at `3ca93ed8e` passed [42 Linux executions](../../design/upgrade-interruption-review.md#loss-of-freezer-ownership-on-17-december-2026).
+A matching request after observed ownership loss no longer permits thaw.
+Continuous exclusion of other writers still requires installed evidence.

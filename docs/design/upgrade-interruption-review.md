@@ -690,3 +690,24 @@ Both vet configurations passed. The tests used regular files, real
 fixture locks and simulated kernel events and ownership. No live freezer
 was touched. Exclusive service control, kernel behavior, recovery after
 process loss and installed upgrade and rollback remain unverified.
+
+## Loss of freezer ownership on 17 December 2026
+
+At `3ca93ed8e` the [controller](../../internal/serviceinstall/upgrade_freezer_control_linux.go)
+permanently gives up its claim for this attempt if ownership verification
+fails, the request contradicts the expected value or the state read fails.
+A later matching request could belong to another writer. The controller
+must leave it untouched for recovery. Cancellation alone still permits a
+fresh bounded cleanup check. After a potentially blocking ownership check
+the controller reads the request and event again.
+
+Fourteen Linux ARM64 tests passed three shuffled runs without skips.
+The 29 controller cases included a transient verification failure and
+a request that disappeared and returned. Neither permitted thaw.
+The 19 binding cases included independent request and event changes at
+publication and final review. Both vet configurations passed.
+
+The fixtures simulated kernel state. Sampling cannot detect another
+writer who changes and restores state between reads. An installed caller
+must independently exclude other writers throughout the attempt and
+cleanup. Installed interruption and rollback remain open.
