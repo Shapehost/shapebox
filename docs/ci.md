@@ -66,6 +66,14 @@ separate requirements.
   official tags in place (the pinned `postgres:16.16-trixie` digest is the
   2026-11-12 build; the tag has moved since), so a digest bump is a reviewed
   change, never a silent one.
+  Regular jobs pull these exact digests from Google's Docker Hub mirror
+  at `mirror.gcr.io`. The manual pilot acceptance job still uses Docker
+  Hub directly. The mirror can evict images. If a pull fails, verify the
+  pinned index and Linux AMD64 manifest at the proposed registry before
+  changing the source. Keep all digests fixed during a registry change.
+  The Prometheus job retries a failed image pull once after 65 seconds
+  to allow a per-minute quota to reset. It runs each rule suite once
+  with network access and implicit pulls disabled.
 - `GOTOOLCHAIN=local`, so the pinned Go 1.27.3 in the image is the compiler
   (see [development](development.md)), and `GOFLAGS=-mod=readonly`.
 - Go modules and the build cache are cached per job with `actions/cache`, keyed
