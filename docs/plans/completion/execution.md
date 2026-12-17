@@ -5167,6 +5167,12 @@ modules and 63 browser payloads. Ten public inputs per commit matched
 local Git. The 66 release source tests passed on three Python versions.
 This evidence covers the two named builds only. Distribution remains held.
 
+At `2b2d9cdf3` both [archive input reports](../../reports/m7-05-go-notices-2026-12-16.md#replay-input-evidence-on-17-december)
+matched the pinned compressed digests, byte sizes and 17 entries per
+release. The extracted comparison for `87927b25b` matched all fields
+outside the input description. All 67 source comparison tests and
+21 guest inventory tests passed on Python 3.11 through 3.13.
+
 ### L01H observer comparison on 17 December
 
 At `9b970b5a4`, [both format 4 observers](../../reports/format4-lab-payloads-2026-12-15.md#l01h-report-presence-and-baseline-reads)
