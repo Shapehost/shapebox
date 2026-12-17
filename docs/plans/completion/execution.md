@@ -5400,3 +5400,21 @@ Both packages matched all seven payload hashes and both generated hashes.
 The fixtures created no live configuration. The review runs before the
 staged validator. It does not replace the seven validation cases, memory
 probe or installed browser drill.
+
+## Interrupted rollback evidence on 17 December
+
+At `00a9ba994`, eight portable upgrade tests passed three shuffled runs
+under the race detector. Each run checked 96 combinations of live files
+and 188 invalid inventories for [interrupted rollback](../../design/upgrade-interruption-review.md#interrupted-rollback).
+At the three stages before helper quiescence, a raised local data floor
+blocked settled rollback even though diagnostic inspection was still
+possible. Equal version precedence with build metadata passed.
+
+The first Linux ARM64 container could not set fixture ownership. A
+disposable container with CHOWN, DAC_OVERRIDE and FOWNER, no network or
+host mounts and temporary in-memory storage passed four locked tests
+three times without skips. The tests included loss of the DATA lock,
+replacement of the intent and a missing backup. The container was removed.
+Go vet passed on macOS and Linux, including the Linux integration build.
+INS-01 remains open for settled rollback evidence, service ownership,
+health and installed interruption drills.

@@ -27,7 +27,7 @@ missing stage, unrecognized file or invalid chain returns
 `ErrRecoveryRequired` with no suggested inspection path. Preserve any
 reopening evidence even when malformed. A terminal receipt belongs to
 [settled replay](../../internal/serviceinstall/upgrade_plan_replay.go).
-A rollback already in progress needs a separate verifier.
+A rollback already in progress has a [separate diagnostic](#interrupted-rollback).
 
 Settled replay reconstructs the target installation for both completed
 and rolled-back attempts. Even a rollback immediately after intent must
@@ -185,3 +185,29 @@ observer runs. Both replacements invalidate the result. A missing
 `/opt` pin also stops the review. The tests used temporary release trees
 and synthetic service files. They establish neither exclusive ownership
 of the runtime nor permission to roll back.
+
+## Interrupted rollback
+
+The [rollback reader](../../internal/serviceinstall/upgrade_backup_forms.go)
+accepts a single canonical `rollback_intent.json` after `swap_intent`,
+`swapped`, `helper_started` or `helper_verified`. Stage 8 can fail before
+the swap record is durable. The intent must name the same plan, original
+receipt and authorization as its immediate predecessor and include the
+digest of that exact record. The forward prefix must independently pass
+the historical authority, helper write and applicable data floor checks.
+Reopening evidence, a pending marker or an incomplete scan stops review.
+
+Each live unit and preflight file may now match either recorded form.
+A true result for a path means replacement bytes remain there. Every
+original backup must still be present with its original contents, mode
+and ownership, even when the live file already matches the original.
+The [Linux reader](../../internal/serviceinstall/upgrade_interruption_linux.go)
+checks both agents and the installation lock around the observation.
+Changing the rollback intent, even by replacing it with identical bytes,
+invalidates the entire comparison.
+
+A match describes file contents only. It cannot prove the order of
+renames, exclusive runtime ownership, health or a successful rollback.
+No service action or journal mutation follows. Ordinary replay still
+refuses a retained rollback intent alongside a terminal receipt. Preserve
+both records until the settled format can verify that chain.
