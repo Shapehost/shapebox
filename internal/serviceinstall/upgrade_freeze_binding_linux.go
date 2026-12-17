@@ -1,0 +1,128 @@
+package serviceinstall
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"reflect"
+	"strings"
+	"time"
+)
+
+// Private diagnostic bytes. No reader may infer authority to thaw from them.
+type upgradeFreezeIntent struct {
+	Version                                         int
+	Nonce, NodeID, InstalledPlanSHA256              string
+	DataDevice, DataInode                           uint64
+	Attempt                                         upgradeReplayBinding
+	AdmissionClosedSHA256, GenerationSHA256, BootID string
+	CgroupDevice, CgroupInode                       uint64
+	HelperPID                                       int
+	HelperStart                                     uint64
+	HelperSHA256                                    string
+	Executable                                      upgradeJournalStamp
+}
+
+// The caller supplies the independently authenticated settled history and
+// current proposal under DATA. publish exclusively creates this attempt,
+// stages the files and closes admission. It must never resume or overwrite
+// an attempt. The caller also holds exclusive freezer control and pins the
+// original process and group in check, owner and revalidate.
+func runForwardFreeze(ctx context.Context, data, dir *os.File, reviewed string, authenticated *upgradeJournalSnapshot, e upgradePlanEvidence, helper upgradeHelperProcess, clock func() time.Time, publish func(context.Context) error, w upgradeFreezeWindow) error {
+	var plan upgradeJournalPlan
+	if upgradeReviewExpired(ctx) || data == nil || dir == nil || clock == nil || publish == nil || w.intent != nil ||
+		w.check == nil || w.freeze == nil || w.inventory == nil || w.owner == nil || w.thaw == nil || w.drained == nil || w.revalidate == nil ||
+		!canonicalUpgradeRecord(reviewed, &plan) || plan.Version != 1 || !helper.pinned() || helper.digest != e.Generation.HelperSHA256 {
+		return ErrRecoveryRequired
+	}
+	installed, g := e.Installed, e.Generation
+	root, err := lockedUpgradeDataStamp(data)
+	if err != nil || data.Name() != installed.Config.Installer.DataDir || data.Name() != installed.Snapshot.DataDir ||
+		root.Dev != installed.Snapshot.DataDevice || root.Ino != installed.Snapshot.DataInode ||
+		strings.HasPrefix(dir.Name()+"/", data.Name()+"/") || strings.HasPrefix(data.Name()+"/", dir.Name()+"/") {
+		return ErrRecoveryRequired
+	}
+	empty, err := freezeDirectoryStamp(dir, false)
+	if err != nil || empty.Dev == root.Dev && empty.Ino == root.Ino {
+		return ErrRecoveryRequired
+	}
+	auth, err := json.Marshal(plan.Authorization)
+	timer := upgradeReviewClock{clock: clock}
+	expires := plan.Authorization.Payload.ExpiresAt
+	if err != nil || validateUpgradePlanAuthority(plan.Binding, auth, e, timer.sample()) != nil {
+		return ErrRecoveryRequired
+	}
+	initial := timer
+	before, err := scanUpgradeJournal(data, nil)
+	if err != nil || !reflect.DeepEqual(before, authenticated) || !before.readyForFreeze(e, plan.Binding) || timer.check(ctx, expires, e.CertificateExpires) != nil {
+		return ErrRecoveryRequired
+	}
+	current, err := lockedUpgradeDataStamp(data)
+	if err != nil || current != root || publish(ctx) != nil || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	prefix, err := captureFreezePrefix(data, hash([]byte(reviewed)))
+	if err != nil || !prefix.extends(before) || prefix.root.Dev != root.Dev || prefix.root.Ino != root.Ino {
+		return ErrRecoveryRequired
+	}
+
+	var nonce [32]byte
+	rand.Read(nonce[:])
+	raw, err := json.Marshal(upgradeFreezeIntent{
+		Version: 1, Nonce: hex.EncodeToString(nonce[:]), NodeID: e.NodeID, InstalledPlanSHA256: installed.Digest,
+		DataDevice: root.Dev, DataInode: root.Ino, Attempt: prefix.binding, AdmissionClosedSHA256: prefix.closedDigest,
+		GenerationSHA256: plan.Binding.GenerationSHA256, BootID: g.BootID, CgroupDevice: g.CgroupDevice, CgroupInode: g.CgroupInode,
+		HelperPID: helper.pid, HelperStart: helper.start, HelperSHA256: helper.digest, Executable: helper.executable,
+	})
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	var pin *freezeIntentFile
+	defer func() {
+		if pin != nil {
+			pin.file.Close()
+		}
+	}()
+	w.intent = func(ctx context.Context) error {
+		stamp, err := freezeDirectoryStamp(dir, false)
+		if err != nil || stamp != empty {
+			return ErrRecoveryRequired
+		}
+		pin, err = writeFreezeIntent(ctx, dir, raw)
+		return err
+	}
+	// Check the held intent and journal after the final live observation.
+	// Expiry blocks forward progress, never the independent cleanup check.
+	verify := func(ctx context.Context, forward bool) error {
+		if forward && (timer.sample().IsZero() || initial.check(ctx, expires, e.CertificateExpires) != nil) {
+			return ErrRecoveryRequired
+		}
+		if prefix.verify(data) != nil || pin != nil && pin.verify(ctx, dir) != nil || upgradeReviewExpired(ctx) {
+			return ErrRecoveryRequired
+		}
+		if forward {
+			if initial.check(ctx, expires, e.CertificateExpires) != nil {
+				return ErrRecoveryRequired
+			}
+			return timer.check(ctx, expires, e.CertificateExpires)
+		}
+		return nil
+	}
+	after := func(step func(context.Context) error, forward bool) func(context.Context) error {
+		return func(ctx context.Context) error {
+			err := step(ctx)
+			if verify(ctx, forward) != nil {
+				return ErrRecoveryRequired
+			}
+			return err
+		}
+	}
+	w.check = after(w.check, true)
+	w.owner = after(w.owner, false)
+	w.thaw = after(w.thaw, false)
+	w.drained = after(w.drained, true)
+	w.revalidate = after(w.revalidate, true)
+	return w.runLocked(ctx, data, installed)
+}
