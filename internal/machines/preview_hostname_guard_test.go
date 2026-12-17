@@ -1,6 +1,7 @@
 package machines
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -77,6 +78,21 @@ func TestSEC08PreviewHostnamesAreNeverReleased(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		// Permit only the additive binding statement in 0108. Scan all
+		// surrounding SQL, including any second ALTER of preview_routes.
+		if path == filepath.Join(root, "migrations", "0108_preview_customer_route.sql") {
+			const binding = `
+ALTER TABLE preview_routes
+ ADD COLUMN customer_binding_id text,
+ ADD FOREIGN KEY (customer_binding_id,project_id)
+ REFERENCES preview_customer_reservations(binding_id,project_id);
+`
+			if bytes.Count(raw, []byte(binding)) != 1 {
+				t.Errorf("%s changed the reviewed preview route binding", path)
+			} else {
+				raw = bytes.Replace(raw, []byte(binding), []byte("\n;\n"), 1)
+			}
+		}
 		scanned++
 		for _, re := range forbidden {
 			if loc := re.FindIndex(raw); loc != nil {
@@ -97,7 +113,7 @@ func TestSEC08PreviewHostnamesAreNeverReleased(t *testing.T) {
 }
 
 var routeUpdate = regexp.MustCompile(`(?is)\bupdate\s+preview_routes\s+set\s+(.*?)(\bwhere\b|\breturning\b|\bfrom\b|;|` + "`" + `|$)`)
-var boundColumn = regexp.MustCompile(`(?i)\b(expected_host|project_id|machine_id|id)\s*=`)
+var boundColumn = regexp.MustCompile(`(?i)\b(expected_host|project_id|machine_id|customer_binding_id|id)\s*=`)
 
 // rebindingUpdate returns the first SET clause of an UPDATE on preview_routes
 // that assigns the host or the route's identity, or "".
@@ -112,7 +128,12 @@ func rebindingUpdate(src string) string {
 
 // The guard's patterns catch the statements they are meant to catch.
 func TestSEC08PreviewHostnameGuardPatterns(t *testing.T) {
-	for _, s := range []string{"UPDATE preview_routes SET expected_host=$2 WHERE id=$1", "update preview_routes\n set phase='ready', machine_id = $3 where id=$1", "UPDATE preview_routes SET id=$2"} {
+	for _, s := range []string{
+		"UPDATE preview_routes SET expected_host=$2 WHERE id=$1",
+		"update preview_routes\n set phase='ready', machine_id = $3 where id=$1",
+		"UPDATE preview_routes SET id=$2",
+		"UPDATE preview_routes SET customer_binding_id = NULL WHERE id=$1",
+	} {
 		if rebindingUpdate(s) == "" {
 			t.Fatal("missed", s)
 		}

@@ -107,8 +107,10 @@ func previewLoad(ctx context.Context, tx *sql.Tx, p auth.Principal, project, mac
 		return empty, e
 	}
 	if fresh {
+		// Shared preview authority cannot admit a customer route. Revocation
+		// remains available even when the customer binding is withdrawn.
 		var live bool
-		if e = tx.QueryRowContext(ctx, `SELECT revoked_at IS NULL AND expires_at>clock_timestamp() FROM preview_routes WHERE id=$1`, id).Scan(&live); e != nil {
+		if e = tx.QueryRowContext(ctx, `SELECT customer_binding_id IS NULL AND revoked_at IS NULL AND expires_at>clock_timestamp() FROM preview_routes WHERE id=$1`, id).Scan(&live); e != nil {
 			return empty, e
 		}
 		if !live {
@@ -151,9 +153,10 @@ func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, ma
 	hash := sha256.Sum256(raw)
 	var old string
 	var oldHash []byte
-	e = tx.QueryRowContext(ctx, `SELECT id,request_sha256 FROM preview_routes WHERE project_id=$1 AND request_key=$2`, project, key).Scan(&old, &oldHash)
+	var shared bool
+	e = tx.QueryRowContext(ctx, `SELECT id,request_sha256,customer_binding_id IS NULL FROM preview_routes WHERE project_id=$1 AND request_key=$2`, project, key).Scan(&old, &oldHash, &shared)
 	if e == nil {
-		if !bytes.Equal(oldHash, hash[:]) {
+		if !shared || !bytes.Equal(oldHash, hash[:]) {
 			return empty, false, ErrConflict
 		}
 		r, e := previewLoad(ctx, tx, p, project, machine, old, false)

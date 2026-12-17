@@ -13,8 +13,8 @@ import (
 // Leave time for the post-commit lookup in the 500 ms monitor interval.
 const streamCommitBudget = 300 * time.Millisecond
 
-// The fixture pins the customer generation in memory. The shared route
-// table does not yet persist that association.
+// The fixture pins the customer generation in memory. It exercises a shared
+// session independently of the durable customer route admission path.
 func TestCustomerPreviewStream(t *testing.T) {
 	for _, reason := range []string{"route", "customer"} {
 		t.Run(reason, func(t *testing.T) {
