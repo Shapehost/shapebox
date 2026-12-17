@@ -31,8 +31,11 @@ func TestCustomerPreviewStream(t *testing.T) {
 				t.Fatal(err)
 			}
 			proof := customerRouteProof{a, b, receipt}
-			route, replay, err := s.createCustomerPreview(ctx, p, execProject, start.MachineID, key, 8080, authority, a, b, receipt)
-			if err != nil || replay || route.ExpectedHost != host {
+			started, err := s.startCustomerPreview(ctx, p, execProject, start.MachineID, key, 8080, func(context.Context, string) (customerAuthority, customerRouteProof, error) {
+				return authority, proof, nil
+			})
+			route := started.Route
+			if err != nil || started.Replay || route.ExpectedHost != host {
 				t.Fatal("customer route", err)
 			}
 			d, _, err := s.customerPreviewDiscovery(ctx, p, execProject, start.MachineID, route.ID, authority, proof)

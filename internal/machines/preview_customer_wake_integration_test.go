@@ -27,11 +27,11 @@ func TestCustomerWake(t *testing.T) {
 		t.Fatal("resolved customer binding before checking project and machine access")
 		return customerAuthority{}, customerRouteProof{}, ErrConflict
 	}
-	got, err := s.wakeCustomerPreview(ctx, outsider, execProject, c.MachineID, key, 8080, unreachable)
+	got, err := s.startCustomerPreview(ctx, outsider, execProject, c.MachineID, key, 8080, unreachable)
 	if !errors.Is(err, ErrUnauthorized) || !reflect.ValueOf(got).IsZero() {
 		t.Fatal("foreign project", err)
 	}
-	got, err = s.wakeCustomerPreview(ctx, p, execProject, other.ID, key, 8080, unreachable)
+	got, err = s.startCustomerPreview(ctx, p, execProject, other.ID, key, 8080, unreachable)
 	if !errors.Is(err, ErrUnauthorized) || !reflect.ValueOf(got).IsZero() {
 		t.Fatal("machine from another project", err)
 	}
@@ -50,7 +50,7 @@ func TestCustomerWake(t *testing.T) {
 		}
 		return authority, proof, nil
 	}
-	got, err = s.wakeCustomerPreview(ctx, p, execProject, c.MachineID, key, 8080, resolve)
+	got, err = s.startCustomerPreview(ctx, p, execProject, c.MachineID, key, 8080, resolve)
 	if err == nil || !reflect.ValueOf(got).IsZero() || resolutions != 1 {
 		t.Fatal("missing binding", err, resolutions)
 	}
@@ -67,12 +67,12 @@ func TestCustomerWake(t *testing.T) {
 	available = true
 	var op string
 	for i := 0; i < 2; i++ {
-		got, err = s.wakeCustomerPreview(ctx, p, execProject, c.MachineID, key, 8080, resolve)
-		if err != nil || got.Status != "resuming" || got.Checkpoint == nil || got.Checkpoint.ID != cp.ID ||
-			got.Checkpoint.ResumeCommand == nil || resolutions != i+2 {
+		got, err = s.startCustomerPreview(ctx, p, execProject, c.MachineID, key, 8080, resolve)
+		if err != nil || got.Wake.Status != "resuming" || got.Route != (PreviewRoute{}) || got.Origin != "" || got.Replay || got.Wake.Checkpoint == nil || got.Wake.Checkpoint.ID != cp.ID ||
+			got.Wake.Checkpoint.ResumeCommand == nil || resolutions != i+2 {
 			t.Fatal("customer wake", i, err, resolutions)
 		}
-		id := got.Checkpoint.ResumeCommand.OperationID
+		id := got.Wake.Checkpoint.ResumeCommand.OperationID
 		if id == "" || i > 0 && id != op {
 			t.Fatal("retry changed the wake operation")
 		}
@@ -95,17 +95,14 @@ func TestCustomerWakeReplay(t *testing.T) {
 	resolve := func(context.Context, string) (customerAuthority, customerRouteProof, error) {
 		return authority, customerRouteProof{a, b, receipt}, nil
 	}
-	wake := func(port uint16) (WakeResult, error) {
-		return s.wakeCustomerPreview(ctx, p, execProject, c.MachineID, "running", port, resolve)
+	wake := func(port uint16) (customerStart, error) {
+		return s.startCustomerPreview(ctx, p, execProject, c.MachineID, "running", port, resolve)
 	}
-	if got, err := wake(8080); err != nil || got.Status != "running" {
+	first, err := wake(8080)
+	if err != nil || first.Wake.Status != "running" || first.Replay || first.Route.ID == "" {
 		t.Fatal("initial wake", err)
 	}
-	r, replay, err := s.createCustomerPreview(ctx, p, execProject, c.MachineID, "running", 8080, authority, a, b, receipt)
-	if err != nil || replay {
-		t.Fatal("customer route", err)
-	}
-	if got, err := wake(8080); err != nil || got.Status != "running" {
+	if got, err := wake(8080); err != nil || got.Wake.Status != "running" || !got.Replay || got.Route.ID != first.Route.ID {
 		t.Fatal("same request", err)
 	}
 	refuse := func(port uint16) {
@@ -115,7 +112,7 @@ func TestCustomerWakeReplay(t *testing.T) {
 		}
 	}
 	refuse(8081)
-	if _, err = s.RevokePreview(ctx, p, execProject, c.MachineID, r.ID); err != nil {
+	if _, err = s.RevokePreview(ctx, p, execProject, c.MachineID, first.Route.ID); err != nil {
 		t.Fatal(err)
 	}
 	refuse(8080)

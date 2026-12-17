@@ -17,40 +17,68 @@ type customerWake struct {
 	proof     customerRouteProof
 }
 
+type customerStart struct {
+	Wake   WakeResult
+	Route  PreviewRoute
+	Replay bool
+	Origin string
+}
+
 // Resolve only an authorized project's configuration. No database locks or
-// connections span either call to the operator.
-func (s *Store) wakeCustomerPreview(ctx context.Context, p auth.Principal, project, machine, key string, port uint16, resolve customerResolver) (WakeResult, error) {
+// connections span operator I/O.
+func (s *Store) startCustomerPreview(ctx context.Context, p auth.Principal, project, machine, key string, port uint16, resolve customerResolver) (customerStart, error) {
 	if !text(key, 256) || !commandID.MatchString(machine) || port == 0 {
-		return WakeResult{}, ErrInvalid
+		return customerStart{}, ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	if err := s.customerPreviewOwner(ctx, p, project, machine); err != nil {
-		return WakeResult{}, err
+		return customerStart{}, err
 	}
 	if resolve == nil {
-		return WakeResult{}, ErrConflict
+		return customerStart{}, ErrConflict
 	}
 	authority, proof, err := resolve(ctx, project)
 	if err != nil {
-		return WakeResult{}, ErrConflict
+		return customerStart{}, ErrConflict
 	}
 	if err = s.customerPreviewOwner(ctx, p, project, machine); err != nil {
-		return WakeResult{}, err
+		return customerStart{}, err
 	}
 	a, b := proof.assignment, proof.reservation
 	if !s.customerProofCurrent(ctx, authority, a, b, proof.receipt, project, a.Origin, b.Generation) {
-		return WakeResult{}, ErrConflict
+		return customerStart{}, ErrConflict
 	}
 	policy, err := previeworigin.New(a.Dashboard, a.Origin)
 	if err != nil {
-		return WakeResult{}, ErrConflict
+		return customerStart{}, ErrConflict
 	}
 	host, err := policy.RouteHost(project, machine, key)
 	if err != nil || !validPreviewHost(host) {
-		return WakeResult{}, ErrInvalid
+		return customerStart{}, ErrInvalid
 	}
-	return s.wake(ctx, p, project, machine, &customerWake{key, host, port, proof})
+	origin, err := policy.OriginForHost(host)
+	if err != nil {
+		return customerStart{}, ErrConflict
+	}
+	wake, err := s.wake(ctx, p, project, machine, &customerWake{key, host, port, proof})
+	if err != nil {
+		return customerStart{}, err
+	}
+	if wake.Status != "running" {
+		return customerStart{Wake: wake}, nil
+	}
+
+	// Keep the assignment immutable across both transactions. Creation
+	// obtains a new signature for the same proof, even for an exact replay.
+	route, replay, err := s.createCustomerPreview(ctx, p, project, machine, key, port, authority, a, b, proof.receipt)
+	if err != nil {
+		return customerStart{}, err
+	}
+	if route.ExpectedHost != host {
+		return customerStart{}, ErrConflict
+	}
+	return customerStart{Wake: wake, Route: route, Replay: replay, Origin: origin}, nil
 }
 
 // A suspended machine cannot replay a route from its old runtime. Check

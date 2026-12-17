@@ -54,13 +54,13 @@ func TestCustomerWakeRecheck(t *testing.T) {
 				return attempt, proof, nil
 			}
 
-			wake, err := s.wakeCustomerPreview(ctx, p, execProject, c.MachineID, "preview-wake", 8080, resolve)
+			wake, err := s.startCustomerPreview(ctx, p, execProject, c.MachineID, "preview-wake", 8080, resolve)
 			want := ErrUnauthorized
 			if stage == "withdrawal" {
 				want = ErrConflict
 			}
 			if !resolved || (stage == "withdrawal" && !fetched) || !errors.Is(err, want) || !reflect.ValueOf(wake).IsZero() {
-				t.Fatal("wake after authority change", resolved, fetched, wake.Status, err)
+				t.Fatal("wake after authority change", resolved, fetched, wake.Wake.Status, err)
 			}
 			var intact bool
 			err = db.QueryRowContext(ctx, `SELECT c.state='suspended' AND c.resume_operation_id IS NULL
