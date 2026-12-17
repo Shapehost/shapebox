@@ -5306,3 +5306,27 @@ delete versus restore race passed three times with the race detector
 on disposable PostgreSQL 16.16. Both temporary servers stopped.
 The fixture used synthetic receipts and reports. M4-02 and M4-04 still
 require independent host and storage evidence.
+
+## Operator review and issuer recovery on 17 December
+
+At `541f2ca1c` the [DNS observation check](../../design/customer-preview-domains.md#local-operator-review-during-dns-observation)
+rejected a stale review before lookup and refused replacement, withdrawal
+and identical republication during lookup. A separate PostgreSQL lock
+held the proof insert after the answer. Withdrawal while the insert
+waited left no proof or verification event. The first audit timeout
+masked the expected commit-window refusal. The revised transaction
+budget preserved that refusal. The tests used an injected reader.
+No public DNS, certificate or gateway change was made.
+
+At `2d678fd14` a [paired reviewer](../../design/teardown-freshness.md#paired-histories-without-ordinary-assignments)
+reconstructed the original observation with fresh store instances over
+the existing pools. It refused a different installation, changed witness
+or successor, missing or duplicated approvals, administrator demotion
+and a restored reservation. A fresh challenge succeeded after the caller
+modified its original input buffers. The disclosure count stayed at one.
+This requires separately retained material and does not prove durable
+custody or authorize teardown.
+
+All ten selected preview and paired review tests passed with the race
+detector on disposable PostgreSQL 16.16. The server stopped. L17 and
+INS-46 remain open.
