@@ -14,6 +14,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,8 +31,8 @@ type restartInput struct {
 	OwnerURL, ReaderURL, Owner, Reader, Database string
 	Scope                                        teardownReviewScope
 	Pins                                         teardownExportPins
-	Inventory                                    teardownSignedReview
-	Approvals                                    [2][]byte
+	RecordPath                                   string
+	RecordPin                                    [32]byte
 	Expected                                     teardownproof.PairedRevalidation
 	Plan                                         teardownproof.PairedPlan
 	Custody                                      jointCustody
@@ -42,6 +44,50 @@ type restartFrame struct {
 	Nonce      [32]byte
 	Tip        teardownAssignmentAnchor
 	Data       []byte
+}
+
+// The private directory, record pin and observation are supplied by the
+// fixture supervisor. Never accept a path or a trust pin from the node.
+func saveRestartRecord(t *testing.T, data []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "paired")
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		t.Fatal("writing paired record", err, closeErr)
+	}
+	syncCustodyDirectory(t, path)
+	return path
+}
+
+func (in restartInput) readRecord() (teardownSignedReview, [2][]byte, error) {
+	f, err := os.OpenFile(in.RecordPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return teardownSignedReview{}, [2][]byte{}, ErrConflict
+	}
+	defer f.Close()
+	before, err := f.Stat()
+	if err != nil || before.Size() < 1 || before.Size() > int64(maxPairedRecordSize) {
+		return teardownSignedReview{}, [2][]byte{}, ErrConflict
+	}
+	if _, err := jointCustodyFile(f, before.Size()); err != nil {
+		return teardownSignedReview{}, [2][]byte{}, ErrConflict
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, before.Size()+1))
+	if err != nil || int64(len(raw)) != before.Size() {
+		return teardownSignedReview{}, [2][]byte{}, ErrConflict
+	}
+	info, err := jointCustodyFile(f, int64(len(raw)))
+	named, statErr := os.Lstat(in.RecordPath)
+	if err != nil || statErr != nil || !os.SameFile(info, named) {
+		return teardownSignedReview{}, [2][]byte{}, ErrConflict
+	}
+	return decodePairedRecord(raw, in.RecordPin, in.Expected)
 }
 
 func TestTeardownPairedIssuerRestart(t *testing.T) {
@@ -72,10 +118,13 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		raw, pin, err := encodePairedRecord(state.expected, *out, state.approvals)
+		if err != nil {
+			t.Fatal(err)
+		}
 		input := restartInput{OwnerURL: f.OwnerURL, ReaderURL: login, Owner: f.OwnerRole, Reader: role, Database: f.Database,
-			Scope: scope, Pins: pins, Inventory: *out, Approvals: state.approvals, Expected: state.expected,
+			Scope: scope, Pins: pins, RecordPath: saveRestartRecord(t, raw), RecordPin: pin, Expected: state.expected,
 			Witness: [32]byte(authority.Witness), ResponseKey: [32]byte(public)}
-		state = nil
 		// The parent models custody of an independently reviewed candidate.
 		// Plan, request and workspace graph are synthetic fixture digests.
 		installation := scope.Installation
@@ -84,6 +133,21 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 			Signature: sha256.Sum256(out.Signature), ResponseKey: input.ResponseKey, PlanFile: installation.PlanFile,
 			Intent: installation.Intent, Complete: installation.Complete, DataIdentity: installation.DataIdentity,
 		}
+		// Prepare a second copy with one altered approval. Even with a
+		// recomputed file digest, recovery must verify both signatures.
+		clear(raw)
+		wrong := state.approvals
+		wrong[1] = bytes.Clone(wrong[1])
+		wrong[1][0] ^= 1
+		raw, pin, err = encodePairedRecord(state.expected, *out, wrong)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, signed, out, wrong = nil, nil, nil, [2][]byte{}
+		altered := input
+		altered.RecordPath = saveRestartRecord(t, raw)
+		altered.RecordPin = pin
+		clear(raw)
 		commitment, err := input.Expected.PlanCommitment(input.Plan)
 		if err != nil {
 			t.Fatal(err)
@@ -105,6 +169,17 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		success()
 		success()
 		changed := input
+		changed.RecordPin[0] ^= 1
+		challengeResponder(t, changed, authority, private, "wrong record pin")
+		challengeResponder(t, altered, authority, private, "altered approval")
+		if err := os.Chmod(input.RecordPath, 0644); err != nil {
+			t.Fatal(err)
+		}
+		challengeResponder(t, input, authority, private, "public record")
+		if err := os.Chmod(input.RecordPath, 0600); err != nil {
+			t.Fatal(err)
+		}
+		changed = input
 		changed.Plan.Graph[0] ^= 1
 		challengeResponder(t, changed, authority, private, "changed graph")
 		changed = input
@@ -182,7 +257,9 @@ func challengeResponder(t *testing.T, input restartInput, authority teardownAssi
 		}
 		return m
 	}
-	if scenario == "demoted" {
+	if scenario == "wrong record pin" || scenario == "public record" {
+		read("record refused")
+	} else if scenario == "demoted" || scenario == "altered approval" {
 		read("refused")
 	} else {
 		witness := func() {
@@ -300,7 +377,14 @@ func runPairedResponder(t *testing.T) {
 		}}
 	source := func(context.Context) (teardownReviewScope, error) { return in.Scope, nil }
 	issuer, restricted := NewStore(owner), NewStore(reader)
-	state, err := issuer.recoverPairedRevalidation(ctx, restricted, authority, source, in.Pins, in.Witness, in.Expected, in.Inventory, in.Approvals)
+	inventory, approvals, err := in.readRecord()
+	if err != nil {
+		if send.Encode(restartFrame{Kind: "record refused"}) != nil {
+			t.Fatal("sending record refusal")
+		}
+		return
+	}
+	state, err := issuer.recoverPairedRevalidation(ctx, restricted, authority, source, in.Pins, in.Witness, in.Expected, inventory, approvals)
 	if errors.Is(err, ErrConflict) && state == nil {
 		if send.Encode(restartFrame{Kind: "refused"}) != nil {
 			t.Fatal("sending refusal")
