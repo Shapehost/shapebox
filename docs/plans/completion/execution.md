@@ -5990,3 +5990,20 @@ and eight teardown tests each passed three shuffled runs without skips.
 Both packages passed ordinary and integration vet. The isolated rollback
 entry test passed with no service manager. S08 remains open for external
 service control and installed verification.
+
+## Browser recovery after a malformed duplicate on 17 December
+
+At `6fb95c14d` the [dashboard replay fixture](../../../internal/httpapi/testdata/operation_dashboard_replay.mjs)
+passed three times with Chromium 151.0.7922.34 and disposable loopback
+PostgreSQL 16.16. Playwright supplied the first event stream with a
+valid leap-day timestamp and a duplicate cursor dated 30 February.
+The dashboard closed the native EventSource after two frames, showed
+the history warning and obtained a new pending snapshot after rejecting
+the duplicate. Manual refresh cleared the warning and reopened the
+stream against the Go server. Chromium then resumed from revision zero
+through a replacement handler and displayed success only after the
+operation GET confirmed revision two. Both handlers released their
+stream slots. The database stopped cleanly.
+
+The catalog and machine row were synthetic. The replacement handler ran
+in the same process. M2-05 still needs installed recovery evidence.
