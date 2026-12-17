@@ -5716,3 +5716,10 @@ S04 at `78d723998` passed [six joint tests and the locked comparison](../../desi
 The Linux reviewer compared synthetic saved state with signed helper
 records and a fresh issuer response. Actual client persistence, installed
 review and apply remain open. No retained history was changed.
+
+## Client qualification restart on 17 December
+
+S04 at `42f8e1873` passed [three Linux persistence runs and six joint tests](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026).
+A second process resumed the saved challenge without another ticket.
+The locked comparison used actual client bytes from private fixture
+storage. Installed custody, fresh helper authorization and apply remain open.

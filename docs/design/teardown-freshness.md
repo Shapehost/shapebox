@@ -608,3 +608,33 @@ The signed acceptance reader passed three Linux runs with a private
 writable home after the initial container lacked a writable fixture path.
 Linux ARM64 integration vet, four administrator guards and the two
 paired message tests passed. No installed archive was involved.
+
+## Qualification restart on 17 December 2026
+
+At `42f8e1873` the cold Linux client used its own request key and
+heartbeat capabilities. PostgreSQL issued the challenge to the enrolled
+certificate. The first client saved sequence one and the started challenge,
+then exited after a retryable helper interruption. A new process verified
+that the saved state contained neither a receipt nor an acceptance. It
+opened the same private directory without a ticket and sent sequence two.
+
+The fixture supervisor had submitted the simulated helper's receipt
+while the client was down. The resumed client sent identical bytes and
+recovered the same SQL acceptance. It checked the recorded helper grant,
+saved the binding and reopened the command inbox. The locked reviewer
+used these saved identity bytes and compared the client-generated request
+key digest and sequence with the SQL observation. A third heartbeat during
+signing invalidated the response.
+
+The standalone Linux persistence test passed three shuffled runs, including
+refusal after acceptance but before helper binding. All six joint tests
+passed in 44.155 seconds with race detection on the PostgreSQL side.
+Linux ARM64 integration vet covered the client, reviewer, helper and issuer.
+Four administrator guards and both paired message tests passed.
+
+The client wrote to private fixture storage. The test copied those bytes
+into the disposable service identity inode under DATA and restored the
+enrolled bytes before unlocking. The helper replayed a recorded grant.
+A fresh authorization from the installed helper and control plane,
+direct review of the service's own saved state and installed apply remain
+open. No retained installation took part.
