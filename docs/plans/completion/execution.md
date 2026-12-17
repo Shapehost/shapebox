@@ -5105,3 +5105,12 @@ of SPDX binary sizes and licence text for five synthetic programs.
 The [offline readers](../../signed-release-archives.md) compare the
 byte count with the manifest or staged program. No release archive was
 built or authenticated in this run.
+
+### Custody file comparison on 17 December 2026
+
+At `f91cbeec5` the [recovery reader](../../reports/joint-inventory-2026-12-16.md#changes-during-custody-recovery)
+refused four changes that passed with its final file comparison omitted.
+The stable control, four refusals and six joint inventory tests passed.
+Disposable resources were removed. The witness was simulated. Installed
+review under each original DATA lock and fresh authorization before
+apply remain open. No retained archive was changed.
