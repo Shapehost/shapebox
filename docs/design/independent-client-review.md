@@ -129,6 +129,12 @@ same user owns both. With previews disabled the route stays hidden in
 both projects. The client also checks the session flags, machine and
 operation responses, cache policy and refusal of a bearer header alone.
 
+On 17 December the expanded client at `189c99f98` verified the exact
+machine and project IDs and the empty inventory of the second owned
+project. Reading the first project's operation through the second
+project returned 404. All four combinations passed with race detection
+and PostgreSQL 16.16.
+
 All four terminal and preview combinations passed three runs with the
 race detector, Python 3.12.13 and disposable PostgreSQL 16.16. The
 existing three-package compatibility selection above also passed all
