@@ -25,7 +25,9 @@ def review(raw, pin, run, project, machine, boot, client, vmctl):
     require(all(re.fullmatch('[0-9a-f]{32}', value) for value in (project, machine, terminal)))
     start, end = data['started_at'], data['finished_at']
     fmt = '%Y-%m-%dT%H:%M:%S.%fZ'
-    require(datetime.strptime(start, fmt) < datetime.strptime(end, fmt))
+    first, last = datetime.strptime(start, fmt), datetime.strptime(end, fmt)
+    require(first < last and first.isoformat(timespec='microseconds') + 'Z' == start
+            and last.isoformat(timespec='microseconds') + 'Z' == end)
     count = answer['frames_accepted']
     require(type(count) is int and 1 <= count < 64)
     for row in (attached, closed):
