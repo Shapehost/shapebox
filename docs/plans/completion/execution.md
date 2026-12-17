@@ -5257,3 +5257,13 @@ selected HTTP asset tests. Separately, `TestOperationSSEDashboardReplay`
 passed in Chromium against disposable loopback PostgreSQL 16. The
 database stopped cleanly. That test used normal server timestamps and
 a replacement handler. M2-05 still needs installed recovery evidence.
+
+## Network campaign selection on 17 December
+
+At `4e208fdb5` the [cycle checker](../../lab-qualification-report-template.md#optional-offline-check-of-cycle-rows)
+reports a selected host’s network pilot and subsequent full run independently
+of disk and Android results. The old reader refused the new selection.
+All 17 ledger tests passed on Python 3.9 and 3.12. The 18 network count
+tests passed on Python 3.12. These synthetic checks and the
+[default observation windows](../../reports/g0-decision-inputs-2026-12-16.md#default-observation-windows-reviewed-on-17-december)
+supply no installed run or admission evidence. G0 remains open.
