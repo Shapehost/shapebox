@@ -379,3 +379,30 @@ The installed probe still needs to run as the permitted node UID between
 process observations. The stopped-node reader does not invoke it yet.
 A successful probe cannot establish a running node generation or
 authorize a restart.
+
+## Node account and observation window on 17 December 2026
+
+At `7190b9e4e` the [stopped-node comparison](../../internal/serviceinstall/upgrade_continuity_linux.go)
+requires one probe between two validated process and resource samples.
+The first sample supplies the PID. The response must match the boot,
+configured DATA path and observation interval. Both samples and the
+probe share a 30-second limit and the original grant and certificate
+deadlines. A blocked preflight demonstrates a responding helper only.
+
+The synthetic comparison tested 12 probe refusals at each of the two
+journal stages. A missing observer stopped the first scan. Probe errors,
+cancellation, grant expiry, stale or future timestamps, a different boot
+or path and invalid protocol fields stopped the second scan.
+
+A separate [Linux fixture](../../internal/serviceinstall/helper_node_probe_linux_test.go)
+ran the helper server as root and the probe as UID and GID 61002 with
+no supplementary groups. The server refused the root client. The node
+client rejected a wrong PID and accepted the actual helper response
+through the same timestamp, boot and DATA checks. The socket was removed.
+
+The first container prohibited execution of the temporary process fixture.
+With an executable private temporary filesystem, all four tests passed
+three times each on Linux ARM64 without skips. Both package vet checks
+passed. The real socket test used a preflight-only configuration. The
+comparison used a synthetic observer. The installed launcher, systemd
+ownership, generation, interruption and rollback remain unverified.

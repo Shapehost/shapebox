@@ -5561,3 +5561,10 @@ each installation. Apply remains blocked.
 - S08 at `336a9fa33` [checked the helper listener PID](../../design/upgrade-interruption-review.md#checking-the-helper-socket-on-17-december-2026).
   Thirty Linux test executions passed. The installed node-UID probe,
   interruption and rollback remain unverified.
+
+## Node account probe on 17 December
+
+At `7190b9e4e` the [helper observation](../../design/upgrade-interruption-review.md#node-account-and-observation-window-on-17-december-2026)
+passed under UID 61002. The stopped-node comparison exercised 24 probe
+refusals across two stages. Twelve Linux executions and both vet checks
+passed. S08 remains blocked on installed ownership and recovery evidence.
