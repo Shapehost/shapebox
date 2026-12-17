@@ -5278,3 +5278,31 @@ request subsequently received a valid signature. Compute, memory and
 disk remained reserved. The database stopped cleanly. LNX-24 still
 requires an installed interruption and recovery test. Production
 retry remains disabled.
+
+## Terminal ticket recovery on 17 December
+
+At `00cab92a8` the [terminal controller](../../operator/stream-close-reasons.md#terminal-ticket-errors-before-attachment)
+distinguishes an exhausted relay retry or unavailable service from
+an access failure. Both new tests reproduced incorrect sign-in advice
+before the change. All 58 controller and UI tests passed afterwards.
+The controller fixture verified explicit reconnect to the original
+shell with the same unconfirmed input frame. Its 401 and 403 cases
+exercise the controller alone. The dashboard separately clears project
+state on access loss. Four HTTP tests passed covering terminal assets,
+relay rotation, reconnect and revocation, and unconfirmed outcomes.
+Installed gateway recovery remains separate.
+
+## Restore cancellation and collection on 17 December
+
+At `052cf3682` the [source loss test](../../../internal/machines/publication_abort_collection_integration_test.go)
+made A’s heartbeat stale and assigned B the restore and then collection.
+Each poll rescheduled collection while the target held its restore
+reference, including after a rolled-back cleanup. After a successful
+commit with a lost acknowledgement, collection could proceed before the
+target replayed its receipt. Remote quota remained charged until the
+collection report. Late replay preserved the target release time and
+left remote quota released. This case, the last-receipt test and the
+delete versus restore race passed three times with the race detector
+on disposable PostgreSQL 16.16. Both temporary servers stopped.
+The fixture used synthetic receipts and reports. M4-02 and M4-04 still
+require independent host and storage evidence.
