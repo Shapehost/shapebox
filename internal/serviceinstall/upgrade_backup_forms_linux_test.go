@@ -18,6 +18,14 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		sample, success bool
 	}{
 		{"before", "helper_stopped", true, true},
+		{"files mixed", "swap_intent", true, true},
+		{"files bad backup", "swap_intent", true, false},
+		{"files bad unit", "swap_intent", true, false},
+		{"files bad preflight", "swap_intent", true, false},
+		{"rollback files mixed", "swapped", true, true},
+		{"rollback files bad backup", "swapped", true, false},
+		{"rollback files bad unit", "swapped", true, false},
+		{"rollback files bad preflight", "swapped", true, false},
 		{"rollback partial swap", "swap_intent", true, true},
 		{"rollback partial restore", "swapped", true, true},
 		{"rollback before reopen", "helper_verified", true, true},
@@ -99,6 +107,20 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 					live[path] = file
 				}
 			}
+			var files *upgradeFormFiles
+			if name := strings.TrimPrefix(tc.name, "rollback "); strings.HasPrefix(name, "files ") {
+				// Keep the names, ownership and modes intact even in the
+				// damaged cases. Only the recorded contents should differ.
+				switch name {
+				case "files bad backup":
+					backups[helper] = live[helper]
+				case "files bad unit":
+					live[helper] = upgradeBackupFile{body: live[helper].body + " ", mode: 0644}
+				case "files bad preflight":
+					live[preflight] = upgradeBackupFile{body: "{", mode: 0600}
+				}
+				files = pinnedUpgradeFormFixture(t, backups, live)
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			sampled := false
@@ -107,6 +129,9 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 					t.Fatal("expected one observation after witness checks")
 				}
 				sampled = true
+				if files != nil {
+					return files.observe(call)
+				}
 				switch tc.name {
 				case "rollback replaced intent":
 					journalOK(t, exclusive(intentPath+".new", []byte(tail.Records["rollback_intent.json"]), 0600))
@@ -161,5 +186,70 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 				t.Fatal("ordinary replay accepted interruption")
 			}
 		})
+	}
+}
+
+func pinnedUpgradeFormFixture(t *testing.T, backups, live map[string]upgradeBackupFile) *upgradeFormFiles {
+	t.Helper()
+	pin := func(mode os.FileMode) *os.File {
+		t.Helper()
+		dir := t.TempDir()
+		journalOK(t, os.Chown(dir, 0, 0))
+		journalOK(t, os.Chmod(dir, mode))
+		f, err := os.Open(dir)
+		journalOK(t, err)
+		t.Cleanup(func() { journalOK(t, f.Close()) })
+		return f
+	}
+	files := &upgradeFormFiles{backups: pin(0700), units: pin(0755), config: pin(0700), forwarding: false}
+	write := func(dir *os.File, path string, file upgradeBackupFile) {
+		t.Helper()
+		name := filepath.Join(dir.Name(), filepath.Base(path))
+		journalOK(t, exclusive(name, []byte(file.body), os.FileMode(file.mode)))
+		journalOK(t, os.Chown(name, 0, 0))
+	}
+	for path, file := range backups {
+		write(files.backups, path, file)
+	}
+	for path, file := range live {
+		dir := files.units
+		if filepath.Dir(path) == configRoot {
+			dir = files.config
+		}
+		write(dir, path, file)
+	}
+	return files
+}
+
+func TestUpgradeFormReplacement(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root-owned fixture directories")
+	}
+	body := map[string]upgradeBackupFile{
+		unitPath(nodeUnitName):         {body: "node", mode: 0644},
+		unitPath(helperUnitName):       {body: "helper", mode: 0644},
+		configRoot + "/preflight.json": {body: "{}", mode: 0600},
+	}
+	f := pinnedUpgradeFormFixture(t, body, body)
+	for _, dir := range []*os.File{f.backups, f.units, f.config} {
+		name := helperUnitName
+		if dir == f.config {
+			name = "preflight.json"
+		}
+		path := filepath.Join(dir.Name(), name)
+		first, err := f.scan(t.Context())
+		journalOK(t, err)
+		file := body[unitPath(name)]
+		if dir == f.config {
+			file = body[configRoot+"/preflight.json"]
+		}
+		journalOK(t, exclusive(path+".new", []byte(file.body), os.FileMode(file.mode)))
+		journalOK(t, os.Rename(path+".new", path))
+		// Each scan is individually valid, but they describe different files.
+		_, _, err = f.observe(t.Context())
+		journalOK(t, err)
+		if old, live, err := f.confirm(t.Context(), first); err != ErrRecoveryRequired || old != nil || live != nil {
+			t.Fatal("accepted a replacement between observations")
+		}
 	}
 }
