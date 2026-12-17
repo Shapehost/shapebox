@@ -870,8 +870,9 @@ manifest against these SHA-256 values before creating a live configuration.
 ### Current runner pins
 
 **AWAITING a separate pin update after merge.** Do not stage a new drill
-until the reviewed merge and hashes below cover both reconnect persistence
-and [guest device placement](linux-user-workflow.md#guest-storage-placement).
+until the reviewed merge and hashes below cover reconnect persistence,
+[guest device placement](linux-user-workflow.md#guest-storage-placement)
+and the strict package installation deadline.
 The #1174 runner did not perform those checks.
 
 Set `RUNNER_SHA256` to the first row and match `runner_sha256` in the

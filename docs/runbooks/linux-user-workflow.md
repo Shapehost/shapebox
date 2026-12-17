@@ -316,8 +316,9 @@ which took 29.8 s in M3 step-3 run 3. The runner:
    directory or unit name makes the start fail; there is no second start;
 4. polls `systemctl show` with short execs (`package-install-poll-<n>`, 15 s
    exec timeout, every 5 s, at most 150 polls) until the unit leaves its running
-   states. The runner-side bound is 600 s from start (and the overall workflow
-   deadline). The guest-side `RuntimeMaxSec=660` ends a job the runner gave up on;
+   states. Each poll must start and return strictly before 600 s from job
+   dispatch. A late success is recorded as a failed observation. The overall
+   workflow deadline also applies. The guest-side `RuntimeMaxSec=660` ends a job the runner gave up on;
 5. accepts only a definite normal exit: `ExecMainCode=1`, `ExecMainStatus=0`,
    `active/exited`, `Result=success`. A nonzero exit, a signal or
    `RuntimeMaxSec` kill, a stopped unit, a `not-found` unit (vanished), a changed
@@ -333,7 +334,9 @@ which took 29.8 s in M3 step-3 run 3. The runner:
 `start_requested_at` (UTC), `start_seconds`, `elapsed_seconds`, `polls`, the
 per-state poll counts, `last_state`, `result`, `exit_code`,
 `guest_job_seconds` (from the unit's monotonic start/exit timestamps), the
-bounds and `evidence`. A failure retains the machine, the unit and its log for
+bounds and `evidence`. The offline reviewer requires the 600 s runner bound,
+660 s guest limit, 5 s poll interval and `0 <= start_seconds <= elapsed_seconds < 600`.
+Keep the runner's timing precision when retaining the receipt. A failure retains the machine, the unit and its log for
 inspection; the runner never stops, resets or restarts the job and never
 retries the install.
 

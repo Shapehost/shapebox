@@ -41,6 +41,11 @@ def check_install(job, run, package, version):
                            ActiveState='active', SubState='exited', Result='success',
                            ExecMainCode='1', ExecMainStatus='0').items():
         require(state[key] == value)
+    for key, limit in (('bound_seconds', 600), ('guest_runtime_max_seconds', 660), ('poll_interval_seconds', 5)):
+        require(type(job[key]) is int and job[key] == limit)
+    start, elapsed = job['start_seconds'], job['elapsed_seconds']
+    require(type(start) in (int, float) and type(elapsed) in (int, float))
+    require(0 <= start <= elapsed < job['bound_seconds'])
     require(type(job['polls']) is int and 1 <= job['polls'] <= 150)
     require(job['states'].keys() <= {
         'active/exited', 'activating/start', 'active/running', 'deactivating/stop-sigterm',
