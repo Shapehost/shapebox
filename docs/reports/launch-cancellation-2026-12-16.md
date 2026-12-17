@@ -221,3 +221,20 @@ container was removed. Installed recovery remains open.
 ```sh
 go test -count=3 -shuffle=on -run '^Test(SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords|FleetCanceledSnapshotRestoreRoute)$' ./internal/hostruntime
 ```
+
+## Combined verification on 17 December
+
+At `337b0796a`, after integrating the #1218 merge, three shuffled
+race-enabled runs on macOS ARM64 passed all nine executions of
+`TestPersistentLaunchContexts`, `TestPersistentLaunchBudgetNotRenewed`
+and `TestRuntimeStartUnixCancellation`. A test overlay put the temporary
+Unix socket under the job's scratch directory.
+
+The Linux ARM64 run combined the nine tests from the disconnect and
+handoff section with `TestSnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords`.
+Three shuffled runs passed all 30 executions without skips. This isolated
+container used temporary storage and only the CHOWN, DAC_OVERRIDE and
+FOWNER capabilities for fixture ownership. It had no network or host
+mounts and was removed. The handoff test calls the preparation helper
+directly. A full manager retry, installed cancellation and physical
+reclamation still need evidence for LNX-25.
