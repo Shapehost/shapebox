@@ -29,6 +29,7 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 			"forwarding static", "forwarding missing", "forwarding unloaded", "forwarding inactive",
 			"forwarding running", "forwarding pid", "forwarding enabled", "forwarding override",
 			"forwarding dropin", "forwarding late change", "unexpected forwarding",
+			"missing intent stamp", "missing helper stamp", "late inode", "late change time", "intent mismatch",
 		} {
 			t.Run("stage"+strconv.Itoa(prefix+2)+"/"+name, func(t *testing.T) {
 				f := newUpgradeFixture(t)
@@ -43,10 +44,10 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 				root, err := os.Open(dir)
 				journalOK(t, err)
 				defer root.Close()
-				original := upgradeHelperProcess{8501, 10, f.e.Generation.HelperSHA256}
+				original := upgradeHelperProcess{8501, 10, f.e.Generation.HelperSHA256, upgradeJournalStamp{Dev: 1, Ino: 100, Size: 3}}
 				proc := original
 				if prefix == 8 {
-					proc = upgradeHelperProcess{8502, 20, f.b.TargetAgentSHA256}
+					proc = upgradeHelperProcess{8502, 20, f.b.TargetAgentSHA256, upgradeJournalStamp{Dev: 1, Ino: 101, Size: 3}}
 				}
 				node := dir + nodeMemoryCgroup
 				helper := dir + helperMemoryCgroup
@@ -121,6 +122,16 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					o.forwarding.FragmentPath = "/run/systemd/system/" + networkUnitName
 				case "forwarding dropin":
 					o.forwarding.DropInPaths = "/run/override"
+				case "missing intent stamp":
+					original.executable = upgradeJournalStamp{}
+				case "missing helper stamp":
+					o.process.executable = upgradeJournalStamp{}
+				case "intent mismatch":
+					if prefix == 3 {
+						original.executable.Ino++
+					} else {
+						o.process.digest = original.digest
+					}
 				case "wrong helper":
 					o.process.digest = hash([]byte("other"))
 				case "ambiguous start":
@@ -232,6 +243,10 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 							now = f.a.ExpiresAt
 						case "journal drift":
 							delete(tail.Records, "intent.json")
+						case "late inode":
+							o.process.executable.Ino++
+						case "late change time":
+							o.process.executable.Changed.Nsec++
 						case "late process":
 							o.process.start++
 						case "cancelled":
@@ -248,7 +263,7 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 				}
 				err = r.compare(ctx, root, prior, tail)
 				switch name {
-				case "late supervisor replacement", "late certificate margin", "clock reversal", "forwarding late change":
+				case "late supervisor replacement", "late certificate margin", "clock reversal", "forwarding late change", "late inode", "late change time":
 					if calls != 2 {
 						t.Fatalf("refused before the second observation: %d calls", calls)
 					}

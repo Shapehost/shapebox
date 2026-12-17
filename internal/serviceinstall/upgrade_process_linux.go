@@ -111,5 +111,5 @@ func observeUpgradeHelper(ctx context.Context, releases, pid int, digest string)
 			return zero, ErrRecoveryRequired
 		}
 	}
-	return upgradeHelperProcess{pid: pid, start: start, digest: digest}, nil
+	return upgradeHelperProcess{pid: pid, start: start, digest: digest, executable: executable}, nil
 }

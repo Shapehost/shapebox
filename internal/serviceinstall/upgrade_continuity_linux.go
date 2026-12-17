@@ -21,6 +21,12 @@ type upgradeHelperProcess struct {
 	pid    int
 	start  uint64
 	digest string
+	// PID and start ticks survive exec, including into an identical copy.
+	executable upgradeJournalStamp
+}
+
+func (p upgradeHelperProcess) pinned() bool {
+	return p.pid > 1 && p.pid <= 1<<31-1 && p.start > 0 && p.executable.Ino != 0 && p.executable.Size > 0 && p.executable.Size <= 512<<20
 }
 
 type stoppedUpgradeUnits struct {
@@ -58,7 +64,7 @@ func stoppedUpgradeRoot(root *os.File) bool {
 }
 
 func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail) error {
-	if upgradeReviewExpired(ctx) || root == nil || r.observe == nil || r.clock == nil || r.original.pid <= 1 || r.original.start == 0 {
+	if upgradeReviewExpired(ctx) || root == nil || r.observe == nil || r.clock == nil || !r.original.pinned() {
 		return ErrRecoveryRequired
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -109,7 +115,7 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 	var identities [7]uint64
 	for pass := range 2 {
 		o, err := r.observe(ctx)
-		if err != nil || upgradeReviewExpired(ctx) || o.bootID != g.BootID || o.process.pid <= 1 || len(o.meminfo) > 65536 || len(o.nodeMemory) > 4096 {
+		if err != nil || upgradeReviewExpired(ctx) || o.bootID != g.BootID || !o.process.pinned() || len(o.meminfo) > 65536 || len(o.nodeMemory) > 4096 {
 			return ErrRecoveryRequired
 		}
 		total, err := memoryTotal([]byte(o.meminfo))
