@@ -230,3 +230,43 @@ original authorization. The retained target cannot be staged again.
 A different successor still requires its own authorization. These checks
 establish journal consistency only. Installed recovery must independently
 verify both services and the actual restored files before issuing a receipt.
+
+## Helper startup observations
+
+The [Linux fleet fixture](../../internal/serviceinstall/helper_serve_linux_test.go)
+starts the in-process helper twice with a persistent fleet, an explicit
+base profile and no guests. It waits for a successful metrics request on
+the Unix socket, verifies the fleet workspace and samples it before
+startup, while serving and after shutdown. The first run creates the
+fleet directory and profile binding. The second reopens this initialized
+workspace. Both sockets must disappear after each shutdown.
+
+The [snapshot](../../internal/serviceinstall/helper_workspace_linux_test.go)
+includes the root, relative names, empty directories, modes, UID, GID
+and streamed file bytes. Use an exclusively held fixture with trusted
+ancestors. Limits are 16,384 entries including the root, depth 64 and
+128 MiB of regular files. Unsupported objects, hard-linked files and
+detected changes during reads invalidate the observation. Samples cannot
+exclude a write reverted between observations.
+
+The [signed fixture](../../internal/serviceinstall/helper_declaration_linux_test.go)
+checks the expected manifest, version, epoch floor, executable and
+compatibility record. A false write declaration rejects the observed
+initialization and permits the unchanged restart. The signed executable
+is synthetic. It does not identify the running test process.
+
+To repeat, use a disposable Linux root container with a private writable
+/run and the [protected fixture environment](../testing/hostruntime-test-environment.md).
+Set TMPDIR to /root/tmp and SHAPEBOX_TEST_POLICY_ARTIFACTS to /root/pins.
+Use root-owned mode 0700 directories and root-owned mode 0600 copies of
+the pinned Firecracker and jailer. Run the Linux serviceinstall test binary
+with the following options and require nine passes without skips.
+
+```sh
+./serviceinstall.test -test.count=3 -test.shuffle=on -test.v \
+  -test.run '^TestHelper(ServeDrainedFleet|WorkspaceObservations|StartupSignedDeclaration)$'
+```
+
+U1 still requires a tracked declaration, CI enforcement and a rehearsal
+with the exact authenticated candidate, installed command, delegated
+cgroups and applicable runtime lanes on a representative drained workspace.

@@ -5433,3 +5433,15 @@ disposable container. Each run checked 13 forward prefixes with and
 without a retained intent, including missing and torn records and a
 pending marker. Both Linux vet configurations passed. No live upgrade,
 service health check or rollback ran. INS-01 remains open.
+
+## Helper startup observations on 17 December
+
+At `f74f6a173` the [fleet startup checks](../../design/upgrade-interruption-review.md#helper-startup-observations)
+passed three shuffled runs on Linux ARM64 without skips. The first run
+changed the empty workspace. The initialized fleet stayed unchanged
+during restart and after shutdown. A synthetic signed declaration of
+no writes rejected the first observation and accepted the second.
+The helper refused unprotected fixture inputs before the root ownership
+and permissions were corrected. Both Linux vet configurations passed
+and the disposable container was removed. No guest or installed release
+ran. INS-01 and U1 remain open.
