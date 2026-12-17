@@ -6025,3 +6025,18 @@ race runs on disposable PostgreSQL 16.16. The server stopped.
 
 The reader supplied a synthetic DNS answer and one process held the
 review. L17 still requires provider, replica, gateway and browser evidence.
+
+## Dashboard startup for customer previews on 17 December
+
+At `27569378e` the [HTTP fixture](../../design/customer-preview-domains.md#customer-http-management-and-bootstrap)
+used the customer relay initializer with a synthetic HTTPS dashboard.
+It refused a different store, mismatched origins and ports, missing
+bindings and attempts to replace an active relay. Only the reviewed
+wildcard and port were added to the dashboard form destinations.
+
+Six HTTP checks passed with the race detector on disposable PostgreSQL
+16.16. The startup and customer management tests then passed three
+shuffled runs. Both databases stopped. The HTTP preview unit tests,
+gateway race suite and integration vet passed. L17 remains open.
+The binding came from the fixture. The installed control plane still
+needs an independent assignment source and live approval service.
