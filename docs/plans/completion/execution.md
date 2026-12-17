@@ -5531,3 +5531,10 @@ refused a byte-identical reference replacement during verification. All
 21 race-test executions and six joint tests passed. Both disposable
 databases stopped and no fixture container remained. INS-46 stays open
 for independently retained evidence and installed verification.
+
+## Upgrade process continuity on 17 December
+
+At `075c1c7fa` the [helper comparison](../../design/upgrade-interruption-review.md#helper-identity-between-observations-on-17-december-2026)
+retained the executable identity across both observations. Independent
+review confirmed the correction and nine Linux executions passed.
+No service was restarted.

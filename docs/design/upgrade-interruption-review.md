@@ -340,3 +340,20 @@ without skips. Package vet passed with and without the integration tag.
 
 The caller still needs independently protected installation and backup
 pins. No installed interruption, recovery write or restart was exercised.
+
+## Helper identity between observations on 17 December 2026
+
+Independent review of `63b8c1db3` found that a process could execute an
+identical replacement between observations while retaining its PID, start
+ticks and digest. At `075c1c7fa` the reader also carries the executable
+device, inode, change time and size through the comparison. Admission
+requires the original executable identity. After helper startup the new
+identity must stay constant across both observations.
+
+The process fixture compared the observed identity with the actual
+installed file in its temporary directory. The two synthetic stages
+rejected inode and change-time drift on the second observation and
+missing identity evidence. All nine executions of the three stopped-node
+tests passed without skips, along with both package vet checks.
+Independent review confirmed the correction. This is a sampled check.
+Installed ownership and recovery still require a live rehearsal.
