@@ -196,7 +196,11 @@ python3.12 -IB "$TOOLS/lw18_inventory.py" compare \
 The command verifies each input set and refuses a repeated hostname, SMBIOS
 UUID or boot ID. Every whole disk, including spares, needs a distinct
 serial within its host and across the pair. The check
-ignores surrounding whitespace and case. Processor numbers must be unique
+ignores surrounding whitespace and case. At the top level, only a
+loop device named `loopN` with major number 7 and no serial can skip
+the disk check. Unknown or differently capitalized device types block
+the comparison. Partitions and logical volumes may appear under a disk.
+Processor numbers must be unique
 within a host and each processor record must have unambiguous fields.
 The output contains only field names and status flags.
 
