@@ -5963,3 +5963,13 @@ four administrator guards and two message tests passed. This exercises
 the [installation rule](../../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply)
 with synthetic inputs. Installed verification remains open under INS-46.
 No archive was changed.
+
+## Reopening a paired review on 17 December
+
+At `6bc89c5a0` all six joint PostgreSQL and Linux tests passed in
+52.368 seconds with race detection on the supervisor. The [retained
+record comparison](../../design/teardown-freshness.md#reopening-a-retained-paired-review-on-17-december-2026)
+required three new history challenges and refused a later authority
+outage under the same DATA lock. Linux ARM64 integration vet, four
+administrator guards and two message tests passed. INS-46 remains open
+for installed comparison and authorization before apply.

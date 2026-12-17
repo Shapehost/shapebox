@@ -842,3 +842,28 @@ do not establish authorization at apply.
 The supervisor, signing key and witness survived. The run did not test
 recovery of those authorities, a deployed operator service, or teardown
 of an installed node. No retained archive was read or changed.
+
+## Reopening a retained paired review on 17 December 2026
+
+At `6bc89c5a0` the [Linux reviewer](../../internal/nodeteardown/inventory_retained_linux.go)
+starts a new planner for a retained record. The caller supplies the
+original installation, installation plan path, record path and record
+digest independently. The planner rebuilds the blocked plan under DATA
+and repeats three history walks against the signed export. It reopens
+the record and installation plan and checks both files, the installed
+client, blocked plan and workspace history before and after the
+plan-specific challenge. The result is success or refusal. No applicable
+plan leaves the reviewer.
+
+In the [joint fixture](../../internal/nodeteardown/joint_fresh_linux_test.go)
+one exclusive lock covered record creation, a separate comparison and
+a further attempt during an authority outage. The issuer answered three
+new history challenges before the qualified plan challenge. On the last
+attempt the authority returned its previous observation with a timeout.
+The reviewer refused before requesting another signature. The fixture
+counted eight builds and sixteen drain checks across the three steps.
+
+The caller retained the local observation, installation inputs and lock.
+The fixture supplies the authority callbacks. Installed input collection
+and a fresh check immediately before apply remain open. The comparison
+cannot authorize archive changes.
