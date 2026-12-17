@@ -166,3 +166,55 @@ This comparison cannot establish installed encoder memory requirements or prove
 that a particular snapshot can be exported or restored. Admission would need
 fresh checks under placement locks. The managed publication, removal and boot
 drill remains open.
+
+The 16 December follow-up ran the readiness test three times under the
+race detector on PostgreSQL 16.16. Full maintenance refused the source.
+Drain-only maintenance accepted the same current source for comparison
+and refused it after heartbeat expiry. Compressed creation remained
+disabled even with current drain-only evidence. The operation, outbox
+and publication counts were unchanged.
+
+### Restore target comparison on 16 December 2026
+
+At `9228ff300`, a target advertising the legacy shape passed comparison
+even when the template explicitly bound a profile that the snapshot
+omitted. At `b5aac0323` the comparison also requires matching runtime
+profile digests. The PostgreSQL fixture refused the changed template and
+accepted the original after restoration. Compressed admission stays off.
+
+The [read-only comparison](../internal/machines/publication_v2_restore_readiness.go)
+checks a historical compressed publication, its completed export, backend
+and source snapshot against one proposed destination. It requires a distinct
+node with current qualification, matching artifacts, executable, runtime,
+network and resource policy, enough unreserved capacity including staging,
+and a free import slot.
+
+The [PostgreSQL 16.16 test](../internal/machines/publication_v2_restore_readiness_integration_test.go)
+passed under the race detector. A current destination passed with a stale
+source. Reserving its last CPU prevented placement and adding one CPU
+restored eligibility. A one MiB deficit in memory or staging space, drain-only
+maintenance, expired heartbeat, active import or tombstone prevented placement.
+Fresh compressed restore still refused and seven table counts stayed unchanged
+through the initial comparisons and refusal.
+
+The fixture uses synthetic nodes. It cannot establish physical separation,
+provider contents or installed decoder memory use. Project authorization,
+quota and fresh placement checks under lock are still required before import.
+
+### Decoder observations on 16 December 2026
+
+The [offline comparison](../scripts/lab/publication_decoder_evidence.py)
+expects a Go-validated release, restore command, canonical mixed v2 manifest
+and resource policy, with independent digest pins. It compares a receiving
+receipt, one full gzip extent acknowledgement and a prepared receipt
+against the terminal restore journal. The acknowledgement must match the
+command, disk, chunk index, decoded length and decoded hash. A partial write
+cannot establish that the helper accepted the extent.
+
+[Five synthetic tests](../scripts/lab/test_publication_decoder_evidence.py)
+passed. They cover receipt and pin changes, incomplete writes, process and
+cgroup changes, stale peaks, missing samples and changed memory events.
+The reported peak covers the whole node service. The fixture cannot isolate
+decoder usage, authenticate samples or prove a real import. An installed
+collector and a witnessed run with validated inputs are still required.
+Compressed admission remains disabled.

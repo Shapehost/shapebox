@@ -467,6 +467,136 @@ trusted scope. It cannot infer an installation from machine rows alone.
 Require independent installation and enrollment evidence before enabling
 delivery. The 32 retained markers remain outside this approval.
 
+The [offline enrollment comparison](../../internal/machines/teardown_installation_audit.go)
+covers one reserved ticket and one unchanged node certificate. It checks
+the issuing administrator, reservation, lifetime, redemption, CSR digest
+and certificate against independent inputs. The selected qualification
+must match the challenge, generation and receipt and precede every
+reconstructed machine admission. A later renewal for the same generation
+can coexist with that challenge. Recompute the assignments from genesis
+against the same witnessed audit head.
+
+The [mixed history fixture](../../internal/machines/teardown_installation_audit_test.go)
+checks 23 cases. A final rotation originally passed because its actor used
+the predecessor certificate. The comparison now refuses rotation and
+recovery redemption for this node. Three shuffled race runs of the
+machine package's teardown unit tests passed. These synthetic rows cannot
+establish custody of the original directory. Before use, reconcile the
+consumed ticket, authenticate the witness head, bind those inputs to the
+locked installation and supply independently verified digests at each
+refresh. The comparison has no live caller.
+
+The private v2 approval statement requires five SHA-256 digests in the
+review scope. They cover the exact plan file, installation intent,
+completion record, original DATA identity and enrollment evidence.
+Both signatures cover all five values. The audit event and subsequent
+revalidation bind the statement through its digest. Neither a missing
+digest nor a previous signature for another installation is acceptable.
+The original DATA identity must come from the locked host and directory
+under the [installer identity rules](../../internal/installer/host_identity.go).
+The fixtures supply synthetic values. Deriving these digests from
+independently verified installed records remains open.
+
+On 16 December, ten focused tests passed with race detection on
+PostgreSQL 16.16. Changing any one of the five digests invalidated each
+administrator's old signature. Both ordinary and paired reviews withheld
+the response when the completion digest changed during signing. The
+[joint fixture](../../scripts/lab/teardown-joint-test.sh) passed ordinary
+start and restart, paired, warm and four-owner comparisons on Linux
+ARM64. The temporary filesystem used byte copies for cold disks because
+it lacked reflinks. No installed teardown or archive adoption ran.
+
+The [original installation comparison](../../internal/nodeteardown/inventory_installation_linux.go)
+checks the exact installer plan bytes, enrolled node and completed journal
+against independently retained inputs under the ordinary planner's DATA
+lock. It rechecks exclusion before rereading the journal after the final
+planner reconstruction. The DATA digest covers the original path and
+snapshot identity, including the original boot, mount and device numbers.
+A new boot may renumber the device or mount when machine, filesystem UUID
+and inode still agree. On success the comparison returns the matched node, plan digest,
+journal hashes and original DATA digest. Failure returns an empty value.
+
+The [Linux fixture](../../internal/nodeteardown/inventory_installation_linux_test.go)
+passed 19 cases and a separately encoded Python digest example in three
+shuffled runs. The fixture used a real directory lock, synthetic host
+observations and a simulated prior boot. No service was installed. The
+private comparison still needs an independent source for the original
+records, enrollment reconciliation and integration with both approval
+refresh paths. It cannot authorize removal or account for the 32 markers.
+
+The [enrollment digest](../../internal/machines/teardown_enrollment.go)
+uses the issuing administrator's inspection of the original consumed
+ticket. Run that inspection outside the inventory transaction. Require
+the independently retained issuance details, signed certificate request,
+certificate fingerprint and selected historical qualification. The
+digest includes the expiry and consumption instants in microseconds and
+the observed revocation state. A subsequent revocation changes the digest.
+The audit tip is bound separately because the export advances it.
+
+The [PostgreSQL test](../../internal/machines/teardown_enrollment_integration_test.go)
+used disposable issuance, redemption and revocation with a synthetic
+qualification. Changing the challenge in both the scope and the pin
+originally let the old receipt pass. The evidence now retains the node
+and challenge selected by the database lookup and refuses that change.
+Twelve focused tests passed with race detection on PostgreSQL 16.16.
+The digest alone cannot verify the witnessed chain or the original
+directory. Joining those observations at each approval refresh, including
+the paired-only history, and installed verification remain open.
+
+### Cold snapshot history for one installation
+
+At `9228ff300`, the paired comparison ignored a successful stop from
+the reviewed node when its target had no deletion record. At `2d9edc063`
+the shared lifecycle reader requires that stop to match a reviewed
+machine. The paired fixture refused the unassigned stop and accepted
+an unrelated node's stop for an unrelated machine. Ten selected tests
+passed under the race detector on PostgreSQL 16.16 at `b5aac0323`,
+including both the ordinary assignment and paired enrollment histories.
+This does not establish installed ownership or permit removal.
+
+The [private comparison](../../internal/machines/teardown_paired_audit.go)
+replays the chain from genesis to a supplied witness tip. It checks the
+selected enrollment and qualification before comparing machine owners,
+projects, operations, capture sources and fork origins. Snapshot completion
+rows commit to results, so the comparison uses reconstructed result hashes
+and keeps command hashes separate. A paired-only history cannot stand in
+for an ordinary assignment. Checkpoint activity involving the reviewed
+node or machines requires separate review.
+
+The [PostgreSQL fixture](../../internal/machines/teardown_paired_audit_integration_test.go)
+used restricted-reader rows from a mixed-owner rehearsal. The original
+chain lacked enrollment and failed comparison. A simulated enrollment
+and qualification prefix with a recomputed witness passed. The test
+also refused conflicting snapshot results, warm activity, damage and
+checkpoint holds at revocation. Fifteen focused tests passed with race
+detection on PostgreSQL 16.16. This fixture supplies neither an independent
+witness nor an independent stop digest. Both approval refreshes still need
+to join the original locked directory with issuer evidence for that same
+installation. No archive or removal authority changed.
+
+### Comparing installation evidence at each refresh
+
+The [private source](../../internal/machines/teardown_installation_source.go)
+checks the independently retained review revision before and after each
+comparison. It requires the [local observation](../../internal/teardownproof/installation.go)
+to match the node, plan digest, file hash, intent, completion and original
+DATA identity. It reconciles the consumed ticket again using the selected
+qualification. A previous match cannot carry a later call through revocation.
+
+Three shuffled Linux ARM64 runs passed all 19 original installation cases,
+including empty output on failed comparisons. The PostgreSQL 16.16 race
+run passed 15 selected tests. The enrollment test used a real disposable
+ticket with simulated local and qualification observations. Ten repeat-read
+cases refused changed inputs, cancellation or observer failure. A separate
+read after revocation also failed.
+
+These tests exercised the two ends separately. The observer still needs
+authenticated transport, a live directory lock and fresh issuer reconstruction
+against the independently witnessed history. Before export that history ends
+at the approved tip. After export it must include the exact authorized
+successor. Neither approval path currently invokes this source in production.
+Each installation still needs its own two administrators and its own review.
+
 ### Two administrators for each export
 
 The owner requires **two distinct active platform administrators** to
@@ -1129,3 +1259,25 @@ The focused race run passed ten top-level tests with disposable PostgreSQL
 16.16, including two-administrator release, mixed owners, paired review
 and issuer snapshot changes. The clock cases use an injected clock.
 Installed timekeeping and apply-time freshness remain unverified.
+
+### Cold history exclusions on 17 December
+
+At `c357e517b`, the [paired comparison](../../internal/machines/teardown_paired_audit.go)
+refuses reboot retirement, collection and repair for a reviewed machine.
+The [audit schema](../../internal/audit/actions.go) records collection
+admission by the user. It emits no node completion for this action. The
+fixture also rejects a fabricated node completion as malformed input.
+Attributing an unassigned machine to a node still requires SQL evidence
+and an independent witness. Restore admissions identify the machine in the
+publication event details. Missing or malformed attribution blocks the
+comparison. Restore aborts and failures name the machine directly.
+
+The [enrollment fixture](../../internal/machines/teardown_paired_audit_integration_test.go)
+adds 17 cases, including unrelated machine activity, publication creation
+and root registration. These last two events alone do not establish a
+restore or retirement. Fourteen focused tests passed three times with
+race detection and PostgreSQL 16.16. Five Linux ARM64 tests passed three
+times, including original installation review and paired revalidation.
+These results cover private review only. The installed teardown still
+requires independent witnesses and fresh administrator checks for each
+installation under its original DATA lock.
