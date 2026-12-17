@@ -513,3 +513,23 @@ traffic batch, discard pending bytes on refusal and release only the
 matching attachment after the node acknowledges closure. The dedicated
 connection fixture does not establish HTTP/2 multiplexing behavior or
 gateway coordination.
+
+## Independent withdrawal during a stream
+
+The [PostgreSQL stream test](../../internal/machines/preview_customer_stream_integration_test.go)
+creates a route, completes discovery, consumes a browser ticket and
+attaches the session. It derives the TLS hostname from the project,
+machine and request key. The earliest assignment, proof, session or
+attachment expiry bounds the stream.
+
+After a request and response, one case revokes the route while the
+customer proof stays valid. The other withdraws the reservation while
+the original attachment still passes its own check. Each case requires
+the expected verifier to refuse within its deadline, cancellation of the
+attachment and EOF at both ends. The fixture then releases the exact
+attachment and checks that no live row remains.
+
+The fixture supplies DNS evidence, operator signatures, a test CA and
+a guest pipe. It pins the reservation generation in memory. Production
+still needs a durable route association, gateway integration, node
+closure acknowledgement and a browser test on an installed deployment.

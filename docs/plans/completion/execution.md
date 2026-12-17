@@ -5825,3 +5825,11 @@ entry test refused unavailable service observations after four issuer
 reads. Twelve fixture tests passed three shuffled runs and both Linux
 ARM64 vet checks passed. S08 still needs an installed interruption and
 rollback. No live service was changed.
+
+## Customer preview withdrawal on 17 December
+
+At `8d1078ab6` the [stream cases](../../design/customer-preview-domains.md#independent-withdrawal-during-a-stream),
+customer withdrawal and browser attachment tests passed three shuffled
+runs with PostgreSQL 16.16 and race detection. The preview origin,
+gateway and relay suites also passed with race detection. The fixture
+kept the unaffected authority valid in each case. L17 remains open.
