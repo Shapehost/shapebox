@@ -33,11 +33,15 @@ def main():
     other = "/v1/projects/" + f["other"]
     assert get("/v1/version", 404)["error"] == "not_found"
     assert get(base + "/machines?limit=1&limit=2", 400)["error"] == "query_not_supported"
-    assert len(get(base + "/machines")["machines"]) == 1
+    machines = get(base + "/machines")["machines"]
+    assert len(machines) == 1
+    assert machines[0]["id"] == f["machine"] and machines[0]["project_id"] == f["project"]
+    assert get(other + "/machines")["machines"] == []
     operation = "/operations/" + f["operation"]
     record = get(base + operation)
     assert record["ID"] == f["operation"] and record["ProjectID"] == f["project"]
     assert {"Revision", "Status", "DesiredState", "ObservedState"} <= record.keys()
+    assert get(other + operation, 404)["error"] == "not_found"
     assert get("/v1/projects/foreign" + operation, 404)["error"] == "not_found"
 
     route = "/machines/" + f["machine"] + "/previews/" + f["route"]
