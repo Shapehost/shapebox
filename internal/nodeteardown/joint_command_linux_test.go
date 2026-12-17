@@ -17,6 +17,7 @@ import (
 	"github.com/shapehost/shapebox/internal/nodeclient"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
+	"golang.org/x/sys/unix"
 )
 
 // The command inbox belongs to a private copy of the enrolled client.
@@ -71,11 +72,17 @@ func TestJointCommand(t *testing.T) {
 			t.Fatal("command requires the accepted qualification", err)
 		}
 	}
-	scanner := bufio.NewScanner(os.Stdin)
+	// Reopen the supervisor pipe with independent flags. A stalled reply
+	// must release DATA even if the supervisor keeps its writer open.
+	replies, err := os.OpenFile("/proc/self/fd/0", os.O_RDONLY|unix.O_NONBLOCK, 0)
+	must(err)
+	defer replies.Close()
+	must(replies.SetReadDeadline(time.Now().Add(39 * time.Second)))
+	scanner := bufio.NewScanner(replies)
 	scanner.Buffer(nil, 1<<20)
 	var done jointtest.CommandRequest
 	must(p.withInitialClient(ctx, host, q.NodeID, func(expected initialClientPin, current func() bool) error {
-		cfg := jointCommandConfig(t, ctx, &p, host, jointtest.ClientPin(expected), input.Challenge)
+		cfg, dir := jointCommandConfig(t, ctx, &p, host, jointtest.ClientPin(expected), input.Challenge)
 		receive := func(v any) {
 			t.Helper()
 			if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), v) != nil {
@@ -93,12 +100,12 @@ func TestJointCommand(t *testing.T) {
 			_, err := fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, v))
 			must(err)
 		}
-		calls := startJointCommandServer(t, cfg, jointtest.ClientPin(expected))
-		runJointHeartbeat(t, ctx, cfg, jointtest.ClientPin(expected), calls, send, receive, q, input.Public, input.Challenge, input.Receipt)
+
+		hb := prepareJointHeartbeat(t, ctx, cfg, jointtest.ClientPin(expected), q, input.Public, input.Challenge, input.Receipt)
+		done = runJointWorker(t, ctx, dir, cfg, jointtest.ClientPin(expected), hb, send, receive)
 		if first {
 			return nil
 		}
-		done = runJointCommands(t, ctx, cfg, jointtest.ClientPin(expected), calls, send, receive)
 		after, err := hostruntime.VerifyAcceptedQualificationGenerationAt(ctx, workspace, q.FleetProfile, q.NodeID, input.Public, input.Challenge, input.Receipt)
 		if err != nil || after != generation {
 			t.Fatal("qualification changed during command delivery", err)
@@ -114,7 +121,13 @@ func TestJointCommand(t *testing.T) {
 	must(err)
 }
 
-func jointCommandConfig(t *testing.T, ctx context.Context, p *planner, host Host, pin jointtest.ClientPin, challenge string) nodeclient.Config {
+func jointServiceState(t *testing.T, data string) string {
+	t.Helper()
+	guardedComposedPaths(t, data)
+	return data + "-qualified/service-agent"
+}
+
+func jointCommandConfig(t *testing.T, ctx context.Context, p *planner, host Host, pin jointtest.ClientPin, challenge string) (nodeclient.Config, *os.File) {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -125,7 +138,25 @@ func jointCommandConfig(t *testing.T, ctx context.Context, p *planner, host Host
 	const root = serviceinstall.TeardownConfigRoot
 	cfg, err := nodeclient.LoadConfig(root + "/node.json")
 	must(err)
-	dir := t.TempDir()
+	// Only the worker gets this directory descriptor. Neither DATA nor
+	// the private /var/lib mount becomes searchable by the service account.
+	state := jointServiceState(t, host.DataDir)
+	dir := filepath.Dir(state)
+	if challenge == "" {
+		must(os.Mkdir(dir, 0700))
+		must(os.Chmod(dir, 0711))
+	}
+	fd, err := p.fs.openDir(dir)
+	must(err)
+	parent := os.NewFile(uintptr(fd), dir)
+	t.Cleanup(func() { parent.Close() })
+	var st unix.Stat_t
+	must(unix.Fstat(fd, &st))
+	if st.Mode != unix.S_IFDIR|0711 || st.Uid != 0 || st.Gid != 0 {
+		t.Fatal("unexpected worker directory")
+	}
+	const child = "/proc/self/fd/3/"
+
 	copyCA := func(name, want string) (string, []byte) {
 		t.Helper()
 		raw, err := ReadProtectedFile(filepath.Join(root, name), maxConfigFile)
@@ -133,21 +164,23 @@ func jointCommandConfig(t *testing.T, ctx context.Context, p *planner, host Host
 			t.Fatal("unexpected command trust root", err)
 		}
 		path := filepath.Join(dir, name)
-		must(os.WriteFile(path, raw, 0600))
-		return path, raw
+		if challenge == "" {
+			must(os.WriteFile(path, raw, 0600))
+			must(os.Chmod(path, 0644))
+		}
+		got, err := ReadProtectedFile(path, maxConfigFile)
+		if err != nil || !bytes.Equal(got, raw) {
+			t.Fatal("worker CA mismatch", err)
+		}
+		return child + name, raw
 	}
 	cfg.ServerCAFile, _ = copyCA("server-ca.pem", p.ip.ServerCA.SHA256)
 	nodeCA, ca := copyCA("node-ca.pem", p.ip.NodeCA.SHA256)
 	cfg.NodeCAFile = nodeCA
-	cfg.StateDirectory = filepath.Join(filepath.Dir(jointInstallPath(t, os.Getenv("SHAPEBOX_TEST_JOINT_DIR"))), "qualified-state")
-	cfg.TicketFile = filepath.Join(dir, "absent")
+	cfg.StateDirectory = child + "service-agent"
+	cfg.TicketFile = child + "absent"
 	if challenge != "" {
-		// Reopen the private state across a process boundary. Never seed the
-		// resumed client from the enrolled copy or provision a second ticket.
-		raw, err := ReadProtectedFile(filepath.Join(cfg.StateDirectory, "identity.json"), maxIdentity)
-		if err != nil {
-			t.Fatal(err)
-		}
+		raw := jointSavedIdentity(t, state)
 		defer clear(raw)
 		var pending struct {
 			NodeID        string `json:"node_id"`
@@ -165,9 +198,9 @@ func jointCommandConfig(t *testing.T, ctx context.Context, p *planner, host Host
 		if pending.NodeID != pin.NodeID || pending.Sequence != 1 || !q.Started || q.Challenge.ID != challenge || len(q.Receipt) != 0 || len(q.Accepted) != 0 {
 			t.Fatal("missing durable interrupted challenge")
 		}
-		return cfg
+		return cfg, parent
 	}
-	must(os.Mkdir(cfg.StateDirectory, 0700))
+	must(os.Mkdir(state, 0700))
 
 	identity, err := pinServiceIdentity(ctx, p.fs, p.layout, host)
 	must(err)
@@ -178,13 +211,14 @@ func jointCommandConfig(t *testing.T, ctx context.Context, p *planner, host Host
 	if got, ok := jointIdentityPin(raw, ca, cfg.ExpectedNodeID, cfg.ServerURL, p.ip.ServerCA.SHA256); !ok || got != pin {
 		t.Fatal("unexpected command client")
 	}
-	path := filepath.Join(cfg.StateDirectory, "identity.json")
+	path := filepath.Join(state, "identity.json")
 	must(os.WriteFile(path, raw, 0600))
-	copied, err := os.ReadFile(path)
-	must(err)
+	must(os.Chown(path, int(serviceinstall.UID), int(serviceinstall.GID)))
+	must(os.Chown(state, int(serviceinstall.UID), int(serviceinstall.GID)))
+	copied := jointSavedIdentity(t, state)
 	defer clear(copied)
 	if !bytes.Equal(raw, copied) || !identity.matches(ctx) {
 		t.Fatal("command client copy differs from original")
 	}
-	return cfg
+	return cfg, parent
 }

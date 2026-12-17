@@ -67,6 +67,7 @@ trap 'engine rm -f "$cid" >/dev/null' EXIT
 COPYFILE_DISABLE=1 tar cf - hostruntime.test nodeteardown.test hostruntime nodeteardown |
   engine exec -i -w /tmp "$cid" tar xf -
 engine exec "$cid" sh -ec 'head -c 16 /dev/urandom | od -An -tx1 | tr -d " " > /etc/machine-id'
+engine exec -w /tmp "$cid" chmod 0755 nodeteardown.test
 engine exec -i -w /tmp "$cid" "$binary" -test.run="^${fixture}$" -test.v -test.timeout=150s
 CHILD
 chmod 700 "$tmp/child"
