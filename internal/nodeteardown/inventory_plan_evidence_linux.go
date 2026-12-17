@@ -78,8 +78,8 @@ func (p *planner) pairedInstallationMatches(candidate Plan, original teardownpro
 
 // Compare a new locked review with the retained candidate before asking
 // for a plan-specific observation. Neither response grants apply authority.
-func (p *planner) confirmPairedPlan(ctx context.Context, host Host, installPath, recordPath string, recordPin [32]byte, candidate Plan, original teardownproof.Installation, retained pairedPlanEvidence, refresh pairedInventoryRevalidation, current inventoryAuthority, fetch func(context.Context, [32]byte, teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error)) error {
-	if p == nil || p.pairedOutput == nil || p.pairedOutput.root == nil || ctx == nil || fetch == nil || candidate.Host != host || !p.pairedInstallationMatches(candidate, original) {
+func (p *planner) confirmPairedPlan(ctx context.Context, host Host, installPath, recordPath string, recordPin [32]byte, original teardownproof.Installation, refresh pairedInventoryRevalidation, current inventoryAuthority, fetch func(context.Context, [32]byte, teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error)) error {
+	if p == nil || p.pairedOutput == nil || p.pairedOutput.root == nil || ctx == nil || fetch == nil || ctx.Err() != nil || !p.installationLockMatches(host) {
 		return errInventoryPreview
 	}
 	// Both paths and the independently retained record digest come from
@@ -92,6 +92,16 @@ func (p *planner) confirmPairedPlan(ctx context.Context, host Host, installPath,
 		return errInventoryPreview
 	}
 	defer record.close()
+	// Derive the candidate and binding from this descriptor. A prior
+	// decode by the caller cannot stand in for the locked comparison.
+	raw, err := record.contents(ctx)
+	if err != nil {
+		return errInventoryPreview
+	}
+	candidate, retained, err := p.reopenPairedRecord(raw, recordPin, original)
+	if err != nil || candidate.Host != host || !record.matches(ctx) {
+		return errInventoryPreview
+	}
 	reviewedFile := func() bool {
 		raw, err := record.contents(ctx)
 		return err == nil && sha256.Sum256(raw) == recordPin && matchesPairedRecord(raw, candidate, retained) && record.matches(ctx)

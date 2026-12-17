@@ -229,9 +229,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 		}
 		cases := []comparison{
 			{"stable", 3, 1, 3},
-			// Seventeen extra rebuilds. The reordered receipt stops one rebuild
+			// Eighteen extra rebuilds. The reordered receipt stops one rebuild
 			// before its scan, so explicitly test that scan in isolation too.
-			{"fresh comparison", 3, 18, 20},
+			{"fresh comparison", 3, 19, 21},
 			{"crossed deletion receipts", 1, 0, 0},
 			{"authority drift", 3, 0, 2},
 		}
@@ -379,42 +379,78 @@ func jointComparator(t *testing.T, history jointHistory) {
 					installPath := dir + "/install.json"
 					recordPath := dir + "/record/review"
 					suppliedPin := wrong
-					confirm := func(expected pairedPlanEvidence) error {
-						return p.confirmPairedPlan(ctx, host, installPath, recordPath, suppliedPin, candidate, originalInstall, expected, *review.pairedRefresh, authority, fetch)
+					confirm := func() error {
+						return p.confirmPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, *review.pairedRefresh, authority, fetch)
 					}
-					if confirm(retained) != errInventoryPreview || refreshes != 6 {
+					if confirm() != errInventoryPreview || refreshes != 6 {
 						t.Fatal("wrong review pin reached authority")
 					}
 					suppliedPin = recordPin
 					savedRecord := recordPath + ".original"
 					must(os.Rename(recordPath, savedRecord))
-					if confirm(retained) != errInventoryPreview || refreshes != 6 {
+					if confirm() != errInventoryPreview || refreshes != 6 {
 						t.Fatal("missing review reached authority")
 					}
-					must(os.Rename(savedRecord, recordPath))
-					validInstall := originalInstall
-					originalInstall = replaced
-					if confirm(wrongEvidence) != errInventoryPreview || refreshes != 6 {
-						t.Fatal("wrong DATA identity reached authority")
+					writeReplacement := func(raw []byte) {
+						t.Helper()
+						locked()
+						must(WritePlanFile(recordPath, raw, ForbiddenOutputRoots(host.DataDir)))
+						if !bytes.Equal(readPairedRecord(t, dir), raw) {
+							t.Fatal("replacement changed review bytes")
+						}
 					}
+					// Give each replacement its own matching whole-file pin.
+					validInstall := originalInstall
+					for _, tc := range []struct {
+						name         string
+						raw          []byte
+						installation teardownproof.Installation
+					}{
+						{"forged commitment", forged, validInstall},
+						{"wrong DATA identity", wrongRecord, replaced},
+					} {
+						writeReplacement(tc.raw)
+						suppliedPin = sha256.Sum256(tc.raw)
+						originalInstall = tc.installation
+						if confirm() != errInventoryPreview || refreshes != 6 {
+							t.Fatal(tc.name, "reached authority")
+						}
+						must(os.Remove(recordPath))
+					}
+					must(os.Rename(savedRecord, recordPath))
+					suppliedPin = recordPin
 					originalInstall = validInstall
 					scope := p.pairedOutput
 					p.pairedOutput = nil
-					if confirm(retained) == nil || refreshes != 6 {
+					if confirm() == nil || refreshes != 6 {
 						t.Fatal("detached review reached authority")
 					}
 					p.pairedOutput = scope
-					changed := retained
-					changed.binding.Plan[0] ^= 1
-					if confirm(changed) == nil || refreshes != 6 {
-						t.Fatal("changed plan reached authority")
+					// Replace the record during the first rebuild. Even identical
+					// bytes must not carry the original descriptor into a challenge.
+					rebuild := scope.rebuild
+					scope.rebuild = func() bool {
+						if !rebuild() {
+							t.Fatal("first review rebuild failed")
+						}
+						must(os.Rename(recordPath, savedRecord))
+						writeReplacement(record)
+						return true
+					}
+					priorChecks, priorDrains := checks, drains
+					refusal := confirm()
+					scope.rebuild = rebuild
+					locked()
+					must(os.Rename(savedRecord, recordPath))
+					if refusal != errInventoryPreview || refreshes != 6 || checks != priorChecks+1 || drains != priorDrains+2 {
+						t.Fatal("wrong pre-challenge refusal boundary", refusal, refreshes, checks-priorChecks, drains-priorDrains)
 					}
 					// A semantically identical plan encoded differently must fail
 					// before consuming any authority challenge.
 					originalPath := installPath
 					installPath = dir + "/compact.json"
 					must(WritePlanFile(installPath, dvJSON(t, ip), ForbiddenOutputRoots(host.DataDir)))
-					if confirm(retained) != errInventoryPreview || refreshes != 6 {
+					if confirm() != errInventoryPreview || refreshes != 6 {
 						t.Fatal("compact plan reached authority")
 					}
 					installPath = originalPath
@@ -422,11 +458,11 @@ func jointComparator(t *testing.T, history jointHistory) {
 					// owner must stop the check before any request is sent.
 					extra := ws + "/fleet/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 					must(os.Mkdir(extra, 0700))
-					if confirm(retained) != errInventoryPreview || refreshes != 6 {
+					if confirm() != errInventoryPreview || refreshes != 6 {
 						t.Fatal("unreviewed owner reached plan challenge")
 					}
 					must(os.Remove(extra))
-					must(confirm(retained))
+					must(confirm())
 					liveFetch := fetch
 					// Neither the last successful plan response nor a lost connection
 					// can establish authority for a new check under the same DATA lock.
@@ -443,7 +479,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 							}
 							return accepted.Observation, accepted.Signature, nil
 						}
-						if confirm(retained) != errInventoryPreview || calls != 1 || refreshes != 7 {
+						if confirm() != errInventoryPreview || calls != 1 || refreshes != 7 {
 							t.Fatal("invalid follow-up plan check", offline)
 						}
 					}
@@ -456,13 +492,13 @@ func jointComparator(t *testing.T, history jointHistory) {
 						must(os.Mkdir(extra, 0700))
 						return reply, sig, nil
 					}
-					if confirm(retained) != errInventoryPreview || refreshes != 8 {
+					if confirm() != errInventoryPreview || refreshes != 8 {
 						t.Fatal("new fleet owner across signed response accepted")
 					}
 					locked()
 					must(os.Remove(extra))
 					fetch = liveFetch
-					must(confirm(retained))
+					must(confirm())
 					if refreshes != 9 {
 						t.Fatal("restored fleet did not obtain a new signature")
 					}
@@ -489,8 +525,8 @@ func jointComparator(t *testing.T, history jointHistory) {
 						}
 						return reply, sig, nil
 					}
-					priorChecks, priorDrains := checks, drains
-					refusal := confirm(retained)
+					priorChecks, priorDrains = checks, drains
+					refusal = confirm()
 					// The initial scan succeeded. The second rebuild must
 					// refuse before another scan. Check the same history
 					// independently while the timestamp is still changed.
@@ -502,7 +538,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 						t.Fatal("reordered snapshot history accepted", refusal, refreshes)
 					}
 					fetch = liveFetch
-					must(confirm(retained))
+					must(confirm())
 					if refreshes != 11 {
 						t.Fatal("restored journal did not obtain a new signature")
 					}
@@ -522,14 +558,14 @@ func jointComparator(t *testing.T, history jointHistory) {
 						}
 						return reply, sig, nil
 					}
-					refusal = confirm(retained)
+					refusal = confirm()
 					locked()
 					must(os.Rename(saved, installPath))
 					if refusal != errInventoryPreview || refreshes != 12 {
 						t.Fatal("replacement accepted", refusal, refreshes)
 					}
 					fetch = liveFetch
-					must(confirm(retained))
+					must(confirm())
 					if refreshes != 13 {
 						t.Fatal("restored original plan was not confirmed")
 					}
@@ -540,21 +576,18 @@ func jointComparator(t *testing.T, history jointHistory) {
 						must(err)
 						locked()
 						must(os.Rename(recordPath, savedRecord))
-						must(WritePlanFile(recordPath, record, ForbiddenOutputRoots(host.DataDir)))
-						if !bytes.Equal(readPairedRecord(t, dir), record) {
-							t.Fatal("replacement changed review bytes")
-						}
+						writeReplacement(record)
 						return reply, sig, nil
 					}
 					priorChecks, priorDrains = checks, drains
-					refusal = confirm(retained)
+					refusal = confirm()
 					locked()
 					must(os.Rename(savedRecord, recordPath))
 					if refusal != errInventoryPreview || refreshes != 14 || checks != priorChecks+1 || drains != priorDrains+2 {
 						t.Fatal("wrong review replacement refusal boundary", refusal, refreshes, checks-priorChecks, drains-priorDrains)
 					}
 					fetch = liveFetch
-					must(confirm(retained))
+					must(confirm())
 					if refreshes != 15 {
 						t.Fatal("restored review did not obtain a new signature")
 					}
