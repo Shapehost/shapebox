@@ -316,3 +316,23 @@ including 20 paired cases per run. These checks cover only the
 The same test parent controls the database, signers and witness.
 Production key custody, authenticated delivery, installed tests and
 freshness at apply time remain open.
+
+## Installation review integration on 17 December
+
+At `5fd8ec6e0` the joint runner passed the ordinary, paired, warm and
+four-owner tests. Eight PostgreSQL 16.16 tests passed three shuffled
+runs with race detection. They covered separate administrator approvals,
+mixed snapshot ownership, issuer snapshots, revalidation windows and
+paired release. The disposable servers stopped after the runs.
+
+The first standalone Linux run lacked the reboot contract fixture.
+After including the tracked JSON at its package-relative path, all three
+node tests passed three times. They checked required inventory authority,
+unused requests and paired revalidation. The paired message test, four
+administrator audit guards and five race-enabled CLI audit checks passed.
+Thirty Python tests covered boot summaries, baseline replay and restart
+cleanup.
+
+These checks used synthetic histories. They do not assign the retained
+archives to an installation or authorize any teardown. Original evidence,
+independent custody and installed revalidation are still required.
