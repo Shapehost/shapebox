@@ -120,6 +120,12 @@ shapebox node teardown-apply --check \
 runs every identity check. It then stops before writing anything (`"status":
 "checked"`). Run the same command without `--check` to apply.
 
+Before a fresh apply or resume writes anything, it also locks
+`/etc/systemd/system` exclusively. If another installation or rollback
+review holds the directory, apply reports `installer_lock_busy`. Wait for
+that operation to finish and check the plan again. Read-only checks and
+verification of a completed receipt do not take this second lock.
+
 What apply refuses, before it changes anything:
 
 - a plan file whose SHA-256 is not `--plan-sha256` (`plan_sha256_mismatch`), or a

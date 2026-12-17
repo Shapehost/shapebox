@@ -862,3 +862,27 @@ the last group read. Each case returned a recovery refusal with no file
 results. All 60 locked backup cases passed three shuffled Linux ARM64
 runs. Unit and group observations were synthetic. A transition that
 begins after sampling still requires exclusive service control.
+
+## Cooperating service operations on 17 December 2026
+
+At `9bfb8177d` [installation and replay](../../internal/serviceinstall/apply.go),
+[teardown writers](../../internal/nodeteardown/apply_linux.go) and
+[stopped rollback review](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+take an exclusive nonblocking lock on the system unit directory after
+DATA. The diagnostic then locks the forwarding configuration directory.
+It compares the caller's pins with independently locked descriptors and
+checks the mount, directory identity and exclusive lock at each root
+check. DATA and configuration still require mode 0700.
+
+In the isolated rollback fixture an installer using another DATA root
+blocked review before the first issuer read. Conversely, both issuer
+challenges found the unit and configuration locks held. A competing
+installer released its own DATA lock after refusal. Both shared paths
+were available after the diagnostic refused for missing systemd.
+The teardown fixture checked contention before a fresh write and on
+resume, exclusive ownership before the receipt, release after interruption
+and success, and read-only checks during contention.
+
+These locks coordinate callers sharing the same directory inode.
+Direct systemd commands, other writers and mount changes still require
+external control. Installed rollback remains unverified.
