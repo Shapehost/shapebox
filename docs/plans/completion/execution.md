@@ -5220,3 +5220,14 @@ checks, preview store tests and role-split backup and restore. The
 temporary databases stopped. Eleven selected gateway, origin and relay
 tests passed three race runs. No public DNS change, live gateway or
 browser qualification was involved. L17 remains open.
+
+## Selected Android campaign evidence on 17 December
+
+At `5f36441fe` the [cycle checker](../../lab-qualification-report-template.md#optional-offline-check-of-cycle-rows)
+reported the selected host B pilot separately from a later complete
+100-cycle run. The old checker rejected the new optional selection.
+All 14 tests passed on Python 3.9 and 3.12. Runs on another host, a
+different mobile configuration, a later pilot and two partial runs
+could not establish the ordered pair. The fixtures used synthetic rows
+and opened no receipts. Android node qualification, registration and
+installed cycles remain open.
