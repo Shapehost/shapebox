@@ -78,6 +78,36 @@ WebSocket ingress checks, independent cookies, and header and redirect
 filtering. Forbid arbitrary upstream URLs, raw TCP and host overrides. If
 these conditions cannot be met, leave preview on the existing gateway.
 
+## Preview attachment checks
+
+The [shared gateway](../../internal/previewgateway/attachment.go) checks the
+current session, route and attachment before each write to the guest and
+after each guest read, in batches of at most 32 KiB. It clears refused
+guest bytes before returning an error. A write that already sent a prefix
+returns the number of bytes sent and fails the remaining batch. The 64 MiB
+budget still covers both directions together.
+
+Idle checks run every 500 ms. Each traffic or idle check has a 500 ms
+deadline. A timeout cancels the request even if the store has yet to
+return. A separate timer enforces the last lease acknowledged by the
+node, even when the relay sets a later socket write deadline. A renewal
+must finish before that lease expires. Cleanup joins outstanding work.
+
+Each check adds a database
+transaction. Measure latency and database load under the planned workload
+before using these results for capacity estimates.
+
+After a successful open, the [relay](../../internal/previewrelay/broker.go)
+requires a close acknowledgement from the same node connection for that
+attachment. A draining owner can still answer. A replacement cannot.
+A terminal close consumes the owner record even when the relay is busy.
+Local capacity returns on cleanup, but a missing acknowledgement leaves
+the database lease charged until expiry.
+
+The checks cover the guest connection. They cannot recall bytes already
+passed to HTTP buffering or a network write. Customer domain proof and
+certificate checks still need integration with the installed gateway.
+
 ## Disconnects and acceptance
 
 Preserve the [browser close contract](../operator/stream-close-reasons.md).

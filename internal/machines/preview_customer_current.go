@@ -1,0 +1,61 @@
+package machines
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/previeworigin"
+)
+
+// customerProofCurrent checks a pinned receipt for one reviewed TLS selection.
+// It cannot establish current operator approval or authorize a route. Until
+// a separate freshness policy exists, never extend proof use beyond the
+// challenge window. Each check has a bounded wait even before a TLS timeout.
+func (s *Store) customerProofCurrent(ctx context.Context, a customerPreviewAssignment, b customerReservation, receipt [32]byte, project, origin string, generation int64) bool {
+	if ctx.Err() != nil || receipt == [32]byte{} || a.Installation == [32]byte{} ||
+		!commandID.MatchString(project) || !commandID.MatchString(b.BindingID) ||
+		generation <= 0 || generation != b.Generation || generation > 1<<53-1 {
+		return false
+	}
+	registration, err := previeworigin.CustomerRegistration(a.Dashboard, a.Shared, origin)
+	if err != nil || !a.matches(a.Installation, a.Dashboard, a.Shared, project, origin, registration, generation) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
+	if err != nil {
+		return false
+	}
+	defer tx.Rollback()
+
+	// Never queue a handshake behind a writer. Read under a fresh statement
+	// snapshot after the shared lock succeeds, as in the withdrawal path.
+	var locked bool
+	if err = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))", "preview-project:"+project).Scan(&locked); err != nil || !locked {
+		return false
+	}
+	commitment := a.commitment(b.BindingID)
+	var verified, expires int64
+	err = tx.QueryRowContext(ctx, `SELECT p.verified_at,p.expires_at
+ FROM preview_customer_reservations r JOIN preview_customer_proofs p USING(binding_id)
+ WHERE r.project_id=$1 AND r.installation=$2 AND r.binding_id=$3 AND r.generation=$4
+ AND r.origin=$5 AND r.registration=$6 AND r.assignment_hash=$7 AND p.receipt_digest=$8
+ AND r.generation=(SELECT max(generation) FROM preview_customer_reservations WHERE project_id=$1)
+ AND NOT EXISTS (SELECT FROM preview_customer_withdrawals WHERE binding_id=r.binding_id)`,
+		project, a.Installation[:], b.BindingID, generation, origin, registration, commitment[:], receipt[:]).Scan(&verified, &expires)
+	if err != nil || expires > a.Expires.Unix() {
+		return false
+	}
+
+	// Charge the final query and transaction round trip to the remaining
+	// window. A delayed response must not make an expired receipt usable.
+	start := time.Now()
+	var checked time.Time
+	if err = tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&checked); err != nil ||
+		checked.Unix() < verified || checked.Unix() >= expires || tx.Commit() != nil {
+		return false
+	}
+	return ctx.Err() == nil && time.Since(start) < time.Unix(expires, 0).Sub(checked)
+}

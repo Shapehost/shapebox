@@ -23,6 +23,7 @@ no event.
 | `exec.start` | user | the command's SHA-256 only, never argv, environment or output |
 | `terminal.attach`, `preview.attach` | user | method `ticket`; IDs only, never the ticket |
 | `preview.customer.reserve` | project owner or administrator | Internal pending reservation only. The event names the project, binding, generation and authorizing session. It excludes the origin and proof material. |
+| `preview.customer.withdraw` | platform administrator | Records the project, binding, generation, session and reason for retiring proof authority. Reasons are `revoked`, `proof_expired`, `delegation_changed`, `ownership_lost` and `invalid_tls`. |
 | `preview.customer.issue`, `preview.customer.verify` | platform administrator | Internal proof operations record the project, binding, generation and authorizing session. Neither the TXT value nor the DNS answer enters the event. |
 | `qualification.accept` | node | the SHA-256 of the node's certificate |
 | `authority.node_ca.stage`, `authority.node_ca.cutover`, `authority.node_ca.retire` | administrator | the rotation generation and public CA identities only (SHA-256 of the certificate DER and of its key); cutover also counts the non-revoked nodes, the ready nodes and the exclusions; retire also records the phase it left ([nodes](nodes.md#node-ca-rotation)) |

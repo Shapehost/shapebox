@@ -20,10 +20,49 @@ import (
 	"time"
 )
 
-func TestBrokerBackedHTTPAndWebSocket(t *testing.T)               { testBrokerTransport(t, false) }
-func TestRevocationDuringOpenPreventsGuestHTTPBytes(t *testing.T) { testBrokerTransport(t, true) }
-func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
-	var revoked atomic.Bool
+type revokeStage int
+
+const (
+	keepAuthorized revokeStage = iota
+	revokeDuringOpen
+	revokeAfterEcho
+)
+
+func TestBrokerBackedHTTPAndWebSocket(t *testing.T) {
+	testBrokerTransport(t, keepAuthorized)
+}
+
+func TestRevocationDuringOpenPreventsGuestHTTPBytes(t *testing.T) {
+	testBrokerTransport(t, revokeDuringOpen)
+}
+
+func TestRevocationDropsPendingWebSocketFrame(t *testing.T) {
+	testBrokerTransport(t, revokeAfterEcho)
+}
+
+// Revoke after the next guest bytes have reached the gateway's buffer.
+// Checking only before a blocking read would allow that batch through.
+type revokeOnGuestRead struct {
+	net.Conn
+	armed   <-chan struct{}
+	revoked *atomic.Bool
+}
+
+func (c *revokeOnGuestRead) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		select {
+		case <-c.armed:
+			c.revoked.Store(true)
+		default:
+		}
+	}
+	return n, err
+}
+
+func testBrokerTransport(t *testing.T, stage revokeStage) {
+	var revoked, denied, closeMatched atomic.Bool
+	sendNext := make(chan struct{})
 	var guestRequests atomic.Int32
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -38,6 +77,16 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 			kind, data, e := c.Read(r.Context())
 			if e == nil {
 				if c.Write(ctx, kind, data) == nil {
+					if stage == revokeAfterEcho {
+						select {
+						case <-sendNext:
+						case <-ctx.Done():
+							return
+						}
+						if err := c.Write(ctx, kind, []byte("pending")); err != nil {
+							return
+						}
+					}
 					// Keep the guest open until the client ends the stream.
 					_, _, _ = c.Read(ctx)
 				}
@@ -86,6 +135,7 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 	nodeDone := make(chan struct{})
 	go func() {
 		defer close(nodeDone)
+		var attachment string
 		for {
 			var q previewrelay.Request
 			if previewrelay.ReadJSON(ctx, node, &q) != nil {
@@ -104,12 +154,18 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 				if e != nil {
 					return
 				}
-				if revokeDuringOpen {
+				attachment = q.Open.Identity.AttachmentID
+				switch stage {
+				case revokeDuringOpen:
 					revoked.Store(true)
+				case revokeAfterEcho:
+					c = &revokeOnGuestRead{Conn: c, armed: sendNext, revoked: &revoked}
 				}
 				if d.Deliver(c) != nil {
 					return
 				}
+			} else if q.Close != "" && q.Close == attachment {
+				closeMatched.Store(true)
 			}
 			if previewrelay.WriteJSON(ctx, node, previewrelay.Response{ID: q.ID, RequestSHA256: hash, OK: true}) != nil {
 				return
@@ -123,6 +179,7 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 	g, f, host := testGateway(t)
 	f.check = func() error {
 		if revoked.Load() {
+			denied.Store(true)
 			return errUnavailable
 		}
 		return nil
@@ -157,8 +214,11 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 	client := server.Client()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	paths := []string{"/", "/redirect", "/early"}
-	if revokeDuringOpen {
+	switch stage {
+	case revokeDuringOpen:
 		paths = []string{"/"}
+	case revokeAfterEcho:
+		paths = nil
 	}
 	for _, path := range paths {
 		var informational []string
@@ -181,7 +241,7 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if revokeDuringOpen {
+		if stage == revokeDuringOpen {
 			if resp.StatusCode != 409 || guestRequests.Load() != 0 {
 				t.Fatal("revoked open forwarded HTTP", resp.StatusCode, guestRequests.Load())
 			}
@@ -219,13 +279,29 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 	if slots, users, projects := g.slots.InUse(); slots != 1 || users != 1 || projects != 1 {
 		t.Fatal("open stream holds no slot", slots, users, projects)
 	}
+	if stage == revokeAfterEcho {
+		close(sendNext)
+		if _, _, err := conn.Reader(ctx); err == nil {
+			t.Fatal("gateway forwarded a pending WebSocket frame after revocation")
+		}
+		if ctx.Err() != nil || !revoked.Load() || !denied.Load() {
+			t.Fatal("stream ended without a refused check on pending guest data", ctx.Err())
+		}
+		waitReleased("/ws")
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if !closeMatched.Load() || f.released != 1 || f.discarded != 0 {
+			t.Fatal("expected one acknowledged attachment release", closeMatched.Load(), f.released, f.discarded)
+		}
+		return
+	}
 	conn.CloseNow()
 	waitReleased("/ws")
 }
 func TestAggregateBudgetAndCloseJoin(t *testing.T) {
 	a, b := net.Pipe()
 	defer b.Close()
-	c := &boundedConn{Conn: a, remaining: 3}
+	c := &boundedConn{Conn: a, remaining: 3, check: func() bool { return true }}
 	written := make(chan error, 1)
 	go func() { _, e := b.Write([]byte("ab")); written <- e }()
 	var raw [2]byte

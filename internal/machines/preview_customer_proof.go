@@ -1,6 +1,7 @@
 package machines
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -17,14 +18,30 @@ type customerProofChallenge struct {
 }
 
 type customerProofAuthority struct {
-	scope               previeworigin.CustomerScope
-	checked, sessionEnd time.Time
+	scope                 previeworigin.CustomerScope
+	checked, authorityEnd time.Time
 }
 
-// Serialize with rebinds and other proof operations. Only the operator's
-// pinned installation and origins may be supplied. Read the customer origin
-// from the latest reservation, never from a DNS response or request field.
-func lockCustomerProof(ctx context.Context, tx *sql.Tx, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation) (customerProofAuthority, error) {
+// After admin authorization, lock the session and serialize with rebinds and withdrawals.
+// Read the current generation in a separate statement after taking the lock.
+func lockCustomerReview(ctx context.Context, tx *sql.Tx, p auth.Principal, installation [32]byte, project string, b customerReservation) (time.Time, error) {
+	var until time.Time
+	if err := tx.QueryRowContext(ctx, `SELECT expires_at FROM auth_sessions
+ WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, p.SessionID, p.User.ID).Scan(&until); err != nil {
+		return time.Time{}, customerReservationAuthError(err)
+	}
+	if installation == [32]byte{} || !commandID.MatchString(project) || !commandID.MatchString(b.BindingID) || b.Generation <= 0 {
+		return time.Time{}, ErrInvalid
+	}
+	if err := execLock(ctx, tx, "preview-project:"+project); err != nil {
+		return time.Time{}, err
+	}
+	return until, nil
+}
+
+// Read the customer origin from the latest reservation, never from a DNS
+// response or a request field.
+func lockCustomerProof(ctx context.Context, tx *sql.Tx, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation, assignment customerPreviewAssignment) (customerProofAuthority, error) {
 	var a customerProofAuthority
 	if !text(p.User.ID, 128) || !text(p.SessionID, 128) {
 		return a, ErrUnauthorized
@@ -32,21 +49,18 @@ func lockCustomerProof(ctx context.Context, tx *sql.Tx, p auth.Principal, instal
 	if err := admin(ctx, tx, p.User.ID); err != nil {
 		return a, err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT expires_at FROM auth_sessions
- WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, p.SessionID, p.User.ID).Scan(&a.sessionEnd); err != nil {
-		return a, customerReservationAuthError(err)
-	}
-	if installation == [32]byte{} || !commandID.MatchString(project) || !commandID.MatchString(b.BindingID) || b.Generation <= 0 {
-		return a, ErrInvalid
-	}
-	if err := execLock(ctx, tx, "preview-project:"+project); err != nil {
+	until, err := lockCustomerReview(ctx, tx, p, installation, project, b)
+	if err != nil {
 		return a, err
 	}
+	a.authorityEnd = until
 	var registration, origin string
-	err := tx.QueryRowContext(ctx, `SELECT registration,origin FROM preview_customer_reservations
+	var stored []byte
+	err = tx.QueryRowContext(ctx, `SELECT registration,origin,assignment_hash FROM preview_customer_reservations
  WHERE project_id=$1 AND installation=$2 AND binding_id=$3 AND generation=$4
+ AND NOT EXISTS (SELECT FROM preview_customer_withdrawals WHERE binding_id=$3)
  AND generation=(SELECT max(generation) FROM preview_customer_reservations WHERE project_id=$1)`,
-		project, installation[:], b.BindingID, b.Generation).Scan(&registration, &origin)
+		project, installation[:], b.BindingID, b.Generation).Scan(&registration, &origin, &stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrConflict
 	}
@@ -56,11 +70,24 @@ func lockCustomerProof(ctx context.Context, tx *sql.Tx, p auth.Principal, instal
 	if current, err := previeworigin.CustomerRegistration(dashboard, shared, origin); err != nil || current != registration {
 		return a, ErrConflict
 	}
+	// Only static operator configuration is supported. Match the assignment
+	// against the locked generation on every issue and verification.
+	if !assignment.matches(installation, dashboard, shared, project, origin, registration, b.Generation) {
+		return a, ErrUnauthorized
+	}
+	expected := assignment.commitment(b.BindingID)
+	if !bytes.Equal(stored, expected[:]) {
+		// Includes claims that predate assignment commitments.
+		return a, ErrUnauthorized
+	}
+	if deadline := assignment.Expires.Truncate(time.Microsecond); deadline.Before(a.authorityEnd) {
+		a.authorityEnd = deadline
+	}
 	a.scope = previeworigin.CustomerScope{Installation: installation, Project: project, Binding: b.BindingID, Generation: uint64(b.Generation), Origin: origin}
 	if err = tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&a.checked); err != nil {
 		return a, err
 	}
-	if !a.checked.Before(a.sessionEnd) {
+	if !a.checked.Before(a.authorityEnd) {
 		return a, ErrUnauthorized
 	}
 	return a, nil
@@ -68,8 +95,8 @@ func lockCustomerProof(ctx context.Context, tx *sql.Tx, p auth.Principal, instal
 
 func (a customerProofAuthority) event(p auth.Principal, action string, expires int64) audit.Event {
 	end := time.Unix(expires, 0)
-	if a.sessionEnd.Before(end) {
-		end = a.sessionEnd
+	if a.authorityEnd.Before(end) {
+		end = a.authorityEnd
 	}
 	return audit.Admin(p.User.ID, action, audit.OutcomeSucceeded).Authn(audit.AuthnSession, p.SessionID).
 		Target(a.scope.Project, a.scope.Binding).With("generation", int64(a.scope.Generation)).WithCommitWindow(a.checked, end)
@@ -77,14 +104,14 @@ func (a customerProofAuthority) event(p auth.Principal, action string, expires i
 
 // Return the public TXT value only once, after its commitment and audit
 // entry commit. Lost responses and expired challenges require a new generation.
-func (s *Store) issueCustomerProof(ctx context.Context, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation, ttlSeconds int64) (customerProofChallenge, error) {
+func (s *Store) issueCustomerProof(ctx context.Context, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation, assignment customerPreviewAssignment, ttlSeconds int64) (customerProofChallenge, error) {
 	var zero customerProofChallenge
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return zero, err
 	}
 	defer tx.Rollback()
-	a, err := lockCustomerProof(ctx, tx, p, installation, dashboard, shared, project, b)
+	a, err := lockCustomerProof(ctx, tx, p, installation, dashboard, shared, project, b, assignment)
 	if err != nil {
 		return zero, err
 	}
@@ -93,6 +120,10 @@ func (s *Store) issueCustomerProof(ctx context.Context, p auth.Principal, instal
 		return zero, ErrInvalid
 	}
 	expires := issued + ttlSeconds
+	// The public challenge must never advertise time beyond the assignment.
+	if expires > assignment.Expires.Unix() {
+		return zero, ErrUnauthorized
+	}
 	name, value, hash, err := previeworigin.IssueControlProof(dashboard, a.scope, issued, expires)
 	if err != nil {
 		return zero, ErrInvalid
@@ -139,14 +170,14 @@ func (a customerProofAuthority) pending(ctx context.Context, tx *sql.Tx) (pendin
 
 // The observation must come from an independent authoritative resolver
 // before opening the transaction. A receipt does not enable traffic.
-func (s *Store) verifyCustomerProof(ctx context.Context, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation, answer previeworigin.TXTObservation) ([32]byte, error) {
+func (s *Store) verifyCustomerProof(ctx context.Context, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation, assignment customerPreviewAssignment, answer previeworigin.TXTObservation) ([32]byte, error) {
 	var zero [32]byte
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return zero, err
 	}
 	defer tx.Rollback()
-	a, err := lockCustomerProof(ctx, tx, p, installation, dashboard, shared, project, b)
+	a, err := lockCustomerProof(ctx, tx, p, installation, dashboard, shared, project, b, assignment)
 	if err != nil {
 		return zero, err
 	}
