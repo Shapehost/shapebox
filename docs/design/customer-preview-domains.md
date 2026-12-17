@@ -162,7 +162,9 @@ renewal and the certificate each gateway actually serves.
 
 The [offline set comparison](../../internal/previeworigin/customer_certificate_set.go)
 parses DER leaves for the dashboard and every project at one explicit time.
-It verifies the dashboard hostname, applies the customer name rules and
+It verifies the dashboard hostname and rejects dashboard names that
+cover a customer registration or any name beneath it. This includes
+siblings under a private suffix. It applies the customer name rules and
 rejects a repeated public key even across certificates with different
 serial numbers. The review time must be at or after each certificate's
 `NotBefore` and strictly before its `NotAfter`. Repeat the comparison
