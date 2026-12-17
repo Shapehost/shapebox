@@ -1,6 +1,7 @@
 package previeworigin
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -113,5 +114,52 @@ func TestCustomerControlInvalidScope(t *testing.T) {
 		if c, err := issueCustomerChallenge(dashboard, controlFixture(), times[0], times[1]); err == nil || c.verify != nil {
 			t.Fatal("issued outside a positive interval")
 		}
+	}
+}
+
+func TestCustomerControlProof(t *testing.T) {
+	const dashboard = "https://example.com"
+	scope := CustomerScope{Installation: [32]byte{1}, Project: strings.Repeat("b", 32), Binding: strings.Repeat("a", 32), Origin: "https://apps.example.net:8443", Generation: 1}
+	name, value, hash, err := IssueControlProof(dashboard, scope, 100, 160)
+	if err != nil || name != "_shapebox-preview.apps.example.net" || value == "" || hash == [32]byte{} {
+		t.Fatal("invalid challenge", err)
+	}
+	answer := TXTObservation{Name: name, Values: []string{value}, Authoritative: true, ObservedAt: 100}
+	digest, err := CompareControlProof(dashboard, scope, 100, 160, hash, answer, 100)
+	if err != nil || digest == [32]byte{} {
+		t.Fatal("valid answer refused", err)
+	}
+	if repeated, err := CompareControlProof(dashboard, scope, 100, 160, hash, answer, 100); err != nil || repeated != digest {
+		t.Fatal("pure comparison changed", err)
+	}
+	refuse := func(current CustomerScope, issued, expires int64, pin [32]byte, a TXTObservation, now int64) {
+		t.Helper()
+		if got, err := CompareControlProof(dashboard, current, issued, expires, pin, a, now); !errors.Is(err, ErrInvalid) || got != [32]byte{} {
+			t.Fatal("accepted mismatched proof")
+		}
+	}
+	for _, mutate := range []func(*CustomerScope){
+		func(s *CustomerScope) { s.Installation[0]++ },
+		func(s *CustomerScope) { s.Project = strings.Repeat("c", 32) },
+		func(s *CustomerScope) { s.Binding = strings.Repeat("d", 32) },
+		func(s *CustomerScope) { s.Generation++ },
+		func(s *CustomerScope) { s.Origin = "https://apps.example.net" },
+	} {
+		current := scope
+		mutate(&current)
+		refuse(current, 100, 160, hash, answer, 101)
+	}
+	refuse(scope, 99, 160, hash, answer, 101)
+	refuse(scope, 100, 161, hash, answer, 101)
+	refuse(scope, 100, 160, hash, answer, 160)
+	refuse(scope, 100, 160, [32]byte{}, answer, 101)
+	bad := answer
+	bad.Aliased = true
+	refuse(scope, 100, 160, hash, bad, 101)
+	bad = answer
+	bad.Authoritative = false
+	refuse(scope, 100, 160, hash, bad, 101)
+	if n, v, h, err := IssueControlProof(dashboard, CustomerScope{}, 100, 160); err == nil || n != "" || v != "" || h != [32]byte{} {
+		t.Fatal("issued partial challenge for invalid scope")
 	}
 }

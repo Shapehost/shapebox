@@ -31,6 +31,8 @@ import (
 // A new administrator path without an entry fails the guard; so does an
 // entry whose action literal, recorder or read-only shape is gone.
 var adminSites = map[string]string{
+	"internal/machines/preview_customer_proof.go lockCustomerProof": "preview.customer.issue|preview.customer.verify",
+
 	"internal/machines/teardown_installation_audit.go qualificationSequence": "read: compare historical ticket issuer and node flags against the assigned enrollment",
 	"internal/machines/teardown_inventory_paired_release.go pairedExportTip": "read: compare both active approvers and the audit tip in a read-only snapshot before and after the separately audited export",
 	"internal/nodeteardown/inventory_paired_revalidation.go refreshBound":    "read: compare the paired review administrator before challenging the issuer without issuing a command",

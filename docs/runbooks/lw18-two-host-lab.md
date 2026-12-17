@@ -366,6 +366,11 @@ of host aliases has complete disk runs with matching profile, release
 and harness aliases. Identify and explain any differences. Even when
 the maximum reaches two, verify which pair and release it covers using
 the protected ledger, host inventories and installation receipts.
+Supply the two reviewed host aliases and exact configuration in the
+optional `selection` object. A `selected_linux_disk_100_complete_host_count`
+below two means the ledger lacks a complete matching run for at least
+one selected host. Even a count of two cannot prove that the aliases
+represent independent physical machines.
 
 For M0-12, present Linux, Android, storage and checkpoints for independent proceed or revise
 decisions. Use measured throughput and remaining bookings to update the

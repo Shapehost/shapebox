@@ -54,12 +54,36 @@ var AuditRuntimePrivileges = map[string][]string{
 // migrate` raises in the migration transaction.
 var readOnlyRuntimeTables = map[string]bool{"schema_migrations": true, "release_security_floor": true}
 
-// The issuer appends immutable grant bytes. Only the installation head
-// and outcome evidence advance. The runtime cannot erase any history.
-var upgradeRuntimePrivileges = map[string][]string{
-	"node_service_upgrades": {"SELECT", "INSERT"},
-	"node_upgrade_heads":    {"SELECT", "INSERT", "UPDATE"},
-	"node_upgrade_outcomes": {"SELECT", "INSERT", "UPDATE"},
+// Keep the migration that introduced each history table with its grants.
+// CheckRuntimeRole can run while newer history tables are still pending.
+var historyTables = []struct {
+	version    int
+	kind       string
+	privileges map[string][]string
+}{
+	// Only the installation head and outcome evidence can advance.
+	{99, "upgrade", map[string][]string{
+		"node_service_upgrades": {"SELECT", "INSERT"},
+		"node_upgrade_heads":    {"SELECT", "INSERT", "UPDATE"},
+		"node_upgrade_outcomes": {"SELECT", "INSERT", "UPDATE"},
+	}},
+	{104, "preview", map[string][]string{
+		"preview_customer_sites":        {"SELECT", "INSERT"},
+		"preview_customer_reservations": {"SELECT", "INSERT"},
+	}},
+	{105, "preview", map[string][]string{
+		"preview_customer_challenges": {"SELECT", "INSERT"},
+		"preview_customer_proofs":     {"SELECT", "INSERT"},
+	}},
+}
+
+func historyRuntimePrivileges(name string) []string {
+	for _, group := range historyTables {
+		if p, ok := group.privileges[name]; ok {
+			return p
+		}
+	}
+	return nil
 }
 
 // ordinaryRuntimePrivileges are what the runtime role holds on every other
@@ -79,7 +103,7 @@ func runtimePrivileges(name string) []string {
 	if p, ok := AuditRuntimePrivileges[name]; ok {
 		return p
 	}
-	if p, ok := upgradeRuntimePrivileges[name]; ok {
+	if p := historyRuntimePrivileges(name); p != nil {
 		return p
 	}
 	if readOnlyRuntimeTables[name] {
@@ -190,7 +214,7 @@ func grantRuntime(ctx context.Context, tx *sql.Tx, role string) error {
 			continue
 		}
 		public := "REVOKE TRUNCATE, REFERENCES, TRIGGER ON TABLE " + target + " FROM PUBLIC"
-		if _, audit := AuditRuntimePrivileges[r.name]; audit || readOnlyRuntimeTables[r.name] || upgradeRuntimePrivileges[r.name] != nil {
+		if _, audit := AuditRuntimePrivileges[r.name]; audit || readOnlyRuntimeTables[r.name] || historyRuntimePrivileges(r.name) != nil {
 			public = "REVOKE ALL ON TABLE " + target + " FROM PUBLIC"
 		}
 		// REVOKE ALL on a table also revokes every column privilege of it.
@@ -324,7 +348,7 @@ func checkRelations(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, role, schema string, rels []relation) error {
-	upgradeTables := make(map[string]bool)
+	relations := make(map[string]string)
 	hasLedger := false
 	for _, r := range rels {
 		if r.runtimeOwns {
@@ -333,12 +357,7 @@ func checkRelations(ctx context.Context, q interface {
 		if r.name == "schema_migrations" && r.kind == "r" {
 			hasLedger = true
 		}
-		if _, ok := upgradeRuntimePrivileges[r.name]; ok {
-			if r.kind != "r" {
-				return refuseRole("upgrade relation %s is not an ordinary table in schema %s", r.name, schema)
-			}
-			upgradeTables[r.name] = true
-		}
+		relations[r.name] = r.kind
 		if isAuditTable(r.name) {
 			if _, ok := AuditRuntimePrivileges[r.name]; !ok || r.kind != "r" {
 				return refuseRole("audit relation %s has no runtime privileges defined", r.name)
@@ -346,18 +365,25 @@ func checkRelations(ctx context.Context, q interface {
 		}
 	}
 	// CheckRuntimeRole runs before Verify, including on an older installation.
-	// An applied 0099 with missing history is drift, not a pending migration.
-	// Never bless a partial schema by reconciling its grants.
-	if hasLedger && len(upgradeTables) < len(upgradeRuntimePrivileges) {
-		var applied bool
-		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+quoteIdent(schema)+`.schema_migrations WHERE version=99)`).Scan(&applied); err != nil {
-			return err
+	// Only require each group of history tables once its migration has
+	// applied. Never reconcile grants on partial or substituted history.
+	for _, group := range historyTables {
+		var missing string
+		for name := range group.privileges {
+			kind, found := relations[name]
+			if !found {
+				missing = name
+			} else if kind != "r" {
+				return refuseRole("%s relation %s is not an ordinary table in schema %s", group.kind, name, schema)
+			}
 		}
-		if applied {
-			for name := range upgradeRuntimePrivileges {
-				if !upgradeTables[name] {
-					return refuseRole("upgrade table %s is missing from schema %s after migration 0099", name, schema)
-				}
+		if hasLedger && missing != "" {
+			var applied bool
+			if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+quoteIdent(schema)+`.schema_migrations WHERE version=$1)`, group.version).Scan(&applied); err != nil {
+				return err
+			}
+			if applied {
+				return refuseRole("%s table %s is missing from schema %s after migration %04d", group.kind, missing, schema, group.version)
 			}
 		}
 	}

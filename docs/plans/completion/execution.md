@@ -4814,6 +4814,96 @@ The disposable server stopped. The database comparison exercised one
 current row across independent sessions. L17 still requires the installed
 binding lifecycle and public gateway tests.
 
+## Pending preview reservations on 16 December
+
+At `b651a0a63` previeworigin passed three race-enabled runs. At
+`71dbeb0d1` the administrator inventory tracks the existing check in
+`refreshBound` after the paired teardown helper split. The audit package
+and migration unit tests passed with the race detector.
+
+[Schema 104](../../operator/upgrade.md#customer-preview-reservations-0104)
+at `0d047caba` passed the populated 103 upgrade, rollback, replay, prior
+migration plan refusal, runtime privilege and history drift tests on disposable
+PostgreSQL 16.16. The role-split backup and fenced restore preserved two
+generations and refused runtime edits. The transfer and reboot inventory
+checks passed. This was a local restore with synthetic records.
+
+At `25710794b` the [reservation test](../../../internal/machines/preview_customer_reservation_integration_test.go)
+passed three times with the race detector in 8.637 seconds. Two projects
+competed for a registration, then one project raced two rebinds. Only
+one transaction won each race. Expiry during a site lock wait and an
+audit failure each left no claim. The disposable servers stopped. Both
+vet configurations passed for the affected packages. L17 remains open.
+The [pending store](../../design/customer-preview-domains.md#pending-reservations-on-16-december)
+has no public entry point and the installed gateway remains unverified.
+
+## Customer proof history on 16 December
+
+At `2f39b6cea` the previeworigin tests passed three times with the race
+detector. [Migration 0105](../../operator/upgrade.md#customer-preview-proofs-0105)
+at `0c3666f5a` passed the 104 upgrade, interruption, replay, prior plan
+refusal, retention, time bounds and role checks. A local role-split backup
+and fenced restore retained one consumed challenge and one pending challenge
+on separate generations. This synthetic history makes no claim about
+current DNS ownership.
+
+At `9bd1fb55f` the [reservation proof test](../../../internal/machines/preview_customer_proof_integration_test.go)
+passed three times with PostgreSQL 16.16 and the race detector in 16.110
+seconds. Only one of two concurrent verifications committed. Rebinding
+the same origin invalidated the previous challenge. Expiry during the
+audit write rolled back issuance and verification in separate cases.
+Audit and migration unit tests and both vet configurations passed. The
+disposable servers stopped. [L17 still needs installed evidence](../../design/customer-preview-domains.md#reservation-proof-transactions-on-16-december)
+including authoritative collection and gateway behavior.
+
+## Direct preview TXT checks on 16 December
+
+At `092071633` the previeworigin package passed three race-enabled runs
+using in-memory DNS servers. The reader rejected conflicting, malformed,
+cancelled and stalled responses. At `132ae9d68` the
+[observation test](../../../internal/machines/preview_customer_observe_integration_test.go)
+passed three times under the race detector with PostgreSQL 16.16 in
+10.723 seconds. A rebind, administrator demotion or session revocation
+during the lookup prevented a receipt. A database wait through challenge
+expiry prevented the lookup itself. PostgreSQL stopped and both vet
+configurations passed for previeworigin and machines. No public DNS
+traffic or changes occurred. The [live checks](../../design/customer-preview-domains.md#direct-txt-observation-on-16-december)
+remain open for L17.
+
+## Offline certificate coverage on 16 December
+
+At `b15252745`, three race-enabled previeworigin runs passed in 2.206
+seconds, including [TestCustomerCertificateWindow](../../../internal/previeworigin/customer_certificate_window_test.go).
+Synthetic chains covered expiry at each level, split trust intervals,
+wrong names, key reuse and extra or reordered issuers. Both ordinary
+and integration-tagged vet passed. L17 remains open pending live
+[certificate and gateway evidence](../../design/customer-preview-domains.md#certificate-coverage-for-a-planned-window).
+
+## Preview review and recovery on 17 December
+
+At `9fa2e03f2`, 27 top-level race tests passed across preview origins,
+machines, migrations, role-separated recovery and audit. PostgreSQL
+16.16 restored the reservation and proof history, then stopped.
+All 12 campaign checks passed on synthetic ledgers.
+
+At `7d178588d`, the preview origin package passed three race-enabled
+runs. Before the fix a dashboard certificate could name a customer's
+registration, and a leaf restricted to key encipherment passed the
+[window check](../../design/customer-preview-domains.md#certificate-coverage-for-a-planned-window).
+Both cases now fail. A leaf without the optional Key Usage extension
+still passes with a valid chain and server authentication usage.
+The fixtures establish no public trust, key possession or installed
+gateway behavior.
+
+## Selected host coverage on 16 December
+
+At `e1c8393ec`, all 12 [campaign checker tests](../../../scripts/lab/test_lw18_campaigns.py)
+passed. A pair from an older release counted as zero for the selected
+release. A substitute host, a repeated alias or two partial runs could
+not supply missing coverage. The legacy array report stayed unchanged.
+These synthetic ledgers establish no physical independence or installed
+results. G0 still needs the two reviewed hosts and original receipts.
+
 ### Qualification review integration on 17 December
 
 At `5418809e5`, the [Android reviewer](../../runbooks/android-qualification-review.md)
