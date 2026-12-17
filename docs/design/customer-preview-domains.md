@@ -848,5 +848,27 @@ trusts only the test leaf registered in PostgreSQL. The node client
 trusts the temporary server certificate. The test checks the verified
 peer on each socket and confirms a client without a certificate fails
 during the handshake, before HTTP. This covers the test identities
-and loopback transport. Installed enrollment, the host helper, a VM
-and withdrawal during an active stream remain unverified.
+and loopback transport. Installed enrollment, the host helper and a VM remain unverified.
+
+## Withdrawal during an active response on 17 December 2026
+
+[Two cases](../../internal/httpapi/preview_integration_test.go) isolate
+the decisions that can end an active customer preview. One withdraws
+the SQL binding while the operator still approves it. The other
+withdraws the simulated operator's approval and verifies the SQL proof
+is still current.
+
+A [TLS client](../../internal/httpapi/preview_customer_connection_integration_test.go)
+receives a prefix over the customer gateway and waits 750 ms with a
+read pending. The guest holds the response open. Before withdrawal the
+test requires more than four seconds on the attachment lease. It then
+requires a truncated response within four seconds, with no further
+bytes. A successful response, a timeout or fixture cancellation fails
+the check. The guest sees its peer disconnect, the node joins both copy
+directions and acknowledges close, and the same attachment is released
+while the route, session and lease are still current. Reusing the cookie
+returns 409 without another open.
+
+This uses a loopback HTTP/1.1 client, a simulated node and guest, and
+the real control and data WebSockets. The four seconds bound the test.
+They do not define a production latency guarantee.

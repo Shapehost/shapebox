@@ -6163,3 +6163,14 @@ before HTTP. The browser, management, handshake and terminal reconnect
 tests passed 15 executions across three shuffled race runs. HTTP
 integration vet passed. The PostgreSQL 16.16 fixture stopped. L17
 still requires installed identities and public browser evidence.
+
+## Customer stream interruption on 17 December
+
+At `f1043c5ef` both [withdrawal cases](../../design/customer-preview-domains.md#withdrawal-during-an-active-response-on-17-december-2026)
+passed three shuffled race runs. The six loopback intervals from starting
+the withdrawal checks to confirming client truncation were 228–238 ms
+rounded to milliseconds. The guest disconnected and the gateway released
+the attachment before expiry in each case. All 18 top-level executions
+passed, including Chromium, handshake, management and terminal reconnect.
+Integration vet passed for HTTP and machines. The disposable PostgreSQL
+16.16 server stopped. L17 still requires installed and public evidence.
