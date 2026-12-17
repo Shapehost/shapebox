@@ -214,6 +214,14 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 func challengeResponder(t *testing.T, input restartInput, authority teardownAssignmentAuthority, key ed25519.PrivateKey, scenario string) {
 	t.Helper()
 	rand.Read(input.Challenge[:])
+	exchangePairedChallenge(t, t.Context(), input, authority, key, scenario)
+}
+
+// The Linux comparator supplies its own nonce. Preserve it across the
+// responder process boundary and return only a verified child response.
+func exchangePairedChallenge(t *testing.T, parent context.Context, input restartInput, authority teardownAssignmentAuthority, key ed25519.PrivateKey, scenario string) []byte {
+	t.Helper()
+	var response []byte
 	message, err := input.Expected.PlanMessage(input.Plan, input.Challenge)
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +230,7 @@ func challengeResponder(t *testing.T, input restartInput, authority teardownAssi
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestTeardownPairedIssuerRestart$")
 	cmd.Env = []string{"SHAPEBOX_TEST_PAIRED_RESPONDER=1", "GORACE=atexit_sleep_ms=0"}
@@ -320,11 +328,14 @@ func challengeResponder(t *testing.T, input restartInput, authority teardownAssi
 				}()
 				custody("read")
 				read("plan refused")
-			default:
+			case "answer":
 				check()
-				if !ed25519.Verify(input.ResponseKey[:], message, read("answer").Data) {
+				response = read("answer").Data
+				if !ed25519.Verify(input.ResponseKey[:], message, response) {
 					t.Fatal("invalid challenge response")
 				}
+			default:
+				t.Fatal("unknown challenge scenario")
 			}
 		}
 	}
@@ -332,6 +343,7 @@ func challengeResponder(t *testing.T, input restartInput, authority teardownAssi
 	if err := cmd.Wait(); err != nil {
 		t.Fatal("reviewer did not exit cleanly")
 	}
+	return response
 }
 
 func runPairedResponder(t *testing.T) {
