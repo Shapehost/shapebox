@@ -45,7 +45,13 @@ test key and cached dependencies. The bootstrap verifier checks the
 companion before execution. The companion must verify the archive,
 refuse extraction with the wrong version without leaving a tree and
 extract the correct version. The test compares the extracted companion,
-licence and notice byte for byte. It removes its temporary directory on
+licence and notice byte for byte. Using the manifest bytes from both
+receipts, it streams the same archive and checks each program’s embedded
+Go dependencies against its SPDX document, the notices and the checkout’s
+`go.sum`. It also compares licence text with the pinned Go toolchain and
+the cached module ZIPs offline. Missing inputs fail the job.
+
+The test removes its temporary directory on
 exit and publishes no artifacts. A pass applies to that checkout only.
 Independent reproducibility, production signing and installation remain
 separate requirements.

@@ -58,6 +58,7 @@ entries=("$work/scratch"/*)
 [[ ${#entries[@]} == 1 && ${entries[0]} == "$tree" ]]
 python3 -IB scripts/ci/check_release_extract.py --manifest "$base.manifest.json" \
     --verify "$work/verify" --extract "$work/extract" --tree "$tree" \
+    --go "$(command -v go)" --module-cache "$CI_MODULES" --archive "$base.tar.gz" \
     --version "$version" --commit "$commit"
 cmp "$base.shapebox" "$tree/bin/shapebox"
 cmp LICENSE "$tree/LICENSE"
