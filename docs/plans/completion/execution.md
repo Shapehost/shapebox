@@ -5738,3 +5738,10 @@ S04 at `9899435b8` passed [selector and restart checks](../../design/teardown-fr
 The issuer refused incomplete inputs before requesting custody and
 withheld the response after file replacement. Independent recovery
 after supervisor loss and installed apply remain open.
+
+## Custodian digest on 17 December
+
+S04 at `2c218f9e1` verified [issuer restart after the publisher exited](../../design/teardown-freshness.md#custodian-digest-after-publisher-exit-on-17-december-2026).
+An independently republished file passed its local check and failed
+against the original custodian digest. The harness and custodian
+remained live. Installed recovery and apply remain open.

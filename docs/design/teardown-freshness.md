@@ -703,3 +703,32 @@ after losing that supervisor and custody on an installed host remain
 unverified. Each original installation still requires its own two
 administrators and a fresh check of the signed export and unchanged
 history under the DATA lock before apply. No apply was exercised.
+
+## Custodian digest after publisher exit on 17 December 2026
+
+At `2c218f9e1` the disposable custodian derived the selector once from
+the enrollment and the original installation anchor. A separate process
+wrote the canonical file, synced the file and directory and exited. The
+test harness discarded the publication bytes and cleared the enrollment
+pointer. Each new qualified issuer read the expected 32-byte digest
+through a separate pipe whose only writer was the surviving custodian.
+The supervisor supplied the path and scheduled one read per process.
+
+A second publisher changed the certificate digest and produced another
+canonical file that passed its own local digest check. The issuer refused
+that file before the first scope request. Empty, truncated and incorrect
+digests also stopped the exchange. A fresh challenge with the original
+file succeeded. The existing pre-sign and final witness substitution
+checks still ran.
+
+The six joint tests passed in 50.611 seconds with race detection on the
+PostgreSQL side. Four separate PostgreSQL 16.16 race tests passed for
+issuer restart, enrollment digest, paired history and ordinary handoff.
+Linux ARM64 integration vet, four administrator guards and the two
+paired message tests passed.
+
+This covers publisher exit and serial issuer restarts. The harness
+still selected the descriptors and provided the initial enrollment.
+The custodian, witness and harness survived. Recovery after losing
+them, installed key custody and fresh authorization at apply remain
+open. No retained archive was needed.
