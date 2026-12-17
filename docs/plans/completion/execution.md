@@ -5603,3 +5603,11 @@ interruption and rollback checks remain open.
 S08 at `732780dc9` passed 25 [synthetic hierarchy checks](../../design/upgrade-interruption-review.md#frozen-helper-observations-on-17-december-2026)
 three times. The real process and device checks, exclusive freeze ownership,
 thaw and installed recovery remain unverified.
+
+## Upgrade cleanup and review identity on 17 December
+
+- S08 at `a36b517bc` passed [51 sequencing and lock cases](../../design/upgrade-interruption-review.md#forward-freeze-sequence-on-17-december-2026)
+  three times. Installed freeze ownership, cleanup and rollback remain open.
+- INS-46 at `0ec14874a` compared the [original locked review digest](../../design/teardown-freshness.md#locked-review-digest-on-17-december-2026)
+  on every custody read. All 21 PostgreSQL race executions and six joint
+  tests passed. Independent custody and installed apply remain open.

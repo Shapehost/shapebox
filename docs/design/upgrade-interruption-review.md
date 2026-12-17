@@ -530,3 +530,28 @@ a rehearsal with real procfs, KVM and systemd. The caller must own
 the freeze and DATA lock, verify admission closure and guarantee thaw
 on failure. A successful sample cannot prove uninterrupted ownership
 or authorize a stop, upgrade or rollback.
+
+## Forward freeze sequence on 17 December 2026
+
+At `a36b517bc` the [coordinator](../../internal/serviceinstall/upgrade_freeze_window_linux.go)
+checks the original installation path, device, inode and exclusive DATA
+lock around each step. It requires checks on both sides of recording
+intent. Cancellation at the last lock check leaves the request unissued
+and skips cleanup. Once the request starts, even an error can mean it
+took effect. Cleanup checks ownership and attempts thaw under a separate
+30-second deadline, including after cancellation or panic. If ownership
+is uncertain the coordinator refuses further operations. The binding
+drain and fresh authorization checks follow confirmed thaw.
+
+The [sequence fixture](../../internal/serviceinstall/upgrade_freeze_window_linux_test.go)
+passed 31 cases and the cancellation regression three times. The
+[lock fixture](../../internal/serviceinstall/upgrade_freeze_locked_linux_test.go)
+passed 19 cases three times with real directory locks. The freezer,
+ownership witness and service operations were callbacks. Both vet
+configurations passed.
+
+This forward sequence cannot be inferred from a journal found after
+interruption. Installed use still requires independent exclusion, a
+durable intent outside the exact v1 record set, recovery of an uncertain
+request and real freeze, thaw and post-thaw checks. No installed writer
+or service restart is enabled.
