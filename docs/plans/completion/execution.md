@@ -5568,3 +5568,10 @@ At `7190b9e4e` the [helper observation](../../design/upgrade-interruption-review
 passed under UID 61002. The stopped-node comparison exercised 24 probe
 refusals across two stages. Twelve Linux executions and both vet checks
 passed. S08 remains blocked on installed ownership and recovery evidence.
+
+## Node probe launcher on 17 December
+
+At `8a751432a` the [compiled CLI](../../design/upgrade-interruption-review.md#launching-the-node-probe-on-17-december-2026)
+queried a disposable helper as the node account. Eighteen Linux test
+executions passed. S08 still needs an installed caller, exclusive service
+ownership and interruption and rollback evidence.

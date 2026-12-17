@@ -406,3 +406,31 @@ three times each on Linux ARM64 without skips. Both package vet checks
 passed. The real socket test used a preflight-only configuration. The
 comparison used a synthetic observer. The installed launcher, systemd
 ownership, generation, interruption and rollback remain unverified.
+
+## Launching the node probe on 17 December 2026
+
+At `8a751432a` the [stopped reader](../../internal/serviceinstall/upgrade_process_linux.go)
+selects the [launcher](../../internal/serviceinstall/upgrade_probe_linux.go)
+directly. The launcher opens the running CLI through `/proc/self/exe`,
+checks the root-owned file and executes the descriptor as UID and GID
+61002 with no supplementary groups and an empty environment. The
+[child](../../cmd/shapebox/upgrade_probe_linux.go) accepts a single
+decimal helper PID and contacts only the installed helper socket.
+It returns a bounded observation with the boot ID, DATA path, timestamp
+and preflight status. The parent still checks the observation window
+and the second process and resource sample.
+
+The [fixture](../../internal/serviceinstall/helper_node_probe_linux_test.go)
+used a separately compiled Linux CLI descriptor and a preflight-only
+helper in a disposable container. It refused a group-writable CLI,
+a wrong PID and cancellation. The valid response passed the stopped
+reader's checks and contained no extra host details. The child tests
+also refused malformed arguments and root execution. All six tests
+passed three times each on Linux ARM64 without skips. Vet passed for
+both packages and the integration-tagged installer. Both packages
+compiled on macOS. No test container remained.
+
+The fixture supplies the descriptor directly. Selecting the running
+CLI in an installed review, establishing exclusive systemd ownership
+and demonstrating recovery after interruption remain outstanding.
+No upgrade or rollback operation was enabled.
