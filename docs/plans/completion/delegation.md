@@ -641,7 +641,7 @@ All these roles are held. One operator owns each mutable lab environment. The co
 
 ### L18 · LW18 independent hosts
 
-- **Requires** — S07 S14 S23 S24 · Two independent approved hosts, matching candidate and storage. The owner caps the entire window at 24 hours including cleanup. The first Paris pair has a shorter four-hour inventory-only limit.
+- **Requires** — S07 S14 S23 S24 · Two independent approved hosts, matching candidate and storage. The owner caps the entire window at 24 hours including cleanup. The [Paris inventory](../../reports/lw18-paris-inventory-2026-12-16.md) used the one-time four-hour approval. Both hosts and keys were removed.
 - **Procedure** — [lw18-two-host-lab](../../runbooks/lw18-two-host-lab.md)
 - **Evidence routes** — LNX-03 OPS-02 INS-06 INS-18 SNP-10 INS-03 LNX-05 LNX-17 SNP-04
 - **Assignment** — Compare host fingerprints, place workloads under contention, verify isolation and restore a verified disk snapshot with the source unavailable. Include failure and cleanup cases.
@@ -651,7 +651,7 @@ All these roles are held. One operator owns each mutable lab environment. The co
 
 ### L18R · LW18 fenced resume
 
-- **Requires** — L18 S27 S26 · Compatible independent host pair, about one week after setup
+- **Requires** — L18 S27 S26 · Compatible independent host pair. The [November estimate](../../lab-evidence-plan.md#lw18-m5-06) predates the 24-hour limit for the entire two-host window including cleanup. L18R remains held.
 - **Procedure** — [lw18-two-host-lab](../../runbooks/lw18-two-host-lab.md) · [Durable suspend design](../../design/m5-06-durable-suspend-fenced-recovery.md)
 - **Evidence routes** — CKP-08
 - **Assignment** — Keep L18R held until key management and encryption before upload are verified. Use the M5-06 design and qualification matrix. Require independent proof the source cannot run before recovery. Test incompatible and ambiguous outcomes in isolation.

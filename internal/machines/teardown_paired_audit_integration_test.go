@@ -131,6 +131,70 @@ func pairedEnrollmentHistory(t *testing.T, child string) {
 				}
 			})
 		}
+		for _, action := range []string{"reboot.retire", "reboot.collect", "reboot.collect.repair", "publication.restore.failed", "publication.restore.abort", "publication.restore", "publication.create", "reboot.root.register"} {
+			cases := []string{"reviewed machine", "unrelated"}
+			switch action {
+			case "reboot.collect", "publication.restore.failed":
+				cases = append(cases, "reviewed node")
+			case "publication.restore":
+				cases = append(cases, "missing machine")
+			case "publication.create", "reboot.root.register":
+				cases = []string{"allowed"}
+			}
+			for _, name := range cases {
+				t.Run(action+"/"+name, func(t *testing.T) {
+					id, digest := strings.Repeat("d", 32), strings.Repeat("a", 64)
+					machine := strings.Repeat("e", 32)
+					if name == "reviewed machine" {
+						machine = e.Owners[0].Owner.MachineID
+					}
+					r := audit.Row{Seq: tip.Seq + 1, Schema: audit.Schema, EventID: strings.Repeat("e", 32), OccurredAt: rows[len(rows)-1].OccurredAt, PrevHash: tip.Hash[:],
+						Action: action, ActorKind: "user", ActorID: "operator", AuthnMethod: "session", Outcome: "accepted",
+						ProjectID: e.Owners[0].Owner.ProjectID, OperationID: id, TargetKind: "machine", TargetID: machine}
+					if name == "reviewed node" {
+						r.ActorKind, r.ActorID, r.AuthnMethod, r.NodeCertFingerprint = "node", pin.NodeID, "node_mtls", pin.Certificate[:]
+					}
+					switch action {
+					case "reboot.retire":
+						r.Details = fmt.Appendf(nil, `{"fence_epoch":1,"registration_id":"%s"}`, id)
+					case "reboot.collect":
+						r.Details = []byte(`{"family":"machine.reboot.collect"}`)
+						if name == "reviewed node" {
+							// Defensive malformed input. Only user admission is emitted for reboot.collect.
+							r.Outcome, r.Details = "succeeded", fmt.Appendf(nil, `{"receipt_sha256":"%s"}`, digest)
+						}
+					case "reboot.collect.repair":
+						r.PlatformAdmin = true
+						r.Details = fmt.Appendf(nil, `{"generation":2,"repair_sha256":"%s"}`, digest)
+					case "publication.restore.failed":
+						if name != "reviewed node" {
+							r.ActorKind, r.ActorID, r.AuthnMethod, r.NodeCertFingerprint = "node", "other", "node_mtls", make([]byte, 32)
+						}
+						r.Details = fmt.Appendf(nil, `{"class":"failed","restore_operation_id":"%s"}`, id)
+					case "publication.restore.abort":
+						r.Details = fmt.Appendf(nil, `{"restore_operation_id":"%s"}`, id)
+					case "publication.restore":
+						r.TargetKind, r.TargetID = "publication", id
+						r.Details = fmt.Appendf(nil, `{"machine_id":"%s"}`, machine)
+						if name == "missing machine" {
+							r.Details = []byte(`{}`)
+						}
+					case "publication.create":
+						r.TargetKind, r.TargetID = "publication", id
+						r.Details = fmt.Appendf(nil, `{"snapshot_id":"%s"}`, e.Paired.Snapshots[0].Binding.SnapshotID)
+					case "reboot.root.register":
+						r.PlatformAdmin, r.TargetKind, r.TargetID, r.Outcome, r.ProjectID, r.OperationID = true, "node", pin.NodeID, "succeeded", "", ""
+						r.Details = fmt.Appendf(nil, `{"graph_sha256":"%s","registration_id":"%s","registration_sha256":"%s"}`, digest, id, digest)
+					}
+					r.RowHash = audit.Hash(r, r.PrevHash)
+					changed := tip
+					changed.Seq, changed.Hash = r.Seq, [32]byte(r.RowHash)
+					if pin.matchesColdPairs(changed, append(slices.Clone(rows), r), e) != (name == "unrelated" || name == "allowed") {
+						t.Fatal("wrong cold history result")
+					}
+				})
+			}
+		}
 		for _, name := range []string{"machine", "project", "owner", "head", "deletion", "generation", "missing owner", "duplicate owner", "capture result", "delete result", "capture operation", "delete operation", "missing restore", "wrong tip", "wrong challenge", "wrong certificate"} {
 			t.Run(name, func(t *testing.T) {
 				c := *e
