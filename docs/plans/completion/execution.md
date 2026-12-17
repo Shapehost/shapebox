@@ -5639,3 +5639,10 @@ S08 at `5d1fa0310` passed [26 forward cases](../../design/upgrade-interruption-r
 three times with locked Linux fixtures and simulated freezer callbacks.
 The tests include changed history during publication and loss of the
 intent during a drain refusal. Installed freeze and recovery remain open.
+
+## Binding drain on 17 December
+
+S08 at `ea39b75cb` passed [24 workspace cases](../../design/upgrade-interruption-review.md#binding-drain-on-17-december-2026)
+three times. The forward adapter retains the installed profile and
+workspace through the drain and repeats the scan after revalidation.
+Live freeze and installed recovery remain open.
