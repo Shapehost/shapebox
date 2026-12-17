@@ -899,6 +899,35 @@ Do not retry creation or count a stop of an already stopped machine
 as a running shutdown. The [failed create report](../reports/r8-fresh-install-drill-2026-12-15-second.md#step-7-cleanup-only)
 records the evidence for one such cleanup.
 
+For a failed ordinary create during artifact preparation, run the
+[offline reviewer](../../scripts/lab/r8_create_review.py) only after
+matching one create, one boot and one launch privately. Exclude overlapping
+launches, retries, duplicate starts and service restarts. The helper event
+has no machine ID. Stop if attribution or a required observation is uncertain.
+Never paste raw records. Supply one newline-terminated JSON line of at most
+2048 bytes to `python3 -IB scripts/lab/r8_create_review.py` on standard input.
+This synthetic example illustrates the format.
+
+```json
+{"node_outcome":"canceled","node_elapsed_ms":200,"artifact":{"msg":"runtime_artifacts_failed","path":"start","step":"copy","elapsed_ms":101,"entry_budget_ms":90,"unwind_ms":12,"setup_ms":10,"copy_ms":91,"clone_ms":0,"root_verify_ms":0,"data_verify_ms":0,"sync_ms":0},"create":{"action":"machine.create","status":"failed","revision":1,"watch_status":"failed","watch_revision":1,"desired":"running","observed":"stopped","started_receipt":false,"cleanup_verified":true,"guest_ready":false,"compute_released":true,"disk_released":false},"delete":{"status":"succeeded","receipt":true,"resources_released":true,"disk_absent":true,"vmm":false,"veth":false,"namespace":false,"cgroup":false}}
+```
+
+- Copy the node's `runtime_start` helper call outcome and duration in
+  milliseconds. A deadline can produce node outcome `canceled` and helper
+  event `runtime_artifacts_failed`. Copy the [six step totals](../observability.md#artifact-failures)
+  and cleanup timing exactly. Use `artifact: null` for a missing event.
+- Record the direct result, watch, inventory, journal and reservation
+  before any cleanup stop. Require verified absence for a negative field.
+  Check that compute was released and disk ownership remains.
+- Use `delete: null` until a separately authorized deletion has succeeded.
+  Match its receipt and verify the full reservation release and resource
+  absence independently. Check the disk entry for dangling links too.
+
+Exit 1 rejects the record. Exit 2 leaves cancellation, timing or deletion
+unresolved. Exit 0 confirms internal consistency only. Measure total elapsed
+time against the approved window separately. No exit code establishes the
+cause, authorizes deletion or turns a failed launch into a step 6 pass.
+
 **Leave the machine running for step 7.** Track heartbeat times and
 qualification renewal under workload. Check that the accepted qualification
 advanced, rather than relying on repeated reads of the same receipt.

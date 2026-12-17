@@ -5355,3 +5355,20 @@ no TLS configuration. Seven selected integration and connection tests
 passed under the race detector with disposable PostgreSQL 16.16, including
 withdrawal on an open connection. The server stopped. L17 remains open
 for installed gateway integration and public browser evidence.
+
+## Failed create settlement on 17 December
+
+At `1fc18c34d`, the [PostgreSQL test](../../../internal/machines/create_settlement_cancel_integration_test.go)
+interrupted the stopped report and later deletion receipt after each
+reservation update. PostgreSQL confirmed each lock wait. Both calls
+returned empty results on cancellation. Retrying the stopped report
+released compute only. Retrying deletion released the entire reservation
+without changing the original compute release time. Exact replays returned
+the same receipts and left event and transition counts unchanged.
+
+All three selected tests passed three shuffled runs under the race detector
+on disposable PostgreSQL 16.16. The server stopped. The 37 R8 review tests
+passed on Python 3.9.6 and 3.12.13, including the new
+[step 6 checks](../../../scripts/lab/test_r8_create_review.py).
+These tests used synthetic observations. LNX-25 still needs an installed
+interruption, measured timing and independent resource checks.
