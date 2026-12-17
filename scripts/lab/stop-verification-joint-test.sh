@@ -35,7 +35,7 @@ trap cleanup EXIT
 mkdir "$tmp/docker"
 arch=$(engine image inspect "$image" --format '{{.Architecture}}')
 [[ $arch == amd64 || $arch == arm64 ]]
-GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go test -tags integration -c -o "$tmp/hostruntime.test" ./internal/hostruntime
+GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go test -tags stopverificationjoint -c -o "$tmp/hostruntime.test" ./internal/hostruntime
 # Only a fixture executable enters the container. No host paths, database
 # connection details or private signing material are shared with the helper.
 cid=$(engine run -d --cidfile "$tmp/cid" --rm --init --pull=never --network none --read-only \
