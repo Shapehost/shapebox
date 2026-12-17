@@ -5372,3 +5372,20 @@ passed on Python 3.9.6 and 3.12.13, including the new
 [step 6 checks](../../../scripts/lab/test_r8_create_review.py).
 These tests used synthetic observations. LNX-25 still needs an installed
 interruption, measured timing and independent resource checks.
+
+## Pre-staging checks on 17 December
+
+At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
+passed 104 operator helper and 77 fresh-cycle tests on macOS with
+Python 3.9.6. Both browser and signal suites passed all 13 Node tests
+on v22.22.3. These were offline tests. They do not authorize staging
+or establish the installed runner result.
+
+At `6eba94464`, seven tests passed under the race detector. The
+[qualification capture](../../../scripts/lab/android-qualification-review/capture_integration_test.go)
+used a private PostgreSQL 16.16 cluster and a synthetic receipt. A Go
+overlay changed only the temporary directory used for that cluster.
+The Python receipt review, synthetic pending-write pipe exchange,
+pipe refusals and three launch and stop grant tests passed without
+skips. No Android node was qualified and no installed service was
+interrupted. BRW-25 remains open.
