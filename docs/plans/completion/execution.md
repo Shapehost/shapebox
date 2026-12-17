@@ -5575,3 +5575,10 @@ At `8a751432a` the [compiled CLI](../../design/upgrade-interruption-review.md#la
 queried a disposable helper as the node account. Eighteen Linux test
 executions passed. S08 still needs an installed caller, exclusive service
 ownership and interruption and rollback evidence.
+
+## Stopped upgrade review under lock on 17 December
+
+At `ecd7ad052` [26 cases](../../design/upgrade-interruption-review.md#stopped-observation-under-the-data-lock-on-17-december-2026)
+checked eligibility and evidence continuity across a test observer.
+All passed three times. S08 remains blocked on installed service ownership,
+interruption and rollback verification.
