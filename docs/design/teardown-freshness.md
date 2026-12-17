@@ -756,3 +756,29 @@ This leaves a separate test for a new plan built against the installed
 service's saved file from the start. The private enrollment copy,
 recorded helper grant and test relay cannot establish fresh installed
 authority. No apply or archive change was exercised.
+
+## Fresh review of the saved identity on 17 December 2026
+
+At `daa13b41b` the [Linux reviewer](../../internal/nodeteardown/joint_fresh_linux_test.go)
+held DATA while it exchanged the two disposable identity files. The
+service-written file stayed in the original installation directory from
+the first blocked build through the final rebuild. The reviewer compared
+both the blocked plan and the independently built candidate with their
+predecessors. Only the identity inode and resulting digest changed.
+The old record remained intact. Neither that record nor its digest
+paired with the new file reached the plan challenge.
+
+Three new inventory walks checked the same signed export. The
+[supervisor](../../internal/machines/teardown_inventory_joint_integration_test.go)
+verified the unchanged installation, request, graph, signature and
+response key. It retained a separate record digest and commitment
+before reading the challenge. A restarted issuer refused the previous
+selector, then answered with the new one. The reviewer compared the
+plan on both sides of that response and restored the original files
+before unlocking. Demoting one administrator blocked both reviews.
+
+The supervisor received the new plan digest from the reviewer. It did
+not reconstruct the Linux plan independently. The same two approvals
+covered the export, with no separate administrator signatures on the
+new plan. Installed service state, independent custody and a fresh
+apply check remain open. No retained archive was changed.

@@ -5798,3 +5798,12 @@ before the issuer challenge. Six joint tests passed in 57.025 seconds
 with race detection on the PostgreSQL side. Linux ARM64 integration vet,
 four administrator guards and two paired message tests passed. S04 still
 requires a fresh installed review and independent custody.
+
+## Fresh qualification review on 17 December
+
+At `daa13b41b` the [saved identity comparison](../../design/teardown-freshness.md#fresh-review-of-the-saved-identity-on-17-december-2026)
+passed under one DATA lock. It required five builds and ten drain
+checks. The six joint tests passed in 57.985 seconds with race detection
+on the PostgreSQL side. Linux ARM64 integration vet, four administrator
+guards and both paired message tests passed. S04 remains open for
+independent custody and installed review before apply.
