@@ -538,3 +538,42 @@ same process. The relay used store methods and the runtime remained
 simulated. The test did not exercise installed HTTP handlers, service
 restart, client heartbeat acceptance or execution. Independent custody
 and installed review through apply remain open.
+
+## Qualified client comparison on 17 December 2026
+
+At `ddaebec88` a separate [client reader](../../internal/nodeclient/enrollment_review.go)
+checks a settled Linux qualification against the supplied capture digest.
+It verifies the original key, request, certificate and trust inputs. It
+rejects pending rotation, missing provenance, incomplete progress, a
+retirement or fence, inconsistent receipts and imprecise timestamps.
+Initial enrollment still requires sequence zero and no qualification.
+
+The client saves its sequence before sending a heartbeat. To distinguish
+that write from an accepted heartbeat, the [issuer](../../internal/machines/teardown_qualified_client.go)
+compares the sequence with PostgreSQL in the same repeatable-read
+snapshot as both administrator checks and the released history.
+It requires the original consumed ticket and active certificate,
+the selected challenge, request key digest, generation, epoch, receipt
+and all four challenge and acceptance timestamps. A newer acceptance
+or a conflicting compacted anchor blocks the response. The restricted
+reader needs no additional enrollment privileges.
+
+The [qualified commitment](../../internal/teardownproof/qualified_client.go)
+binds this public observation and the existing paired plan commitment.
+A signature over the original plan alone cannot answer a qualified
+challenge. The cold issuer test advanced the sequence during signing.
+The issuer withheld the response, refused a new request with the old
+sequence before signing and accepted a fresh comparison at sequence two.
+
+The local reader and message tests passed three shuffled race runs.
+The PostgreSQL 16.16 test passed three race runs with 18 mismatch cases,
+a heartbeat advance, a replacement qualification and revocation.
+All six joint tests passed in 43.065 seconds with race detection on the
+PostgreSQL side. Linux ARM64 integration vet, the historical reader guards,
+four administrator guards and the paired message checks passed.
+
+The cold issuer test derived its qualified observation from fixture
+records. The Linux reviewer still used the initial identity. Matching
+the actual persisted client to the signed helper capture and verifying
+the qualified response under the original DATA lock remain open.
+Historical agreement confers no current readiness or apply authority.
