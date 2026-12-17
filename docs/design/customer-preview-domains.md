@@ -288,6 +288,13 @@ produce a receipt. If verification wins, its receipt remains in history
 alongside the withdrawal. Neither outcome releases the registration.
 A new generation needs a fresh assignment and proof.
 
+The [legacy claim test](../../internal/machines/preview_customer_legacy_integration_test.go)
+withdraws a reservation with no assignment commitment. The owner of
+both projects cannot move the name to the other project. The original
+project can reserve its next generation and receive a new challenge.
+The previous challenge, unassigned reservation and withdrawal stay in
+history. Neither generation has a verified receipt at that point.
+
 There is no public handler or activation path. Detecting operator changes,
 submitting withdrawals, invalidating tickets and closing live streams on
 all gateways remain separate requirements.

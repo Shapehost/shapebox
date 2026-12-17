@@ -56,3 +56,10 @@ The companion exits without writing a completion receipt. Continue with the
 standard driver for its own acceptance and fixture cleanup. A passing result
 covers presentation only. Actual fork admission, guest identity reset, Android
 device state and independent-host recovery require separate evidence.
+
+## Source of the browser measurements
+
+The measured revisions precede integration. The dashboard asset at
+`f48111af3` matches `04caca8b2`. The corrected asset and Chromium
+companion at `970e0c28d` match `9d9d6936d`. These comparisons identify
+the reviewed files without implying a new browser run.
