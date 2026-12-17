@@ -29,6 +29,7 @@ type fakeRun struct {
 	canary                  bool
 	publication             bool
 	pressure, checkpoint    bool
+	snapshot                bool
 	finished                int
 	failedFinal, noFinished bool
 	// badFinal marks final samples (by minute) whose scrape failed.
@@ -86,6 +87,11 @@ func writeRun(t *testing.T, r fakeRun) string {
 	}
 	if r.pressure {
 		info.Mix.StoragePressure = 1
+	}
+	if r.snapshot {
+		info.MaxMachines = 3
+		info.Mix.Snapshot = 1
+		info.Workers = 3
 	}
 	if r.publication {
 		info.Mix.PublicationRestore = 1

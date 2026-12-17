@@ -3,9 +3,13 @@
 No signal, process lookup, guest access or restart. The caller retains its
 Popen child and supplies a deadline-aware, independently trusted guest probe.
 """
+import json
+import os
 import re
 import secrets
+import select
 import signal
+import stat
 import subprocess
 import threading
 import time
@@ -14,6 +18,16 @@ import time
 def require(condition):
     if not condition:
         raise ValueError('incomplete pending-write observation')
+
+
+def validate_reply(result, challenge):
+    require(type(result) is dict and result.keys() == {
+        'challenge', 'guest_boot_id', 'request_sha256', 'write_id', 'state'})
+    require(all(type(v) is str for v in result.values()))
+    require(result['challenge'] == challenge and result['state'] == 'pty_write_pending')
+    require(re.fullmatch('[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', result['guest_boot_id']))
+    require(re.fullmatch('[0-9a-f]{64}', result['request_sha256']))
+    require(re.fullmatch('[0-9a-f]{32}', result['write_id']))
 
 
 def before_exit(child, probe, *, guest_boot_id, request_sha256, deadline_ns):
@@ -34,13 +48,9 @@ def before_exit(child, probe, *, guest_boot_id, request_sha256, deadline_ns):
     def sample(challenge):
         require(time.monotonic_ns() < cutoff)
         result = probe(challenge, cutoff)
-        require(type(result) is dict and result.keys() == {
-            'challenge', 'guest_boot_id', 'request_sha256', 'write_id', 'state'})
-        require(result['challenge'] == challenge and result['guest_boot_id'] == guest_boot_id
-                and result['request_sha256'] == request_sha256 and result['state'] == 'pty_write_pending')
-        write_id = result['write_id']
-        require(type(write_id) is str and re.fullmatch('[0-9a-f]{32}', write_id))
-        return write_id
+        validate_reply(result, challenge)
+        require(result['guest_boot_id'] == guest_boot_id and result['request_sha256'] == request_sha256)
+        return result['write_id']
 
     first = secrets.token_hex(32)
     write = sample(first)
@@ -68,3 +78,61 @@ def before_exit(child, probe, *, guest_boot_id, request_sha256, deadline_ns):
                     pending_at_exit_verified=False, installed_crash_verified=False, brw25_complete=False)
 
     return after_exit
+
+
+class PipeProbe:
+    """One pair of samples over dedicated caller-owned nonblocking pipe ends.
+
+    The caller must establish the peer's identity separately. This adapter
+    opens no connection and never closes, replaces or shares a descriptor.
+    """
+    def __init__(self, send_fd, receive_fd):
+        require(send_fd != receive_fd)
+        for fd in (send_fd, receive_fd):
+            require(type(fd) is int and stat.S_ISFIFO(os.fstat(fd).st_mode) and not os.get_blocking(fd))
+        self.send = send_fd
+        self.receive = receive_fd
+        self.lock = threading.Lock()
+        self.first = None
+        self.spent = False
+
+    def __call__(self, challenge, deadline_ns):
+        require(self.lock.acquire(blocking=False))
+        try:
+            require(not self.spent)
+            # Even a partial exchange consumes the attempt. A later write
+            # must never receive a response buffered by a failed probe.
+            self.spent = True
+            require(type(challenge) is str and re.fullmatch('[0-9a-f]{64}', challenge))
+            require(challenge != self.first and type(deadline_ns) is int)
+            cutoff = min(deadline_ns, time.monotonic_ns() + 1_000_000_000)
+            request = challenge.encode('ascii') + b'\n'
+            try:
+                poll = select.poll()
+                poll.register(self.receive, select.POLLIN)
+                require(not poll.poll(0) and time.monotonic_ns() < cutoff)
+                # A single write smaller than PIPE_BUF. Refuse backpressure.
+                require(os.write(self.send, request) == len(request))
+                raw = bytearray()
+                while b'\n' not in raw:
+                    remaining = cutoff - time.monotonic_ns()
+                    require(remaining > 0 and len(raw) < 512)
+                    require(poll.poll((remaining + 999_999) // 1_000_000))
+                    chunk = os.read(self.receive, 512 - len(raw))
+                    require(chunk)
+                    raw.extend(chunk)
+                reply = json.loads(raw.decode('ascii'))
+                # Match json.Marshal(map[string]string) from the Go probe.
+                # This also refuses duplicate keys, extra frames and whitespace.
+                validate_reply(reply, challenge)
+                encoded = json.dumps(reply, sort_keys=True, separators=(',', ':')).encode('ascii')
+                require(encoded + b'\n' == raw)
+            except (OSError, ValueError, RecursionError):
+                raise ValueError('incomplete pending-write observation') from None
+            require(time.monotonic_ns() < cutoff)
+            if self.first is None:
+                self.first = challenge
+                self.spent = False
+            return reply
+        finally:
+            self.lock.release()

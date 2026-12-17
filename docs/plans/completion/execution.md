@@ -4276,3 +4276,42 @@ each produced a 268435456-byte file. These logical lengths do not
 measure physical disk pressure. The observation tests use synthetic
 timestamps. The 30-minute pilot and uninterrupted 72-hour run still
 require an installed environment and review.
+
+### Snapshot load, page residency and pending writes on 16 December
+
+At `77d48751f` the [soak budget](../../runbooks/soak.md#snapshot-budgets)
+and [client wait measurements](../../runbooks/soak.md#reading-snapshot-concurrency)
+passed the combined soak, CLI and capacity latency suites on macOS ARM64.
+Race detection recorded 173 top-level passes. Eleven focused cases,
+including the two skipped Linux canary tests, passed three shuffled runs
+in an isolated Linux ARM64 container. The simulated barrier held two
+admitted snapshot waits during a third machine's pressure command.
+Cancellation left only one successful wait. Refusal and lost-response
+tests retained the spent slot. Individual and combined reports rejected
+an over-budget count and missing or extra recorded attempts. Client
+overlap cannot establish simultaneous clone operations or a 72-hour soak.
+
+A follow-up race run of `internal/soak` passed after reproducing two
+impossible overlaps. Two snapshot waits plus a pressure command now
+require at least three machine slots, or five when both waits must
+reserve restore forks. Adjacent waits can reuse a slot. Mixed runs
+cannot identify which waits reserved forks.
+
+At `92377fa1b`, the first snapshot report includes ownership checks
+from admission through readiness. Before the change, four synthetic
+reports incorrectly counted a capture starting before steady load or
+allowed overlapping admission on a worker, source machine or machine
+slot. The corrected report rejects all four and counts only polling
+time toward wait overlap. The harness and CLI passed 166 top-level
+race tests. Both Linux canaries passed in an isolated ARM64 container.
+Ordinary and integration vet passed. The shared 72-hour recording was
+synthetic. Installed storage measurements remain open.
+
+At `7ce335b13` all 39 [boot timing](../../runbooks/m0-baseline-measurement-tools.md)
+and 16 [pending-write](../../runbooks/m3-installed-fault-matrix.md)
+tests passed with Python 3.12 in isolated Linux ARM64. A separate
+util-linux 2.38.1 `fincore` check reported 8,192 resident bytes for a
+4,097-byte file on tmpfs, exercising the allowance for a final partial
+page. Boot tests used a simulated jailer. The pipe exchange does not
+establish an authenticated guest observation or an actual service crash.
+Both installed drills remain open.

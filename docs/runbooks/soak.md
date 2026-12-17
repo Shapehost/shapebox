@@ -57,7 +57,7 @@ Strict JSON: unknown fields are rejected. Durations are strings.
   "duration": "72h",
   "workers": 4,
   "session_workers": 4,
-  "max_machines": 8,
+  "max_machines": 8, "snapshot_budget": 64,
   "think_time": "10s",
   "action_timeout": "15m",
   "poll_interval": "5s",
@@ -142,7 +142,7 @@ The run has four phases, and every sample and event records its phase:
    - `snapshot`: stop the machine if needed (admission requires a stopped
      machine), create a snapshot and wait for `ready`, then delete the
      snapshot and wait for `deleted`. Snapshots are count-limited per project
-     and node, so the harness never keeps them.
+     and node, including deleted rows. See [snapshot budgets](#snapshot-budgets).
    - `checkpoint_cycle`: suspend and wait for `suspended`, then resume and
      wait for `running`.
    - `storage_pressure`: run the guest write command.
@@ -423,11 +423,11 @@ Limits of the stream action:
 With `"preserve_on_failure": true`, the run's **first** failed action
 (any action, including a session exec, a drain resume or delete, or a drain
 snapshot delete, which counts as the failure of the snapshot's machine) changes
-the run (`internal/soak/runner.go:411-417`, `internal/soak/preserve.go:93-111`):
+the run (`internal/soak/runner.go:451-457`, `internal/soak/preserve.go:93-111`):
 
 - the machine that action ran on is **kept**: the harness sends it no further
   action of any kind. The drain neither resumes, stops nor deletes it, and
-  leaves its harness snapshots in place (`internal/soak/runner.go:815-888`);
+  leaves its harness snapshots in place (`internal/soak/runner.go:871-944`);
 - the steady phase ends at once. Actions already running on other machines
   finish. A later failure on another machine does not keep that machine;
 - every other harness machine and snapshot is drained as usual, and
@@ -453,7 +453,7 @@ earlier failure drains everything, as without the option. Before a wait cut
 short by the signal (or by `action_timeout`) counts as cancelled, the harness
 lists the machines once more without the cut; a machine already in a bad
 state such as `recovery_required` is then a failure and is kept
-(`internal/soak/runner.go:465-481`). A failure after the
+(`internal/soak/runner.go:505-521`). A failure after the
 signal (for example a drain resume that fails) is the first failure and keeps
 its machine. A second signal still aborts at once.
 
@@ -1001,3 +1001,100 @@ each runner's full steady phase.
 The check cannot prove continuous workload activity between scrapes,
 host uptime, actual disk pressure or snapshot concurrency. Review those
 independently, together with the other soak checks and operator history.
+
+## Snapshot budgets
+
+Set `snapshot_budget` to an integer from 1 through 512 to limit the total
+capture attempts by one harness process across both `snapshot` and
+`snapshot_restore`. The example's 64 is illustrative. Omitting the field
+keeps the previous unbounded harness behavior. If no slots remain, set
+both mix weights to zero.
+
+Before the smoke run and again before the soak, count all
+`disk_snapshots` rows, including deleted ones, for the project and for
+each eligible source node. The [control plane](../../internal/machines/snapshot.go)
+allows 1,024 identities per project and 512 per node across projects.
+Subtract existing rows and planned competing work. Split the remaining
+allowance across runners. If placement varies, allow for all their
+captures to land on the least available eligible node. The harness
+cannot inspect these totals or coordinate separate processes.
+
+Workers reserve a slot before stopping the source. A failed prerequisite
+stop returns that slot. Once capture starts, a refusal, lost response,
+restore failure or successful deletion leaves the slot spent. At the
+limit the harness stops choosing either capture action. Other actions
+and cleanup continue. Keep a delete weight so stopped sources can leave
+the fleet. A budget limits attempts without pacing them across the run
+or guaranteeing simultaneous snapshots.
+
+After the workers finish, `run.json` records `snapshot_attempts` and the
+configured `snapshot_budget` when supplied. Compare the attempt count
+with `snapshot_create` events. A fresh process starts with a fresh
+budget. Reconcile interrupted runs and uncertain admissions against
+control-plane records before allocating more slots.
+
+With a budget configured, the `run_snapshot_budget` check compares the
+number of recorded capture attempts with the runner's count and limit.
+A mismatch fails the individual and combined reports. A matching count
+cannot establish how many requests the control plane accepted.
+
+## Reading snapshot concurrency
+
+For a run with either capture weight enabled, review `snapshot_waits` in
+the JSON report or the client snapshot waits table in Markdown. Each row
+describes one runner. The harness records monotonic offsets from steady
+start in `client_window`. A snapshot interval begins after admission,
+just before polling, and ends when the client observes readiness. A
+pressure interval starts when the runner calls the client and ends
+when the result arrives. It includes time queued behind other client
+operations, so the guest may run the command for less time.
+Only successful steady events count. Intervals that just touch do not
+overlap. The report keeps tenants separate even when their clocks agree.
+
+- `peak_waits` counts the largest number of simultaneous snapshot waits
+  on distinct workers and machines.
+- `peak_waits_during_pressure` counts the largest such number while
+  another worker waited for a successful pressure command.
+- `unavailable` means no successful wait or missing timing records.
+  `inconsistent` means the records contradict the expected timing or
+  ownership constraints. Neither status supports a concurrency claim.
+
+A snapshot occupies its worker and source machine throughout admission
+and polling. The report checks those claims against pressure commands
+and other snapshots from the start of the steady phase, even outside
+the shared window. Only polling contributes to wait overlap. For runs
+where only restores create snapshots, each capture also reserves one
+fork slot under `max_machines`. In mixed runs the shared `snapshot_create`
+label identifies only the source machines.
+
+These observations describe outstanding client requests. A ready
+snapshot may already exist when polling begins. The [fleet snapshot
+path](../../internal/hostruntime/persistent_snapshot_store.go) serializes
+capture on one node. Simultaneous physical copies would require separate
+nodes and independent measurements around their actual clone operations.
+
+### Measuring wait overlap during the shared workload
+
+Use `overlap_ns` for total elapsed time with at least two successful
+readiness waits in flight. `overlap_during_pressure_ns` counts the
+subset when a distinct worker also awaited a successful pressure command.
+The report counts each instant once, even with three waits or two writes.
+Read durations only for rows marked `measured`.
+
+The top-level `snapshot_waits` rows describe each runner's full steady
+phase. For the [72-hour review](#72-hour-observation-coverage), use
+`observation_window.snapshot_waits` and the **Shared window** rows in
+Markdown. The report converts the common scheduling boundaries to offsets
+from each runner's steady start and clips the intervals to those offsets.
+It counts a successful wait if any portion falls inside. Waits ending
+exactly at the start or starting at the end contribute nothing. A zero
+count can mean all successful waits fell outside the common window.
+Check clock agreement independently before comparing hosts. The report
+never combines waiting workers across runners.
+
+A synthetic two-runner replay with 72 shared hours measured two minutes
+of overlap overall for the earlier runner and one minute in the shared
+window. Its pressure command ended exactly when the second runner began,
+so the shared pressure overlap was zero. This measure leaves the scrape
+coverage verdict unchanged. Installed workload, storage contention and
+clone timing still require separate evidence.

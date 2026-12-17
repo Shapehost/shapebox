@@ -92,6 +92,7 @@ type Report struct {
 	Checks         []Check            `json:"checks"`
 	Samples        map[string]int     `json:"samples_by_phase"`
 	SteadyCoverage []SteadyCoverage   `json:"steady_coverage,omitempty"`
+	SnapshotWaits  []SnapshotWaits    `json:"snapshot_waits,omitempty"`
 	Observation    *ObservationWindow `json:"observation_window,omitempty"`
 	// Streams summarises stream sessions by kind (mix.stream).
 	Streams []StreamStats `json:"streams,omitempty"`
@@ -129,7 +130,7 @@ func BuildReport(dir string) (Report, error) {
 	}
 	rep := Evaluate(info, samples, events)
 	rep.Checks = append(rep.Checks, rep.recordedRunCheck(info, samples, events))
-	rep.Observation = observationWindow([]recordedRun{{info: info, samples: samples}})
+	rep.Observation = observationWindow([]recordedRun{{info: info, samples: samples, events: events}})
 	addKernel(&rep, inv)
 	addStorage(&rep, []recordedRun{{dir: dir, info: info}})
 	addStreams(&rep, info, streams)
@@ -545,6 +546,22 @@ func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 // Workload evidence belongs to the individual runner even when control
 // plane metrics are pooled across tenants.
 func (rep *Report) addWorkloadChecks(info RunInfo, events []Event) {
+	if info.SnapshotBudget != 0 {
+		// Count refusals and uncertain outcomes too. Only a stop that
+		// failed before the capture request returns its reserved slot.
+		attempts := 0
+		for _, e := range events {
+			if e.Action == "snapshot_create" {
+				attempts++
+			}
+		}
+		rep.Checks = append(rep.Checks, Check{Name: "run_snapshot_budget", Target: info.RunID,
+			Status: statusOf(attempts == info.SnapshotAttempts && attempts <= int(info.SnapshotBudget)),
+			Final:  float64(attempts), Limit: fmt.Sprintf("matches %d attempts and at most %d", info.SnapshotAttempts, info.SnapshotBudget)})
+	}
+	if info.Mix.Snapshot > 0 || info.Mix.SnapshotRestore > 0 {
+		rep.SnapshotWaits = append(rep.SnapshotWaits, snapshotWaits(info, events))
+	}
 	if info.Mix.PublicationRestore > 0 {
 		rep.Checks = append(rep.Checks, runPublicationCheck(info, events))
 	}
@@ -1046,6 +1063,18 @@ func Markdown(r Report) string {
 			fmt.Fprintf(&b, "72-hour coverage requested with a maximum gap of %s.\n", o.MaxGap)
 		}
 		fmt.Fprintf(&b, "\nLongest shared-window gap across all runs and targets is %s.\n", o.Longest)
+	}
+	if len(r.SnapshotWaits) > 0 {
+		b.WriteString("\n## Client snapshot waits after admission\n\nOverlap counts time with at least two waits. These intervals cannot establish concurrent disk copies.\n\n| Scope | Run | Successful waits | Peak waits | Peak during pressure command | Overlap | Overlap during pressure | Evidence |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+		writeWaits := func(scope string, waits []SnapshotWaits) {
+			for _, w := range waits {
+				fmt.Fprintf(&b, "| %s | %s | %d | %d | %d | %s | %s | %s |\n", scope, w.RunID, w.Waits, w.Peak, w.DuringPressure, w.Overlap, w.OverlapDuringPressure, w.Status)
+			}
+		}
+		writeWaits("Full steady", r.SnapshotWaits)
+		if r.Observation != nil {
+			writeWaits("Shared window", r.Observation.SnapshotWaits)
+		}
 	}
 	if len(r.SteadyCoverage) > 0 {
 		b.WriteString("\n## Steady scrape coverage\n\n| Run | Target | Successful nonempty scrapes | Longest gap | From | To |\n| --- | --- | --- | --- | --- | --- |\n")

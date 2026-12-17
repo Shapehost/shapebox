@@ -40,7 +40,9 @@ type RunInfo struct {
 	MaxMachines    int      `json:"max_machines"`
 	Mix            Mix      `json:"mix"`
 	// PressureSizeCheck identifies the built-in command without storing custom argv.
-	PressureSizeCheck bool `json:"pressure_size_check,omitempty"`
+	PressureSizeCheck bool           `json:"pressure_size_check,omitempty"`
+	SnapshotBudget    SnapshotBudget `json:"snapshot_budget,omitempty"`
+	SnapshotAttempts  int            `json:"snapshot_attempts"`
 	// Stream echoes the stream action's configuration when one is set.
 	Stream     *StreamConfig `json:"stream,omitempty"`
 	Targets    []string      `json:"targets"`
@@ -80,6 +82,7 @@ type fleet struct {
 	snapCanary           map[string]*machineCanary
 	pending              int
 	unconfirmed          int // unresolved machine admissions, still charged until operator review
+	snapshotAttempts     int // includes reserved stops until they fail or proceed to capture
 	unconfirmedSnapshots int // count against drain, never against max_machines
 	ordinal              int
 }
@@ -114,6 +117,32 @@ func (f *fleet) cancelCreate() {
 func (f *fleet) claim(rnd func(int) int, states ...string) *fleetMachine {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.claimLocked(rnd, states...)
+}
+
+// Reserve under the same lock as the source claim, before stopping a guest.
+// Only a failed prerequisite stop returns the slot. Once capture starts,
+// even a lost response may have consumed an immutable snapshot identity.
+func (f *fleet) claimSnapshot(rnd func(int) int, budget SnapshotBudget) *fleetMachine {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if budget != 0 && f.snapshotAttempts >= int(budget) {
+		return nil
+	}
+	m := f.claimLocked(rnd, "stopped", "running")
+	if m != nil {
+		f.snapshotAttempts++
+	}
+	return m
+}
+
+func (f *fleet) cancelSnapshotStop() {
+	f.mu.Lock()
+	f.snapshotAttempts--
+	f.mu.Unlock()
+}
+
+func (f *fleet) claimLocked(rnd func(int) int, states ...string) *fleetMachine {
 	var candidates []*fleetMachine
 	for _, m := range f.machines {
 		if m.busy || m.kept {
@@ -184,9 +213,10 @@ type Runner struct {
 	// Rand returns a non-negative int below n; replaceable in tests.
 	Rand func(n int) int
 
-	info  RunInfo
-	fleet fleet
-	phase atomic.Value
+	info        RunInfo
+	steadyClock time.Time
+	fleet       fleet
+	phase       atomic.Value
 
 	cacheMu   sync.Mutex
 	cacheAt   time.Time
@@ -292,6 +322,7 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	r.signal = ctx
 	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]string{}}
 	r.info = RunInfo{RecordVersion: 1, RunID: runID, Started: time.Now().UTC(), Duration: r.Cfg.Duration, Workers: r.Cfg.Workers, SessionWorkers: r.Cfg.SessionWorkers, MaxMachines: r.Cfg.MaxMachines, Mix: r.Cfg.Mix, Stream: r.Cfg.Stream, Tolerances: r.Cfg.Tolerances, PreserveOnFailure: r.Cfg.PreserveOnFailure, StateCanary: r.Cfg.StateCanary != nil}
+	r.info.SnapshotBudget = r.Cfg.SnapshotBudget
 	r.info.PressureSizeCheck = r.Cfg.Mix.StoragePressure > 0 && slices.Equal(r.Cfg.StoragePressureArgv, defaultPressureCommand())
 	for _, t := range r.Cfg.Targets {
 		r.info.Targets = append(r.info.Targets, t.Name)
@@ -327,7 +358,8 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	}()
 
 	r.phase.Store(PhaseSteady)
-	r.info.SteadyStart = time.Now().UTC()
+	r.steadyClock = time.Now()
+	r.info.SteadyStart = r.steadyClock.UTC()
 	r.recorded(r.writeInfo())
 	steady, stopSteady := context.WithTimeout(ctx, r.Cfg.Duration.Duration)
 	r.keepMu.Lock()
@@ -346,6 +378,7 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 		go func(s int) { defer wg.Done(); r.sessionWorker(ctx, steady, -s) }(s)
 	}
 	wg.Wait()
+	r.info.SnapshotAttempts = r.fleet.snapshotAttempts
 	stopSteady()
 	r.info.Interrupted = ctx.Err() != nil
 
@@ -392,7 +425,14 @@ func (r *Runner) record(worker int, action string, m *fleetMachine, op string, s
 // recordStep records an event; step names the lifecycle step a canary event
 // follows.
 func (r *Runner) recordStep(worker int, action, step string, m *fleetMachine, op string, start time.Time, err error) {
-	ev := Event{Time: time.Now().UTC(), Phase: r.currentPhase(), Worker: worker, Action: action, Step: step, Seconds: time.Since(start).Seconds(), Operation: op, Outcome: "success"}
+	r.recordWindow(worker, action, step, m, op, start, time.Time{}, time.Now(), err)
+}
+
+func (r *Runner) recordWindow(worker int, action, step string, m *fleetMachine, op string, start, observed, end time.Time, err error) {
+	ev := Event{Time: end.UTC(), Phase: r.currentPhase(), Worker: worker, Action: action, Step: step, Seconds: end.Sub(start).Seconds(), Operation: op, Outcome: "success"}
+	if err == nil && !observed.IsZero() && !r.steadyClock.IsZero() {
+		ev.ClientWindow = &ClientWindow{Start: observed.Sub(r.steadyClock).Nanoseconds(), End: end.Sub(r.steadyClock).Nanoseconds()}
+	}
 	if m != nil {
 		ev.Machine = m.label
 	}
@@ -503,6 +543,13 @@ func (r *Runner) actAs(ctx context.Context, worker int, label, apiAction string,
 
 func (r *Runner) pick() string {
 	mix := r.Cfg.Mix
+	if r.Cfg.SnapshotBudget != 0 {
+		r.fleet.mu.Lock()
+		if r.fleet.snapshotAttempts >= int(r.Cfg.SnapshotBudget) {
+			mix.Snapshot, mix.SnapshotRestore = 0, 0
+		}
+		r.fleet.mu.Unlock()
+	}
 	weights := []struct {
 		name string
 		w    int
@@ -621,7 +668,7 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 		state, err := r.act(ctx, w, "delete", m, "deleted", "absent")
 		r.fleet.release(m, firstNonEmpty(state, "unknown"), err == nil)
 	case "snapshot":
-		m := r.fleet.claim(r.Rand, "stopped", "running")
+		m := r.fleet.claimSnapshot(r.Rand, r.Cfg.SnapshotBudget)
 		if m == nil {
 			return false
 		}
@@ -629,6 +676,7 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 		var err error
 		if state == "running" {
 			if state, err = r.act(ctx, w, "stop", m, "stopped"); err != nil {
+				r.fleet.cancelSnapshotStop()
 				r.fleet.release(m, firstNonEmpty(state, "unknown"), false)
 				return true
 			}
@@ -683,13 +731,14 @@ func (r *Runner) snapshotRestore(ctx context.Context, w int) bool {
 	if !r.fleet.reserveCreate(r.Cfg.MaxMachines) {
 		return false
 	}
-	m := r.fleet.claim(r.Rand, "stopped", "running")
+	m := r.fleet.claimSnapshot(r.Rand, r.Cfg.SnapshotBudget)
 	if m == nil {
 		r.fleet.cancelCreate()
 		return false
 	}
 	if m.state == "running" {
 		if state, err := r.act(ctx, w, "stop", m, "stopped"); err != nil {
+			r.fleet.cancelSnapshotStop()
 			r.fleet.cancelCreate()
 			r.fleet.release(m, firstNonEmpty(state, "unknown"), false)
 			return true
@@ -724,10 +773,15 @@ func (r *Runner) snapshotRestore(ctx context.Context, w int) bool {
 func (r *Runner) exec(ctx context.Context, w int, action string, m *fleetMachine, argv []string) {
 	start := time.Now()
 	code, err := r.API.Exec(ctx, m.id, argv, r.Cfg.ExecTimeout.Duration)
+	end := time.Now()
 	if err == nil && code != 0 {
 		err = errExecFailed
 	}
-	r.record(w, action, m, "", start, err)
+	var observed time.Time
+	if action == "storage_pressure" {
+		observed = start
+	}
+	r.recordWindow(w, action, "", m, "", start, observed, end, err)
 }
 
 func (r *Runner) waitSnapshot(ctx context.Context, id string, states ...string) error {
@@ -756,6 +810,7 @@ func (r *Runner) snapshotCycle(ctx context.Context, w int, m *fleetMachine) {
 // returned (and tracked for the drain) whenever the API admitted one.
 func (r *Runner) createSnapshot(ctx context.Context, w int, m *fleetMachine) (string, error) {
 	start := time.Now()
+	var waitStart time.Time
 	captured := r.captureSnapshot(m)
 	id, op, err := r.admit(ctx, false, func() (string, string, error) { return r.API.CreateSnapshot(ctx, m.id) })
 	if err == nil {
@@ -768,9 +823,10 @@ func (r *Runner) createSnapshot(ctx context.Context, w int, m *fleetMachine) (st
 			r.fleet.snapCanary[id] = captured
 		}
 		r.fleet.mu.Unlock()
+		waitStart = time.Now()
 		err = r.waitSnapshot(ctx, id, "ready")
 	}
-	r.record(w, "snapshot_create", m, op, start, err)
+	r.recordWindow(w, "snapshot_create", "", m, op, start, waitStart, time.Now(), err)
 	return id, err
 }
 

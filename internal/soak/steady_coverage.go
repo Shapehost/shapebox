@@ -80,12 +80,13 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 // ObservationWindow intersects the workload scheduling intervals. Waiting
 // for a last in-flight action can delay DrainStart past the workload timer.
 type ObservationWindow struct {
-	Start   time.Time        `json:"start"`
-	End     time.Time        `json:"end"`
-	Shared  time.Duration    `json:"shared_ns"`
-	Longest time.Duration    `json:"longest_gap_ns"`
-	MaxGap  time.Duration    `json:"required_max_gap_ns,omitempty"`
-	Targets []SteadyCoverage `json:"targets"`
+	Start         time.Time        `json:"start"`
+	End           time.Time        `json:"end"`
+	Shared        time.Duration    `json:"shared_ns"`
+	Longest       time.Duration    `json:"longest_gap_ns"`
+	MaxGap        time.Duration    `json:"required_max_gap_ns,omitempty"`
+	Targets       []SteadyCoverage `json:"targets"`
+	SnapshotWaits []SnapshotWaits  `json:"snapshot_waits,omitempty"`
 }
 
 func observationWindow(runs []recordedRun) *ObservationWindow {
@@ -120,6 +121,11 @@ func observationWindow(runs []recordedRun) *ObservationWindow {
 			o.Longest = max(o.Longest, row.Longest)
 		}
 		o.Targets = append(o.Targets, rows...)
+		if r.info.Mix.Snapshot > 0 || r.info.Mix.SnapshotRestore > 0 {
+			from := o.Start.Sub(r.info.SteadyStart).Nanoseconds()
+			to := o.End.Sub(r.info.SteadyStart).Nanoseconds()
+			o.SnapshotWaits = append(o.SnapshotWaits, snapshotWaitsBetween(r.info, r.events, from, to))
+		}
 	}
 	return o
 }

@@ -97,11 +97,38 @@ class Host:
             f.write('3\n')
 
     def residency(self, paths):
-        out = json.loads(run('fincore', '--json', '--bytes', '--output', 'RES,SIZE,FILE', *map(str, paths)))
+        def byte_count(value):
+            # util-linux may emit decimal strings or JSON integers. In
+            # particular int(False) and int(0.5) would both look cold.
+            if isinstance(value, str) and re.fullmatch(r'[0-9]{1,20}', value):
+                return int(value)
+            if type(value) is int and value >= 0:
+                return value
+            raise RuntimeError('invalid fincore byte count')
+
+        def unique(pairs):
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise RuntimeError('duplicate fincore field')
+            return obj
+
+        expected = {str(p): os.stat(p).st_size for p in paths}
+        page = os.sysconf('SC_PAGE_SIZE')
+        out = json.loads(run('fincore', '--json', '--bytes', '--output', 'RES,SIZE,FILE', *expected),
+                         object_pairs_hook=unique)
+        if not isinstance(out, dict) or not isinstance(out.get('fincore'), list):
+            raise RuntimeError('invalid fincore report')
         rows = {}
-        for row in out.get('fincore', []):
-            rows[row['file']] = (int(row['res']), int(row['size']))
-        if set(rows) != set(map(str, paths)):
+        for row in out['fincore']:
+            name = row.get('file') if isinstance(row, dict) else None
+            if not isinstance(name, str) or name not in expected or name in rows:
+                raise RuntimeError('unexpected or duplicate fincore input')
+            res, size = byte_count(row.get('res')), byte_count(row.get('size'))
+            # A resident final page can extend past the last byte of the file.
+            if size != expected[name] or res > ((size + page - 1) // page) * page:
+                raise RuntimeError('inconsistent fincore byte counts')
+            rows[name] = (res, size)
+        if rows.keys() != expected.keys():
             raise RuntimeError('fincore did not report every boot input')
         return rows
 

@@ -56,7 +56,8 @@ type Event struct {
 	Operation string    `json:"operation_id,omitempty"` // opaque, for log correlation
 	// Step is the lifecycle step a canary event follows (create, stop_start,
 	// checkpoint_cycle, snapshot_restore); empty for other events.
-	Step string `json:"step,omitempty"`
+	Step         string        `json:"step,omitempty"`
+	ClientWindow *ClientWindow `json:"client_window,omitempty"`
 }
 
 // RecordManifest binds each JSONL file to the rows successfully appended
