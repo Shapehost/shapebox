@@ -5950,3 +5950,16 @@ focused HTTP and gateway tests passed with race detection. Six audit
 guards, two SEC08 guards, transfer grant review and integration vet for
 machines, HTTP and gateway passed. Only the fixture constructs a customer
 binding. L17 still requires live operator and installed browser evidence.
+
+## Installation identity during fresh review on 17 December
+
+At `50590eb0d` the [joint fixture](../../../internal/nodeteardown/joint_fresh_linux_test.go)
+changed only the supplied DATA identity. The locked reviewer rejected the
+retained record before requesting a fresh plan signature. The original
+identity then passed with the same record and pin. All six PostgreSQL
+and Linux scenarios passed, including refusal after administrator
+demotion and verification after restoration. Linux ARM64 integration vet,
+four administrator guards and two message tests passed. This exercises
+the [installation rule](../../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply)
+with synthetic inputs. Installed verification remains open under INS-46.
+No archive was changed.
