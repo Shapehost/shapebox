@@ -89,16 +89,27 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	}
 	send, receive, finish := openJointFixture(t, child, fixture, refreshKey, args...)
 	var q jointtest.Qualification
-	receive(&q)
-	if q.NodeID != "node-a" || q.Public == "" || !q.Receipt.ValidQualificationEvidence() {
-		t.Fatal("invalid Linux qualification")
-	}
 	prior := machinesDatabase
 	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, ctx }
 	defer func() { machinesDatabase = prior }()
-	s, db, _, _ := admissionFixture(t)
-	auditSigner(t, s)
-	template, cert := jointInventoryNode(t, ctx, s, db, q)
+	cold := len(starts) == 1 && starts[0].Fork && !starts[0].Warm
+	db := f.Owner
+	var s *Store
+	var cert *x509.Certificate
+	var template Template
+	var enrolled enrolledTeardownNode
+	if cold {
+		enrolled, q = jointTicketNode(t, ctx, db, send, receive)
+		s, cert, template = enrolled.store, enrolled.cert, enrolled.template
+	} else {
+		receive(&q)
+		if q.NodeID != "node-a" || q.Public == "" || !q.Receipt.ValidQualificationEvidence() {
+			t.Fatal("invalid Linux qualification")
+		}
+		s, _, _, _ = admissionFixture(t)
+		auditSigner(t, s)
+		template, cert = jointInventoryNode(t, ctx, s, db, q)
+	}
 	observe := func(c Command, state, key string) hostruntime.PersistentStatus {
 		t.Helper()
 		var status hostruntime.PersistentStatus
@@ -228,8 +239,14 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	var plan teardownproof.Installation
 	receive(&plan)
 	installation := jointInstallationPins(t, plan, head.NodeID)
-	// This simulated qualification does not perform ticket redemption.
-	installation.Enrollment = fixtureInstallationPins().Enrollment
+	if cold {
+		if installation != enrolled.installation || plan.PlanDigest != enrolled.pin.InstallPlanSHA256 {
+			t.Fatal("review differs from original installation before redemption")
+		}
+	} else {
+		// Ordinary and warm histories still use simulated enrollment.
+		installation.Enrollment = fixtureInstallationPins().Enrollment
+	}
 	pub, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -237,14 +254,41 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	var nonce [32]byte
 	rand.Read(nonce[:])
 	scope := teardownReviewScope{Installation: installation, Schema: f.Schema, Actor: "admin", NodeID: head.NodeID, GenerationSHA256: head.NodeGeneration, QualificationChallengeID: q.Receipt.OperationID, InstallPlanSHA256: plan.PlanDigest, Challenge: fmt.Sprintf("%x", nonce), Snapshot: 1, Key: [32]byte(pub)}
+	if cold {
+		e, err := s.teardownEvidence(ctx, scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scope.Installation.Enrollment, err = enrolled.pin.enrollmentDigest(ctx, enrolled.nodes, enrolled.want, scope, e)
+		if err != nil {
+			t.Fatal("enrollment digest", err)
+		}
+		installation = scope.Installation
+	}
 	var exportSHA string
 	if starts[0].Fork {
-		review := signJointPairs(t, ctx, s, scope, key, pairs)
+
 		// Paired histories have no ordinary assignment head. Even here the
 		// Linux child only receives the bytes returned by the audited release.
 		authority, tip, nonces := testAssignmentAuthority(t, db, pool, ctx, scope)
+		var approved *approvedTeardownExport
+		var source teardownReviewSource = func(context.Context) (teardownReviewScope, error) { return scope, nil }
+		if cold {
+			source = jointEnrolledSource(t, ctx, enrolled, pool, &scope, plan, tip, &approved)
+		}
+		review := signJointPairs(t, ctx, s, scope, key, pairs, source)
 		pins, approve := testExportApprovals(t, db, scope, tip)
-		source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+		if cold {
+			signApprovals := approve
+			approve = func(ctx context.Context, statement []byte) ([2][]byte, error) {
+				signatures, err := signApprovals(ctx, statement)
+				if err != nil {
+					return [2][]byte{}, err
+				}
+				approved, err = pins.verify(teardownAssignmentReview{inventory: review.Signed}, signatures)
+				return signatures, err
+			}
+		}
 		released, refresh, err := s.releaseTeardownPairsWithRefresh(ctx, NewStore(pool), authority, pins, source, review.Signed, approve)
 		if err != nil || released == nil || refresh == nil || !bytes.Equal(released.Body, review.Signed.Body) || !bytes.Equal(released.Signature, review.Signed.Signature) {
 			t.Fatal("paired approval", err)
@@ -376,6 +420,9 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 						Scope: scope, Pins: pins, RecordPath: issuerPath, RecordPin: issuerPin,
 						Expected: review.PairedRefresh, Plan: reviewed, Custody: custody, LockedReview: lockedReview,
 						Witness: [32]byte(authority.Witness), ResponseKey: [32]byte(refreshKey), Challenge: challenge.Nonce,
+					}
+					if cold {
+						input.Source = source
 					}
 					input.retainAnchor(t)
 				}
@@ -514,10 +561,23 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatalf("custody drift at read %d: %d reads and %d signatures", tc.read, reads, signs)
 			}
 		}
-		// Keep the commitment valid while the original installation or one
-		// of the two administrators changes during the last custody read
-		// before signing (2) or returning the signed response (4).
-		for _, change := range []string{"installation", "administrator"} {
+		// Keep custody valid but change one input before signing (2)
+		// or returning the signed response (4).
+		changes := []string{"installation", "administrator"}
+		if cold {
+			changes = append(changes, "ticket")
+		}
+		changeTicket := func(from, to []byte) {
+			t.Helper()
+			result, err := db.ExecContext(ctx, "UPDATE enrollment_tickets SET certificate_der=$3 WHERE id=$1 AND consumed_at IS NOT NULL AND certificate_der=$2", enrolled.pin.TicketID, from, to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := result.RowsAffected(); err != nil || n != 1 {
+				t.Fatal("expected one consumed ticket transition", err)
+			}
+		}
+		for _, change := range changes {
 			for _, tc := range []struct{ read, signs int }{{2, 0}, {4, 1}} {
 				var fresh [32]byte
 				rand.Read(fresh[:])
@@ -535,6 +595,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 						}
 						if change == "installation" {
 							scope.Installation.DataIdentity[0] ^= 1
+						} else if change == "ticket" {
+							changeTicket(cert.Raw, []byte("changed"))
 						} else {
 							setAdmin(false)
 						}
@@ -549,6 +611,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				if reads >= tc.read {
 					if change == "installation" {
 						scope.Installation = installation
+					} else if change == "ticket" {
+						changeTicket([]byte("changed"), cert.Raw)
 					} else {
 						setAdmin(true)
 					}

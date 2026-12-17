@@ -53,6 +53,16 @@ func teardownComparatorQualification(t *testing.T, q *RecoveryInventoryRequest) 
 
 func teardownQualificationWithEnvelope(t *testing.T, q *RecoveryInventoryRequest, envelope ResourceEnvelope) (string, string) {
 	t.Helper()
+	return teardownQualificationWithExchange(t, q, envelope, nil)
+}
+
+type teardownQualificationExchange struct {
+	issue  func(public string, r *Receipt)
+	accept func(public string, a *QualificationProvenanceAcceptance)
+}
+
+func teardownQualificationWithExchange(t *testing.T, q *RecoveryInventoryRequest, envelope ResourceEnvelope, exchange *teardownQualificationExchange) (string, string) {
+	t.Helper()
 	profile := q.FleetProfile
 	lane, err := laneWorkspace(profile)
 	deletedPairCheck(t, err)
@@ -71,7 +81,14 @@ func teardownQualificationWithEnvelope(t *testing.T, q *RecoveryInventoryRequest
 
 	// Synthetic smoke evidence bound to both workspace inodes and the actual
 	// base and lane profiles. No VMM, systemd or installed signing key is used.
+	key, err := executiongrant.GenerateKey()
+	deletedPairCheck(t, err)
+	signer, err := executiongrant.NewSigner(key)
+	deletedPairCheck(t, err)
 	r := qualificationReceipt(t)
+	if exchange != nil {
+		exchange.issue(signer.PublicKey(), &r)
+	}
 	r.HostGeneration, r.GenerationSHA256, r.ProfileSHA256 = &generation, generation.SHA256(), generation.ProfileSHA256
 	r.Evidence.CgroupLimits = runtimeCgroupLimits(profile.RuntimeShape())
 	_, ev := transitionFixture()
@@ -81,22 +98,21 @@ func teardownQualificationWithEnvelope(t *testing.T, q *RecoveryInventoryRequest
 	if !capture.Valid() {
 		t.Fatal("qualification fixture")
 	}
+	inventoryJSON(t, lane.Workspace, "operations/"+r.OperationID+".intent.json", intent{OperationID: r.OperationID, GenerationSHA256: r.GenerationSHA256, ProfileSHA256: r.ProfileSHA256, StartedAt: r.StartedAt})
+	inventoryJSON(t, lane.Workspace, "operations/"+r.OperationID+".receipt.json", r)
 	now := time.Now().UTC()
-	a := QualificationProvenanceAcceptance{Version: 1, NodeID: q.NodeID, ChallengeID: testID, Epoch: 1, GenerationSHA256: generation.SHA256(), ReceiptSHA256: capture.ReceiptSHA256, ProvenanceSHA256: capture.SHA256(), AcceptedAt: now, ValidUntil: now.Add(15 * time.Minute)}
-	key, err := executiongrant.GenerateKey()
-	deletedPairCheck(t, err)
-	signer, err := executiongrant.NewSigner(key)
-	deletedPairCheck(t, err)
-	grant, err := signer.SignCheckpoint(executiongrant.QualificationProvenanceAcceptScope, a.SHA256(), q.NodeID, generation.SHA256(), testID, now, now.Add(30*time.Second))
+	a := QualificationProvenanceAcceptance{Version: 1, NodeID: q.NodeID, ChallengeID: r.OperationID, Epoch: 1, GenerationSHA256: generation.SHA256(), ReceiptSHA256: capture.ReceiptSHA256, ProvenanceSHA256: capture.SHA256(), AcceptedAt: now, ValidUntil: now.Add(15 * time.Minute)}
+	if exchange != nil {
+		exchange.accept(signer.PublicKey(), &a)
+	}
+	grant, err := signer.SignCheckpoint(executiongrant.QualificationProvenanceAcceptScope, a.SHA256(), q.NodeID, generation.SHA256(), r.OperationID, a.AcceptedAt, a.AcceptedAt.Add(30*time.Second))
 	deletedPairCheck(t, err)
 	accepted := AcceptedQualificationProvenance{Version: 1, Acceptance: a, Grant: grant}
 	if !accepted.ValidFor(capture, signer.PublicKey()) {
 		t.Fatal("historical acceptance")
 	}
-	inventoryJSON(t, lane.Workspace, "operations/"+testID+".intent.json", intent{OperationID: testID, GenerationSHA256: r.GenerationSHA256, ProfileSHA256: r.ProfileSHA256, StartedAt: r.StartedAt})
-	inventoryJSON(t, lane.Workspace, "operations/"+testID+".receipt.json", r)
-	inventoryJSON(t, profile.Workspace, "qualification-provenance/"+testID+".capture.json", capture)
-	inventoryJSON(t, profile.Workspace, "qualification-provenance/"+testID+".accepted.json", accepted)
+	inventoryJSON(t, profile.Workspace, "qualification-provenance/"+r.OperationID+".capture.json", capture)
+	inventoryJSON(t, profile.Workspace, "qualification-provenance/"+r.OperationID+".accepted.json", accepted)
 	return signer.PublicKey(), capture.ReceiptSHA256
 }
 

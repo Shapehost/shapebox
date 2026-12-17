@@ -80,48 +80,40 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 	}
 	q, add := inventoryFixtureForCommand(t)
 	q.NodeID = "node-a"
-	// Admission accounts for the retained checkpoint alongside both
-	// machines and their offline snapshot during local restore.
-	envelope := envelopeFixture()
-	envelope.Fleet.DiskMiB = 4096
-	public, receipt := teardownQualificationWithEnvelope(t, &q, envelope)
-	lane, err := laneWorkspace(q.FleetProfile)
-	deletedPairCheck(t, err)
-	var qualification Receipt
-	readInventoryRecord(t, filepath.Join(lane.Workspace, "operations", testID+".receipt.json"), &qualification)
-	if !qualification.ValidQualificationEvidence() || snapshotHash(qualification) != receipt {
-		t.Fatal("qualification identity")
+	enrolled := len(histories) == 1 && histories[0].paired && !histories[0].warm
+	if enrolled {
+		receive(&q.NodeID)
+		if !operationPattern.MatchString(q.NodeID) {
+			t.Fatal("invalid reserved node")
+		}
 	}
-	send(struct {
-		Receipt        Receipt
-		Public, NodeID string
-	}{qualification, public, q.NodeID})
-	// Each source receives a fresh local owner list, while all journals and
-	// snapshot artifacts remain under the same qualified workspace.
-	for _, history := range histories {
-		uid := q.FleetLimits.UIDBase + uint32(len(q.Owners))
-		owners := jointHistoryFixture(t, q, history, uid, add, send, receive)
-		q.Owners = append(q.Owners, owners...)
+	// Keep the handoff outside the workspace and alive across reviewer exits.
+	var dir string
+	if paired {
+		dir = t.TempDir()
+		deletedPairCheck(t, os.Chmod(dir, 0700))
 	}
-	slices.SortFunc(q.Owners, func(a, b RecoveryOwnerClaim) int { return strings.Compare(a.OwnerOperationID, b.OwnerOperationID) })
 	// Pass only the fixture's independent observations to the node. Its stdin
 	// remains connected directly to SQL for the signed export and challenges.
-	before := deletedOwnerTree(t, q.FleetProfile.Workspace)
-	raw, err := json.Marshal(struct {
-		Request                    RecoveryInventoryRequest
-		Public, Challenge, Receipt string
-	}{q, public, testID, receipt})
-	deletedPairCheck(t, err)
-	binary, err := os.Executable()
-	deletedPairCheck(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	run := func(phase, dir string) {
+	run := func(childName, phase, public, challenge, receipt string) {
 		t.Helper()
+		before := deletedOwnerTree(t, q.FleetProfile.Workspace)
+		raw, err := json.Marshal(struct {
+			Request                    RecoveryInventoryRequest
+			Public, Challenge, Receipt string
+		}{q, public, challenge, receipt})
+		deletedPairCheck(t, err)
+		binary, err := os.Executable()
+		deletedPairCheck(t, err)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
 		child := exec.CommandContext(ctx, filepath.Join(filepath.Dir(binary), "nodeteardown.test"), "-test.v", "-test.run=^"+childName+"$")
 		child.Env = append(os.Environ(), "SHAPEBOX_TEST_JOINT_LOCAL="+string(raw))
 		if phase != "" {
 			child.Env = append(child.Env, "SHAPEBOX_TEST_JOINT_PHASE="+phase, "SHAPEBOX_TEST_JOINT_DIR="+dir)
+		}
+		if enrolled && (phase == "first" || phase == "second") {
+			child.Env = append(child.Env, "SHAPEBOX_TEST_JOINT_ENROLLED=1")
 		}
 		child.Stdin = os.Stdin
 		var out bytes.Buffer
@@ -132,16 +124,84 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 			t.Fatal("missing node review or changed workspace")
 		}
 	}
+	challenge := testID
+	sendQualification := func(public, receipt string) {
+		t.Helper()
+		lane, err := laneWorkspace(q.FleetProfile)
+		deletedPairCheck(t, err)
+		var qualification Receipt
+		readInventoryRecord(t, filepath.Join(lane.Workspace, "operations", challenge+".receipt.json"), &qualification)
+		if qualification.OperationID != challenge || !qualification.ValidQualificationEvidence() || snapshotHash(qualification) != receipt {
+			t.Fatal("qualification identity")
+		}
+		send(struct {
+			Receipt        Receipt
+			Public, NodeID string
+		}{qualification, public, q.NodeID})
+	}
+	var exchange *teardownQualificationExchange
+	if enrolled {
+		exchange = &teardownQualificationExchange{
+			issue: func(public string, r *Receipt) {
+				run("TestJointInstallBootstrap", "bootstrap", public, "", "")
+				send(q.OldGeneration)
+				var issued struct {
+					ID       string
+					IssuedAt time.Time
+				}
+				receive(&issued)
+				if !operationPattern.MatchString(issued.ID) || issued.IssuedAt.IsZero() {
+					t.Fatal("invalid qualification challenge")
+				}
+				challenge = issued.ID
+				r.OperationID = challenge
+				r.StartedAt = issued.IssuedAt.UTC().Add(time.Millisecond)
+				r.CompletedAt = r.StartedAt.Add(time.Millisecond)
+			},
+			accept: func(public string, a *QualificationProvenanceAcceptance) {
+				sendQualification(public, a.ReceiptSHA256)
+				// Mirror enrollment.QualificationResult without an import cycle.
+				var result struct {
+					ChallengeID      string    `json:"challenge_id"`
+					Epoch            int64     `json:"epoch"`
+					GenerationSHA256 string    `json:"generation_sha256"`
+					ReceiptSHA256    string    `json:"receipt_sha256"`
+					AcceptedAt       time.Time `json:"accepted_at"`
+					ValidUntil       time.Time `json:"valid_until"`
+					Scope            string    `json:"scope"`
+					Ready            bool      `json:"ready"`
+				}
+				receive(&result)
+				if result.ChallengeID != a.ChallengeID || result.GenerationSHA256 != a.GenerationSHA256 ||
+					result.ReceiptSHA256 != a.ReceiptSHA256 || result.Epoch < 1 || result.Scope != "linux_smoke_only" || result.Ready {
+					t.Fatal("qualification acceptance mismatch")
+				}
+				a.Epoch, a.AcceptedAt, a.ValidUntil = result.Epoch, result.AcceptedAt.UTC(), result.ValidUntil.UTC()
+			},
+		}
+	}
+	// Admission accounts for the retained checkpoint alongside both
+	// machines and their offline snapshot during local restore.
+	envelope := envelopeFixture()
+	envelope.Fleet.DiskMiB = 4096
+	public, receipt := teardownQualificationWithExchange(t, &q, envelope, exchange)
+	if !enrolled {
+		sendQualification(public, receipt)
+	}
+	// Each source receives a fresh local owner list, while all journals and
+	// snapshot artifacts remain under the same qualified workspace.
+	for _, history := range histories {
+		uid := q.FleetLimits.UIDBase + uint32(len(q.Owners))
+		owners := jointHistoryFixture(t, q, history, uid, add, send, receive)
+		q.Owners = append(q.Owners, owners...)
+	}
+	slices.SortFunc(q.Owners, func(a, b RecoveryOwnerClaim) int { return strings.Compare(a.OwnerOperationID, b.OwnerOperationID) })
 	if !paired {
-		run("", "")
+		run(childName, "", public, challenge, receipt)
 		return
 	}
-	// Keep the handoff outside the workspace and alive across reviewer exits.
-	// Run waits for a successful, read-only review before starting its successor.
-	dir := t.TempDir()
-	deletedPairCheck(t, os.Chmod(dir, 0700))
-	run("first", dir)
-	run("second", dir)
+	run(childName, "first", public, challenge, receipt)
+	run(childName, "second", public, challenge, receipt)
 }
 
 func jointHistoryFixture(t *testing.T, q RecoveryInventoryRequest, history jointHistory, uid uint32, add func(string, string, uint32, string, time.Time) PersistentOwnership, send, receive func(any)) []RecoveryOwnerClaim {

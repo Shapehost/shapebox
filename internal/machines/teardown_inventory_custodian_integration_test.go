@@ -31,7 +31,7 @@ type restartCustodian struct {
 
 // The responder can request a challenge only. The supervisor answers
 // the custodian's two independent scope reads over this separate pipe.
-func (c *restartCustodian) challenge(t *testing.T, ctx context.Context, nonce [32]byte, scope teardownReviewScope, late bool) restartFrame {
+func (c *restartCustodian) challenge(t *testing.T, ctx context.Context, nonce [32]byte, scope teardownReviewScope, source teardownReviewSource, late bool) restartFrame {
 	t.Helper()
 	stop := context.AfterFunc(ctx, c.cancel)
 	defer stop()
@@ -54,10 +54,16 @@ func (c *restartCustodian) challenge(t *testing.T, ctx context.Context, nonce [3
 			t.Fatal("unexpected custody stage")
 		}
 		reads++
-		if late && reads == 2 {
-			scope.Installation.DataIdentity[0] ^= 1
+		current := scope
+		if source != nil {
+			if observed, err := source(ctx); err != nil || observed != scope || ctx.Err() != nil {
+				current = teardownReviewScope{}
+			}
 		}
-		if c.send.Encode(scope) != nil {
+		if late && reads == 2 {
+			current.Installation.DataIdentity[0] ^= 1
+		}
+		if c.send.Encode(current) != nil {
 			t.Fatal("current installation observation")
 		}
 	}
