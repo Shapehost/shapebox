@@ -100,10 +100,38 @@ func TestSnapshotWaitEvidence(t *testing.T) {
 		t.Fatal(one.SnapshotWaits, both.SnapshotWaits)
 	}
 	x, y := both.SnapshotWaits[0], both.SnapshotWaits[1]
-	if x != one.SnapshotWaits[0] || x.Peak != 2 || x.DuringPressure != 2 || y.Peak != 1 || y.DuringPressure != 0 {
+	if x.MaxLocalClockDifference != 0 || y.MaxLocalClockDifference != 0 || x != one.SnapshotWaits[0] || x.Peak != 2 || x.DuringPressure != 2 || y.Peak != 1 || y.DuringPressure != 0 {
 		t.Fatal(x, y)
 	}
 	if md := Markdown(both); !strings.Contains(md, "Client snapshot waits") || strings.Contains(md, first.Operation) {
 		t.Fatal("missing or unredacted summary")
+	}
+}
+
+func TestSnapshotLocalClockDifference(t *testing.T) {
+	a, b := overlapping()
+	a.snapshot, a.pressure = true, true
+	start := at(a.steady)
+	for _, shifts := range [][2]time.Duration{{time.Second, -time.Millisecond}, {-time.Second, time.Millisecond}, {0, time.Second}, {0, -time.Second}} {
+		a.events = []Event{
+			waitEvent(start, 1, time.Minute, 5*time.Minute),
+			pressureEvent(start, 2, 0, time.Minute),
+		}
+		a.events[0].Time = a.events[0].Time.Add(shifts[0])
+		// Pressure ends before the common window. Its timing still
+		// matters when converting wall boundaries to local offsets.
+		a.events[1].Time = a.events[1].Time.Add(shifts[1])
+		r, err := Combine([]string{writeRun(t, a), writeRun(t, b)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rows := range [][]SnapshotWaits{r.SnapshotWaits, r.Observation.SnapshotWaits} {
+			if len(rows) != 1 || rows[0].Status != "measured" || rows[0].MaxLocalClockDifference != time.Second {
+				t.Fatal(rows)
+			}
+		}
+		if !strings.Contains(Markdown(r), "Max local clock difference") {
+			t.Fatal("missing clock diagnostic")
+		}
 	}
 }

@@ -242,13 +242,20 @@ func TestCustomerPreviewWithdrawal(t *testing.T) {
 		t.Fatal(err)
 	}
 	handshake(true)
-	idleClosed := previeworigin.CustomerIdleFixture(t, project, origin, fresh.Generation, func(p, o string, g int64) bool {
+	proofCurrent := func(p, o string, g int64) bool {
 		return s.customerProofCurrent(ctx, a, fresh, receipt, p, o, g)
-	})
+	}
+	batchClosed := previeworigin.CustomerBatchFixture(t, project, origin, fresh.Generation, proofCurrent)
+	requestClosed := previeworigin.CustomerRequestBatchFixture(t, project, origin, fresh.Generation, proofCurrent)
+	idleClosed := previeworigin.CustomerIdleFixture(t, project, origin, fresh.Generation, proofCurrent)
+	duplexClosed := previeworigin.CustomerDuplexFixture(t, project, origin, fresh.Generation, proofCurrent)
 	if err := withdraw(admin, installation, fresh, "revoked"); err != nil {
 		t.Fatal(err)
 	}
+	duplexClosed()
 	checkWithdrawal(fresh)
+	batchClosed()
+	requestClosed()
 	idleClosed()
 	handshake(false)
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM preview_customer_proofs WHERE binding_id=$1 AND receipt_digest=$2)`, fresh.BindingID, receipt[:]).Scan(&clean); err != nil || !clean {

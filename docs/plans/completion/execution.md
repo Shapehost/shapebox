@@ -5060,6 +5060,71 @@ now retires the record without releasing the database lease. The gateway
 and relay race suites passed again, including three shuffled runs of
 the focused cases. Both ordinary and integration vet passed.
 
+### Customer preview batches and relay renewal
+
+At `1d0e2f559`, the [withdrawal test](../../../internal/machines/preview_customer_withdraw_integration_test.go)
+delivered one marker over TLS. After PostgreSQL 16.16 committed withdrawal,
+the next guest read completed and the current proof check refused the
+binding. Attachment authorization remained positive to isolate the proof
+decision. The attachment was cancelled and the client read zero bytes
+and EOF. A timeout would fail the test. The disposable database stopped.
+
+The dedicated connection cases also exercised a full 32 KiB batch,
+an attachment refusal, a changed generation, cancellation, a stalled
+check and a blocked write. The shared gateway renewal test passed three
+times with timely and late acknowledgements. Both preview packages and
+the two focused integration tests passed with race detection. Integration
+vet passed for the gateway, origin and machines packages. These fixtures
+use in-memory transports. L17 still needs installed traffic, browser
+isolation, certificate renewal and coordinated withdrawal across replicas.
+
+At `7a1b69bf2`, a second TLS connection independently exercised admitted
+client input. The first request marker reached the simulated guest. The
+client finished writing the second marker after withdrawal, but the
+gateway forwarded zero bytes to the guest and cancelled the attachment.
+The client saw EOF. Both focused PostgreSQL and TLS tests passed under
+the race detector. The origin package passed three shuffled race runs,
+including cancellation during a blocked guest write. Ordinary and
+integration vet passed for origin and machines. HTTP admission and an
+installed gateway remain separate requirements.
+
+### Snapshot timing and local clocks
+
+At `b717dc519`, the [soak report](../../runbooks/soak.md) exposed the
+largest difference between local wall and monotonic elapsed time for
+successful timed waits and pressure commands. The earlier combined test
+reused timestamps from a third start time, shifting elapsed time by one
+and four minutes. The corrected fixture reports zero for both runners.
+Synthetic shifts of one second in either direction were visible even
+when the pressure event ended before the shared window. The existing
+72-hour replay retained its one minute of shared wait overlap.
+
+The harness and CLI passed 173 top-level tests with race detection on
+macOS ARM64. Both skipped Linux canaries passed in an isolated Linux
+ARM64 container. Ordinary and integration vet passed. The diagnostic
+cannot detect a constant offset between hosts. Independent clock
+measurements and an uninterrupted installed soak remain outstanding.
+
+### Dedicated preview stream withdrawal
+
+At `4c21c5bb0`, the [dedicated stream](../../../internal/previeworigin/customer_duplex.go)
+ran the idle monitor and both traffic directions together. In the first
+implementation, attachment refusal, generation mismatch and expiry
+could close TLS before attachment cancellation. Probes on both transports
+now check cancellation at close. Six cases passed five shuffled race
+runs, including blocked writes in both directions and idle withdrawal.
+
+The [PostgreSQL fixture](../../../internal/previeworigin/customer_duplex_integration.go)
+exchanged request and response markers over one TLS connection. It waited
+for withdrawal to commit before the next proof lookup so a competing
+writer alone could not explain refusal. The lookup denied the binding,
+the attachment was cancelled, both workers exited and both peers read
+EOF without pending bytes. The TLS and withdrawal tests passed twice
+with the race detector on PostgreSQL 16.16. The disposable server stopped.
+The origin race suite and both vet configurations for origin and machines
+passed. This in-memory stream does not exercise installed HTTP framing,
+WebSocket negotiation, relay release or withdrawal across replicas.
+
 ### Qualification review integration on 17 December
 
 At `5418809e5`, the [Android reviewer](../../runbooks/android-qualification-review.md)

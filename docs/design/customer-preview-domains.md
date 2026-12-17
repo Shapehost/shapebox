@@ -427,6 +427,23 @@ if a check takes half a second. Closing the transport avoids waiting for
 a TLS close alert while a write is blocked. The monitor still needs bounded
 callbacks to finish joining.
 
+The internal [batch helpers](../../internal/previeworigin/customer_batch.go)
+read up to 32 KiB of guest output or admitted client input. Before writing
+to TLS or the guest, they check both attachment authorization and the
+current binding within a shared 500 ms budget. Refusal clears the pending
+bytes, cancels the attachment and closes the transport. The caller must
+handle HTTP framing and admission, keep the idle monitor running and
+arrange for cancellation to interrupt blocked guest reads and writes.
+
+The [dedicated stream](../../internal/previeworigin/customer_duplex.go)
+runs both directions on one connection after a successful initial check.
+The idle monitor stays active during reads and writes. If either direction
+ends, the stream cancels the attachment before closing either transport
+and waits for both workers to finish. The guest connection must support
+concurrent use and interrupt blocked I/O on close. The stream accepts
+only an already admitted connection dedicated to one route. HTTP framing,
+WebSocket negotiation and relay acknowledgement remain with the gateway.
+
 The installed gateway must provide the deadline, recheck before each
 traffic batch, discard pending bytes on refusal and release only the
 matching attachment after the node acknowledges closure. The dedicated
