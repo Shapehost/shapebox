@@ -24,6 +24,7 @@ type customerGuest struct {
 	ctx               context.Context
 	nodeURL, nodeHost string
 	joined            chan struct{}
+	disconnected      chan struct{}
 	addr              string
 	attachment        string // owned by the node control loop
 	closed            atomic.Bool
@@ -31,14 +32,40 @@ type customerGuest struct {
 	served            atomic.Bool
 }
 
-func newCustomerGuest(t *testing.T, ctx context.Context, client *http.Client, nodeURL, nodeHost, host string) *customerGuest {
+func newCustomerGuest(t *testing.T, ctx context.Context, client *http.Client, nodeURL, nodeHost, host string, streaming bool) *customerGuest {
 	t.Helper()
 	g := &customerGuest{client: client, ctx: ctx, nodeURL: nodeURL, nodeHost: nodeHost, joined: make(chan struct{})}
+	path := "/"
+	if streaming {
+		path = "/stream"
+		g.disconnected = make(chan struct{})
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if g.requests.Add(1) != 1 || r.Method != http.MethodGet || r.RequestURI != "/" || r.Host != host+":8443" ||
+		if g.requests.Add(1) != 1 || r.Method != http.MethodGet || r.RequestURI != path || r.Host != host+":8443" ||
 			r.Header.Get("X-Forwarded-Proto") != "https" || len(r.Header.Values("Cookie")) != 0 ||
 			len(r.Header.Values("Authorization")) != 0 || len(r.Header.Values("Referer")) != 0 {
 			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if streaming {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			if _, err := io.WriteString(w, "ready\n"); err != nil {
+				return
+			}
+			g.served.Store(true)
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				g.served.Store(false)
+				return
+			}
+			// Only a peer disconnect counts. Fixture cancellation must not
+			// substitute for the gateway closing the stream.
+			select {
+			case <-r.Context().Done():
+				if g.ctx.Err() == nil {
+					close(g.disconnected)
+				}
+			case <-g.ctx.Done():
+			}
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -108,6 +135,15 @@ func (g *customerGuest) handle(q previewrelay.Request, hash string, result guest
 
 func (g *customerGuest) verify(t *testing.T) {
 	t.Helper()
+	if g.disconnected != nil {
+		select {
+		case <-g.disconnected:
+		case <-g.ctx.Done():
+			t.Fatal("fixture canceled before guest stream disconnected")
+		case <-time.After(5 * time.Second):
+			t.Fatal("guest stream did not disconnect")
+		}
+	}
 	if !g.closed.Load() {
 		t.Fatal("customer guest copy did not finish with a matching close")
 	}

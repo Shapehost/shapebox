@@ -33,7 +33,7 @@ func TestCustomerPreviewBrowser(t *testing.T) {
 	if err != nil || !oidcBrowserDatabaseAllowed(cfg) {
 		t.Fatal("isolated loopback database required")
 	}
-	testPreviewManagement(t, true, true)
+	runPreviewScenario(t, customerBrowser)
 }
 
 func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *previewgateway.Gateway, token, project, machine, host string) *http.Cookie {

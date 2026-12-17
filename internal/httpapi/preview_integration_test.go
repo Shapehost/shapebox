@@ -294,11 +294,11 @@ func TestPreviewDataExactAcknowledgementAndCancellation(t *testing.T) {
 }
 
 func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
-	testPreviewManagement(t, false, false)
+	runPreviewScenario(t, sharedManagement)
 }
 
 func TestCustomerPreviewManagement(t *testing.T) {
-	testPreviewManagement(t, true, false)
+	runPreviewScenario(t, customerManagement)
 }
 
 // Use the configured HTTPS dashboard origin and host-only session cookie.
@@ -372,8 +372,26 @@ func customerPreviewDashboard(t *testing.T, f *eventFixture, ctx context.Context
 	return h
 }
 
-func testPreviewManagement(t *testing.T, customer, browser bool) {
+type previewScenario int
+
+const (
+	sharedManagement previewScenario = iota
+	customerManagement
+	customerBrowser
+	customerSQLWithdrawal
+	customerOperatorWithdrawal
+)
+
+func TestCustomerPreviewStreamWithdrawal(t *testing.T) {
+	t.Run("sql", func(t *testing.T) { runPreviewScenario(t, customerSQLWithdrawal) })
+	t.Run("operator", func(t *testing.T) { runPreviewScenario(t, customerOperatorWithdrawal) })
+}
+
+func runPreviewScenario(t *testing.T, scenario previewScenario) {
 	t.Helper()
+	customer := scenario != sharedManagement
+	browser := scenario == customerBrowser
+	streaming := scenario == customerSQLWithdrawal || scenario == customerOperatorWithdrawal
 	f, machine, _, identity := terminalRunningWithIdentity(t, newEventFixture(t))
 	timeout := 15 * time.Second
 	if browser {
@@ -393,7 +411,7 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		binding, withdraw = machines.CustomerHTTPFixture(t, f.handler.machines, p, ctx, f.project, dashboard, "https://apps.example.net:8443", baseOrigin)
+		binding, withdraw = machines.CustomerHTTPWithdrawalFixture(t, f.handler.machines, p, ctx, f.project, dashboard, "https://apps.example.net:8443", baseOrigin, scenario == customerOperatorWithdrawal)
 	}
 	policy, e := previeworigin.New(dashboard, baseOrigin)
 	if e != nil {
@@ -491,8 +509,8 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 		t.Fatal(err)
 	}
 	var guest *customerGuest
-	if browser {
-		guest = newCustomerGuest(t, ctx, client, nodeURL, nodeHost, expectedHost)
+	if browser || streaming {
+		guest = newCustomerGuest(t, ctx, client, nodeURL, nodeHost, expectedHost, streaming)
 	}
 	done := make(chan struct{})
 	unexpectedOpen := make(chan struct{})
@@ -669,11 +687,6 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 		strings.Contains(winner.Body.String(), cookie.Value) || strings.Contains(winner.Body.String(), token) {
 		t.Fatal("unsafe preview cookie or response body")
 	}
-	// Prove the returned cookie authorized this route before revocation.
-	attachment, e := attach(ctx, cookie.Value, host, nil)
-	if e != nil || attachment.Identity.RouteID != route.ID {
-		t.Fatal("preview cookie did not authorize attachment", e)
-	}
 	denyPage := func(cookie *http.Cookie) {
 		t.Helper()
 		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
@@ -689,6 +702,32 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 			t.Fatal("refused preview reached the node")
 		default:
 		}
+	}
+	if streaming {
+		// Check the same attachment on both sides of withdrawal. Neither a
+		// route revoke nor an expired lease can explain the interruption.
+		var activeID string
+		customerStreamWithdrawal(t, ctx, gateway, host, cookie, func() {
+			if err := f.db.QueryRowContext(ctx, `SELECT id FROM preview_attachments WHERE preview_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()+interval '4 seconds'`, route.ID).Scan(&activeID); err != nil {
+				t.Fatal("missing live attachment", err)
+			}
+			withdraw()
+		})
+		guest.verify(t)
+		denyPage(cookie)
+		var released bool
+		if err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(a.id=$2 AND a.revoked_at IS NOT NULL AND a.expires_at>clock_timestamp()
+ AND r.phase='ready' AND r.expires_at>clock_timestamp() AND b.revoked_at IS NULL AND b.expires_at>clock_timestamp())
+ FROM preview_attachments a JOIN preview_routes r ON r.id=a.preview_id
+ JOIN preview_browser_sessions b ON b.id=a.session_id WHERE r.id=$1`, route.ID, activeID).Scan(&released); err != nil || !released {
+			t.Fatal("expected release before expiry with a live route and session", err)
+		}
+		return
+	}
+	// Prove the returned cookie authorized this route before revocation.
+	attachment, e := attach(ctx, cookie.Value, host, nil)
+	if e != nil || attachment.Identity.RouteID != route.ID {
+		t.Fatal("preview cookie did not authorize attachment", e)
 	}
 	outstanding := issue()
 	if outstanding == token {
