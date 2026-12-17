@@ -5445,3 +5445,15 @@ The helper refused unprotected fixture inputs before the root ownership
 and permissions were corrected. Both Linux vet configurations passed
 and the disposable container was removed. No guest or installed release
 ran. INS-01 and U1 remain open.
+
+## CI compatibility declaration on 17 December
+
+At `896cd4885` the [CI archive test](../../ci.md#linux-amd64-archive-test)
+requires a signed version 2 record for the disposable CI version. Six
+focused Go tests passed three shuffled runs with a fixture builder,
+including signature verification and extraction. The 22 Python tests
+covered receipt checks, the existing lab inventory and source comparison.
+The checker rejected a changed write flag even with matching replacement
+receipts and file digest. Shell syntax passed. The native Linux AMD64
+round trip with this input still needs CI evidence. INS-01 remains open
+for the actual release declaration and installed startup rehearsal.

@@ -51,6 +51,15 @@ Go dependencies against its SPDX document, the notices and the checkout’s
 `go.sum`. It also compares licence text with the pinned Go toolchain and
 the cached module ZIPs offline. Missing inputs fail the job.
 
+The [test declaration](../scripts/ci/testdata/compat.json) applies only
+to `v0.0.0-ci`. The builder inserts the checkout commit into the signed
+version 2 record. The [extraction check](../scripts/ci/check_release_extract.py)
+requires all 18 files, reconstructs the expected record independently
+and checks its exact bytes and digest against both CLI receipts.
+The conservative write flag allows helper startup changes. This test
+does not measure them. The separate lab rehearsal still requires the
+original 17 files.
+
 The test removes its temporary directory on
 exit and publishes no artifacts. A pass applies to that checkout only.
 Independent reproducibility, production signing and installation remain
