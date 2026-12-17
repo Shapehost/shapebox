@@ -2,6 +2,7 @@ package serviceinstall
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,7 +48,7 @@ func TestHostStackExpectedSanction(t *testing.T) {
 			},
 			func(path string, b hoststack.Baseline) error {
 				writes++
-				return hoststack.WriteBaseline(path, b, uid, gid)
+				return hoststack.CreateBaseline(path, b, uid, gid)
 			})
 	}
 	refuse := func(action, stack string) {
@@ -122,4 +123,37 @@ func TestHostStackExpectedDisarm(t *testing.T) {
 		t.Fatal("disarm", r, err)
 	}
 	refuse(b.StackSHA256)
+}
+
+func TestHostStackExpectedPublish(t *testing.T) {
+	for _, collision := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), hoststack.BaselineFileName)
+		uid, gid := os.Getuid(), os.Getgid()
+		current := sanctionStack()
+		now := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+		other, err := hoststack.NewBaseline(current, now.Add(-time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = sanctionHostStack(t.Context(), path, uid, now, &sanctionExpectation{sanctionArmed, current.SHA256()},
+			func(context.Context) (hoststack.Stack, error) { return current, nil },
+			func(context.Context) error { return nil },
+			func(path string, b hoststack.Baseline) error {
+				if collision {
+					// Another writer wins after our second absence check.
+					if err := hoststack.CreateBaseline(path, other, uid, gid); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := hoststack.CreateBaseline(path, b, uid, gid); err != nil || collision {
+					return err
+				}
+				// Same digest, different sanction time before readback.
+				return hoststack.WriteBaseline(path, other, uid, gid)
+			})
+		got, readErr := hoststack.ReadBaseline(path, uid)
+		if err == nil || collision && !errors.Is(err, os.ErrExist) || readErr != nil || got == nil || *got != other {
+			t.Fatal("publication conflict", collision, err, readErr, got)
+		}
+	}
 }
