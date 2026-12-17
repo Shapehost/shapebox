@@ -128,8 +128,10 @@ action or installed evidence.
    still blocks teardown. The [custodian retained the digest](../../design/teardown-freshness.md#custodian-digest-after-publisher-exit-on-17-december-2026)
    across publisher exit and issuer restarts. The harness still supplied
    the initial enrollment and current scope. The [qualification restart](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026)
-   used a private client directory and a recorded grant. Direct review
-   of the installed service identity remains open.
+   now runs under the [service account](../../design/teardown-freshness.md#service-account-restart-on-17-december-2026)
+   with private state and a recorded grant. Replacing the reviewed identity
+   file blocks reuse of the plan. Direct review of the installed service
+   identity remains open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)

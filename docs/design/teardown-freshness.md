@@ -732,3 +732,27 @@ still selected the descriptors and provided the initial enrollment.
 The custodian, witness and harness survived. Recovery after losing
 them, installed key custody and fresh authorization at apply remain
 open. No retained archive was needed.
+
+## Service account restart on 17 December 2026
+
+The cold paired fixture ran the client with the service UID and GID
+and no supplementary groups. The parent held DATA, checked the original
+enrollment around the exchanges and verified the helper records. A
+directory descriptor gave the worker access to its own state and public
+trust roots while DATA and the workspace remained private.
+
+The first worker persisted the pending challenge. A second worker
+reopened that state without a new ticket, resumed the heartbeat and
+processed the command inbox. The parent checked the saved file against
+the SQL qualification and signed helper acceptance.
+
+The fixture exchanged the saved identity file with the reviewed one
+under the lock. The first plan rebuild detected the changed inode and
+stopped before the issuer challenge. After restoring both files, the
+fixture wrote the same qualified bytes into the original disposable
+inode for the successful comparison and restored its enrollment bytes.
+
+This leaves a separate test for a new plan built against the installed
+service's saved file from the start. The private enrollment copy,
+recorded helper grant and test relay cannot establish fresh installed
+authority. No apply or archive change was exercised.
