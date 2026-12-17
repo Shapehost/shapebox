@@ -517,21 +517,22 @@ gateway coordination.
 ## Independent withdrawal during a stream
 
 The [PostgreSQL stream test](../../internal/machines/preview_customer_stream_integration_test.go)
-creates a route, completes discovery, consumes a browser ticket and
-attaches the session. It derives the TLS hostname from the project,
+creates a customer-bound route, completes discovery, consumes a customer
+ticket and attaches the resulting browser session. It derives the TLS hostname from the project,
 machine and request key. The earliest assignment, proof, session or
 attachment expiry bounds the stream.
 
 After a request and response, one case revokes the route while the
-customer proof stays valid. The other withdraws the reservation while
-the original attachment still passes its own check. Each case requires
-the expected verifier to refuse within its deadline, cancellation of the
-attachment and EOF at both ends. The fixture then releases the exact
+customer proof stays valid. The other withdraws the reservation and
+checks that the proof fails independently. Both require the attachment
+check to refuse within its deadline, cancellation of the attachment
+and EOF at both ends. The fixture then releases the exact
 attachment and checks that no live row remains.
 
 The fixture supplies DNS evidence, operator signatures, a test CA and
-a guest pipe. It pins the reservation generation in memory. Production
-still needs gateway integration, node closure acknowledgement and
+a guest pipe. PostgreSQL holds the route binding. The fixture supplies
+the operator assignment and expected generation. Production still
+needs gateway integration, node closure acknowledgement and
 a browser test on an installed deployment.
 
 ## Durable route identity
@@ -605,6 +606,21 @@ obtains two valid approvals for one ticket and commits exactly one
 session. [Withdrawal during approval](../../internal/machines/preview_customer_ticket_race_integration_test.go)
 leaves the route, tickets and sessions unchanged.
 
-The shared handler cannot serve a bound route. Customer integration still
-needs authorization before wake and traffic admission. Installed DNS,
-certificate and browser behavior remain unverified.
+## Customer attachment leases
+
+The [internal store](../../internal/machines/preview_customer_attachment.go)
+checks the exact host and browser session before asking for fresh operator
+approval. Check, renewal and signing also require a live attachment for
+that session and the stored runtime and target. The store repeats the
+database checks after approval. It bounds the open audit transaction by
+the lease and withholds grants that expire during commit.
+
+[Withdrawal during approval](../../internal/machines/preview_customer_attachment_race_integration_test.go)
+prevents admission, checking, renewal and signing. The original browser
+can still release its exact attachment. The [grant checks](../../internal/machines/preview_customer_attachment_integration_test.go)
+verify open and renewal signatures and reject an old lease after renewal.
+
+The shared handler cannot serve a bound route. The installed gateway
+still needs customer routing, authorization before wake and a live
+operator service. Public DNS, certificate and browser behavior remain
+unverified.

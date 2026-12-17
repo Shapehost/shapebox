@@ -5902,3 +5902,15 @@ quota refusals and isolation from shared previews. The run included
 discovery, shared commit confirmation, Android gates and both transfer
 writer inventories. The SEC08 unit guards, transfer grant review and
 integration vet for machines passed. L17 still needs installed evidence.
+
+## Customer attachment leases on 17 December
+
+At `3299e1626` 35 shuffled tests passed with race detection on PostgreSQL
+16.16. [Customer attachment checks](../../design/customer-preview-domains.md#customer-attachment-leases)
+covered grant signatures, withdrawal during approval, admission and
+release. The [duplex fixture](../../design/customer-preview-domains.md#independent-withdrawal-during-a-stream)
+used a durable customer session and verified EOF at both ends after
+either withdrawal. Shared commit failure, quota, reboot and Android
+cases passed. Six audit guards, two SEC08 guards, transfer grant review
+and integration vet for machines passed. L17 remains open. The TLS
+fixture used a test CA, simulated operator and guest pipe.
