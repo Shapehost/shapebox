@@ -24,7 +24,7 @@ func guardedComposedPaths(t *testing.T, data string) []string {
 	t.Helper()
 	parentDir := "/root"
 	switch os.Getenv("SHAPEBOX_TEST_JOINT_PHASE") {
-	case "bootstrap", "first", "second":
+	case "bootstrap", "command", "first", "second":
 		parentDir = "/var/lib"
 	case "":
 	default:

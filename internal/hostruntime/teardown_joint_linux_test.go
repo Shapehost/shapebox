@@ -112,7 +112,7 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 		if phase != "" {
 			child.Env = append(child.Env, "SHAPEBOX_TEST_JOINT_PHASE="+phase, "SHAPEBOX_TEST_JOINT_DIR="+dir)
 		}
-		if enrolled && (phase == "first" || phase == "second") {
+		if enrolled && (phase == "command" || phase == "first" || phase == "second") {
 			child.Env = append(child.Env, "SHAPEBOX_TEST_JOINT_ENROLLED=1")
 		}
 		child.Stdin = os.Stdin
@@ -185,7 +185,11 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 	envelope := envelopeFixture()
 	envelope.Fleet.DiskMiB = 4096
 	public, receipt := teardownQualificationWithExchange(t, &q, envelope, exchange)
-	if !enrolled {
+	if enrolled {
+		// The child requests its own command before SQL sends any bytes.
+		// Leave the host scanner idle until the child has reopened its inbox.
+		run("TestJointCommand", "command", public, challenge, receipt)
+	} else {
 		sendQualification(public, receipt)
 	}
 	// Each source receives a fresh local owner list, while all journals and

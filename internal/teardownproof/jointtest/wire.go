@@ -73,3 +73,11 @@ type ClientPin struct {
 	NodeID           string
 	Certificate, CSR [32]byte
 }
+
+// CommandRequest identifies a verified loopback peer at delivery, receipt
+// and restart. Only public identifiers cross the process boundary.
+type CommandRequest struct {
+	Action                     string
+	Certificate                [32]byte
+	OperationID, CommandSHA256 string
+}
