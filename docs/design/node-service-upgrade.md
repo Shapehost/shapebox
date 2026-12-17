@@ -184,7 +184,7 @@ one same-boot transition on installed lab02 services:
 | Drain verifier | `internal/serviceinstall/forwarding_runtime_linux.go:256-312` and the three history verifiers it calls | Proves that the workspace holds only terminal, verified, collected history. r4 uses the same verifier |
 | Maintenance plan | `GET /v1/nodes/{node}/maintenance-plan`; `internal/machines/node_maintenance.go:527` | `upgrade.allowed` is true only when the node is cordoned, its heartbeat is current and no machine blocks. Advisory only: no installer reads it (`docs/operator/upgrade.md`, "Maintenance plan") |
 | Drain-only mode | `shapebox user node-maintenance-set` (#368) | `draining` still allows same-host resume, snapshot and publication |
-| Host-stack sanction | `shapebox node host-stack-sanction [--disarm]` (`cmd/shapebox/host_stack.go:18-40`; `internal/serviceinstall/host_stack.go:81-128`, `:139-154`, `:191`, `:220`) | A drained, re-observed baseline write under the installer lock. `--disarm` is the escape hatch. Every heartbeat compares the stack, and the CP holds resumes and suspensions while it is `changed` or `unverified` (`docs/runbooks/host-stack-upgrades.md`) |
+| Host-stack sanction | `shapebox node host-stack-sanction [--disarm]` (`cmd/shapebox/host_stack.go:20-97`; `internal/serviceinstall/host_stack.go:85-141`, `:152-172`, `:209-268`) | A drained, re-observed baseline write under the installer lock. `--disarm` is the escape hatch. Every heartbeat compares the stack, and the CP holds resumes and suspensions while it is `changed` or `unverified` (`docs/runbooks/host-stack-upgrades.md`) |
 | Health check | `internal/serviceinstall/replay.go:127-218` | Units active under owned fragments, no drop-ins, UID and GID of both main processes, node memory |
 
 ### 1.4 Facts that constrain every upgrade
@@ -499,7 +499,7 @@ recovery (multi-generation reboot contract, steps 3+ not implemented).
   never installs packages or reboots.
 
 **Tie to CKP-22.** The sanction already refuses to write a baseline unless the workspace
-is drained, and it re-observes the stack after the drain check (`internal/serviceinstall/host_stack.go:81-128`).
+is drained, and it re-observes the stack after the drain check (`internal/serviceinstall/host_stack.go:85-141`).
 Class (iv) wraps that in a plan:
 
 1. **`upgrade-plan --host-stack` before the change.** Requires drained, cordoned and the
@@ -515,7 +515,7 @@ Class (iv) wraps that in a plan:
    changed fields are within the plan's `declared_fields`. The authorization binds the plan
    digest. Under the lock, the apply observes the stack, requires
    `changed_fields ⊆ declared_fields` and a drained workspace, and calls the existing
-   `sanctionHostStack` (`internal/serviceinstall/host_stack.go:81`). The baseline is then `replaced`. A changed
+   `sanctionHostStack` (`internal/serviceinstall/host_stack.go:85`). The baseline is then `replaced`. A changed
    field that was not declared refuses, with nothing written. Then the node re-qualifies
    (new boot, new generation).
 

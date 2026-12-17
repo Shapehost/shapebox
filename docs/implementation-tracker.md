@@ -400,7 +400,7 @@ Source: §§2, 7–11, 16–18. Prerequisites: P0-01–P0-08 to start; P0-09–P
 
 | ID | Task and required acceptance evidence | Status |
 |---|---|---|
-| M0-01 | Inventory two dedicated test hosts; record CPU/features, microcode, kernel, KVM, cgroups, storage and network facts; identify whether they form a candidate homogeneous pool. | IN_PROGRESS |
+| M0-01 | Inventory two dedicated test hosts; record CPU/features, microcode, kernel, KVM, cgroups, storage and network facts; identify whether they form a candidate homogeneous pool. | IN_PROGRESS — [Two dedicated Paris hosts](reports/lw18-paris-inventory-2026-12-16.md) matched on CPU features, microcode, kernel image and KVM settings. BIOS and boot argument hashes differed. Both hosts were released. Hold pool admission pending reviewed boot differences and the installed compatibility class. |
 | M0-02 | Create a reproducible lab harness with explicit setup, run, collect and cleanup steps; capture versions, digests and logs without secrets. Keep host changes explicit. | IN_PROGRESS |
 | M0-03 | Pin candidate Firecracker and matching jailer; compare the Go SDK with the pinned API; record adapter choice and missing operations. | DONE |
 | M0-04 | Boot Linux through jailer; verify UID/GID separation, protected socket, seccomp, cgroups, guest-agent/vsock handshake, block I/O, DNS, egress and cleanup. | IN_PROGRESS — remainder dated 30 Nov: IPv6 egress denial and the hostile-guest cases (LW6), and an access check on the protected API socket; [evidence map](reports/m0-evidence-map-2026-11-30.md) |

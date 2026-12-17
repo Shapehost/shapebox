@@ -435,14 +435,15 @@ Private files (sessions, CA, passwords, tickets, shapebox state) stay in
 
 ## Pins of the M1 follow-on files
 
-**Source merge** `6568dfae1960eb329c61ad8696fcd1143a3013be`. Dispatch still requires the separate pins merge and all prerequisites. The R3 observer
+**Source merge** `6568dfae1960eb329c61ad8696fcd1143a3013be`.
+**Pins merge** `fef3e840963b9704bd65f6cee138a184d96b526d`. The [publication check](../reports/m1-followon-publication-2026-12-14.md#publication-on-16-december)
+covers these files. All installed prerequisites still apply. The R3 observer
 now refuses incomplete snapshots, including identical failures on both
 reads. If the final read fails, preserve temporary objects for review.
 The five digests below cover the reviewed source merge. Earlier pins
 cannot authorize this revision.
 
-After publication, set `SOURCE_MERGE` and `PINS_MERGE` to the new reviewed
-merge commits. From the clean checkout require all three commands to succeed.
+Set `SOURCE_MERGE` and `PINS_MERGE` to the two commits above. From the clean checkout require all three commands to succeed.
 
 ```bash
 git merge-base --is-ancestor "${SOURCE_MERGE:?}" "${PINS_MERGE:?}" &&

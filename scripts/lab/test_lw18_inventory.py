@@ -72,24 +72,25 @@ class InventoryTest(unittest.TestCase):
                     inv.boot_review(path, '0' * 64)
 
     def test_boot_review_cli_requires_private_output_and_isolation(self):
-        args = ['lw18_inventory.py', 'boot-review', 'inventory.json', 'a' * 64]
-        for isolated, no_bytecode, terminal in [(False, True, False), (True, False, False),
-                                                  (True, True, True), (True, True, False)]:
-            output = io.StringIO()
-            with (self.subTest(isolated=isolated, no_bytecode=no_bytecode, terminal=terminal),
-                  patch.object(inv.sys, 'argv', args), patch.object(inv.sys, 'flags', isolated=isolated),
-                  patch.object(inv.sys, 'dont_write_bytecode', no_bytecode),
-                  contextlib.redirect_stdout(output), patch.object(output, 'isatty', return_value=terminal),
-                  patch.object(inv, 'boot_review', return_value={'admission': False}) as review):
-                if isolated and no_bytecode and not terminal:
-                    inv.main()
-                    review.assert_called_once_with(*args[2:])
-                    self.assertEqual(json.loads(output.getvalue()), {'admission': False})
-                else:
-                    with self.assertRaisesRegex(ValueError, 'private output'):
+        for mode, pins in [('boot-review', ['a' * 64]), ('boot-template-review', ['a' * 64, 'b' * 64])]:
+            args = ['lw18_inventory.py', mode, 'inventory.json', *pins]
+            for isolated, no_bytecode, terminal in [(False, True, False), (True, False, False),
+                                                      (True, True, True), (True, True, False)]:
+                output = io.StringIO()
+                with (self.subTest(mode=mode, isolated=isolated, no_bytecode=no_bytecode, terminal=terminal),
+                      patch.object(inv.sys, 'argv', args), patch.object(inv.sys, 'flags', isolated=isolated),
+                      patch.object(inv.sys, 'dont_write_bytecode', no_bytecode),
+                      contextlib.redirect_stdout(output), patch.object(output, 'isatty', return_value=terminal),
+                      patch.object(inv, mode.replace('-', '_'), return_value={'admission': False}) as review):
+                    if isolated and no_bytecode and not terminal:
                         inv.main()
-                    review.assert_not_called()
-                    self.assertFalse(output.getvalue())
+                        review.assert_called_once_with(*args[2:])
+                        self.assertEqual(json.loads(output.getvalue()), {'admission': False})
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'private output'):
+                            inv.main()
+                        review.assert_not_called()
+                        self.assertFalse(output.getvalue())
 
     def test_boot_review_refuses_drift_and_unreviewed_host(self):
         line = b'private boot args'
@@ -104,6 +105,80 @@ class InventoryTest(unittest.TestCase):
                   patch.object(inv, 'read', side_effect=[data, *readings]),
                   self.assertRaises(ValueError)):
                 inv.boot_review(self.directory / 'inventory.json', inv.sha(data))
+
+    ROOT_UUID = 'deadbeef-1234-4567-89ab-0123456789ab'
+    OTHER_ROOT = 'ace01234-1234-4567-89ab-0123456789ab'
+
+    def template_review(self, line, template, *, mounted=None, hosts=None, boots=None, recorded=None, pin=None):
+        data = json.dumps(inv.receipt(self.raw | {'cmdline_sha256': inv.sha(recorded or line)})).encode()
+        inventory = self.directory / 'inventory.json'
+        roots = iter(mounted or [self.ROOT_UUID + '\n'] * 2)
+        boot_ids = iter(boots or [self.raw['boot'].encode()] * 2)
+        events = []
+
+        def observation(path):
+            if path == inventory:
+                return data
+            if path == inv.FILES['boot']:
+                return next(boot_ids)
+            self.assertEqual(path, '/proc/cmdline')
+            events.append('cmdline')
+            return line
+
+        def findmnt(command):
+            self.assertEqual(tuple(command), ('findmnt', '--noheadings', '--raw', '--output', 'UUID', '--mountpoint', '/'))
+            events.append('mount')
+            return next(roots)
+
+        with (patch.object(inv.lab_identity, 'require_lab', side_effect=hosts or ['fixture'] * 2),
+              patch.object(inv, 'read', side_effect=observation), patch.object(inv, 'run', side_effect=findmnt)):
+            result = inv.boot_template_review(inventory, pin or inv.sha(data), template)
+        self.assertEqual(events, ['mount', 'cmdline', 'mount'])
+        return result, inv.sha(data)
+
+    def test_boot_template_preserves_every_other_byte_and_discloses_only_match(self):
+        template = b'private=value  root=UUID={ROOT_UUID} ro quiet\n'
+        digest = inv.sha(template)
+        for root in (self.ROOT_UUID, self.OTHER_ROOT):
+            line = template.replace(b'{ROOT_UUID}', root.encode())
+            for value, matches in [(line, True), (line.replace(b'  ', b' '), False),
+                                   (line.replace(b'ro quiet', b'quiet ro'), False),
+                                   (line.replace(b'value', b'changed'), False)]:
+                with self.subTest(root=root, value=value):
+                    result, pin = self.template_review(value, digest, mounted=[root + '\n'] * 2)
+                    self.assertEqual(result, dict(scope='boot-template-only', inventory_sha256=pin,
+                                                  template_sha256=digest, matches=matches, admission=False))
+
+    def test_boot_template_refuses_ambiguous_arguments(self):
+        root = b'root=UUID=' + self.ROOT_UUID.encode()
+        for value in (b'quiet', b'root=/dev/sda1', root + b' ' + root, root + b' root=/dev/sda1',
+                      b'other=' + root, b'root ' + root, root + b' other=root=x',
+                      root + b'x', root.upper(), b'-- ' + root, root + b' -- init',
+                      b'"x y" ' + root, b"'quoted' " + root, b'x\\y ' + root, root + b'\tquiet',
+                      root + b'\r', root + b'\n', root + b'\x00', root + b'\x7f', root + b'\xc3\xa0'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.template_review(value + b'\n', 'a' * 64)
+        with self.assertRaises(ValueError):
+            self.template_review(root, 'a' * 64)
+
+    def test_boot_template_refuses_unbound_or_changing_observations(self):
+        root = self.ROOT_UUID + '\n'
+        other = self.OTHER_ROOT + '\n'
+        line = ('root=UUID=' + root).encode()
+        nil = '00000000-0000-0000-0000-000000000000\n'
+        with self.assertRaises(ValueError):
+            self.template_review(('root=UUID=' + nil).encode(), 'a' * 64, mounted=[nil] * 2)
+        for readings in ([root, other], [other, root], [other, other], [root + other] * 2,
+                         [root.upper()] * 2, [root.strip()] * 2, [''] * 2):
+            with self.subTest(readings=readings), self.assertRaises(ValueError):
+                self.template_review(line, 'a' * 64, mounted=readings)
+        for kwargs in (dict(pin='0' * 64), dict(recorded=b'other\n'), dict(hosts=['other', 'fixture']),
+                       dict(hosts=['fixture', 'other']), dict(boots=[self.raw['boot'].encode(), b'new-boot'])):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                self.template_review(line, 'a' * 64, **kwargs)
+        for digest in ('', 'a' * 63, 'A' * 64, 'a' * 64 + '\n', 'g' * 64):
+            with self.subTest(digest=digest), self.assertRaises(ValueError):
+                self.template_review(line, digest)
 
     def test_inventory_only(self):
         result = self.verify(self.raw)

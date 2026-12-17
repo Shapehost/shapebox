@@ -76,9 +76,13 @@ func decideSanction(existing *hoststack.Baseline, readErr error, current hoststa
 	return sanctionReplaced, existing.Stack.ChangedFields(current)
 }
 
+type sanctionExpectation struct {
+	status, stack string
+}
+
 // sanctionHostStack applies the decision. observe, drained and write are the
 // host operations, injected so the rules are testable without root.
-func sanctionHostStack(ctx context.Context, path string, owner int, now time.Time, observe func(context.Context) (hoststack.Stack, error), drained func(context.Context) error, write func(string, hoststack.Baseline) error) (HostStackSanction, error) {
+func sanctionHostStack(ctx context.Context, path string, owner int, now time.Time, expected *sanctionExpectation, observe func(context.Context) (hoststack.Stack, error), drained func(context.Context) error, write func(string, hoststack.Baseline) error) (HostStackSanction, error) {
 	r := HostStackSanction{Version: 1, BaselinePath: path, ChangedFields: []string{}}
 	current, e := observe(ctx)
 	if e != nil {
@@ -92,6 +96,9 @@ func sanctionHostStack(ctx context.Context, path string, owner int, now time.Tim
 	r.Status, r.StackSHA256, r.ChangedFields = status, current.SHA256(), changed
 	if existing != nil {
 		r.PreviousStackSHA256 = existing.StackSHA256
+	}
+	if expected != nil && (status != expected.status || r.StackSHA256 != expected.stack) {
+		return r, errors.New("host stack or sanction action differs from expectation")
 	}
 	if status == sanctionUnchanged {
 		r.SanctionedAt = existing.SanctionedAt
@@ -115,12 +122,18 @@ func sanctionHostStack(ctx context.Context, path string, owner int, now time.Tim
 	if e = ctx.Err(); e != nil {
 		return r, e
 	}
+	// An expected first arm must still be a first arm after the drain.
+	if expected != nil {
+		if prior, err := hoststack.ReadBaseline(path, owner); err != nil || prior != nil {
+			return r, errors.New("host stack baseline changed during the sanction")
+		}
+	}
 	if e = write(path, b); e != nil {
 		return r, e
 	}
 	// Read back exactly what the node agent will read.
 	back, e := hoststack.ReadBaseline(path, owner)
-	if e != nil || back == nil || back.StackSHA256 != b.StackSHA256 {
+	if e != nil || back == nil || *back != b {
 		return r, errors.New("host stack baseline read-back mismatch")
 	}
 	r.SanctionedAt = b.SanctionedAt
@@ -136,11 +149,14 @@ func sanctionHostStack(ctx context.Context, path string, owner int, now time.Tim
 // refusal and probe (resume_refused), from which the explicit checkpoint
 // recovery and abort start; after a reboot only deletion remains. The node
 // can then drain for re-arming. Nothing here deletes or alters a checkpoint.
-func disarmHostStack(path string, owner int, remove func(string) (bool, error)) (HostStackSanction, error) {
+func disarmHostStack(path string, owner int, expectedStack string, remove func(string) (bool, error)) (HostStackSanction, error) {
 	r := HostStackSanction{Version: 1, BaselinePath: path, ChangedFields: []string{}}
-	// An unreadable or unsafe baseline is removed too; its digest is unknown.
+	// Only an unconditional disarm can remove an unreadable baseline.
 	if existing, e := hoststack.ReadBaseline(path, owner); e == nil && existing != nil {
 		r.PreviousStackSHA256 = existing.StackSHA256
+	}
+	if expectedStack != "" && r.PreviousStackSHA256 != expectedStack {
+		return r, errors.New("expected host stack baseline missing, unreadable or changed")
 	}
 	existed, e := remove(path)
 	if e != nil {
@@ -149,6 +165,8 @@ func disarmHostStack(path string, owner int, remove func(string) (bool, error)) 
 	r.Status = sanctionUnbaselined
 	if existed {
 		r.Status = sanctionDisarmed
+	} else if expectedStack != "" {
+		return r, errors.New("expected host stack baseline disappeared before removal")
 	}
 	return r, nil
 }
@@ -189,6 +207,19 @@ func hostStackCommand(p Plan) (lock *os.File, path string, err error) {
 // SanctionHostStack records the installed node's current host stack as its
 // sanctioned baseline. It is a local root operation on the node host.
 func SanctionHostStack(ctx context.Context, p Plan) (HostStackSanction, error) {
+	return sanctionInstalledHostStack(ctx, p, nil)
+}
+
+// SanctionHostStackExpected permits only a first arm ("armed") or confirmation
+// ("unchanged") of the specified observed stack. It never authorizes replacement.
+func SanctionHostStackExpected(ctx context.Context, p Plan, status, stack string) (HostStackSanction, error) {
+	if (status != sanctionArmed && status != sanctionUnchanged) || !validHash(stack) {
+		return HostStackSanction{}, errors.New("invalid host stack sanction expectation")
+	}
+	return sanctionInstalledHostStack(ctx, p, &sanctionExpectation{status: status, stack: stack})
+}
+
+func sanctionInstalledHostStack(ctx context.Context, p Plan, expected *sanctionExpectation) (HostStackSanction, error) {
 	var r HostStackSanction
 	lock, path, e := hostStackCommand(p)
 	if e != nil {
@@ -202,10 +233,13 @@ func SanctionHostStack(ctx context.Context, p Plan) (HostStackSanction, error) {
 	if e != nil {
 		return r, e
 	}
-	return sanctionHostStack(ctx, path, int(UID), time.Now(),
+	return sanctionHostStack(ctx, path, int(UID), time.Now(), expected,
 		func(ctx context.Context) (hoststack.Stack, error) { return hostruntime.ObserveHostStack(ctx, profile) },
 		func(ctx context.Context) error { return runtimeUpgradePreflight(ctx, profile.Workspace) },
 		func(path string, b hoststack.Baseline) error {
+			if expected != nil {
+				return hoststack.CreateBaseline(path, b, int(UID), int(GID))
+			}
 			return hoststack.WriteBaseline(path, b, int(UID), int(GID))
 		})
 }
@@ -215,10 +249,23 @@ func SanctionHostStack(ctx context.Context, p Plan) (HostStackSanction, error) {
 // the node host. Re-arming afterwards is an ordinary first arming, behind the
 // installer's drain check.
 func DisarmHostStack(p Plan) (HostStackSanction, error) {
+	return disarmInstalledHostStack(p, "")
+}
+
+// DisarmHostStackExpected removes only a readable baseline matching stack.
+// The installed stack may have changed since that baseline was recorded.
+func DisarmHostStackExpected(p Plan, stack string) (HostStackSanction, error) {
+	if !validHash(stack) {
+		return HostStackSanction{}, errors.New("invalid host stack disarm expectation")
+	}
+	return disarmInstalledHostStack(p, stack)
+}
+
+func disarmInstalledHostStack(p Plan, expectedStack string) (HostStackSanction, error) {
 	lock, path, e := hostStackCommand(p)
 	if e != nil {
 		return HostStackSanction{}, e
 	}
 	defer lock.Close()
-	return disarmHostStack(path, int(UID), hoststack.RemoveBaseline)
+	return disarmHostStack(path, int(UID), expectedStack, hoststack.RemoveBaseline)
 }

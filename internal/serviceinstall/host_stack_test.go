@@ -26,7 +26,7 @@ func TestHostStackSanctionRules(t *testing.T) {
 	drains, writes := 0, 0
 	run := func() (HostStackSanction, error) {
 		t.Helper()
-		return sanctionHostStack(context.Background(), path, uid, time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC),
+		return sanctionHostStack(context.Background(), path, uid, time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC), nil,
 			func(context.Context) (hoststack.Stack, error) { return current, observeErr },
 			func(context.Context) error {
 				drains++
@@ -164,7 +164,7 @@ func TestHostStackDisarm(t *testing.T) {
 		}
 	}
 	// Nothing to remove.
-	r, e := disarmHostStack(path, uid, hoststack.RemoveBaseline)
+	r, e := disarmHostStack(path, uid, "", hoststack.RemoveBaseline)
 	if e != nil || r.Status != sanctionUnbaselined || r.PreviousStackSHA256 != "" {
 		t.Fatal("disarm without a baseline", r, e)
 	}
@@ -176,7 +176,7 @@ func TestHostStackDisarm(t *testing.T) {
 	if e = hoststack.WriteBaseline(path, b, uid, gid); e != nil {
 		t.Fatal(e)
 	}
-	if r, e = disarmHostStack(path, uid, hoststack.RemoveBaseline); e != nil || r.Status != sanctionDisarmed || r.PreviousStackSHA256 != b.StackSHA256 {
+	if r, e = disarmHostStack(path, uid, "", hoststack.RemoveBaseline); e != nil || r.Status != sanctionDisarmed || r.PreviousStackSHA256 != b.StackSHA256 {
 		t.Fatal("disarm", r, e)
 	}
 	absent("disarm")
@@ -189,7 +189,7 @@ func TestHostStackDisarm(t *testing.T) {
 	if e = os.Symlink(target, path); e != nil {
 		t.Fatal(e)
 	}
-	if r, e = disarmHostStack(path, uid, hoststack.RemoveBaseline); e != nil || r.Status != sanctionDisarmed || r.PreviousStackSHA256 != "" {
+	if r, e = disarmHostStack(path, uid, "", hoststack.RemoveBaseline); e != nil || r.Status != sanctionDisarmed || r.PreviousStackSHA256 != "" {
 		t.Fatal("disarm unsafe baseline", r, e)
 	}
 	absent("symlink")
@@ -198,12 +198,12 @@ func TestHostStackDisarm(t *testing.T) {
 	}
 	// A failed removal is reported, never a disarmed receipt.
 	boom := errors.New("boom")
-	if _, e = disarmHostStack(path, uid, func(string) (bool, error) { return false, boom }); !errors.Is(e, boom) {
+	if _, e = disarmHostStack(path, uid, "", func(string) (bool, error) { return false, boom }); !errors.Is(e, boom) {
 		t.Fatal("removal failure", e)
 	}
 	// Re-arming after a disarm is a first arming: it needs the drain check.
 	drains := 0
-	_, e = sanctionHostStack(context.Background(), path, uid, time.Now(),
+	_, e = sanctionHostStack(context.Background(), path, uid, time.Now(), nil,
 		func(context.Context) (hoststack.Stack, error) { return sanctionStack(), nil },
 		func(context.Context) error { drains++; return ErrUpgradeCheckpointDependency },
 		func(string, hoststack.Baseline) error { t.Fatal("re-arm wrote over a checkpoint"); return nil })

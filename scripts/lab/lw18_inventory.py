@@ -285,7 +285,7 @@ def pinned(path, digest):
     return decode(data)
 
 
-def boot_review(inventory, inventory_sha256):
+def reviewed_boot_line(inventory, inventory_sha256, *, verify_root=False):
     document = pinned(inventory, inventory_sha256)
     inspect(document)
     raw = document['raw']
@@ -294,9 +294,35 @@ def boot_review(inventory, inventory_sha256):
         return read(FILES['boot']).decode().strip() == raw['boot'].strip()
 
     check(lab_identity.require_lab() == raw['hostname'] and same_boot(), 'different host or boot')
+    mount = ('findmnt', '--noheadings', '--raw', '--output', 'UUID', '--mountpoint', '/')
+    if verify_root:
+        root = run(mount)
     line = read('/proc/cmdline')
     check(line.strip() and sha(line) == raw['cmdline_sha256'], 'different kernel command line')
+    if verify_root:
+        check(run(mount) == root and re.fullmatch(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\n', root)
+              and root[:-1] != '00000000-0000-0000-0000-000000000000', 'ambiguous root mount')
+        # Byte comparison for a narrow Ubuntu layout, not a kernel argument parser.
+        check(re.fullmatch(rb'[ -~]+\n', line) and not any(c in line for c in (b'"', b"'", b'\\')),
+              'unsupported boot syntax')
+        tokens = line[:-1].split(b' ')
+        value = b'root=UUID=' + root[:-1].encode('ascii')
+        check(b'--' not in tokens and b'root' not in tokens and line.count(b'root=') == 1
+              and value in tokens, 'ambiguous or mismatched root argument')
+        line = line.replace(value, b'root=UUID={ROOT_UUID}', 1)
     check(same_boot() and lab_identity.require_lab() == raw['hostname'], 'host or boot changed')
+    return line
+
+
+def boot_template_review(inventory, inventory_sha256, template_sha256):
+    check(re.fullmatch(r'[0-9a-f]{64}', template_sha256), 'invalid template digest')
+    template = reviewed_boot_line(inventory, inventory_sha256, verify_root=True)
+    return dict(scope='boot-template-only', inventory_sha256=inventory_sha256,
+                template_sha256=template_sha256, matches=sha(template) == template_sha256, admission=False)
+
+
+def boot_review(inventory, inventory_sha256):
+    line = reviewed_boot_line(inventory, inventory_sha256)
     # Deliberately include quoted spellings, assignments and embedded matches.
     # This flags text for review without inferring how the kernel parsed it.
     marker = b'no-kvmapf' in line.replace(b'_', b'-')
@@ -384,9 +410,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest='mode', required=True)
     modes.add_parser('capture').add_argument('disk')
-    boot = modes.add_parser('boot-review')
-    boot.add_argument('inventory')
-    boot.add_argument('inventory_sha256')
+    for mode in ('boot-review', 'boot-template-review'):
+        boot = modes.add_parser(mode)
+        boot.add_argument('inventory')
+        boot.add_argument('inventory_sha256')
+        if mode == 'boot-template-review':
+            boot.add_argument('template_sha256')
     verify_args = modes.add_parser('verify')
     inputs = ('inventory', 'inventory_sha256', 'pins', 'pins_sha256', 'directory')
     for arg in inputs:
@@ -395,11 +424,13 @@ def main():
     for host in ('--first', '--second'):
         pair.add_argument(host, nargs=len(inputs), metavar=inputs, required=True)
     args = parser.parse_args()
-    if args.mode in ('capture', 'boot-review'):
+    if args.mode in ('capture', 'boot-review', 'boot-template-review'):
         check(sys.flags.isolated and sys.dont_write_bytecode and not sys.stdout.isatty(),
               'use -IB and private output')
         if args.mode == 'capture':
             result = capture(args.disk)
+        elif args.mode == 'boot-template-review':
+            result = boot_template_review(args.inventory, args.inventory_sha256, args.template_sha256)
         else:
             result = boot_review(args.inventory, args.inventory_sha256)
     elif args.mode == 'compare':

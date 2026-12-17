@@ -1,19 +1,16 @@
 # LW18: two-host lab (host admission, inventory, install, tunnel, object store, fence evidence)
 
-Status: **NOT DRILLED.** This page is docs only. Nothing on it has run, it
-credits no register row and it changes no task status. It is the "two-host
-runbook" that the [lab evidence plan](../lab-evidence-plan.md#groups-b-to-e)
-lists as missing for **LW18**. The
-[M0/M2/M4 exit-gate audit](../reports/m0-m2-m4-exit-gate-audit-2026-11-30.md#m0-b-single-host-work-to-start-now)
-asks for it.
+**Installed drill pending.** The [16 December Paris inventory](../reports/lw18-paris-inventory-2026-12-16.md)
+covered only the initial hardware worksheet. Both hosts and their keys
+were removed. No pinned harness or installed workload ran. Pool admission
+and the [LW18 gates](../lab-evidence-plan.md#groups-b-to-e) remain open.
 
-It cannot start yet. It needs **H-HOST**, an independent second host. On
-23 Nov the owner answered D-01 with "no additional hardware for now". This
-page also does not pin a new host. `scripts/lab/lab_identity.py` still admits
-only `agents-cloud-m0-01` and `agents-cloud-m0-02`, because the owner has not
-approved lab03 or a second host. The pin is a separate reviewed change (§2).
+The [M0/M2/M4 exit-gate audit](../reports/m0-m2-m4-exit-gate-audit-2026-11-30.md#m0-b-single-host-work-to-start-now)
+requires independent hosts. A new run needs fresh **H-HOST** approval.
+`scripts/lab/lab_identity.py` still admits only `agents-cloud-m0-01` and
+`agents-cloud-m0-02`. Each new host needs a separate reviewed pin (§2).
 
-It covers:
+This runbook covers the following steps.
 
 - **§0** human gates;
 - **§1** host admission and inventory;
@@ -67,17 +64,30 @@ Rows are credited only when a merged report from a drilled run cites them.
 
 ## §0 Human gates
 
-The delegate records each answer verbatim in the report and stops if one is
-missing.
+On 16 December 2026 the owner limited the two-host window to **24 hours
+including cleanup**. Apply any shorter rental or cost limit first. Start
+the clock at the first allocation request. Reserve cleanup time for both
+hosts and their keys. Stop before starting any case that cannot finish
+and be cleaned up inside the remaining window. Report unrun cases as
+pending. The separate continuous 72-hour soak cannot fit here.
+
+The first Paris pair had a **one-time** limit of four hours total elapsed
+and €8.12 before VAT including cleanup. Approval covered Ubuntu setup on
+the OS drive and the read-only §1 worksheet. It excluded data drive
+formatting, firewall changes, test reboots, fencing, Shapebox installation
+and workloads. That approval ended with cleanup.
+
+Record each applicable gate in the report. Stop before a step if its
+required approval or evidence is missing.
 
 | Gate | Question | Needed by |
 |---|---|---|
-| H-HOST | Tier 1 or tier 2, the provider and SKU, and the written authorization to format the data device, change the firewall and reboot | everything |
+| H-HOST | Record the tier, provider, SKU, cost and approved scope for each host. Obtain written permission for data drive formatting, firewall changes and test reboots before the installed drill. | Allocation and inventory within scope, then §3 onward with installed approval |
 | H-HOST-A | Tier 1 only: does lab02 on P count as host A for M0? (audit, M0 (c)) | §7 |
-| H-PIN | Approval of the reviewed `lab_identity.py` pin for host B (§2) | §3 onward, every harness |
+| H-PIN | Review and approve the Python and Go identity pins for each new host (§2) | Pinned §1 collector, §3 onward and every harness |
 | H-TUN | Authorization for the tunnel end on P or lab02 (P is shared, so its firewall is not ours to change unasked) | §4 |
-| H-OBJ | The object store: MinIO on a separate small VM (decisions brief recommendation) or a provider bucket; versioning on. For the M5-06 cases also object lock with a default retention, kept at least as long as the CP backup retention (the consumption marker's preconditions, M5-06 §4.6 and Q8) | §5, §8 M4 and M5 cases |
-| H-PWR | Power control of the source host for the fence drills: `virsh destroy` for lab02, BMC or provider reset API for host B | §6, §8 |
+| H-OBJ | Use [the selected MinIO VM](../decisions-brief.md#storage-and-retention) with versioning enabled, independent of both hosts. Verify the actual endpoint and retention settings before use. For the M5-06 cases also object lock with a default retention, kept at least as long as the CP backup retention (the consumption marker's preconditions, M5-06 §4.6 and Q8) | §5, §8 M4 and M5 cases |
+| H-PWR | Require explicit power control approval for each dedicated source via BMC or provider reset API. Never fence the host running the CP. | §6, §8 |
 | M5-06 Q3, Q4 | **Blocked.** Keep remote suspend off. Before any real guest memory upload, including a canary, verify source encryption and the deployment's own external key manager, separate from storage. Use synthetic data to prove storage access cannot release keys and to test revocation, rotation and recovery ([design §2.5](../design/m5-06-durable-suspend-fenced-recovery.md#25-encryption-and-key-custody)) | §8 M5 RAM cases |
 | M5-06 Q1, Q2 | M5-06 owner questions: whether lab03 counts as same-class, and who may attest fence evidence (design §10) | §6, §8 M5 cases |
 
@@ -152,17 +162,17 @@ differing field.
 Every lab harness refuses an unpinned host. `lab_identity.py` and
 `labidentity/identity.go` check the exact hostname and SMBIOS UUID. See
 [the lab README, "Pinned second Linux lab"](../../scripts/lab/README.md#pinned-second-linux-lab).
-Before §3:
+Before using a pinned collector or starting §3, repeat these steps for
+host B in tier 1 and for **both dedicated hosts** in tier 2.
 
-1. From the §1 inventory, take host B's hostname and `product_uuid`.
+1. From the initial §1 worksheet, take the host's hostname and `product_uuid`.
 2. Open a PR that adds exactly one entry to both files, with tests that a
    swapped or changed UUID refuses. The PR must be reviewed, and H-PIN must
    approve it.
 3. Rebuild and repin every Go lab binary that embeds the guard, as the README
-   requires. Deliver the complete source inventory to host B.
+   requires. Deliver the complete source inventory to that host.
 
-Nothing in this runbook adds the pin, and no window may run a harness on host
-B before that PR merges.
+Do not run a harness on a new host until its pin has merged.
 
 ## §3 Reproducible install on both hosts
 
@@ -294,8 +304,8 @@ before any failure:
 
 1. **Fence target per host.** Record, for each host, the power-control target
    that an operator would use:
-   - lab02: the libvirt domain name and UUID on P;
-   - host B: the BMC or provider server ID.
+   - For lab02, record the libvirt domain name and UUID on P.
+   - For each dedicated host, record its BMC or provider server ID.
 2. **Two views of one machine.** Record the SMBIOS UUID that the host itself
    reports (§1.2), and the UUID that the hypervisor, BMC or provider shows for
    the target. They must match, as the binding in M5-06 §4.2 requires. Until
@@ -401,12 +411,14 @@ Stop, record the state and ask the coordinator when:
   reachable outside it;
 - a fence target's two UUID views disagree;
 - a drill would power off the host that carries the CP;
-- any harness refuses identity on host B. Do not work around the pin.
+- any harness refuses identity on either host. Do not work around the pin.
 
 **Teardown.** Take down the host B install with the reviewed teardown tool for
 release N, then remove the tunnel (both ends, keys destroyed), revoke the
 object-store credentials, and read back their absence. Host A follows its own
-window's teardown. Record the end state of both hosts.
+teardown procedure. Verify removal of each rented server and its temporary
+keys within the shared window. Record the end state of
+both hosts.
 
 **Evidence layout.** Keep public receipts and digests under the report's
 evidence folder. Keep anything with secrets or tenant bytes (keys, tickets,
