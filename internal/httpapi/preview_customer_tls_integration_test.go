@@ -5,7 +5,8 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -24,18 +25,24 @@ import (
 
 func customerHandshakeCertificates(t *testing.T) (previeworigin.CustomerCertificates, []byte) {
 	t.Helper()
+	material, leaf, _ := customerBrowserCertificates(t)
+	return material, leaf
+}
+
+// P-256 lets Chromium negotiate both test identities over TLS 1.3.
+func customerBrowserCertificates(t *testing.T) (previeworigin.CustomerCertificates, []byte, *ecdsa.PrivateKey) {
+	t.Helper()
 	now := time.Now().UTC()
-	pub, signer, err := ed25519.GenerateKey(rand.Reader)
+	signer, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer clear(signer)
 	ca := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Preview test CA"},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, ca, ca, pub, signer)
+	der, err := x509.CreateCertificate(rand.Reader, ca, ca, &signer.PublicKey, signer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,9 +52,9 @@ func customerHandshakeCertificates(t *testing.T) (previeworigin.CustomerCertific
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	issue := func(serial int64, name string) ([]byte, ed25519.PrivateKey) {
+	issue := func(serial int64, name string) ([]byte, *ecdsa.PrivateKey) {
 		t.Helper()
-		public, key, err := ed25519.GenerateKey(rand.Reader)
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -56,16 +63,14 @@ func customerHandshakeCertificates(t *testing.T) (previeworigin.CustomerCertific
 			NotBefore: root.NotBefore, NotAfter: root.NotAfter,
 			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		}
-		cert, err := x509.CreateCertificate(rand.Reader, leaf, root, public, signer)
+		cert, err := x509.CreateCertificate(rand.Reader, leaf, root, &key.PublicKey, signer)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return cert, key
 	}
 	dashboard, dashboardKey := issue(2, "console.example.com")
-	clear(dashboardKey)
 	wildcard, key := issue(3, "*.apps.example.org")
-	defer clear(key)
 	pkcs, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +82,7 @@ func customerHandshakeCertificates(t *testing.T) (previeworigin.CustomerCertific
 		CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: wildcard}),
 		KeyPEM:         pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs}),
 		Start:          now.Add(-time.Second), End: now.Add(time.Minute),
-	}, wildcard
+	}, wildcard, dashboardKey
 }
 
 func TestCustomerPreviewHandshake(t *testing.T) {
