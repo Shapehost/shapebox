@@ -6100,3 +6100,14 @@ three shuffled runs under the race detector on disposable PostgreSQL
 16.16. The server stopped. Integration vet passed for the machine store
 and HTTP handler. L17 remains open for installed operator and gateway
 verification, DNS, TLS and public browser evidence.
+
+## Customer TLS approval on 17 December
+
+At `be5ee9326` the [handshake test](../../design/customer-preview-domains.md#customer-tls-approval-on-17-december-2026)
+refused a wrong site, missing dedication and a different port. Two
+TLS 1.3 handshakes verified the exact leaf without resumption. A
+withdrawn binding refused a new handshake and publication. Fourteen
+tests passed three shuffled runs with the race detector. Integration
+vet passed for the origin, store and HTTP packages. The disposable
+PostgreSQL 16.16 server stopped. The fixture used a test CA, simulated
+DNS and operator, and no public listener. L17 remains open.

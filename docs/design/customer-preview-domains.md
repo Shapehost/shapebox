@@ -743,3 +743,31 @@ It exercises the file loader, dashboard and gateway together. Deployment
 still requires an independently maintained operator, protected installation
 inputs, certificate selection and fresh authorization during TLS handling.
 The control-plane command continues to use its existing shared listener.
+
+## Customer TLS approval on 17 December 2026
+
+A [loaded assignment](../../internal/machines/preview_customer_tls.go)
+can now supply a TLS configuration for one customer base. The dashboard
+and preview origins must match exactly, including ports. The operator
+supplies the reviewed browser site, an independent assertion of dedicated
+use of the registration, the dashboard chain, wildcard certificate and
+key, trust anchors and time window. The window cannot extend past the
+assignment expiry.
+
+The [selector](../../internal/previeworigin/customer_listener.go)
+checks current control before reviewing the site and again before
+publishing the validated certificate. Each new handshake uses its own
+context for checks at ClientHello selection, certificate retrieval and
+connection verification. Each check requires a fresh signed decision
+between database reads. There is no default certificate and session
+tickets are disabled. A route-shaped server name selects a certificate.
+It grants no access to the application.
+
+The [integration test](../../internal/httpapi/preview_customer_tls_integration_test.go)
+uses a temporary CA, an in-memory stream and a disposable database.
+Two handshakes used the reviewed wildcard after setup ended. An invalid
+route label failed even though the wildcard covered it. Withdrawal
+blocked the next handshake on the existing configuration and prevented
+a new publication. This does not drain an established connection.
+Listener installation, certificate renewal, admission limits before
+external lookups and public browser tests remain separate work.
