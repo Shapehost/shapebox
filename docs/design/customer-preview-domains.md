@@ -254,7 +254,7 @@ guarantee delivery before expiry.
 The transaction accepts a supplied observation. The direct reader below
 remains internal. The reader uses the same assignment value before and
 after the lookup and limits the wait to the remaining authorization time.
-Each call assumes a fixed assignment.
+The local review check below detects replacement during that call.
 
 [Schema 106](../operator/upgrade.md#customer-preview-assignments-0106)
 stores a SHA-256 commitment with the reservation. It includes the random
@@ -325,8 +325,26 @@ The caller must independently verify the complete authority set and its
 continued approval. The authoritative answer flag does not authenticate
 delegation or validate DNSSEC. The tests used in-memory connections and
 an injected reader. Live provider responses, independent delegation
-review, changes to operator approvals during lookup, public wildcard
-TLS and gateway activation still require separate evidence.
+review, coordination across gateway replicas, public wildcard TLS
+and gateway activation still require separate evidence.
+
+### Local operator review during DNS observation
+
+A single operator-managed source publishes the binding, assignment and
+a copy of the authoritative address list together. Each publication
+has a new identity, even after withdrawal and reinstallation with the
+same values. The reader checks that identity before preflight, before
+the lookup and after it. The resolver receives its own address copy
+and holds neither a review lock nor a database lock.
+
+After inserting the proof, the verifier checks the original publication
+again and holds a shared lock through the audit and commit. Withdrawal
+that wins before this check rolls the transaction back. If verification
+wins, local replacement waits for the transaction to finish. The
+verification transaction uses a five-second context. Database expiry
+checks still apply, and an in-flight commit can take longer to return.
+This ordering applies only to callers sharing one review source.
+It does not distribute operator decisions or activate routes.
 
 ## Certificate coverage for a planned window
 
