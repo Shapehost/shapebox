@@ -848,3 +848,23 @@ plan-specific signatures in total. The disposable database stopped and
 no test container remained. These tests used fixture installations and
 test signing keys. They establish neither independent custody of the
 operator pin nor installed teardown authority.
+
+## Reopening the plan under lock on 17 December 2026
+
+At `eefb6990d` confirmation derives the candidate plan and approval
+binding from the open record itself. The caller supplies the path,
+independently retained digest and original installation. It cannot
+substitute a previously decoded plan.
+
+The [Linux fixture](../../internal/nodeteardown/teardown_joint_linux_test.go)
+wrote two invalid records, each with a matching file digest. One had a
+damaged commitment and the other claimed a different DATA identity.
+Neither triggered a plan challenge. Replacing the record with identical
+bytes during the first workspace rebuild also stopped the request before
+signing. The unchanged record passed after restoration.
+
+All six joint tests passed in 35.280 seconds with the host race detector
+and disposable PostgreSQL 16. The server stopped and the containers
+were removed. Independent review found no blocker for this diagnostic.
+The fixture supplies the original installation and digest. Independent
+custody and installed apply checks remain outstanding.
