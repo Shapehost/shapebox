@@ -432,6 +432,15 @@ func TestOperationSSEHistoryIgnoresRuntimeRowsAndRefusesGaps(t *testing.T) {
 // after Chromium dispatches revision zero. The same EventSource must supply
 // the resume header to a new handler with no in-memory state.
 func TestOperationSSENativeBrowserReplay(t *testing.T) {
+	operationBrowserReplay(t, false)
+}
+
+func TestOperationSSEDashboardReplay(t *testing.T) {
+	operationBrowserReplay(t, true)
+}
+
+func operationBrowserReplay(t *testing.T, dashboard bool) {
+	t.Helper()
 	if os.Getenv("SHAPEBOX_OPERATION_BROWSER") != "1" {
 		t.Skip("set SHAPEBOX_OPERATION_BROWSER=1 with Playwright and Chromium installed")
 	}
@@ -455,6 +464,10 @@ func TestOperationSSENativeBrowserReplay(t *testing.T) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/":
+				if dashboard {
+					replacement.ServeHTTP(w, r)
+					return
+				}
 				w.Header().Set("Content-Type", "text/html")
 				io.WriteString(w, "<!doctype html><title>Operation replay</title>")
 			case "/observed":
@@ -510,7 +523,11 @@ func TestOperationSSENativeBrowserReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(f.ctx, "node", "testdata/operation_replay.mjs")
+	client := "testdata/operation_replay.mjs"
+	if dashboard {
+		client = "testdata/operation_dashboard_replay.mjs"
+	}
+	cmd := exec.CommandContext(f.ctx, "node", client)
 	for _, key := range []string{"PATH", "HOME", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH", "SHAPEBOX_PLAYWRIGHT_MODULE"} {
 		if value, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+value)

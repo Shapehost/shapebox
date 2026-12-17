@@ -730,3 +730,25 @@ same host and the SQL issuer stayed live. This was an orderly process
 exit. Independent off-host custody, power loss, issuer recovery and
 fresh verification under the original DATA lock before apply remain
 open. Inventory-backed apply stays disabled.
+
+### Changes during custody recovery
+
+At `f91cbeec5` the [fixture reader](../../internal/machines/teardown_inventory_custody_integration_test.go)
+kept its original descriptor open while reopening the named envelope
+after the second reference check. It compared device and inode, checked
+ownership, mode, size and link count around the second read, compared
+all bytes and checked the named identity again before returning both
+values. These are separate observations. They cannot establish continuous
+custody or an atomic snapshot of both files.
+
+With the final envelope comparison omitted in a temporary test overlay,
+the stable control passed but the reader returned values after an
+identical replacement, an in-place byte change, a mode change and removal.
+The first overlay used a different checkout path from the Go package
+and did not reproduce the failures. The corrected overlay used the Go
+package path. With the comparison enabled, all five cases passed three
+shuffled runs under the race detector. Each changed file returned a
+conflict and two zero values. All six joint inventory tests then passed
+in 29.000 seconds of Go test time. The Linux fixture copied cold disks
+because its filesystem lacked reflink support. No installed archive or
+independent witness participated.

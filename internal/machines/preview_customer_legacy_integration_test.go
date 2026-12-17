@@ -77,4 +77,43 @@ func TestCustomerPreviewLegacyAssignment(t *testing.T) {
 	if err != nil || !retained {
 		t.Fatal("legacy claim changed or refusal produced proof or audit state", err)
 	}
+
+	// An administrator can retire an old claim without retroactively
+	// assigning it. The site stays reserved for the original project.
+	if err := s.withdrawCustomerPreview(request, admin, installation, project, b, "delegation_changed"); err != nil {
+		t.Fatal("withdraw legacy binding", err)
+	}
+	owner := terminalTestPrincipal(t, db, ctx, ownerID)
+	ownerRequest := audit.WithRequest(ctx, audit.Request{UserID: ownerID, AuthnMethod: audit.AuthnSession, AuthSessionID: owner.SessionID})
+	other := strings.Repeat("c", 32)
+	exec(`INSERT INTO projects(id,name) VALUES($1,'B')`, other)
+	exec(`INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,$2,'owner')`, other, ownerID)
+	foreign := customerPreviewFixtureAssignment(installation, dashboard, shared, other, origin, 0)
+	if got, err := s.reserveCustomerPreview(ownerRequest, owner, installation, dashboard, shared, other, origin, 0, foreign); !errors.Is(err, ErrConflict) || got != (customerReservation{}) {
+		t.Fatal("withdrawal released registration to another project", err)
+	}
+	next := customerPreviewFixtureAssignment(installation, dashboard, shared, project, origin, b.Generation)
+	fresh, err := s.reserveCustomerPreview(ownerRequest, owner, installation, dashboard, shared, project, origin, b.Generation, next)
+	if err != nil || fresh.Generation != b.Generation+1 || fresh.BindingID == b.BindingID {
+		t.Fatal("replacement reservation", err)
+	}
+	challenge, err := s.issueCustomerProof(request, admin, installation, dashboard, shared, project, fresh, next, 300)
+	if err != nil || challenge.Value == "" || challenge.Value == value {
+		t.Fatal("expected independent challenge for replacement", err)
+	}
+	commitment := next.commitment(fresh.BindingID)
+	err = db.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT FROM preview_customer_reservations old
+ JOIN preview_customer_challenges c ON c.binding_id=old.binding_id
+ JOIN preview_customer_withdrawals w ON w.binding_id=old.binding_id
+ JOIN preview_customer_reservations cur USING (project_id,installation,registration)
+ WHERE old.binding_id=$1 AND old.assignment_hash IS NULL AND c.challenge_hash=$2
+ AND w.actor_id=$3 AND w.reason='delegation_changed'
+ AND cur.binding_id=$4 AND cur.assignment_hash=$5 AND cur.generation=old.generation+1)
+ AND NOT EXISTS (SELECT FROM preview_customer_proofs)
+ AND (SELECT count(*) FROM audit_events WHERE action='preview.customer.withdraw' AND outcome='succeeded')=1`,
+		b.BindingID, hash[:], adminID, fresh.BindingID, commitment[:]).Scan(&retained)
+	if err != nil || !retained {
+		t.Fatal("legacy history or replacement commitment mismatch", err)
+	}
 }
