@@ -18,17 +18,19 @@ import recovery_account_compare as tool
                      'requires local PostgreSQL tools and a non-root user')
 class InventoryQuery(unittest.TestCase):
     def test_column_grants_and_filtered_reads(self):
-        with tempfile.TemporaryDirectory(dir='/tmp') as root:
+        with tempfile.TemporaryDirectory() as root:
             data = str(Path(root) / 'data')
-            env = dict(PATH=os.environ['PATH'], HOME=root, LC_ALL='C', PGHOST=root,
+            env = dict(PATH=os.environ['PATH'], HOME=root, LC_ALL='C', PGHOST=data,
                        PGDATABASE='postgres', PGUSER='owner')
 
             def run(*cmd, check=True):
                 return subprocess.run(cmd, check=check, env=env, capture_output=True, timeout=45)
 
             run('initdb', '-D', data, '-U', 'owner', '--auth-local=trust', '--auth-host=reject', '--no-sync')
+            # PostgreSQL changes to its data directory before it creates
+            # sockets. Use a constant option even when TMPDIR has spaces.
             try:
-                run('pg_ctl', '-D', data, '-l', root+'/server.log', '-o', "-h '' -k "+root, '-w', '-t', '20', 'start')
+                run('pg_ctl', '-D', data, '-l', root+'/server.log', '-o', "-h '' -k .", '-w', '-t', '20', 'start')
                 self.check_inventory(run)
             finally:
                 if (Path(data) / 'postmaster.pid').exists():

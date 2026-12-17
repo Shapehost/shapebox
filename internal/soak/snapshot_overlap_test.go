@@ -115,7 +115,7 @@ func TestSnapshotRestoreOverlapWithPressure(t *testing.T) {
 			sources := map[string]bool{}
 			var writer string
 			events := eventsOf(t, cfg.OutputDirectory)
-			info := RunInfo{Workers: 3, SteadyStart: r.steadyClock.UTC(), DrainStart: time.Now().UTC(), Mix: Mix{SnapshotRestore: 1, StoragePressure: 1}}
+			info := RunInfo{Workers: 3, MaxMachines: r.Cfg.MaxMachines, SteadyStart: r.steadyClock.UTC(), DrainStart: time.Now().UTC(), Mix: Mix{SnapshotRestore: 1, StoragePressure: 1}}
 			got := snapshotWaits(info, events)
 			if got.Status != "measured" || got.Peak != 2-dropped || got.DuringPressure != 2-dropped {
 				t.Fatalf("unexpected client overlap %+v", got)

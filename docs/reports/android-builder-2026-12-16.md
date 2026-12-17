@@ -41,8 +41,8 @@ Both installations ended with the server marked ready and the installation
 marked error. The provider recorded an install completion event in each
 case. That event alone cannot establish a successful installation. The
 provider supplied no cause in the event list. The harness stopped before
-SSH and never created a nested guest. There is no new disk manifest,
-image, package inventory or installed qualification result.
+SSH and never created a nested guest. This first host yielded no new disk
+manifest, image, package inventory or installed qualification result.
 
 The cleanup watchdog was armed before allocation. From 06:28:03 UTC to
 verified absence at 06:49:01 UTC, the lease lasted 1,258 seconds. The
@@ -51,8 +51,8 @@ An independent check found zero project servers across six zones and
 zero project SSH keys. The local keypair matched the recorded public key
 digest and was removed.
 
-A fresh build still requires a disposable KVM guest and a fresh UUID.
-Use a new [builder plan](../runbooks/release-n-lab02-install-tooling.md#prepare-a-disposable-android-build-guest-offline).
+The [replacement build](#replacement-disk-verification) required a
+disposable KVM guest, a fresh UUID and a new [builder plan](../runbooks/release-n-lab02-install-tooling.md#prepare-a-disposable-android-build-guest-offline).
 Keep the previous candidate tied to its original B.1 release. Node
 qualification, registration and all 100 managed cycles remain open.
 
