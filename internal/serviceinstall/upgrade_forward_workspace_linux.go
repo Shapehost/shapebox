@@ -3,16 +3,17 @@ package serviceinstall
 import (
 	"context"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/installer"
 )
 
-// The caller must hold exclusive freezer control and supply only freeze,
-// ownership and thaw operations. The adapter observes closed admission.
+// The caller must hold exclusive freezer control continuously and
+// recheck that same authority in exclusive, including during cleanup.
 // No freezer operation or recovery is authorized by this adapter alone.
-func runInstalledForwardFreeze(ctx context.Context, data, dir *os.File, reviewed string, authenticated *upgradeJournalSnapshot, evidence upgradePlanEvidence, helper upgradeHelperProcess, publish func(context.Context) error, w upgradeFreezeWindow) error {
-	if upgradeReviewExpired(ctx) {
+func runInstalledForwardFreeze(ctx context.Context, data, dir *os.File, reviewed string, authenticated *upgradeJournalSnapshot, evidence upgradePlanEvidence, helper upgradeHelperProcess, publish func(context.Context) error, exclusive func(context.Context) error) error {
+	if upgradeReviewExpired(ctx) || exclusive == nil || publish == nil || !helper.pinned() {
 		return ErrRecoveryRequired
 	}
 	root, err := os.Open("/sys/fs/cgroup")
@@ -50,6 +51,31 @@ func runInstalledForwardFreeze(ctx context.Context, data, dir *os.File, reviewed
 	inventory := func(step context.Context, control string) error {
 		return inspectFrozenUpgradeLocked(step, root, releases, evidence.Generation, helper, control)
 	}
+	g := evidence.Generation
+	if !g.ValidQualificationGeneration() || g.HelperSHA256 != helper.digest || exclusive(ctx) != nil || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	pin, err := pinUpgradeFreezer(root, g.CgroupDevice, g.CgroupInode)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	defer pin.close()
+	verify := func(step context.Context) error {
+		if upgradeReviewExpired(step) || !intact() || !pin.intact() || exclusive(step) != nil || upgradeReviewExpired(step) {
+			return ErrRecoveryRequired
+		}
+		current, err := observeUpgradeHelper(step, int(releases.Fd()), helper.pid, helper.digest)
+		if err != nil || current != helper {
+			return ErrRecoveryRequired
+		}
+		group, err := boundedMemoryRead("/proc/" + strconv.Itoa(helper.pid) + "/cgroup")
+		if err != nil || string(group) != "0::"+helperMemoryCgroup+"/supervisor\n" || !intact() || !pin.intact() || upgradeReviewExpired(step) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	control := upgradeFreezerControl{state: pin.state, write: pin.write, verify: verify}
+	w := control.window()
 	observed, err := bindForwardObservations(root, evidence, helper, observe, inventory, stoppedHelperProbe, installer.Observe, time.Now, w)
 	if err != nil {
 		return ErrRecoveryRequired
