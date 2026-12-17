@@ -156,6 +156,58 @@ test('ticket retries node_relay_timeout (live but busy node) with its Retry-Afte
  assert.equal(await pending,true);assert.equal(tickets,2);assert.equal(a.sockets.length,1);
 });
 
+test('ticket failures reserve sign-in guidance for access errors and never expose raw details',async()=>{
+ for(const status of [401,403,500,503,undefined]){
+  const a=fixture();let calls=0;
+  a.api.ticket=async()=>{calls++;throw Object.assign(Error('private-error-detail'),{status});};
+  const pending=a.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(a.timers.size,0);
+  assert.equal(await pending,false);
+  assert.equal(calls,1);assert.equal(a.sockets.length,0);assert.equal(a.creates,1);
+  assert.equal(a.c.terminalID,id);
+  const message=a.states.at(-1).message;
+  assert.doesNotMatch(JSON.stringify(a.states),/private-error-detail/);
+  if(status===401||status===403)assert.match(message,/sign in|access|authoriz/i);
+  else{
+   assert.doesNotMatch(message,/sign in|authoriz/i);
+   assert.match(message,/reconnect/i);
+  }
+ }
+});
+
+test('exhausted relay retries and terminal unavailability preserve input until explicit reconnect',async()=>{
+ for(const code of ['node_relay_reconnecting','node_relay_timeout','terminal_unavailable']){
+  const a=fixture();await a.open();a.c.input('once');a.reply();
+  const original=a.sockets[0].sent.at(-1);
+  assert.equal(original.op,'input');
+  a.c.disconnect();
+  const ticket=a.api.ticket,attempts=[];
+  a.api.ticket=async(p,m,terminal)=>{attempts.push(terminal);throw Object.assign(Error(code),{status:503});};
+  const pending=a.c.reconnect();
+  const delays=code==='terminal_unavailable'?[]:[1000,2000];
+  for(const ms of delays){
+   await new Promise(r=>setImmediate(r));
+   assert.equal(a.timers.size,1);
+   const [key,timer]=a.timers.entries().next().value;
+   assert.equal(timer.ms,ms);a.timers.delete(key);timer.f();
+  }
+  await new Promise(r=>setImmediate(r));
+  assert.equal(a.timers.size,0);
+  assert.equal(await pending,false);assert.equal(a.c.status,'uncertain');
+  assert.deepEqual(attempts,Array(delays.length+1).fill(id));
+  assert.equal(a.sockets.length,1);
+  const message=a.states.at(-1).message;
+  assert.doesNotMatch(message,/sign in|authoriz|node_relay|terminal_unavailable/i);
+  assert.match(message,/reconnect/i);
+  assert.match(message,/uncertain|may have completed|unconfirmed/i);
+  a.api.ticket=ticket;assert.equal(await a.c.reconnect(),true);
+  const ws=a.sockets.at(-1);ws.onopen();assert.equal(ws.sent.length,1);
+  a.reply({next_sequence:2});
+  assert.deepEqual(ws.sent.at(-1),original);assert.equal(a.creates,1);
+ }
+});
+
 // Typed close reasons (stream_close.go, docs/operator/stream-close-reasons.md).
 const closeCodes=Object.fromEntries([...source.match(/STREAM_CLOSE_CODES = Object\.freeze\(\{([^}]*)\}\)/)[1].matchAll(/(\w+):(\d+)/g)].map(m=>[m[1],Number(m[2])]));
 const busyTimers=a=>[...a.timers.entries()].filter(([,t])=>t.ms===3000);
