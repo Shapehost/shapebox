@@ -33,6 +33,7 @@ type Handler struct {
 	oidc                                        *oidcLogin
 	policy                                      *authpolicy.Policy
 	previewBroker                               *previewrelay.Broker
+	customerPreview                             *machines.CustomerPreview
 	previewPolicy                               *previeworigin.Policy
 	previewContext                              context.Context
 	previewControlSlots                         chan struct{}

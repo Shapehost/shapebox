@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -293,11 +294,31 @@ func TestPreviewDataExactAcknowledgementAndCancellation(t *testing.T) {
 }
 
 func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
+	testPreviewManagement(t, false)
+}
+
+func TestCustomerPreviewManagement(t *testing.T) {
+	testPreviewManagement(t, true)
+}
+
+func testPreviewManagement(t *testing.T, customer bool) {
+	t.Helper()
 	f, machine, _ := terminalRunningFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	broker := previewrelay.New(ctx)
-	policy, e := previeworigin.New("https://console.control.test", "https://apps.preview.test:8443")
+	dashboard, baseOrigin := "https://console.control.test", "https://apps.preview.test:8443"
+	var withdraw func()
+	if customer {
+		// Customer registration needs known ICANN suffixes on all three sites.
+		dashboard, baseOrigin = "https://console.example.com", "https://apps.example.org:8443"
+		p, err := f.service.Authenticate(ctx, f.token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.handler.customerPreview, withdraw = machines.CustomerHTTPFixture(t, f.handler.machines, p, ctx, f.project, dashboard, "https://apps.example.net:8443", baseOrigin)
+	}
+	policy, e := previeworigin.New(dashboard, baseOrigin)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -348,6 +369,13 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 		}
 	}()
 	defer func() { node.CloseNow(); <-done }()
+	for live, _ := broker.Live("node-a"); !live; live, _ = broker.Live("node-a") {
+		select {
+		case <-ctx.Done():
+			t.Fatal("preview node unavailable", ctx.Err())
+		case <-time.After(time.Millisecond):
+		}
+	}
 	base := "/v1/projects/" + f.project + "/machines/" + machine + "/previews"
 	var created struct {
 		Preview  machines.PreviewRoute `json:"preview"`
@@ -356,12 +384,20 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 	}
 	terminalPOST(t, f, base, f.token, `{"key":"first","port":8080}`, 202, &created)
 	route := created.Preview
-	if route.Result == nil || route.Phase != "ready" || route.ExpectedHost == "" ||
+	expectedHost, err := policy.RouteHost(f.project, machine, "first")
+	if err != nil || created.Replayed || route.Result == nil || route.Phase != "ready" || route.ExpectedHost != expectedHost ||
 		created.Origin != "https://"+route.ExpectedHost+":8443" ||
 		route.Discovery.RouteID != route.ID || route.Discovery.MachineID != machine ||
 		route.Discovery.ProjectID != f.project || route.Discovery.Port != 8080 ||
 		route.Discovery.Protocol != "http-v1" {
 		t.Fatal("preview route does not match admission")
+	}
+	if customer {
+		var bound bool
+		err := f.db.QueryRowContext(ctx, `SELECT customer_binding_id IS NOT NULL FROM preview_routes WHERE id=$1`, route.ID).Scan(&bound)
+		if err != nil || !bound {
+			t.Fatal("management created an unbound route", err)
+		}
 	}
 	var replay struct {
 		Preview  machines.PreviewRoute `json:"preview"`
@@ -369,7 +405,12 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 	}
 	terminalPOST(t, f, base, f.token, `{"key":"first","port":8080}`, 202, &replay)
 	if !replay.Replayed || replay.Preview.ID != created.Preview.ID {
-		t.Fatal("unstablereplay")
+		t.Fatal("unstable replay")
+	}
+	get := compatibilityGet(t, f)
+	var current machines.PreviewRoute
+	if err := json.Unmarshal(get(base+"/"+route.ID, 200), &current); err != nil || current.ID != route.ID || current.ExpectedHost != expectedHost || current.Result == nil || *current.Result != *route.Result {
+		t.Fatal("preview read differed from admission", err)
 	}
 	issue := func() string {
 		t.Helper()
@@ -386,7 +427,25 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 	}
 	// Exercise the real gateway and store with synthetic TLS metadata. Only
 	// the management API receives the dashboard session cookie.
-	gateway, e := previewgateway.New(ctx, policy, f.handler.machines, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview)
+	var gateway *previewgateway.Gateway
+	attach := f.handler.machines.AttachPreviewAdmitted
+	check := f.handler.machines.CheckPreviewAttachment
+	if customer {
+		for _, origins := range [][2]string{{dashboard, "https://apps.example.net:8443"}, {dashboard, "https://apps.example.org"}, {"https://other.example.com", baseOrigin}} {
+			other, err := previeworigin.New(origins[0], origins[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bad, err := previewgateway.NewCustomer(ctx, other, f.handler.customerPreview, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview); err == nil || bad != nil {
+				t.Fatal("gateway accepted a different customer policy")
+			}
+		}
+		gateway, e = previewgateway.NewCustomer(ctx, policy, f.handler.customerPreview, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview)
+		attach = f.handler.customerPreview.AttachPreviewAdmitted
+		check = f.handler.customerPreview.CheckPreviewAttachment
+	} else {
+		gateway, e = previewgateway.New(ctx, policy, f.handler.machines, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview)
+	}
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -443,7 +502,7 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 		t.Fatal("unsafe preview cookie or response body")
 	}
 	// Prove the returned cookie authorized this route before revocation.
-	attachment, e := f.handler.machines.AttachPreview(ctx, cookie.Value, host)
+	attachment, e := attach(ctx, cookie.Value, host, nil)
 	if e != nil || attachment.Identity.RouteID != route.ID {
 		t.Fatal("preview cookie did not authorize attachment", e)
 	}
@@ -451,10 +510,35 @@ func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
 	if outstanding == token {
 		t.Fatal("reissued consumed ticket")
 	}
+	if customer {
+		unsent, err := attach(ctx, cookie.Value, host, nil)
+		if err != nil {
+			t.Fatal("second attachment", err)
+		}
+		withdraw()
+		if err = f.handler.customerPreview.DiscardPreviewAttachment(ctx, cookie.Value, other, unsent.Identity.AttachmentID); !errors.Is(err, machines.ErrUnauthorized) {
+			t.Fatal("discard on different host", err)
+		}
+		if err = f.handler.customerPreview.DiscardPreviewAttachment(ctx, cookie.Value, host, unsent.Identity.AttachmentID); err != nil {
+			t.Fatal("discard after withdrawal", err)
+		}
+		// Refuse the outstanding ticket and the live attachment before route
+		// revocation can independently explain either refusal.
+		get(base+"/"+route.ID, 409)
+		terminalPOST(t, f, base, f.token, `{"key":"after-withdrawal","port":8080}`, 409, nil)
+		terminalPOST(t, f, base+"/"+route.ID+"/bootstrap-tickets", f.token, `{}`, 409, nil)
+		refused(redeem(outstanding, host, host, origin), 403)
+		if _, err := check(ctx, cookie.Value, host, attachment.Identity.AttachmentID); !errors.Is(err, machines.ErrConflict) {
+			t.Fatal("withdrawn attachment", err)
+		}
+		if err = f.handler.customerPreview.ReleasePreviewAttachment(ctx, cookie.Value, host, attachment.Identity.AttachmentID); err != nil {
+			t.Fatal("release after withdrawal", err)
+		}
+	}
 	terminalPOST(t, f, base+"/"+route.ID+"/revoke", f.token, `{}`, 200, nil)
 	terminalPOST(t, f, base+"/"+route.ID+"/bootstrap-tickets", f.token, `{}`, 409, nil)
 	refused(redeem(outstanding, host, host, origin), 403)
-	if _, err := f.handler.machines.CheckPreviewAttachment(ctx, cookie.Value, host, attachment.Identity.AttachmentID); !errors.Is(err, machines.ErrConflict) {
+	if _, err := check(ctx, cookie.Value, host, attachment.Identity.AttachmentID); !errors.Is(err, machines.ErrConflict) {
 		t.Fatal("expected revoked attachment", err)
 	}
 	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
