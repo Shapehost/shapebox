@@ -91,7 +91,15 @@ hexadecimal digest. The installer checks the expectation under its lock.
 | `unchanged` | Current stack and readable baseline both match the digest |
 | `disarmed` | With `--disarm`, the readable baseline matches the digest even if the current kernel has changed |
 
-An expectation never permits replacement. Without these flags the ordinary
+An expected first arm publishes the synced file with Linux
+`RENAME_NOREPLACE`. If another entry appears before publication or the
+filesystem lacks this operation, the command fails. It compares the
+entire baseline on readback, including the sanction time. Expected
+disarm fails if the entry disappears before unlink. The installer lock
+serializes cooperating commands. Keep other writers out of the service
+state directory during review and disarm.
+
+Without these flags the ordinary
 replacement and recovery behavior remains available. The expectation does
 not verify the plan file digest or identify the physical host. Check these
 separately. If a command loses its response, inspect the baseline before
