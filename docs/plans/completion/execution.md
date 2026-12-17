@@ -5807,3 +5807,12 @@ checks. The six joint tests passed in 57.985 seconds with race detection
 on the PostgreSQL side. Linux ARM64 integration vet, four administrator
 guards and both paired message tests passed. S04 remains open for
 independent custody and installed review before apply.
+
+## Rollback review completion checks on 17 December
+
+At `980836be6` the [final comparison](../../design/upgrade-interruption-review.md#final-rollback-comparison-on-17-december-2026)
+rechecked the stopped services, cgroups and backup files between
+journal and release reads. Twelve Linux ARM64 tests passed three
+shuffled runs. Both vet configurations passed. S08 still requires
+exclusive service ownership and installed evidence. No service state
+was changed and no rollback was attempted.

@@ -746,3 +746,31 @@ disposable storage. They exercised the observation inside the locked
 review. The installed entry point and real cgroup behavior remain
 unverified. Sampling cannot establish exclusive service ownership.
 No unit was changed and no rollback was attempted.
+
+## Final rollback comparison on 17 December 2026
+
+At `980836be6` the [rollback diagnostic](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+retains the first unit, cgroup and file observations until the journal
+and release identities have been checked again. It samples both
+services and their groups a third time, compares the live files and
+backups against the first scan, then repeats the journal, release
+and DATA checks. All three samples share the review deadline.
+
+The [directory checks](../../internal/serviceinstall/upgrade_rollback_roots_linux.go)
+compare held directories with newly opened protected paths, including
+mount IDs. The caller still chooses and protects the backup directory.
+The installed wrapper also checks the cgroup hierarchy and verifies
+the original exclusive DATA lock after checking the paths.
+
+Twelve Linux ARM64 tests passed three shuffled runs without skips.
+Each run included 18 directory cases and 56 locked backup cases.
+Ten cases disrupted the final sample. Replacing a backup, a live
+unit, the rollback intent or the target agent with identical bytes
+withheld the result. A reboot, changed service timestamp, queued job,
+different cgroup, lost lock or cancellation also withheld it.
+Both vet configurations passed.
+
+The tests used disposable files and injected unit and group observations.
+They did not run the installed wrapper against live services. Sampling
+cannot rule out a change reversed between reads. Exclusive ownership,
+installed interruption and rollback evidence remain open.
