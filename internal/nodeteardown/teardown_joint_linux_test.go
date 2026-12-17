@@ -150,6 +150,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 		originalInstall.DataIdentity = digest
 	}
 	send(originalInstall)
+	if paired && !warm {
+		send(jointClientPin(t, ctx, f, q.NodeID))
+	}
 	var supplied jointtest.Review
 	var recordPin [32]byte
 	if phase == "second" {

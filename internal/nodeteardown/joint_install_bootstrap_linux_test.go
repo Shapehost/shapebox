@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
@@ -39,7 +40,28 @@ func TestJointInstallBootstrap(t *testing.T) {
 		q.FleetProfile.Workspace != data+"/runtime" || os.Getenv("SHAPEBOX_TEST_JOINT_ENROLLED") != "" {
 		t.Fatal("unexpected pre-enrollment inputs")
 	}
-	f := completeComposedInstall(t, q, input.Public, false)
+	scanner := bufio.NewScanner(os.Stdin)
+	send := func(v any) {
+		t.Helper()
+		if _, err := fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receive := func(v any) {
+		t.Helper()
+		if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), v) != nil {
+			t.Fatal("missing or malformed enrollment response", scanner.Err())
+		}
+	}
+	// Request the public CA only after the parent has handed stdin to us.
+	send(q.NodeID)
+	var ca []byte
+	receive(&ca)
+	if _, err := nodepki.ParseCA(ca); err != nil {
+		t.Fatal("invalid node issuer")
+	}
+	server := startJointEnrollment(t)
+	f := completeComposedInstall(t, q, input.Public, false, func(f *fixture) { server.configure(t, f, q.NodeID, ca) })
 	raw := jointInstallBytes(t, f.ip)
 	if err := WritePlanFile(path, raw, ForbiddenOutputRoots(data)); err != nil {
 		t.Fatal(err)
@@ -47,15 +69,14 @@ func TestJointInstallBootstrap(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	_, baseline := jointOriginalInstallation(t, ctx, f, q.NodeID, raw, path)
-	if _, err := fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, baseline)); err != nil {
-		t.Fatal(err)
-	}
-	scanner := bufio.NewScanner(os.Stdin)
-	var ack string
-	if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &ack) != nil || ack != "enrolled" {
-		t.Fatal("missing enrollment confirmation", scanner.Err())
-	}
-	f.enroll(q.NodeID)
+	send(baseline)
+	server.enroll(t, ctx, f, q.NodeID, ca, func(csr []byte) jointtest.Issued {
+		send(csr)
+		var issued jointtest.Issued
+		receive(&issued)
+		return issued
+	})
+	send(jointClientPin(t, ctx, f, q.NodeID))
 }
 
 // The reserved ID names the intended enrollment. Observe the original

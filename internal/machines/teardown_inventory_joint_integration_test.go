@@ -240,6 +240,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	receive(&plan)
 	installation := jointInstallationPins(t, plan, head.NodeID)
 	if cold {
+		checkJointClient(t, receive, head.NodeID, enrolled.pin.Certificate, enrolled.pin.CSRSHA256)
 		if installation != enrolled.installation || plan.PlanDigest != enrolled.pin.InstallPlanSHA256 {
 			t.Fatal("review differs from original installation before redemption")
 		}
@@ -353,6 +354,9 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				review.Signed = teardownproof.SignedReview{}
 				var reopened teardownproof.Installation
 				receive(&reopened)
+				if cold {
+					checkJointClient(t, receive, head.NodeID, enrolled.pin.Certificate, enrolled.pin.CSRSHA256)
+				}
 				if reopened != plan {
 					t.Fatal("installation changed across reviewer restart")
 				}

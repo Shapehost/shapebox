@@ -85,14 +85,17 @@ func guardComposedInstall(t *testing.T, data string, checkpointInputs bool) {
 
 func composedInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public string, checkpointInputs bool) *fixture {
 	t.Helper()
-	f := completeComposedInstall(t, q, public, checkpointInputs)
+	f := completeComposedInstall(t, q, public, checkpointInputs, nil)
 	f.enroll(q.NodeID)
 	return f
 }
 
-func completeComposedInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public string, checkpointInputs bool) *fixture {
+func completeComposedInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public string, checkpointInputs bool, configure func(*fixture)) *fixture {
 	t.Helper()
 	f := newFixtureAt(t, fixtureOptions{workspace: true, checkpointInputs: checkpointInputs}, "/", q.Root.AllowedParent.Path)
+	if configure != nil {
+		configure(f)
+	}
 	f.profile = dvJSON(t, q.FleetProfile)
 	f.trust = dvJSON(t, map[string]string{"node_id": q.NodeID, "public_key": public})
 	f.write(f.ip.SmokeProfile.Path, f.profile, 0600, 0, 0)
