@@ -149,7 +149,7 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 	}
 	if json.Unmarshal(out, &report) != nil || err != nil || !report.Passed || !visited.Load() || unsafeRequest.Load() || !regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,4}$`).MatchString(report.Version) {
 		switch report.Stage {
-		case "startup", "dashboard", "prepare", "submit", "headers", "form", "response", "preview", "cookies", "ticket cleanup":
+		case "startup", "dashboard", "project", "machine", "prepare", "submit", "headers", "form", "response", "preview", "cookies", "ticket cleanup", "dismiss":
 		default:
 			report.Stage = "unknown"
 		}

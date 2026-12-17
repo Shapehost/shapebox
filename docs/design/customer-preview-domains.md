@@ -811,16 +811,18 @@ SHAPEBOX_CUSTOMER_BROWSER=1 go test -tags integration -count=1 -v \
 ```
 
 The [driver](../../internal/httpapi/testdata/customer_preview.mjs) supplies
-a fixture session and selects an existing machine and route key through
-the dashboard's preview component. It uses the shipped API client, CSRF
-handling and form. Chromium posts one ticket in a new tab. The gateway
+a fixture session, selects the project and clicks Web preview on the
+matching machine row. It enters port 8080 and seeds the pending request
+with the existing route key so Prepare preview exercises a retry. The
+dashboard opens its own panel and handles CSRF and form submission.
+Chromium posts one ticket in a new tab. The gateway
 sees a cross-site POST with the dashboard Origin and no cookies. Its
 response sets one secure, HTTP-only, host-only Strict cookie. The next
 request carries that exact cookie and no Referer. The new tab has no
 opener and cannot read the cookie. The dashboard clears the ticket and
-form destination and disables the open button.
+form destination and disables the open button. Dismiss hides the panel.
 
 The guest page is a fixture. The test bypasses interactive login and
-machine selection, simulates DNS proof and operator approval, and uses
+fresh route creation, simulates DNS proof and operator approval, and uses
 temporary certificate pins. It cannot establish public trust or show
 what an installed guest serves.

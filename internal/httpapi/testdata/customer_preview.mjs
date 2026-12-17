@@ -41,17 +41,20 @@ try {
   await page.goto(dashboard+'/');
   await page.waitForFunction(()=>csrf && previewEnabled && window.AgentsPreviewUI && !el('workspace').hidden);
 
+  stage='project';
+  await page.locator('#project-select').selectOption(project);
+  stage='machine';
+  const row=page.locator('#machine-list > li').filter({has:page.getByText(machine,{exact:true})});
+  await row.getByRole('button',{name:'Web preview',exact:true}).click();
   stage='prepare';
-  // Reuse the route already bound to this fixture. The dashboard's api()
-  // sends the real session CSRF header for both admission and ticket issue.
-  const panel=await page.evaluateHandle(async ({project,machine})=>{
-    const ui=new window.AgentsPreviewUI({element:el,api,project,machine,onDismiss:()=>ui.dispose()});
-    el('machine-area').hidden=false;
-    el('preview-panel').hidden=false;
-    ui.pending={key:'first',port:8080};
-    await ui.prepare();
-    return ui;
-  },{project,machine});
+  await page.locator('#preview-port').fill('8080');
+  // Replay the fixture's existing route using the panel opened by the dashboard.
+  const panel=await page.evaluateHandle(()=>{
+    previewPanel.pending={key:'first',port:8080};
+    return previewPanel;
+  });
+  await page.locator('#preview-prepare').click();
+  await page.waitForFunction(()=>!el('preview-open').disabled);
   assert.equal(await page.locator('#preview-open-form').getAttribute('action'),bootstrap);
   assert.ok(await panel.evaluate(ui=>!!ui.ticket && ui.ticket===el('preview-ticket').value));
 
@@ -90,6 +93,9 @@ try {
   stage='ticket cleanup';
   await page.waitForFunction(ui=>ui.ticket===null && !el('preview-ticket').value &&
     !el('preview-open-form').hasAttribute('action') && el('preview-open').disabled,panel);
+  stage='dismiss';
+  await page.locator('#preview-dismiss').click();
+  await page.locator('#preview-panel').waitFor({state:'hidden'});
   await panel.dispose();
   passed=true;
 } catch {
