@@ -138,10 +138,17 @@ func jointComparator(t *testing.T, history jointHistory) {
 		}
 		must(json.Unmarshal(scanner.Bytes(), v))
 	}
-	// This fixture runs under /root on tmpfs. Bind its observed host
-	// separately from the production original-DATA identity check.
+	// Ordinary history uses the legacy scratch identity. Paired reviews
+	// must match the original installer tuple on both process starts.
 	originalInstall := teardownproof.Installation{NodeID: q.NodeID, PlanDigest: ip.Digest, PlanFile: before.Install.InstallPlanFileSHA256,
 		Intent: before.Install.IntentSHA256, Complete: before.Install.CompleteSHA256, DataIdentity: sha256.Sum256(dvJSON(t, before.Host))}
+	if paired {
+		digest, ok := originalDataDigest(ip, before.Host)
+		if !ok {
+			t.Fatal("invalid original installation identity")
+		}
+		originalInstall.DataIdentity = digest
+	}
 	send(originalInstall)
 	var supplied jointtest.Review
 	var recordPin [32]byte
@@ -349,6 +356,13 @@ func jointComparator(t *testing.T, history jointHistory) {
 					refuseRecord(record, recordPin, replaced)
 					candidate, retained, err = p.reopenPairedRecord(record, recordPin, originalInstall)
 					must(err)
+					// A self-consistent record and digest with a different DATA
+					// identity must fail before the first plan-specific challenge.
+					wrongEvidence, err := result.planEvidence(candidate, replaced)
+					must(err)
+					wrongRecord, err := encodePairedRecord(candidate, wrongEvidence)
+					must(err)
+					refuseRecord(wrongRecord, sha256.Sum256(wrongRecord), replaced)
 					var accepted jointtest.PairedRefreshResponse
 					var acceptedNonce [32]byte
 					fetch := func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
@@ -366,6 +380,12 @@ func jointComparator(t *testing.T, history jointHistory) {
 					confirm := func(expected pairedPlanEvidence) error {
 						return p.confirmPairedPlan(ctx, host, installPath, candidate, originalInstall, expected, *review.pairedRefresh, authority, fetch)
 					}
+					validInstall := originalInstall
+					originalInstall = replaced
+					if confirm(wrongEvidence) != errInventoryPreview || refreshes != 6 {
+						t.Fatal("wrong DATA identity reached authority")
+					}
+					originalInstall = validInstall
 					scope := p.pairedOutput
 					p.pairedOutput = nil
 					if confirm(retained) == nil || refreshes != 6 {

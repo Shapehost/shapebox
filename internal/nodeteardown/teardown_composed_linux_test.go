@@ -22,9 +22,17 @@ import (
 // any synthetic installed file, then remove only the fixture's paths.
 func guardedComposedPaths(t *testing.T, data string) []string {
 	t.Helper()
+	parentDir := "/root"
+	switch os.Getenv("SHAPEBOX_TEST_JOINT_PHASE") {
+	case "first", "second":
+		parentDir = "/var/lib"
+	case "":
+	default:
+		t.Fatal("unexpected joint reviewer phase")
+	}
 	var root unix.Statfs_t
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" || unix.Statfs("/", &root) != nil || root.Flags&unix.ST_RDONLY == 0 ||
-		filepath.Dir(data) != "/root" || filepath.Clean(data) != data || !strings.HasPrefix(filepath.Base(data), ".reboot-inventory-") {
+		filepath.Dir(data) != parentDir || filepath.Clean(data) != data || !strings.HasPrefix(filepath.Base(data), ".reboot-inventory-") {
 		t.Fatal("requires the disposable read-only teardown container")
 	}
 	for _, dir := range []string{"/root", "/etc", "/opt", "/var/lib"} {
