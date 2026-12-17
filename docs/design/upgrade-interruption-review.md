@@ -656,3 +656,37 @@ passed 26 cases, each three times on Linux ARM64. Eleven tests passed
 three shuffled runs without skips. Both vet checks passed. The fixtures
 used regular files and simulated services, freezer operations and host
 observations. No installed unit was stopped, frozen or restarted.
+
+## Forward freezer control on 17 December 2026
+
+At `5ffd73ad6` the [private adapter](../../internal/serviceinstall/upgrade_forward_workspace_linux.go)
+checks the original unified cgroup mount, installed executable, PID,
+start time and supervisor membership. The caller must independently
+exclude competing writers for the entire operation and supply fresh
+ownership checks. No installed caller supplies this authority yet.
+
+The [descriptor checks](../../internal/serviceinstall/upgrade_freezer_pin_linux.go)
+compare the helper group, request and event files with fresh lookups
+under the pinned root. The [controller](../../internal/serviceinstall/upgrade_freezer_control_linux.go)
+requires a thawed group with no pending request. It attempts one write,
+then waits for the matching event before inventory. Cleanup has a
+separate deadline. A failed freeze write may have taken effect, so
+cleanup can clear a still-pending request only with fresh ownership,
+the original DATA lock, intact intent and unchanged journal. Neither
+a retained intent nor a frozen event identifies the writer.
+
+The first publication test exposed a clock gap. A grant that expired
+during the ownership check could reach publication. The corrected
+[binding](../../internal/serviceinstall/upgrade_freeze_binding_linux.go)
+samples the wall clock again while retaining the original monotonic
+deadline. It checks the grant before publication and before freezing.
+Expiry alone still allows verified cleanup and blocks forward progress.
+
+All 14 selected tests passed three shuffled runs on Linux ARM64 without
+skips. Each run covered [31 descriptor cases](../../internal/serviceinstall/upgrade_freezer_pin_linux_test.go),
+[27 transition cases](../../internal/serviceinstall/upgrade_freezer_control_linux_test.go)
+and [15 journal cases](../../internal/serviceinstall/upgrade_freezer_binding_linux_test.go).
+Both vet configurations passed. The tests used regular files, real
+fixture locks and simulated kernel events and ownership. No live freezer
+was touched. Exclusive service control, kernel behavior, recovery after
+process loss and installed upgrade and rollback remain unverified.

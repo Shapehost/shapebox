@@ -5675,3 +5675,10 @@ INS-46 at `3f31ebf4b` passed [client enrollment and both reviewer starts](../../
 All six joint tests and 21 Linux executions passed. The fixture used
 loopback TLS and disposable PostgreSQL. Installed service execution
 and a continuous locked check through apply remain open.
+
+## Forward freezer control on 17 December
+
+S08 at `5ffd73ad6` passed [42 Linux executions](../../design/upgrade-interruption-review.md#forward-freezer-control-on-17-december-2026).
+The controller refuses a changed request and rechecks authorization
+after ownership observations. Exclusive control and live recovery
+remain open. No installed service was changed.
