@@ -14,11 +14,15 @@ import (
 // The issuer supplies a protected directory path, the observation and a
 // separately retained digest. Never take any of these from the requester.
 // Keep both descriptors open for the entire challenge.
-type pairedRecordFile struct {
+type pairedPrivateFile struct {
 	dir, file      *os.File
 	parent, record pairedRecordStamp
-	pin            [32]byte
-	expected       teardownproof.PairedRevalidation
+}
+
+type pairedRecordFile struct {
+	*pairedPrivateFile
+	pin      [32]byte
+	expected teardownproof.PairedRevalidation
 }
 
 type pairedRecordStamp struct {
@@ -34,7 +38,23 @@ func pairedStamp(st unix.Stat_t) pairedRecordStamp {
 }
 
 func openPairedRecord(ctx context.Context, path string, pin [32]byte, expected teardownproof.PairedRevalidation) (*pairedRecordFile, error) {
-	if ctx == nil || ctx.Err() != nil || !filepath.IsAbs(path) || filepath.Clean(path) != path || pin == [32]byte{} {
+	if pin == [32]byte{} {
+		return nil, ErrConflict
+	}
+	file, err := openPairedPrivate(ctx, path, int64(pairedRecordFixed)+1, int64(maxPairedRecordSize))
+	if err != nil {
+		return nil, ErrConflict
+	}
+	r := &pairedRecordFile{pairedPrivateFile: file, pin: pin, expected: expected}
+	if _, _, err := r.read(ctx); err != nil {
+		r.close()
+		return nil, ErrConflict
+	}
+	return r, nil
+}
+
+func openPairedPrivate(ctx context.Context, path string, minSize, maxSize int64) (*pairedPrivateFile, error) {
+	if ctx == nil || ctx.Err() != nil || !filepath.IsAbs(path) || filepath.Clean(path) != path || minSize < 1 || maxSize < minSize || maxSize > int64(maxPairedRecordSize) {
 		return nil, ErrConflict
 	}
 	const flags = unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_NOCTTY
@@ -43,12 +63,12 @@ func openPairedRecord(ctx context.Context, path string, pin [32]byte, expected t
 	if err != nil {
 		return nil, ErrConflict
 	}
-	r := &pairedRecordFile{dir: os.NewFile(uintptr(d), parent), pin: pin, expected: expected}
+	r := &pairedPrivateFile{dir: os.NewFile(uintptr(d), parent)}
 	var dir, record unix.Stat_t
 	if unix.Fstat(d, &dir) != nil || dir.Mode != unix.S_IFDIR|0700 || dir.Uid != uint32(os.Geteuid()) ||
 		unix.Fstatat(d, filepath.Base(path), &record, unix.AT_SYMLINK_NOFOLLOW) != nil ||
 		record.Mode != unix.S_IFREG|0600 || record.Uid != dir.Uid || record.Nlink != 1 ||
-		record.Size <= int64(pairedRecordFixed) || record.Size > int64(maxPairedRecordSize) {
+		record.Size < minSize || record.Size > maxSize {
 		r.close()
 		return nil, ErrConflict
 	}
@@ -59,14 +79,14 @@ func openPairedRecord(ctx context.Context, path string, pin [32]byte, expected t
 	}
 	r.file = os.NewFile(uintptr(fd), path)
 	r.parent, r.record = pairedStamp(dir), pairedStamp(record)
-	if _, _, err := r.read(ctx); err != nil {
+	if !r.intact() {
 		r.close()
 		return nil, ErrConflict
 	}
 	return r, nil
 }
 
-func (r *pairedRecordFile) close() {
+func (r *pairedPrivateFile) close() {
 	if r.file != nil {
 		r.file.Close()
 	}
@@ -75,7 +95,7 @@ func (r *pairedRecordFile) close() {
 	}
 }
 
-func (r *pairedRecordFile) intact() bool {
+func (r *pairedPrivateFile) intact() bool {
 	if r == nil || r.file == nil || r.dir == nil {
 		return false
 	}
@@ -89,7 +109,7 @@ func (r *pairedRecordFile) intact() bool {
 func (r *pairedRecordFile) read(ctx context.Context) (teardownSignedReview, [2][]byte, error) {
 	var zero teardownSignedReview
 	var none [2][]byte
-	if ctx == nil || ctx.Err() != nil || !r.intact() {
+	if r == nil || ctx == nil || ctx.Err() != nil || !r.intact() {
 		return zero, none, ErrConflict
 	}
 	raw := make([]byte, r.record.size)

@@ -98,6 +98,11 @@ func TestJointCustodyWriter(t *testing.T) {
 func writeJointCustody(t *testing.T, ctx context.Context, expected teardownproof.PairedRevalidation, record, commitment [32]byte) jointCustody {
 	t.Helper()
 	c := jointCustody{Path: filepath.Join(t.TempDir(), "custody"), Reference: filepath.Join(t.TempDir(), "reference"), Observation: expected}
+	for _, path := range []string{c.Path, c.Reference} {
+		if err := os.Chmod(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	raw, err := json.Marshal(jointSupervisorInput{c.Path, c.Reference, jointCustodyInput{expected, record, commitment}})
 	if err != nil {
 		t.Fatal(err)
@@ -204,87 +209,26 @@ func TestJointCustodySupervisor(t *testing.T) {
 }
 
 func (c jointCustody) reference() (teardownproof.PairedReference, error) {
-	var zero teardownproof.PairedReference
-	f, err := os.OpenFile(c.Reference, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	pair, err := pairedCustodyFiles(c).open(context.Background())
 	if err != nil {
-		return zero, ErrConflict
+		return teardownproof.PairedReference{}, err
 	}
-	defer f.Close()
-	if _, err := jointCustodyFile(f, int64(teardownproof.PairedReferenceSize)); err != nil {
-		return zero, ErrConflict
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, int64(teardownproof.PairedReferenceSize)+1))
-	if err != nil {
-		return zero, ErrConflict
-	}
-	return c.Observation.RecoverReference(raw, c.Pin)
+	defer pair.close()
+	return pair.ref, nil
 }
 
 func (c jointCustody) read(ctx context.Context) ([32]byte, [32]byte, error) {
-	return c.readWithHook(ctx, nil)
+	return pairedCustodyFiles(c).read(ctx)
 }
 
-// Keep the first descriptor open until the named file has been compared
-// again, so a replacement cannot reuse the original inode during the read.
 func (c jointCustody) readWithHook(ctx context.Context, afterVerify func()) ([32]byte, [32]byte, error) {
-	var zero [32]byte
-	if ctx.Err() != nil || c.Pin == zero {
-		return zero, zero, ErrConflict
-	}
-	ref, err := c.reference()
+	pair, err := pairedCustodyFiles(c).open(ctx)
 	if err != nil {
-		return zero, zero, ErrConflict
+		return [32]byte{}, [32]byte{}, err
 	}
-	f, err := os.OpenFile(c.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return zero, zero, ErrConflict
-	}
-	defer f.Close()
-	info, err := jointCustodyFile(f, int64(jointCustodySize))
-	if err != nil {
-		return zero, zero, ErrConflict
-	}
-	stat := info.Sys().(*syscall.Stat_t)
-	if uint64(stat.Dev) != ref.Device || uint64(stat.Ino) != ref.Inode {
-		return zero, zero, ErrConflict
-	}
-	data, err := io.ReadAll(io.LimitReader(f, int64(jointCustodySize)+1))
-	if err != nil {
-		return zero, zero, ErrConflict
-	}
-	record, commitment, err := c.Observation.VerifyCustody(data, ref.Key, ref.Digest)
-	if err != nil {
-		return zero, zero, ErrConflict
-	}
-	if afterVerify != nil {
-		afterVerify()
-	}
-	after, checkErr := c.reference()
-	if checkErr != nil || after != ref || !c.matchesEnvelope(info, data) || ctx.Err() != nil {
-		return zero, zero, ErrConflict
-	}
-	return record, commitment, nil
-}
-
-func (c jointCustody) matchesEnvelope(original os.FileInfo, verified []byte) bool {
-	f, err := os.OpenFile(c.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	info, err := jointCustodyFile(f, int64(jointCustodySize))
-	if err != nil || !os.SameFile(original, info) {
-		return false
-	}
-	data, err := io.ReadAll(io.LimitReader(f, int64(jointCustodySize)+1))
-	if err != nil || !bytes.Equal(verified, data) {
-		return false
-	}
-	if _, err := jointCustodyFile(f, int64(jointCustodySize)); err != nil {
-		return false
-	}
-	named, err := os.Lstat(c.Path)
-	return err == nil && os.SameFile(original, named)
+	defer pair.close()
+	afterVerify()
+	return pair.verify(ctx)
 }
 
 func TestJointCustodyEnvelopeDuringRead(t *testing.T) {
