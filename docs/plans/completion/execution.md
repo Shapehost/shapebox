@@ -5469,3 +5469,15 @@ Three tests passed three shuffled runs under the race detector on
 disposable PostgreSQL 16.16. The server stopped. The parent still held
 the approvals and trust pins. INS-46 remains open for independent custody
 and installed review under the DATA lock. No retained archive was touched.
+
+## Paired issuer recovery record on 17 December
+
+At `2378322d2` two [record tests](../../../internal/machines/teardown_inventory_paired_record_test.go)
+and three PostgreSQL integration tests each passed three shuffled runs
+under the race detector. Each restart test launched fourteen responders.
+The [new checks](../../design/teardown-freshness.md#paired-issuer-record)
+rejected a wrong file digest, overly broad file permissions and a changed
+administrator signature even with a recomputed file digest. Five valid
+responses still used a single export event. The disposable PostgreSQL
+16.16 server stopped. Independent custody and installed verification
+remain open for INS-46. No retained archive was used.

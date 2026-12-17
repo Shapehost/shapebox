@@ -236,8 +236,23 @@ returns an observation or signature. Restoring the original file permits
 a new challenge. Demoting either administrator separately prevents
 recovery. There is still just one export event.
 
-The parent retains the original export, approvals, trusted pins and
-witness and response signing keys. The plan, request, review record and
-workspace graph digests are synthetic. This test needs a disposable PostgreSQL URL and skips
-keyword connection strings. It does not cover loss of the parent, durable
-independent custody, a live DATA lock or permission to apply a plan.
+## Paired issuer record
+
+The [private record](../../internal/machines/teardown_inventory_paired_record.go)
+holds one installation’s exact inventory body (1 byte through 4 MiB),
+its signature and the two ordered administrator signatures. A versioned
+header binds the expected observation and body length. The reader needs
+an independent digest of the complete record and the original observation.
+It checks the inventory signature and refuses a different installation,
+administrator identity or successor. Decoding cannot establish approval.
+The issuer still verifies both signatures against the original statement,
+checks the validity window and reconstructs current witnessed history.
+
+In the process fixture the parent syncs the private file and directory.
+Each responder reads the file using a path and digest supplied by the
+parent. The parent retains trusted pins and witness and response signing
+keys. No export body or approval signatures cross the responder pipe.
+The plan, request, locked review and workspace graph digests are synthetic.
+This test needs a disposable PostgreSQL URL and skips keyword connection
+strings. It does not cover loss of the parent, durable independent custody,
+a live DATA lock or permission to apply a plan.
