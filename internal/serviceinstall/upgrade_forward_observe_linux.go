@@ -1,0 +1,108 @@
+package serviceinstall
+
+import (
+	"context"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/installer"
+)
+
+// One window, one observed hierarchy. The helper must never be probed on
+// its socket while frozen. Cleanup uses the independent ownership check
+// even when a service observation fails or the caller cancels.
+func bindForwardObservations(root *os.File, e upgradePlanEvidence, helper upgradeHelperProcess, observe func(context.Context) (stoppedUpgradeUnits, error), frozen func(context.Context, string) error, probe upgradeNodeProbe, host func(context.Context, installer.Config) (installer.Snapshot, error), clock func() time.Time, w upgradeFreezeWindow) (upgradeFreezeWindow, error) {
+	g := e.Generation
+	if root == nil || observe == nil || frozen == nil || probe == nil || host == nil || clock == nil || !helper.pinned() || helper.digest != g.HelperSHA256 ||
+		!g.ValidQualificationGeneration() || g.ResourceEnvelope == nil || !g.ResourceEnvelope.Valid() || g.CgroupDevice == 0 || g.CgroupInode == 0 ||
+		w.freeze == nil || w.thaw == nil || w.owner == nil || w.check != nil || w.inventory != nil || w.revalidate != nil || w.drained != nil || w.intent != nil {
+		return upgradeFreezeWindow{}, ErrRecoveryRequired
+	}
+	groups := [7]hostruntime.ResourceCgroup(g.ResourceEnvelope.Cgroups)
+	if limit, ok := helperMemoryLimit(e.Installed); ok && groups[2].MemoryMax != strconv.FormatUint(limit, 10) {
+		return upgradeFreezeWindow{}, ErrRecoveryRequired
+	}
+	total := g.ResourceEnvelope.HostTotalBytes
+	node, service, forwarding := expectedStoppedUnits(e.Installed)
+	service.MainPID = helper.pid
+	var first stoppedUpgradeUnits
+	var ids [7]uint64
+	var control string
+	sample := func(ctx context.Context, isFrozen bool) error {
+		if upgradeReviewExpired(ctx) {
+			return ErrRecoveryRequired
+		}
+		o, err := observe(ctx)
+		if err != nil || upgradeReviewExpired(ctx) || o.process != helper || o.node != node || o.helper != service || o.forwarding != forwarding ||
+			o.bootID != g.BootID || len(o.meminfo) > 65536 || len(o.nodeMemory) > 4096 {
+			return ErrRecoveryRequired
+		}
+		got, err := memoryTotal([]byte(o.meminfo))
+		if err != nil || got != total {
+			return ErrRecoveryRequired
+		}
+		o.meminfo = ""
+		props, err := memoryProperties([]byte(o.nodeMemory))
+		if err != nil || props["MainPID"] != "0" || props["MemoryMax"] != groups[6].MemoryMax || props["MemorySwapMax"] != "0" {
+			return ErrRecoveryRequired
+		}
+		current, err := readUpgradeGroups(root, groups, g.CgroupDevice, helper.pid, props["ControlGroup"], isFrozen)
+		if err != nil || current[2] != g.CgroupInode || upgradeReviewExpired(ctx) {
+			return ErrRecoveryRequired
+		}
+		if ids[2] == 0 {
+			if isFrozen {
+				return ErrRecoveryRequired
+			}
+			first, ids, control = o, current, props["ControlGroup"]
+		} else if o != first || current != ids {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	w.check = func(ctx context.Context) error { return sample(ctx, false) }
+	w.inventory = func(ctx context.Context) error {
+		if sample(ctx, true) != nil || frozen(ctx, control) != nil {
+			return ErrRecoveryRequired
+		}
+		return sample(ctx, true)
+	}
+	thaw := w.thaw
+	w.thaw = func(ctx context.Context) error {
+		if thaw(ctx) != nil {
+			return ErrRecoveryRequired
+		}
+		return sample(ctx, false)
+	}
+	w.revalidate = func(ctx context.Context) error {
+		if sample(ctx, false) != nil {
+			return ErrRecoveryRequired
+		}
+		before := clock().Round(0)
+		if before.IsZero() || upgradeReviewExpired(ctx) {
+			return ErrRecoveryRequired
+		}
+		reply, err := probe(ctx, helper.pid)
+		after := clock().Round(0)
+		if err != nil || upgradeReviewExpired(ctx) || !reply.Snapshot.PreflightPassed() || !validStoppedProbe(reply, before, after, g.BootID, e.Installed.Config.Installer.DataDir) {
+			return ErrRecoveryRequired
+		}
+		// The node-account child deliberately returns only liveness fields.
+		// Re-observe the pinned installer inputs independently as the operator.
+		start := clock().Round(0)
+		if start.Before(after) || upgradeReviewExpired(ctx) {
+			return ErrRecoveryRequired
+		}
+		current, err := host(ctx, e.Installed.Config.Installer)
+		finish := clock().Round(0)
+		if err != nil || upgradeReviewExpired(ctx) || current.ObservedAt.Before(start) ||
+			installer.CompareDataIdentity(e.Host.DataIdentity(), current.DataIdentity()) != "" ||
+			checkUpgradeHost(e.Installed, current, g, e.CertificateExpires, finish) != nil {
+			return ErrRecoveryRequired
+		}
+		return sample(ctx, false)
+	}
+	return w, nil
+}

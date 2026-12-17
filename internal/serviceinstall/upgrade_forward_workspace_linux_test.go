@@ -17,7 +17,7 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 		t.Skip("root-owned /run fixture required")
 	}
 	for _, name := range []string{
-		"unsafe in revalidate", "symlink in revalidate", "replace during check", "stable", "checkpoint", "runtime", "late runtime", "cancelled", "cancel before drain", "cancel in revalidate",
+		"unsafe in revalidate", "symlink in revalidate", "replace during check", "stable", "checkpoint", "runtime", "runtime changed service", "late service", "late runtime", "cancelled", "cancel before drain", "cancel in revalidate",
 		"profile before drain", "binding before drain", "workspace before drain",
 		"profile in revalidate", "binding in revalidate", "workspace in revalidate",
 		"injected drain", "missing revalidate", "missing run", "missing runtime", "missing pin", "bad digest", "missing workspace", "missing binding",
@@ -107,7 +107,7 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 					change()
 				}
 				switch name {
-				case "runtime":
+				case "runtime", "runtime changed service":
 					write(filepath.Join(runs, "run.json"), []byte("{}"))
 				case "checkpoint":
 					write(filepath.Join(ws, "fleet", strings.Repeat("b", 32), "checkpoint-artifacts", strings.Repeat("c", 32), "memory.bin"), []byte("held"))
@@ -131,6 +131,18 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 				wantCalls = "drain"
 			case "cancel before drain", "profile before drain", "workspace before drain", "binding before drain":
 				wantCalls = "drain"
+			case "runtime changed service", "late service":
+				wantCalls = "drain check"
+				if name == "late service" {
+					wantCalls = "drain check revalidate check"
+				}
+				w.check = func(context.Context) error {
+					calls = append(calls, "check")
+					if name == "late service" && len(calls) == 2 {
+						return nil
+					}
+					return ErrRecoveryRequired
+				}
 			case "replace during check":
 				w.check = func(context.Context) error {
 					calls = append(calls, "check")
