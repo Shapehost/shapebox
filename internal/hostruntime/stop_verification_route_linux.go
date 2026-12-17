@@ -71,8 +71,12 @@ func (f *PersistentFleet) pinStopRouteLocked(a *stopVerificationAttempt) (*stopR
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
-	raw, err := readJournalAt(pin.fleetLock, name, false)
-	if err != nil || !bytes.Equal(raw, expected) || !pin.namedLocked() {
+	// Retired aliases still count against an original, unaliased owner.
+	if retiredRoutesAbsent(m.p.Workspace) != nil {
+		return nil, ErrRecoveryRequired
+	}
+	raw, err := readJournalAt(pin.fleetLock, name, true)
+	if err != nil || !bytes.Equal(raw, expected) || syncJournalDir(pin.fleetLock) != nil || !pin.namedLocked() {
 		return nil, ErrRecoveryRequired
 	}
 	return pin, nil
@@ -114,7 +118,7 @@ func (p *stopRoutePin) namedLocked() bool {
 		return false
 	}
 	st, err = lstatJournalAt(dir, id)
-	if err != nil || !inventorySameStat(p.owner, st) {
+	if err != nil || !inventorySameStat(p.owner, st) || retiredRoutesAbsent(p.attempt.manager.p.Workspace) != nil {
 		return false
 	}
 	st, err = lstatJournalAt(dir, id+".json")
