@@ -68,3 +68,16 @@ order. The binary message had SHA-256
 Both directions of signature substitution between the two revisions
 failed in three race runs. The disposable key and signature were removed.
 This rehearsal does not supply production signatures.
+
+The [offline comparison](../../scripts/release/test_guest_inventory.py)
+checks the four packages in the retained runtime document against the
+companion and both image records. It checks the ordered image digests,
+document subjects and runtime namespace. This comparison reads only
+records. The [joint runtime and disk check](desktop-rebuild-2026-12-16.md#joint-runtime-and-disk-verification-still-required)
+remains open.
+
+In the minimal image inventory, `recorded source archive SHA256` is the
+historical label for a binary `.deb` digest in the
+[APT inputs](evidence/desktop-rebuild-2026-12-16/m/apt-inputs.sha256).
+The signature covers that inventory. It establishes no verification of
+Debian source packages or installed file contents.

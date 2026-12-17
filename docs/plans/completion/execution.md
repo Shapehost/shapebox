@@ -5125,6 +5125,63 @@ The origin race suite and both vet configurations for origin and machines
 passed. This in-memory stream does not exercise installed HTTP framing,
 WebSocket negotiation, relay release or withdrawal across replicas.
 
+### Paired review freshness and release inventory
+
+At `95e4f9bd1`, all six [joint tests](../../reports/joint-inventory-2026-12-16.md#authority-changes-during-custody-reads)
+passed with the host race detector. A fresh reader verified the record
+and plan commitment after the writer exited. The three paired scenarios
+refused both administrator and installation drift during the last custody
+read before signing and the last read before returning the signature.
+Five separate PostgreSQL and clock tests passed under race detection.
+Ordinary and integration vet passed for machines and teardownproof.
+INS-46 remains open for independent custody, recovery after supervisor
+loss and fresh verification under the original DATA lock before apply.
+No retained history was accessed.
+
+At `491fe0dc9`, all 21 guest inventory tests passed. The [runtime
+comparison](../../reports/rel12-inventory-signature-2026-12-16.md)
+checked four package records against the companion and both image
+inventories. Seven altered records failed comparison. The check used
+recorded metadata. Joint runtime and disk verification remains open.
+
+### Custody recovery and binary metadata
+
+At `220539fbe`, all six [joint tests](../../reports/joint-inventory-2026-12-16.md#recovery-after-the-custody-supervisor-exits)
+passed after separating the custody supervisor from the recovery reader.
+The reference, custody, paired plan and observation tests passed under
+race detection, as did both audit checks. Ordinary and integration vet
+passed for machines and teardownproof. The harness retained the reference
+digest. Independent custody and installed recovery remain open.
+
+At `32138fc8e`, 53 release source tests passed, including comparisons
+of SPDX binary sizes and licence text for five synthetic programs.
+The [offline readers](../../signed-release-archives.md) compare the
+byte count with the manifest or staged program. No release archive was
+built or authenticated in this run.
+
+### M7-05 retained releases on 17 December
+
+At `8196ed693`, the [two retained archives](../../reports/m7-05-go-notices-2026-12-16.md#archive-and-browser-replay-on-17-december)
+passed streamed inspection. Each release matched five programs, 24 Go
+modules and 63 browser payloads. Ten public inputs per commit matched
+local Git. The 66 release source tests passed on three Python versions.
+This evidence covers the two named builds only. Distribution remains held.
+
+At `2b2d9cdf3` both [archive input reports](../../reports/m7-05-go-notices-2026-12-16.md#replay-input-evidence-on-17-december)
+matched the pinned compressed digests, byte sizes and 17 entries per
+release. The extracted comparison for `87927b25b` matched all fields
+outside the input description. All 67 source comparison tests and
+21 guest inventory tests passed on Python 3.11 through 3.13.
+
+### Custody file comparison on 17 December 2026
+
+At `f91cbeec5` the [recovery reader](../../reports/joint-inventory-2026-12-16.md#changes-during-custody-recovery)
+refused four changes that passed with its final file comparison omitted.
+The stable control, four refusals and six joint inventory tests passed.
+Disposable resources were removed. The witness was simulated. Installed
+review under each original DATA lock and fresh authorization before
+apply remain open. No retained archive was changed.
+
 ### Qualification review integration on 17 December
 
 At `5418809e5`, the [Android reviewer](../../runbooks/android-qualification-review.md)

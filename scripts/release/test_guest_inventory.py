@@ -375,6 +375,61 @@ class Inventory(unittest.TestCase):
             self.assertEqual(by_id['SPDXRef-guest-agent']['checksums'], [dict(
                 algorithm='SHA256', checksumValue='5214cae0ba696b202422da2e9e34975384a8b8d9f57d165defe4036bf96beb7c')])
 
+    def test_dec16_runtime_record_matches_companion_and_both_images(self):
+        # Reconstruct the expected package list from separately pinned records.
+        # This checks the recorded comparison without claiming a fresh artifact read.
+        raw = inv.read(EVIDENCE / 'rel12-runtime-2026-12-16.spdx.json')
+        self.assertEqual(inv.sha(raw), '7436295c57bc6527092d8f38d7edf769de832330251228f63ddd94bac7741c44')
+        runtime = inv.decode(raw)
+        companion = guest_spdx.companion(EVIDENCE, '099cfea86')
+        expected = []
+        for name in ('kernel', 'firecracker', 'jailer'):
+            item, = [p for p in companion['packages'] if p['name'] == name]
+            expected.append(dict(item, sourceInfo=item['sourceInfo'] + '. Local file SHA256 matched.'))
+        agents, pins = [], []
+        for kind in ('minimal', 'desktop'):
+            image = inv.read(EVIDENCE / f'rel12-{kind}-099cfea86-2026-12-16.spdx.json')
+            self.assertEqual(inv.sha(image), guest_spdx.DOCUMENTS_099CFEA86[kind])
+            pins.append(inv.sha(image))
+            agent, = [p for p in inv.decode(image)['packages'] if p['SPDXID'] == 'SPDXRef-guest-agent']
+            agents.append(agent)
+        self.assertEqual(agents[0], agents[1])
+        prefix = 'Local file SHA256 matched minimal and desktop inventories: '
+        expected.append(dict(agents[0], sourceInfo=prefix + ', '.join(pins)))
+
+        def namespace(packages):
+            payload = json.dumps(packages, sort_keys=True, separators=(',', ':')).encode()
+            return 'https://spdx.org/spdxdocs/shapebox-runtime-' + inv.sha(payload)
+
+        def matches(doc):
+            return (doc['packages'] == expected and
+                    doc['documentDescribes'] == [p['SPDXID'] for p in expected] and
+                    doc['documentNamespace'] == namespace(doc['packages']))
+
+        self.assertTrue(matches(runtime))
+        # A self-consistent namespace alone cannot establish what was compared.
+        for change in ('kernel checksum', 'VMM version', 'agent checksum', 'reversed image pins',
+                       'duplicate package', 'wrong subject', 'wrong namespace'):
+            with self.subTest(change=change):
+                altered = deepcopy(runtime)
+                packages = altered['packages']
+                if change == 'kernel checksum':
+                    packages[0]['checksums'][0]['checksumValue'] = '0' * 64
+                elif change == 'VMM version':
+                    packages[1]['versionInfo'] = '0.0.0'
+                elif change == 'agent checksum':
+                    packages[3]['checksums'][0]['checksumValue'] = '0' * 64
+                elif change == 'reversed image pins':
+                    packages[3]['sourceInfo'] = prefix + ', '.join(reversed(pins))
+                elif change == 'duplicate package':
+                    packages.append(packages[2])
+                elif change == 'wrong subject':
+                    altered['documentDescribes'][0] = 'SPDXRef-linux-minimal-root.ext4'
+                altered['documentNamespace'] = namespace(packages)
+                if change == 'wrong namespace':
+                    altered['documentNamespace'] = companion['documentNamespace']
+                self.assertFalse(matches(altered))
+
     def test_dec16_refuses_mixed_receipts(self):
         builds = self.root / 'desktop-rebuild-2026-12-16'
         builds.mkdir()

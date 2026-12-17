@@ -297,10 +297,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				if reopened != plan {
 					t.Fatal("installation changed across reviewer restart")
 				}
-				reloaded, _, err := custody.read(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
+				reloaded := custody.reload(t, ctx, true)
 				send(struct {
 					Review jointtest.Review
 					Record string
@@ -394,11 +391,54 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		probe(func(context.Context) ([32]byte, error) { return changed, nil }, noSign, false)
 		probe(func(context.Context) ([32]byte, error) { return original, ErrConflict }, noSign, false)
 		wrong := custody
-		wrong.scope[0] ^= 1
+		wrong.Pin[0] ^= 1
+		wrong.reload(t, ctx, false)
 		probe(wrong.commitment, noSign, false)
 		wrong = custody
-		wrong.key[0] ^= 1
+		wrong.Observation.Snapshot++
 		probe(wrong.commitment, noSign, false)
+		ref, err := custody.reference()
+		if err != nil {
+			t.Fatal(err)
+		}
+		originalRef, err := custody.Observation.ReferenceMessage(ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeRef := func(raw []byte) {
+			t.Helper()
+			if err := os.WriteFile(custody.Reference, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Even a self-consistent substitute reference must agree with
+		// both the independent witness pin and the signed envelope.
+		for _, field := range []string{"key", "digest", "inode"} {
+			changedRef := ref
+			switch field {
+			case "key":
+				changedRef.Key[0] ^= 1
+			case "digest":
+				changedRef.Digest[0] ^= 1
+			case "inode":
+				changedRef.Inode ^= 2
+			}
+			raw, err := custody.Observation.ReferenceMessage(changedRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeRef(raw)
+			custody.reload(t, ctx, false)
+			probe(readCommitment, noSign, false)
+			wrong = custody
+			wrong.Pin = sha256.Sum256(raw)
+			probe(wrong.commitment, noSign, false)
+		}
+		writeRef(originalRef[:len(originalRef)-1])
+		custody.reload(t, ctx, false)
+		probe(readCommitment, noSign, false)
+		writeRef(originalRef)
+		probe(readCommitment, sign, true)
 		// Change only the read following each witnessed SQL scan. The first
 		// refusal must precede signing. The second must discard the signature.
 		for _, tc := range []struct{ read, signs int }{{2, 0}, {4, 1}} {
@@ -418,33 +458,79 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatalf("custody drift at read %d: %d reads and %d signatures", tc.read, reads, signs)
 			}
 		}
+		// Keep the commitment valid while the original installation or one
+		// of the two administrators changes during the last custody read
+		// before signing (2) or returning the signed response (4).
+		for _, change := range []string{"installation", "administrator"} {
+			for _, tc := range []struct{ read, signs int }{{2, 0}, {4, 1}} {
+				var fresh [32]byte
+				rand.Read(fresh[:])
+				if fresh == [32]byte{} || seen[fresh] {
+					t.Fatal("missing fresh plan challenge")
+				}
+				seen[fresh] = true
+				reads, signs := 0, 0
+				drift := func(ctx context.Context) ([32]byte, error) {
+					pin, err := readCommitment(ctx)
+					reads++
+					if reads == tc.read {
+						if err != nil || pin != original {
+							t.Fatal("expected original custody before drift", err)
+						}
+						if change == "installation" {
+							scope.Installation.DataIdentity[0] ^= 1
+						} else {
+							setAdmin(false)
+						}
+					}
+					return pin, err
+				}
+				countSign := func(ctx context.Context, b []byte) ([]byte, error) {
+					signs++
+					return sign(ctx, b)
+				}
+				got, sig, failure := refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), countSign, fresh, reviewed, drift)
+				if reads >= tc.read {
+					if change == "installation" {
+						scope.Installation = installation
+					} else {
+						setAdmin(true)
+					}
+				}
+				if reads != tc.read || signs != tc.signs || failure != ErrConflict || got != (teardownproof.PairedRevalidation{}) || sig != nil || ctx.Err() != nil {
+					t.Errorf("%s drift at custody read %d: %d reads, %d signatures, error %v, response returned %t", change, tc.read, reads, signs, failure, sig != nil)
+				}
+				probe(readCommitment, sign, true)
+			}
+		}
 		// Corrupt the signed commitment in place, then lose the signature
 		// during signing. Only the original complete record may recover.
-		envelope, err := os.ReadFile(custody.path)
+		envelope, err := os.ReadFile(custody.Path)
 		if err != nil || len(envelope) != jointCustodySize {
 			t.Fatal("custody fixture", err)
 		}
 		overwrite := func(data []byte) {
 			t.Helper()
-			if err := os.WriteFile(custody.path, data, 0600); err != nil {
+			if err := os.WriteFile(custody.Path, data, 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
 		// Neither a missing file nor a byte-identical copy at the same
 		// path can stand in for the writer's original file.
-		aside := custody.path + ".original"
-		if err := os.Rename(custody.path, aside); err != nil {
+		aside := custody.Path + ".original"
+		if err := os.Rename(custody.Path, aside); err != nil {
 			t.Fatal(err)
 		}
 		probe(readCommitment, noSign, false)
 		overwrite(envelope)
+		custody.reload(t, ctx, false)
 		probe(readCommitment, noSign, false)
-		if err := os.Rename(aside, custody.path); err != nil {
+		if err := os.Rename(aside, custody.Path); err != nil {
 			t.Fatal(err)
 		}
 		probe(readCommitment, sign, true)
 		corrupt := bytes.Clone(envelope)
-		corrupt[jointCustodyBody-1] ^= 1
+		corrupt[jointCustodyBody-ed25519.PublicKeySize-1] ^= 1
 		overwrite(corrupt)
 		probe(readCommitment, noSign, false)
 		overwrite(envelope)

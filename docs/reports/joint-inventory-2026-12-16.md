@@ -683,3 +683,92 @@ With the signed file, all six top-level tests in
 22.405 seconds of Go test time with the host race detector, PostgreSQL 16
 and disposable Linux ARM64 fixtures. PostgreSQL stopped afterward.
 Linux ARM64 integration vet passed for machines and nodeteardown.
+
+## Authority changes during custody reads
+
+At `2dd059d06`, the [issuer](../../internal/machines/teardown_inventory_paired_revalidation.go)
+repeats the witnessed inventory comparison after the last custody read
+on each side of signing. A custody lookup can take time even when it
+returns the original commitment. The prior check could reach the signer
+after the installation identity changed or an administrator lost authority.
+When either change occurred on the fourth read, the issuer returned a
+signed response.
+
+The joint regression changes the DATA identity or demotes one reviewer
+on read two or four, while keeping the custody bytes valid. The paired,
+warm and four-owner fixtures reproduced all four cases before the fix.
+Afterward, a change on read two prevented signing. A change on read four
+discarded the signature. Each refusal returned no observation. Restoring
+the original state allowed a fresh challenge to succeed.
+
+## Fresh reader with independently supplied reference data
+
+At `95e4f9bd1`, the [custody message](../../internal/teardownproof/paired_custody.go)
+binds the digest of the typed observation, the review record digest, the
+plan commitment and the public key under a separate signing domain.
+The writer sends its public key and the digest of the entire signed
+envelope to the supervisor separately from the file. The supervisor
+compares the recovered values with the first locked review.
+
+A [new process](../../internal/machines/teardown_inventory_custody_integration_test.go)
+receives the original observation, expected file path, device and inode,
+verification key and envelope digest. It must recover both pins from the
+signed file. The host checks both values before returning the record
+digest to the restarted Linux reviewer. A changed envelope digest and
+a byte-identical file at a different inode both produced explicit refusal.
+
+All six top-level joint tests passed in 28.062 seconds of Go test time
+with the host race detector, disposable Linux ARM64 fixtures and PostgreSQL
+16.16. The server stopped afterward. The live supervisor remains the
+source of trust. This run cannot establish independent durable custody,
+recovery after supervisor loss or atomicity across the database and
+filesystem. Apply stays disabled. A fresh check under the original DATA
+lock immediately before apply is still required.
+
+## Recovery after the custody supervisor exits
+
+At `220539fbe`, a disposable supervisor starts the writer and waits for
+it to exit. The supervisor stores a [reference](../../internal/teardownproof/paired_reference.go)
+separately from the signed envelope. It binds the original observation,
+custody public key, envelope digest, device and inode. The supervisor
+syncs both files and their directories, checks both recovered values
+against the first review and returns only the reference digest to the
+test harness. The supervisor exits before the recovery reader starts.
+
+The harness supplies the original observation, both file paths and the
+retained digest. The new reader opens the reference and checks it against
+that digest before and after reading the envelope. Neither file supplies
+its own trust anchor. The reader refused changes to the key, envelope
+digest or inode and a truncated reference. Even with a recomputed
+reference digest the changed fields failed the envelope or file check.
+Restoring the original reference allowed a fresh challenge to succeed.
+
+The six joint tests passed in 29.561 seconds of Go test time with the
+host race detector, disposable Linux ARM64 fixtures and PostgreSQL 16.16.
+The database stopped afterward. The harness simulated the witness on the
+same host and the SQL issuer stayed live. This was an orderly process
+exit. Independent off-host custody, power loss, issuer recovery and
+fresh verification under the original DATA lock before apply remain
+open. Inventory-backed apply stays disabled.
+
+### Changes during custody recovery
+
+At `f91cbeec5` the [fixture reader](../../internal/machines/teardown_inventory_custody_integration_test.go)
+kept its original descriptor open while reopening the named envelope
+after the second reference check. It compared device and inode, checked
+ownership, mode, size and link count around the second read, compared
+all bytes and checked the named identity again before returning both
+values. These are separate observations. They cannot establish continuous
+custody or an atomic snapshot of both files.
+
+With the final envelope comparison omitted in a temporary test overlay,
+the stable control passed but the reader returned values after an
+identical replacement, an in-place byte change, a mode change and removal.
+The first overlay used a different checkout path from the Go package
+and did not reproduce the failures. The corrected overlay used the Go
+package path. With the comparison enabled, all five cases passed three
+shuffled runs under the race detector. Each changed file returned a
+conflict and two zero values. All six joint inventory tests then passed
+in 29.000 seconds of Go test time. The Linux fixture copied cold disks
+because its filesystem lacked reflink support. No installed archive or
+independent witness participated.

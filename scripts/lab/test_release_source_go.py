@@ -46,6 +46,23 @@ def inventory(name):
                 packages=packages, relationships=edges)
 
 
+def program_documents():
+    """Distinct synthetic manifest entries with matching producer-style SPDX packages."""
+    entries, files = [], {}
+    for number, binary in enumerate(BINS, 1):
+        digest = str(number) * 64
+        entries.append(dict(path='bin/' + binary, size=number, sha256=digest, mode=0o755))
+        doc = inventory(binary)
+        doc['documentNamespace'] = f'https://spdx.invalid/shapebox/v1.0.0/{binary}/{digest}'
+        doc['packages'][0].update(
+            checksums=[dict(algorithm='SHA256', checksumValue=digest)],
+            licenseDeclared='Apache-2.0', licenseConcluded='NOASSERTION',
+            comment=(f"Shipped binary, {number} bytes. The project's own source is licensed Apache-2.0 "
+                     "(LICENSE and NOTICE at the archive root); the components below keep their own licences."))
+        files['sbom/' + binary + '.spdx.json'] = json.dumps(doc).encode()
+    return entries, files
+
+
 class GoNotices(unittest.TestCase):
     def check(self, sums=SUMS, notices=NOTICE, **overrides):
         files = {'THIRD_PARTY_NOTICES': notices}

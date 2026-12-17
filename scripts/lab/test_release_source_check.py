@@ -11,6 +11,7 @@ from unittest.mock import patch, call
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_source_check as source
+import test_release_source_go as fixture
 
 
 class SourceTest(unittest.TestCase):
@@ -18,12 +19,13 @@ class SourceTest(unittest.TestCase):
         self.rev = 'a' * 40
         self.tip = 'b' * 40
         self.ref = dict(ref=source.REF, object=dict(type='commit', sha=self.tip))
-        self.files = {name: name.encode() for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES',
-                                                       'sbom/control-plane.spdx.json')}
+        self.entries, self.files = fixture.program_documents()
+        self.files.update({name: name.encode() for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES')})
         self.public = {path: path.encode() for path in source.PUBLIC_PATHS}
         self.manifest = self.mock('check_manifest', return_value=(self.rev, self.files))
         self.go_check = self.mock('check_go_notices', return_value={'binaries': 5})
         self.notices = self.mock('check_notices', return_value={'checked': True})
+        self.vendor = self.mock('check_vendor', return_value=63)
         self.fetch = self.mock('fetch', side_effect=self.download)
         self.git = self.mock('git', side_effect=self.blob)
 
@@ -49,8 +51,9 @@ class SourceTest(unittest.TestCase):
         self.assertTrue(args[2].startswith(self.rev + ':'))
         return args[2].split(':')[1].encode()
 
-    def compare(self):
-        return source.compare(b'manifest', 'c' * 64, Path('release'))
+    def compare(self, version='v1.0.0'):
+        manifest = json.dumps(dict(version=version, files=self.entries)).encode()
+        return source.compare(manifest, 'c' * 64, Path('release'))
 
     def test_exact_commit_and_review_scope(self):
         result = self.compare()
@@ -61,7 +64,31 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(result['go_checks'], {'binaries': 5})
         self.assertEqual(self.fetch.call_count, 11)
         self.notices.assert_called_once_with(self.rev, self.public, b'THIRD_PARTY_NOTICES',
-                                              b'sbom/control-plane.spdx.json')
+                                              self.files['sbom/control-plane.spdx.json'])
+        self.vendor.assert_called_once_with(self.rev, self.public, self.files['sbom/control-plane.spdx.json'])
+        self.assertEqual(result['vendor_payloads'], 63)
+
+    def test_notice_and_git_payload_failures_stop_comparison(self):
+        self.notices.side_effect = ValueError('notice mismatch')
+        with self.assertRaisesRegex(ValueError, 'notice mismatch'):
+            self.compare()
+        self.vendor.assert_not_called()
+        self.notices.side_effect = None
+        self.vendor.side_effect = ValueError('vendor mismatch')
+        with self.assertRaisesRegex(ValueError, 'vendor mismatch'):
+            self.compare()
+
+    def test_program_mismatch_precedes_git_and_public_download(self):
+        with self.assertRaisesRegex(ValueError, 'program identity'):
+            self.compare(version='v1.0.1')
+        for entry in self.entries:
+            for field, value in [('size', 0), ('mode', 0o644), ('size', 100), ('sha256', 'd' * 64)]:
+                with self.subTest(program=entry['path'], field=field, value=value), \
+                        patch.dict(entry, {field: value}), self.assertRaises(ValueError):
+                    self.compare()
+        self.go_check.assert_not_called()
+        self.git.assert_not_called()
+        self.fetch.assert_not_called()
 
     def test_go_mismatch_precedes_public_download(self):
         self.go_check.side_effect = ValueError('Go evidence mismatch')

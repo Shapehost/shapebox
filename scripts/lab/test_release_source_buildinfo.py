@@ -75,6 +75,70 @@ class BuildInfo(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'version control stamp'):
                 review.modules('shapebox', data)
 
+    def test_report_distinguishes_streamed_and_extracted_programs(self):
+        entries, documents = fixture.program_documents()
+        self.files.update(documents)
+        entries.append(dict(path='other', size=1, mode=0o644, sha256='e' * 64))
+        record = dict(version='v1.0.0', files=entries,
+                      archive=dict(name='release.tar.gz', size=123, sha256='a' * 64))
+        manifest = json.dumps(record).encode()
+        archive = Path('/private/release.tar.gz')
+        with patch.object(review, 'check_manifest', return_value=(fixture.REV, self.files)), \
+                patch.object(review, 'git', return_value=fixture.SUMS), \
+                patch.object(review, 'inspect_binaries', return_value=self.embedded) as extracted, \
+                patch.object(review, '_go_inspector') as go, \
+                patch.object(review, 'inspect_archive', return_value=self.embedded) as stream:
+            go.return_value.__enter__.return_value = (None, 'inspect')
+            direct = review.compare(manifest, 'pin', None, None)
+            self.assertEqual(direct['binary_input'], {'mode': 'extracted'})
+            stream.assert_not_called()
+            replay = review.compare(manifest, 'pin', None, None, archive=archive)
+            self.assertEqual(replay['binary_input'], dict(mode='archive', sha256='a' * 64,
+                                                         size=123, entries=6))
+            stream.assert_called_once_with(archive, record, 'inspect')
+            extracted.assert_called_once()
+            self.assertEqual(direct['go_checks'], replay['go_checks'])
+            self.assertNotIn(str(archive), json.dumps(replay))
+            stream.side_effect = ValueError('incomplete archive')
+            with self.assertRaisesRegex(ValueError, 'incomplete archive'):
+                review.compare(manifest, 'pin', None, None, archive=archive)
+
+    def test_programs_match_manifest_before_binary_inspection(self):
+        entries, documents = fixture.program_documents()
+        self.files.update(documents)
+
+        def compare(version='v1.0.0', files=entries):
+            manifest = json.dumps(dict(version=version, files=files)).encode()
+            return review.compare(manifest, 'pin', None, None)
+
+        with patch.object(review, 'check_manifest', return_value=(fixture.REV, self.files)), \
+                patch.object(review, 'inspect_binaries', return_value=self.embedded) as inspect, \
+                patch.object(review, 'git', return_value=fixture.SUMS):
+            self.assertEqual(compare()['go_checks']['binaries'], 5)
+            inspect.reset_mock()
+            with self.assertRaisesRegex(ValueError, 'program identity'):
+                compare(version='v1.0.1')
+            for index, binary in enumerate(fixture.BINS):
+                for field, value in [('size', 0), ('mode', 0o644)]:
+                    changed = deepcopy(entries)
+                    changed[index][field] = value
+                    with self.subTest(binary=binary, field=field), self.assertRaisesRegex(ValueError, 'manifest entry'):
+                        compare(files=changed)
+                for field, value in [('size', 100), ('sha256', 'd' * 64)]:
+                    changed = deepcopy(entries)
+                    changed[index][field] = value
+                    with self.subTest(binary=binary, field=field), self.assertRaisesRegex(ValueError, 'program identity'):
+                        compare(files=changed)
+                name = 'sbom/' + binary + '.spdx.json'
+                for field in ('licenseDeclared', 'licenseConcluded'):
+                    changed = json.loads(self.files[name])
+                    changed['packages'][0][field] = 'MIT'
+                    with self.subTest(binary=binary, field=field), \
+                            patch.dict(self.files, {name: json.dumps(changed).encode()}), \
+                            self.assertRaisesRegex(ValueError, 'program identity'):
+                        compare()
+            inspect.assert_not_called()
+
     def test_reader_checks_bytes_before_go_and_never_executes_release(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

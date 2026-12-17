@@ -1,5 +1,6 @@
-"""Offline cross-check of embedded Go build information after verified extraction."""
+"""Offline cross-check of embedded Go build information against verified release metadata."""
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_source_archive import inspect_archive
 from release_source_go import check_go_notices
 from release_source_licences import check_texts
 from release_source_manifest import BINARIES, _read, check_manifest, git, read_manifest
@@ -43,7 +45,21 @@ def modules(binary, info):
     return result
 
 
-def inspect_binaries(extracted, entries, go):
+def check_program(binary, raw, version, size, digest):
+    """Match the producer's binary package to independently supplied file metadata."""
+    root = _index(_document(raw).get('packages'), 'name').get('bin/' + binary, {})
+    comment = (f"Shipped binary, {size} bytes. The project's own source is licensed Apache-2.0 "
+               "(LICENSE and NOTICE at the archive root); the components below keep their own licences.")
+    if (root.get('checksums') != [{'algorithm': 'SHA256', 'checksumValue': digest}]
+            or root.get('versionInfo') != version
+            or root.get('licenseDeclared') != 'Apache-2.0'
+            or root.get('licenseConcluded') != 'NOASSERTION'
+            or root.get('comment') != comment):
+        raise ValueError('unexpected program identity, size or licence')
+
+
+@contextmanager
+def _go_inspector(extracted, go):
     if not go.is_absolute() or go.name != 'go' or extracted.resolve() in go.resolve().parents:
         raise ValueError('supply a trusted absolute Go path outside the extraction')
     env = dict(GOTOOLCHAIN='local', GOENV='off', GOWORK='off', GOPROXY='off', GOSUMDB='off')
@@ -54,6 +70,15 @@ def inspect_binaries(extracted, entries, go):
 
         if not version().startswith(b'go version go1.27.3 '):
             raise ValueError('wrong Go toolchain')
+
+        def inspect(binary, path):
+            return modules(binary, _document(version('-m', '-json', str(path))))
+
+        yield work, inspect
+
+
+def inspect_binaries(extracted, entries, go):
+    with _go_inspector(extracted, go) as (work, inspect):
         flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
         root = os.open(extracted, flags)
         try:
@@ -71,21 +96,42 @@ def inspect_binaries(extracted, entries, go):
                 with tempfile.NamedTemporaryFile(dir=work) as copy:
                     copy.write(_read(directory, binary, entry, mode=0o755))
                     copy.flush()
-                    result[binary] = modules(binary, _document(version('-m', '-json', copy.name)))
+                    result[binary] = inspect(binary, copy.name)
         finally:
             os.close(directory)
         return result
 
 
-def compare(manifest, pin, extracted, go, module_cache=None):
+def check_manifest_programs(manifest, files):
+    """Match the five SPDX programs to a manifest already checked against a trusted digest."""
+    record = json.loads(manifest)
+    entries = {row['path']: row for row in record['files']}
+    for binary in BINARIES:
+        entry = entries['bin/' + binary]
+        if entry['mode'] != 0o755 or entry['size'] < 1:
+            raise ValueError('invalid binary manifest entry')
+        check_program(binary, files['sbom/' + binary + '.spdx.json'], record['version'],
+                      entry['size'], entry['sha256'])
+    return entries
+
+
+def compare(manifest, pin, extracted, go, module_cache=None, archive=None):
     commit, files = check_manifest(manifest, pin, extracted)
-    entries = {row['path']: row for row in json.loads(manifest)['files']}
-    embedded = inspect_binaries(extracted, entries, go)
+    entries = check_manifest_programs(manifest, files)
+    if archive is None:
+        embedded = inspect_binaries(extracted, entries, go)
+        binary_input = dict(mode="extracted")
+    else:
+        record = json.loads(manifest)
+        with _go_inspector(extracted, go) as (_, inspect):
+            embedded = inspect_archive(archive, record, inspect)
+        binary_input = dict(mode="archive", sha256=record['archive']['sha256'],
+                            size=record['archive']['size'], entries=len(record['files']))
     sums = git('cat-file', 'blob', commit + ':go.sum')
     checks = check_go_notices(commit, files, sums, embedded=embedded)
     if module_cache is not None:
         checks['notice_text'] = check_texts(files['THIRD_PARTY_NOTICES'], embedded, module_cache, go)
-    return dict(source_commit=commit, manifest_sha256=pin, go_checks=checks,
+    return dict(source_commit=commit, manifest_sha256=pin, go_checks=checks, binary_input=binary_input,
                 embedded_dependencies={name: len(deps) for name, deps in embedded.items()})
 
 
@@ -93,13 +139,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--manifest', required=True, type=Path)
     parser.add_argument('--manifest-sha256', required=True, help='independently authenticated digest')
-    parser.add_argument('--extracted', required=True, type=Path)
+    parser.add_argument('--extracted', required=True, type=Path, help='verified metadata directory')
+    parser.add_argument('--archive', type=Path, help='read binary bytes from this release archive instead of bin/')
     parser.add_argument('--go', required=True, type=Path, help='trusted local Go 1.27.3 executable')
     parser.add_argument('--module-cache', type=Path, help='absolute GOMODCACHE for offline licence text checks')
     args = parser.parse_args(argv)
     try:
         manifest = read_manifest(args.manifest)
-        result = compare(manifest, args.manifest_sha256, args.extracted, args.go, args.module_cache)
+        result = compare(manifest, args.manifest_sha256, args.extracted, args.go, args.module_cache, args.archive)
     except (ValueError, OSError, subprocess.SubprocessError, RecursionError):
         print('Offline Go build information comparison failed.', file=sys.stderr)
         return 1

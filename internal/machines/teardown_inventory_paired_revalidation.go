@@ -86,18 +86,21 @@ func (r pairedRevalidation) answerObservation(ctx context.Context, issuer, reade
 	// Check custody around the witnessed SQL reads on each side of the
 	// external signer. A changed challenge need not trigger a history scan.
 	matches := func() bool {
-		if plan == nil {
-			return true
-		}
 		retained, err := custody(ctx)
 		return err == nil && retained == commitment && ctx.Err() == nil
 	}
-	check := func() bool {
-		if !matches() {
-			return false
-		}
+	current := func() bool {
 		head, err := issuer.checkPairedHandoff(ctx, reader, authority, source, checked, r.candidate.inventory.Body)
-		return err == nil && head == expected.Successor && matches()
+		return err == nil && head == expected.Successor
+	}
+	check := func() bool {
+		if plan == nil {
+			return current()
+		}
+		// Custody can block while the installation, history or either
+		// administrator changes. Repeat the witnessed comparison after
+		// the last read, both before signing and before returning.
+		return matches() && current() && matches() && current()
 	}
 	sig, err := checked.signRevalidation(ctx, key, message, sign, check, time.Now)
 	if err != nil {
