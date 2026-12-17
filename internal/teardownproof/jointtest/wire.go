@@ -83,3 +83,11 @@ type CommandRequest struct {
 	Certificate                [32]byte
 	OperationID, CommandSHA256 string
 }
+
+// QualificationCall carries the verified mTLS peer and the original POST
+// across the fixture pipe. The SQL supervisor validates each phase.
+type QualificationCall struct {
+	Certificate [32]byte
+	Path        string
+	Body        []byte
+}

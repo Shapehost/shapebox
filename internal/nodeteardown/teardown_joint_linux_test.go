@@ -642,13 +642,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 						if supplied.Qualified == nil {
 							t.Fatal("missing cold qualification")
 						}
-						var receipt hostruntime.Receipt
-						encoded, err := os.ReadFile(ws + "/qualification/operations/" + input.Challenge + ".receipt.json")
-						must(err)
-						must(json.Unmarshal(encoded, &receipt))
 						locked()
 						scope := p.pairedOutput
-						restore := stageJointQualified(t, identity, *supplied.Qualified, scope.acceptance, receipt)
+						restore := stageJointQualified(t, identity, *supplied.Qualified, scope.acceptance)
 						defer restore()
 						qualified := func() error {
 							return p.confirmQualifiedPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, *review.pairedRefresh, authority, func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, got teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {

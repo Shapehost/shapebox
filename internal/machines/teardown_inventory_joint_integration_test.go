@@ -61,18 +61,18 @@ func jointInventoryChild(t *testing.T) string {
 	return child
 }
 
-// Use the original challenge key and first heartbeat. The issuer will
+// Use the client challenge key and confirmed retry heartbeat. The issuer will
 // recheck the selected row and sequence in each witnessed SQL comparison.
-func jointQualifiedClient(t *testing.T, ctx context.Context, enrolled enrolledTeardownNode) teardownproof.QualifiedClient {
+func jointQualifiedClient(t *testing.T, ctx context.Context, enrolled enrolledTeardownNode, saved jointQualificationState) teardownproof.QualifiedClient {
 	t.Helper()
-	requestKey := strings.Repeat("3", 32)
+	requestKey := saved.key
 	status, err := enrolled.nodes.QualificationStatus(ctx, enrolled.cert, requestKey)
-	if err != nil || status.Challenge == nil || status.Accepted == nil {
+	if err != nil || !status.Found || status.RetiredAt != nil || status.Challenge == nil || status.Accepted == nil {
 		t.Fatal("missing cold qualification", err)
 	}
 	challenge, accepted := status.Challenge, status.Accepted
 	client := teardownproof.QualifiedClient{
-		NodeID: challenge.NodeID, Certificate: enrolled.pin.Certificate, RequestKeySHA256: sha256.Sum256([]byte(requestKey)), Sequence: 1, Epoch: challenge.Epoch,
+		NodeID: challenge.NodeID, Certificate: enrolled.pin.Certificate, RequestKeySHA256: sha256.Sum256([]byte(requestKey)), Sequence: saved.heartbeat.Sequence, Epoch: challenge.Epoch,
 		ChallengeID: challenge.ID, GenerationSHA256: challenge.GenerationSHA256, ReceiptSHA256: accepted.ReceiptSHA256,
 		IssuedMicros: challenge.IssuedAt.UnixMicro(), ExpiresMicros: challenge.ExpiresAt.UnixMicro(),
 		AcceptedMicros: accepted.AcceptedAt.UnixMicro(), ValidUntilMicros: accepted.ValidUntil.UnixMicro(),
@@ -154,8 +154,9 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	var cert *x509.Certificate
 	var template Template
 	var enrolled enrolledTeardownNode
+	var savedQualification jointQualificationState
 	if cold {
-		enrolled, q = jointTicketNode(t, ctx, db, send, receive)
+		enrolled, q, savedQualification = jointTicketNode(t, ctx, db, send, receive)
 		s, cert, template = enrolled.store, enrolled.cert, enrolled.template
 	} else {
 		receive(&q)
@@ -443,7 +444,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				}
 				review.Signed = refresh.candidate.inventory
 				if cold {
-					client := jointQualifiedClient(t, ctx, enrolled)
+					client := jointQualifiedClient(t, ctx, enrolled, savedQualification)
 					review.Qualified = &client
 				}
 				send(struct {
@@ -801,20 +802,20 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 			check(noSign, true, false)
 			check(sign, false, true)
-			advanced := false
+			var advanced int64
 			check(func(step context.Context, msg []byte) ([]byte, error) {
-				n, err := enrolled.nodes.Heartbeat(step, cert, 2, []byte(`{"host_generation_sha256":"`+client.GenerationSHA256+`"}`))
-				if err != nil || n.Sequence != 2 {
+				n, err := enrolled.nodes.Heartbeat(step, cert, client.Sequence+1, savedQualification.heartbeat.Capabilities)
+				if err != nil || n.Sequence != 3 || n.ID != client.NodeID {
 					t.Fatal("heartbeat during signing", err)
 				}
-				advanced = true
+				advanced = n.Sequence
 				return sign(step, msg)
 			}, false, false)
-			if !advanced {
+			if advanced == 0 {
 				t.Fatal("signer did not advance heartbeat")
 			}
 			check(noSign, false, false)
-			client.Sequence = 2
+			client.Sequence = advanced
 			check(sign, false, true)
 		}
 	} else {

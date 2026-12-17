@@ -145,6 +145,9 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 			issue: func(public string, r *Receipt) {
 				run("TestJointInstallBootstrap", "bootstrap", public, "", "")
 				send(q.OldGeneration)
+				// Let the enrolled client persist its challenge before the simulated
+				// helper records the operation. Only one child reads the pipe at a time.
+				run("TestJointCommand", "command", public, "", "")
 				var issued struct {
 					ID       string
 					IssuedAt time.Time
