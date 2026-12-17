@@ -13,7 +13,7 @@ for name in $(compgen -e); do
 done
 image=alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 [[ $(initdb --version) == *" 16."* ]]
-tmp=$(mktemp -d /tmp/sb-joint.XXXXXXXX)
+tmp=$(mktemp -d "${SHAPEBOX_SCRATCH:-/tmp}/sb-joint.XXXXXXXX")
 engine() { docker --config "$tmp/docker" --host "$endpoint" "$@"; }
 cleanup() {
   local failed=0
@@ -71,7 +71,7 @@ engine exec -i -w /tmp "$cid" "$binary" -test.run="^${fixture}$" -test.v -test.t
 CHILD
 chmod 700 "$tmp/child"
 initdb -U postgres --no-locale -E UTF8 --auth-local=trust --auth-host=reject -D "$tmp/db" > "$tmp/init.log"
-pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k $tmp" -w start
+pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k '$tmp'" -w start
 createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"

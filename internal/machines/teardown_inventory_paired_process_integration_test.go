@@ -65,8 +65,8 @@ func saveRestartRecord(t *testing.T, data []byte) string {
 	return path
 }
 
-func (in restartInput) readRecord() (teardownSignedReview, [2][]byte, error) {
-	f, err := os.OpenFile(in.RecordPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+func readRestartRecord(path string, pin [32]byte, expected teardownproof.PairedRevalidation) (teardownSignedReview, [2][]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return teardownSignedReview{}, [2][]byte{}, ErrConflict
 	}
@@ -83,11 +83,11 @@ func (in restartInput) readRecord() (teardownSignedReview, [2][]byte, error) {
 		return teardownSignedReview{}, [2][]byte{}, ErrConflict
 	}
 	info, err := jointCustodyFile(f, int64(len(raw)))
-	named, statErr := os.Lstat(in.RecordPath)
+	named, statErr := os.Lstat(path)
 	if err != nil || statErr != nil || !os.SameFile(info, named) {
 		return teardownSignedReview{}, [2][]byte{}, ErrConflict
 	}
-	return decodePairedRecord(raw, in.RecordPin, in.Expected)
+	return decodePairedRecord(raw, pin, expected)
 }
 
 func TestTeardownPairedIssuerRestart(t *testing.T) {
@@ -377,7 +377,7 @@ func runPairedResponder(t *testing.T) {
 		}}
 	source := func(context.Context) (teardownReviewScope, error) { return in.Scope, nil }
 	issuer, restricted := NewStore(owner), NewStore(reader)
-	inventory, approvals, err := in.readRecord()
+	inventory, approvals, err := readRestartRecord(in.RecordPath, in.RecordPin, in.Expected)
 	if err != nil {
 		if send.Encode(restartFrame{Kind: "record refused"}) != nil {
 			t.Fatal("sending record refusal")
