@@ -62,6 +62,9 @@ func (s *Store) issuePreviewDiscovery(ctx context.Context, p auth.Principal, pro
 // Stream adapters must call CheckPreviewAttachment independently at least every
 // five seconds and enforce the exact target and preview-origin isolation at their HTTP boundary.
 func (s *Store) AuthorizePreviewRequest(ctx context.Context, token, host string, q guestpreview.Request) (executiongrant.Grant, error) {
+	return s.authorizePreviewRequest(ctx, token, host, q, nil)
+}
+func (s *Store) authorizePreviewRequest(ctx context.Context, token, host string, q guestpreview.Request, proof *customerRouteProof) (executiongrant.Grant, error) {
 	var g executiongrant.Grant
 	if s.signer == nil {
 		return g, ErrNoCapacity
@@ -74,7 +77,7 @@ func (s *Store) AuthorizePreviewRequest(ctx context.Context, token, host string,
 		return g, e
 	}
 	defer tx.Rollback()
-	r, sid, sessionExpiry, e := previewSessionAuthority(ctx, tx, token, host)
+	r, sid, sessionExpiry, e := previewSessionAuthority(ctx, tx, token, host, proof)
 	if e != nil {
 		return g, e
 	}
@@ -113,5 +116,5 @@ func (s *Store) AuthorizePreviewRequest(ctx context.Context, token, host string,
 	if e != nil {
 		return executiongrant.Grant{}, e
 	}
-	return confirmedResult(g, tx.Commit())
+	return confirmedResult(g, commitReadyPreview(ctx, tx, r, q.ExpiresAt))
 }
