@@ -23,6 +23,7 @@ type queuedStopInspection struct {
 func (f *queuedStopInspection) Inspect(ctx context.Context, id string) (hostruntime.PersistentStatus, error) {
 	f.deadline, _ = ctx.Deadline()
 	time.Sleep(f.delay)
+	synctest.Wait()
 	return f.stopRuntimeFake.Inspect(ctx, id)
 }
 
@@ -34,6 +35,8 @@ func TestRuntimeAuthorizedStopChecksExpiryAfterInspection(t *testing.T) {
 	}{
 		{"last_valid_instant", executiongrant.MaxLifetime - time.Nanosecond, http.StatusOK, 1},
 		{"expired", executiongrant.MaxLifetime, http.StatusForbidden, 0},
+		{"caller_deadline", time.Second, http.StatusConflict, 0},
+		{"already_canceled", 0, http.StatusConflict, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -55,8 +58,22 @@ func TestRuntimeAuthorizedStopChecksExpiryAfterInspection(t *testing.T) {
 					t.Fatal("invalid stop fixture")
 				}
 				h := runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: signer.PublicKey()}}
-				w := sec15Post(&h, "/v1/linux-runtime/authorized-stop", RuntimeStopRequest{Command: c, Grant: grant, StopOperationID: stopID})
-				if w.Code != tc.status || f.calls != tc.calls || f.inspected != c.OperationID || !f.deadline.Equal(grant.Payload.ExpiresAt) {
+				deadline := grant.Payload.ExpiresAt
+				caller := deadline.Add(time.Minute)
+				if tc.name == "caller_deadline" {
+					caller = now.Add(time.Second)
+					deadline = caller
+				}
+				ctx, cancel := context.WithDeadline(context.Background(), caller)
+				defer cancel()
+				expectedInspection := c.OperationID
+				if tc.name == "already_canceled" {
+					cancel()
+					expectedInspection = ""
+					deadline = time.Time{}
+				}
+				w := postRuntimeWithContext(t, ctx, &h, "/v1/linux-runtime/authorized-stop", RuntimeStopRequest{Command: c, Grant: grant, StopOperationID: stopID})
+				if w.Code != tc.status || f.calls != tc.calls || f.inspected != expectedInspection || !f.deadline.Equal(deadline) {
 					t.Fatalf("status=%d stops=%d inspected=%t deadline=%v", w.Code, f.calls, f.inspected == c.OperationID, f.deadline)
 				}
 			})

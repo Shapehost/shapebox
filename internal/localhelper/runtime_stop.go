@@ -44,6 +44,10 @@ func (h *runtimeHandler) serveAuthorizedStop(w http.ResponseWriter, r *http.Requ
 	// the immutable command, and inspection must prove this helper owns it.
 	ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 	defer cancel()
+	if ctx.Err() != nil {
+		http.Error(w, "runtime stop canceled", http.StatusConflict)
+		return
+	}
 	prior, e := h.manager.Inspect(ctx, c.OperationID)
 	if e != nil || prior.OperationID != c.OperationID || prior.CommandSHA256 != c.SHA256() {
 		http.Error(w, "runtime ownership unavailable", 409)
@@ -51,6 +55,10 @@ func (h *runtimeHandler) serveAuthorizedStop(w http.ResponseWriter, r *http.Requ
 	}
 	if executiongrant.VerifyStopFor(h.trust.verifierFor(in.Grant), in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, in.StopOperationID, time.Now().UTC()) != nil {
 		http.Error(w, "stop authority expired", 403)
+		return
+	}
+	if ctx.Err() != nil {
+		http.Error(w, "runtime stop canceled", http.StatusConflict)
 		return
 	}
 	var receipt hostruntime.PersistentStatus

@@ -4466,3 +4466,29 @@ receipt tests. The loopback CLI and PostgreSQL lifecycle contract passed
 using synthetic node reports. Integration vet for machines and 51 Python
 3.12 release source tests passed. Installed persistence, browser checks
 and post-merge runner pin review remain open.
+
+## Public source and observer checks on 16 December 2026
+
+The [signed lab source replay](../../reports/m7-05-offline-metadata-2026-12-16.md#signed-lab-release-and-public-sources)
+matched all 67 selected files in the public archive and all 63 vendor
+checksums in the signed control-plane SPDX document. The disposable
+signature covers the lab release only.
+
+At `db70d1372`, five race-enabled runs of the Go pipe tests passed.
+The [pending-write observer](../../runbooks/m3-installed-fault-matrix.md#comparing-private-observer-and-probe-records)
+compares the two ordered replies retained by the peer with the observer
+record. Eight separate Linux ARM64 runs used blocked PTY writes with
+simulated process status. BRW-25 still needs an installed service crash
+during a pending write, subsequent recovery and cleanup.
+
+### Qualification review integration on 17 December
+
+At `5418809e5`, the [Android reviewer](../../runbooks/android-qualification-review.md)
+passed ten top-level race tests, including a PostgreSQL 16.16 capture and
+the Python-to-Go comparison. The test overlay redirected the disposable
+database directory only. The database held synthetic qualification
+records. Python 3.12 passed 56 format 4 tests, seven qualification tests
+and seven pending-write pipe tests. Three start and authorized stop
+boundary tests passed with race detection and simulated managers.
+Live qualification, installed cancellation and pending-write recovery
+remain open.

@@ -66,3 +66,32 @@ build package and the Go metadata reader at `371ffe96a` match those at
 notices and SPDX statements include the source revision. Keep the 13
 hashes above tied to the original build. Matching tooling alone cannot
 reproduce those hashes at a different commit.
+
+## Signed lab release and public sources
+
+A separate replay on 16 December covered the
+[16 December image input](desktop-rebuild-2026-12-16.md) at
+[099cfea86](https://github.com/Shapehost/shapebox/commit/099cfea86a52a515d07a9c2e60eaacddbbc9894c).
+The operator rechecked the retained B.1 record, native verifier, disposable
+public key and manifest against the original digests. The native CLI
+verified and extracted the Linux AMD64 format 4 archive. Its manifest
+SHA-256 was `bb0a1c6c333330c2bc6ed46d14f9d3a3f2905749995a438f4701a198f3aac3cb`.
+
+At 12:04:56 UTC the [public checker](../../scripts/lab/release_source_check.py)
+at `f3691d510` confirmed main ancestry at `63835c163`. Ten anonymous
+downloads matched Git. The checker matched the patched noVNC source
+link, four browser licence texts and the source statements for all five
+programs. A separate download from GitHub codeload for the release commit
+had SHA-256 `b0f41d4bbed1070d63dd63c6816ebd15666d2d5962e0c479906a7a7108f3d098`.
+At 12:05:21 UTC all 65 vendor files plus LICENSE and NOTICE matched Git.
+Each of the 63 control-plane SPDX file checksums matched the downloaded
+bytes. The two provenance records are outside that SPDX file list.
+
+The [build information check](../../scripts/lab/release_source_buildinfo.py)
+used Go 1.27.3 to read the extracted programs without executing them.
+The control plane, recovery tool, guest agent, node agent and CLI had
+13, 20, 1, 21 and 21 embedded dependencies respectively. All 24 distinct
+module ZIPs matched their sums. The notices matched 28 attributions
+across 12 texts. This establishes source availability at the stated time
+for the lab build. Repeat the checks for the production candidate.
+Production signing, human approval and distribution remain on hold.

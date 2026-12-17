@@ -109,9 +109,17 @@ shasum -a 256 "$RECEIPT_VERIFIER"
 Use absolute paths and the independently retained pins, including the
 original approval digest and the service review's `review_sha256`.
 Keep the same OpenSSL selection as in the original review.
+If the service review used a [compressed Android package](release-n-lab02-install-tooling.md#review-android-disks-without-expanding-them),
+set `ANDROID_ARCHIVE` to its absolute path and `RETAINED_DIGEST` to its
+independently retained SHA-256. For a loose disk review, leave both unset.
 
 ```bash
+archive_args=()
+if [[ -n ${ANDROID_ARCHIVE-} || -n ${RETAINED_DIGEST-} ]]; then
+  archive_args=(--android-archive "${ANDROID_ARCHIVE:?}" --android-archive-sha256 "${RETAINED_DIGEST:?}")
+fi
 python3 -IB scripts/lab/android_qualification_review.py \
+  "${archive_args[@]}" \
   --fixture "$FIXTURE" --tools "$TOOLS" --plan-verifier "$PLAN_VERIFIER" \
   --approval-sha256 "$APPROVAL_SHA256" --replay-sha256 "$REVIEW_SHA256" \
   --capture "$CAPTURE" --capture-sha256 "$CAPTURE_SHA256" \
@@ -131,7 +139,17 @@ original Go field order from PostgreSQL JSONB. It requires the exact Android
 shape, host and storage identity and every runtime artifact, including a
 nonempty initrd matching the verified fixture.
 
-The wrapper rereads the pinned smoke profile. The verifier derives the
+The wrapper rereads the pinned preflight snapshot. The
+[installer](../../internal/installer/preflight.go) records the host
+kernel release from `/proc/sys/kernel/osrelease`. The
+[runtime](../../internal/hostruntime/generation_linux.go) records the
+release followed by a space and the kernel build description. The
+verifier requires the entire release to match and a nonempty build
+description. The preflight snapshot supplies no independent build
+description. This comparison is separate from checking the Android
+guest kernel SHA-256. Use a matching wrapper and verifier build.
+
+The wrapper also rereads the pinned smoke profile. The verifier derives the
 [qualification lane](../../internal/hostruntime/qualification_lane.go)
 using the same Go code as the runtime. The workspace ends in
 `/qualification` and the lane uses `restricted_ipv4_egress` for smoke
@@ -156,7 +174,8 @@ go test -race -count=1 ./scripts/lab/android-qualification-review
 ```
 
 The tests use synthetic observations. They reject a receipt with a
-freshly recomputed digest when the wrong UID or the base profile is used.
+freshly recomputed digest when the host kernel release, runtime UID or
+lane profile differs from the reviewed inputs.
 The cross-language case passes a synthetic Go receipt through the Python
 collector and compiled Go verifier. It substitutes the database response
 and preceding installer replay.

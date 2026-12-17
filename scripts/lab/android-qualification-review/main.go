@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/fsidentity"
@@ -18,15 +19,16 @@ import (
 )
 
 type expected struct {
-	Profile    hostruntime.Profile          `json:"profile"`
-	Node       string                       `json:"node"`
-	Machine    string                       `json:"machine"`
-	Boot       string                       `json:"boot"`
-	Filesystem string                       `json:"filesystem"`
-	Device     uint64                       `json:"device"`
-	Artifacts  hostruntime.RuntimeArtifacts `json:"artifacts"`
-	From       int64                        `json:"from"`
-	Until      int64                        `json:"until"`
+	HostKernelRelease string                       `json:"host_kernel_release"`
+	Profile           hostruntime.Profile          `json:"profile"`
+	Node              string                       `json:"node"`
+	Machine           string                       `json:"machine"`
+	Boot              string                       `json:"boot"`
+	Filesystem        string                       `json:"filesystem"`
+	Device            uint64                       `json:"device"`
+	Artifacts         hostruntime.RuntimeArtifacts `json:"artifacts"`
+	From              int64                        `json:"from"`
+	Until             int64                        `json:"until"`
 }
 
 // The two sides of the foreign key and generation binding are retained
@@ -100,6 +102,13 @@ func valid(p expected, c capture) bool {
 		return false
 	}
 	g := r.HostGeneration
+	// Installer preflight records /proc/sys/kernel/osrelease. The runtime
+	// appends uname.Version after uname.Release with a single separator.
+	// The guest kernel digest is a different field in Artifacts.
+	release, build, ok := strings.Cut(g.Kernel, " ")
+	if !ok || release == "" || release != p.HostKernelRelease || strings.TrimSpace(build) == "" {
+		return false
+	}
 	shape := hostruntime.AndroidRuntimeShape()
 	if !fsidentity.ValidUUID(p.Boot) || !fsidentity.ValidUUID(p.Filesystem) || p.Device == 0 ||
 		g.MachineIDHash != p.Machine || g.BootID != p.Boot || g.WorkspaceFilesystemUUID != p.Filesystem || g.WorkspaceDevice != p.Device ||

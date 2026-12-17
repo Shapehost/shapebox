@@ -81,3 +81,31 @@ the integrity of staged disks. A retained file may still need verification
 or disposal. The installed drill must capture stage timings, rule out a
 duplicate launch, account for retained disks and ownership during cleanup,
 and verify resource release after deletion.
+
+## Caller cancellation before helper dispatch
+
+At `519be2393`, the start handler passed the HTTP request context to the
+generation check before applying the grant deadline. With a 150-second
+caller deadline, that check saw 150 seconds even though the grant expired
+after 90. When a generation check or ownership inspection returned a
+matching result after caller cancellation, both handlers still invoked
+the test manager. This did not demonstrate a real VM starting or stopping.
+
+Generation verification and launch now share the earlier deadline.
+The start and authorized stop handlers check cancellation before preflight
+or inspection and again before dispatch. The existing grant expiry checks
+still apply. The [start tests](../../internal/localhelper/runtime_start_boundary_test.go)
+and [stop tests](../../internal/localhelper/runtime_stop_boundary_test.go)
+use simulated time, signed requests and managers that ignore cancellation.
+A caller deadline during either check prevents dispatch. The last valid
+instant before grant expiry still allows a call. Ten shuffled runs passed
+under the race detector on Go 1.27.3 and macOS ARM64.
+
+```sh
+go test -race -count=10 -shuffle=on -run '^TestRuntime(Start|AuthorizedStop)' ./internal/localhelper
+```
+
+These checks cannot interrupt a blocking system call or establish what
+happened after dispatch. No automatic retry or post-exit verification
+attempt was enabled. Installed cancellation, cleanup and interrupted stop
+recovery remain open.
