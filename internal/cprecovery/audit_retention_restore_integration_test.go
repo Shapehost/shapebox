@@ -63,8 +63,8 @@ func testRestoreAuditEventAges(t *testing.T, backupBeforeRemoval bool) {
 			!r.Cutoff.Equal(r.CheckedAt.Add(-400*24*time.Hour)) {
 			t.Fatal("unexpected retention review", r)
 		}
-		// Event two has ten days left regardless of which account
-		// holds the address at the time of this review.
+		// Keep event two halfway between the warning boundaries so small
+		// clock differences across the two clusters do not change the result.
 		for days, due := range map[time.Duration]int64{9: 0, 10: 1} {
 			w, err := audit.ReviewRetentionWarning(t.Context(), reader, days*24*time.Hour)
 			if err != nil || w.DueSoon != due || w.Events != 3 || w.Expired != 2 || w.BlockedExpired != 1 ||
@@ -225,7 +225,7 @@ func seedAuditEventAges(t *testing.T, db *sql.DB) ([3]time.Time, audit.Checkpoin
 	if err := db.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
 		t.Fatal(err)
 	}
-	times := [3]time.Time{now.Add(-401 * 24 * time.Hour), now.Add(-390 * 24 * time.Hour), now.Add(-402 * 24 * time.Hour)}
+	times := [3]time.Time{now.Add(-401 * 24 * time.Hour), now.Add(-(390*24 + 12) * time.Hour), now.Add(-402 * 24 * time.Hour)}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
