@@ -6137,3 +6137,11 @@ All twelve shuffled browser, handshake and management test executions
 passed under the race detector. HTTP integration vet passed and the
 loopback PostgreSQL 16.16 server stopped. L17 remains held for public
 DNS, certificate trust, installed authority, browser and guest evidence.
+
+At `3e654ecb3` Chromium selected the project and opened Web preview
+from the machine row. It entered port 8080, retried the fixture's
+route through Prepare preview, opened the new tab and dismissed the
+panel after ticket cleanup. All twelve shuffled executions passed
+under the race detector. HTTP integration vet passed and the disposable
+PostgreSQL 16.16 server stopped. The fixture still supplies the login
+session and pending route key. L17 remains open.
