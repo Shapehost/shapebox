@@ -90,7 +90,7 @@ func jointQualifiedClient(t *testing.T, ctx context.Context, enrolled enrolledTe
 // The signed file still holds the original plan commitment. Independently
 // bind that plan and the SQL client before seeing the qualified challenge.
 // Reopen the original files on both sides of each issuer comparison.
-func jointQualifiedCustody(t *testing.T, ctx context.Context, record [32]byte, observation teardownproof.PairedRevalidation, reviewed teardownproof.PairedPlan, client teardownproof.QualifiedClient, read pairedPlanCustody) pairedPlanCustody {
+func jointQualifiedCustody(t *testing.T, ctx context.Context, record [32]byte, observation teardownproof.PairedRevalidation, reviewed teardownproof.PairedPlan, client teardownproof.QualifiedClient, read pairedPlanCustody) (jointCustody, pairedPlanCustody) {
 	t.Helper()
 	original, err := observation.PlanCommitment(reviewed)
 	if err != nil {
@@ -108,7 +108,7 @@ func jointQualifiedCustody(t *testing.T, ctx context.Context, record [32]byte, o
 		t.Fatal("wrong qualified record")
 	}
 	readQualified := qualified.commitmentFor(record)
-	return func(ctx context.Context) ([32]byte, error) {
+	return qualified, func(ctx context.Context) ([32]byte, error) {
 		current, err := read(ctx)
 		if err != nil || current != original {
 			return [32]byte{}, ErrConflict
@@ -375,7 +375,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		// one administrator between the first and second walks of another review.
 		var reviewed teardownproof.PairedPlan
 		var qualifiedCustody pairedPlanCustody
-		var input restartInput
+		var input, qualifiedInput restartInput
 		// The restarted reviewer gets only the record digest. Its challenge
 		// cannot choose the supervisor's verification key or commitment.
 		var custody jointCustody
@@ -504,27 +504,42 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					}
 					if cold {
 						input.Source = source
-						qualifiedCustody = jointQualifiedCustody(t, ctx, lockedReview, refresh.expected, reviewed, *review.Qualified, custody.commitmentFor(lockedReview))
+						qualifiedInput = input
+						qualifiedInput.Enrollment = &enrolled.pin
+						qualifiedInput.Qualified = review.Qualified
+						qualifiedInput.Custody, qualifiedCustody = jointQualifiedCustody(t, ctx, lockedReview, refresh.expected, reviewed, *review.Qualified, custody.commitmentFor(lockedReview))
+						// The new anchor pins the qualified envelope. Keep checking
+						// the original signed commitment independently on each
+						// supervisor observation, including after the signer returns.
+						original, err := refresh.expected.PlanCommitment(reviewed)
+						if err != nil {
+							t.Fatal(err)
+						}
+						readOriginal := custody.commitmentFor(lockedReview)
+						qualifiedInput.Source = func(step context.Context) (teardownReviewScope, error) {
+							if got, err := readOriginal(step); err != nil || got != original {
+								return teardownReviewScope{}, ErrConflict
+							}
+							return source(step)
+						}
+						qualifiedInput.retainAnchor(t)
 					}
 					input.retainAnchor(t)
 				}
-				before := len(nonces)
+				// Every challenge is answered by a new process. The qualified
+				// anchor commits to the original plan and the SQL observation.
+				selected := input
 				if qualified {
-					// The in-process issuer needs four witnessed comparisons.
-					observation, sig, err = answer(reviewed, sign)
-					message, e := refresh.expected.QualifiedPlanMessage(reviewed, *review.Qualified, challenge.Nonce)
-					if err != nil || e != nil || len(nonces) != before+8 || !ed25519.Verify(refreshKey, message, sig) {
-						t.Fatal("qualified plan response", err, e)
-					}
-				} else {
-					// Each original plan challenge also recovers the issuer in a new process.
-					input.Challenge = challenge.Nonce
-					sig = exchangePairedChallenge(t, ctx, input, authority, refreshSigner, "answer")
-					if len(nonces) != before+10 {
-						t.Fatal("missing witnessed plan observations", i)
-					}
-					observation = input.Expected
+					selected = qualifiedInput
+					selected.Qualified = challenge.Qualified
 				}
+				selected.Challenge = challenge.Nonce
+				before := len(nonces)
+				sig = exchangePairedChallenge(t, ctx, selected, authority, refreshSigner, "answer")
+				if len(nonces) != before+10 {
+					t.Fatal("missing witnessed plan observations", i)
+				}
+				observation = selected.Expected
 			} else {
 				observation, sig, err = refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
 			}
@@ -545,6 +560,9 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		}
 		seen[input.Challenge] = true
 		exchangePairedChallenge(t, ctx, input, authority, refreshSigner, "demoted")
+		if cold {
+			challengeResponder(t, qualifiedInput, authority, refreshSigner, "demoted")
+		}
 		// Reuse every previously accepted plan field with a fresh challenge.
 		// The issuer must check both administrators again before signing.
 		probe := func(custody pairedPlanCustody, signer teardownReviewSigner, want bool) {
@@ -571,6 +589,36 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			return nil, nil
 		}, false)
 		setAdmin(true)
+		if cold {
+			if qualifiedInput.Source == nil || qualifiedInput.Enrollment == nil || qualifiedInput.Qualified == nil {
+				t.Fatal("missing qualified supervisor evidence")
+			}
+			func() {
+				if err := os.Rename(custody.Path, custody.Path+".held"); err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := os.Rename(custody.Path+".held", custody.Path); err != nil {
+						t.Fatal(err)
+					}
+				}()
+				challengeResponder(t, qualifiedInput, authority, refreshSigner, "missing original custody")
+			}()
+			changed := qualifiedInput
+			changed.Qualified = nil
+			challengeResponder(t, changed, authority, refreshSigner, "missing qualification")
+			changed = qualifiedInput
+			changed.Enrollment = nil
+			challengeResponder(t, changed, authority, refreshSigner, "missing enrollment")
+			changed = qualifiedInput
+			stale := *changed.Qualified
+			stale.Sequence++
+			changed.Qualified = &stale
+			challengeResponder(t, changed, authority, refreshSigner, "changed client")
+			for _, scenario := range []string{"pre-sign reference", "late envelope", "late scope", "answer"} {
+				challengeResponder(t, qualifiedInput, authority, refreshSigner, scenario)
+			}
+		}
 		noSign := func(context.Context, []byte) ([]byte, error) {
 			t.Fatal("missing or changed custody reached signer")
 			return nil, nil

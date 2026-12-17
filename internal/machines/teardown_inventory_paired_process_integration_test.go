@@ -27,6 +27,8 @@ import (
 // Only synthetic data and disposable non-superuser logins cross the
 // private fixture pipe. The parent keeps the witness and signing keys.
 type restartInput struct {
+	Enrollment                                   *teardownEnrollmentPin
+	Qualified                                    *teardownproof.QualifiedClient
 	custodian                                    *restartCustodian
 	AnchorPath                                   string
 	AnchorPin                                    [32]byte
@@ -42,8 +44,16 @@ type restartInput struct {
 	Witness, ResponseKey, Challenge              [32]byte
 }
 
+// Only the supervisor can provision the enrollment through the separate
+// selector descriptor. The request supplies the observed client alone.
+type restartSelector struct {
+	Trust      restartTrust
+	Enrollment *teardownEnrollmentPin
+}
+
 // The request supplies neither the trust selector nor the retained digest.
 type restartWire struct {
+	Qualified                                    *teardownproof.QualifiedClient
 	OwnerURL, ReaderURL, Owner, Reader, Database string
 	RecordPath, Reference, Envelope, AnchorPath  string
 	Challenge                                    [32]byte
@@ -353,7 +363,13 @@ func challengeResponder(t *testing.T, input restartInput, authority teardownAssi
 func exchangePairedChallenge(t *testing.T, parent context.Context, input restartInput, authority teardownAssignmentAuthority, key ed25519.PrivateKey, scenario string) []byte {
 	t.Helper()
 	var response []byte
-	message, err := input.Expected.PlanMessage(input.Plan, input.Challenge)
+	var message []byte
+	var err error
+	if input.Qualified != nil {
+		message, err = input.Expected.QualifiedPlanMessage(input.Plan, *input.Qualified, input.Challenge)
+	} else {
+		message, err = input.Expected.PlanMessage(input.Plan, input.Challenge)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,12 +407,13 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 		}
 	}()
 	selector.Close()
-	if json.NewEncoder(provision).Encode(input.custodian.trust) != nil || provision.Close() != nil {
+	selection := restartSelector{Trust: input.custodian.trust, Enrollment: input.Enrollment}
+	if json.NewEncoder(provision).Encode(selection) != nil || provision.Close() != nil {
 		t.Fatal("provisioning reviewer")
 	}
 	send := json.NewEncoder(in)
 	receive := json.NewDecoder(io.LimitReader(out, 1<<20))
-	wire := restartWire{OwnerURL: input.OwnerURL, ReaderURL: input.ReaderURL, Owner: input.Owner, Reader: input.Reader, Database: input.Database, RecordPath: input.RecordPath, Reference: input.Custody.Reference, Envelope: input.Custody.Path, AnchorPath: input.AnchorPath, Challenge: input.Challenge, Plan: input.Plan}
+	wire := restartWire{OwnerURL: input.OwnerURL, ReaderURL: input.ReaderURL, Owner: input.Owner, Reader: input.Reader, Database: input.Database, RecordPath: input.RecordPath, Reference: input.Custody.Reference, Envelope: input.Custody.Path, AnchorPath: input.AnchorPath, Challenge: input.Challenge, Plan: input.Plan, Qualified: input.Qualified}
 	if send.Encode(wire) != nil {
 		t.Fatal("reviewer setup")
 	}
@@ -427,7 +444,7 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 	// An enrolled supervisor checks both administrators while observing
 	// the approved successor, before the responder opens either pool.
 	if scenario == "foreign scope" || scenario == "wrong anchor pin" || scenario == "missing locked review" ||
-		scenario == "demoted" && input.Source != nil {
+		scenario == "missing original custody" || scenario == "missing qualification" || scenario == "missing enrollment" || scenario == "demoted" && input.Source != nil {
 		read("anchor refused")
 		if len(seenScopes) != 1 {
 			t.Fatal("expected refusal before SQL")
@@ -467,7 +484,7 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 				witness()
 			}
 		}
-		if scenario == "changed graph" || scenario == "wrong reference" || scenario == "different locked review" {
+		if scenario == "changed graph" || scenario == "changed client" || scenario == "wrong reference" || scenario == "different locked review" {
 			custody("read")
 			read("plan refused")
 		} else if scenario == "pre-sign reference" {
@@ -579,11 +596,12 @@ func runPairedResponder(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	send := json.NewEncoder(os.Stdout)
-	var trust restartTrust
+	var selection restartSelector
 	selector := os.NewFile(3, "custodian-selector")
-	if json.NewDecoder(io.LimitReader(selector, 4096)).Decode(&trust) != nil || selector.Close() != nil {
+	if json.NewDecoder(io.LimitReader(selector, 4096)).Decode(&selection) != nil || selector.Close() != nil {
 		t.Fatal("missing selector")
 	}
+	trust := selection.Trust
 	var owner, reader *sql.DB
 	call := func(m restartFrame) restartFrame {
 		var reply restartFrame
@@ -617,7 +635,8 @@ func runPairedResponder(t *testing.T) {
 	}
 	defer held.close()
 	a := held.pins
-	if !proof.matches(a, external.Key) || assignmentReviewExpired(ctx) {
+	// A partial qualified request cannot fall back to the original plan.
+	if !proof.matches(a, external.Key) || assignmentReviewExpired(ctx) || (selection.Enrollment == nil) != (in.Qualified == nil) {
 		refuse()
 		return
 	}
@@ -684,7 +703,14 @@ func runPairedResponder(t *testing.T) {
 		}
 		return reply.Kind == "alter result"
 	}}
-	got, sig, err := state.answerHeldPlan(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody)
+	var got teardownproof.PairedRevalidation
+	var sig []byte
+	if in.Qualified != nil {
+		review := qualifiedPlanReview{pin: *selection.Enrollment, client: *in.Qualified}
+		got, sig, err = state.answerHeldQualifiedPlan(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody, review)
+	} else {
+		got, sig, err = state.answerHeldPlan(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody)
+	}
 	if errors.Is(err, ErrConflict) && got == (teardownproof.PairedRevalidation{}) && len(sig) == 0 {
 		if send.Encode(restartFrame{Kind: "plan refused"}) != nil {
 			t.Fatal("sending plan refusal")
