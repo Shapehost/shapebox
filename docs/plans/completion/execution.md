@@ -5418,3 +5418,18 @@ replacement of the intent and a missing backup. The container was removed.
 Go vet passed on macOS and Linux, including the Linux integration build.
 INS-01 remains open for settled rollback evidence, service ownership,
 health and installed interruption drills.
+
+## Settled rollback with retained intent on 17 December
+
+Before `d723998f2`, the offline reader refused all four valid placements
+of a retained rollback intent. The [settled reader](../../design/upgrade-interruption-review.md#settled-rollback-with-retained-intent)
+now checks the complete chain through that record. Fourteen portable
+tests passed three shuffled runs under the race detector. A distinct
+authorized successor passed. Unsafe helper writes, a raised rollback
+floor and reuse of the retained target failed as expected.
+
+Four Linux ARM64 tests passed three shuffled runs without skips in a
+disposable container. Each run checked 13 forward prefixes with and
+without a retained intent, including missing and torn records and a
+pending marker. Both Linux vet configurations passed. No live upgrade,
+service health check or rollback ran. INS-01 remains open.

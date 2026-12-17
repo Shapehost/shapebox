@@ -208,6 +208,25 @@ invalidates the entire comparison.
 
 A match describes file contents only. It cannot prove the order of
 renames, exclusive runtime ownership, health or a successful rollback.
-No service action or journal mutation follows. Ordinary replay still
-refuses a retained rollback intent alongside a terminal receipt. Preserve
-both records until the settled format can verify that chain.
+No service action or journal mutation follows.
+
+## Settled rollback with retained intent
+
+The [offline reader](../../internal/serviceinstall/upgrade_plan_replay.go)
+accepts a retained rollback intent only as the final stage of a
+`rolled_back` receipt. The same four predecessor stages apply as for
+[interrupted rollback](#interrupted-rollback). The intent must link to the
+last forward record, and the receipt must list the intent and bind its
+exact digest. The journal must contain exactly the listed stages, plan
+and receipt. A missing, torn, unlisted or repeated intent stops replay.
+Any reopening evidence also stops rollback replay. Earlier synthetic
+receipts listing only forward stages remain readable when no extra record
+exists. Never remove a retained record to obtain that form.
+
+The [signed history checks](../../internal/serviceinstall/upgrade_plan_archive_test.go)
+still apply the local and target floors and the helper write policy.
+A successful rollback preserves the installed release and consumes the
+original authorization. The retained target cannot be staged again.
+A different successor still requires its own authorization. These checks
+establish journal consistency only. Installed recovery must independently
+verify both services and the actual restored files before issuing a receipt.
