@@ -11,14 +11,19 @@ import (
 )
 
 // An ownership observation can block. Change the reviewed inputs in the
-// last verify callback after the state read, before the actual write.
+// last verify callback after the state read, before publication, a control
+// write or the final return. The event can change without a local request.
 func TestUpgradeFreezerBinding(t *testing.T) {
 	for _, tc := range []struct {
 		phase, change, writes string
 	}{
 		{"forward", "unchanged", "10"},
+		{"publish", "request changed", ""},
+		{"publish", "event changed", ""},
 		{"publish", "grant expired", ""},
 		{"publish", "DATA unlocked", ""},
+		{"final", "request changed", "10"},
+		{"final", "event changed", "10"},
 		{"final", "intent replaced", "10"},
 		{"final", "grant expired", "10"},
 		{"freeze", "request changed", ""},
@@ -62,12 +67,12 @@ func TestUpgradeFreezerBinding(t *testing.T) {
 			}
 
 			var writes string
-			var requested, read, changed, inventory, revalidated bool
+			var requested, frozen, read, changed, inventory, revalidated bool
 			phase := "publish"
 			control := upgradeFreezerControl{
 				state: func() (bool, bool, error) {
 					read = true
-					return requested, requested, nil
+					return requested, frozen, nil
 				},
 				verify: func(ctx context.Context) error {
 					journalOK(t, ctx.Err())
@@ -76,6 +81,8 @@ func TestUpgradeFreezerBinding(t *testing.T) {
 						switch tc.change {
 						case "request changed":
 							requested = !requested
+						case "event changed":
+							frozen = !frozen
 						case "grant expired":
 							now = c.f.a.ExpiresAt
 						case "intent replaced":
@@ -94,7 +101,7 @@ func TestUpgradeFreezerBinding(t *testing.T) {
 					} else {
 						writes += "0"
 					}
-					requested = freeze
+					requested, frozen = freeze, freeze
 					return nil
 				},
 			}
@@ -113,14 +120,14 @@ func TestUpgradeFreezerBinding(t *testing.T) {
 			}
 			w.check = func(context.Context) error { return nil }
 			w.inventory = func(context.Context) error {
-				if !requested || inventory {
+				if !requested || !frozen || inventory {
 					t.Fatal("inventory outside frozen interval")
 				}
 				inventory = true
 				return nil
 			}
 			w.drained = func(context.Context) error {
-				if requested {
+				if requested || frozen {
 					t.Fatal("drain before thaw")
 				}
 				return nil
@@ -130,7 +137,7 @@ func TestUpgradeFreezerBinding(t *testing.T) {
 			success := tc.change == "unchanged"
 			if changed == success || writes != tc.writes || published != (tc.phase != "publish") || inventory != (tc.phase != "freeze" && tc.phase != "publish") || revalidated != (success || tc.phase == "final") ||
 				success && err != nil || !success && err != ErrRecoveryRequired {
-				t.Fatalf("changed=%t writes=%q inventory=%t revalidated=%t err=%v", changed, writes, inventory, revalidated, err)
+				t.Fatalf("changed=%t published=%t writes=%q inventory=%t revalidated=%t err=%v", changed, published, writes, inventory, revalidated, err)
 			}
 		})
 	}

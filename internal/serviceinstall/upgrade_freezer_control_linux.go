@@ -14,23 +14,50 @@ type upgradeFreezerControl struct {
 	verify func(context.Context) error
 	// The installed binding adds the last DATA, intent and grant check
 	// after potentially blocking ownership observations.
-	barrier                func(context.Context, bool) error
-	used, armed, confirmed bool
+	barrier                      func(context.Context, bool) error
+	used, armed, confirmed, lost bool
 }
 
 func (c *upgradeFreezerControl) window() upgradeFreezeWindow {
 	return upgradeFreezeWindow{control: c, freeze: c.freeze, owner: c.owner, thaw: c.thaw}
 }
 
-func (c *upgradeFreezerControl) observe(ctx context.Context, request bool) (bool, error) {
-	if c == nil || c.state == nil || c.verify == nil || c.write == nil || upgradeReviewExpired(ctx) || c.verify(ctx) != nil || upgradeReviewExpired(ctx) {
+// A later successful observation cannot restore a lost claim. A canceled
+// wait alone leaves cleanup possible under its own deadline, but a failed
+// ownership check or a contradictory request ends this attempt's authority.
+func (c *upgradeFreezerControl) owns(ctx context.Context) bool {
+	if c.lost || upgradeReviewExpired(ctx) {
+		return false
+	}
+	if c.verify(ctx) != nil {
+		c.lost = true
+		return false
+	}
+	return !upgradeReviewExpired(ctx)
+}
+
+func (c *upgradeFreezerControl) sample(ctx context.Context, request bool) (bool, error) {
+	got, frozen, err := c.state()
+	if err != nil || got != request {
+		c.lost = true
 		return false, ErrRecoveryRequired
 	}
-	got, frozen, err := c.state()
-	if err != nil || got != request || upgradeReviewExpired(ctx) || c.verify(ctx) != nil || upgradeReviewExpired(ctx) {
+	if upgradeReviewExpired(ctx) {
 		return false, ErrRecoveryRequired
 	}
 	return frozen, nil
+}
+
+func (c *upgradeFreezerControl) observe(ctx context.Context, request bool) (bool, error) {
+	if c == nil || c.state == nil || c.verify == nil || c.write == nil || !c.owns(ctx) {
+		return false, ErrRecoveryRequired
+	}
+	if _, err := c.sample(ctx, request); err != nil || !c.owns(ctx) {
+		return false, ErrRecoveryRequired
+	}
+	// The event may converge during the ownership check. Use its latest
+	// value and reject a request changed by the time the check returned.
+	return c.sample(ctx, request)
 }
 
 // A successful write sets the request synchronously. Only the event may lag.
@@ -59,8 +86,8 @@ func (c *upgradeFreezerControl) ready(ctx context.Context, freeze bool) bool {
 	if c.barrier != nil && c.barrier(ctx, freeze) != nil || upgradeReviewExpired(ctx) {
 		return false
 	}
-	request, frozen, err := c.state()
-	return err == nil && request != freeze && (!freeze || !frozen) && !upgradeReviewExpired(ctx)
+	frozen, err := c.sample(ctx, !freeze)
+	return err == nil && (!freeze || !frozen)
 }
 
 func (c *upgradeFreezerControl) freeze(ctx context.Context) error {
