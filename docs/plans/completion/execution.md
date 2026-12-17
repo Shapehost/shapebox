@@ -5457,3 +5457,15 @@ The checker rejected a changed write flag even with matching replacement
 receipts and file digest. Shell syntax passed. The native Linux AMD64
 round trip with this input still needs CI evidence. INS-01 remains open
 for the actual release declaration and installed startup rehearsal.
+
+## Custody files across paired issuer restarts on 17 December
+
+At `4d082f568` each [restart test](../../design/teardown-freshness.md#paired-reviewer-process-restart)
+launched eleven responders after the custody writer and supervisor
+exited. Five verified the plan. Six refused a changed graph, wrong
+reference, substituted commitment, unavailable envelope or demotion
+of either administrator. The single export remained unchanged in count.
+Three tests passed three shuffled runs under the race detector on
+disposable PostgreSQL 16.16. The server stopped. The parent still held
+the approvals and trust pins. INS-46 remains open for independent custody
+and installed review under the DATA lock. No retained archive was touched.

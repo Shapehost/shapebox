@@ -223,14 +223,21 @@ the retained plan commitment and fresh witness observations on both sides
 of signing. The parent signs only the expected message for the new nonce.
 Each responder closes its pools and exits before the next one starts.
 
-Two successive responders return valid answers. A changed workspace graph
-stops before signing. Changing the retained commitment after signing
-withholds both the observation and signature. Demoting either administrator
-separately prevents recovery. Restoring that administrator permits a new
-challenge. There is still just one export event.
+A [one-shot writer and supervisor](../../internal/machines/teardown_inventory_custody_integration_test.go)
+sync the signed custody envelope and reference before exiting. Each
+successful responder opens and verifies both files four times around
+the witnessed history reads. The parent supplies the paths and reference
+digest. No commitment crosses the responder pipe.
 
-The parent retains the original export, approvals, trusted pins, commitment
-and signing keys throughout. The plan, request and workspace graph digests
-are synthetic. This test needs a disposable PostgreSQL URL and skips
+A changed workspace graph or wrong reference digest stops before signing.
+After signing, the test separately substitutes a different successful
+read result and withholds the envelope at the last read. Neither case
+returns an observation or signature. Restoring the original file permits
+a new challenge. Demoting either administrator separately prevents
+recovery. There is still just one export event.
+
+The parent retains the original export, approvals, trusted pins and
+witness and response signing keys. The plan, request, review record and
+workspace graph digests are synthetic. This test needs a disposable PostgreSQL URL and skips
 keyword connection strings. It does not cover loss of the parent, durable
 independent custody, a live DATA lock or permission to apply a plan.
