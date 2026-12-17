@@ -28,7 +28,6 @@ import (
 // private fixture pipe. The parent keeps the witness and signing keys.
 type restartInput struct {
 	SelectorPath                                 string
-	SelectorPin                                  [32]byte
 	Enrollment                                   *teardownEnrollmentPin
 	Qualified                                    *teardownproof.QualifiedClient
 	custodian                                    *restartCustodian
@@ -46,12 +45,11 @@ type restartInput struct {
 	Witness, ResponseKey, Challenge              [32]byte
 }
 
-// Only the supervisor can provision the enrollment through the separate
-// selector descriptor. The request supplies the observed client alone.
+// The supervisor locates the file. Only the custodian writes its expected
+// digest to the separate pipe. Legacy reviews still use inline trust.
 type restartSelector struct {
 	Trust restartTrust
 	Path  string
-	Pin   [32]byte
 }
 
 // The request supplies neither the trust selector nor the retained digest.
@@ -71,17 +69,11 @@ func (in *restartInput) retainAnchor(t *testing.T) {
 		t.Fatal("encoding issuer anchor", err)
 	}
 	in.AnchorPath, in.AnchorPin = saveRestartRecord(t, raw), pin
-	in.custodian = startRestartCustodian(t, a)
+	in.custodian = startRestartCustodian(t, a, in.Enrollment)
 	if in.Enrollment != nil {
-		in.custodian.qualified = true
-		trust := in.custodian.trust
-		selector := qualifiedIssuerSelector{Key: trust.Key, Installation: trust.Installation, Challenge: trust.Challenge, Enrollment: *in.Enrollment, Anchor: pin}
-		raw, digest, err := selector.encode()
-		if err != nil || !selector.matches(a) {
-			t.Fatal("invalid qualified selector", err)
-		}
-		in.SelectorPath, in.SelectorPin = saveRestartRecord(t, raw), digest
-		// All restarts now obtain the enrollment exclusively from the file.
+		in.SelectorPath = publishRestartSelector(t, in.custodian.publication)
+		clear(in.custodian.publication)
+		in.custodian.publication = nil
 		in.Enrollment = nil
 	}
 }
@@ -153,7 +145,7 @@ func disturbRestartRecord(t *testing.T, input restartInput, scenario string) fun
 	t.Helper()
 	path, pin := input.RecordPath, input.RecordPin
 	if scenario == "replaced selector" || scenario == "lost selector" {
-		path, pin = input.SelectorPath, input.SelectorPin
+		path = input.SelectorPath
 	}
 	if scenario == "replaced anchor" {
 		path, pin = input.AnchorPath, input.AnchorPin
@@ -162,7 +154,7 @@ func disturbRestartRecord(t *testing.T, input restartInput, scenario string) fun
 		path, pin = input.Custody.Reference, input.Custody.Pin
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil || len(raw) == 0 || sha256.Sum256(raw) != pin {
+	if err != nil || len(raw) == 0 || path != input.SelectorPath && sha256.Sum256(raw) != pin {
 		t.Fatal("unexpected private file before fault", err)
 	}
 	if scenario == "changed record" {
@@ -406,6 +398,34 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 	defer selector.Close()
 	defer provision.Close()
 	cmd.ExtraFiles = []*os.File{selector}
+	if input.custodian.qualified {
+		// One fixed-size frame per serial responder. No writer is inherited
+		// from the supervisor on the normal path.
+		pins := input.custodian.pins
+		switch scenario {
+		case "missing pin", "missing enrollment", "missing both", "wrong selector pin", "short pin":
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			var bad []byte
+			if scenario == "wrong selector pin" {
+				bad = bytes.Repeat([]byte{1}, 32)
+			}
+			if scenario == "short pin" {
+				bad = bytes.Repeat([]byte{1}, 31)
+			}
+			_, err = w.Write(bad)
+			if w.Close() != nil || err != nil {
+				t.Fatal("pin fault")
+			}
+			pins = r
+		default:
+			input.custodian.requestPin(t)
+		}
+		cmd.ExtraFiles = append(cmd.ExtraFiles, pins)
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -425,7 +445,7 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 		}
 	}()
 	selector.Close()
-	selection := restartSelector{Path: input.SelectorPath, Pin: input.SelectorPin}
+	selection := restartSelector{Path: input.SelectorPath}
 	if !input.custodian.qualified {
 		selection.Trust = input.custodian.trust
 	}
@@ -464,7 +484,7 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 	}
 	// An enrolled supervisor checks both administrators while observing
 	// the approved successor, before the responder opens either pool.
-	if scenario == "wrong selector pin" || scenario == "lost selector" ||
+	if scenario == "wrong selector pin" || scenario == "short pin" || scenario == "republished selector" || scenario == "lost selector" ||
 		scenario == "missing qualification" || scenario == "missing enrollment" || scenario == "missing both" ||
 		scenario == "missing path" || scenario == "missing pin" {
 		read("selector refused")
@@ -632,21 +652,33 @@ func runPairedResponder(t *testing.T) {
 	send := json.NewEncoder(os.Stdout)
 	var selection restartSelector
 	selector := os.NewFile(3, "custodian-selector")
-	if json.NewDecoder(io.LimitReader(selector, 4096)).Decode(&selection) != nil || selector.Close() != nil {
-		t.Fatal("missing selector")
+	frame, err := io.ReadAll(io.LimitReader(selector, 4097))
+	if selector.Close() != nil || err != nil || len(frame) > 4096 || json.Unmarshal(frame, &selection) != nil {
+		t.Fatal("invalid selector frame")
+	}
+	canonical, err := json.Marshal(selection)
+	if err != nil || !bytes.Equal(frame, append(canonical, '\n')) {
+		t.Fatal("noncanonical selector frame")
 	}
 	trust := selection.Trust
 	var retained *qualifiedSelectorFile
 	qualified := trust == (restartTrust{})
-	if qualified != (in.Qualified != nil) || !qualified && (selection.Path != "" || selection.Pin != [32]byte{}) {
+	var pin [32]byte
+	if qualified {
+		pins := os.NewFile(4, "custodian-digest")
+		_, err = io.ReadFull(pins, pin[:])
+		if pins.Close() != nil {
+			t.Fatal("closing digest pipe")
+		}
+	}
+	if err != nil || qualified != (in.Qualified != nil) || !qualified && selection.Path != "" {
 		if send.Encode(restartFrame{Kind: "selector refused"}) != nil {
 			t.Fatal("sending selector refusal")
 		}
 		return
 	}
 	if qualified {
-		var err error
-		retained, err = openQualifiedSelector(ctx, selection.Path, selection.Pin)
+		retained, err = openQualifiedSelector(ctx, selection.Path, pin)
 		if err != nil {
 			if send.Encode(restartFrame{Kind: "selector refused"}) != nil {
 				t.Fatal("sending selector refusal")

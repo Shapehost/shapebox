@@ -590,7 +590,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		}, false)
 		setAdmin(true)
 		if cold {
-			if qualifiedInput.Source == nil || qualifiedInput.SelectorPath == "" || qualifiedInput.SelectorPin == [32]byte{} || qualifiedInput.Enrollment != nil || qualifiedInput.Qualified == nil {
+			if qualifiedInput.Source == nil || qualifiedInput.SelectorPath == "" || qualifiedInput.custodian == nil || !qualifiedInput.custodian.qualified || qualifiedInput.custodian.publication != nil || qualifiedInput.Enrollment != nil || qualifiedInput.Qualified == nil {
 				t.Fatal("missing qualified supervisor evidence")
 			}
 			func() {
@@ -608,8 +608,25 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			changed.Qualified = nil
 			challengeResponder(t, changed, authority, refreshSigner, "missing qualification")
 			changed = qualifiedInput
-			changed.SelectorPin[0] ^= 1
 			challengeResponder(t, changed, authority, refreshSigner, "wrong selector pin")
+			challengeResponder(t, changed, authority, refreshSigner, "short pin")
+			// A second publisher can create a locally valid selector with its own
+			// digest. It cannot change the custodian's original commitment.
+			raw, err := os.ReadFile(qualifiedInput.SelectorPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			substitute, err := decodeQualifiedIssuerSelector(raw, sha256.Sum256(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			substitute.Enrollment.Certificate[0] ^= 1
+			other, local, err := substitute.encode()
+			if err != nil || local == sha256.Sum256(raw) {
+				t.Fatal("invalid selector substitution")
+			}
+			changed.SelectorPath = publishRestartSelector(t, other)
+			challengeResponder(t, changed, authority, refreshSigner, "republished selector")
 			func() {
 				defer disturbRestartRecord(t, qualifiedInput, "lost selector")()
 				challengeResponder(t, qualifiedInput, authority, refreshSigner, "lost selector")
@@ -618,10 +635,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			changed.SelectorPath = ""
 			challengeResponder(t, changed, authority, refreshSigner, "missing path")
 			changed = qualifiedInput
-			changed.SelectorPin = [32]byte{}
 			challengeResponder(t, changed, authority, refreshSigner, "missing pin")
 			changed.SelectorPath = ""
-			changed.SelectorPin = [32]byte{}
 			challengeResponder(t, changed, authority, refreshSigner, "missing enrollment")
 			changed.Qualified = nil
 			challengeResponder(t, changed, authority, refreshSigner, "missing both")
