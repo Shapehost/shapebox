@@ -91,6 +91,25 @@ shapebox node teardown-plan --install-plan /root/service-plan.json \
 
 ## 2. Check, then apply
 
+### Inventory authority
+
+If a v1 plan used the inventory reader to attribute its workspace, stop
+after [read-only planning](node-teardown-plan.md). Even with a reviewed
+lab decision, `teardown-apply --check`, a fresh apply and an interrupted
+apply refuse with `inventory_authority_required`. The plan records the
+request and graph digests. The [owner rule](../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply)
+also requires binding the exact signed export, original installation and
+workspace history to the plan, then checking both administrators and
+unchanged history with the control plane under the exclusive `DATA` lock
+immediately before apply.
+
+Preserve the plan, journal, workspace and archives. Escalate for reviewed
+recovery under INS-46. Do not edit the journal, construct a request by hand
+or remove evidence to obtain another plan. Ordinary drain-verified
+retention and [verification of completed receipts](#3-verify) are unchanged.
+
+### Checking an eligible plan
+
 ```sh
 shapebox node teardown-apply --check \
   --plan /root/teardown-plan.json --plan-sha256 <plan_sha256> --confirm <hostname> \
@@ -167,8 +186,13 @@ stdout is one JSON report:
 
 ### Crashes and re-runs
 
-Re-run the identical command. A re-run with the same `--plan-sha256` resumes from
-the journal:
+For an unfinished [inventory-backed v1 plan](#inventory-authority), the
+refusal also applies after journal commit, even if the request is omitted.
+A completed run with a verified receipt can still report `already_applied`
+without further actions.
+
+For other plans, re-run the identical command. A re-run with the same
+`--plan-sha256` resumes from the journal:
 
 - a step that has a result is skipped after its post-condition is re-checked (a
   unit that started again is refused);

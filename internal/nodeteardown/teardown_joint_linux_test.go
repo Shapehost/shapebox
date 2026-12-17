@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -200,6 +201,11 @@ func jointComparator(t *testing.T, history jointHistory) {
 		if history == jointMixed {
 			cases = append(cases, comparison{"crossed fork terminals", 1, 0, 0})
 		}
+		cases = append(cases, comparison{"replayed refresh", 1, 0, 0}, comparison{"second admin demoted", 2, 0, 1})
+		refreshKey, err := hex.DecodeString(os.Getenv("SHAPEBOX_TEST_REFRESH_KEY"))
+		must(err)
+		var previous jointtest.PairedRefreshResponse
+		refreshes := 0
 		for _, tc := range cases {
 			name := tc.name
 			locks, builds, drains, reads = 0, 0, 0, 0
@@ -213,6 +219,27 @@ func jointComparator(t *testing.T, history jointHistory) {
 				}
 				return current, nil
 			}}
+			if name == "stable" || name == "replayed refresh" || name == "second admin demoted" {
+				review.pairedRefresh = &pairedInventoryRevalidation{expected: supplied.PairedRefresh, key: refreshKey,
+					fetch: func(ctx context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
+						locked()
+						if name == "replayed refresh" {
+							return previous.Observation, previous.Signature, nil
+						}
+						refreshes++
+						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 5 {
+							t.Fatal("invalid paired challenge", refreshes)
+						}
+						send(jointtest.Challenge{Nonce: nonce, Refresh: true})
+						var response jointtest.PairedRefreshResponse
+						receive(&response)
+						if len(response.Signature) == 0 {
+							return teardownproof.PairedRevalidation{}, nil, errInventoryPreview
+						}
+						previous = response
+						return response.Observation, response.Signature, nil
+					}}
+			}
 			var result pairedInventoryReview
 			plan, err := buildWithLockedReview(ctx, env, in, func(p *planner, host Host, revalidate func() bool) error {
 				locked()
@@ -280,6 +307,19 @@ func jointComparator(t *testing.T, history jointHistory) {
 				if err != nil || !result.matchesPlan(candidate) || result.matchesPlan(plan) {
 					t.Fatal("review and independent planner evidence disagree", err, candidate.Unattributed)
 				}
+				// Even this independently rebuilt, applicable v1 plan cannot
+				// authorize an inventory-backed teardown.
+				encoded, err := Encode(candidate)
+				must(err)
+				candidateEnv.Systemctl = func(context.Context, string, ...string) error {
+					t.Fatal("unexpected service mutation")
+					return nil
+				}
+				checked, err := Apply(ctx, candidateEnv, ApplyInput{Input: in, PlanBytes: encoded, PlanSHA256: FileSHA256(encoded), Confirm: candidate.Host.Hostname, Check: true})
+				var refusal *Refusal
+				if !errors.As(err, &refusal) || refusal.Reason != RefusalInventoryAuthorityRequired || refusal.Path != ws || checked.Status != "" {
+					t.Fatal("inventory plan passed check without fresh authority", err)
+				}
 			} else if err != errInventoryPreview || !reflect.DeepEqual(plan, Plan{}) || !reflect.DeepEqual(result, pairedInventoryReview{}) {
 				t.Fatal("paired refusal exposed evidence", name, err)
 			}
@@ -287,6 +327,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 			if err != nil || !reflect.DeepEqual(after, before) {
 				t.Fatal("blocked plan changed after joint review", name, err)
 			}
+		}
+		if refreshes != 5 {
+			t.Fatal("unexpected paired refresh count", refreshes)
 		}
 		if !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {
 			t.Fatal("SQL export changed")

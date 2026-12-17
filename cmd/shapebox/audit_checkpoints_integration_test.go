@@ -199,7 +199,7 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 		if json.Unmarshal(out.Bytes(), &fields) != nil {
 			t.Fatal("invalid report")
 		}
-		if fields["rows_pin"] != nil {
+		if fields["rows_pin"] != nil || fields["retained_rows_pin"] != nil {
 			t.Fatal("unexpected row pin on failure or without opt-in")
 		}
 		if includeBoundary && failure == nil {
@@ -251,12 +251,14 @@ func TestAuditVerifyCheckpointsPostgreSQL(t *testing.T) {
 	check(first+sign(3, ahead[:]), 4, audit.ResultFail, 0, 0, &audit.Failure{Seq: 2, Kind: audit.KindHeadMismatch}, "--previous-boundary=3", "--proposed-cut=3")
 	second := add("node-b")
 	check(first, 4, audit.ResultFail, 0, 0, &audit.Failure{Seq: 2, Kind: "anchor_mismatch"}, "--proposed-cut=0", "--rows-pin")
+	check(first, 4, audit.ResultFail, 0, 0, &audit.Failure{Seq: 2, Kind: "anchor_mismatch"}, "--proposed-cut=0", "--rows-pin", "--require-exact-age-cut", "--retained-rows-pin")
 	// The signed predecessor alone cannot cover the new unsigned head.
 	check(first, 4, audit.ResultFail, 0, 0, &audit.Failure{Seq: 2, Kind: "anchor_mismatch"}, "--previous-boundary=1", "--proposed-cut=1")
 	check(first, 0, audit.ResultPassUnanchoredTail, 1, 1, nil)
 	check(first+sign(2, second), 0, audit.ResultPass, 2, 0, nil)
 	check(first+sign(2, second), 0, audit.ResultPass, 2, 0, nil, "--proposed-cut=1")
 	checkAuditRowsPinHandoff(t, f.Owner, url, input, first+sign(2, second), installation, pub, second)
+	checkAgeCutReplay(t, f.Owner, url, first+sign(2, second), installation, pub, second, 2, ageCutCase{name: "keep_all"})
 	includeBoundary = true
 	check(first, 0, audit.ResultPassUnanchoredTail, 1, 1, nil)
 	check(first+sign(2, second), 0, audit.ResultPass, 2, 0, nil)

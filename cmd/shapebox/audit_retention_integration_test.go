@@ -199,6 +199,7 @@ func TestAuditCheckRetentionPostgreSQL(t *testing.T) {
 		case -1:
 			warning(1, true, 0, false)
 			boundary = audit.CheckpointCandidate{Seq: row.Seq, RowHash: fmt.Sprintf("%x", hash)}
+			checkAgeCutReplay(t, f.Owner, file, history, installation, pub, hash, row.Seq, ageCutCase{name: "all_expired", cut: row.Seq})
 			candidate(1, true, &boundary)
 		case 0:
 			boundary.FirstRetainedSeq = row.Seq

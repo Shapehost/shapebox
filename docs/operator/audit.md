@@ -669,6 +669,22 @@ for removal. It uses UTC timestamps, the original PostgreSQL `details::text`
 bytes and one LF after **each** object, including the last. An empty suffix
 uses the SHA-256 of zero bytes and omits the offline byte-count argument.
 
+To rehearse the files that would remain after a proposed cut, pass
+`--rows-pin --require-exact-age-cut --retained-rows-pin` together.
+The additional `retained_rows_pin` covers only sequences strictly greater
+than the proposed cut, with the same encoding and signed head. An age
+conflict withholds both pins. A missing head signature also prevents
+publication. Keep the original `rows_pin` for the pre-cut comparison.
+
+For a separate `review-retained` replay of the hypothetical suffix, use
+the retained pin's byte count, digest and head hash. Supply the original
+signed history, head sequence and observation time. Set both
+`--previous-boundary` and `--proposed-cut` to the proposed cut sequence.
+For zero, use `--genesis --proposed-cut 0` instead. Require
+`--require-exact-age-cut` again. A successful replay says nothing about
+the physical removal of omitted rows. The hold status remains unknown
+and deletion remains disabled.
+
 The database command emits no events. Its digest describes a serialization
 computed in the same read-only snapshot. Checkpoint signatures cover chain
 hashes, so protect the report separately. This check grants no authority

@@ -8,12 +8,14 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
 func TestTeardownExportTwoAdministrators(t *testing.T) {
@@ -69,6 +71,44 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 			})
 		}
 		signed := sign(pins, review)
+		// Both administrators can agree on bytes that still combine histories.
+		// Reject before treating the signed statement as a scoped approval.
+		for _, name := range []string{"prior plan", "unassigned plan", "other node", "unassigned node", "other generation", "no owners"} {
+			t.Run(name, func(t *testing.T) {
+				var c teardownproof.Claims
+				if err := json.Unmarshal(review.inventory.Body, &c); err != nil || len(c.Machines) < 2 {
+					t.Fatal("expected multiple owners", err)
+				}
+				last := &c.Machines[len(c.Machines)-1]
+				switch name {
+				case "prior plan":
+					last.InstallPlanSHA256 = strings.Repeat("9", 64)
+				case "unassigned plan":
+					last.InstallPlanSHA256 = ""
+				case "other node":
+					last.NodeID = "other"
+				case "unassigned node":
+					last.NodeID = ""
+				case "other generation":
+					last.Evidence.GenerationSHA256 = strings.Repeat("8", 64)
+				case "no owners":
+					c.Machines = nil
+				}
+				changed := review
+				body, err := json.Marshal(c)
+				if err != nil || bytes.Equal(body, review.inventory.Body) {
+					t.Fatal("unchanged fixture", err)
+				}
+				changed.inventory = teardownSignedReview{Body: body, Signature: ed25519.Sign(key, body)}
+				signatures := sign(pins, changed)
+				if got, err := pins.verify(changed, signatures); got != nil || !errors.Is(err, ErrConflict) {
+					t.Fatal("accepted out-of-scope owner", err)
+				}
+				if out, err := s.releaseTeardownExport(ctx, pins, changed, signatures); out != nil || !errors.Is(err, ErrConflict) {
+					t.Fatal("released out-of-scope owner", err)
+				}
+			})
+		}
 		for name, mutate := range map[string]func(*teardownExportPins, *teardownAssignmentReview, *[2][]byte){
 			"one admin":        func(_ *teardownExportPins, _ *teardownAssignmentReview, a *[2][]byte) { a[1] = nil },
 			"same admin":       func(p *teardownExportPins, _ *teardownAssignmentReview, _ *[2][]byte) { p.SecondAdmin = p.Scope.Actor },

@@ -60,6 +60,15 @@ shapebox node teardown-plan \
   [drain-verified rule](#a-node-that-qualified-or-ran-machines). A workspace with
   neither never reads it.
 
+**Inventory-backed v1 plans are for review only.** If the runtime
+workspace evidence records the inventory reader's request and graph
+digests, `"applicable": true` means every object was attributed.
+[Check and apply](node-teardown-apply.md#inventory-authority) refuse
+with `inventory_authority_required` because those digests cannot establish
+the [required signed export and fresh control-plane check](../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply).
+An unused request and ordinary `drain_verified_retained` attribution
+do not trigger this refusal.
+
 While it observes, the command takes the installer's lock on `DATA`, so it
 excludes a running `service-apply`. It reads units with `systemctl show` only.
 

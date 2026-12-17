@@ -37,6 +37,7 @@ func checkAgeCutReplay(t *testing.T, db *sql.DB, database, history string, insta
 		}
 		common := []string{"--installation-id", fmt.Sprintf("%x", installation), "--public-key", fmt.Sprintf("%x", pub),
 			"--checkpoints", checkpoints, "--sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(history))), "--proposed-cut", fmt.Sprint(c.cut)}
+		fromCut := append([]string(nil), common...)
 		if c.previous != 0 {
 			common = append(common, "--previous-boundary", fmt.Sprint(c.previous))
 		}
@@ -54,9 +55,10 @@ func checkAgeCutReplay(t *testing.T, db *sql.DB, database, history string, insta
 			}
 		}
 		if exact {
-			verify = append(verify, strict)
+			verify = append(verify, strict, "--retained-rows-pin")
 		} else {
 			reject(verify)
+			reject(append(verify, "--retained-rows-pin"))
 		}
 		var out bytes.Buffer
 		var online checkpointReport
@@ -68,6 +70,35 @@ func checkAgeCutReplay(t *testing.T, db *sql.DB, database, history string, insta
 			online.UnsignedEvents == nil || *online.UnsignedEvents != 0 || cut == nil || cut.Events != seq-c.previous || cut.PreviousBoundary != c.previous || cut.Boundary != c.cut ||
 			cut.WouldRemoveYounger != c.younger || cut.WouldKeepExpired != c.overdue || cut.Future != c.future || cut.DeletionAuthorized || cut.HoldStatus != "unknown" {
 			t.Fatal("unexpected signed age review")
+		}
+		if exact {
+			suffix := online.RetainedRowsPin
+			kept := auditFixtureRows(t, db, c.cut)
+			if suffix == nil || suffix.HeadHash != fmt.Sprintf("%x", head) || suffix.Bytes != int64(len(kept)) || suffix.SHA256 != fmt.Sprintf("%x", sha256.Sum256(kept)) {
+				t.Fatal("independent retained rows differ from predicted suffix")
+			}
+			if err := os.WriteFile(rows, kept, 0600); err != nil {
+				t.Fatal(err)
+			}
+			replayArgs := append([]string{"audit", "review-retained", "--rows", rows, "--rows-sha256", suffix.SHA256,
+				"--head-seq", fmt.Sprint(seq), "--head-hash", suffix.HeadHash, "--checked-at", cut.CheckedAt.UTC().Format(time.RFC3339Nano), strict}, fromCut...)
+			if c.cut == 0 {
+				replayArgs = append(replayArgs, "--genesis")
+			} else {
+				replayArgs = append(replayArgs, "--previous-boundary", fmt.Sprint(c.cut))
+			}
+			if suffix.Bytes != 0 {
+				replayArgs = append(replayArgs, "--rows-bytes", fmt.Sprint(suffix.Bytes))
+			}
+			var post checkpointReport
+			out.Reset()
+			if err := run(replayArgs, &out); err != nil || json.Unmarshal(out.Bytes(), &post) != nil || post.Result != audit.ResultPass || !post.ExactAgeCut || post.LastSignedSeq == nil || *post.LastSignedSeq != seq ||
+				post.ProposedCut == nil || post.ProposedCut.PreviousBoundary != c.cut || post.ProposedCut.Boundary != c.cut || post.ProposedCut.Events != seq-c.cut || post.ProposedCut.DeletionAuthorized || post.ProposedCut.HoldStatus != "unknown" {
+				t.Fatal("retained suffix failed independent replay", err)
+			}
+			online.RetainedRowsPin = nil
+		} else if online.RetainedRowsPin != nil {
+			t.Fatal("unexpected retained digest")
 		}
 		raw := auditFixtureRows(t, db, c.previous)
 		if pin == nil || pin.Bytes != int64(len(raw)) || pin.SHA256 != fmt.Sprintf("%x", sha256.Sum256(raw)) || pin.HeadHash != fmt.Sprintf("%x", head) {

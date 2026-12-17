@@ -5,10 +5,12 @@ import (
 	"strings"
 )
 
+const inventoryEvidencePrefix = "drain verifier passed; inventory reader accepted the root: request sha256 "
+
 // These are the exact strings in the canonical v1 plan. Keep the existing
 // planner encoding unchanged, including punctuation and digest order.
 func inventoryWorkspaceEvidence(request, graph string) string {
-	return "drain verifier passed; inventory reader accepted the root: request sha256 " + request + ", graph sha256 " + graph
+	return inventoryEvidencePrefix + request + ", graph sha256 " + graph
 }
 
 const inventoryRetentionReason = "runtime workspace retained until the data-retention decision (Q1)"

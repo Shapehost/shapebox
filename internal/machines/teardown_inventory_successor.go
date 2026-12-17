@@ -58,12 +58,15 @@ func (s *Store) reviewTeardownExportSuccessor(ctx context.Context, authority tea
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(approved.expires, 0))
 	defer cancel()
-	if time.Now().Unix() < approved.issued {
+	live := func(ctx context.Context) bool {
+		return teardownExportLive(ctx, approved.issued, approved.expires, time.Now().Unix())
+	}
+	if !live(ctx) {
 		return zero, ErrConflict
 	}
 	refresh := func(ctx context.Context) error {
 		scope, err := source(ctx)
-		if err != nil || scope != p.Scope || assignmentReviewExpired(ctx) {
+		if err != nil || scope != p.Scope || !live(ctx) {
 			return ErrConflict
 		}
 		return nil
@@ -72,7 +75,7 @@ func (s *Store) reviewTeardownExportSuccessor(ctx context.Context, authority tea
 	if err != nil {
 		return zero, err
 	}
-	if assignmentReviewExpired(ctx) || head.Anchor.Seq != p.Tip.Seq+1 || head.AssignmentsSHA256 != review.head.AssignmentsSHA256 {
+	if !live(ctx) || head.Anchor.Seq != p.Tip.Seq+1 || head.AssignmentsSHA256 != review.head.AssignmentsSHA256 {
 		return zero, ErrConflict
 	}
 	return head, nil

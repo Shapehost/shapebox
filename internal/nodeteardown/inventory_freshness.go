@@ -27,9 +27,10 @@ type inventoryWitness struct {
 // observation is sufficient only when the journal and warm manifests
 // identify every owner. pairedAssignmentsMatch checks that exact set.
 type inventoryReview struct {
-	observe      func(context.Context) (inventoryAuthority, error)
-	witness      *inventoryWitness
-	revalidation *inventoryRevalidation
+	observe       func(context.Context) (inventoryAuthority, error)
+	witness       *inventoryWitness
+	revalidation  *inventoryRevalidation
+	pairedRefresh *pairedInventoryRevalidation
 }
 
 // Keep the verified bytes themselves. Re-encoding the preview would lose
@@ -76,6 +77,28 @@ func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExpo
 	}
 	if r.revalidation != nil && r.witness == nil {
 		return verifiedInventory{}, errInventoryPreview
+	}
+	if r.pairedRefresh != nil {
+		v := *r.pairedRefresh
+		e := v.expected
+		if walk.paired == nil || r.witness != nil || r.revalidation != nil ||
+			!inventoryKeyPresent(v.key) || v.fetch == nil || bytes.Equal(v.key, e.InventoryKey[:]) ||
+			e.NodeID != local.NodeID || e.InstallPlanSHA256 != local.InstallPlanSHA256 || e.GenerationSHA256 != local.AcceptedGenerationSHA256 ||
+			e.IssuedAt != window.IssuedAt || e.ExpiresAt != window.ExpiresAt || e.QualificationReceiptSHA256 != window.QualificationReceiptSHA256 ||
+			e.ExportSHA256 != FileSHA256(signed.Body) {
+			return verifiedInventory{}, errInventoryPreview
+		}
+		// Keep the response key and approval fixed across all three walks.
+		v.key = bytes.Clone(v.key)
+		walk.pairedRefreshKey = base64.RawURLEncoding.EncodeToString(v.key)
+		observe := source
+		source = func() (inventoryAuthority, error) {
+			current, err := observe()
+			if err != nil {
+				return inventoryAuthority{}, errInventoryPreview
+			}
+			return v.refresh(ctx, current)
+		}
 	}
 	var checkpointSHA256 string
 	var confirmCheckpoint func() bool

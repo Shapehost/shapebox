@@ -28,6 +28,9 @@ const (
 	JournalDirName = "service-teardown"
 )
 
+// Inventory-backed v1 plans lack the signed export and fresh approval check.
+const RefusalInventoryAuthorityRequired = "inventory_authority_required"
+
 // Apply refusals and statuses (in addition to the planner's).
 const (
 	RefusalPlanSHA256Mismatch   = "plan_sha256_mismatch"

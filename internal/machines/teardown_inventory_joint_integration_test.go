@@ -308,25 +308,46 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		// Linux child only receives the bytes returned by the audited release.
 		authority, tip, _ := testAssignmentAuthority(t, db, pool, ctx, scope)
 		pins, approve := testExportApprovals(t, db, scope, tip)
-		candidate := teardownAssignmentReview{inventory: review.Signed}
-		statement, err := pins.statement(candidate)
-		if err != nil {
-			t.Fatal(err)
-		}
-		approvals, err := approve(ctx, statement)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if current, err := authority.current(ctx); err != nil || current != tip {
-			t.Fatal("paired witness", err)
-		}
-		released, err := s.releaseTeardownExport(ctx, pins, candidate, approvals)
-		if err != nil || released == nil || !bytes.Equal(released.Body, review.Signed.Body) || !bytes.Equal(released.Signature, review.Signed.Signature) {
+		source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+		released, refresh, err := s.releaseTeardownPairsWithRefresh(ctx, NewStore(pool), authority, pins, source, review.Signed, approve)
+		if err != nil || released == nil || refresh == nil || !bytes.Equal(released.Body, review.Signed.Body) || !bytes.Equal(released.Signature, review.Signed.Signature) {
 			t.Fatal("paired approval", err)
 		}
 		review.Signed = *released
 		exportSHA = review.ExportSHA256
+		review.PairedRefresh = refresh.expected
 		send(review)
+		authority.Retained = pins.Tip
+		seen := map[[32]byte]bool{}
+		sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(refreshSigner, b), nil }
+		// Three successful walks, then revoke the second administrator
+		// between the first and second walks of another review.
+		for i := 0; i < 5; i++ {
+			var challenge jointtest.Challenge
+			receive(&challenge)
+			if !challenge.Refresh || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
+				t.Fatal("unexpected paired refresh", i)
+			}
+			seen[challenge.Nonce] = true
+			if i == 4 {
+				result, err := db.ExecContext(ctx, "UPDATE auth_users SET platform_admin=false WHERE id=$1 AND platform_admin", pins.SecondAdmin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := result.RowsAffected(); err != nil || n != 1 {
+					t.Fatal("expected second administrator", err)
+				}
+			}
+			observation, sig, err := refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
+			if i == 4 {
+				if err == nil || observation != (teardownproof.PairedRevalidation{}) || len(sig) != 0 || ctx.Err() != nil {
+					t.Fatal("paired demotion failed to stop disclosure", err)
+				}
+			} else if err != nil || observation != refresh.expected || len(sig) != ed25519.SignatureSize {
+				t.Fatal("paired refresh failed", i, err)
+			}
+			send(jointtest.PairedRefreshResponse{Observation: observation, Signature: sig})
+		}
 	} else {
 		set, _ := fixtureAssignment(scope, first)
 		set.Owners[0].HeadOperationID = head.OperationID

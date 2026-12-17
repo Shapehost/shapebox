@@ -173,3 +173,31 @@ and [execution key tests](../../internal/nodeteardown/inventory_qualification_te
 Earlier fixtures without this exchange test only their original scope.
 Authenticated key delivery, production transport and freshness during
 apply remain open. No response permits deletion.
+
+## Paired histories without ordinary assignments
+
+For inventories attributed solely from paired journals, the
+[separate response](../../internal/teardownproof/paired_revalidation.go)
+binds the audit successor directly. It carries no ordinary assignment
+digest. Its signing domain differs from the ordinary protocol. Both
+administrator identities, the approval and export digests, the node,
+installation, generation, qualification and original validity interval
+are fixed for all three walks.
+
+The [issuer](../../internal/machines/teardown_inventory_paired_revalidation.go)
+checks the approved successor with the restricted reader and witness,
+rebuilds the inventory in a separate issuer snapshot, asks the signer
+for a response, and repeats both checks before returning it. No SQL
+connection stays open across signing. A changed scope, expired approval,
+missing witness, demoted administrator or restored reservation stops
+the response. These reads append no new export event.
+
+The [node](../../internal/nodeteardown/inventory_paired_revalidation.go)
+chooses a fresh nonce under the installation lock before each walk.
+The signer must be distinct from the inventory key and installed active
+and retained execution keys. The response cannot replace an assignment
+witness on a mixed history. The caller must supply the original approval
+and verification key independently. The [joint fixture](../reports/joint-inventory-2026-12-16.md#paired-authority-during-locked-inspection)
+uses one test parent for these roles. It proves neither independent
+custody nor authority after the final check. No live route or apply
+permission follows from this experiment.

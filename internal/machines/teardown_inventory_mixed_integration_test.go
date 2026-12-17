@@ -275,6 +275,10 @@ func checkMixedSnapshotOwners(t *testing.T, history string, inspect mixedReview)
 	if err != nil || len(proof.Owners) != 2 || proof.Paired == nil || proof.Paired.Version != 1 || len(proof.Paired.Restores) != 1 || len(proof.Paired.Snapshots) != 1 {
 		t.Fatal("missing paired history", err)
 	}
+	if inspect != nil {
+		inspect(s, ctx, scope, key, source)
+		return
+	}
 	checkSignedPairedReview(t, s, ctx, source.NodeID, r.OperationID, proof)
 	capture := proof.Paired.Snapshots[0]
 	if capture.Binding.SnapshotID != snap.ID || capture.Binding.SourceMachineID != source.MachineID || capture.Binding.ManifestSHA256 != m.SHA256() || capture.CaptureSHA256 != snap.Command.SHA256() || capture.DeleteSHA256 != d.Command.SHA256() {

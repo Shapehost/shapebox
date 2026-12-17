@@ -447,6 +447,26 @@ before returning the original bytes. Journal-only review requires a paired
 history with no ordinary assignments. Live transfer, independent custody
 and freshness through apply remain open.
 
+### Installation boundaries after reinstall
+
+**Owner decision, 16 December 2026.** Keep each installation separate.
+Use only that installation's original, verified DATA directory under
+its exclusive lock as the trusted parent for the review. Each export
+requires its own [two-administrator approval](#two-administrators-for-each-export)
+and audit event. Never reuse either approval across installations.
+
+Require independent attribution of every retained record to the original
+node and installation. A matching hostname, path or repeated plan digest
+alone cannot establish that attribution. A later installation cannot adopt
+older records. If any record is unassigned or ambiguous, preserve it and
+block teardown. Separate reviews cannot be combined into an authorization
+to clear mixed history. This decision permits no archive changes.
+
+The private issuer currently receives the installation digest from its
+trusted scope. It cannot infer an installation from machine rows alone.
+Require independent installation and enrollment evidence before enabling
+delivery. The 32 retained markers remain outside this approval.
+
 ### Two administrators for each export
 
 The owner requires **two distinct active platform administrators** to
@@ -658,7 +678,7 @@ Require `typed_teardown_completed` for this proof.
   profile would lose evidence of repeated fields.
   Take `FleetLimits` from `Plan.Config.Runtime.Capacity`, checked
   against installed `helper.json`. Exclude the qualification reserve.
-- Propose verified DATA as `Root.AllowedParent` for this teardown only.
+- Use the [original verified DATA](#installation-boundaries-after-reinstall) as `Root.AllowedParent` for this teardown review only.
   Capture a [version 1 descriptor](../../internal/hostruntime/reboot_retirement.go)
   through the pinned fleet workspace, component by component without following
   links. Record path, live device, inode, UID, GID, mode and filesystem type
@@ -770,17 +790,58 @@ lookup cannot reserve a name or authorize a write.
 Output remains future work. Emit only the deterministic request, at most
 4 MiB, via [exclusive protected output](../../internal/nodeteardown/output_linux.go)
 under trusted parents outside installation and workspace trees, root-owned
-`0600`. Report counts and exact-byte SHA-256 only. Supply identical
-`--inventory-request` and `--inventory-request-sha256` inputs to plan, check and
-apply. Verify the plan binds both request and graph digests.
+`0600`. Report counts and exact-byte SHA-256 only. The current v1 plan binds
+the request and graph digests. [Check and apply](../operator/node-teardown-apply.md#inventory-authority)
+refuse inventory-backed plans. A future implementation must require
+identical `--inventory-request` and `--inventory-request-sha256` inputs
+at all three stages and enforce the binding and freshness rule below.
+
+### Inventory-backed v1 refusal on 16 December
+
+At `3db3d977c`, three shuffled Linux ARM64 runs covered six synthetic
+[journal states](../../internal/nodeteardown/inventory_apply_linux_test.go).
+Each exercised check and apply, with and without the inventory request.
+Fresh, creating, committed and partial runs refused under the DATA lock
+without changing fixture state. A completed receipt verified without
+resuming work. An invalid receipt required recovery.
+
+The [joint rehearsal](../../scripts/lab/teardown-joint-test.sh) passed
+all five PostgreSQL and Linux scenarios in 13.076 seconds of Go test
+time. In the paired, warm and mixed cases, the independent planner built
+an applicable candidate and check refused it for missing authority.
+The parent controlled signing and witness responses. No installed plan
+was applied. The test database stopped and the containers were removed.
+
+### Binding and freshness before apply
+
+On 16 December 2026 the owner required the teardown plan to bind the
+exact signed export, the original installation and the reviewed workspace
+history. Immediately before apply, while holding the exclusive DATA lock,
+obtain a fresh control-plane check that both approving administrators
+remain active platform administrators and that the reviewed history
+remains unchanged. The decision grants no authority to alter archives.
+
+For verification, vary the signed body and signature separately. Keep the
+request and graph constant while substituting another installation or
+approval. Exercise loss of either administrator, a changed history,
+an expired or replayed response, an unreachable authority and loss of
+the original lock. Each case must stop before any mutation. A response
+from plan or check cannot be reused at apply.
+
+The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
+checks the candidate against the blocked plan, request and workspace graph.
+The current v1 plan does not bind the exact signed export. The
+[preview refresh](teardown-freshness.md) does not cover apply.
+Keep this path disabled until both requirements are implemented and
+verified on an installed candidate.
 
 ## Decisions and release gates
 
-- Review deployment of the two-administrator export and transfer contract,
-  DATA parent policy and how to scope retained evidence across reinstalls.
+- Verify deployment of the two-administrator export and transfer contract
+  against the [installation boundaries](#installation-boundaries-after-reinstall).
   Refuse unresolved prior-install history. The existing CLI cannot enforce
-  issuer provenance or freshness. Decide how to bind the export to the plan
-  and revalidate it before apply. A signed CP readiness statement remains T5.
+  issuer provenance or freshness. Implement and test the [owner rule](#binding-and-freshness-before-apply)
+  before enabling apply. A signed CP readiness statement remains T5.
 - Test admin denial, cross-project completeness, compacted qualifications,
   conflicting generations, swapped node, changed profile or limits, mount
   substitution, duplicate keys and pin drift. Reproduce the mixed drill with
@@ -1053,3 +1114,18 @@ A [later joint run](../reports/joint-inventory-2026-12-16.md#four-owners-in-one-
 at `b7061bc71` compared both paired histories in a single review three
 times. The fixture supplied trust and simulated qualification. Independent
 custody and installed comparison remain open.
+
+### Review clocks on 16 December
+
+The private ordinary, mixed and paired responders now check the original
+signed wall-time interval on both sides of each read and signature. A
+shorter caller deadline can use monotonic time and remain live after the
+wall clock leaves that interval. The ordinary handoff also checks both
+bounds after reconstructing the inventory. No change extends the lifetime.
+
+Ten [clock cases](../../internal/machines/teardown_inventory_window_test.go)
+cover issuance, expiry and clock changes during either read or signing.
+The focused race run passed ten top-level tests with disposable PostgreSQL
+16.16, including two-administrator release, mixed owners, paired review
+and issuer snapshot changes. The clock cases use an injected clock.
+Installed timekeeping and apply-time freshness remain unverified.

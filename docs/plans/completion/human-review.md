@@ -26,7 +26,7 @@ For [INS-46](../../security/findings-register.md#ins-46), review the
 before enabling output.
 
 - The owner requires [two distinct active platform administrators](../../design/teardown-inventory-issuer.md#two-administrators-for-each-export) to approve each combined export. Scope it to one node and installation and audit every disclosure. Production transfer authentication and installed verification remain open.
-- Review DATA as the trusted parent and define which installation owns retained history after reinstall. Unresolved history still blocks teardown.
+- On 16 December the owner [kept installations separate](../../design/teardown-inventory-issuer.md#installation-boundaries-after-reinstall). Verify each original locked DATA directory, independent attribution and two new approvals per export. Unassigned records block teardown. Preserve all 32 retained markers.
 - Decide how to bind the export to the plan and recheck authority and freshness before apply. Matching request and graph digests alone cannot establish freshness.
 
 [U3](../../decisions-brief.md#upgrade-and-release) retains the reviewed
