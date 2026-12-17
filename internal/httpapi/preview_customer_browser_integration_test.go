@@ -36,7 +36,7 @@ func TestCustomerPreviewBrowser(t *testing.T) {
 	testPreviewManagement(t, true, true)
 }
 
-func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *previewgateway.Gateway, token, project, machine, host string) {
+func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *previewgateway.Gateway, token, project, machine, host string) *http.Cookie {
 	t.Helper()
 	material, leaf, dashboardKey := customerBrowserCertificates(t)
 	defer clear(material.KeyPEM)
@@ -65,10 +65,11 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 	dashboard := start(h, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: material.Dashboard, PrivateKey: dashboardKey}}})
 	defer dashboard.Close()
 
-	// Only the guest page is a stub. Match its request to the exact secure
-	// cookie issued by the real gateway before acknowledging the navigation.
+	// Match the browser's request to the exact secure cookie issued by
+	// bootstrap before letting the gateway relay the navigation.
 	var issued atomic.Pointer[[32]byte]
-	var visited, unsafeRequest atomic.Bool
+	var visited atomic.Pointer[http.Cookie]
+	var unsafeRequest atomic.Bool
 	preview := start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reject := func() {
 			unsafeRequest.Store(true)
@@ -115,9 +116,8 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 				reject()
 				return
 			}
-			visited.Store(true)
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			io.WriteString(w, `<!doctype html><title>Preview fixture</title><link rel="icon" href="data:,">`)
+			gateway.ServeHTTP(w, r)
+			visited.Store(cookies[0])
 		case r.Method == http.MethodGet && r.RequestURI == "/favicon.ico":
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -143,17 +143,22 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 	}
 	cmd.Stdin = bytes.NewReader(input)
 	out, err := cmd.Output()
+	// Chromium can finish reading before the gateway releases the attachment.
+	// Drain all handlers before checking their results or testing withdrawal.
+	preview.Close()
+	cookie := visited.Load()
 	var report struct {
 		Passed         bool
 		Stage, Version string
 	}
-	if json.Unmarshal(out, &report) != nil || err != nil || !report.Passed || !visited.Load() || unsafeRequest.Load() || !regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,4}$`).MatchString(report.Version) {
+	if json.Unmarshal(out, &report) != nil || err != nil || !report.Passed || cookie == nil || unsafeRequest.Load() || !regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,4}$`).MatchString(report.Version) {
 		switch report.Stage {
 		case "startup", "dashboard", "project", "machine", "prepare", "submit", "headers", "form", "response", "preview", "cookies", "ticket cleanup", "dismiss":
 		default:
 			report.Stage = "unknown"
 		}
-		t.Fatalf("customer browser failed at %s (bootstrap=%t navigation=%t unsafe=%t)", report.Stage, issued.Load() != nil, visited.Load(), unsafeRequest.Load())
+		t.Fatalf("customer browser failed at %s (bootstrap=%t navigation=%t unsafe=%t)", report.Stage, issued.Load() != nil, cookie != nil, unsafeRequest.Load())
 	}
 	t.Log("customer bootstrap and preview cookie verified in Chromium", report.Version)
+	return cookie
 }
