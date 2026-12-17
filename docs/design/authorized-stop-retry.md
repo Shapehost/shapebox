@@ -601,3 +601,20 @@ an empty approval on error. Approval before a stopped observation can
 succeed. Approval after that observation must fail. This ordering still
 requires a fresh publication check. The fixture does not establish
 installed timing, key rotation, production delivery or terminal publication.
+
+## Stop verification and retention on 17 December 2026
+
+At `4bfa44eeb` the final route comparison syncs the file and then the
+pinned fleet directory. The fleet route inventory classifies this as
+an unaliased owner check. A retired alias counts even if the live route
+is the only entry for this owner. The [route test](../../internal/hostruntime/stop_verification_route_linux_test.go)
+refused a retired alias introduced during the last directory sync, as
+well as failed file and directory syncs.
+
+The network reader requires the original released claim under the
+pool lock. If retention has already removed it, the reader refuses
+verification. Absence alone cannot establish release.
+
+The three source checks for journal barriers, route indexes and pool
+readers passed on Linux ARM64. The disk and joint approval fixtures
+also passed again. Production retry remains disabled.
