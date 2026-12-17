@@ -5854,3 +5854,12 @@ customer replay, withdrawal during approval, stale backup approval,
 attachment revocation, project ownership, Android access and host
 retention. The hostname guards and integration vet passed. No public
 handler, DNS record or installed gateway changed. L17 remains open.
+
+## Forwarding exclusion on 17 December
+
+At `6d4884f7d` the [stopped rollback diagnostic](../../design/upgrade-interruption-review.md#excluding-forwarding-recovery-during-rollback-review)
+and both forwarding entry points excluded each other in an isolated
+Linux fixture. Thirteen Linux ARM64 tests passed three shuffled runs
+without skips. Normal and integration vet passed. The fixture lacked
+systemd and verified refusal. S08 still needs exclusive control of
+service transitions and an installed interruption and rollback.
