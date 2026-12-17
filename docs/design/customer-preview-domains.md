@@ -443,6 +443,15 @@ if a check takes half a second. Closing the transport avoids waiting for
 a TLS close alert while a write is blocked. The monitor still needs bounded
 callbacks to finish joining.
 
+The [traffic check](../../internal/previeworigin/customer_idle.go) passes
+one context to attachment authorization and the database proof lookup.
+Its deadline is the earlier of the connection deadline and 500 ms after
+the check starts. Cancelling the parent interrupts either lookup. Even
+a positive answer after cancellation fails the check. Finishing a successful
+check releases its timer and leaves the attachment alive. Publication,
+handshake and subsequent HTTP requests each supply their own context.
+A request never reuses the completed handshake context.
+
 The internal [batch helpers](../../internal/previeworigin/customer_batch.go)
 read up to 32 KiB of guest output or admitted client input. Before writing
 to TLS or the guest, they check both attachment authorization and the

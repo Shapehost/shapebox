@@ -5343,3 +5343,15 @@ responders refused a changed graph, a changed commitment after signing
 or demotion of either administrator. The parent retained custody and the
 export count remained one. The disposable databases stopped.
 INS-46 remains open. No retained archive was used or changed.
+
+## Customer preview check deadlines on 17 December
+
+At `fb94548bd`, the [preview origin tests](../../../internal/previeworigin/customer_deadline_test.go)
+passed three times with the race detector. Both checks saw the same deadline.
+An earlier deadline or parent cancellation interrupted the proof lookup,
+and a late positive answer was refused. Cancellation during publication
+preserved the old snapshot and cancellation during selection returned
+no TLS configuration. Seven selected integration and connection tests
+passed under the race detector with disposable PostgreSQL 16.16, including
+withdrawal on an open connection. The server stopped. L17 remains open
+for installed gateway integration and public browser evidence.
