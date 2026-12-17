@@ -22,7 +22,7 @@ chmod 700 "$work/go-offline"
 openssl genpkey -algorithm ed25519 -out "$work/key"
 openssl pkey -in "$work/key" -pubout -out "$work/pub"
 go run ./cmd/release-build --go "$work/go-offline" --output "$work/out" \
-    --signing-key-file "$work/key" --version "$version" > "$work/result"
+    --compat scripts/ci/testdata/compat.json --signing-key-file "$work/key" --version "$version" > "$work/result"
 rm "$work/key"
 auth=(--trusted-key "$work/pub" --manifest "$base.manifest.json" --signature "$base.manifest.sig")
 python3 -IB scripts/release/verify-bootstrap-v4.py "${auth[@]}" \

@@ -25,9 +25,12 @@ from release_n_build import Refused, require  # noqa: E402
 LEGACY = re.compile(rb'agents[-_ ]?cloud', re.I)
 
 
-def check_tree(root, manifest):
+def check_tree(root, manifest, *, require_compat=False):
+    inventory = build.RELEASE_FILES
+    if require_compat:
+        inventory = inventory | {'share/shapebox/compat.json'}
     entries = {item['path']: item for item in manifest['files']}
-    require(entries.keys() == build.RELEASE_FILES and len(entries) == len(manifest['files']),
+    require(entries.keys() == inventory and len(entries) == len(manifest['files']),
             'unexpected release inventory')
     dirs = {parent for name in entries for parent in Path(name).parents}
     # Enumerate only expected directories. A link or stray directory must
