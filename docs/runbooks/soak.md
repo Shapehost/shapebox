@@ -1045,7 +1045,9 @@ the JSON report or the client snapshot waits table in Markdown. Each row
 describes one runner. The harness records monotonic offsets from steady
 start in `client_window`. A snapshot interval begins after admission,
 just before polling, and ends when the client observes readiness. A
-pressure interval spans the guest command request through its result.
+pressure interval starts when the runner calls the client and ends
+when the result arrives. It includes time queued behind other client
+operations, so the guest may run the command for less time.
 Only successful steady events count. Intervals that just touch do not
 overlap. The report keeps tenants separate even when their clocks agree.
 
@@ -1056,6 +1058,14 @@ overlap. The report keeps tenants separate even when their clocks agree.
 - `unavailable` means no successful wait or missing timing records.
   `inconsistent` means the records contradict the expected timing or
   ownership constraints. Neither status supports a concurrency claim.
+
+A snapshot occupies its worker and source machine throughout admission
+and polling. The report checks those claims against pressure commands
+and other snapshots from the start of the steady phase, even outside
+the shared window. Only polling contributes to wait overlap. For runs
+where only restores create snapshots, each capture also reserves one
+fork slot under `max_machines`. In mixed runs the shared `snapshot_create`
+label identifies only the source machines.
 
 These observations describe outstanding client requests. A ready
 snapshot may already exist when polling begins. The [fleet snapshot
@@ -1139,6 +1149,15 @@ a lifecycle sequence. Allow for existing records, unrelated work, every
 runner sharing that node and actual placement. Use pilot measurements to
 decide whether the approved load is feasible. Never clear retained
 journals to make room.
+
+Also check [guest exec admission](../../internal/machines/guest_exec.go).
+The third example still has four session workers and 868 nominal session
+picks. A pick does not necessarily leave a retained exec row. Admission
+stops at 1,024 retained exec rows per project. Pending, unexpired exec
+and file requests share limits of 64 per project, two per node and one
+per start operation. Session traffic, pressure writes and canary checks
+can compete on a single node even with room in the command inbox.
+During the pilot, verify placement, pending counts and row retirement.
 
 Check [snapshot budgets](#snapshot-budgets) separately. The example
 allows 64 attempts per runner. Simultaneous waits under pressure require
