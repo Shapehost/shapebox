@@ -376,6 +376,12 @@ below two means the ledger lacks a complete matching run for at least
 one selected host. Even a count of two cannot prove that the aliases
 represent independent physical machines.
 
+For the Android rows, include `selection.android` with the exact mobile
+profile, release and harness. Check both `selected_android_2_complete`
+and `selected_android_100_after_2_complete` against the original host B
+receipts. Overall campaign totals include other hosts and releases.
+Review the recorded order, cold readiness and cleanup separately.
+
 For M0-12, present Linux, Android, storage and checkpoints for independent proceed or revise
 decisions. Use measured throughput and remaining bookings to update the
 delivery estimate.
