@@ -752,3 +752,29 @@ conflict and two zero values. All six joint inventory tests then passed
 in 29.000 seconds of Go test time. The Linux fixture copied cold disks
 because its filesystem lacked reflink support. No installed archive or
 independent witness participated.
+
+### Issuer recovery during locked review
+
+On 17 December at `914efc4eb`, the [joint test](../../internal/machines/teardown_inventory_joint_integration_test.go)
+saved the [issuer record](../design/teardown-freshness.md#paired-issuer-record)
+separately from the node’s locked review record and signed custody envelope.
+After the first three walks the parent discarded its in-memory responder
+and signed export. It required the restarted Linux reviewer to identify
+the original installation and checked the reloaded review digest against
+the first one. It reopened the issuer record using an independently held
+digest, recovered both approvals and required two new witness challenges
+before returning the original inventory. Subsequent plan checks used the
+recovered responder, including the administrator demotion cases.
+
+The cold pair, warm pair and four-owner cases exercised this path. All six
+top-level joint tests passed with the host race detector in 29.793 seconds
+of Go test time. The Linux ARM64 fixtures copied cold disks because
+reflinks were unavailable. The shared reader also passed three shuffled
+runs of the separate issuer restart, paired revalidation and custody
+replacement tests on PostgreSQL 16.16. Both disposable databases stopped.
+The test containers were removed.
+
+The parent retained the database pools, trust pins and signing authority.
+The Linux reviewer restarted. The control-plane process stayed alive.
+Independent custody, power-loss recovery and the final locked check on an
+installed system remain open. No teardown was authorized.

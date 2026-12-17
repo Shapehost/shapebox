@@ -5481,3 +5481,12 @@ administrator signature even with a recomputed file digest. Five valid
 responses still used a single export event. The disposable PostgreSQL
 16.16 server stopped. Independent custody and installed verification
 remain open for INS-46. No retained archive was used.
+
+## Issuer recovery during locked review on 17 December
+
+At `914efc4eb` the [joint Linux review](../../reports/joint-inventory-2026-12-16.md#issuer-recovery-during-locked-review)
+recovered the original paired inventory and two approvals from disk
+after the reviewer restarted. All six joint tests and nine separate
+race-test executions passed. The parent retained trust and database
+connections. INS-46 remains open for independent custody and installed
+verification. Inventory-backed apply stays disabled.
