@@ -5267,3 +5267,14 @@ All 17 ledger tests passed on Python 3.9 and 3.12. The 18 network count
 tests passed on Python 3.12. These synthetic checks and the
 [default observation windows](../../reports/g0-decision-inputs-2026-12-16.md#default-observation-windows-reviewed-on-17-december)
 supply no installed run or admission evidence. G0 remains open.
+
+## Stop verification cancellation on 17 December
+
+At `96aa09e23`, the approval suite and all 11 interleavings passed
+three times under the race detector on disposable PostgreSQL 16.16.
+The [three cancellation cases](../../design/authorized-stop-retry.md#caller-cancellation-during-approval)
+returned no approval during a confirmed lock wait. The same pending
+request subsequently received a valid signature. Compute, memory and
+disk remained reserved. The database stopped cleanly. LNX-24 still
+requires an installed interruption and recovery test. Production
+retry remains disabled.
