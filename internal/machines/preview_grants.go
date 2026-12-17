@@ -25,7 +25,7 @@ func (s *Store) issuePreviewDiscovery(ctx context.Context, p auth.Principal, pro
 		return d, g, e
 	}
 	defer tx.Rollback()
-	r, e := loadDiscoveryRoute(ctx, tx, p, project, machine, id, proof)
+	r, e := loadLivePreview(ctx, tx, p, project, machine, id, proof)
 	if e != nil {
 		return d, g, e
 	}

@@ -87,13 +87,17 @@ func previewLeaseWindow(ctx context.Context, tx *sql.Tx, r PreviewRoute) (time.T
 	return now.UTC(), until.UTC(), e
 }
 func (s *Store) IssuePreviewTicket(ctx context.Context, p auth.Principal, project, machine, id string) (PreviewTicket, error) {
+	return s.issuePreviewTicket(ctx, p, project, machine, id, nil)
+}
+
+func (s *Store) issuePreviewTicket(ctx context.Context, p auth.Principal, project, machine, id string, proof *customerRouteProof) (PreviewTicket, error) {
 	var out PreviewTicket
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return out, e
 	}
 	defer tx.Rollback()
-	r, e := previewLoad(ctx, tx, p, project, machine, id, true)
+	r, e := loadLivePreview(ctx, tx, p, project, machine, id, proof)
 	if e != nil {
 		return out, e
 	}
@@ -126,33 +130,54 @@ func (s *Store) IssuePreviewTicket(ctx context.Context, p auth.Principal, projec
 		return out, e
 	}
 	out = PreviewTicket{token, id, r.ExpectedHost, until}
-	return confirmedResult(out, tx.Commit())
+	return confirmedResult(out, commitPreviewTicket(ctx, tx, r, until))
 }
 
 // ConsumePreviewTicket resolves the issuing principal internally. The separate
 // preview origin must never receive or require the dashboard session cookie.
 func (s *Store) ConsumePreviewTicket(ctx context.Context, token, host string) (PreviewSession, error) {
-	var out PreviewSession
-	hash, e := previewTokenHash(token, "bootstrap")
-	if e != nil || !validPreviewHost(host) {
-		return out, ErrInvalid
+	return s.consumePreviewTicket(ctx, token, host, nil)
+}
+
+func previewBootstrapAuthority(ctx context.Context, tx *sql.Tx, token, host string, proof *customerRouteProof) (PreviewRoute, []byte, error) {
+	hash, err := previewTokenHash(token, "bootstrap")
+	if err != nil || !validPreviewHost(host) {
+		return PreviewRoute{}, nil, ErrInvalid
 	}
+	var route string
+	if err = tx.QueryRowContext(ctx, `SELECT preview_id FROM preview_tickets WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp()`, hash).Scan(&route); err != nil {
+		return PreviewRoute{}, nil, ErrUnauthorized
+	}
+	r, err := previewStoredAuthority(ctx, tx, route, host, proof)
+	if err != nil {
+		return PreviewRoute{}, nil, err
+	}
+	if r.Phase != "ready" || r.Result == nil {
+		return PreviewRoute{}, nil, ErrConflict
+	}
+	// The route lock can wait behind a concurrent redemption.
+	var live bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM preview_tickets WHERE token_hash=$1 AND preview_id=$2 AND consumed_at IS NULL AND expires_at>clock_timestamp())`, hash, route).Scan(&live); err != nil {
+		return PreviewRoute{}, nil, err
+	}
+	if !live {
+		return PreviewRoute{}, nil, ErrUnauthorized
+	}
+	return r, hash, nil
+}
+
+func (s *Store) consumePreviewTicket(ctx context.Context, token, host string, proof *customerRouteProof) (PreviewSession, error) {
+	var out PreviewSession
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return out, e
 	}
 	defer tx.Rollback()
-	var route string
-	if e = tx.QueryRowContext(ctx, `SELECT preview_id FROM preview_tickets WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp()`, hash).Scan(&route); e != nil {
-		return out, ErrUnauthorized
-	}
-	r, e := previewStoredAuthority(ctx, tx, route, host, true)
+	r, hash, e := previewBootstrapAuthority(ctx, tx, token, host, proof)
 	if e != nil {
 		return out, e
 	}
-	if r.Phase != "ready" || r.Result == nil {
-		return out, ErrConflict
-	}
+	route := r.ID
 	var count int
 	if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM preview_browser_sessions WHERE preview_id=$1`, route).Scan(&count); e != nil {
 		return out, e
@@ -177,7 +202,7 @@ func (s *Store) ConsumePreviewTicket(ctx context.Context, token, host string) (P
 	if e != nil {
 		return out, e
 	}
-	result, e := tx.ExecContext(ctx, `UPDATE preview_tickets SET consumed_at=clock_timestamp(),session_id=$2 WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp()`, hash, sid)
+	result, e := tx.ExecContext(ctx, `UPDATE preview_tickets SET consumed_at=clock_timestamp(),session_id=$2 WHERE token_hash=$1 AND preview_id=$3 AND consumed_at IS NULL AND expires_at>clock_timestamp()`, hash, sid, route)
 	if e != nil {
 		return out, e
 	}
@@ -186,15 +211,41 @@ func (s *Store) ConsumePreviewTicket(ctx context.Context, token, host string) (P
 		return out, ErrConflict
 	}
 	out = PreviewSession{ID: sid, Token: sessionToken, RouteID: route, ExpectedHost: host, ExpiresAt: until.UTC(), UserID: r.UserID}
-	return confirmedResult(out, tx.Commit())
+	return confirmedResult(out, commitPreviewTicket(ctx, tx, r, until))
 }
-func previewStoredAuthority(ctx context.Context, tx *sql.Tx, route, host string, fresh bool) (PreviewRoute, error) {
+
+// Discovery may already have expired. The ready route, principal and
+// issued credential must still be live when the transaction completes.
+func commitPreviewTicket(ctx context.Context, tx *sql.Tx, r PreviewRoute, until time.Time) error {
+	start := time.Now()
+	var now, deadline time.Time
+	err := tx.QueryRowContext(ctx, `SELECT clock_timestamp(),LEAST(d.expires_at,s.expires_at,$3::timestamptz)
+ FROM preview_routes d JOIN auth_sessions s ON s.id=d.auth_session_id
+ WHERE d.id=$1 AND s.id=$2 AND d.phase='ready'
+ AND s.revoked_at IS NULL AND d.revoked_at IS NULL`, r.ID, r.AuthSessionID, until).Scan(&now, &deadline)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	return commitPreviewBefore(ctx, tx, start, deadline.Sub(now))
+}
+
+func previewStoredAuthority(ctx context.Context, tx *sql.Tx, route, host string, proof *customerRouteProof) (PreviewRoute, error) {
 	r, e := scanPreview(tx.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM preview_routes WHERE id=$1 AND expected_host=$2`, route, host))
 	if e != nil {
 		return PreviewRoute{}, ErrUnauthorized
 	}
 	p := auth.Principal{User: auth.User{ID: r.UserID}, SessionID: r.AuthSessionID}
-	return previewLoad(ctx, tx, p, r.Discovery.ProjectID, r.Discovery.MachineID, r.ID, fresh)
+	locked, err := loadLivePreview(ctx, tx, p, r.Discovery.ProjectID, r.Discovery.MachineID, r.ID, proof)
+	if err != nil {
+		return PreviewRoute{}, err
+	}
+	if locked.ExpectedHost != host {
+		return PreviewRoute{}, ErrUnauthorized
+	}
+	return locked, nil
 }
 func previewSessionAuthority(ctx context.Context, tx *sql.Tx, token, host string) (PreviewRoute, string, time.Time, error) {
 	var empty PreviewRoute
@@ -210,7 +261,7 @@ func previewSessionAuthority(ctx context.Context, tx *sql.Tx, token, host string
 	if e != nil {
 		return empty, "", time.Time{}, ErrUnauthorized
 	}
-	r, e := previewStoredAuthority(ctx, tx, route, host, true)
+	r, e := previewStoredAuthority(ctx, tx, route, host, nil)
 	if e != nil {
 		return empty, "", time.Time{}, e
 	}

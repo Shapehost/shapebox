@@ -314,7 +314,7 @@ func (s *Store) finishPreviewDiscovery(ctx context.Context, leaf *x509.Certifica
 		return empty, ErrUnauthorized
 	}
 	p := auth.Principal{User: auth.User{ID: stored.UserID}, SessionID: stored.AuthSessionID}
-	r, e := loadDiscoveryRoute(ctx, tx, p, stored.Discovery.ProjectID, stored.Discovery.MachineID, stored.ID, proof)
+	r, e := loadLivePreview(ctx, tx, p, stored.Discovery.ProjectID, stored.Discovery.MachineID, stored.ID, proof)
 	if e != nil {
 		return empty, e
 	}
@@ -364,13 +364,17 @@ func commitPreviewDiscovery(ctx context.Context, tx *sql.Tx, r PreviewRoute, unt
 	if err != nil {
 		return err
 	}
-	if time.Since(start) >= deadline.Sub(now) {
+	return commitPreviewBefore(ctx, tx, start, deadline.Sub(now))
+}
+
+func commitPreviewBefore(ctx context.Context, tx *sql.Tx, start time.Time, remaining time.Duration) error {
+	if time.Since(start) >= remaining {
 		return ErrConflict
 	}
-	if err = tx.Commit(); err != nil {
+	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if time.Since(start) >= deadline.Sub(now) {
+	if time.Since(start) >= remaining {
 		return ErrConflict
 	}
 	return ctx.Err()

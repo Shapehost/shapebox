@@ -15,7 +15,7 @@ import (
 
 // Use the same access checks on both sides of the external approval.
 // Shared callers can only load a route with no customer binding.
-func loadDiscoveryRoute(ctx context.Context, tx *sql.Tx, p auth.Principal, project, machine, id string, proof *customerRouteProof) (PreviewRoute, error) {
+func loadLivePreview(ctx context.Context, tx *sql.Tx, p auth.Principal, project, machine, id string, proof *customerRouteProof) (PreviewRoute, error) {
 	if proof == nil {
 		return previewLoad(ctx, tx, p, project, machine, id, true)
 	}
@@ -84,7 +84,7 @@ func (s *Store) approveCustomerDiscovery(ctx context.Context, p auth.Principal, 
 		}
 		p = auth.Principal{User: auth.User{ID: stored.UserID}, SessionID: stored.AuthSessionID}
 	}
-	r, err := loadDiscoveryRoute(ctx, tx, p, project, machine, id, &proof)
+	r, err := loadLivePreview(ctx, tx, p, project, machine, id, &proof)
 	if err != nil {
 		return err
 	}
