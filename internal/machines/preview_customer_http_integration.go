@@ -58,11 +58,11 @@ func CustomerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 	}
 	t.Cleanup(func() { clear(private) })
 	var calls atomic.Int64
-	var nonces [2][32]byte
+	challenges := make(chan [32]byte, 2)
 	authority := customerAuthority{Key: [32]byte(public), Fetch: func(check context.Context, nonce [32]byte) (customerApproval, []byte, error) {
 		// Later gateway requests may call this authority concurrently.
 		if n := calls.Add(1); n <= 2 {
-			nonces[n-1] = nonce
+			challenges <- nonce
 		}
 		return review.answerCustomerApproval(check, receipt, 0, nonce, func(_ context.Context, msg []byte) ([]byte, error) {
 			return ed25519.Sign(private, msg), nil
@@ -74,18 +74,18 @@ func CustomerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 	}
 	pin := sha256.Sum256(raw)
 	scope := previeworigin.CustomerScope{Installation: installation, Project: project, Binding: b.BindingID, Origin: origin, Generation: uint64(b.Generation)}
-	load := func() (*CustomerPreview, error) {
-		return s.loadCustomerPreview(ctx, scope, dashboard, shared, authority, raw, pin)
-	}
+	load := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, authority, raw, pin)
+	var nonces [2][32]byte
 	var binding *CustomerPreview
 	for attempt := int64(1); attempt <= 2; attempt++ {
 		binding, err = load()
-		if err != nil || binding == nil || calls.Load() != attempt || nonces[attempt-1] == [32]byte{} {
+		if err != nil || binding == nil || calls.Load() != attempt {
 			t.Fatalf("customer record load %d did not obtain a fresh approval: %v", attempt, err)
 		}
+		nonces[attempt-1] = <-challenges
 	}
-	if nonces[0] == nonces[1] {
-		t.Fatal("customer record reload reused its approval challenge")
+	if nonces[0] == [32]byte{} || nonces[1] == [32]byte{} || nonces[0] == nonces[1] {
+		t.Fatal("missing or reused approval challenge")
 	}
 	// Keep the operator decision current to exercise independent SQL withdrawal.
 	withdraw := func() {
