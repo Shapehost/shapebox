@@ -38,6 +38,57 @@ func openPairedAnchor(ctx context.Context, path string, pin [32]byte) (*pairedAn
 	return &pairedAnchorFile{file, a}, nil
 }
 
+// openIssuerAnchor borrows the separately pinned selector until the caller
+// closes the returned anchor. The issuer supplies the path and the custody
+// transport. Neither the request nor the anchor can select the trust key.
+func (s *qualifiedSelectorFile) openIssuerAnchor(ctx context.Context, path string, fetch func(context.Context, [32]byte) (pairedCustodyProof, []byte, error)) (*pairedAnchorFile, teardownReviewSource, error) {
+	if s == nil || !s.intact() || !s.selector.valid() {
+		return nil, nil, ErrConflict
+	}
+	pins := s.selector
+	authority := pairedCustodyAuthority{Key: pins.Key, Installation: pins.Installation, Challenge: pins.Challenge, Fetch: fetch}
+	anchor, err := authority.openCurrentAnchor(ctx, path)
+	if err != nil {
+		return nil, nil, ErrConflict
+	}
+	live := func(step context.Context) bool {
+		return s.intact() && anchor.intact() && pairedCustodyLive(ctx) && pairedCustodyLive(step) &&
+			teardownExportLive(step, anchor.pins.Expected.IssuedAt, anchor.pins.Expected.ExpiresAt, time.Now().Unix())
+	}
+	if !pins.matches(anchor.pins) || !live(ctx) {
+		anchor.close()
+		return nil, nil, ErrConflict
+	}
+	refresh := authority.source(anchor.pins)
+	source := func(step context.Context) (teardownReviewScope, error) {
+		if !live(step) {
+			return teardownReviewScope{}, ErrConflict
+		}
+		scope, err := refresh(step)
+		if err != nil || !live(step) {
+			return teardownReviewScope{}, ErrConflict
+		}
+		return scope, nil
+	}
+	return anchor, source, nil
+}
+
+func (a pairedCustodyAuthority) openCurrentAnchor(ctx context.Context, path string) (*pairedAnchorFile, error) {
+	proof, err := a.refresh(ctx)
+	if err != nil {
+		return nil, ErrConflict
+	}
+	anchor, err := openPairedAnchor(ctx, path, proof.Anchor)
+	if err != nil {
+		return nil, ErrConflict
+	}
+	if !proof.matches(anchor.pins, a.Key) || !anchor.intact() || !pairedCustodyLive(ctx) {
+		anchor.close()
+		return nil, ErrConflict
+	}
+	return anchor, nil
+}
+
 // A challenge owns one file set. The issuer opens the private record before
 // recovering the reviewer and retains it through the final witness reply.
 // Neither the paths nor the locked review pin come from the requester.

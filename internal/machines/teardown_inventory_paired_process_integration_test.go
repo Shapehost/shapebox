@@ -636,6 +636,14 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 			}
 		}
 	}
+	// A replaced issuer input must stop the next scope request, even
+	// when the preceding witness supplied a valid signature.
+	if scenario == "pre-sign selector" && len(seenScopes) != 3 {
+		t.Fatal("unexpected pre-sign custody requests", len(seenScopes))
+	}
+	if input.Qualified != nil && (scenario == "late selector" || scenario == "late anchor") && len(seenScopes) != 5 {
+		t.Fatal("unexpected post-sign custody requests", len(seenScopes))
+	}
 	if (scenario == "answer" || scenario == "late scope") && len(seenScopes) != 6 {
 		t.Fatal("missing current scope comparisons")
 	}
@@ -691,8 +699,6 @@ func runPairedResponder(t *testing.T) {
 			return
 		}
 		defer retained.close()
-		s := retained.selector
-		trust = restartTrust{s.Key, s.Installation, s.Challenge}
 	}
 	var owner, reader *sql.DB
 	call := func(m restartFrame) restartFrame {
@@ -702,36 +708,32 @@ func runPairedResponder(t *testing.T) {
 		}
 		return reply
 	}
-	external := pairedCustodyAuthority{Key: trust.Key, Installation: trust.Installation, Challenge: trust.Challenge,
-		Fetch: func(_ context.Context, nonce [32]byte) (pairedCustodyProof, []byte, error) {
-			reply := call(restartFrame{Kind: "scope", Nonce: nonce})
-			if reply.Kind != "scope" {
-				return pairedCustodyProof{}, nil, ErrConflict
-			}
-			return reply.Proof, reply.Data, nil
-		}}
-	refuse := func() {
+	fetch := func(_ context.Context, nonce [32]byte) (pairedCustodyProof, []byte, error) {
+		reply := call(restartFrame{Kind: "scope", Nonce: nonce})
+		if reply.Kind != "scope" {
+			return pairedCustodyProof{}, nil, ErrConflict
+		}
+		return reply.Proof, reply.Data, nil
+	}
+	var held *pairedAnchorFile
+	var source teardownReviewSource
+	if qualified {
+		held, source, err = retained.openIssuerAnchor(ctx, in.AnchorPath, fetch)
+	} else {
+		external := pairedCustodyAuthority{Key: trust.Key, Installation: trust.Installation, Challenge: trust.Challenge, Fetch: fetch}
+		held, err = external.openCurrentAnchor(ctx, in.AnchorPath)
+		if err == nil {
+			source = external.source(held.pins)
+		}
+	}
+	if err != nil {
 		if send.Encode(restartFrame{Kind: "anchor refused"}) != nil {
 			t.Fatal("sending anchor refusal")
 		}
-	}
-	proof, err := external.refresh(ctx)
-	if err != nil {
-		refuse()
-		return
-	}
-	held, err := openPairedAnchor(ctx, in.AnchorPath, proof.Anchor)
-	if err != nil {
-		refuse()
 		return
 	}
 	defer held.close()
 	a := held.pins
-	// A partial qualified request cannot fall back to the original plan.
-	if !proof.matches(a, external.Key) || assignmentReviewExpired(ctx) || (retained == nil) != (in.Qualified == nil) || retained != nil && (!retained.intact() || !retained.selector.matches(a)) {
-		refuse()
-		return
-	}
 
 	open := func(url, role string) *sql.DB {
 		cfg, err := pgx.ParseConfig(url)
@@ -759,7 +761,6 @@ func runPairedResponder(t *testing.T) {
 			reply := call(restartFrame{Kind: "witness", Node: node, Nonce: nonce})
 			return reply.Tip, reply.Data, nil
 		}}
-	source := external.source(a)
 	issuer, restricted := NewStore(owner), NewStore(reader)
 	record, err := openPairedRecord(ctx, in.RecordPath, a.RecordPin, a.Expected)
 	files := &pairedChallengeFiles{selector: retained, record: record, source: pairedCustodyFiles{Path: in.Envelope, Reference: in.Reference, Pin: a.ReferencePin, Observation: a.Expected}, anchor: held}
