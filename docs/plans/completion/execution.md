@@ -5646,3 +5646,10 @@ S08 at `ea39b75cb` passed [24 workspace cases](../../design/upgrade-interruption
 three times. The forward adapter retains the installed profile and
 workspace through the drain and repeats the scan after revalidation.
 Live freeze and installed recovery remain open.
+
+## Separate custody challenges on 17 December
+
+INS-46 at `05fca40f0` passed [signed custody challenges](../../design/teardown-freshness.md#signed-custody-checks-on-17-december-2026)
+across reviewer restarts. All 27 race executions and six joint tests
+passed. The custodian survived reviewer exits. Retention across loss of
+the supervisor and installed apply remain unverified.
