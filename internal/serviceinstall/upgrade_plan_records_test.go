@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"testing"
 )
 
@@ -111,4 +112,95 @@ func TestUpgradePlanCanonicalRecords(t *testing.T) {
 	inv.History[parent] = upgradeHistoricalProof{f.e, f.now}
 	f.a.UpgradeAllowed = false
 	refuse(upgradeRecords(t, f, attempt))
+}
+
+// A retained rollback intent is part of the receipt chain. In particular,
+// recomputing the last digest cannot repair a foreign authorization or a
+// link that skips the last forward stage.
+func TestUpgradePlanRetainedRollbackIntent(t *testing.T) {
+	f := newUpgradeFixture(t)
+	inv := upgradeInventory{NodeID: f.a.NodeID, History: map[string]upgradeHistoricalProof{f.b.FromReceiptSHA256: {f.e, f.now}}}
+	forward := upgradeReplayFixture().Attempts[1].Stages
+	for i, name := range forward {
+		t.Run(name, func(t *testing.T) {
+			stages := append([]string{}, forward[:i+1]...)
+			attempt := upgradeReplayAttempt{Stages: append(stages, "rollback_intent"), Outcome: "rolled_back"}
+			records := upgradeRecords(t, f, attempt)
+			before := maps.Clone(records)
+			a, err := inv.verifyRecords(records)
+			if !maps.Equal(before, records) {
+				t.Fatal("mutated journal")
+			}
+			if i < 5 || i > 8 {
+				if err != ErrRecoveryRequired || a.AuthorizationID != "" {
+					t.Fatal("accepted out-of-window intent", err)
+				}
+				return
+			}
+			if err != nil || a.AuthorizationID != f.a.ID || a.Outcome != "rolled_back" || !a.ReopenAbsent || !slices.Equal(a.Stages, attempt.Stages) {
+				t.Fatal("lost rollback intent", err)
+			}
+		})
+	}
+	stages := append([]string{}, forward[:7]...)
+	records := upgradeRecords(t, f, upgradeReplayAttempt{Stages: append(stages, "rollback_intent"), Outcome: "rolled_back"})
+	const key = "rollback_intent.json"
+	for _, fault := range []string{"omitted", "unlisted", "wrong predecessor", "foreign grant", "foreign parent", "foreign plan", "wrong name", "torn", "noncanonical", "detached receipt", "failed", "completed", "extra reopen", "extra failure", "repeated", "continued"} {
+		t.Run(fault, func(t *testing.T) {
+			bad := maps.Clone(records)
+			var stage upgradeJournalStage
+			var receipt upgradeJournalReceipt
+			if !canonicalUpgradeRecord(bad[key], &stage) || !canonicalUpgradeRecord(bad["receipt.json"], &receipt) {
+				t.Fatal("invalid fixture")
+			}
+			switch fault {
+			case "wrong predecessor":
+				stage.PreviousSHA256 = hash([]byte(bad["swap_intent.json"]))
+			case "foreign grant":
+				stage.Binding.AuthorizationSHA256 = hash([]byte("other"))
+			case "foreign parent":
+				stage.Binding.FromReceiptSHA256 = hash([]byte("other"))
+			case "foreign plan":
+				stage.Binding.PlanSHA256 = hash([]byte("other"))
+			case "wrong name":
+				stage.Stage = "rolled_back"
+			}
+			bad[key] = string(upgradeJSON(t, stage))
+			switch fault {
+			case "torn":
+				bad[key] = ""
+			case "noncanonical":
+				bad[key] += "\n"
+			case "failed":
+				receipt.Outcome = "rollback_failed"
+			case "completed":
+				receipt.Outcome = "completed"
+			case "extra reopen":
+				bad["admission_reopen_intent.json"] = ""
+			case "extra failure":
+				bad["rollback_failed.json"] = "{}"
+			}
+			receipt.LastStageSHA256 = hash([]byte(bad[key]))
+			switch fault {
+			case "omitted":
+				delete(bad, key)
+			case "unlisted":
+				receipt.Stages = stages
+				receipt.LastStageSHA256 = hash([]byte(bad["swapped.json"]))
+			case "detached receipt":
+				receipt.LastStageSHA256 = hash([]byte(bad["swapped.json"]))
+			}
+			bad["receipt.json"] = string(upgradeJSON(t, receipt))
+			if fault == "repeated" || fault == "continued" {
+				next := "helper_started"
+				if fault == "repeated" {
+					next = "rollback_intent"
+				}
+				bad = upgradeRecords(t, f, upgradeReplayAttempt{Stages: append(receipt.Stages, next), Outcome: "rolled_back"})
+			}
+			if got, err := inv.verifyRecords(bad); err != ErrRecoveryRequired || got.AuthorizationID != "" || got.Stages != nil {
+				t.Fatal("invalid journal produced a projection", err)
+			}
+		})
+	}
 }

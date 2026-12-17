@@ -26,12 +26,9 @@ func inspectUpgradeBackupForms(prior upgradeReplayHistory, tail upgradeInterrupt
 // The forward reader must continue to reject this extra record.
 func checkUpgradeRollbackIntent(prior upgradeReplayHistory, tail upgradeInterruptedTail) error {
 	var intent, previous upgradeJournalStage
-	// Six to nine forward stages, the plan and the rollback intent.
-	const first = 6 + 2
-	stages := [...]string{"swap_intent", "swapped", "helper_started", "helper_verified"}
-	index := len(tail.Records) - first
-	if index < 0 || index >= len(stages) ||
-		!canonicalUpgradeRecord(tail.Records["rollback_intent.json"], &intent) || intent.Stage != "rollback_intent" {
+	// Exclude the plan and the rollback intent from the forward count.
+	predecessor := upgradeRollbackPredecessor(len(tail.Records) - 2)
+	if predecessor == "" || !canonicalUpgradeRecord(tail.Records["rollback_intent.json"], &intent) || intent.Stage != "rollback_intent" {
 		return ErrRecoveryRequired
 	}
 	tail.Records = maps.Clone(tail.Records)
@@ -41,7 +38,7 @@ func checkUpgradeRollbackIntent(prior upgradeReplayHistory, tail upgradeInterrup
 		return ErrRecoveryRequired
 	}
 	// Stage 8 can fail before the swapped record is durable.
-	raw := tail.Records[stages[index]+".json"]
+	raw := tail.Records[predecessor+".json"]
 	if !canonicalUpgradeRecord(raw, &previous) || intent.Binding != previous.Binding || intent.PreviousSHA256 != hash([]byte(raw)) {
 		return ErrRecoveryRequired
 	}
