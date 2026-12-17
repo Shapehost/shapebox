@@ -66,6 +66,7 @@ type fakeGateway struct {
 	stall       bool            // stop answering mid-stream
 	corrupt     bool            // corrupt echo, framebuffer coverage or file bytes
 	gap         bool            // terminal read answers gap
+	holdRead    chan struct{}   // hold the first post-ack read until disconnect
 	noEcho      bool            // terminal acknowledges input but never echoes it
 	noise       int             // terminal output bytes written before each echo
 	endClose    *closeSpec      // terminal/file: close used after a normal end
@@ -499,6 +500,11 @@ func (g *fakeGateway) serveTerminal(ctx context.Context, c *websocket.Conn, id s
 		case "read":
 			if f.MaxBytes < 1 || f.MaxBytes > maxRead || f.Cursor > uint64(len(output)) {
 				c.Close(4002, "invalid_message")
+				return
+			}
+			if g.holdRead != nil && seq > 1 {
+				close(g.holdRead)
+				_, _, _ = c.Read(ctx)
 				return
 			}
 			if g.readNoFlag && seq > 1 {
