@@ -890,17 +890,16 @@ manifest against these SHA-256 values before creating a live configuration.
 
 ### Current runner pins
 
-**AWAITING a separate pin update after merge.** Do not stage a new drill
-until the reviewed merge and hashes below cover reconnect persistence,
-[guest device placement](linux-user-workflow.md#guest-storage-placement)
-and the strict package installation deadline.
-The #1174 runner did not perform those checks.
+Source merge `f27da48dd1e256c37c1f8c1171bf81b0ab0068bf` (#1216) includes reconnect
+persistence, [guest device placement](linux-user-workflow.md#guest-storage-placement)
+and the strict package installation deadline. The #1174 runner did
+not perform those checks.
 
 Before staging, run `python3 -IB scripts/lab/test_m3_runner_pins.py --require-published`
 from the reviewed checkout. Stop on any failure. The [offline check](../../scripts/lab/test_m3_runner_pins.py)
 compares all six files with the current table and checks the runner
-setting in the fresh-cycle runbook. Verify the source merge ancestry
-separately. The ordinary unit tests also run while publication is pending
+setting in the fresh-cycle runbook. Verify source ancestry separately with
+`git merge-base --is-ancestor f27da48dd1e256c37c1f8c1171bf81b0ab0068bf HEAD`. The ordinary unit tests also run while publication is pending
 and do not authorize staging.
 
 Set `RUNNER_SHA256` to the first row and match `runner_sha256` in the
@@ -912,8 +911,8 @@ Require the [lifecycle and persistence evidence](linux-user-workflow.md#executab
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/persistent_user_workflow.py` | `AWAITING` |
-| `scripts/lab/test_persistent_user_workflow.py` | `AWAITING` |
+| `scripts/lab/persistent_user_workflow.py` | `8c7d41bf045426c350b3722d890a921f825d6a31902f3d9748953a35904e438e` |
+| `scripts/lab/test_persistent_user_workflow.py` | `e9803cf5e6ecfd4456eb5eea3720dea462afd38a066ef446ef87d15e54d1b7b7` |
 | `scripts/lab/desktop_fixture.py` | `c827366b8145f9fcc12d8e8649d904e7cf6ee97a175664aef66d8824bb12fa27` |
 | `scripts/lab/file_stream_browser_fixture.py` | `368a643fcaed409dfff6e3bea7e78a039aa8db3b1f83795690abd397995fa2b5` |
 | `scripts/lab/browser_machine_fixture.py` | `88ac74f66019e2a16b9352c8d4721da0d27eb53a14511f39ea8c5233d4891c95` |
