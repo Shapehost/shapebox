@@ -29,6 +29,10 @@ func TestHelperServeDrainedFleet(t *testing.T) {
 	t.Setenv("NOTIFY_SOCKET", "")
 	defer hostruntime.SetVMMExitReporter(nil)
 	dir := t.TempDir()
+	// The socket parent must be private even with the container's default umask.
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	write := func(name string, raw []byte) string {
 		t.Helper()
 		path := filepath.Join(dir, name)
