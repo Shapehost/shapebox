@@ -133,7 +133,7 @@ func sanctionHostStack(ctx context.Context, path string, owner int, now time.Tim
 	}
 	// Read back exactly what the node agent will read.
 	back, e := hoststack.ReadBaseline(path, owner)
-	if e != nil || back == nil || back.StackSHA256 != b.StackSHA256 {
+	if e != nil || back == nil || *back != b {
 		return r, errors.New("host stack baseline read-back mismatch")
 	}
 	r.SanctionedAt = b.SanctionedAt
@@ -237,6 +237,9 @@ func sanctionInstalledHostStack(ctx context.Context, p Plan, expected *sanctionE
 		func(ctx context.Context) (hoststack.Stack, error) { return hostruntime.ObserveHostStack(ctx, profile) },
 		func(ctx context.Context) error { return runtimeUpgradePreflight(ctx, profile.Workspace) },
 		func(path string, b hoststack.Baseline) error {
+			if expected != nil {
+				return hoststack.CreateBaseline(path, b, int(UID), int(GID))
+			}
 			return hoststack.WriteBaseline(path, b, int(UID), int(GID))
 		})
 }
