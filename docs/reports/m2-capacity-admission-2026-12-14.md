@@ -139,7 +139,9 @@ cleanup receipts.
 ### Restore queued behind another snapshot's deletion
 
 The [concurrent restore test](../../internal/machines/scheduling_snapshot_capacity_integration_test.go)
-used a stopped source and two separate pairs on one node at `ad7742973`.
+used a stopped source and two separate pairs on one node. The store
+at the original revision `ad7742973` matches the tree at `e1b7b32cd`.
+The concurrent fixture landed separately in `128dff02d`.
 The node had 512 MiB available and the fork needed 768 MiB. The test
 paused deletion of one pair at the outbox insert after the reservation
 update. PostgreSQL reported both the deletion waiting on the test lock

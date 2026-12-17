@@ -875,8 +875,16 @@ until the reviewed merge and hashes below cover reconnect persistence,
 and the strict package installation deadline.
 The #1174 runner did not perform those checks.
 
+Before staging, run `python3 -IB scripts/lab/test_m3_runner_pins.py --require-published`
+from the reviewed checkout. Stop on any failure. The [offline check](../../scripts/lab/test_m3_runner_pins.py)
+compares all six files with the current table and checks the runner
+setting in the fresh-cycle runbook. Verify the source merge ancestry
+separately. The ordinary unit tests also run while publication is pending
+and do not authorize staging.
+
 Set `RUNNER_SHA256` to the first row and match `runner_sha256` in the
-result. Check both imports and run `python3 -B -m unittest discover -s
+result. Check the two direct imports and their two indirect dependencies,
+then run `python3 -B -m unittest discover -s
 scripts/lab -p test_persistent_user_workflow.py` with the run interpreter.
 Use the [current executor table](#current-executor-pins).
 Require the [lifecycle and persistence evidence](linux-user-workflow.md#executable-persistent-user-acceptance).
@@ -887,3 +895,5 @@ Require the [lifecycle and persistence evidence](linux-user-workflow.md#executab
 | `scripts/lab/test_persistent_user_workflow.py` | `AWAITING` |
 | `scripts/lab/desktop_fixture.py` | `c827366b8145f9fcc12d8e8649d904e7cf6ee97a175664aef66d8824bb12fa27` |
 | `scripts/lab/file_stream_browser_fixture.py` | `368a643fcaed409dfff6e3bea7e78a039aa8db3b1f83795690abd397995fa2b5` |
+| `scripts/lab/browser_machine_fixture.py` | `88ac74f66019e2a16b9352c8d4721da0d27eb53a14511f39ea8c5233d4891c95` |
+| `scripts/lab/linux_product_fixture.py` | `f35a8a37c95a0e844ca87c2437d2b68edd0e5c9ceaf252108434b894ad6fc0e4` |
