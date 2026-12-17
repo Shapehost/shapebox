@@ -5723,3 +5723,11 @@ S04 at `42f8e1873` passed [three Linux persistence runs and six joint tests](../
 A second process resumed the saved challenge without another ticket.
 The locked comparison used actual client bytes from private fixture
 storage. Installed custody, fresh helper authorization and apply remain open.
+
+## Qualified issuer restart on 17 December
+
+S04 at `46a01c60e` passed [the restarted issuer comparison](../../design/teardown-freshness.md#qualified-issuer-restart-on-17-december-2026).
+The issuer recomputed the enrollment digest in the snapshot that checks
+both administrators. Missing original custody stopped the comparison
+even with a qualified envelope. Independent installed custody and apply
+remain open.

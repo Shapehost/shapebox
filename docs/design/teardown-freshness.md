@@ -638,3 +638,38 @@ enrolled bytes before unlocking. The helper replayed a recorded grant.
 A fresh authorization from the installed helper and control plane,
 direct review of the service's own saved state and installed apply remain
 open. No retained installation took part.
+
+## Qualified issuer restart on 17 December 2026
+
+At `46a01c60e` the issuer recomputed the approved enrollment digest in
+the same repeatable-read snapshot as the qualified client comparison and
+the two administrator checks. It used the original installation pin, the
+ticket pool and request key hashes, expiry and consumption times and the
+unrevoked node state. The client's qualification request key is separate
+from the ticket request key. Replacing an accepted qualification within
+the same epoch still required a new enrollment digest.
+
+In the cold joint test, a new process received the enrollment pin through
+a separate supervisor descriptor. The challenge carried the client's
+public observation. The supervisor checked the original plan commitment
+on each scope read. The issuer reopened the qualified custody envelope,
+reference, anchor and signed export. A successful answer required ten
+witness challenges and six custody scope requests. The Linux reviewer
+verified the qualified response while holding the original DATA lock.
+
+The test refused a missing enrollment, client or original custody file,
+a changed client sequence and administrator demotion. Replacing the
+reference before signing, losing the envelope after signing or changing
+the installation at the last scope check prevented disclosure. Restoring
+the original evidence allowed a new challenge.
+
+PostgreSQL 16.16 passed three shuffled race runs of the qualified client
+test with 21 negative cases per run. Separate race tests passed for
+enrollment, paired history, issuer restart and ordinary handoff.
+All six joint tests passed in 48.597 seconds with race detection on the
+PostgreSQL side. Linux ARM64 integration vet, historical qualification
+reader checks, four administrator guards and two message tests passed.
+
+The fixture supervisor still provisioned the trust selector. The real
+deployment needs independent custody and a fresh check through installed
+apply. No inventory-backed apply or archive change was authorized.
