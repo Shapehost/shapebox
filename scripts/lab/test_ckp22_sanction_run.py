@@ -30,13 +30,9 @@ class Relocated(unittest.TestCase):
         self.put(NODE_FILE, node)
         plan = fixture.encode(fixture.plan(fixture.DATA, node))
         self.put(PLAN, plan)
-        stack = dict(version=1, architecture='amd64', host_id_sha256='1'*64, kernel='test',
-                     cpu_fingerprint_sha256='2'*64, firecracker_sha256='3'*64, jailer_sha256='4'*64)
-        self.stack = fixture.digest(b'agents-cloud-host-stack-v1\n' + json.dumps(stack, separators=(',', ':')).encode())
+        self.set_stack('test')
         self.baseline = self.root / fixture.DATA[1:] / 'service-agent/host-stack-baseline.json'
         self.baseline.parent.mkdir(parents=True, mode=0o700)
-        self.record = fixture.encode(dict(version=1, source='vmctl-node-host-stack-sanction', stack=stack,
-                                          stack_sha256=self.stack, sanctioned_at=fixture.TIME))
         self.calls = self.root / 'calls'
         self.plan_sha = fixture.digest(plan)
         self.script = fixture.SOURCE.read_text()
@@ -52,6 +48,16 @@ class Relocated(unittest.TestCase):
                 ('st.st_gid == AGENT', 'st.st_gid == os.getgid()')]:
             self.assertIn(before, self.script)
             self.script = self.script.replace(before, after)
+
+    def set_stack(self, kernel, architecture='amd64', kernel_json=None):
+        stack = dict(version=1, architecture=architecture, host_id_sha256='1'*64, kernel=kernel,
+                     cpu_fingerprint_sha256='2'*64, firecracker_sha256='3'*64, jailer_sha256='4'*64)
+        body = json.dumps(stack, separators=(',', ':'), ensure_ascii=False)
+        if kernel_json is not None:
+            body = body.replace(json.dumps(kernel, ensure_ascii=False), kernel_json)
+        self.stack = fixture.digest(b'agents-cloud-host-stack-v1\n' + body.encode())
+        self.record = fixture.encode(dict(version=1, source='vmctl-node-host-stack-sanction', stack=stack,
+                                          stack_sha256=self.stack, sanctioned_at=fixture.TIME))
 
     def put(self, path, raw, mode=0o600):
         target = self.root / path
@@ -97,6 +103,34 @@ class Relocated(unittest.TestCase):
                     '--expect-status', expected, '--expect-stack-sha256', self.stack]
             self.assertEqual(self.calls.read_text().splitlines(), args + (['--disarm'] if mode == 'disarm' else []))
             self.calls.unlink()
+
+    def test_go_stack_encoding(self):
+        # The file may use ASCII escapes, but the digest uses Go's UTF-8
+        # and HTML-safe encoding in the original hoststack.Stack field order.
+        kernel = 'Linux café <build&test>\u2028next\u2029line'
+        self.set_stack(kernel, kernel_json=r'"Linux café \u003cbuild\u0026test\u003e\u2028next\u2029line"')
+        for mode in ('arm', 'unchanged'):
+            result = self.invoke(mode)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)['receipt']['stack_sha256'], self.stack)
+
+    def test_kernel_limit_counts_utf8_bytes(self):
+        self.set_stack('é' * 256)
+        result = self.invoke('arm')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_invalid_or_mismatched_stack_refused_before_dispatch(self):
+        for kernel, arch in [('test', 'arm64'), ('é' * 256 + 'a', 'amd64'), ('', 'amd64'),
+                             (' leading', 'amd64'), ('trailing\u2003', 'amd64'), ('a\x1fb', 'amd64'),
+                             ('a\x7fb', 'amd64'), ('a\x9fb', 'amd64'), ('a&b', 'amd64')]:
+            with self.subTest(kernel=kernel, arch=arch):
+                # For a&b, deliberately hash the literal ampersand instead of Go's escape.
+                self.set_stack(kernel, arch)
+                self.put(self.baseline, self.record, 0o400)
+                self.assertEqual(self.invoke('unchanged').returncode, 2)
+                self.assertFalse(self.calls.exists())
+                self.assertFalse((self.root / 'root' / (RUN + '-unchanged.attempt')).exists())
+                self.baseline.unlink()
 
     def test_preconditions_do_not_invoke_cli(self):
         for key in ('RUN', 'MODE', 'NODE', 'DATA', 'BOOT_ID', 'PLAN_SHA', 'SHAPEBOX_CLI_SHA', 'LAB_CONFIRM'):

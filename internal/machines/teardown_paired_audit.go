@@ -30,8 +30,9 @@ func (p teardownEnrollmentPin) matchesColdPairs(tip teardownAssignmentAnchor, ro
 	if err != nil || len(machines) != len(e.Owners) || len(captures) != len(e.snapshotResults) {
 		return false
 	}
-	// Never credit a cold-only review when checkpoint activity names
-	// a reviewed machine or the node reports a warm operation for another owner.
+	// Match the exclusions in teardownOwnerDeletion. An admission may name
+	// a reviewed machine even when the actor is a user. A report from this
+	// node can also reveal activity for an owner absent from the review.
 	for _, r := range rows {
 		if r.Action == "node.revoke" && r.TargetID == p.NodeID {
 			var revoke struct {
@@ -55,8 +56,23 @@ func (p teardownEnrollmentPin) matchesColdPairs(tip teardownAssignmentAnchor, ro
 				return false
 			}
 		}
-		if r.Action != "machine.suspend" && r.Action != "machine.resume" && !strings.HasPrefix(r.Action, "checkpoint.") {
+		switch r.Action {
+		case "publication.restore":
+			// Restore admissions identify the machine only in details.
+			var d struct {
+				MachineID string `json:"machine_id"`
+			}
+			if r.TargetKind != "publication" || !decodeAssignmentObject(r.Details, &d) ||
+				!commandID.MatchString(d.MachineID) || machines[d.MachineID] != nil {
+				return false
+			}
 			continue
+		case "machine.suspend", "machine.resume", "reboot.retire", "reboot.collect", "reboot.collect.repair",
+			"publication.restore.abort", "publication.restore.failed":
+		default:
+			if !strings.HasPrefix(r.Action, "checkpoint.") {
+				continue
+			}
 		}
 		if r.ActorKind == "node" && r.ActorID == p.NodeID || machines[r.TargetID] != nil {
 			return false

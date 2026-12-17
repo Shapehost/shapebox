@@ -5766,3 +5766,26 @@ suite and both machines vet configurations passed.
 The two schemas modeled divergence. The signer and its independent
 generation record were fixtures. L17 still requires deployed custody,
 replica coordination and installed browser and gateway qualification.
+
+### Installation history review on 17 December 2026
+
+INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
+The focused PostgreSQL 16.16 race suite passed 42 executions. Five Linux
+ARM64 tests passed three times, along with both vet checks, four audit
+guards, the paired message test and five decoder evidence tests.
+Installed review and apply remain open. No retained history changed.
+
+## Inventory and customer isolation on 17 December
+
+At `83a3ebcc7` the [two-host comparison](../../runbooks/lw18-preinstall-inventory.md)
+rejected ambiguous top-level device types. Four spare drive cases had
+passed without a serial comparison. All 29 inventory tests passed after
+the change, including the loop device checks. No physical independence
+or admission decision follows from an offline comparison.
+
+At `189c99f98` the [certificate comparison](../../design/customer-preview-domains.md#offline-certificate-name-comparison)
+refused overlapping dashboard names that previously passed with separate
+keys. Preview origin tests passed three shuffled race runs. Four
+PostgreSQL 16.16 race tests passed for proof consumption, HTTP session
+boundaries, discovery and revocation, and the [independent client](../../design/independent-client-review.md#terminal-and-preview-combinations-on-16-december).
+Installed DNS, TLS and client qualification remain open.
