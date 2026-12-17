@@ -158,12 +158,38 @@ come from an earlier release or a different pair. For tier 2, check A
 and B against the selected release, original inventories and receipts.
 
 To check the selected pair, wrap the same array in an object with exactly
-two fields, `runs` (the array) and `selection`. Supply exactly `host_a`,
-`host_b`, `profile`, `release` and `harness` in `selection`, using the same
-opaque references as the rows and two distinct host aliases. Only this
-form adds `selected_linux_disk_100_complete_host_count`. It counts each
-selected alias once if it has a complete Linux disk run matching all three
-configuration references. All other totals still cover the entire ledger.
+two fields, `runs` (the array) and `selection`. Supply `host_a`, `host_b`,
+`profile`, `release` and `harness` in `selection`, using the same opaque
+references as the rows and two distinct host aliases. This form adds
+`selected_linux_disk_100_complete_host_count`. It counts each selected
+alias once if it has a complete Linux disk run matching all three
+configuration references.
+
+To review Android on host B, add the optional `android` object inside
+`selection`. Supply exactly its own `profile`, `release` and `harness`.
+For example, the following selection reviews separate Linux and Android
+profiles on the same pair.
+
+```json
+{
+  "host_a": "A", "host_b": "B",
+  "profile": "desktop", "release": "linux-n", "harness": "disk-n",
+  "android": {"profile": "mobile", "release": "android-n", "harness": "cycles-n"}
+}
+```
+
+Only this option adds the following two results. Both require the selected
+host B and all three Android references.
+
+- `selected_android_2_complete` requires a complete two-cycle run with
+  cold readiness and cleanup.
+- `selected_android_100_after_2_complete` also requires a separate complete
+  100-cycle run later in the ledger. A later pilot cannot supply evidence
+  for an earlier long run.
+
+The remaining totals cover the entire ledger. Review every failure and
+interruption even if another run completed. Verify order against the
+original timestamps.
 
 The summary cannot authenticate receipts, establish coverage on either
 host, admit hardware or qualify any campaign.

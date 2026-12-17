@@ -130,6 +130,64 @@ class Campaigns(unittest.TestCase):
         check(rows, 1)
         check(rows + [dict(second, rerun_of='old'), repeat], 2)
 
+    def test_selected_android_order_and_context(self):
+        pair = dict(host_a='private-A', host_b='private-B', profile='desktop',
+                    release='release-n', harness='commit-a')
+        android = dict(profile='private-mobile', release='private-build', harness='private-harness')
+        pilot = row('android_2', 'cold', host=pair['host_b'], **android)
+        full = row('android_100', 'full', host=pair['host_b'], **android)
+
+        def check(rows, short_ok, long_ok):
+            disk = self.invoke(dict(selection=pair, runs=rows), True)
+            self.assertNotIn('selected_android_2_complete', disk)
+            self.assertNotIn('selected_android_100_after_2_complete', disk)
+            result = self.invoke(dict(selection=dict(pair, android=android), runs=rows), True)
+            self.assertIs(result.pop('selected_android_2_complete'), short_ok)
+            self.assertIs(result.pop('selected_android_100_after_2_complete'), long_ok)
+            self.assertEqual(result, disk)
+
+        disk = row('linux_disk_100', 'disk', host=pair['host_b'])
+        check([disk], False, False)
+        check([pilot, disk, full], True, True)
+        check([full], False, False)
+        check([full, pilot], True, False)
+        check([full, pilot, dict(full, run='fresh', assertions='proof-fresh')], True, True)
+        for field in ('host', 'profile', 'release', 'harness'):
+            with self.subTest(field=field):
+                other = {field: pair['host_a'] if field == 'host' else pair[field]}
+                check([dict(pilot, **other), dict(full, **other)], False, False)
+                check([dict(pilot, **other), full], False, False)
+                check([pilot, dict(full, **other)], True, False)
+
+        for change in (dict(cold_ready=False), dict(cleanup_ok=False),
+                       dict(passed=1, failed=1), dict(passed=1, unverified=1)):
+            check([dict(pilot, failure='incident', **change), full], False, False)
+        check([pilot, dict(full, cleanup_ok=False, failure='cleanup')], True, False)
+        split = [row('android_100', run, host=pair['host_b'], attempted=50, passed=50,
+                     failure='interrupted', **android) for run in ('part1', 'part2')]
+        check([pilot, *split], True, False)
+
+    def test_selected_android_input_refusals(self):
+        android = dict(profile='private-mobile', release='release-n', harness='commit-a')
+        pair = dict(host_a='A', host_b='B', profile='desktop', release='release-n',
+                    harness='commit-a')
+        runs = [row('linux_disk_100', 'disk')]
+
+        def reject(value):
+            self.invoke(dict(selection=dict(pair, android=value), runs=runs))
+
+        for bad in (None, False, [], 'private', {}, dict(android, host='B')):
+            reject(bad)
+        for field in android:
+            with self.subTest(field=field):
+                missing = android.copy()
+                del missing[field]
+                reject(missing)
+                for bad in (None, True, [], '', 'UNKNOWN', 'private/path', 'x' * 129):
+                    reject(dict(android, **{field: bad}))
+        raw = json.dumps(dict(selection=dict(pair, android=android), runs=runs)).encode()
+        self.invoke(raw.replace(b'"private-mobile"', b'"private-mobile","profile":"other"'))
+
     def test_selected_disk_input_refusals(self):
         selection = dict(host_a='private-A', host_b='private-B', profile='desktop',
                          release='release-n', harness='commit-a')

@@ -72,14 +72,21 @@ def review(stream):
         rows = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
     except (ValueError, RecursionError):
         raise ValueError('invalid JSON or duplicate field') from None
-    selection = None
+    selection = android_context = None
     if type(rows) is dict:
         require(rows.keys() == {'selection', 'runs'}, 'invalid ledger envelope')
         selection, rows = rows['selection'], rows['runs']
+        required = {'host_a', 'host_b', *CONFIGURATION}
         require(type(selection) is dict
-                and selection.keys() == {'host_a', 'host_b', *CONFIGURATION}
-                and all(reference(value) for value in selection.values())
+                and required <= selection.keys() <= required | {'android'}
+                and all(reference(selection[key]) for key in required)
                 and selection['host_a'] != selection['host_b'], 'invalid pair selection')
+        if 'android' in selection:
+            android = selection['android']
+            require(type(android) is dict and android.keys() == set(CONFIGURATION)
+                    and all(reference(value) for value in android.values()),
+                    'invalid Android selection')
+            android_context = (selection['host_b'], *configuration_key(android))
     require(type(rows) is list and rows, 'expected a nonempty array')
     runs, assertions = {}, set()
     complete, contexts = set(), set()
@@ -87,6 +94,7 @@ def review(stream):
     # Distinct aliases alone cannot establish physical independence.
     disk_hosts = set()
     disk_hosts_by_context = {}
+    android_after_pilot = False
     incomplete = undiagnosed = missing_context = 0
     for number, row in enumerate(rows, 1):
         try:
@@ -111,6 +119,10 @@ def review(stream):
         if campaign in FIRST and (FIRST[campaign], context) not in contexts:
             missing_context += 1
         if finished:
+            # A later pilot cannot validate an earlier 100-cycle run.
+            if (campaign == 'android_100' and context == android_context
+                    and ('android_2', context) in contexts):
+                android_after_pilot = True
             contexts.add((campaign, context))
             complete.add(campaign)
             if campaign == 'linux_disk_100':
@@ -130,6 +142,9 @@ def review(stream):
         pair = {selection['host_a'], selection['host_b']}
         matching = disk_hosts_by_context.get(configuration_key(selection), set())
         result['selected_linux_disk_100_complete_host_count'] = len(pair & matching)
+    if android_context is not None:
+        result['selected_android_2_complete'] = ('android_2', android_context) in contexts
+        result['selected_android_100_after_2_complete'] = android_after_pilot
     return result
 
 

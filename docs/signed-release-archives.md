@@ -167,6 +167,11 @@ done
 
 ### Optional offline Go build information check
 
+The [Linux AMD64 CI job](ci.md#linux-amd64-archive-test) requires this
+comparison for its disposable signed archive. It uses both the archive
+and the module cache. The job fails if a required ZIP is missing, even
+when the extracted module directory still exists.
+
 After verifying and extracting the archive, run this check in the local
 source repository. Supply a trusted Go 1.27.3 executable outside the
 extraction, with an absolute path ending in `go`. Use a private, quiescent

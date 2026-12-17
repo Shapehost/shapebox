@@ -5173,6 +5173,15 @@ release. The extracted comparison for `87927b25b` matched all fields
 outside the input description. All 67 source comparison tests and
 21 guest inventory tests passed on Python 3.11 through 3.13.
 
+### L01H observer comparison on 17 December
+
+At `9b970b5a4`, [both format 4 observers](../../reports/format4-lab-payloads-2026-12-15.md#l01h-report-presence-and-baseline-reads)
+distinguished missing and invalid host stack reports in PostgreSQL 16.16.
+Two control-plane tests passed. Each of two Python interpreters passed
+nine fixture tests and six pin tests. The original observer stays frozen.
+L01H still needs independent pins, stack-change and restore tooling,
+an approved installation and an isolated window.
+
 ### Custody file comparison on 17 December 2026
 
 At `f91cbeec5` the [recovery reader](../../reports/joint-inventory-2026-12-16.md#changes-during-custody-recovery)
@@ -5217,6 +5226,30 @@ checks, preview store tests and role-split backup and restore. The
 temporary databases stopped. Eleven selected gateway, origin and relay
 tests passed three race runs. No public DNS change, live gateway or
 browser qualification was involved. L17 remains open.
+
+## Selected Android campaign evidence on 17 December
+
+At `5f36441fe` the [cycle checker](../../lab-qualification-report-template.md#optional-offline-check-of-cycle-rows)
+reported the selected host B pilot separately from a later complete
+100-cycle run. The old checker rejected the new optional selection.
+All 14 tests passed on Python 3.9 and 3.12. Runs on another host, a
+different mobile configuration, a later pilot and two partial runs
+could not establish the ordered pair. The fixtures used synthetic rows
+and opened no receipts. Android node qualification, registration and
+installed cycles remain open.
+
+## Linux archive dependency checks on 17 December
+
+At `dd619cbf6` the [CI extraction check](../../ci.md#linux-amd64-archive-test)
+requires the same manifest bytes in both companion receipts before it
+compares embedded Go dependencies and licence text. Ten extraction tests
+and 66 release source tests passed on each of Python 3.9 and 3.12.
+The shell script passed syntax checking. The new comparison function
+also streamed the retained archives from `099cfea86` and `87927b25b`
+against their previously recorded manifest digests. Each matched five
+programs, 24 module ZIPs and 28 licence attributions across 12 distinct
+texts. This replay used retained metadata. The native Linux CI run on
+the change, production signing and public distribution remain separate.
 
 ### Installation history review on 17 December 2026
 

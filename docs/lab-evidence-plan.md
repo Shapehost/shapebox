@@ -181,8 +181,8 @@ named in the cell.
 The CKP-22 host-stack guard drill (audit slice C6, I4: "a real stack change
 on an installed node") runs on install A after LW1. It is not an LW window of
 its own. Its runbook, [CKP-22 host-stack drill](runbooks/ckp22-host-stack-drill.md)
-(NOT DRILLED, [#847](https://github.com/Shapehost/shapebox/pull/847)), and its read-only observer are audit slice C6. Its
-sanction and stack-change payloads (G2, G3) are MISSING.
+(NOT DRILLED, [#847](https://github.com/Shapehost/shapebox/pull/847)), and its read-only observer are audit slice C6.
+The [G2 candidate](runbooks/ckp22-sanction-review.md) passed offline tests. Independent review, published pins for the merged payload and tests, and G3 change and restore tooling remain open. L01H stays on hold.
 
 ### Groups B to E
 

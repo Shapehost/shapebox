@@ -45,7 +45,13 @@ test key and cached dependencies. The bootstrap verifier checks the
 companion before execution. The companion must verify the archive,
 refuse extraction with the wrong version without leaving a tree and
 extract the correct version. The test compares the extracted companion,
-licence and notice byte for byte. It removes its temporary directory on
+licence and notice byte for byte. Using the manifest bytes from both
+receipts, it streams the same archive and checks each program’s embedded
+Go dependencies against its SPDX document, the notices and the checkout’s
+`go.sum`. It also compares licence text with the pinned Go toolchain and
+the cached module ZIPs offline. Missing inputs fail the job.
+
+The test removes its temporary directory on
 exit and publishes no artifacts. A pass applies to that checkout only.
 Independent reproducibility, production signing and installation remain
 separate requirements.
@@ -96,7 +102,7 @@ commands passed on the lab host:
 | --- | --- | --- |
 | GitHub sets `HOME=/github/home`, a bind mount owned by the runner's uid 1001 | Every checkpoint store fixture under `$HOME` (`checkpoint store requires exact protected artifacts`, `smoke recovery required`); hostruntime's `TestMain` names `HOME` as the unmet precondition | `HOME=/root` in every Go job, which is root's own `0700` directory, as on the lab host |
 | The checkout belongs to uid 1001, not the container's root, so `git` calls it "dubious ownership" (the lab runner copies a tarball without `.git`, so nothing is stamped there) | `TestHostPathInventoryGuard`: its analyzer runs `go list -export` with `GOFLAGS` cleared, and VCS stamping fails (`error obtaining VCS status: exit status 128`) | `git config --global --add safe.directory "$GITHUB_WORKSPACE"` after checkout |
-| The integration matrix needs a WAL cap and synchronous writes | The default 1 GB of WAL filled the 900 MB tmpfs. Disabling fsync made the two-administrator inventory export and successor tests refuse the audit commit. | The matrix sets `POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=on`. The TCP health check excludes the socket-only init server. The checks exercise PostgreSQL settings on tmpfs and cannot establish persistence after power loss. |
+| The integration matrix needs a WAL cap and synchronous writes | The default 1 GB of WAL filled the 900 MiB tmpfs. Even with the WAL target, [the machines job](https://github.com/Shapehost/shapebox/actions/runs/50034949626/job/154242028508) ran out of space during migration 88 (SQLSTATE 53100). Disabling fsync made the two-administrator inventory export and successor tests refuse the audit commit. | The machines job allows 1536 MiB for PostgreSQL data. Other matrix jobs retain 900 MiB. The matrix sets `POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=on`. The TCP health check excludes the socket-only init server. The checks exercise PostgreSQL settings on tmpfs and cannot establish persistence after power loss. |
 
 ## Jobs
 

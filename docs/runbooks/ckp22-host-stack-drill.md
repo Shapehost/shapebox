@@ -30,7 +30,7 @@ CKP-22 drill)".
 | A held resume: the CP refuses a RAM-checkpoint resume with `409` `host_stack_changed` or `host_stack_unverified`, and the machine stays `suspended`, not `resume_refused` | The register's other "Remaining" items: an already admitted transition resume, a suspension or resume inside one heartbeat of a change, idle and max-runtime suspension while the guard holds |
 | The suspension refusal while the guard holds | A microcode change (see [Variants](#variants)) |
 | Variant F: restore of the sanctioned stack, then the held resume completes with its RAM state | Any cross-host case (I6, M5-06) |
-| Variant K: a real kernel change (`changed_fields` `["kernel"]`), `--disarm` (`unbaselined`), then the CP's generation refusal of the stranded resume (`409` `no_capacity`, `VA` stays `suspended`), then the typed deletion of the stranded checkpoint (K.5b) | The explicit cold restart of the held machine. After a reboot none exists: the resume stays refused and nothing is recorded, so cold recovery cannot start (see [K.5](#k-variant-k-kernel-two-reboots)). The same-boot cold restart (a CPU identity change without a reboot) is source-tested only (`TestCheckpointResumeAfterSameBootGenerationChangeRecoversCold`) and not drillable here (see [Variants](#variants)). Old-boot checkpoint recovery after a reboot (the [multi-generation reboot contract](../design/multi-generation-reboot-contract.md), steps 3+) |
+| Variant K: a real kernel change (`changed_fields` `["kernel"]`), `--disarm` (`disarmed` receipt, then `unbaselined` observation), then the CP's generation refusal of the stranded resume (`409` `no_capacity`, `VA` stays `suspended`), then the typed deletion of the stranded checkpoint (K.5b) | The explicit cold restart of the held machine. After a reboot none exists: the resume stays refused and nothing is recorded, so cold recovery cannot start (see [K.5](#k-variant-k-kernel-two-reboots)). The same-boot cold restart (a CPU identity change without a reboot) is source-tested only (`TestCheckpointResumeAfterSameBootGenerationChangeRecoversCold`) and not drillable here (see [Variants](#variants)). Old-boot checkpoint recovery after a reboot (the [multi-generation reboot contract](../design/multi-generation-reboot-contract.md), steps 3+) |
 
 ## Variants
 
@@ -63,7 +63,7 @@ records the CP's refusal and then the one typed route that remains, deletion
 
 | ID | Prerequisite | Who | Notes |
 |---|---|---|---|
-| P-1 | LW1 passed: release N on lab02, node Ready, automatic qualification | delegate | release N must contain #664 (`ba12c58f`). `REV_S4` (`1931f0d5`) does not, so the step-5 installation cannot run this drill |
+| P-1 | LW1 passed: release N on lab02, node Ready, automatic qualification | delegate | Release N must contain #664 (`ba12c58f`) and the [conditional sanction CLI](ckp22-sanction-review.md). `REV_S4` (`1931f0d5`) lacks the guard, so the step-5 installation cannot run this drill |
 | P-2 | The protected concrete plan install A was applied from, with its path and SHA-256 from the LW1 D receipt | delegate | `host-stack-sanction --plan` takes "the same protected plan as service-apply" (`cmd/shapebox/host_stack.go`) |
 | P-3 | Only fixture machines exist on lab02 for the whole drill | delegate | F makes the node unverified for every machine; K reboots lab02 |
 | P-4 | Legacy observer pinned. Format 4 on hold ([pins](#pins-of-the-ckp-22-payloads)) | delegate drafts, independent review | require a merged pins PR and matching observer and test hashes |
@@ -307,8 +307,9 @@ The [M3 fresh cycle stop conditions](m3-lab02-fresh-cycle.md#conventions-for-eve
 apply. In addition, stop, keep every file and report when:
 
 - a non-fixture machine exists on lab02;
-- the sanction writes a baseline while a RAM checkpoint exists, or `--disarm`
-  reports anything other than `disarmed` or `unbaselined`;
+- the sanction writes a baseline while a RAM checkpoint exists, or the K.4
+  receipt fails to show `disarmed` with B’s digest in `previous_stack_sha256`.
+  The observer should report `unbaselined` after the next heartbeat.
 - `decision.agree` stays `false` for more than two heartbeats;
 - a refused resume leaves `VA` `resuming` or `resume_refused` while the guard
   holds, or any checkpoint is deleted, moved or altered by the guard;
@@ -325,14 +326,20 @@ apply. In addition, stop, keep every file and report when:
 
 ## Evidence to keep
 
-Per step: the UTC time, the observer JSON, the plan JSON, the `shapebox user
-machines` JSON, and each refused request's status code and body. Once: the
-two sanction receipts and the disarm receipt, the H-C22 text, the staged
-file's SHA-256 (F), the two kernels' package versions and `/boot` names (K),
-both boot IDs, the continuity markers before and after F.5, the K.5
-refusal's status code and body, the K.5b deletion's request, body and final
-`VA` state, and the
-parent comparison before and after.
+For each step, keep the UTC time, observer JSON, plan JSON, `shapebox user
+machines` JSON and each refused request's status code and body.
+
+- Keep the H-C22 authorization and the parent comparison before and after
+  the drill. Retain the G2 `arm` and `unchanged` receipts from B and all
+  [attempt markers](ckp22-sanction-review.md) through handback. Account
+  for every marker in the cleanup review.
+- For F, keep the staged file's SHA-256 and the continuity markers before
+  and after F.5.
+- For K, keep the K.4 `disarm` and K.7 `rearm` receipts, both kernels'
+  package versions and `/boot` names, and the boot IDs before K, on the
+  alternate kernel and after returning to the sanctioned kernel. Keep the
+  K.5 refusal's status code and body and the K.5b deletion request,
+  response body and final `VA` state.
 
 ## Teardown
 
@@ -342,6 +349,7 @@ parent comparison before and after.
    false`), the staged file removed. K: lab02 on the sanctioned kernel.
 3. The guard armed and `sanctioned` (K.7), or, if K was not run, as B left it.
 4. Parent comparison: equal.
+5. Requalify the installation before sharing it with another run.
 
 ## Gaps before this drill can run
 
@@ -354,8 +362,10 @@ parent comparison before and after.
   block the drill.
 - **G2 sanction payload remains unpinned.** The [offline candidate](ckp22-sanction-review.md)
   binds the mode, node and run to the confirmation. It checks the P-2 file
-  digest and invokes the conditional command once per phase. Independent
-  pins and installed proof remain open.
+  digest and invokes the conditional command once per phase. After the
+  source merges, independently review and publish hashes for
+  `scripts/lab/ckp22_sanction.sh`, `scripts/lab/test_ckp22_sanction.py`
+  and `scripts/lab/test_ckp22_sanction_run.py`. Installed proof remains open.
 - **G3: stack-change payloads. MISSING.** F mode: stage the H-C22 file, then
   one read-only bind mount over the profile's Firecracker path, recorded with
   `O_EXCL` before the mount; a restore mode that unmounts once and checks the

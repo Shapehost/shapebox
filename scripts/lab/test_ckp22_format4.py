@@ -1,5 +1,6 @@
 """CKP-22 format 4 candidate. Run only on a relocated tree with fake commands."""
 
+import json
 import subprocess
 import sys
 import unittest
@@ -20,6 +21,19 @@ def systemctl(load):
     return old.FAKE_SYSTEMCTL.replace('ActiveState=active', 'LoadState=' + load + r'\nActiveState=active')
 
 
+class Fixture(old.Fixture):
+    def cp(self, host_stack, node=True, machines=None, *, present=None):
+        super().cp(host_stack, node, machines)
+        if node:
+            path = self.fake / 'rows.txt'
+            rows = path.read_text().splitlines()
+            i = next(i for i, line in enumerate(rows) if line.startswith('{'))
+            result = json.loads(rows[i])
+            result['node']['host_stack_present'] = host_stack is not None if present is None else present
+            rows[i] = json.dumps(result)
+            old.write(path, '\n'.join(rows) + '\n')
+
+
 class Format4(unittest.TestCase):
     def setUp(self):
         self.original = observer.SOURCE.read_bytes()
@@ -37,7 +51,9 @@ class Format4(unittest.TestCase):
             text = observer.derive(self.original, data).decode('ascii')
             self.assertEqual(subprocess.run([old.BASH, '-n'], input=text, text=True).returncode, 0)
             with self.subTest(data=data), patch.object(old, 'payload_text', return_value=text):
-                self.assertEqual(old.sql_text(), sql)
+                presence = "   'host_stack_present', (n.capabilities->'host_stack') IS NOT NULL,\n"
+                self.assertEqual(old.sql_text().count(presence), 1)
+                self.assertEqual(old.sql_text().replace(presence, ''), sql)
                 old.Text.test_sql_is_one_read_only_transaction_and_node_is_a_variable(self)
                 old.Text.test_shell_part_has_no_mutating_command(self)
                 old.Text.test_python_body_writes_nothing_and_opens_no_socket(self)
@@ -50,12 +66,69 @@ class Format4(unittest.TestCase):
 
     def fixture(self, data):
         state = data + '/service-agent'
-        f = old.Fixture(self, state)
+        f = Fixture(self, state)
         target = f.root / 'etc/shapebox-services/smoke-profile.json'
         target.parent.mkdir()
         (f.root / 'etc' / (Path(LAB_DATA).name + '-services') / target.name).rename(target)
         old.write(f.bin / 'systemctl', systemctl('loaded'), 0o755)
         return f, {'NODE': old.NODE, 'STATE': f.rel(state), 'DB': old.DB}
+
+    def test_baseline_disappearing_after_stat_and_short_reads(self):
+        for data in (DATA, LAB_DATA):
+            text = observer.derive(self.original, data).decode('ascii')
+            opening = "fd = os.open(bview['path'], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)"
+            reading = "part = os.read(fd, 4097 - len(raw))"
+            self.assertEqual(text.count(opening), 1)
+            self.assertEqual(text.count(reading), 1)
+            with self.subTest(data=data):
+                f, values = self.fixture(data)
+                baseline = f.baseline()['stack_sha256']
+                f.cp(old.status('sanctioned', baseline, baseline))
+                with patch.object(old, 'payload_text', return_value=text.replace(opening, 'raise FileNotFoundError')):
+                    doc = f.doc(values)
+                    self.assertTrue(doc['baseline']['present'])
+                    self.assertEqual(doc['decision']['observer']['state'], 'unverified')
+                    self.assertFalse(doc['decision']['agree'])
+                short = text.replace(reading, 'part = os.read(fd, min(7, 4097 - len(raw)))')
+                with patch.object(old, 'payload_text', return_value=short):
+                    self.assertTrue(f.doc(values)['decision']['agree'])
+
+    def test_baseline_requires_a_real_utc_instant(self):
+        for data in (DATA, LAB_DATA):
+            text = observer.derive(self.original, data).decode('ascii')
+            with self.subTest(data=data), patch.object(old, 'payload_text', return_value=text):
+                f, values = self.fixture(data)
+                baseline = f.baseline(sanctioned_at='2024-02-29T23:59:59.123456789+00:00')['stack_sha256']
+                f.cp(old.status('sanctioned', baseline, baseline))
+                self.assertTrue(f.doc(values)['decision']['agree'])
+                for timestamp in ('2026-02-29T12:00:00Z', '2026-04-31T12:00:00Z', '2026-01-01T24:00:00Z',
+                                  '2026-01-01T23:60:00Z', '2026-01-01T23:59:60Z'):
+                    with self.subTest(timestamp=timestamp):
+                        f.baseline(sanctioned_at=timestamp)
+                        decision = f.doc(values)['decision']
+                        self.assertFalse(decision['agree'])
+                        self.assertEqual(decision['observer']['state'], 'unverified')
+                        self.assertEqual(decision['observer']['refusal_reason'], 'host_stack_unverified')
+                        self.assertIsNone(decision['observer']['baseline_sha256'])
+
+    def test_explicit_json_null_is_a_reported_invalid_capability(self):
+        for data in (DATA, LAB_DATA):
+            text = observer.derive(self.original, data).decode('ascii')
+            with self.subTest(data=data), patch.object(old, 'payload_text', return_value=text):
+                f, values = self.fixture(data)
+                absent = f.doc(values)['decision']['cp']
+                self.assertIs(absent['reported'], False)
+                self.assertNotIn('refusal_reason', absent)
+                f.cp(None, present=True)
+                cp = f.doc(values)['decision']['cp']
+                self.assertIs(cp['reported'], True)
+                self.assertIs(cp['valid'], False)
+                self.assertEqual(cp['state'], 'unverified')
+                self.assertEqual(cp['refusal_reason'], 'host_stack_unverified')
+                f.cp(old.status('unbaselined'), present=False)
+                self.assertEqual(f.doc(values, code=3)['observation'], 'refused')
+                old.Fixture.cp(f, None)
+                self.assertEqual(f.doc(values, code=3)['observation'], 'refused')
 
     def test_only_selected_mount_and_current_units(self):
         for data, other in ((DATA, LAB_DATA), (LAB_DATA, DATA)):

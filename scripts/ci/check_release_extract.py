@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
 """Check the CI tree and both receipts after the companion verifies and extracts."""
 import argparse
+import hashlib
 import json
+import subprocess
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lab'))
+import release_source_buildinfo  # noqa: E402
 from release_n_extract import Refused, build, check_tree, require  # noqa: E402
+
+
+def compare_source(raw, tree, go, module_cache, archive):
+    # Both authenticated receipts already matched these exact bytes.
+    return release_source_buildinfo.compare(
+        raw, hashlib.sha256(raw).hexdigest(), tree, go,
+        module_cache=module_cache, archive=archive)
 
 
 def check(args):
@@ -34,12 +44,14 @@ def check(args):
                 and item.get('mode') == (0o755 if item.get('path') in build.BINARIES else 0o644),
                 'unexpected CI file size or mode')
     check_tree(args.tree, manifest)
-    return {'verified_files': len(files), 'verified_receipts': ['verify', 'extract']}
+    comparison = compare_source(raw, args.tree, args.go, args.module_cache, args.archive)
+    return {'verified_files': len(files), 'verified_receipts': ['verify', 'extract'],
+            'source_comparison': comparison}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('manifest', 'verify', 'extract', 'tree'):
+    for name in ('manifest', 'verify', 'extract', 'tree', 'go', 'module-cache', 'archive'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--version', required=True)
     parser.add_argument('--commit', required=True)
@@ -48,8 +60,8 @@ def main(argv=None):
     except Refused as exc:
         print('CI extraction check failed:', exc, file=sys.stderr)
         return 2
-    except (OSError, KeyError, TypeError, ValueError, RecursionError):
-        print('CI extraction check failed on malformed or unreadable input', file=sys.stderr)
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, RecursionError):
+        print('CI extraction check failed during input or source verification', file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True))
     return 0
