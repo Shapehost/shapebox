@@ -188,6 +188,73 @@ class Campaigns(unittest.TestCase):
         raw = json.dumps(dict(selection=dict(pair, android=android), runs=runs)).encode()
         self.invoke(raw.replace(b'"private-mobile"', b'"private-mobile","profile":"other"'))
 
+    def test_selected_network_order_and_context(self):
+        pair = dict(host_a='A', host_b='B', profile='desktop', release='linux-n', harness='disk-n')
+        network = dict(host='A', profile='private-joint', release='release-n', harness='witness-n')
+        pilot = row('linux_network_2', 'pilot', **network)
+        full = row('linux_network_100', 'full', **network)
+
+        def check(rows, short_ok, long_ok, target=network):
+            disk = self.invoke(dict(selection=pair, runs=rows), True)
+            selected = self.invoke(dict(selection=dict(pair, linux_network=target), runs=rows), True)
+            self.assertIs(selected.pop('selected_linux_network_2_complete'), short_ok)
+            self.assertIs(selected.pop('selected_linux_network_100_after_2_complete'), long_ok)
+            self.assertEqual(selected, disk)
+
+        check([pilot, full], True, True)
+        check([full], False, False)
+        check([full, pilot], True, False)
+        check([full, pilot, row('linux_network_100', 'fresh', **network)], True, True)
+        for field, value in [('host', 'B'), ('host', 'C'), ('profile', pair['profile']),
+                             ('release', pair['release']), ('harness', pair['harness'])]:
+            with self.subTest(field=field, value=value):
+                other = {field: value}
+                check([dict(pilot, **other), dict(full, **other)], False, False)
+                check([dict(pilot, **other), full], False, False)
+                check([pilot, dict(full, **other)], True, False)
+        check([dict(pilot, host='B'), dict(full, host='B')], True, True, dict(network, host='B'))
+        for change in (dict(cleanup_ok=False), dict(passed=1, unverified=1), dict(passed=1, failed=1)):
+            check([dict(pilot, failure='incident', **change), full], False, False)
+        check([pilot, dict(full, cleanup_ok=False, failure='cleanup')], True, False)
+        split = [row('linux_network_100', run, attempted=50, passed=50,
+                     failure='interruption', **network) for run in ('part1', 'part2')]
+        check([pilot, *split], True, False)
+
+    def test_selected_network_and_android_are_independent(self):
+        network = dict(host='B', profile='private-joint', release='linux-n', harness='witness-n')
+        android = dict(profile='private-mobile', release='android-n', harness='mobile-n')
+        selection = dict(host_a='A', host_b='B', profile='desktop', release='linux-n',
+                         harness='disk-n', linux_network=network, android=android)
+        pilot = row('linux_network_2', 'pilot', **network)
+        cold = row('android_2', 'cold', **android)
+        full = row('linux_network_100', 'full', **network)
+        warm = row('android_100', 'warm', **android)
+        for rows, net_ok, android_ok in (([pilot, cold, full, warm], True, True),
+                                         ([pilot, warm, full, cold], True, False),
+                                         ([cold, full, warm, pilot], False, True)):
+            result = self.invoke(dict(selection=selection, runs=rows), True)
+            self.assertIs(result['selected_linux_network_100_after_2_complete'], net_ok)
+            self.assertIs(result['selected_android_100_after_2_complete'], android_ok)
+            self.assertEqual(result['selected_linux_disk_100_complete_host_count'], 0)
+
+    def test_selected_network_input_refusals(self):
+        network = dict(host='A', profile='private-joint', release='linux-n', harness='witness-n')
+        pair = dict(host_a='A', host_b='B', profile='desktop', release='linux-n', harness='disk-n')
+        runs = [row('linux_disk_100', 'disk')]
+
+        def reject(value):
+            self.invoke(dict(selection=dict(pair, linux_network=value), runs=runs))
+
+        for bad in (None, False, [], 'private', {}, dict(network, host='C'), dict(network, extra='x')):
+            reject(bad)
+        for field in network:
+            with self.subTest(field=field):
+                missing = network.copy()
+                del missing[field]
+                reject(missing)
+                for bad in (None, True, [], '', 'UNKNOWN', 'private/path', 'x' * 129):
+                    reject(dict(network, **{field: bad}))
+
     def test_selected_disk_input_refusals(self):
         selection = dict(host_a='private-A', host_b='private-B', profile='desktop',
                          release='release-n', harness='commit-a')

@@ -72,13 +72,14 @@ def review(stream):
         rows = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
     except (ValueError, RecursionError):
         raise ValueError('invalid JSON or duplicate field') from None
-    selection = android_context = None
+    selection = None
+    selected = {}
     if type(rows) is dict:
         require(rows.keys() == {'selection', 'runs'}, 'invalid ledger envelope')
         selection, rows = rows['selection'], rows['runs']
         required = {'host_a', 'host_b', *CONFIGURATION}
         require(type(selection) is dict
-                and required <= selection.keys() <= required | {'android'}
+                and required <= selection.keys() <= required | {'android', 'linux_network'}
                 and all(reference(selection[key]) for key in required)
                 and selection['host_a'] != selection['host_b'], 'invalid pair selection')
         if 'android' in selection:
@@ -86,7 +87,14 @@ def review(stream):
             require(type(android) is dict and android.keys() == set(CONFIGURATION)
                     and all(reference(value) for value in android.values()),
                     'invalid Android selection')
-            android_context = (selection['host_b'], *configuration_key(android))
+            selected['android_100'] = (selection['host_b'], *configuration_key(android))
+        if 'linux_network' in selection:
+            network = selection['linux_network']
+            require(type(network) is dict and network.keys() == {'host', *CONFIGURATION}
+                    and all(reference(value) for value in network.values())
+                    and network['host'] in (selection['host_a'], selection['host_b']),
+                    'invalid Linux network selection')
+            selected['linux_network_100'] = (network['host'], *configuration_key(network))
     require(type(rows) is list and rows, 'expected a nonempty array')
     runs, assertions = {}, set()
     complete, contexts = set(), set()
@@ -94,7 +102,7 @@ def review(stream):
     # Distinct aliases alone cannot establish physical independence.
     disk_hosts = set()
     disk_hosts_by_context = {}
-    android_after_pilot = False
+    after_pilot = set()
     incomplete = undiagnosed = missing_context = 0
     for number, row in enumerate(rows, 1):
         try:
@@ -120,9 +128,8 @@ def review(stream):
             missing_context += 1
         if finished:
             # A later pilot cannot validate an earlier 100-cycle run.
-            if (campaign == 'android_100' and context == android_context
-                    and ('android_2', context) in contexts):
-                android_after_pilot = True
+            if selected.get(campaign) == context and (FIRST[campaign], context) in contexts:
+                after_pilot.add(campaign)
             contexts.add((campaign, context))
             complete.add(campaign)
             if campaign == 'linux_disk_100':
@@ -142,9 +149,10 @@ def review(stream):
         pair = {selection['host_a'], selection['host_b']}
         matching = disk_hosts_by_context.get(configuration_key(selection), set())
         result['selected_linux_disk_100_complete_host_count'] = len(pair & matching)
-    if android_context is not None:
-        result['selected_android_2_complete'] = ('android_2', android_context) in contexts
-        result['selected_android_100_after_2_complete'] = android_after_pilot
+    for campaign, context in selected.items():
+        pilot = FIRST[campaign]
+        result[f'selected_{pilot}_complete'] = (pilot, context) in contexts
+        result[f'selected_{campaign}_after_2_complete'] = campaign in after_pilot
     return result
 
 

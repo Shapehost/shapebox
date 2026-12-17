@@ -187,6 +187,21 @@ host B and all three Android references.
   100-cycle run later in the ledger. A later pilot cannot supply evidence
   for an earlier long run.
 
+To review the Linux network witness runs, include `linux_network` in
+`selection`, with exactly the following fields. It can coexist with
+`android`. Use the selected A or B alias for the machine under test.
+
+```json
+{"host":"A","profile":"desktop","release":"linux-n","harness":"witness-n"}
+```
+
+Only this option adds `selected_linux_network_2_complete` and
+`selected_linux_network_100_after_2_complete`. The first requires a complete
+two-cycle run. The second requires that pilot and a later complete
+100-cycle run. Both runs must match all four references and pass cleanup.
+Use the same harness alias for the same verified harness revision.
+Preserve separate run IDs, bundle pins and witness proofs for each run.
+
 The remaining totals cover the entire ledger. Review every failure and
 interruption even if another run completed. Verify order against the
 original timestamps.
