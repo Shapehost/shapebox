@@ -19,7 +19,9 @@ STEP = '## E. Step-3 rerun on the fresh installation (rerun 9)'
 FILES = ('scripts/lab/persistent_user_workflow.py',
          'scripts/lab/test_persistent_user_workflow.py',
          'scripts/lab/desktop_fixture.py',
-         'scripts/lab/file_stream_browser_fixture.py')
+         'scripts/lab/file_stream_browser_fixture.py',
+         'scripts/lab/browser_machine_fixture.py',
+         'scripts/lab/linux_product_fixture.py')
 
 
 def section(text, heading):
