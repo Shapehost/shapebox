@@ -136,8 +136,8 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		}
 		path := r.dir + "/record/qualified"
 		must(WritePlanFile(path, raw, ForbiddenOutputRoots(h.DataDir)))
-		confirm := func(record string, digest [32]byte) error {
-			return p.confirmQualifiedPairedPlan(ctx, h, r.dir+"/install.json", record, digest, r.original, r.refresh, r.authority, func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
+		confirm := func(record string, digest [32]byte, installation teardownproof.Installation) error {
+			return p.confirmQualifiedPairedPlan(ctx, h, r.dir+"/install.json", record, digest, installation, r.refresh, r.authority, func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
 				answers++
 				if step.Err() != nil || binding != want || client != r.client || answers != 1 || checks != 2 {
 					t.Fatal("unexpected fresh plan challenge")
@@ -145,14 +145,22 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 				return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &client})
 			})
 		}
-		if confirm(r.dir+"/record/review", r.oldPin) != errInventoryPreview || confirm(path, r.oldPin) != errInventoryPreview || answers != 0 || checks != 1 {
+		if confirm(r.dir+"/record/review", r.oldPin, r.original) != errInventoryPreview || confirm(path, r.oldPin, r.original) != errInventoryPreview || answers != 0 || checks != 1 {
 			t.Fatal("stale review reached fresh plan challenge")
 		}
+		// Keep the signed review, node and plan unchanged. A reinstall with
+		// a different DATA directory requires its own independent review.
+		reinstalled := r.original
+		reinstalled.DataIdentity[0] ^= 1
+		if confirm(path, pin, reinstalled) != errInventoryPreview || answers != 0 || checks != 1 {
+			t.Fatal("another installation reached fresh plan challenge")
+		}
+		t.Log("different DATA identity refused before fresh plan challenge")
 		commitment, e := evidence.authority.PlanCommitment(want)
 		must(e)
 		r.locked()
 		r.send(jointtest.FreshReview{Record: pin, Commitment: commitment, Plan: want})
-		return confirm(path, pin)
+		return confirm(path, pin, r.original)
 	})
 	must(err)
 	r.locked()
