@@ -229,9 +229,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 		}
 		cases := []comparison{
 			{"stable", 3, 1, 3},
-			// Fourteen extra rebuilds. The reordered receipt stops one rebuild
+			// Seventeen extra rebuilds. The reordered receipt stops one rebuild
 			// before its scan, so explicitly test that scan in isolation too.
-			{"fresh comparison", 3, 15, 17},
+			{"fresh comparison", 3, 18, 20},
 			{"crossed deletion receipts", 1, 0, 0},
 			{"authority drift", 3, 0, 2},
 		}
@@ -278,7 +278,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 							return previous.Observation, previous.Signature, nil
 						}
 						refreshes++
-						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 15 {
+						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 17 {
 							t.Fatal("invalid paired challenge", refreshes)
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true})
@@ -368,7 +368,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 					fetch := func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
 						locked()
 						refreshes++
-						if refreshes < 7 || refreshes > 13 || ctx.Err() != nil {
+						if refreshes < 7 || refreshes > 15 || ctx.Err() != nil {
 							t.Fatal("plan challenge order")
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding})
@@ -377,9 +377,21 @@ func jointComparator(t *testing.T, history jointHistory) {
 						return accepted.Observation, accepted.Signature, nil
 					}
 					installPath := dir + "/install.json"
+					recordPath := dir + "/record/review"
+					suppliedPin := wrong
 					confirm := func(expected pairedPlanEvidence) error {
-						return p.confirmPairedPlan(ctx, host, installPath, candidate, originalInstall, expected, *review.pairedRefresh, authority, fetch)
+						return p.confirmPairedPlan(ctx, host, installPath, recordPath, suppliedPin, candidate, originalInstall, expected, *review.pairedRefresh, authority, fetch)
 					}
+					if confirm(retained) != errInventoryPreview || refreshes != 6 {
+						t.Fatal("wrong review pin reached authority")
+					}
+					suppliedPin = recordPin
+					savedRecord := recordPath + ".original"
+					must(os.Rename(recordPath, savedRecord))
+					if confirm(retained) != errInventoryPreview || refreshes != 6 {
+						t.Fatal("missing review reached authority")
+					}
+					must(os.Rename(savedRecord, recordPath))
 					validInstall := originalInstall
 					originalInstall = replaced
 					if confirm(wrongEvidence) != errInventoryPreview || refreshes != 6 {
@@ -521,6 +533,31 @@ func jointComparator(t *testing.T, history jointHistory) {
 					if refreshes != 13 {
 						t.Fatal("restored original plan was not confirmed")
 					}
+					// The reviewed bytes still match the witness pin, but the
+					// response must not authorize a replacement file.
+					fetch = func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+						reply, sig, err := liveFetch(ctx, nonce, binding)
+						must(err)
+						locked()
+						must(os.Rename(recordPath, savedRecord))
+						must(WritePlanFile(recordPath, record, ForbiddenOutputRoots(host.DataDir)))
+						if !bytes.Equal(readPairedRecord(t, dir), record) {
+							t.Fatal("replacement changed review bytes")
+						}
+						return reply, sig, nil
+					}
+					priorChecks, priorDrains = checks, drains
+					refusal = confirm(retained)
+					locked()
+					must(os.Rename(savedRecord, recordPath))
+					if refusal != errInventoryPreview || refreshes != 14 || checks != priorChecks+1 || drains != priorDrains+2 {
+						t.Fatal("wrong review replacement refusal boundary", refusal, refreshes, checks-priorChecks, drains-priorDrains)
+					}
+					fetch = liveFetch
+					must(confirm(retained))
+					if refreshes != 15 {
+						t.Fatal("restored review did not obtain a new signature")
+					}
 				}
 				if !slices.Equal(p.unattributed, blockers) {
 					t.Fatal("changed planner blockers")
@@ -615,7 +652,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 			})
 			return
 		}
-		if refreshes != 15 {
+		if refreshes != 17 {
 			t.Fatal("unexpected paired refresh count", refreshes)
 		}
 		if !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {

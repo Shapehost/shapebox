@@ -78,12 +78,24 @@ func (p *planner) pairedInstallationMatches(candidate Plan, original teardownpro
 
 // Compare a new locked review with the retained candidate before asking
 // for a plan-specific observation. Neither response grants apply authority.
-func (p *planner) confirmPairedPlan(ctx context.Context, host Host, installPath string, candidate Plan, original teardownproof.Installation, retained pairedPlanEvidence, refresh pairedInventoryRevalidation, current inventoryAuthority, fetch func(context.Context, [32]byte, teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error)) error {
+func (p *planner) confirmPairedPlan(ctx context.Context, host Host, installPath, recordPath string, recordPin [32]byte, candidate Plan, original teardownproof.Installation, retained pairedPlanEvidence, refresh pairedInventoryRevalidation, current inventoryAuthority, fetch func(context.Context, [32]byte, teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error)) error {
 	if p == nil || p.pairedOutput == nil || p.pairedOutput.root == nil || ctx == nil || fetch == nil || candidate.Host != host || !p.pairedInstallationMatches(candidate, original) {
 		return errInventoryPreview
 	}
-	// The file path comes from the operator. Neither the signed response
-	// nor the stored review record selects a local file.
+	// Both paths and the independently retained record digest come from
+	// the operator. Keep both original descriptors through the challenge.
+	if recordPin == [32]byte{} || !inventoryOutputName(recordPath, host.DataDir, p.pairedOutput.review.workspace) {
+		return errInventoryPreview
+	}
+	record, err := pinInventoryInput(ctx, p.fs, recordPath, int64(maxPairedRecordBytes))
+	if err != nil {
+		return errInventoryPreview
+	}
+	defer record.close()
+	reviewedFile := func() bool {
+		raw, err := record.contents(ctx)
+		return err == nil && sha256.Sum256(raw) == recordPin && matchesPairedRecord(raw, candidate, retained) && record.matches(ctx)
+	}
 	planFile, err := pinInventoryInput(ctx, p.fs, installPath, maxConfigFile)
 	if err != nil {
 		return errInventoryPreview
@@ -104,7 +116,7 @@ func (p *planner) confirmPairedPlan(ctx context.Context, host Host, installPath 
 	}
 	scope, root := p.pairedOutput, p.pairedOutput.root
 	matches := func() bool {
-		if ctx.Err() != nil || !originalFile() || p.pairedOutput != scope || scope.root != root || scope.review.blockedDigest != p.blockedDigest || !p.installationLockMatches(host) {
+		if ctx.Err() != nil || !reviewedFile() || !originalFile() || p.pairedOutput != scope || scope.root != root || scope.review.blockedDigest != p.blockedDigest || !p.installationLockMatches(host) {
 			return false
 		}
 		fresh, err := scope.review.planEvidence(candidate, original)
@@ -128,13 +140,13 @@ func (p *planner) confirmPairedPlan(ctx context.Context, host Host, installPath 
 		}
 		defer currentRoot.close()
 		return currentRoot.mount == root.mount && currentRoot.descriptor.SHA256() == root.descriptor.SHA256() &&
-			originalFile() && p.pairedInstallationMatches(candidate, original) && refresh.liveAt(ctx, time.Now())
+			originalFile() && p.pairedInstallationMatches(candidate, original) && reviewedFile() && planFile.matches(ctx) && live()
 	}
 	if !matches() {
 		return errInventoryPreview
 	}
 	refresh.fetch = func(ctx context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
-		if !p.installationLockMatches(host) {
+		if !p.installationLockMatches(host) || !record.matches(ctx) || !planFile.matches(ctx) {
 			return teardownproof.PairedRevalidation{}, nil, errInventoryPreview
 		}
 		return fetch(ctx, nonce, retained.binding)
