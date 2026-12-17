@@ -5611,3 +5611,10 @@ thaw and installed recovery remain unverified.
 - INS-46 at `0ec14874a` compared the [original locked review digest](../../design/teardown-freshness.md#locked-review-digest-on-17-december-2026)
   on every custody read. All 21 PostgreSQL race executions and six joint
   tests passed. Independent custody and installed apply remain open.
+
+## Issuer checks at signature boundaries on 17 December
+
+INS-46 at `b664d4784` refused [file changes during witness replies](../../design/teardown-freshness.md#issuer-checks-at-signature-boundaries-on-17-december-2026)
+before signing and before returning the result. The restart regression
+failed before the pre-sign check and passed afterward. No archive or
+installed teardown authority changed.

@@ -342,3 +342,25 @@ Seven PostgreSQL 16.16 tests passed three shuffled runs with race
 detection. All six joint tests passed, including both enrolled handoffs.
 The test parent still controls the anchors. This does not demonstrate
 independent retention after supervisor loss or authorize installed apply.
+
+## Issuer checks at signature boundaries on 17 December 2026
+
+At `b664d4784` the [Unix responder](../../internal/machines/teardown_inventory_paired_responder.go)
+keeps the original private record, custody reference and signed envelope
+open. It checks all three identities, the caller deadline and the signed
+time window immediately before calling the signer and before returning
+the result. The restart harness supplies the process pipes and fault
+timing. The issuer performs the file checks.
+
+The [restart regression](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+replaced the reference with identical bytes during the sixth witness
+reply. Before the fix the expected refusal was missing. With the fix the
+responder refused before requesting a signature. During the tenth reply,
+separate runs replaced the record, replaced the reference and withheld
+the envelope. Each returned an empty refusal. A new process with a fresh
+challenge succeeded after restoration.
+
+Seven tests passed three shuffled runs with race detection on PostgreSQL
+16.16. All six joint inventory and handoff tests passed. The supervisor
+still supplies the original trust pins. Independent custody and installed
+revalidation remain open.
