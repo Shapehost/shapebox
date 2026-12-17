@@ -24,12 +24,8 @@ func loadLivePreview(ctx context.Context, tx *sql.Tx, p auth.Principal, project,
 		return empty, err
 	}
 	// Take the project lock before the runtime and route locks, as in creation.
-	var locked bool
-	if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))", "preview-project:"+project).Scan(&locked); err != nil {
+	if err := lockPreviewProjectShared(ctx, tx, project); err != nil {
 		return empty, err
-	}
-	if !locked {
-		return empty, ErrConflict
 	}
 	r, err := previewLoadBinding(ctx, tx, p, project, machine, id, true, sql.NullString{String: proof.reservation.BindingID, Valid: true})
 	if err != nil {
@@ -130,4 +126,15 @@ func (s *Store) completeCustomerPreviewDiscovery(ctx context.Context, leaf *x509
 		return PreviewRoute{}, err
 	}
 	return s.finishPreviewDiscovery(ctx, leaf, result, &proof)
+}
+
+func lockPreviewProjectShared(ctx context.Context, tx *sql.Tx, project string) error {
+	var locked bool
+	if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))", "preview-project:"+project).Scan(&locked); err != nil {
+		return err
+	}
+	if !locked {
+		return ErrConflict
+	}
+	return nil
 }

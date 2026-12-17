@@ -25,7 +25,7 @@ var transferReviewWriters = map[string]string{
  U:completeTransitionCollect U:CompleteCheckpointSuspendAbort U:CompleteRebootCollection U:completeTransitionCleanup`,
 	"machine_idle_policies": `
  U:CancelCheckpointDiscovery U:Suspend IU:suspendTx IU:SetIdlePolicy U:RecordActivity U:RecordTerminalInput
- U:RecordApplicationActivity U:Wake U:CompleteCheckpointSuspendAbort U:ReconcileIdle
+ U:RecordApplicationActivity U:wake U:CompleteCheckpointSuspendAbort U:ReconcileIdle
  U:reconcileIdleMachine U:reconcileIdleMachine U:AdmitExecJob U:admitExec`,
 	"machine_running_intervals":  "IU:recordRunningInterval",
 	"machine_keepalive_leases":   "D:AcquireKeepalive I:AcquireKeepalive U:changeKeepalive U:changeKeepalive",
