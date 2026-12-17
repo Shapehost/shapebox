@@ -611,12 +611,24 @@ func testPreviewManagement(t *testing.T, customer bool) {
 	if outstanding == token {
 		t.Fatal("reissued consumed ticket")
 	}
+	wantSessions := 1
 	if customer {
+		exchange := customerBootstrapConnection(t, ctx, gateway, host, origin)
+		extra := issue()
+		if extra == outstanding || extra == token {
+			t.Fatal("duplicate TLS bootstrap ticket")
+		}
+		exchange(extra, other, http.StatusMisdirectedRequest)
+		exchange(extra, host, http.StatusOK)
+		exchange(extra, host, http.StatusForbidden)
+		wantSessions++
+
 		unsent, err := attach(ctx, cookie.Value, host, nil)
 		if err != nil {
 			t.Fatal("second attachment", err)
 		}
 		withdraw()
+		exchange(outstanding, host, http.StatusForbidden)
 		if err = binding.DiscardPreviewAttachment(ctx, cookie.Value, other, unsent.Identity.AttachmentID); !errors.Is(err, machines.ErrUnauthorized) {
 			t.Fatal("discard on different host", err)
 		}
@@ -661,7 +673,7 @@ func testPreviewManagement(t *testing.T, customer bool) {
 		count(*), count(revoked_at) FROM preview_attachments WHERE preview_id=$1`, route.ID).Scan(&sessions, &attachments, &revoked); e != nil {
 		t.Fatal(e)
 	}
-	if sessions != 1 || attachments != 1 || revoked != 1 {
+	if sessions != wantSessions || attachments != 1 || revoked != 1 {
 		t.Fatalf("sessions=%d attachments=%d revoked=%d", sessions, attachments, revoked)
 	}
 }
