@@ -91,3 +91,9 @@ type QualificationCall struct {
 	Path        string
 	Body        []byte
 }
+
+// FreshReview precedes the nonce challenge for the service-written identity.
+type FreshReview struct {
+	Record, Commitment [32]byte
+	Plan               teardownproof.PairedPlan
+}
