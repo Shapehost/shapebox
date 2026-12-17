@@ -578,3 +578,29 @@ binding to the installation and closed admission, independently enforced
 freezer ownership, a provisioned location and a recovery procedure. No
 record is added to the v1 journal. Never infer ownership from a file left
 by an interrupted attempt.
+
+## Forward freeze binding on 17 December 2026
+
+At `5d1fa0310`, the [private forward path](../../internal/serviceinstall/upgrade_freeze_binding_linux.go)
+checks the signed grant against the reviewed plan and compares the locked
+journal with the independently authenticated snapshot before publication.
+The publisher must add exactly one new attempt through admission closure.
+The [prefix check](../../internal/serviceinstall/upgrade_freeze_prefix_linux.go)
+checks all four linked records, prior file identities and pending marker
+absence. A retained attempt cannot serve as the new publication.
+
+A fresh nonce binds the external intent to the node, installation plan,
+DATA identity, prior receipt, reviewed plan, authorization, generation,
+boot, cgroup, executable and helper process. The open file and journal
+are checked again after the ownership observation before thaw. A changed
+pin overrides an ordinary drain refusal. The initial elapsed time and
+fresh clock readings both limit forward progress. Cleanup retains its
+independent deadline.
+
+The [fixture](../../internal/serviceinstall/upgrade_freeze_binding_linux_test.go)
+passed 26 cases three times on Linux ARM64, including a new attempt after
+rollback, replacement files with identical bytes, cancellation and expiry. Nine
+top-level tests ran three times without skips. Both vet checks passed.
+The fixture simulates publication, process ownership, freezer operations
+and drain. Installed provisioning, exclusive control, live verification
+and interruption recovery remain open. No retained file authorizes thaw.

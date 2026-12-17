@@ -5632,3 +5632,10 @@ installed apply remain open.
 S08 at `f0aebfc0a` passed [25 file persistence and refusal cases](../../design/upgrade-interruption-review.md#freeze-intent-file-on-17-december-2026)
 three times in a disposable Linux fixture. Installed durability, exclusive
 ownership, interruption and rollback remain open.
+
+## Forward freeze binding on 17 December
+
+S08 at `5d1fa0310` passed [26 forward cases](../../design/upgrade-interruption-review.md#forward-freeze-binding-on-17-december-2026)
+three times with locked Linux fixtures and simulated freezer callbacks.
+The tests include changed history during publication and loss of the
+intent during a drain refusal. Installed freeze and recovery remain open.
