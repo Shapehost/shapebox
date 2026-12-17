@@ -22,9 +22,11 @@ import (
 // once.
 func headroomNode(t *testing.T, ctx context.Context, b *Broker, name string, stall <-chan struct{}) {
 	t.Helper()
+	served := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{ControlProtocol}})
 		if e == nil {
+			defer close(served)
 			b.ServeNode(r.Context(), name, &x509.Certificate{}, c, func(context.Context) error { return nil })
 		}
 	}))
@@ -33,7 +35,14 @@ func headroomNode(t *testing.T, ctx context.Context, b *Broker, name string, sta
 	if e != nil {
 		t.Fatal(e)
 	}
-	t.Cleanup(func() { node.CloseNow() })
+	t.Cleanup(func() {
+		node.CloseNow()
+		select {
+		case <-served:
+		case <-time.After(5 * time.Second):
+			t.Error("headroom peer did not stop", name)
+		}
+	})
 	var write sync.Mutex
 	go func() {
 		for {
@@ -82,6 +91,9 @@ func TestReservedOpensLeaveCallsForRenewals(t *testing.T) {
 
 func reservedOpensLeaveCalls(t *testing.T, nodes, reserved int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	var calls sync.WaitGroup
+	// Drain all callers before another test can change the relay timers.
+	defer calls.Wait()
 	defer cancel()
 	b := New(ctx)
 	stall := make(chan struct{})
@@ -113,10 +125,9 @@ func reservedOpensLeaveCalls(t *testing.T, nodes, reserved int) {
 		}
 	}
 	// Each reserved open holds one call in flight, never answered.
-	stalled := make(chan error, len(on))
 	for i, node := range on {
 		id := fmt.Sprintf("a%031x", i)
-		go func() { _, _, e := b.Call(ctx, node, Request{Close: id}); stalled <- e }()
+		calls.Go(func() { b.Call(ctx, node, Request{Close: id}) })
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -153,6 +164,9 @@ func reservedOpensLeaveCalls(t *testing.T, nodes, reserved int) {
 // discarded).
 func TestCallSlotsRefusalIsUnsent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	var calls sync.WaitGroup
+	// Drain all callers before another test can change the relay timers.
+	defer calls.Wait()
 	defer cancel()
 	b := New(ctx)
 	stall := make(chan struct{})
@@ -163,7 +177,7 @@ func TestCallSlotsRefusalIsUnsent(t *testing.T) {
 	}
 	for i := 0; i < CallSlots; i++ {
 		node, id := sec60Node(i/NodeCalls), fmt.Sprintf("a%031x", i)
-		go b.Call(ctx, node, Request{Close: id})
+		calls.Go(func() { b.Call(ctx, node, Request{Close: id}) })
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for len(b.slots) < CallSlots {
