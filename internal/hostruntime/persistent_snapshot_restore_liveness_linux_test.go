@@ -274,6 +274,40 @@ func TestSnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("canceled", func(t *testing.T) {
+		x := newSEC90Fleet(t, sec90FleetNone, false)
+		plant(t, x, 0o600, "", 0)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := x.f.restoreSnapshot(ctx, x.s, func(*PersistentManager) (PersistentStatus, error) {
+			t.Fatal("canceled restore dispatched a launch")
+			return PersistentStatus{}, nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("restore returned %v, want cancellation", err)
+		}
+		// Exercise the second check independently, after opening both directories.
+		network, err := pinPublicationRoot(x.f.p.Workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer network.Close()
+		fleet, err := x.f.openFleetAt(network)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer fleet.Close()
+		if err := snapshotRestoreTornRouteAt(ctx, network, fleet, x.id()); !errors.Is(err, context.Canceled) {
+			t.Fatalf("repair returned %v, want cancellation", err)
+		}
+		if info, err := os.Lstat(x.routePath()); err != nil || info.Size() != 0 {
+			t.Fatalf("canceled replay changed the torn route: %v, %v", info, err)
+		}
+		if err := snp58Replay(x, x.s); err != nil {
+			t.Fatal(err)
+		}
+		snp58Complete(t, x, "fresh replay after cancellation")
+	})
 	cases := []struct {
 		name    string
 		setup   func(t *testing.T, x *sec90Fleet)

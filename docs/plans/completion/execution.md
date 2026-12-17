@@ -4481,6 +4481,13 @@ record. Eight separate Linux ARM64 runs used blocked PTY writes with
 simulated process status. BRW-25 still needs an installed service crash
 during a pending write, subsequent recovery and cleanup.
 
+At `511de63d0`, [launch cancellation checks](../../reports/launch-cancellation-2026-12-16.md#disconnect-during-preflight-and-disk-handoff)
+covered restart handoff, caller disconnect and stop during guest drain.
+All 27 selected Linux test executions passed after providing the inventory
+fixture with a temporary home. The [Unix socket cases](../../reports/launch-cancellation-2026-12-16.md#unix-socket-disconnect-during-generation-verification)
+also passed five race-enabled runs at `2a72c7a66`. Installed acceptance
+remains open.
+
 ### Qualification review integration on 17 December
 
 At `5418809e5`, the [Android reviewer](../../runbooks/android-qualification-review.md)
