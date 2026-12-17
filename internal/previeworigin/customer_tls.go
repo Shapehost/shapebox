@@ -117,7 +117,7 @@ func (l *customerTLS) selectConfig(ctx context.Context, name string) (*tls.Confi
 		}
 		now := l.now()
 		active := l.active.Load()
-		return active != nil && active.revision == revision && active.valid(now)
+		return active != nil && active.revision == revision && active.valid(now) && ctx.Err() == nil
 	}
 	if !check(name) {
 		return nil, ErrInvalid
