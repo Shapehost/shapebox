@@ -572,7 +572,10 @@ non-root user with PostgreSQL 16 tools, Go and the pinned Alpine image
 already available in a local Docker context. The [runner](../../scripts/lab/stop-verification-joint-test.sh)
 creates a private Unix socket database and a Linux container without
 network or host mounts. It requires the named tests to pass and removes
-the disposable resources on exit.
+the disposable resources on exit. The runner builds only the Linux child
+with the dedicated `stopverificationjoint` tag. The database parent uses
+`integration` so PostgreSQL package discovery stays separate from the
+privileged helper environment.
 
 The [Linux fixture](../../internal/hostruntime/stop_verification_joint_linux_test.go)
 retains one helper session through a simulated shutdown and source timeout.
