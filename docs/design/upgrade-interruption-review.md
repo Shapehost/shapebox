@@ -604,3 +604,27 @@ top-level tests ran three times without skips. Both vet checks passed.
 The fixture simulates publication, process ownership, freezer operations
 and drain. Installed provisioning, exclusive control, live verification
 and interruption recovery remain open. No retained file authorizes thaw.
+
+## Binding drain on 17 December 2026
+
+At `ea39b75cb`, the [forward adapter](../../internal/serviceinstall/upgrade_forward_workspace_linux.go)
+holds the installed smoke profile, workspace and existing profile binding
+through the freeze window. The [shared reader](../../internal/serviceinstall/upgrade_workspace_probe_linux.go)
+checks each parent path and compares named and open file identities.
+The two admission checks verify the pins before freeze. Cleanup remains
+independent of workspace stability.
+
+After thaw the ordinary drain verifier runs without exemptions. A retained
+checkpoint and an active runtime have distinct refusal reasons. A second
+scan after generation revalidation detects new nested work even when the
+workspace directory stamp has stayed constant. Such a change requires
+recovery.
+
+The [Linux fixture](../../internal/serviceinstall/upgrade_forward_workspace_linux_test.go)
+passed 24 cases three times on ARM64. Cases included a parent directory
+made writable, an ancestor replaced by a symlink, file substitution during
+the admission check, cancellation and nested activity during revalidation.
+All ten selected tests ran three times without skips. Both vet checks
+passed. The workspace scans used real files. The freezer, admission and
+generation callbacks remain simulated. Continuous exclusion, live
+qualification and installed recovery remain open.
