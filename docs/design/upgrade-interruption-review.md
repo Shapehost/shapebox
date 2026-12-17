@@ -774,3 +774,44 @@ The tests used disposable files and injected unit and group observations.
 They did not run the installed wrapper against live services. Sampling
 cannot rule out a change reversed between reads. Exclusive ownership,
 installed interruption and rollback evidence remain open.
+
+## Linux host observations on 17 December 2026
+
+The read-only host tests ran three times as an unprivileged user on
+Linux ARM64 with systemd 255. The [unit test](../../internal/serviceinstall/upgrade_rollback_units_host_linux_test.go)
+used the same command and parser as the installed diagnostic. It read
+an inactive enabled service and an active exited oneshot. A timer
+triggering the third service prevented acceptance. Only a separate
+in-memory control removed the timer field.
+
+The [cgroup test](../../internal/serviceinstall/upgrade_rollback_cgroup_host_linux_test.go)
+read the real unified root and system slice twice. Neither Shapebox
+group existed. A different device and each claim of a present group
+were rejected. No cgroup was created, frozen or removed.
+
+To repeat on a compatible Ubuntu test host, check the three expected
+unit states in the test first. Do not change service state to match
+the fixture.
+
+```sh
+SHAPEBOX_TEST_ROLLBACK_HOST_READS=1 go test -tags integration -count=3 -v \
+  -run '^TestRollbackHost(Groups|Units)$' ./internal/serviceinstall
+```
+
+The [isolated entry test](../../internal/serviceinstall/upgrade_rollback_entry_linux_test.go)
+used a separate container with no network or systemd. The read-only
+root had private temporary mounts for the installed paths. A synthetic
+rollback intent and two release files passed the file comparison.
+The stopped-service diagnostic refused the wrong directory before
+any issuer reads. With the correct paths it made four issuer reads
+and withheld all results. The test checked the DATA lock, journal,
+releases, backups and live files again after refusal.
+
+Run `bash scripts/lab/rollback-entry-test.sh CONTEXT` with a local
+Docker context and the pinned Alpine image already present. The
+[runner](../../scripts/lab/rollback-entry-test.sh) streams only the
+test binary and removes the container on exit.
+
+Neither test ran a Shapebox service. An installed interruption with
+exclusive service ownership, real backup custody, rollback and
+generation verification after restart remains open.

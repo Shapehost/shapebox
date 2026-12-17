@@ -5816,3 +5816,12 @@ journal and release reads. Twelve Linux ARM64 tests passed three
 shuffled runs. Both vet configurations passed. S08 still requires
 exclusive service ownership and installed evidence. No service state
 was changed and no rollback was attempted.
+
+## Linux rollback readers on 17 December
+
+At `50021eb7d` the [read-only Linux checks](../../design/upgrade-interruption-review.md#linux-host-observations-on-17-december-2026)
+passed three times with systemd 255 and cgroup v2. The isolated
+entry test refused unavailable service observations after four issuer
+reads. Twelve fixture tests passed three shuffled runs and both Linux
+ARM64 vet checks passed. S08 still needs an installed interruption and
+rollback. No live service was changed.
