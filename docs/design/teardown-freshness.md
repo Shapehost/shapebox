@@ -256,3 +256,32 @@ The plan, request, locked review and workspace graph digests are synthetic.
 This test needs a disposable PostgreSQL URL and skips keyword connection
 strings. It does not cover loss of the parent, durable independent custody,
 a live DATA lock or permission to apply a plan.
+
+## Issuer record continuity on 17 December 2026
+
+At `7a1ef7a98` each responder keeps the original private directory and
+[record](../../internal/machines/teardown_inventory_paired_file.go) open
+for the challenge. The issuer supplies the protected path, file digest
+and expected observation independently. The directory must belong to
+the issuer with mode 0700. The regular record must have the same owner,
+mode 0600 and one link. The reader compares the names and descriptors,
+including inode and change time, and verifies the exact signed inventory
+and record digest on each read. A new process must verify the record
+again against the retained digest.
+
+The responder repeats the read before and after each of four checks
+of the signed plan commitment. In the [restart fixture](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+the parent changed a signature byte, withheld the record or substituted
+an identical copy after signing. Each responder refused at the last
+custody check after eight witness observations and returned no signature.
+After each restoration a new responder passed with ten observations.
+Eight successful challenges shared one export event per run. A separate
+[file test](../../internal/machines/teardown_inventory_paired_file_test.go)
+replaced the record during the commitment read itself and verified that
+no commitment escaped.
+
+All six selected tests passed three shuffled runs with the race detector
+and disposable PostgreSQL 16.16. All six joint Linux inventory and handoff
+tests passed. The test supervisor still supplies trust and signing keys.
+File continuity alone cannot establish independent custody, administrator
+authority, unchanged history at apply or permission to remove any archive.

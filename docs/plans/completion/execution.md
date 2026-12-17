@@ -5514,3 +5514,12 @@ At `3a3a84b1f` the [Linux file reader](../../design/upgrade-interruption-review.
 checked disposable files during forward and rollback review. All 15 test
 executions passed. Installed interruption and rollback remain open for
 S08. No retained installation was accessed.
+
+## Original issuer record during plan review on 17 December
+
+At `7a1ef7a98` the [responder](../../design/teardown-freshness.md#issuer-record-continuity-on-17-december-2026)
+refused a changed, missing or replaced record after signing. Eighteen
+race-test executions and six joint tests passed. Both disposable databases
+stopped and the Linux test containers were removed. INS-46 still needs
+independent custody and a fresh installed check of each installation and
+both administrators under the DATA lock before apply.
