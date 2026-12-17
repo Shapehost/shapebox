@@ -33,6 +33,7 @@ type restartInput struct {
 	Approvals                                    [2][]byte
 	Expected                                     teardownproof.PairedRevalidation
 	Plan                                         teardownproof.PairedPlan
+	Custody                                      jointCustody
 	Witness, ResponseKey, Challenge              [32]byte
 }
 
@@ -87,10 +88,15 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The one-shot supervisor and signer must exit before the first
+		// responder opens the signed envelope. Only the reference pin,
+		// observation and paths cross the pipe, never the commitment.
+		record := sha256.Sum256([]byte("synthetic locked review"))
+		input.Custody = writeJointCustody(t, ctx, input.Expected, record, commitment)
 		success := func() {
 			t.Helper()
 			before := len(nonces)
-			challengeResponder(t, input, authority, private, commitment, "answer")
+			challengeResponder(t, input, authority, private, "answer")
 			if len(nonces) != before+10 {
 				t.Fatal("missing fresh witness observations")
 			}
@@ -100,8 +106,13 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		success()
 		changed := input
 		changed.Plan.Graph[0] ^= 1
-		challengeResponder(t, changed, authority, private, commitment, "changed graph")
-		challengeResponder(t, input, authority, private, commitment, "lost custody")
+		challengeResponder(t, changed, authority, private, "changed graph")
+		changed = input
+		changed.Custody.Pin[0] ^= 1
+		challengeResponder(t, changed, authority, private, "wrong reference")
+		challengeResponder(t, input, authority, private, "changed commitment")
+		challengeResponder(t, input, authority, private, "lost custody")
+		success()
 		for _, admin := range []string{pins.Scope.Actor, pins.SecondAdmin} {
 			set := func(enabled bool) {
 				t.Helper()
@@ -114,7 +125,7 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 				}
 			}
 			set(false)
-			challengeResponder(t, input, authority, private, commitment, "demoted")
+			challengeResponder(t, input, authority, private, "demoted")
 			set(true)
 			success()
 		}
@@ -125,7 +136,7 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 	})
 }
 
-func challengeResponder(t *testing.T, input restartInput, authority teardownAssignmentAuthority, key ed25519.PrivateKey, commitment [32]byte, scenario string) {
+func challengeResponder(t *testing.T, input restartInput, authority teardownAssignmentAuthority, key ed25519.PrivateKey, scenario string) {
 	t.Helper()
 	rand.Read(input.Challenge[:])
 	message, err := input.Expected.PlanMessage(input.Plan, input.Challenge)
@@ -186,34 +197,53 @@ func challengeResponder(t *testing.T, input restartInput, authority teardownAssi
 		// alternates a custody read with two fresh witness challenges.
 		witness()
 		witness()
-		custody := func(pin [32]byte) {
+		custody := func(kind string) {
 			t.Helper()
 			read("custody")
-			if send.Encode(restartFrame{Data: pin[:]}) != nil {
+			if send.Encode(restartFrame{Kind: kind}) != nil {
 				t.Fatal("custody reply")
 			}
 		}
 		check := func() {
 			t.Helper()
 			for range 2 {
-				custody(commitment)
+				custody("read")
 				witness()
 				witness()
 			}
 		}
-		if scenario == "changed graph" {
-			custody(commitment)
+		if scenario == "changed graph" || scenario == "wrong reference" {
+			custody("read")
 			read("plan refused")
 		} else {
 			check()
 			if !bytes.Equal(read("sign").Data, message) || send.Encode(restartFrame{Data: ed25519.Sign(key, message)}) != nil {
 				t.Fatal("unexpected response request")
 			}
-			if scenario == "lost custody" {
-				commitment[0] ^= 1
-				custody(commitment)
+			switch scenario {
+			case "changed commitment":
+				custody("alter result")
 				read("plan refused")
-			} else {
+			case "lost custody":
+				// Pass the first post-sign check, then lose the file at
+				// the last custody read before returning the response.
+				custody("read")
+				witness()
+				witness()
+				// Withhold the envelope only after signing. The next responder
+				// must be able to reopen the restored original inode.
+				path := input.Custody.Path
+				if err := os.Rename(path, path+".held"); err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := os.Rename(path+".held", path); err != nil {
+						t.Error(err)
+					}
+				}()
+				custody("read")
+				read("plan refused")
+			default:
 				check()
 				if !ed25519.Verify(input.ResponseKey[:], message, read("answer").Data) {
 					t.Fatal("invalid challenge response")
@@ -283,12 +313,21 @@ func runPairedResponder(t *testing.T) {
 	sign := func(_ context.Context, raw []byte) ([]byte, error) {
 		return call(restartFrame{Kind: "sign", Data: raw}).Data, nil
 	}
-	custody := func(context.Context) ([32]byte, error) {
-		pin := call(restartFrame{Kind: "custody"}).Data
-		if len(pin) != 32 {
-			t.Fatal("missing commitment")
+	custody := func(ctx context.Context) ([32]byte, error) {
+		// Synchronize with the parent for fault injection only. Read and
+		// verify both files in this process on every custody request.
+		reply := call(restartFrame{Kind: "custody"})
+		if (reply.Kind != "read" && reply.Kind != "alter result") || len(reply.Data) != 0 || in.Custody.Observation != in.Expected {
+			t.Fatal("invalid custody synchronization")
 		}
-		return [32]byte(pin), nil
+		pin, err := in.Custody.commitment(ctx)
+		if reply.Kind == "alter result" {
+			if err != nil {
+				t.Fatal("expected a successful custody read before substitution")
+			}
+			pin[0] ^= 1
+		}
+		return pin, err
 	}
 	got, sig, err := state.answerPlan(ctx, issuer, restricted, authority, source, in.ResponseKey, sign, in.Challenge, in.Plan, custody)
 	if errors.Is(err, ErrConflict) && got == (teardownproof.PairedRevalidation{}) && len(sig) == 0 {
