@@ -2,6 +2,7 @@ package previeworigin
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
@@ -73,7 +74,7 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 	withdrawn := false
 	var pause atomic.Bool
 	entered, release := make(chan struct{}), make(chan struct{})
-	listener := &customerTLS{now: func() time.Time { return now }, current: func(project, origin string, generation int64) bool {
+	listener := &customerTLS{now: func() time.Time { return now }, current: func(ctx context.Context, project, origin string, generation int64) bool {
 		if pause.CompareAndSwap(true, false) {
 			close(entered)
 			select {
@@ -144,12 +145,40 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 	}
 	hostA, hostB := a+".preview.example.net", b+".apps.example.org"
 	publish := func(revision uint64, x, y customerKeyPair) error {
-		return listener.publish(revision, sites, [][]byte{dashboard}, map[string]customerKeyPair{a: x, b: y}, roots, start, end)
+		return listener.publish(t.Context(), revision, sites, [][]byte{dashboard}, map[string]customerKeyPair{a: x, b: y}, roots, start, end)
 	}
 	handshake(hostA, nil)
 	if err := publish(1, first, second); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("cancel_during_binding_check", func(t *testing.T) {
+		original := listener.current
+		defer func() { listener.current = original }()
+		before := listener.active.Load()
+		for _, stage := range []string{"publication", "selection"} {
+			ctx, cancel := context.WithCancel(t.Context())
+			listener.current = func(check context.Context, _, _ string, _ int64) bool {
+				cancel()
+				if check.Err() == nil {
+					t.Fatalf("%s ignored caller cancellation", stage)
+				}
+				return true
+			}
+			if stage == "publication" {
+				err := listener.publish(ctx, 2, sites, [][]byte{dashboard}, map[string]customerKeyPair{a: first, b: second}, roots, start, end)
+				if err == nil || listener.active.Load() != before {
+					t.Fatal("cancelled publication replaced the snapshot")
+				}
+			} else if selected, err := listener.selectConfig(ctx, hostA); selected != nil || err == nil {
+				t.Fatal("cancelled selection returned a TLS configuration")
+			}
+			if ctx.Err() == nil {
+				cancel()
+				t.Fatalf("%s skipped binding check", stage)
+			}
+			cancel()
+		}
+	})
 	now = start.Add(-time.Nanosecond)
 	handshake(hostA, nil)
 	now = start
@@ -169,7 +198,7 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 	handshake(hostA, firstDER)
 	handshake(hostB, secondDER)
 	hello := &tls.ClientHelloInfo{ServerName: hostA}
-	selected, err := config.GetConfigForClient(hello)
+	selected, err := listener.selectConfig(t.Context(), hello.ServerName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +267,7 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 			t.Fatal(err)
 		}
 		authority := host + port
-		if c.checkRoute(project, a, "app", generation, authority) == nil {
+		if c.checkRoute(t.Context(), project, a, "app", generation, authority) == nil {
 			t.Fatal("accepted before handshake")
 		}
 		if rotate {
@@ -253,7 +282,7 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 		if serverErr := <-done; clientErr != nil || serverErr != nil {
 			t.Fatalf("handshake %v %v", clientErr, serverErr)
 		}
-		if err := c.checkRoute(project, a, "app", generation, authority); (err != nil) != rotate {
+		if err := c.checkRoute(t.Context(), project, a, "app", generation, authority); (err != nil) != rotate {
 			t.Fatalf("rotation=%v route error=%v", rotate, err)
 		}
 		return c, client, authority
@@ -265,26 +294,28 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 		return openTracked(a, 11, "", false, track)
 	})
 	testCustomerBatch(t, start, a, func() (*customerConnection, *tls.Conn, string) { return open(a, 11, "", false) })
-	testCustomerIdle(t, start, a, func() (*customerConnection, string) {
+	openIdle := func() (*customerConnection, string) {
 		c, _, authority := open(a, 11, "", false)
 		return c, authority
-	})
+	}
+	testCustomerIdle(t, start, a, openIdle)
+	testCustomerDeadline(t, start, a, openIdle)
 	left, _, leftHost := open(a, 11, "", false)
 	right, _, rightHost := open(b, 22, ":8443", false)
 	for _, err := range []error{
-		left.checkRoute(b, a, "app", 22, rightHost),
-		left.checkRoute(a, b, "app", 11, leftHost),
-		left.checkRoute(a, a, "other", 11, leftHost),
-		left.checkRoute(a, a, "app", 12, leftHost),
-		left.checkRoute(a, a, "app", 11, leftHost+":443"),
-		right.checkRoute(b, a, "app", 22, strings.TrimSuffix(rightHost, ":8443")),
+		left.checkRoute(t.Context(), b, a, "app", 22, rightHost),
+		left.checkRoute(t.Context(), a, b, "app", 11, leftHost),
+		left.checkRoute(t.Context(), a, a, "other", 11, leftHost),
+		left.checkRoute(t.Context(), a, a, "app", 12, leftHost),
+		left.checkRoute(t.Context(), a, a, "app", 11, leftHost+":443"),
+		right.checkRoute(t.Context(), b, a, "app", 22, strings.TrimSuffix(rightHost, ":8443")),
 	} {
 		if err == nil {
 			t.Fatal("accepted mismatched request")
 		}
 	}
 	withdrawn = true
-	if left.checkRoute(a, a, "app", 11, leftHost) == nil || right.checkRoute(b, a, "app", 22, rightHost) != nil {
+	if left.checkRoute(t.Context(), a, a, "app", 11, leftHost) == nil || right.checkRoute(t.Context(), b, a, "app", 22, rightHost) != nil {
 		t.Fatal("withdrawal scope")
 	}
 	if err := publish(6, first, second); err == nil {
@@ -296,25 +327,25 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 	if err := publish(6, renewed, second); err != nil {
 		t.Fatal(err)
 	}
-	if right.checkRoute(b, a, "app", 22, rightHost) == nil {
+	if right.checkRoute(t.Context(), b, a, "app", 22, rightHost) == nil {
 		t.Fatal("old connection survived publication")
 	}
 	open(b, 22, ":8443", true)
 	right, _, rightHost = open(b, 22, ":8443", false)
 	current := listener.current
-	listener.current = func(project, origin string, generation int64) bool {
+	listener.current = func(ctx context.Context, project, origin string, generation int64) bool {
 		listener.current = current
 		if err := publish(8, renewed, second); err != nil {
 			t.Fatal(err)
 		}
-		return current(project, origin, generation)
+		return current(ctx, project, origin, generation)
 	}
-	if right.checkRoute(b, a, "app", 22, rightHost) == nil {
+	if right.checkRoute(t.Context(), b, a, "app", 22, rightHost) == nil {
 		t.Fatal("publication changed during review")
 	}
 	right, _, rightHost = open(b, 22, ":8443", false)
 	now = end
-	if right.checkRoute(b, a, "app", 22, rightHost) == nil {
+	if right.checkRoute(t.Context(), b, a, "app", 22, rightHost) == nil {
 		t.Fatal("expired connection accepted")
 	}
 	handshake(hostB, nil)

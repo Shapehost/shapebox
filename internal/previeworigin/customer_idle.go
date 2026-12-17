@@ -32,12 +32,14 @@ func (c *customerConnection) closeRoute(cancel context.CancelFunc) {
 // Bound both checks together. The timer tears down the connection even
 // when a verifier ignores cancellation and eventually reports success.
 func (c *customerConnection) checkTraffic(ctx context.Context, stop context.CancelFunc, route customerRoute, authorized func(context.Context) bool) (time.Time, bool) {
-	deadline := time.Now().Add(500 * time.Millisecond)
+	check, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	deadline, _ := check.Deadline()
 	alarm := time.AfterFunc(time.Until(deadline), stop)
-	valid := ctx.Err() == nil && authorized != nil && authorized(ctx) && ctx.Err() == nil &&
-		c.checkRoute(route.project, route.machine, route.key, route.generation, route.authority) == nil &&
+	valid := check.Err() == nil && authorized != nil && authorized(check) && check.Err() == nil &&
+		c.checkRoute(check, route.project, route.machine, route.key, route.generation, route.authority) == nil &&
 		c.listener.now().Before(route.expires)
-	return deadline, alarm.Stop() && valid && time.Now().Before(deadline) && ctx.Err() == nil
+	return deadline, alarm.Stop() && valid && time.Now().Before(deadline) && check.Err() == nil
 }
 
 // monitorIdle owns a dedicated connection until cancellation or refusal.

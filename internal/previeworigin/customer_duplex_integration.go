@@ -16,7 +16,7 @@ import (
 
 // CustomerDuplexFixture exchanges markers on one dedicated stream. Call
 // the returned assertion immediately after committing withdrawal.
-func CustomerDuplexFixture(t *testing.T, project, origin string, generation int64, current func(string, string, int64) bool) func() {
+func CustomerDuplexFixture(t *testing.T, project, origin string, generation int64, current func(context.Context, string, string, int64) bool) func() {
 	t.Helper()
 	var verify func()
 	customerTLSFixture(t, project, origin, generation, current, func(server *customerConnection, client *tls.Conn, route customerRoute) {
@@ -27,7 +27,7 @@ func CustomerDuplexFixture(t *testing.T, project, origin string, generation int6
 		var phase sync.RWMutex
 		var exchanged bool
 		var denied atomic.Bool
-		server.listener.current = func(p, o string, g int64) bool {
+		server.listener.current = func(ctx context.Context, p, o string, g int64) bool {
 			// Once both markers arrive, wait for the commit before starting
 			// the next lookup. A writer lock alone could also deny a proof.
 			phase.RLock()
@@ -35,12 +35,12 @@ func CustomerDuplexFixture(t *testing.T, project, origin string, generation int6
 			if exchanged {
 				select {
 				case <-committed:
-				case <-attachment.Done():
+				case <-ctx.Done():
 					return false
 				}
 			}
-			ok := current(p, o, g)
-			if exchanged && !ok && attachment.Err() == nil && p == project && o == origin && g == generation {
+			ok := current(ctx, p, o, g)
+			if exchanged && !ok && ctx.Err() == nil && attachment.Err() == nil && p == project && o == origin && g == generation {
 				denied.Store(true)
 			}
 			return ok
