@@ -1259,3 +1259,22 @@ The focused race run passed ten top-level tests with disposable PostgreSQL
 16.16, including two-administrator release, mixed owners, paired review
 and issuer snapshot changes. The clock cases use an injected clock.
 Installed timekeeping and apply-time freshness remain unverified.
+
+### Cold history exclusions on 17 December
+
+At `c357e517b`, the [paired comparison](../../internal/machines/teardown_paired_audit.go)
+refuses reboot retirement, collection and repair for a reviewed machine.
+It also refuses a collection report from the reviewed node for an
+unassigned machine. Restore admissions identify the machine in the
+publication event details. Missing or malformed attribution blocks the
+comparison. Restore aborts and failures name the machine directly.
+
+The [enrollment fixture](../../internal/machines/teardown_paired_audit_integration_test.go)
+adds 17 cases, including unrelated machine activity, publication creation
+and root registration. These last two events alone do not establish a
+restore or retirement. Fourteen focused tests passed three times with
+race detection and PostgreSQL 16.16. Five Linux ARM64 tests passed three
+times, including original installation review and paired revalidation.
+These results cover private review only. The installed teardown still
+requires independent witnesses and fresh administrator checks for each
+installation under its original DATA lock.
