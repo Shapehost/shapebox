@@ -794,3 +794,33 @@ After withdrawal a second outstanding ticket returned 403 on the
 existing connection. None of the refusals set a cookie. This checks
 bootstrap authorization on an open connection. It does not demonstrate
 termination of an active guest stream.
+
+## Chromium form submission on 17 December 2026
+
+The [browser test](../../internal/httpapi/preview_customer_browser_integration_test.go)
+runs the HTTPS dashboard and customer gateway on separate loopback ports.
+Chromium maps exactly two fixture hostnames to those addresses and
+accepts the two temporary public keys by their SHA-256 SPKI pins.
+The test requires Node, Playwright, Chromium and a disposable
+`shapebox_test` database on a literal loopback address. Set
+`SHAPEBOX_TEST_DATABASE_URL` to that database before running the test.
+
+```sh
+SHAPEBOX_CUSTOMER_BROWSER=1 go test -tags integration -count=1 -v \
+  -run '^TestCustomerPreviewBrowser$' ./internal/httpapi
+```
+
+The [driver](../../internal/httpapi/testdata/customer_preview.mjs) supplies
+a fixture session and selects an existing machine and route key through
+the dashboard's preview component. It uses the shipped API client, CSRF
+handling and form. Chromium posts one ticket in a new tab. The gateway
+sees a cross-site POST with the dashboard Origin and no cookies. Its
+response sets one secure, HTTP-only, host-only Strict cookie. The next
+request carries that exact cookie and no Referer. The new tab has no
+opener and cannot read the cookie. The dashboard clears the ticket and
+form destination and disables the open button.
+
+The guest page is a fixture. The test bypasses interactive login and
+machine selection, simulates DNS proof and operator approval, and uses
+temporary certificate pins. It cannot establish public trust or show
+what an installed guest serves.

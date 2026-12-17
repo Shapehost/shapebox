@@ -6121,3 +6121,13 @@ runs with the race detector. Integration vet passed for the gateway,
 origin, store and HTTP packages. The disposable PostgreSQL 16.16 server
 stopped. L17 still requires deployed DNS, trusted certificates, an
 independent operator and browser and guest traffic evidence.
+
+## Customer preview in Chromium on 17 December
+
+At `0e74a6e34` Chromium 151.0.7922.34 completed the
+[customer form and cookie checks](../../design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026)
+three times. The receiving gateway checked the cross-site header.
+All twelve shuffled browser, handshake and management test executions
+passed under the race detector. HTTP integration vet passed and the
+loopback PostgreSQL 16.16 server stopped. L17 remains held for public
+DNS, certificate trust, installed authority, browser and guest evidence.
