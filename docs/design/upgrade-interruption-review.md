@@ -507,3 +507,26 @@ still needs a caller holding the installer lock to verify the real device,
 procfs, process identity and frozen cgroup membership around the scan,
 then thaw before the binding drain and authorization checks. No installed
 service was frozen or restarted.
+
+## Frozen helper observations on 17 December 2026
+
+At `732780dc9` the [read-only observer](../../internal/serviceinstall/upgrade_frozen_groups_linux.go)
+checks the helper subtree on both sides of the descriptor inventory.
+Only the helper has a freeze request. Its supervisor and both empty
+workload groups inherit the frozen state. The slice and any stopped
+node group must remain thawed. The reader compares the helper inode
+with the generation and all seven directory identities across the scan.
+The installed path checks the original executable and process start
+on both sides of the task scan and checks the KVM device again.
+
+The [fixture](../../internal/serviceinstall/upgrade_frozen_groups_linux_test.go)
+substituted an inventory callback in a synthetic hierarchy. All 25 cases
+passed three times, including an extra process, a replaced supervisor
+and a cleared request while the frozen event still read 1. The thawed
+reader, workspace and task tests passed alongside both vet checks.
+
+This verifies the group checks only. The installed path still needs
+a rehearsal with real procfs, KVM and systemd. The caller must own
+the freeze and DATA lock, verify admission closure and guarantee thaw
+on failure. A successful sample cannot prove uninterrupted ownership
+or authorize a stop, upgrade or rollback.

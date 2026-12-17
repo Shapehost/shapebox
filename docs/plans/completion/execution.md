@@ -5597,3 +5597,9 @@ interruption and rollback verification.
 S08 at `60b515f44` passed 21 [descriptor inventory cases](../../design/upgrade-interruption-review.md#helper-descriptor-inventory-on-17-december-2026)
 three times in a synthetic Linux fixture. The installed freeze, ownership,
 interruption and rollback checks remain open.
+
+## Frozen helper observations on 17 December
+
+S08 at `732780dc9` passed 25 [synthetic hierarchy checks](../../design/upgrade-interruption-review.md#frozen-helper-observations-on-17-december-2026)
+three times. The real process and device checks, exclusive freeze ownership,
+thaw and installed recovery remain unverified.
