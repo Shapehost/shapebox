@@ -27,6 +27,8 @@ import (
 // Only synthetic data and disposable non-superuser logins cross the
 // private fixture pipe. The parent keeps the witness and signing keys.
 type restartInput struct {
+	SelectorPath                                 string
+	SelectorPin                                  [32]byte
 	Enrollment                                   *teardownEnrollmentPin
 	Qualified                                    *teardownproof.QualifiedClient
 	custodian                                    *restartCustodian
@@ -47,8 +49,9 @@ type restartInput struct {
 // Only the supervisor can provision the enrollment through the separate
 // selector descriptor. The request supplies the observed client alone.
 type restartSelector struct {
-	Trust      restartTrust
-	Enrollment *teardownEnrollmentPin
+	Trust restartTrust
+	Path  string
+	Pin   [32]byte
 }
 
 // The request supplies neither the trust selector nor the retained digest.
@@ -69,6 +72,18 @@ func (in *restartInput) retainAnchor(t *testing.T) {
 	}
 	in.AnchorPath, in.AnchorPin = saveRestartRecord(t, raw), pin
 	in.custodian = startRestartCustodian(t, a)
+	if in.Enrollment != nil {
+		in.custodian.qualified = true
+		trust := in.custodian.trust
+		selector := qualifiedIssuerSelector{Key: trust.Key, Installation: trust.Installation, Challenge: trust.Challenge, Enrollment: *in.Enrollment, Anchor: pin}
+		raw, digest, err := selector.encode()
+		if err != nil || !selector.matches(a) {
+			t.Fatal("invalid qualified selector", err)
+		}
+		in.SelectorPath, in.SelectorPin = saveRestartRecord(t, raw), digest
+		// All restarts now obtain the enrollment exclusively from the file.
+		in.Enrollment = nil
+	}
 }
 
 type restartFrame struct {
@@ -137,6 +152,9 @@ func readRestartRecord(path string, pin [32]byte, expected teardownproof.PairedR
 func disturbRestartRecord(t *testing.T, input restartInput, scenario string) func() {
 	t.Helper()
 	path, pin := input.RecordPath, input.RecordPin
+	if scenario == "replaced selector" || scenario == "lost selector" {
+		path, pin = input.SelectorPath, input.SelectorPin
+	}
 	if scenario == "replaced anchor" {
 		path, pin = input.AnchorPath, input.AnchorPin
 	}
@@ -162,7 +180,7 @@ func disturbRestartRecord(t *testing.T, input restartInput, scenario string) fun
 	if err := os.Rename(path, path+".held"); err != nil {
 		t.Fatal(err)
 	}
-	if scenario == "replaced anchor" || scenario == "replaced record" || scenario == "replaced reference" {
+	if scenario == "replaced selector" || scenario == "replaced anchor" || scenario == "replaced record" || scenario == "replaced reference" {
 		if err := os.WriteFile(path, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -407,7 +425,10 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 		}
 	}()
 	selector.Close()
-	selection := restartSelector{Trust: input.custodian.trust, Enrollment: input.Enrollment}
+	selection := restartSelector{Path: input.SelectorPath, Pin: input.SelectorPin}
+	if !input.custodian.qualified {
+		selection.Trust = input.custodian.trust
+	}
 	if json.NewEncoder(provision).Encode(selection) != nil || provision.Close() != nil {
 		t.Fatal("provisioning reviewer")
 	}
@@ -443,8 +464,15 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 	}
 	// An enrolled supervisor checks both administrators while observing
 	// the approved successor, before the responder opens either pool.
-	if scenario == "foreign scope" || scenario == "wrong anchor pin" || scenario == "missing locked review" ||
-		scenario == "missing original custody" || scenario == "missing qualification" || scenario == "missing enrollment" || scenario == "demoted" && input.Source != nil {
+	if scenario == "wrong selector pin" || scenario == "lost selector" ||
+		scenario == "missing qualification" || scenario == "missing enrollment" || scenario == "missing both" ||
+		scenario == "missing path" || scenario == "missing pin" {
+		read("selector refused")
+		if len(seenScopes) != 0 {
+			t.Fatal("unexpected custody challenge before selector verification")
+		}
+	} else if scenario == "foreign scope" || scenario == "wrong anchor pin" || scenario == "missing locked review" ||
+		scenario == "missing original custody" || scenario == "demoted" && input.Source != nil {
 		read("anchor refused")
 		if len(seenScopes) != 1 {
 			t.Fatal("expected refusal before SQL")
@@ -487,14 +515,18 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 		if scenario == "changed graph" || scenario == "changed client" || scenario == "wrong reference" || scenario == "different locked review" {
 			custody("read")
 			read("plan refused")
-		} else if scenario == "pre-sign reference" {
+		} else if scenario == "pre-sign reference" || scenario == "pre-sign selector" {
 			custody("read")
 			witness()
 			witness()
 			custody("read")
 			witness()
 			last := read("witness")
-			defer disturbRestartRecord(t, input, "replaced reference")()
+			change := "replaced reference"
+			if scenario == "pre-sign selector" {
+				change = "replaced selector"
+			}
+			defer disturbRestartRecord(t, input, change)()
 			answerWitness(last)
 			if len(read("plan refused").Data) != 0 {
 				t.Fatal("released response after pre-sign substitution")
@@ -515,7 +547,7 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 				defer disturbRestartRecord(t, input, scenario)()
 				custody("read")
 				read("plan refused")
-			case "late reference", "late record", "late envelope", "late anchor", "late scope":
+			case "late selector", "late reference", "late record", "late envelope", "late anchor", "late scope":
 				// Wait for the tenth witness request so all four custody
 				// reads have completed. Replace before releasing its reply.
 				custody("read")
@@ -526,6 +558,8 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 				last := read("witness")
 				switch scenario {
 				case "late scope": // The sixth custody reply changes below.
+				case "late selector":
+					defer disturbRestartRecord(t, input, "replaced selector")()
 				case "late anchor":
 					defer disturbRestartRecord(t, input, "replaced anchor")()
 				case "late record":
@@ -602,6 +636,27 @@ func runPairedResponder(t *testing.T) {
 		t.Fatal("missing selector")
 	}
 	trust := selection.Trust
+	var retained *qualifiedSelectorFile
+	qualified := trust == (restartTrust{})
+	if qualified != (in.Qualified != nil) || !qualified && (selection.Path != "" || selection.Pin != [32]byte{}) {
+		if send.Encode(restartFrame{Kind: "selector refused"}) != nil {
+			t.Fatal("sending selector refusal")
+		}
+		return
+	}
+	if qualified {
+		var err error
+		retained, err = openQualifiedSelector(ctx, selection.Path, selection.Pin)
+		if err != nil {
+			if send.Encode(restartFrame{Kind: "selector refused"}) != nil {
+				t.Fatal("sending selector refusal")
+			}
+			return
+		}
+		defer retained.close()
+		s := retained.selector
+		trust = restartTrust{s.Key, s.Installation, s.Challenge}
+	}
 	var owner, reader *sql.DB
 	call := func(m restartFrame) restartFrame {
 		var reply restartFrame
@@ -636,7 +691,7 @@ func runPairedResponder(t *testing.T) {
 	defer held.close()
 	a := held.pins
 	// A partial qualified request cannot fall back to the original plan.
-	if !proof.matches(a, external.Key) || assignmentReviewExpired(ctx) || (selection.Enrollment == nil) != (in.Qualified == nil) {
+	if !proof.matches(a, external.Key) || assignmentReviewExpired(ctx) || (retained == nil) != (in.Qualified == nil) || retained != nil && (!retained.intact() || !retained.selector.matches(a)) {
 		refuse()
 		return
 	}
@@ -670,7 +725,7 @@ func runPairedResponder(t *testing.T) {
 	source := external.source(a)
 	issuer, restricted := NewStore(owner), NewStore(reader)
 	record, err := openPairedRecord(ctx, in.RecordPath, a.RecordPin, a.Expected)
-	files := &pairedChallengeFiles{record: record, source: pairedCustodyFiles{Path: in.Envelope, Reference: in.Reference, Pin: a.ReferencePin, Observation: a.Expected}, anchor: held}
+	files := &pairedChallengeFiles{selector: retained, record: record, source: pairedCustodyFiles{Path: in.Envelope, Reference: in.Reference, Pin: a.ReferencePin, Observation: a.Expected}, anchor: held}
 	var inventory teardownSignedReview
 	var approvals [2][]byte
 	if err == nil {
@@ -706,8 +761,7 @@ func runPairedResponder(t *testing.T) {
 	var got teardownproof.PairedRevalidation
 	var sig []byte
 	if in.Qualified != nil {
-		review := qualifiedPlanReview{pin: *selection.Enrollment, client: *in.Qualified}
-		got, sig, err = state.answerHeldQualifiedPlan(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody, review)
+		got, sig, err = state.answerHeldQualifiedPlan(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody, *in.Qualified)
 	} else {
 		got, sig, err = state.answerHeldPlan(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody)
 	}

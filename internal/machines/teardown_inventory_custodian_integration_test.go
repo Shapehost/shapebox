@@ -23,10 +23,11 @@ type restartTrust struct {
 }
 
 type restartCustodian struct {
-	cancel  context.CancelFunc
-	trust   restartTrust
-	send    *json.Encoder
-	receive *json.Decoder
+	qualified bool
+	cancel    context.CancelFunc
+	trust     restartTrust
+	send      *json.Encoder
+	receive   *json.Decoder
 }
 
 // The responder can request a challenge only. The supervisor answers

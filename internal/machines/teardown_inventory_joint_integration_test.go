@@ -590,7 +590,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		}, false)
 		setAdmin(true)
 		if cold {
-			if qualifiedInput.Source == nil || qualifiedInput.Enrollment == nil || qualifiedInput.Qualified == nil {
+			if qualifiedInput.Source == nil || qualifiedInput.SelectorPath == "" || qualifiedInput.SelectorPin == [32]byte{} || qualifiedInput.Enrollment != nil || qualifiedInput.Qualified == nil {
 				t.Fatal("missing qualified supervisor evidence")
 			}
 			func() {
@@ -608,14 +608,29 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			changed.Qualified = nil
 			challengeResponder(t, changed, authority, refreshSigner, "missing qualification")
 			changed = qualifiedInput
-			changed.Enrollment = nil
+			changed.SelectorPin[0] ^= 1
+			challengeResponder(t, changed, authority, refreshSigner, "wrong selector pin")
+			func() {
+				defer disturbRestartRecord(t, qualifiedInput, "lost selector")()
+				challengeResponder(t, qualifiedInput, authority, refreshSigner, "lost selector")
+			}()
+			changed = qualifiedInput
+			changed.SelectorPath = ""
+			challengeResponder(t, changed, authority, refreshSigner, "missing path")
+			changed = qualifiedInput
+			changed.SelectorPin = [32]byte{}
+			challengeResponder(t, changed, authority, refreshSigner, "missing pin")
+			changed.SelectorPath = ""
+			changed.SelectorPin = [32]byte{}
 			challengeResponder(t, changed, authority, refreshSigner, "missing enrollment")
+			changed.Qualified = nil
+			challengeResponder(t, changed, authority, refreshSigner, "missing both")
 			changed = qualifiedInput
 			stale := *changed.Qualified
 			stale.Sequence++
 			changed.Qualified = &stale
 			challengeResponder(t, changed, authority, refreshSigner, "changed client")
-			for _, scenario := range []string{"pre-sign reference", "late envelope", "late scope", "answer"} {
+			for _, scenario := range []string{"pre-sign reference", "pre-sign selector", "late selector", "late envelope", "late scope", "answer"} {
 				challengeResponder(t, qualifiedInput, authority, refreshSigner, scenario)
 			}
 		}
