@@ -53,7 +53,7 @@ jobs:
     runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 30
     container:
-      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      image: mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
       options: --tmpfs /tmp:exec,size=4g
     env:
       # GitHub sets HOME=/github/home, a bind mount owned by the runner's uid
@@ -120,7 +120,7 @@ jobs:
     runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 60
     container:
-      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      image: mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
       options: --tmpfs /tmp:exec,size=4g
     env:
       HOME: /root # see the lint job
@@ -166,7 +166,7 @@ jobs:
     runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 60
     container:
-      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      image: mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
       # Fixtures default to HOME, not TMPDIR. Keep their 128 MiB artifacts
       # off the lab's throttled disk; the 2 GiB ceiling fits its 8 GiB guest.
       options: --tmpfs /tmp:exec,size=4g --tmpfs /checkpoint-ci:size=2g,mode=0700,uid=0,gid=0
@@ -219,7 +219,7 @@ jobs:
     runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot","agents-cloud-lab"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 120
     container:
-      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      image: mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
       options: --tmpfs /tmp:exec,size=4g
     env:
       HOME: /root # see the lint job
@@ -270,11 +270,11 @@ jobs:
           - suite: other
             packages: OTHER
     container:
-      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      image: mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
       options: --tmpfs /tmp:exec,size=4g
     services:
       postgres:
-        image: postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
+        image: mirror.gcr.io/library/postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
         # A throwaway server that lives only for this job; the password is a
         # fixed test value, not a secret.
         env:
@@ -360,7 +360,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
+        image: mirror.gcr.io/library/postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
         env:
           POSTGRES_PASSWORD: postgres # fixed test value, see the postgres job
           POSTGRES_DB: shapebox_test
@@ -394,7 +394,7 @@ jobs:
             --tmpfs /tmp:exec,size=4g \
             -e HOME=/root -e GOTOOLCHAIN -e GOFLAGS \
             -e SHAPEBOX_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/shapebox_test?sslmode=disable' \
-            golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
+            mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
             bash -euo pipefail -c '
               sh scripts/ci/check-cpu-only.sh
               git config --global --add safe.directory /src
@@ -407,7 +407,7 @@ jobs:
           # The container wrote the caches as root; let the runner user save them.
           docker run --rm --network none \
             -v "$RUNNER_TEMP/go-mod:/cache/mod" -v "$RUNNER_TEMP/go-build:/cache/build" \
-            golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
+            mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
             chown -R "$(id -u):$(id -g)" /cache/mod /cache/build
 
   hostruntime-guards:
@@ -416,7 +416,7 @@ jobs:
     runs-on: ${{ fromJSON(vars.AGENTS_CLOUD_CI_PILOT_ENABLED == 'true' && github.actor == 'ccycv' && github.triggering_actor == 'ccycv' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","Linux","X64","agents-cloud-cpu-pilot"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 45
     container:
-      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      image: mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
       options: --tmpfs /tmp:exec,size=4g
     env:
       HOME: /root # see the lint job
@@ -486,10 +486,16 @@ jobs:
       - name: promtool check rules and test rules (Prometheus v2.55.1 and v3.7.3)
         run: |
           for image in \
-            prom/prometheus:v2.55.1@sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3 \
-            prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038; do
+            mirror.gcr.io/prom/prometheus:v2.55.1@sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3 \
+            mirror.gcr.io/prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038; do
             echo "== ${image%@*}"
-            docker run --rm --network none \
+            # Allow the mirror's per-minute quota to reset. Retry only
+            # acquisition, never a failing rule check or test.
+            if ! docker pull "$image"; then
+              sleep 65
+              docker pull "$image" || exit 1
+            fi
+            docker run --pull=never --rm --network none \
               -v "$PWD/packaging/prometheus:/p:ro" -w /p \
               -v "$PWD/scripts/ci/check-cpu-only.sh:/check-cpu-only.sh:ro" \
               --entrypoint /bin/sh "$image" \

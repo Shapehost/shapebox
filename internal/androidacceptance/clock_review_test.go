@@ -27,6 +27,11 @@ func TestClockReview(t *testing.T) {
 			if review(raw, n+1, 0, 0) || review(raw, n, 6*time.Second, 0) || review(raw, n, 0, time.Second) || review(bytes.Replace(raw, []byte(`"version": 1`), []byte(`"version": 1,"version": 1`), 1), n, 0, 0) {
 				t.Fatal("wrong pins or duplicate accepted")
 			}
+			for _, m := range r.Measurements {
+				if m.Metric == "checkpoint_resume_to_frame" && len(m.Values) != n {
+					t.Fatalf("got %d frame times for %d cycles", len(m.Values), n)
+				}
+			}
 			if n != 100 {
 				return
 			}
@@ -89,6 +94,19 @@ func TestClockReview(t *testing.T) {
 				case "checkpoint_resume":
 					r.Measurements[i].P95 = nil
 				case "checkpoint_resume_to_frame":
+					r.Measurements[i].Values = nil
+					check(false)
+					r.Measurements[i] = m
+					r.Measurements[i].Values = m.Values[:n-1]
+					check(false)
+					// Even a self-consistent summary cannot excuse a bad last frame.
+					frames := append([]float64(nil), m.Values...)
+					for _, bad := range []float64{c.ResumeSeconds / 2, c.TotalSeconds + 1} {
+						frames[n-1] = bad
+						r.Measurements[i] = summarize(m.Metric, frames)
+						check(false)
+					}
+					r.Measurements[i] = m
 					r.Measurements[i].P95 = nil
 					check(false)
 					r.Measurements[i] = m
