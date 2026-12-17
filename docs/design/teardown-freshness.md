@@ -673,3 +673,33 @@ reader checks, four administrator guards and two message tests passed.
 The fixture supervisor still provisioned the trust selector. The real
 deployment needs independent custody and a fresh check through installed
 apply. No inventory-backed apply or archive change was authorized.
+
+## Retained issuer selector on 17 December 2026
+
+At `9899435b8`, the qualified issuer reads its custodian key,
+installation, challenge, enrollment and anchor digest from a canonical
+private file of at most 4096 bytes. The supervisor supplies the expected
+digest separately from the request. The issuer holds the file and its
+directory through signing and the final witness reply.
+
+Previously the supervisor supplied the enrollment in memory. Selecting
+legacy mode solely by the absence of a file and client would allow a
+qualified restart to enter legacy handling. The fixture now retains the
+mode at bootstrap. Omitting both inputs, either input, the path or the
+digest caused refusal before any custody query. A missing file or wrong
+digest also stopped the exchange. Replacing the file with identical
+bytes at the sixth or tenth witness request prevented a response.
+Restoring the original file allowed a fresh challenge.
+
+Three shuffled race runs passed for the selector codec, anchor comparison
+and file lifecycle. All six joint tests passed in 62.983 seconds with
+race detection on the PostgreSQL side. Four PostgreSQL 16.16 race tests
+passed for enrollment digest, paired enrollment history, ordinary handoff
+and issuer restart. Linux ARM64 integration vet, four administrator
+guards and both paired message tests passed.
+
+The fixture supervisor still holds the independent digest. Recovery
+after losing that supervisor and custody on an installed host remain
+unverified. Each original installation still requires its own two
+administrators and a fresh check of the signed export and unchanged
+history under the DATA lock before apply. No apply was exercised.

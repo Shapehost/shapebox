@@ -5731,3 +5731,10 @@ The issuer recomputed the enrollment digest in the snapshot that checks
 both administrators. Missing original custody stopped the comparison
 even with a qualified envelope. Independent installed custody and apply
 remain open.
+
+## Retained issuer selector on 17 December
+
+S04 at `9899435b8` passed [selector and restart checks](../../design/teardown-freshness.md#retained-issuer-selector-on-17-december-2026).
+The issuer refused incomplete inputs before requesting custody and
+withheld the response after file replacement. Independent recovery
+after supervisor loss and installed apply remain open.
