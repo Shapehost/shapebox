@@ -6145,3 +6145,13 @@ panel after ticket cleanup. All twelve shuffled executions passed
 under the race detector. HTTP integration vet passed and the disposable
 PostgreSQL 16.16 server stopped. The fixture still supplies the login
 session and pending route key. L17 remains open.
+
+## Customer relay in Chromium on 17 December
+
+At `823314642` Chromium 151.0.7922.34 loaded the
+[loopback guest through the gateway and relay](../../design/customer-preview-domains.md#customer-relay-in-chromium-on-17-december-2026).
+The test checked attachment release and refused the same browser cookie
+after withdrawal, before route revocation. All twelve shuffled browser,
+management and handshake executions passed under the race detector.
+HTTP integration vet passed and the disposable PostgreSQL 16.16 server
+stopped. L17 remains open for installed and public evidence.

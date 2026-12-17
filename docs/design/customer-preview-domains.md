@@ -826,3 +826,22 @@ The guest page is a fixture. The test bypasses interactive login and
 fresh route creation, simulates DNS proof and operator approval, and uses
 temporary certificate pins. It cannot establish public trust or show
 what an installed guest serves.
+
+## Customer relay in Chromium on 17 December 2026
+
+The browser's GET passes through the customer gateway. A
+[simulated node](../../internal/httpapi/preview_customer_relay_integration_test.go)
+uses the HTTP control and data WebSocket endpoints. It checks the open
+against discovery, pairs the nonce and attachment with the request
+digest and checks the acknowledgement before copying bytes. A loopback
+HTTP server receives one GET with the preview Host and forwarded HTTPS
+scheme. It rejects cookies, Authorization and Referer. The node waits
+for both copy directions to finish before acknowledging the matching
+close. PostgreSQL shows the browser attachment released before the test
+withdraws the binding.
+
+After withdrawal, an in-process request with the cookie Chromium sent
+returns 409 without a new cookie or another open. The test checks this
+before revoking the route. It supplies verified TLS metadata for an
+enrolled node certificate. It does not exercise a node TLS handshake,
+the host helper, a VM or withdrawal during an active stream.
