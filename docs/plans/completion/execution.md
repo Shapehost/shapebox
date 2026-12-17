@@ -5582,3 +5582,12 @@ At `ecd7ad052` [26 cases](../../design/upgrade-interruption-review.md#stopped-ob
 checked eligibility and evidence continuity across a test observer.
 All passed three times. S08 remains blocked on installed service ownership,
 interruption and rollback verification.
+
+## Workspace and custody continuity on 17 December
+
+- S08 at `cd1a3e57b` checked [workspace drain](../../design/upgrade-interruption-review.md#workspace-drain-around-the-node-probe-on-17-december-2026)
+  before and after the probe. Fourteen cases passed three times.
+  Exclusive ownership and installed recovery remain open.
+- INS-46 at `d27f9b645` checked [custody across the final witness reply](../../design/teardown-freshness.md#custody-through-the-final-witness-reply-on-17-december-2026).
+  All 21 race-enabled executions passed. Independent custody and installed
+  revalidation under the DATA lock remain open.

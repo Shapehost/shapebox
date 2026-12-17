@@ -458,3 +458,28 @@ passed three times each without skips, including interruption, resource,
 backup and rollback comparisons. Both package vet checks passed. The
 test did not run the installed wrapper against systemd. The diagnostic
 does not authorize a service transition or establish exclusive ownership.
+
+## Workspace drain around the node probe on 17 December 2026
+
+At `cd1a3e57b` the [workspace reader](../../internal/serviceinstall/upgrade_workspace_probe_linux.go)
+checks the installed smoke profile against its original digest. It holds
+the profile, workspace and any binding open through the probe. An explicit
+runtime profile needs an existing binding, including on an empty fleet.
+Legacy profiles retain the existing unbound workspace rules.
+
+On each side of the probe the reader checks runtime drain and fleet
+compatibility with the installed capacity. The fleet verifier retains its
+route durability barriers. The reader neither creates a binding nor takes
+the helper's workspace lease.
+
+The [Linux fixture](../../internal/serviceinstall/upgrade_workspace_probe_linux_test.go)
+used a test probe and an unavailable original profile path. It rejected
+missing or conflicting inputs, unresolved checkpoints, unaccounted
+runtime state, cancellation, probe failure and identical file replacements.
+Adding a run inside an existing directory left the workspace root unchanged.
+The second drain scan rejected it. Fourteen cases passed three times each
+alongside the profile and stopped-resource tests. Both vet checks passed.
+
+These samples cannot establish continuous exclusive ownership. A frozen
+task inventory, live systemd observations and installed interruption and
+rollback drills remain outstanding.
