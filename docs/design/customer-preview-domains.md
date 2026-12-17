@@ -531,5 +531,21 @@ attachment and checks that no live row remains.
 
 The fixture supplies DNS evidence, operator signatures, a test CA and
 a guest pipe. It pins the reservation generation in memory. Production
-still needs a durable route association, gateway integration, node
+still needs to issue bound routes, integrate the gateway and verify node
 closure acknowledgement and a browser test on an installed deployment.
+
+## Durable route identity
+
+[Schema 108](../operator/upgrade.md#customer-preview-route-bindings-0108)
+ties a route to one immutable reservation in its own project. Resolve
+the installation and generation through that reservation ID. A later
+claim for the same origin cannot inherit the route. An unbound route
+must stay unbound. Retention still reserves the hostname after pruning.
+
+The shared preview path refuses a bound route even when its request
+digest matches a shared replay. It also refuses live reads and ticket
+issuance. The original owner can still revoke the route after withdrawal.
+The [isolation test](../../internal/machines/preview_customer_route_integration_test.go)
+seeds a ready route directly in SQL. A customer issuer still needs to
+derive the host, check the exact proof and operator decision, and persist
+the binding when creating the route.
