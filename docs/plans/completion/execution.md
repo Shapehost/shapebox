@@ -4836,3 +4836,11 @@ suite and eight transaction interleavings. The disposable database and
 container were removed. The guest and timeout were simulated. No second
 shutdown occurred, no terminal was published and all reservations stayed
 held in the joint test. LNX-24 remains open and retry stays disabled.
+
+### Installation history review on 17 December 2026
+
+INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
+The focused PostgreSQL 16.16 race suite passed 42 executions. Five Linux
+ARM64 tests passed three times, along with both vet checks, four audit
+guards, the paired message test and five decoder evidence tests.
+Installed review and apply remain open. No retained history changed.
