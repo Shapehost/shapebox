@@ -3,7 +3,9 @@ package machines
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/json"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/teardownproof"
@@ -30,6 +32,55 @@ func (checked *approvedTeardownExport) pairedObservation(tip teardownAssignmentA
 	}
 }
 
+// Recovery requires the original issuer-held material and independently
+// retained pins. Neither the node nor the disclosure log supplies them.
+// Reconstruct only a live observation. A subsequent plan challenge still
+// has to pass custody and both fresh history checks on each side of signing.
+func (issuer *Store) recoverPairedRevalidation(ctx context.Context, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, pins teardownExportPins, witness [32]byte, expected teardownproof.PairedRevalidation, inventory teardownSignedReview, approvals [2][]byte) (*pairedRevalidation, error) {
+	if len(inventory.Body) > 4<<20 || len(inventory.Signature) != ed25519.SignatureSize ||
+		len(approvals[0]) != ed25519.SignatureSize || len(approvals[1]) != ed25519.SignatureSize {
+		return nil, ErrConflict
+	}
+	state := &pairedRevalidation{
+		pins: pins, witness: witness, expected: expected,
+		candidate: teardownAssignmentReview{inventory: teardownSignedReview{
+			Body: bytes.Clone(inventory.Body), Signature: bytes.Clone(inventory.Signature),
+		}},
+		approvals: [2][]byte{bytes.Clone(approvals[0]), bytes.Clone(approvals[1])},
+	}
+	checked, err := state.verify(ctx, issuer, reader, authority, source)
+	if err != nil || !teardownExportLive(ctx, checked.issued, checked.expires, time.Now().Unix()) {
+		return nil, ErrConflict
+	}
+	var claims teardownproof.Claims
+	if json.Unmarshal(state.candidate.inventory.Body, &claims) != nil || claims.Paired == nil {
+		return nil, ErrConflict
+	}
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(checked.expires, 0))
+	defer cancel()
+	authority.Witness = bytes.Clone(authority.Witness)
+	head, err := issuer.checkPairedHandoff(ctx, reader, authority, source, checked, state.candidate.inventory.Body)
+	if err != nil || head != expected.Successor {
+		return nil, ErrConflict
+	}
+	return state, nil
+}
+
+func (r pairedRevalidation) verify(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource) (*approvedTeardownExport, error) {
+	p, expected := r.pins, r.expected
+	if ctx == nil || assignmentReviewExpired(ctx) || issuer == nil || issuer.db == nil || reader == nil || reader.db == nil || issuer.db == reader.db ||
+		!p.valid() || !teardownRequesterMatches(ctx, p.Scope.Actor) || !authority.validForRead() || authority.Retained != p.Tip || [32]byte(authority.Witness) != r.witness ||
+		source == nil || r.witness == p.Scope.Key || r.witness == p.Keys[0] || r.witness == p.Keys[1] ||
+		r.candidate.head != (verifiedAssignmentHead{}) || expected.Successor.Seq != p.Tip.Seq+1 {
+		return nil, ErrConflict
+	}
+	checked, err := p.verify(r.candidate, r.approvals)
+	if err != nil || checked.pairedObservation(expected.Successor) != expected {
+		return nil, ErrConflict
+	}
+	return checked, nil
+}
+
 func (r pairedRevalidation) answer(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
 	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, nil, nil)
 }
@@ -51,15 +102,12 @@ func (r pairedRevalidation) answerPlan(ctx context.Context, issuer, reader *Stor
 func (r pairedRevalidation) answerObservation(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan *teardownproof.PairedPlan, custody pairedPlanCustody) (teardownproof.PairedRevalidation, []byte, error) {
 	var zero teardownproof.PairedRevalidation
 	p, expected := r.pins, r.expected
-	if ctx == nil || assignmentReviewExpired(ctx) || issuer == nil || issuer.db == nil || reader == nil || reader.db == nil || issuer.db == reader.db ||
-		!p.valid() || !teardownRequesterMatches(ctx, p.Scope.Actor) || !authority.validForRead() || authority.Retained != p.Tip || [32]byte(authority.Witness) != r.witness ||
-		source == nil || sign == nil || key == [32]byte{} || key == p.Scope.Key || key == r.witness || key == p.Keys[0] || key == p.Keys[1] ||
-		r.candidate.head != (verifiedAssignmentHead{}) || expected.Successor.Seq != p.Tip.Seq+1 {
+	if sign == nil || key == [32]byte{} || key == p.Scope.Key || key == r.witness || key == p.Keys[0] || key == p.Keys[1] {
 		return zero, nil, ErrConflict
 	}
-	checked, err := p.verify(r.candidate, r.approvals)
-	if err != nil || checked.pairedObservation(expected.Successor) != expected {
-		return zero, nil, ErrConflict
+	checked, err := r.verify(ctx, issuer, reader, authority, source)
+	if err != nil {
+		return zero, nil, err
 	}
 	var message []byte
 	var commitment [32]byte

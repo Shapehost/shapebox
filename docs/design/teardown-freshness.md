@@ -192,6 +192,17 @@ connection stays open across signing. A changed scope, expired approval,
 missing witness, demoted administrator or restored reservation stops
 the response. These reads append no new export event.
 
+A replacement issuer can reconstruct this private responder only from
+the original signed paired inventory, both signed approvals, the retained
+observation and independently trusted pins for that installation and
+witness. It verifies those bytes and checks the exact successor and
+current history through both stores before returning any state. Recovery
+does not extend the validity interval, sign a new export or grant apply
+permission. A later plan challenge still requires the separate custody
+and freshness checks. The integration fixture uses fresh store instances
+over existing database pools and caller-retained inputs. Durable custody
+across a process restart remains open.
+
 The [node](../../internal/nodeteardown/inventory_paired_revalidation.go)
 chooses a fresh nonce under the installation lock before each walk.
 The signer must be distinct from the inventory key and installed active

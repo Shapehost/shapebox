@@ -68,6 +68,61 @@ func TestTeardownPairedRevalidation(t *testing.T) {
 		if err != nil || ed25519.Verify(public, replay, sig) {
 			t.Fatal("replayed response", err)
 		}
+		// Model an issuer restart with only the retained input and the
+		// trusted pins. A fresh Store has no signer or release callback.
+		s, reader = NewStore(f.Owner), NewStore(pool)
+		restore := func(saved pairedRevalidation) (*pairedRevalidation, error) {
+			return s.recoverPairedRevalidation(ctx, reader, authority, source, saved.pins, saved.witness,
+				saved.expected, saved.candidate.inventory, saved.approvals)
+		}
+		rejectRecovery := func(name string, saved pairedRevalidation) {
+			t.Helper()
+			if recovered, err := restore(saved); err == nil || recovered != nil {
+				t.Fatal("unexpected issuer recovery", name, err)
+			}
+		}
+		bad := *state
+		bad.pins.Scope.Installation.DataIdentity[0] ^= 1
+		rejectRecovery("different installation", bad)
+		bad = *state
+		bad.pins.Keys[1] = pk
+		rejectRecovery("different approver", bad)
+		bad = *state
+		bad.witness = pk
+		rejectRecovery("changed witness", bad)
+		bad = *state
+		bad.expected.Successor.Hash[0] ^= 1
+		rejectRecovery("changed successor", bad)
+		bad = *state
+		bad.candidate.inventory.Signature = make([]byte, ed25519.SignatureSize)
+		rejectRecovery("changed inventory signature", bad)
+		for i := range state.approvals {
+			bad = *state
+			bad.approvals[i] = nil
+			rejectRecovery("missing approval", bad)
+			bad.approvals[i] = state.approvals[1-i]
+			rejectRecovery("duplicated approval", bad)
+		}
+		scope.Installation.DataIdentity[0] ^= 1
+		rejectRecovery("current DATA changed", *state)
+		scope.Installation.DataIdentity[0] ^= 1
+		before = len(nonces)
+		recovered, err := restore(*state)
+		if err != nil || recovered == nil || len(nonces) != before+2 {
+			t.Fatal("recover from witnessed review", err)
+		}
+		// Discard the original material before challenging the new issuer.
+		state.candidate.inventory.Body[0] ^= 1
+		state.candidate.inventory.Signature[0] ^= 1
+		for i := range state.approvals {
+			state.approvals[i][0] ^= 1
+		}
+		state = recovered
+		before = len(nonces)
+		got, sig, err = state.answer(ctx, s, reader, authority, source, pk, sign, [32]byte{2})
+		if err != nil || got != state.expected || !ed25519.Verify(public, replay, sig) || signs != 2 || len(nonces) != before+4 {
+			t.Fatal("fresh revalidation after recovery", err)
+		}
 		refuse := func(name string, r pairedRevalidation, nonce, k [32]byte, want int) {
 			t.Helper()
 			n := signs
@@ -129,12 +184,14 @@ func TestTeardownPairedRevalidation(t *testing.T) {
 		during = func() { change("UPDATE auth_users SET platform_admin=false WHERE id='second'") }
 		refuse("demotion during signing", *state, [32]byte{11}, pk, 1)
 		refuse("demoted", *state, [32]byte{12}, pk, 0)
+		rejectRecovery("demoted", *state)
 		change("UPDATE auth_users SET platform_admin=true WHERE id='second'")
 		during = func() {
 			change("UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1", origin.MachineID)
 		}
 		refuse("reservation during signing", *state, [32]byte{13}, pk, 1)
 		refuse("reservation restored", *state, [32]byte{14}, pk, 0)
+		rejectRecovery("reservation restored", *state)
 		var count int
 		if err := f.Owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&count); err != nil || count != 1 {
 			t.Fatal("unexpected audit count", count, err)
