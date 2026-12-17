@@ -5751,3 +5751,18 @@ remained live. Installed recovery and apply remain open.
 S08 at `7cadeb3fd` passed [three Linux runs of the rollback checks](../../design/upgrade-interruption-review.md#stopped-services-during-rollback-review-on-17-december-2026).
 A changed service transition or cgroup invalidated the file comparison.
 Exclusive ownership and installed interruption and rollback remain open.
+
+## Customer preview recovery on 17 December
+
+At `292788c32` the [independent approval check](../../design/customer-preview-domains.md#checking-restored-preview-history)
+refused a withdrawn generation that still matched the stale database.
+Seven PostgreSQL 16.16 tests passed with race detection. The restore
+and withdrawal cases passed three additional shuffled race runs.
+The TLS fixture refused operator withdrawal while SQL still matched
+and rejected the old publication after an identical reload. Message and
+signing tests passed three shuffled race runs. The preview origin race
+suite and both machines vet configurations passed.
+
+The two schemas modeled divergence. The signer and its independent
+generation record were fixtures. L17 still requires deployed custody,
+replica coordination and installed browser and gateway qualification.
