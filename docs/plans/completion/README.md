@@ -101,7 +101,7 @@ remains outstanding.
 
 ## Coordination review on 17 December
 
-At `e192135ea` all 50 [milestone IDs](milestones.csv) matched the tracker.
+At `8f536adac` all 50 [milestone IDs](milestones.csv) matched the tracker.
 Seven tasks were marked done. No gate decision changed. Of 72
 [assignments](assignments.csv), 42 were verified within their stated
 scope, 28 held and two blocked. The installed disk campaign remains the
@@ -127,11 +127,13 @@ action or installed evidence.
    requires its own two administrators and exact history. Unassigned history
    still blocks teardown. The separate signing process survived reviewer
    restarts. Its initial trust and current scope still came from the
-   fixture supervisor.
+   fixture supervisor. The [locked client review](../../design/teardown-freshness.md#locked-client-review-on-17-december-2026)
+   covered initial enrollment only.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
-   used disposable fixtures. Full generation measurement requires the
+   used disposable fixtures. The [freezer controller](../../design/upgrade-interruption-review.md#forward-freezer-control-on-17-december-2026)
+   used simulated files. Full generation measurement requires the
    running node after startup.
 3. **M0-10** needs an available approved qualification host and verified
    inputs before enrollment. Qualification alone cannot close the separate

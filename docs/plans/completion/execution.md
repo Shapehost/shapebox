@@ -5682,3 +5682,11 @@ S08 at `5ffd73ad6` passed [42 Linux executions](../../design/upgrade-interruptio
 The controller refuses a changed request and rechecks authorization
 after ownership observations. Exclusive control and live recovery
 remain open. No installed service was changed.
+
+## Locked client review on 17 December
+
+S04 at `8f536adac` passed [six joint tests](../../design/teardown-freshness.md#locked-client-review-on-17-december-2026).
+The initial client identity stayed pinned through signed plan checks.
+The cold fixture rejected an identical replacement during a response.
+A running client's accepted heartbeat, independent custody and installed
+apply remain unverified.
