@@ -306,3 +306,23 @@ The reference file identity is pinned for one read. Across restarts the
 issuer must independently retain the reference digest and trusted original
 observation. These checks do not prove independent custody or establish
 the current authority of either administrator.
+
+## Custody through the final witness reply on 17 December 2026
+
+At `d27f9b645` the [restart fixture](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+keeps the original reference and signed envelope open across all four
+custody checks. It compares both identities and the issuer record again
+after the last witness reply, immediately before sending the signature.
+
+The fixture replaced the reference with identical bytes after signing,
+first before the fourth custody check and then while the tenth witness
+request awaited its reply. Both responses were withheld. After each
+restoration a new responder needed a new challenge and ten fresh witness
+observations. Each run checked ten successful challenges, one export
+and refusal after either administrator lost platform privileges.
+
+Seven tests passed three shuffled runs with the race detector against
+disposable PostgreSQL 16.16. The test database stopped. The supervisor
+still supplied the trusted reference digest and original observation.
+Independent retention between processes and installed revalidation
+under the DATA lock remain unverified. No apply authority was granted.
