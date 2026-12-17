@@ -813,3 +813,32 @@ Each installation still needs its own two active administrators. Before
 apply the control plane must recheck both administrators and unchanged
 workspace history against the exact signed export under the original
 installation's DATA lock. Unassigned history blocks teardown.
+
+## Joint issuer and custodian restart on 17 December 2026
+
+At `87e8923dc` the [Linux reviewer](../../internal/nodeteardown/joint_fresh_linux_test.go)
+held DATA while comparing the service-written identity against its own
+newly retained plan. The prior review's selector failed before a custody
+request. One issuer then completed a control exchange and exited. A new
+issuer answered the Linux client's nonce. Each exchange required ten
+assignment witness observations and six fresh custodian processes.
+
+The [operator fixture](../../internal/machines/teardown_inventory_joint_reopen_integration_test.go)
+retained the original digest and signing key outside these processes.
+It rejected repeated nonces across restarts. Every successful child
+opened the retained selector and anchor, obtained five current digest
+readings and compared scope twice around signing. The supervisor checked
+the exact message before signing. Each child exited before the supervisor
+forwarded its response. The Linux client verified the response and
+finished the comparison with the plan still blocked.
+
+A separate control demoted one of the two administrators. Both qualified
+plans were refused. For the service plan the original custody record
+remained readable and the first scope check stopped the exchange before
+signing. Restoring the administrator in the disposable database allowed
+the same plan to pass again. The controls after the Linux comparison
+do not establish authorization at apply.
+
+The supervisor, signing key and witness survived. The run did not test
+recovery of those authorities, a deployed operator service, or teardown
+of an installed node. No retained archive was read or changed.

@@ -5872,3 +5872,14 @@ tests covered issuer restart, enrollment digest, paired enrollment
 history and ordinary handoff. Linux ARM64 integration vet passed.
 The restart fixture retained an external signer in the supervisor.
 S04 remains blocked on installed custody and review. No apply ran.
+
+## Joint restart on 17 December
+
+At `87e8923dc` all six Linux and PostgreSQL joint tests passed with race
+detection on the supervisor. The [locked service review](../../design/teardown-freshness.md#joint-issuer-and-custodian-restart-on-17-december-2026)
+used two fresh issuers and twelve fresh custodian processes. Separate
+controls refused demotion and accepted the unchanged plan after role
+restoration. Eight custody tests passed three shuffled race runs and
+four PostgreSQL 16.16 restart and enrollment tests passed with race
+detection. Linux ARM64 integration vet, four administrator guards and
+both paired message tests passed. S04 remains open.
