@@ -507,3 +507,34 @@ custody and a fresh installed check of each installation's two active
 administrators and exact signed export and workspace history under the
 DATA lock before apply remain required. Unassigned history blocks
 teardown. No archive changes were authorized or made.
+
+## Command receipt on 17 December 2026
+
+At `48699d1f5` the cold pair used a [ticketless client](../../internal/nodeteardown/joint_command_linux_test.go)
+in a fresh Linux process. It copied the verified identity and trust files
+into private scratch. The original installation remained under the DATA
+lock. The [loopback relay](../../internal/nodeteardown/joint_command_server_linux_test.go)
+reused the bootstrap URL and server certificate. It required mutual TLS
+and checked the enrolled leaf and node on each request.
+
+1. Before passing the acknowledgement to PostgreSQL, the relay verified
+   that the sole inbox entry matched the assigned command digest.
+2. The client received an `assignment_received` receipt with execution
+   false. The fixture compared the saved command and receipt with the
+   SQL response, closed and reopened the client, then checked both files
+   again. No second command was delivered.
+3. Before the [SQL supervisor](../../internal/machines/teardown_inventory_joint_integration_test.go)
+   authorized start, the child confirmed the accepted qualification
+   generation and original identity again.
+
+All six joint tests passed in 42.365 seconds with race detection on the
+PostgreSQL side. Linux ARM64 integration vet passed for the three affected
+packages. Four administrator guards and two paired message tests passed.
+The inbox tests require Linux openat2. After macOS refused the journal
+operations, eight tests passed three shuffled runs on Linux ARM64.
+
+This covers the first cold assignment only. The client reopened in the
+same process. The relay used store methods and the runtime remained
+simulated. The test did not exercise installed HTTP handlers, service
+restart, client heartbeat acceptance or execution. Independent custody
+and installed review through apply remain open.

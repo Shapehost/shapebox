@@ -5696,3 +5696,9 @@ apply remain unverified.
 S08 at `3ca93ed8e` passed [42 Linux executions](../../design/upgrade-interruption-review.md#loss-of-freezer-ownership-on-17-december-2026).
 A matching request after observed ownership loss no longer permits thaw.
 Continuous exclusion of other writers still requires installed evidence.
+
+## Cold assignment receipt on 17 December
+
+S04 at `48699d1f5` passed [six joint tests and 24 Linux inbox executions](../../design/teardown-freshness.md#command-receipt-on-17-december-2026).
+The client saved the command before SQL acknowledgement and retained
+the receipt across reopen. Execution and installed apply remain open.
