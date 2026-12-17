@@ -22,6 +22,12 @@ import (
 
 func assignmentReaderFixture(t *testing.T) (rolesplittest.Fixture, string, *sql.DB) {
 	t.Helper()
+	f, role, pool, _ := assignmentReaderLogin(t)
+	return f, role, pool
+}
+
+func assignmentReaderLogin(t *testing.T) (rolesplittest.Fixture, string, *sql.DB, string) {
+	t.Helper()
 	// A separate login with no grants in the installation. Register its
 	// cleanup first so the installation database drops before this role.
 	login := rolesplittest.New(t)
@@ -48,7 +54,7 @@ func assignmentReaderFixture(t *testing.T) (rolesplittest.Fixture, string, *sql.
 	pool := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { pool.Close() })
 	pool.SetMaxOpenConns(1)
-	return f, role, pool
+	return f, role, pool, login.RuntimeURL
 }
 
 func restartedAssignmentFixture(t *testing.T) (*Store, Command, Command, Deletion) {
