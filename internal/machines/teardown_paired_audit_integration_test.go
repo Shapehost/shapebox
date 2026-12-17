@@ -148,6 +148,7 @@ func TestTeardownPairedEnrollmentHistory(t *testing.T) {
 					case "reboot.collect":
 						r.Details = []byte(`{"family":"machine.reboot.collect"}`)
 						if name == "reviewed node" {
+							// Defensive malformed input. Only user admission is emitted for reboot.collect.
 							r.Outcome, r.Details = "succeeded", fmt.Appendf(nil, `{"receipt_sha256":"%s"}`, digest)
 						}
 					case "reboot.collect.repair":

@@ -1264,8 +1264,11 @@ Installed timekeeping and apply-time freshness remain unverified.
 
 At `c357e517b`, the [paired comparison](../../internal/machines/teardown_paired_audit.go)
 refuses reboot retirement, collection and repair for a reviewed machine.
-It also refuses a collection report from the reviewed node for an
-unassigned machine. Restore admissions identify the machine in the
+The [audit schema](../../internal/audit/actions.go) records collection
+admission by the user. It emits no node completion for this action. The
+fixture also rejects a fabricated node completion as malformed input.
+Attributing an unassigned machine to a node still requires SQL evidence
+and an independent witness. Restore admissions identify the machine in the
 publication event details. Missing or malformed attribution blocks the
 comparison. Restore aborts and failures name the machine directly.
 
