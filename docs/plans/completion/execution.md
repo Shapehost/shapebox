@@ -5231,3 +5231,16 @@ different mobile configuration, a later pilot and two partial runs
 could not establish the ordered pair. The fixtures used synthetic rows
 and opened no receipts. Android node qualification, registration and
 installed cycles remain open.
+
+## Linux archive dependency checks on 17 December
+
+At `dd619cbf6` the [CI extraction check](../../ci.md#linux-amd64-archive-test)
+requires the same manifest bytes in both companion receipts before it
+compares embedded Go dependencies and licence text. Ten extraction tests
+and 66 release source tests passed on each of Python 3.9 and 3.12.
+The shell script passed syntax checking. The new comparison function
+also streamed the retained archives from `099cfea86` and `87927b25b`
+against their previously recorded manifest digests. Each matched five
+programs, 24 module ZIPs and 28 licence attributions across 12 distinct
+texts. This replay used retained metadata. The native Linux CI run on
+the change, production signing and public distribution remain separate.
