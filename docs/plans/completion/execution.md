@@ -6050,3 +6050,18 @@ The six joint inventory and handoff tests passed with isolated Linux
 ARM64 fixtures and disposable PostgreSQL 16.16. The server stopped.
 Linux integration vet, four administrator audit checks and two paired
 message tests passed. INS-46 remains open. No retained archive was used.
+
+## Customer assignment reload on 17 December
+
+At `f1bac8832` the [record loader](../../internal/machines/preview_customer_record.go)
+refused a withdrawn generation in a restored database. A reconciled
+assignment loaded with a new approval challenge. A stale withdrawal
+floor, replayed signature, unavailable authority, cancellation after
+signing and withdrawal during approval returned no binding. Changing
+expiry by one nanosecond failed even with a recomputed record digest.
+
+Six focused tests passed three shuffled runs with the race detector
+on disposable PostgreSQL 16.16. The server stopped. Integration vet
+passed for the machine store and HTTP handler. The fixture supplied
+the trusted scope, record digest, DNS answer and approval service.
+Independent custody and installed gateway verification remain open for L17.

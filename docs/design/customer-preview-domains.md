@@ -672,7 +672,16 @@ A failed first setup leaves form submissions restricted to the dashboard.
 A second setup cannot replace the original relay or its capacity pool,
 including a switch between shared and customer routing.
 
-Only the integration fixture constructs this binding. The installed
+The [record loader](../../internal/machines/preview_customer_record.go)
+checks one bounded version 1 record against a separately supplied SHA-256
+digest. The caller supplies the installation, project, binding, generation,
+customer origin, dashboard and shared origin independently. The loader
+recomputes the registration and requires the exact JSON encoding, including
+the receipt and assignment expiry. A fresh signed operator decision sits
+between two database reads. A restored database alone cannot reinstate
+a withdrawn generation. Later requests still require their own checks.
+
+Only the integration fixture supplies these inputs. The installed
 configuration still selects the shared path. An operator needs a live
 assignment source and independent approval service before enabling
 customer routing. Multiple customer sites also need coordinated TLS
