@@ -200,6 +200,12 @@ the release format and manifest, and rejects trailing data. It writes one
 temporary program at a time and removes it after inspection. Keep both
 inputs unchanged throughout the check.
 
+Save the JSON result with the authenticated manifest digest. The
+`binary_input.mode` field identifies `extracted` or `archive`. Only a
+successful archive comparison reports the compressed SHA-256, byte size
+and total number of checked entries in `binary_input`. These fields
+describe the replay and carry no local paths or signature attestation.
+
 To check Go licence and NOTICE text too, append
 `--module-cache "$GOMODCACHE"` with an absolute path to the populated
 local Go module cache. Use an intact trusted Go installation with
