@@ -464,7 +464,8 @@ Docker absence parsing accepts only exact recognized missing-container/object me
    `/usr/bin/python3` 3.9):
    `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py`.
 2. Create a **new** `0700` rerun directory (`LOG_DIR`), stage the [executor](#current-executor-pins)
-   into a new `0700` `STAGE_DIR` with `stage.py`, run the staged `validate.py`,
+   into a new `0700` `STAGE_DIR` with the source and package checks below,
+   run the staged `validate.py`,
    and write a new `0600` runner config naming `STAGE_DIR/executor.py` and the
    pinned vmctl. Never reuse a directory from an earlier rerun.
 3. Copy [`operator.conf.example`](../../scripts/lab/m3_lab02_qga/operator/operator.conf.example)
@@ -845,6 +846,26 @@ For the next drill, use these files from PR #1188 merge
 Compare the seven staged files with the manifest, then repeat validation
 in a fresh directory. The staging script and memory probe run from source.
 These pins establish file identity only. They do not qualify a live session.
+
+Run the [offline review](../../scripts/lab/m3_executor_review.py)
+from the clean reviewed checkout. It needs local Git history. Check all
+ten source files before running the staging script. After staging, repeat
+the review against the new package **before** running its validator or
+adding any configuration. Use the canonical absolute path for `STAGE_DIR`.
+Stop if any command fails.
+
+```sh
+merge=b955ba9fb7aad05b7f89e3e72fa9395034b72480
+python3 -IB scripts/lab/m3_executor_review.py --merge "$merge"
+python3 -IB scripts/lab/m3_browser_executor/stage.py --output "$STAGE_DIR"
+python3 -IB scripts/lab/m3_executor_review.py --merge "$merge" --stage "$STAGE_DIR"
+```
+
+The last command requires the seven reviewed payloads, the template and
+the manifest in a private directory with no other entries. It checks
+the files at review time. Keep the directory private and repeat the
+review on each fresh package. The runner publication check and live
+drill prerequisites still apply.
 
 | File | SHA-256 |
 | --- | --- |
