@@ -5926,3 +5926,14 @@ idle audit and capacity waits, hostname retention and transfer writer
 inventories. Six audit guards, two SEC08 guards, transfer grant review
 and integration vet for machines passed. The resolver was a fixture.
 L17 remains open.
+
+## Customer start and replay on 17 December
+
+At `6f9494ad1` the [combined start](../../design/customer-preview-domains.md#one-assignment-from-wake-to-creation)
+passed five shuffled PostgreSQL 16.16 tests with race detection.
+Wake, exact replay, withdrawal and duplex closure used a single
+assignment per request. A broader run reported 38 passing tests before
+a storage check failed during database shutdown. The five focused
+tests completed with clean shutdown. Six audit guards, two SEC08 guards,
+transfer grant review and integration vet for machines passed.
+L17 remains open pending HTTP integration and installed verification.

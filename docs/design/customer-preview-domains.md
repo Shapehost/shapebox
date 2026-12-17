@@ -640,7 +640,20 @@ cover access checks, replay and coalescing. The [withdrawal tests](../../interna
 leave the checkpoint suspended after membership loss or withdrawal
 during approval.
 
+## One assignment from wake to creation
+
+The internal start operation resolves the assignment once per request.
+A machine still resuming returns only its wake status and checkpoint
+information. A running machine proceeds to route creation with the same
+assignment, reservation and receipt. The issuer requires a second fresh
+signature even for replay. The returned origin comes from the same
+policy that derived the route host.
+
+The [start test](../../internal/machines/preview_customer_start_integration_test.go)
+checks distinct challenges and withdraws the binding during the second
+approval. The operation returns no result and inserts no new route.
+The duplex fixture also starts through this path.
+
 The shared handler cannot serve a bound route. The HTTP integration
-must carry the reviewed assignment from wake into route creation and
-use a live operator service. Public DNS, certificate and browser
-behavior remain unverified.
+still needs to select the customer path and use a live operator service.
+Public DNS, certificate and browser behavior remain unverified.
