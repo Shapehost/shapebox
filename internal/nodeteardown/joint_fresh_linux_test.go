@@ -92,7 +92,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 	}
 	r.refresh.fetch = func(step context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
 		walks++
-		if walks > 3 || step.Err() != nil {
+		if walks > 6 || step.Err() != nil {
 			t.Fatal("unexpected service identity refresh")
 		}
 		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true})
@@ -102,12 +102,23 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		reads++
 		return r.authority, nil
 	}}
+	var local inventoryObservation
+	var record retainedPairedRecord
+	var want teardownproof.PairedPlan
+	fetch := func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
+		answers++
+		if step.Err() != nil || binding != want || client != r.client || answers != 1 || reads != 6 || walks != 6 {
+			t.Fatal("unexpected fresh plan challenge")
+		}
+		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &client})
+	}
 	blocked, err := buildWithLockedReview(ctx, r.env, r.in, func(p *planner, h Host, rebuild func() bool) error {
 		r.locked()
 		if h != host || p.blockedDigest == r.before.Digest || !slices.Equal(p.unattributed, r.before.Unattributed) {
 			t.Fatal("unexpected service identity baseline")
 		}
-		result, e := p.reviewPairedInventoryLocked(r.signed, review, r.observe(p, h), h, func() bool { r.locked(); checks++; return rebuild() })
+		local = r.observe(p, h)
+		result, e := p.reviewPairedInventoryLocked(r.signed, review, local, h, func() bool { r.locked(); checks++; return rebuild() })
 		must(e)
 		if p.pairedOutput.acceptance != r.acceptance || reads != 3 || walks != 3 || checks != 1 {
 			t.Fatal("incomplete service identity walks", reads, walks, checks)
@@ -123,7 +134,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		}
 		evidence, e := result.planEvidence(candidate, r.original)
 		must(e)
-		want := r.oldPlan
+		want = r.oldPlan
 		want.Plan = evidence.binding.Plan
 		if want != evidence.binding || want == r.oldPlan {
 			t.Fatal("expected only the reviewed plan digest to change")
@@ -137,13 +148,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		path := r.dir + "/record/qualified"
 		must(WritePlanFile(path, raw, ForbiddenOutputRoots(h.DataDir)))
 		confirm := func(record string, digest [32]byte, installation teardownproof.Installation) error {
-			return p.confirmQualifiedPairedPlan(ctx, h, r.dir+"/install.json", record, digest, installation, r.refresh, r.authority, func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
-				answers++
-				if step.Err() != nil || binding != want || client != r.client || answers != 1 || checks != 2 {
-					t.Fatal("unexpected fresh plan challenge")
-				}
-				return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &client})
-			})
+			return p.confirmQualifiedPairedPlan(ctx, h, r.dir+"/install.json", record, digest, installation, r.refresh, r.authority, fetch)
 		}
 		if confirm(r.dir+"/record/review", r.oldPin, r.original) != errInventoryPreview || confirm(path, r.oldPin, r.original) != errInventoryPreview || answers != 0 || checks != 1 {
 			t.Fatal("stale review reached fresh plan challenge")
@@ -160,11 +165,28 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		must(e)
 		r.locked()
 		r.send(jointtest.FreshReview{Record: pin, Commitment: commitment, Plan: want})
-		return confirm(path, pin, r.original)
+		record = retainedPairedRecord{original: r.original, installPath: r.dir + "/install.json", recordPath: path, pin: pin}
+		return nil
 	})
 	must(err)
 	r.locked()
-	if sha256.Sum256(readPairedRecord(t, r.dir)) != r.oldPin || !reflect.DeepEqual(blocked, expectedBlocked) || blocked.Applicable || checks != 3 || answers != 1 || ctx.Err() != nil {
+	must(reviewRetainedPairedRecord(ctx, r.env, r.in, record, r.signed, review, local, fetch))
+	r.locked()
+	if sha256.Sum256(readPairedRecord(t, r.dir)) != r.oldPin || !reflect.DeepEqual(blocked, expectedBlocked) || blocked.Applicable || checks != 1 || reads != 6 || walks != 6 || answers != 1 || ctx.Err() != nil {
 		t.Fatal("missing final service identity review", checks, answers)
 	}
+	// A successful verification under this same lock must never let a
+	// later comparison fall back to the last available authority.
+	unavailable := review
+	attempts := 0
+	unavailable.observe = func(context.Context) (inventoryAuthority, error) {
+		r.locked()
+		attempts++
+		return r.authority, context.DeadlineExceeded
+	}
+	if err := reviewRetainedPairedRecord(ctx, r.env, r.in, record, r.signed, unavailable, local, fetch); err != errInventoryPreview || attempts != 1 || walks != 6 || answers != 1 || ctx.Err() != nil {
+		t.Fatal("retained review reused authority", err, attempts, walks, answers)
+	}
+	r.locked()
+	t.Log("retained review refused after authority outage")
 }
