@@ -181,10 +181,22 @@ func terminalStep(ctx context.Context, t *terminalSession, r *Result) error {
 	var window []byte
 	stepCtx, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
+	// Acknowledged input must echo within the same budget whether
+	// the deadline interrupts an exchange or the pause between polls.
+	echoError := func(err error) error {
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		r.IntegrityFailures++
+		return errIntegrity
+	}
 	for {
 		res, err := t.exchange(stepCtx, terminalFrame{Op: "read", Cursor: t.cursor, MaxBytes: maxRead})
 		if err != nil {
-			return err
+			return echoError(err)
 		}
 		// A gap (output the driver has not read was discarded, so the echo
 		// may be lost) has a first offset beyond the cursor.
@@ -208,13 +220,7 @@ func terminalStep(ctx context.Context, t *terminalSession, r *Result) error {
 				return errEnded
 			}
 			if err = sleep(stepCtx, emptyReadPause); err != nil {
-				if ctx.Err() != nil {
-					// The caller ended the run; the echo was not lost.
-					return ctx.Err()
-				}
-				// The input was acknowledged but its echo never came.
-				r.IntegrityFailures++
-				return errIntegrity
+				return echoError(err)
 			}
 		}
 	}
