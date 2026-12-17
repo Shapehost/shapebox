@@ -20,6 +20,7 @@ import (
 // The enrolled node's control loop pairs one real gateway stream with a
 // loopback HTTP server through the data WebSocket. The node and guest are fixtures.
 type customerGuest struct {
+	client            *http.Client
 	ctx               context.Context
 	nodeURL, nodeHost string
 	joined            chan struct{}
@@ -30,9 +31,9 @@ type customerGuest struct {
 	served            atomic.Bool
 }
 
-func newCustomerGuest(t *testing.T, ctx context.Context, nodeURL, nodeHost, host string) *customerGuest {
+func newCustomerGuest(t *testing.T, ctx context.Context, client *http.Client, nodeURL, nodeHost, host string) *customerGuest {
 	t.Helper()
-	g := &customerGuest{ctx: ctx, nodeURL: nodeURL, nodeHost: nodeHost, joined: make(chan struct{})}
+	g := &customerGuest{client: client, ctx: ctx, nodeURL: nodeURL, nodeHost: nodeHost, joined: make(chan struct{})}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if g.requests.Add(1) != 1 || r.Method != http.MethodGet || r.RequestURI != "/" || r.Host != host+":8443" ||
 			r.Header.Get("X-Forwarded-Proto") != "https" || len(r.Header.Values("Cookie")) != 0 ||
@@ -84,7 +85,7 @@ func (g *customerGuest) handle(q previewrelay.Request, hash string, result guest
 	}
 	pair, cancel := context.WithTimeout(g.ctx, 5*time.Second)
 	defer cancel()
-	data, _, err := websocket.Dial(pair, g.nodeURL+"/v1/nodes/preview-data", &websocket.DialOptions{Host: g.nodeHost, Subprotocols: []string{previewrelay.DataProtocol}})
+	data, _, err := websocket.Dial(pair, g.nodeURL+"/v1/nodes/preview-data", &websocket.DialOptions{HTTPClient: g.client, Host: g.nodeHost, Subprotocols: []string{previewrelay.DataProtocol}})
 	if err != nil {
 		conn.Close()
 		return false

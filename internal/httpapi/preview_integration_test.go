@@ -374,7 +374,7 @@ func customerPreviewDashboard(t *testing.T, f *eventFixture, ctx context.Context
 
 func testPreviewManagement(t *testing.T, customer, browser bool) {
 	t.Helper()
-	f, machine, _ := terminalRunningFixture(t)
+	f, machine, _, identity := terminalRunningWithIdentity(t, newEventFixture(t))
 	timeout := 15 * time.Second
 	if browser {
 		timeout = time.Minute
@@ -434,34 +434,54 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 		f.handler.previewPolicy = &policy
 		f.handler.previewManagementSlots = streamlimit.New(previewManagementCapacity, streamlimit.DefaultShares())
 	}
-	var der []byte
-	if e = f.db.QueryRowContext(ctx, `SELECT certificate_pem FROM node_certificates WHERE node_id='node-a' AND status='active'`).Scan(&der); e != nil {
-		t.Fatal(e)
-	}
-	cert, e := x509.ParseCertificate(der)
-	if e != nil {
-		t.Fatal(e)
-	}
-	// Simulated node transport supplies a real enrolled certificate to the store;
-	// this validates HTTP/store binding, not a real guest or mTLS handshake.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// Use only the enrolled test leaf as the client trust anchor. The
+	// node client trusts only the temporary loopback server certificate.
+	roots := x509.NewCertPool()
+	roots.AddCert(identity.Leaf)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || r.TLS.Version != tls.VersionTLS13 || len(r.TLS.VerifiedChains) == 0 || !r.TLS.VerifiedChains[0][0].Equal(identity.Leaf) {
+			t.Error("relay did not authenticate the enrolled leaf")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		if customer {
-			r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}}}
 			customerHandler.ServeHTTP(w, r)
 			return
 		}
-		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{previewrelay.ControlProtocol}})
-		if e == nil {
-			broker.ServeNode(r.Context(), "node-a", cert, c, func(context.Context) error { return nil })
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{previewrelay.ControlProtocol}})
+		if err == nil {
+			broker.ServeNode(r.Context(), "node-a", r.TLS.PeerCertificates[0], c, func(context.Context) error { return nil })
 		}
 	}))
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots}
+	server.StartTLS()
 	defer server.Close()
-	nodeURL := "ws" + strings.TrimPrefix(server.URL, "http")
+	nodeURL := "wss" + strings.TrimPrefix(server.URL, "https")
+	transport := server.Client().Transport.(*http.Transport).Clone()
+	transport.TLSClientConfig.Certificates = []tls.Certificate{identity}
+	transport.Proxy = nil
+	client := &http.Client{Transport: transport}
+	defer client.CloseIdleConnections()
 	nodeHost := ""
 	if customer {
 		nodeHost = customerHandler.host
+		// Use the same trusted server without presenting the node identity.
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/nodes/preview-relay", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = nodeHost
+		resp, err := server.Client().Do(req)
+		if resp != nil {
+			resp.Body.Close()
+			t.Fatal("missing node certificate reached HTTP")
+		}
+		if err == nil || !strings.Contains(err.Error(), "certificate required") {
+			t.Fatal("expected a TLS certificate request refusal", err)
+		}
+
 	}
-	node, _, e := websocket.Dial(ctx, nodeURL+"/v1/nodes/preview-relay", &websocket.DialOptions{Host: nodeHost, Subprotocols: []string{previewrelay.ControlProtocol}})
+	node, _, e := websocket.Dial(ctx, nodeURL+"/v1/nodes/preview-relay", &websocket.DialOptions{HTTPClient: client, Host: nodeHost, Subprotocols: []string{previewrelay.ControlProtocol}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -472,7 +492,7 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 	}
 	var guest *customerGuest
 	if browser {
-		guest = newCustomerGuest(t, ctx, nodeURL, nodeHost, expectedHost)
+		guest = newCustomerGuest(t, ctx, client, nodeURL, nodeHost, expectedHost)
 	}
 	done := make(chan struct{})
 	unexpectedOpen := make(chan struct{})
