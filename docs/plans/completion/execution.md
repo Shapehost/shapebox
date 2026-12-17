@@ -5330,3 +5330,16 @@ custody or authorize teardown.
 All ten selected preview and paired review tests passed with the race
 detector on disposable PostgreSQL 16.16. The server stopped. L17 and
 INS-46 remain open.
+
+## Paired responder process restart on 17 December
+
+At `16e982d80`, the [restart test](../../design/teardown-freshness.md#paired-reviewer-process-restart)
+passed on a private PostgreSQL socket. It then passed three shuffled
+race runs with the assignment reader and paired revalidation tests on
+loopback PostgreSQL 16.16. All nine tests ran without skips. Each restart
+test launched eight responders. Each of four successful answers required
+ten fresh witness challenges and four custody reads. The other four
+responders refused a changed graph, a changed commitment after signing
+or demotion of either administrator. The parent retained custody and the
+export count remained one. The disposable databases stopped.
+INS-46 remains open. No retained archive was used or changed.

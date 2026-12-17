@@ -212,3 +212,25 @@ and verification key independently. The [joint fixture](../reports/joint-invento
 uses one test parent for these roles. It proves neither independent
 custody nor authority after the final check. No live route or apply
 permission follows from this experiment.
+
+## Paired reviewer process restart
+
+The [PostgreSQL process test](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+starts a new responder for each challenge. Each responder opens its own
+issuer and restricted reader pools and verifies the database, schema and
+non-superuser roles. It recovers the original paired review, then requests
+the retained plan commitment and fresh witness observations on both sides
+of signing. The parent signs only the expected message for the new nonce.
+Each responder closes its pools and exits before the next one starts.
+
+Two successive responders return valid answers. A changed workspace graph
+stops before signing. Changing the retained commitment after signing
+withholds both the observation and signature. Demoting either administrator
+separately prevents recovery. Restoring that administrator permits a new
+challenge. There is still just one export event.
+
+The parent retains the original export, approvals, trusted pins, commitment
+and signing keys throughout. The plan, request and workspace graph digests
+are synthetic. This test needs a disposable PostgreSQL URL and skips
+keyword connection strings. It does not cover loss of the parent, durable
+independent custody, a live DATA lock or permission to apply a plan.
