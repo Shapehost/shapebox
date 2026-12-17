@@ -1,0 +1,152 @@
+//go:build integration
+
+package machines
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
+)
+
+// Only the test supervisor can launch this fixture. PostgreSQL, the enrolled
+// certificate and the signing key stay in this process.
+func TestStopVerificationJointApproval(t *testing.T) {
+	child := os.Getenv("SHAPEBOX_TEST_STOP_CHILD")
+	if child == "" {
+		t.Skip("requires isolated Linux stop verification fixture")
+	}
+	if !filepath.IsAbs(child) {
+		t.Fatal("expected absolute fixture path")
+	}
+	store, db, parent, cert, c := observationFixture(t)
+	auditSigner(t, store)
+	running := runtimeReport(c, "running", true)
+	if result, replay, err := store.ObserveRuntime(parent, cert, running); err != nil || replay || !result.Applied {
+		t.Fatal("running observation", err)
+	}
+	stop, replay, err := store.Stop(parent, "operator", "project", c.MachineID, "joint-stop")
+	if err != nil || replay {
+		t.Fatal("stop admission", err)
+	}
+	if auth, err := store.AuthorizeStop(parent, cert, c.OperationID, c.SHA256()); err != nil || auth.StopOperationID != stop.OperationID {
+		t.Fatal("initial authorization", err)
+	}
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, child)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + filepath.Dir(child)}
+	cmd.WaitDelay = 3 * time.Second
+	cmd.Stderr = os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		in.Close()
+		if cmd.ProcessState == nil {
+			force := time.AfterFunc(3*time.Second, cancel)
+			defer force.Stop()
+			cmd.Wait()
+		}
+	}()
+	closeIO := context.AfterFunc(ctx, func() { in.Close(); out.Close() })
+	defer closeIO()
+	send := json.NewEncoder(in)
+	public := store.signer.PublicKey()
+	if err = send.Encode(struct{ Node, Generation, Start, Command, Stop, Boot, Public string }{
+		c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256(), stop.OperationID, running.Status.GuestBootID, public,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The guest fixture assigns its own epoch. Recompute the request digest
+	// independently instead of trusting a value echoed by the helper.
+	shutdown := guestprotocol.ShutdownRequest{Version: 1, StartOperationID: c.OperationID, StartCommandSHA256: c.SHA256(),
+		StopOperationID: stop.OperationID, GuestBootID: running.Status.GuestBootID, AgentEpoch: strings.Repeat("e", 32)}
+	limited := &io.LimitedReader{R: out, N: 64 << 10}
+	lines := bufio.NewScanner(limited)
+	approved, verified, passed := false, false, false
+	for lines.Scan() {
+		line := lines.Text()
+		switch {
+		case strings.HasPrefix(line, "CHALLENGE "):
+			stamp, payload, ok := strings.Cut(strings.TrimPrefix(line, "CHALLENGE "), " ")
+			created, err := time.Parse(time.RFC3339Nano, stamp)
+			if !ok || err != nil || time.Until(created) > time.Second {
+				t.Fatal("invalid fixture clock or excessive skew")
+			}
+			raw := []byte(payload)
+			var r executiongrant.StopVerificationRequest
+			if approved || json.Unmarshal(raw, &r) != nil || !r.Valid() {
+				t.Fatal("unexpected challenge")
+			}
+			expected := executiongrant.StopVerificationRequest{NodeID: c.NodeID, NodeGenerationSHA256: c.NodeGeneration,
+				OperationID: c.OperationID, CommandSHA256: c.SHA256(), StopOperationID: stop.OperationID,
+				ShutdownRequestSHA256: shutdown.SHA256(), Challenge: r.Challenge}
+			canonical, err := json.Marshal(expected)
+			if err != nil || !bytes.Equal(raw, canonical) {
+				t.Fatal("challenge differs from pending shutdown")
+			}
+			// Fixture-only synchronization across the Linux VM boundary.
+			// Wait before opening the transaction so all checks are fresh.
+			if wait := time.Until(created); wait > 0 {
+				time.Sleep(wait)
+			}
+			approval, err := store.approveStopVerification(ctx, cert, r)
+			if err != nil || executiongrant.VerifyStopVerification(public, approval, expected, time.Now()) != nil {
+				t.Fatal("pending approval", err)
+			}
+			if err = send.Encode(approval); err != nil {
+				t.Fatal(err)
+			}
+			in.Close()
+			approved = true
+		case line == "VERIFIED":
+			if !approved || verified {
+				t.Fatal("unexpected verification")
+			}
+			verified = true
+		case strings.HasPrefix(line, "--- PASS: TestStopVerificationJointFixture ("):
+			if !verified || passed {
+				t.Fatal("unexpected fixture pass")
+			}
+			passed = true
+		default:
+			t.Log(line)
+		}
+	}
+	if lines.Err() != nil || limited.N == 0 {
+		t.Fatal("incomplete fixture output", lines.Err())
+	}
+	if err := cmd.Wait(); err != nil || !passed {
+		t.Fatal("missing verified fixture pass", err)
+	}
+	var held bool
+	err = db.QueryRowContext(ctx, `SELECT m.observed_state='running' AND m.desired_state='stopped'
+ AND m.current_operation_id=$2 AND s.completed_at IS NULL AND o.status='pending' AND o.revision=0
+ AND r.released_at IS NULL AND r.compute_released_at IS NULL AND r.disk_released_at IS NULL
+ AND r.vcpus=$4 AND r.memory_mib=$5 AND r.disk_mib=$6
+ FROM machines m JOIN machine_stops s ON s.machine_id=m.id
+ JOIN operations o ON o.id=s.operation_id JOIN machine_reservations r ON r.machine_id=m.id
+ WHERE m.id=$1 AND s.operation_id=$3`, c.MachineID, c.OperationID, stop.OperationID, c.ReservedVCPUs, c.ReservedMemoryMiB, c.ReservedDiskMiB).Scan(&held)
+	if err != nil || !held {
+		t.Fatal("verification changed pending stop or released resources", err)
+	}
+}

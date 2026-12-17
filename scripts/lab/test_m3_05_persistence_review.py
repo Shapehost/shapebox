@@ -74,6 +74,20 @@ class Review(fixture.Base):
             result = self.invoke(raw)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b'', b'Persistence review refused\n'))
 
+    def test_install_bound_includes_the_last_poll_response(self):
+        for start, elapsed, accepted in [(0, 0, True), (2, 599.9999, True), (1, 600, False),
+                                         (1, 601, False), (2, 1, False), (-1, 1, False),
+                                         (False, 1, False), (0, True, False), (1, '2', False)]:
+            data = copy.deepcopy(self.data)
+            data['package_install'].update(start_seconds=start, elapsed_seconds=elapsed)
+            raw = (json.dumps(data, indent=2) + '\n').encode()
+            with self.subTest(start=start, elapsed=elapsed):
+                if accepted:
+                    review.review(raw, digest(raw), *self.args)
+                else:
+                    with self.assertRaises(ValueError):
+                        review.review(raw, digest(raw), *self.args)
+
     def test_requires_independent_bindings(self):
         args = [digest(self.raw), *self.args]
         for i, original in enumerate(args):
@@ -143,6 +157,8 @@ class Review(fixture.Base):
         cases = [
             ('machine_may_remain', True), ('browser_live_before_stop', False),
             ('browser_live_before_delete', 1), ('installation_session_verified_after_cleanup', False),
+            ('package_install.bound_seconds', 601), ('package_install.bound_seconds', 600.0),
+            ('package_install.guest_runtime_max_seconds', 661), ('package_install.poll_interval_seconds', 4),
             ('package_install.initial.status', review.INSTALLED), ('package_install.final.version', 'old'),
             ('package_install.last_state.ExecMainStatus', '1'), ('package_install.exit_code', False),
             ('package_install.job_id', 'other.service'), ('data_path', '/data/other'),

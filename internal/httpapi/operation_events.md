@@ -138,7 +138,7 @@ Run from the repository root.
 
 ```sh
 SHAPEBOX_OPERATION_BROWSER=1 go test -race -count=1 -tags integration \
-  -run '^TestOperationSSENativeBrowserReplay$' -v ./internal/httpapi
+  -run '^TestOperationSSE(NativeBrowser|Dashboard)Replay$' -v ./internal/httpapi
 ```
 
 The test ends the first stream after Chromium receives revision zero.
@@ -146,4 +146,11 @@ It commits two transitions in PostgreSQL before a fresh HTTP handler serves
 the reconnect. One native EventSource must send the original cursor, receive
 revisions one and two in order, and release both stream slots. A separate GET
 must confirm success at revision two. Both handlers run in one test process.
-Dashboard selection and installed process restart checks remain separate.
+
+The dashboard case selects a project and opens the operation from a
+synthetic machine row and catalog. It runs the shipped dashboard script
+and delays operation lookups while the real stream reconnects. The same
+watch must accept two frames on the new stream and reach revision two.
+The display must remain pending until the server confirms success, then
+the browser must close the stream. Neither case restarts an installed
+service or exercises a real machine.
