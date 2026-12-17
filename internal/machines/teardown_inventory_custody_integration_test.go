@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -220,6 +221,12 @@ func (c jointCustody) reference() (teardownproof.PairedReference, error) {
 }
 
 func (c jointCustody) read(ctx context.Context) ([32]byte, [32]byte, error) {
+	return c.readWithHook(ctx, nil)
+}
+
+// Keep the first descriptor open until the named file has been compared
+// again, so a replacement cannot reuse the original inode during the read.
+func (c jointCustody) readWithHook(ctx context.Context, afterVerify func()) ([32]byte, [32]byte, error) {
 	var zero [32]byte
 	if ctx.Err() != nil || c.Pin == zero {
 		return zero, zero, ErrConflict
@@ -246,11 +253,91 @@ func (c jointCustody) read(ctx context.Context) ([32]byte, [32]byte, error) {
 		return zero, zero, ErrConflict
 	}
 	record, commitment, err := c.Observation.VerifyCustody(data, ref.Key, ref.Digest)
+	if err != nil {
+		return zero, zero, ErrConflict
+	}
+	if afterVerify != nil {
+		afterVerify()
+	}
 	after, checkErr := c.reference()
-	if err != nil || checkErr != nil || after != ref || ctx.Err() != nil {
+	if checkErr != nil || after != ref || !c.matchesEnvelope(info, data) || ctx.Err() != nil {
 		return zero, zero, ErrConflict
 	}
 	return record, commitment, nil
+}
+
+func (c jointCustody) matchesEnvelope(original os.FileInfo, verified []byte) bool {
+	f, err := os.OpenFile(c.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := jointCustodyFile(f, int64(jointCustodySize))
+	if err != nil || !os.SameFile(original, info) {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(jointCustodySize)+1))
+	if err != nil || !bytes.Equal(verified, data) {
+		return false
+	}
+	if _, err := jointCustodyFile(f, int64(jointCustodySize)); err != nil {
+		return false
+	}
+	named, err := os.Lstat(c.Path)
+	return err == nil && os.SameFile(original, named)
+}
+
+func TestJointCustodyEnvelopeDuringRead(t *testing.T) {
+	plan, generation := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	obs := teardownproof.PairedRevalidation{
+		Actor: "admin", SecondAdmin: "second", NodeID: "node", InstallPlanSHA256: plan, GenerationSHA256: generation,
+		Challenge: plan, ExportSHA256: generation, ApprovalSHA256: plan, QualificationChallengeID: plan[:32],
+		QualificationReceiptSHA256: generation, Snapshot: 1, IssuedAt: 1, ExpiresAt: 301, InventoryKey: [32]byte{2},
+		Successor: teardownproof.AssignmentAnchor{NodeID: "node", InstallPlanSHA256: plan, GenerationSHA256: generation, Seq: 2, Hash: [32]byte{1}},
+	}
+	record, commitment := [32]byte{3}, [32]byte{4}
+	for _, name := range []string{"stable", "identical replacement", "in-place change", "mode change", "removed"} {
+		t.Run(name, func(t *testing.T) {
+			c := writeJointCustody(t, t.Context(), obs, record, commitment)
+			data, err := os.ReadFile(c.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			called := false
+			got, pin, err := c.readWithHook(t.Context(), func() {
+				called = true
+				var changeErr error
+				switch name {
+				case "identical replacement":
+					replacement := c.Path + ".new"
+					if err := os.WriteFile(replacement, data, 0600); err != nil {
+						t.Fatal(err)
+					}
+					changeErr = os.Rename(replacement, c.Path)
+				case "in-place change":
+					data[len(data)-1] ^= 1
+					changeErr = os.WriteFile(c.Path, data, 0600)
+				case "mode change":
+					changeErr = os.Chmod(c.Path, 0400)
+				case "removed":
+					changeErr = os.Remove(c.Path)
+				}
+				if changeErr != nil {
+					t.Fatal(changeErr)
+				}
+			})
+			if !called {
+				t.Fatal("did not reach envelope verification")
+			}
+			if name == "stable" {
+				if err != nil || got != record || pin != commitment {
+					t.Fatal("stable envelope refused", err)
+				}
+			} else if err != ErrConflict || got != [32]byte{} || pin != [32]byte{} {
+				t.Fatal("changed envelope did not fail closed", err)
+			}
+		})
+	}
 }
 
 func (c jointCustody) commitment(ctx context.Context) ([32]byte, error) {
