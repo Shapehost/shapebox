@@ -20,6 +20,8 @@ NODE_FILE = Path('/etc/shapebox-input/node.json')
 ROOT = Path('/')
 AGENT = 61002
 HEX = r'[0-9a-f]{64}'
+STACK_KEYS = ('version', 'architecture', 'host_id_sha256', 'kernel', 'cpu_fingerprint_sha256', 'firecracker_sha256',
+              'jailer_sha256')
 MODES = ('arm', 'unchanged', 'disarm', 'rearm')
 
 
@@ -111,6 +113,26 @@ def read(path, limit, uid=0):
         return raw
 
 
+# Keep the standalone payload aligned with ckp22-observe.sh and internal/hoststack.
+def go_json_string(s):
+    # encoding/json: HTML-safe escapes and U+2028/U+2029; otherwise as Python with ensure_ascii=False.
+    out = json.dumps(s, ensure_ascii=False)
+    for a, b in (('<', '\\u003c'), ('>', '\\u003e'), ('&', '\\u0026'), (chr(0x2028), '\\u2028'), (chr(0x2029), '\\u2029')):
+        out = out.replace(a, b)
+    return out
+
+
+def stack_sha256(s):
+    # internal/hoststack Stack.SHA256: json.Marshal of the struct (field order fixed), domain-separated.
+    body = '{"version":%d,%s}' % (s['version'], ','.join('%s:%s' % (go_json_string(k), go_json_string(s[k])) for k in STACK_KEYS[1:]))
+    return hashlib.sha256(b'agents-cloud-host-stack-v1\n' + body.encode('utf-8')).hexdigest()
+
+
+def bounded_text(s, n):
+    return (isinstance(s, str) and s != '' and len(s.encode('utf-8')) <= n and s.strip() == s
+            and not any(ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f for c in s))
+
+
 def baseline(data, stack, present):
     state = ROOT / data[1:] / 'service-agent'
     trusted(state.parent)
@@ -128,15 +150,11 @@ def baseline(data, stack, present):
     require(set(b) == {'version', 'source', 'stack', 'stack_sha256', 'sanctioned_at'})
     require(b['source'] == 'vmctl-node-host-stack-sanction' and b['stack_sha256'] == stack)
     s = b['stack']
-    fields = ('version', 'architecture', 'host_id_sha256', 'kernel', 'cpu_fingerprint_sha256',
-              'firecracker_sha256', 'jailer_sha256')
-    require(type(s) is dict and set(s) == set(fields))
+    require(type(s) is dict and set(s) == set(STACK_KEYS))
     version(s)
-    require(s['architecture'] == 'amd64' and re.fullmatch(r'[ -~]{1,512}', s['kernel'])
-            and s['kernel'].strip() == s['kernel'] and not set('<>&').intersection(s['kernel']))
-    require(all(re.fullmatch(HEX, s[k]) for k in fields if k.endswith('_sha256')))
-    body = json.dumps({k: s[k] for k in fields}, separators=(',', ':')).encode()
-    require(hashlib.sha256(b'agents-cloud-host-stack-v1\n' + body).hexdigest() == stack)
+    require(s['architecture'] == 'amd64' and bounded_text(s['kernel'], 512))
+    require(all(re.fullmatch(HEX, s[k]) for k in STACK_KEYS if k.endswith('_sha256')))
+    require(stack_sha256(s) == stack)
     return timestamp(b['sanctioned_at'])
 
 
