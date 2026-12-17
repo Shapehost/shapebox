@@ -628,3 +628,31 @@ All ten selected tests ran three times without skips. Both vet checks
 passed. The workspace scans used real files. The freezer, admission and
 generation callbacks remain simulated. Continuous exclusion, live
 qualification and installed recovery remain open.
+
+## Forward observations on 17 December 2026
+
+At `0e2ccb420` the [private adapter](../../internal/serviceinstall/upgrade_forward_workspace_linux.go)
+pins the unified cgroup root and release directory. It supplies the
+service observations, frozen task inventory and node-account probe.
+The caller still has to publish the reviewed attempt, exclude competing
+freezer operations, establish ownership and perform freeze and thaw.
+
+The [comparison](../../internal/serviceinstall/upgrade_forward_observe_linux.go)
+retains the first stopped unit state and seven group identities through
+both admission checks, both sides of frozen inventory, thaw and the
+post-drain probe. It checks the original PID, start ticks, executable,
+boot, memory and forwarding state. A service change during either drain
+requires recovery even if the workspace reports a named refusal.
+
+The socket probe runs only after thaw and must report passed preflight.
+Its child deliberately omits host details. A separate local installer
+observation checks the current machine, DATA mount, artifacts, memory
+and remaining certificate lifetime. Full generation measurement still
+requires a running node after startup.
+
+The [observation fixture](../../internal/serviceinstall/upgrade_forward_observe_linux_test.go)
+passed 41 cases and the [workspace fixture](../../internal/serviceinstall/upgrade_forward_workspace_linux_test.go)
+passed 26 cases, each three times on Linux ARM64. Eleven tests passed
+three shuffled runs without skips. Both vet checks passed. The fixtures
+used regular files and simulated services, freezer operations and host
+observations. No installed unit was stopped, frozen or restarted.

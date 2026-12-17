@@ -5653,3 +5653,10 @@ INS-46 at `05fca40f0` passed [signed custody challenges](../../design/teardown-f
 across reviewer restarts. All 27 race executions and six joint tests
 passed. The custodian survived reviewer exits. Retention across loss of
 the supervisor and installed apply remain unverified.
+
+## Forward observations on 17 December
+
+S08 at `0e2ccb420` passed [41 observation and 26 workspace cases](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
+three times. The independent host preflight and original helper checks
+are wired into the private adapter. Exclusive freezer control, installed
+recovery and full post-start generation evidence remain open.
