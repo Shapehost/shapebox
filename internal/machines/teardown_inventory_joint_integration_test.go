@@ -370,12 +370,16 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				// Each real plan challenge reaches a new issuer process. The
 				// Linux child receives only the verified response, never the
 				// private file paths, database connections or approvals.
-				input = restartInput{
-					OwnerURL: f.OwnerURL, ReaderURL: readerURL, Owner: f.OwnerRole, Reader: readerRole, Database: f.Database,
-					Scope: scope, Pins: pins, RecordPath: issuerPath, RecordPin: issuerPin,
-					Expected: review.PairedRefresh, Plan: reviewed, Custody: custody, LockedReview: lockedReview,
-					Witness: [32]byte(authority.Witness), ResponseKey: [32]byte(refreshKey), Challenge: challenge.Nonce,
+				if i == 6 {
+					input = restartInput{
+						OwnerURL: f.OwnerURL, ReaderURL: readerURL, Owner: f.OwnerRole, Reader: readerRole, Database: f.Database,
+						Scope: scope, Pins: pins, RecordPath: issuerPath, RecordPin: issuerPin,
+						Expected: review.PairedRefresh, Plan: reviewed, Custody: custody, LockedReview: lockedReview,
+						Witness: [32]byte(authority.Witness), ResponseKey: [32]byte(refreshKey), Challenge: challenge.Nonce,
+					}
+					input.retainAnchor(t)
 				}
+				input.Challenge = challenge.Nonce
 				before := len(nonces)
 				sig = exchangePairedChallenge(t, ctx, input, authority, refreshSigner, "answer")
 				if len(nonces) != before+10 {
