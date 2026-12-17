@@ -3,6 +3,7 @@
 package serviceinstall
 
 import (
+	"context"
 	"maps"
 	"os"
 	"path/filepath"
@@ -110,6 +111,12 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 		journalOK(t, exclusive(path, []byte(content), mode))
 	}
 
+	// Supply a valid forwarding input on a separate DATA root. Neither
+	// network entry point should get past the shared configuration lock.
+	network := networkConfig{Version: 1, DataDir: rootFixture(t), PlanDigest: p.Digest}
+	journalOK(t, exclusive(networkConfigPath, upgradeJSON(t, network), 0600))
+	_, networkHash, err := loadNetworkConfig(networkConfigPath)
+	journalOK(t, err)
 	ctx := t.Context()
 	stamp, err := lockedUpgradeDataStamp(data)
 	journalOK(t, err)
@@ -137,8 +144,50 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 		}
 	}
 	refuse(files.backups, 0)
-	refuse(opt, 4)
 
+	// The forwarding transaction takes its own lock on the config
+	// directory even when another caller already owns DATA.
+	func() {
+		forwarding, err := lockData(configRoot)
+		journalOK(t, err)
+		defer func() { journalOK(t, forwarding.Close()) }()
+		refuse(opt, 0)
+		if _, err := lockedUpgradeDataStamp(forwarding); err != nil {
+			t.Fatal("competing review displaced the forwarding lock", err)
+		}
+	}()
+
+	// A fresh open must fail even a shared lock at every issuer challenge.
+	// A duplicate of the reviewer's descriptor would not test exclusion.
+	fetch := c.w.Fetch
+	checks := 0
+	c.w.Fetch = func(ctx context.Context, node, install string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
+		probe, err := os.Open(configRoot)
+		journalOK(t, err)
+		defer func() { journalOK(t, probe.Close()) }()
+		if err := unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+			t.Fatalf("configuration lock at issuer challenge %d: got %v, want contention", checks+1, err)
+		}
+		for _, run := range []func(context.Context, string) error{PrepareIPv4Forwarding, RecoverIPv4Forwarding} {
+			if err := run(ctx, networkConfigPath); err == nil || err.Error() != "installation already running" {
+				t.Fatalf("expected forwarding lock contention, got %v", err)
+			}
+		}
+		checks++
+		return fetch(ctx, node, install, nonce)
+	}
+	refuse(opt, 4)
+	if checks != 2 {
+		t.Fatalf("checked configuration lock at %d issuer challenges, want 2", checks)
+	}
+	// The missing systemd observer must not leave the configuration locked.
+	again, err := lockData(configRoot)
+	journalOK(t, err)
+	journalOK(t, again.Close())
+
+	if _, digest, err := loadNetworkConfig(networkConfigPath); err != nil || digest != networkHash {
+		t.Fatal("forwarding config changed", err)
+	}
 	after, err := releases.scan(ctx, tail, true)
 	journalOK(t, err)
 	_, _, err = files.confirm(ctx, first)

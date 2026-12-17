@@ -20,9 +20,16 @@ func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, d
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
+	// Forwarding recovery uses the configuration directory independently
+	// of DATA. Take its nonblocking lock before the first issuer challenge.
+	config, err := lockRollbackConfig(files.config, configRoot)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	defer config.held.Close()
 	roots := func() bool {
 		return rollbackRootMatches(opt, "/opt") && rollbackRootMatches(files.units, filepath.Dir(unitPath(nodeUnitName))) &&
-			rollbackRootMatches(files.config, configRoot) && files.backups != nil && rollbackRootMatches(files.backups, files.backups.Name()) && stoppedUpgradeRoot(cgroups)
+			config.intact() && files.backups != nil && rollbackRootMatches(files.backups, files.backups.Name()) && stoppedUpgradeRoot(cgroups)
 	}
 	if !roots() || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
