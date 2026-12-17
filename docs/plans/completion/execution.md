@@ -5709,3 +5709,10 @@ S04 at `ddaebec88` passed [local and PostgreSQL qualification checks](../../desi
 An accepted heartbeat during signing invalidated the response. The
 issuer and local reader used separate fixture inputs. Independent custody
 and the installed comparison through apply remain open.
+
+## Locked qualification comparison on 17 December
+
+S04 at `78d723998` passed [six joint tests and the locked comparison](../../design/teardown-freshness.md#locked-qualification-comparison-on-17-december-2026).
+The Linux reviewer compared synthetic saved state with signed helper
+records and a fresh issuer response. Actual client persistence, installed
+review and apply remain open. No retained history was changed.
