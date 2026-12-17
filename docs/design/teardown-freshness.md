@@ -445,3 +445,34 @@ walks. The DATA lock does not span the entire exchange. Warm and mixed
 histories still use simulated enrollment. Independent custody and a
 fresh locked check at installed apply remain open. No retained archive
 participated.
+
+## Linux client identity on 17 December 2026
+
+At `3f31ebf4b` the [cold pair bootstrap](../../internal/nodeteardown/joint_client_linux_test.go)
+used the Linux node client to generate its own key and certificate
+request. The original installation plan fixed the expected node,
+loopback HTTPS origin, server certificate and node issuer before
+redemption. A disposable TLS handler accepted a placeholder ticket and
+forwarded the public request to the PostgreSQL supervisor. Only that
+supervisor held the real test ticket. The private key stayed in Linux.
+
+The client reopened without the placeholder ticket. Its identity file
+remained byte identical. The fixture copied those bytes into the service
+account's state directory. After enrollment and at each reviewer startup,
+the [locked comparison](../../internal/nodeteardown/joint_client_observe_linux_test.go)
+checked the original DATA directory, ownership and permissions, derived
+configuration, both trust files, client key, certificate and request.
+PostgreSQL compared the node ID and both public fingerprints with the
+consumed enrollment.
+
+Seven Linux tests passed three shuffled runs. The identity test refused
+changes to the key, request, node, issuer, URL and server trust hash,
+plus a duplicate node field. All six joint tests passed with race
+detection on the PostgreSQL side. Both vet checks, four administrator
+guards and two paired message tests passed.
+
+The client used a private state directory before the copy. This covers
+the initial identity only. The test did not run systemd, switch to the
+service account, rotate credentials or exercise an installed control
+plane. Each observation held its own DATA lock. A fresh comparison
+through installed apply and independent custody remain open.

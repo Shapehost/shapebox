@@ -5668,3 +5668,10 @@ The cold pair now carries a consumed ticket through reviewer restart
 and plan challenges. Certificate changes before and after signing both
 blocked disclosure. Installed identity, independent custody and locked
 apply remain open.
+
+## Linux client identity on 17 December
+
+INS-46 at `3f31ebf4b` passed [client enrollment and both reviewer starts](../../design/teardown-freshness.md#linux-client-identity-on-17-december-2026).
+All six joint tests and 21 Linux executions passed. The fixture used
+loopback TLS and disposable PostgreSQL. Installed service execution
+and a continuous locked check through apply remain open.
