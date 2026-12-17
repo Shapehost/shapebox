@@ -1,0 +1,118 @@
+//go:build linux
+
+package localhelper
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestProbeProcess(t *testing.T) {
+	// Bind in a child so the peer is never the container's PID 1.
+	const child = "SHAPEBOX_TEST_PROBE_LISTENER"
+	if os.Getenv(child) == "1" {
+		listener, err := net.Listen("unix", "helper.sock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		server := http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.RequestURI != "/v1/probe" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			json.NewEncoder(w).Encode(validProbe())
+		})}
+		if _, err := os.Stdout.WriteString("!"); err != nil {
+			t.Fatal(err)
+		}
+		t.Fatal(server.Serve(listener))
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/proc/self/exe", "-test.timeout=15s", "-test.run=^TestProbeProcess$")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), child+"=1")
+	cmd.Stderr = os.Stderr
+	ready, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		_ = cmd.Wait()
+	}()
+	var signal [1]byte
+	if _, err := io.ReadFull(ready, signal[:]); err != nil || signal[0] != '!' {
+		t.Fatal("listener did not start", err)
+	}
+
+	socket := filepath.Join(cmd.Dir, "helper.sock")
+	pid := cmd.Process.Pid
+	check := ProbeProcess
+	probe, err := check(ctx, socket, pid)
+	if os.Geteuid() != 0 {
+		if err == nil {
+			t.Fatal("accepted non-root listener with correct PID")
+		}
+		// Exercise the transport on non-root CI as well.
+		check = func(ctx context.Context, path string, expected int) (ProbeResponse, error) {
+			return probeForPeer(ctx, path, clientPeer{uid: uint32(os.Geteuid()), pid: expected})
+		}
+		probe, err = check(ctx, socket, pid)
+	}
+	if err != nil || probe.Scope != ProbeScope || probe.Ready || probe.Snapshot.Status != "Blocked" {
+		t.Fatal(probe, err)
+	}
+	for _, invalid := range []int{-1, 0, 1} {
+		if _, err := ProbeProcess(ctx, socket, invalid); err == nil {
+			t.Fatalf("accepted invalid expected PID %d", invalid)
+		}
+	}
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if _, err := check(stopped, socket, pid); err == nil {
+		t.Fatal("accepted canceled probe")
+	}
+
+	// Keep the original listener alive while a process with the same UID
+	// binds its name. The replacement must receive no HTTP bytes.
+	if err := os.Rename(socket, socket+".original"); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replacement.Close()
+	if _, err := check(ctx, socket, pid); err == nil || ctx.Err() != nil {
+		t.Fatal("replacement was accepted or rejection waited for timeout")
+	}
+	deadline := time.Now().Add(time.Second)
+	if err := replacement.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := replacement.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := conn.Read(signal[:]); n != 0 || err != io.EOF {
+		t.Fatalf("expected close before HTTP, read %d bytes, err %v", n, err)
+	}
+}

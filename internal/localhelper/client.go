@@ -26,9 +26,24 @@ const responseLimit = 65536
 func Probe(ctx context.Context, socketPath string) (ProbeResponse, error) {
 	return probeWithUID(ctx, socketPath, 0)
 }
+
+type clientPeer struct {
+	uid uint32
+	pid int // zero for existing callers that require only the UID
+}
+
+func clientPeerUID(conn net.Conn) (uint32, error) {
+	peer, err := clientIdentity(conn)
+	return peer.uid, err
+}
+
 func probeWithUID(ctx context.Context, socketPath string, expectedUID uint32) (ProbeResponse, error) {
+	return probeForPeer(ctx, socketPath, clientPeer{uid: expectedUID})
+}
+
+func probeForPeer(ctx context.Context, socketPath string, expected clientPeer) (ProbeResponse, error) {
 	var result ProbeResponse
-	if err := helperRequest(ctx, socketPath, expectedUID, clientTimeout, http.MethodGet, "/v1/probe", nil, &result); err != nil {
+	if err := helperRequestForPeer(ctx, socketPath, expected, clientTimeout, http.MethodGet, "/v1/probe", nil, &result); err != nil {
 		return result, err
 	}
 	if result.Version != ProtocolVersion || result.Scope != ProbeScope || result.Ready {
@@ -41,7 +56,12 @@ func probeWithUID(ctx context.Context, socketPath string, expectedUID uint32) (P
 	}
 	return result, nil
 }
+
 func helperRequest(ctx context.Context, socketPath string, expectedUID uint32, timeout time.Duration, method, path string, body io.Reader, result any) error {
+	return helperRequestForPeer(ctx, socketPath, clientPeer{uid: expectedUID}, timeout, method, path, body, result)
+}
+
+func helperRequestForPeer(ctx context.Context, socketPath string, expected clientPeer, timeout time.Duration, method, path string, body io.Reader, result any) error {
 	if !filepath.IsAbs(socketPath) || filepath.Clean(socketPath) != socketPath {
 		return errors.New("absolute clean helper socket path required")
 	}
@@ -66,8 +86,8 @@ func helperRequest(ctx context.Context, socketPath string, expectedUID uint32, t
 			if err != nil {
 				return nil, errors.New("helper connection failed")
 			}
-			uid, err := clientPeerUID(conn)
-			if err != nil || uid != expectedUID {
+			peer, err := clientIdentity(conn)
+			if err != nil || peer.uid != expected.uid || (expected.pid != 0 && peer.pid != expected.pid) {
 				conn.Close()
 				return nil, errors.New("helper peer identity rejected")
 			}
