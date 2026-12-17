@@ -40,6 +40,7 @@ func TestStopVerificationDiskSync(t *testing.T) {
 		{"cancel_route_after_workspace", 2, true},
 		{"expire_route_after_workspace", 2, true},
 		{"wrong_challenge", 0, false},
+		{"issued_before_challenge", 0, false},
 		{"expired", 0, false},
 		{"retired", 0, true},
 		{"canceled_before", 0, false},
@@ -74,8 +75,17 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				if tc.name == "wrong_challenge" {
 					request.Challenge = strings.Repeat("e", 64)
 				}
-				approval, err := signer.SignStopVerification(request, time.Now())
+				issued := time.Now()
+				if tc.name == "issued_before_challenge" {
+					issued = a.created.Add(-time.Millisecond)
+				}
+				approval, err := signer.SignStopVerification(request, issued)
 				check(err)
+				if tc.name == "issued_before_challenge" {
+					// The signature and its wall-clock window are valid. Only
+					// the helper knows when this exact challenge was created.
+					check(executiongrant.VerifyStopVerification(signer.PublicKey(), approval, a.request, time.Now()))
+				}
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				data := filepath.Join(s.jail, "data.ext4")
@@ -152,6 +162,9 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				defer func() { durableHook = prev }()
 				syncs, workSyncs, workspaceSyncs := 0, 0, 0
 				durableHook = func(op durableOp) error {
+					if tc.name == "issued_before_challenge" {
+						t.Fatal("verification I/O with preissued approval", op)
+					}
 					if strings.HasPrefix(tc.name, "queued_") {
 						t.Fatal("verification I/O after queued owner substitution", op)
 					}
@@ -263,6 +276,12 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				_, err = metrics.Measure(ctx, "stop", func(run context.Context) (GenerationObservation, error) {
 					return GenerationObservation{}, f.verifyStopStorageLocked(run, m, signer.PublicKey(), approval)
 				})
+				if tc.name == "issued_before_challenge" {
+					checks := metrics.Snapshot().Artifacts[generationOperationIndex("stop")]
+					if checks[rootDiskRole].Count != 0 || checks[dataDiskRole].Count != 0 {
+						t.Fatal("source check with preissued approval")
+					}
+				}
 				if (tc.name == "exact" || tc.name == "cancel_route_after_workspace" || tc.name == "expire_route_after_workspace" || strings.HasSuffix(tc.name, "_final_scan_after_workspace")) && !finalScan {
 					t.Fatal("missing final fleet scan")
 				}

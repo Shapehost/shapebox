@@ -35,6 +35,15 @@ class ReviewTests(unittest.TestCase):
             with self.subTest(index=index), self.assertRaises(ValueError):
                 review.review(self.raw, *args)
 
+    def test_short_fraction_is_not_driver_encoding(self):
+        for key in ('started_at', 'finished_at'):
+            receipt = json.loads(self.raw)
+            receipt.update(started_at='2026-12-16T00:00:00.100000Z', finished_at='2026-12-16T00:00:01.100000Z')
+            receipt[key] = receipt[key].replace('.100000Z', '.1Z')
+            raw = (json.dumps(receipt, sort_keys=True, indent=1) + '\n').encode()
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                review.review(raw, hashlib.sha256(raw).hexdigest(), *self.args)
+
     def test_passing_driver_verdict_cannot_hide_conflicts(self):
         for fault in ('reordered', 'duplicate', 'count', 'sequence', 'terminal', 'next', 'epoch',
                       'final_session', 'false_close', 'boot', 'job', 'claimed_crash', 'duplicate_key'):

@@ -1,0 +1,151 @@
+//go:build integration && linux
+
+package hostruntime
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
+)
+
+// The parent owns the database and signer. Only this process holds the
+// original fleet, manager, session, workspace locks and one-shot challenge.
+func TestStopVerificationJointFixture(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_ISOLATED_STOP") != "1" {
+		t.Skip("requires the isolated stop verification fixture")
+	}
+	if os.Geteuid() != 0 {
+		t.Fatal("expected isolated root-owned fixture")
+	}
+	lines := bufio.NewScanner(os.Stdin)
+	read := func(v any) {
+		t.Helper()
+		if !lines.Scan() {
+			t.Fatal("missing joint fixture input", lines.Err())
+		}
+		d := json.NewDecoder(bytes.NewReader(lines.Bytes()))
+		d.DisallowUnknownFields()
+		if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
+			t.Fatal("invalid joint fixture input")
+		}
+	}
+	var start struct {
+		stopBindingIDs
+		Public string
+	}
+	read(&start)
+	if start.Public == "" {
+		t.Fatal("missing pinned approval key")
+	}
+	f, a, guest := stopFleetBindingWithIDs(t, true, &start.stopBindingIDs)
+	m, s := a.manager, a.session
+	request := a.request
+	if a.spent || a.route == nil || guest.calls != 1 || request.NodeID != start.Node ||
+		request.NodeGenerationSHA256 != start.Generation || request.OperationID != start.Start ||
+		request.CommandSHA256 != start.Command || request.StopOperationID != start.Stop ||
+		request.ShutdownRequestSHA256 != a.proof.RequestSHA256 || a.proof.GuestBootID != start.Boot {
+		t.Fatal("challenge does not bind the pending stop")
+	}
+	data, err := json.Marshal(request)
+	ownershipMust(t, err)
+	_, err = fmt.Printf("CHALLENGE %s %s\n", a.created.UTC().Format(time.RFC3339Nano), data)
+	ownershipMust(t, err)
+	var approval executiongrant.StopVerificationApproval
+	read(&approval)
+	// Let the slower fixture clock catch up. Never change signed times.
+	if wait := time.Until(approval.IssuedAt); wait > 0 && wait <= time.Second {
+		time.Sleep(wait)
+	}
+	ownershipMust(t, executiongrant.VerifyStopVerification(start.Public, approval, request, time.Now()))
+
+	// Identify the exact descriptors and require successful completion of
+	// each barrier in order, followed by the final fleet route read.
+	barriers := []struct {
+		label, kind string
+		object      ObjectIdentity
+	}{
+		{"stop-verification:root.ext4", "fsync", s.ownership.RootDisk},
+		{"stop-verification:data.ext4", "fsync", s.ownership.DataDisk},
+		{"stop-verification-work", "dirfsync", s.ownership.Work},
+		{"stop-verification-workspace", "dirfsync", ObjectIdentity{}},
+	}
+	completed, finalScan, allowIO := 0, false, false
+	prev := durableHook
+	defer func() { durableHook = prev }()
+	durableHook = func(op durableOp) error {
+		if !allowIO || !a.spent || (op.Kind != "fsync" && op.Kind != "dirfsync") {
+			t.Fatal("unexpected verification I/O", op)
+		}
+		if op.Done && completed == len(barriers) && op.Label == "read:"+s.id+".json" {
+			finalScan = true
+		}
+		if !strings.HasPrefix(op.Label, "stop-verification") {
+			return nil
+		}
+		if completed >= len(barriers) || op.Label != barriers[completed].label || op.Kind != barriers[completed].kind {
+			t.Fatal("unexpected barrier", op)
+		}
+		if op.Done {
+			ownershipMust(t, op.Err)
+			completed++
+		} else if op.Label == "stop-verification-workspace" {
+			if op.FD != int(a.lock.Fd()) {
+				t.Fatal("workspace descriptor changed")
+			}
+		} else {
+			id, _, err := ownershipObjectFD(op.FD)
+			ownershipMust(t, err)
+			if id != barriers[completed].object {
+				t.Fatal("barrier target changed", op.Label)
+			}
+		}
+		return nil
+	}
+	metrics := new(GenerationMetrics)
+	verify := func(reply executiongrant.StopVerificationApproval) error {
+		_, err := metrics.Measure(t.Context(), "stop", func(ctx context.Context) (GenerationObservation, error) {
+			return GenerationObservation{}, f.verifyStopStorageLocked(ctx, m, start.Public, reply)
+		})
+		return err
+	}
+	changed := approval
+	changed.Request.ShutdownRequestSHA256 = strings.Repeat("0", 64)
+	if changed.Request.ShutdownRequestSHA256 == request.ShutdownRequestSHA256 {
+		changed.Request.ShutdownRequestSHA256 = strings.Repeat("1", 64)
+	}
+	if verify(changed) != ErrRecoveryRequired || a.spent {
+		t.Fatal("altered approval accepted or consumed the challenge")
+	}
+	allowIO = true
+	if err := verify(approval); err != nil {
+		t.Fatalf("approval failed: %v, spent=%t barriers=%d issued after challenge by %v", err, a.spent, completed, approval.IssuedAt.Sub(a.created))
+	}
+	allowIO = false
+	if !a.spent || completed != len(barriers) || !finalScan {
+		t.Fatal("missing verification barriers or unspent challenge")
+	}
+	if verify(approval) != ErrRecoveryRequired {
+		t.Fatal("replayed approval")
+	}
+	checks := metrics.Snapshot().Artifacts[generationOperationIndex("stop")]
+	for _, role := range []int{rootDiskRole, dataDiskRole} {
+		if c := checks[role]; c.Count != 1 || c.Outcomes[0] != 1 || c.Bytes != 4 {
+			t.Fatalf("expected one successful source check for role %d: %+v", role, c)
+		}
+	}
+	if guest.calls != 1 || !a.spent || a.request != request || s.verification != a ||
+		!s.verificationOwner(m) || !m.unfinishedShutdown || m.active.Shutdown != nil || s.stopped {
+		t.Fatal("verification changed the original shutdown fence")
+	}
+	_, err = fmt.Println("VERIFIED")
+	ownershipMust(t, err)
+}

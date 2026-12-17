@@ -24,6 +24,10 @@ func fleetTestFixture(t *testing.T) *PersistentFleet {
 }
 func fleetTestRoute(t *testing.T, f *PersistentFleet, owner, id string, shapes ...*runtimeprofile.Shape) fleetEntry {
 	t.Helper()
+	return fleetTestRouteWithCommand(t, f, owner, id, strings.Repeat("a", 64), shapes...)
+}
+func fleetTestRouteWithCommand(t *testing.T, f *PersistentFleet, owner, id, command string, shapes ...*runtimeprofile.Shape) fleetEntry {
+	t.Helper()
 	if f.managers[owner] == nil {
 		p := f.p
 		if len(shapes) > 0 {
@@ -40,7 +44,7 @@ func fleetTestRoute(t *testing.T, f *PersistentFleet, owner, id string, shapes .
 		}
 		f.managers[owner] = &PersistentManager{ctx: context.Background(), p: p}
 	}
-	v := fleetEntry{RuntimeProfile: cloneRuntimeProfile(f.managers[owner].p.RuntimeProfile), RuntimeProfileSHA256: f.managers[owner].p.RuntimeProfileSHA256, RuntimeUID: f.managers[owner].p.UID, RuntimeGID: f.managers[owner].p.GID, Version: 1, Owner: owner, OperationID: id, CommandSHA256: strings.Repeat("a", 64), NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(f.p)}
+	v := fleetEntry{RuntimeProfile: cloneRuntimeProfile(f.managers[owner].p.RuntimeProfile), RuntimeProfileSHA256: f.managers[owner].p.RuntimeProfileSHA256, RuntimeUID: f.managers[owner].p.UID, RuntimeGID: f.managers[owner].p.GID, Version: 1, Owner: owner, OperationID: id, CommandSHA256: command, NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(f.p)}
 	if e := writeExclusive(f.dir, id+".json", v); e != nil {
 		t.Fatal(e)
 	}
