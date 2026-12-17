@@ -6007,3 +6007,21 @@ stream slots. The database stopped cleanly.
 
 The catalog and machine row were synthetic. The replacement handler ran
 in the same process. M2-05 still needs installed recovery evidence.
+
+## Customer preview cancellation and withdrawal on 17 December
+
+At `2d2faaab6` two [TLS fixture cases](../../../internal/previeworigin/customer_tls_test.go)
+reproduced a cancellation during the final clock read after proof lookup.
+Before the fix, selection returned a TLS configuration and the request
+check accepted the route. Both now reject the cancelled context. The
+preview origin suite passed three shuffled runs with the race detector.
+
+At `1f0519502` the [observation test](../../../internal/machines/preview_customer_observe_integration_test.go)
+blocked the audit write in PostgreSQL and confirmed that local withdrawal
+queued behind verification. Rejecting the audit left no proof, event or
+receipt. Reusing the challenge committed one matching proof and audit
+event. Withdrawal finished in both cases. Both outcomes passed three
+race runs on disposable PostgreSQL 16.16. The server stopped.
+
+The reader supplied a synthetic DNS answer and one process held the
+review. L17 still requires provider, replica, gateway and browser evidence.
