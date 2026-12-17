@@ -5082,3 +5082,16 @@ suite and eight transaction interleavings. The disposable database and
 container were removed. The guest and timeout were simulated. No second
 shutdown occurred, no terminal was published and all reservations stayed
 held in the joint test. LNX-24 remains open and retry stays disabled.
+
+## Legacy preview withdrawal on 17 December
+
+At `0f6b47f0a` the [legacy claim test](../../../internal/machines/preview_customer_legacy_integration_test.go)
+passed three shuffled race runs on disposable PostgreSQL 16.16. An
+administrator withdrew the current claim without assigning it. The
+registration stayed with the original project and a new generation
+received a separate challenge. Before adding this case the combined
+branch passed the schema 106 and 107 migration checks, runtime grant
+checks, preview store tests and role-split backup and restore. The
+temporary databases stopped. Eleven selected gateway, origin and relay
+tests passed three race runs. No public DNS change, live gateway or
+browser qualification was involved. L17 remains open.
