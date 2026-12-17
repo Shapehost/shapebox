@@ -830,3 +830,21 @@ confirmed the test scope. The original tuple came from a synthetic installer
 snapshot. Production still requires independent historical custody and
 fresh approval checks for each installation under the DATA lock at apply.
 No retained history was changed and no apply authority was granted.
+
+## Holding the paired review file on 17 December 2026
+
+At `adbc338f8` the [reviewer](../../internal/nodeteardown/inventory_plan_evidence_linux.go)
+held the operator-selected record and installer plan open across the
+signed challenge. A missing record or wrong digest stopped the review
+before the challenge. In the paired, warm and mixed cases, replacing the
+record with an identical copy after signing stopped the second workspace
+check. Restoring the original required a new signed response. Demoting
+one administrator still blocked confirmation.
+
+Nine Linux checks passed, including the record size boundary and growth
+cases. All six joint tests passed in 34.846 seconds with PostgreSQL 16
+and the host race detector. The three paired scenarios received 27
+plan-specific signatures in total. The disposable database stopped and
+no test container remained. These tests used fixture installations and
+test signing keys. They establish neither independent custody of the
+operator pin nor installed teardown authority.

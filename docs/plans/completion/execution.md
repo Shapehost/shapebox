@@ -5545,3 +5545,11 @@ At `e7f5d5196` the [joint review](../../reports/joint-inventory-2026-12-16.md#pa
 refused a wrong DATA identity even with a matching commitment and file
 digest. All six joint tests passed. INS-46 remains open for independent
 custody and installed verification. The existing apply refusal remains.
+
+## Paired file continuity on 17 December
+
+At `adbc338f8` [joint review](../../reports/joint-inventory-2026-12-16.md#holding-the-paired-review-file-on-17-december-2026)
+refused a byte-identical file replacement during a signed challenge.
+Nine Linux checks and six joint tests passed. INS-46 remains open for
+independent custody and fresh installed checks under the DATA lock for
+each installation. Apply remains blocked.
