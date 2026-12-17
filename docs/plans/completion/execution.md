@@ -6155,3 +6155,11 @@ after withdrawal, before route revocation. All twelve shuffled browser,
 management and handshake executions passed under the race detector.
 HTTP integration vet passed and the disposable PostgreSQL 16.16 server
 stopped. L17 remains open for installed and public evidence.
+
+At `2b1bb16a4` the loopback node presented its registered test
+certificate on the control and data WebSockets. The server verified
+both TLS 1.3 handshakes and refused a client without a certificate
+before HTTP. The browser, management, handshake and terminal reconnect
+tests passed 15 executions across three shuffled race runs. HTTP
+integration vet passed. The PostgreSQL 16.16 fixture stopped. L17
+still requires installed identities and public browser evidence.

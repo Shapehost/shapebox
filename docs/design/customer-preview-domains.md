@@ -842,6 +842,11 @@ withdraws the binding.
 
 After withdrawal, an in-process request with the cookie Chromium sent
 returns 409 without a new cookie or another open. The test checks this
-before revoking the route. It supplies verified TLS metadata for an
-enrolled node certificate. It does not exercise a node TLS handshake,
-the host helper, a VM or withdrawal during an active stream.
+before revoking the route. Both node sockets
+use TLS 1.3. The loopback server requires a client certificate and
+trusts only the test leaf registered in PostgreSQL. The node client
+trusts the temporary server certificate. The test checks the verified
+peer on each socket and confirms a client without a certificate fails
+during the handshake, before HTTP. This covers the test identities
+and loopback transport. Installed enrollment, the host helper, a VM
+and withdrawal during an active stream remain unverified.
