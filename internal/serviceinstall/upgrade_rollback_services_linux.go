@@ -105,7 +105,10 @@ func (r rollbackServices) review(ctx context.Context, w upgradeIssuerWitness, da
 		if !sample(step, false) {
 			return ErrRecoveryRequired
 		}
-		if _, _, err := files.confirm(step, first); err != nil || !intact(step) {
+		// Reading the pinned files can outlast a service transition.
+		// Compare units and cgroups again before reviewInterruption
+		// rechecks both releases, the journal and the DATA lock.
+		if _, _, err := files.confirm(step, first); err != nil || !sample(step, false) {
 			return ErrRecoveryRequired
 		}
 		return nil
