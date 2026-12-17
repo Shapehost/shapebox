@@ -101,7 +101,7 @@ remains outstanding.
 
 ## Coordination review on 17 December
 
-At `075c1c7fa` all 50 [milestone IDs](milestones.csv) matched the tracker.
+At `e192135ea` all 50 [milestone IDs](milestones.csv) matched the tracker.
 Seven tasks were marked done. No gate decision changed. Of 72
 [assignments](assignments.csv), 42 were verified within their stated
 scope, 28 held and two blocked. The installed disk campaign remains the
@@ -122,14 +122,17 @@ action or installed evidence.
 
 ### Next assignments
 
-1. **S04** must verify independently retained [issuer and custody evidence](../../design/teardown-freshness.md#custody-reference-continuity-on-17-december-2026)
+1. **S04** must verify independently retained [issuer and custody evidence](../../design/teardown-freshness.md#signed-custody-checks-on-17-december-2026)
    and the final control-plane check under the DATA lock. Each installation
    requires its own two administrators and exact history. Unassigned history
-   still blocks teardown.
+   still blocks teardown. The separate signing process survived reviewer
+   restarts. Its initial trust and current scope still came from the
+   fixture supervisor.
 2. **S08** must establish exclusive service ownership and installed
-   interruption and rollback evidence. The [helper checks](../../design/upgrade-interruption-review.md#helper-identity-between-observations-on-17-december-2026)
+   interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
-   used disposable files and processes.
+   used disposable fixtures. Full generation measurement requires the
+   running node after startup.
 3. **M0-10** needs an available approved qualification host and verified
    inputs before enrollment. Qualification alone cannot close the separate
    Android cycle campaign.
