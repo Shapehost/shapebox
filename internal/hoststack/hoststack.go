@@ -222,6 +222,16 @@ func DecodeBaseline(r io.Reader) (*Baseline, error) {
 // BaselineMode. Only the root sanction command calls it; the node agent only
 // reads the result.
 func WriteBaseline(path string, b Baseline, uid, gid int) error {
+	return publishBaseline(path, b, uid, gid, os.Rename)
+}
+
+// CreateBaseline publishes a fully synced first baseline only if the
+// destination is still absent. A competing entry must never be replaced.
+func CreateBaseline(path string, b Baseline, uid, gid int) error {
+	return publishBaseline(path, b, uid, gid, publishFirst)
+}
+
+func publishBaseline(path string, b Baseline, uid, gid int, publish func(string, string) error) error {
 	if !b.Valid() {
 		return errors.New("invalid host stack baseline")
 	}
@@ -252,7 +262,7 @@ func WriteBaseline(path string, b Baseline, uid, gid int) error {
 	if e != nil {
 		return e
 	}
-	if e = os.Rename(tmp, path); e != nil {
+	if e = publish(tmp, path); e != nil {
 		return e
 	}
 	d, e := os.Open(dir)
@@ -264,29 +274,31 @@ func WriteBaseline(path string, b Baseline, uid, gid int) error {
 }
 
 // RemoveBaseline disarms the guard: it unlinks path (never following a
-// symlink at it) and syncs the directory. It reports whether a baseline
-// entry existed. Only the root sanction command calls it (--disarm).
+// symlink at it) and syncs the directory. It reports whether this call
+// removed the entry. Only the root sanction command calls it (--disarm).
 func RemoveBaseline(path string) (bool, error) {
 	if _, e := os.Lstat(path); errors.Is(e, os.ErrNotExist) {
 		return false, nil
 	} else if e != nil {
 		return false, e
 	}
-	if e := os.Remove(path); e != nil && !errors.Is(e, os.ErrNotExist) {
-		return false, e
+	err := syscall.Unlink(path)
+	removed := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
 	}
 	d, e := os.Open(filepath.Dir(path))
 	if e != nil {
-		return true, e
+		return removed, e
 	}
 	defer d.Close()
 	if e = d.Sync(); e != nil {
-		return true, e
+		return removed, e
 	}
 	if _, e = os.Lstat(path); !errors.Is(e, os.ErrNotExist) {
-		return true, errors.New("host stack baseline still present after removal")
+		return removed, errors.New("host stack baseline still present after removal")
 	}
-	return true, nil
+	return removed, nil
 }
 
 func strictDecode(raw []byte, out any) error {
