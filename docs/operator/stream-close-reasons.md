@@ -115,6 +115,16 @@ frame is the record.
   first table). Repeat the upgrade with an HTTP client that sends the same cookie
   and `Origin` to read the status and body.
 
+## Terminal ticket errors before attachment
+
+If the host is reconnecting or did not respond in time, keep the
+terminal panel open. The dashboard retries the ticket request up to
+twice for HTTP 503 with `node_relay_reconnecting` or `node_relay_timeout`.
+Other ticket failures, including `terminal_unavailable`, require manual
+action. When the host or service is available, choose **Reconnect** on
+the same terminal. Check the result of any unconfirmed input before
+repeating it. A service outage alone does not require signing in again.
+
 ## Terminal recovery after a gateway restart
 
 The beta supports **one active terminal gateway**. Direct browser terminal

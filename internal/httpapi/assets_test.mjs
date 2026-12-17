@@ -729,6 +729,48 @@ test('SSE validates the original four fields before deduplicating a notification
  }
 });
 
+function operationTimeEvent(created_at){
+ const data=JSON.stringify({operation_id:'op1',type:'operation.requested',revision:0,created_at});
+ return {data,lastEventId:'v1:cDE:b3Ax:0'};
+}
+
+test('SSE accepts leap days, fractional seconds and nonzero instants within the first millisecond',async()=>{
+ for(const time of ['2000-02-29T23:59:59Z','2024-02-29T00:00:00.123456789-03:30',
+                    '0001-01-01T01:00:00.000000001+01:00']){
+  const {a,m}=await watchedApp(),stream=a.streams[0];
+  queueWatch(a,m);stream.handlers.operation(operationTimeEvent(time));await settle();
+  assert.equal(stream.closed,false,time);
+  assert.equal(a.run('operationEvents.revision'),0);
+  const calls=a.calls.length;
+  stream.handlers.operation(operationTimeEvent(time));await settle();
+  assert.equal(stream.closed,false);
+  assert.equal(a.calls.length,calls);
+ }
+});
+
+test('SSE rejects malformed or zero timestamps before accepting or deduplicating a frame',async()=>{
+ for(const time of ['2026-11-11','2026-11-11T12:00:00','1900-02-29T12:00:00Z',
+                    '2026-04-31T12:00:00Z','2026-11-11T24:00:00Z',
+                    '2026-11-11T12:00:00+24:00','2026-11-11T12:00:00-03:60',
+                    '0001-01-01T00:00:00Z','0001-01-01T01:30:00.000000000+01:30']){
+  for(const replay of [false,true]){
+   const {a,m}=await watchedApp(),stream=a.streams[0];
+   if(replay){queueWatch(a,m);notify(stream);await settle();}
+   const calls=a.calls.length;
+   queueWatch(a,m);stream.handlers.operation(operationTimeEvent(time));await settle();
+   assert.equal(stream.closed,true,time);
+   assert.match(a.get('machine-message').textContent,/history could not be verified/);
+   assert.ok(a.calls.length>calls);
+   assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/op1');
+   assert.equal(a.run('operationNotification?.revision'),replay?0:undefined);
+   assert.equal(a.run('operationDone'),false);
+   queueWatch(a,m);a.get('refresh-machines').listeners.click();await settle();
+   assert.equal(a.streams.length,2);
+   assert.equal(a.streams[1].closed,false);
+  }
+ }
+});
+
 test('SSE reconnect refuses a replay whose numeric token rounds to the last revision',async()=>{
  for(const token of ['-0','0.0','0e0','1e-500']){
   const {a,m}=await watchedApp(),stream=a.streams[0];

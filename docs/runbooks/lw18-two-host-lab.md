@@ -372,6 +372,14 @@ below two means the ledger lacks a complete matching run for at least
 one selected host. Even a count of two cannot prove that the aliases
 represent independent physical machines.
 
+For network checkpoints, provide `selection.linux_network` with the
+host under test from the selected pair, profile, release and harness.
+Check `selected_linux_network_2_complete` and
+`selected_linux_network_100_after_2_complete` against the separate
+[network witness proofs](network-checkpoint-witness-controller.md#separate-100-cycle-acceptance).
+A complete campaign elsewhere can clear the overall missing campaign
+list even when both selected results are false.
+
 For the Android rows, include `selection.android` with the exact mobile
 profile, release and harness. Check both `selected_android_2_complete`
 and `selected_android_100_after_2_complete` against the original host B

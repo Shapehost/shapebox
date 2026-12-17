@@ -71,3 +71,21 @@ restore and cleanup. Use separate per-profile measurements and include
 investigation and rerun time. A booking ceiling alone cannot establish
 that the remaining [two-host cases](../runbooks/lw18-two-host-lab.md)
 will fit or that the milestone will pass.
+
+## Default observation windows reviewed on 17 December
+
+The [disk launcher](../../scripts/lab/checkpoint_disk_cycle_launcher.py)
+defaults to 39,600 seconds per 100-cycle run. The
+[network controller](../../scripts/lab/checkpoint_network_witness_controller.py)
+allows its sampler 120 seconds beyond the controller timeout. The
+[default budgets](../../scripts/lab/checkpoint_network_cycle_count.py)
+therefore give the two network samplers 5,040 and 40,320 seconds.
+
+Reserving these full windows serially on the pair takes 124,560 seconds
+(34 hours 36 minutes) for two disk runs and the two network runs.
+Even hypothetical simultaneous disk runs followed by serial network
+runs would reserve 23 hours 36 minutes. That leaves only 24 minutes
+for provisioning, installation, Android, other checks and final cleanup.
+These are observation limits. Actual runtimes may be shorter, and
+a timeout can leave work running. Keep the 24-hour ceiling, reserve
+cleanup first and defer cases without sufficient measured time.

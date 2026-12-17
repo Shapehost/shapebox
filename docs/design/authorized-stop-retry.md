@@ -605,6 +605,18 @@ succeed. Approval after that observation must fail. This ordering still
 requires a fresh publication check. The fixture does not establish
 installed timing, key rotation, production delivery or terminal publication.
 
+### Caller cancellation during approval
+
+The database fixture also holds the machine, reservation or node row
+in a separate transaction. It waits for PostgreSQL to identify the
+blocked approval, cancels only the caller and requires an empty approval
+and a cancellation error while the blocker is still active. After rolling
+back the blocker, it checks that the original stop remains pending at
+revision zero with compute and disk reservations intact. A fresh approval
+for the same challenge must verify and leave those records unchanged.
+The fixture exercises the private database method without dispatching
+a shutdown or spending a helper attempt.
+
 ## Stop verification and retention on 17 December 2026
 
 At `4bfa44eeb` the final route comparison syncs the file and then the
