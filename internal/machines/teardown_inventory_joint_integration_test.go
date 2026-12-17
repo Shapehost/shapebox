@@ -689,6 +689,69 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		}
 		setAdmin(true)
 		probe(readCommitment, sign, true)
+		if cold {
+			// Exercise the issuer separately. The Linux reviewer above
+			// still has its initial identity, not this SQL observation.
+			status, err := enrolled.nodes.QualificationStatus(ctx, cert, strings.Repeat("3", 32))
+			if err != nil || status.Challenge == nil || status.Accepted == nil {
+				t.Fatal("missing cold qualification", err)
+			}
+			challenge, accepted := status.Challenge, status.Accepted
+			client := teardownproof.QualifiedClient{
+				NodeID: scope.NodeID, Certificate: enrolled.pin.Certificate, RequestKeySHA256: sha256.Sum256([]byte(strings.Repeat("3", 32))), Sequence: 1, Epoch: challenge.Epoch,
+				ChallengeID: challenge.ID, GenerationSHA256: challenge.GenerationSHA256, ReceiptSHA256: accepted.ReceiptSHA256,
+				IssuedMicros: challenge.IssuedAt.UnixMicro(), ExpiresMicros: challenge.ExpiresAt.UnixMicro(),
+				AcceptedMicros: accepted.AcceptedAt.UnixMicro(), ValidUntilMicros: accepted.ValidUntil.UnixMicro(),
+			}
+			if _, err := hex.Decode(client.CSR[:], []byte(enrolled.pin.CSRSHA256)); err != nil {
+				t.Fatal(err)
+			}
+			check := func(signer teardownReviewSigner, legacy, want bool) {
+				t.Helper()
+				retained, err := refresh.expected.QualifiedPlanCommitment(reviewed, client)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if legacy {
+					retained = original
+				}
+				var fresh [32]byte
+				rand.Read(fresh[:])
+				if seen[fresh] || fresh == [32]byte{} {
+					t.Fatal("reused qualified challenge")
+				}
+				seen[fresh] = true
+				got, sig, err := refresh.answerQualifiedPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, fresh, reviewed,
+					func(context.Context) ([32]byte, error) { return retained, nil }, qualifiedPlanReview{pin: enrolled.pin, client: client})
+				if !want {
+					if err != ErrConflict || sig != nil || got != (teardownproof.PairedRevalidation{}) || ctx.Err() != nil {
+						t.Fatal("expected qualified refusal", err)
+					}
+					return
+				}
+				msg, e := refresh.expected.QualifiedPlanMessage(reviewed, client, fresh)
+				if err != nil || e != nil || got != refresh.expected || !ed25519.Verify(refreshKey, msg, sig) {
+					t.Fatal("qualified plan response", err, e)
+				}
+			}
+			check(noSign, true, false)
+			check(sign, false, true)
+			advanced := false
+			check(func(step context.Context, msg []byte) ([]byte, error) {
+				n, err := enrolled.nodes.Heartbeat(step, cert, 2, []byte(`{"host_generation_sha256":"`+client.GenerationSHA256+`"}`))
+				if err != nil || n.Sequence != 2 {
+					t.Fatal("heartbeat during signing", err)
+				}
+				advanced = true
+				return sign(step, msg)
+			}, false, false)
+			if !advanced {
+				t.Fatal("signer did not advance heartbeat")
+			}
+			check(noSign, false, false)
+			client.Sequence = 2
+			check(sign, false, true)
+		}
 	} else {
 		set, _ := fixtureAssignment(scope, first)
 		set.Owners[0].HeadOperationID = head.OperationID
