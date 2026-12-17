@@ -160,3 +160,28 @@ were synthetic.
 go test -race -tags=integration -count=3 -shuffle=on -v \
   -run '^TestScheduling(ResumeBehindUnconfirmedCreate|RestoreBehindSnapshotRelease)$' ./internal/machines
 ```
+
+### Competing restores at the project and node limits
+
+At `5255f913e`, two restore requests with different keys competed for
+the same retained snapshot. The first waited on a deletion of a separate
+pair on the same node. PostgreSQL showed the second waiting on the first
+at the project quota query. One limit was 1,792 MiB and the other was
+4,096 MiB. The test swapped the limits to isolate each refusal.
+
+| Limiting resource | Deletion commits | Deletion rolls back |
+| --- | --- | --- |
+| Node disk | First admitted, second returned `ErrNoCapacity` | Both returned `ErrNoCapacity` |
+| Project disk | First admitted, second returned `ErrQuotaExceeded` | Both returned `ErrQuotaExceeded` |
+
+Before retry, rollback left both pairs reserved, one machine, 1,280 MiB
+charged at both scopes and no restore operation or reference. After
+retrying the deletion and first restore with their original inputs,
+each case had two machines, 1,792 MiB charged at both scopes and one
+live restore reference linking the retained pair, requested event and
+768 MiB fork reservation. The competing request gained no fork.
+
+Three shuffled race runs on disposable PostgreSQL 16.16 passed the
+four cases, the resume/create contention test and the paired disk
+boundary test. Runtime receipts were synthetic. Installed disk
+reclamation and placement under real host pressure remain open.

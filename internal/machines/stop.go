@@ -272,7 +272,8 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	implicit := deleteStopRequestBytes(m.ID, deleteID)
 	implicitDigest := sha256.Sum256(implicit)
 	var revision int64
-	e = tx.QueryRowContext(ctx, `SELECT o.revision FROM operations o
+	var computeReleased bool
+	e = tx.QueryRowContext(ctx, `SELECT o.revision, r.compute_released_at IS NOT NULL FROM operations o
  JOIN machine_reservations r ON r.project_id=o.project_id
  WHERE o.id=$1 AND o.action='machine.stop' AND o.status='pending' AND o.revision=0 AND o.observed_state IS NULL
  AND r.machine_id=$2 AND r.node_id=$3 AND r.released_at IS NULL AND r.disk_released_at IS NULL
@@ -280,12 +281,17 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
  AND ((o.desired_state=$7::jsonb AND o.request_sha256=$8)
  OR ($9::text<>'' AND o.idempotency_key='delete:'||$9 AND o.desired_state=$10::jsonb AND o.request_sha256=$11))
  FOR UPDATE OF o,r`, d.OperationID, m.ID, node, c.ReservedVCPUs, c.ReservedMemoryMiB, c.ReservedDiskMiB,
-		string(request), digest[:], deleteID, string(implicit), implicitDigest[:]).Scan(&revision)
+		string(request), digest[:], deleteID, string(implicit), implicitDigest[:]).Scan(&revision, &computeReleased)
 	if errors.Is(e, sql.ErrNoRows) {
 		return empty, false, ErrConflict
 	}
 	if e != nil {
 		return empty, false, e
+	}
+	// A stopped observation releases compute only after a failed startup.
+	// A successful boot must still hold compute until this first completion.
+	if computeReleased && prior.Status.StartedSuccessfully() {
+		return empty, false, ErrConflict
 	}
 	var now time.Time
 	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {

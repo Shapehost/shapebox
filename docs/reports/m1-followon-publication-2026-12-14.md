@@ -1,16 +1,21 @@
 # M1 follow-on publication and layout, 14 December 2026
 
-**The five reviewed files match the published pins.** The source merge
+**Historical verification of the five files published in #1077.** The source merge
 for #1073 (`505382c84`) precedes the separate publication merge for #1077
 (`d3639ae8a`), which precedes the reviewed checkout `8a367e98c`.
 Both ancestry checks passed. SHA-256 over each Git blob at all three
-revisions matched the [publication table](../runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files).
+revisions matched the [publication table](https://github.com/Shapehost/shapebox/blob/d3639ae8a476e9598978b2a531826567899ef444/docs/runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files).
 The older unpublished candidate table has no role in this comparison.
 No payload or published digest changed.
 
 ## Reproduction
 
-Run the three commands in the linked publication table section, then run
+Use a clean checkout of `b628b271b` for the
+[publication checks](https://github.com/Shapehost/shapebox/blob/b628b271b00187bbd0771d0f7a485b150e76eb2a/docs/runbooks/m1-follow-on-release-n.md#pins-of-the-m1-follow-on-files)
+and the follow-on rerun. This checkout includes the additional verification
+coverage and preserves all five payloads from `8a367e98c`. Use `8a367e98c`
+for the original installer count. These historical checks grant no
+permission to dispatch the current payloads.
 
 ```bash
 python3 -B -m unittest discover -s scripts/lab -p 'test_m1_followon*.py'

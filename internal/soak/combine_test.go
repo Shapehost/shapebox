@@ -89,6 +89,7 @@ func writeRun(t *testing.T, r fakeRun) string {
 		info.Mix.StoragePressure = 1
 	}
 	if r.snapshot {
+		info.MaxMachines = 3
 		info.Mix.Snapshot = 1
 		info.Workers = 3
 	}

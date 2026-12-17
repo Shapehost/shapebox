@@ -176,3 +176,17 @@ go test -tags integration -race -v -count=3 -shuffle=on \
   -run '^Test(RestoreAuditEventAges|RestoreBeforeActorRemoval|RetentionAfterAccountDeletionPostgreSQL)$' \
   ./internal/audit ./internal/cprecovery
 ```
+
+## Warning interval check on 16 December
+
+At `d84743457` the fixture placed event two 390 days and 12 hours in
+the past. This puts its remaining lifetime halfway between the nine-day
+and ten-day warning thresholds. A small difference between database
+clocks no longer decides the result. The test still compares the exact
+stored timestamp after restore.
+
+The first setup used a port query parameter that target preflight refused.
+With separate private socket directories and the default port, both
+restore scenarios passed under the race detector in 4.366 seconds on two
+disposable PostgreSQL 16.16 clusters. Both clusters stopped. They shared
+a host clock, so this run did not measure drift between physical hosts.

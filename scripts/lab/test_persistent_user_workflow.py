@@ -429,14 +429,42 @@ class DetachedInstall(Base):
         self.assertNotIn('package-installed', self.suffixes(run))
 
     def test_poll_timeout_fails_closed_without_retry(self):
-        run = self.guest(polls=[{}])
-        with patch.object(f, 'INSTALL_BOUND_SECONDS', 0.05), patch.object(f, 'INSTALL_POLL_SECONDS', 0.01), \
+        run = self.guest(polls=[{}, dict(sub='exited', code='1')])
+        # A pending response at 599 s leaves just one second to sleep.
+        with patch.object(run, 'seconds', return_value=120), \
+                patch.object(f.time, 'monotonic', side_effect=[0, 1, 1, 599, 599, 600]), \
+                patch.object(f.time, 'sleep') as sleep, \
                 self.assertRaisesRegex(RuntimeError, 'did not finish within bound'):
             run.install_package()
+        sleep.assert_called_once_with(1)
         self.assert_single_start(run)
-        self.assertNotIn('exit_code', run.report['package_install'])
-        self.assertNotIn('package-installed', self.suffixes(run))
-        self.assertEqual(json.loads((self.work / 'result.json').read_text())['package_install']['last_state']['SubState'], 'running')
+        self.assertEqual(self.suffixes(run), ['package-absent', 'package-install-start', 'package-install-poll-1'])
+        record = json.loads((self.work / 'result.json').read_text())['package_install']
+        self.assertNotIn('exit_code', record)
+        self.assertEqual(record['last_state']['SubState'], 'running')
+        self.assertEqual(record['elapsed_seconds'], 600)
+
+    def test_late_poll_response_is_saved_but_never_accepted(self):
+        for state, elapsed in ((dict(sub='exited', code='1'), 600), (dict(sub='exited', code='1'), 601), ({}, 600)):
+            with self.subTest(state=state, elapsed=elapsed):
+                (self.work / 'result.json').unlink(missing_ok=True)
+                run = self.guest(polls=[state])
+                with patch.object(f.time, 'monotonic', side_effect=[0, 1, 599, elapsed]), \
+                        self.assertRaisesRegex(RuntimeError, 'did not finish within bound'):
+                    run.install_package()
+                record = json.loads((self.work / 'result.json').read_text())['package_install']
+                self.assertEqual(record['elapsed_seconds'], elapsed)
+                self.assertEqual(record['last_state']['SubState'], state.get('sub', 'running'))
+                self.assertNotIn('exit_code', record)
+                self.assertNotIn('package-installed', self.suffixes(run))
+
+    def test_success_just_before_deadline_retains_precise_timings(self):
+        run = self.guest(polls=[dict(sub='exited', code='1')])
+        with patch.object(f.time, 'monotonic', side_effect=[0, 599.9997, 599.9998, 599.9999]):
+            run.install_package()
+        record = json.loads((self.work / 'result.json').read_text())['package_install']
+        self.assertEqual((record['start_seconds'], record['elapsed_seconds']), (599.9997, 599.9999))
+        self.assertEqual(record['exit_code'], 0)
 
     def test_poll_count_is_bounded(self):
         run = self.guest(polls=[{}])

@@ -40,7 +40,7 @@ G11B_FILES = {
     'scripts/lab/m5_lab02/observe-runtime.sh': ('G5', '86812892'),
     'scripts/lab/m5_lab02/observe-holds.sh': ('G5', '6e963051'),              # #516
     'scripts/lab/m5_lab02/README.md': ('G5', '7ae4f376'),                    # #787 (W3″ E.4 suspend observer)
-    'scripts/lab/test_m5_lab02_observe.py': ('G5', '81e50b69'),              # #875 (M-D; earlier #783, REV_S3 step 9)
+    'scripts/lab/test_m5_lab02_observe.py': ('G5', '8be97a76'),              # #1206 (CKP-01)
     'scripts/lab/m5_lab02/observe-suspend.sh': ('G5', '7ae4f376'),
     'scripts/lab/test_m5_lab02_observe_suspend.py': ('G5', '7ae4f376'),
     'scripts/lab/m5_lab02/observe-transition.sh': ('G5', '81e50b69'),         # #875 (M-D)
@@ -114,7 +114,7 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', 'staged step-03 vmctl `vmctl
 # and the test's pins section only); its pins PR filled those two rows at #909's merge 160d0404 (the new
 # TOOL_SHA), so the set is empty again.
 # CKP-01 updates only the G5 source parity test for the deny table labels.
-AWAITING_PINS = frozenset({'scripts/lab/test_m5_lab02_observe.py'})
+AWAITING_PINS = frozenset()
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 
