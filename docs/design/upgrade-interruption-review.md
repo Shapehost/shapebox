@@ -267,6 +267,42 @@ with the following options and require nine passes without skips.
   -test.run '^TestHelper(ServeDrainedFleet|WorkspaceObservations|StartupSignedDeclaration)$'
 ```
 
-U1 still requires a tracked declaration, CI enforcement and a rehearsal
+The [CI archive fixture](../ci.md#linux-amd64-archive-test) now includes a tracked
+test declaration. U1 still requires a release declaration and a rehearsal
 with the exact authenticated candidate, installed command, delegated
 cgroups and applicable runtime lanes on a representative drained workspace.
+
+## Stopped node and running helper on 17 December 2026
+
+At `63b8c1db3` the [Linux reader](../../internal/serviceinstall/upgrade_process_linux.go)
+uses the original helper digest at `admission_closed` and the target digest
+at `helper_started`. It reads the systemd units, node memory properties,
+boot ID and host memory for the two resource observations. When the plan
+manages forwarding, both samples must show the original static unit as
+active and exited with no main process or overrides.
+
+The caller must hold the DATA lock, protect the host namespaces and provide
+an independent observation of the original process. A PID descriptor checks
+for exit during each sample. The reader compares start ticks, all four user
+and group IDs and the running executable before and after hashing the
+installed file. These samples cannot exclude an intervening exec that
+restores the same state.
+
+The Linux ARM64 fixture ran a disposable copy of sleep as root with group
+61002. The first run refused the positive case with a different observer
+group. Matching the observing thread's filesystem group in the fixture
+allowed the procfs read. The reader refused a different group, wrong digest,
+cancellation, process exit and a byte-identical replacement at the release
+path. The replacement independently passed release file verification.
+The two journal stages used synthetic unit and cgroup observations, including
+22 forwarding cases. All nine executions passed without skips and both
+ordinary and integration-tagged package vet checks passed.
+
+```sh
+./serviceinstall.test -test.count=3 -test.shuffle=on -test.v \
+  -test.run '^TestUpgrade(StoppedResourceContinuity|HelperStart|HelperProcess)$'
+```
+
+Actual systemd observations, the helper socket generation probe, exclusive
+service ownership and installed interruption and rollback drills remain
+open. This private reader grants no authority to restart a service.

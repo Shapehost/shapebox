@@ -5499,3 +5499,11 @@ processes refused recovery after an administrator demotion. All six
 joint tests and nine separate race-test executions passed. Independent
 custody and a final installed check under the DATA lock remain open
 for INS-46. No retained archive was used.
+
+## Helper identity during upgrade on 17 December
+
+At `63b8c1db3` the [stopped-node review](../../design/upgrade-interruption-review.md#stopped-node-and-running-helper-on-17-december-2026)
+rejected a byte-identical executable replacement in a Linux process fixture.
+Nine executions passed, including synthetic forwarding checks at both stages.
+S08 remains blocked pending installed startup, interruption and rollback
+evidence. S04 still requires independent custody and installed review.
