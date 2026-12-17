@@ -24,7 +24,7 @@ func reviewStoppedUpgradeLocked(ctx context.Context, root *os.File, prior upgrad
 	observe := func(ctx context.Context) (stoppedUpgradeUnits, error) {
 		return observeStoppedUpgrade(ctx, digest, tail.Proof.Installed.Forwarding != nil)
 	}
-	return (upgradeResourceReview{probe: stoppedHelperProbe, original: original, observe: observe, clock: time.Now}).review(ctx, root, prior, tail)
+	return (upgradeResourceReview{probe: installedWorkspaceProbe(tail.Proof.Installed), original: original, observe: observe, clock: time.Now}).review(ctx, root, prior, tail)
 }
 
 func observeStoppedUpgrade(ctx context.Context, digest string, forwarding bool) (stoppedUpgradeUnits, error) {
