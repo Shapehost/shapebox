@@ -5389,3 +5389,14 @@ The Python receipt review, synthetic pending-write pipe exchange,
 pipe refusals and three launch and stop grant tests passed without
 skips. No Android node was qualified and no installed service was
 interrupted. BRW-25 remains open.
+
+## M3 executor review on 17 December
+
+At `40e940c31`, the [offline package review](../../../scripts/lab/m3_executor_review.py)
+matched the ten executor sources to the published SHA-256 values and
+the Git blobs from the #1188 merge. Python 3.9.6 and 3.12.13 each passed
+eight tests and produced identical private packages in fresh directories.
+Both packages matched all seven payload hashes and both generated hashes.
+The fixtures created no live configuration. The review runs before the
+staged validator. It does not replace the seven validation cases, memory
+probe or installed browser drill.

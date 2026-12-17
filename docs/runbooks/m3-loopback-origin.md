@@ -464,8 +464,7 @@ Docker absence parsing accepts only exact recognized missing-container/object me
    `/usr/bin/python3` 3.9):
    `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py`.
 2. Create a **new** `0700` rerun directory (`LOG_DIR`), stage the [executor](#current-executor-pins)
-   into a new `0700` `STAGE_DIR` with the source and package checks below,
-   run the staged `validate.py`,
+   in a fresh private `STAGE_DIR`, verify the package, run its `validate.py`,
    and write a new `0600` runner config naming `STAGE_DIR/executor.py` and the
    pinned vmctl. Never reuse a directory from an earlier rerun.
 3. Copy [`operator.conf.example`](../../scripts/lab/m3_lab02_qga/operator/operator.conf.example)
