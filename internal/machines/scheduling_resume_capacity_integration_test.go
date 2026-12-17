@@ -4,6 +4,7 @@ package machines
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"reflect"
 	"testing"
@@ -41,36 +42,7 @@ func TestSchedulingResumeBehindUnconfirmedCreate(t *testing.T) {
 			// waits in this fixture's backends before allowing the create to finish.
 			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
-			gate, err := db.BeginTx(ctx, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer gate.Rollback()
-			if _, err = gate.ExecContext(ctx, "LOCK TABLE outbox_events IN SHARE MODE"); err != nil {
-				t.Fatal(err)
-			}
-			var pid int
-			if err = gate.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-				t.Fatal(err)
-			}
-			blocked := func(blocker int, done <-chan error) int {
-				t.Helper()
-				for {
-					var waiter int
-					if err := db.QueryRowContext(ctx, `SELECT COALESCE(min(pid),0) FROM pg_stat_activity
- WHERE application_name=current_setting('application_name') AND $1=ANY(pg_blocking_pids(pid))`, blocker).Scan(&waiter); err != nil {
-						t.Fatal(err)
-					}
-					if waiter != 0 {
-						return waiter
-					}
-					select {
-					case err := <-done:
-						t.Fatal("admission returned before lock wait", err)
-					case <-time.After(5 * time.Millisecond):
-					}
-				}
-			}
+			gate, pid, blocked := schedulingOutboxGate(t, db, ctx)
 			create := func(store *Store) (Machine, bool, error) {
 				return store.Create(ctx, "operator", "project", "peer", template.ID)
 			}
@@ -98,13 +70,13 @@ func TestSchedulingResumeBehindUnconfirmedCreate(t *testing.T) {
 				resumed <- e
 			}()
 			blocked(writer, resumed)
-			if err = gate.Rollback(); err != nil {
+			if err := gate.Rollback(); err != nil {
 				t.Fatal(err)
 			}
-			if err = <-created; !errors.Is(err, errReleaseCommit) {
+			if err := <-created; !errors.Is(err, errReleaseCommit) {
 				t.Fatal("missing commit fault", err)
 			}
-			err = <-resumed
+			err := <-resumed
 			if tc.denied {
 				if !errors.Is(err, ErrNoCapacity) || r.ResumeCommand != nil {
 					t.Fatal("expected capacity refusal", err)
@@ -157,4 +129,41 @@ func TestSchedulingResumeBehindUnconfirmedCreate(t *testing.T) {
 			assertCapacityInvariant(t, db, ctx)
 		})
 	}
+}
+
+// Stop a writer after its reservation change but before commit. Restrict
+// lock observations to backends belonging to this fixture's schema.
+func schedulingOutboxGate(t *testing.T, db *sql.DB, ctx context.Context) (*sql.Tx, int, func(int, <-chan error) int) {
+	t.Helper()
+	gate, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = gate.Rollback() })
+	if _, err = gate.ExecContext(ctx, "LOCK TABLE outbox_events IN SHARE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err = gate.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	blocked := func(blocker int, done <-chan error) int {
+		t.Helper()
+		for {
+			var waiter int
+			if err := db.QueryRowContext(ctx, `SELECT COALESCE(min(pid),0) FROM pg_stat_activity
+ WHERE application_name=current_setting('application_name') AND $1=ANY(pg_blocking_pids(pid))`, blocker).Scan(&waiter); err != nil {
+				t.Fatal(err)
+			}
+			if waiter != 0 {
+				return waiter
+			}
+			select {
+			case err := <-done:
+				t.Fatal("transaction returned before lock wait", err)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}
+	return gate, pid, blocked
 }

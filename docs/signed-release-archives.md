@@ -224,7 +224,13 @@ release commit. It checks the source link, patch list, control-plane
 SPDX entries and attributed licence text in the notices.
 
 The [Go comparison](../scripts/lab/release_source_go.py) checks all five
-programs against `go.sum` from local Git at the release commit. Each Go module
+programs against `go.sum` from local Git at the release commit. Each
+document must match the current producer's source statements in both
+`creationInfo.comment` and the binary package's `sourceInfo`. A second
+revision in either statement fails comparison. The checker also compares
+the document name and namespace with the described program, version,
+target and SHA-256. It treats the namespace as an identifier and never
+requests its URL. Each Go module
 must have its full module hash, a matching static link in each consuming
 program's SPDX document and a matching combined notice row. The standard
 library must appear for every program. The checker compares recognized
@@ -278,6 +284,33 @@ inventory. It creates no archive or signature.
 GOPROXY=off GOTOOLCHAIN=local SHAPEBOX_TEST_RELEASE_SETTINGS=1 \
   go test -count=1 -v -run '^TestOfflineBinarySettings$' ./internal/releasebuild
 ```
+
+### Rehearse source and notices offline
+
+To include all eight unsigned documents, run the same test from a clean
+checkout with no ignored or untracked files. Use Python 3.9 or newer,
+the pinned Go toolchain and its populated default module cache including
+ZIPs. Keep both tools on `PATH`.
+
+```sh
+GOPROXY=off GOTOOLCHAIN=local SHAPEBOX_TEST_RELEASE_SETTINGS=1 \
+  SHAPEBOX_TEST_RELEASE_NOTICES=1 go test -count=2 -v \
+  -run '^TestOfflineBinarySettings$' ./internal/releasebuild
+```
+
+Compare the two sets of SHA-256 values by filename. The test stages the
+project licence, project notice, combined notices and five SPDX documents
+in temporary storage using version `v0.0.0-offline`. The
+[offline reader](../scripts/lab/release_source_smoke.py) compares the
+project files and ten source inputs with local Git at the tested commit.
+It checks each document's program hash, version and licence declarations,
+the embedded module inventory, the browser records and the licence texts
+from the module ZIPs and toolchain. The build information reader also
+rejects version control stamps, matching the producer.
+
+No key, manifest, archive or public source request is involved. Keep the
+[public comparison](#automated-comparison-for-a-release-on-main) and
+authenticated archive verification as separate release steps.
 
 ## Verify metadata without the archive
 

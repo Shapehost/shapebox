@@ -316,8 +316,9 @@ which took 29.8 s in M3 step-3 run 3. The runner:
    directory or unit name makes the start fail; there is no second start;
 4. polls `systemctl show` with short execs (`package-install-poll-<n>`, 15 s
    exec timeout, every 5 s, at most 150 polls) until the unit leaves its running
-   states. The runner-side bound is 600 s from start (and the overall workflow
-   deadline). The guest-side `RuntimeMaxSec=660` ends a job the runner gave up on;
+   states. Each poll must start and return strictly before 600 s from job
+   dispatch. A late success is recorded as a failed observation. The overall
+   workflow deadline also applies. The guest-side `RuntimeMaxSec=660` ends a job the runner gave up on;
 5. accepts only a definite normal exit: `ExecMainCode=1`, `ExecMainStatus=0`,
    `active/exited`, `Result=success`. A nonzero exit, a signal or
    `RuntimeMaxSec` kill, a stopped unit, a `not-found` unit (vanished), a changed
@@ -333,7 +334,9 @@ which took 29.8 s in M3 step-3 run 3. The runner:
 `start_requested_at` (UTC), `start_seconds`, `elapsed_seconds`, `polls`, the
 per-state poll counts, `last_state`, `result`, `exit_code`,
 `guest_job_seconds` (from the unit's monotonic start/exit timestamps), the
-bounds and `evidence`. A failure retains the machine, the unit and its log for
+bounds and `evidence`. The offline reviewer requires the 600 s runner bound,
+660 s guest limit, 5 s poll interval and `0 <= start_seconds <= elapsed_seconds < 600`.
+Keep the runner's timing precision when retaining the receipt. A failure retains the machine, the unit and its log for
 inspection; the runner never stops, resets or restarts the job and never
 retries the install.
 
@@ -380,6 +383,31 @@ Inspect the private `result.json` for the following evidence.
   show `marker_verified: true`, the original `file_sha256`, `package_status` equal to
   `install ok installed` and the requested `package_version`. A package
   removed with configuration files left behind may still have the same version.
+
+### Guest storage placement
+
+Each persistence entry must also contain `guest_devices`. After the first
+upload and before each download the runner uses one ordinary guest exec
+of GNU `stat` without `-L`. It compares the block device numbers of
+`/dev/vda` and `/dev/vdb` with the filesystem device numbers of the
+following guest objects.
+
+| Guest objects | Required backing |
+| --- | --- |
+| Root directory | `/dev/vda` |
+| `/data`, `/data/workspace`, `/data/.agents-cloud-file-stream` | Distinct `/dev/vdb` |
+| The run's marker and its uploaded workspace file | Regular files on the same `/dev/vdb` |
+
+The numbers must remain stable on reconnect. After a cold boot they may
+change, so compare them with that boot's block devices. The check rejects
+a symlink at any sampled path. It observes the guest's own view and cannot
+prove mount topology, quota enforcement or what a modified guest reports.
+Never mount a tenant disk on the host for this check.
+
+The [Linux templates](../operator/known-gaps.md#linux-guest-container-layers)
+have no managed container layer store. A workspace measurement gives no
+placement or usage evidence for tenant-installed engines. Qualify any
+future development image separately against the storage guide.
 
 For an installed drill, verify the [runner and fixture pins](m3-loopback-origin.md#current-runner-pins)
 against the reviewed checkout before staging.

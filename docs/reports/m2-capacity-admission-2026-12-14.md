@@ -95,3 +95,95 @@ free XFS bytes and inodes before capture, during staging and publication,
 on resume and after cleanup. Reconcile retained copies with the database
 and verify refusal under insufficient headroom. The fixture's 2,496 MiB
 is the scheduler charge for one shape. The host minimum remains unmeasured.
+
+## Local disk snapshot and restore boundaries, 16 December
+
+The [paired snapshot test](../../internal/machines/snapshot_capacity_integration_test.go)
+used the store at `666a7baec` with synthetic clean shutdown and snapshot
+receipts. A stopped source retained 768 MiB of disk after its compute
+reservation ended. Capturing the two 128 MiB disks required 1,024 MiB in
+total. Restoring to a new machine on the same node required 1,792 MiB,
+including another 512 MiB of snapshot headroom for the new machine.
+
+For both operations a project limit 1 MiB short returned `ErrQuotaExceeded`.
+A node limit 1 MiB short returned `ErrNoCapacity`. Neither changed usage.
+The same keys succeeded at the exact limits. Replaying the restore left
+three separate disk holds of 768, 256 and 768 MiB. The queued restore
+command carried the full 768 MiB reservation.
+
+All three race-enabled runs passed on Go 1.27.3 and disposable PostgreSQL
+16.16 over a private Unix socket. This covers database admission only.
+Physical allocation and installed host contention remain unmeasured.
+
+```sh
+go test -race -tags=integration -run '^TestSnapshotLocalPairDiskBoundaries$' -count=3 -v ./internal/machines
+```
+
+### Reusing disk reservations after deletion
+
+The same test against `4e0380bae` held both limits at 1,792 MiB.
+After the fork reported running, requesting removal of the original
+snapshot left all three charges in place. A second capture returned
+`ErrQuotaExceeded`. Completing snapshot deletion reduced usage to
+1,536 MiB. The same capture key then reserved 256 MiB for a new pair.
+
+After the fork stopped cleanly, requesting its deletion still left
+1,792 MiB charged. A restore from the new pair returned `ErrQuotaExceeded`.
+Completing fork deletion reduced usage to 1,024 MiB. Retrying with the
+same key admitted a new fork on the source node. After each replacement
+the test replayed the old deletion receipt and checked the three live
+reservations by ID as well as both usage totals. All three race-enabled
+runs passed on disposable PostgreSQL 16.16 using synthetic runtime and
+cleanup receipts.
+
+### Restore queued behind another snapshot's deletion
+
+The [concurrent restore test](../../internal/machines/scheduling_snapshot_capacity_integration_test.go)
+used a stopped source and two separate pairs on one node. The store
+at the original revision `ad7742973` matches the tree at `e1b7b32cd`.
+The concurrent fixture landed separately in `128dff02d`.
+The node had 512 MiB available and the fork needed 768 MiB. The test
+paused deletion of one pair at the outbox insert after the reservation
+update. PostgreSQL reported both the deletion waiting on the test lock
+and the other pair's restore waiting on the deletion.
+
+The driver discarded the deletion acknowledgement in both cases. When
+the deletion committed, the queued restore used the released 256 MiB
+and both retries replayed. When it rolled back, restore returned
+`ErrNoCapacity` and 1,280 MiB remained reserved. Retrying deletion and
+restore with the original inputs then succeeded. Both paths ended with
+two machines and 1,792 MiB charged to the node and project.
+
+Three shuffled race-enabled runs passed for both tests sharing the
+outbox lock helper on disposable PostgreSQL 16.16. The runtime receipts
+were synthetic.
+
+```sh
+go test -race -tags=integration -count=3 -shuffle=on -v \
+  -run '^TestScheduling(ResumeBehindUnconfirmedCreate|RestoreBehindSnapshotRelease)$' ./internal/machines
+```
+
+### Competing restores at the project and node limits
+
+At `5255f913e`, two restore requests with different keys competed for
+the same retained snapshot. The first waited on a deletion of a separate
+pair on the same node. PostgreSQL showed the second waiting on the first
+at the project quota query. One limit was 1,792 MiB and the other was
+4,096 MiB. The test swapped the limits to isolate each refusal.
+
+| Limiting resource | Deletion commits | Deletion rolls back |
+| --- | --- | --- |
+| Node disk | First admitted, second returned `ErrNoCapacity` | Both returned `ErrNoCapacity` |
+| Project disk | First admitted, second returned `ErrQuotaExceeded` | Both returned `ErrQuotaExceeded` |
+
+Before retry, rollback left both pairs reserved, one machine, 1,280 MiB
+charged at both scopes and no restore operation or reference. After
+retrying the deletion and first restore with their original inputs,
+each case had two machines, 1,792 MiB charged at both scopes and one
+live restore reference linking the retained pair, requested event and
+768 MiB fork reservation. The competing request gained no fork.
+
+Three shuffled race runs on disposable PostgreSQL 16.16 passed the
+four cases, the resume/create contention test and the paired disk
+boundary test. Runtime receipts were synthetic. Installed disk
+reclamation and placement under real host pressure remain open.

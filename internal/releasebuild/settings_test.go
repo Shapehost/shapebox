@@ -3,6 +3,7 @@ package releasebuild
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
@@ -69,6 +70,20 @@ func TestOfflineBinarySettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	notices := os.Getenv("SHAPEBOX_TEST_RELEASE_NOTICES") == "1"
+	var commit string
+	if notices {
+		// Match the producer's checkout root before checking packaged
+		// parents. On macOS /tmp itself may be a symlink.
+		repo, err = filepath.EvalSymlinks(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commit, err = cleanHead(t.Context(), command, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	env := append(goEnvironment(), "GOPROXY=off", "GOSUMDB=off", "GOMAXPROCS=2")
 	dir := t.TempDir()
 	var infos []binaryInfo
@@ -106,4 +121,32 @@ func TestOfflineBinarySettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%d distinct components", len(inv.all))
+	if !notices {
+		return
+	}
+
+	// Exercise the same metadata writers as a release, without a manifest,
+	// a key or an archive. The independent reader gets only temporary files.
+	stage := t.TempDir()
+	project, licence, err := projectLicense(repo, stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := supplyChainFiles(t.Context(), command, "go", env, repo, stage, "v0.0.0-offline", commit, licence, infos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range append(project, metadata...) {
+		t.Logf("%s SHA-256 %s", entry.Path, entry.SHA256)
+	}
+	reader := exec.CommandContext(t.Context(), "python3", "-IB", "scripts/lab/release_source_smoke.py", commit, stage, dir)
+	reader.Dir, reader.Env = repo, env
+	output, err := reader.CombinedOutput()
+	if err != nil {
+		t.Fatalf("offline notices comparison failed: %v %s", err, output)
+	}
+	if after, err := cleanHead(t.Context(), command, repo); err != nil || after != commit {
+		t.Fatal("source changed during offline comparison")
+	}
+	t.Log(strings.TrimSpace(string(output)))
 }

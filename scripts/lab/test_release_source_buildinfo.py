@@ -68,6 +68,13 @@ class BuildInfo(unittest.TestCase):
             with self.assertRaises(ValueError):
                 review.modules('shapebox', dict(data, **changes))
 
+    def test_rejects_build_stamps_like_the_producer(self):
+        for key in ('vcs', 'vcs.modified', 'vcs.revision'):
+            data = info('shapebox')
+            data['Settings'].append(dict(Key=key, Value='example'))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'version control stamp'):
+                review.modules('shapebox', data)
+
     def test_reader_checks_bytes_before_go_and_never_executes_release(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

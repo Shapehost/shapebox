@@ -161,3 +161,27 @@ ReDroid archive. The temporary volume was removed.
 
 This completes the replacement build and disk checks for `099cfea86`.
 Node qualification, registration and all 100 installed cycles remain open.
+
+### Offline qualification package
+
+Both retained Linux AMD64 archives for `099cfea86` matched the
+[Linux image build input](desktop-rebuild-2026-12-16.md) at SHA-256
+`a0d3596f40858b3aa12c26033bad0fba0a73458e9649ed35453768eec35fdb84`.
+The [release build command](m2-image-review-2026-12-16.md#source-checks)
+with Go 1.27.3 and GOAMD64 v1 produced the same guest agent as the archive
+at each of `63835c163`, `9488160c5` and `519be2393`. Each byte comparison
+passed. This comparison says nothing about changes to the node or control plane.
+
+An independent reader checked all 19 package digests against the retained
+bundle manifest and streamed the three archives without extracting them.
+It required exact inventories with no duplicate entries. The nested builder
+had three files. The service payload had 15 files and one directory.
+The three release programs matched B.1. The six runtime artifacts matched
+the kernel, initrd, Firecracker, jailer and both transferred disk pins.
+The reader also checked the two disk sizes and matched the Android profile
+and manifest to the builder receipt. The timing profile digest was
+`4314a5d2733f1a801eda3b8356bf84228360f8d731cfaa6c6d3905840c80211e`.
+
+The Amsterdam offer still had no stock at 12:00 UTC. No installed timing
+sample or qualification receipt was produced. Registration and lifecycle
+runs are outside this qualification attempt.

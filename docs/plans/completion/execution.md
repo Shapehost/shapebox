@@ -4425,3 +4425,44 @@ The [paired inventory comparison](../../runbooks/lw18-preinstall-inventory.md)
 at `3e7f94ef2` passed 25 offline cases with Python 3.12. The comparison
 includes VMX controls where present and validates microcode revisions.
 Two independent physical inventories and the joint review remain open.
+
+## Local capacity and release checks on 16 December 2026
+
+Three race-enabled runs on disposable PostgreSQL 16.16 covered
+[paired snapshot accounting](../../reports/m2-capacity-admission-2026-12-14.md#restore-queued-behind-another-snapshots-deletion).
+A queued restore gained space only when a separate deletion committed.
+Rollback preserved the original charges. Old receipts could not release
+replacement allocations. These tests used synthetic runtime receipts.
+Physical disk reclamation remains open.
+
+At `029925936`, 50 Python source checks passed, including agreement on
+the selected revision in both SPDX statements for each of five programs.
+All 30 Linux workflow and six offline receipt tests passed. They cover
+guest device renumbering, missing paths and failed placement checks.
+The [Linux workflow](../../runbooks/linux-user-workflow.md) still needs
+reviewed post-merge pins and an installed guest. Browser staging stays on hold.
+
+The [offline metadata replay](../../reports/m7-05-offline-metadata-2026-12-16.md)
+compared 13 hashes and checked 63 vendor files. All 40 altered documents
+were refused. After adding program identity and namespace checks, all
+51 source tests passed at `5110514ec`. Signing remains outstanding.
+
+The [replacement Android disks](../../reports/android-builder-2026-12-16.md#independent-offline-disk-review)
+for `099cfea86` passed both builder verification and offline readback.
+The temporary server, key and local verification volume were removed.
+M0-10 remains open pending qualification and installed cycles.
+
+### Competing restores and package timing on 17 December
+
+At `5255f913e`, [two queued restores](../../reports/m2-capacity-admission-2026-12-14.md#competing-restores-at-the-project-and-node-limits)
+could not spend the same disk release twice. Three shuffled race runs
+passed on PostgreSQL 16.16 with each of the node and project limits.
+
+At `4f7052122`, the [Linux workflow](../../runbooks/linux-user-workflow.md)
+refused a late successful poll and preserved its elapsed time. The
+runner accepted a simulated response at 599.9999 seconds and rejected
+one at 600. Python 3.9.6 and 3.12.13 each passed 32 runner and seven
+receipt tests. The loopback CLI and PostgreSQL lifecycle contract passed
+using synthetic node reports. Integration vet for machines and 51 Python
+3.12 release source tests passed. Installed persistence, browser checks
+and post-merge runner pin review remain open.
