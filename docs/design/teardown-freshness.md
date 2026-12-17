@@ -867,3 +867,28 @@ The caller retained the local observation, installation inputs and lock.
 The fixture supplies the authority callbacks. Installed input collection
 and a fresh check immediately before apply remain open. The comparison
 cannot authorize archive changes.
+
+## Rebuilding local history on 17 December 2026
+
+The retained reviewer now takes the exact decision bytes, independent
+qualification challenge and execution key, and the expected receipt
+digest. It checks the decision against the input and file hash. Under
+the DATA lock it compares the original installation identity and journal
+before consulting the authority. The installed smoke profile selects
+the workspace. The [journal reader](../../internal/nodeteardown/inventory_journal_linux.go)
+derives owners from deleted snapshots and forks and verifies the accepted
+generation and terminal receipts through the pinned directory.
+
+The reviewer compares the qualification on each authority read. The
+three history walks must agree with the first workspace descriptor,
+mount and receipt. The final plan check repeats the installation
+comparison. The reviewer returns no applicable plan.
+
+The [fixture](../../internal/nodeteardown/joint_fresh_linux_test.go) discarded
+the original owner observation. It refused a different DATA identity,
+a wrong receipt and a change to the decision bytes before any further
+authority read. The comparison with the original inputs succeeded.
+An authority outage still blocked the next attempt. One lock covered
+ten builds and eighteen drain checks. The fixture supplied independent
+inputs and callbacks. An installed issuer and fresh checks of both
+administrators immediately before apply remain unverified.

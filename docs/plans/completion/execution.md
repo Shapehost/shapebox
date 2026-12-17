@@ -6040,3 +6040,13 @@ shuffled runs. Both databases stopped. The HTTP preview unit tests,
 gateway race suite and integration vet passed. L17 remains open.
 The binding came from the fixture. The installed control plane still
 needs an independent assignment source and live approval service.
+
+## Retained owner evidence on 17 December
+
+At `db45edbfc` the [locked review](../../design/teardown-freshness.md#rebuilding-local-history-on-17-december-2026)
+reconstructed local owner evidence and refused another installation,
+a different receipt and changed decision bytes before authority refresh.
+The six joint inventory and handoff tests passed with isolated Linux
+ARM64 fixtures and disposable PostgreSQL 16.16. The server stopped.
+Linux integration vet, four administrator audit checks and two paired
+message tests passed. INS-46 remains open. No retained archive was used.
