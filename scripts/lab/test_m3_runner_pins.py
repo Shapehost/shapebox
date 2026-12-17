@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / 'docs/runbooks'
-AWAITING = True
+AWAITING = False
 HEADING = '### Current runner pins'
 STEP = '## E. Step-3 rerun on the fresh installation (rerun 9)'
 FILES = ('scripts/lab/persistent_user_workflow.py',
