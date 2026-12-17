@@ -672,6 +672,37 @@ func TestCancelDuringStalledStepIsCanceled(t *testing.T) {
 	}
 }
 
+func TestTerminalEchoReadDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		step, caller time.Duration
+		want         string
+		failures     int
+	}{
+		{"step", time.Second, 5 * time.Second, "integrity", 1},
+		{"caller", 5 * time.Second, time.Second, "timeout", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newFakeGateway(t)
+			g.holdRead = make(chan struct{})
+			s := spec(Terminal)
+			s.StepTimeout = tc.step
+			client := g.client(t)
+			ctx, cancel := context.WithTimeout(t.Context(), tc.caller)
+			defer cancel()
+			r := Run(ctx, client, s)
+			select {
+			case <-g.holdRead:
+			default:
+				t.Fatal("deadline expired before acknowledged input was polled")
+			}
+			if r.Error != tc.want || r.IntegrityFailures != tc.failures || r.Steps != 0 || r.Bytes != 0 {
+				t.Fatalf("result %+v", r)
+			}
+		})
+	}
+}
+
 func TestTerminalLostEchoIsIntegrity(t *testing.T) {
 	g := newFakeGateway(t)
 	g.noEcho = true

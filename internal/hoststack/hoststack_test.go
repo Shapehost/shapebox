@@ -264,3 +264,127 @@ func TestRefusalReasonDefaultsToUnverified(t *testing.T) {
 		t.Fatal(e.Error())
 	}
 }
+
+func TestCreateBaselinePreservesEntries(t *testing.T) {
+	uid, gid := os.Getuid(), os.Getgid()
+	b, err := NewBaseline(testStack(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"existing", "symlink", "dangling"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, BaselineFileName)
+			target := path
+			if kind != "existing" {
+				target = filepath.Join(t.TempDir(), "target")
+				if err := os.Symlink(target, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const original = "unreadable baseline\n"
+			if kind != "dangling" {
+				if err := os.WriteFile(target, []byte(original), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := CreateBaseline(path, b, uid, gid); !errors.Is(err, os.ErrExist) {
+				t.Fatal("expected an existing entry error", err)
+			}
+			after, err := os.Lstat(path)
+			if err != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() {
+				t.Fatal("changed entry identity or mode", err)
+			}
+			if kind == "dangling" {
+				if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("created dangling target", err)
+				}
+			} else if got, err := os.ReadFile(target); err != nil || string(got) != original {
+				t.Fatal("changed original bytes", err)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+				t.Fatal("unexpected files after refused creation", entries, err)
+			}
+		})
+	}
+}
+
+func TestCreateBaselineSingleWinner(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, BaselineFileName)
+	uid, gid := os.Getuid(), os.Getgid()
+	if err := CreateBaseline(path, Baseline{}, uid, gid); err == nil {
+		t.Fatal("invalid baseline accepted")
+	}
+	if removed, err := RemoveBaseline(path); err != nil || removed {
+		t.Fatal("unexpected removal before creation", removed, err)
+	}
+
+	// Give each contender a distinct stack so readback identifies the winner.
+	var contenders [8]Baseline
+	for i := range contenders {
+		s := testStack()
+		s.Kernel += strings.Repeat("+", i)
+		b, err := NewBaseline(s, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		contenders[i] = b
+	}
+	start := make(chan struct{})
+	results := make(chan int, len(contenders))
+	for i := range contenders {
+		go func() {
+			<-start
+			if err := CreateBaseline(path, contenders[i], uid, gid); err != nil {
+				if !errors.Is(err, os.ErrExist) {
+					t.Errorf("contender %d failed unexpectedly: %v", i, err)
+				}
+				results <- -1
+				return
+			}
+			results <- i
+		}()
+	}
+	close(start)
+	wins, winner := 0, -1
+	for range contenders {
+		if i := <-results; i >= 0 {
+			wins++
+			winner = i
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("got %d successful creations, want one", wins)
+	}
+	got, err := ReadBaseline(path, uid)
+	if err != nil || got == nil || *got != contenders[winner] {
+		t.Fatal("unexpected published baseline", got, err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode() != BaselineMode {
+		t.Fatal("unexpected published mode", info, err)
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid || int(st.Gid) != gid || st.Nlink != 1 {
+		t.Fatal("unexpected owner or link count", info.Sys())
+	}
+	if err := CreateBaseline(path, *got, uid, gid); !errors.Is(err, os.ErrExist) {
+		t.Fatal("duplicate creation did not refuse an identical baseline", err)
+	}
+	if after, err := os.Lstat(path); err != nil || !os.SameFile(info, after) {
+		t.Fatal("duplicate creation changed baseline identity", err)
+	}
+	if removed, err := RemoveBaseline(path); err != nil || !removed {
+		t.Fatal("failed to remove published baseline", removed, err)
+	}
+	if removed, err := RemoveBaseline(path); err != nil || removed {
+		t.Fatal("second removal claimed an unlink", removed, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatal("unexpected files after removal", entries, err)
+	}
+}
