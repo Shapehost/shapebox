@@ -5507,3 +5507,10 @@ rejected a byte-identical executable replacement in a Linux process fixture.
 Nine executions passed, including synthetic forwarding checks at both stages.
 S08 remains blocked pending installed startup, interruption and rollback
 evidence. S04 still requires independent custody and installed review.
+
+## Upgrade backup and live files on 17 December
+
+At `3a3a84b1f` the [Linux file reader](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
+checked disposable files during forward and rollback review. All 15 test
+executions passed. Installed interruption and rollback remain open for
+S08. No retained installation was accessed.
