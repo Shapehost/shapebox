@@ -804,3 +804,29 @@ The parent still holds signing authority and simulates the witness.
 The direct negative checks for altered fields still run in that parent.
 This exercise grants no authority to apply a plan, change retained history
 or treat the test witness as independent.
+
+## Paired installation identity on 17 December 2026
+
+At `e7f5d5196` the [paired reviewer](../../internal/nodeteardown/inventory_plan_evidence_linux.go)
+reconstructed the original installation's DATA digest from the installer
+snapshot and compared it with the live host under the exclusive lock.
+It checked the completed journal, enrolled node, decision and workload
+teardown status on reopening the record and on both sides of the fresh
+plan challenge. The ordinary version 1 apply check still refused the
+inventory-backed plan.
+
+The [Linux fixture](../../internal/hostruntime/teardown_joint_linux_test.go)
+used a private temporary filesystem under `/var/lib` for paired, warm and
+four-owner histories. The handoff stayed on a separate private filesystem.
+In each case the [second reviewer](../../internal/nodeteardown/teardown_joint_linux_test.go)
+received a test record containing an incorrect DATA identity with a matching
+commitment and recomputed file digest. Both reload and confirmation refused
+it before the first plan-specific challenge. The original record passed.
+
+The six top-level tests in [the joint runner](../../scripts/lab/teardown-joint-test.sh)
+passed in 32.341 seconds with the race detector on the host. The disposable
+database stopped and the containers were removed. Independent review
+confirmed the test scope. The original tuple came from a synthetic installer
+snapshot. Production still requires independent historical custody and
+fresh approval checks for each installation under the DATA lock at apply.
+No retained history was changed and no apply authority was granted.

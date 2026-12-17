@@ -5538,3 +5538,10 @@ At `075c1c7fa` the [helper comparison](../../design/upgrade-interruption-review.
 retained the executable identity across both observations. Independent
 review confirmed the correction and nine Linux executions passed.
 No service was restarted.
+
+## Paired installation identity on 17 December
+
+At `e7f5d5196` the [joint review](../../reports/joint-inventory-2026-12-16.md#paired-installation-identity-on-17-december-2026)
+refused a wrong DATA identity even with a matching commitment and file
+digest. All six joint tests passed. INS-46 remains open for independent
+custody and installed verification. The existing apply refusal remains.
