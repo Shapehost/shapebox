@@ -24,7 +24,7 @@ type upgradeHelperProcess struct {
 }
 
 type stoppedUpgradeUnits struct {
-	node, helper                ServiceState
+	node, helper, forwarding    ServiceState
 	process                     upgradeHelperProcess
 	bootID, meminfo, nodeMemory string
 }
@@ -93,6 +93,13 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 	}
 	node := ServiceState{LoadState: "loaded", ActiveState: "inactive", SubState: "dead", FragmentPath: unitPath(nodeUnitName), UnitFileState: unitState}
 	helper := ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "running", FragmentPath: unitPath(helperUnitName), UnitFileState: unitState}
+	// The static oneshot remains active across the swap. Its fragment
+	// changes, but the upgrade must not run network preparation again.
+	// Omit the observation when the plan does not manage forwarding.
+	var forwarding ServiceState
+	if tail.Proof.Installed.Forwarding != nil {
+		forwarding = ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "exited", FragmentPath: unitPath(networkUnitName), UnitFileState: "static"}
+	}
 	grant := plan.Authorization.Payload.ExpiresAt
 	timer := upgradeReviewClock{clock: r.clock}
 	if timer.sample().Before(tail.Proof.IntentTime) || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil {
@@ -112,7 +119,7 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 		}
 		first = o
 		helper.MainPID = o.process.pid
-		if o.node != node || o.helper != helper {
+		if o.node != node || o.helper != helper || o.forwarding != forwarding {
 			return ErrRecoveryRequired
 		}
 		if started {
