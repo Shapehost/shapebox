@@ -5591,3 +5591,9 @@ interruption and rollback verification.
 - INS-46 at `d27f9b645` checked [custody across the final witness reply](../../design/teardown-freshness.md#custody-through-the-final-witness-reply-on-17-december-2026).
   All 21 race-enabled executions passed. Independent custody and installed
   revalidation under the DATA lock remain open.
+
+## Helper task inventory on 17 December
+
+S08 at `60b515f44` passed 21 [descriptor inventory cases](../../design/upgrade-interruption-review.md#helper-descriptor-inventory-on-17-december-2026)
+three times in a synthetic Linux fixture. The installed freeze, ownership,
+interruption and rollback checks remain open.

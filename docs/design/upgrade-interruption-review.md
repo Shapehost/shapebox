@@ -483,3 +483,27 @@ alongside the profile and stopped-resource tests. Both vet checks passed.
 These samples cannot establish continuous exclusive ownership. A frozen
 task inventory, live systemd observations and installed interruption and
 rollback drills remain outstanding.
+
+## Helper descriptor inventory on 17 December 2026
+
+At `60b515f44` the [Linux reader](../../internal/serviceinstall/upgrade_frozen_linux.go)
+opens a fresh view of a held task directory. A worker can unshare its
+descriptor table, so checking the leader alone could miss a KVM device.
+The reader requires the leader and exact supervisor membership for every
+thread. It counts shared descriptors once per thread and refuses more
+than 512 threads or 16,384 entries in total. It checks both the link
+target for VM and vCPU names and the referenced character device for
+the supplied KVM device number. Unreadable entries require recovery.
+
+The [fixture](../../internal/serviceinstall/upgrade_frozen_linux_test.go)
+used synthetic task directories and the device number of /dev/zero.
+It accepted both limits together, refused one extra descriptor or task,
+and found a device alias added to a worker after the first scan.
+All 21 cases passed three times on Linux alongside stopped-resource and
+workspace checks. Both default and integration vet checks passed.
+
+This isolated reader cannot establish that the helper is frozen. Stage 5
+still needs a caller holding the installer lock to verify the real device,
+procfs, process identity and frozen cgroup membership around the scan,
+then thaw before the binding drain and authorization checks. No installed
+service was frozen or restarted.
