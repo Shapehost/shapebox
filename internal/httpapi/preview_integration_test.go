@@ -620,6 +620,9 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 		t.Fatal(e)
 	}
 	host, origin := route.ExpectedHost, policy.DashboardOrigin()
+	if scenario == customerManagement {
+		verifyCustomerCutoff(t, ctx, gateway, host)
+	}
 	other, e := policy.RouteHost(f.project, machine, "other")
 	if e != nil || other == host {
 		t.Fatal("invalid alternate route")

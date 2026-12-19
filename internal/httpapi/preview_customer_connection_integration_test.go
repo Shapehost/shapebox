@@ -7,33 +7,48 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/previewgateway"
+	"github.com/shapehost/shapebox/internal/previeworigin"
 )
 
 func customerGatewayConnection(t *testing.T, ctx context.Context, gateway *previewgateway.Gateway, host string) *tls.Conn {
 	t.Helper()
 	material, leaf := customerHandshakeCertificates(t)
 	defer clear(material.KeyPEM)
-	config, err := gateway.CustomerTLSConfig(ctx, material)
-	if err != nil || config == nil {
-		t.Fatal("customer gateway TLS configuration", err)
-	}
+	addr := startCustomerGateway(t, ctx, gateway, material)
+	return dialCustomerGateway(t, ctx, addr, host, material, leaf)
+}
+
+func startCustomerGateway(t *testing.T, ctx context.Context, gateway *previewgateway.Gateway, material previeworigin.CustomerCertificates) string {
+	t.Helper()
 	server := httptest.NewUnstartedServer(gateway)
-	// StartTLS would add a default localhost certificate.
-	server.Listener = tls.NewListener(server.Listener, config)
+	listener, err := gateway.CustomerListener(ctx, server.Listener, material)
+	if err != nil || listener == nil {
+		server.Listener.Close()
+		t.Fatal("customer gateway listener", err)
+	}
+	server.Listener = listener
+	server.Config.ReadHeaderTimeout = 5 * time.Second
 	server.Start()
 	t.Cleanup(server.Close)
+	return listener.Addr().String()
+}
 
+func dialCustomerGateway(t *testing.T, ctx context.Context, addr, host string, material previeworigin.CustomerCertificates, leaf []byte) *tls.Conn {
+	t.Helper()
 	dialer := tls.Dialer{Config: &tls.Config{ServerName: host, RootCAs: material.Roots, MinVersion: tls.VersionTLS13}}
-	conn, err := dialer.DialContext(ctx, "tcp", server.Listener.Addr().String())
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +59,84 @@ func customerGatewayConnection(t *testing.T, ctx context.Context, gateway *previ
 		t.Fatal("wrong customer gateway TLS identity")
 	}
 	return verified
+}
+
+// Keep both an accepted, unfinished handshake and an idle HTTP connection
+// open. Neither peer may rely on a new request to discover the cutoff.
+func verifyCustomerCutoff(t *testing.T, ctx context.Context, gateway *previewgateway.Gateway, host string) {
+	t.Helper()
+	material, leaf := customerHandshakeCertificates(t)
+	defer clear(material.KeyPEM)
+	material.End = time.Now().Add(2 * time.Second)
+	deadline := material.End.Add(2 * time.Second)
+	probe, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	addr := startCustomerGateway(t, ctx, gateway, material)
+
+	// Establish this connection first so accepting the subsequent TLS
+	// client requires the listener to have accepted the partial one.
+	var dialer net.Dialer
+	partial, err := dialer.DialContext(probe, "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer partial.Close()
+	if err := partial.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	// TLS handshake record header and the first byte of a ClientHello.
+	if _, err := partial.Write([]byte{22, 3, 1, 0, 100, 1}); err != nil {
+		t.Fatal(err)
+	}
+	conn := dialCustomerGateway(t, probe, addr, host, material, leaf)
+	if err := conn.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(probe, http.MethodGet, "https://"+host+":8443/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if err := req.Write(conn); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || resp.Close || !time.Now().Before(material.End) {
+		t.Fatal("expected a live gateway refusing an anonymous request before cutoff")
+	}
+
+	closed := make(chan bool, 2)
+	for _, peer := range []io.Reader{reader, partial} {
+		go func() {
+			var b [1]byte
+			n, err := peer.Read(b[:])
+			closed <- n == 0 && err == io.EOF && !time.Now().Before(material.End)
+		}()
+	}
+	for range 2 {
+		select {
+		case ok := <-closed:
+			if !ok {
+				t.Fatal("expected peer EOF at customer certificate cutoff")
+			}
+		case <-probe.Done():
+			t.Fatal("customer cutoff did not close both peers", probe.Err())
+		}
+	}
+	next, err := dialer.DialContext(probe, "tcp", addr)
+	if err == nil {
+		next.Close()
+		t.Fatal("customer listener accepted a new dial after cutoff")
+	}
+	if probe.Err() != nil || !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatal("expected connection refusal after customer cutoff", err)
+	}
 }
 
 // Hold a single verified HTTP/1.1 connection across withdrawal. Writing each

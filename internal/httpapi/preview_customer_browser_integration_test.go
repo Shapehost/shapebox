@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -40,10 +41,6 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 	t.Helper()
 	material, leaf, dashboardKey := customerBrowserCertificates(t)
 	defer clear(material.KeyPEM)
-	config, err := gateway.CustomerTLSConfig(ctx, material)
-	if err != nil || config == nil {
-		t.Fatal("customer gateway TLS configuration failed")
-	}
 	pin := func(der []byte) string {
 		t.Helper()
 		cert, err := x509.ParseCertificate(der)
@@ -53,16 +50,15 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 		hash := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
 		return base64.StdEncoding.EncodeToString(hash[:])
 	}
-	start := func(handler http.Handler, cfg *tls.Config) *httptest.Server {
+	newServer := func(handler http.Handler) *httptest.Server {
 		server := httptest.NewUnstartedServer(handler)
 		server.Config.ReadHeaderTimeout = 5 * time.Second
 		server.Config.ErrorLog = log.New(io.Discard, "", 0)
-		// StartTLS would add a default certificate to the customer gateway.
-		server.Listener = tls.NewListener(server.Listener, cfg)
-		server.Start()
 		return server
 	}
-	dashboard := start(h, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: material.Dashboard, PrivateKey: dashboardKey}}})
+	dashboard := newServer(h)
+	dashboard.Listener = tls.NewListener(dashboard.Listener, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: material.Dashboard, PrivateKey: dashboardKey}}})
+	dashboard.Start()
 	defer dashboard.Close()
 
 	// Match the browser's request to the exact secure cookie issued by
@@ -70,7 +66,15 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 	var issued atomic.Pointer[[32]byte]
 	var visited atomic.Pointer[http.Cookie]
 	var unsafeRequest atomic.Bool
-	preview := start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var handlers sync.RWMutex
+	var draining bool
+	preview := newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlers.RLock()
+		defer handlers.RUnlock()
+		if draining {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		reject := func() {
 			unsafeRequest.Store(true)
 			w.WriteHeader(http.StatusForbidden)
@@ -123,7 +127,14 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 		default:
 			reject()
 		}
-	}), config)
+	}))
+	listener, err := gateway.CustomerListener(ctx, preview.Listener, material)
+	if err != nil || listener == nil {
+		preview.Listener.Close()
+		t.Fatal("customer gateway TLS listener failed")
+	}
+	preview.Listener = listener
+	preview.Start()
 	defer preview.Close()
 
 	input, err := json.Marshal(map[string]any{
@@ -144,7 +155,11 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 	cmd.Stdin = bytes.NewReader(input)
 	out, err := cmd.Output()
 	// Chromium can finish reading before the gateway releases the attachment.
-	// Drain all handlers before checking their results or testing withdrawal.
+	// CustomerListener.Close also disconnects accepted sockets, so wait for
+	// active handlers and prevent new gateway work before closing it.
+	handlers.Lock()
+	draining = true
+	handlers.Unlock()
 	preview.Close()
 	cookie := visited.Load()
 	var report struct {
