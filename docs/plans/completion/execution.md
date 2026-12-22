@@ -5660,6 +5660,41 @@ interruption and rollback verification.
   All 21 race-enabled executions passed. Independent custody and installed
   revalidation under the DATA lock remain open.
 
+## Helper task inventory on 17 December
+
+S08 at `60b515f44` passed 21 [descriptor inventory cases](../../design/upgrade-interruption-review.md#helper-descriptor-inventory-on-17-december-2026)
+three times in a synthetic Linux fixture. The installed freeze, ownership,
+interruption and rollback checks remain open.
+
+## Frozen helper observations on 17 December
+
+S08 at `732780dc9` passed 25 [synthetic hierarchy checks](../../design/upgrade-interruption-review.md#frozen-helper-observations-on-17-december-2026)
+three times. The real process and device checks, exclusive freeze ownership,
+thaw and installed recovery remain unverified.
+
+## Upgrade cleanup and review identity on 17 December
+
+- S08 at `a36b517bc` passed [51 sequencing and lock cases](../../design/upgrade-interruption-review.md#forward-freeze-sequence-on-17-december-2026)
+  three times. Installed freeze ownership, cleanup and rollback remain open.
+- INS-46 at `0ec14874a` compared the [original locked review digest](../../design/teardown-freshness.md#locked-review-digest-on-17-december-2026)
+  on every custody read. All 21 PostgreSQL race executions and six joint
+  tests passed. Independent custody and installed apply remain open.
+
+## Issuer checks at signature boundaries on 17 December
+
+INS-46 at `b664d4784` refused [file changes during witness replies](../../design/teardown-freshness.md#issuer-checks-at-signature-boundaries-on-17-december-2026)
+before signing and before returning the result. The restart regression
+failed before the pre-sign check and passed afterward. No archive or
+installed teardown authority changed.
+
+## Issuer anchor on 17 December
+
+INS-46 at `751ff7ab2` loaded [the original issuer pins](../../design/teardown-freshness.md#issuer-anchor-on-17-december-2026)
+from a protected file and checked the current installation independently
+on each witnessed read in the fixture. All 24 race executions and six
+joint tests passed. Independent custody of the external digest and
+installed apply remain open.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
