@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -99,11 +100,11 @@ func TestCustomerCommand(t *testing.T) {
 	must(err)
 	customerRoots := x509.NewCertPool()
 	customerRoots.AddCert(customerRoot)
-	issue := func(n int64, host string, issuer *x509.Certificate, signer ed25519.PrivateKey) (string, string) {
+	issue := func(n int64, host string, expiry time.Time, issuer *x509.Certificate, signer ed25519.PrivateKey) (string, string) {
 		t.Helper()
 		public, private, e := ed25519.GenerateKey(rand.Reader)
 		must(e)
-		cert := &x509.Certificate{SerialNumber: big.NewInt(n), DNSNames: []string{host}, NotBefore: ca.NotBefore, NotAfter: ca.NotAfter, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+		cert := &x509.Certificate{SerialNumber: big.NewInt(n), DNSNames: []string{host}, NotBefore: ca.NotBefore, NotAfter: expiry, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 		leaf, e := x509.CreateCertificate(rand.Reader, cert, issuer, public, signer)
 		must(e)
 		raw, e := x509.MarshalPKCS8PrivateKey(private)
@@ -122,12 +123,13 @@ func TestCustomerCommand(t *testing.T) {
 	signing, err := executiongrant.GenerateKey()
 	must(err)
 	cfg := config.Config{Listen: dash.Addr().String(), ExternalOrigin: dashboard, DatabaseURLFile: write("db", []byte(f.OwnerURL)), NodeCACertFile: write("ca", node.pem), NodeCAKeyFile: write("node", node.key), ExecutionSigningKeyFile: write("sign", signing), Metrics: &config.MetricsConfig{Listen: metrics.Addr().String()}}
-	cfg.TLSCertFile, cfg.TLSKeyFile = issue(2, "console.example.com", root, key)
+	cfg.TLSCertFile, cfg.TLSKeyFile = issue(2, "console.example.com", ca.NotAfter, root, key)
 	review := customerReview{Version: 1, Dashboard: dashboard, Preview: config.PreviewConfig{Listen: preview.Addr().String(), BaseOrigin: origin},
 		Installation: fmt.Sprintf("%x", inputs.Scope.Installation), Project: inputs.Scope.Project, Binding: inputs.Scope.Binding, Generation: inputs.Scope.Generation,
 		Assignment: inputs.Path, AssignmentSHA256: fmt.Sprintf("%x", inputs.Pin), OperatorSocket: inputs.Socket, OperatorKey: fmt.Sprintf("%x", inputs.Key), MinimumInvalidThrough: inputs.Floor,
 		ReviewedSite: "example.org", Dedicated: true, RootDER: der, Start: now.Add(-time.Second), End: now.Add(30 * time.Second)}
-	review.Preview.TLSCertFile, review.Preview.TLSKeyFile = issue(3, "*.apps.example.org", root, key)
+	initialExpiry := now.Add(30 * time.Minute)
+	review.Preview.TLSCertFile, review.Preview.TLSKeyFile = issue(3, "*.apps.example.org", initialExpiry, root, key)
 	// Force an accept failure below the TLS wrapper, without cancelling
 	// the relay or altering the publication deadline.
 	rawReview, err := json.Marshal(review)
@@ -190,23 +192,33 @@ func TestCustomerCommand(t *testing.T) {
 	}
 	must(dash.Close())
 	must(metrics.Close())
+	var previousDigest string
 	exercise := func(expire bool) {
 		t.Helper()
 		previewRoots := roots
+		leafExpiry, serial := initialExpiry, int64(3)
 		review.End = time.Now().UTC().Add(25 * time.Second)
 		if expire {
-			review.Preview.TLSCertFile, review.Preview.TLSKeyFile = issue(4, "*.apps.example.org", customerRoot, customerKey)
+			leafExpiry, serial = now.Add(45*time.Minute), 4
+			review.Preview.TLSCertFile, review.Preview.TLSKeyFile = issue(serial, "*.apps.example.org", leafExpiry, customerRoot, customerKey)
 			review.RootDER, review.DashboardRootDER = customerDER, der
 			previewRoots = customerRoots
 			review.End = time.Now().UTC().Add(12 * time.Second)
 		}
 		raw, err := json.Marshal(review)
 		must(err)
+		path := write("review", raw)
+		if previousDigest != "" {
+			if _, err := loadCustomerReview(cfg, path, previousDigest); err == nil {
+				t.Fatal("renewed review accepted under the previous digest")
+			}
+		}
+		previousDigest = fmt.Sprintf("%x", sha256.Sum256(raw))
 		conf, err := json.Marshal(cfg)
 		must(err)
 		exe, err := os.Executable()
 		must(err)
-		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestCustomerCommand$", "--", "--config", write("config", conf), "--customer-preview-review", write("review", raw), "--customer-preview-sha256", fmt.Sprintf("%x", sha256.Sum256(raw)))
+		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestCustomerCommand$", "--", "--config", write("config", conf), "--customer-preview-review", path, "--customer-preview-sha256", previousDigest)
 		cmd.Env = []string{"SHAPEBOX_CUSTOMER_COMMAND_CHILD=1", "PATH=" + os.Getenv("PATH"), "TMPDIR=" + dir}
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -253,7 +265,7 @@ func TestCustomerCommand(t *testing.T) {
 				t.Fatal("wrong customer publication metrics")
 			}
 			expiry := gaugeValue(t, values, "shapebox_preview_certificate_not_after_timestamp_seconds")
-			if active && expiry != float64(ca.NotAfter.Unix()) || !active && !math.IsNaN(expiry) {
+			if active && expiry != float64(leafExpiry.Unix()) || !active && !math.IsNaN(expiry) {
 				t.Fatal("wrong served certificate expiry", expiry)
 			}
 			if result.StatusCode != http.StatusOK {
@@ -265,9 +277,26 @@ func TestCustomerCommand(t *testing.T) {
 		}
 		check(true)
 		d := tls.Dialer{Config: &tls.Config{RootCAs: previewRoots, MinVersion: tls.VersionTLS13, ServerName: strings.Repeat("a", 32) + ".apps.example.org"}}
+		if expire {
+			old := tls.Dialer{Config: d.Config.Clone()}
+			old.Config.RootCAs = roots
+			stale, err := old.DialContext(ctx, "tcp", review.Preview.Listen)
+			if err == nil {
+				stale.Close()
+				t.Fatal("previous preview root still trusted the renewed certificate")
+			}
+			var unknown x509.UnknownAuthorityError
+			if !errors.As(err, &unknown) {
+				t.Fatalf("expected untrusted issuer, got %v", err)
+			}
+		}
 		conn, err := d.DialContext(ctx, "tcp", review.Preview.Listen)
 		must(err)
 		defer conn.Close()
+		leaf := conn.(*tls.Conn).ConnectionState().PeerCertificates[0]
+		if leaf.SerialNumber.Cmp(big.NewInt(serial)) != 0 || leaf.NotAfter.Unix() != leafExpiry.Unix() {
+			t.Fatal("unexpected preview leaf or expiry")
+		}
 		must(conn.SetReadDeadline(review.End.Add(3 * time.Second)))
 		// A wildcard certificate covers both routes, but SNI pins this connection.
 		reader := bufio.NewReader(conn)
