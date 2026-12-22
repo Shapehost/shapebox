@@ -292,6 +292,19 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		}
 		bad := append([]byte(pairedIssuerAnchorDomain), body...)
 		changed.AnchorPath, changed.AnchorPin = saveRestartRecord(t, bad), sha256.Sum256(bad)
+		// The separate custodian still supplies the original digest. Exercise
+		// the file reader directly with matching digests for both files.
+		validAnchor, err := openPairedAnchor(ctx, input.AnchorPath, input.AnchorPin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		validAnchor.close()
+		if held, err := openPairedAnchor(ctx, changed.AnchorPath, changed.AnchorPin); held != nil || !errors.Is(err, ErrConflict) {
+			if held != nil {
+				held.close()
+			}
+			t.Fatal("accepted a pinned anchor without the locked review", err)
+		}
 		challengeResponder(t, changed, authority, private, "missing locked review")
 		challengeResponder(t, input, authority, private, "changed commitment")
 		challengeResponder(t, input, authority, private, "lost custody")
