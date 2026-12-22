@@ -867,3 +867,47 @@ The caller retained the local observation, installation inputs and lock.
 The fixture supplies the authority callbacks. Installed input collection
 and a fresh check immediately before apply remain open. The comparison
 cannot authorize archive changes.
+
+## Rebuilding local history on 17 December 2026
+
+The retained reviewer now takes the exact decision bytes, independent
+qualification challenge and execution key, and the expected receipt
+digest. It checks the decision against the input and file hash. Under
+the DATA lock it compares the original installation identity and journal
+before consulting the authority. The installed smoke profile selects
+the workspace. The [journal reader](../../internal/nodeteardown/inventory_journal_linux.go)
+derives owners from deleted snapshots and forks and verifies the accepted
+generation and terminal receipts through the pinned directory.
+
+The reviewer compares the qualification on each authority read. The
+three history walks must agree with the first workspace descriptor,
+mount and receipt. The final plan check repeats the installation
+comparison. The reviewer returns no applicable plan.
+
+The [fixture](../../internal/nodeteardown/joint_fresh_linux_test.go) discarded
+the original owner observation. It refused a different DATA identity,
+a wrong receipt and a change to the decision bytes before any further
+authority read. The comparison with the original inputs succeeded.
+An authority outage still blocked the next attempt. One lock covered
+ten builds and eighteen drain checks. The fixture supplied independent
+inputs and callbacks. An installed issuer and fresh checks of both
+administrators immediately before apply remain unverified.
+
+## Qualified issuer inputs on 17 December 2026
+
+The [issuer](../../internal/machines/teardown_inventory_paired_responder.go)
+takes its authority key, installation and challenge from a separately
+pinned selector. A fresh signed reply identifies the anchor to open.
+The issuer compares the anchor with both the reply and the selector.
+It holds the two files and their immediate directories while refreshing
+the review scope. Before and after each refresh it checks those files,
+the original review context, the individual request and the export
+lifetime. Cancelling the review invalidates a request even when the
+request has a separate deadline.
+
+The [process test](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+observed three scope requests when the selector changed before signing
+and five when the selector or anchor changed after signing. The
+successful exchange made six. The supervisor still provides the
+independent pins and custody transport. This reader cannot authorize
+apply or assign history to a different installation.

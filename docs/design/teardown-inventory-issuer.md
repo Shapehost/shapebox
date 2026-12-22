@@ -1121,8 +1121,8 @@ authorization was produced.
 
 ## Independent journal observations on 15 December 2026
 
-The [Linux fixture](../../internal/nodeteardown/inventory_journal_linux_test.go)
-now derives the local owner list from deleted snapshots and their forks
+The [Linux journal reader](../../internal/nodeteardown/inventory_journal_linux.go)
+derives the local owner list from deleted snapshots and their forks
 under the DATA lock. It reads the accepted generation and terminal
 receipts through a duplicate of the pinned workspace descriptor. The
 signed export supplies no owner IDs to that read. A substituted
@@ -1132,8 +1132,9 @@ installed trust and repeats its own journal reads during each walk.
 Both fixture histories passed three times with Go 1.27.3 on isolated
 Linux ARM64 (78 comparator cases). The six protected CLI input cases
 also passed on `6f7926553`. These checks used private temporary files
-and synthetic authority. The journal reader is test-only. Installed
-teardown and reinstall still need independent evidence.
+and synthetic authority. The [retained review](teardown-freshness.md#rebuilding-local-history-on-17-december-2026)
+now uses this reader. Installed teardown and reinstall still need
+independent evidence.
 
 ## One-use review rehearsal
 

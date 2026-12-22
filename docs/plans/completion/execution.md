@@ -6134,3 +6134,51 @@ shuffled runs. Both databases stopped. The HTTP preview unit tests,
 gateway race suite and integration vet passed. L17 remains open.
 The binding came from the fixture. The installed control plane still
 needs an independent assignment source and live approval service.
+
+## Retained owner evidence on 17 December
+
+At `db45edbfc` the [locked review](../../design/teardown-freshness.md#rebuilding-local-history-on-17-december-2026)
+reconstructed local owner evidence and refused another installation,
+a different receipt and changed decision bytes before authority refresh.
+The six joint inventory and handoff tests passed with isolated Linux
+ARM64 fixtures and disposable PostgreSQL 16.16. The server stopped.
+Linux integration vet, four administrator audit checks and two paired
+message tests passed. INS-46 remains open. No retained archive was used.
+
+## Customer assignment reload on 17 December
+
+At `f1bac8832` the [record loader](../../internal/machines/preview_customer_record.go)
+refused a withdrawn generation in a restored database. A reconciled
+assignment loaded with a new approval challenge. A stale withdrawal
+floor, replayed signature, unavailable authority, cancellation after
+signing and withdrawal during approval returned no binding. Changing
+expiry by one nanosecond failed even with a recomputed record digest.
+
+Six focused tests passed three shuffled runs with the race detector
+on disposable PostgreSQL 16.16. The server stopped. Integration vet
+passed for the machine store and HTTP handler. The fixture supplied
+the trusted scope, record digest, DNS answer and approval service.
+Independent custody and installed gateway verification remain open for L17.
+
+## Qualified issuer inputs on 17 December
+
+At `a3d013e02` the [issuer](../../design/teardown-freshness.md#qualified-issuer-inputs-on-17-december-2026)
+refused a replacement selector or anchor and a cancelled opening
+context even with a separately bounded refresh. Nine tests passed
+three shuffled runs under the race detector. Six joint Linux tests,
+integration vet, four administrator audits and two paired message
+tests passed. The disposable PostgreSQL 16.16 servers stopped.
+INS-46 still needs installed custody and a fresh check of both
+administrators and unchanged history under each installation's DATA
+lock before apply. The tests used no retained archives.
+
+## Customer assignment file on 17 December
+
+At `540ba9bdd` the [private reader](../../design/customer-preview-domains.md#private-assignment-reload-on-17-december-2026)
+refused identical content under a replacement file or directory during
+signed approval. A wrong pin, loose permissions, links and oversized
+records stopped before operator lookup. Seven focused tests passed
+three shuffled runs with the race detector. Integration vet passed for
+the store and HTTP handler. The disposable PostgreSQL 16.16 server
+stopped. L17 still requires an installed authority, gateway and public
+browser evidence.

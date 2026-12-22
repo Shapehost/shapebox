@@ -5,7 +5,9 @@ package machines
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -91,6 +93,21 @@ func TestCustomerApprovalRestore(t *testing.T) {
 	}}
 	if restored.customerProofCurrent(ctx, authority, assignment, old, receipt, project, origin, old.Generation) || !fetched {
 		t.Fatal("external withdrawal floor must exclude the backup generation")
+	}
+
+	// A matching record pin and proof in the restored database cannot
+	// substitute for a fresh approval from outside the backup.
+	record := func(a customerPreviewAssignment, b customerReservation, receipt [32]byte) ([]byte, [32]byte) {
+		t.Helper()
+		a.Expires = a.Expires.UTC()
+		raw, err := json.Marshal(customerPreviewRecord{Version: 1, Assignment: a, BindingID: b.BindingID, Receipt: receipt})
+		must(err)
+		return raw, sha256.Sum256(raw)
+	}
+	stale, stalePin := record(assignment, old, receipt)
+	fetched = false
+	if loaded, err := restored.loadCustomerPreview(ctx, scope, dashboard, shared, authority, stale, stalePin); !errors.Is(err, ErrConflict) || loaded != nil || !fetched {
+		t.Fatal("backup record escaped the external withdrawal floor", err)
 	}
 
 	// Reconcile the withdrawal and obtain another binding and proof through
@@ -180,6 +197,73 @@ func TestCustomerApprovalRestore(t *testing.T) {
 		})
 	}
 
+	// Reload the reconciled record with an independently retained floor.
+	// Even a successful earlier proof check cannot supply this challenge.
+	freshScope := scope
+	freshScope.Binding, freshScope.Generation = b.BindingID, uint64(b.Generation)
+	raw, pin := record(a, b, fresh)
+	retained := authority
+	retained.MinimumInvalidThrough = floor
+	previous := recorded
+	loaded, err := restored.loadCustomerPreview(ctx, freshScope, dashboard, shared, retained, raw, pin)
+	must(err)
+	if !loaded.UsesStore(restored) || loaded.proof.reservation != b || loaded.proof.receipt != fresh ||
+		loaded.proof.assignment.commitment(b.BindingID) != a.commitment(b.BindingID) ||
+		loaded.authority.MinimumInvalidThrough != floor || recorded == previous || recorded == ([32]byte{}) {
+		t.Fatal("reloaded preview lost its binding, receipt, floor or fresh challenge")
+	}
+	for _, failure := range []string{"stale_floor", "replay", "unavailable", "cancelled"} {
+		t.Run("reload_"+failure, func(t *testing.T) {
+			check, cancel := context.WithCancel(ctx)
+			defer cancel()
+			test := retained
+			called := false
+			test.Fetch = func(c context.Context, nonce [32]byte) (customerApproval, []byte, error) {
+				if nonce == recorded || nonce == ([32]byte{}) {
+					t.Fatal("reload reused the approval challenge")
+				}
+				called = true
+				switch failure {
+				case "cancelled":
+					p, sig, err := review.answerCustomerApproval(c, fresh, floor, nonce, sign)
+					if err != nil || len(sig) != ed25519.SignatureSize {
+						t.Fatal("expected a signed response before cancellation", err)
+					}
+					cancel()
+					return p, sig, nil
+				case "replay":
+					return decision, signature, nil
+				case "unavailable":
+					return customerApproval{}, nil, errors.New("authority unavailable")
+				default:
+					p, sig, err := review.answerCustomerApproval(c, fresh, floor-1, nonce, sign)
+					if err != nil || p.InvalidThrough != floor-1 {
+						t.Fatal("expected a signed decision below the retained floor", err)
+					}
+					return p, sig, nil
+				}
+			}
+			if got, err := restored.loadCustomerPreview(check, freshScope, dashboard, shared, test, raw, pin); !errors.Is(err, ErrConflict) || got != nil || !called {
+				t.Fatal("reload must consult and refuse the supplied authority response", err)
+			}
+		})
+	}
+
+	// Recompute the file pin so the stored assignment commitment must
+	// distinguish an otherwise identical operator deadline.
+	changed := a
+	changed.Expires = changed.Expires.Add(time.Nanosecond)
+	altered, alteredPin := record(changed, b, fresh)
+	decoded, err := decodeCustomerPreviewRecord(freshScope, dashboard, shared, altered, alteredPin)
+	must(err)
+	if alteredPin == pin || !decoded.assignment.Expires.Equal(changed.Expires) {
+		t.Fatal("record did not preserve the changed expiry")
+	}
+	before := recorded
+	if got, err := restored.loadCustomerPreview(ctx, freshScope, dashboard, shared, retained, altered, alteredPin); !errors.Is(err, ErrConflict) || got != nil || recorded != before {
+		t.Fatal("changed expiry should fail before contacting the authority", err)
+	}
+
 	// A valid signed response must lose to a withdrawal committed while
 	// waiting for it. No transaction may span the call to the operator.
 	withdrew := false
@@ -194,7 +278,7 @@ func TestCustomerApprovalRestore(t *testing.T) {
 		withdrew = true
 		return p, sig, nil
 	}
-	if current(ctx, authority) || !withdrew || restored.customerProofMatches(ctx, a, b, fresh, project, origin, b.Generation) {
+	if got, err := restored.loadCustomerPreview(ctx, freshScope, dashboard, shared, authority, raw, pin); !errors.Is(err, ErrConflict) || got != nil || !withdrew || restored.customerProofMatches(ctx, a, b, fresh, project, origin, b.Generation) {
 		t.Fatal("withdrawal during approval must prevent disclosure")
 	}
 }
