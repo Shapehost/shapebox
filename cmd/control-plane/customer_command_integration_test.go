@@ -87,12 +87,20 @@ func TestCustomerCommand(t *testing.T) {
 	must(err)
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	issue := func(n int64, host string) (string, string) {
+	customerPub, customerKey, err := ed25519.GenerateKey(rand.Reader)
+	must(err)
+	customerDER, err := x509.CreateCertificate(rand.Reader, ca, ca, customerPub, customerKey)
+	must(err)
+	customerRoot, err := x509.ParseCertificate(customerDER)
+	must(err)
+	customerRoots := x509.NewCertPool()
+	customerRoots.AddCert(customerRoot)
+	issue := func(n int64, host string, issuer *x509.Certificate, signer ed25519.PrivateKey) (string, string) {
 		t.Helper()
 		public, private, e := ed25519.GenerateKey(rand.Reader)
 		must(e)
 		cert := &x509.Certificate{SerialNumber: big.NewInt(n), DNSNames: []string{host}, NotBefore: ca.NotBefore, NotAfter: ca.NotAfter, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-		leaf, e := x509.CreateCertificate(rand.Reader, cert, root, public, key)
+		leaf, e := x509.CreateCertificate(rand.Reader, cert, issuer, public, signer)
 		must(e)
 		raw, e := x509.MarshalPKCS8PrivateKey(private)
 		must(e)
@@ -110,18 +118,25 @@ func TestCustomerCommand(t *testing.T) {
 	signing, err := executiongrant.GenerateKey()
 	must(err)
 	cfg := config.Config{Listen: dash.Addr().String(), ExternalOrigin: dashboard, DatabaseURLFile: write("db", []byte(f.OwnerURL)), NodeCACertFile: write("ca", node.pem), NodeCAKeyFile: write("node", node.key), ExecutionSigningKeyFile: write("sign", signing), Metrics: &config.MetricsConfig{Listen: metrics.Addr().String()}}
-	cfg.TLSCertFile, cfg.TLSKeyFile = issue(2, "console.example.com")
+	cfg.TLSCertFile, cfg.TLSKeyFile = issue(2, "console.example.com", root, key)
 	review := customerReview{Version: 1, Dashboard: dashboard, Preview: config.PreviewConfig{Listen: preview.Addr().String(), BaseOrigin: origin},
 		Installation: fmt.Sprintf("%x", inputs.Scope.Installation), Project: inputs.Scope.Project, Binding: inputs.Scope.Binding, Generation: inputs.Scope.Generation,
 		Assignment: inputs.Path, AssignmentSHA256: fmt.Sprintf("%x", inputs.Pin), OperatorSocket: inputs.Socket, OperatorKey: fmt.Sprintf("%x", inputs.Key), MinimumInvalidThrough: inputs.Floor,
 		ReviewedSite: "example.org", Dedicated: true, RootDER: der, Start: now.Add(-time.Second), End: now.Add(8 * time.Second)}
-	review.Preview.TLSCertFile, review.Preview.TLSKeyFile = issue(3, "*.apps.example.org")
+	review.Preview.TLSCertFile, review.Preview.TLSKeyFile = issue(3, "*.apps.example.org", root, key)
 	must(dash.Close())
 	must(preview.Close())
 	must(metrics.Close())
 	exercise := func(expire bool) {
 		t.Helper()
-		review.End = time.Now().UTC().Add(8 * time.Second)
+		previewRoots := roots
+		review.End = time.Now().UTC().Add(25 * time.Second)
+		if expire {
+			review.Preview.TLSCertFile, review.Preview.TLSKeyFile = issue(4, "*.apps.example.org", customerRoot, customerKey)
+			review.RootDER, review.DashboardRootDER = customerDER, der
+			previewRoots = customerRoots
+			review.End = time.Now().UTC().Add(12 * time.Second)
+		}
 		raw, err := json.Marshal(review)
 		must(err)
 		conf, err := json.Marshal(cfg)
@@ -171,7 +186,7 @@ func TestCustomerCommand(t *testing.T) {
 			}
 		}
 		check(true)
-		d := tls.Dialer{Config: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13, ServerName: strings.Repeat("a", 32) + ".apps.example.org"}}
+		d := tls.Dialer{Config: &tls.Config{RootCAs: previewRoots, MinVersion: tls.VersionTLS13, ServerName: strings.Repeat("a", 32) + ".apps.example.org"}}
 		conn, err := d.DialContext(ctx, "tcp", review.Preview.Listen)
 		must(err)
 		defer conn.Close()
@@ -190,6 +205,14 @@ func TestCustomerCommand(t *testing.T) {
 			t.Fatal("unexpected preview response", resp.StatusCode)
 		}
 		if !expire {
+			// A connection already closed by the server cannot prove shutdown.
+			must(conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)))
+			if _, err := reader.Peek(1); err == nil {
+				t.Fatal("unexpected data before shutdown")
+			} else if e, ok := err.(net.Error); !ok || !e.Timeout() {
+				t.Fatal("preview was closed before shutdown", err)
+			}
+			must(conn.SetReadDeadline(time.Now().Add(5 * time.Second)))
 			must(cmd.Process.Signal(syscall.SIGTERM))
 		}
 		var b [1]byte
@@ -202,6 +225,10 @@ func TestCustomerCommand(t *testing.T) {
 		}
 		if expire {
 			check(false)
+			if fresh, err := net.DialTimeout("tcp", review.Preview.Listen, time.Second); err == nil {
+				fresh.Close()
+				t.Fatal("expired publication still listening")
+			}
 			must(cmd.Process.Signal(syscall.SIGTERM))
 		}
 		for scanner.Scan() {

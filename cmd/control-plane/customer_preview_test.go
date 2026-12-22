@@ -71,18 +71,19 @@ func TestCustomerReview(t *testing.T) {
 	refuse(dev, pin)
 	refuse(cfg, save(append([]byte(`{"Version":1,`), raw[1:]...)))
 	for name, change := range map[string]func(*customerReview){
-		"offset":              func(r *customerReview) { r.End = r.End.In(time.FixedZone("east", 3*3600)) },
-		"expired":             func(r *customerReview) { r.End = now.Add(-time.Second) },
-		"wrong dashboard":     func(r *customerReview) { r.Dashboard = "https://other.example.com" },
-		"shared registration": func(r *customerReview) { r.Shared = "https://shared.example.org" },
-		"dashboard key":       func(r *customerReview) { r.Preview.TLSKeyFile = cfg.TLSKeyFile },
-		"reused port":         func(r *customerReview) { r.Preview.Listen = cfg.Listen },
-		"invalid root":        func(r *customerReview) { r.RootDER = nil },
-		"withdrawal floor":    func(r *customerReview) { r.MinimumInvalidThrough = -1 },
-		"missing operator":    func(r *customerReview) { r.OperatorKey = "" },
-		"relative socket":     func(r *customerReview) { r.OperatorSocket = "socket" },
-		"invalid generation":  func(r *customerReview) { r.Generation = 1 << 53 },
-		"no dedication":       func(r *customerReview) { r.Dedicated = false },
+		"offset":                 func(r *customerReview) { r.End = r.End.In(time.FixedZone("east", 3*3600)) },
+		"expired":                func(r *customerReview) { r.End = now.Add(-time.Second) },
+		"wrong dashboard":        func(r *customerReview) { r.Dashboard = "https://other.example.com" },
+		"shared registration":    func(r *customerReview) { r.Shared = "https://shared.example.org" },
+		"dashboard key":          func(r *customerReview) { r.Preview.TLSKeyFile = cfg.TLSKeyFile },
+		"reused port":            func(r *customerReview) { r.Preview.Listen = cfg.Listen },
+		"invalid dashboard root": func(r *customerReview) { r.DashboardRootDER = []byte("invalid") },
+		"invalid root":           func(r *customerReview) { r.RootDER = nil },
+		"withdrawal floor":       func(r *customerReview) { r.MinimumInvalidThrough = -1 },
+		"missing operator":       func(r *customerReview) { r.OperatorKey = "" },
+		"relative socket":        func(r *customerReview) { r.OperatorSocket = "socket" },
+		"invalid generation":     func(r *customerReview) { r.Generation = 1 << 53 },
+		"no dedication":          func(r *customerReview) { r.Dedicated = false },
 	} {
 		r := good
 		change(&r)

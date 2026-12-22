@@ -46,7 +46,7 @@ func (s *customerSnapshot) valid(t time.Time) bool {
 
 // publish replaces the entire set only after every pair passes the same
 // review. Concurrent updates must retry against the latest snapshot.
-func (l *customerTLS) publish(ctx context.Context, revision uint64, sites customerSites, dashboard [][]byte, pairs map[string]customerKeyPair, roots *x509.CertPool, start, end time.Time) error {
+func (l *customerTLS) publish(ctx context.Context, revision uint64, sites customerSites, dashboard [][]byte, pairs map[string]customerKeyPair, dashboardRoots, roots *x509.CertPool, start, end time.Time) error {
 	// Certificate validity is expressed in wall time.
 	start, end = start.Round(0), end.Round(0)
 	old := l.active.Load()
@@ -71,7 +71,7 @@ func (l *customerTLS) publish(ctx context.Context, revision uint64, sites custom
 		chains[project] = pair.Certificate
 		next.byBase[policy.hostname] = customerEndpoint{project, policy, input.generation, pair}
 	}
-	if err := sites.checkCertificateWindow(dashboard, chains, roots, start, end); err != nil {
+	if err := sites.checkCertificateWindow(dashboard, chains, dashboardRoots, roots, start, end); err != nil {
 		return ErrInvalid
 	}
 	for _, ep := range next.byBase {

@@ -42,8 +42,20 @@ type customerReview struct {
 	ReviewedSite          string
 	Dedicated             bool
 	RootDER               []byte
+	DashboardRootDER      []byte `json:",omitempty"`
 	Start                 time.Time
 	End                   time.Time
+	roots, dashboardRoots *x509.CertPool
+}
+
+func reviewedPool(raw []byte) *x509.CertPool {
+	root, err := x509.ParseCertificate(raw)
+	if err != nil || !root.IsCA || !root.BasicConstraintsValid {
+		return nil
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(root)
+	return pool
 }
 
 func customerPin(s string) (out [32]byte) {
@@ -87,8 +99,12 @@ func loadCustomerReview(cfg config.Config, path, digest string) (*customerReview
 			return nil, errCustomerStartup
 		}
 	}
-	root, err := x509.ParseCertificate(r.RootDER)
-	if err != nil || !root.IsCA || !root.BasicConstraintsValid {
+	r.roots = reviewedPool(r.RootDER)
+	r.dashboardRoots = r.roots
+	if r.DashboardRootDER != nil {
+		r.dashboardRoots = reviewedPool(r.DashboardRootDER)
+	}
+	if r.roots == nil || r.dashboardRoots == nil {
 		return nil, errCustomerStartup
 	}
 	cfg.Preview = &r.Preview
@@ -105,12 +121,9 @@ func (r *customerReview) prepare(ctx context.Context, h http.Handler, store *mac
 	if dashboard == nil || len(dashboard.Certificate) == 0 || store == nil || ctx == nil || ctx.Err() != nil {
 		return nil, errCustomerStartup
 	}
-	root, err := x509.ParseCertificate(r.RootDER)
-	if err != nil || !root.IsCA || !root.BasicConstraintsValid {
+	if r.roots == nil || r.dashboardRoots == nil {
 		return nil, errCustomerStartup
 	}
-	roots := x509.NewCertPool()
-	roots.AddCert(root)
 	policy, err := previeworigin.New(r.Dashboard, r.Preview.BaseOrigin)
 	if err != nil {
 		return nil, errCustomerStartup
@@ -124,7 +137,7 @@ func (r *customerReview) prepare(ctx context.Context, h http.Handler, store *mac
 		return nil, errCustomerStartup
 	}
 	defer clear(key)
-	material := previeworigin.CustomerCertificates{ReviewedSite: r.ReviewedSite, Dedicated: r.Dedicated, Dashboard: dashboard.Certificate, CertificatePEM: cert, KeyPEM: key, Roots: roots, Start: r.Start, End: r.End}
+	material := previeworigin.CustomerCertificates{ReviewedSite: r.ReviewedSite, Dedicated: r.Dedicated, Dashboard: dashboard.Certificate, CertificatePEM: cert, KeyPEM: key, Roots: r.roots, DashboardRoots: r.dashboardRoots, Start: r.Start, End: r.End}
 	raw, err := net.Listen("tcp", r.Preview.Listen)
 	if err != nil {
 		return nil, errCustomerStartup

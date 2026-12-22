@@ -145,7 +145,7 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 	}
 	hostA, hostB := a+".preview.example.net", b+".apps.example.org"
 	publish := func(revision uint64, x, y customerKeyPair) error {
-		return listener.publish(t.Context(), revision, sites, [][]byte{dashboard}, map[string]customerKeyPair{a: x, b: y}, roots, start, end)
+		return listener.publish(t.Context(), revision, sites, [][]byte{dashboard}, map[string]customerKeyPair{a: x, b: y}, roots, roots, start, end)
 	}
 	handshake(hostA, nil)
 	if err := publish(1, first, second); err != nil {
@@ -165,7 +165,7 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 				return true
 			}
 			if stage == "publication" {
-				err := listener.publish(ctx, 2, sites, [][]byte{dashboard}, map[string]customerKeyPair{a: first, b: second}, roots, start, end)
+				err := listener.publish(ctx, 2, sites, [][]byte{dashboard}, map[string]customerKeyPair{a: first, b: second}, roots, roots, start, end)
 				if err == nil || listener.active.Load() != before {
 					t.Fatal("cancelled publication replaced the snapshot")
 				}

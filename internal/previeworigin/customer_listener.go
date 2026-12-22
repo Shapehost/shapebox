@@ -16,7 +16,10 @@ type CustomerCertificates struct {
 	Dashboard              [][]byte
 	CertificatePEM, KeyPEM []byte
 	Roots                  *x509.CertPool
-	Start, End             time.Time
+	// DashboardRoots, when supplied, exclusively verifies the dashboard.
+	// Older reviews use the same explicit roots for both chains.
+	DashboardRoots *x509.CertPool
+	Start, End     time.Time
 }
 
 // CustomerTLSConfig creates a single immutable publication. The supplied
@@ -33,7 +36,11 @@ func (p Policy) CustomerTLSConfig(ctx context.Context, project string, generatio
 	}
 	listener := &customerTLS{now: time.Now, current: current}
 	pairs := map[string]customerKeyPair{project: {certPEM: m.CertificatePEM, keyPEM: m.KeyPEM, generation: generation}}
-	if err := listener.publish(ctx, 1, sites, m.Dashboard, pairs, m.Roots, m.Start, m.End); err != nil || ctx.Err() != nil {
+	dashboardRoots := m.DashboardRoots
+	if dashboardRoots == nil {
+		dashboardRoots = m.Roots
+	}
+	if err := listener.publish(ctx, 1, sites, m.Dashboard, pairs, dashboardRoots, m.Roots, m.Start, m.End); err != nil || ctx.Err() != nil {
 		return nil, ErrInvalid
 	}
 	return listener.config(), nil
