@@ -5379,6 +5379,25 @@ passed on Python 3.9.6 and 3.12.13, including the new
 These tests used synthetic observations. LNX-25 still needs an installed
 interruption, measured timing and independent resource checks.
 
+## Offline executor and rollback review on 22 December
+
+At `14e77d05b` the [executor reviewer](../../../scripts/lab/m3_executor_review.py)
+disabled Git transports and lazy fetching. It counted parents in the
+raw commit headers. A parent line in the message failed to supply a
+missing parent. All ten tests passed on Python 3.9.6 and 3.12.13.
+The local history comparison matched the ten published sources. The
+fresh package matched all nine staged files. No live configuration
+was created and the executor did not run.
+
+At `00abe2062` the rollback procedure specified restoring verified
+copies so every original backup remains available after interruption.
+Five portable rollback tests and the CI compatibility declaration test
+passed with the race detector. All 13 extraction tests passed. A Linux
+ARM64 container passed the locked backup comparison and both forward
+and rollback interruption tests without skips. Installed rollback,
+service health and the native Linux AMD64 archive round trip still
+require separate evidence.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)

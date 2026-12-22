@@ -43,6 +43,41 @@ class ExecutorReview(unittest.TestCase):
             with self.assertRaises(ValueError):
                 review.published(bad, merge)
 
+    def test_history_reads_are_local_to_the_reviewed_checkout(self):
+        merge = '1' * 40
+        pins = {name: review.digest(review.ROOT / name) for name in review.SOURCES}
+        calls = []
+
+        def read(cmd, *, cwd, env, **kwargs):
+            self.assertEqual(cwd, review.ROOT)
+            self.assertEqual(cmd[:2], ['git', '--no-replace-objects'])
+            self.assertEqual(env['GIT_NO_LAZY_FETCH'], '1')
+            self.assertEqual(env['GIT_ALLOW_PROTOCOL'], '')
+            self.assertNotIn('GIT_DIR', env)
+            self.assertNotIn('GIT_OBJECT_DIRECTORY', env)
+            calls.append(cmd[2])
+            if cmd[2:4] == ['cat-file', 'commit']:
+                return b'parent ' + b'a' * 40 + b'\nparent ' + b'b' * 40 + b'\n\nbody'
+            if cmd[2] == 'cat-file':
+                return (review.ROOT / cmd[-1].split(':', 1)[1]).read_bytes()
+            self.assertEqual(cmd[2:], ['merge-base', '--is-ancestor', merge, 'HEAD'])
+            return b''
+
+        inherited = dict(GIT_NO_LAZY_FETCH='0', GIT_ALLOW_PROTOCOL='https:file',
+                         GIT_DIR='other', GIT_OBJECT_DIRECTORY='other/objects')
+        with patch.dict(os.environ, inherited), patch.object(review, 'published', return_value=pins), \
+                patch.object(review.subprocess, 'check_output', side_effect=read):
+            review.check_source(merge)
+            self.assertEqual(os.environ['GIT_DIR'], 'other')
+        self.assertEqual(calls, ['merge-base'] + ['cat-file'] * (1 + len(review.SOURCES)))
+
+    def test_message_cannot_supply_a_missing_parent(self):
+        raw = b'parent ' + b'a' * 40 + b'\n\nparent ' + b'b' * 40 + b'\n'
+        with patch.object(review, 'published', return_value={}), \
+                patch.object(review.subprocess, 'check_output', side_effect=[b'', raw]):
+            with self.assertRaises(ValueError):
+                review.check_source('1' * 40)
+
     def test_initial_stage_remains_unchanged(self):
         review.check_stage(self.output, self.pins)
         self.assertEqual({p.name: hashlib.sha256(p.read_bytes()).hexdigest()

@@ -74,12 +74,23 @@ def check_stage(stage_dir, pins):
 def check_source(merge):
     pins = published((ROOT / 'docs/runbooks/m3-loopback-origin.md').read_text(encoding='utf-8'), merge)
 
+    # A partial clone may fetch even for cat-file. Deny transports as
+    # well, including on Git versions without GIT_NO_LAZY_FETCH.
+    env = dict(os.environ, GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='')
+    for key in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_OBJECT_DIRECTORY',
+                'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_SHALLOW_FILE', 'GIT_GRAFT_FILE'):
+        env.pop(key, None)
+
     def git(*args):
         return subprocess.check_output(['git', '--no-replace-objects', *args], cwd=ROOT,
-                                       stderr=subprocess.DEVNULL, timeout=15)
+                                       stderr=subprocess.DEVNULL, timeout=15, env=env)
 
     git('merge-base', '--is-ancestor', merge, 'HEAD')
-    require(len(git('show', '-s', '--format=%P', merge).split()) == 2)
+    # Read raw headers without invoking a configured signature verifier.
+    header, separator, _ = git('cat-file', 'commit', merge).partition(b'\n\n')
+    parents = [line for line in header.split(b'\n') if line.startswith(b'parent ')]
+    require(separator and len(parents) == 2 and
+            all(re.fullmatch(rb'parent [0-9a-f]{40}', line) for line in parents))
     for name in SOURCES:
         require(digest(ROOT / name) == pins[name])
         require(hashlib.sha256(git('cat-file', 'blob', merge + ':' + name)).hexdigest() == pins[name])

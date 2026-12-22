@@ -280,12 +280,12 @@ jobs:
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: shapebox_test
-          # Limit WAL on the 900 MB tmpfs. The machines suite checks
+          # Limit WAL on tmpfs. The machines suite checks
           # PostgreSQL durability settings before committing export approvals.
           # tmpfs exercises those checks without proving power-loss recovery.
           POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=on
         options: >-
-          --tmpfs /var/lib/postgresql/data:size=900m
+          --tmpfs /var/lib/postgresql/data:size=${{ matrix.suite == 'machines' && '1536m' || '900m' }}
           --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d shapebox_test"
           --health-interval 2s
           --health-timeout 5s
