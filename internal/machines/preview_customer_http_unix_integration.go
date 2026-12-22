@@ -12,10 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/previeworigin"
 )
 
-func customerHTTPRecordLoader(t *testing.T, s *Store, ctx context.Context, scope previeworigin.CustomerScope, dashboard, shared string, authority customerAuthority, raw []byte, pin [32]byte) func() (*CustomerPreview, error) {
+func customerHTTPRecordLoader(t *testing.T, s *Store, ctx context.Context, scope previeworigin.CustomerScope, dashboard, shared string, authority customerAuthority, raw []byte, pin [32]byte, inputs *CustomerFixtureInputs) func() (*CustomerPreview, error) {
 	t.Helper()
 	// Avoid the full test name in the Unix socket path on macOS.
 	dir, err := os.MkdirTemp("", "cp-")
@@ -60,6 +61,9 @@ func customerHTTPRecordLoader(t *testing.T, s *Store, ctx context.Context, scope
 		}
 	}()
 	operator := CustomerPreviewOperator{Key: authority.Key, MinimumInvalidThrough: authority.MinimumInvalidThrough, Socket: socket}
+	if inputs != nil {
+		*inputs = CustomerFixtureInputs{Scope: scope, Path: path, Socket: socket, Pin: pin, Key: operator.Key, Floor: operator.MinimumInvalidThrough}
+	}
 	return func() (*CustomerPreview, error) {
 		return s.LoadCustomerPreviewFile(ctx, scope, dashboard, shared, operator, path, pin)
 	}
@@ -88,4 +92,13 @@ func answerCustomerHTTPQuery(ctx context.Context, conn *net.UnixConn, authority 
 		return
 	}
 	conn.Write(append(msg, sig...))
+}
+
+// CustomerCommandFixture exposes the disposable operator and assignment
+// inputs so a separate control-plane process can repeat the real load.
+func CustomerCommandFixture(t *testing.T, s *Store, p auth.Principal, ctx context.Context, project, dashboard, shared, origin string) CustomerFixtureInputs {
+	t.Helper()
+	var inputs CustomerFixtureInputs
+	customerHTTPFixture(t, s, p, ctx, project, dashboard, shared, origin, false, &inputs)
+	return inputs
 }

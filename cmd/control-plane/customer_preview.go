@@ -79,7 +79,7 @@ func loadCustomerReview(cfg config.Config, path, digest string) (*customerReview
 		!customerID.MatchString(r.Project) || !customerID.MatchString(r.Binding) ||
 		r.Dashboard != cfg.ExternalOrigin || r.MinimumInvalidThrough < 0 || r.Generation == 0 || r.Generation > 1<<53-1 ||
 		customerPin(r.OperatorKey) == [32]byte{} || customerPin(r.AssignmentSHA256) == [32]byte{} || customerPin(r.Installation) == [32]byte{} ||
-		!r.Start.Before(r.End) || time.Now().Before(r.Start) || !time.Now().Before(r.End) {
+		r.Start.Location() != time.UTC || r.End.Location() != time.UTC || !r.Start.Before(r.End) || time.Now().Before(r.Start) || !time.Now().Before(r.End) {
 		return nil, errCustomerStartup
 	}
 	for _, name := range []string{r.Assignment, r.OperatorSocket} {

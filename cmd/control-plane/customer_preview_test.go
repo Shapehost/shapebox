@@ -71,6 +71,7 @@ func TestCustomerReview(t *testing.T) {
 	refuse(dev, pin)
 	refuse(cfg, save(append([]byte(`{"Version":1,`), raw[1:]...)))
 	for name, change := range map[string]func(*customerReview){
+		"offset":              func(r *customerReview) { r.End = r.End.In(time.FixedZone("east", 3*3600)) },
 		"expired":             func(r *customerReview) { r.End = now.Add(-time.Second) },
 		"wrong dashboard":     func(r *customerReview) { r.Dashboard = "https://other.example.com" },
 		"shared registration": func(r *customerReview) { r.Shared = "https://shared.example.org" },
@@ -100,9 +101,16 @@ func TestCustomerReview(t *testing.T) {
 func TestCustomerPreviewFlagConflicts(t *testing.T) {
 	oldArgs, oldFlags := os.Args, flag.CommandLine
 	defer func() { os.Args, flag.CommandLine = oldArgs, oldFlags }()
+	for _, extra := range [][]string{nil, {"--preview"}} {
+		flag.CommandLine = flag.NewFlagSet("test", flag.ContinueOnError)
+		os.Args = append([]string{"control-plane", "--config", "/unused", "--customer-preview-review=", "--customer-preview-sha256="}, extra...)
+		if run() != errCustomerStartup {
+			t.Fatal("empty customer options accepted")
+		}
+	}
 	for _, other := range []string{"--preview", "--historical-recovery"} {
 		flag.CommandLine = flag.NewFlagSet("test", flag.ContinueOnError)
-		os.Args = []string{"control-plane", "--config", "/unused", "--customer-preview-review", "/unused", other}
+		os.Args = []string{"control-plane", "--config", "/unused", "--customer-preview-review", "/unused", "--customer-preview-sha256", "unused", other}
 		err := run()
 		if err == nil || (other == "--preview" && err != errCustomerStartup) || (other == "--historical-recovery" && !strings.Contains(err.Error(), "historical recovery cannot enable")) {
 			t.Fatal("expected refusal before opening configuration", other, err)

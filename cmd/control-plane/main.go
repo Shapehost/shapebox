@@ -62,8 +62,13 @@ func run() error {
 	if *path == "" || flag.NArg() != 0 {
 		return errors.New("use --config with a configuration file")
 	}
-	customerRequested := *customerFile != "" || *customerDigest != ""
-	if customerRequested && *previewEnabled {
+	customerRequested := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "customer-preview-review" || f.Name == "customer-preview-sha256" {
+			customerRequested = true
+		}
+	})
+	if customerRequested && (*previewEnabled || *customerFile == "" || *customerDigest == "") {
 		return errCustomerStartup
 	}
 	if err := validateHistoricalRecoveryFlags(*historicalRecovery, *fileStreamEnabled, *previewEnabled || customerRequested, *desktopEnabled, *terminalEnabled); err != nil {

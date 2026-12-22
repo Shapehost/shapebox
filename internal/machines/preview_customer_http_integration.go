@@ -29,6 +29,18 @@ func CustomerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 // approval while keeping the audited SQL reservation and proof intact.
 func CustomerHTTPWithdrawalFixture(t *testing.T, s *Store, p auth.Principal, ctx context.Context, project, dashboard, shared, origin string, operatorOnly bool) (*CustomerPreview, func()) {
 	t.Helper()
+	return customerHTTPFixture(t, s, p, ctx, project, dashboard, shared, origin, operatorOnly, nil)
+}
+
+type CustomerFixtureInputs struct {
+	Scope        previeworigin.CustomerScope
+	Path, Socket string
+	Pin, Key     [32]byte
+	Floor        int64
+}
+
+func customerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.Context, project, dashboard, shared, origin string, operatorOnly bool, inputs *CustomerFixtureInputs) (*CustomerPreview, func()) {
+	t.Helper()
 	ctx = audit.WithRequest(ctx, audit.Request{UserID: p.User.ID, AuthnMethod: audit.AuthnSession, AuthSessionID: p.SessionID})
 	registration, err := previeworigin.CustomerRegistration(dashboard, shared, origin)
 	if err != nil {
@@ -81,7 +93,7 @@ func CustomerHTTPWithdrawalFixture(t *testing.T, s *Store, p auth.Principal, ctx
 	}
 	pin := sha256.Sum256(raw)
 	scope := previeworigin.CustomerScope{Installation: installation, Project: project, Binding: b.BindingID, Origin: origin, Generation: uint64(b.Generation)}
-	load := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, authority, raw, pin)
+	load := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, authority, raw, pin, inputs)
 	var nonces [2][32]byte
 	var binding *CustomerPreview
 	for attempt := int64(1); attempt <= 2; attempt++ {
@@ -102,7 +114,7 @@ func CustomerHTTPWithdrawalFixture(t *testing.T, s *Store, p auth.Principal, ctx
 		probes.Add(1)
 		return authority.Fetch(check, nonce)
 	}
-	reload := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, probe, raw, pin)
+	reload := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, probe, raw, pin, nil)
 	if got, err := reload(); err != nil || got == nil || probes.Load() != 1 {
 		t.Fatal("customer reload probe did not obtain approval", err)
 	}
