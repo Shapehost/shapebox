@@ -133,4 +133,15 @@ func TestCustomerRouteCommitDeadline(t *testing.T) {
 			t.Fatal("expected a committed route with expired discovery", err)
 		}
 	}
+	var routeID string
+	if err := db.QueryRowContext(ctx, "SELECT id FROM preview_routes WHERE project_id=$1 AND request_key='late'", execProject).Scan(&routeID); err != nil {
+		t.Fatal(err)
+	}
+	customer := CustomerPreview{store: s, authority: authority, proof: customerRouteProof{a, b, receipt}}
+	if got, err := customer.GetPreview(ctx, p, execProject, start.MachineID, routeID); !errors.Is(err, ErrConflict) || got != (PreviewRoute{}) {
+		t.Fatal("management returned expired pending discovery", err)
+	}
+	if revoked, err := customer.RevokePreview(ctx, p, execProject, start.MachineID, routeID); err != nil || revoked.RevokedAt == nil {
+		t.Fatal("owner could not revoke expired pending discovery", err)
+	}
 }
