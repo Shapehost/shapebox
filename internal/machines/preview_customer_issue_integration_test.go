@@ -97,3 +97,40 @@ func TestCustomerRouteIssue(t *testing.T) {
 		t.Fatal("unexpected persisted route count", count, err)
 	}
 }
+
+func TestCustomerRouteCommitDeadline(t *testing.T) {
+	s, db, ctx, _, start, _ := execStoreFixture(t)
+	p := terminalTestPrincipal(t, db, ctx, "operator")
+	authority, a, b, receipt, _ := verifiedStreamBinding(t, s, db, ctx)
+	// Shorten only discovery, then let the deadline pass inside COMMIT.
+	_, err := db.ExecContext(ctx, `
+ CREATE FUNCTION short_discovery() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+  NEW.discovery_expires_at := clock_timestamp() + interval '250 milliseconds';
+  RETURN NEW;
+ END $$;
+ CREATE TRIGGER shorten BEFORE INSERT ON preview_routes FOR EACH ROW EXECUTE FUNCTION short_discovery();
+ CREATE FUNCTION slow_route_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+  PERFORM pg_sleep_until(NEW.discovery_expires_at + interval '10 milliseconds');
+  RETURN NULL;
+ END $$;
+ CREATE CONSTRAINT TRIGGER delay_route AFTER INSERT ON preview_routes
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION slow_route_commit()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, attempt := range []string{"insert", "replay"} {
+		got, replay, err := s.createCustomerPreview(ctx, p, execProject, start.MachineID, "late", 8080, authority, a, b, receipt)
+		if !errors.Is(err, ErrConflict) || replay || got != (PreviewRoute{}) {
+			t.Errorf("%s returned expired discovery: replay=%t err=%v", attempt, replay, err)
+		}
+		var expired bool
+		err = db.QueryRowContext(ctx, `SELECT discovery_expires_at <= clock_timestamp()
+ AND expires_at > clock_timestamp() AND phase='pending_discovery'
+ FROM preview_routes WHERE project_id=$1 AND request_key='late'`, execProject).Scan(&expired)
+		if err != nil || !expired {
+			t.Fatal("expected a committed route with expired discovery", err)
+		}
+	}
+}
