@@ -20,6 +20,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,7 @@ import (
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/httpapi"
 	"github.com/shapehost/shapebox/internal/machines"
 	prom "github.com/shapehost/shapebox/internal/metrics"
 	"github.com/shapehost/shapebox/internal/rolesplittest"
@@ -124,10 +126,69 @@ func TestCustomerCommand(t *testing.T) {
 	review := customerReview{Version: 1, Dashboard: dashboard, Preview: config.PreviewConfig{Listen: preview.Addr().String(), BaseOrigin: origin},
 		Installation: fmt.Sprintf("%x", inputs.Scope.Installation), Project: inputs.Scope.Project, Binding: inputs.Scope.Binding, Generation: inputs.Scope.Generation,
 		Assignment: inputs.Path, AssignmentSHA256: fmt.Sprintf("%x", inputs.Pin), OperatorSocket: inputs.Socket, OperatorKey: fmt.Sprintf("%x", inputs.Key), MinimumInvalidThrough: inputs.Floor,
-		ReviewedSite: "example.org", Dedicated: true, RootDER: der, Start: now.Add(-time.Second), End: now.Add(8 * time.Second)}
+		ReviewedSite: "example.org", Dedicated: true, RootDER: der, Start: now.Add(-time.Second), End: now.Add(30 * time.Second)}
 	review.Preview.TLSCertFile, review.Preview.TLSKeyFile = issue(3, "*.apps.example.org", root, key)
-	must(dash.Close())
+	// Force an accept failure below the TLS wrapper, without cancelling
+	// the relay or altering the publication deadline.
+	rawReview, err := json.Marshal(review)
+	must(err)
+	loaded, err := loadCustomerReview(cfg, write("failure-review", rawReview), fmt.Sprintf("%x", sha256.Sum256(rawReview)))
+	must(err)
+	store := machines.NewStore(f.Owner)
+	handler, err := httpapi.NewWithMachines(service, cfg, nil, store)
+	must(err)
+	pair, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
+	must(err)
+	monitor, err := newControlPlaneMetrics()
+	must(err)
+	publication, err := loaded.prepare(ctx, handler, store, &pair, cfg.RequestLimits().Preview, monitor, func(network, addr string) (net.Listener, error) {
+		if network != "tcp" || addr != preview.Addr().String() {
+			t.Fatal("wrong listener requested")
+		}
+		return preview, nil
+	})
+	must(err)
+	defer publication.Close()
+	var log bytes.Buffer
+	done := make(chan struct{})
+	go func() { defer close(done); serveCustomer(publication, monitor, &log) }()
+	checkPage := func(active bool) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, dashboard+"/", nil))
+		if w.Code != http.StatusOK || strings.Contains(w.Header().Get("Content-Security-Policy"), "https://*.apps.example.org") != active {
+			t.Fatal("unexpected dashboard state after socket change", active)
+		}
+	}
+	checkPage(true)
+	dialer := tls.Dialer{Config: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13, ServerName: strings.Repeat("a", 32) + ".apps.example.org"}}
+	live, err := dialer.DialContext(ctx, "tcp", preview.Addr().String())
+	must(err)
+	defer live.Close()
 	must(preview.Close())
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("listener did not stop")
+	}
+	if ctx.Err() != nil || !time.Now().Before(review.End) || log.String() != "customer preview listener failed\n" {
+		t.Fatal("unexpected listener failure was not reported")
+	}
+	checkPage(false)
+	values := exposition(t, monitor)
+	if gaugeValue(t, values, "shapebox_customer_preview_listener_failed") != 1 ||
+		!math.IsNaN(gaugeValue(t, values, "shapebox_preview_certificate_not_after_timestamp_seconds")) ||
+		gaugeValue(t, values, "shapebox_customer_preview_end_timestamp_seconds") != float64(review.End.Unix()) {
+		t.Fatal("wrong failed publication metrics")
+	}
+	must(live.SetReadDeadline(time.Now().Add(time.Second)))
+	var buf [1]byte
+	if n, e := live.Read(buf[:]); n != 0 || e == nil {
+		t.Fatal("TLS connection survived listener failure")
+	} else if ne, ok := e.(net.Error); ok && ne.Timeout() {
+		t.Fatal(e)
+	}
+	must(dash.Close())
 	must(metrics.Close())
 	exercise := func(expire bool) {
 		t.Helper()

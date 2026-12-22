@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -118,7 +119,7 @@ func loadCustomerReview(cfg config.Config, path, digest string) (*customerReview
 	return &r, nil
 }
 
-func (r *customerReview) prepare(ctx context.Context, h http.Handler, store *machines.Store, dashboard *tls.Certificate, limits config.PreviewLimits, observability *controlPlaneMetrics) (*httpapi.CustomerPublication, error) {
+func (r *customerReview) prepare(ctx context.Context, h http.Handler, store *machines.Store, dashboard *tls.Certificate, limits config.PreviewLimits, observability *controlPlaneMetrics, listen func(string, string) (net.Listener, error)) (*httpapi.CustomerPublication, error) {
 	if dashboard == nil || len(dashboard.Certificate) == 0 || store == nil || ctx == nil || ctx.Err() != nil {
 		return nil, errCustomerStartup
 	}
@@ -163,7 +164,7 @@ func (r *customerReview) prepare(ctx context.Context, h http.Handler, store *mac
 		}
 	}
 	material := previeworigin.CustomerCertificates{ReviewedSite: r.ReviewedSite, Dedicated: r.Dedicated, Dashboard: dashboard.Certificate, CertificatePEM: cert, KeyPEM: key, Roots: r.roots, DashboardRoots: r.dashboardRoots, Start: r.Start, End: r.End}
-	raw, err := net.Listen("tcp", r.Preview.Listen)
+	raw, err := listen("tcp", r.Preview.Listen)
 	if err != nil {
 		return nil, errCustomerStartup
 	}
@@ -175,4 +176,16 @@ func (r *customerReview) prepare(ctx context.Context, h http.Handler, store *mac
 		observability.previewCert.customer.Store(status)
 	}
 	return pub, nil
+}
+
+// Serve returns nil for parent cancellation or the reviewed cutoff.
+// Only an unexpected listener failure should latch the failure gauge.
+func serveCustomer(customer *httpapi.CustomerPublication, observability *controlPlaneMetrics, log io.Writer) {
+	if customer.Serve() == nil {
+		return
+	}
+	if observability != nil {
+		observability.previewCert.customer.Load().failed.Store(true)
+	}
+	io.WriteString(log, "customer preview listener failed\n")
 }
