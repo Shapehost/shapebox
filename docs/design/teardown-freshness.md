@@ -476,3 +476,65 @@ the initial identity only. The test did not run systemd, switch to the
 service account, rotate credentials or exercise an installed control
 plane. Each observation held its own DATA lock. A fresh comparison
 through installed apply and independent custody remain open.
+
+## Locked client review on 17 December 2026
+
+At `8f536adac` the [plan reviewer](../../internal/nodeteardown/inventory_client_linux.go)
+held the source configuration, derived node configuration, both CA files
+and the service identity under the original installation's DATA lock.
+It checked the named files against the open descriptors and verified
+the certificate again after each signed response. The [identity reader](../../internal/nodeclient/enrollment_review.go)
+verified the key against the request and certificate. Only their public
+fingerprints crossed the comparison boundary.
+
+The cold pair used a consumed ticket and a Linux client. A changed
+expected certificate stopped review before the first plan challenge.
+Replacing the identity with an identical copy during a genuine signed
+response blocked that response. Restoring the original file required
+a new challenge. The cold run made 19 refreshes including 11 plan
+challenges. Warm and mixed fixtures still used synthetic identities
+and 17 refreshes each.
+
+All six joint tests passed with race detection on the PostgreSQL side.
+Twenty refusal cases passed three shuffled race runs. Eight Linux ARM64
+tests passed three runs including 22 file cases and seven client cases.
+Both vet configurations, four administrator guards and two paired
+message checks passed.
+
+This comparison covers initial enrollment only. It refuses later
+heartbeat sequences, pending rotation and qualification state. Independent
+custody and a fresh installed check of each installation's two active
+administrators and exact signed export and workspace history under the
+DATA lock before apply remain required. Unassigned history blocks
+teardown. No archive changes were authorized or made.
+
+## Command receipt on 17 December 2026
+
+At `48699d1f5` the cold pair used a [ticketless client](../../internal/nodeteardown/joint_command_linux_test.go)
+in a fresh Linux process. It copied the verified identity and trust files
+into private scratch. The original installation remained under the DATA
+lock. The [loopback relay](../../internal/nodeteardown/joint_command_server_linux_test.go)
+reused the bootstrap URL and server certificate. It required mutual TLS
+and checked the enrolled leaf and node on each request.
+
+1. Before passing the acknowledgement to PostgreSQL, the relay verified
+   that the sole inbox entry matched the assigned command digest.
+2. The client received an `assignment_received` receipt with execution
+   false. The fixture compared the saved command and receipt with the
+   SQL response, closed and reopened the client, then checked both files
+   again. No second command was delivered.
+3. Before the [SQL supervisor](../../internal/machines/teardown_inventory_joint_integration_test.go)
+   authorized start, the child confirmed the accepted qualification
+   generation and original identity again.
+
+All six joint tests passed in 42.365 seconds with race detection on the
+PostgreSQL side. Linux ARM64 integration vet passed for the three affected
+packages. Four administrator guards and two paired message tests passed.
+The inbox tests require Linux openat2. After macOS refused the journal
+operations, eight tests passed three shuffled runs on Linux ARM64.
+
+This covers the first cold assignment only. The client reopened in the
+same process. The relay used store methods and the runtime remained
+simulated. The test did not exercise installed HTTP handlers, service
+restart, client heartbeat acceptance or execution. Independent custody
+and installed review through apply remain open.

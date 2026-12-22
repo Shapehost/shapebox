@@ -5770,6 +5770,33 @@ All six joint tests and 21 Linux executions passed. The fixture used
 loopback TLS and disposable PostgreSQL. Installed service execution
 and a continuous locked check through apply remain open.
 
+## Forward freezer control on 17 December
+
+S08 at `5ffd73ad6` passed [42 Linux executions](../../design/upgrade-interruption-review.md#forward-freezer-control-on-17-december-2026).
+The controller refuses a changed request and rechecks authorization
+after ownership observations. Exclusive control and live recovery
+remain open. No installed service was changed.
+
+## Locked client review on 17 December
+
+S04 at `8f536adac` passed [six joint tests](../../design/teardown-freshness.md#locked-client-review-on-17-december-2026).
+The initial client identity stayed pinned through signed plan checks.
+The cold fixture rejected an identical replacement during a response.
+A running client's accepted heartbeat, independent custody and installed
+apply remain unverified.
+
+## Loss of freezer ownership on 17 December
+
+S08 at `3ca93ed8e` passed [42 Linux executions](../../design/upgrade-interruption-review.md#loss-of-freezer-ownership-on-17-december-2026).
+A matching request after observed ownership loss no longer permits thaw.
+Continuous exclusion of other writers still requires installed evidence.
+
+## Cold assignment receipt on 17 December
+
+S04 at `48699d1f5` passed [six joint tests and 24 Linux inbox executions](../../design/teardown-freshness.md#command-receipt-on-17-december-2026).
+The client saved the command before SQL acknowledgement and retained
+the receipt across reopen. Execution and installed apply remain open.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).

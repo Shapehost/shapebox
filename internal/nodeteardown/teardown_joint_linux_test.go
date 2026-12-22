@@ -150,8 +150,10 @@ func jointComparator(t *testing.T, history jointHistory) {
 		originalInstall.DataIdentity = digest
 	}
 	send(originalInstall)
+	var client initialClientPin
 	if paired && !warm {
-		send(jointClientPin(t, ctx, f, q.NodeID))
+		client = initialClientPin(jointClientPin(t, ctx, f, q.NodeID))
+		send(client)
 	}
 	var supplied jointtest.Review
 	var recordPin [32]byte
@@ -238,6 +240,14 @@ func jointComparator(t *testing.T, history jointHistory) {
 			{"crossed deletion receipts", 1, 0, 0},
 			{"authority drift", 3, 0, 2},
 		}
+		total := 17
+		if !warm {
+			// Reject a client replacement after one rebuild, then require
+			// both rebuilds again for a new successful challenge.
+			cases[1].checks += 3
+			cases[1].walks += 3
+			total += 2
+		}
 		if warm {
 			cases = append(cases,
 				comparison{"shutdown evidence only", 1, 0, 0},
@@ -281,7 +291,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 							return previous.Observation, previous.Signature, nil
 						}
 						refreshes++
-						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 17 {
+						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > total {
 							t.Fatal("invalid paired challenge", refreshes)
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true})
@@ -371,7 +381,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 					fetch := func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
 						locked()
 						refreshes++
-						if refreshes < 7 || refreshes > 15 || ctx.Err() != nil {
+						if refreshes < 7 || refreshes > total-2 || ctx.Err() != nil {
 							t.Fatal("plan challenge order")
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding})
@@ -383,6 +393,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 					recordPath := dir + "/record/review"
 					suppliedPin := wrong
 					confirm := func() error {
+						if !warm {
+							return p.confirmEnrolledPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, client, *review.pairedRefresh, authority, fetch)
+						}
 						return p.confirmPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, *review.pairedRefresh, authority, fetch)
 					}
 					if confirm() != errInventoryPreview || refreshes != 6 {
@@ -594,6 +607,38 @@ func jointComparator(t *testing.T, history jointHistory) {
 					if refreshes != 15 {
 						t.Fatal("restored review did not obtain a new signature")
 					}
+					if !warm {
+						client.Certificate[0] ^= 1
+						if confirm() != errInventoryPreview || refreshes != 15 {
+							t.Fatal("foreign client reached authority")
+						}
+						client.Certificate[0] ^= 1
+						identity := p.layout.State + "/identity.json"
+						savedIdentity := identity + ".original"
+						fetch = func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+							reply, sig, err := liveFetch(ctx, nonce, binding)
+							must(err)
+							locked()
+							raw, err := os.ReadFile(identity)
+							must(err)
+							defer clear(raw)
+							must(os.Rename(identity, savedIdentity))
+							f.write(identity, raw, 0600, int(serviceinstall.UID), int(serviceinstall.GID))
+							return reply, sig, nil
+						}
+						priorChecks, priorDrains = checks, drains
+						refusal = confirm()
+						locked()
+						must(os.Rename(savedIdentity, identity))
+						if refusal != errInventoryPreview || refreshes != 16 || checks != priorChecks+1 || drains != priorDrains+2 {
+							t.Fatal("replaced client identity accepted", refusal, refreshes)
+						}
+						fetch = liveFetch
+						must(confirm())
+						if refreshes != 17 {
+							t.Fatal("restored client did not obtain a new signature")
+						}
+					}
 				}
 				if !slices.Equal(p.unattributed, blockers) {
 					t.Fatal("changed planner blockers")
@@ -688,7 +733,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 			})
 			return
 		}
-		if refreshes != 17 {
+		if refreshes != total {
 			t.Fatal("unexpected paired refresh count", refreshes)
 		}
 		if !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {
