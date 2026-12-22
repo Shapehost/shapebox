@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"syscall"
 	"testing"
 	"time"
@@ -15,7 +16,8 @@ import (
 )
 
 // Run in a disposable Linux container with private /run and a protected
-// root TMPDIR. The node must be able to execute this test binary.
+// root TMPDIR. The node must be able to execute this test binary and
+// the root-owned CLI at /tmp/shapebox.
 func TestHelperNodeProbe(t *testing.T) {
 	const opt = "SHAPEBOX_TEST_NODE_PROBE"
 	if os.Getenv(opt) != "1" {
@@ -47,8 +49,8 @@ func TestHelperNodeProbe(t *testing.T) {
 	}
 	t.Setenv("NOTIFY_SOCKET", "")
 	defer hostruntime.SetVMMExitReporter(nil)
-	run, err := os.MkdirTemp("/run", "node-probe-")
-	if err != nil {
+	const run = "/run/shapebox-helper"
+	if err := os.Mkdir(run, 0700); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
@@ -117,5 +119,48 @@ func TestHelperNodeProbe(t *testing.T) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: UID, Gid: GID, Groups: []uint32{}}}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node probe failed: %v\n%s", err, out)
+	}
+
+	// Exercise the real CLI and launcher against the same helper. Keep the
+	// descriptor open across refusals and require a fresh observation after.
+	cli, err := os.OpenFile("/tmp/shapebox", os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	var st syscall.Stat_t
+	if err := syscall.Fstat(int(cli.Fd()), &st); err != nil || st.Mode != syscall.S_IFREG|0555 || st.Uid != 0 || st.Gid != 0 || st.Nlink != 1 {
+		t.Fatal("expected a root-owned 0555 CLI", err)
+	}
+	pid := os.Getpid()
+	if err := cli.Chmod(0775); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runUpgradeNodeProbe(ctx, pid, cli); err != ErrRecoveryRequired {
+		t.Fatal("accepted a group-writable CLI")
+	}
+	if err := cli.Chmod(0555); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runUpgradeNodeProbe(ctx, pid+1, cli); err == nil || ctx.Err() != nil {
+		t.Fatal("expected prompt refusal of a different helper PID", err)
+	}
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if _, err := runUpgradeNodeProbe(stopped, pid, cli); err == nil {
+		t.Fatal("accepted a canceled CLI probe")
+	}
+	boot, err := smallText("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	got, err := runUpgradeNodeProbe(ctx, pid, cli)
+	if err != nil || !validStoppedProbe(got, before, time.Now(), boot, data) {
+		t.Fatal("invalid CLI observation", err)
+	}
+	s := got.Snapshot
+	if !reflect.DeepEqual(s, installer.Snapshot{ObservedAt: s.ObservedAt, BootID: boot, DataDir: data, Status: s.Status}) {
+		t.Fatal("unexpected host details in CLI observation")
 	}
 }

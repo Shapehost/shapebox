@@ -410,3 +410,80 @@ three times each on Linux ARM64 without skips. Both package vet checks
 passed. The real socket test used a preflight-only configuration. The
 comparison used a synthetic observer. The installed launcher, systemd
 ownership, generation, interruption and rollback remain unverified.
+
+## Launching the node probe on 17 December 2026
+
+At `8a751432a` the [stopped reader](../../internal/serviceinstall/upgrade_process_linux.go)
+selects the [launcher](../../internal/serviceinstall/upgrade_probe_linux.go)
+directly. The launcher opens the running CLI through `/proc/self/exe`,
+checks the root-owned file and executes the descriptor as UID and GID
+61002 with no supplementary groups and an empty environment. The
+[child](../../cmd/shapebox/upgrade_probe_linux.go) accepts a single
+decimal helper PID and contacts only the installed helper socket.
+It returns a bounded observation with the boot ID, DATA path, timestamp
+and preflight status. The parent still checks the observation window
+and the second process and resource sample.
+
+The [fixture](../../internal/serviceinstall/helper_node_probe_linux_test.go)
+used a separately compiled Linux CLI descriptor and a preflight-only
+helper in a disposable container. It refused a group-writable CLI,
+a wrong PID and cancellation. The valid response passed the stopped
+reader's checks and contained no extra host details. The child tests
+also refused malformed arguments and root execution. All six tests
+passed three times each on Linux ARM64 without skips. Vet passed for
+both packages and the integration-tagged installer. Both packages
+compiled on macOS. No test container remained.
+
+The fixture supplies the descriptor directly. Selecting the running
+CLI in an installed review, establishing exclusive systemd ownership
+and demonstrating recovery after interruption remain outstanding.
+No upgrade or rollback operation was enabled.
+
+## Stopped observation under the DATA lock on 17 December 2026
+
+At `ecd7ad052` the [interruption reader](../../internal/serviceinstall/upgrade_interruption_linux.go)
+can request a stopped-node observation after the two witnesses and both
+executable hashes have passed. Only `admission_closed` and
+`helper_started` qualify. The original executable must retain the identity
+recorded at intent even when the target helper is running. The reader
+rescans the journal before the observation and checks the lock on both
+sides. It discards the result on a final release or journal mismatch.
+
+The [locked fixture](../../internal/serviceinstall/upgrade_stopped_locked_linux_test.go)
+used a test observer. At each eligible stage it checked the accepted case
+and twelve refusals. Adjacent stages, unissued authority, wrong executable
+contents, identical replacement of the original executable before review
+and journal replacement during the last witness read never reached the
+observer. Observation failure, cancellation, lock loss and replacement of
+the journal or active executable during observation discarded the result.
+
+All 26 cases passed three times on Linux ARM64. Six top-level tests
+passed three times each without skips, including interruption, resource,
+backup and rollback comparisons. Both package vet checks passed. The
+test did not run the installed wrapper against systemd. The diagnostic
+does not authorize a service transition or establish exclusive ownership.
+
+## Workspace drain around the node probe on 17 December 2026
+
+At `cd1a3e57b` the [workspace reader](../../internal/serviceinstall/upgrade_workspace_probe_linux.go)
+checks the installed smoke profile against its original digest. It holds
+the profile, workspace and any binding open through the probe. An explicit
+runtime profile needs an existing binding, including on an empty fleet.
+Legacy profiles retain the existing unbound workspace rules.
+
+On each side of the probe the reader checks runtime drain and fleet
+compatibility with the installed capacity. The fleet verifier retains its
+route durability barriers. The reader neither creates a binding nor takes
+the helper's workspace lease.
+
+The [Linux fixture](../../internal/serviceinstall/upgrade_workspace_probe_linux_test.go)
+used a test probe and an unavailable original profile path. It rejected
+missing or conflicting inputs, unresolved checkpoints, unaccounted
+runtime state, cancellation, probe failure and identical file replacements.
+Adding a run inside an existing directory left the workspace root unchanged.
+The second drain scan rejected it. Fourteen cases passed three times each
+alongside the profile and stopped-resource tests. Both vet checks passed.
+
+These samples cannot establish continuous exclusive ownership. A frozen
+task inventory, live systemd observations and installed interruption and
+rollback drills remain outstanding.
