@@ -60,43 +60,7 @@ func TestTeardownEnrolledDirectoryChild(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 
-	// Retain the original pins before the parent redeems its ticket. The
-	// reserved ID names the intended enrollment, not proof it occurred.
-	expected := func() installationObservation {
-		layout := serviceinstall.TeardownLayoutOf(ip)
-		lock, err := f.env.Lock(layout.DataDir)
-		must(err)
-		defer func() { must(lock.Close()) }()
-		fs, err := openFS(f.env.Root, f.env.RootUID)
-		must(err)
-		defer fs.close()
-		p := planner{ctx: ctx, env: f.env, fs: fs, ip: ip, layout: layout, objects: map[string]Object{}}
-		p.env.heldData = lock.(*os.File)
-		st, uuid, err := observeData(f.env, fs, layout.DataDir)
-		must(err)
-		facts, err := f.env.Facts(ctx, ip)
-		must(err)
-		host := Host{
-			MachineIDHash: facts.MachineIDHash, BootID: facts.BootID, Hostname: facts.Hostname,
-			DataDir: layout.DataDir, DataDevice: uint64(st.Dev), DataInode: st.Ino,
-			MountID: facts.MountID, FilesystemUUID: uuid,
-		}
-		data, ok := originalDataDigest(ip, host)
-		if !ok || !p.installationLockMatches(host) {
-			t.Fatal("invalid original DATA identity")
-		}
-		journal, err := p.readJournal()
-		must(err)
-		if journal.Shape != ShapeComplete || !p.installationLockMatches(host) {
-			t.Fatal("invalid original completion")
-		}
-		journal.InstallPlanFileSHA256 = FileSHA256(raw)
-		return installationObservation{NodeID: node, Journal: journal, DataIdentity: data}
-	}()
-	baseline := teardownproof.Installation{
-		NodeID: expected.NodeID, PlanDigest: expected.Journal.PlanDigest, PlanFile: expected.Journal.InstallPlanFileSHA256,
-		Intent: expected.Journal.IntentSHA256, Complete: expected.Journal.CompleteSHA256, DataIdentity: expected.DataIdentity,
-	}
+	expected, baseline := jointOriginalInstallation(t, ctx, f, node, raw, "")
 	_, err = fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, baseline))
 	must(err)
 	if receive() != "enrolled" {

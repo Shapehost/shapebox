@@ -5,6 +5,8 @@
 package jointtest
 
 import (
+	"time"
+
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
@@ -56,3 +58,18 @@ type Response struct {
 	Signature []byte
 }
 type Done struct{ ExportSHA256 string }
+
+// Issued contains only the public enrollment response. The ticket stays
+// with the PostgreSQL supervisor and the private key stays in Linux.
+type Issued struct {
+	NodeID         string    `json:"node_id"`
+	Pool           string    `json:"pool"`
+	CertificatePEM string    `json:"certificate_pem"`
+	CAPEM          string    `json:"ca_pem"`
+	ExpiresAt      time.Time `json:"expires_at"`
+}
+
+type ClientPin struct {
+	NodeID           string
+	Certificate, CSR [32]byte
+}
