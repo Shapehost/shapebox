@@ -5840,6 +5840,12 @@ An independently republished file passed its local check and failed
 against the original custodian digest. The harness and custodian
 remained live. Installed recovery and apply remain open.
 
+## Stopped services during rollback on 17 December
+
+S08 at `7cadeb3fd` passed [three Linux runs of the rollback checks](../../design/upgrade-interruption-review.md#stopped-services-during-rollback-review-on-17-december-2026).
+A changed service transition or cgroup invalidated the file comparison.
+Exclusive ownership and installed interruption and rollback remain open.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).

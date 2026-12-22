@@ -715,3 +715,38 @@ The fixtures simulated kernel state. Sampling cannot detect another
 writer who changes and restores state between reads. An installed caller
 must independently exclude other writers throughout the attempt and
 cleanup. Installed interruption and rollback remain open.
+
+## Stopped services during rollback review on 17 December 2026
+
+At `7cadeb3fd`, the [locked diagnostic](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+combines the authenticated rollback intent, original and target agents
+and backup comparison with simultaneous requirements for both stopped
+services. The previous resource diagnostic requires a running helper
+and cannot establish this condition.
+
+The [unit reader](../../internal/serviceinstall/upgrade_rollback_units_linux.go)
+requires loaded, inactive and dead units with the expected fragments
+and enablement. A pending job, activation source, drop-in, main process
+or control process blocks review. Managed forwarding must remain active
+and exited. Each observation needs a positive state transition timestamp.
+Missing history after a reload prevents a match.
+
+The [cgroup reader](../../internal/serviceinstall/upgrade_rollback_groups_linux.go)
+requires the same unified hierarchy and a thawed system slice. Each
+retained group must be empty and thawed, without a pending freeze or
+child groups. An empty systemd group path requires absence of the group
+itself under the verified parent. The reviewer compares boot, transition
+times and directory identities across the file scan and confirms the
+files again after the second observation. Failure withholds all forms.
+
+Ten selected Linux ARM64 tests passed three shuffled runs without
+skips. Each run included 37 unit cases, 37 group cases and 46 locked
+backup cases. The latter covered a restart, a boot change, a displaced
+group, a queued job, loss of the DATA lock and late file replacement.
+Default and integration vet passed on Linux ARM64.
+
+The tests used synthetic systemd responses and regular files on
+disposable storage. They exercised the observation inside the locked
+review. The installed entry point and real cgroup behavior remain
+unverified. Sampling cannot establish exclusive service ownership.
+No unit was changed and no rollback was attempted.

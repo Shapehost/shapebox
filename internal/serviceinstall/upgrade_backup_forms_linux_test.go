@@ -22,6 +22,12 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"files bad backup", "swap_intent", true, false},
 		{"files bad unit", "swap_intent", true, false},
 		{"files bad preflight", "swap_intent", true, false},
+		{"rollback files restart", "swapped", true, false},
+		{"rollback files reboot", "swapped", true, false},
+		{"rollback files displaced group", "swapped", true, false},
+		{"rollback files pending job", "swapped", true, false},
+		{"rollback files late replacement", "swapped", true, false},
+		{"rollback files service lock lost", "swapped", true, false},
 		{"rollback files mixed", "swapped", true, true},
 		{"rollback files bad backup", "swapped", true, false},
 		{"rollback files bad unit", "swapped", true, false},
@@ -129,6 +135,50 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 					t.Fatal("expected one observation after witness checks")
 				}
 				sampled = true
+				if files != nil && rollback {
+					var calls int
+					services := rollbackServices{
+						units: func(_ context.Context, installed Plan) (rollbackUnits, error) {
+							calls++
+							if installed.Digest != p.Digest || calls > 2 {
+								t.Fatal("unexpected service observation")
+							}
+							unit := rollbackUnits{bootID: tail.Proof.Generation.BootID, nodeChanged: 1, helperChanged: 2}
+							if calls == 2 {
+								switch tc.name {
+								case "rollback files restart":
+									unit.helperChanged++
+								case "rollback files reboot":
+									unit.bootID = hiBootB
+								case "rollback files pending job":
+									return rollbackUnits{}, ErrRecoveryRequired
+								case "rollback files service lock lost":
+									journalOK(t, unix.Flock(int(c.j.data.Fd()), unix.LOCK_UN))
+								case "rollback files late replacement":
+									path := filepath.Join(files.units.Name(), helperUnitName)
+									journalOK(t, exclusive(path+".new", []byte(live[helper].body), 0644))
+									journalOK(t, os.Rename(path+".new", path))
+								}
+							}
+							return unit, nil
+						},
+						groups: func(device uint64, node, helper string) ([4]uint64, error) {
+							if device != tail.Proof.Generation.CgroupDevice || node != "" || helper != "" {
+								t.Fatal("unexpected group observation")
+							}
+							ids := [4]uint64{1, 2}
+							if tc.name == "rollback files displaced group" && calls == 2 {
+								ids[1]++
+							}
+							return ids, nil
+						},
+					}
+					b, l, e := services.observer(c.j.data, string(upgradeJSON(t, tail.Proof)), *files)(call)
+					if calls != 2 {
+						t.Fatal("incomplete service comparison", calls, e)
+					}
+					return b, l, e
+				}
 				if files != nil {
 					return files.observe(call)
 				}

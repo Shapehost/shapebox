@@ -125,16 +125,17 @@ action or installed evidence.
 1. **S04** must verify independently retained [issuer and custody evidence](../../design/teardown-freshness.md#signed-custody-checks-on-17-december-2026)
    and the final control-plane check under the DATA lock. Each installation
    requires its own two administrators and exact history. Unassigned history
-   still blocks teardown. The separate signing process survived reviewer
-   restarts. Its initial trust and current scope still came from the
-   fixture supervisor. The [qualification restart](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026)
+   still blocks teardown. The [custodian retained the digest](../../design/teardown-freshness.md#custodian-digest-after-publisher-exit-on-17-december-2026)
+   across publisher exit and issuer restarts. The harness still supplied
+   the initial enrollment and current scope. The [qualification restart](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026)
    used a private client directory and a recorded grant. Direct review
    of the installed service identity remains open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
    used disposable fixtures. The [freezer controller](../../design/upgrade-interruption-review.md#forward-freezer-control-on-17-december-2026)
-   used simulated files. Full generation measurement requires the
+   used simulated files. The [stopped rollback comparison](../../design/upgrade-interruption-review.md#stopped-services-during-rollback-review-on-17-december-2026)
+   used synthetic unit and cgroup observations. Full generation measurement requires the
    running node after startup.
 3. **M0-10** needs an available approved qualification host and verified
    inputs before enrollment. Qualification alone cannot close the separate
