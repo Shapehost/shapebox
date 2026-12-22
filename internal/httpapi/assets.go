@@ -409,6 +409,20 @@ function closeOperationEvents(){const watch=operationEvents;operationEvents=null
 function eventWatchCurrent(watch){return operationEvents===watch&&machineCurrent(watch.projectEpoch,watch.project)&&operationID===watch.operation&&selectedGeneration===watch.generation&&!operationDone;}
 function stopOperationEvents(watch,notice){if(!eventWatchCurrent(watch))return;eventStoppedKey=watch.key;closeOperationEvents();eventNotice=notice||'';if(notice)el('machine-message').textContent=notice;}
 function refreshEventSnapshots(watch){if(!eventWatchCurrent(watch))return;if(watch.refreshing){watch.dirty=true;return;}watch.refreshing=true;Promise.resolve(refreshMachines()).finally(()=>{watch.refreshing=false;if(watch.dirty&&eventWatchCurrent(watch)){watch.dirty=false;refreshEventSnapshots(watch);}});}
+function validOperationTime(value){
+ // Match the server's time.Time JSON before deduplicating a replay.
+ if(typeof value!=='string')return false;
+ const parts=/^(\d{4}-\d\d-\d\d)T((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(?:\.(\d{1,9}))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value);
+ if(!parts)return false;
+ const [,day,clock,fraction='',zone]=parts;
+ // Date.parse can roll February 30 into March. Compare the calendar
+ // day before applying the offset, and retain sub-millisecond precision
+ // when excluding the Go zero instant.
+ const date=new Date(day+'T00:00:00Z');
+ if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==day)return false;
+ const instant=Date.parse(day+'T'+clock+zone);
+ return Number.isFinite(instant)&&(instant!==Date.parse('0001-01-01T00:00:00Z')||/[1-9]/.test(fraction));
+}
 function parseOperationNotification(raw){
  if(typeof raw!=='string'||raw.length>2048)throw Error();
  const data=JSON.parse(raw);
@@ -444,7 +458,7 @@ function syncOperationEvents(){
  source.addEventListener('operation',event=>{
   if(!eventWatchCurrent(watch))return;
   try{if(++watch.count>64)throw Error();const data=parseOperationNotification(event.data);
-   if(data.operation_id!==watch.operation||!Number.isSafeInteger(data.revision)||data.revision<0||data.revision>=64||data.type!==(data.revision===0?'operation.requested':'operation.transitioned')||typeof data.created_at!=='string'||!Number.isFinite(Date.parse(data.created_at)))throw Error();
+   if(data.operation_id!==watch.operation||!Number.isSafeInteger(data.revision)||data.revision<0||data.revision>=64||data.type!==(data.revision===0?'operation.requested':'operation.transitioned')||!validOperationTime(data.created_at))throw Error();
    const cursor='v1:'+btoa(watch.project).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_')+':'+btoa(watch.operation).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_')+':'+data.revision;
    if(event.lastEventId!==cursor)throw Error();
    // Only the most recent cursor can be redelivered on reconnect.

@@ -5251,6 +5251,68 @@ programs, 24 module ZIPs and 28 licence attributions across 12 distinct
 texts. This replay used retained metadata. The native Linux CI run on
 the change, production signing and public distribution remain separate.
 
+## Dashboard operation replay on 17 December
+
+Before `63223d6b8`, the dashboard accepted a date without a time on the
+first event. The [dashboard tests](../../../internal/httpapi/assets_test.mjs)
+now cover malformed timestamps on both initial delivery and replay.
+The stream closes, the dashboard requests the operation snapshot and
+manual refresh reconnects. Valid leap days, offsets and nanosecond
+fractions still pass. All 82 tests in that file passed, along with
+selected HTTP asset tests. Separately, `TestOperationSSEDashboardReplay`
+passed in Chromium against disposable loopback PostgreSQL 16. The
+database stopped cleanly. That test used normal server timestamps and
+a replacement handler. M2-05 still needs installed recovery evidence.
+
+## Network campaign selection on 17 December
+
+At `4e208fdb5` the [cycle checker](../../lab-qualification-report-template.md#optional-offline-check-of-cycle-rows)
+reports a selected host’s network pilot and subsequent full run independently
+of disk and Android results. The old reader refused the new selection.
+All 17 ledger tests passed on Python 3.9 and 3.12. The 18 network count
+tests passed on Python 3.12. These synthetic checks and the
+[default observation windows](../../reports/g0-decision-inputs-2026-12-16.md#default-observation-windows-reviewed-on-17-december)
+supply no installed run or admission evidence. G0 remains open.
+
+## Stop verification cancellation on 17 December
+
+At `96aa09e23`, the approval suite and all 11 interleavings passed
+three times under the race detector on disposable PostgreSQL 16.16.
+The [three cancellation cases](../../design/authorized-stop-retry.md#caller-cancellation-during-approval)
+returned no approval during a confirmed lock wait. The same pending
+request subsequently received a valid signature. Compute, memory and
+disk remained reserved. The database stopped cleanly. LNX-24 still
+requires an installed interruption and recovery test. Production
+retry remains disabled.
+
+## Terminal ticket recovery on 17 December
+
+At `00cab92a8` the [terminal controller](../../operator/stream-close-reasons.md#terminal-ticket-errors-before-attachment)
+distinguishes an exhausted relay retry or unavailable service from
+an access failure. Both new tests reproduced incorrect sign-in advice
+before the change. All 58 controller and UI tests passed afterwards.
+The controller fixture verified explicit reconnect to the original
+shell with the same unconfirmed input frame. Its 401 and 403 cases
+exercise the controller alone. The dashboard separately clears project
+state on access loss. Four HTTP tests passed covering terminal assets,
+relay rotation, reconnect and revocation, and unconfirmed outcomes.
+Installed gateway recovery remains separate.
+
+## Restore cancellation and collection on 17 December
+
+At `052cf3682` the [source loss test](../../../internal/machines/publication_abort_collection_integration_test.go)
+made A’s heartbeat stale and assigned B the restore and then collection.
+Each poll rescheduled collection while the target held its restore
+reference, including after a rolled-back cleanup. After a successful
+commit with a lost acknowledgement, collection could proceed before the
+target replayed its receipt. Remote quota remained charged until the
+collection report. Late replay preserved the target release time and
+left remote quota released. This case, the last-receipt test and the
+delete versus restore race passed three times with the race detector
+on disposable PostgreSQL 16.16. Both temporary servers stopped.
+The fixture used synthetic receipts and reports. M4-02 and M4-04 still
+require independent host and storage evidence.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).

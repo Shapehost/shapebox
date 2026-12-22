@@ -21,6 +21,9 @@ func TestStopVerificationApprovalInterleavings(t *testing.T) {
 	}{
 		{"rollback_before_ack", "ack", false, errReleaseCommit},
 		{"lost_commit_ack", "ack", true, errReleaseCommit},
+		{"cancel_machine", "machine", false, context.Canceled},
+		{"cancel_reservation", "reservation", false, context.Canceled},
+		{"cancel_node", "node", false, context.Canceled},
 		{"approval_first", "machine", false, nil},
 		{"observation_first", "machine", false, ErrConflict},
 		{"reservation_rollback", "reservation", false, nil},
@@ -108,6 +111,37 @@ func TestStopVerificationApprovalInterleavings(t *testing.T) {
 					default:
 					}
 				}
+			}
+			if tc.want == context.Canceled {
+				// Cancel only the caller after PostgreSQL proves the wait.
+				// Keep the blocking transaction open until the caller returns.
+				caller, interrupt := context.WithCancel(ctx)
+				defer interrupt()
+				_, done := queue(owner, func() error {
+					got, err := s.approveStopVerification(caller, cert, request)
+					if got != (executiongrant.StopVerificationApproval{}) {
+						return errors.New("approval escaped cancellation")
+					}
+					return err
+				})
+				interrupt()
+				select {
+				case err := <-done:
+					if !errors.Is(err, context.Canceled) {
+						t.Fatal("blocked approval cancellation", err)
+					}
+				case <-ctx.Done():
+					t.Fatal("approval did not return while blocked")
+				}
+				if err := gate.Rollback(); err != nil {
+					t.Fatal(err)
+				}
+				requirePendingStopHeld(t, ctx, db, c, stop)
+				if err := approve(s); err != nil {
+					t.Fatal("same pending request after caller cancellation", err)
+				}
+				requirePendingStopHeld(t, ctx, db, c, stop)
+				return
 			}
 			verify := func() error { return approve(s) }
 			if tc.gate != "machine" {

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"os"
@@ -138,8 +139,13 @@ func TestStopVerificationJointApproval(t *testing.T) {
 	if err := cmd.Wait(); err != nil || !passed {
 		t.Fatal("missing verified fixture pass", err)
 	}
+	requirePendingStopHeld(t, ctx, db, c, stop)
+}
+
+func requirePendingStopHeld(t *testing.T, ctx context.Context, db *sql.DB, c Command, stop StopRequest) {
+	t.Helper()
 	var held bool
-	err = db.QueryRowContext(ctx, `SELECT m.observed_state='running' AND m.desired_state='stopped'
+	err := db.QueryRowContext(ctx, `SELECT m.observed_state='running' AND m.desired_state='stopped'
  AND m.current_operation_id=$2 AND s.completed_at IS NULL AND o.status='pending' AND o.revision=0
  AND r.released_at IS NULL AND r.compute_released_at IS NULL AND r.disk_released_at IS NULL
  AND r.vcpus=$4 AND r.memory_mib=$5 AND r.disk_mib=$6

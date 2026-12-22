@@ -12,6 +12,17 @@
   const RELAY_RETRIES = 2;
   const relayReconnecting = error => error?.status === 503 && (error?.message === "node_relay_reconnecting" || error?.message === "node_relay_timeout");
   function relayRetryDelay(error, attempt) { const advertised = Number(error?.retryAfter); const base = Number.isFinite(advertised) && advertised > 0 && advertised <= 5 ? advertised : 1; return Math.min(base * 1000 * 2 ** attempt, 4000); }
+  function attachFailure(error) {
+    if (error?.status === 401) return "Sign in again to reconnect to this terminal.";
+    if (error?.status === 403) return "Terminal access denied. Verify your project permissions before reconnecting.";
+    if (error?.status === 409 && error.message === "quota_exceeded")
+      return "Terminal ticket limit reached. Unused tickets expire within 60 seconds. Reconnect explicitly. The shell may expire while you wait.";
+    if (relayReconnecting(error)) return error.message === "node_relay_timeout"
+      ? "The host did not respond in time. Reconnect to the same terminal shortly."
+      : "The host connection is still renewing. Reconnect to the same terminal shortly.";
+    if (error?.status === 503) return "The terminal service is unavailable. Reconnect to the same terminal shortly.";
+    return "Could not connect to the terminal. Check your connection and reconnect to the same terminal.";
+  }
   // Typed gateway close reasons (docs/operator/stream-close-reasons.md). A
   // reason counts only with its documented code. Each maps to the controller
   // status it leaves and a message; only attachment_busy is retried, once.
@@ -138,7 +149,9 @@
         try { return await this.api.ticket(this.project, this.machine, this.terminalID); }
         catch (error) {
           if (attempt >= RELAY_RETRIES || !relayReconnecting(error) || generation !== this.generation || this.disposed) throw error;
-          this.state("connecting", "Host connection is renewing. Retrying the same terminal…");
+          this.state("connecting", error.message === "node_relay_timeout"
+            ? "The host did not respond in time. Retrying the same terminal…"
+            : "Host connection is renewing. Retrying the same terminal…");
           await new Promise(resolve => this.timers.setTimeout(resolve, relayRetryDelay(error, attempt)));
           if (generation !== this.generation || this.disposed) throw Error("Attach superseded");
         }
@@ -163,10 +176,8 @@
         return true;
       } catch (error) {
         if (generation !== this.generation) return false;
-        if (error?.status === 409 && error?.message === "quota_exceeded") {
-          this.fail("Terminal ticket limit reached. Unused tickets expire within 60 seconds. Reconnect explicitly. The shell may expire while you wait." +
-            (this.pendingMutation ? " A mutation may have completed. Reconnect preserves its exact sequence." : ""));
-        } else this.fail("Terminal authorization failed. Sign in again or verify machine access.");
+        this.fail(attachFailure(error) +
+          (this.pendingMutation ? " Your last terminal action is unconfirmed. Reconnect to check the result before repeating it." : ""));
         return false;
       }
     }
