@@ -203,7 +203,8 @@ func TestCustomerCommand(t *testing.T) {
 	must(dash.Close())
 	must(metrics.Close())
 	var previousDigest string
-	exercise := func(expire bool) {
+	exercise := func(mode string) {
+		expire, outage := mode == "expiry", mode == "outage"
 		t.Helper()
 		previewRoots := roots
 		leafExpiry, serial := initialExpiry, int64(3)
@@ -333,7 +334,10 @@ func TestCustomerCommand(t *testing.T) {
 		if resp.StatusCode != http.StatusMethodNotAllowed || resp.Close {
 			t.Fatal("unexpected preview response", resp.StatusCode)
 		}
-		if !expire {
+		if outage {
+			must(os.Rename(inputs.Socket, inputs.Socket+".offline"))
+			must(conn.SetReadDeadline(time.Now().Add(8 * time.Second)))
+		} else if !expire {
 			// A connection already closed by the server cannot prove shutdown.
 			must(conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)))
 			if _, err := reader.Peek(1); err == nil {
@@ -352,7 +356,7 @@ func TestCustomerCommand(t *testing.T) {
 		if e, ok := err.(net.Error); ok && e.Timeout() {
 			t.Fatal("connection not closed")
 		}
-		if expire {
+		if expire || outage {
 			check(false)
 			if fresh, err := net.DialTimeout("tcp", review.Preview.Listen, time.Second); err == nil {
 				fresh.Close()
@@ -365,11 +369,18 @@ func TestCustomerCommand(t *testing.T) {
 		err = cmd.Wait()
 		waited = true
 		must(err)
+		if outage {
+			must(os.Rename(inputs.Socket+".offline", inputs.Socket))
+		}
+		if strings.Contains(stderr.String(), "customer preview retired after repeated approval check failures") != outage {
+			t.Fatal("wrong customer approval retirement diagnostic")
+		}
 		if strings.Contains(stderr.String(), "customer preview listener failed") {
 			t.Fatal("normal expiry treated as failure")
 		}
 
 	}
-	exercise(false)
-	exercise(true)
+	exercise("signal")
+	exercise("outage")
+	exercise("expiry")
 }
