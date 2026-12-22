@@ -5467,6 +5467,22 @@ one missing the locked review even with a matching file digest.
 The fixture supervisor still supplied the initial trust and current
 scope. Installed authorization under the DATA lock remains unverified.
 
+At `91c4f3c07` twenty focused issuer, custody and assignment tests
+and all six joint handoff scenarios passed under the race detector
+with PostgreSQL 16.16. Fourteen upgrade tests passed three shuffled
+Linux ARM64 runs, including cancellation during ownership verification,
+a writable profile parent and changes during the final service check.
+These exercises used disposable fixtures and simulated freezer writes.
+
+At `266756335` the [dashboard](../../../internal/httpapi/preview.go)
+stopped admitting new customer preview management and relay requests
+when the relay context ended. The dashboard still served its page
+without the extra form destination or cross-origin referrer policy.
+Ten migration, gateway and HTTP tests passed under the race detector,
+including both active stream withdrawal paths. The command still needs
+to bind this context to the customer publication lifetime. Installed
+operator approval, public TLS and guest traffic remain unverified.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
