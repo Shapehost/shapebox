@@ -973,3 +973,14 @@ the approved cutoff remained and normal expiry left the failure flag at
 zero. The unexpected failure case used a simulated status in the unit
 test. The [operator procedure](../runbooks/alerts.md#shapeboxpreviewcertificateexpiring)
 distinguishes publication expiry from certificate renewal.
+
+At `ab598f677` the [command fixture](../../cmd/control-plane/customer_command_integration_test.go)
+closed the underlying loopback socket after a verified TLS handshake.
+The publication still had time remaining and its parent context was live.
+The serving function reported failure, closed the accepted connection
+and removed the preview form destination. The dashboard returned HTTP
+200. The metrics registry retained the reviewed cutoff, reported listener
+failure and stopped reporting a served certificate. This failure case
+ran in the test process. Separate child processes exercised normal expiry
+and SIGTERM. All three paths passed with PostgreSQL 16.16 and the race
+detector.
