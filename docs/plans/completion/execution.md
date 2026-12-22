@@ -5818,6 +5818,28 @@ A second process resumed the saved challenge without another ticket.
 The locked comparison used actual client bytes from private fixture
 storage. Installed custody, fresh helper authorization and apply remain open.
 
+## Qualified issuer restart on 17 December
+
+S04 at `46a01c60e` passed [the restarted issuer comparison](../../design/teardown-freshness.md#qualified-issuer-restart-on-17-december-2026).
+The issuer recomputed the enrollment digest in the snapshot that checks
+both administrators. Missing original custody stopped the comparison
+even with a qualified envelope. Independent installed custody and apply
+remain open.
+
+## Retained issuer selector on 17 December
+
+S04 at `9899435b8` passed [selector and restart checks](../../design/teardown-freshness.md#retained-issuer-selector-on-17-december-2026).
+The issuer refused incomplete inputs before requesting custody and
+withheld the response after file replacement. Independent recovery
+after supervisor loss and installed apply remain open.
+
+## Custodian digest on 17 December
+
+S04 at `2c218f9e1` verified [issuer restart after the publisher exited](../../design/teardown-freshness.md#custodian-digest-after-publisher-exit-on-17-december-2026).
+An independently republished file passed its local check and failed
+against the original custodian digest. The harness and custodian
+remained live. Installed recovery and apply remain open.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).

@@ -42,10 +42,12 @@ func openPairedAnchor(ctx context.Context, path string, pin [32]byte) (*pairedAn
 // recovering the reviewer and retains it through the final witness reply.
 // Neither the paths nor the locked review pin come from the requester.
 type pairedChallengeFiles struct {
-	record *pairedRecordFile
-	source pairedCustodyFiles
-	anchor *pairedAnchorFile
-	pair   *pairedCustodyRead
+	// Borrowed from the qualified issuer for the whole response.
+	selector *qualifiedSelectorFile
+	record   *pairedRecordFile
+	source   pairedCustodyFiles
+	anchor   *pairedAnchorFile
+	pair     *pairedCustodyRead
 }
 
 func (f *pairedChallengeFiles) read(ctx context.Context) ([32]byte, error) {
@@ -69,6 +71,9 @@ func (f *pairedChallengeFiles) bound() bool {
 		return false
 	}
 	a := f.anchor.pins
+	if f.selector != nil && (!f.selector.intact() || !f.selector.selector.matches(a)) {
+		return false
+	}
 	return f.record.expected == a.Expected && f.record.pin == a.RecordPin && f.source.Pin == a.ReferencePin && f.source.Observation == a.Expected
 }
 
@@ -85,16 +90,48 @@ func (f *pairedChallengeFiles) close() {
 	}
 }
 
+func (f *pairedChallengeFiles) enrollment() (teardownEnrollmentPin, bool) {
+	if f == nil || f.selector == nil || !f.bound() {
+		return teardownEnrollmentPin{}, false
+	}
+	return f.selector.selector.Enrollment, true
+}
+
+type qualifiedChallengeCustody interface {
+	pairedChallengeCustody
+	enrollment() (teardownEnrollmentPin, bool)
+}
+
+func (f *pairedChallengeFiles) qualified() bool { return f != nil && f.selector != nil }
+
 type pairedChallengeCustody interface {
+	qualified() bool
 	read(context.Context) ([32]byte, error)
 	intact(pairedRevalidation, [32]byte) bool
 }
 
+func (r pairedRevalidation) answerHeldPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.PairedPlan, files pairedChallengeCustody) (teardownproof.PairedRevalidation, []byte, error) {
+	return r.answerHeldObservation(ctx, issuer, reader, authority, source, key, sign, nonce, plan, files, nil)
+}
+
+// Keep the qualified domain mandatory even for an empty review. The issuer
+// rechecks the enrollment and client against its pinned SQL snapshot.
+func (r pairedRevalidation) answerHeldQualifiedPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.PairedPlan, files qualifiedChallengeCustody, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
+	if files == nil || !client.Valid() {
+		return teardownproof.PairedRevalidation{}, nil, ErrConflict
+	}
+	pin, ok := files.enrollment()
+	if !ok || pin.InstallPlanSHA256 != r.pins.Scope.InstallPlanSHA256 {
+		return teardownproof.PairedRevalidation{}, nil, ErrConflict
+	}
+	return r.answerHeldObservation(ctx, issuer, reader, authority, source, key, sign, nonce, plan, files, &qualifiedPlanReview{pin: pin, client: client})
+}
+
 // The last witness call can block after the fourth read. Check the original
 // file identities and the signed window again before releasing any signature.
-func (r pairedRevalidation) answerHeldPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.PairedPlan, files pairedChallengeCustody) (teardownproof.PairedRevalidation, []byte, error) {
+func (r pairedRevalidation) answerHeldObservation(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.PairedPlan, files pairedChallengeCustody, qualified *qualifiedPlanReview) (teardownproof.PairedRevalidation, []byte, error) {
 	var zero teardownproof.PairedRevalidation
-	if files == nil || ctx == nil || sign == nil {
+	if files == nil || ctx == nil || sign == nil || files.qualified() != (qualified != nil) {
 		return zero, nil, ErrConflict
 	}
 	// The sixth witness reply follows the last pre-sign custody read.
@@ -108,7 +145,7 @@ func (r pairedRevalidation) answerHeldPlan(ctx context.Context, issuer, reader *
 		}
 		return sign(ctx, message)
 	}
-	got, sig, err := r.answerPlan(ctx, issuer, reader, authority, source, key, guarded, nonce, plan, files.read)
+	got, sig, err := r.answerObservation(ctx, issuer, reader, authority, source, key, guarded, nonce, &plan, files.read, qualified)
 	if err != nil || got != r.expected || !live(ctx) {
 		return zero, nil, ErrConflict
 	}

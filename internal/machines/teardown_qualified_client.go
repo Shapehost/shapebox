@@ -15,8 +15,8 @@ import (
 // snapshot. ReconcileTicket independently verifies the original certificate
 // and CSR. Here the same leaf and challenge must still be selected. Historical
 // agreement neither renews a qualification nor authorizes a live connection.
-func checkTeardownQualifiedClient(ctx context.Context, tx *sql.Tx, pin teardownEnrollmentPin, want teardownproof.QualifiedClient) error {
-	if ctx == nil || tx == nil || assignmentReviewExpired(ctx) || !want.Valid() ||
+func checkTeardownQualifiedClient(ctx context.Context, tx *sql.Tx, pin teardownEnrollmentPin, want teardownproof.QualifiedClient, enrollment [32]byte) error {
+	if ctx == nil || tx == nil || enrollment == [32]byte{} || assignmentReviewExpired(ctx) || !want.Valid() ||
 		pin.NodeID != want.NodeID || pin.Certificate != want.Certificate || pin.CSRSHA256 != hex.EncodeToString(want.CSR[:]) ||
 		pin.ChallengeID != want.ChallengeID || pin.GenerationSHA256 != want.GenerationSHA256 || pin.ReceiptSHA256 != want.ReceiptSHA256 ||
 		!commandHash.MatchString(pin.InstallPlanSHA256) || !commandID.MatchString(pin.TicketID) || !reviewIdentity.MatchString(pin.Issuer) ||
@@ -24,10 +24,13 @@ func checkTeardownQualifiedClient(ctx context.Context, tx *sql.Tx, pin teardownE
 		return ErrConflict
 	}
 
-	var raw []byte
+	var raw, poolHash, requestHash []byte
+	var ticketExpires, consumed time.Time
 	var issued, expires, accepted, validUntil time.Time
 	err := tx.QueryRowContext(ctx, `
- SELECT q.receipt,q.issued_at,q.expires_at,q.accepted_at,q.valid_until
+ SELECT q.receipt,q.issued_at,q.expires_at,q.accepted_at,q.valid_until,
+ pg_catalog.sha256(pg_catalog.convert_to(t.pool,'UTF8')),
+ pg_catalog.sha256(pg_catalog.convert_to(t.idempotency_key,'UTF8')),t.expires_at,t.consumed_at
  FROM nodes n
  JOIN enrollment_tickets t ON t.node_id=n.id AND t.reserved_node_id=n.id AND t.pool=n.pool
  JOIN node_certificates c ON c.node_id=n.id AND c.fingerprint=n.cert_fingerprint
@@ -49,12 +52,22 @@ func checkTeardownQualifiedClient(ctx context.Context, tx *sql.Tx, pin teardownE
  AND NOT EXISTS (SELECT FROM node_qualification_anchors a WHERE a.node_id=n.id
      AND (a.challenge_id=q.id OR a.accepted_at>=q.accepted_at))`,
 		want.NodeID, want.Sequence, want.Certificate[:], pin.TicketID, pin.Issuer, pin.TTLSeconds, want.CSR[:],
-		want.ChallengeID, want.Epoch, want.GenerationSHA256, want.ReceiptSHA256, want.RequestKeySHA256[:]).Scan(&raw, &issued, &expires, &accepted, &validUntil)
+		want.ChallengeID, want.Epoch, want.GenerationSHA256, want.ReceiptSHA256, want.RequestKeySHA256[:]).
+		Scan(&raw, &issued, &expires, &accepted, &validUntil, &poolHash, &requestHash, &ticketExpires, &consumed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrConflict
 	}
 	if err != nil {
 		return err
+	}
+	// The selected node is unrevoked in this snapshot. Compare the ticket
+	// with the digest both administrators approved for this installation.
+	if len(poolHash) != 32 || len(requestHash) != 32 {
+		return ErrConflict
+	}
+	digest, err := pin.enrollmentDigestFromTicket([32]byte(poolHash), [32]byte(requestHash), ticketExpires, consumed, false)
+	if err != nil || digest != enrollment {
+		return ErrConflict
 	}
 	var receipt hostruntime.Receipt
 	if issued.UnixMicro() != want.IssuedMicros || expires.UnixMicro() != want.ExpiresMicros ||

@@ -45,9 +45,19 @@ func (p teardownEnrollmentPin) enrollmentDigest(ctx context.Context, nodes *enro
 	}
 	if assignmentReviewExpired(ctx) || receipt.Status != "consumed" || !receipt.CSRMatched ||
 		receipt.ReservedNodeID != p.NodeID || receipt.TicketID != p.TicketID || receipt.CertificateSHA256 != hex.EncodeToString(p.Certificate[:]) ||
-		!receipt.CancelledAt.IsZero() || receipt.CancellationReason != "" || !receipt.ExpiresAt.Equal(want.ExpiresAt) ||
-		receipt.ConsumedAt.IsZero() || receipt.ConsumedAt.Before(want.ExpiresAt.Add(-want.TTL)) || !receipt.ConsumedAt.Before(want.ExpiresAt) {
+		!receipt.CancelledAt.IsZero() || receipt.CancellationReason != "" || !receipt.ExpiresAt.Equal(want.ExpiresAt) {
 		return zero, ErrConflict
+	}
+	return p.enrollmentDigestFromTicket(sha256.Sum256([]byte(want.Pool)), sha256.Sum256([]byte(want.RequestKey)),
+		receipt.ExpiresAt, receipt.ConsumedAt, receipt.NodeRevoked)
+}
+
+// Use the same signed fields during reconciliation and the issuer's SQL
+// comparison. Only hashes of the pool and request key leave that snapshot.
+func (p teardownEnrollmentPin) enrollmentDigestFromTicket(poolHash, requestHash [32]byte, expires, consumed time.Time, revoked bool) ([32]byte, error) {
+	if p.TTLSeconds < 60 || p.TTLSeconds > 3600 || expires.IsZero() || consumed.IsZero() ||
+		consumed.Before(expires.Add(-time.Duration(p.TTLSeconds)*time.Second)) || !consumed.Before(expires) {
+		return [32]byte{}, ErrConflict
 	}
 	// PostgreSQL instants have microsecond precision. A later revocation
 	// requires a fresh review even though the historical certificate remains.
@@ -56,9 +66,9 @@ func (p teardownEnrollmentPin) enrollmentDigest(ctx context.Context, nodes *enro
 		PoolSHA256, RequestSHA256     [32]byte
 		ExpiresMicros, ConsumedMicros int64
 		Revoked                       bool
-	}{p, sha256.Sum256([]byte(want.Pool)), sha256.Sum256([]byte(want.RequestKey)), receipt.ExpiresAt.UnixMicro(), receipt.ConsumedAt.UnixMicro(), receipt.NodeRevoked})
+	}{p, poolHash, requestHash, expires.UnixMicro(), consumed.UnixMicro(), revoked})
 	if err != nil {
-		return zero, err
+		return [32]byte{}, err
 	}
 	return sha256.Sum256(append([]byte("shapebox/installation-enrollment/v1\x00"), raw...)), nil
 }

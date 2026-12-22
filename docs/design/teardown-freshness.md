@@ -638,3 +638,97 @@ enrolled bytes before unlocking. The helper replayed a recorded grant.
 A fresh authorization from the installed helper and control plane,
 direct review of the service's own saved state and installed apply remain
 open. No retained installation took part.
+
+## Qualified issuer restart on 17 December 2026
+
+At `46a01c60e` the issuer recomputed the approved enrollment digest in
+the same repeatable-read snapshot as the qualified client comparison and
+the two administrator checks. It used the original installation pin, the
+ticket pool and request key hashes, expiry and consumption times and the
+unrevoked node state. The client's qualification request key is separate
+from the ticket request key. Replacing an accepted qualification within
+the same epoch still required a new enrollment digest.
+
+In the cold joint test, a new process received the enrollment pin through
+a separate supervisor descriptor. The challenge carried the client's
+public observation. The supervisor checked the original plan commitment
+on each scope read. The issuer reopened the qualified custody envelope,
+reference, anchor and signed export. A successful answer required ten
+witness challenges and six custody scope requests. The Linux reviewer
+verified the qualified response while holding the original DATA lock.
+
+The test refused a missing enrollment, client or original custody file,
+a changed client sequence and administrator demotion. Replacing the
+reference before signing, losing the envelope after signing or changing
+the installation at the last scope check prevented disclosure. Restoring
+the original evidence allowed a new challenge.
+
+PostgreSQL 16.16 passed three shuffled race runs of the qualified client
+test with 21 negative cases per run. Separate race tests passed for
+enrollment, paired history, issuer restart and ordinary handoff.
+All six joint tests passed in 48.597 seconds with race detection on the
+PostgreSQL side. Linux ARM64 integration vet, historical qualification
+reader checks, four administrator guards and two message tests passed.
+
+The fixture supervisor still provisioned the trust selector. The real
+deployment needs independent custody and a fresh check through installed
+apply. No inventory-backed apply or archive change was authorized.
+
+## Retained issuer selector on 17 December 2026
+
+At `9899435b8`, the qualified issuer reads its custodian key,
+installation, challenge, enrollment and anchor digest from a canonical
+private file of at most 4096 bytes. The supervisor supplies the expected
+digest separately from the request. The issuer holds the file and its
+directory through signing and the final witness reply.
+
+Previously the supervisor supplied the enrollment in memory. Selecting
+legacy mode solely by the absence of a file and client would allow a
+qualified restart to enter legacy handling. The fixture now retains the
+mode at bootstrap. Omitting both inputs, either input, the path or the
+digest caused refusal before any custody query. A missing file or wrong
+digest also stopped the exchange. Replacing the file with identical
+bytes at the sixth or tenth witness request prevented a response.
+Restoring the original file allowed a fresh challenge.
+
+Three shuffled race runs passed for the selector codec, anchor comparison
+and file lifecycle. All six joint tests passed in 62.983 seconds with
+race detection on the PostgreSQL side. Four PostgreSQL 16.16 race tests
+passed for enrollment digest, paired enrollment history, ordinary handoff
+and issuer restart. Linux ARM64 integration vet, four administrator
+guards and both paired message tests passed.
+
+The fixture supervisor still holds the independent digest. Recovery
+after losing that supervisor and custody on an installed host remain
+unverified. Each original installation still requires its own two
+administrators and a fresh check of the signed export and unchanged
+history under the DATA lock before apply. No apply was exercised.
+
+## Custodian digest after publisher exit on 17 December 2026
+
+At `2c218f9e1` the disposable custodian derived the selector once from
+the enrollment and the original installation anchor. A separate process
+wrote the canonical file, synced the file and directory and exited. The
+test harness discarded the publication bytes and cleared the enrollment
+pointer. Each new qualified issuer read the expected 32-byte digest
+through a separate pipe whose only writer was the surviving custodian.
+The supervisor supplied the path and scheduled one read per process.
+
+A second publisher changed the certificate digest and produced another
+canonical file that passed its own local digest check. The issuer refused
+that file before the first scope request. Empty, truncated and incorrect
+digests also stopped the exchange. A fresh challenge with the original
+file succeeded. The existing pre-sign and final witness substitution
+checks still ran.
+
+The six joint tests passed in 50.611 seconds with race detection on the
+PostgreSQL side. Four separate PostgreSQL 16.16 race tests passed for
+issuer restart, enrollment digest, paired history and ordinary handoff.
+Linux ARM64 integration vet, four administrator guards and the two
+paired message tests passed.
+
+This covers publisher exit and serial issuer restarts. The harness
+still selected the descriptors and provided the initial enrollment.
+The custodian, witness and harness survived. Recovery after losing
+them, installed key custody and fresh authorization at apply remain
+open. No retained archive was needed.

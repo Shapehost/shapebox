@@ -40,14 +40,42 @@ func TestTeardownQualifiedClient(t *testing.T) {
 		IssuedMicros: q.IssuedAt.UnixMicro(), ExpiresMicros: q.ExpiresAt.UnixMicro(),
 		AcceptedMicros: a.AcceptedAt.UnixMicro(), ValidUntilMicros: a.ValidUntil.UnixMicro(),
 	}
-	check := func(t *testing.T, pin teardownEnrollmentPin, client teardownproof.QualifiedClient, accept bool) {
+	// Reconcile the consumed ticket against the selected SQL receipt outside
+	// the read transaction used for each independent client comparison.
+	digestFor := func(pin teardownEnrollmentPin) [32]byte {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		must(err)
+		defer tx.Rollback()
+		generation, receipt, err := teardownQualification(ctx, tx, pin.NodeID, pin.GenerationSHA256, pin.ChallengeID)
+		must(err)
+		must(tx.Commit())
+		evidence := teardownInventoryEvidence{
+			qualificationNode: pin.NodeID, qualificationChallenge: pin.ChallengeID,
+			Generation: generation, QualificationReceiptSHA256: receipt,
+		}
+		scope := teardownReviewScope{
+			Schema: teardownFixtureSchema(ctx, n.store), Actor: pin.Issuer, NodeID: pin.NodeID,
+			GenerationSHA256: pin.GenerationSHA256, QualificationChallengeID: pin.ChallengeID,
+			InstallPlanSHA256: pin.InstallPlanSHA256, Challenge: strings.Repeat("c", 64),
+			Snapshot: 1, Key: [32]byte{1}, Installation: n.installation,
+		}
+		digest, err := pin.enrollmentDigest(ctx, n.nodes, n.want, scope, &evidence)
+		must(err)
+		if digest == [32]byte{} {
+			t.Fatal("empty enrollment digest")
+		}
+		return digest
+	}
+	original := digestFor(n.pin)
+	check := func(t *testing.T, pin teardownEnrollmentPin, client teardownproof.QualifiedClient, enrollment [32]byte, accept bool) {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		err = checkTeardownQualifiedClient(ctx, tx, pin, client)
+		err = checkTeardownQualifiedClient(ctx, tx, pin, client, enrollment)
 		if accept && err != nil || !accept && !errors.Is(err, ErrConflict) {
 			t.Fatalf("expected match %t, got %v", accept, err)
 		}
@@ -55,11 +83,17 @@ func TestTeardownQualifiedClient(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check(t, n.pin, want, true)
-	for _, name := range []string{"node", "challenge", "generation", "receipt", "certificate", "CSR", "request key", "sequence", "epoch", "issued", "expires", "accepted", "valid until", "ticket", "issuer", "TTL", "relabelled certificate", "relabelled CSR"} {
+	check(t, n.pin, want, original, true)
+	for _, name := range []string{"node", "challenge", "generation", "receipt", "certificate", "CSR", "request key", "sequence", "epoch", "issued", "expires", "accepted", "valid until", "ticket", "issuer", "TTL", "relabelled certificate", "relabelled CSR", "missing enrollment", "changed enrollment", "changed install plan"} {
 		t.Run(name, func(t *testing.T) {
-			c, p := want, n.pin
+			c, p, digest := want, n.pin, original
 			switch name {
+			case "missing enrollment":
+				digest = [32]byte{}
+			case "changed enrollment":
+				digest[0] ^= 1
+			case "changed install plan":
+				p.InstallPlanSHA256 = strings.Repeat("b", 64)
 			case "node":
 				c.NodeID = strings.Repeat("1", 32)
 			case "challenge":
@@ -99,15 +133,15 @@ func TestTeardownQualifiedClient(t *testing.T) {
 				c.CSR[0] ^= 1
 				p.CSRSHA256 = hex.EncodeToString(c.CSR[:])
 			}
-			check(t, p, c, false)
+			check(t, p, c, digest, false)
 		})
 	}
 	// Advance the actual sequence without changing the generation or epoch.
 	current, err := n.nodes.Heartbeat(ctx, n.cert, 2, []byte(`{"host_generation_sha256":"`+want.GenerationSHA256+`"}`))
 	must(err)
-	check(t, n.pin, want, false)
+	check(t, n.pin, want, original, false)
 	want.Sequence = current.Sequence
-	check(t, n.pin, want, true)
+	check(t, n.pin, want, original, true)
 
 	// Replace the selected challenge using normal acceptance. No mutation
 	// of the old receipt or its historical enrollment is required.
@@ -122,14 +156,16 @@ func TestTeardownQualifiedClient(t *testing.T) {
 	receipt.CompletedAt = receipt.StartedAt.Add(time.Millisecond)
 	accepted, err := n.nodes.AcceptQualification(ctx, n.cert, receipt)
 	must(err)
-	check(t, n.pin, want, false)
+	check(t, n.pin, want, original, false)
 	pin := n.pin
 	pin.ChallengeID, pin.ReceiptSHA256 = next.ID, accepted.ReceiptSHA256
 	want.RequestKeySHA256 = sha256.Sum256([]byte(strings.Repeat("4", 32)))
 	want.ChallengeID, want.ReceiptSHA256 = pin.ChallengeID, pin.ReceiptSHA256
 	want.IssuedMicros, want.ExpiresMicros = next.IssuedAt.UnixMicro(), next.ExpiresAt.UnixMicro()
 	want.AcceptedMicros, want.ValidUntilMicros = accepted.AcceptedAt.UnixMicro(), accepted.ValidUntil.UnixMicro()
-	check(t, pin, want, true)
+	check(t, pin, want, original, false)
+	renewed := digestFor(pin)
+	check(t, pin, want, renewed, true)
 	must(n.nodes.Revoke(ctx, "admin", want.NodeID))
-	check(t, pin, want, false)
+	check(t, pin, want, renewed, false)
 }
