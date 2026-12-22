@@ -927,3 +927,20 @@ disabled the newer-acceptance and anchor exclusions. Exactly those two
 cases then accepted conflicting history and failed the test. This covers
 synthetic history only. Installed review under the original DATA lock
 and authorization through apply remain open.
+
+## Installation approval isolation on 22 December 2026
+
+At `b28c2afa3` the [two-administrator test](../../internal/machines/teardown_inventory_approval_integration_test.go)
+held the signed inventory, plan, assignment history and two administrator
+keys constant. A second synthetic installation used different DATA,
+intent, completion and enrollment digests. The same administrators signed
+each statement separately. Each pair verified only for its own installation.
+Both directions rejected a transferred pair and either mixed pair.
+The prior-plan, unassigned-owner and empty-inventory refusals also passed
+in a seven-test race run with PostgreSQL 16.16.
+
+This isolates approval verification. It does not assign the same history
+to two installations or demonstrate two installed releases. Each history
+still needs independent attribution under its original DATA lock and a
+fresh control-plane check of both administrators and unchanged history
+before apply. Unassigned history blocks teardown. No archive was changed.
