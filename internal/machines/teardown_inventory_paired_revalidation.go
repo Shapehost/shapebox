@@ -82,7 +82,7 @@ func (r pairedRevalidation) verify(ctx context.Context, issuer, reader *Store, a
 }
 
 func (r pairedRevalidation) answer(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
-	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, nil, nil)
+	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, nil, nil, nil)
 }
 
 // The supervisor retains the original commitment outside the node's
@@ -93,13 +93,25 @@ type pairedPlanCustody func(context.Context) ([32]byte, error)
 // The issuer compares all nine fields against the first locked review.
 // The node must still verify the plan, request and graph locally.
 func (r pairedRevalidation) answerPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.PairedPlan, custody pairedPlanCustody) (teardownproof.PairedRevalidation, []byte, error) {
-	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, &plan, custody)
+	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, &plan, custody, nil)
+}
+
+// These inputs must come from the original installation review and a
+// separate locked client observation. A qualified challenge never falls
+// back to the initial-enrollment signing domain.
+type qualifiedPlanReview struct {
+	pin    teardownEnrollmentPin
+	client teardownproof.QualifiedClient
+}
+
+func (r pairedRevalidation) answerQualifiedPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.PairedPlan, custody pairedPlanCustody, review qualifiedPlanReview) (teardownproof.PairedRevalidation, []byte, error) {
+	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, &plan, custody, &review)
 }
 
 // Compare the full witnessed history, export row and reconstructed bytes
 // before and after signing. The signer is external to the SQL transactions.
 // A reply attests one observation and never consumes or releases an export.
-func (r pairedRevalidation) answerObservation(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan *teardownproof.PairedPlan, custody pairedPlanCustody) (teardownproof.PairedRevalidation, []byte, error) {
+func (r pairedRevalidation) answerObservation(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan *teardownproof.PairedPlan, custody pairedPlanCustody, qualified *qualifiedPlanReview) (teardownproof.PairedRevalidation, []byte, error) {
 	var zero teardownproof.PairedRevalidation
 	p, expected := r.pins, r.expected
 	if sign == nil || key == [32]byte{} || key == p.Scope.Key || key == r.witness || key == p.Keys[0] || key == p.Keys[1] {
@@ -112,6 +124,9 @@ func (r pairedRevalidation) answerObservation(ctx context.Context, issuer, reade
 	var message []byte
 	var commitment [32]byte
 	if plan == nil {
+		if qualified != nil {
+			return zero, nil, ErrConflict
+		}
 		message, err = expected.Message(nonce)
 	} else {
 		install := p.Scope.Installation
@@ -119,11 +134,20 @@ func (r pairedRevalidation) answerObservation(ctx context.Context, issuer, reade
 			plan.PlanFile != install.PlanFile || plan.Intent != install.Intent || plan.Complete != install.Complete || plan.DataIdentity != install.DataIdentity {
 			return zero, nil, ErrConflict
 		}
-		commitment, err = expected.PlanCommitment(*plan)
+		if qualified != nil {
+			checked.qualified = qualified
+			commitment, err = expected.QualifiedPlanCommitment(*plan, qualified.client)
+		} else {
+			commitment, err = expected.PlanCommitment(*plan)
+		}
 		if err != nil || commitment == [32]byte{} {
 			return zero, nil, ErrConflict
 		}
-		message, err = expected.PlanMessage(*plan, nonce)
+		if qualified != nil {
+			message, err = expected.QualifiedPlanMessage(*plan, qualified.client, nonce)
+		} else {
+			message, err = expected.PlanMessage(*plan, nonce)
+		}
 	}
 	if err != nil || !teardownExportLive(ctx, checked.issued, checked.expires, time.Now().Unix()) {
 		return zero, nil, ErrConflict

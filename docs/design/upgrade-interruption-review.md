@@ -660,3 +660,236 @@ passed 26 cases, each three times on Linux ARM64. Eleven tests passed
 three shuffled runs without skips. Both vet checks passed. The fixtures
 used regular files and simulated services, freezer operations and host
 observations. No installed unit was stopped, frozen or restarted.
+
+## Forward freezer control on 17 December 2026
+
+At `5ffd73ad6` the [private adapter](../../internal/serviceinstall/upgrade_forward_workspace_linux.go)
+checks the original unified cgroup mount, installed executable, PID,
+start time and supervisor membership. The caller must independently
+exclude competing writers for the entire operation and supply fresh
+ownership checks. No installed caller supplies this authority yet.
+
+The [descriptor checks](../../internal/serviceinstall/upgrade_freezer_pin_linux.go)
+compare the helper group, request and event files with fresh lookups
+under the pinned root. The [controller](../../internal/serviceinstall/upgrade_freezer_control_linux.go)
+requires a thawed group with no pending request. It attempts one write,
+then waits for the matching event before inventory. Cleanup has a
+separate deadline. A failed freeze write may have taken effect, so
+cleanup can clear a still-pending request only with fresh ownership,
+the original DATA lock, intact intent and unchanged journal. Neither
+a retained intent nor a frozen event identifies the writer.
+
+The first publication test exposed a clock gap. A grant that expired
+during the ownership check could reach publication. The corrected
+[binding](../../internal/serviceinstall/upgrade_freeze_binding_linux.go)
+samples the wall clock again while retaining the original monotonic
+deadline. It checks the grant before publication and before freezing.
+Expiry alone still allows verified cleanup and blocks forward progress.
+
+All 14 selected tests passed three shuffled runs on Linux ARM64 without
+skips. Each run covered [31 descriptor cases](../../internal/serviceinstall/upgrade_freezer_pin_linux_test.go),
+[27 transition cases](../../internal/serviceinstall/upgrade_freezer_control_linux_test.go)
+and [15 journal cases](../../internal/serviceinstall/upgrade_freezer_binding_linux_test.go).
+Both vet configurations passed. The tests used regular files, real
+fixture locks and simulated kernel events and ownership. No live freezer
+was touched. Exclusive service control, kernel behavior, recovery after
+process loss and installed upgrade and rollback remain unverified.
+
+## Loss of freezer ownership on 17 December 2026
+
+At `3ca93ed8e` the [controller](../../internal/serviceinstall/upgrade_freezer_control_linux.go)
+permanently gives up its claim for this attempt if ownership verification
+fails, the request contradicts the expected value or the state read fails.
+A later matching request could belong to another writer. The controller
+must leave it untouched for recovery. Cancellation while waiting for an event
+still permits a fresh bounded cleanup check. If cancellation interrupts
+an ownership check and the verifier returns an error, the attempt loses
+thaw authority. Leave the request in place for operator recovery.
+After a potentially blocking ownership check the controller reads the
+request and event again.
+
+Fourteen Linux ARM64 tests passed three shuffled runs without skips.
+The 29 controller cases included a transient verification failure and
+a request that disappeared and returned. Neither permitted thaw.
+The 19 binding cases included independent request and event changes at
+publication and final review. Both vet configurations passed.
+
+The fixtures simulated kernel state. Sampling cannot detect another
+writer who changes and restores state between reads. An installed caller
+must independently exclude other writers throughout the attempt and
+cleanup. Installed interruption and rollback remain open.
+
+## Stopped services during rollback review on 17 December 2026
+
+At `7cadeb3fd`, the [locked diagnostic](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+combines the authenticated rollback intent, original and target agents
+and backup comparison with simultaneous requirements for both stopped
+services. The previous resource diagnostic requires a running helper
+and cannot establish this condition.
+
+The [unit reader](../../internal/serviceinstall/upgrade_rollback_units_linux.go)
+requires loaded, inactive and dead units with the expected fragments
+and enablement. A pending job, activation source, drop-in, main process
+or control process blocks review. Managed forwarding must remain active
+and exited. Each observation needs a positive state transition timestamp.
+Missing history after a reload prevents a match.
+
+The [cgroup reader](../../internal/serviceinstall/upgrade_rollback_groups_linux.go)
+requires the same unified hierarchy and a thawed system slice. Each
+retained group must be empty and thawed, without a pending freeze or
+child groups. An empty systemd group path requires absence of the group
+itself under the verified parent. The reviewer compares boot, transition
+times and directory identities across the file scan and confirms the
+files again after the second observation. Failure withholds all forms.
+
+Ten selected Linux ARM64 tests passed three shuffled runs without
+skips. Each run included 37 unit cases, 37 group cases and 46 locked
+backup cases. The latter covered a restart, a boot change, a displaced
+group, a queued job, loss of the DATA lock and late file replacement.
+Default and integration vet passed on Linux ARM64.
+
+The tests used synthetic systemd responses and regular files on
+disposable storage. They exercised the observation inside the locked
+review. The installed entry point and real cgroup behavior remain
+unverified. Sampling cannot establish exclusive service ownership.
+No unit was changed and no rollback was attempted.
+
+## Final rollback comparison on 17 December 2026
+
+At `980836be6` the [rollback diagnostic](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+retains the first unit, cgroup and file observations until the journal
+and release identities have been checked again. It samples both
+services and their groups a third time, compares the live files and
+backups against the first scan, then repeats the journal, release
+and DATA checks. All three samples share the review deadline.
+
+The [directory checks](../../internal/serviceinstall/upgrade_rollback_roots_linux.go)
+compare held directories with newly opened protected paths, including
+mount IDs. The caller still chooses and protects the backup directory.
+The installed wrapper also checks the cgroup hierarchy and verifies
+the original exclusive DATA lock after checking the paths.
+
+Twelve Linux ARM64 tests passed three shuffled runs without skips.
+Each run included 18 directory cases and 56 locked backup cases.
+Ten cases disrupted the final sample. Replacing a backup, a live
+unit, the rollback intent or the target agent with identical bytes
+withheld the result. A reboot, changed service timestamp, queued job,
+different cgroup, lost lock or cancellation also withheld it.
+Both vet configurations passed.
+
+The tests used disposable files and injected unit and group observations.
+They did not run the installed wrapper against live services. Sampling
+cannot rule out a change reversed between reads. Exclusive ownership,
+installed interruption and rollback evidence remain open.
+
+## Linux host observations on 17 December 2026
+
+The read-only host tests ran three times as an unprivileged user on
+Linux ARM64 with systemd 255. The [unit test](../../internal/serviceinstall/upgrade_rollback_units_host_linux_test.go)
+used the same command and parser as the installed diagnostic. It read
+an inactive enabled service and an active exited oneshot. A timer
+triggering the third service prevented acceptance. Only a separate
+in-memory control removed the timer field.
+
+The [cgroup test](../../internal/serviceinstall/upgrade_rollback_cgroup_host_linux_test.go)
+read the real unified root and system slice twice. Neither Shapebox
+group existed. A different device and each claim of a present group
+were rejected. No cgroup was created, frozen or removed.
+
+To repeat on a compatible Ubuntu test host, check the three expected
+unit states in the test first. Do not change service state to match
+the fixture.
+
+```sh
+SHAPEBOX_TEST_ROLLBACK_HOST_READS=1 go test -tags integration -count=3 -v \
+  -run '^TestRollbackHost(Groups|Units)$' ./internal/serviceinstall
+```
+
+The [isolated entry test](../../internal/serviceinstall/upgrade_rollback_entry_linux_test.go)
+used a separate container with no network or systemd. The read-only
+root had private temporary mounts for the installed paths. A synthetic
+rollback intent and two release files passed the file comparison.
+The stopped-service diagnostic refused the wrong directory before
+any issuer reads. With the correct paths it made four issuer reads
+and withheld all results. The test checked the DATA lock, journal,
+releases, backups and live files again after refusal.
+
+Run `bash scripts/lab/rollback-entry-test.sh CONTEXT` with a local
+Docker context and the pinned Alpine image already present. The
+[runner](../../scripts/lab/rollback-entry-test.sh) streams only the
+test binary and removes the container on exit.
+
+Neither test ran a Shapebox service. An installed interruption with
+exclusive service ownership, real backup custody, rollback and
+generation verification after restart remains open.
+
+## Excluding forwarding recovery during rollback review
+
+Forwarding preparation and recovery use the configuration directory
+lock. They can run independently of the DATA lock. Recovery expects
+inactive services, so stopping the services alone leaves this operation
+available during rollback review.
+
+The [stopped rollback reviewer](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+checks the existing DATA lock and takes the configuration lock on a
+fresh descriptor before the first issuer challenge. Contention returns
+a recovery refusal immediately. The reviewer keeps the lock through
+the final checks, verifies the caller's directory and the locked
+descriptor against the protected path and mount, and checks the original
+directory stamp and exclusive lock. It closes only its own descriptor
+on return. Keep this review offline. A boot unit that prepares forwarding
+would also encounter contention during review.
+
+In the [isolated Linux test](../../internal/serviceinstall/upgrade_rollback_entry_linux_test.go)
+a competing configuration lock caused refusal before any issuer read.
+During both issuer challenges the forwarding preparation and recovery
+entry points encountered lock contention using a separate DATA root.
+The original configuration digest survived and a new caller acquired
+the lock after refusal. The [directory tests](../../internal/serviceinstall/upgrade_rollback_config_linux_test.go)
+also covered a lost or downgraded lock, directory replacement, changed
+contents and loss of the original pin.
+
+This excludes cooperating forwarding operations during review. It does
+not control direct service manager commands, namespace changes or other
+writers. The caller still needs exclusive service control. The diagnostic
+grants no permission to restore or start services.
+
+## Service checks after file confirmation on 17 December 2026
+
+At `8900ddd91` the [rollback diagnostic](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+takes a fourth sample of both units and cgroups after confirming the
+backup and live files. It compares this sample with the first under
+the original deadline. The journal, release and DATA checks still run
+after the last service observation.
+
+The [fixture](../../internal/serviceinstall/upgrade_backup_forms_linux_test.go)
+changed the helper transition timestamp or group identity at the fourth
+sample. It also dropped the DATA lock or cancelled the context during
+the last group read. Each case returned a recovery refusal with no file
+results. All 60 locked backup cases passed three shuffled Linux ARM64
+runs. Unit and group observations were synthetic. A transition that
+begins after sampling still requires exclusive service control.
+
+## Cooperating service operations on 17 December 2026
+
+At `9bfb8177d` [installation and replay](../../internal/serviceinstall/apply.go),
+[teardown writers](../../internal/nodeteardown/apply_linux.go) and
+[stopped rollback review](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+take an exclusive nonblocking lock on the system unit directory after
+DATA. The diagnostic then locks the forwarding configuration directory.
+It compares the caller's pins with independently locked descriptors and
+checks the mount, directory identity and exclusive lock at each root
+check. DATA and configuration still require mode 0700.
+
+In the isolated rollback fixture an installer using another DATA root
+blocked review before the first issuer read. Conversely, both issuer
+challenges found the unit and configuration locks held. A competing
+installer released its own DATA lock after refusal. Both shared paths
+were available after the diagnostic refused for missing systemd.
+The teardown fixture checked contention before a fresh write and on
+resume, exclusive ownership before the receipt, release after interruption
+and success, and read-only checks during contention.
+
+These locks coordinate callers sharing the same directory inode.
+Direct systemd commands, other writers and mount changes still require
+external control. Installed rollback remains unverified.

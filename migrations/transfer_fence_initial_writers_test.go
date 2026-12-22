@@ -118,7 +118,7 @@ var transferInitialWriters = map[string]string{
  U:completeTransitionCleanup U:completeTransitionResume U:completeTransitionTerminal
  U:deleteDamagedCheckpointMachine U:requestTransitionCleanup U:resumeTx U:suspendTx`,
 	"preview_routes": `
- D:pruneSessionBatch I:CreatePreview U:CompletePreviewDiscovery U:PreviewDiscovery U:RevokePreview
+ D:pruneSessionBatch I:createPreviewRoute U:finishPreviewDiscovery U:issuePreviewDiscovery U:revokePreview
  U:retireMachineSessions`,
 	"publication_restore_aborts": `
  I:requestPublicationRestoreAbort U:CompletePublicationRestoreAbort U:DrainPublicationRestoreAbort

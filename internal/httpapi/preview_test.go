@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/previeworigin"
 	"github.com/shapehost/shapebox/internal/previewrelay"
+	"github.com/shapehost/shapebox/internal/streamlimit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,5 +84,43 @@ func TestPreviewReferrerPolicyOnlyEnabledDocuments(t *testing.T) {
 				t.Fatalf("enabled=%v path=%s status=%d policy=%s", enabled, path, w.Code, w.Header().Get("Referrer-Policy"))
 			}
 		}
+	}
+}
+
+func TestPreviewRelayStartup(t *testing.T) {
+	ctx := t.Context()
+	policy, err := previeworigin.New("https://console.control.test", "https://apps.preview.test:9443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{
+		secure: true, origin: policy.DashboardOrigin(), machines: &machines.Store{},
+		shares: streamlimit.DefaultShares(),
+		revocations: &nodeRevocations{load: func(context.Context) ([][32]byte, bool, error) {
+			return nil, true, nil
+		}},
+	}
+	b := previewrelay.New(ctx)
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if EnableCustomerPreviewRelay(h, b, ctx, &policy, nil) == nil ||
+		EnablePreviewRelay(h, b, stopped, &policy) == nil ||
+		EnablePreviewRelay((*Handler)(nil), b, ctx, &policy) == nil {
+		t.Fatal("invalid startup accepted")
+	}
+	if h.previewBroker != nil || h.previewPolicy != nil || h.previewContext != nil ||
+		h.previewControlSlots != nil || h.previewDataSlots != nil || h.previewManagementSlots != nil {
+		t.Fatal("failed startup configured a relay")
+	}
+	if err := EnablePreviewRelay(h, b, ctx, &policy); err != nil {
+		t.Fatal(err)
+	}
+	want := policy
+	policy = previeworigin.Policy{}
+	if *h.previewPolicy != want {
+		t.Fatal("startup retained mutable caller policy")
+	}
+	if EnablePreviewRelay(h, b, ctx, &want) == nil {
+		t.Fatal("replaced existing shared relay")
 	}
 }

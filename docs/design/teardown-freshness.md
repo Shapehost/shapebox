@@ -415,3 +415,499 @@ A change during the second scope read on the sixth challenge prevented
 the response. The supervisor still provides initial trust and simulates
 the current scope observations. Retention after supervisor loss,
 production provisioning and installed revalidation remain open.
+
+## Enrolled cold plan on 17 December 2026
+
+At `5700ee54c` the [cold pair test](../../internal/machines/teardown_inventory_joint_integration_test.go)
+used a disposable PostgreSQL ticket and its reserved node ID. Before
+redemption the [Linux bootstrap](../../internal/nodeteardown/joint_install_bootstrap_linux_test.go)
+recorded the exact installation file, journal and DATA identity under
+lock. Both reviewers reopened that installation. PostgreSQL accepted
+the qualification receipt from the fixture and supplied its epoch and
+acceptance times.
+
+The [enrollment check](../../internal/machines/teardown_joint_source_integration_test.go)
+read the consumed ticket and selected qualification again. A separate
+simulated witness checked the cold history against the original audit
+tip and then the approved successor. These checks ran on both sides
+of custody signing. Each successful plan response still required ten
+issuer witness replies. Demoting the second administrator stopped the
+first custody challenge before the restarted issuer opened its pools.
+
+Changing the consumed ticket's certificate before signing prevented a
+signature. Changing it after signing withheld the response. Restoring
+the original bytes allowed a fresh challenge after each refusal. All six
+joint tests passed with race detection on the PostgreSQL side.
+
+The Linux identity and smoke evidence remain synthetic. The supervisor
+uses the installation observation from reviewer startup between local
+walks. The DATA lock does not span the entire exchange. Warm and mixed
+histories still use simulated enrollment. Independent custody and a
+fresh locked check at installed apply remain open. No retained archive
+participated.
+
+## Linux client identity on 17 December 2026
+
+At `3f31ebf4b` the [cold pair bootstrap](../../internal/nodeteardown/joint_client_linux_test.go)
+used the Linux node client to generate its own key and certificate
+request. The original installation plan fixed the expected node,
+loopback HTTPS origin, server certificate and node issuer before
+redemption. A disposable TLS handler accepted a placeholder ticket and
+forwarded the public request to the PostgreSQL supervisor. Only that
+supervisor held the real test ticket. The private key stayed in Linux.
+
+The client reopened without the placeholder ticket. Its identity file
+remained byte identical. The fixture copied those bytes into the service
+account's state directory. After enrollment and at each reviewer startup,
+the [locked comparison](../../internal/nodeteardown/joint_client_observe_linux_test.go)
+checked the original DATA directory, ownership and permissions, derived
+configuration, both trust files, client key, certificate and request.
+PostgreSQL compared the node ID and both public fingerprints with the
+consumed enrollment.
+
+Seven Linux tests passed three shuffled runs. The identity test refused
+changes to the key, request, node, issuer, URL and server trust hash,
+plus a duplicate node field. All six joint tests passed with race
+detection on the PostgreSQL side. Both vet checks, four administrator
+guards and two paired message tests passed.
+
+The client used a private state directory before the copy. This covers
+the initial identity only. The test did not run systemd, switch to the
+service account, rotate credentials or exercise an installed control
+plane. Each observation held its own DATA lock. A fresh comparison
+through installed apply and independent custody remain open.
+
+## Locked client review on 17 December 2026
+
+At `8f536adac` the [plan reviewer](../../internal/nodeteardown/inventory_client_linux.go)
+held the source configuration, derived node configuration, both CA files
+and the service identity under the original installation's DATA lock.
+It checked the named files against the open descriptors and verified
+the certificate again after each signed response. The [identity reader](../../internal/nodeclient/enrollment_review.go)
+verified the key against the request and certificate. Only their public
+fingerprints crossed the comparison boundary.
+
+The cold pair used a consumed ticket and a Linux client. A changed
+expected certificate stopped review before the first plan challenge.
+Replacing the identity with an identical copy during a genuine signed
+response blocked that response. Restoring the original file required
+a new challenge. The cold run made 19 refreshes including 11 plan
+challenges. Warm and mixed fixtures still used synthetic identities
+and 17 refreshes each.
+
+All six joint tests passed with race detection on the PostgreSQL side.
+Twenty refusal cases passed three shuffled race runs. Eight Linux ARM64
+tests passed three runs including 22 file cases and seven client cases.
+Both vet configurations, four administrator guards and two paired
+message checks passed.
+
+This comparison covers initial enrollment only. It refuses later
+heartbeat sequences, pending rotation and qualification state. Independent
+custody and a fresh installed check of each installation's two active
+administrators and exact signed export and workspace history under the
+DATA lock before apply remain required. Unassigned history blocks
+teardown. No archive changes were authorized or made.
+
+## Command receipt on 17 December 2026
+
+At `48699d1f5` the cold pair used a [ticketless client](../../internal/nodeteardown/joint_command_linux_test.go)
+in a fresh Linux process. It copied the verified identity and trust files
+into private scratch. The original installation remained under the DATA
+lock. The [loopback relay](../../internal/nodeteardown/joint_command_server_linux_test.go)
+reused the bootstrap URL and server certificate. It required mutual TLS
+and checked the enrolled leaf and node on each request.
+
+1. Before passing the acknowledgement to PostgreSQL, the relay verified
+   that the sole inbox entry matched the assigned command digest.
+2. The client received an `assignment_received` receipt with execution
+   false. The fixture compared the saved command and receipt with the
+   SQL response, closed and reopened the client, then checked both files
+   again. No second command was delivered.
+3. Before the [SQL supervisor](../../internal/machines/teardown_inventory_joint_integration_test.go)
+   authorized start, the child confirmed the accepted qualification
+   generation and original identity again.
+
+All six joint tests passed in 42.365 seconds with race detection on the
+PostgreSQL side. Linux ARM64 integration vet passed for the three affected
+packages. Four administrator guards and two paired message tests passed.
+The inbox tests require Linux openat2. After macOS refused the journal
+operations, eight tests passed three shuffled runs on Linux ARM64.
+
+This covers the first cold assignment only. The client reopened in the
+same process. The relay used store methods and the runtime remained
+simulated. The test did not exercise installed HTTP handlers, service
+restart, client heartbeat acceptance or execution. Independent custody
+and installed review through apply remain open.
+
+## Qualified client comparison on 17 December 2026
+
+At `ddaebec88` a separate [client reader](../../internal/nodeclient/enrollment_review.go)
+checks a settled Linux qualification against the supplied capture digest.
+It verifies the original key, request, certificate and trust inputs. It
+rejects pending rotation, missing provenance, incomplete progress, a
+retirement or fence, inconsistent receipts and imprecise timestamps.
+Initial enrollment still requires sequence zero and no qualification.
+
+The client saves its sequence before sending a heartbeat. To distinguish
+that write from an accepted heartbeat, the [issuer](../../internal/machines/teardown_qualified_client.go)
+compares the sequence with PostgreSQL in the same repeatable-read
+snapshot as both administrator checks and the released history.
+It requires the original consumed ticket and active certificate,
+the selected challenge, request key digest, generation, epoch, receipt
+and all four challenge and acceptance timestamps. A newer acceptance
+or a conflicting compacted anchor blocks the response. The restricted
+reader needs no additional enrollment privileges.
+
+The [qualified commitment](../../internal/teardownproof/qualified_client.go)
+binds this public observation and the existing paired plan commitment.
+A signature over the original plan alone cannot answer a qualified
+challenge. The cold issuer test advanced the sequence during signing.
+The issuer withheld the response, refused a new request with the old
+sequence before signing and accepted a fresh comparison at sequence two.
+
+The local reader and message tests passed three shuffled race runs.
+The PostgreSQL 16.16 test passed three race runs with 18 mismatch cases,
+a heartbeat advance, a replacement qualification and revocation.
+All six joint tests passed in 43.065 seconds with race detection on the
+PostgreSQL side. Linux ARM64 integration vet, the historical reader guards,
+four administrator guards and the paired message checks passed.
+
+The cold issuer test derived its qualified observation from fixture
+records. The Linux reviewer still used the initial identity. Matching
+the actual persisted client to the signed helper capture and verifying
+the qualified response under the original DATA lock remain open.
+Historical agreement confers no current readiness or apply authority.
+
+## Locked qualification comparison on 17 December 2026
+
+At `78d723998` the Linux reviewer retained the signed acceptance across
+three workspace walks. With DATA locked, it reread the helper capture,
+acceptance, operation intent and receipt through the held workspace
+descriptor before and after the issuer response. It compared the client
+with the capture digest, node, challenge, epoch, generation, receipt and
+exact acceptance and validity times. A missing acceptance or a different
+epoch stopped the comparison before a challenge reached the issuer.
+
+The cold fixture completed 20 refreshes, including 11 original plan
+challenges and one qualified plan challenge. A separate writer signed
+the qualified commitment. The in-process issuer reopened both custody
+records and checked the SQL client and both administrators. Linux verified
+the signature over the qualified commitment and fresh nonce. A response
+for the original plan alone cannot answer this challenge.
+
+The fixture first replaced the enrolled file and the planner refused the
+changed inode. The passing test staged synthetic qualification progress
+on the existing disposable inode using the SQL challenge and helper
+receipt, then restored the enrolled bytes before unlocking. This leaves
+the real client's atomic save, restart and independent observation of
+its qualified state open. The comparison grants no apply authority.
+
+All six joint tests passed in 43.778 seconds with race detection on the
+PostgreSQL side. Ten Linux review tests passed three shuffled runs.
+The signed acceptance reader passed three Linux runs with a private
+writable home after the initial container lacked a writable fixture path.
+Linux ARM64 integration vet, four administrator guards and the two
+paired message tests passed. No installed archive was involved.
+
+## Qualification restart on 17 December 2026
+
+At `42f8e1873` the cold Linux client used its own request key and
+heartbeat capabilities. PostgreSQL issued the challenge to the enrolled
+certificate. The first client saved sequence one and the started challenge,
+then exited after a retryable helper interruption. A new process verified
+that the saved state contained neither a receipt nor an acceptance. It
+opened the same private directory without a ticket and sent sequence two.
+
+The fixture supervisor had submitted the simulated helper's receipt
+while the client was down. The resumed client sent identical bytes and
+recovered the same SQL acceptance. It checked the recorded helper grant,
+saved the binding and reopened the command inbox. The locked reviewer
+used these saved identity bytes and compared the client-generated request
+key digest and sequence with the SQL observation. A third heartbeat during
+signing invalidated the response.
+
+The standalone Linux persistence test passed three shuffled runs, including
+refusal after acceptance but before helper binding. All six joint tests
+passed in 44.155 seconds with race detection on the PostgreSQL side.
+Linux ARM64 integration vet covered the client, reviewer, helper and issuer.
+Four administrator guards and both paired message tests passed.
+
+The client wrote to private fixture storage. The test copied those bytes
+into the disposable service identity inode under DATA and restored the
+enrolled bytes before unlocking. The helper replayed a recorded grant.
+A fresh authorization from the installed helper and control plane,
+direct review of the service's own saved state and installed apply remain
+open. No retained installation took part.
+
+## Qualified issuer restart on 17 December 2026
+
+At `46a01c60e` the issuer recomputed the approved enrollment digest in
+the same repeatable-read snapshot as the qualified client comparison and
+the two administrator checks. It used the original installation pin, the
+ticket pool and request key hashes, expiry and consumption times and the
+unrevoked node state. The client's qualification request key is separate
+from the ticket request key. Replacing an accepted qualification within
+the same epoch still required a new enrollment digest.
+
+In the cold joint test, a new process received the enrollment pin through
+a separate supervisor descriptor. The challenge carried the client's
+public observation. The supervisor checked the original plan commitment
+on each scope read. The issuer reopened the qualified custody envelope,
+reference, anchor and signed export. A successful answer required ten
+witness challenges and six custody scope requests. The Linux reviewer
+verified the qualified response while holding the original DATA lock.
+
+The test refused a missing enrollment, client or original custody file,
+a changed client sequence and administrator demotion. Replacing the
+reference before signing, losing the envelope after signing or changing
+the installation at the last scope check prevented disclosure. Restoring
+the original evidence allowed a new challenge.
+
+PostgreSQL 16.16 passed three shuffled race runs of the qualified client
+test with 21 negative cases per run. Separate race tests passed for
+enrollment, paired history, issuer restart and ordinary handoff.
+All six joint tests passed in 48.597 seconds with race detection on the
+PostgreSQL side. Linux ARM64 integration vet, historical qualification
+reader checks, four administrator guards and two message tests passed.
+
+The fixture supervisor still provisioned the trust selector. The real
+deployment needs independent custody and a fresh check through installed
+apply. No inventory-backed apply or archive change was authorized.
+
+## Retained issuer selector on 17 December 2026
+
+At `9899435b8`, the qualified issuer reads its custodian key,
+installation, challenge, enrollment and anchor digest from a canonical
+private file of at most 4096 bytes. The supervisor supplies the expected
+digest separately from the request. The issuer holds the file and its
+directory through signing and the final witness reply.
+
+Previously the supervisor supplied the enrollment in memory. Selecting
+legacy mode solely by the absence of a file and client would allow a
+qualified restart to enter legacy handling. The fixture now retains the
+mode at bootstrap. Omitting both inputs, either input, the path or the
+digest caused refusal before any custody query. A missing file or wrong
+digest also stopped the exchange. Replacing the file with identical
+bytes at the sixth or tenth witness request prevented a response.
+Restoring the original file allowed a fresh challenge.
+
+Three shuffled race runs passed for the selector codec, anchor comparison
+and file lifecycle. All six joint tests passed in 62.983 seconds with
+race detection on the PostgreSQL side. Four PostgreSQL 16.16 race tests
+passed for enrollment digest, paired enrollment history, ordinary handoff
+and issuer restart. Linux ARM64 integration vet, four administrator
+guards and both paired message tests passed.
+
+The fixture supervisor still holds the independent digest. Recovery
+after losing that supervisor and custody on an installed host remain
+unverified. Each original installation still requires its own two
+administrators and a fresh check of the signed export and unchanged
+history under the DATA lock before apply. No apply was exercised.
+
+## Custodian digest after publisher exit on 17 December 2026
+
+At `2c218f9e1` the disposable custodian derived the selector once from
+the enrollment and the original installation anchor. A separate process
+wrote the canonical file, synced the file and directory and exited. The
+test harness discarded the publication bytes and cleared the enrollment
+pointer. Each new qualified issuer read the expected 32-byte digest
+through a separate pipe whose only writer was the surviving custodian.
+The supervisor supplied the path and scheduled one read per process.
+
+A second publisher changed the certificate digest and produced another
+canonical file that passed its own local digest check. The issuer refused
+that file before the first scope request. Empty, truncated and incorrect
+digests also stopped the exchange. A fresh challenge with the original
+file succeeded. The existing pre-sign and final witness substitution
+checks still ran.
+
+The six joint tests passed in 50.611 seconds with race detection on the
+PostgreSQL side. Four separate PostgreSQL 16.16 race tests passed for
+issuer restart, enrollment digest, paired history and ordinary handoff.
+Linux ARM64 integration vet, four administrator guards and the two
+paired message tests passed.
+
+This covers publisher exit and serial issuer restarts. The harness
+still selected the descriptors and provided the initial enrollment.
+The custodian, witness and harness survived. Recovery after losing
+them, installed key custody and fresh authorization at apply remain
+open. No retained archive was needed.
+
+## Service account restart on 17 December 2026
+
+The cold paired fixture ran the client with the service UID and GID
+and no supplementary groups. The parent held DATA, checked the original
+enrollment around the exchanges and verified the helper records. A
+directory descriptor gave the worker access to its own state and public
+trust roots while DATA and the workspace remained private.
+
+The first worker persisted the pending challenge. A second worker
+reopened that state without a new ticket, resumed the heartbeat and
+processed the command inbox. The parent checked the saved file against
+the SQL qualification and signed helper acceptance.
+
+The fixture exchanged the saved identity file with the reviewed one
+under the lock. The first plan rebuild detected the changed inode and
+stopped before the issuer challenge. After restoring both files, the
+fixture wrote the same qualified bytes into the original disposable
+inode for the successful comparison and restored its enrollment bytes.
+
+This leaves a separate test for a new plan built against the installed
+service's saved file from the start. The private enrollment copy,
+recorded helper grant and test relay cannot establish fresh installed
+authority. No apply or archive change was exercised.
+
+## Fresh review of the saved identity on 17 December 2026
+
+At `daa13b41b` the [Linux reviewer](../../internal/nodeteardown/joint_fresh_linux_test.go)
+held DATA while it exchanged the two disposable identity files. The
+service-written file stayed in the original installation directory from
+the first blocked build through the final rebuild. The reviewer compared
+both the blocked plan and the independently built candidate with their
+predecessors. Only the identity inode and resulting digest changed.
+The old record remained intact. Neither that record nor its digest
+paired with the new file reached the plan challenge.
+
+Three new inventory walks checked the same signed export. The
+[supervisor](../../internal/machines/teardown_inventory_joint_integration_test.go)
+verified the unchanged installation, request, graph, signature and
+response key. It retained a separate record digest and commitment
+before reading the challenge. A restarted issuer refused the previous
+selector, then answered with the new one. The reviewer compared the
+plan on both sides of that response and restored the original files
+before unlocking. Demoting one administrator blocked both reviews.
+
+The supervisor received the new plan digest from the reviewer. It did
+not reconstruct the Linux plan independently. The same two approvals
+covered the export, with no separate administrator signatures on the
+new plan. Installed service state, independent custody and a fresh
+apply check remain open. No retained archive was changed.
+
+## Reopening qualified custody on 17 December 2026
+
+At `0b3d6f95e` the [read-only restart path](../../internal/machines/teardown_inventory_reopen.go)
+receives the original installation identity, challenge, public key,
+file locations and access to a current digest service from a trusted
+operator. The reviewer supplies only a nonce. The custodian opens the
+selector against the independent digest, uses it to check the retained
+anchor and verifies the installation, enrollment fields and role keys
+before requesting the current scope. It keeps both files open through
+signature verification. Both scope observations require the same current
+digest before and after the read and an unexpired export.
+
+The [process test](../../internal/machines/teardown_inventory_reopen_process_test.go)
+started a fresh child per challenge. The parent retained the signing
+key and checked the exact message before signing. With unchanged files,
+the first child succeeded, the second refused a mismatched digest before
+reading scope and the third succeeded with the original digest. Separate
+[record checks](../../internal/machines/teardown_inventory_reopen_test.go)
+refused a consistent selector and anchor for another review. The
+[change tests](../../internal/machines/teardown_inventory_reopen_change_test.go)
+withheld responses on replacement of either file, changes to scope or
+digest, cancellation and signing failure.
+
+The test supervisor supplied the current scope and digest and remained
+alive. This does not verify installed custody, recovery of the supervisor
+or simultaneous restart of the issuer and custodian under the DATA lock.
+Each installation still needs its own two active administrators. Before
+apply the control plane must recheck both administrators and unchanged
+workspace history against the exact signed export under the original
+installation's DATA lock. Unassigned history blocks teardown.
+
+## Joint issuer and custodian restart on 17 December 2026
+
+At `87e8923dc` the [Linux reviewer](../../internal/nodeteardown/joint_fresh_linux_test.go)
+held DATA while comparing the service-written identity against its own
+newly retained plan. The prior review's selector failed before a custody
+request. One issuer then completed a control exchange and exited. A new
+issuer answered the Linux client's nonce. Each exchange required ten
+assignment witness observations and six fresh custodian processes.
+
+The [operator fixture](../../internal/machines/teardown_inventory_joint_reopen_integration_test.go)
+retained the original digest and signing key outside these processes.
+It rejected repeated nonces across restarts. Every successful child
+opened the retained selector and anchor, obtained five current digest
+readings and compared scope twice around signing. The supervisor checked
+the exact message before signing. Each child exited before the supervisor
+forwarded its response. The Linux client verified the response and
+finished the comparison with the plan still blocked.
+
+A separate control demoted one of the two administrators. Both qualified
+plans were refused. For the service plan the original custody record
+remained readable and the first scope check stopped the exchange before
+signing. Restoring the administrator in the disposable database allowed
+the same plan to pass again. The controls after the Linux comparison
+do not establish authorization at apply.
+
+The supervisor, signing key and witness survived. The run did not test
+recovery of those authorities, a deployed operator service, or teardown
+of an installed node. No retained archive was read or changed.
+
+## Reopening a retained paired review on 17 December 2026
+
+At `6bc89c5a0` the [Linux reviewer](../../internal/nodeteardown/inventory_retained_linux.go)
+starts a new planner for a retained record. The caller supplies the
+original installation, installation plan path, record path and record
+digest independently. The planner rebuilds the blocked plan under DATA
+and repeats three history walks against the signed export. It reopens
+the record and installation plan and checks both files, the installed
+client, blocked plan and workspace history before and after the
+plan-specific challenge. The result is success or refusal. No applicable
+plan leaves the reviewer.
+
+In the [joint fixture](../../internal/nodeteardown/joint_fresh_linux_test.go)
+one exclusive lock covered record creation, a separate comparison and
+a further attempt during an authority outage. The issuer answered three
+new history challenges before the qualified plan challenge. On the last
+attempt the authority returned its previous observation with a timeout.
+The reviewer refused before requesting another signature. The fixture
+counted eight builds and sixteen drain checks across the three steps.
+
+The caller retained the local observation, installation inputs and lock.
+The fixture supplies the authority callbacks. Installed input collection
+and a fresh check immediately before apply remain open. The comparison
+cannot authorize archive changes.
+
+## Rebuilding local history on 17 December 2026
+
+The retained reviewer now takes the exact decision bytes, independent
+qualification challenge and execution key, and the expected receipt
+digest. It checks the decision against the input and file hash. Under
+the DATA lock it compares the original installation identity and journal
+before consulting the authority. The installed smoke profile selects
+the workspace. The [journal reader](../../internal/nodeteardown/inventory_journal_linux.go)
+derives owners from deleted snapshots and forks and verifies the accepted
+generation and terminal receipts through the pinned directory.
+
+The reviewer compares the qualification on each authority read. The
+three history walks must agree with the first workspace descriptor,
+mount and receipt. The final plan check repeats the installation
+comparison. The reviewer returns no applicable plan.
+
+The [fixture](../../internal/nodeteardown/joint_fresh_linux_test.go) discarded
+the original owner observation. It refused a different DATA identity,
+a wrong receipt and a change to the decision bytes before any further
+authority read. The comparison with the original inputs succeeded.
+An authority outage still blocked the next attempt. One lock covered
+ten builds and eighteen drain checks. The fixture supplied independent
+inputs and callbacks. An installed issuer and fresh checks of both
+administrators immediately before apply remain unverified.
+
+## Qualified issuer inputs on 17 December 2026
+
+The [issuer](../../internal/machines/teardown_inventory_paired_responder.go)
+takes its authority key, installation and challenge from a separately
+pinned selector. A fresh signed reply identifies the anchor to open.
+The issuer compares the anchor with both the reply and the selector.
+It holds the two files and their immediate directories while refreshing
+the review scope. Before and after each refresh it checks those files,
+the original review context, the individual request and the export
+lifetime. Cancelling the review invalidates a request even when the
+request has a separate deadline.
+
+The [process test](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+observed three scope requests when the selector changed before signing
+and five when the selector or anchor changed after signing. The
+successful exchange made six. The supervisor still provides the
+independent pins and custody transport. This reader cannot authorize
+apply or assign history to a different installation.

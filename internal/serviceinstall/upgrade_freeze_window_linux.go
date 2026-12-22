@@ -13,6 +13,7 @@ import (
 // admission, the original thawed helper and current authority. intent must
 // durably bind those pins to this attempt before the first possible write.
 type upgradeFreezeWindow struct {
+	control       *upgradeFreezerControl
 	check, intent func(context.Context) error
 	// freeze waits for the event. inventory runs only while frozen.
 	freeze, inventory func(context.Context) error

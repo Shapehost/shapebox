@@ -1,0 +1,225 @@
+//go:build integration
+
+package serviceinstall
+
+import (
+	"context"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+// Only scripts/lab/rollback-entry-test.sh should opt in. All installed
+// paths created below belong to disposable container mounts.
+func requireRollbackSandbox(t *testing.T) {
+	t.Helper()
+	if os.Getenv("SHAPEBOX_TEST_ISOLATED_ROLLBACK") != "1" {
+		t.Skip("requires isolated rollback container")
+	}
+	var fs unix.Statfs_t
+	journalOK(t, unix.Statfs("/", &fs))
+	if os.Geteuid() != 0 || os.Getegid() != 0 || os.TempDir() != "/root" || fs.Flags&unix.ST_RDONLY == 0 {
+		t.Fatal("expected isolated root with read-only filesystem and TMPDIR=/root")
+	}
+	devices := make(map[uint64]bool)
+	for _, path := range []string{"/root", "/opt", "/etc"} {
+		var st unix.Stat_t
+		journalOK(t, unix.Lstat(path, &st))
+		journalOK(t, unix.Statfs(path, &fs))
+		if st.Mode != unix.S_IFDIR|0700 || st.Uid != 0 || st.Gid != 0 || fs.Type != unix.TMPFS_MAGIC || devices[uint64(st.Dev)] {
+			t.Fatalf("expected separate private tmpfs at %s", path)
+		}
+		devices[uint64(st.Dev)] = true
+	}
+	for _, path := range []string{releaseRoot, configRoot, "/etc/systemd", "/usr/bin/systemctl", "/bin/systemctl", "/run/systemd/private", "/run/dbus/system_bus_socket"} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("expected %s absent", path)
+		}
+	}
+}
+
+func TestRollbackEntryUnavailable(t *testing.T) {
+	requireRollbackSandbox(t)
+	pin := func(path string) *os.File {
+		t.Helper()
+		f, err := os.Open(path)
+		journalOK(t, err)
+		t.Cleanup(func() { journalOK(t, f.Close()) })
+		return f
+	}
+	groups := pin("/sys/fs/cgroup")
+	if !stoppedUpgradeRoot(groups) {
+		t.Fatal("requires cgroup v2 root")
+	}
+	var st unix.Stat_t
+	journalOK(t, unix.Fstat(int(groups.Fd()), &st))
+	boot, err := smallText("/proc/sys/kernel/random/boot_id")
+	journalOK(t, err)
+	if !bootPattern.MatchString(boot) {
+		t.Fatal("invalid boot ID")
+	}
+	c := newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
+		f.e.Installed.Snapshot.BootID = boot
+		f.e.Generation.BootID = boot
+		f.e.Generation.CgroupDevice = uint64(st.Dev)
+		f.b.GenerationSHA256 = f.e.Generation.SHA256()
+		f.a.GenerationSHA256 = f.b.GenerationSHA256
+	})
+	data := c.j.data
+	tail := writeInterruptedPrefix(t, c, "swapped")
+	addRollbackIntent(t, tail, "swapped")
+	intent := filepath.Join(data.Name(), "service-upgrade", tail.Directory, "rollback_intent.json")
+	journalOK(t, exclusive(intent, []byte(tail.Records["rollback_intent.json"]), 0600))
+	historical := string(upgradeJSON(t, tail.Proof))
+
+	opt := pin("/opt")
+	upgradeFixtureReleaseDir(t, releaseRoot)
+	upgradeFixtureReleaseDir(t, releaseRoot+"/releases")
+	for _, body := range []string{"old", "new"} {
+		dir := filepath.Join(releaseRoot, "releases", hash([]byte(body)))
+		upgradeFixtureReleaseDir(t, dir)
+		journalOK(t, exclusive(dir+"/node-agent", []byte(body), 0555))
+	}
+
+	units := filepath.Dir(unitPath(nodeUnitName))
+	journalOK(t, mkdirOwned("/etc/systemd", 0755))
+	journalOK(t, mkdirOwned(units, 0755))
+	journalOK(t, mkdirOwned(configRoot, 0700))
+	files := upgradeFormFiles{backups: pin(rootFixture(t)), units: pin(units), config: pin(configRoot)}
+	p := c.f.e.Installed
+	const preflight = configRoot + "/preflight.json"
+	body, err := DeriveTeardownFile(p, preflight, []byte(c.f.initial.HelperPreflight))
+	journalOK(t, err)
+	// A partial restore leaves only the helper on the new agent.
+	want := map[string]bool{unitPath(helperUnitName): true, unitPath(nodeUnitName): false, preflight: false}
+	for path, content := range map[string]string{
+		unitPath(helperUnitName): p.HelperUnit, unitPath(nodeUnitName): p.NodeUnit, preflight: string(body),
+	} {
+		mode := os.FileMode(0644)
+		if path == preflight {
+			mode = 0600
+		}
+		journalOK(t, exclusive(filepath.Join(files.backups.Name(), filepath.Base(path)), []byte(content), mode))
+		if want[path] {
+			content = strings.ReplaceAll(content, p.Agent.SHA256, c.f.b.TargetAgentSHA256)
+		}
+		journalOK(t, exclusive(path, []byte(content), mode))
+	}
+
+	// Supply a valid forwarding input on a separate DATA root. Neither
+	// network entry point should get past the shared configuration lock.
+	network := networkConfig{Version: 1, DataDir: rootFixture(t), PlanDigest: p.Digest}
+	journalOK(t, exclusive(networkConfigPath, upgradeJSON(t, network), 0600))
+	_, networkHash, err := loadNetworkConfig(networkConfigPath)
+	journalOK(t, err)
+	ctx := t.Context()
+	stamp, err := lockedUpgradeDataStamp(data)
+	journalOK(t, err)
+	journal, err := scanInterruptedJournal(data)
+	journalOK(t, err)
+	first, err := files.scan(ctx)
+	journalOK(t, err)
+	releases := &interruptedReleases{opt: opt}
+	before, err := releases.scan(ctx, tail, true)
+	journalOK(t, err)
+	reads := *c.reads
+	got, err := c.w.reviewRollbackFormsLocked(ctx, data, opt, c.s, c.prior, c.rows, tail.Reviewed, historical, files.observe)
+	if err != nil || !maps.Equal(got, want) || *c.reads-reads != 4 {
+		t.Fatalf("files control: forms %v, error %v, issuer reads %d", got, err, *c.reads-reads)
+	}
+	if obs, err := observeRollbackUnits(ctx, p); err != ErrRecoveryRequired || obs != (rollbackUnits{}) {
+		t.Fatal("service observation must refuse without systemd")
+	}
+	refuse := func(root *os.File, wantReads int) {
+		t.Helper()
+		start := *c.reads
+		got, err := c.w.reviewStoppedRollbackLocked(ctx, data, root, groups, c.s, c.prior, c.rows, tail.Reviewed, historical, files)
+		if got != nil || err != ErrRecoveryRequired || *c.reads-start != wantReads {
+			t.Fatalf("root %s: forms %v, error %v, issuer reads %d, want refusal after %d", root.Name(), got, err, *c.reads-start, wantReads)
+		}
+	}
+	refuse(files.backups, 0)
+
+	// The forwarding transaction takes its own lock on the config
+	// directory even when another caller already owns DATA.
+	func() {
+		forwarding, err := lockData(configRoot)
+		journalOK(t, err)
+		defer func() { journalOK(t, forwarding.Close()) }()
+		refuse(opt, 0)
+		if _, err := lockedUpgradeDataStamp(forwarding); err != nil {
+			t.Fatal("competing review displaced the forwarding lock", err)
+		}
+	}()
+
+	// A duplicate of the lock holder's descriptor would not test exclusion.
+	requireExclusive := func(path string) {
+		t.Helper()
+		probe, err := os.Open(path)
+		journalOK(t, err)
+		defer func() { journalOK(t, probe.Close()) }()
+		if err := unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+			t.Fatalf("shared lock on %s: got %v, want contention", path, err)
+		}
+	}
+	// A competing unit writer must prevent even the first issuer read.
+	func() {
+		release, err := lockServiceInstall(network.DataDir)
+		journalOK(t, err)
+		defer release()
+		refuse(opt, 0)
+		requireExclusive(units)
+	}()
+
+	fetch := c.w.Fetch
+	checks := 0
+	c.w.Fetch = func(ctx context.Context, node, install string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
+		requireExclusive(units)
+		requireExclusive(configRoot)
+		if release, err := lockServiceInstall(network.DataDir); err == nil {
+			release()
+			t.Fatal("second installation acquired shared units")
+		}
+		// A refused installer must release its own DATA lock.
+		other, err := lockData(network.DataDir)
+		journalOK(t, err)
+		journalOK(t, other.Close())
+		for _, run := range []func(context.Context, string) error{PrepareIPv4Forwarding, RecoverIPv4Forwarding} {
+			if err := run(ctx, networkConfigPath); err == nil || err.Error() != "installation already running" {
+				t.Fatalf("expected forwarding lock contention, got %v", err)
+			}
+		}
+		checks++
+		return fetch(ctx, node, install, nonce)
+	}
+	refuse(opt, 4)
+	if checks != 2 {
+		t.Fatalf("checked unit and configuration locks at %d issuer challenges, want 2", checks)
+	}
+	// The missing systemd observer must leave both directories unlocked.
+	for _, path := range []string{units, configRoot} {
+		again, err := lockData(path)
+		journalOK(t, err)
+		journalOK(t, again.Close())
+	}
+
+	if _, digest, err := loadNetworkConfig(networkConfigPath); err != nil || digest != networkHash {
+		t.Fatal("forwarding config changed", err)
+	}
+	after, err := releases.scan(ctx, tail, true)
+	journalOK(t, err)
+	_, _, err = files.confirm(ctx, first)
+	journalOK(t, err)
+	final, err := scanInterruptedJournal(data)
+	journalOK(t, err)
+	last, err := lockedUpgradeDataStamp(data)
+	journalOK(t, err)
+	if stamp != last || before != after || !reflect.DeepEqual(journal, final) {
+		t.Fatal("rollback diagnostic changed DATA, journal or releases")
+	}
+}

@@ -991,29 +991,6 @@ The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
 checks the candidate against the blocked plan, request and workspace graph.
 The current v1 plan does not bind the exact signed export. The
 [preview refresh](teardown-freshness.md) does not cover apply.
-Keep this path disabled until both requirements are implemented and
-verified on an installed candidate.
-
-### Binding and freshness before apply
-
-On 16 December 2026 the owner required the teardown plan to bind the
-exact signed export, the original installation and the reviewed workspace
-history. Immediately before apply, while holding the exclusive DATA lock,
-obtain a fresh control-plane check that both approving administrators
-remain active platform administrators and that the reviewed history
-remains unchanged. The decision grants no authority to alter archives.
-
-For verification, vary the signed body and signature separately. Keep the
-request and graph constant while substituting another installation or
-approval. Exercise loss of either administrator, a changed history,
-an expired or replayed response, an unreachable authority and loss of
-the original lock. Each case must stop before any mutation. A response
-from plan or check cannot be reused at apply.
-
-The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
-checks the candidate against the blocked plan, request and workspace graph.
-The current v1 plan does not bind the exact signed export. The
-[preview refresh](teardown-freshness.md) does not cover apply.
 [Check and apply refuse inventory-backed v1 plans](../reports/joint-inventory-2026-12-16.md#inventory-backed-v1-apply-refusal)
 even after an interruption. Completed receipt verification remains
 available. Keep inventory-backed apply disabled until both requirements
@@ -1144,8 +1121,8 @@ authorization was produced.
 
 ## Independent journal observations on 15 December 2026
 
-The [Linux fixture](../../internal/nodeteardown/inventory_journal_linux_test.go)
-now derives the local owner list from deleted snapshots and their forks
+The [Linux journal reader](../../internal/nodeteardown/inventory_journal_linux.go)
+derives the local owner list from deleted snapshots and their forks
 under the DATA lock. It reads the accepted generation and terminal
 receipts through a duplicate of the pinned workspace descriptor. The
 signed export supplies no owner IDs to that read. A substituted
@@ -1155,8 +1132,9 @@ installed trust and repeats its own journal reads during each walk.
 Both fixture histories passed three times with Go 1.27.3 on isolated
 Linux ARM64 (78 comparator cases). The six protected CLI input cases
 also passed on `6f7926553`. These checks used private temporary files
-and synthetic authority. The journal reader is test-only. Installed
-teardown and reinstall still need independent evidence.
+and synthetic authority. The [retained review](teardown-freshness.md#rebuilding-local-history-on-17-december-2026)
+now uses this reader. Installed teardown and reinstall still need
+independent evidence.
 
 ## One-use review rehearsal
 

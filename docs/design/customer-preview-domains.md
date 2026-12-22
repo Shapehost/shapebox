@@ -53,7 +53,7 @@ without customer domains, an external account or a product adapter.
    generation only after every gateway can serve it. Record the deadline
    for fresh control evidence. A pending, stale or ambiguous binding cannot
    authorize traffic. Recheck after delegation, address or suffix changes.
-4. **Create.** The current handler calculates a host before calling
+4. **Create.** The shared handler calculates a host before calling
    `Wake`. The project path is still untrusted at that point. Authorize
    access before looking up a customer binding, and treat unknown and
    inaccessible projects alike. Resolve the binding before waking the
@@ -393,18 +393,55 @@ and project checks on every request and close existing connections when a
 binding is withdrawn. Live HTTP/2 behavior, browser trust and rotation across
 gateways still need evidence.
 
+## Checking restored preview history
+
+At `292788c32`, the [internal comparison](../../internal/machines/preview_customer_current.go)
+requires a fresh operator response between two database checks. It releases
+the project lock and connection before requesting a signature. A withdrawal
+committed during the callback prevents acceptance at the second check.
+Use a bounded callback that honors cancellation. A late reply fails even
+when its signature verifies.
+
+The [operator](../../internal/machines/preview_customer_approval.go)
+receives a random challenge. It must obtain the reviewed binding, proof
+receipt and highest invalidated generation from independent storage.
+The [signed response](../../internal/machines/preview_customer_authority.go)
+covers the challenge, installation, project, assignment commitment,
+binding ID, receipt digest, generation and highest invalidated generation.
+The signer refuses an invalidated generation and checks that the original
+operator publication remains current after signing. The verifier checks
+a separately pinned public key and rejects a response that lowers its
+own independently retained minimum.
+
+Before a restore, fence customer traffic on all replicas. For each
+installation and project, independently account for every reservation
+and withdrawal through the last generation that might have been served.
+Invalidate all generations through that point. Keep previews off when
+that point is unknown or the restored history has gaps. Reconcile retained
+claims and withdrawals, then require a new assignment, a higher generation
+and a new proof. A successful comparison alone cannot lift the fence.
+
+The [restore test](../../internal/machines/preview_customer_authority_integration_test.go)
+seeded two migrated PostgreSQL schemas with the same original proof.
+After a withdrawal in one schema, the stale copy still matched the old
+receipt. The independent generation check refused it. Replaying the
+withdrawal and creating a new generation and proof allowed a fresh
+comparison. This models divergence after backup. It does not exercise
+a physical restore, independent durable signer storage, key distribution
+or coordinated recovery of deployed gateways.
+
 ## Checking proof history during a handshake
 
 The [integration fixture](../../internal/previeworigin/customer_tls_contract_integration.go)
 connects a private test CA and an in-memory TLS client to the
 [proof check](../../internal/machines/preview_customer_current.go).
-The check takes a shared project lock without waiting for a writer.
+Each database comparison takes a shared project lock without waiting for a writer.
 It then reads the latest generation under a fresh statement snapshot.
 The installation, project, registration, origin, assignment commitment,
 binding ID and pinned receipt must match. A withdrawal disqualifies the
 binding even though the receipt remains in history.
 
-The check limits database work to two seconds and refuses a clock
+The check limits the entire exchange to two seconds and refuses a clock
 reading before verification. In this rehearsal the original challenge
 expiry also bounds proof use. The final database round trip counts
 against the remaining lifetime. This conservative limit does not set
@@ -476,3 +513,362 @@ traffic batch, discard pending bytes on refusal and release only the
 matching attachment after the node acknowledges closure. The dedicated
 connection fixture does not establish HTTP/2 multiplexing behavior or
 gateway coordination.
+
+## Independent withdrawal during a stream
+
+The [PostgreSQL stream test](../../internal/machines/preview_customer_stream_integration_test.go)
+creates a customer-bound route, completes discovery, consumes a customer
+ticket and attaches the resulting browser session. It derives the TLS
+hostname from the project, machine and request key. The earliest
+assignment, proof, session or attachment expiry bounds the stream.
+
+After a request and response, one case revokes the route while the
+customer proof stays valid. The other withdraws the reservation and
+checks that the proof fails independently. Both require the attachment
+check to refuse within its deadline, cancellation of the attachment
+and EOF at both ends. The fixture then releases the exact
+attachment and checks that no live row remains.
+
+The fixture supplies DNS evidence, operator signatures, a test CA and
+a guest pipe. PostgreSQL holds the route binding. The fixture supplies
+the operator assignment and expected generation. Production still
+needs gateway integration, node closure acknowledgement and
+a browser test on an installed deployment.
+
+## Durable route identity
+
+[Schema 108](../operator/upgrade.md#customer-preview-route-bindings-0108)
+ties a route to one immutable reservation in its own project. Resolve
+the installation and generation through that reservation ID. A later
+claim for the same origin cannot inherit the route. An unbound route
+must stay unbound. Retention still reserves the hostname after pruning.
+
+The shared preview path refuses a bound route even when its request
+digest matches a shared replay. It also refuses live reads and ticket
+issuance. The original owner can still revoke the route after withdrawal.
+The [isolation test](../../internal/machines/preview_customer_route_integration_test.go)
+seeds a ready route directly in SQL.
+
+## Issuing a pending customer route
+
+The [internal issuer](../../internal/machines/preview_customer_issue.go)
+checks the user, session, project and machine before consulting the proof.
+It releases its database connection before requesting a fresh operator
+signature. It derives the host from the reviewed origin, project, machine
+and request key. It never accepts a caller-selected hostname.
+
+The write transaction repeats access checks and takes the project lock.
+It reads the exact receipt, latest generation and withdrawal status again.
+The route and discovery deadlines cannot exceed the proof deadline.
+The request digest covers the machine, port, host, assignment commitment
+and receipt. The discovery challenge binds that digest to the random
+route ID. The shared request digest remains unchanged.
+
+[Replay checks](../../internal/machines/preview_customer_issue_integration_test.go)
+require fresh approval, the same binding and digest, a live route, current
+runtime and matching discovery challenge. A [withdrawal during approval](../../internal/machines/preview_customer_issue_race_integration_test.go)
+prevents insertion even when the operator returns a valid signature.
+
+## Customer discovery and node results
+
+The [internal discovery path](../../internal/machines/preview_customer_discovery.go)
+authenticates the route owner or reporting node before requesting a fresh
+operator signature. It releases the database connection during that request.
+The write transaction checks the original reservation, host, digest,
+challenge and current runtime again. Completion also locks the enrolled
+identity and compares the reported boot ID with the runtime observation.
+
+The grant ends at the earliest of 30 seconds, session expiry, route expiry
+and discovery expiry. Both writes check the database clock again before
+commit. If the remaining time runs out during commit, the caller gets no
+grant or result even though the row may have committed.
+
+[Regression tests](../../internal/machines/preview_customer_discovery_race_integration_test.go)
+cover withdrawal during approval and expiry inside each write. The
+[discovery fixture](../../internal/machines/preview_customer_discovery_integration_test.go)
+checks exact replay and isolation from shared routes.
+
+## Customer browser bootstrap
+
+The [ticket path](../../internal/machines/preview_customer_ticket.go)
+requires a ready route and a fresh operator decision for both issuance
+and redemption. Issuance authenticates the original principal. Redemption
+checks the bootstrap token and exact host without a dashboard cookie.
+Both release the database connection during approval and repeat their
+checks under the route lock. Discovery may have finished long before
+the browser opens. The route and dashboard session must still be live.
+
+A ticket lasts at most 30 seconds and a browser session at most ten
+minutes. Both end by the earlier route or principal deadline. The route
+allows two outstanding tickets and 64 retained sessions. A failed
+capacity check leaves the ticket available. The [concurrent exchange](../../internal/machines/preview_customer_ticket_parallel_integration_test.go)
+obtains two valid approvals for one ticket and commits exactly one
+session. [Withdrawal during approval](../../internal/machines/preview_customer_ticket_race_integration_test.go)
+leaves the route, tickets and sessions unchanged.
+
+## Customer attachment leases
+
+The [internal store](../../internal/machines/preview_customer_attachment.go)
+checks the exact host and browser session before asking for fresh operator
+approval. Check, renewal and signing also require a live attachment for
+that session and the stored runtime and target. The store repeats the
+database checks after approval. It bounds the open audit transaction by
+the lease and withholds grants that expire during commit.
+
+[Withdrawal during approval](../../internal/machines/preview_customer_attachment_race_integration_test.go)
+prevents admission, checking, renewal and signing. The original browser
+can still release its exact attachment. The [grant checks](../../internal/machines/preview_customer_attachment_integration_test.go)
+verify open and renewal signatures and reject an old lease after renewal.
+
+## Customer authorization before wake
+
+The [internal wake path](../../internal/machines/preview_customer_wake.go)
+checks project membership and machine ownership before resolving the
+customer assignment. It repeats those checks before asking for a signed
+operator decision. Neither lookup holds a database connection. A missing
+assignment refuses the request without trying a shared origin.
+
+The wake transaction takes the idle lock and checks the binding under a
+shared project lock. Only a running machine can reuse a live route for
+the same request. A new request must pass the key and host retention
+checks. An idle resume uses the earlier of session and proof expiry
+for the final audit write. A retry while resuming returns the existing
+operation. Wake creates no route and grants no traffic.
+
+[Admission tests](../../internal/machines/preview_customer_wake_integration_test.go)
+cover access checks, replay and coalescing. The [withdrawal tests](../../internal/machines/preview_customer_wake_race_integration_test.go)
+leave the checkpoint suspended after membership loss or withdrawal
+during approval.
+
+## One assignment from wake to creation
+
+The internal start operation resolves the assignment once per request.
+A machine still resuming returns only its wake status and checkpoint
+information. A running machine proceeds to route creation with the same
+assignment, reservation and receipt. The issuer requires a second fresh
+signature even for replay. The returned origin comes from the same
+policy that derived the route host.
+
+The [start test](../../internal/machines/preview_customer_start_integration_test.go)
+checks distinct challenges and withdraws the binding during the second
+approval. The operation returns no result and inserts no new route.
+The duplex fixture also starts through this path.
+
+## Customer HTTP management and bootstrap
+
+The [HTTP management handler](../../internal/httpapi/preview.go) can use
+one [customer binding](../../internal/machines/preview_customer_management.go)
+for creation, discovery, reads, ticket issuance and revocation. The
+binding must use the handler's store and match its dashboard and preview
+origins. The [gateway](../../internal/previewgateway/gateway.go) also
+checks both origins, including ports. Neither path retries a failed
+customer operation on the shared origin.
+
+Before serving requests, `EnableCustomerPreviewRelay` checks the HTTPS
+dashboard origin and the binding against the handler's store and both
+origins. It copies the policy and permits the customer wildcard with
+the configured port as a form destination on the existing dashboard.
+A failed first setup leaves form submissions restricted to the dashboard.
+A second setup cannot replace the original relay or its capacity pool,
+including a switch between shared and customer routing.
+
+The [record loader](../../internal/machines/preview_customer_record.go)
+checks one bounded version 1 record against a separately supplied SHA-256
+digest. The caller supplies the installation, project, binding, generation,
+customer origin, dashboard and shared origin independently. The loader
+recomputes the registration and requires the exact JSON encoding, including
+the receipt and assignment expiry. A fresh signed operator decision sits
+between two database reads. A restored database alone cannot reinstate
+a withdrawn generation. Later requests still require their own checks.
+
+Only the integration fixture supplies these inputs. The installed
+configuration still selects the shared path. An operator needs a live
+assignment source and independent approval service before enabling
+customer routing. Multiple customer sites also need coordinated TLS
+selection, dashboard form destinations and shared capacity limits.
+
+The [HTTP test](../../internal/httpapi/preview_integration_test.go) uses
+an authenticated dashboard session, PostgreSQL and a simulated relay
+peer with an enrolled certificate. It checks creation, discovery,
+replay and a fresh read. Two concurrent gateway requests redeem one
+ticket. Exactly one receives the host-only browser cookie. After
+withdrawal the handler refuses fresh work and the gateway refuses the
+outstanding ticket. The owner can still release the attachment and
+revoke the route. An unsent attachment can still be discarded on its
+original host.
+
+The test supplies DNS evidence, operator signatures and TLS metadata.
+It does not establish public DNS, certificate trust, a browser form
+submission or a live guest connection.
+
+## Private assignment reload on 17 December 2026
+
+The [Unix reader](../../internal/machines/preview_customer_file.go)
+requires an operator-selected absolute path and an independent digest.
+The immediate directory must be owned by the process user with mode
+0700. The assignment must be a regular file owned by the same user
+with mode 0600, one link and at most 16 KiB. The reader keeps both
+descriptors open across the database reads and fresh operator approval.
+Replacing either object during approval invalidates this load even if
+the assignment bytes are identical. A later load makes a new challenge.
+
+The operator still has to protect higher directories and supply the
+expected scope, policy, authority and withdrawal floor independently.
+The descriptors close on return. Later requests still require live
+checks. The installed gateway does not yet select this reader.
+
+## Local operator approval on 17 December 2026
+
+The [Unix client](../../internal/machines/preview_customer_operator.go)
+loads one assignment from a private file. The installer must independently
+supply the expected scope, dashboard and shared origin, record digest,
+absolute socket path, Ed25519 public key and minimum invalidated generation.
+Use a dedicated socket for each assignment. Protect the socket and its
+parent directories from other users. The signature authenticates the
+decision. The protocol provides no client authentication or encryption.
+
+For each check the client opens a Unix stream, writes the ASCII prefix
+`shapebox/customer-preview-query/v1`, one zero byte and a fresh 32-byte
+nonce, then closes the write half. The operator returns the exact
+[approval message](../../internal/machines/preview_customer_authority.go)
+for that nonce followed by its 64-byte Ed25519 signature and EOF.
+The operator independently selects the current assignment and withdrawal
+floor. No request field chooses a decision. Cancellation, extra bytes,
+missing EOF, an invalid signature or a floor below the configured minimum
+blocks approval. The exchange shares the two-second budget of the
+database checks around it.
+
+The Unix HTTP fixture uses a temporary socket and a simulated signer.
+It exercises the file loader, dashboard and gateway together. Deployment
+still requires an independently maintained operator, protected installation
+inputs, certificate selection and fresh authorization during TLS handling.
+The control-plane command continues to use its existing shared listener.
+
+## Customer TLS approval on 17 December 2026
+
+A [loaded assignment](../../internal/machines/preview_customer_tls.go)
+can now supply a TLS configuration for one customer base. The dashboard
+and preview origins must match exactly, including ports. The operator
+supplies the reviewed browser site, an independent assertion of dedicated
+use of the registration, the dashboard chain, wildcard certificate and
+key, trust anchors and time window. The window cannot extend past the
+assignment expiry.
+
+The [selector](../../internal/previeworigin/customer_listener.go)
+checks current control before reviewing the site and again before
+publishing the validated certificate. Each new handshake uses its own
+context for checks at ClientHello selection, certificate retrieval and
+connection verification. Each check requires a fresh signed decision
+between database reads. There is no default certificate and session
+tickets are disabled. A route-shaped server name selects a certificate.
+It grants no access to the application.
+
+The [integration test](../../internal/httpapi/preview_customer_tls_integration_test.go)
+uses a temporary CA, an in-memory stream and a disposable database.
+Two handshakes used the reviewed wildcard after setup ended. An invalid
+route label failed even though the wildcard covered it. Withdrawal
+blocked the next handshake on the existing configuration and prevented
+a new publication. This does not drain an established connection.
+Listener installation, certificate renewal, admission limits before
+external lookups and public browser tests remain separate work.
+
+## Gateway handshake limits on 17 December 2026
+
+The [customer gateway](../../internal/previewgateway/customer_handshake.go)
+uses its own policy and assignment to construct the TLS configuration.
+Before a route-shaped ClientHello invokes an external check, the gateway
+charges the direct peer and then the anonymous global rate. The peer key
+groups IPv4 addresses across ports and IPv6 addresses by /64. Handshakes
+use separate buckets from HTTP requests. All certificate publications
+on the same gateway share those handshake buckets and a limit of 32
+concurrent approved or pending handshakes. A full pool refuses work
+without waiting. The handshake context releases its slot on completion
+or failure. The server still needs deadlines for reading the ClientHello
+and finishing TLS.
+
+The [loopback test](../../internal/httpapi/preview_customer_connection_integration_test.go)
+kept one verified TLS 1.3 connection open for four HTTP/1.1 requests.
+A different Host returned 421. The correct Host redeemed the same
+ticket and received one secure host-only cookie. Replay returned 403.
+After withdrawal a second outstanding ticket returned 403 on the
+existing connection. None of the refusals set a cookie. This checks
+bootstrap authorization on an open connection. It does not demonstrate
+termination of an active guest stream.
+
+## Chromium form submission on 17 December 2026
+
+The [browser test](../../internal/httpapi/preview_customer_browser_integration_test.go)
+runs the HTTPS dashboard and customer gateway on separate loopback ports.
+Chromium maps exactly two fixture hostnames to those addresses and
+accepts the two temporary public keys by their SHA-256 SPKI pins.
+The test requires Node, Playwright, Chromium and a disposable
+`shapebox_test` database on a literal loopback address. Set
+`SHAPEBOX_TEST_DATABASE_URL` to that database before running the test.
+
+```sh
+SHAPEBOX_CUSTOMER_BROWSER=1 go test -tags integration -count=1 -v \
+  -run '^TestCustomerPreviewBrowser$' ./internal/httpapi
+```
+
+The [driver](../../internal/httpapi/testdata/customer_preview.mjs) supplies
+a fixture session, selects the project and clicks Web preview on the
+matching machine row. It enters port 8080 and seeds the pending request
+with the existing route key so Prepare preview exercises a retry. The
+dashboard opens its own panel and handles CSRF and form submission.
+Chromium posts one ticket in a new tab. The gateway
+sees a cross-site POST with the dashboard Origin and no cookies. Its
+response sets one secure, HTTP-only, host-only Strict cookie. The next
+request carries that exact cookie and no Referer. The new tab has no
+opener and cannot read the cookie. The dashboard clears the ticket and
+form destination and disables the open button. Dismiss hides the panel.
+
+The guest page is a fixture. The test bypasses interactive login and
+fresh route creation, simulates DNS proof and operator approval, and uses
+temporary certificate pins. It cannot establish public trust or show
+what an installed guest serves.
+
+## Customer relay in Chromium on 17 December 2026
+
+The browser's GET passes through the customer gateway. A
+[simulated node](../../internal/httpapi/preview_customer_relay_integration_test.go)
+uses the HTTP control and data WebSocket endpoints. It checks the open
+against discovery, pairs the nonce and attachment with the request
+digest and checks the acknowledgement before copying bytes. A loopback
+HTTP server receives one GET with the preview Host and forwarded HTTPS
+scheme. It rejects cookies, Authorization and Referer. The node waits
+for both copy directions to finish before acknowledging the matching
+close. PostgreSQL shows the browser attachment released before the test
+withdraws the binding.
+
+After withdrawal, an in-process request with the cookie Chromium sent
+returns 409 without a new cookie or another open. The test checks this
+before revoking the route. Both node sockets
+use TLS 1.3. The loopback server requires a client certificate and
+trusts only the test leaf registered in PostgreSQL. The node client
+trusts the temporary server certificate. The test checks the verified
+peer on each socket and confirms a client without a certificate fails
+during the handshake, before HTTP. This covers the test identities
+and loopback transport. Installed enrollment, the host helper and a VM remain unverified.
+
+## Withdrawal during an active response on 17 December 2026
+
+[Two cases](../../internal/httpapi/preview_integration_test.go) isolate
+the decisions that can end an active customer preview. One withdraws
+the SQL binding while the operator still approves it. The other
+withdraws the simulated operator's approval and verifies the SQL proof
+is still current.
+
+A [TLS client](../../internal/httpapi/preview_customer_connection_integration_test.go)
+receives a prefix over the customer gateway and waits 750 ms with a
+read pending. The guest holds the response open. Before withdrawal the
+test requires more than four seconds on the attachment lease. It then
+requires a truncated response within four seconds, with no further
+bytes. A successful response, a timeout or fixture cancellation fails
+the check. The guest sees its peer disconnect, the node joins both copy
+directions and acknowledges close, and the same attachment is released
+while the route, session and lease are still current. Reusing the cookie
+returns 409 without another open.
+
+This uses a loopback HTTP/1.1 client, a simulated node and guest, and
+the real control and data WebSockets. The four seconds bound the test.
+They do not define a production latency guarantee.

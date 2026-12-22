@@ -25,18 +25,9 @@ func jointInstallBytes(t *testing.T, ip serviceinstall.Plan) []byte {
 	return append(raw, '\n')
 }
 
-// Keep the exact installer bytes bound by InstallPlanFileSHA256. The SQL
-// supervisor independently compares the two installation observations.
-func jointInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public string, warm bool, dir, phase string) *fixture {
+func jointInstallPath(t *testing.T, dir string) string {
 	t.Helper()
-	if phase != os.Getenv("SHAPEBOX_TEST_JOINT_PHASE") {
-		t.Fatal("inconsistent joint reviewer phase")
-	}
-	if phase == "" {
-		return composedInstall(t, q, public, warm)
-	}
 	requirePairedScratch(t)
-	data := q.Root.AllowedParent.Path
 	var st unix.Stat_t
 	mount, err := statxMountID(unix.AT_FDCWD, "/root")
 	current, other := statxMountID(unix.AT_FDCWD, dir)
@@ -45,15 +36,33 @@ func jointInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public s
 		err != nil || other != nil || current != mount {
 		t.Fatal("expected a private joint review directory on the original tmpfs")
 	}
-	path := filepath.Join(dir, "install.json")
-	switch phase {
-	case "first":
+	return filepath.Join(dir, "install.json")
+}
+
+// Keep the exact installer bytes bound by InstallPlanFileSHA256. The SQL
+// supervisor independently compares the two installation observations.
+func jointInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public string, warm bool, dir, phase string) *fixture {
+	t.Helper()
+	wantEnrolled := ""
+	if phase != "" && !warm {
+		wantEnrolled = "1"
+	}
+	if phase != os.Getenv("SHAPEBOX_TEST_JOINT_PHASE") || os.Getenv("SHAPEBOX_TEST_JOINT_ENROLLED") != wantEnrolled {
+		t.Fatal("inconsistent joint reviewer phase")
+	}
+	if phase == "" {
+		return composedInstall(t, q, public, warm)
+	}
+	path := jointInstallPath(t, dir)
+	data := q.Root.AllowedParent.Path
+	switch {
+	case phase == "first" && warm:
 		f := composedInstall(t, q, public, warm)
 		if err := WritePlanFile(path, jointInstallBytes(t, f.ip), ForbiddenOutputRoots(data)); err != nil {
 			t.Fatal(err)
 		}
 		return f
-	case "second":
+	case phase == "first", phase == "second", phase == "command" && !warm:
 		guardedComposedPaths(t, data)
 	default:
 		t.Fatal("unexpected joint reviewer phase")
@@ -76,7 +85,7 @@ func jointInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public s
 	}
 
 	// Recreate only the fixture's host observations. Build must read the
-	// original installed files, identity and journals left by the first process.
+	// original installed files, identity and journals left by the installing process.
 	f := &fixture{t: t, root: "/", ip: ip, units: map[string]serviceinstall.ServiceState{}}
 	for _, u := range []string{serviceinstall.NodeUnitName, serviceinstall.HelperUnitName, serviceinstall.NetworkUnitName} {
 		f.units[u] = serviceinstall.ServiceState{LoadState: "not-found", ActiveState: "inactive"}

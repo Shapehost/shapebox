@@ -5755,6 +5755,112 @@ three times. The independent host preflight and original helper checks
 are wired into the private adapter. Exclusive freezer control, installed
 recovery and full post-start generation evidence remain open.
 
+## Enrolled cold plan on 17 December
+
+INS-46 at `5700ee54c` passed [six joint tests](../../design/teardown-freshness.md#enrolled-cold-plan-on-17-december-2026).
+The cold pair now carries a consumed ticket through reviewer restart
+and plan challenges. Certificate changes before and after signing both
+blocked disclosure. Installed identity, independent custody and locked
+apply remain open.
+
+## Linux client identity on 17 December
+
+INS-46 at `3f31ebf4b` passed [client enrollment and both reviewer starts](../../design/teardown-freshness.md#linux-client-identity-on-17-december-2026).
+All six joint tests and 21 Linux executions passed. The fixture used
+loopback TLS and disposable PostgreSQL. Installed service execution
+and a continuous locked check through apply remain open.
+
+## Forward freezer control on 17 December
+
+S08 at `5ffd73ad6` passed [42 Linux executions](../../design/upgrade-interruption-review.md#forward-freezer-control-on-17-december-2026).
+The controller refuses a changed request and rechecks authorization
+after ownership observations. Exclusive control and live recovery
+remain open. No installed service was changed.
+
+## Locked client review on 17 December
+
+S04 at `8f536adac` passed [six joint tests](../../design/teardown-freshness.md#locked-client-review-on-17-december-2026).
+The initial client identity stayed pinned through signed plan checks.
+The cold fixture rejected an identical replacement during a response.
+A running client's accepted heartbeat, independent custody and installed
+apply remain unverified.
+
+## Loss of freezer ownership on 17 December
+
+S08 at `3ca93ed8e` passed [42 Linux executions](../../design/upgrade-interruption-review.md#loss-of-freezer-ownership-on-17-december-2026).
+A matching request after observed ownership loss no longer permits thaw.
+Continuous exclusion of other writers still requires installed evidence.
+
+## Cold assignment receipt on 17 December
+
+S04 at `48699d1f5` passed [six joint tests and 24 Linux inbox executions](../../design/teardown-freshness.md#command-receipt-on-17-december-2026).
+The client saved the command before SQL acknowledgement and retained
+the receipt across reopen. Execution and installed apply remain open.
+
+## Qualified client comparison on 17 December
+
+S04 at `ddaebec88` passed [local and PostgreSQL qualification checks](../../design/teardown-freshness.md#qualified-client-comparison-on-17-december-2026).
+An accepted heartbeat during signing invalidated the response. The
+issuer and local reader used separate fixture inputs. Independent custody
+and the installed comparison through apply remain open.
+
+## Locked qualification comparison on 17 December
+
+S04 at `78d723998` passed [six joint tests and the locked comparison](../../design/teardown-freshness.md#locked-qualification-comparison-on-17-december-2026).
+The Linux reviewer compared synthetic saved state with signed helper
+records and a fresh issuer response. Actual client persistence, installed
+review and apply remain open. No retained history was changed.
+
+## Client qualification restart on 17 December
+
+S04 at `42f8e1873` passed [three Linux persistence runs and six joint tests](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026).
+A second process resumed the saved challenge without another ticket.
+The locked comparison used actual client bytes from private fixture
+storage. Installed custody, fresh helper authorization and apply remain open.
+
+## Qualified issuer restart on 17 December
+
+S04 at `46a01c60e` passed [the restarted issuer comparison](../../design/teardown-freshness.md#qualified-issuer-restart-on-17-december-2026).
+The issuer recomputed the enrollment digest in the snapshot that checks
+both administrators. Missing original custody stopped the comparison
+even with a qualified envelope. Independent installed custody and apply
+remain open.
+
+## Retained issuer selector on 17 December
+
+S04 at `9899435b8` passed [selector and restart checks](../../design/teardown-freshness.md#retained-issuer-selector-on-17-december-2026).
+The issuer refused incomplete inputs before requesting custody and
+withheld the response after file replacement. Independent recovery
+after supervisor loss and installed apply remain open.
+
+## Custodian digest on 17 December
+
+S04 at `2c218f9e1` verified [issuer restart after the publisher exited](../../design/teardown-freshness.md#custodian-digest-after-publisher-exit-on-17-december-2026).
+An independently republished file passed its local check and failed
+against the original custodian digest. The harness and custodian
+remained live. Installed recovery and apply remain open.
+
+## Stopped services during rollback on 17 December
+
+S08 at `7cadeb3fd` passed [three Linux runs of the rollback checks](../../design/upgrade-interruption-review.md#stopped-services-during-rollback-review-on-17-december-2026).
+A changed service transition or cgroup invalidated the file comparison.
+Exclusive ownership and installed interruption and rollback remain open.
+
+## Customer preview recovery on 17 December
+
+At `292788c32` the [independent approval check](../../design/customer-preview-domains.md#checking-restored-preview-history)
+refused a withdrawn generation that still matched the stale database.
+Seven PostgreSQL 16.16 tests passed with race detection. The restore
+and withdrawal cases passed three additional shuffled race runs.
+The TLS fixture refused operator withdrawal while SQL still matched
+and rejected the old publication after an identical reload. Message and
+signing tests passed three shuffled race runs. The preview origin race
+suite and both machines vet configurations passed.
+
+The two schemas modeled divergence. The signer and its independent
+generation record were fixtures. L17 still requires deployed custody,
+replica coordination and installed browser and gateway qualification.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
@@ -5777,3 +5883,382 @@ keys. Preview origin tests passed three shuffled race runs. Four
 PostgreSQL 16.16 race tests passed for proof consumption, HTTP session
 boundaries, discovery and revocation, and the [independent client](../../design/independent-client-review.md#terminal-and-preview-combinations-on-16-december).
 Installed DNS, TLS and client qualification remain open.
+
+## Service account qualification on 17 December
+
+At `46e4bf70e` the [paired restart](../../design/teardown-freshness.md#service-account-restart-on-17-december-2026)
+ran under the service account and rejected a different identity inode
+before the issuer challenge. Six joint tests passed in 57.025 seconds
+with race detection on the PostgreSQL side. Linux ARM64 integration vet,
+four administrator guards and two paired message tests passed. S04 still
+requires a fresh installed review and independent custody.
+
+## Fresh qualification review on 17 December
+
+At `daa13b41b` the [saved identity comparison](../../design/teardown-freshness.md#fresh-review-of-the-saved-identity-on-17-december-2026)
+passed under one DATA lock. It required five builds and ten drain
+checks. The six joint tests passed in 57.985 seconds with race detection
+on the PostgreSQL side. Linux ARM64 integration vet, four administrator
+guards and both paired message tests passed. S04 remains open for
+independent custody and installed review before apply.
+
+## Rollback review completion checks on 17 December
+
+At `980836be6` the [final comparison](../../design/upgrade-interruption-review.md#final-rollback-comparison-on-17-december-2026)
+rechecked the stopped services, cgroups and backup files between
+journal and release reads. Twelve Linux ARM64 tests passed three
+shuffled runs. Both vet configurations passed. S08 still requires
+exclusive service ownership and installed evidence. No service state
+was changed and no rollback was attempted.
+
+## Linux rollback readers on 17 December
+
+At `50021eb7d` the [read-only Linux checks](../../design/upgrade-interruption-review.md#linux-host-observations-on-17-december-2026)
+passed three times with systemd 255 and cgroup v2. The isolated
+entry test refused unavailable service observations after four issuer
+reads. Twelve fixture tests passed three shuffled runs and both Linux
+ARM64 vet checks passed. S08 still needs an installed interruption and
+rollback. No live service was changed.
+
+## Customer preview withdrawal on 17 December
+
+At `8d1078ab6` the [stream cases](../../design/customer-preview-domains.md#independent-withdrawal-during-a-stream),
+customer withdrawal and browser attachment tests passed three shuffled
+runs with PostgreSQL 16.16 and race detection. The preview origin,
+gateway and relay suites also passed with race detection. The fixture
+kept the unaffected authority valid in each case. L17 remains open.
+
+## Customer route preservation on 17 December
+
+At `ec192cfe5` eight PostgreSQL 16.16 tests passed with race detection,
+including the [binding migration](../../../migrations/preview_customer_route_integration_test.go),
+shared preview exclusion, host retention and role-separated restore.
+The first restore rejected a catalog mismatch. Moving the comparison
+into the trigger function preserved the catalog across restore and kept
+the original verification in place. Both hostname guards and the CI
+release compatibility test passed. The [route identity checks](../../design/customer-preview-domains.md#durable-route-identity)
+leave customer issuance and installed L17 verification open.
+
+## Pending customer routes on 17 December
+
+At `b155c377d` the [private issuer](../../design/customer-preview-domains.md#issuing-a-pending-customer-route)
+passed a focused run of 13 tests with race detection and PostgreSQL
+16.16. Coverage included both writer inventory checks, shared and
+customer replay, withdrawal during approval, stale backup approval,
+attachment revocation, project ownership, Android access and host
+retention. The hostname guards and integration vet passed. No public
+handler, DNS record or installed gateway changed. L17 remains open.
+
+## Forwarding exclusion on 17 December
+
+At `6d4884f7d` the [stopped rollback diagnostic](../../design/upgrade-interruption-review.md#excluding-forwarding-recovery-during-rollback-review)
+and both forwarding entry points excluded each other in an isolated
+Linux fixture. Thirteen Linux ARM64 tests passed three shuffled runs
+without skips. Normal and integration vet passed. The fixture lacked
+systemd and verified refusal. S08 still needs exclusive control of
+service transitions and an installed interruption and rollback.
+
+## Qualified custody after restart on 17 December
+
+At `0b3d6f95e` eight [custody and selector tests](../../design/teardown-freshness.md#reopening-qualified-custody-on-17-december-2026)
+passed three shuffled race runs. Four separate PostgreSQL 16.16 race
+tests covered issuer restart, enrollment digest, paired enrollment
+history and ordinary handoff. Linux ARM64 integration vet passed.
+The restart fixture retained an external signer in the supervisor.
+S04 remains blocked on installed custody and review. No apply ran.
+
+## Joint restart on 17 December
+
+At `87e8923dc` all six Linux and PostgreSQL joint tests passed with race
+detection on the supervisor. The [locked service review](../../design/teardown-freshness.md#joint-issuer-and-custodian-restart-on-17-december-2026)
+used two fresh issuers and twelve fresh custodian processes. Separate
+controls refused demotion and accepted the unchanged plan after role
+restoration. Eight custody tests passed three shuffled race runs and
+four PostgreSQL 16.16 restart and enrollment tests passed with race
+detection. Linux ARM64 integration vet, four administrator guards and
+both paired message tests passed. S04 remains open.
+
+## Customer discovery on 17 December
+
+At `fe249694e` 17 shuffled tests passed with race detection on PostgreSQL
+16.16. They covered [customer discovery and node results](../../design/customer-preview-domains.md#customer-discovery-and-node-results),
+withdrawal during approval, expiry during writes, restore, shared routes,
+Android checks and both transfer writer inventories. The two SEC08 unit
+guards, transfer grant review and integration vet for machines passed.
+L17 remains open. The operations are internal and no public routing changed.
+
+## Customer browser bootstrap on 17 December
+
+At `46647400d` 24 shuffled tests passed with race detection on PostgreSQL
+16.16. [Customer ticket checks](../../design/customer-preview-domains.md#customer-browser-bootstrap)
+covered simultaneous redemption, withdrawal during approval, deadlines,
+quota refusals and isolation from shared previews. The run included
+discovery, shared commit confirmation, Android gates and both transfer
+writer inventories. The SEC08 unit guards, transfer grant review and
+integration vet for machines passed. L17 still needs installed evidence.
+
+## Customer attachment leases on 17 December
+
+At `3299e1626` 35 shuffled tests passed with race detection on PostgreSQL
+16.16. [Customer attachment checks](../../design/customer-preview-domains.md#customer-attachment-leases)
+covered grant signatures, withdrawal during approval, admission and
+release. The [duplex fixture](../../design/customer-preview-domains.md#independent-withdrawal-during-a-stream)
+used a durable customer session and verified EOF at both ends after
+either withdrawal. Shared commit failure, quota, reboot and Android
+cases passed. Six audit guards, two SEC08 guards, transfer grant review
+and integration vet for machines passed. L17 remains open. The TLS
+fixture used a test CA, simulated operator and guest pipe.
+
+## Customer preview wake on 17 December
+
+At `8b0234c6d` 37 shuffled tests passed with race detection on PostgreSQL
+16.16. [Wake admission](../../design/customer-preview-domains.md#customer-authorization-before-wake)
+checked access before resolution, coalesced two wake requests and
+rejected changed ports and revoked routes. Membership loss and proof
+withdrawal preserved the idle suspension. The run covered the shared
+idle audit and capacity waits, hostname retention and transfer writer
+inventories. Six audit guards, two SEC08 guards, transfer grant review
+and integration vet for machines passed. The resolver was a fixture.
+L17 remains open.
+
+## Customer start and replay on 17 December
+
+At `6f9494ad1` the [combined start](../../design/customer-preview-domains.md#one-assignment-from-wake-to-creation)
+passed five shuffled PostgreSQL 16.16 tests with race detection.
+Wake, exact replay, withdrawal and duplex closure used a single
+assignment per request. A broader run reported 38 passing tests before
+a storage check failed during database shutdown. The five focused
+tests completed with clean shutdown. Six audit guards, two SEC08 guards,
+transfer grant review and integration vet for machines passed.
+L17 remains open pending HTTP integration and installed verification.
+
+## Customer HTTP management on 17 December
+
+At `16cc50df0` 14 shuffled tests passed with race detection on PostgreSQL
+16.16. [Customer HTTP management and bootstrap](../../design/customer-preview-domains.md#customer-http-management-and-bootstrap)
+covered discovery through a simulated relay peer, exact replay, read,
+concurrent redemption, withdrawal, cleanup and revocation. The gateway
+refused mismatched dashboard, preview host and port policies. The shared
+management, idle access and transfer writer tests also passed. Six
+focused HTTP and gateway tests passed with race detection. Six audit
+guards, two SEC08 guards, transfer grant review and integration vet for
+machines, HTTP and gateway passed. Only the fixture constructs a customer
+binding. L17 still requires live operator and installed browser evidence.
+
+## Installation identity during fresh review on 17 December
+
+At `50590eb0d` the [joint fixture](../../../internal/nodeteardown/joint_fresh_linux_test.go)
+changed only the supplied DATA identity. The locked reviewer rejected the
+retained record before requesting a fresh plan signature. The original
+identity then passed with the same record and pin. All six PostgreSQL
+and Linux scenarios passed, including refusal after administrator
+demotion and verification after restoration. Linux ARM64 integration vet,
+four administrator guards and two message tests passed. This exercises
+the [installation rule](../../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply)
+with synthetic inputs. Installed verification remains open under INS-46.
+No archive was changed.
+
+## Reopening a paired review on 17 December
+
+At `6bc89c5a0` all six joint PostgreSQL and Linux tests passed in
+52.368 seconds with race detection on the supervisor. The [retained
+record comparison](../../design/teardown-freshness.md#reopening-a-retained-paired-review-on-17-december-2026)
+required three new history challenges and refused a later authority
+outage under the same DATA lock. Linux ARM64 integration vet, four
+administrator guards and two message tests passed. INS-46 remains open
+for installed comparison and authorization before apply.
+
+## Stopped services after file confirmation on 17 December
+
+At `8900ddd91` the [fourth observation](../../design/upgrade-interruption-review.md#service-checks-after-file-confirmation-on-17-december-2026)
+refused a service transition, a changed cgroup, lock loss and cancellation.
+Thirteen Linux ARM64 tests passed three shuffled runs without skips.
+Both standard and integration vet passed for serviceinstall. S08 remains
+open for exclusive control and installed rollback.
+
+## Shared unit directory on 17 December
+
+At `9bfb8177d` the [service coordination tests](../../design/upgrade-interruption-review.md#cooperating-service-operations-on-17-december-2026)
+passed in disposable Linux ARM64 containers. Thirteen service installer
+and eight teardown tests each passed three shuffled runs without skips.
+Both packages passed ordinary and integration vet. The isolated rollback
+entry test passed with no service manager. S08 remains open for external
+service control and installed verification.
+
+## Browser recovery after a malformed duplicate on 17 December
+
+At `6fb95c14d` the [dashboard replay fixture](../../../internal/httpapi/testdata/operation_dashboard_replay.mjs)
+passed three times with Chromium 151.0.7922.34 and disposable loopback
+PostgreSQL 16.16. Playwright supplied the first event stream with a
+valid leap-day timestamp and a duplicate cursor dated 30 February.
+The dashboard closed the native EventSource after two frames, showed
+the history warning and obtained a new pending snapshot after rejecting
+the duplicate. Manual refresh cleared the warning and reopened the
+stream against the Go server. Chromium then resumed from revision zero
+through a replacement handler and displayed success only after the
+operation GET confirmed revision two. Both handlers released their
+stream slots. The database stopped cleanly.
+
+The catalog and machine row were synthetic. The replacement handler ran
+in the same process. M2-05 still needs installed recovery evidence.
+
+## Customer preview cancellation and withdrawal on 17 December
+
+At `2d2faaab6` two [TLS fixture cases](../../../internal/previeworigin/customer_tls_test.go)
+reproduced a cancellation during the final clock read after proof lookup.
+Before the fix, selection returned a TLS configuration and the request
+check accepted the route. Both now reject the cancelled context. The
+preview origin suite passed three shuffled runs with the race detector.
+
+At `1f0519502` the [observation test](../../../internal/machines/preview_customer_observe_integration_test.go)
+blocked the audit write in PostgreSQL and confirmed that local withdrawal
+queued behind verification. Rejecting the audit left no proof, event or
+receipt. Reusing the challenge committed one matching proof and audit
+event. Withdrawal finished in both cases. Both outcomes passed three
+race runs on disposable PostgreSQL 16.16. The server stopped.
+
+The reader supplied a synthetic DNS answer and one process held the
+review. L17 still requires provider, replica, gateway and browser evidence.
+
+## Dashboard startup for customer previews on 17 December
+
+At `27569378e` the [HTTP fixture](../../design/customer-preview-domains.md#customer-http-management-and-bootstrap)
+used the customer relay initializer with a synthetic HTTPS dashboard.
+It refused a different store, mismatched origins and ports, missing
+bindings and attempts to replace an active relay. Only the reviewed
+wildcard and port were added to the dashboard form destinations.
+
+Six HTTP checks passed with the race detector on disposable PostgreSQL
+16.16. The startup and customer management tests then passed three
+shuffled runs. Both databases stopped. The HTTP preview unit tests,
+gateway race suite and integration vet passed. L17 remains open.
+The binding came from the fixture. The installed control plane still
+needs an independent assignment source and live approval service.
+
+## Retained owner evidence on 17 December
+
+At `db45edbfc` the [locked review](../../design/teardown-freshness.md#rebuilding-local-history-on-17-december-2026)
+reconstructed local owner evidence and refused another installation,
+a different receipt and changed decision bytes before authority refresh.
+The six joint inventory and handoff tests passed with isolated Linux
+ARM64 fixtures and disposable PostgreSQL 16.16. The server stopped.
+Linux integration vet, four administrator audit checks and two paired
+message tests passed. INS-46 remains open. No retained archive was used.
+
+## Customer assignment reload on 17 December
+
+At `f1bac8832` the [record loader](../../internal/machines/preview_customer_record.go)
+refused a withdrawn generation in a restored database. A reconciled
+assignment loaded with a new approval challenge. A stale withdrawal
+floor, replayed signature, unavailable authority, cancellation after
+signing and withdrawal during approval returned no binding. Changing
+expiry by one nanosecond failed even with a recomputed record digest.
+
+Six focused tests passed three shuffled runs with the race detector
+on disposable PostgreSQL 16.16. The server stopped. Integration vet
+passed for the machine store and HTTP handler. The fixture supplied
+the trusted scope, record digest, DNS answer and approval service.
+Independent custody and installed gateway verification remain open for L17.
+
+## Qualified issuer inputs on 17 December
+
+At `a3d013e02` the [issuer](../../design/teardown-freshness.md#qualified-issuer-inputs-on-17-december-2026)
+refused a replacement selector or anchor and a cancelled opening
+context even with a separately bounded refresh. Nine tests passed
+three shuffled runs under the race detector. Six joint Linux tests,
+integration vet, four administrator audits and two paired message
+tests passed. The disposable PostgreSQL 16.16 servers stopped.
+INS-46 still needs installed custody and a fresh check of both
+administrators and unchanged history under each installation's DATA
+lock before apply. The tests used no retained archives.
+
+## Customer assignment file on 17 December
+
+At `540ba9bdd` the [private reader](../../design/customer-preview-domains.md#private-assignment-reload-on-17-december-2026)
+refused identical content under a replacement file or directory during
+signed approval. A wrong pin, loose permissions, links and oversized
+records stopped before operator lookup. Seven focused tests passed
+three shuffled runs with the race detector. Integration vet passed for
+the store and HTTP handler. The disposable PostgreSQL 16.16 server
+stopped. L17 still requires an installed authority, gateway and public
+browser evidence.
+
+## Customer preview operator exchange on 17 December
+
+At `0538ba683` the [Unix client](../../design/customer-preview-domains.md#local-operator-approval-on-17-december-2026)
+refused a wrong nonce, invalid signature, invalid or regressed withdrawal
+floor, short or extra response, cancellation and stalled EOF. The HTTP
+fixture loaded the private assignment twice with distinct challenges and
+refused a withdrawn record before the operator lookup. Nine tests passed
+three shuffled runs under the race detector on disposable PostgreSQL
+16.16. The server stopped. Integration vet passed for the machine store
+and HTTP handler. L17 remains open for installed operator and gateway
+verification, DNS, TLS and public browser evidence.
+
+## Customer TLS approval on 17 December
+
+At `be5ee9326` the [handshake test](../../design/customer-preview-domains.md#customer-tls-approval-on-17-december-2026)
+refused a wrong site, missing dedication and a different port. Two
+TLS 1.3 handshakes verified the exact leaf without resumption. A
+withdrawn binding refused a new handshake and publication. Fourteen
+tests passed three shuffled runs with the race detector. Integration
+vet passed for the origin, store and HTTP packages. The disposable
+PostgreSQL 16.16 server stopped. The fixture used a test CA, simulated
+DNS and operator, and no public listener. L17 remains open.
+
+## Gateway handshake limits on 17 December
+
+At `0a99927b7` the [gateway](../../design/customer-preview-domains.md#gateway-handshake-limits-on-17-december-2026)
+checked admission limits and refused a pending ticket after withdrawal
+on a reused TLS connection. Twenty focused tests passed three shuffled
+runs with the race detector. Integration vet passed for the gateway,
+origin, store and HTTP packages. The disposable PostgreSQL 16.16 server
+stopped. L17 still requires deployed DNS, trusted certificates, an
+independent operator and browser and guest traffic evidence.
+
+## Customer preview in Chromium on 17 December
+
+At `0e74a6e34` Chromium 151.0.7922.34 completed the
+[customer form and cookie checks](../../design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026)
+three times. The receiving gateway checked the cross-site header.
+All twelve shuffled browser, handshake and management test executions
+passed under the race detector. HTTP integration vet passed and the
+loopback PostgreSQL 16.16 server stopped. L17 remains held for public
+DNS, certificate trust, installed authority, browser and guest evidence.
+
+At `3e654ecb3` Chromium selected the project and opened Web preview
+from the machine row. It entered port 8080, retried the fixture's
+route through Prepare preview, opened the new tab and dismissed the
+panel after ticket cleanup. All twelve shuffled executions passed
+under the race detector. HTTP integration vet passed and the disposable
+PostgreSQL 16.16 server stopped. The fixture still supplies the login
+session and pending route key. L17 remains open.
+
+## Customer relay in Chromium on 17 December
+
+At `823314642` Chromium 151.0.7922.34 loaded the
+[loopback guest through the gateway and relay](../../design/customer-preview-domains.md#customer-relay-in-chromium-on-17-december-2026).
+The test checked attachment release and refused the same browser cookie
+after withdrawal, before route revocation. All twelve shuffled browser,
+management and handshake executions passed under the race detector.
+HTTP integration vet passed and the disposable PostgreSQL 16.16 server
+stopped. L17 remains open for installed and public evidence.
+
+At `2b1bb16a4` the loopback node presented its registered test
+certificate on the control and data WebSockets. The server verified
+both TLS 1.3 handshakes and refused a client without a certificate
+before HTTP. The browser, management, handshake and terminal reconnect
+tests passed 15 executions across three shuffled race runs. HTTP
+integration vet passed. The PostgreSQL 16.16 fixture stopped. L17
+still requires installed identities and public browser evidence.
+
+## Customer stream interruption on 17 December
+
+At `f1043c5ef` both [withdrawal cases](../../design/customer-preview-domains.md#withdrawal-during-an-active-response-on-17-december-2026)
+passed three shuffled race runs. The six loopback intervals from starting
+the withdrawal checks to confirming client truncation were 228–238 ms
+rounded to milliseconds. The guest disconnected and the gateway released
+the attachment before expiry in each case. All 18 top-level executions
+passed, including Chromium, handshake, management and terminal reconnect.
+Integration vet passed for HTTP and machines. The disposable PostgreSQL
+16.16 server stopped. L17 still requires installed and public evidence.

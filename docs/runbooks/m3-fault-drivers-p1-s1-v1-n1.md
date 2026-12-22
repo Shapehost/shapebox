@@ -212,9 +212,9 @@ The row had no definition before this page. This is the definition.
 Each expected status is the gateway's source rule:
 
 - a refused guest cookie, oversized headers and the 10 s header timeout give
-  502 (`internal/previewgateway/gateway.go:236`, `:358`);
-- service workers give 403 (`:161`);
-- `/_agents/` paths give 405 (`:165`).
+  502 (`internal/previewgateway/gateway.go:256,289,378-384`);
+- service workers give 403 (`internal/previewgateway/gateway.go:184-186`);
+- `/_agents/` paths give 405 (`internal/previewgateway/gateway.go:188-190`).
 
 `internal/previewgateway/v1_hostile_fixture_test.go` runs the same cases
 against the real gateway. It also checks that every guarded case fails when

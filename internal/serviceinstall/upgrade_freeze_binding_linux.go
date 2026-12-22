@@ -55,12 +55,27 @@ func runForwardFreeze(ctx context.Context, data, dir *os.File, reviewed string, 
 		return ErrRecoveryRequired
 	}
 	initial := timer
+	// Take the external observation before the last history, grant and
+	// DATA checks. Never publish for an already used controller.
+	if c := w.control; c != nil {
+		if c.used || c.barrier != nil {
+			return ErrRecoveryRequired
+		}
+		if frozen, err := c.observe(ctx, false); err != nil || frozen {
+			return ErrRecoveryRequired
+		}
+	}
+	// Retain the original monotonic deadline as well as a fresh wall
+	// sample after the external ownership check.
+	if timer.sample().IsZero() {
+		return ErrRecoveryRequired
+	}
 	before, err := scanUpgradeJournal(data, nil)
 	if err != nil || !reflect.DeepEqual(before, authenticated) || !before.readyForFreeze(e, plan.Binding) || timer.check(ctx, expires, e.CertificateExpires) != nil {
 		return ErrRecoveryRequired
 	}
 	current, err := lockedUpgradeDataStamp(data)
-	if err != nil || current != root || publish(ctx) != nil || upgradeReviewExpired(ctx) {
+	if err != nil || current != root || initial.check(ctx, expires, e.CertificateExpires) != nil || timer.check(ctx, expires, e.CertificateExpires) != nil || publish(ctx) != nil || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
 	prefix, err := captureFreezePrefix(data, hash([]byte(reviewed)))
@@ -113,10 +128,27 @@ func runForwardFreeze(ctx context.Context, data, dir *os.File, reviewed string, 
 	after := func(step func(context.Context) error, forward bool) func(context.Context) error {
 		return func(ctx context.Context) error {
 			err := step(ctx)
+			if c := w.control; c != nil && forward {
+				if frozen, e := c.observe(ctx, false); e != nil || frozen {
+					return ErrRecoveryRequired
+				}
+			}
 			if verify(ctx, forward) != nil {
 				return ErrRecoveryRequired
 			}
 			return err
+		}
+	}
+	if c := w.control; c != nil {
+		c.barrier = func(ctx context.Context, forward bool) error {
+			if pin == nil || verify(ctx, forward) != nil {
+				return ErrRecoveryRequired
+			}
+			current, err := lockedUpgradeDataStamp(data)
+			if err != nil || current != prefix.root {
+				return ErrRecoveryRequired
+			}
+			return nil
 		}
 	}
 	w.check = after(w.check, true)

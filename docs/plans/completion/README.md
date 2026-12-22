@@ -101,7 +101,7 @@ remains outstanding.
 
 ## Coordination review on 17 December
 
-At `e192135ea` all 50 [milestone IDs](milestones.csv) matched the tracker.
+At `8f536adac` all 50 [milestone IDs](milestones.csv) matched the tracker.
 Seven tasks were marked done. No gate decision changed. Of 72
 [assignments](assignments.csv), 42 were verified within their stated
 scope, 28 held and two blocked. The installed disk campaign remains the
@@ -125,13 +125,27 @@ action or installed evidence.
 1. **S04** must verify independently retained [issuer and custody evidence](../../design/teardown-freshness.md#signed-custody-checks-on-17-december-2026)
    and the final control-plane check under the DATA lock. Each installation
    requires its own two administrators and exact history. Unassigned history
-   still blocks teardown. The separate signing process survived reviewer
-   restarts. Its initial trust and current scope still came from the
-   fixture supervisor.
+   still blocks teardown. The [custodian retained the digest](../../design/teardown-freshness.md#custodian-digest-after-publisher-exit-on-17-december-2026)
+   across publisher exit and issuer restarts. The harness still supplied
+   the initial enrollment and current scope. The [qualification restart](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026)
+   now runs under the [service account](../../design/teardown-freshness.md#service-account-restart-on-17-december-2026)
+   with private state and a recorded grant. Replacing the reviewed identity
+   file blocks reuse of the plan. A [fresh locked review](../../design/teardown-freshness.md#fresh-review-of-the-saved-identity-on-17-december-2026)
+   covered the service-written file in a disposable installation.
+   [Restarting both processes](../../design/teardown-freshness.md#joint-issuer-and-custodian-restart-on-17-december-2026)
+   preserved the locked comparison while the supervisor held the signing
+   key and selector digest. The [local journal check](../../design/teardown-freshness.md#rebuilding-local-history-on-17-december-2026)
+   reconstructs the owner list under the original installation lock.
+   Direct review on an installed host remains open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
-   used disposable fixtures. Full generation measurement requires the
+   used disposable fixtures. The [freezer controller](../../design/upgrade-interruption-review.md#forward-freezer-control-on-17-december-2026)
+   used simulated files. The [stopped rollback comparison](../../design/upgrade-interruption-review.md#stopped-services-during-rollback-review-on-17-december-2026)
+   used synthetic unit and cgroup observations. The [final comparison](../../design/upgrade-interruption-review.md#final-rollback-comparison-on-17-december-2026)
+   also rejected late file and service changes. [Linux host checks](../../design/upgrade-interruption-review.md#linux-host-observations-on-17-december-2026)
+   covered real system units, absent Shapebox cgroups and a separate
+   refusal without systemd. Full generation measurement requires the
    running node after startup.
 3. **M0-10** needs an available approved qualification host and verified
    inputs before enrollment. Qualification alone cannot close the separate
@@ -353,7 +367,7 @@ replacement has been authorized for dispatch.
 
 **Group A dependencies.** The empty-host L08D run and cleanup finished. Preserve its evidence. After the L01 teardown hold is resolved, recheck the LW1 build and all host prerequisites. The dependency order is L01 → L02 → L03 → L04 → L05 → L06 → L07 → L08N → L09 → L10 → L11 → L12 → L13 → L14. L08N needs a separate reviewed empty-host slot after L07 and S29. The launcher cannot share installation A. Preserve the independent witness, separate diagnostic and campaign identities, and fresh capacity checks. Schedule L01H after L01 in isolation and requalify any changed installation. L14 ends the installation. Preserve the existing LW4 exclusions. Split work across windows only at runbook-supported safe boundaries with an inventory and restart check.
 
-**Independent groups.** L15 needs capacity for managed Android. L16 remains held under the owner's keep-off instruction for lab01. L17 needs the preview domain and approved external endpoint. L18 and L18R require two independent hosts. These groups can overlap group A only on independent resources. Reusing the same host, witness, database, network or storage requires a fresh conflict check. Move hardware and DNS requests ahead of code completion so their lead times overlap.
+**Independent groups.** L15 needs capacity for managed Android. L16 remains held under the owner's keep-off instruction for lab01. L17 has a designated customer test domain. [Chromium exercised the customer form on loopback](../../design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026). It still needs an approved gateway, live assignment and approval services, DNS, TLS and public browser evidence. L18 and L18R require two independent hosts. These groups can overlap group A only on independent resources. Reusing the same host, witness, database, network or storage requires a fresh conflict check. Move hardware and DNS requests ahead of code completion so their lead times overlap.
 
 | Input for installed qualification | Impact and proposed handling |
 |---|---|

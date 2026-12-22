@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
 	"encoding/json"
@@ -54,6 +55,10 @@ func qualifiedNodeAt(t *testing.T, db *sql.DB, ctx context.Context, node, qid, f
 
 func terminalNodeCert(t *testing.T, db *sql.DB, ctx context.Context, node string) *x509.Certificate {
 	t.Helper()
+	return terminalNodeIdentity(t, db, ctx, node).Leaf
+}
+func terminalNodeIdentity(t *testing.T, db *sql.DB, ctx context.Context, node string) tls.Certificate {
+	t.Helper()
 	pub, key, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {
 		t.Fatal(e)
@@ -74,7 +79,7 @@ func terminalNodeCert(t *testing.T, db *sql.DB, ctx context.Context, node string
 	if _, e = db.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status) VALUES($1,$2,$3,$4,$5,$6,'active')`, hash[:], node, cert.SerialNumber.String(), der, cert.NotBefore, cert.NotAfter); e != nil {
 		t.Fatal(e)
 	}
-	return cert
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: cert}
 }
 func terminalRuntimeReport(c machines.Command, state string, proof bool) machines.RuntimeObservation {
 	started := time.Now().UTC().Add(-time.Minute)
@@ -97,6 +102,11 @@ func terminalRunningFixture(t *testing.T) (*eventFixture, string, *terminalrelay
 }
 func terminalRunningOn(t *testing.T, f *eventFixture) (*eventFixture, string, *terminalrelay.Broker) {
 	t.Helper()
+	f, m, b, _ := terminalRunningWithIdentity(t, f)
+	return f, m, b
+}
+func terminalRunningWithIdentity(t *testing.T, f *eventFixture) (*eventFixture, string, *terminalrelay.Broker, tls.Certificate) {
+	t.Helper()
 	p, e := f.service.Authenticate(f.ctx, f.token)
 	if e != nil {
 		t.Fatal(e)
@@ -108,7 +118,8 @@ func terminalRunningOn(t *testing.T, f *eventFixture) (*eventFixture, string, *t
 		t.Fatal(e)
 	}
 	terminalQualifiedNode(t, f.db, f.ctx, "node-a", strings.Repeat("a", 32), "aa", string(raw))
-	cert := terminalNodeCert(t, f.db, f.ctx, "node-a")
+	identity := terminalNodeIdentity(t, f.db, f.ctx, "node-a")
+	cert := identity.Leaf
 	key, e := executiongrant.GenerateKey()
 	if e != nil {
 		t.Fatal(e)
@@ -149,7 +160,7 @@ func terminalRunningOn(t *testing.T, f *eventFixture) (*eventFixture, string, *t
 	f.handler.terminalBroker = b
 	f.handler.terminalContext = ctx
 	f.handler.terminalSlots = streamlimit.New(terminalStreamCapacity, streamlimit.DefaultShares())
-	return f, m.ID, b
+	return f, m.ID, b, identity
 }
 func terminalPOST(t *testing.T, f *eventFixture, path, token, body string, want int, out any) {
 	t.Helper()

@@ -198,8 +198,8 @@ UUID or boot ID. Every whole disk, including spares, needs a distinct
 serial within its host and across the pair. The check
 ignores surrounding whitespace and case. At the top level, only a
 loop device named `loopN` with major number 7 and no serial can skip
-the disk check. Unknown or differently capitalized device types block
-the comparison. Partitions and logical volumes may appear under a disk.
+the disk check. Unknown or differently capitalized top-level device types
+block the comparison. Partitions and logical volumes may appear under a disk.
 Processor numbers must be unique
 within a host and each processor record must have unambiguous fields.
 The output contains only field names and status flags.

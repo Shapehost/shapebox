@@ -25,16 +25,16 @@ var transferReviewWriters = map[string]string{
  U:completeTransitionCollect U:CompleteCheckpointSuspendAbort U:CompleteRebootCollection U:completeTransitionCleanup`,
 	"machine_idle_policies": `
  U:CancelCheckpointDiscovery U:Suspend IU:suspendTx IU:SetIdlePolicy U:RecordActivity U:RecordTerminalInput
- U:RecordApplicationActivity U:Wake U:CompleteCheckpointSuspendAbort U:ReconcileIdle
+ U:RecordApplicationActivity U:wake U:CompleteCheckpointSuspendAbort U:ReconcileIdle
  U:reconcileIdleMachine U:reconcileIdleMachine U:AdmitExecJob U:admitExec`,
 	"machine_running_intervals":  "IU:recordRunningInterval",
 	"machine_keepalive_leases":   "D:AcquireKeepalive I:AcquireKeepalive U:changeKeepalive U:changeKeepalive",
 	"machine_activity_reporters": "D:RecordApplicationActivity IU:RecordApplicationActivity",
 	"desktop_attachments":        "D:sessionSurfaces U:retireMachineSessions I:ConsumeDesktopTicketFor U:desktopAttachment U:ReleaseDesktopAttachment U:RevokeDesktop",
 	"desktop_tickets":            "D:sessionSurfaces D:IssueDesktopTicket I:IssueDesktopTicket U:ConsumeDesktopTicketFor",
-	"preview_attachments":        "D:sessionSurfaces U:retireMachineSessions U:RevokePreview I:AttachPreviewAdmitted U:previewAttachment D:DiscardPreviewAttachment U:ReleasePreviewAttachment",
-	"preview_browser_sessions":   "D:sessionSurfaces I:ConsumePreviewTicket U:cprecovery.fence",
-	"preview_tickets":            "D:sessionSurfaces D:IssuePreviewTicket I:IssuePreviewTicket U:ConsumePreviewTicket",
+	"preview_attachments":        "D:sessionSurfaces U:retireMachineSessions U:revokePreview I:attachPreviewAdmitted U:previewAttachment D:DiscardPreviewAttachment U:ReleasePreviewAttachment",
+	"preview_browser_sessions":   "D:sessionSurfaces I:consumePreviewTicket U:cprecovery.fence",
+	"preview_tickets":            "D:sessionSurfaces D:issuePreviewTicket I:issuePreviewTicket U:consumePreviewTicket",
 	"terminal_tickets":           "D:purgeTerminalTickets I:IssueTerminalTicket U:consumeTerminalTicket D:sessionSurfaces",
 	"session_record_tombstones":  "I:pruneSessionBatch",
 	"machine_reboot_retirements": "U:AdmitRebootRetirement I:AdmitRebootRetirement U:CompleteRebootRetirement",

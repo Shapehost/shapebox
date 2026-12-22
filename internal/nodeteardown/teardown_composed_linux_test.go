@@ -24,7 +24,7 @@ func guardedComposedPaths(t *testing.T, data string) []string {
 	t.Helper()
 	parentDir := "/root"
 	switch os.Getenv("SHAPEBOX_TEST_JOINT_PHASE") {
-	case "first", "second":
+	case "bootstrap", "command", "first", "second":
 		parentDir = "/var/lib"
 	case "":
 	default:
@@ -68,9 +68,10 @@ func guardComposedInstall(t *testing.T, data string, checkpointInputs bool) {
 	if err != nil || len(entries) != 1 || entries[0].Name() != "runtime" || !entries[0].IsDir() {
 		t.Fatal("requires fresh DATA fixture")
 	}
-	// The paired fixture spans two processes. Its private mounts disappear
+	// The paired fixture spans multiple processes. Its private mounts disappear
 	// with the disposable container, even if the second review fails.
-	if os.Getenv("SHAPEBOX_TEST_JOINT_PHASE") == "first" {
+	switch os.Getenv("SHAPEBOX_TEST_JOINT_PHASE") {
+	case "bootstrap", "first":
 		return
 	}
 	t.Cleanup(func() {
@@ -84,7 +85,17 @@ func guardComposedInstall(t *testing.T, data string, checkpointInputs bool) {
 
 func composedInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public string, checkpointInputs bool) *fixture {
 	t.Helper()
+	f := completeComposedInstall(t, q, public, checkpointInputs, nil)
+	f.enroll(q.NodeID)
+	return f
+}
+
+func completeComposedInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public string, checkpointInputs bool, configure func(*fixture)) *fixture {
+	t.Helper()
 	f := newFixtureAt(t, fixtureOptions{workspace: true, checkpointInputs: checkpointInputs}, "/", q.Root.AllowedParent.Path)
+	if configure != nil {
+		configure(f)
+	}
 	f.profile = dvJSON(t, q.FleetProfile)
 	f.trust = dvJSON(t, map[string]string{"node_id": q.NodeID, "public_key": public})
 	f.write(f.ip.SmokeProfile.Path, f.profile, 0600, 0, 0)
@@ -103,7 +114,6 @@ func composedInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, publi
 		t.Fatal(err)
 	}
 	f.complete()
-	f.enroll(q.NodeID)
 	f.live(func(h *liveHost) {
 		h.MachineIDHash = f.ip.Snapshot.MachineIDHash
 		h.MountID = f.ip.Snapshot.MountID

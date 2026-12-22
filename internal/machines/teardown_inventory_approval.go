@@ -74,6 +74,8 @@ func (p teardownExportPins) statement(review teardownAssignmentReview) ([]byte, 
 
 // Keep only the signed event bindings across witness callbacks.
 type approvedTeardownExport struct {
+	// Additional issuer-only comparison, set only for a qualified challenge.
+	qualified                          *qualifiedPlanReview
 	pins                               teardownExportPins
 	inventory, approval, qualification string
 	issued, expires                    int64

@@ -38,7 +38,10 @@ func pinTeardownInventory(ctx context.Context, tx *sql.Tx, schema string) error 
 	}
 	// Hold ordinary reader locks through every projection, including the
 	// optional branches. A missing table must never fall back to pg_temp.
-	tables := strings.Fields(teardownInventoryTables)
+	return lockTeardownTables(ctx, tx, schema, strings.Fields(teardownInventoryTables))
+}
+
+func lockTeardownTables(ctx context.Context, tx *sql.Tx, schema string, tables []string) error {
 	if _, err := tx.ExecContext(ctx, "LOCK TABLE "+strings.Join(tables, ", ")+" IN ACCESS SHARE MODE"); err != nil {
 		return err
 	}

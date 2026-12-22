@@ -1,0 +1,127 @@
+package serviceinstall
+
+import (
+	"os"
+	"runtime"
+
+	"golang.org/x/sys/unix"
+)
+
+// The caller keeps root open, verifies the unified cgroup mount and holds
+// exclusive freezer authority. Descriptor identity alone grants no authority.
+type upgradeFreezerPin struct {
+	root                 *os.File
+	device, inode        uint64
+	dir, control, events int
+}
+
+func pinUpgradeFreezer(root *os.File, device, inode uint64) (*upgradeFreezerPin, error) {
+	if root == nil || device == 0 || inode == 0 {
+		return nil, ErrRecoveryRequired
+	}
+	p := &upgradeFreezerPin{root: root, device: device, inode: inode, dir: -1, control: -1, events: -1}
+	var err error
+	p.dir, err = interruptedOpen(int(root.Fd()), helperMemoryCgroup[1:], unix.O_DIRECTORY)
+	if err != nil || !p.group(p.dir) {
+		p.close()
+		return nil, ErrRecoveryRequired
+	}
+	p.control, err = interruptedOpen(p.dir, "cgroup.freeze", unix.O_RDWR)
+	if err == nil {
+		p.events, err = interruptedOpen(p.dir, "cgroup.events", unix.O_RDONLY)
+	}
+	if err != nil || !p.intact() {
+		p.close()
+		return nil, ErrRecoveryRequired
+	}
+	return p, nil
+}
+
+func (p *upgradeFreezerPin) close() {
+	if p == nil || p.root == nil {
+		return
+	}
+	for _, fd := range []int{p.events, p.control, p.dir} {
+		if fd >= 0 {
+			unix.Close(fd)
+		}
+	}
+	p.root = nil
+}
+
+func (p *upgradeFreezerPin) group(fd int) bool {
+	var st unix.Stat_t
+	return unix.Fstat(fd, &st) == nil && stoppedGroupDir(st, p.device) && st.Gid == 0 && st.Ino == p.inode
+}
+
+func (p *upgradeFreezerPin) intact() bool {
+	if p == nil || p.root == nil || !p.group(p.dir) {
+		return false
+	}
+	defer runtime.KeepAlive(p.root)
+	dir, err := interruptedOpen(int(p.root.Fd()), helperMemoryCgroup[1:], unix.O_DIRECTORY)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(dir)
+	if !p.group(dir) {
+		return false
+	}
+	same := func(fd int, name string) bool {
+		named, err := interruptedOpen(dir, name, unix.O_RDONLY)
+		if err != nil {
+			return false
+		}
+		defer unix.Close(named)
+		var a, b unix.Stat_t
+		return unix.Fstat(fd, &a) == nil && unix.Fstat(named, &b) == nil &&
+			uint64(a.Dev) == p.device && a.Ino != 0 && a.Mode&unix.S_IFMT == unix.S_IFREG &&
+			a.Uid == 0 && a.Gid == 0 && a.Nlink == 1 && a.Mode&0022 == 0 &&
+			a.Dev == b.Dev && a.Ino == b.Ino && a.Mode == b.Mode && a.Uid == b.Uid && a.Gid == b.Gid && a.Nlink == b.Nlink
+	}
+	return same(p.control, "cgroup.freeze") && same(p.events, "cgroup.events")
+}
+
+// Keep the request and event separate while the kernel converges. Read
+// each pseudo-file once with room for an unexpected trailing byte.
+func (p *upgradeFreezerPin) state() (request, frozen bool, err error) {
+	if !p.intact() {
+		return false, false, ErrRecoveryRequired
+	}
+	var control [3]byte
+	n, err := unix.Pread(p.control, control[:], 0)
+	if err != nil || n != 2 || control[1] != '\n' || (control[0] != '0' && control[0] != '1') {
+		return false, false, ErrRecoveryRequired
+	}
+	const thawed = "populated 1\nfrozen 0\n"
+	const stopped = "populated 1\nfrozen 1\n"
+	var events [len(thawed) + 1]byte
+	n, err = unix.Pread(p.events, events[:], 0)
+	if err != nil || n != len(thawed) || !p.intact() {
+		return false, false, ErrRecoveryRequired
+	}
+	switch string(events[:n]) {
+	case thawed:
+		return control[0] == '1', false, nil
+	case stopped:
+		return control[0] == '1', true, nil
+	default:
+		return false, false, ErrRecoveryRequired
+	}
+}
+
+// An error can follow an effective request. Never retry a write here.
+func (p *upgradeFreezerPin) write(freeze bool) error {
+	if !p.intact() {
+		return ErrRecoveryRequired
+	}
+	b := []byte{'0'}
+	if freeze {
+		b[0] = '1'
+	}
+	n, err := unix.Pwrite(p.control, b, 0)
+	if err != nil || n != 1 || !p.intact() {
+		return ErrRecoveryRequired
+	}
+	return nil
+}

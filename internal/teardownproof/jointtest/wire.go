@@ -5,6 +5,8 @@
 package jointtest
 
 import (
+	"time"
+
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
@@ -29,6 +31,7 @@ type Stop struct{ OperationID string }
 type Delete struct{ OperationID string }
 
 type Review struct {
+	Qualified                      *teardownproof.QualifiedClient `json:",omitempty"`
 	PairedRefresh                  teardownproof.PairedRevalidation
 	Revalidation                   teardownproof.Revalidation
 	Signed                         teardownproof.SignedReview
@@ -39,9 +42,10 @@ type Review struct {
 	Witness                        []byte
 }
 type Challenge struct {
-	Plan    *teardownproof.PairedPlan `json:",omitempty"`
-	Nonce   [32]byte
-	Refresh bool
+	Qualified *teardownproof.QualifiedClient `json:",omitempty"`
+	Plan      *teardownproof.PairedPlan      `json:",omitempty"`
+	Nonce     [32]byte
+	Refresh   bool
 }
 type RefreshResponse struct {
 	Observation teardownproof.Revalidation
@@ -56,3 +60,40 @@ type Response struct {
 	Signature []byte
 }
 type Done struct{ ExportSHA256 string }
+
+// Issued contains only the public enrollment response. The ticket stays
+// with the PostgreSQL supervisor and the private key stays in Linux.
+type Issued struct {
+	NodeID         string    `json:"node_id"`
+	Pool           string    `json:"pool"`
+	CertificatePEM string    `json:"certificate_pem"`
+	CAPEM          string    `json:"ca_pem"`
+	ExpiresAt      time.Time `json:"expires_at"`
+}
+
+type ClientPin struct {
+	NodeID           string
+	Certificate, CSR [32]byte
+}
+
+// CommandRequest identifies a verified loopback peer at delivery, receipt
+// and restart. Only public identifiers cross the process boundary.
+type CommandRequest struct {
+	Action                     string
+	Certificate                [32]byte
+	OperationID, CommandSHA256 string
+}
+
+// QualificationCall carries the verified mTLS peer and the original POST
+// across the fixture pipe. The SQL supervisor validates each phase.
+type QualificationCall struct {
+	Certificate [32]byte
+	Path        string
+	Body        []byte
+}
+
+// FreshReview precedes the nonce challenge for the service-written identity.
+type FreshReview struct {
+	Record, Commitment [32]byte
+	Plan               teardownproof.PairedPlan
+}

@@ -22,20 +22,70 @@ type restartTrust struct {
 	Challenge    string
 }
 
+type custodianBootstrap struct {
+	Anchor     pairedIssuerAnchor
+	Enrollment *teardownEnrollmentPin
+}
+
+type custodianPublication struct {
+	Trust    restartTrust
+	Selector []byte
+}
+
+// After bootstrap the supervisor can request the retained digest or a
+// challenge response. Neither command can supply a replacement selector.
+type custodianCommand struct {
+	Kind  string
+	Nonce [32]byte
+}
+
 type restartCustodian struct {
-	cancel  context.CancelFunc
-	trust   restartTrust
-	send    *json.Encoder
-	receive *json.Decoder
+	reopened    *jointReopenedCustody
+	publication []byte
+	pins        *os.File
+	qualified   bool
+	cancel      context.CancelFunc
+	trust       restartTrust
+	send        *json.Encoder
+	receive     *json.Decoder
+}
+
+// Each serial responder inherits the read end of the same pipe. The
+// acknowledgement carries no digest and follows a single complete write.
+func (c *restartCustodian) requestPin(t *testing.T) {
+	t.Helper()
+	if !c.qualified || c.pins == nil {
+		t.Fatal("no qualified custodian")
+	}
+	if c.reopened != nil {
+		if n, err := c.reopened.writer.Write(c.reopened.digest[:]); err != nil || n != 32 {
+			t.Fatal("operator digest pipe", err)
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	stop := context.AfterFunc(ctx, c.cancel)
+	defer stop()
+	var ack string
+	if c.send.Encode(custodianCommand{Kind: "pin"}) != nil || c.receive.Decode(&ack) != nil || ack != "published" || ctx.Err() != nil {
+		t.Fatal("missing custodian pin acknowledgement")
+	}
 }
 
 // The responder can request a challenge only. The supervisor answers
 // the custodian's two independent scope reads over this separate pipe.
-func (c *restartCustodian) challenge(t *testing.T, ctx context.Context, nonce [32]byte, scope teardownReviewScope, late bool) restartFrame {
+func (c *restartCustodian) challenge(t *testing.T, ctx context.Context, nonce [32]byte, scope teardownReviewScope, source teardownReviewSource, late bool) restartFrame {
 	t.Helper()
+	if c.reopened != nil {
+		if late || source == nil || scope.Installation != c.reopened.restart.Installation {
+			t.Fatal("unexpected service custody input")
+		}
+		return c.reopened.challenge(t, ctx, nonce)
+	}
 	stop := context.AfterFunc(ctx, c.cancel)
 	defer stop()
-	if c.send.Encode(nonce) != nil {
+	if c.send.Encode(custodianCommand{Kind: "challenge", Nonce: nonce}) != nil {
 		t.Fatal("custody challenge")
 	}
 	reads := 0
@@ -54,16 +104,22 @@ func (c *restartCustodian) challenge(t *testing.T, ctx context.Context, nonce [3
 			t.Fatal("unexpected custody stage")
 		}
 		reads++
-		if late && reads == 2 {
-			scope.Installation.DataIdentity[0] ^= 1
+		current := scope
+		if source != nil {
+			if observed, err := source(ctx); err != nil || observed != scope || ctx.Err() != nil {
+				current = teardownReviewScope{}
+			}
 		}
-		if c.send.Encode(scope) != nil {
+		if late && reads == 2 {
+			current.Installation.DataIdentity[0] ^= 1
+		}
+		if c.send.Encode(current) != nil {
 			t.Fatal("current installation observation")
 		}
 	}
 }
 
-func startRestartCustodian(t *testing.T, anchor pairedIssuerAnchor) *restartCustodian {
+func startRestartCustodian(t *testing.T, anchor pairedIssuerAnchor, enrollment *teardownEnrollmentPin) *restartCustodian {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -73,6 +129,17 @@ func startRestartCustodian(t *testing.T, anchor pairedIssuerAnchor) *restartCust
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestTeardownPairedIssuerRestart$")
 	cmd.Env = []string{"SHAPEBOX_TEST_CUSTODIAN=1", "GORACE=atexit_sleep_ms=0"}
+	c := &restartCustodian{cancel: cancel, qualified: enrollment != nil}
+	if c.qualified {
+		pins, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.pins = pins
+		t.Cleanup(func() { pins.Close() })
+		defer writer.Close()
+		cmd.ExtraFiles = []*os.File{writer}
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -90,38 +157,81 @@ func startRestartCustodian(t *testing.T, anchor pairedIssuerAnchor) *restartCust
 			t.Error("custodian exit", err)
 		}
 	})
-	c := &restartCustodian{cancel: cancel, send: json.NewEncoder(in), receive: json.NewDecoder(io.LimitReader(out, 2<<20))}
-	if c.send.Encode(anchor) != nil || c.receive.Decode(&c.trust) != nil || c.trust.Key == [32]byte{} ||
-		c.trust.Installation != anchor.Pins.Scope.Installation || c.trust.Challenge != anchor.Pins.Scope.Challenge {
+	c.send, c.receive = json.NewEncoder(in), json.NewDecoder(io.LimitReader(out, 2<<20))
+	var publication custodianPublication
+	if c.send.Encode(custodianBootstrap{anchor, enrollment}) != nil || c.receive.Decode(&publication) != nil ||
+		publication.Trust.Key == [32]byte{} || publication.Trust.Installation != anchor.Pins.Scope.Installation ||
+		publication.Trust.Challenge != anchor.Pins.Scope.Challenge || len(publication.Selector) > maxQualifiedSelectorSize ||
+		c.qualified != (len(publication.Selector) != 0) {
 		t.Fatal("custodian bootstrap")
 	}
+	c.trust, c.publication = publication.Trust, publication.Selector
 	return c
 }
 
 func runPairedCustodian(t *testing.T) {
 	read := json.NewDecoder(io.LimitReader(os.Stdin, 1<<20))
 	write := json.NewEncoder(os.Stdout)
-	var a pairedIssuerAnchor
-	if read.Decode(&a) != nil {
+	read.DisallowUnknownFields()
+	var bootstrap custodianBootstrap
+	if read.Decode(&bootstrap) != nil {
 		t.Fatal("retained anchor")
 	}
+	a := bootstrap.Anchor
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer clear(priv)
 	trust := restartTrust{[32]byte(pub), a.Pins.Scope.Installation, a.Pins.Scope.Challenge}
-	if _, err = a.custodyProof(trust.Key); err != nil || write.Encode(trust) != nil {
+	proof, err := a.custodyProof(trust.Key)
+	if err != nil {
 		t.Fatal("invalid custody")
 	}
+	var pins *os.File
+	var pin [32]byte
+	publication := custodianPublication{Trust: trust}
+	if bootstrap.Enrollment != nil {
+		pins = os.NewFile(3, "qualified-selector-pins")
+		if pins == nil {
+			t.Fatal("missing pin pipe")
+		}
+		defer pins.Close()
+		if info, err := pins.Stat(); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
+			t.Fatal("expected a pin pipe")
+		}
+		selector := qualifiedIssuerSelector{Key: trust.Key, Installation: trust.Installation,
+			Challenge: trust.Challenge, Enrollment: *bootstrap.Enrollment, Anchor: proof.Anchor}
+		publication.Selector, pin, err = selector.encode()
+		if err != nil || !selector.matches(a) || pin == [32]byte{} {
+			t.Fatal("invalid qualified selector")
+		}
+	}
+	if write.Encode(publication) != nil {
+		t.Fatal("publishing custody")
+	}
+	clear(publication.Selector)
 	seen := map[[32]byte]bool{}
 	for {
-		var nonce [32]byte
-		err := read.Decode(&nonce)
+		var command custodianCommand
+		err := read.Decode(&command)
 		if err == io.EOF {
 			return
 		}
-		if err != nil || seen[nonce] || len(seen) >= 512 {
+		if err != nil {
+			t.Fatal("invalid custody command")
+		}
+		nonce := command.Nonce
+		if command.Kind == "pin" {
+			if pins == nil || nonce != [32]byte{} {
+				t.Fatal("invalid selector request")
+			}
+			if n, err := pins.Write(pin[:]); err != nil || n != len(pin) || write.Encode("published") != nil {
+				t.Fatal("publishing selector pin")
+			}
+			continue
+		}
+		if command.Kind != "challenge" || nonce == [32]byte{} || seen[nonce] || len(seen) >= 512 {
 			t.Fatal("invalid or repeated challenge")
 		}
 		seen[nonce] = true

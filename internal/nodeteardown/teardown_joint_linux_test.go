@@ -150,6 +150,11 @@ func jointComparator(t *testing.T, history jointHistory) {
 		originalInstall.DataIdentity = digest
 	}
 	send(originalInstall)
+	var client initialClientPin
+	if paired && !warm {
+		client = initialClientPin(jointClientPin(t, ctx, f, q.NodeID))
+		send(client)
+	}
 	var supplied jointtest.Review
 	var recordPin [32]byte
 	if phase == "second" {
@@ -235,6 +240,15 @@ func jointComparator(t *testing.T, history jointHistory) {
 			{"crossed deletion receipts", 1, 0, 0},
 			{"authority drift", 3, 0, 2},
 		}
+		total := 17
+		if !warm {
+			// Reject a client replacement after one rebuild, then require
+			// both rebuilds again for a new successful challenge.
+			// The qualified comparison requires another pair of walks.
+			cases[1].checks += 6
+			cases[1].walks += 5
+			total += 3
+		}
 		if warm {
 			cases = append(cases,
 				comparison{"shutdown evidence only", 1, 0, 0},
@@ -250,6 +264,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 		var previous jointtest.PairedRefreshResponse
 		var candidate Plan
 		var retained pairedPlanEvidence
+		var acceptance hostruntime.QualificationProvenanceAcceptance
 		refreshes := 0
 		if phase == "first" {
 			cases = cases[:1]
@@ -278,7 +293,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 							return previous.Observation, previous.Signature, nil
 						}
 						refreshes++
-						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > 17 {
+						if nonce == [32]byte{} || ctx.Err() != nil || refreshes > total {
 							t.Fatal("invalid paired challenge", refreshes)
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true})
@@ -368,7 +383,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 					fetch := func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
 						locked()
 						refreshes++
-						if refreshes < 7 || refreshes > 15 || ctx.Err() != nil {
+						if refreshes < 7 || refreshes > total-2 || ctx.Err() != nil {
 							t.Fatal("plan challenge order")
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding})
@@ -380,6 +395,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 					recordPath := dir + "/record/review"
 					suppliedPin := wrong
 					confirm := func() error {
+						if !warm {
+							return p.confirmEnrolledPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, client, *review.pairedRefresh, authority, fetch)
+						}
 						return p.confirmPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, *review.pairedRefresh, authority, fetch)
 					}
 					if confirm() != errInventoryPreview || refreshes != 6 {
@@ -591,6 +609,95 @@ func jointComparator(t *testing.T, history jointHistory) {
 					if refreshes != 15 {
 						t.Fatal("restored review did not obtain a new signature")
 					}
+					if !warm {
+						client.Certificate[0] ^= 1
+						if confirm() != errInventoryPreview || refreshes != 15 {
+							t.Fatal("foreign client reached authority")
+						}
+						client.Certificate[0] ^= 1
+						identity := p.layout.State + "/identity.json"
+						savedIdentity := identity + ".original"
+						fetch = func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
+							reply, sig, err := liveFetch(ctx, nonce, binding)
+							must(err)
+							locked()
+							raw, err := os.ReadFile(identity)
+							must(err)
+							defer clear(raw)
+							must(os.Rename(identity, savedIdentity))
+							f.write(identity, raw, 0600, int(serviceinstall.UID), int(serviceinstall.GID))
+							return reply, sig, nil
+						}
+						priorChecks, priorDrains = checks, drains
+						refusal = confirm()
+						locked()
+						must(os.Rename(savedIdentity, identity))
+						if refusal != errInventoryPreview || refreshes != 16 || checks != priorChecks+1 || drains != priorDrains+2 {
+							t.Fatal("replaced client identity accepted", refusal, refreshes)
+						}
+						fetch = liveFetch
+						must(confirm())
+						if refreshes != 17 {
+							t.Fatal("restored client did not obtain a new signature")
+						}
+						if supplied.Qualified == nil {
+							t.Fatal("missing cold qualification")
+						}
+						locked()
+						scope := p.pairedOutput
+						acceptance = scope.acceptance
+
+						qualified := func() error {
+							return p.confirmQualifiedPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, *review.pairedRefresh, authority, func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, got teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
+								locked()
+								if got != *supplied.Qualified || refreshes != 17 || step.Err() != nil {
+									t.Fatal("unexpected qualified challenge")
+								}
+								refreshes++
+								send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &got})
+								var response jointtest.PairedRefreshResponse
+								receive(&response)
+								return response.Observation, response.Signature, nil
+							})
+						}
+						// Even the real service-written file needs a fresh review when
+						// its inode differs from the one in the blocked plan.
+						priorChecks = checks
+						func() {
+							restore := exchangeJointQualified(t, identity, *supplied.Qualified, scope.acceptance)
+							defer restore()
+							if qualified() != errInventoryPreview || refreshes != 17 || checks != priorChecks+1 {
+								t.Fatal("qualified replacement refusal boundary", refreshes, checks-priorChecks)
+							}
+						}()
+						locked()
+						restore := stageJointQualified(t, identity, *supplied.Qualified, scope.acceptance)
+						defer restore()
+						// Removing the signed helper record must stop the read before
+						// a plan challenge, even with a matching client and SQL pin.
+						acceptedPath := ws + "/qualification-provenance/" + input.Challenge + ".accepted.json"
+						missing := acceptedPath + ".held"
+						must(os.Rename(acceptedPath, missing))
+						refusal = qualified()
+						must(os.Rename(missing, acceptedPath))
+						if refusal != errInventoryPreview || refreshes != 17 {
+							t.Fatal("missing acceptance reached issuer")
+						}
+						scope.acceptance.Epoch++
+						if qualified() != errInventoryPreview || refreshes != 17 {
+							t.Fatal("changed acceptance reached issuer")
+						}
+						scope.acceptance.Epoch--
+						if confirm() != errInventoryPreview || refreshes != 17 {
+							t.Fatal("qualified identity accepted as initial")
+						}
+						must(qualified())
+						locked()
+						if refreshes != 18 {
+							t.Fatal("missing qualified comparison")
+						}
+
+					}
 				}
 				if !slices.Equal(p.unattributed, blockers) {
 					t.Fatal("changed planner blockers")
@@ -669,6 +776,27 @@ func jointComparator(t *testing.T, history jointHistory) {
 			} else if err != errInventoryPreview || !reflect.DeepEqual(plan, Plan{}) || !reflect.DeepEqual(result, pairedInventoryReview{}) {
 				t.Fatal("paired refusal exposed evidence", name, err)
 			}
+			if name == "fresh comparison" && !warm {
+				locks, builds, drains = 0, 0, 0
+				next := jointFreshReview{
+					env: env, in: in, before: before, request: q, authority: authority,
+					refresh: *review.pairedRefresh, signed: signed, original: originalInstall,
+					client: *supplied.Qualified, acceptance: acceptance,
+					dir: dir, oldPin: recordPin, oldPlan: retained.binding,
+					locked: locked, send: send, receive: receive,
+					observe: func(p *planner, host Host) inventoryObservation {
+						observed := local
+						observed.Owners = jointPairedTerminals(t, p, host, root, q, graph, authority.Qualification, input.Receipt, capture)
+						return observed
+					},
+				}
+				next.compare(t, ctx)
+				if locks != 1 || builds != 10 || drains != 18 {
+					t.Fatal("incomplete service identity review", locks, builds, drains)
+				}
+				must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+				must(unix.Flock(int(other.Fd()), unix.LOCK_UN))
+			}
 			after, err := Build(ctx, f.env, in)
 			if err != nil || !reflect.DeepEqual(after, before) {
 				t.Fatal("blocked plan changed after joint review", name, err)
@@ -685,7 +813,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 			})
 			return
 		}
-		if refreshes != 17 {
+		if refreshes != total {
 			t.Fatal("unexpected paired refresh count", refreshes)
 		}
 		if !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {
