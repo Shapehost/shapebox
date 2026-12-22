@@ -42,3 +42,35 @@ func rollbackRootMatches(dir *os.File, expected string) bool {
 		rootPath(expected, true) == nil && unix.Lstat(expected, &named) == nil &&
 		interruptedStamp(named) == interruptedStamp(original)
 }
+
+// Keep the caller's pin separate from the descriptor we own. Closing
+// the latter must not unlock an unrelated caller or close its pin.
+type rollbackConfigLock struct {
+	pin, held *os.File
+	stamp     upgradeJournalStamp
+}
+
+func lockRollbackConfig(pin *os.File, expected string) (rollbackConfigLock, error) {
+	if !rollbackRootMatches(pin, expected) {
+		return rollbackConfigLock{}, ErrRecoveryRequired
+	}
+	held, err := lockData(expected)
+	if err != nil {
+		return rollbackConfigLock{}, ErrRecoveryRequired
+	}
+	stamp, err := lockedUpgradeDataStamp(held)
+	lock := rollbackConfigLock{pin, held, stamp}
+	if err != nil || !lock.intact() {
+		held.Close()
+		return rollbackConfigLock{}, ErrRecoveryRequired
+	}
+	return lock, nil
+}
+
+func (l rollbackConfigLock) intact() bool {
+	if l.held == nil || !rollbackRootMatches(l.pin, l.held.Name()) || !rollbackRootMatches(l.held, l.held.Name()) {
+		return false
+	}
+	stamp, err := lockedUpgradeDataStamp(l.held)
+	return err == nil && stamp == l.stamp
+}

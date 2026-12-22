@@ -819,3 +819,34 @@ test binary and removes the container on exit.
 Neither test ran a Shapebox service. An installed interruption with
 exclusive service ownership, real backup custody, rollback and
 generation verification after restart remains open.
+
+## Excluding forwarding recovery during rollback review
+
+Forwarding preparation and recovery use the configuration directory
+lock. They can run independently of the DATA lock. Recovery expects
+inactive services, so stopping the services alone leaves this operation
+available during rollback review.
+
+The [stopped rollback reviewer](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+checks the existing DATA lock and takes the configuration lock on a
+fresh descriptor before the first issuer challenge. Contention returns
+a recovery refusal immediately. The reviewer keeps the lock through
+the final checks, verifies the caller's directory and the locked
+descriptor against the protected path and mount, and checks the original
+directory stamp and exclusive lock. It closes only its own descriptor
+on return. Keep this review offline. A boot unit that prepares forwarding
+would also encounter contention during review.
+
+In the [isolated Linux test](../../internal/serviceinstall/upgrade_rollback_entry_linux_test.go)
+a competing configuration lock caused refusal before any issuer read.
+During both issuer challenges the forwarding preparation and recovery
+entry points encountered lock contention using a separate DATA root.
+The original configuration digest survived and a new caller acquired
+the lock after refusal. The [directory tests](../../internal/serviceinstall/upgrade_rollback_config_linux_test.go)
+also covered a lost or downgraded lock, directory replacement, changed
+contents and loss of the original pin.
+
+This excludes cooperating forwarding operations during review. It does
+not control direct service manager commands, namespace changes or other
+writers. The caller still needs exclusive service control. The diagnostic
+grants no permission to restore or start services.
