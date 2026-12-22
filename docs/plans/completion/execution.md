@@ -6225,3 +6225,40 @@ All twelve shuffled browser, handshake and management test executions
 passed under the race detector. HTTP integration vet passed and the
 loopback PostgreSQL 16.16 server stopped. L17 remains held for public
 DNS, certificate trust, installed authority, browser and guest evidence.
+
+At `3e654ecb3` Chromium selected the project and opened Web preview
+from the machine row. It entered port 8080, retried the fixture's
+route through Prepare preview, opened the new tab and dismissed the
+panel after ticket cleanup. All twelve shuffled executions passed
+under the race detector. HTTP integration vet passed and the disposable
+PostgreSQL 16.16 server stopped. The fixture still supplies the login
+session and pending route key. L17 remains open.
+
+## Customer relay in Chromium on 17 December
+
+At `823314642` Chromium 151.0.7922.34 loaded the
+[loopback guest through the gateway and relay](../../design/customer-preview-domains.md#customer-relay-in-chromium-on-17-december-2026).
+The test checked attachment release and refused the same browser cookie
+after withdrawal, before route revocation. All twelve shuffled browser,
+management and handshake executions passed under the race detector.
+HTTP integration vet passed and the disposable PostgreSQL 16.16 server
+stopped. L17 remains open for installed and public evidence.
+
+At `2b1bb16a4` the loopback node presented its registered test
+certificate on the control and data WebSockets. The server verified
+both TLS 1.3 handshakes and refused a client without a certificate
+before HTTP. The browser, management, handshake and terminal reconnect
+tests passed 15 executions across three shuffled race runs. HTTP
+integration vet passed. The PostgreSQL 16.16 fixture stopped. L17
+still requires installed identities and public browser evidence.
+
+## Customer stream interruption on 17 December
+
+At `f1043c5ef` both [withdrawal cases](../../design/customer-preview-domains.md#withdrawal-during-an-active-response-on-17-december-2026)
+passed three shuffled race runs. The six loopback intervals from starting
+the withdrawal checks to confirming client truncation were 228–238 ms
+rounded to milliseconds. The guest disconnected and the gateway released
+the attachment before expiry in each case. All 18 top-level executions
+passed, including Chromium, handshake, management and terminal reconnect.
+Integration vet passed for HTTP and machines. The disposable PostgreSQL
+16.16 server stopped. L17 still requires installed and public evidence.

@@ -811,16 +811,64 @@ SHAPEBOX_CUSTOMER_BROWSER=1 go test -tags integration -count=1 -v \
 ```
 
 The [driver](../../internal/httpapi/testdata/customer_preview.mjs) supplies
-a fixture session and selects an existing machine and route key through
-the dashboard's preview component. It uses the shipped API client, CSRF
-handling and form. Chromium posts one ticket in a new tab. The gateway
+a fixture session, selects the project and clicks Web preview on the
+matching machine row. It enters port 8080 and seeds the pending request
+with the existing route key so Prepare preview exercises a retry. The
+dashboard opens its own panel and handles CSRF and form submission.
+Chromium posts one ticket in a new tab. The gateway
 sees a cross-site POST with the dashboard Origin and no cookies. Its
 response sets one secure, HTTP-only, host-only Strict cookie. The next
 request carries that exact cookie and no Referer. The new tab has no
 opener and cannot read the cookie. The dashboard clears the ticket and
-form destination and disables the open button.
+form destination and disables the open button. Dismiss hides the panel.
 
 The guest page is a fixture. The test bypasses interactive login and
-machine selection, simulates DNS proof and operator approval, and uses
+fresh route creation, simulates DNS proof and operator approval, and uses
 temporary certificate pins. It cannot establish public trust or show
 what an installed guest serves.
+
+## Customer relay in Chromium on 17 December 2026
+
+The browser's GET passes through the customer gateway. A
+[simulated node](../../internal/httpapi/preview_customer_relay_integration_test.go)
+uses the HTTP control and data WebSocket endpoints. It checks the open
+against discovery, pairs the nonce and attachment with the request
+digest and checks the acknowledgement before copying bytes. A loopback
+HTTP server receives one GET with the preview Host and forwarded HTTPS
+scheme. It rejects cookies, Authorization and Referer. The node waits
+for both copy directions to finish before acknowledging the matching
+close. PostgreSQL shows the browser attachment released before the test
+withdraws the binding.
+
+After withdrawal, an in-process request with the cookie Chromium sent
+returns 409 without a new cookie or another open. The test checks this
+before revoking the route. Both node sockets
+use TLS 1.3. The loopback server requires a client certificate and
+trusts only the test leaf registered in PostgreSQL. The node client
+trusts the temporary server certificate. The test checks the verified
+peer on each socket and confirms a client without a certificate fails
+during the handshake, before HTTP. This covers the test identities
+and loopback transport. Installed enrollment, the host helper and a VM remain unverified.
+
+## Withdrawal during an active response on 17 December 2026
+
+[Two cases](../../internal/httpapi/preview_integration_test.go) isolate
+the decisions that can end an active customer preview. One withdraws
+the SQL binding while the operator still approves it. The other
+withdraws the simulated operator's approval and verifies the SQL proof
+is still current.
+
+A [TLS client](../../internal/httpapi/preview_customer_connection_integration_test.go)
+receives a prefix over the customer gateway and waits 750 ms with a
+read pending. The guest holds the response open. Before withdrawal the
+test requires more than four seconds on the attachment lease. It then
+requires a truncated response within four seconds, with no further
+bytes. A successful response, a timeout or fixture cancellation fails
+the check. The guest sees its peer disconnect, the node joins both copy
+directions and acknowledges close, and the same attachment is released
+while the route, session and lease are still current. Reusing the cookie
+returns 409 without another open.
+
+This uses a loopback HTTP/1.1 client, a simulated node and guest, and
+the real control and data WebSockets. The four seconds bound the test.
+They do not define a production latency guarantee.
