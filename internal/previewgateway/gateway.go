@@ -51,7 +51,8 @@ type Gateway struct {
 	slots *streamlimit.Pool
 	// limits charges every request before any authority or relay work
 	// (limits.go). Nil only in unit-test literals.
-	limits *limiter
+	limits     *limiter
+	handshakes *handshakeLimits
 }
 
 // PreviewStreamCapacity is the gateway's global proxied-stream bound.
@@ -76,10 +77,15 @@ func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *prev
 // NewCustomer binds one gateway to a reviewed customer assignment.
 // A different dashboard or preview origin cannot use its authority.
 func NewCustomer(ctx context.Context, p previeworigin.Policy, s *machines.CustomerPreview, b *previewrelay.Broker, shares streamlimit.Shares, limits config.PreviewLimits) (*Gateway, error) {
-	if s == nil || !s.MatchesPolicy(p) {
+	if ctx == nil || ctx.Err() != nil || s == nil || !s.MatchesPolicy(p) {
 		return nil, errUnavailable
 	}
-	return newGateway(ctx, p, s, b, shares, limits)
+	g, err := newGateway(ctx, p, s, b, shares, limits)
+	if err != nil {
+		return nil, err
+	}
+	g.handshakes = newHandshakeLimits(limits)
+	return g, nil
 }
 
 func newGateway(ctx context.Context, p previeworigin.Policy, s authority, b *previewrelay.Broker, shares streamlimit.Shares, limits config.PreviewLimits) (*Gateway, error) {

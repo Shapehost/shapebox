@@ -1,0 +1,17 @@
+//go:build integration && !unix
+
+package machines
+
+import (
+	"context"
+	"testing"
+
+	"github.com/shapehost/shapebox/internal/previeworigin"
+)
+
+func customerHTTPRecordLoader(t *testing.T, s *Store, ctx context.Context, scope previeworigin.CustomerScope, dashboard, shared string, authority customerAuthority, raw []byte, pin [32]byte) func() (*CustomerPreview, error) {
+	t.Helper()
+	return func() (*CustomerPreview, error) {
+		return s.loadCustomerPreview(ctx, scope, dashboard, shared, authority, raw, pin)
+	}
+}

@@ -6182,3 +6182,46 @@ three shuffled runs with the race detector. Integration vet passed for
 the store and HTTP handler. The disposable PostgreSQL 16.16 server
 stopped. L17 still requires an installed authority, gateway and public
 browser evidence.
+
+## Customer preview operator exchange on 17 December
+
+At `0538ba683` the [Unix client](../../design/customer-preview-domains.md#local-operator-approval-on-17-december-2026)
+refused a wrong nonce, invalid signature, invalid or regressed withdrawal
+floor, short or extra response, cancellation and stalled EOF. The HTTP
+fixture loaded the private assignment twice with distinct challenges and
+refused a withdrawn record before the operator lookup. Nine tests passed
+three shuffled runs under the race detector on disposable PostgreSQL
+16.16. The server stopped. Integration vet passed for the machine store
+and HTTP handler. L17 remains open for installed operator and gateway
+verification, DNS, TLS and public browser evidence.
+
+## Customer TLS approval on 17 December
+
+At `be5ee9326` the [handshake test](../../design/customer-preview-domains.md#customer-tls-approval-on-17-december-2026)
+refused a wrong site, missing dedication and a different port. Two
+TLS 1.3 handshakes verified the exact leaf without resumption. A
+withdrawn binding refused a new handshake and publication. Fourteen
+tests passed three shuffled runs with the race detector. Integration
+vet passed for the origin, store and HTTP packages. The disposable
+PostgreSQL 16.16 server stopped. The fixture used a test CA, simulated
+DNS and operator, and no public listener. L17 remains open.
+
+## Gateway handshake limits on 17 December
+
+At `0a99927b7` the [gateway](../../design/customer-preview-domains.md#gateway-handshake-limits-on-17-december-2026)
+checked admission limits and refused a pending ticket after withdrawal
+on a reused TLS connection. Twenty focused tests passed three shuffled
+runs with the race detector. Integration vet passed for the gateway,
+origin, store and HTTP packages. The disposable PostgreSQL 16.16 server
+stopped. L17 still requires deployed DNS, trusted certificates, an
+independent operator and browser and guest traffic evidence.
+
+## Customer preview in Chromium on 17 December
+
+At `0e74a6e34` Chromium 151.0.7922.34 completed the
+[customer form and cookie checks](../../design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026)
+three times. The receiving gateway checked the cross-site header.
+All twelve shuffled browser, handshake and management test executions
+passed under the race detector. HTTP integration vet passed and the
+loopback PostgreSQL 16.16 server stopped. L17 remains held for public
+DNS, certificate trust, installed authority, browser and guest evidence.
