@@ -81,6 +81,11 @@ func withForwardWorkspace(ctx context.Context, installed Plan, path string, w up
 			if upgradeReviewExpired(step) || w.check != nil && w.check(step) != nil {
 				return ErrRecoveryRequired
 			}
+			// A service observation may block while nested files change
+			// without changing the pinned workspace directory itself.
+			if err == nil && w.check != nil && drain(step) != nil {
+				return ErrRecoveryRequired
+			}
 			return err
 		}
 		w.revalidate = func(step context.Context) error {

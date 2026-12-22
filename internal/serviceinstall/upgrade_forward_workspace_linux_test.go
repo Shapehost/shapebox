@@ -19,6 +19,7 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 	for _, name := range []string{
 		"unsafe in revalidate", "symlink in revalidate", "replace during check", "stable", "checkpoint", "runtime", "runtime changed service", "late service", "late runtime", "cancelled", "cancel before drain", "cancel in revalidate",
 		"profile before drain", "binding before drain", "workspace before drain",
+		"checkpoint changed service", "late checkpoint", "runtime during final check", "checkpoint during final check",
 		"profile in revalidate", "binding in revalidate", "workspace in revalidate",
 		"injected drain", "missing revalidate", "missing run", "missing runtime", "missing pin", "bad digest", "missing workspace", "missing binding",
 	} {
@@ -56,7 +57,10 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 			// Only a second drain scan can detect it after the generation check.
 			runs := filepath.Join(ws, "runs")
 			journalOK(t, os.Mkdir(runs, 0700))
-			if name == "checkpoint" {
+			checkpoint := func() {
+				write(filepath.Join(ws, "fleet", strings.Repeat("b", 32), "checkpoint-artifacts", strings.Repeat("c", 32), "memory.bin"), []byte("held"))
+			}
+			if strings.Contains(name, "checkpoint") {
 				journalOK(t, os.Mkdir(filepath.Join(ws, "fleet"), 0700))
 			}
 			ctx, cancel := context.WithCancel(t.Context())
@@ -90,6 +94,9 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 				if strings.HasSuffix(name, " in revalidate") {
 					change()
 				}
+				if name == "late checkpoint" {
+					checkpoint()
+				}
 				if name == "late runtime" {
 					write(filepath.Join(runs, "run.json"), []byte("{}"))
 				}
@@ -109,8 +116,8 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 				switch name {
 				case "runtime", "runtime changed service":
 					write(filepath.Join(runs, "run.json"), []byte("{}"))
-				case "checkpoint":
-					write(filepath.Join(ws, "fleet", strings.Repeat("b", 32), "checkpoint-artifacts", strings.Repeat("c", 32), "memory.bin"), []byte("held"))
+				case "checkpoint", "checkpoint changed service":
+					checkpoint()
 				}
 				if err := window.drained(ctx); err != nil {
 					return err
@@ -131,7 +138,20 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 				wantCalls = "drain"
 			case "cancel before drain", "profile before drain", "workspace before drain", "binding before drain":
 				wantCalls = "drain"
-			case "runtime changed service", "late service":
+			case "runtime during final check", "checkpoint during final check":
+				wantCalls = "drain check revalidate check"
+				w.check = func(context.Context) error {
+					calls = append(calls, "check")
+					if len(calls) == 4 {
+						if name == "runtime during final check" {
+							write(filepath.Join(runs, "run.json"), []byte("{}"))
+						} else {
+							checkpoint()
+						}
+					}
+					return nil
+				}
+			case "checkpoint changed service", "runtime changed service", "late service":
 				wantCalls = "drain check"
 				if name == "late service" {
 					wantCalls = "drain check revalidate check"
@@ -151,7 +171,7 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 					return nil
 				}
 				wantCalls = "check"
-			case "unsafe in revalidate", "symlink in revalidate", "late runtime", "cancel in revalidate", "profile in revalidate", "workspace in revalidate", "binding in revalidate":
+			case "late checkpoint", "unsafe in revalidate", "symlink in revalidate", "late runtime", "cancel in revalidate", "profile in revalidate", "workspace in revalidate", "binding in revalidate":
 				wantCalls = "drain revalidate"
 			case "cancelled":
 				cancel()
