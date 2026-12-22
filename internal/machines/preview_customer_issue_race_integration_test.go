@@ -1,0 +1,71 @@
+//go:build integration
+
+package machines
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/shapehost/shapebox/internal/auth"
+)
+
+func TestCustomerRouteIssueRecheck(t *testing.T) {
+	s, db, ctx, _, start, template := execStoreFixture(t)
+	p := terminalTestPrincipal(t, db, ctx, "operator")
+	outsider := terminalTestPrincipal(t, db, ctx, "foreign")
+	other, _, err := s.Create(ctx, "operator", "project", "another-project", template.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, a, b, receipt, withdraw := verifiedStreamBinding(t, s, db, ctx)
+
+	// A second connection must not hide a transaction held across Fetch.
+	// The withdrawal needs the same connection and exclusive project lock.
+	db.SetMaxOpenConns(1)
+	refuse := func(key string, actor auth.Principal, machine string, pin [32]byte, floor int64, wantFetch bool, wantErr error) {
+		t.Helper()
+		attempt := authority
+		attempt.MinimumInvalidThrough = floor
+		calls := 0
+		attempt.Fetch = func(check context.Context, nonce [32]byte) (customerApproval, []byte, error) {
+			calls++
+			if !wantFetch || calls != 1 || db.Stats().InUse != 0 {
+				t.Fatalf("%s: unexpected Fetch (calls=%d, connections in use=%d)", key, calls, db.Stats().InUse)
+			}
+			decision, sig, err := authority.Fetch(check, nonce)
+			if err != nil || len(sig) == 0 {
+				t.Fatal("operator approval", err)
+			}
+			switch key {
+			case "signature":
+				sig[0] ^= 1
+			case "withdraw":
+				// Return a genuine signed approval after withdrawal has
+				// committed. The issuer must recheck the SQL proof.
+				withdraw()
+				if check.Err() != nil {
+					t.Fatal("withdrawal exceeded the approval deadline", check.Err())
+				}
+			}
+			return decision, sig, nil
+		}
+		got, replay, err := s.createCustomerPreview(ctx, actor, execProject, machine, key, 8080, attempt, a, b, pin)
+		if !errors.Is(err, wantErr) || replay || got != (PreviewRoute{}) || (calls == 1) != wantFetch {
+			t.Fatalf("%s: expected refusal, got route=%q replay=%v fetches=%d err=%v", key, got.ID, replay, calls, err)
+		}
+		var routes int
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM preview_routes").Scan(&routes); err != nil || routes != 0 {
+			t.Fatal(key, "unexpected preview routes", routes, err)
+		}
+	}
+	refuse("project", outsider, start.MachineID, receipt, 0, false, ErrUnauthorized)
+	refuse("machine", p, other.ID, receipt, 0, false, ErrUnauthorized)
+	changed := receipt
+	changed[0] ^= 1
+	refuse("receipt", p, start.MachineID, changed, 0, false, ErrConflict)
+	refuse("negative-floor", p, start.MachineID, receipt, -1, false, ErrConflict)
+	refuse("invalidated", p, start.MachineID, receipt, b.Generation, false, ErrConflict)
+	refuse("signature", p, start.MachineID, receipt, 0, true, ErrConflict)
+	refuse("withdraw", p, start.MachineID, receipt, 0, true, ErrConflict)
+}

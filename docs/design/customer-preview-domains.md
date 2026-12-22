@@ -513,3 +513,62 @@ traffic batch, discard pending bytes on refusal and release only the
 matching attachment after the node acknowledges closure. The dedicated
 connection fixture does not establish HTTP/2 multiplexing behavior or
 gateway coordination.
+
+## Independent withdrawal during a stream
+
+The [PostgreSQL stream test](../../internal/machines/preview_customer_stream_integration_test.go)
+creates a route, completes discovery, consumes a browser ticket and
+attaches the session. It derives the TLS hostname from the project,
+machine and request key. The earliest assignment, proof, session or
+attachment expiry bounds the stream.
+
+After a request and response, one case revokes the route while the
+customer proof stays valid. The other withdraws the reservation while
+the original attachment still passes its own check. Each case requires
+the expected verifier to refuse within its deadline, cancellation of the
+attachment and EOF at both ends. The fixture then releases the exact
+attachment and checks that no live row remains.
+
+The fixture supplies DNS evidence, operator signatures, a test CA and
+a guest pipe. It pins the reservation generation in memory. Production
+still needs gateway integration, node closure acknowledgement and
+a browser test on an installed deployment.
+
+## Durable route identity
+
+[Schema 108](../operator/upgrade.md#customer-preview-route-bindings-0108)
+ties a route to one immutable reservation in its own project. Resolve
+the installation and generation through that reservation ID. A later
+claim for the same origin cannot inherit the route. An unbound route
+must stay unbound. Retention still reserves the hostname after pruning.
+
+The shared preview path refuses a bound route even when its request
+digest matches a shared replay. It also refuses live reads and ticket
+issuance. The original owner can still revoke the route after withdrawal.
+The [isolation test](../../internal/machines/preview_customer_route_integration_test.go)
+seeds a ready route directly in SQL.
+
+## Issuing a pending customer route
+
+The [internal issuer](../../internal/machines/preview_customer_issue.go)
+checks the user, session, project and machine before consulting the proof.
+It releases its database connection before requesting a fresh operator
+signature. It derives the host from the reviewed origin, project, machine
+and request key. It never accepts a caller-selected hostname.
+
+The write transaction repeats access checks and takes the project lock.
+It reads the exact receipt, latest generation and withdrawal status again.
+The route and discovery deadlines cannot exceed the proof deadline.
+The request digest covers the machine, port, host, assignment commitment
+and receipt. The discovery challenge binds that digest to the random
+route ID. The shared request digest remains unchanged.
+
+[Replay checks](../../internal/machines/preview_customer_issue_integration_test.go)
+require fresh approval, the same binding and digest, a live route, current
+runtime and matching discovery challenge. A [withdrawal during approval](../../internal/machines/preview_customer_issue_race_integration_test.go)
+prevents insertion even when the operator returns a valid signature.
+
+The issuer creates pending metadata only. The HTTP handler still needs
+to authorize the binding before wake. Customer discovery grants, node
+results, ticket issuance and traffic admission need their own checks.
+The shared handler cannot serve a bound route.

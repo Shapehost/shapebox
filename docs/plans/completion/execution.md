@@ -5919,3 +5919,32 @@ entry test refused unavailable service observations after four issuer
 reads. Twelve fixture tests passed three shuffled runs and both Linux
 ARM64 vet checks passed. S08 still needs an installed interruption and
 rollback. No live service was changed.
+
+## Customer preview withdrawal on 17 December
+
+At `8d1078ab6` the [stream cases](../../design/customer-preview-domains.md#independent-withdrawal-during-a-stream),
+customer withdrawal and browser attachment tests passed three shuffled
+runs with PostgreSQL 16.16 and race detection. The preview origin,
+gateway and relay suites also passed with race detection. The fixture
+kept the unaffected authority valid in each case. L17 remains open.
+
+## Customer route preservation on 17 December
+
+At `ec192cfe5` eight PostgreSQL 16.16 tests passed with race detection,
+including the [binding migration](../../../migrations/preview_customer_route_integration_test.go),
+shared preview exclusion, host retention and role-separated restore.
+The first restore rejected a catalog mismatch. Moving the comparison
+into the trigger function preserved the catalog across restore and kept
+the original verification in place. Both hostname guards and the CI
+release compatibility test passed. The [route identity checks](../../design/customer-preview-domains.md#durable-route-identity)
+leave customer issuance and installed L17 verification open.
+
+## Pending customer routes on 17 December
+
+At `b155c377d` the [private issuer](../../design/customer-preview-domains.md#issuing-a-pending-customer-route)
+passed a focused run of 13 tests with race detection and PostgreSQL
+16.16. Coverage included both writer inventory checks, shared and
+customer replay, withdrawal during approval, stale backup approval,
+attachment revocation, project ownership, Android access and host
+retention. The hostname guards and integration vet passed. No public
+handler, DNS record or installed gateway changed. L17 remains open.

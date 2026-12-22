@@ -35,7 +35,7 @@ def check(args):
     # Reconstruct the expected CI record independently of the archive and
     # receipts. The digest includes the standalone record's final LF.
     record = dict(version=2, release='v0.0.0-ci', source_commit=args.commit,
-                  cp_min_schema_version=107, node_rollback_floor='v0.0.0-ci',
+                  cp_min_schema_version=108, node_rollback_floor='v0.0.0-ci',
                   security_epoch=0, helper_start_writes_state=True,
                   preflight_digest_version=2, snapshot_format='ci-fixture', transition_from=[])
     require(args.version == record['release'], 'unexpected CI declaration version')

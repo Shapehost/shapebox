@@ -1110,3 +1110,23 @@ For rollback, restore the verified backup into a fresh matching
 installation. Reconcile withdrawals independently before admitting
 traffic. A restored receipt can predate a withdrawal. Preserve both
 records and require a new generation with fresh proof.
+
+## Customer preview route bindings (0108)
+
+[Migration 0108](../../migrations/0108_preview_customer_route.sql)
+adds a nullable reservation ID to each preview route. Existing routes
+retain NULL even if their host matches a customer domain. The binding
+is fixed on insert. Keep customer routing disabled during upgrade.
+
+Use the [control plane procedure](#control-plane) with a signed release
+declaring a minimum schema of at least 108. Verify a backup before
+migration. Migrate as owner and verify the existing runtime grants.
+The migration requires no additional runtime privileges. Check that
+existing shared previews still work and that a customer route cannot
+receive a shared preview ticket.
+
+A schema 107 binary refuses the upgraded ledger. For rollback, restore
+the verified backup into a fresh matching installation. Reconcile
+withdrawals and invalidated generations with the independent operator
+records before considering new assignments. Never repoint a restored
+route to a later generation.

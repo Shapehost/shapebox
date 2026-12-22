@@ -42,6 +42,16 @@ func CustomerIdleFixture(t *testing.T, project, origin string, generation int64,
 
 func customerTLSFixture(t *testing.T, project, origin string, generation int64, current func(context.Context, string, string, int64) bool, idle func(*customerConnection, *tls.Conn, customerRoute)) func(want bool) {
 	t.Helper()
+	return customerRouteTLSFixture(t, fixtureRoute(project, generation), origin, current, idle)
+}
+
+func fixtureRoute(project string, generation int64) customerRoute {
+	return customerRoute{project: project, machine: strings.Repeat("b", 32), key: "app", generation: generation, expires: time.Now().UTC().Truncate(time.Second).Add(time.Minute)}
+}
+
+func customerRouteTLSFixture(t *testing.T, route customerRoute, origin string, current func(context.Context, string, string, int64) bool, idle func(*customerConnection, *tls.Conn, customerRoute)) func(want bool) {
+	t.Helper()
+	project, generation := route.project, route.generation
 	const base = "https://apps.example.org"
 	sites, err := reviewCustomerSites("https://example.com", []customerBase{{project, origin}},
 		map[string]customerReview{project: {base, "example.org", true, true}})
@@ -103,11 +113,11 @@ func customerTLSFixture(t *testing.T, project, origin string, generation int64, 
 	if err := listener.publish(t.Context(), 1, sites, [][]byte{dashboard}, pairs, roots, now, now.Add(5*time.Minute)); err != nil {
 		t.Fatal("publish fixture", err)
 	}
-	machine := strings.Repeat("b", 32)
-	host, err := sites.byProject[project].RouteHost(project, machine, "app")
+	host, err := sites.byProject[project].RouteHost(project, route.machine, route.key)
 	if err != nil {
 		t.Fatal(err)
 	}
+	route.authority = host
 	clientConfig := &tls.Config{ServerName: host, RootCAs: roots, Time: listener.now, MinVersion: tls.VersionTLS13}
 	var request func(bool)
 	return func(want bool) {
@@ -164,7 +174,7 @@ func customerTLSFixture(t *testing.T, project, origin string, generation int64, 
 		if idle != nil {
 			t.Cleanup(closePair)
 			keep = true
-			idle(server, client, customerRoute{project, machine, "app", host, generation, now.Add(time.Minute)})
+			idle(server, client, route)
 			return
 		}
 		if request == nil {
@@ -196,7 +206,7 @@ func customerTLSFixture(t *testing.T, project, origin string, generation int64, 
 				}
 				requestCtx, stop := context.WithDeadline(t.Context(), deadline)
 				defer stop()
-				err = server.checkRoute(requestCtx, project, machine, "app", generation, got.Host)
+				err = server.checkRoute(requestCtx, project, route.machine, route.key, generation, got.Host)
 				if (err == nil) != allow {
 					t.Fatalf("existing connection: want allowed=%v, got %v", allow, err)
 				}

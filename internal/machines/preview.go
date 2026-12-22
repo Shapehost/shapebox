@@ -70,6 +70,10 @@ func previewRuntime(project string, c Command) guestpreview.Runtime {
 	return guestpreview.Runtime{ProjectID: project, MachineID: c.MachineID, AssignmentID: c.AssignmentID, StartOperationID: c.OperationID, StartCommandSHA256: c.SHA256(), NodeID: c.NodeID, NodeGenerationSHA256: c.NodeGeneration, MachineGeneration: c.Generation, AssignmentEpoch: c.Epoch}
 }
 func previewLoad(ctx context.Context, tx *sql.Tx, p auth.Principal, project, machine, id string, fresh bool) (PreviewRoute, error) {
+	return previewLoadBinding(ctx, tx, p, project, machine, id, fresh, sql.NullString{})
+}
+
+func previewLoadBinding(ctx context.Context, tx *sql.Tx, p auth.Principal, project, machine, id string, fresh bool, binding sql.NullString) (PreviewRoute, error) {
 	var empty PreviewRoute
 	if !commandID.MatchString(id) || !commandID.MatchString(machine) {
 		return empty, ErrInvalid
@@ -107,8 +111,10 @@ func previewLoad(ctx context.Context, tx *sql.Tx, p auth.Principal, project, mac
 		return empty, e
 	}
 	if fresh {
+		// Shared preview authority cannot admit a customer route. Revocation
+		// remains available even when the customer binding is withdrawn.
 		var live bool
-		if e = tx.QueryRowContext(ctx, `SELECT revoked_at IS NULL AND expires_at>clock_timestamp() FROM preview_routes WHERE id=$1`, id).Scan(&live); e != nil {
+		if e = tx.QueryRowContext(ctx, `SELECT customer_binding_id IS NOT DISTINCT FROM $2::text AND revoked_at IS NULL AND expires_at>clock_timestamp() FROM preview_routes WHERE id=$1`, id, binding).Scan(&live); e != nil {
 			return empty, e
 		}
 		if !live {
@@ -118,6 +124,10 @@ func previewLoad(ctx context.Context, tx *sql.Tx, p auth.Principal, project, mac
 	return r, nil
 }
 func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, machine, key string, port uint16, expectedHost string) (PreviewRoute, bool, error) {
+	return s.createPreviewRoute(ctx, p, project, machine, key, port, expectedHost, nil)
+}
+
+func (s *Store) createPreviewRoute(ctx context.Context, p auth.Principal, project, machine, key string, port uint16, expectedHost string, proof *customerRouteProof) (PreviewRoute, bool, error) {
 	var empty PreviewRoute
 	if !text(key, 256) || !commandID.MatchString(machine) || port == 0 || !validPreviewHost(expectedHost) {
 		return empty, false, ErrInvalid
@@ -149,16 +159,31 @@ func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, ma
 		Host    string
 	}{machine, port, expectedHost})
 	hash := sha256.Sum256(raw)
+	var binding sql.NullString
+	var deadline sql.NullTime
+	if proof != nil {
+		end, err := proof.deadline(ctx, tx, project)
+		if err != nil {
+			return empty, false, err
+		}
+		binding = sql.NullString{String: proof.reservation.BindingID, Valid: true}
+		deadline = sql.NullTime{Time: end, Valid: true}
+		hash = proof.digest(hash)
+	}
 	var old string
 	var oldHash []byte
-	e = tx.QueryRowContext(ctx, `SELECT id,request_sha256 FROM preview_routes WHERE project_id=$1 AND request_key=$2`, project, key).Scan(&old, &oldHash)
+	var oldBinding sql.NullString
+	e = tx.QueryRowContext(ctx, `SELECT id,request_sha256,customer_binding_id FROM preview_routes WHERE project_id=$1 AND request_key=$2`, project, key).Scan(&old, &oldHash, &oldBinding)
 	if e == nil {
-		if !bytes.Equal(oldHash, hash[:]) {
+		if oldBinding != binding || !bytes.Equal(oldHash, hash[:]) {
 			return empty, false, ErrConflict
 		}
-		r, e := previewLoad(ctx, tx, p, project, machine, old, false)
+		r, e := previewLoadBinding(ctx, tx, p, project, machine, old, proof != nil, binding)
 		if e != nil {
 			return empty, false, e
+		}
+		if proof != nil && (r.ExpectedHost != expectedHost || r.Discovery.Port != port || r.Discovery.ChallengeID != customerRouteChallenge(r.ID, hash) || r.ExpiresAt.After(deadline.Time)) {
+			return empty, false, ErrConflict
 		}
 		return confirmedRelease(r, true, tx.Commit())
 	}
@@ -201,18 +226,43 @@ func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, ma
 	if e != nil {
 		return empty, false, e
 	}
-	challenge, e := randomPreviewID()
-	if e != nil {
-		return empty, false, e
+	var challenge string
+	if proof != nil {
+		challenge = customerRouteChallenge(id, hash)
+	} else {
+		challenge, e = randomPreviewID()
+		if e != nil {
+			return empty, false, e
+		}
 	}
 	d := guestpreview.Discovery{Version: 1, Runtime: previewRuntime(project, c), Target: guestpreview.Target{Port: port, Protocol: guestpreview.ProtocolHTTP}, RouteID: id, ChallengeID: challenge}
 	if d.Validate() != nil {
 		return empty, false, ErrConflict
 	}
 	data, _ := json.Marshal(d)
-	r, e := scanPreview(tx.QueryRowContext(ctx, `INSERT INTO preview_routes(id,project_id,machine_id,user_id,auth_session_id,node_id,start_operation_id,assignment_id,expected_host,discovery,phase,request_key,request_sha256,created_at,expires_at,discovery_expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending_discovery',$11,$12,statement_timestamp(),LEAST(statement_timestamp()+interval '30 minutes',(SELECT expires_at FROM auth_sessions WHERE id=$5)),statement_timestamp()+interval '60 seconds') RETURNING `+previewColumns, id, project, machine, p.User.ID, p.SessionID, c.NodeID, c.OperationID, c.AssignmentID, expectedHost, string(data), key, hash[:]))
+	r, e := scanPreview(tx.QueryRowContext(ctx, `INSERT INTO preview_routes(
+ id,project_id,machine_id,user_id,auth_session_id,node_id,start_operation_id,assignment_id,
+ expected_host,discovery,phase,request_key,request_sha256,created_at,expires_at,discovery_expires_at,customer_binding_id)
+ SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending_discovery',$11,$12,statement_timestamp(),
+ LEAST(statement_timestamp()+interval '30 minutes',(SELECT expires_at FROM auth_sessions WHERE id=$5),$13::timestamptz),
+ LEAST(statement_timestamp()+interval '60 seconds',$13::timestamptz),$14
+ WHERE $13::timestamptz IS NULL OR statement_timestamp() < $13
+ RETURNING `+previewColumns, id, project, machine, p.User.ID, p.SessionID, c.NodeID, c.OperationID, c.AssignmentID, expectedHost, string(data), key, hash[:], deadline, binding))
+	// The proof can expire while waiting for the host or runtime lock.
+	if proof != nil && errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrConflict
+	}
 	if e != nil {
 		return empty, false, e
+	}
+	if proof != nil {
+		var live bool
+		if e = tx.QueryRowContext(ctx, "SELECT clock_timestamp() < $1::timestamptz", r.ExpiresAt).Scan(&live); e != nil {
+			return empty, false, e
+		}
+		if !live {
+			return empty, false, ErrConflict
+		}
 	}
 	return confirmedRelease(r, false, tx.Commit())
 }

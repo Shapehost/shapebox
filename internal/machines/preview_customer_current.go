@@ -73,15 +73,7 @@ func (s *Store) customerProofMatches(ctx context.Context, a customerPreviewAssig
 	if err = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))", "preview-project:"+project).Scan(&locked); err != nil || !locked {
 		return false
 	}
-	commitment := a.commitment(b.BindingID)
-	var verified, expires int64
-	err = tx.QueryRowContext(ctx, `SELECT p.verified_at,p.expires_at
- FROM preview_customer_reservations r JOIN preview_customer_proofs p USING(binding_id)
- WHERE r.project_id=$1 AND r.installation=$2 AND r.binding_id=$3 AND r.generation=$4
- AND r.origin=$5 AND r.registration=$6 AND r.assignment_hash=$7 AND p.receipt_digest=$8
- AND r.generation=(SELECT max(generation) FROM preview_customer_reservations WHERE project_id=$1)
- AND NOT EXISTS (SELECT FROM preview_customer_withdrawals WHERE binding_id=r.binding_id)`,
-		project, a.Installation[:], b.BindingID, generation, origin, registration, commitment[:], receipt[:]).Scan(&verified, &expires)
+	verified, expires, err := customerProofWindow(ctx, tx, a, b, receipt, project)
 	if err != nil || expires > a.Expires.Unix() {
 		return false
 	}
@@ -95,4 +87,19 @@ func (s *Store) customerProofMatches(ctx context.Context, a customerPreviewAssig
 		return false
 	}
 	return ctx.Err() == nil && time.Since(start) < time.Unix(expires, 0).Sub(checked)
+}
+
+// Caller holds the preview project lock. Only use after validating the
+// assignment, receipt and reservation against the requested project.
+func customerProofWindow(ctx context.Context, tx *sql.Tx, a customerPreviewAssignment, b customerReservation, receipt [32]byte, project string) (int64, int64, error) {
+	commitment := a.commitment(b.BindingID)
+	var verified, expires int64
+	err := tx.QueryRowContext(ctx, `SELECT p.verified_at,p.expires_at
+ FROM preview_customer_reservations r JOIN preview_customer_proofs p USING(binding_id)
+ WHERE r.project_id=$1 AND r.installation=$2 AND r.binding_id=$3 AND r.generation=$4
+ AND r.origin=$5 AND r.registration=$6 AND r.assignment_hash=$7 AND p.receipt_digest=$8
+ AND r.generation=(SELECT max(generation) FROM preview_customer_reservations WHERE project_id=$1)
+ AND NOT EXISTS (SELECT FROM preview_customer_withdrawals WHERE binding_id=r.binding_id)`,
+		project, a.Installation[:], b.BindingID, b.Generation, a.Origin, a.Registration, commitment[:], receipt[:]).Scan(&verified, &expires)
+	return verified, expires, err
 }
