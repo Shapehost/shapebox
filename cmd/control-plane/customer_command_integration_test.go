@@ -16,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
@@ -31,6 +32,7 @@ import (
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/machines"
+	prom "github.com/shapehost/shapebox/internal/metrics"
 	"github.com/shapehost/shapebox/internal/rolesplittest"
 	"github.com/shapehost/shapebox/migrations"
 )
@@ -173,11 +175,26 @@ func TestCustomerCommand(t *testing.T) {
 			resp, e := tr.RoundTrip(req)
 			must(e)
 			resp.Body.Close()
-			scrape, e := http.NewRequestWithContext(ctx, http.MethodHead, "http://"+cfg.Metrics.Listen+"/metrics", nil)
+			scrape, e := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+cfg.Metrics.Listen+"/metrics", nil)
 			must(e)
 			result, e := tr.RoundTrip(scrape)
 			must(e)
+			exposition, e := prom.ParseText(result.Body)
 			result.Body.Close()
+			must(e)
+			values := map[string]float64{}
+			for _, sample := range exposition.Samples {
+				values[sample.Key()] = sample.Value
+			}
+			if gaugeValue(t, values, "shapebox_customer_preview_end_timestamp_seconds") != float64(review.End.Unix()) ||
+				gaugeValue(t, values, "shapebox_customer_preview_listener_failed") != 0 ||
+				!math.IsNaN(gaugeValue(t, values, "shapebox_preview_certificate_reload_failing")) {
+				t.Fatal("wrong customer publication metrics")
+			}
+			expiry := gaugeValue(t, values, "shapebox_preview_certificate_not_after_timestamp_seconds")
+			if active && expiry != float64(ca.NotAfter.Unix()) || !active && !math.IsNaN(expiry) {
+				t.Fatal("wrong served certificate expiry", expiry)
+			}
 			if result.StatusCode != http.StatusOK {
 				t.Fatal("metrics unavailable", result.StatusCode)
 			}

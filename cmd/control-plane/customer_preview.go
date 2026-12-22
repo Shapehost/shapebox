@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net"
 	"net/http"
@@ -117,7 +118,7 @@ func loadCustomerReview(cfg config.Config, path, digest string) (*customerReview
 	return &r, nil
 }
 
-func (r *customerReview) prepare(ctx context.Context, h http.Handler, store *machines.Store, dashboard *tls.Certificate, limits config.PreviewLimits) (*httpapi.CustomerPublication, error) {
+func (r *customerReview) prepare(ctx context.Context, h http.Handler, store *machines.Store, dashboard *tls.Certificate, limits config.PreviewLimits, observability *controlPlaneMetrics) (*httpapi.CustomerPublication, error) {
 	if dashboard == nil || len(dashboard.Certificate) == 0 || store == nil || ctx == nil || ctx.Err() != nil {
 		return nil, errCustomerStartup
 	}
@@ -137,6 +138,30 @@ func (r *customerReview) prepare(ctx context.Context, h http.Handler, store *mac
 		return nil, errCustomerStartup
 	}
 	defer clear(key)
+	// Read the first certificate from the same immutable bytes passed to TLS.
+	// Never reopen a path for metrics after publication.
+	var status *customerPublicationStatus
+	if observability != nil {
+		for rest := cert; len(rest) > 0; {
+			block, tail := pem.Decode(rest)
+			if block == nil {
+				break
+			}
+			rest = tail
+			if block.Type != "CERTIFICATE" {
+				continue
+			}
+			leaf, parseErr := x509.ParseCertificate(block.Bytes)
+			if parseErr != nil {
+				return nil, errCustomerStartup
+			}
+			status = &customerPublicationStatus{end: r.End, notAfter: leaf.NotAfter}
+			break
+		}
+		if status == nil {
+			return nil, errCustomerStartup
+		}
+	}
 	material := previeworigin.CustomerCertificates{ReviewedSite: r.ReviewedSite, Dedicated: r.Dedicated, Dashboard: dashboard.Certificate, CertificatePEM: cert, KeyPEM: key, Roots: r.roots, DashboardRoots: r.dashboardRoots, Start: r.Start, End: r.End}
 	raw, err := net.Listen("tcp", r.Preview.Listen)
 	if err != nil {
@@ -145,6 +170,9 @@ func (r *customerReview) prepare(ctx context.Context, h http.Handler, store *mac
 	pub, err := httpapi.PrepareCustomerPreview(ctx, h, raw, policy, binding, material, limits)
 	if err != nil {
 		return nil, errCustomerStartup
+	}
+	if status != nil {
+		observability.previewCert.customer.Store(status)
 	}
 	return pub, nil
 }

@@ -326,7 +326,7 @@ func run() error {
 		if executionSigner == nil || nodeStore == nil || nodeRoots == nil || cfg.DevLoopback {
 			return errCustomerStartup
 		}
-		customer, err = review.prepare(relayCtx, rawDashboard, machineStore, dashboardCert, cfg.RequestLimits().Preview)
+		customer, err = review.prepare(relayCtx, rawDashboard, machineStore, dashboardCert, cfg.RequestLimits().Preview, observability)
 		if err != nil {
 			return err
 		}
@@ -395,6 +395,9 @@ func run() error {
 		go func() {
 			defer close(stopped)
 			if customer.Serve() != nil {
+				if observability != nil {
+					observability.previewCert.customer.Load().failed.Store(true)
+				}
 				fmt.Fprintln(os.Stderr, "customer preview listener failed")
 			}
 		}()
