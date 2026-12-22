@@ -872,3 +872,23 @@ returns 409 without another open.
 This uses a loopback HTTP/1.1 client, a simulated node and guest, and
 the real control and data WebSockets. The four seconds bound the test.
 They do not define a production latency guarantee.
+
+## Customer publication lifetime on 22 December 2026
+
+[PrepareCustomerPreview](../../internal/httpapi/preview_publication.go)
+takes a loaded assignment, a dedicated socket and certificate material
+before the dashboard starts serving. It clears the supplied private key
+bytes on return. A failed TLS review closes the socket and leaves the
+dashboard unconfigured. The customer gateway and relay share one broker,
+store, policy and deadline. The caller runs Serve separately from the
+dashboard and closes the publication if startup stops before Serve.
+
+The [loopback test](../../internal/httpapi/preview_publication_integration_test.go)
+used a temporary CA, PostgreSQL and a simulated operator. At expiry the
+TLS connection closed and the dashboard still served its page without
+the customer form destination. Relay cancellation prevents new management
+and node requests. A stopped binding cannot switch to shared previews.
+
+The control-plane command still needs explicit opt-in, independent
+installation inputs and the actual dashboard certificate chain. This
+fixture establishes neither public trust nor installed guest delivery.
