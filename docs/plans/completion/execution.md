@@ -5398,6 +5398,20 @@ and rollback interruption tests without skips. Installed rollback,
 service health and the native Linux AMD64 archive round trip still
 require separate evidence.
 
+At `b8618a827` eight focused PostgreSQL 16.16 tests passed under the
+race detector, covering assignment reads, paired records, issuer
+restart, revalidation and changes to either custody file during reads.
+Three child entry points skipped direct invocation as designed.
+All six scenarios in the [joint runner](../../../scripts/lab/teardown-joint-test.sh)
+passed under the race detector with disposable Linux processes.
+Eight Linux ARM64 tests covering helper processes, stopped resources
+and upgrade forms passed three shuffled runs without skips.
+
+These fixtures do not establish continuous custody through signing,
+independent verification of DATA identity or executable continuity
+across observations. Installed apply remains unverified. No retained
+history was changed.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
