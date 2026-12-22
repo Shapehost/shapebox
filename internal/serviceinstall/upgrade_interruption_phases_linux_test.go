@@ -91,39 +91,61 @@ func TestUpgradeInterruptedPhaseTransitions(t *testing.T) {
 // boundary. Replay the same attempt prefix on either side of that boundary.
 func TestUpgradeRollbackPhaseTransitions(t *testing.T) {
 	stages := upgradeReplayFixture().Attempts[1].Stages
-	for i, stage := range stages {
-		t.Run(stage, func(t *testing.T) {
-			c := newLockedCatalogFixture(t, "initial")
-			f, j := c.f, c.j
-			records := upgradeRecords(t, f, upgradeReplayAttempt{Stages: stages[:i+1], Outcome: "rolled_back"})
-			dir := filepath.Join(j.data.Name(), "service-upgrade", "0001-"+hash([]byte(records["plan.json"])))
-			journalOK(t, os.MkdirAll(dir, 0700))
-			for name, raw := range records {
-				journalOK(t, os.WriteFile(filepath.Join(dir, name), []byte(raw), 0600))
-			}
-			pub, key, err := ed25519.GenerateKey(nil)
-			journalOK(t, err)
-			snapshot := upgradeSnapshot{1, f.a.NodeID, hash(installIntentBytes(f.e.Installed)), f.b.FromReceiptSHA256, hash([]byte(records["receipt.json"]))}
-			reply := upgradeCurrentReply{Envelope: string(signUpgradeSnapshot(t, key, snapshot)), Proofs: []string{string(upgradeJSON(t, upgradeHistoricalProof{f.e, f.now}))}}
-			source := fixtureUpgradeSource(pub, key, f.a.NodeID, &reply)
-			source.Initial, source.Releases = c.s.Initial, c.s.Releases
-			check := func(wantRollback bool) {
-				t.Helper()
-				used, err := source.readJournal(t.Context(), j.data)
-				if wantRollback {
-					if err != nil || len(used) != 1 || used[f.b.AuthorizationSHA256] != f.a.ID {
-						t.Fatal("rollback lost grant consumption", err)
-					}
-				} else if err != ErrRecoveryRequired || used != nil {
-					t.Fatal("accepted ambiguous rollback", err)
+	run := func(t *testing.T, prefix []string, retained bool) {
+		t.Helper()
+		forward := len(prefix)
+		if retained {
+			// Do not append into the backing array of the forward stages.
+			prefix = append(prefix[:forward:forward], "rollback_intent")
+		}
+		c := newLockedCatalogFixture(t, "initial")
+		f, j := c.f, c.j
+		records := upgradeRecords(t, f, upgradeReplayAttempt{Stages: prefix, Outcome: "rolled_back"})
+		dir := filepath.Join(j.data.Name(), "service-upgrade", "0001-"+hash([]byte(records["plan.json"])))
+		journalOK(t, os.MkdirAll(dir, 0700))
+		for name, raw := range records {
+			journalOK(t, os.WriteFile(filepath.Join(dir, name), []byte(raw), 0600))
+		}
+		pub, key, err := ed25519.GenerateKey(nil)
+		journalOK(t, err)
+		snapshot := upgradeSnapshot{1, f.a.NodeID, hash(installIntentBytes(f.e.Installed)), f.b.FromReceiptSHA256, hash([]byte(records["receipt.json"]))}
+		reply := upgradeCurrentReply{Envelope: string(signUpgradeSnapshot(t, key, snapshot)), Proofs: []string{string(upgradeJSON(t, upgradeHistoricalProof{f.e, f.now}))}}
+		source := fixtureUpgradeSource(pub, key, f.a.NodeID, &reply)
+		source.Initial, source.Releases = c.s.Initial, c.s.Releases
+		check := func(wantRollback bool) {
+			t.Helper()
+			used, err := source.readJournal(t.Context(), j.data)
+			if wantRollback {
+				if err != nil || len(used) != 1 || used[f.b.AuthorizationSHA256] != f.a.ID {
+					t.Fatal("rollback lost grant consumption", err)
 				}
+			} else if err != ErrRecoveryRequired || used != nil {
+				t.Fatal("accepted ambiguous rollback", err)
 			}
-			check(i < 9)
-			// A pending marker in any form prevents treating even an
-			// otherwise trustworthy rollback receipt as settled.
-			journalOK(t, os.WriteFile(j.pending, nil, 0400))
-			journalOK(t, os.Chown(j.pending, int(UID), int(GID)))
+		}
+		if retained {
+			// The signed receipt still names the record in both damaged
+			// cases. Neither its hash nor the preceding stage replaces it.
+			path := filepath.Join(dir, "rollback_intent.json")
+			raw := []byte(records["rollback_intent.json"])
+			journalOK(t, os.Remove(path))
 			check(false)
-		})
+			journalOK(t, os.WriteFile(path, raw[:len(raw)/2], 0600))
+			check(false)
+			journalOK(t, os.WriteFile(path, raw, 0600))
+			check(forward >= 6 && forward <= 9)
+		} else {
+			check(forward <= 9)
+		}
+		// A pending marker in any form prevents treating even an
+		// otherwise trustworthy rollback receipt as settled.
+		journalOK(t, os.WriteFile(j.pending, nil, 0400))
+		journalOK(t, os.Chown(j.pending, int(UID), int(GID)))
+		check(false)
+	}
+	for i, stage := range stages {
+		prefix := stages[:i+1]
+		t.Run(stage, func(t *testing.T) { run(t, prefix, false) })
+		t.Run("retained/"+stage, func(t *testing.T) { run(t, prefix, true) })
 	}
 }

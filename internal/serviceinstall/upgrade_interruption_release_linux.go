@@ -17,7 +17,7 @@ import (
 // possible interrupted write, never permission to reuse or remove a release.
 func (w upgradeIssuerWitness) reviewInterruptedReleasesLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string) (upgradeDisposition, bool, error) {
 	releases := &interruptedReleases{opt: opt}
-	result, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil, releases)
+	result, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil, releases, false)
 	if err != nil {
 		return upgradeRetainUnknown, false, ErrRecoveryRequired
 	}

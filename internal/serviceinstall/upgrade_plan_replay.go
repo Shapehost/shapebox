@@ -69,6 +69,18 @@ func consumedUpgradeAuthorizations(history upgradeReplayHistory, expectedHead st
 	return used, nil
 }
 
+// Both the interrupted reader and settled replay use this same window.
+// The swap may fail before swapped is recorded, but rollback intent
+// cannot follow admission_reopen_intent or precede swap_intent.
+func upgradeRollbackPredecessor(forwardCount int) string {
+	stages := [...]string{"swap_intent", "swapped", "helper_started", "helper_verified"}
+	index := forwardCount - 6
+	if index < 0 || index >= len(stages) {
+		return ""
+	}
+	return stages[index]
+}
+
 func (a upgradeReplayAttempt) settled() bool {
 	// §3.4 starts durable records at stage 2. A verified rollback may
 	// terminate any uninterrupted prefix through stage 10.
@@ -76,8 +88,17 @@ func (a upgradeReplayAttempt) settled() bool {
 		"helper_stopped", "swap_intent", "swapped", "helper_started", "helper_verified"}
 	switch a.Outcome {
 	case "rolled_back":
-		n := len(a.Stages)
-		return a.ReopenAbsent && n > 0 && n <= len(beforeReopen) && slices.Equal(a.Stages, beforeReopen[:n])
+		forward := a.Stages
+		// Preserve earlier forward-only receipts. If retained, rollback_intent
+		// must be the final linked record covered by the receipt digest.
+		if n := len(forward); n > 0 && forward[n-1] == "rollback_intent" {
+			forward = forward[:n-1]
+			if upgradeRollbackPredecessor(len(forward)) == "" {
+				return false
+			}
+		}
+		n := len(forward)
+		return a.ReopenAbsent && n > 0 && n <= len(beforeReopen) && slices.Equal(forward, beforeReopen[:n])
 	case "completed":
 		return !a.ReopenAbsent && slices.Equal(a.Stages, append(beforeReopen,
 			"admission_reopen_intent", "node_started", "node_verified", "completed"))

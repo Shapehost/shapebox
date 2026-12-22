@@ -827,7 +827,7 @@ reports it (§3.7). Service health is not enrollment, qualification or Ready
 
 - **Automatic rollback** (stages 8–10 failed). Write `rollback_intent`, then:
   1. stop the helper if it runs;
-  2. restore every backed-up file by rename;
+  2. stage a verified copy of each original with its recorded mode and owner, then rename that copy over the live file. Keep every journal backup intact for interrupted recovery.
   3. `daemon-reload`, then start the old helper;
   4. stage 1 against the from-generation (equal except the cgroup inode);
   5. start the old node, then stage 2 **in the source release's form**. A source release
@@ -1590,7 +1590,7 @@ boundaries within U3. Each row describes what would allow the next step.
 | Slice | From → to | Implemented and still required | Refusal or retry |
 |---|---|---|---|
 | U0 | Installed → constraints established | Source and unit tests pin the shared agent/helper executable, cgroup ownership and generation constraints. Real process and systemd observations remain. | Keep services unchanged if ownership or a compatible generation cannot be established. |
-| U1 | Candidate → authenticated target | Format 4 signs `share/shapebox/compat.json` through the manifest. The strict v1/v2 reader, builder and epoch checks exist. Require a tracked declaration, CI use and a drained-workspace test of helper startup writes. | Absence can pass standalone verification but cannot qualify a target. Correct the input and repeat read-only verification. |
+| U1 | Candidate → authenticated target | Format 4 signs `share/shapebox/compat.json` through the manifest. The strict v1/v2 reader, builder and epoch checks exist. The [CI fixture](../ci.md#linux-amd64-archive-test) exercises a tracked test declaration. Require the actual candidate declaration and [installed startup observations](upgrade-interruption-review.md#helper-startup-observations) before qualification. | Absence can pass standalone verification but cannot qualify a target. Correct the input and repeat read-only verification. |
 | U2 | Cordoned, drained node → authorized attempt | The [internal class (ii) issuer](upgrade-issuer-storage.md) verifies a signed release, maintenance, policy and schema, signs and audits one durable grant, and supports replay, invalidation and bounded expiry. Authenticated transport, independent witness provisioning, refusal auditing, completion and CP floor recording remain open. | Matching retries require a current head and return the original bytes. Changed inputs conflict. A completion after voiding must preserve both records. |
 | U3 | Authorized attempt → reviewed plan → intent → closed admission → verified helper → reopen intent → verified node → receipt | Offline checks cover class (ii) proposal authority, release compatibility and replay against both witnessed histories. S08 owns the plan builder, chain verification, locked apply, post-stop drain, exclusive ownership checks, ack and recovery. | Before intent repeat validation. Once intent exists use recovery only. See the outcomes below. |
 | U4 | Rehearsed candidate → supported procedure | No accepted procedure. Require reviewed interruption and rollback evidence, actual release-key custody and a candidate-specific installed rehearsal before publishing support. | Keep the current operator warning. Keep old releases until explicit prune. |

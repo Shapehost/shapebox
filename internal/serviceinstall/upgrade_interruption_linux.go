@@ -51,7 +51,7 @@ func scanInterruptedJournal(data *os.File) (*interruptedJournal, error) {
 // Reuse both witnesses to check issuance and the preceding settled history,
 // never to offer this already consumed grant for another attempt.
 func (w upgradeIssuerWitness) reviewInterruptedLocked(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string) (upgradeDisposition, error) {
-	result, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil, nil)
+	result, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil, nil, false)
 	return result, err
 }
 
@@ -66,11 +66,21 @@ func (w upgradeIssuerWitness) reviewBackupFormsLocked(ctx context.Context, data,
 	if observe == nil {
 		return nil, ErrRecoveryRequired
 	}
-	_, forms, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, observe, &interruptedReleases{opt: opt})
+	_, forms, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, observe, &interruptedReleases{opt: opt}, false)
 	return forms, err
 }
 
-func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, observe observeUpgradeForms, releases *interruptedReleases) (upgradeDisposition, map[string]bool, error) {
+// Keep rollback diagnostics separate from ordinary interrupted upgrades.
+// The observer must distinguish a complete backup inventory from a partial read.
+func (w upgradeIssuerWitness) reviewRollbackFormsLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, observe observeUpgradeForms) (map[string]bool, error) {
+	if observe == nil {
+		return nil, ErrRecoveryRequired
+	}
+	_, forms, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, observe, &interruptedReleases{opt: opt}, true)
+	return forms, err
+}
+
+func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, observe observeUpgradeForms, releases *interruptedReleases, rollingBack bool) (upgradeDisposition, map[string]bool, error) {
 	refuse := func() (upgradeDisposition, map[string]bool, error) {
 		return upgradeRetainUnknown, nil, ErrRecoveryRequired
 	}
@@ -132,7 +142,14 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		if err != nil {
 			return nil, ErrRecoveryRequired
 		}
-		result, err = classifyUpgradeInterruption(h, tail)
+		if rollingBack {
+			if observe == nil || checkUpgradeRollbackIntent(h, tail) != nil {
+				return nil, ErrRecoveryRequired
+			}
+			result = upgradeInspectBackups
+		} else {
+			result, err = classifyUpgradeInterruption(h, tail)
+		}
 		if err != nil {
 			return nil, ErrRecoveryRequired
 		}
@@ -175,7 +192,11 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		if stamp, err := lockedUpgradeDataStamp(data); err != nil || stamp != root {
 			return refuse()
 		}
-		forms, err = inspectUpgradeBackupForms(settled, tail, s.Initial, backups, live)
+		inspect := inspectUpgradeBackupForms
+		if rollingBack {
+			inspect = inspectUpgradeRollbackForms
+		}
+		forms, err = inspect(settled, tail, s.Initial, backups, live)
 		if err != nil {
 			return refuse()
 		}

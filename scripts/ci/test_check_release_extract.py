@@ -27,11 +27,17 @@ class CIExtraction(unittest.TestCase):
         patch = mock.patch.object(tool.release_source_buildinfo, 'compare', return_value=self.report)
         self.compare = patch.start()
         self.addCleanup(patch.stop)
+        self.compat_path = 'share/shapebox/compat.json'
+        fixture = json.loads((Path(__file__).parent / 'testdata/compat.json').read_bytes())
+        record = dict(version=fixture.pop('version'), release=fixture.pop('release'),
+                      source_commit='a' * 40, **fixture)
+        canonical = (json.dumps(record, separators=(',', ':')) + '\n').encode()
+        self.compat = dict(sha256=hashlib.sha256(canonical).hexdigest(), record=record)
         files = []
-        for name in sorted(tool.build.RELEASE_FILES):
+        for name in sorted(tool.build.RELEASE_FILES | {self.compat_path}):
             path = self.tree / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            data = name.encode()
+            data = canonical if name == self.compat_path else name.encode()
             mode = 0o755 if name.startswith('bin/') else 0o644
             path.write_bytes(data)
             path.chmod(mode)
@@ -44,7 +50,7 @@ class CIExtraction(unittest.TestCase):
 
     def write_inputs(self):
         for name in ('manifest', 'verify', 'extract'):
-            obj = self.manifest if name == 'manifest' else dict(operation=name, manifest=self.manifest)
+            obj = self.manifest if name == 'manifest' else dict(operation=name, manifest=self.manifest, compat=self.compat)
             (self.root / name).write_text(json.dumps(obj, separators=(',', ':')) + '\n')
 
     def invoke(self, success=False, comparison_error=False):
@@ -53,7 +59,7 @@ class CIExtraction(unittest.TestCase):
             status = tool.main(self.args)
         if success:
             self.assertEqual((status, err.getvalue()), (0, ''))
-            self.assertEqual(json.loads(out.getvalue()), dict(verified_files=17, verified_receipts=['verify', 'extract'],
+            self.assertEqual(json.loads(out.getvalue()), dict(verified_files=18, verified_receipts=['verify', 'extract'],
                                                               source_comparison=self.report))
         else:
             self.assertEqual((status, out.getvalue()), (2, ''))
@@ -67,6 +73,37 @@ class CIExtraction(unittest.TestCase):
 
     def test_roundtrip(self):
         self.invoke(success=True)
+
+    def test_lab_inventory_still_excludes_compat(self):
+        with self.assertRaises(tool.Refused):
+            tool.check_tree(self.tree, self.manifest)
+
+    def test_each_receipt_requires_exact_compat(self):
+        for name in ('verify', 'extract'):
+            path = self.root / name
+            raw = path.read_bytes()
+            for replacement in (None, dict(self.compat, sha256='f' * 64),
+                                dict(self.compat, record=dict(self.compat['record'], security_epoch=False))):
+                receipt = json.loads(raw)
+                if replacement is None:
+                    del receipt['compat']
+                else:
+                    receipt['compat'] = replacement
+                path.write_text(json.dumps(receipt, separators=(',', ':')) + '\n')
+                self.invoke()
+            path.write_bytes(raw)
+
+    def test_substituted_record_matching_manifest(self):
+        entry = next(item for item in self.manifest['files'] if item['path'] == self.compat_path)
+        path = self.tree / self.compat_path
+        data = path.read_bytes().replace(b'true', b'false')
+        path.write_bytes(data)
+        entry.update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        self.write_inputs()
+        self.invoke()
+        self.compat = dict(sha256=entry['sha256'], record=json.loads(data))
+        self.write_inputs()
+        self.invoke()
 
     def test_comparison_inputs_required(self):
         for flag in ('--go', '--module-cache', '--archive'):

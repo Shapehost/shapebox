@@ -173,6 +173,7 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 	for _, name := range []string{
 		"rollback with helper bound policy", "retry staged release", "rollback before swap", "rollback after helper start", "interrupted helper start", "rollback with state writes", "rollback below data floor",
 		"compatible rollback at swap", "lost floor at swap",
+		"rollback intent at swap", "rollback intent with state writes", "rollback intent below floor", "retry rollback intent target",
 		"state writes before quiescence", "state writes after quiescence", "state writes after recorded stop",
 		"lost helper floor", "lower security floor", "lower data floor", "changed installed release", "stale source after completion",
 		"reissued consumed ID", "changed CP trust", "completed successor", "return to original", "lost completed epoch", "stale agent",
@@ -184,7 +185,18 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			f := newUpgradeFixture(t)
 			first := upgradeReplayFixture().Attempts[0]
 			first.Stages = upgradeReplayFixture().Attempts[1].Stages[:8]
+			retainedIntent := false
+			reuseTarget := name == "retry staged release" || name == "retry rollback intent target"
 			switch name {
+			case "rollback intent at swap", "rollback intent with state writes", "rollback intent below floor", "retry rollback intent target":
+				// The receipt follows rollback_intent, but the swapped helper
+				// may already have run before helper_started was recorded.
+				retainedIntent = true
+				first.Stages = append(first.Stages[:7:7], "rollback_intent")
+				f.e.Compat.Record.HelperStartWritesState = name == "rollback intent with state writes"
+				if name == "rollback intent below floor" {
+					f.e.Compat.Record.NodeRollbackFloor = f.e.Manifest.Version
+				}
 			case "rollback with helper bound policy":
 				pinUpgradeHelperPolicy(f)
 				first.Stages = first.Stages[:1]
@@ -250,7 +262,7 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 				snapshot.HeadSHA256 = hash([]byte(records["receipt.json"]))
 			}
 			add(first)
-			if first.Outcome == "rolled_back" && name != "retry staged release" {
+			if first.Outcome == "rolled_back" && !reuseTarget {
 				// A distinct signed binary avoids masking the policy under test
 				// with a collision at the retained staging directory.
 				f.b.TargetAgentSHA256 = hash([]byte("two"))
@@ -378,9 +390,21 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 				}
 				return
 			}
+			if retainedIntent {
+				// Check the rollback in isolation so a bad successor cannot
+				// conceal an accepted rollback or an invalid first receipt.
+				got, err := source.verifyScan(t.Context(), scan)
+				if name == "rollback intent at swap" || reuseTarget {
+					if err != nil || len(got) != 1 {
+						t.Fatal("valid rollback intent history refused", err)
+					}
+				} else if got != nil || !errors.Is(err, ErrRecoveryRequired) {
+					t.Fatal("unsafe rollback intent history accepted", err)
+				}
+			}
 			// Validate the second attempt against the first receipt before
 			// it becomes part of the journal or the signed witness history.
-			valid := name == "state writes before quiescence" || name == "rollback before swap" ||
+			valid := name == "rollback intent at swap" || name == "state writes before quiescence" || name == "rollback before swap" ||
 				name == "compatible rollback at swap" || name == "rollback after helper start" || name == "completed successor"
 			f.b.FromReceiptSHA256, f.e.HeadReceiptSHA256 = snapshot.HeadSHA256, snapshot.HeadSHA256
 			proposal := nextUpgradeFixture(t, f)
@@ -392,7 +416,7 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			} else if used != nil || err == nil {
 				t.Error("accepted inconsistent successor")
 			}
-			if (name == "return to original" || name == "retry staged release") && !errors.Is(err, errUpgradeTarget) {
+			if (name == "return to original" || reuseTarget) && !errors.Is(err, errUpgradeTarget) {
 				t.Fatal("expected a retained release directory refusal", err)
 			}
 			if name == "lost floor at swap" && !errors.Is(err, ErrRecoveryRequired) {

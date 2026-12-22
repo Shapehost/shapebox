@@ -18,6 +18,16 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		sample, success bool
 	}{
 		{"before", "helper_stopped", true, true},
+		{"rollback partial swap", "swap_intent", true, true},
+		{"rollback partial restore", "swapped", true, true},
+		{"rollback before reopen", "helper_verified", true, true},
+		{"rollback reopened", "admission_reopen_intent", false, false},
+		{"rollback risk", "helper_started", false, false},
+		{"rollback missing backup", "swapped", true, false},
+		{"rollback replaced intent", "swapped", true, false},
+		{"rollback lock lost", "swapped", true, false},
+		{"rollback missing intent", "swapped", false, false},
+		{"forward with rollback intent", "swapped", false, false},
 		{"mixed", "swap_intent", true, true},
 		{"after", "swapped", true, true},
 		{"early", "admission_closed", false, false},
@@ -42,11 +52,17 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
-				if tc.name == "risk" {
+				if tc.name == "risk" || tc.name == "rollback risk" {
 					f.e.Compat.Record.HelperStartWritesState = true
 				}
 			})
 			tail := writeInterruptedPrefix(t, c, tc.stage)
+			rollback := strings.HasPrefix(tc.name, "rollback ")
+			intentPath := filepath.Join(c.j.data.Name(), "service-upgrade", tail.Directory, "rollback_intent.json")
+			if (rollback && tc.name != "rollback missing intent") || tc.name == "forward with rollback intent" {
+				addRollbackIntent(t, tail, tc.stage)
+				journalOK(t, exclusive(intentPath, []byte(tail.Records["rollback_intent.json"]), 0600))
+			}
 			if tc.name == "unissued" {
 				c.rows = nil
 			}
@@ -92,11 +108,14 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 				}
 				sampled = true
 				switch tc.name {
-				case "missing backup":
+				case "rollback replaced intent":
+					journalOK(t, exclusive(intentPath+".new", []byte(tail.Records["rollback_intent.json"]), 0600))
+					journalOK(t, os.Rename(intentPath+".new", intentPath))
+				case "missing backup", "rollback missing backup":
 					delete(backups, helper)
 				case "read error":
 					return backups, live, io.ErrUnexpectedEOF
-				case "lock lost":
+				case "lock lost", "rollback lock lost":
 					journalOK(t, unix.Flock(int(c.j.data.Fd()), unix.LOCK_UN))
 				case "cancel":
 					cancel()
@@ -121,7 +140,11 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 			if tc.name == "no release pin" {
 				opt = nil
 			}
-			got, err := c.w.reviewBackupFormsLocked(ctx, c.j.data, opt, c.s, c.prior, c.rows, tail.Reviewed, string(upgradeJSON(t, tail.Proof)), observe)
+			review := c.w.reviewBackupFormsLocked
+			if rollback {
+				review = c.w.reviewRollbackFormsLocked
+			}
+			got, err := review(ctx, c.j.data, opt, c.s, c.prior, c.rows, tail.Reviewed, string(upgradeJSON(t, tail.Proof)), observe)
 			if sampled != tc.sample {
 				t.Fatalf("sampled=%v, error=%v", sampled, err)
 			}

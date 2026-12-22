@@ -32,18 +32,28 @@ def check(args):
             and manifest.get('source_commit') == args.commit
             and (manifest.get('os'), manifest.get('arch')) == ('linux', 'amd64'),
             'unexpected CI release identity')
-    # The CI builder omits compat.json. Both CLI receipts must embed exactly
-    # the signed manifest bytes, excluding its standalone terminating LF.
+    # Reconstruct the expected CI record independently of the archive and
+    # receipts. The digest includes the standalone record's final LF.
+    record = dict(version=2, release='v0.0.0-ci', source_commit=args.commit,
+                  cp_min_schema_version=107, node_rollback_floor='v0.0.0-ci',
+                  security_epoch=0, helper_start_writes_state=True,
+                  preflight_digest_version=2, snapshot_format='ci-fixture', transition_from=[])
+    require(args.version == record['release'], 'unexpected CI declaration version')
+    data = (json.dumps(record, separators=(',', ':')) + '\n').encode()
+    compat = dict(sha256=hashlib.sha256(data).hexdigest(), record=record)
     for operation, path in (('verify', args.verify), ('extract', args.extract)):
-        expected = b'{"operation":"' + operation.encode() + b'","manifest":' + raw[:-1] + b'}\n'
+        receipt = dict(operation=operation, manifest=manifest, compat=compat)
+        expected = (json.dumps(receipt, separators=(',', ':')) + '\n').encode()
         require(path.read_bytes() == expected, operation + ' receipt mismatch')
     files = manifest.get('files')
-    require(isinstance(files, list) and len(files) == 17, 'unexpected CI file count')
+    require(isinstance(files, list) and len(files) == 18, 'unexpected CI file count')
     for item in files:
         require(isinstance(item, dict) and type(item.get('size')) is int and item['size'] > 0
                 and item.get('mode') == (0o755 if item.get('path') in build.BINARIES else 0o644),
                 'unexpected CI file size or mode')
-    check_tree(args.tree, manifest)
+    check_tree(args.tree, manifest, require_compat=True)
+    require((args.tree / 'share/shapebox/compat.json').read_bytes() == data,
+            'unexpected CI compatibility record')
     comparison = compare_source(raw, args.tree, args.go, args.module_cache, args.archive)
     return {'verified_files': len(files), 'verified_receipts': ['verify', 'extract'],
             'source_comparison': comparison}

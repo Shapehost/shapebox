@@ -5379,6 +5379,25 @@ passed on Python 3.9.6 and 3.12.13, including the new
 These tests used synthetic observations. LNX-25 still needs an installed
 interruption, measured timing and independent resource checks.
 
+## Offline executor and rollback review on 22 December
+
+At `14e77d05b` the [executor reviewer](../../../scripts/lab/m3_executor_review.py)
+disabled Git transports and lazy fetching. It counted parents in the
+raw commit headers. A parent line in the message failed to supply a
+missing parent. All ten tests passed on Python 3.9.6 and 3.12.13.
+The local history comparison matched the ten published sources. The
+fresh package matched all nine staged files. No live configuration
+was created and the executor did not run.
+
+At `00abe2062` the rollback procedure specified restoring verified
+copies so every original backup remains available after interruption.
+Five portable rollback tests and the CI compatibility declaration test
+passed with the race detector. All 13 extraction tests passed. A Linux
+ARM64 container passed the locked backup comparison and both forward
+and rollback interruption tests without skips. Installed rollback,
+service health and the native Linux AMD64 archive round trip still
+require separate evidence.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
@@ -5395,6 +5414,74 @@ The Python receipt review, synthetic pending-write pipe exchange,
 pipe refusals and three launch and stop grant tests passed without
 skips. No Android node was qualified and no installed service was
 interrupted. BRW-25 remains open.
+
+## M3 executor review on 17 December
+
+At `40e940c31`, the [offline package review](../../../scripts/lab/m3_executor_review.py)
+matched the ten executor sources to the published SHA-256 values and
+the Git blobs from the #1188 merge. Python 3.9.6 and 3.12.13 each passed
+eight tests and produced identical private packages in fresh directories.
+Both packages matched all seven payload hashes and both generated hashes.
+The fixtures created no live configuration. The review runs before the
+staged validator. It does not replace the seven validation cases, memory
+probe or installed browser drill.
+
+## Interrupted rollback evidence on 17 December
+
+At `00a9ba994`, eight portable upgrade tests passed three shuffled runs
+under the race detector. Each run checked 96 combinations of live files
+and 188 invalid inventories for [interrupted rollback](../../design/upgrade-interruption-review.md#interrupted-rollback).
+At the three stages before helper quiescence, a raised local data floor
+blocked settled rollback even though diagnostic inspection was still
+possible. Equal version precedence with build metadata passed.
+
+The first Linux ARM64 container could not set fixture ownership. A
+disposable container with CHOWN, DAC_OVERRIDE and FOWNER, no network or
+host mounts and temporary in-memory storage passed four locked tests
+three times without skips. The tests included loss of the DATA lock,
+replacement of the intent and a missing backup. The container was removed.
+Go vet passed on macOS and Linux, including the Linux integration build.
+INS-01 remains open for settled rollback evidence, service ownership,
+health and installed interruption drills.
+
+## Settled rollback with retained intent on 17 December
+
+Before `d723998f2`, the offline reader refused all four valid placements
+of a retained rollback intent. The [settled reader](../../design/upgrade-interruption-review.md#settled-rollback-with-retained-intent)
+now checks the complete chain through that record. Fourteen portable
+tests passed three shuffled runs under the race detector. A distinct
+authorized successor passed. Unsafe helper writes, a raised rollback
+floor and reuse of the retained target failed as expected.
+
+Four Linux ARM64 tests passed three shuffled runs without skips in a
+disposable container. Each run checked 13 forward prefixes with and
+without a retained intent, including missing and torn records and a
+pending marker. Both Linux vet configurations passed. No live upgrade,
+service health check or rollback ran. INS-01 remains open.
+
+## Helper startup observations on 17 December
+
+At `f74f6a173` the [fleet startup checks](../../design/upgrade-interruption-review.md#helper-startup-observations)
+passed three shuffled runs on Linux ARM64 without skips. The first run
+changed the empty workspace. The initialized fleet stayed unchanged
+during restart and after shutdown. A synthetic signed declaration of
+no writes rejected the first observation and accepted the second.
+The helper refused unprotected fixture inputs before the root ownership
+and permissions were corrected. Both Linux vet configurations passed
+and the disposable container was removed. No guest or installed release
+ran. INS-01 and U1 remain open.
+
+## CI compatibility declaration on 17 December
+
+At `896cd4885` the [CI archive test](../../ci.md#linux-amd64-archive-test)
+requires a signed version 2 record for the disposable CI version. Six
+focused Go tests passed three shuffled runs with a fixture builder,
+including signature verification and extraction. The 22 Python tests
+covered receipt checks, the existing lab inventory and source comparison.
+The checker rejected a changed write flag even with matching replacement
+receipts and file digest. Shell syntax passed. The native Linux AMD64
+round trip with this input still needs CI evidence. INS-01 remains open
+for the actual release declaration and installed startup rehearsal.
 
 ### Installation history review on 17 December 2026
 

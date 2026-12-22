@@ -27,7 +27,7 @@ missing stage, unrecognized file or invalid chain returns
 `ErrRecoveryRequired` with no suggested inspection path. Preserve any
 reopening evidence even when malformed. A terminal receipt belongs to
 [settled replay](../../internal/serviceinstall/upgrade_plan_replay.go).
-A rollback already in progress needs a separate verifier.
+A rollback already in progress has a [separate diagnostic](#interrupted-rollback).
 
 Settled replay reconstructs the target installation for both completed
 and rolled-back attempts. Even a rollback immediately after intent must
@@ -185,3 +185,92 @@ observer runs. Both replacements invalidate the result. A missing
 `/opt` pin also stops the review. The tests used temporary release trees
 and synthetic service files. They establish neither exclusive ownership
 of the runtime nor permission to roll back.
+
+## Interrupted rollback
+
+The [rollback reader](../../internal/serviceinstall/upgrade_backup_forms.go)
+accepts a single canonical `rollback_intent.json` after `swap_intent`,
+`swapped`, `helper_started` or `helper_verified`. Stage 8 can fail before
+the swap record is durable. The intent must name the same plan, original
+receipt and authorization as its immediate predecessor and include the
+digest of that exact record. The forward prefix must independently pass
+the historical authority, helper write and applicable data floor checks.
+Reopening evidence, a pending marker or an incomplete scan stops review.
+
+Each live unit and preflight file may now match either recorded form.
+A true result for a path means replacement bytes remain there. Every
+original backup must still be present with its original contents, mode
+and ownership, even when the live file already matches the original.
+The [Linux reader](../../internal/serviceinstall/upgrade_interruption_linux.go)
+checks both agents and the installation lock around the observation.
+Changing the rollback intent, even by replacing it with identical bytes,
+invalidates the entire comparison.
+
+A match describes file contents only. It cannot prove the order of
+renames, exclusive runtime ownership, health or a successful rollback.
+No service action or journal mutation follows.
+
+## Settled rollback with retained intent
+
+The [offline reader](../../internal/serviceinstall/upgrade_plan_replay.go)
+accepts a retained rollback intent only as the final stage of a
+`rolled_back` receipt. The same four predecessor stages apply as for
+[interrupted rollback](#interrupted-rollback). The intent must link to the
+last forward record, and the receipt must list the intent and bind its
+exact digest. The journal must contain exactly the listed stages, plan
+and receipt. A missing, torn, unlisted or repeated intent stops replay.
+Any reopening evidence also stops rollback replay. Earlier synthetic
+receipts listing only forward stages remain readable when no extra record
+exists. Never remove a retained record to obtain that form.
+
+The [signed history checks](../../internal/serviceinstall/upgrade_plan_archive_test.go)
+still apply the local and target floors and the helper write policy.
+A successful rollback preserves the installed release and consumes the
+original authorization. The retained target cannot be staged again.
+A different successor still requires its own authorization. These checks
+establish journal consistency only. Installed recovery must independently
+verify both services and the actual restored files before issuing a receipt.
+
+## Helper startup observations
+
+The [Linux fleet fixture](../../internal/serviceinstall/helper_serve_linux_test.go)
+starts the in-process helper twice with a persistent fleet, an explicit
+base profile and no guests. It waits for a successful metrics request on
+the Unix socket, verifies the fleet workspace and samples it before
+startup, while serving and after shutdown. The first run creates the
+fleet directory and profile binding. The second reopens this initialized
+workspace. Both sockets must disappear after each shutdown.
+
+The [snapshot](../../internal/serviceinstall/helper_workspace_linux_test.go)
+includes the root, relative names, empty directories, modes, UID, GID
+and streamed file bytes. Use an exclusively held fixture with trusted
+ancestors. Limits are 16,384 entries including the root, depth 64 and
+128 MiB of regular files. Unsupported objects, hard-linked files and
+detected changes during reads invalidate the observation. Samples cannot
+exclude a write reverted between observations.
+
+The [signed fixture](../../internal/serviceinstall/helper_declaration_linux_test.go)
+checks the expected manifest, version, epoch floor, executable and
+compatibility record. A false write declaration rejects the observed
+initialization and permits the unchanged restart. The signed executable
+is synthetic. It does not identify the running test process.
+
+To repeat, use a disposable Linux root container with a private writable
+/run and the [protected fixture environment](../testing/hostruntime-test-environment.md).
+Keep the container's own account files readable. An empty mount over
+`/etc` prevented the helper from opening `/etc/passwd`. The fixture
+sets its temporary socket directory to mode 0700 because the default
+container umask previously left that directory too permissive.
+Set TMPDIR to /root/tmp and SHAPEBOX_TEST_POLICY_ARTIFACTS to /root/pins.
+Use root-owned mode 0700 directories and root-owned mode 0600 copies of
+the pinned Firecracker and jailer. Run the Linux serviceinstall test binary
+with the following options and require nine passes without skips.
+
+```sh
+./serviceinstall.test -test.count=3 -test.shuffle=on -test.v \
+  -test.run '^TestHelper(ServeDrainedFleet|WorkspaceObservations|StartupSignedDeclaration)$'
+```
+
+U1 still requires a tracked declaration, CI enforcement and a rehearsal
+with the exact authenticated candidate, installed command, delegated
+cgroups and applicable runtime lanes on a representative drained workspace.
