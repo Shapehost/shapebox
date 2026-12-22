@@ -19,6 +19,12 @@ import (
 )
 
 func TestCustomerPublication(t *testing.T) {
+	for _, mode := range []string{"expiry", "database", "operator"} {
+		t.Run(mode, func(t *testing.T) { testCustomerPublication(t, mode) })
+	}
+}
+
+func testCustomerPublication(t *testing.T, mode string) {
 	f, machine, _ := terminalRunningFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -36,7 +42,7 @@ func TestCustomerPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding, _ := machines.CustomerHTTPFixture(t, f.handler.machines, principal, ctx, f.project, dashboard, "https://apps.example.net:8443", origin)
+	binding, withdraw := machines.CustomerHTTPWithdrawalFixture(t, f.handler.machines, principal, ctx, f.project, dashboard, "https://apps.example.net:8443", origin, mode == "operator")
 	cfg := config.Config{Listen: "127.0.0.1:443", ExternalOrigin: dashboard, DatabaseURLFile: "/unused", TLSCertFile: "/cert", TLSKeyFile: "/key"}
 	handler, err := NewWithMachines(f.service, cfg, nil, f.handler.machines)
 	if err != nil {
@@ -73,6 +79,9 @@ func TestCustomerPublication(t *testing.T) {
 	raw := listen()
 	material, leaf := customerHandshakeCertificates(t)
 	material.End = time.Now().Add(2 * time.Second)
+	if mode != "expiry" {
+		material.End = time.Now().Add(15 * time.Second)
+	}
 	pub, err := PrepareCustomerPreview(ctx, h, raw, policy, binding, material, cfg.RequestLimits().Preview)
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +94,10 @@ func TestCustomerPublication(t *testing.T) {
 	go func() { done <- pub.Serve() }()
 	checkDashboard(true)
 	conn := dialCustomerGateway(t, ctx, raw.Addr().String(), host, material, leaf)
+	if err := conn.SetDeadline(material.End.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	reader := idleCustomerConnection(t, ctx, conn, host, material)
 	// Begin decoding while the publication is active. Only release the
 	// request body after the listener has stopped.
 	body, writer := io.Pipe()
@@ -106,9 +119,14 @@ func TestCustomerPublication(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	if mode != "expiry" {
+		withdraw()
+	}
 	select {
+	case <-time.After(7 * time.Second):
+		t.Fatal("idle publication survived cutoff or withdrawal")
 	case err := <-done:
-		if err != nil || ctx.Err() != nil || time.Now().Before(material.End) {
+		if err != nil || ctx.Err() != nil || (mode == "expiry") == time.Now().Before(material.End) {
 			t.Fatal("unexpected listener exit", err)
 		}
 	case <-ctx.Done():
@@ -131,7 +149,7 @@ func TestCustomerPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b [1]byte
-	if n, err := conn.Read(b[:]); n != 0 || err == nil {
+	if n, err := reader.Read(b[:]); n != 0 || err == nil {
 		t.Fatal("connection survived cutoff")
 	} else if e, ok := err.(net.Error); ok && e.Timeout() {
 		t.Fatal(err)

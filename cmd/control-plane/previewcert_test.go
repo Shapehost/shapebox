@@ -736,6 +736,12 @@ func TestCustomerPublicationMetrics(t *testing.T) {
 		gaugeValue(t, active, remaining) != 86400 || !math.IsNaN(gaugeValue(t, active, reload)) {
 		t.Fatal("wrong publication or certificate lifetime")
 	}
+	s.retired.Store(true)
+	retired := exposition(t, m)
+	if gaugeValue(t, retired, failed) != 0 || !math.IsNaN(gaugeValue(t, retired, remaining)) {
+		t.Fatal("withdrawn listener reported failure or a served certificate")
+	}
+	s.retired.Store(false)
 	s.failed.Store(true)
 	stopped := exposition(t, m)
 	if gaugeValue(t, stopped, failed) != 1 || !math.IsNaN(gaugeValue(t, stopped, remaining)) {

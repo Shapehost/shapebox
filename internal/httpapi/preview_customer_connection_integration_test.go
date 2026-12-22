@@ -92,24 +92,7 @@ func verifyCustomerCutoff(t *testing.T, ctx context.Context, gateway *previewgat
 	if err := conn.SetDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequestWithContext(probe, http.MethodGet, "https://"+host+":8443/", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	if err := req.Write(conn); err != nil {
-		t.Fatal(err)
-	}
-	reader := bufio.NewReader(conn)
-	resp, err := http.ReadResponse(reader, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusUnauthorized || resp.Close || !time.Now().Before(material.End) {
-		t.Fatal("expected a live gateway refusing an anonymous request before cutoff")
-	}
+	reader := idleCustomerConnection(t, probe, conn, host, material)
 
 	closed := make(chan bool, 2)
 	for _, peer := range []io.Reader{reader, partial} {
@@ -258,4 +241,28 @@ func customerStreamWithdrawal(t *testing.T, ctx context.Context, gateway *previe
 		t.Fatalf("expected immediate stream truncation after withdrawal, got %d bytes, error %v, context %v", got.n, got.err, ctx.Err())
 	}
 	t.Log("withdrawal and confirmed client truncation", time.Since(start))
+}
+
+func idleCustomerConnection(t *testing.T, probe context.Context, conn *tls.Conn, host string, material previeworigin.CustomerCertificates) *bufio.Reader {
+	t.Helper()
+	req, err := http.NewRequestWithContext(probe, http.MethodGet, "https://"+host+":8443/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if err := req.Write(conn); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || resp.Close || !time.Now().Before(material.End) {
+		t.Fatal("expected a live gateway refusing an anonymous request before cutoff")
+	}
+
+	return reader
 }

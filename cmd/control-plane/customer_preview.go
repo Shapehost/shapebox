@@ -182,6 +182,9 @@ func (r *customerReview) prepare(ctx context.Context, h http.Handler, store *mac
 // Only an unexpected listener failure should latch the failure gauge.
 func serveCustomer(customer *httpapi.CustomerPublication, observability *controlPlaneMetrics, log io.Writer) {
 	if customer.Serve() == nil {
+		if observability != nil {
+			observability.previewCert.customer.Load().retired.Store(true)
+		}
 		return
 	}
 	if observability != nil {

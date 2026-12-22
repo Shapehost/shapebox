@@ -17,10 +17,11 @@ import (
 // CustomerPublication owns one dedicated TLS listener and its relay.
 // The dashboard has a separate lifetime and must never serve on this socket.
 type CustomerPublication struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	server   *http.Server
-	listener net.Listener
+	ctx         context.Context
+	cancel      context.CancelFunc
+	server      *http.Server
+	listener    net.Listener
+	monitorDone chan struct{}
 }
 
 // PrepareCustomerPreview consumes raw and clears the supplied private key
@@ -60,7 +61,34 @@ func PrepareCustomerPreview(parent context.Context, dashboard http.Handler, raw 
 	server := &http.Server{Handler: gateway, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16384,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
-	return &CustomerPublication{ctx: ctx, cancel: cancel, server: server, listener: listener}, nil
+	p := &CustomerPublication{ctx: ctx, cancel: cancel, server: server, listener: listener, monitorDone: make(chan struct{})}
+	go p.monitor(binding)
+	return p, nil
+}
+
+// An individual refusal can be a busy project lock. Admission still fails
+// immediately. Retire the entire publication on sustained loss of approval.
+func (p *CustomerPublication) monitor(binding *machines.CustomerPreview) {
+	defer close(p.monitorDone)
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	misses := 0
+	for {
+		select {
+		case <-p.ctx.Done():
+			return
+		case <-tick.C:
+			if binding.PublicationCurrent(p.ctx) {
+				misses = 0
+				continue
+			}
+			misses++
+			if misses == 3 {
+				p.cancel()
+				return
+			}
+		}
+	}
 }
 
 // Serve runs once. Expected expiry or cancellation stops only this publication.
@@ -77,5 +105,7 @@ func (p *CustomerPublication) Serve() error {
 
 func (p *CustomerPublication) Close() error {
 	p.cancel()
-	return p.listener.Close()
+	err := p.listener.Close()
+	<-p.monitorDone
+	return err
 }

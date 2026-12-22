@@ -32,12 +32,12 @@ type previewCertMetrics struct {
 // A customer publication is immutable. Keep its reviewed deadline after
 // expiry so operators can distinguish expiry from a disabled listener.
 type customerPublicationStatus struct {
-	end, notAfter time.Time
-	failed        atomic.Bool
+	end, notAfter   time.Time
+	failed, retired atomic.Bool
 }
 
 func (s *customerPublicationStatus) active(now time.Time) bool {
-	return !s.failed.Load() && now.Before(s.end)
+	return !s.failed.Load() && !s.retired.Load() && now.Before(s.end)
 }
 
 func registerPreviewCertMetrics(r *metrics.Registry, now func() time.Time) (*previewCertMetrics, error) {

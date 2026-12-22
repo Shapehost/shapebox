@@ -883,9 +883,19 @@ dashboard unconfigured. The customer gateway and relay share one broker,
 store, policy and deadline. The caller runs Serve separately from the
 dashboard and closes the publication if startup stops before Serve.
 
+While idle, the publication checks the same assignment, generation,
+receipt and fresh operator approval on a one-second ticker. Checks run
+serially with a two-second timeout per attempt. Three consecutive misses
+retire the listener, idle connections and relay until a reviewed restart.
+A successful check resets the count. This tolerates brief project lock
+contention but also retires a publication after sustained database or
+operator outages. Admission still requires its own live checks. Retirement
+removes the served certificate metric and keeps the reviewed cutoff visible.
+
 The [loopback test](../../internal/httpapi/preview_publication_integration_test.go)
-used a temporary CA, PostgreSQL and a simulated operator. At expiry the
-TLS connection closed and the dashboard still served its page without
+used a temporary CA, PostgreSQL and a simulated operator. Each case first
+completed an HTTP exchange over a reusable TLS connection. At expiry,
+SQL withdrawal or loss of operator approval, the idle connection closed and the dashboard still served its page without
 the customer form destination. Relay cancellation prevents new management
 and node requests. A stopped binding cannot switch to shared previews.
 
