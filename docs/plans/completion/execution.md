@@ -5707,6 +5707,40 @@ on each witnessed read in the fixture. All 24 race executions and six
 joint tests passed. Independent custody of the external digest and
 installed apply remain open.
 
+## Freeze intent file on 17 December
+
+S08 at `f0aebfc0a` passed [25 file persistence and refusal cases](../../design/upgrade-interruption-review.md#freeze-intent-file-on-17-december-2026)
+three times in a disposable Linux fixture. Installed durability, exclusive
+ownership, interruption and rollback remain open.
+
+## Forward freeze binding on 17 December
+
+S08 at `5d1fa0310` passed [26 forward cases](../../design/upgrade-interruption-review.md#forward-freeze-binding-on-17-december-2026)
+three times with locked Linux fixtures and simulated freezer callbacks.
+The tests include changed history during publication and loss of the
+intent during a drain refusal. Installed freeze and recovery remain open.
+
+## Binding drain on 17 December
+
+S08 at `ea39b75cb` passed [24 workspace cases](../../design/upgrade-interruption-review.md#binding-drain-on-17-december-2026)
+three times. The forward adapter retains the installed profile and
+workspace through the drain and repeats the scan after revalidation.
+Live freeze and installed recovery remain open.
+
+## Separate custody challenges on 17 December
+
+INS-46 at `05fca40f0` passed [signed custody challenges](../../design/teardown-freshness.md#signed-custody-checks-on-17-december-2026)
+across reviewer restarts. All 27 race executions and six joint tests
+passed. The custodian survived reviewer exits. Retention across loss of
+the supervisor and installed apply remain unverified.
+
+## Forward observations on 17 December
+
+S08 at `0e2ccb420` passed [41 observation and 26 workspace cases](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
+three times. The independent host preflight and original helper checks
+are wired into the private adapter. Exclusive freezer control, installed
+recovery and full post-start generation evidence remain open.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).

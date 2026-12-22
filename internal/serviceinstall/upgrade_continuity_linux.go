@@ -99,19 +99,7 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 	if limit, ok := helperMemoryLimit(tail.Proof.Installed); ok && groups[2].MemoryMax != strconv.FormatUint(limit, 10) {
 		return ErrRecoveryRequired
 	}
-	unitState := "disabled"
-	if tail.Proof.Installed.Config.Installer.EnableService {
-		unitState = "enabled"
-	}
-	node := ServiceState{LoadState: "loaded", ActiveState: "inactive", SubState: "dead", FragmentPath: unitPath(nodeUnitName), UnitFileState: unitState}
-	helper := ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "running", FragmentPath: unitPath(helperUnitName), UnitFileState: unitState}
-	// The static oneshot remains active across the swap. Its fragment
-	// changes, but the upgrade must not run network preparation again.
-	// Omit the observation when the plan does not manage forwarding.
-	var forwarding ServiceState
-	if tail.Proof.Installed.Forwarding != nil {
-		forwarding = ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "exited", FragmentPath: unitPath(networkUnitName), UnitFileState: "static"}
-	}
+	node, helper, forwarding := expectedStoppedUnits(tail.Proof.Installed)
 	grant := plan.Authorization.Payload.ExpiresAt
 	timer := upgradeReviewClock{clock: r.clock}
 	if timer.sample().Before(tail.Proof.IntentTime) || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil {
@@ -319,4 +307,21 @@ func validStoppedProbe(reply localhelper.ProbeResponse, before, after time.Time,
 		boot != "" && s.BootID == boot && data != "" && s.DataDir == data &&
 		!s.ObservedAt.Before(before) && !s.ObservedAt.After(after) &&
 		(s.Status == "PreflightPassed" || s.Status == "Blocked" || s.Status == "NeedsReboot")
+}
+
+func expectedStoppedUnits(installed Plan) (node, helper, forwarding ServiceState) {
+	unitState := "disabled"
+	if installed.Config.Installer.EnableService {
+		unitState = "enabled"
+	}
+	node = ServiceState{LoadState: "loaded", ActiveState: "inactive", SubState: "dead", FragmentPath: unitPath(nodeUnitName), UnitFileState: unitState}
+	helper = ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "running", FragmentPath: unitPath(helperUnitName), UnitFileState: unitState}
+	// The static oneshot remains active across the swap. Its fragment
+	// changes, but the upgrade must not run network preparation again.
+	// Omit the observation when the plan does not manage forwarding.
+
+	if installed.Forwarding != nil {
+		forwarding = ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "exited", FragmentPath: unitPath(networkUnitName), UnitFileState: "static"}
+	}
+	return node, helper, forwarding
 }

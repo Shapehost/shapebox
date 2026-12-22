@@ -389,3 +389,29 @@ Eight tests passed three shuffled runs with race detection on PostgreSQL
 pipe models the current scope source. The supervisor still provides the
 trusted digest and test keys. Independent retention after supervisor loss,
 authenticated transport and installed revalidation remain unverified.
+
+## Signed custody checks on 17 December 2026
+
+At `05fca40f0` a [separate fixture process](../../internal/machines/teardown_inventory_custodian_integration_test.go)
+retained the original anchor and generated its own signing key. The
+private key stayed in that process across reviewer restarts. A separate
+descriptor supplied the reviewer with the public key, installation pins
+and review challenge. The review request no longer carries an anchor
+digest.
+
+The [signed challenge](../../internal/machines/teardown_inventory_paired_challenge.go)
+binds a fresh nonce, key, all five installation pins, review challenge,
+scope digest and retained anchor digest. The custodian reads the current
+scope on both sides of signing. The reviewer checks the returned digest
+against the canonical anchor and excludes key reuse before opening either
+database pool. A successful response required six custody challenges,
+including five subsequent scope refreshes, plus ten assignment witness
+replies. Both administrators still undergo fresh checks.
+
+Nine tests passed three shuffled runs with race detection on PostgreSQL
+16.16. All six joint inventory and handoff tests passed with the Linux
+comparator. A changed installation or schema failed before SQL access.
+A change during the second scope read on the sixth challenge prevented
+the response. The supervisor still provides initial trust and simulates
+the current scope observations. Retention after supervisor loss,
+production provisioning and installed revalidation remain open.

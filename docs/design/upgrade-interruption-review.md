@@ -559,3 +559,104 @@ interruption. Installed use still requires independent exclusion, a
 durable intent outside the exact v1 record set, recovery of an uncertain
 request and real freeze, thaw and post-thaw checks. No installed writer
 or service restart is enabled.
+
+## Freeze intent file on 17 December 2026
+
+At `f0aebfc0a` the [file writer](../../internal/serviceinstall/upgrade_freeze_record_linux.go)
+requires an independently protected, empty attempt directory outside
+DATA. The caller must provision it durably and supply the validated
+intent bytes. The writer exclusively creates one root-owned 0600 file,
+syncs the file and directory, then reads it back through the pinned
+directory. It returns an open file and the original identity only after
+all checks succeed. The caller must close the file after the last check.
+
+The [Linux fixture](../../internal/serviceinstall/upgrade_freeze_record_linux_test.go)
+passed 25 cases three times. A directory opened with O_PATH let creation
+succeed but refused the directory sync. The writer returned no pin and
+preserved the file. A second write failed. Replacing the original inode
+with identical bytes also failed verification. Both vet checks passed.
+
+This tests file operations on a disposable filesystem. It does not
+demonstrate crash persistence. The forward path still needs a validated
+binding to the installation and closed admission, independently enforced
+freezer ownership, a provisioned location and a recovery procedure. No
+record is added to the v1 journal. Never infer ownership from a file left
+by an interrupted attempt.
+
+## Forward freeze binding on 17 December 2026
+
+At `5d1fa0310`, the [private forward path](../../internal/serviceinstall/upgrade_freeze_binding_linux.go)
+checks the signed grant against the reviewed plan and compares the locked
+journal with the independently authenticated snapshot before publication.
+The publisher must add exactly one new attempt through admission closure.
+The [prefix check](../../internal/serviceinstall/upgrade_freeze_prefix_linux.go)
+checks all four linked records, prior file identities and pending marker
+absence. A retained attempt cannot serve as the new publication.
+
+A fresh nonce binds the external intent to the node, installation plan,
+DATA identity, prior receipt, reviewed plan, authorization, generation,
+boot, cgroup, executable and helper process. The open file and journal
+are checked again after the ownership observation before thaw. A changed
+pin overrides an ordinary drain refusal. The initial elapsed time and
+fresh clock readings both limit forward progress. Cleanup retains its
+independent deadline.
+
+The [fixture](../../internal/serviceinstall/upgrade_freeze_binding_linux_test.go)
+passed 26 cases three times on Linux ARM64, including a new attempt after
+rollback, replacement files with identical bytes, cancellation and expiry. Nine
+top-level tests ran three times without skips. Both vet checks passed.
+The fixture simulates publication, process ownership, freezer operations
+and drain. Installed provisioning, exclusive control, live verification
+and interruption recovery remain open. No retained file authorizes thaw.
+
+## Binding drain on 17 December 2026
+
+At `ea39b75cb`, the [forward adapter](../../internal/serviceinstall/upgrade_forward_workspace_linux.go)
+holds the installed smoke profile, workspace and existing profile binding
+through the freeze window. The [shared reader](../../internal/serviceinstall/upgrade_workspace_probe_linux.go)
+checks each parent path and compares named and open file identities.
+The two admission checks verify the pins before freeze. Cleanup remains
+independent of workspace stability.
+
+After thaw the ordinary drain verifier runs without exemptions. A retained
+checkpoint and an active runtime have distinct refusal reasons. A second
+scan after generation revalidation detects new nested work even when the
+workspace directory stamp has stayed constant. Such a change requires
+recovery.
+
+The [Linux fixture](../../internal/serviceinstall/upgrade_forward_workspace_linux_test.go)
+passed 24 cases three times on ARM64. Cases included a parent directory
+made writable, an ancestor replaced by a symlink, file substitution during
+the admission check, cancellation and nested activity during revalidation.
+All ten selected tests ran three times without skips. Both vet checks
+passed. The workspace scans used real files. The freezer, admission and
+generation callbacks remain simulated. Continuous exclusion, live
+qualification and installed recovery remain open.
+
+## Forward observations on 17 December 2026
+
+At `0e2ccb420` the [private adapter](../../internal/serviceinstall/upgrade_forward_workspace_linux.go)
+pins the unified cgroup root and release directory. It supplies the
+service observations, frozen task inventory and node-account probe.
+The caller still has to publish the reviewed attempt, exclude competing
+freezer operations, establish ownership and perform freeze and thaw.
+
+The [comparison](../../internal/serviceinstall/upgrade_forward_observe_linux.go)
+retains the first stopped unit state and seven group identities through
+both admission checks, both sides of frozen inventory, thaw and the
+post-drain probe. It checks the original PID, start ticks, executable,
+boot, memory and forwarding state. A service change during either drain
+requires recovery even if the workspace reports a named refusal.
+
+The socket probe runs only after thaw and must report passed preflight.
+Its child deliberately omits host details. A separate local installer
+observation checks the current machine, DATA mount, artifacts, memory
+and remaining certificate lifetime. Full generation measurement still
+requires a running node after startup.
+
+The [observation fixture](../../internal/serviceinstall/upgrade_forward_observe_linux_test.go)
+passed 41 cases and the [workspace fixture](../../internal/serviceinstall/upgrade_forward_workspace_linux_test.go)
+passed 26 cases, each three times on Linux ARM64. Eleven tests passed
+three shuffled runs without skips. Both vet checks passed. The fixtures
+used regular files and simulated services, freezer operations and host
+observations. No installed unit was stopped, frozen or restarted.

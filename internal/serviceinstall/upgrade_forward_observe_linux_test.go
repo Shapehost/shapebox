@@ -1,0 +1,318 @@
+package serviceinstall
+
+import (
+	"context"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/installer"
+	"github.com/shapehost/shapebox/internal/localhelper"
+	"golang.org/x/sys/unix"
+)
+
+// Drive the forward window with ordinary files. Only the simulated freezer
+// writes controller state. No systemd unit or running helper is involved.
+func TestUpgradeForwardObservations(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root-owned fixture directories")
+	}
+	const (
+		prepared  = "intent"
+		attempted = prepared + " freeze"
+		inspected = attempted + " inventory"
+		cleaned   = inspected + " owner thaw"
+		drained   = cleaned + " drain"
+		complete  = drained + " probe"
+	)
+	for _, tc := range []struct {
+		name, steps string
+		success     bool
+	}{
+		{"stable", complete, true},
+		{"absent node", complete, true},
+		{"active node", "", false},
+		{"node pid", "", false},
+		{"unit limit", "", false},
+		{"changed boot", "", false},
+		{"helper restarted", "", false},
+		{"already frozen", "", false},
+		{"replace at intent", prepared, false},
+		{"restart at intent", prepared, false},
+		{"limit at intent", prepared, false},
+		{"replace during freeze", attempted + " owner thaw", false},
+		{"incomplete freeze", attempted + " owner thaw", false},
+		{"inventory failure", cleaned, false},
+		{"cancel inventory", cleaned, false},
+		{"replace during inventory", cleaned, false},
+		{"node active during inventory", cleaned, false},
+		{"thaw during inventory", cleaned, false},
+		{"incomplete thaw", cleaned, false},
+		{"replace during thaw", cleaned, false},
+		{"replace during drain", drained, false},
+		{"restart during drain", drained, false},
+		{"replace during probe", complete, false},
+		{"restart during probe", complete, false},
+		{"probe boot", complete, false},
+		{"probe data", complete, false},
+		{"probe ready", complete, false},
+		{"probe blocked", complete, false}, {"probe reboot", complete, false},
+		{"host machine", complete, false}, {"host device", complete, false}, {"host mount", complete, false}, {"host inode", complete, false}, {"host artifacts", complete, false}, {"host stale", complete, false}, {"host blocked", complete, false}, {"host certificate", complete, false}, {"host cancel", complete, false}, {"host replacement", complete, false},
+		{"stale probe", complete, false},
+		{"cancel probe", complete, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			g := &f.e.Generation
+			dir := t.TempDir()
+			root, err := os.Open(dir)
+			journalOK(t, err)
+			defer root.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			proc := upgradeHelperProcess{8501, 10, g.HelperSHA256, upgradeJournalStamp{Dev: 1, Ino: 100, Size: 3}}
+			control := nodeMemoryCgroup
+			if tc.name == "absent node" {
+				control = ""
+			}
+			helper := dir + helperMemoryCgroup
+			write := func(path, value string) { journalOK(t, os.WriteFile(path, []byte(value), 0644)) }
+			for _, group := range g.ResourceEnvelope.Cgroups[1:] {
+				if control == "" && group.Path == nodeMemoryCgroup {
+					continue
+				}
+				path := dir + group.Path
+				journalOK(t, os.Mkdir(path, 0755))
+				write(path+"/memory.max", group.MemoryMax+"\n")
+				write(path+"/memory.swap.max", group.MemorySwapMax+"\n")
+				write(path+"/cgroup.type", "domain\n")
+				write(path+"/cgroup.procs", "")
+				write(path+"/cgroup.freeze", "0\n")
+				if group.Path == "/system.slice" {
+					write(path+"/cgroup.events", "populated 1\nfrozen 0\n")
+				}
+				if group.Path == nodeMemoryCgroup {
+					write(path+"/cgroup.events", "populated 0\nfrozen 0\n")
+				}
+			}
+			write(helper+"/supervisor/cgroup.procs", strconv.Itoa(proc.pid)+"\n")
+			var st unix.Stat_t
+			journalOK(t, unix.Stat(helper, &st))
+			g.CgroupDevice, g.CgroupInode = uint64(st.Dev), st.Ino
+
+			frozen := false
+			setFrozen := func(on bool) {
+				frozen = on
+				value := "0"
+				if on {
+					value = "1"
+				}
+				write(helper+"/cgroup.freeze", value+"\n")
+				for _, suffix := range []string{"", "/supervisor", "/smoke", "/persistent"} {
+					populated := "0"
+					if suffix == "" || suffix == "/supervisor" {
+						populated = "1"
+					}
+					write(helper+suffix+"/cgroup.events", "populated "+populated+"\nfrozen "+value+"\n")
+				}
+			}
+			setFrozen(tc.name == "already frozen")
+			// Preserve the supervisor PID, every file and every limit. The directory
+			// inode alone changes between observations, including across phases.
+			replace := func() {
+				path, old := helper+"/supervisor", dir+"/old"
+				journalOK(t, os.Rename(path, old))
+				journalOK(t, os.Mkdir(path, 0755))
+				entries, err := os.ReadDir(old)
+				journalOK(t, err)
+				for _, entry := range entries {
+					journalOK(t, os.Rename(old+"/"+entry.Name(), path+"/"+entry.Name()))
+				}
+			}
+			state := "disabled"
+			if f.e.Installed.Config.Installer.EnableService {
+				state = "enabled"
+			}
+			units := stoppedUpgradeUnits{
+				node:   ServiceState{LoadState: "loaded", ActiveState: "inactive", SubState: "dead", FragmentPath: unitPath(nodeUnitName), UnitFileState: state},
+				helper: ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "running", FragmentPath: unitPath(helperUnitName), UnitFileState: state, MainPID: proc.pid},
+				bootID: g.BootID, process: proc, meminfo: "MemTotal: 8388608 kB\n",
+				nodeMemory: "MainPID=0\nControlGroup=" + control + "\nMemoryMax=268435456\nMemorySwapMax=0\n",
+			}
+			switch tc.name {
+			case "active node":
+				units.node.ActiveState = "active"
+			case "node pid":
+				units.node.MainPID = 9000
+			case "unit limit":
+				units.nodeMemory = strings.Replace(units.nodeMemory, "268435456", "max", 1)
+			case "changed boot":
+				units.bootID = hiBootB
+			case "helper restarted":
+				units.process.start++
+			}
+			var steps []string
+			record := func(ctx context.Context, step string) {
+				if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+					t.Fatalf("unbounded or canceled %s", step)
+				}
+				steps = append(steps, step)
+			}
+			w := upgradeFreezeWindow{
+				freeze: func(ctx context.Context) error {
+					record(ctx, "freeze")
+					setFrozen(true)
+					switch tc.name {
+					case "replace during freeze":
+						replace()
+					case "incomplete freeze":
+						write(helper+"/persistent/cgroup.events", "populated 0\nfrozen 0\n")
+					}
+					return nil
+				},
+				owner: func(ctx context.Context) error { record(ctx, "owner"); return nil },
+				thaw: func(ctx context.Context) error {
+					record(ctx, "thaw")
+					setFrozen(false)
+					switch tc.name {
+					case "incomplete thaw":
+						write(helper+"/supervisor/cgroup.events", "populated 1\nfrozen 1\n")
+					case "replace during thaw":
+						replace()
+					}
+					return nil
+				},
+			}
+			var phases []string
+			observe := func(ctx context.Context) (stoppedUpgradeUnits, error) {
+				if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+					t.Fatal("unbounded or canceled observation")
+				}
+				phases = append(phases, strings.Join(steps, " "))
+				return units, nil
+			}
+			inventory := func(ctx context.Context, got string) error {
+				record(ctx, "inventory")
+				if !frozen || got != control {
+					t.Fatal("inventory outside original frozen hierarchy")
+				}
+				switch tc.name {
+				case "cancel inventory":
+					cancel()
+				case "inventory failure":
+					return os.ErrPermission
+				case "replace during inventory":
+					replace()
+				case "node active during inventory":
+					units.node.ActiveState = "active"
+				case "thaw during inventory":
+					setFrozen(false)
+				}
+				return nil
+			}
+			probe := func(ctx context.Context, pid int) (localhelper.ProbeResponse, error) {
+				if frozen || pid != proc.pid || strings.Join(steps, " ") != drained {
+					t.Fatal("probe requires original helper after thaw and drain")
+				}
+				record(ctx, "probe")
+				reply := localhelper.ProbeResponse{Version: localhelper.ProtocolVersion, Scope: localhelper.ProbeScope, Snapshot: installer.Snapshot{Status: "PreflightPassed", ObservedAt: f.now, BootID: g.BootID, DataDir: f.e.Installed.Config.Installer.DataDir}}
+				switch tc.name {
+				case "replace during probe":
+					replace()
+				case "restart during probe":
+					units.process.start++
+				case "probe boot":
+					reply.Snapshot.BootID = hiBootB
+				case "probe data":
+					reply.Snapshot.DataDir += "/other"
+				case "probe blocked":
+					reply.Snapshot.Status = "Blocked"
+				case "probe reboot":
+					reply.Snapshot.Status = "NeedsReboot"
+				case "probe ready":
+					reply.Ready = true
+				case "stale probe":
+					reply.Snapshot.ObservedAt = f.now.Add(-time.Nanosecond)
+				case "cancel probe":
+					cancel()
+				}
+				return reply, nil
+			}
+			hostCalls := 0
+			host := func(ctx context.Context, cfg installer.Config) (installer.Snapshot, error) {
+				hostCalls++
+				if frozen || ctx.Err() != nil || cfg.DataDir != f.e.Host.DataDir {
+					t.Fatal("host check outside the post-thaw window")
+				}
+				h := f.e.Host
+				switch tc.name {
+				case "host machine":
+					h.MachineIDHash = hash(nil)
+				case "host device":
+					h.DataDevice++
+				case "host mount":
+					h.MountID += "1"
+				case "host inode":
+					h.DataInode++
+				case "host artifacts":
+					h.Artifacts = nil
+				case "host stale":
+					h.ObservedAt = f.now.Add(-time.Nanosecond)
+				case "host blocked":
+					h.Status = "Blocked"
+				case "host cancel":
+					cancel()
+				case "host replacement":
+					replace()
+				}
+				return h, nil
+			}
+			if tc.name == "host certificate" {
+				f.e.CertificateExpires = f.now.Add(29 * time.Minute)
+			}
+			bound, err := bindForwardObservations(root, f.e, proc, observe, inventory, probe, host, func() time.Time { return f.now }, w)
+			journalOK(t, err)
+			bound.intent = func(ctx context.Context) error {
+				record(ctx, "intent")
+				switch tc.name {
+				case "replace at intent":
+					replace()
+				case "restart at intent":
+					units.process.start++
+				case "limit at intent":
+					write(dir+nodeMemoryCgroup+"/memory.max", "max\n")
+				}
+				return nil
+			}
+			bound.drained = func(ctx context.Context) error {
+				record(ctx, "drain")
+				if frozen {
+					t.Fatal("drain before thaw")
+				}
+				switch tc.name {
+				case "replace during drain":
+					replace()
+				case "restart during drain":
+					units.process.start++
+				}
+				return nil
+			}
+			err = bound.runChecked(ctx, func() bool { return true })
+			if (tc.success || strings.HasPrefix(tc.name, "host ")) && hostCalls != 1 {
+				t.Fatal("missing fresh host observation")
+			}
+			var want error = ErrRecoveryRequired
+			if tc.success {
+				want = nil
+				if got := strings.Join(phases, "|"); got != strings.Join([]string{"", prepared, attempted, inspected, cleaned, drained, complete}, "|") {
+					t.Fatalf("unexpected observation phases %q", got)
+				}
+			}
+			if got := strings.Join(steps, " "); err != want || got != tc.steps {
+				t.Fatalf("got %v and %q, want %v and %q", err, got, want, tc.steps)
+			}
+		})
+	}
+}
