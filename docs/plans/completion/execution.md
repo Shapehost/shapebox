@@ -5453,6 +5453,20 @@ freeze sequencing, DATA lock continuity and the workspace probe passed
 three shuffled runs without skips. The fixtures used simulated freezer
 operations. No installed service was frozen.
 
+At `91b2fae51` the post-thaw workspace review repeated a successful
+drain scan after the service check returned. Before the change the
+fixture accepted both a nested runtime and a checkpoint created during
+the last service observation. Both now require recovery. Eleven Linux
+ARM64 tests passed three shuffled runs without skips. The simulated
+service checks leave continuous exclusion and installed recovery open.
+
+At `681acd008` twelve tests passed with PostgreSQL 16.16 and the race
+detector, including a separate signed custodian challenge and paired
+issuer restart. The reader accepted the original anchor and refused
+one missing the locked review even with a matching file digest.
+The fixture supervisor still supplied the initial trust and current
+scope. Installed authorization under the DATA lock remains unverified.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
