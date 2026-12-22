@@ -271,6 +271,76 @@ with the following options and require nine passes without skips.
   -test.run '^TestHelper(ServeDrainedFleet|WorkspaceObservations|StartupSignedDeclaration)$'
 ```
 
-U1 still requires a tracked declaration, CI enforcement and a rehearsal
+The [CI archive fixture](../ci.md#linux-amd64-archive-test) now includes a tracked
+test declaration. U1 still requires a release declaration and a rehearsal
 with the exact authenticated candidate, installed command, delegated
 cgroups and applicable runtime lanes on a representative drained workspace.
+
+## Stopped node and running helper on 17 December 2026
+
+At `63b8c1db3` the [Linux reader](../../internal/serviceinstall/upgrade_process_linux.go)
+uses the original helper digest at `admission_closed` and the target digest
+at `helper_started`. It reads the systemd units, node memory properties,
+boot ID and host memory for the two resource observations. When the plan
+manages forwarding, both samples must show the original static unit as
+active and exited with no main process or overrides.
+
+The caller must hold the DATA lock, protect the host namespaces and provide
+an independent observation of the original process. A PID descriptor checks
+for exit during each sample. The reader compares start ticks, all four user
+and group IDs and the running executable before and after hashing the
+installed file. These samples cannot exclude an intervening exec that
+restores the same state.
+
+The Linux ARM64 fixture ran a disposable copy of sleep as root with group
+61002. The first run refused the positive case with a different observer
+group. Matching the observing thread's filesystem group in the fixture
+allowed the procfs read. The reader refused a different group, wrong digest,
+cancellation, process exit and a byte-identical replacement at the release
+path. The replacement independently passed release file verification.
+The two journal stages used synthetic unit and cgroup observations, including
+22 forwarding cases. All nine executions passed without skips and both
+ordinary and integration-tagged package vet checks passed.
+
+```sh
+./serviceinstall.test -test.count=3 -test.shuffle=on -test.v \
+  -test.run '^TestUpgrade(StoppedResourceContinuity|HelperStart|HelperProcess)$'
+```
+
+Actual systemd observations, the helper socket generation probe, exclusive
+service ownership and installed interruption and rollback drills remain
+open. This private reader grants no authority to restart a service.
+
+## Reading backup and live files on 17 December 2026
+
+At `3a3a84b1f` the [Linux reader](../../internal/serviceinstall/upgrade_form_files_linux.go)
+takes three directory descriptors from the reviewer. The reviewer must
+independently bind them to the intent backups, systemd unit directory and
+service configuration for this installation, and protect them throughout
+the locked review. The diagnostic uses a flat backup directory containing
+exactly the original unit files and preflight file under their basenames.
+It does not define a new journal format or create backups.
+
+The two private directories require mode 0700 and the unit directory
+requires 0755. All three must be distinct and owned by root with group
+root. Each unit must retain mode 0644 and the preflight file mode 0600.
+The reader limits each file to 16 KiB, checks ownership and a single link,
+and refuses changed identities or content between two scans. It reads
+only the expected names in the shared directories.
+
+On Linux ARM64 the [reader tests](../../internal/serviceinstall/upgrade_form_files_linux_test.go)
+covered 31 cases per run. The [locked review](../../internal/serviceinstall/upgrade_backup_forms_linux_test.go)
+used disposable files at forward swap intent and after a rollback intent
+following the swap. Each accepted a mixed inventory and refused incorrect
+backup bytes, a damaged unit and malformed preflight contents. Replacing
+a file with an identical copy between scans failed independently in all
+three directories. Three shuffled runs passed all 15 top-level executions
+without skips. Package vet passed with and without the integration tag.
+
+```sh
+./serviceinstall.test -test.count=3 -test.shuffle=on -test.v \
+  -test.run '^TestUpgrade(FormFiles|FormReplacement|BackupFormsLocked|BackupForms|RollbackForms)$'
+```
+
+The caller still needs independently protected installation and backup
+pins. No installed interruption, recovery write or restart was exercised.

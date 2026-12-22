@@ -1,0 +1,115 @@
+package serviceinstall
+
+import (
+	"context"
+	"os"
+	"strconv"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// reviewStoppedUpgradeLocked samples the host in its original PID and mount
+// namespaces. The caller holds DATA and supplies the independent intent pin.
+// This diagnostic never authorizes a restart or substitutes for a socket probe.
+func reviewStoppedUpgradeLocked(ctx context.Context, root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess) error {
+	var plan upgradeJournalPlan
+	if !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) {
+		return ErrRecoveryRequired
+	}
+	digest := tail.Proof.Generation.HelperSHA256
+	if _, started := tail.Records["helper_started.json"]; started {
+		digest = plan.Binding.TargetAgentSHA256
+	}
+	observe := func(ctx context.Context) (stoppedUpgradeUnits, error) {
+		return observeStoppedUpgrade(ctx, digest, tail.Proof.Installed.Forwarding != nil)
+	}
+	return (upgradeResourceReview{original: original, observe: observe, clock: time.Now}).review(ctx, root, prior, tail)
+}
+
+func observeStoppedUpgrade(ctx context.Context, digest string, forwarding bool) (stoppedUpgradeUnits, error) {
+	var o stoppedUpgradeUnits
+	var err error
+	if o.node, err = inspect(ctx, nodeUnitName); err != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	if o.helper, err = inspect(ctx, helperUnitName); err != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	if forwarding {
+		if o.forwarding, err = inspect(ctx, networkUnitName); err != nil {
+			return stoppedUpgradeUnits{}, ErrRecoveryRequired
+		}
+	}
+	if o.bootID, err = smallText("/proc/sys/kernel/random/boot_id"); err != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	mem, err := boundedMemoryRead("/proc/meminfo")
+	if err != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	o.meminfo = string(mem)
+	// Keep ControlGroup= when systemd has removed the stopped node cgroup.
+	props, err := command(ctx, "/usr/bin/systemctl", "show", nodeUnitName, "--all", "--no-pager", "--property=MainPID,ControlGroup,MemoryMax,MemorySwapMax")
+	if err != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	o.nodeMemory = string(props)
+	const path = releaseRoot + "/releases"
+	if rootPath(path, true) != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	releases, err := os.Open(path)
+	if err != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	defer releases.Close()
+	o.process, err = observeUpgradeHelper(ctx, int(releases.Fd()), o.helper.MainPID, digest)
+	if err != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	return o, nil
+}
+
+// A pidfd detects exit and reuse during the hash. It does not prevent exec,
+// so compare the kernel executable identity and credentials on both sides.
+func observeUpgradeHelper(ctx context.Context, releases, pid int, digest string) (upgradeHelperProcess, error) {
+	var zero upgradeHelperProcess
+	if upgradeReviewExpired(ctx) || pid <= 1 || pid > 1<<31-1 || !validHash(digest) {
+		return zero, ErrRecoveryRequired
+	}
+	fd, err := unix.PidfdOpen(pid, 0)
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	defer unix.Close(fd)
+	proc := "/proc/" + strconv.Itoa(pid)
+	var fs unix.Statfs_t
+	if unix.Statfs(proc, &fs) != nil || fs.Type != unix.PROC_SUPER_MAGIC {
+		return zero, ErrRecoveryRequired
+	}
+	var start uint64
+	var executable upgradeJournalStamp
+	for pass := range 2 {
+		var st unix.Stat_t
+		stat, e1 := boundedMemoryRead(proc + "/stat")
+		status, e2 := boundedMemoryRead(proc + "/status")
+		ticks, e3 := upgradeHelperStart(pid, stat, status)
+		if e1 != nil || e2 != nil || e3 != nil || unix.Stat(proc+"/exe", &st) != nil {
+			return zero, ErrRecoveryRequired
+		}
+		if n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0); err != nil || n != 0 || upgradeReviewExpired(ctx) {
+			return zero, ErrRecoveryRequired
+		}
+		if pass == 0 {
+			start, executable = ticks, interruptedStamp(st)
+			files, err := interruptedAgent(ctx, releases, digest, true)
+			if err != nil || files[1] != executable {
+				return zero, ErrRecoveryRequired
+			}
+		} else if ticks != start || interruptedStamp(st) != executable {
+			return zero, ErrRecoveryRequired
+		}
+	}
+	return upgradeHelperProcess{pid: pid, start: start, digest: digest}, nil
+}

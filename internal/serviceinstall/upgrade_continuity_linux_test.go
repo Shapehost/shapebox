@@ -26,9 +26,19 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 			"ancestor freezing", "frozen helper", "supervisor freezing", "node freezing", "late branch", "excess entries",
 			"other stage", "expired", "cancelled", "late expiry", "journal drift", "late process", "false hierarchy",
 			"late supervisor replacement", "late certificate margin", "clock reversal", "ambiguous start",
+			"forwarding static", "forwarding missing", "forwarding unloaded", "forwarding inactive",
+			"forwarding running", "forwarding pid", "forwarding enabled", "forwarding override",
+			"forwarding dropin", "forwarding late change", "unexpected forwarding",
 		} {
 			t.Run("stage"+strconv.Itoa(prefix+2)+"/"+name, func(t *testing.T) {
 				f := newUpgradeFixture(t)
+				if strings.HasPrefix(name, "forwarding ") {
+					p := f.e.Installed
+					p.Config.ManagedIPv4Forwarding = true
+					p.Forwarding = &ForwardingPlan{Before: forwardingFixture()}
+					f.e.Installed = SealPlan(p)
+					f.b.FromPlanSHA256 = f.e.Installed.Digest
+				}
 				dir := t.TempDir()
 				root, err := os.Open(dir)
 				journalOK(t, err)
@@ -91,7 +101,26 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					nodeMemory: "MainPID=0\nControlGroup=" + control + "\nMemoryMax=268435456\nMemorySwapMax=0\n",
 				}
 				now := f.now
+				if f.e.Installed.Forwarding != nil || name == "unexpected forwarding" {
+					o.forwarding = ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "exited", FragmentPath: unitPath(networkUnitName), UnitFileState: "static"}
+				}
 				switch name {
+				case "forwarding missing":
+					o.forwarding = ServiceState{}
+				case "forwarding unloaded":
+					o.forwarding.LoadState = "not-found"
+				case "forwarding inactive":
+					o.forwarding.ActiveState = "inactive"
+				case "forwarding running":
+					o.forwarding.SubState = "running"
+				case "forwarding pid":
+					o.forwarding.MainPID = 9000
+				case "forwarding enabled":
+					o.forwarding.UnitFileState = "enabled"
+				case "forwarding override":
+					o.forwarding.FragmentPath = "/run/systemd/system/" + networkUnitName
+				case "forwarding dropin":
+					o.forwarding.DropInPaths = "/run/override"
 				case "wrong helper":
 					o.process.digest = hash([]byte("other"))
 				case "ambiguous start":
@@ -173,6 +202,8 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					if calls == 2 {
 						o.meminfo += "MemFree: 1 kB\n"
 						switch name {
+						case "forwarding late change":
+							o.forwarding.SubState = "dead"
 						case "late supervisor replacement":
 							// Same parent, limits, controller files and PID. Only the
 							// supervisor directory's identity differs across scans.
@@ -217,12 +248,12 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 				}
 				err = r.compare(ctx, root, prior, tail)
 				switch name {
-				case "late supervisor replacement", "late certificate margin", "clock reversal":
+				case "late supervisor replacement", "late certificate margin", "clock reversal", "forwarding late change":
 					if calls != 2 {
 						t.Fatalf("refused before the second observation: %d calls", calls)
 					}
 				}
-				if name == "empty" || name == "absent" || (prefix == 8 && name == "recreated helper") {
+				if name == "empty" || name == "absent" || name == "forwarding static" || (prefix == 8 && name == "recreated helper") {
 					if err != nil || calls != 2 {
 						t.Fatalf("expected two checks, got %d: %v", calls, err)
 					}

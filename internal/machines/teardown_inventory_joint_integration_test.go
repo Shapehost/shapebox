@@ -62,7 +62,7 @@ func jointInventoryChild(t *testing.T) string {
 }
 
 func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
-	f, _, pool := assignmentReaderFixture(t)
+	f, readerRole, pool, readerURL := assignmentReaderLogin(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	fixture := "TestTeardownJointOrdinaryFixture"
@@ -78,6 +78,9 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	} else if starts[0].Fork {
 		fixture = "TestTeardownJointPairedFixture"
 		args = []string{"paired"}
+	}
+	if starts[0].Fork && (f.OwnerURL == "" || readerURL == "") {
+		t.Fatal("paired responder requires disposable PostgreSQL URLs")
 	}
 	// Pin the disposable refresh key before receiving any inventory messages.
 	refreshKey, refreshSigner, err := ed25519.GenerateKey(nil)
@@ -239,7 +242,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		review := signJointPairs(t, ctx, s, scope, key, pairs)
 		// Paired histories have no ordinary assignment head. Even here the
 		// Linux child only receives the bytes returned by the audited release.
-		authority, tip, _ := testAssignmentAuthority(t, db, pool, ctx, scope)
+		authority, tip, nonces := testAssignmentAuthority(t, db, pool, ctx, scope)
 		pins, approve := testExportApprovals(t, db, scope, tip)
 		source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
 		released, refresh, err := s.releaseTeardownPairsWithRefresh(ctx, NewStore(pool), authority, pins, source, review.Signed, approve)
@@ -249,6 +252,14 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		review.Signed = *released
 		exportSHA = review.ExportSHA256
 		review.PairedRefresh = refresh.expected
+		// Keep the issuer's private export separate from the locked node
+		// review and its custody envelope. Only the issuer reads this file.
+		raw, issuerPin, err := encodePairedRecord(refresh.expected, *released, refresh.approvals)
+		if err != nil {
+			t.Fatal(err)
+		}
+		issuerPath := saveRestartRecord(t, raw)
+		clear(raw)
 		send(review)
 		authority.Retained = pins.Tip
 		seen := map[[32]byte]bool{}
@@ -257,6 +268,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		// around fleet drift, journal drift and plan file replacement. Revoke one administrator
 		// between the first and second walks of another review.
 		var reviewed teardownproof.PairedPlan
+		var input restartInput
 		// The restarted reviewer gets only the record digest. Its challenge
 		// cannot choose the supervisor's verification key or commitment.
 		var custody jointCustody
@@ -292,12 +304,28 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					t.Fatal(err)
 				}
 				custody = writeJointCustody(t, ctx, refresh.expected, record, commitment)
+				refresh, released = nil, nil
+				review.Signed = teardownproof.SignedReview{}
 				var reopened teardownproof.Installation
 				receive(&reopened)
 				if reopened != plan {
 					t.Fatal("installation changed across reviewer restart")
 				}
 				reloaded := custody.reload(t, ctx, true)
+				if reloaded != record {
+					t.Fatal("wrong locked review record")
+				}
+				inventory, approvals, err := readRestartRecord(issuerPath, issuerPin, review.PairedRefresh)
+				if err != nil {
+					t.Fatal("issuer record unavailable", err)
+				}
+				before := len(nonces)
+				refresh, err = s.recoverPairedRevalidation(ctx, NewStore(pool), authority, source, pins,
+					[32]byte(authority.Witness), review.PairedRefresh, inventory, approvals)
+				if err != nil || refresh == nil || len(nonces) != before+2 {
+					t.Fatal("issuer recovery requires fresh witnessed history", err)
+				}
+				review.Signed = refresh.candidate.inventory
 				send(struct {
 					Review jointtest.Review
 					Record string
@@ -314,6 +342,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 			var observation teardownproof.PairedRevalidation
 			var sig []byte
+			var err error
 			if (challenge.Plan != nil) != (i >= 6 && i <= 12) {
 				t.Fatal("wrong paired challenge type", i)
 			}
@@ -337,7 +366,21 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					t.Fatal("plan binding changed between comparisons")
 				}
 				reviewed = *challenge.Plan
-				observation, sig, err = answer(reviewed, sign)
+				// Each real plan challenge reaches a new issuer process. The
+				// Linux child receives only the verified response, never the
+				// private file paths, database connections or approvals.
+				input = restartInput{
+					OwnerURL: f.OwnerURL, ReaderURL: readerURL, Owner: f.OwnerRole, Reader: readerRole, Database: f.Database,
+					Scope: scope, Pins: pins, RecordPath: issuerPath, RecordPin: issuerPin,
+					Expected: review.PairedRefresh, Plan: reviewed, Custody: custody,
+					Witness: [32]byte(authority.Witness), ResponseKey: [32]byte(refreshKey), Challenge: challenge.Nonce,
+				}
+				before := len(nonces)
+				sig = exchangePairedChallenge(t, ctx, input, authority, refreshSigner, "answer")
+				if len(nonces) != before+10 {
+					t.Fatal("missing witnessed plan observations", i)
+				}
+				observation = input.Expected
 			} else {
 				observation, sig, err = refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
 			}
@@ -350,6 +393,14 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 			send(jointtest.PairedRefreshResponse{Observation: observation, Signature: sig})
 		}
+		// The last Linux walk demoted one administrator. Even a fresh
+		// process given the unchanged plan must now refuse recovery.
+		rand.Read(input.Challenge[:])
+		if seen[input.Challenge] || input.Challenge == [32]byte{} {
+			t.Fatal("missing fresh demotion challenge")
+		}
+		seen[input.Challenge] = true
+		exchangePairedChallenge(t, ctx, input, authority, refreshSigner, "demoted")
 		// Reuse every previously accepted plan field with a fresh challenge.
 		// The issuer must check both administrators again before signing.
 		probe := func(custody pairedPlanCustody, signer teardownReviewSigner, want bool) {

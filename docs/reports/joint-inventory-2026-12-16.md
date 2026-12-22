@@ -772,3 +772,55 @@ conflict and two zero values. All six joint inventory tests then passed
 in 29.000 seconds of Go test time. The Linux fixture copied cold disks
 because its filesystem lacked reflink support. No installed archive or
 independent witness participated.
+
+### Issuer recovery during locked review
+
+On 17 December at `914efc4eb`, the [joint test](../../internal/machines/teardown_inventory_joint_integration_test.go)
+saved the [issuer record](../design/teardown-freshness.md#paired-issuer-record)
+separately from the node’s locked review record and signed custody envelope.
+After the first three walks the parent discarded its in-memory responder
+and signed export. It required the restarted Linux reviewer to identify
+the original installation and checked the reloaded review digest against
+the first one. It reopened the issuer record using an independently held
+digest, recovered both approvals and required two new witness challenges
+before returning the original inventory. Subsequent plan checks used the
+recovered responder, including the administrator demotion cases.
+
+The cold pair, warm pair and four-owner cases exercised this path. All six
+top-level joint tests passed with the host race detector in 29.793 seconds
+of Go test time. The Linux ARM64 fixtures copied cold disks because
+reflinks were unavailable. The shared reader also passed three shuffled
+runs of the separate issuer restart, paired revalidation and custody
+replacement tests on PostgreSQL 16.16. Both disposable databases stopped.
+The test containers were removed.
+
+The parent retained the database pools, trust pins and signing authority.
+The Linux reviewer restarted. The control-plane process stayed alive.
+Independent custody, power-loss recovery and the final locked check on an
+installed system remain open. No teardown was authorized.
+
+### Fresh issuer processes for Linux plan challenges
+
+At `d4bff9526` on 17 December the [joint inventory test](../../internal/machines/teardown_inventory_joint_integration_test.go)
+passed the Linux reviewer’s exact nonce and plan to a new issuer process
+for each of seven plan challenges per paired scenario. The responder
+opened separate PostgreSQL pools for the issuer and restricted reader,
+recovered the signed inventory and approvals, and verified the custody
+files four times. Each answer required ten fresh witness challenges.
+The parent checked the signature and waited for successful process exit
+before returning the response to Linux. No database URL, issuer file
+path or administrator signature went to the Linux fixture.
+
+Cold, warm and four-owner tests passed in 5.23, 8.92 and 10.91 seconds
+respectively. Each also launched an eighth responder after one administrator
+lost access. All three refused the unchanged plan before signing. These
+fixtures exercise both administrator positions across the three runs.
+The six joint tests took 32.903 seconds. The separate restart, revalidation
+and custody replacement tests passed three shuffled runs under the race
+detector. Both disposable PostgreSQL servers stopped and all test
+containers were removed.
+
+The parent still holds signing authority and simulates the witness.
+The direct negative checks for altered fields still run in that parent.
+This exercise grants no authority to apply a plan, change retained history
+or treat the test witness as independent.

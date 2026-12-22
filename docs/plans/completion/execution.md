@@ -5398,6 +5398,20 @@ and rollback interruption tests without skips. Installed rollback,
 service health and the native Linux AMD64 archive round trip still
 require separate evidence.
 
+At `b8618a827` eight focused PostgreSQL 16.16 tests passed under the
+race detector, covering assignment reads, paired records, issuer
+restart, revalidation and changes to either custody file during reads.
+Three child entry points skipped direct invocation as designed.
+All six scenarios in the [joint runner](../../../scripts/lab/teardown-joint-test.sh)
+passed under the race detector with disposable Linux processes.
+Eight Linux ARM64 tests covering helper processes, stopped resources
+and upgrade forms passed three shuffled runs without skips.
+
+These fixtures do not establish continuous custody through signing,
+independent verification of DATA identity or executable continuity
+across observations. Installed apply remains unverified. No retained
+history was changed.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
@@ -5482,6 +5496,80 @@ The checker rejected a changed write flag even with matching replacement
 receipts and file digest. Shell syntax passed. The native Linux AMD64
 round trip with this input still needs CI evidence. INS-01 remains open
 for the actual release declaration and installed startup rehearsal.
+
+## Custody files across paired issuer restarts on 17 December
+
+At `4d082f568` each [restart test](../../design/teardown-freshness.md#paired-reviewer-process-restart)
+launched eleven responders after the custody writer and supervisor
+exited. Five verified the plan. Six refused a changed graph, wrong
+reference, substituted commitment, unavailable envelope or demotion
+of either administrator. The single export remained unchanged in count.
+Three tests passed three shuffled runs under the race detector on
+disposable PostgreSQL 16.16. The server stopped. The parent still held
+the approvals and trust pins. INS-46 remains open for independent custody
+and installed review under the DATA lock. No retained archive was touched.
+
+## Paired issuer recovery record on 17 December
+
+At `2378322d2` two [record tests](../../../internal/machines/teardown_inventory_paired_record_test.go)
+and three PostgreSQL integration tests each passed three shuffled runs
+under the race detector. Each restart test launched fourteen responders.
+The [new checks](../../design/teardown-freshness.md#paired-issuer-record)
+rejected a wrong file digest, overly broad file permissions and a changed
+administrator signature even with a recomputed file digest. Five valid
+responses still used a single export event. The disposable PostgreSQL
+16.16 server stopped. Independent custody and installed verification
+remain open for INS-46. No retained archive was used.
+
+## Issuer recovery during locked review on 17 December
+
+At `914efc4eb` the [joint Linux review](../../reports/joint-inventory-2026-12-16.md#issuer-recovery-during-locked-review)
+recovered the original paired inventory and two approvals from disk
+after the reviewer restarted. All six joint tests and nine separate
+race-test executions passed. The parent retained trust and database
+connections. INS-46 remains open for independent custody and installed
+verification. Inventory-backed apply stays disabled.
+
+## Fresh issuers for locked Linux plans on 17 December
+
+At `d4bff9526` the [joint review](../../reports/joint-inventory-2026-12-16.md#fresh-issuer-processes-for-linux-plan-challenges)
+verified 21 plan responses from separate processes. Three further
+processes refused recovery after an administrator demotion. All six
+joint tests and nine separate race-test executions passed. Independent
+custody and a final installed check under the DATA lock remain open
+for INS-46. No retained archive was used.
+
+## Helper identity during upgrade on 17 December
+
+At `63b8c1db3` the [stopped-node review](../../design/upgrade-interruption-review.md#stopped-node-and-running-helper-on-17-december-2026)
+rejected a byte-identical executable replacement in a Linux process fixture.
+Nine executions passed, including synthetic forwarding checks at both stages.
+S08 remains blocked pending installed startup, interruption and rollback
+evidence. S04 still requires independent custody and installed review.
+
+## Upgrade backup and live files on 17 December
+
+At `3a3a84b1f` the [Linux file reader](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
+checked disposable files during forward and rollback review. All 15 test
+executions passed. Installed interruption and rollback remain open for
+S08. No retained installation was accessed.
+
+## Original issuer record during plan review on 17 December
+
+At `7a1ef7a98` the [responder](../../design/teardown-freshness.md#issuer-record-continuity-on-17-december-2026)
+refused a changed, missing or replaced record after signing. Eighteen
+race-test executions and six joint tests passed. Both disposable databases
+stopped and the Linux test containers were removed. INS-46 still needs
+independent custody and a fresh installed check of each installation and
+both administrators under the DATA lock before apply.
+
+## Custody reference checks on 17 December
+
+At `e913219dc` the [Unix reader](../../design/teardown-freshness.md#custody-reference-continuity-on-17-december-2026)
+refused a byte-identical reference replacement during verification. All
+21 race-test executions and six joint tests passed. Both disposable
+databases stopped and no fixture container remained. INS-46 stays open
+for independently retained evidence and installed verification.
 
 ### Installation history review on 17 December 2026
 

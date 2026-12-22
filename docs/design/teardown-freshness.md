@@ -223,14 +223,86 @@ the retained plan commitment and fresh witness observations on both sides
 of signing. The parent signs only the expected message for the new nonce.
 Each responder closes its pools and exits before the next one starts.
 
-Two successive responders return valid answers. A changed workspace graph
-stops before signing. Changing the retained commitment after signing
-withholds both the observation and signature. Demoting either administrator
-separately prevents recovery. Restoring that administrator permits a new
-challenge. There is still just one export event.
+A [one-shot writer and supervisor](../../internal/machines/teardown_inventory_custody_integration_test.go)
+sync the signed custody envelope and reference before exiting. Each
+successful responder opens and verifies both files four times around
+the witnessed history reads. The parent supplies the paths and reference
+digest. No commitment crosses the responder pipe.
 
-The parent retains the original export, approvals, trusted pins, commitment
-and signing keys throughout. The plan, request and workspace graph digests
-are synthetic. This test needs a disposable PostgreSQL URL and skips
-keyword connection strings. It does not cover loss of the parent, durable
-independent custody, a live DATA lock or permission to apply a plan.
+A changed workspace graph or wrong reference digest stops before signing.
+After signing, the test separately substitutes a different successful
+read result and withholds the envelope at the last read. Neither case
+returns an observation or signature. Restoring the original file permits
+a new challenge. Demoting either administrator separately prevents
+recovery. There is still just one export event.
+
+## Paired issuer record
+
+The [private record](../../internal/machines/teardown_inventory_paired_record.go)
+holds one installation’s exact inventory body (1 byte through 4 MiB),
+its signature and the two ordered administrator signatures. A versioned
+header binds the expected observation and body length. The reader needs
+an independent digest of the complete record and the original observation.
+It checks the inventory signature and refuses a different installation,
+administrator identity or successor. Decoding cannot establish approval.
+The issuer still verifies both signatures against the original statement,
+checks the validity window and reconstructs current witnessed history.
+
+In the process fixture the parent syncs the private file and directory.
+Each responder reads the file using a path and digest supplied by the
+parent. The parent retains trusted pins and witness and response signing
+keys. No export body or approval signatures cross the responder pipe.
+The plan, request, locked review and workspace graph digests are synthetic.
+This test needs a disposable PostgreSQL URL and skips keyword connection
+strings. It does not cover loss of the parent, durable independent custody,
+a live DATA lock or permission to apply a plan.
+
+## Issuer record continuity on 17 December 2026
+
+At `7a1ef7a98` each responder keeps the original private directory and
+[record](../../internal/machines/teardown_inventory_paired_file.go) open
+for the challenge. The issuer supplies the protected path, file digest
+and expected observation independently. The directory must belong to
+the issuer with mode 0700. The regular record must have the same owner,
+mode 0600 and one link. The reader compares the names and descriptors,
+including inode and change time, and verifies the exact signed inventory
+and record digest on each read. A new process must verify the record
+again against the retained digest.
+
+The responder repeats the read before and after each of four checks
+of the signed plan commitment. In the [restart fixture](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+the parent changed a signature byte, withheld the record or substituted
+an identical copy after signing. Each responder refused at the last
+custody check after eight witness observations and returned no signature.
+After each restoration a new responder passed with ten observations.
+Eight successful challenges shared one export event per run. A separate
+[file test](../../internal/machines/teardown_inventory_paired_file_test.go)
+replaced the record during the commitment read itself and verified that
+no commitment escaped.
+
+All six selected tests passed three shuffled runs with the race detector
+and disposable PostgreSQL 16.16. All six joint Linux inventory and handoff
+tests passed. The test supervisor still supplies trust and signing keys.
+File continuity alone cannot establish independent custody, administrator
+authority, unchanged history at apply or permission to remove any archive.
+
+## Custody reference continuity on 17 December 2026
+
+At `e913219dc` the [Unix reader](../../internal/machines/teardown_inventory_custody_files.go)
+holds the reference and signed envelope open together. It verifies both
+twice per custody read, including the envelope device and inode in the
+reference. Both files require single links, mode 0600 and private mode
+0700 parent directories belonging to the issuer. The reader compares the
+names, open descriptors and change times on both passes. A replacement
+reference with identical bytes during a read now invalidates both outputs.
+
+The [reference fixture](../../internal/machines/teardown_inventory_custody_reference_integration_test.go)
+checked ten cases, including a stable read, replacement, content changes,
+permissions and cancellation. All seven selected tests passed three
+shuffled runs with the race detector and disposable PostgreSQL 16.16.
+All six joint Linux tests also passed.
+
+The reference file identity is pinned for one read. Across restarts the
+issuer must independently retain the reference digest and trusted original
+observation. These checks do not prove independent custody or establish
+the current authority of either administrator.
