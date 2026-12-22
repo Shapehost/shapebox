@@ -903,7 +903,7 @@ lowercase hex. Keep the review file private, owned by the service user,
 at an absolute path in a protected directory. The maximum is 16 KiB.
 Use the exact compact Go JSON encoding of
 [customerReview](../../cmd/control-plane/customer_preview.go), in field
-order with all fields present and no trailing newline. The
+order with no trailing newline. Only `DashboardRootDER` is optional. The
 [loader test](../../cmd/control-plane/customer_preview_test.go) shows
 the encoding with synthetic data.
 
@@ -923,8 +923,12 @@ the encoding with synthetic data.
   the independent operator. Never reconstruct these inputs from SQL.
 - `ReviewedSite` identifies the browser site. `Dedicated` must be true
   after reviewing exclusive use of the registration. `RootDER` is the
-  base64 encoding of one reviewed CA certificate in DER form. Both the
-  dashboard and customer chains must verify against this trust anchor. Use
+  base64 encoding of the customer CA certificate in DER form. If both
+  chains use that anchor, omit `DashboardRootDER` to preserve the original
+  review bytes. For a separate dashboard CA, put its base64 DER certificate
+  in `DashboardRootDER` immediately after `RootDER` and review the new
+  digest. Each chain must verify against its own anchor for the entire
+  window. The verifier never combines the two trust pools. Use
   RFC 3339 UTC timestamps for `Start` and `End`. The current time must
   be inside the window and the assignment must cover its end.
 
@@ -954,3 +958,11 @@ The dashboard dropped the customer form destination. Both children exited
 cleanly. The command, flag and review tests and thirteen related tests
 passed under the race detector. No public DNS, public certificate,
 independent operator deployment or installed guest was exercised.
+
+At `5dd1ce5f3` the command rehearsal used a common root for SIGTERM
+and independent issuers for expiry. A bounded idle read confirmed the
+connection was still open before SIGTERM. A fresh TCP connection failed
+after expiry. The [certificate tests](../../internal/previeworigin/customer_certificate_window_test.go)
+rejected swapped roots, a dashboard anchor expiring within the review
+window and a leaf key reused across issuers. All certificates and
+operator responses were local fixtures.
