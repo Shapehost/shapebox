@@ -22,7 +22,7 @@ func TestUpgradeWorkspaceProbe(t *testing.T) {
 	for _, name := range []string{
 		"stable", "missing workspace", "missing binding", "wrong binding", "bad pin",
 		"checkpoint", "unaccounted runtime", "cancelled", "probe failure",
-		"late cancellation", "replace profile", "replace binding", "late checkpoint", "late nested runtime",
+		"late cancellation", "replace profile", "replace binding", "writable profile parent", "late checkpoint", "late nested runtime",
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, err := os.MkdirTemp("/run", "sb-workspace-")
@@ -44,7 +44,7 @@ func TestUpgradeWorkspaceProbe(t *testing.T) {
 				Firecracker: artifact("firecracker"), Jailer: artifact("jailer"), Kernel: artifact("kernel"), RootFS: artifact("root"), DataDisk: artifact("data"),
 			}
 			raw := upgradeJSON(t, profile)
-			path := filepath.Join(dir, "smoke-profile.json")
+			path := filepath.Join(dir, "config", "smoke-profile.json")
 			write(path, raw)
 			// Only the installed copy is available during recovery.
 			operator := filepath.Join(dir, "operator.json")
@@ -97,6 +97,9 @@ func TestUpgradeWorkspaceProbe(t *testing.T) {
 					return reply, os.ErrPermission
 				case "late cancellation":
 					cancel()
+				case "writable profile parent":
+					// Keep every pinned inode unchanged while weakening the path.
+					journalOK(t, os.Chmod(filepath.Dir(path), 0770))
 				case "replace profile":
 					write(path+".new", raw)
 					journalOK(t, os.Rename(path+".new", path))

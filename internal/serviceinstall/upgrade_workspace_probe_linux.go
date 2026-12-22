@@ -26,6 +26,7 @@ func probeStoppedWorkspace(ctx context.Context, installed Plan, path string, pid
 		return zero, ErrRecoveryRequired
 	}
 	var files []*os.File
+	var heldDir []bool
 	defer func() {
 		for _, f := range files {
 			f.Close()
@@ -54,6 +55,7 @@ func probeStoppedWorkspace(ctx context.Context, installed Plan, path string, pid
 		} else if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 {
 			return false
 		}
+		heldDir = append(heldDir, dir)
 		stamps = append(stamps, interruptedStamp(st))
 		return true
 	}
@@ -75,7 +77,7 @@ func probeStoppedWorkspace(ctx context.Context, installed Plan, path string, pid
 	stable := func() bool {
 		for i, f := range files {
 			var named, held unix.Stat_t
-			if unix.Fstat(int(f.Fd()), &held) != nil || unix.Lstat(f.Name(), &named) != nil ||
+			if rootPath(f.Name(), heldDir[i]) != nil || unix.Fstat(int(f.Fd()), &held) != nil || unix.Lstat(f.Name(), &named) != nil ||
 				interruptedStamp(held) != stamps[i] || interruptedStamp(named) != stamps[i] {
 				return false
 			}
