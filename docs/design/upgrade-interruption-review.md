@@ -893,3 +893,16 @@ and success, and read-only checks during contention.
 These locks coordinate callers sharing the same directory inode.
 Direct systemd commands, other writers and mount changes still require
 external control. Installed rollback remains unverified.
+
+## Transient freezer read failure on 22 December 2026
+
+At `12e4dbdf5` the [controller test](../../internal/serviceinstall/upgrade_freezer_control_linux_test.go)
+returned a read error on the second sample after the freeze write.
+Both bits indicated a completed freeze. The controller required recovery,
+skipped inventory and refused both cleanup and a later attempt to claim
+ownership and thaw. The only write was the freeze request.
+
+Fourteen Linux ARM64 tests passed three shuffled runs. A temporary Go
+overlay that returned the error without recording lost ownership allowed
+cleanup to thaw. The new test detected the extra write. This fixture uses
+simulated state. Exclusive control of installed services remains open.
