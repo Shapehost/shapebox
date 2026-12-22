@@ -97,6 +97,14 @@ func TestCustomerDiscovery(t *testing.T) {
 	refuseResult(changed)
 	refuseGrant(ready)
 
+	// A completed discovery no longer limits replay of the live route.
+	if _, err := db.ExecContext(ctx, `UPDATE preview_routes SET discovery_expires_at=created_at+interval '1 microsecond' WHERE id=$1`, ready.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, replay, err := s.createCustomerPreview(ctx, p, execProject, start.MachineID, "customer", 8080, authority, a, b, receipt); err != nil || !replay || got.ID != ready.ID || got.Phase != "ready" {
+		t.Fatal("ready route replay after discovery", err)
+	}
+
 	// A pending grant and a completed result both lose authority on withdrawal.
 	pending := create("pending")
 	issued, _, err := discover(pending)
