@@ -62,13 +62,13 @@ func PrepareCustomerPreview(parent context.Context, dashboard http.Handler, raw 
 		ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16384,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	p := &CustomerPublication{ctx: ctx, cancel: cancel, server: server, listener: listener, monitorDone: make(chan struct{})}
-	go p.monitor(binding)
+	go p.monitor(binding.PublicationCurrent)
 	return p, nil
 }
 
 // An individual refusal can be a busy project lock. Admission still fails
 // immediately. Retire the entire publication on sustained loss of approval.
-func (p *CustomerPublication) monitor(binding *machines.CustomerPreview) {
+func (p *CustomerPublication) monitor(current func(context.Context) bool) {
 	defer close(p.monitorDone)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -78,7 +78,7 @@ func (p *CustomerPublication) monitor(binding *machines.CustomerPreview) {
 		case <-p.ctx.Done():
 			return
 		case <-tick.C:
-			if binding.PublicationCurrent(p.ctx) {
+			if current(p.ctx) {
 				misses = 0
 				continue
 			}

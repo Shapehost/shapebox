@@ -164,6 +164,16 @@ func TestCustomerCommand(t *testing.T) {
 	}
 	checkPage(true)
 	dialer := tls.Dialer{Config: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13, ServerName: strings.Repeat("a", 32) + ".apps.example.org"}}
+	// The listener must refuse a new handshake without the operator even
+	// though the initial load succeeded. Restore the same fixture socket
+	// and require fresh admission without restarting the publication.
+	must(os.Rename(inputs.Socket, inputs.Socket+".offline"))
+	if unauthorized, dialErr := dialer.DialContext(ctx, "tcp", preview.Addr().String()); dialErr == nil {
+		unauthorized.Close()
+		t.Fatal("operator outage admitted a TLS connection")
+	}
+	must(os.Rename(inputs.Socket+".offline", inputs.Socket))
+	checkPage(true)
 	live, err := dialer.DialContext(ctx, "tcp", preview.Addr().String())
 	must(err)
 	defer live.Close()
