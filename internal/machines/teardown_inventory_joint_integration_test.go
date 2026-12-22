@@ -375,7 +375,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		// one administrator between the first and second walks of another review.
 		var reviewed teardownproof.PairedPlan
 		var qualifiedCustody pairedPlanCustody
-		var input, qualifiedInput restartInput
+		var input, qualifiedInput, serviceInput restartInput
 		// The restarted reviewer gets only the record digest. Its challenge
 		// cannot choose the supervisor's verification key or commitment.
 		var custody jointCustody
@@ -393,6 +393,49 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			if n, err := result.RowsAffected(); err != nil || n != 1 {
 				t.Fatal("expected one administrator transition", err)
 			}
+		}
+		nextChallenge := func() jointtest.Challenge {
+			t.Helper()
+			var c jointtest.Challenge
+			receive(&c)
+			if !c.Refresh || c.Nonce == [32]byte{} || seen[c.Nonce] {
+				t.Fatal("missing or repeated paired challenge")
+			}
+			seen[c.Nonce] = true
+			return c
+		}
+		newInput := func(binding teardownproof.PairedPlan, record [32]byte, original jointCustody) restartInput {
+			return restartInput{
+				OwnerURL: f.OwnerURL, ReaderURL: readerURL, Owner: f.OwnerRole, Reader: readerRole, Database: f.Database,
+				Scope: scope, Pins: pins, RecordPath: issuerPath, RecordPin: issuerPin,
+				Expected: review.PairedRefresh, Plan: binding, Custody: original, LockedReview: record,
+				Witness: [32]byte(authority.Witness), ResponseKey: [32]byte(refreshKey),
+			}
+		}
+		retainQualified := func(selected restartInput) (restartInput, pairedPlanCustody) {
+			t.Helper()
+			if review.Qualified == nil {
+				t.Fatal("missing qualified client")
+			}
+			selected.Enrollment = &enrolled.pin
+			selected.Qualified = review.Qualified
+			// Each anchor pins its own qualified envelope. Check the original
+			// signed commitment for that review on every scope observation.
+			original, err := selected.Expected.PlanCommitment(selected.Plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			readOriginal := selected.Custody.commitmentFor(selected.LockedReview)
+			qualified, read := jointQualifiedCustody(t, ctx, selected.LockedReview, selected.Expected, selected.Plan, *review.Qualified, readOriginal)
+			selected.Custody = qualified
+			selected.Source = func(step context.Context) (teardownReviewScope, error) {
+				if got, err := readOriginal(step); err != nil || got != original {
+					return teardownReviewScope{}, ErrConflict
+				}
+				return source(step)
+			}
+			selected.retainAnchor(t)
+			return selected, read
 		}
 		total := 17
 		if cold {
@@ -452,12 +495,55 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					Record string
 				}{review, hex.EncodeToString(reloaded[:])})
 			}
-			var challenge jointtest.Challenge
-			receive(&challenge)
-			if !challenge.Refresh || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
-				t.Fatal("unexpected paired refresh", i)
+			if cold && i == 18 {
+				// The service wrote a different identity inode. Require three
+				// fresh walks before accepting its separate locked review.
+				for walk := range 3 {
+					c := nextChallenge()
+					if c.Plan != nil || c.Qualified != nil {
+						t.Fatal("unexpected service review challenge", walk)
+					}
+					before := len(nonces)
+					got, sig, err := refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, c.Nonce)
+					if err != nil || got != refresh.expected || len(sig) != ed25519.SignatureSize || len(nonces) != before+4 {
+						t.Fatal("service review refresh failed", walk, err)
+					}
+					send(jointtest.PairedRefreshResponse{Observation: got, Signature: sig})
+				}
+				var fresh jointtest.FreshReview
+				receive(&fresh)
+				want := reviewed
+				want.Plan = fresh.Plan.Plan
+				original, err := refresh.expected.PlanCommitment(reviewed)
+				if err != nil || fresh.Record == [32]byte{} || fresh.Record == lockedReview ||
+					fresh.Plan != want || fresh.Plan.Plan == reviewed.Plan || fresh.Commitment == original {
+					t.Fatal("unexpected service review binding", err)
+				}
+				if got, err := refresh.expected.PlanCommitment(fresh.Plan); err != nil || got != fresh.Commitment {
+					t.Fatal("invalid service plan commitment", err)
+				}
+				// Retain the new record separately before seeing its challenge.
+				// The earlier records must remain available for refusal checks.
+				separate := writeJointCustody(t, ctx, refresh.expected, fresh.Record, fresh.Commitment)
+				selected, _ := retainQualified(newInput(fresh.Plan, fresh.Record, separate))
+				serviceInput = selected
+				stale := selected
+				stale.SelectorPath = qualifiedInput.SelectorPath
+				challengeResponder(t, stale, authority, refreshSigner, "republished selector")
+				c := nextChallenge()
+				if c.Plan == nil || *c.Plan != selected.Plan || c.Qualified == nil || *c.Qualified != *selected.Qualified {
+					t.Fatal("service challenge differs from retained plan or client")
+				}
+				selected.Challenge = c.Nonce
+				before := len(nonces)
+				sig := exchangePairedChallenge(t, ctx, selected, authority, refreshSigner, "answer")
+				if len(sig) != ed25519.SignatureSize || len(nonces) != before+10 {
+					t.Fatal("missing witnessed service plan response")
+				}
+				send(jointtest.PairedRefreshResponse{Observation: selected.Expected, Signature: sig})
+				t.Log("fresh service identity plan verified after prior selector refusal")
 			}
-			seen[challenge.Nonce] = true
+			challenge := nextChallenge()
 			if i == total-1 {
 				setAdmin(false)
 			}
@@ -496,33 +582,11 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				// Keep the first verified plan for all later challenges.
 				if i == 6 {
 					reviewed = *challenge.Plan
-					input = restartInput{
-						OwnerURL: f.OwnerURL, ReaderURL: readerURL, Owner: f.OwnerRole, Reader: readerRole, Database: f.Database,
-						Scope: scope, Pins: pins, RecordPath: issuerPath, RecordPin: issuerPin,
-						Expected: review.PairedRefresh, Plan: reviewed, Custody: custody, LockedReview: lockedReview,
-						Witness: [32]byte(authority.Witness), ResponseKey: [32]byte(refreshKey), Challenge: challenge.Nonce,
-					}
+					input = newInput(reviewed, lockedReview, custody)
+					input.Challenge = challenge.Nonce
 					if cold {
 						input.Source = source
-						qualifiedInput = input
-						qualifiedInput.Enrollment = &enrolled.pin
-						qualifiedInput.Qualified = review.Qualified
-						qualifiedInput.Custody, qualifiedCustody = jointQualifiedCustody(t, ctx, lockedReview, refresh.expected, reviewed, *review.Qualified, custody.commitmentFor(lockedReview))
-						// The new anchor pins the qualified envelope. Keep checking
-						// the original signed commitment independently on each
-						// supervisor observation, including after the signer returns.
-						original, err := refresh.expected.PlanCommitment(reviewed)
-						if err != nil {
-							t.Fatal(err)
-						}
-						readOriginal := custody.commitmentFor(lockedReview)
-						qualifiedInput.Source = func(step context.Context) (teardownReviewScope, error) {
-							if got, err := readOriginal(step); err != nil || got != original {
-								return teardownReviewScope{}, ErrConflict
-							}
-							return source(step)
-						}
-						qualifiedInput.retainAnchor(t)
+						qualifiedInput, qualifiedCustody = retainQualified(input)
 					}
 					input.retainAnchor(t)
 				}
@@ -562,6 +626,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		exchangePairedChallenge(t, ctx, input, authority, refreshSigner, "demoted")
 		if cold {
 			challengeResponder(t, qualifiedInput, authority, refreshSigner, "demoted")
+			challengeResponder(t, serviceInput, authority, refreshSigner, "demoted")
+			t.Log("both qualified plans refused after administrator demotion")
 		}
 		// Reuse every previously accepted plan field with a fresh challenge.
 		// The issuer must check both administrators again before signing.

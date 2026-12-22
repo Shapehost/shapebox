@@ -19,10 +19,15 @@ import (
 	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
 )
 
-// The first process stops at the smoke hook after the client saves Started.
-// On restart the hook returns the fixture's recorded smoke. SQL checks the
-// result again and the local relay replays the historical signed helper grant.
-func runJointHeartbeat(t *testing.T, ctx context.Context, cfg nodeclient.Config, pin jointtest.ClientPin, calls <-chan jointCommandCall, send, receive func(any), q hostruntime.RecoveryInventoryRequest, public, challenge, receipt string) {
+type jointHeartbeatInput struct {
+	Challenge  string
+	Generation hostruntime.HostGeneration
+	Capture    hostruntime.QualificationProvenance
+	Accepted   hostruntime.AcceptedQualificationProvenance
+}
+
+// Prepare the verified records while the root process can read the workspace.
+func prepareJointHeartbeat(t *testing.T, ctx context.Context, cfg nodeclient.Config, pin jointtest.ClientPin, q hostruntime.RecoveryInventoryRequest, public, challenge, receipt string) jointHeartbeatInput {
 	t.Helper()
 	resume := challenge != ""
 	g := q.OldGeneration
@@ -54,6 +59,18 @@ func runJointHeartbeat(t *testing.T, ctx context.Context, cfg nodeclient.Config,
 			t.Fatal("heartbeat helper records changed")
 		}
 	}
+
+	return jointHeartbeatInput{Challenge: challenge, Generation: g, Capture: capture, Accepted: accepted}
+}
+
+// The first process stops at the smoke hook after the client saves Started.
+// On restart the hook returns the fixture's recorded smoke. SQL checks the
+// result again and the local relay replays the historical signed helper grant.
+func runJointHeartbeat(t *testing.T, ctx context.Context, cfg nodeclient.Config, pin jointtest.ClientPin, calls <-chan jointCommandCall, send, receive func(any), in jointHeartbeatInput) {
+	t.Helper()
+	challenge, g := in.Challenge, in.Generation
+	capture, accepted := in.Capture, in.Accepted
+	resume := challenge != ""
 
 	cfg.AutoQualification = true
 	if cfg.HelperSocket == "" {

@@ -5883,3 +5883,21 @@ keys. Preview origin tests passed three shuffled race runs. Four
 PostgreSQL 16.16 race tests passed for proof consumption, HTTP session
 boundaries, discovery and revocation, and the [independent client](../../design/independent-client-review.md#terminal-and-preview-combinations-on-16-december).
 Installed DNS, TLS and client qualification remain open.
+
+## Service account qualification on 17 December
+
+At `46e4bf70e` the [paired restart](../../design/teardown-freshness.md#service-account-restart-on-17-december-2026)
+ran under the service account and rejected a different identity inode
+before the issuer challenge. Six joint tests passed in 57.025 seconds
+with race detection on the PostgreSQL side. Linux ARM64 integration vet,
+four administrator guards and two paired message tests passed. S04 still
+requires a fresh installed review and independent custody.
+
+## Fresh qualification review on 17 December
+
+At `daa13b41b` the [saved identity comparison](../../design/teardown-freshness.md#fresh-review-of-the-saved-identity-on-17-december-2026)
+passed under one DATA lock. It required five builds and ten drain
+checks. The six joint tests passed in 57.985 seconds with race detection
+on the PostgreSQL side. Linux ARM64 integration vet, four administrator
+guards and both paired message tests passed. S04 remains open for
+independent custody and installed review before apply.
