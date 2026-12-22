@@ -827,7 +827,7 @@ reports it (§3.7). Service health is not enrollment, qualification or Ready
 
 - **Automatic rollback** (stages 8–10 failed). Write `rollback_intent`, then:
   1. stop the helper if it runs;
-  2. restore every backed-up file by rename;
+  2. stage a verified copy of each original with its recorded mode and owner, then rename that copy over the live file. Keep every journal backup intact for interrupted recovery.
   3. `daemon-reload`, then start the old helper;
   4. stage 1 against the from-generation (equal except the cgroup inode);
   5. start the old node, then stage 2 **in the source release's form**. A source release
