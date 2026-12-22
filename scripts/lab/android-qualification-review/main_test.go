@@ -20,13 +20,18 @@ func fixture(t *testing.T) request {
 
 func profileFixture(t *testing.T, retry bool) request {
 	t.Helper()
+	return initrdFixture(t, retry, strings.Repeat("a", 64))
+}
+
+func initrdFixture(t *testing.T, retry bool, initrdSHA string) request {
+	t.Helper()
 	g := transitiontest.QualificationLane()
 	g.Kernel = "6.8.0-155-generic #155-Ubuntu SMP"
 	shape := hostruntime.AndroidRuntimeShape()
 	g.RuntimeProfile = &shape
 	g.RuntimeProfileSHA256 = shape.SHA256()
 	g.Artifacts.Kernel = hostruntime.AndroidKernelSHA256
-	g.Artifacts.Initrd = strings.Repeat("a", 64)
+	g.Artifacts.Initrd = initrdSHA
 	g.WorkspaceDevice = 111
 	g.FilesystemType = 0x58465342
 	g.WorkspaceFilesystemUUID = "12121212-1212-1212-1212-121212121212"
