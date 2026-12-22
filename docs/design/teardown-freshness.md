@@ -863,7 +863,9 @@ attempt the authority returned its previous observation with a timeout.
 The reviewer refused before requesting another signature. The fixture
 counted eight builds and sixteen drain checks across the three steps.
 
-The caller retained the local observation, installation inputs and lock.
+In this earlier fixture the caller retained the local observation,
+installation inputs and lock. The [later reviewer](#rebuilding-local-history-on-17-december-2026)
+reconstructs the observation under the original lock.
 The fixture supplies the authority callbacks. Installed input collection
 and a fresh check immediately before apply remain open. The comparison
 cannot authorize archive changes.
@@ -892,6 +894,13 @@ An authority outage still blocked the next attempt. One lock covered
 ten builds and eighteen drain checks. The fixture supplied independent
 inputs and callbacks. An installed issuer and fresh checks of both
 administrators immediately before apply remain unverified.
+
+On 22 December `a4abd6700` separately substituted a well-formed challenge
+and a newly generated execution public key. Both attempts stopped before
+any additional authority read, remote history refresh or signing request.
+One DATA lock covered twelve builds and twenty drain checks. All six
+joint Linux and PostgreSQL tests passed with race detection on the
+PostgreSQL parent. The authority callbacks remain local fixtures.
 
 ## Qualified issuer inputs on 17 December 2026
 

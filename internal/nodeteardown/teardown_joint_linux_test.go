@@ -791,7 +791,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 					},
 				}
 				next.compare(t, ctx)
-				if locks != 1 || builds != 10 || drains != 18 {
+				if locks != 1 || builds != 12 || drains != 20 {
 					t.Fatal("incomplete service identity review", locks, builds, drains)
 				}
 				must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))

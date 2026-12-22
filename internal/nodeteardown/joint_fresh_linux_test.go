@@ -4,7 +4,9 @@ package nodeteardown
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"os"
 	"reflect"
 	"slices"
@@ -176,6 +178,25 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		t.Fatal("another installation reached authority", err)
 	}
 	t.Log("another installation refused before authority")
+	// The inputs are independently supplied and syntactically valid. A
+	// mismatch with local evidence must stop before any remote observation.
+	pub, _, err := ed25519.GenerateKey(nil)
+	must(err)
+	for _, field := range []string{"challenge", "execution key"} {
+		wrong = record
+		if field == "challenge" {
+			wrong.qualification.QualificationChallengeID = sum([]byte("other challenge"))[:32]
+		} else {
+			wrong.qualification.ExecutionPublicKey = base64.RawURLEncoding.EncodeToString(pub)
+		}
+		if !wrong.qualification.valid() || wrong.qualification == record.qualification {
+			t.Fatal("invalid substitution fixture", field)
+		}
+		if err := reviewRetainedPairedRecord(ctx, r.env, r.in, wrong, r.signed, review, fetch); err != errInventoryPreview || reads != 3 || walks != 3 || answers != 0 {
+			t.Fatal("wrong qualification reached authority", field, err, reads, walks, answers)
+		}
+		r.locked()
+	}
 	wrong = record
 	wrong.receipt = sum([]byte("another qualification receipt"))
 	if err := reviewRetainedPairedRecord(ctx, r.env, r.in, wrong, r.signed, review, fetch); err != errInventoryPreview || reads != 3 || walks != 3 || answers != 0 {
