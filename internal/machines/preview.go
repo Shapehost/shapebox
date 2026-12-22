@@ -106,9 +106,13 @@ func previewLoadBinding(ctx context.Context, tx *sql.Tx, p auth.Principal, proje
 			return empty, ErrConflict
 		}
 	}
+	initial := r
 	r, e = scanPreview(tx.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM preview_routes WHERE id=$1 FOR UPDATE`, id))
 	if e != nil {
 		return empty, e
+	}
+	if r.UserID != initial.UserID || r.AuthSessionID != initial.AuthSessionID || r.Discovery != initial.Discovery || r.ExpectedHost != initial.ExpectedHost {
+		return empty, ErrConflict
 	}
 	if fresh {
 		// Shared preview authority cannot admit a customer route. Revocation
@@ -123,6 +127,16 @@ func previewLoadBinding(ctx context.Context, tx *sql.Tx, p auth.Principal, proje
 	}
 	return r, nil
 }
+
+func previewRequestDigest(machine string, port uint16, expectedHost string) [32]byte {
+	raw, _ := json.Marshal(struct {
+		Machine string
+		Port    uint16
+		Host    string
+	}{machine, port, expectedHost})
+	return sha256.Sum256(raw)
+}
+
 func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, machine, key string, port uint16, expectedHost string) (PreviewRoute, bool, error) {
 	return s.createPreviewRoute(ctx, p, project, machine, key, port, expectedHost, nil)
 }
@@ -153,12 +167,7 @@ func (s *Store) createPreviewRoute(ctx context.Context, p auth.Principal, projec
 	if e = execLock(ctx, tx, "preview-auth:"+p.SessionID); e != nil {
 		return empty, false, e
 	}
-	raw, _ := json.Marshal(struct {
-		Machine string
-		Port    uint16
-		Host    string
-	}{machine, port, expectedHost})
-	hash := sha256.Sum256(raw)
+	hash := previewRequestDigest(machine, port, expectedHost)
 	var binding sql.NullString
 	var deadline sql.NullTime
 	if proof != nil {
@@ -283,6 +292,10 @@ func (s *Store) GetPreview(ctx context.Context, p auth.Principal, project, machi
 // CompletePreviewDiscovery is callable only with a transport-verified node certificate.
 // It authenticates the current enrolled identity and rechecks the owning principal.
 func (s *Store) CompletePreviewDiscovery(ctx context.Context, leaf *x509.Certificate, result guestpreview.DiscoveryResult) (PreviewRoute, error) {
+	return s.finishPreviewDiscovery(ctx, leaf, result, nil)
+}
+
+func (s *Store) finishPreviewDiscovery(ctx context.Context, leaf *x509.Certificate, result guestpreview.DiscoveryResult, proof *customerRouteProof) (PreviewRoute, error) {
 	var empty PreviewRoute
 	if !result.ValidFor(result.Discovery) {
 		return empty, ErrInvalid
@@ -301,7 +314,7 @@ func (s *Store) CompletePreviewDiscovery(ctx context.Context, leaf *x509.Certifi
 		return empty, ErrUnauthorized
 	}
 	p := auth.Principal{User: auth.User{ID: stored.UserID}, SessionID: stored.AuthSessionID}
-	r, e := previewLoad(ctx, tx, p, stored.Discovery.ProjectID, stored.Discovery.MachineID, stored.ID, true)
+	r, e := loadLivePreview(ctx, tx, p, stored.Discovery.ProjectID, stored.Discovery.MachineID, stored.ID, proof)
 	if e != nil {
 		return empty, e
 	}
@@ -315,7 +328,7 @@ func (s *Store) CompletePreviewDiscovery(ctx context.Context, leaf *x509.Certifi
 		return empty, ErrConflict
 	}
 	var timely bool
-	if e = tx.QueryRowContext(ctx, `SELECT discovery_authorized_at IS NOT NULL AND discovery_expires_at>clock_timestamp() FROM preview_routes WHERE id=$1`, r.ID).Scan(&timely); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT discovery_authorized_at IS NOT NULL AND LEAST(discovery_expires_at,expires_at)>clock_timestamp() FROM preview_routes WHERE id=$1`, r.ID).Scan(&timely); e != nil {
 		return empty, e
 	}
 	if !timely || r.Discovery != result.Discovery {
@@ -325,15 +338,48 @@ func (s *Store) CompletePreviewDiscovery(ctx context.Context, leaf *x509.Certifi
 		if *r.Result != result {
 			return empty, ErrConflict
 		}
-		return confirmedResult(r, tx.Commit())
+		return confirmedResult(r, commitPreviewDiscovery(ctx, tx, r, r.DiscoveryExpiresAt))
 	}
 	raw, _ := json.Marshal(result)
 	r, e = scanPreview(tx.QueryRowContext(ctx, `UPDATE preview_routes SET discovery_result=$2,phase='ready' WHERE id=$1 RETURNING `+previewColumns, r.ID, string(raw)))
 	if e != nil {
 		return empty, e
 	}
-	return confirmedResult(r, tx.Commit())
+	return confirmedResult(r, commitPreviewDiscovery(ctx, tx, r, r.DiscoveryExpiresAt))
 }
+
+// Check after the write so a delay in the database cannot consume the
+// remaining lease unnoticed. Include commit latency before releasing a grant.
+func commitPreviewDiscovery(ctx context.Context, tx *sql.Tx, r PreviewRoute, until time.Time) error {
+	start := time.Now()
+	var now, deadline time.Time
+	err := tx.QueryRowContext(ctx, `SELECT clock_timestamp(),
+ LEAST(d.discovery_expires_at,d.expires_at,s.expires_at,$3::timestamptz)
+ FROM preview_routes d JOIN auth_sessions s ON s.id=d.auth_session_id
+ WHERE d.id=$1 AND s.id=$2 AND d.discovery_authorized_at IS NOT NULL
+ AND s.revoked_at IS NULL AND d.revoked_at IS NULL`, r.ID, r.AuthSessionID, until).Scan(&now, &deadline)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	return commitPreviewBefore(ctx, tx, start, deadline.Sub(now))
+}
+
+func commitPreviewBefore(ctx context.Context, tx *sql.Tx, start time.Time, remaining time.Duration) error {
+	if time.Since(start) >= remaining {
+		return ErrConflict
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if time.Since(start) >= remaining {
+		return ErrConflict
+	}
+	return ctx.Err()
+}
+
 func (s *Store) RevokePreview(ctx context.Context, p auth.Principal, project, machine, id string) (PreviewRoute, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {

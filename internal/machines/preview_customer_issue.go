@@ -28,18 +28,7 @@ func (s *Store) createCustomerPreview(ctx context.Context, p auth.Principal, pro
 	}
 	// Authorize before consulting the binding. Drop the locks before any
 	// operator I/O and repeat both checks in the write transaction.
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return empty, false, err
-	}
-	defer tx.Rollback()
-	if err = terminalPrincipal(ctx, tx, p, project); err != nil {
-		return empty, false, err
-	}
-	if err = machineInProject(ctx, tx, project, machine); err != nil {
-		return empty, false, err
-	}
-	if err = tx.Commit(); err != nil {
+	if err := s.customerPreviewOwner(ctx, p, project, machine); err != nil {
 		return empty, false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -93,4 +82,19 @@ func (proof customerRouteProof) deadline(ctx context.Context, tx *sql.Tx, projec
 		return time.Time{}, ErrConflict
 	}
 	return time.Unix(until, 0), nil
+}
+
+func (s *Store) customerPreviewOwner(ctx context.Context, p auth.Principal, project, machine string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = terminalPrincipal(ctx, tx, p, project); err != nil {
+		return err
+	}
+	if err = machineInProject(ctx, tx, project, machine); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

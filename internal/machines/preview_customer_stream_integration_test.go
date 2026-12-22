@@ -13,8 +13,8 @@ import (
 // Leave time for the post-commit lookup in the 500 ms monitor interval.
 const streamCommitBudget = 300 * time.Millisecond
 
-// The fixture pins the customer generation in memory. It exercises a shared
-// session independently of the durable customer route admission path.
+// The TLS and guest endpoints are fixtures. The route, browser session
+// and attachment all use the same durable customer reservation.
 func TestCustomerPreviewStream(t *testing.T) {
 	for _, reason := range []string{"route", "customer"} {
 		t.Run(reason, func(t *testing.T) {
@@ -30,8 +30,30 @@ func TestCustomerPreviewStream(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			session := sec60Session(t, s, ctx, cert, start, p, key, host)
-			attached, err := s.AttachPreview(ctx, session.Token, host)
+			proof := customerRouteProof{a, b, receipt}
+			started, err := s.startCustomerPreview(ctx, p, execProject, start.MachineID, key, 8080, func(context.Context, string) (customerAuthority, customerRouteProof, error) {
+				return authority, proof, nil
+			})
+			route := started.Route
+			if err != nil || started.Replay || route.ExpectedHost != host {
+				t.Fatal("customer route", err)
+			}
+			d, _, err := s.customerPreviewDiscovery(ctx, p, execProject, start.MachineID, route.ID, authority, proof)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.completeCustomerPreviewDiscovery(ctx, cert, previewResult(d), authority, proof); err != nil {
+				t.Fatal(err)
+			}
+			ticket, err := s.issueCustomerPreviewTicket(ctx, p, execProject, start.MachineID, route.ID, authority, proof)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := s.consumeCustomerPreviewTicket(ctx, ticket.Token, host, authority, proof)
+			if err != nil || session.RouteID != route.ID {
+				t.Fatal("customer session", err)
+			}
+			attached, err := s.attachCustomerPreview(ctx, session.Token, host, nil, authority, proof)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -53,7 +75,7 @@ func TestCustomerPreviewStream(t *testing.T) {
 				return s.customerProofCurrent(check, authority, a, b, receipt, project, origin, generation)
 			}
 			authorized := func(check context.Context) bool {
-				got, err := s.CheckPreviewAttachment(check, session.Token, host, id.AttachmentID)
+				got, err := s.customerPreviewAttachment(check, session.Token, host, id.AttachmentID, false, authority, proof)
 				return err == nil && check.Err() == nil && got.Identity == id && got.ExpiresAt.Equal(attached.ExpiresAt) && time.Now().Before(expires)
 			}
 			if !authorized(ctx) {
@@ -70,9 +92,11 @@ func TestCustomerPreviewStream(t *testing.T) {
 			if customer {
 				revoke = withdraw
 			}
-			previeworigin.CustomerAttachmentFixture(t, execProject, a.Origin, start.MachineID, key, b.Generation, expires, current, authorized, revoke, customer)
-			if proof, attachment := current(ctx, execProject, a.Origin, b.Generation), authorized(ctx); proof == customer || attachment != customer {
-				t.Fatalf("after %s withdrawal proof=%t attachment=%t", reason, proof, attachment)
+			// The monitor checks attachment authority first. Either withdrawal
+			// denies it, but only customer withdrawal invalidates the proof.
+			previeworigin.CustomerAttachmentFixture(t, execProject, a.Origin, start.MachineID, key, b.Generation, expires, current, authorized, revoke, false)
+			if valid, attachment := current(ctx, execProject, a.Origin, b.Generation), authorized(ctx); valid == customer || attachment {
+				t.Fatalf("after %s withdrawal proof=%t attachment=%t", reason, valid, attachment)
 			}
 			if err := s.ReleasePreviewAttachment(ctx, session.Token, host, id.AttachmentID); err != nil {
 				t.Fatal(err)

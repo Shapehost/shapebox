@@ -5977,3 +5977,57 @@ restoration. Eight custody tests passed three shuffled race runs and
 four PostgreSQL 16.16 restart and enrollment tests passed with race
 detection. Linux ARM64 integration vet, four administrator guards and
 both paired message tests passed. S04 remains open.
+
+## Customer discovery on 17 December
+
+At `fe249694e` 17 shuffled tests passed with race detection on PostgreSQL
+16.16. They covered [customer discovery and node results](../../design/customer-preview-domains.md#customer-discovery-and-node-results),
+withdrawal during approval, expiry during writes, restore, shared routes,
+Android checks and both transfer writer inventories. The two SEC08 unit
+guards, transfer grant review and integration vet for machines passed.
+L17 remains open. The operations are internal and no public routing changed.
+
+## Customer browser bootstrap on 17 December
+
+At `46647400d` 24 shuffled tests passed with race detection on PostgreSQL
+16.16. [Customer ticket checks](../../design/customer-preview-domains.md#customer-browser-bootstrap)
+covered simultaneous redemption, withdrawal during approval, deadlines,
+quota refusals and isolation from shared previews. The run included
+discovery, shared commit confirmation, Android gates and both transfer
+writer inventories. The SEC08 unit guards, transfer grant review and
+integration vet for machines passed. L17 still needs installed evidence.
+
+## Customer attachment leases on 17 December
+
+At `3299e1626` 35 shuffled tests passed with race detection on PostgreSQL
+16.16. [Customer attachment checks](../../design/customer-preview-domains.md#customer-attachment-leases)
+covered grant signatures, withdrawal during approval, admission and
+release. The [duplex fixture](../../design/customer-preview-domains.md#independent-withdrawal-during-a-stream)
+used a durable customer session and verified EOF at both ends after
+either withdrawal. Shared commit failure, quota, reboot and Android
+cases passed. Six audit guards, two SEC08 guards, transfer grant review
+and integration vet for machines passed. L17 remains open. The TLS
+fixture used a test CA, simulated operator and guest pipe.
+
+## Customer preview wake on 17 December
+
+At `8b0234c6d` 37 shuffled tests passed with race detection on PostgreSQL
+16.16. [Wake admission](../../design/customer-preview-domains.md#customer-authorization-before-wake)
+checked access before resolution, coalesced two wake requests and
+rejected changed ports and revoked routes. Membership loss and proof
+withdrawal preserved the idle suspension. The run covered the shared
+idle audit and capacity waits, hostname retention and transfer writer
+inventories. Six audit guards, two SEC08 guards, transfer grant review
+and integration vet for machines passed. The resolver was a fixture.
+L17 remains open.
+
+## Customer start and replay on 17 December
+
+At `6f9494ad1` the [combined start](../../design/customer-preview-domains.md#one-assignment-from-wake-to-creation)
+passed five shuffled PostgreSQL 16.16 tests with race detection.
+Wake, exact replay, withdrawal and duplex closure used a single
+assignment per request. A broader run reported 38 passing tests before
+a storage check failed during database shutdown. The five focused
+tests completed with clean shutdown. Six audit guards, two SEC08 guards,
+transfer grant review and integration vet for machines passed.
+L17 remains open pending HTTP integration and installed verification.
