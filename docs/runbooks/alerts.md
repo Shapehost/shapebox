@@ -336,9 +336,21 @@ component's build info (`shapebox_build_info`) and a scrape of its
 `ShapeboxPreviewCertificateExpiryCritical` (critical, under 7 days) watch
 `shapebox_preview_certificate_remaining_seconds`: the time left on the
 wildcard certificate the preview gateway serves
-([SEC-74](../security/findings-register.md#sec-74)). The control plane also
+([SEC-74](../security/findings-register.md#sec-74)). In shared preview mode the control plane also
 logs `Warning: preview TLS certificate expires in N days` at startup under
 21 days. The gauges are NaN when the preview gateway is disabled.
+
+For a customer publication, compare the current time with
+`shapebox_customer_preview_end_timestamp_seconds`. Check
+`shapebox_customer_preview_listener_failed` for unexpected termination.
+After expiry or failure, the certificate gauges return NaN. The cutoff
+and failure flag remain available. A zero flag gives no assurance of
+domain control, operator availability or a working guest.
+
+Customer mode has no file reload. Review the [assignment and certificate
+window](../design/customer-preview-domains.md#single-assignment-startup-on-22-december-2026)
+before a planned restart. Never extend a window solely to clear an alert.
+The reload procedure below applies to shared previews.
 
 Why it matters: the gateway has one certificate for every route host. When it
 expires, browsers refuse every preview at once. An ACME certificate lasts

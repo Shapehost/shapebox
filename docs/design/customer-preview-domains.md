@@ -966,3 +966,10 @@ after expiry. The [certificate tests](../../internal/previeworigin/customer_cert
 rejected swapped roots, a dashboard anchor expiring within the review
 window and a leaf key reused across issuers. All certificates and
 operator responses were local fixtures.
+
+At `b14aa27c6` the command test scraped the control-plane metrics before
+and after expiry. It verified that the served leaf expiry disappeared,
+the approved cutoff remained and normal expiry left the failure flag at
+zero. The unexpected failure case used a simulated status in the unit
+test. The [operator procedure](../runbooks/alerts.md#shapeboxpreviewcertificateexpiring)
+distinguishes publication expiry from certificate renewal.
