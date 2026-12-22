@@ -5,6 +5,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -84,6 +85,27 @@ func TestCustomerPublication(t *testing.T) {
 	go func() { done <- pub.Serve() }()
 	checkDashboard(true)
 	conn := dialCustomerGateway(t, ctx, raw.Addr().String(), host, material, leaf)
+	// Begin decoding while the publication is active. Only release the
+	// request body after the listener has stopped.
+	body, writer := io.Pipe()
+	defer body.Close()
+	defer writer.Close()
+	waiting := make(chan struct{})
+	request := httptest.NewRequest(http.MethodPost, dashboard+"/v1/projects/"+f.project+"/machines/"+machine+"/previews", &publicationBody{body, waiting})
+	request.Header.Set("Content-Type", "application/json")
+	response := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		h.previewRequest(w, request, principal)
+		response <- w.Code
+	}()
+	select {
+	case <-waiting:
+	case code := <-response:
+		t.Fatal("request did not read the body", code)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 	select {
 	case err := <-done:
 		if err != nil || ctx.Err() != nil || time.Now().Before(material.End) {
@@ -93,6 +115,18 @@ func TestCustomerPublication(t *testing.T) {
 		t.Fatal("publication outlived its deadline")
 	}
 	checkDashboard(false)
+	if _, err := io.WriteString(writer, `{"key":"late","port":8080}`); err != nil {
+		t.Fatal(err)
+	}
+	writer.Close()
+	select {
+	case code := <-response:
+		if code != http.StatusNotFound {
+			t.Fatal("late upload reached management", code)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 	if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -102,4 +136,17 @@ func TestCustomerPublication(t *testing.T) {
 	} else if e, ok := err.(net.Error); ok && e.Timeout() {
 		t.Fatal(err)
 	}
+}
+
+type publicationBody struct {
+	io.Reader
+	waiting chan struct{}
+}
+
+func (b *publicationBody) Read(buf []byte) (int, error) {
+	if b.waiting != nil {
+		close(b.waiting)
+		b.waiting = nil
+	}
+	return b.Reader.Read(buf)
 }

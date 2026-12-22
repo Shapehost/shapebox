@@ -119,6 +119,18 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 			failure(w, 503, "preview_unavailable")
 			return true
 		}
+		// Keep request credentials and cancellation, and bound database and
+		// relay work by the customer publication even for a slow upload.
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		stop := context.AfterFunc(h.previewContext, cancel)
+		defer stop()
+		if end, ok := h.previewContext.Deadline(); ok {
+			bounded, finish := context.WithDeadline(ctx, end)
+			defer finish()
+			ctx = bounded
+		}
+		r = r.WithContext(ctx)
 		management = h.customerPreview
 	}
 	project, machine := parts[0], parts[2]
@@ -128,6 +140,10 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 			Port uint16 `json:"port"`
 		}
 		if !decode(w, r, &in) {
+			return true
+		}
+		if !h.previewEnabled() {
+			failure(w, 404, "not_found")
 			return true
 		}
 		var wake machines.WakeResult
@@ -191,6 +207,10 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 	if len(parts) == 6 && r.Method == http.MethodPost {
 		var in struct{}
 		if !decode(w, r, &in) {
+			return true
+		}
+		if !h.previewEnabled() {
+			failure(w, 404, "not_found")
 			return true
 		}
 		switch parts[5] {
