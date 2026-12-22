@@ -6067,3 +6067,20 @@ required three new history challenges and refused a later authority
 outage under the same DATA lock. Linux ARM64 integration vet, four
 administrator guards and two message tests passed. INS-46 remains open
 for installed comparison and authorization before apply.
+
+## Stopped services after file confirmation on 17 December
+
+At `8900ddd91` the [fourth observation](../../design/upgrade-interruption-review.md#service-checks-after-file-confirmation-on-17-december-2026)
+refused a service transition, a changed cgroup, lock loss and cancellation.
+Thirteen Linux ARM64 tests passed three shuffled runs without skips.
+Both standard and integration vet passed for serviceinstall. S08 remains
+open for exclusive control and installed rollback.
+
+## Shared unit directory on 17 December
+
+At `9bfb8177d` the [service coordination tests](../../design/upgrade-interruption-review.md#cooperating-service-operations-on-17-december-2026)
+passed in disposable Linux ARM64 containers. Thirteen service installer
+and eight teardown tests each passed three shuffled runs without skips.
+Both packages passed ordinary and integration vet. The isolated rollback
+entry test passed with no service manager. S08 remains open for external
+service control and installed verification.

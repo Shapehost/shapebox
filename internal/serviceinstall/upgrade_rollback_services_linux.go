@@ -20,6 +20,12 @@ func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, d
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
+	// All cooperating callers take DATA before the shared unit directory.
+	units, err := lockRollbackDirectory(files.units, filepath.Dir(unitPath(nodeUnitName)), true)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	defer units.held.Close()
 	// Forwarding recovery uses the configuration directory independently
 	// of DATA. Take its nonblocking lock before the first issuer challenge.
 	config, err := lockRollbackConfig(files.config, configRoot)
@@ -28,7 +34,7 @@ func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, d
 	}
 	defer config.held.Close()
 	roots := func() bool {
-		return rollbackRootMatches(opt, "/opt") && rollbackRootMatches(files.units, filepath.Dir(unitPath(nodeUnitName))) &&
+		return rollbackRootMatches(opt, "/opt") && units.intact() &&
 			config.intact() && files.backups != nil && rollbackRootMatches(files.backups, files.backups.Name()) && stoppedUpgradeRoot(cgroups)
 	}
 	if !roots() || upgradeReviewExpired(ctx) {
@@ -105,7 +111,10 @@ func (r rollbackServices) review(ctx context.Context, w upgradeIssuerWitness, da
 		if !sample(step, false) {
 			return ErrRecoveryRequired
 		}
-		if _, _, err := files.confirm(step, first); err != nil || !intact(step) {
+		// Reading the pinned files can outlast a service transition.
+		// Compare units and cgroups again before reviewInterruption
+		// rechecks both releases, the journal and the DATA lock.
+		if _, _, err := files.confirm(step, first); err != nil || !sample(step, false) {
 			return ErrRecoveryRequired
 		}
 		return nil

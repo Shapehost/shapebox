@@ -157,17 +157,38 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 		}
 	}()
 
-	// A fresh open must fail even a shared lock at every issuer challenge.
-	// A duplicate of the reviewer's descriptor would not test exclusion.
-	fetch := c.w.Fetch
-	checks := 0
-	c.w.Fetch = func(ctx context.Context, node, install string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
-		probe, err := os.Open(configRoot)
+	// A duplicate of the lock holder's descriptor would not test exclusion.
+	requireExclusive := func(path string) {
+		t.Helper()
+		probe, err := os.Open(path)
 		journalOK(t, err)
 		defer func() { journalOK(t, probe.Close()) }()
 		if err := unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
-			t.Fatalf("configuration lock at issuer challenge %d: got %v, want contention", checks+1, err)
+			t.Fatalf("shared lock on %s: got %v, want contention", path, err)
 		}
+	}
+	// A competing unit writer must prevent even the first issuer read.
+	func() {
+		release, err := lockServiceInstall(network.DataDir)
+		journalOK(t, err)
+		defer release()
+		refuse(opt, 0)
+		requireExclusive(units)
+	}()
+
+	fetch := c.w.Fetch
+	checks := 0
+	c.w.Fetch = func(ctx context.Context, node, install string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
+		requireExclusive(units)
+		requireExclusive(configRoot)
+		if release, err := lockServiceInstall(network.DataDir); err == nil {
+			release()
+			t.Fatal("second installation acquired shared units")
+		}
+		// A refused installer must release its own DATA lock.
+		other, err := lockData(network.DataDir)
+		journalOK(t, err)
+		journalOK(t, other.Close())
 		for _, run := range []func(context.Context, string) error{PrepareIPv4Forwarding, RecoverIPv4Forwarding} {
 			if err := run(ctx, networkConfigPath); err == nil || err.Error() != "installation already running" {
 				t.Fatalf("expected forwarding lock contention, got %v", err)
@@ -178,12 +199,14 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 	}
 	refuse(opt, 4)
 	if checks != 2 {
-		t.Fatalf("checked configuration lock at %d issuer challenges, want 2", checks)
+		t.Fatalf("checked unit and configuration locks at %d issuer challenges, want 2", checks)
 	}
-	// The missing systemd observer must not leave the configuration locked.
-	again, err := lockData(configRoot)
-	journalOK(t, err)
-	journalOK(t, again.Close())
+	// The missing systemd observer must leave both directories unlocked.
+	for _, path := range []string{units, configRoot} {
+		again, err := lockData(path)
+		journalOK(t, err)
+		journalOK(t, again.Close())
+	}
 
 	if _, digest, err := loadNetworkConfig(networkConfigPath); err != nil || digest != networkHash {
 		t.Fatal("forwarding config changed", err)

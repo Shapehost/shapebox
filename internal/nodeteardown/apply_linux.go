@@ -161,6 +161,19 @@ func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, er
 			return res, refused(RefusalInventoryAuthorityRequired, o.Path)
 		}
 	}
+	// Installations with different DATA roots share the systemd directory.
+	// Serialize writers after DATA, before re-derivation or resume, through
+	// receipt publication. Checks and completed receipts remain read-only.
+	if !in.Check {
+		units, err := fs.openDir(serviceinstall.TeardownUnitDir)
+		if err != nil {
+			return res, refused(RefusalObservationFailed, serviceinstall.TeardownUnitDir)
+		}
+		defer unix.Close(units)
+		if err := unix.Flock(units, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			return res, refused(RefusalInstallerLockBusy, serviceinstall.TeardownUnitDir)
+		}
+	}
 	if state != journalCommitted {
 		// Fresh run (or a crash before the journal was committed): the
 		// plan re-derived now must be byte-identical to the reviewed one.
