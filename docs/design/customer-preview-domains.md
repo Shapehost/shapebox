@@ -1025,3 +1025,13 @@ result. The [ready route control](../../internal/machines/preview_customer_disco
 passed. Twenty distinct tests passed under the race detector on
 PostgreSQL 16.16, including shared previews, customer tickets and
 attachments. The delayed commit case passed twice.
+
+At `8b7606428` both [management reads](../../internal/machines/preview_customer_management.go)
+use the same deadline check before and after operator approval. Previously
+a caller who knew the route ID could retrieve the expired pending route
+after insert and replay had returned conflicts. The regression test now
+requires a conflict and an empty result for that read. The owner can
+still revoke the route. A ready route remains readable after the discovery
+deadline. Fourteen focused race tests passed on the combined revision,
+including the customer and shared HTTP management paths. These checks
+used PostgreSQL 16.16 and local fixtures.
