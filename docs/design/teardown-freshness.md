@@ -911,3 +911,19 @@ and five when the selector or anchor changed after signing. The
 successful exchange made six. The supervisor still provides the
 independent pins and custody transport. This reader cannot authorize
 apply or assign history to a different installation.
+
+## Conflicting qualification history on 22 December 2026
+
+At `220ab583c` the [PostgreSQL test](../../internal/machines/teardown_qualified_client_integration_test.go)
+used two rollback-only transactions. The first copied the selected
+acceptance into the anchor ledger while its live row remained. The
+second restored the earlier selection and deadline after another
+acceptance in the same epoch. Both comparisons returned a conflict.
+After rollback the original and renewed selections respectively passed
+with their own enrollment digests.
+
+The race test passed on PostgreSQL 16.16. A temporary Go overlay
+disabled the newer-acceptance and anchor exclusions. Exactly those two
+cases then accepted conflicting history and failed the test. This covers
+synthetic history only. Installed review under the original DATA lock
+and authorization through apply remain open.
