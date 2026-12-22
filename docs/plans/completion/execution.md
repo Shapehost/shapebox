@@ -5412,6 +5412,20 @@ independent verification of DATA identity or executable continuity
 across observations. Installed apply remains unverified. No retained
 history was changed.
 
+At `21fd95427` all six joint scenarios passed again with PostgreSQL
+16.16 and the race detector after the reviewer began comparing the
+original locked DATA identity and holding the plan file across the
+signed check. In a disposable Linux ARM64 container, five helper
+client tests and six teardown tests passed with the reboot contract
+fixture. Four service installation tests passed three shuffled runs
+without skips. They exercised the node account socket probe, helper
+start time, executable identity and stopped resource comparison.
+
+The socket probe and comparison ran separately. The installed command
+still needs verification. The signer also needs the independently
+retained review digest and continuous access to the pinned custody
+files through the final witness reply and signature.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
