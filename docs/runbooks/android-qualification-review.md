@@ -215,6 +215,14 @@ following cases.
   Each receipt had a recomputed digest. The inventory still reported current
   smoke, so the collector had to check the receipt fields itself.
 
+On 22 December, `55a2ee37d` exercised a different nonempty initrd with a
+matching synthetic profile, generation, challenge and receipt. PostgreSQL
+16.16 reported current smoke and the Python collector saved the capture.
+The Go reviewer rejected the same bytes without output when the approved
+profile, artifact list or both pinned the original initrd. Matching pins
+returned the receipt digest. The capture, review and absent-initrd tests
+passed under the race detector without skips.
+
 **Installed Android qualification remains open.** Obtain a current receipt
 from an authorized installation and compare it with the approved service
 review and staged artifacts before the separate Android pin review. The
