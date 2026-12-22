@@ -1006,3 +1006,22 @@ served leaf. The command, flag and review tests passed with PostgreSQL
 
 Both issuers were private fixtures. Public trust, deployed DNS, installed
 renewal and independent approval remain open.
+
+## Customer route commit deadlines on 22 December 2026
+
+At `633697eb9` the [route writer](../../internal/machines/preview.go)
+checks the remaining session, route and proof lifetime against the database
+clock before committing an insert or replay. Pending routes also require
+time left for discovery. The writer accounts for commit latency and
+withholds the route and replay flag on expiry. A conflict can therefore
+leave a committed row. Retrying the same key cannot revive expired
+discovery. A ready route can still replay after discovery ends while its
+other checks pass.
+
+A [deferred PostgreSQL trigger](../../internal/machines/preview_customer_issue_integration_test.go)
+delayed commit until after discovery expired. Before the fix both insert
+and replay returned the route. Both now return a conflict with an empty
+result. The [ready route control](../../internal/machines/preview_customer_discovery_integration_test.go)
+passed. Twenty distinct tests passed under the race detector on
+PostgreSQL 16.16, including shared previews, customer tickets and
+attachments. The delayed commit case passed twice.
