@@ -45,7 +45,7 @@ type restartInput struct {
 	Witness, ResponseKey, Challenge              [32]byte
 }
 
-// The supervisor locates the file. Only the custodian writes its expected
+// The supervisor locates the file. The custodian or operator writes its expected
 // digest to the separate pipe. Legacy reviews still use inline trust.
 type restartSelector struct {
 	Trust restartTrust
@@ -61,7 +61,7 @@ type restartWire struct {
 	Plan                                         teardownproof.PairedPlan
 }
 
-func (in *restartInput) retainAnchor(t *testing.T) {
+func (in *restartInput) saveAnchor(t *testing.T) pairedIssuerAnchor {
 	t.Helper()
 	a := pairedIssuerAnchor{Pins: in.Pins, Expected: in.Expected, RecordPin: in.RecordPin, ReferencePin: in.Custody.Pin, LockedReview: in.LockedReview, Witness: in.Witness, ResponseKey: in.ResponseKey}
 	raw, pin, err := a.encode()
@@ -69,7 +69,12 @@ func (in *restartInput) retainAnchor(t *testing.T) {
 		t.Fatal("encoding issuer anchor", err)
 	}
 	in.AnchorPath, in.AnchorPin = saveRestartRecord(t, raw), pin
-	in.custodian = startRestartCustodian(t, a, in.Enrollment)
+	return a
+}
+
+func (in *restartInput) retainAnchor(t *testing.T) {
+	t.Helper()
+	in.custodian = startRestartCustodian(t, in.saveAnchor(t), in.Enrollment)
 	if in.Enrollment != nil {
 		in.SelectorPath = publishRestartSelector(t, in.custodian.publication)
 		clear(in.custodian.publication)

@@ -132,7 +132,9 @@ action or installed evidence.
    with private state and a recorded grant. Replacing the reviewed identity
    file blocks reuse of the plan. A [fresh locked review](../../design/teardown-freshness.md#fresh-review-of-the-saved-identity-on-17-december-2026)
    covered the service-written file in a disposable installation.
-   Direct review on an installed host remains open.
+   [Restarting both processes](../../design/teardown-freshness.md#joint-issuer-and-custodian-restart-on-17-december-2026)
+   preserved the locked comparison while the supervisor held the signing
+   key and selector digest. Direct review on an installed host remains open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
