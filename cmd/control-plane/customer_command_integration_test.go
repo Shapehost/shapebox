@@ -269,11 +269,23 @@ func TestCustomerCommand(t *testing.T) {
 		must(err)
 		defer conn.Close()
 		must(conn.SetReadDeadline(review.End.Add(3 * time.Second)))
-		// Complete one HTTP exchange so ReadHeaderTimeout cannot cause the cutoff.
+		// A wildcard certificate covers both routes, but SNI pins this connection.
+		reader := bufio.NewReader(conn)
+		other, e := http.NewRequest(http.MethodGet, "https://"+strings.Repeat("b", 32)+".apps.example.org/_agents/reserved", nil)
+		must(e)
+		must(other.Write(conn))
+		refused, e := http.ReadResponse(reader, other)
+		must(e)
+		body, e := io.ReadAll(io.LimitReader(refused.Body, 128))
+		must(e)
+		must(refused.Body.Close())
+		if refused.StatusCode != http.StatusMisdirectedRequest || string(body) != "invalid preview host\n" || len(refused.Header.Values("Set-Cookie")) != 0 || refused.Close {
+			t.Fatal("unexpected cross-route response", refused.StatusCode)
+		}
+		// Retry with the matching authority on the same connection.
 		req, e := http.NewRequest(http.MethodGet, "https://"+d.Config.ServerName+"/_agents/reserved", nil)
 		must(e)
 		must(req.Write(conn))
-		reader := bufio.NewReader(conn)
 		resp, e := http.ReadResponse(reader, req)
 		must(e)
 		_, e = io.Copy(io.Discard, resp.Body)
