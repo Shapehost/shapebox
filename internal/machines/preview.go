@@ -276,14 +276,20 @@ func commitPreviewRoute(ctx context.Context, tx *sql.Tx, r PreviewRoute, proofEn
 	if r.ExpiresAt.After(proofEnd.Time) || r.DiscoveryExpiresAt.After(proofEnd.Time) {
 		return ErrConflict
 	}
+	return commitLiveCustomerRoute(ctx, tx, r)
+}
+
+// Both creation and loadLivePreview have already checked that the locked
+// route and discovery deadlines fit inside the proof window.
+func commitLiveCustomerRoute(ctx context.Context, tx *sql.Tx, r PreviewRoute) error {
 	start := time.Now()
 	var now, deadline time.Time
 	err := tx.QueryRowContext(ctx, `SELECT clock_timestamp(),
- LEAST(d.expires_at,s.expires_at,$3::timestamptz,
+ LEAST(d.expires_at,s.expires_at,
        CASE WHEN d.phase='pending_discovery' THEN d.discovery_expires_at END)
  FROM preview_routes d JOIN auth_sessions s ON s.id=d.auth_session_id
  WHERE d.id=$1 AND s.id=$2 AND s.revoked_at IS NULL AND d.revoked_at IS NULL`,
-		r.ID, r.AuthSessionID, proofEnd.Time).Scan(&now, &deadline)
+		r.ID, r.AuthSessionID).Scan(&now, &deadline)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrConflict
 	}

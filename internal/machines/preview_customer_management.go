@@ -57,7 +57,7 @@ func (c *CustomerPreview) GetPreview(ctx context.Context, p auth.Principal, proj
 		if err != nil {
 			return PreviewRoute{}, err
 		}
-		return confirmedResult(r, tx.Commit())
+		return confirmedResult(r, commitLiveCustomerRoute(ctx, tx, r))
 	}
 	if _, err := read(); err != nil {
 		return PreviewRoute{}, err
