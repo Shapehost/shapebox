@@ -5441,6 +5441,18 @@ shuffled runs on Linux ARM64 without skips. The node account test
 used a freshly built CLI with the fixture helper. This leaves an
 installed service interruption and recovery drill outstanding.
 
+At `5aff49745` eleven issuer, assignment and custody tests and all
+six joint scenarios passed with PostgreSQL 16.16 and the race detector.
+The responder compared the original review digest and checked the four
+held files before signing and again before releasing the response.
+The supervisor supplied the anchor digest and scope in this fixture.
+Independent installed custody and authorization at apply remain open.
+
+Six Linux ARM64 tests covering thread inventory, group membership,
+freeze sequencing, DATA lock continuity and the workspace probe passed
+three shuffled runs without skips. The fixtures used simulated freezer
+operations. No installed service was frozen.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
