@@ -742,7 +742,7 @@ The Unix HTTP fixture uses a temporary socket and a simulated signer.
 It exercises the file loader, dashboard and gateway together. Deployment
 still requires an independently maintained operator, protected installation
 inputs, certificate selection and fresh authorization during TLS handling.
-The control-plane command continues to use its existing shared listener.
+At this stage the control-plane command supported only the shared listener.
 
 ## Customer TLS approval on 17 December 2026
 
@@ -889,6 +889,52 @@ TLS connection closed and the dashboard still served its page without
 the customer form destination. Relay cancellation prevents new management
 and node requests. A stopped binding cannot switch to shared previews.
 
-The control-plane command still needs explicit opt-in, independent
-installation inputs and the actual dashboard certificate chain. This
-fixture establishes neither public trust nor installed guest delivery.
+## Single-assignment startup on 22 December 2026
+
+The [control plane](../../cmd/control-plane/main.go) now accepts
+`--customer-preview-review` and `--customer-preview-sha256` together.
+Omit both for the existing behavior. Customer mode requires Unix, enrolled
+node TLS and execution signing. Omit the shared preview configuration
+block and `--preview`. Historical recovery and development loopback
+cannot use this mode. Delegated access remains disabled.
+
+The installer must independently supply the exact SHA-256 digest in
+lowercase hex. Keep the review file private, owned by the service user,
+at an absolute path in a protected directory. The maximum is 16 KiB.
+Use the exact compact Go JSON encoding of
+[customerReview](../../cmd/control-plane/customer_preview.go), in field
+order with all fields present and no trailing newline. The
+[loader test](../../cmd/control-plane/customer_preview_test.go) shows
+the encoding with synthetic data.
+
+- Set `Version` to 1 and `Dashboard` to the configured external origin.
+  `Shared` is the independently known shared origin for exclusion checks.
+  Use an empty string only if there is none.
+- `Preview` holds `listen`, `base_origin`, `tls_cert_file` and
+  `tls_key_file`. Use a separate port, wildcard chain and protected key.
+  The command supplies the actual dashboard chain for comparison.
+- `Installation` is a 32-byte identifier in lowercase hex. `Project` and
+  `Binding` are 32 lowercase hex characters each. Use the approved
+  positive `Generation`. Keep `Assignment` in an owned 0700 directory
+  with file mode 0600. Pin its bytes in `AssignmentSHA256`.
+- Supply an absolute protected Unix `OperatorSocket`, the Ed25519
+  public `OperatorKey` in lowercase hex and the retained
+  `MinimumInvalidThrough` withdrawal floor. Keep the signing key with
+  the independent operator. Never reconstruct these inputs from SQL.
+- `ReviewedSite` identifies the browser site. `Dedicated` must be true
+  after reviewing exclusive use of the registration. `RootDER` is the
+  base64 encoding of one reviewed CA certificate in DER form. Use
+  RFC 3339 UTC timestamps for `Start` and `End`. The current time must
+  be inside the window and the assignment must cover its end.
+
+A startup refusal stops startup. After serving starts, publication expiry
+or listener failure ends the customer relay while the dashboard keeps
+running. Listener failure is reported on standard error. A new review
+requires a restart. No shared certificate reload runs for this listener.
+
+At `82b396732` the command tests and thirteen focused tests passed with
+the race detector. The loopback test delayed a management POST until
+after expiry and verified a 404. The command parser, Unix operator and
+TLS publication were exercised separately. A full command rehearsal,
+public DNS and TLS, installed guest delivery and independent operator
+provisioning remain unverified.
