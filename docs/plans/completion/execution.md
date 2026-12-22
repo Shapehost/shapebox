@@ -6278,3 +6278,19 @@ the attachment before expiry in each case. All 18 top-level executions
 passed, including Chromium, handshake, management and terminal reconnect.
 Integration vet passed for HTTP and machines. The disposable PostgreSQL
 16.16 server stopped. L17 still requires installed and public evidence.
+
+## Customer preview integration on 22 December 2026
+
+At `bd2e713ce` all 20 selected integration tests passed without skips
+under the Go race detector with PostgreSQL 16.16. Chromium 151.0.7922.34
+verified the [customer form and cookie boundary](../../design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026)
+and both operation replay paths. The two open-response tests separately
+withdrew SQL and operator approval. Each closed the stream. The same run
+covered customer and shared management, [commit deadlines](../../design/customer-preview-domains.md#customer-route-commit-deadlines-on-22-december-2026),
+the operator exchange, TLS checks, listener cutoff, command startup
+and [customer renewal](../../design/customer-preview-domains.md#customer-renewal-rehearsal-on-22-december-2026).
+
+The browser and command tests used separate loopback fixtures. The
+database stopped after the run. L17 remains held for an approved gateway,
+independent approval and assignment services, public DNS and TLS,
+installed guest traffic and public browser evidence.
