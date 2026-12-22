@@ -6031,3 +6031,16 @@ a storage check failed during database shutdown. The five focused
 tests completed with clean shutdown. Six audit guards, two SEC08 guards,
 transfer grant review and integration vet for machines passed.
 L17 remains open pending HTTP integration and installed verification.
+
+## Customer HTTP management on 17 December
+
+At `16cc50df0` 14 shuffled tests passed with race detection on PostgreSQL
+16.16. [Customer HTTP management and bootstrap](../../design/customer-preview-domains.md#customer-http-management-and-bootstrap)
+covered discovery through a simulated relay peer, exact replay, read,
+concurrent redemption, withdrawal, cleanup and revocation. The gateway
+refused mismatched dashboard, preview host and port policies. The shared
+management, idle access and transfer writer tests also passed. Six
+focused HTTP and gateway tests passed with race detection. Six audit
+guards, two SEC08 guards, transfer grant review and integration vet for
+machines, HTTP and gateway passed. Only the fixture constructs a customer
+binding. L17 still requires live operator and installed browser evidence.

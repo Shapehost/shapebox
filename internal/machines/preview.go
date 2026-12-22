@@ -398,6 +398,10 @@ func commitPreviewBefore(ctx context.Context, tx *sql.Tx, start time.Time, remai
 }
 
 func (s *Store) RevokePreview(ctx context.Context, p auth.Principal, project, machine, id string) (PreviewRoute, error) {
+	return s.revokePreview(ctx, p, project, machine, id, sql.NullString{})
+}
+
+func (s *Store) revokePreview(ctx context.Context, p auth.Principal, project, machine, id string, binding sql.NullString) (PreviewRoute, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return PreviewRoute{}, e
@@ -406,6 +410,15 @@ func (s *Store) RevokePreview(ctx context.Context, p auth.Principal, project, ma
 	r, e := previewLoad(ctx, tx, p, project, machine, id, false)
 	if e != nil {
 		return PreviewRoute{}, e
+	}
+	if binding.Valid {
+		var matches bool
+		if e = tx.QueryRowContext(ctx, "SELECT customer_binding_id IS NOT DISTINCT FROM $2::text FROM preview_routes WHERE id=$1", id, binding.String).Scan(&matches); e != nil {
+			return PreviewRoute{}, e
+		}
+		if !matches {
+			return PreviewRoute{}, ErrConflict
+		}
 	}
 	if r.RevokedAt == nil {
 		r, e = scanPreview(tx.QueryRowContext(ctx, `UPDATE preview_routes SET phase='revoked',revoked_at=clock_timestamp() WHERE id=$1 RETURNING `+previewColumns, id))

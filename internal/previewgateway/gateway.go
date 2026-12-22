@@ -67,7 +67,23 @@ func newSlots(shares streamlimit.Shares) *streamlimit.Pool {
 }
 
 func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *previewrelay.Broker, shares streamlimit.Shares, limits config.PreviewLimits) (*Gateway, error) {
-	if ctx == nil || p.BaseOrigin() == "" || s == nil || b == nil || shares.Validate() != nil {
+	if s == nil {
+		return nil, errUnavailable
+	}
+	return newGateway(ctx, p, s, b, shares, limits)
+}
+
+// NewCustomer binds one gateway to a reviewed customer assignment.
+// A different dashboard or preview origin cannot use its authority.
+func NewCustomer(ctx context.Context, p previeworigin.Policy, s *machines.CustomerPreview, b *previewrelay.Broker, shares streamlimit.Shares, limits config.PreviewLimits) (*Gateway, error) {
+	if s == nil || !s.MatchesPolicy(p) {
+		return nil, errUnavailable
+	}
+	return newGateway(ctx, p, s, b, shares, limits)
+}
+
+func newGateway(ctx context.Context, p previeworigin.Policy, s authority, b *previewrelay.Broker, shares streamlimit.Shares, limits config.PreviewLimits) (*Gateway, error) {
+	if ctx == nil || p.BaseOrigin() == "" || b == nil || shares.Validate() != nil {
 		return nil, errUnavailable
 	}
 	l, err := newLimiter(limits)
