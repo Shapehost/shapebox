@@ -5426,6 +5426,21 @@ still needs verification. The signer also needs the independently
 retained review digest and continuous access to the pinned custody
 files through the final witness reply and signature.
 
+At `712179ef6` eight focused PostgreSQL 16.16 tests passed under
+the race detector, including issuer restart and custody replacement
+during the final witness observation. The fixture still needs to
+check the original review digest and reject changes before signing.
+Installed apply remains unverified.
+
+A new workspace regression test at that revision accepted a probe
+after the profile's parent directory became group-writable. The file
+itself was unchanged. At `addff7dd3` the reviewer checked each
+protected path again and returned no observation in that case.
+Two CLI tests and eleven service installation tests passed three
+shuffled runs on Linux ARM64 without skips. The node account test
+used a freshly built CLI with the fixture helper. This leaves an
+installed service interruption and recovery drill outstanding.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
