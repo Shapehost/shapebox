@@ -28,6 +28,7 @@ func TestUpgradeFreezerControl(t *testing.T) {
 		{"ambiguous freeze ownership lost", "1", false},
 		{"cancel in write", "10", false},
 		{"cancel while waiting", "10", false},
+		{"cancel during ownership check", "1", false},
 		{"freeze timed out", "10", false},
 		{"ownership lost while waiting", "1", false},
 		{"transient ownership loss while waiting", "1", false},
@@ -61,6 +62,10 @@ func TestUpgradeFreezerControl(t *testing.T) {
 			var freezePolls, thawPolls int
 			c := upgradeFreezerControl{}
 			c.verify = func(step context.Context) error {
+				if tc.name == "cancel during ownership check" && writes == "1" && ctx.Err() == nil {
+					cancel()
+					return step.Err()
+				}
 				// Fail once after reading a pending request. All subsequent
 				// ownership checks would pass, including during cleanup.
 				if tc.name == "transient ownership loss while waiting" && freezePolls > 0 && !transientLoss {
@@ -201,6 +206,14 @@ func TestUpgradeFreezerControl(t *testing.T) {
 				}
 				if w.owner(ctx) == nil || w.thaw(ctx) == nil || writes != "1" {
 					t.Fatal("a later observation restored thaw authority")
+				}
+			}
+			if tc.name == "cancel during ownership check" {
+				// A fresh context would now pass verification. The interrupted
+				// check already ended this attempt's authority to thaw.
+				if ctx.Err() != context.Canceled || !request || !frozen ||
+					w.owner(t.Context()) == nil || w.thaw(t.Context()) == nil || writes != "1" {
+					t.Fatal("interrupted ownership check must leave the request for recovery")
 				}
 			}
 			if tc.name == "delayed events" && (freezePolls < 2 || thawPolls < 2) {

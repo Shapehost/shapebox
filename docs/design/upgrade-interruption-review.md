@@ -701,9 +701,12 @@ At `3ca93ed8e` the [controller](../../internal/serviceinstall/upgrade_freezer_co
 permanently gives up its claim for this attempt if ownership verification
 fails, the request contradicts the expected value or the state read fails.
 A later matching request could belong to another writer. The controller
-must leave it untouched for recovery. Cancellation alone still permits a
-fresh bounded cleanup check. After a potentially blocking ownership check
-the controller reads the request and event again.
+must leave it untouched for recovery. Cancellation while waiting for an event
+still permits a fresh bounded cleanup check. If cancellation interrupts
+an ownership check and the verifier returns an error, the attempt loses
+thaw authority. Leave the request in place for operator recovery.
+After a potentially blocking ownership check the controller reads the
+request and event again.
 
 Fourteen Linux ARM64 tests passed three shuffled runs without skips.
 The 29 controller cases included a transient verification failure and
