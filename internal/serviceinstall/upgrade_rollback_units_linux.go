@@ -24,10 +24,12 @@ func observeRollbackUnits(ctx context.Context, installed Plan) (rollbackUnits, e
 	if err != nil {
 		return rollbackUnits{}, ErrRecoveryRequired
 	}
-	return readRollbackUnits(ctx, installed, boot, func(ctx context.Context, unit string) ([]byte, error) {
-		// --all preserves the empty Job, DropInPaths and ControlGroup values.
-		return command(ctx, "/usr/bin/systemctl", "show", unit, "--all", "--no-pager", "--property="+rollbackUnitProperties)
-	})
+	return readRollbackUnits(ctx, installed, boot, showRollbackUnit)
+}
+
+func showRollbackUnit(ctx context.Context, unit string) ([]byte, error) {
+	// --all preserves the empty Job, DropInPaths and ControlGroup values.
+	return command(ctx, "/usr/bin/systemctl", "show", unit, "--all", "--no-pager", "--property="+rollbackUnitProperties)
 }
 
 func readRollbackUnits(ctx context.Context, installed Plan, boot string, show func(context.Context, string) ([]byte, error)) (rollbackUnits, error) {

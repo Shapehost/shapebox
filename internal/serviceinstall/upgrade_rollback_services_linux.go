@@ -4,23 +4,40 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Caller owns the service transition window and pins the original host
 // namespaces and roots. A comparison cannot exclude an intervening writer.
 // No result from this diagnostic authorizes restoration or startup.
 func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, data, opt, cgroups *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, files upgradeFormFiles) (map[string]bool, error) {
-	if opt == nil || opt.Name() != "/opt" || files.units == nil || files.units.Name() != filepath.Dir(unitPath(nodeUnitName)) || files.config == nil || files.config.Name() != configRoot || !stoppedUpgradeRoot(cgroups) {
+	if data == nil || upgradeReviewExpired(ctx) {
+		return nil, ErrRecoveryRequired
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	stamp, err := lockedUpgradeDataStamp(data)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	roots := func() bool {
+		return rollbackRootMatches(opt, "/opt") && rollbackRootMatches(files.units, filepath.Dir(unitPath(nodeUnitName))) &&
+			rollbackRootMatches(files.config, configRoot) && files.backups != nil && rollbackRootMatches(files.backups, files.backups.Name()) && stoppedUpgradeRoot(cgroups)
+	}
+	if !roots() || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
 	}
 	services := rollbackServices{units: observeRollbackUnits, groups: func(device uint64, node, helper string) ([4]uint64, error) {
-		if !stoppedUpgradeRoot(cgroups) {
+		if !roots() {
 			return [4]uint64{}, ErrRecoveryRequired
 		}
 		return rollbackGroups(cgroups, device, node, helper)
 	}}
-	forms, err := w.reviewRollbackFormsLocked(ctx, data, opt, s, prior, rows, reviewed, historical, services.observer(data, historical, files))
-	if err != nil || !stoppedUpgradeRoot(cgroups) || upgradeReviewExpired(ctx) {
+	forms, err := services.review(ctx, w, data, opt, s, prior, rows, reviewed, historical, files)
+	if err != nil || !roots() || upgradeReviewExpired(ctx) {
+		return nil, ErrRecoveryRequired
+	}
+	if final, err := lockedUpgradeDataStamp(data); err != nil || final != stamp || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
 	}
 	return forms, nil
@@ -31,43 +48,61 @@ type rollbackServices struct {
 	groups func(uint64, string, string) ([4]uint64, error)
 }
 
-// Called only after the enclosing review has authenticated the exact
-// historical bytes, rollback intent and both agent releases under DATA.
-func (r rollbackServices) observer(data *os.File, historical string, files upgradeFormFiles) observeUpgradeForms {
-	return func(ctx context.Context) (map[string]upgradeBackupFile, map[string]upgradeBackupFile, error) {
-		var proof upgradeHistoricalProof
-		if data == nil || r.units == nil || r.groups == nil || upgradeReviewExpired(ctx) || len(historical) > 128<<10 || decode([]byte(historical), &proof) != nil || files.forwarding != (proof.Installed.Forwarding != nil) {
-			return nil, nil, ErrRecoveryRequired
-		}
-		stamp, err := lockedUpgradeDataStamp(data)
-		if err != nil || stamp.Dev != proof.Host.DataDevice || stamp.Ino != proof.Host.DataInode {
-			return nil, nil, ErrRecoveryRequired
-		}
-		intact := func() bool {
-			now, err := lockedUpgradeDataStamp(data)
-			return err == nil && now == stamp && !upgradeReviewExpired(ctx)
-		}
-		var first upgradeFormScan
-		var previous rollbackUnits
-		var ids [4]uint64
-		for pass := range 2 {
-			units, err := r.units(ctx, proof.Installed)
-			if err != nil || units.bootID != proof.Generation.BootID || !intact() || pass != 0 && units != previous {
-				return nil, nil, ErrRecoveryRequired
-			}
-			groups, err := r.groups(proof.Generation.CgroupDevice, units.nodeControl, units.helperControl)
-			if err != nil || !intact() || pass != 0 && groups != ids {
-				return nil, nil, ErrRecoveryRequired
-			}
-			if pass == 0 {
-				previous, ids = units, groups
-				first, err = files.scan(ctx)
-				if err != nil || !intact() {
-					return nil, nil, ErrRecoveryRequired
-				}
-			}
-		}
-		// Also catch a file replaced during the second service observation.
-		return files.confirm(ctx, first)
+// Keep the first authenticated service and file observations private to
+// this review. A failed or incomplete observation cannot supply forms.
+func (r rollbackServices) review(ctx context.Context, w upgradeIssuerWitness, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, files upgradeFormFiles) (map[string]bool, error) {
+	var proof upgradeHistoricalProof
+	var stamp upgradeJournalStamp
+	var first upgradeFormScan
+	var previous rollbackUnits
+	var ids [4]uint64
+	intact := func(step context.Context) bool {
+		now, err := lockedUpgradeDataStamp(data)
+		return err == nil && now == stamp && !upgradeReviewExpired(step)
 	}
+	sample := func(step context.Context, initial bool) bool {
+		if !intact(step) {
+			return false
+		}
+		units, err := r.units(step, proof.Installed)
+		if err != nil || units.bootID != proof.Generation.BootID || !intact(step) {
+			return false
+		}
+		groups, err := r.groups(proof.Generation.CgroupDevice, units.nodeControl, units.helperControl)
+		if err != nil || !intact(step) {
+			return false
+		}
+		if initial {
+			previous, ids = units, groups
+		}
+		return units == previous && groups == ids
+	}
+	// reviewInterruption authenticates the rollback intent, historical
+	// installation and both releases before calling observe.
+	observe := func(step context.Context) (map[string]upgradeBackupFile, map[string]upgradeBackupFile, error) {
+		if data == nil || r.units == nil || r.groups == nil || upgradeReviewExpired(step) || len(historical) > 128<<10 || decode([]byte(historical), &proof) != nil || files.forwarding != (proof.Installed.Forwarding != nil) {
+			return nil, nil, ErrRecoveryRequired
+		}
+		var err error
+		stamp, err = lockedUpgradeDataStamp(data)
+		if err != nil || stamp.Dev != proof.Host.DataDevice || stamp.Ino != proof.Host.DataInode || !sample(step, true) {
+			return nil, nil, ErrRecoveryRequired
+		}
+		first, err = files.scan(step)
+		if err != nil || !sample(step, false) {
+			return nil, nil, ErrRecoveryRequired
+		}
+		return files.confirm(step, first)
+	}
+	releases := &interruptedReleases{opt: opt, confirmRollback: func(step context.Context) error {
+		if !sample(step, false) {
+			return ErrRecoveryRequired
+		}
+		if _, _, err := files.confirm(step, first); err != nil || !intact(step) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}}
+	_, forms, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, observe, releases, true)
+	return forms, err
 }

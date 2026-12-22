@@ -42,10 +42,11 @@ func (w upgradeIssuerWitness) reviewStoppedInterruptionLocked(ctx context.Contex
 }
 
 type interruptedReleases struct {
-	intentAgent upgradeJournalStamp
-	stopped     func(context.Context, upgradeReplayHistory, upgradeInterruptedTail) error
-	opt         *os.File
-	present     bool
+	confirmRollback func(context.Context) error
+	intentAgent     upgradeJournalStamp
+	stopped         func(context.Context, upgradeReplayHistory, upgradeInterruptedTail) error
+	opt             *os.File
+	present         bool
 }
 
 type interruptedReleaseStamps struct {
