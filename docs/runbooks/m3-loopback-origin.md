@@ -847,8 +847,10 @@ in a fresh directory. The staging script and memory probe run from source.
 These pins establish file identity only. They do not qualify a live session.
 
 Run the [offline review](../../scripts/lab/m3_executor_review.py)
-from the clean reviewed checkout. It needs local Git history. Check all
-ten source files before running the staging script. After staging, repeat
+from the clean reviewed checkout. Git must already have the reviewed merge
+and source blobs locally. The reviewer disables lazy fetching and refuses
+missing history. Check all ten source files before running the staging
+script. After staging, repeat
 the review against the new package **before** running its validator or
 adding any configuration. Use the canonical absolute path for `STAGE_DIR`.
 Stop if any command fails.
