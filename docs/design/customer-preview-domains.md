@@ -893,7 +893,7 @@ and node requests. A stopped binding cannot switch to shared previews.
 
 The [control plane](../../cmd/control-plane/main.go) now accepts
 `--customer-preview-review` and `--customer-preview-sha256` together.
-Omit both for the existing behavior. Customer mode requires Unix, enrolled
+Omit both for the existing behavior. Explicit empty values fail startup. Customer mode requires Unix, enrolled
 node TLS and execution signing. Omit the shared preview configuration
 block and `--preview`. Historical recovery and development loopback
 cannot use this mode. Delegated access remains disabled.
@@ -923,7 +923,8 @@ the encoding with synthetic data.
   the independent operator. Never reconstruct these inputs from SQL.
 - `ReviewedSite` identifies the browser site. `Dedicated` must be true
   after reviewing exclusive use of the registration. `RootDER` is the
-  base64 encoding of one reviewed CA certificate in DER form. Use
+  base64 encoding of one reviewed CA certificate in DER form. Both the
+  dashboard and customer chains must verify against this trust anchor. Use
   RFC 3339 UTC timestamps for `Start` and `End`. The current time must
   be inside the window and the assignment must cover its end.
 
@@ -935,6 +936,21 @@ requires a restart. No shared certificate reload runs for this listener.
 At `82b396732` the command tests and thirteen focused tests passed with
 the race detector. The loopback test delayed a management POST until
 after expiry and verified a 404. The command parser, Unix operator and
-TLS publication were exercised separately. A full command rehearsal,
-public DNS and TLS, installed guest delivery and independent operator
-provisioning remain unverified.
+TLS publication were exercised separately. The next rehearsal combined those components.
+
+## Command rehearsal on 22 December 2026
+
+At `d93197cb1` the [command test](../../cmd/control-plane/customer_command_integration_test.go)
+started the control-plane entry point in a child test process twice.
+It used a disposable PostgreSQL 16 database, temporary CA, separate
+dashboard and wildcard keys, a signed Unix operator fixture and loopback
+sockets. Each run verified the dashboard form destination and metrics
+endpoint, then completed an HTTP exchange over TLS 1.3. The reserved
+path returned 405 and left the connection open.
+
+SIGTERM closed the first connection before expiry. The second publication
+expired while the process continued serving metrics and the dashboard.
+The dashboard dropped the customer form destination. Both children exited
+cleanly. The command, flag and review tests and thirteen related tests
+passed under the race detector. No public DNS, public certificate,
+independent operator deployment or installed guest was exercised.
